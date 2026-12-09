@@ -1,5 +1,9 @@
 # Harness
 
+[![Gate](https://github.com/crgolden/Harness/actions/workflows/ci.yml/badge.svg)](https://github.com/crgolden/Harness/actions/workflows/ci.yml)
+
+[![Quality gate](https://sonarcloud.io/api/project_badges/quality_gate?project=crgolden_Harness)](https://sonarcloud.io/summary/new_code?id=crgolden_Harness)
+
 Hooks and skills for [Claude Code](https://code.claude.com) that keep a session working toward a goal its operator
 set, until the work is finished and proven:
 
