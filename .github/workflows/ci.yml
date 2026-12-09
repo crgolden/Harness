@@ -86,7 +86,9 @@ jobs:
         run: python -m pytest tests -q --cov=harness --cov-report=xml:coverage-reports/unit.xml
 
       - name: Cosmic Ray mutation run
-        run: python -m harness.entries.mutation_run_cli
+        run: |
+          git remote set-head origin ${{ github.event.repository.default_branch }}
+          python -m harness.entries.mutation_run_cli
 
       - name: Python integration tests
         run: python -m pytest integration -q --basetemp=.state --cov=harness --cov-report=xml:coverage-reports/integration.xml
