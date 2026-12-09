@@ -1,0 +1,186 @@
+import os
+import traceback
+from datetime import UTC, datetime
+
+from harness.hooks import stop_check as gate
+from harness.shared import claude_code_protocol as protocol
+from harness.shared import claude_temp, text_lines
+from harness.testing import generated
+from tests.fakes import FakeFiles, RefusingAppends, bound, fake_adapters
+from tests.words import folder, word
+
+
+class Failing:
+    def __init__(self, achieved: bool = False) -> None:
+        self.met = achieved
+        self.decisions: list[tuple[str, str, str]] = []
+        self.errors: list[tuple[str, str, BaseException]] = []
+        self.asked: list[str | None] = []
+
+    def write_decision(self, root: str, session: str, signal: str) -> None:
+        self.decisions.append((root, session, signal))
+
+    def write_error(self, root: str, session: str, error: BaseException) -> None:
+        self.errors.append((root, session, error))
+
+    def achieved(self, path: str | None) -> bool:
+        self.asked.append(path)
+        return self.met
+
+    def failure(self) -> gate.Failure:
+        return gate.Failure(self.write_decision, self.write_error, self.achieved)
+
+
+class Recorded:
+    def __init__(self) -> None:
+        self.errors: list[BaseException] = []
+
+    def record(self, error: BaseException) -> None:
+        self.errors.append(error)
+
+
+def moment() -> datetime:
+    return datetime.fromtimestamp(generated.number(), UTC)
+
+
+def test_must_name_the_error_of_a_stop_the_gate_failed_to_judge() -> None:
+    failing, error = Failing(), LookupError(word())
+    out = gate.failed_stop(error, None, None, None, failure=failing.failure())
+    assert out == gate.envelope(gate.ERROR_SIGNAL, gate.refused(gate.FAILED_REASON, error=gate.error_summary(error)))
+
+
+def test_must_end_the_turn_of_a_failed_stop_whose_goal_was_met() -> None:
+    failing, text = Failing(achieved=True), generated.text()
+    payload = {protocol.LAST_ASSISTANT_MESSAGE: text}
+    out = gate.failed_stop(LookupError(word()), payload, None, None, failure=failing.failure())
+    assert out == gate.envelope(gate.GOAL_ACHIEVED_SIGNAL, None, text=text)
+
+
+def test_must_log_the_failed_decision_and_its_error_under_the_state_root() -> None:
+    failing, error, root, session = Failing(), LookupError(word()), folder(word()), word()
+    gate.failed_stop(error, {protocol.SESSION_ID: session}, None, root, failure=failing.failure())
+    decision = gate.ERROR_DECISION_PREFIX + LookupError.__name__
+    assert (failing.decisions, failing.errors) == ([(root, session, decision)], [(root, session, error)])
+
+
+def test_control_a_failed_stop_with_no_state_root_logs_nothing() -> None:
+    failing = Failing()
+    gate.failed_stop(LookupError(word()), {protocol.SESSION_ID: word()}, None, None, failure=failing.failure())
+    assert (failing.decisions, failing.errors) == ([], [])
+
+
+def test_must_name_the_session_from_the_transcript_when_the_payload_names_none() -> None:
+    failing, stem, root = Failing(), word(), folder(word())
+    gate.failed_stop(LookupError(word()), None, folder(stem + os.extsep + word()), root, failure=failing.failure())
+    assert failing.decisions[0][1] == stem
+
+
+def test_must_ask_the_goal_of_the_transcript_the_stop_failed_on() -> None:
+    failing, path = Failing(), folder(word())
+    gate.failed_stop(LookupError(word()), None, path, None, failure=failing.failure())
+    assert failing.asked == [path]
+
+
+def test_must_log_the_live_failures_decision_and_error_through_the_handed_files() -> None:
+    files, root, session, signal = FakeFiles(), folder(word()), word(), word()
+    adapters = fake_adapters(files)
+    live = gate.process_failure(adapters)
+    live.write_decision(root, session, signal)
+    live.write_error(root, session, LookupError(word()))
+    logged = (
+        files.is_file(os.path.join(root, claude_temp.DECISIONS_LOG)),
+        files.is_file(os.path.join(root, gate.ERRORS_LOG)),
+    )
+    assert (logged, *bound(live.achieved)) == (
+        (True, True),
+        gate.achieved_despite_error,
+        dict(achieved=adapters, record=adapters.record),
+    )
+
+
+def test_must_end_a_failed_stop_whose_goal_was_met() -> None:
+    assert (
+        gate.achieved_despite_error(folder(word()), achieved=lambda _: True, record=list[BaseException]().append)
+        is True
+    )
+
+
+def test_control_an_unmet_goal_keeps_a_failed_stop_refused() -> None:
+    assert (
+        gate.achieved_despite_error(folder(word()), achieved=lambda _: False, record=list[BaseException]().append)
+        is False
+    )
+
+
+def test_must_keep_a_failed_stop_refused_and_record_when_the_goal_reader_fails() -> None:
+    recorded, error = Recorded(), LookupError(word())
+
+    def failing_reader(_: str | None) -> bool:
+        raise error
+
+    assert (
+        gate.achieved_despite_error(folder(word()), achieved=failing_reader, record=recorded.record),
+        recorded.errors,
+    ) == (
+        False,
+        [error],
+    )
+
+
+def test_control_no_transcript_asks_no_goal() -> None:
+    failing = Failing(achieved=True)
+    assert (
+        gate.achieved_despite_error(None, achieved=failing.achieved, record=list[BaseException]().append),
+        failing.asked,
+    ) == (False, [])
+
+
+def test_must_log_a_decision_as_its_moment_session_and_signal() -> None:
+    files, root, session, signal, at = FakeFiles(), folder(word()), word(), word(), moment()
+    gate.write_decision(root, session, signal, files=files, now=at, record=list[BaseException]().append)
+    line = gate.LOG_FIELD_JOIN.join((at.isoformat(), session, signal)) + text_lines.LINE_END
+    assert files.read_text(os.path.join(root, claude_temp.DECISIONS_LOG)) == line
+
+
+def test_must_append_each_decision_to_the_log() -> None:
+    files, root, session, at = FakeFiles(), folder(word()), word(), moment()
+    first, second = word(), word()
+    gate.write_decision(root, session, first, files=files, now=at, record=list[BaseException]().append)
+    gate.write_decision(root, session, second, files=files, now=at, record=list[BaseException]().append)
+    logged = gate.decision_line(at, session, first) + gate.decision_line(at, session, second)
+    assert files.read_text(os.path.join(root, claude_temp.DECISIONS_LOG)) == logged
+
+
+def test_must_record_a_decision_that_could_not_be_logged() -> None:
+    recorded = Recorded()
+    gate.write_decision(folder(word()), word(), word(), files=RefusingAppends(), now=moment(), record=recorded.record)
+    assert (len(recorded.errors), type(recorded.errors[0])) == (1, FileNotFoundError)
+
+
+def test_must_log_an_error_with_its_head_line_and_its_trace() -> None:
+    files, root, session, at, text = FakeFiles(), folder(word()), word(), moment(), word()
+    error = LookupError(text)
+    gate.write_error(root, session, error, files=files, now=at, record=list[BaseException]().append)
+    head = gate.LOG_FIELD_JOIN.join((at.isoformat(), session, LookupError.__name__ + gate.ERROR_JOIN + text))
+    trace = "".join(traceback.format_exception(error))
+    assert (
+        files.read_text(os.path.join(root, gate.ERRORS_LOG)) == head + text_lines.LINE_END + trace + text_lines.LINE_END
+    )
+
+
+def test_must_cut_a_logged_error_at_its_width() -> None:
+    files, root, session, at = FakeFiles(), folder(word()), word(), moment()
+    kept = generated.lowercase_token(gate.LOGGED_ERROR_WIDTH)
+    gate.write_error(
+        root, session, LookupError(kept + word()), files=files, now=at, record=list[BaseException]().append
+    )
+    head = gate.LOG_FIELD_JOIN.join((at.isoformat(), session, LookupError.__name__ + gate.ERROR_JOIN + kept))
+    assert files.read_text(os.path.join(root, gate.ERRORS_LOG)).startswith(head + text_lines.LINE_END)
+
+
+def test_must_record_an_error_that_could_not_be_logged() -> None:
+    recorded = Recorded()
+    gate.write_error(
+        folder(word()), word(), LookupError(word()), files=RefusingAppends(), now=moment(), record=recorded.record
+    )
+    assert (len(recorded.errors), type(recorded.errors[0])) == (1, FileNotFoundError)

@@ -1,0 +1,292 @@
+import os
+
+from harness.hooks import gate_cadence_check as gate
+from harness.hooks import transcript_scan
+from harness.shared import gates_checkout, git_args, python_args, workspace_names
+from harness.testing import generated
+from tests.hooks.cadence_bench import (
+    ASSIGN,
+    CLOSE_CALL,
+    DOT,
+    OPEN_CALL,
+    VARIABLE,
+    Bench,
+    call,
+    gate_path,
+    import_line,
+    launch,
+    listed,
+    powershell_command,
+    powershell_harness,
+    powershell_script,
+    python_command,
+    python_harness,
+    python_script,
+    single_quoted,
+    source,
+)
+from tests.words import folder, line, quoted, word
+
+COMMENT = "#"
+OPTION = "-"
+COLON = ":"
+SLASH = "/"
+PLUS = " + "
+PIPE = "|"
+
+
+def work() -> str:
+    return line(word(), word())
+
+
+def flag() -> str:
+    return OPTION + word()
+
+
+def started(*arguments: str) -> str:
+    return call(gate.SUBPROCESS + DOT + word(), *arguments)
+
+
+def environment_value(name: str) -> str:
+    return VARIABLE + word() + COLON + name
+
+
+def variable() -> str:
+    return VARIABLE + word()
+
+
+def harness_path(name: str) -> str:
+    return folder(word(), name)
+
+
+def executable() -> str:
+    return gate.SYS_EXECUTABLE
+
+
+def wrapper_reason(path: str, target: str) -> str:
+    return gate.GATE_PROTOCOL_HEAD + gate.WRAPPER_REASON.format(script=os.path.basename(path), target=target)
+
+
+def refusal(bench: Bench, command: str) -> str | None:
+    return gate.script_abuse(command, bench.workspace, cadence=bench.cadence)
+
+
+def test_must_refuse_a_wrapper_calling_a_gate_through_the_call_operator() -> None:
+    bench = Bench()
+    path = bench.script(powershell_script(), line(gate.CALL_OPERATOR, quoted(gate_path()), word()), work())
+    assert refusal(bench, powershell_command(path)) == wrapper_reason(path, workspace_names.GATE_PS1)
+
+
+def test_must_refuse_a_wrapper_calling_a_gate_held_in_a_variable() -> None:
+    bench = Bench()
+    name = variable()
+    path = bench.script(powershell_script(), name + ASSIGN + single_quoted(gate_path()), line(gate.CALL_OPERATOR, name))
+    assert refusal(bench, powershell_command(path)) == wrapper_reason(path, workspace_names.GATE_PS1)
+
+
+def test_must_refuse_a_wrapper_running_a_harness_with_the_shell() -> None:
+    bench = Bench()
+    harness = powershell_harness()
+    target = OPEN_CALL + line(word(), variable(), single_quoted(harness_path(harness))) + CLOSE_CALL
+    path = bench.script(powershell_script(), line(gate.CALL_OPERATOR, gate.PWSH, gate.FILE_OPTION, target))
+    assert refusal(bench, powershell_command(path)) == wrapper_reason(path, harness)
+
+
+def test_must_refuse_a_wrapper_running_a_harness_through_a_runner() -> None:
+    bench = Bench()
+    harness = python_harness()
+    path = bench.script(
+        powershell_script(), line(gate.CALL_OPERATOR, gate.PYTHON, single_quoted(harness_path(harness)))
+    )
+    assert refusal(bench, powershell_command(path)) == wrapper_reason(path, harness)
+
+
+def test_must_refuse_a_wrapper_assigning_a_harness_and_running_the_variable() -> None:
+    bench = Bench()
+    harness = python_harness()
+    name = variable()
+    assigned = name + ASSIGN + line(word(), variable(), single_quoted(harness_path(harness)))
+    path = bench.script(powershell_script(), assigned, line(gate.CALL_OPERATOR, gate.PYTHON, name))
+    assert refusal(bench, powershell_command(path)) == wrapper_reason(path, harness)
+
+
+def test_must_refuse_a_python_wrapper_launching_a_harness_from_an_argument_list() -> None:
+    bench = Bench()
+    harness = python_harness()
+    arguments = listed(executable(), call(word(), quoted(word()), quoted(harness)))
+    held = word()
+    path = bench.script(python_script(), held + ASSIGN + arguments, started(held))
+    assert refusal(bench, python_command(path)) == wrapper_reason(path, harness)
+
+
+def test_must_refuse_a_python_wrapper_run_with_interpreter_flags() -> None:
+    bench = Bench()
+    harness = python_harness()
+    path = bench.script(python_script(), launch(executable(), quoted(harness_path(harness))))
+    command = line(gate.PYTHON, flag(), quoted(path))
+    assert refusal(bench, command) == wrapper_reason(path, harness)
+
+
+def test_must_refuse_a_python_wrapper_running_a_harness_held_in_a_name() -> None:
+    bench = Bench()
+    harness = python_harness()
+    name = word()
+    assigned = name + ASSIGN + quoted(harness_path(harness))
+    path = bench.script(python_script(), assigned, launch(executable(), quoted(flag()), name))
+    assert refusal(bench, python_command(path)) == wrapper_reason(path, harness)
+
+
+def test_must_refuse_a_wrapper_even_when_the_setting_lists_it_as_data() -> None:
+    bench = Bench()
+    path = bench.data_script(powershell_script(), line(gate.CALL_OPERATOR, single_quoted(gate_path())))
+    assert refusal(bench, powershell_command(path)) == wrapper_reason(path, workspace_names.GATE_PS1)
+
+
+def test_control_a_script_reading_a_gate_as_data_runs_no_gate() -> None:
+    bench = Bench()
+    read = line(git_args.GIT, word(), quoted(word() + SLASH + workspace_names.GATE_PS1), PIPE, word(), variable())
+    path = bench.script(powershell_script(), read)
+    assert refusal(bench, powershell_command(path)) is None
+
+
+def test_control_a_script_building_a_gate_command_as_data_runs_no_gate() -> None:
+    bench = Bench()
+    held = word() + ASSIGN + quoted(line(gate.PWSH, gate.FILE_OPTION, gate_path()))
+    git = started(listed(quoted(git_args.GIT), quoted(word())))
+    path = bench.script(python_script(), import_line(gate.SUBPROCESS), held, git)
+    assert refusal(bench, python_command(path)) is None
+
+
+def test_control_a_git_run_over_harness_names_runs_no_harness() -> None:
+    bench = Bench()
+    names = word()
+    held = names + ASSIGN + listed(quoted(python_harness()), quoted(workspace_names.GATE_PS1))
+    git = started(listed(quoted(git_args.GIT), quoted(word())) + PLUS + names)
+    path = bench.script(python_script(), import_line(gate.SUBPROCESS), held, git)
+    assert refusal(bench, python_command(path)) is None
+
+
+def test_control_compiling_a_harness_runs_nothing() -> None:
+    bench = Bench()
+    compiler = generated.one_of((gate.PY_COMPILE, gate.COMPILEALL))
+    compiled = launch(executable(), quoted(python_args.MODULE_OPTION), quoted(compiler), quoted(python_harness()))
+    path = bench.script(python_script(), compiled)
+    assert refusal(bench, python_command(path)) is None
+
+
+def test_must_refuse_a_python_wrapper_launching_a_harness_on_a_line_of_its_own() -> None:
+    bench = Bench()
+    harness = python_harness()
+    path = bench.script(python_script(), started(listed(executable(), quoted(harness))))
+    assert refusal(bench, python_command(path)) == wrapper_reason(path, harness)
+
+
+def test_control_a_script_naming_a_harness_as_data_runs_no_harness() -> None:
+    bench = Bench()
+    evidence = variable()
+    held = evidence + ASSIGN + single_quoted(line(harness_path(powershell_harness()), word()))
+    run = line(gate.CALL_OPERATOR, gate.PYTHON, variable(), word(), variable() + word(), evidence)
+    path = bench.script(powershell_script(), held, run)
+    assert refusal(bench, powershell_command(path)) is None
+
+
+def test_must_find_the_library_loaded_through_its_variable() -> None:
+    name = variable()
+    code = source(name + ASSIGN + environment_value(gates_checkout.GATE_LIBRARY), line(DOT, name))
+    assert gate.loads_gate_library(code)
+
+
+def test_must_find_the_library_dot_sourced_by_its_file_name() -> None:
+    loaded = line(
+        DOT, OPEN_CALL + line(word(), variable(), single_quoted(folder(word(), gate.GATE_LIBRARY_FILE))) + CLOSE_CALL
+    )
+    assert gate.loads_gate_library(source(loaded, work()))
+
+
+def test_must_find_the_library_imported_as_a_module() -> None:
+    assert gate.loads_gate_library(line(gate.IMPORT_MODULE, folder(word(), gate.GATE_LIBRARY_FILE)))
+
+
+def test_control_a_script_only_setting_the_library_variable_loads_nothing() -> None:
+    setting = environment_value(gates_checkout.GATE_LIBRARY) + ASSIGN + folder(word(), gate.GATE_LIBRARY_FILE)
+    assert not gate.loads_gate_library(source(setting, work()))
+
+
+def test_control_a_variable_unrelated_to_the_library_loads_nothing() -> None:
+    held, other = variable(), variable()
+    code = source(held + ASSIGN + environment_value(gates_checkout.GATE_LIBRARY), line(DOT, other))
+    assert not gate.loads_gate_library(code)
+
+
+def test_must_judge_a_script_that_loads_the_library_a_gate() -> None:
+    code = line(gate.IMPORT_MODULE, folder(word(), gate.GATE_LIBRARY_FILE))
+    assert gate.script_judgment(powershell_script(), code, data=False) == (False, code, True)
+
+
+def test_must_judge_a_script_running_a_gate_step_a_gate() -> None:
+    code = line(gate.CALL_OPERATOR, generated.one_of(gate.CATALOG_SCRIPTS))
+    assert gate.script_judgment(powershell_script(), code, data=False)[-1]
+
+
+def test_must_judge_a_script_running_steps_through_a_variable_a_gate() -> None:
+    code = line(
+        generated.one_of((transcript_scan.DOTNET, line(transcript_scan.NPM, transcript_scan.RUN_WORD))), variable()
+    )
+    assert gate.script_judgment(powershell_script(), code, data=False)[-1]
+
+
+def test_must_judge_a_script_named_for_a_gate_a_gate() -> None:
+    assert gate.script_judgment(folder(word(), workspace_names.GATE_PS1), work(), data=False)[-1]
+
+
+def test_control_a_script_doing_only_work_is_no_gate() -> None:
+    assert not gate.script_judgment(powershell_script(), source(work(), work()), data=False)[-1]
+
+
+def test_control_a_gate_step_named_only_in_comments_makes_no_gate() -> None:
+    step = generated.one_of(gate.CATALOG_SCRIPTS)
+    commented = source(line(COMMENT, step), gate.COMMENT_BLOCK_OPEN + step + gate.COMMENT_BLOCK_CLOSE, work())
+    assert not gate.script_judgment(powershell_script(), commented, data=False)[-1]
+
+
+def test_must_judge_a_gate_step_in_code_beside_the_same_step_in_a_comment_a_gate() -> None:
+    step = generated.one_of(gate.CATALOG_SCRIPTS)
+    assert gate.script_judgment(powershell_script(), source(line(COMMENT, step), line(word(), step)), data=False)[-1]
+
+
+def test_control_a_script_listed_as_data_is_exempt_whatever_steps_it_names() -> None:
+    code = line(word(), generated.one_of(gate.CATALOG_SCRIPTS))
+    assert gate.script_judgment(powershell_script(), code, data=True) == (True, code, False)
+
+
+def test_must_take_a_script_the_setting_lists_out_of_the_gate() -> None:
+    bench = Bench()
+    path = bench.data_script(powershell_script(), line(gate.CALL_OPERATOR, generated.one_of(gate.CATALOG_SCRIPTS)))
+    assert gate.classify(powershell_command(path), cadence=bench.cadence) is None
+
+
+def test_control_the_same_script_unlisted_is_a_gate() -> None:
+    bench = Bench()
+    _, path = bench.workspace_script(
+        powershell_script(), line(gate.CALL_OPERATOR, generated.one_of(gate.CATALOG_SCRIPTS))
+    )
+    assert gate.classify(powershell_command(path), cadence=bench.cadence) == gate.SCRIPT
+
+
+def test_must_judge_a_skill_call_by_the_script_its_action_maps_to() -> None:
+    bench = Bench()
+    relative, _ = bench.workspace_script(
+        powershell_script(), line(gate.CALL_OPERATOR, generated.one_of(gate.CATALOG_SCRIPTS))
+    )
+    action = word()
+    bootstrap = bench.skill_bootstrap(action, relative)
+    assert gate.classify(python_command(bootstrap, action), cadence=bench.cadence) == gate.SCRIPT
+
+
+def test_control_a_skill_call_naming_an_unmapped_action_is_judged_as_itself() -> None:
+    bench = Bench()
+    relative, _ = bench.workspace_script(
+        powershell_script(), line(gate.CALL_OPERATOR, generated.one_of(gate.CATALOG_SCRIPTS))
+    )
+    bootstrap = bench.skill_bootstrap(word(), relative)
+    assert gate.classify(python_command(bootstrap, word()), cadence=bench.cadence) is None

@@ -1,0 +1,29 @@
+flowchart TD
+  CMD[pwsh -File Repo\gate.ps1] --> CAD{gate-cadence hook}
+  CAD -- deny or ask --> REFUSED[Tool result: Blocked / permission prompt]
+  CAD -- defer --> INIT[Initialize-GateState]
+  INIT --> CLEAN{Uncommitted changes?}
+  CLEAN -- no --> NOTRUN[GATE: NOT RUN]
+  CLEAN -- yes --> SLOT{Gate slot free?<br/>gate state root\gate-slot.lock}
+  SLOT -- held --> FAILSLOT[GATE: FAILED naming the holder]
+  SLOT -- free --> HOLD[Hold the slot for the gate's life<br/>write gate-slot.json]
+  HOLD --> FF[Fast-forward a behind checkout]
+  FF --> REC[Record RUNNING: fingerprint of every input<br/>Repo.MACHINE.last.json]
+  REC --> INPUTS{Every step declares its inputs?}
+  INPUTS -- no --> FAIL0[GATE: FAILED at the first line]
+  INPUTS -- yes --> S1[Current with origin]
+  S1 --> S2[Dependency order]
+  S2 --> FAST[Fail-fast tier: every cheap check, never carried,<br/>each to its end]
+  FAST --> TIER{A fast step failed?}
+  TIER -- yes --> UNREACHED[Every other step NOT REACHED<br/>naming the fail-fast tier]
+  UNREACHED --> DONE
+  TIER -- no --> S3[Code-style catalog<br/>only the files changed since its PASS]
+  S3 --> S4[Comment catalog]
+  S4 --> STEPS[Full tier in CI order, each to its end<br/>a step owed when its inputs changed, it last failed<br/>or never passed, else CARRIED; NOT REACHED when<br/>a prerequisite failed; Sonar every time]
+  STEPS --> DONE[Complete-Gate: Get-GateDrift, Revoke-StepVerdict]
+  DONE --> V{Verdict}
+  V -- inputs moved during the run --> DRIFTED[DRIFTED]
+  V -- no failure --> PASSED[PASSED]
+  V -- a failure --> FAILED[FAILED]
+  DRIFTED & PASSED & FAILED --> WRITE[Final record written, slot released]
+  WRITE --> STATUS[gate_status.py reads it now:<br/>GREEN-CURRENT, CURRENT-IMPLICIT, GREEN-STALE, GREEN-STALE-AUDIT,<br/>RED, DRIFTED, RUNNING, NEVER-GATED]

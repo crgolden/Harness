@@ -1,0 +1,59 @@
+import re
+
+WORD_SEPARATOR = " "
+COMMIT = "commit"
+PUSH = "push"
+CHECK = "check"
+IN = "in"
+CHECK_IN = CHECK + WORD_SEPARATOR + IN
+MERGE = "merge"
+LAND = "land"
+LANDING_VERBS = (COMMIT, PUSH, CHECK_IN, MERGE, LAND)
+COMPOUND_MARK = "-"
+NOT_LANDING_NOUNS = ("notification", "page")
+NOT_A_LANDING = (
+    r"(?![\s"
+    + re.escape(COMPOUND_MARK)
+    + r"]*(?:"
+    + "|".join(re.escape(noun) for noun in NOT_LANDING_NOUNS)
+    + r")s?\b)"
+)
+PHRASAL_OBJECTS = ("it", "them", "this", "that", "these", "those", "everything")
+PHRASAL_OBJECT = r"(?:\s+(?:" + "|".join(PHRASAL_OBJECTS) + r")\s+|[- ]?)"
+SILENT_E = "e"
+PRESENT = "s"
+PRESENT_E = "es"
+PAST = "ed"
+PROGRESSIVE = "ing"
+ENDINGS = (PRESENT, PRESENT_E, PAST, PROGRESSIVE)
+SILENT_E_ENDINGS = (SILENT_E, PRESENT_E, PAST, PROGRESSIVE)
+
+
+def phrase(head: str, rest: list[str]) -> str:
+    if not rest:
+        return head
+    return head + PHRASAL_OBJECT + PHRASAL_OBJECT.join(re.escape(word) for word in rest)
+
+
+def base(verb: str) -> str:
+    words = verb.split(WORD_SEPARATOR)
+    return phrase(re.escape(words[0]), words[1:])
+
+
+def inflected(verb: str) -> str:
+    words = verb.split(WORD_SEPARATOR)
+    head = words[0]
+    if head.endswith(SILENT_E):
+        head = re.escape(head.removesuffix(SILENT_E)) + "(?:" + "|".join(SILENT_E_ENDINGS) + ")"
+    else:
+        head = re.escape(head) + "(?:" + re.escape(head[-1]) + ")?(?:" + "|".join(ENDINGS) + ")?"
+    return phrase(head, words[1:])
+
+
+LANDING_ALTERNATION = "|".join(base(verb) for verb in LANDING_VERBS)
+RE_LANDING_VERB = re.compile(
+    r"\b(?:" + LANDING_ALTERNATION + r")\b(?!" + re.escape(COMPOUND_MARK) + ")" + NOT_A_LANDING, re.IGNORECASE
+)
+RE_LANDING_WORD = re.compile(
+    r"\b(?:" + "|".join(inflected(verb) for verb in LANDING_VERBS) + r")\b" + NOT_A_LANDING, re.IGNORECASE
+)

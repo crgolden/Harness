@@ -1,0 +1,74 @@
+{doctype}<title>Hook Gate Watch</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.1.11/dist/index.global.js" integrity="sha384-XXN6/S6yXj8EpXnBTw3JGR9ZM+hixGxFCLYn0FHtg9cWh0ziKmAgTPEhecbCDOmj" crossorigin="anonymous"></script>
+<style type="text/tailwindcss">
+@theme {
+  --color-bg: light-dark(#f7f6f2, #15171a);
+  --color-surface: light-dark(#fffefb, #1d2024);
+  --color-fg: light-dark(#1d1c18, #ebe9e2);
+  --color-muted: light-dark(#5d5a52, #a9a69c);
+  --color-line: light-dark(#d9d6cc, #353a40);
+  --color-accent: light-dark(#2a5d8f, #7fb2e6);
+  --color-good: light-dark(#0ca30c, #3fc43f);
+  --color-warning: light-dark(#b57a00, #e0a52b);
+  --color-serious: light-dark(#c84c1f, #f0794d);
+  --color-critical: light-dark(#b3261e, #f06b63);
+  --color-info: light-dark(#2a5d8f, #7fb2e6);
+  --font-body: "Source Sans 3", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", Consolas, monospace;
+}
+@layer base {
+  html { color-scheme: light dark; }
+  html[data-theme=dark] { color-scheme: dark; }
+  html[data-theme=light] { color-scheme: light; }
+  body { background: var(--color-bg); color: var(--color-fg); font: 15px/1.45 var(--font-body); }
+  h1, h2, h3 { margin: 0; text-wrap: balance; line-height: 1.2; font-weight: 700; }
+  h1 { font-size: 1.7rem; }
+  h2 { font-size: 1.25rem; }
+  h3 { font-size: 1.05rem; }
+  table { border-collapse: collapse; width: 100%; font-size: .9rem; }
+  th, td { text-align: left; vertical-align: top; padding: 6px 8px; border-bottom: 1px solid var(--color-line); }
+  th { color: var(--color-muted); font-weight: 600; }
+  a { color: var(--color-accent); text-decoration: underline; }
+  ul { list-style: disc; padding-left: 1.25rem; }
+  code { font-family: var(--font-mono); font-size: .86em; }
+}
+</style>
+{body_open}
+<div class="pt-5 pb-12 pl-[max(16px,env(safe-area-inset-left,0px))] pr-[max(16px,env(safe-area-inset-right,0px))]">
+<main class="max-w-[1180px] mx-auto grid gap-7">
+  <header>
+    <div class="text-muted uppercase tracking-[.06em] text-[.78rem]">Hooks and gates</div>
+    <h1>Hook Gate Watch</h1>
+    <p class="text-muted">Machine {machine}. Generated {generated} from the session registry, transcript tails, the Stop hook's logs, the work-product declarations, the gate records and the gate slot.</p>
+  </header>
+  <section>
+    <div class="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-3">{tiles}</div>
+  </section>
+  <section>
+    <h2>Sessions</h2>
+    <p class="text-muted">Sorted with this machine's sessions first, worst state first. The chip says which hook or gate holds the session right now; the detail quotes the hook's own reason.</p>
+    <div class="grid gap-3.5 grid-cols-[repeat(auto-fit,minmax(340px,1fr))]">{cards}</div>
+  </section>
+  <section>
+    <h2>Machine state</h2>
+    <p><strong>Gate slot:</strong> {slot}</p>
+    <div class="overflow-x-auto max-w-full"><table><thead><tr><th>Repo</th><th>Record verdict</th><th>When / progress</th><th>Session</th><th>Not passed</th></tr></thead><tbody>{gate_rows}</tbody></table></div>
+    <p class="text-muted">Record verdicts are read as written; whether a PASSED record still describes the tree is <code>gate_status.py</code>'s answer.</p>
+    <p><strong>Quarantine records:</strong></p><ul>{quarantine}</ul>
+  </section>
+  <section>
+    <h2>The map</h2>
+    <p class="text-muted">Three flowcharts, read from this skill's diagrams folder: a message through every
+    hook and gate, the Stop hook's decision, and a gate run.</p>
+    {diagrams}
+  </section>
+  <section>
+    <h2>Every hook</h2>
+    {hooks}
+  </section>
+  <footer class="text-muted text-[.85rem]">Reads: {registry}; {projects}; {stop_state}; %TEMP%\claude\work-products; the gate records under {slot_dir}\records; {slot_dir}; {quarantine_dir}.</footer>
+</main>
+</div>
+{mermaid}
+{body_close}

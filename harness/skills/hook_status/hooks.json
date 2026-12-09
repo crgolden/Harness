@@ -1,0 +1,274 @@
+[
+  {
+    "event": "SessionStart",
+    "tools": "startup, resume, clear, compact",
+    "module": "`launch_session_start.py` -> `session_start_io.py`",
+    "judges": "Fast-forwards this Harness checkout on its default branch, puts the Stop-hook rules card, the artifact-usage skill and the board URL in context, links every skill under this checkout's `skills` folder into `<workspace>\\.claude\\skills` (never `~/.claude/skills`, whose leftovers it only reports), secures the Claude temp root's ACL, and on Windows Server 2019 keeps the console usable",
+    "decisions": "context only; it cannot block",
+    "harness": "`test_session_start.py`, `test_session_start_gather.py`"
+  },
+  {
+    "event": "PreToolUse",
+    "tools": "every tool",
+    "module": "`launch_dispatcher.py` -> `invoke_hook_dispatcher.py`",
+    "judges": "Runs every gate below for the tool in one process, each on its own thread, and waits for all of them; a gate that cannot load, raises, exits or returns no verdict denies the call, reply tools excepted; halts a quarantined session; ejects a session that changes the gate that judges it",
+    "decisions": "deny > ask > allow > defer; `continue: false` on an eject",
+    "harness": "`test_hook_dispatcher_adapters.py`, `test_hook_dispatcher_runs.py`, `test_hook_dispatcher_responses.py`"
+  },
+  {
+    "event": "PreToolUse",
+    "tools": "every tool",
+    "module": "`peer_message_check.py`",
+    "judges": "A peer's question or machine handover with no `SendMessage` back: every tool but `SendMessage`, `ListAgents` and `ToolSearch` waits for the reply",
+    "decisions": "deny, defer",
+    "harness": "`test_peer_message_check.py`"
+  },
+  {
+    "event": "UserPromptSubmit",
+    "tools": "every prompt",
+    "module": "`launch_prompt.py` -> `entries/prompt_hook.py` -> `prompt_check.py`",
+    "judges": "A `/goal` or `GOAL:` prompt from a session not registered on the coordination board (the coordination skill) is held back while `HARNESS_BOARD_URL` names a board; every other prompt passes",
+    "decisions": "block, pass",
+    "harness": "`test_prompt_check.py`"
+  },
+  {
+    "event": "PreToolUse",
+    "tools": "every tool",
+    "module": "`goal_check.py`",
+    "judges": "No tool runs until the operator pinned a goal (`/goal`, else a `GOAL:` line before their third message); the reply tools, `AskUserQuestion` and the coordination-board registration calls stay open so the session can register and ask for one. Then a SessionStart output saved to a file is read before any other call, and only the parking-lot setup calls run until the page URL is recorded",
+    "decisions": "deny, defer",
+    "harness": "`tests/hooks/test_goal_check.py`"
+  },
+  {
+    "event": "PreToolUse",
+    "tools": "Edit, Write, NotebookEdit, PowerShell",
+    "module": "`main_checkout_check.py`",
+    "judges": "No file-tool write anywhere in the shared checkout on `main` (every change to it goes in the session's worktree), and no shell command or `pwsh -File` script naming a path there in a writing git verb, file cmdlet or redirection (a path held only in a variable is not seen); none that changes the `hooks` block of `settings.json` (that one also ejects); none to a quarantine record, the Stop hook's state or the transcript index (all three also eject)",
+    "decisions": "deny, defer",
+    "harness": "`test_main_checkout_gate.py`"
+  },
+  {
+    "event": "PreToolUse",
+    "tools": "PowerShell",
+    "module": "`shell_command_rules.py`",
+    "judges": "The command's shape: a git write (committing, pushing), cd-chaining, `Push-Location`, a shell operator, a flag before `pwsh -File`, inline interpreter code, a command naming the Stop hook's `claude-stopgate` state are denied; a bare allow-listed prefix or a read-only git subcommand is allowed with no prompt",
+    "decisions": "deny, allow, defer",
+    "harness": "`test_shell_command_rules.py`, `test_shell_command_scripts.py`, `test_shell_command_worktrees.py`, `test_stash_rule.py`"
+  },
+  {
+    "event": "PreToolUse",
+    "tools": "PowerShell, Read, Grep, Glob",
+    "module": "`gate_cadence_check.py`",
+    "judges": "The gate protocol: a gate step outside a gate, a scratch gate beside a checked-in one, a gate with an open work-product item, a narrowed run with no declared delta, a gate beside a live one or a held slot, a re-run with nothing changed, a wrapper or wait script, a status poll repeated with nothing changed, a third measuring call in a row while the session's own background run goes, a gate that does not restate the goal (the full list: `PRETOOLUSE-HOOK.md`, the gate-cadence section)",
+    "decisions": "deny, ask, defer",
+    "harness": "`test_cadence_*.py`, `test_transcript_scan_*.py`"
+  },
+  {
+    "event": "PreToolUse",
+    "tools": "Edit, Write",
+    "module": "`agents_doc_check.py`",
+    "judges": "The first edit in a workspace repo waits until the session has read that repo's agent guide (`HARNESS_REPO_GUIDE`) end to end",
+    "decisions": "deny, defer",
+    "harness": "`test_agents_doc_gate.py`"
+  },
+  {
+    "event": "PreToolUse",
+    "tools": "Edit, Write",
+    "module": "`doc_state_check.py`",
+    "judges": "A markdown edit writing operational state into a permanent doc: a shouted status beside a date, a present-state heading, a pasted header, the writer's own git or deploy state; any edit of a work-product declaration",
+    "decisions": "deny, defer",
+    "harness": "`test_doc_state_check.py`"
+  },
+  {
+    "event": "PreToolUse",
+    "tools": "Read, Grep, Glob",
+    "module": "`read_scope_check.py`",
+    "judges": "A file-tool read no allow rule reaches, which would freeze the session on an approval prompt: a temp path that neither a settings.json `Read(...)` allow rule nor Claude Code's scratch root reaches",
+    "decisions": "deny, defer",
+    "harness": "`test_read_scope_gate.py`"
+  },
+  {
+    "event": "PreToolUse",
+    "tools": "claude-artifacts db and publish tools, Edit, Write",
+    "module": "`artifact_check.py`",
+    "judges": "Every agent write to a parking-lot page keeps the page's shape and never answers a question; data goes inline; the page is published as rendered and never deleted",
+    "decisions": "deny, defer",
+    "harness": "`test_artifact_question_rules.py`, `test_artifact_entry_rules.py`, `test_artifact_page_recognition.py`, `test_artifact_transcript_reads.py`, `test_artifact_evaluate.py`"
+  },
+  {
+    "event": "PreToolUse",
+    "tools": "Read, Edit, Write, NotebookEdit, Grep, Glob",
+    "module": "`short_path_check.py`",
+    "judges": "A file-tool path in its 8.3 short spelling (`C:\\PROGRA~1\\...`), which no allow rule matches; the reason names the long spelling",
+    "decisions": "deny, defer",
+    "harness": "`test_short_path_check.py`"
+  },
+  {
+    "event": "PreToolUse",
+    "tools": "every tool",
+    "module": "deferral_check.py",
+    "judges": "Text written since the last tool call that puts work off or ends on a question while a declared item waits on nothing that can be shown.",
+    "decisions": "deny, defer",
+    "harness": "test_deferral.py, test_deferral_check.py"
+  },
+  {
+    "event": "PreToolUse",
+    "tools": "every tool",
+    "module": "answer_owed.py",
+    "judges": "An operator message that asks something and directs no work, with no Stop since it: every call, a read included, is refused until a Stop ends a reply that answered it, since words in a reply that also calls a tool (text, or a narration) never count; a message sent mid-turn that asks nothing holds every call until words the operator sees (text, or a narration) follow it, judged only once the calling tool_use is on disk and otherwise let through after a short re-read.",
+    "decisions": "deny, defer",
+    "harness": "test_answer_owed.py"
+  },
+  {
+    "event": "PreToolUse",
+    "tools": "every tool",
+    "module": "rejection_hold.py",
+    "judges": "A tool call the operator rejected without a word: that same call (its tool and input) is refused until the operator writes anything at all; every other call runs, and feedback typed with the rejection holds nothing.",
+    "decisions": "deny, defer",
+    "harness": "test_rejection_hold.py"
+  },
+  {
+    "event": "PreToolUse",
+    "tools": "PowerShell, Monitor",
+    "module": "invoke_command_writes.py",
+    "judges": "Before a repo-changing command (git apply, checkout, merge, stash, npm ci and the like) runs, its target checkout's dirty files are hashed, so its result can be diffed against them; nothing is judged.",
+    "decisions": "defer",
+    "harness": "test_command_writes.py"
+  },
+  {
+    "event": "PreToolUse",
+    "tools": "every tool",
+    "module": "card_owed_check.py",
+    "judges": "Whether the page shows the truth before the work goes on: a card that does not show the record's verdict or this session's running gate, a card showing a gate running when none is, a card reading ready while its repo is edited, a card the page does not hold, a waiting session not yet told, a red gate with no item to fix it. While one is owed only the calls that discharge it run. A full gate launch waits for a published card showing it starting, and a Write or Edit into a checkout whose card reads ready waits for a not-ready one.",
+    "decisions": "deny, defer",
+    "harness": "test_card_owed.py, test_card_owed_check.py"
+  },
+  {
+    "event": "PreToolUse",
+    "tools": "Edit, Write, NotebookEdit",
+    "module": "`protected_path_check.py`",
+    "judges": "The master session's file-tool write to any path Claude Code protects (its protected folders, such as `.claude`, `.git`, `.vscode` and `.config\\git`, and protected files, such as `.npmrc`, `.mcp.json` and a worktree's `.git`), which Claude Code asks approval for whatever `settings.json` allows and nobody answers for the master, except Claude's own worktrees and the session's own project memory markdown; the reason names the allowed route",
+    "decisions": "deny, defer",
+    "harness": "`test_protected_path_gate.py`"
+  },
+  {
+    "event": "PreToolUse",
+    "tools": "SendMessage, claude-artifacts db_write, PushNotification",
+    "module": "`session_name_check.py`",
+    "judges": "A message, a board or page write, or a push that names a session by its `<workspace>-*` name instead of its session id",
+    "decisions": "deny, defer",
+    "harness": "`test_session_name_gate.py`"
+  },
+  {
+    "event": "PreToolUse",
+    "tools": "PushNotification",
+    "module": "`push_check.py`",
+    "judges": "A push that asks the operator nothing new: a status, a running gate, an idle cycle, a question id an earlier push already named, or an earlier push's text repeated",
+    "decisions": "deny, defer",
+    "harness": "`test_push_check.py`"
+  },
+  {
+    "event": "PostToolUse",
+    "tools": "Edit, Write",
+    "module": "`invoke_comment_reminder.py`",
+    "judges": "An edit that adds a comment line gets the comment-policy reminder as context",
+    "decisions": "context only",
+    "harness": "`test_comment_reminder.py`"
+  },
+  {
+    "event": "PostToolUse",
+    "tools": "Edit, Write",
+    "module": "`invoke_doc_prose_reminder.py`",
+    "judges": "An edit that adds prose to a permanent markdown doc gets the no-anecdote reminder as context",
+    "decisions": "context only",
+    "harness": "`test_doc_prose_reminder.py`"
+  },
+  {
+    "event": "PostToolUse",
+    "tools": "all",
+    "module": "`invoke_page_read_reminder.py`",
+    "judges": "An open item still pending on a question the page shows answered is named on the next tool result, once per operator message; no read of the page is ever owed",
+    "decisions": "context only",
+    "harness": "`test_page_read_reminder.py`"
+  },
+  {
+    "event": "PostToolUse",
+    "tools": "all",
+    "module": "`invoke_deferred_refusal_reminder.py`",
+    "judges": "A Stop-hook refusal that `/goal` decided over comes back on the first tool result after that stop, once, unless the operator has written since",
+    "decisions": "context only",
+    "harness": "`test_stop_goal_achieved.py`"
+  },
+  {
+    "event": "PostToolUse",
+    "tools": "all",
+    "module": "`gate_turn.py`",
+    "judges": "A session in this account's gate queue whose turn is open (no live process holds the gate slot and no live entry ahead of it is within the head expiry) is told once per slot transition to launch its gate; the same module's handover check makes `card_owed_check.py` refuse every tool but a SendMessage while this session's gate stopped holding the slot and the queue's head was never told, and `stop_check.py` refuses every hand-off but the grant and `REFUSING:` while this session's turn is open",
+    "decisions": "context only",
+    "harness": "`test_gate_turn.py`, `test_card_owed_check.py`, `test_stop_gate_turn.py`"
+  },
+  {
+    "event": "PostToolUse",
+    "tools": "PowerShell, Monitor",
+    "module": "invoke_command_writes.py",
+    "judges": "Once a repo-changing command's result lands, every file it left dirty with bytes it did not hold before is recorded as the session's write in that checkout.",
+    "decisions": "nothing; records the write set",
+    "harness": "test_command_writes.py"
+  },
+  {
+    "event": "PostToolUse",
+    "tools": "Edit, Write, NotebookEdit",
+    "module": "invoke_write_record.py",
+    "judges": "Records each file this session writes in its write record as the write lands, so a card counts the session's files without reading the transcript.",
+    "decisions": "context only",
+    "harness": "test_write_record.py"
+  },
+  {
+    "event": "PostToolUse",
+    "tools": "claude-artifacts db_write, SendMessage",
+    "module": "invoke_card_publish_record.py",
+    "judges": "Stamps a commit card published when the page write's result says it committed, and a waiting session told when a message to it was delivered.",
+    "decisions": "context only",
+    "harness": "test_card_publish_record.py"
+  },
+  {
+    "event": "MessageDisplay",
+    "tools": "every batch of assistant text as it streams",
+    "module": "`message_display_check.py`",
+    "judges": "A displayed line naming a parked question (`q31`) that no read of the page since the operator's newest message shows open is shown marked as unverified, before the operator reads it; nothing refuses the line or owes a read. Reads only the transcript back to the operator's newest message, within the event's 10 s budget",
+    "decisions": "the line marked on screen (display only: the transcript and what Claude sees keep the original); any failure shows the original",
+    "harness": "`test_message_display_gate.py`"
+  },
+  {
+    "event": "Stop",
+    "tools": "every turn end",
+    "module": "`launch_stop.py` -> `entries/stop_hook.py` -> `stop_check.py`",
+    "judges": "Blocks the end of the turn unless a signal earns it and no veto refuses it (the chart below)",
+    "decisions": "block, allow, `continue: false` (an eject, or an earned wait under `/goal`); under `/goal` a refusal is a `systemMessage` only, since `/goal` decides that stop",
+    "harness": "`test_stop_hook_*.py`, `test_stop_decide_*.py`"
+  },
+  {
+    "event": "PreToolUse",
+    "tools": "every tool, in the alert-triage account's settings only",
+    "module": "`entries/triage_hook.py` -> `triage_check.py`",
+    "judges": "Every call of the unattended triage agent: the shell rules' denials, then an allow tail of its own over the paths its config names; anything it does not allow is denied, never deferred, since a deferred call in Claude Code's read-only set still runs under `dontAsk`",
+    "decisions": "deny, allow",
+    "harness": "`test_triage_check.py`"
+  },
+  {
+    "event": "Stop",
+    "tools": "every turn end, in the alert-triage account's settings only",
+    "module": "`entries/triage_stop_hook.py` -> `triage_stop_check.py`",
+    "judges": "The triage agent's session ends only once it has made its StructuredOutput call, read through the cached transcript fold, blocking a bounded number of times so the runner's wall-clock limit always holds",
+    "decisions": "block, allow",
+    "harness": "`test_triage_stop_check.py`"
+  },
+  {
+    "event": "Stop",
+    "tools": "while `/goal` is active",
+    "module": "Claude Code's `/goal` hook",
+    "judges": "Judges whether the goal's condition is met and blocks the stop otherwise",
+    "decisions": "block, allow",
+    "harness": "none (platform)"
+  }
+]

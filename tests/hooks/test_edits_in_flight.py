@@ -1,0 +1,114 @@
+from datetime import UTC, datetime
+
+from harness.hooks import gate_cadence_check as gate
+from harness.shared import workspace_names
+from harness.testing import generated
+from tests.hooks.cadence_bench import Bench, python_command
+from tests.words import folder, line, word
+
+
+def audit_command() -> str:
+    return python_command(folder(word(), gate.SESSION_AUDIT_SCRIPT + workspace_names.PYTHON_SUFFIX), word())
+
+
+def editing(bench: Bench, repo: str, *items: str) -> str:
+    transcript = bench.transcript()
+    bench.editing[bench.sessions[transcript]] = {repo: list(items)}
+    return transcript
+
+
+def a_moment() -> datetime:
+    return datetime.fromtimestamp(generated.number(), UTC)
+
+
+def test_must_block_a_session_audit_while_an_item_is_being_edited() -> None:
+    bench = Bench()
+    repo, item = generated.repo_name(), word()
+    transcript = editing(bench, repo, item)
+    assert gate.audit_in_flight(
+        audit_command(), transcript, cadence=bench.cadence
+    ) == gate.GATE_PROTOCOL_HEAD + gate.AUDIT_IN_FLIGHT_REASON.format(
+        items=gate.AUDIT_ITEM.format(repo=repo, item=item)
+    )
+
+
+def test_must_name_every_item_being_edited_in_the_order_declared() -> None:
+    bench = Bench()
+    repo, first, second = generated.repo_name(), word(), word()
+    transcript = editing(bench, repo, first, second)
+    named = gate.PROBLEM_SEPARATOR.join(
+        (gate.AUDIT_ITEM.format(repo=repo, item=first), gate.AUDIT_ITEM.format(repo=repo, item=second))
+    )
+    assert gate.audit_in_flight(
+        audit_command(), transcript, cadence=bench.cadence
+    ) == gate.GATE_PROTOCOL_HEAD + gate.AUDIT_IN_FLIGHT_REASON.format(items=named)
+
+
+def test_must_cut_an_item_to_its_width() -> None:
+    bench = Bench()
+    repo, item = generated.repo_name(), word() * gate.AUDIT_ITEM_WIDTH
+    transcript = editing(bench, repo, item)
+    assert gate.audit_in_flight(
+        audit_command(), transcript, cadence=bench.cadence
+    ) == gate.GATE_PROTOCOL_HEAD + gate.AUDIT_IN_FLIGHT_REASON.format(
+        items=gate.AUDIT_ITEM.format(repo=repo, item=item[: gate.AUDIT_ITEM_WIDTH])
+    )
+
+
+def test_control_a_session_audit_of_finished_work_runs() -> None:
+    bench = Bench()
+    assert gate.audit_in_flight(audit_command(), bench.transcript(), cadence=bench.cadence) is None
+
+
+def test_must_let_the_audit_run_once_the_operator_asked_for_one() -> None:
+    bench = Bench()
+    transcript = editing(bench, generated.repo_name(), word())
+    bench.said.append(line(word(), gate.AUDIT_WORD.upper(), word()))
+    assert gate.audit_in_flight(audit_command(), transcript, cadence=bench.cadence) is None
+
+
+def test_control_an_operator_message_naming_no_audit_lets_nothing_run() -> None:
+    bench = Bench()
+    transcript = editing(bench, generated.repo_name(), word())
+    bench.said.append(line(word(), word()))
+    assert gate.audit_in_flight(audit_command(), transcript, cadence=bench.cadence) is not None
+
+
+def test_must_read_the_operators_words_since_the_declarations_last_change_without_goals() -> None:
+    bench = Bench()
+    transcript = editing(bench, generated.repo_name(), word())
+    session = bench.sessions[transcript]
+    earlier = a_moment()
+    later = datetime.fromtimestamp(earlier.timestamp() + generated.number(), UTC)
+    bench.declare(session, generated.repo_name(), word(), earlier.isoformat())
+    bench.declare(session, generated.repo_name(), word(), later.isoformat())
+    gate.audit_in_flight(audit_command(), transcript, cadence=bench.cadence)
+    assert bench.spoken_asks == [(transcript, later.timestamp(), False)]
+
+
+def test_must_read_every_operator_word_when_the_declaration_never_changed() -> None:
+    bench = Bench()
+    transcript = editing(bench, generated.repo_name(), word())
+    gate.audit_in_flight(audit_command(), transcript, cadence=bench.cadence)
+    assert bench.spoken_asks == [(transcript, None, False)]
+
+
+def test_control_a_command_that_is_no_session_audit_is_not_judged() -> None:
+    bench = Bench()
+    transcript = editing(bench, generated.repo_name(), word())
+    command = python_command(folder(word(), generated.file_name(workspace_names.PYTHON_SUFFIX)), word())
+    assert gate.audit_in_flight(command, transcript, cadence=bench.cadence) is None
+
+
+def test_control_a_session_audit_named_with_no_subcommand_is_not_judged() -> None:
+    bench = Bench()
+    transcript = editing(bench, generated.repo_name(), word())
+    command = python_command(folder(word(), gate.SESSION_AUDIT_SCRIPT + workspace_names.PYTHON_SUFFIX))
+    assert gate.audit_in_flight(command, transcript, cadence=bench.cadence) is None
+
+
+def test_control_no_transcript_on_disk_judges_nothing() -> None:
+    bench = Bench()
+    transcript = editing(bench, generated.repo_name(), word())
+    bench.files.remove(transcript)
+    assert gate.audit_in_flight(audit_command(), transcript, cadence=bench.cadence) is None

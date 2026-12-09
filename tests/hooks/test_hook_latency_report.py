@@ -1,0 +1,436 @@
+import json
+import os
+from collections import defaultdict
+from collections.abc import Iterable
+from datetime import UTC, datetime
+from typing import Any
+
+from harness.hooks import hook_latency_report as report
+from harness.hooks import hook_timings, stop_timings
+from harness.shared import claude_code_protocol, claude_temp, text_lines, utc_marks
+from harness.testing import generated
+from tests.fakes import FakeFiles
+from tests.words import folder, word
+
+TOOL = generated.uppercase_token()
+NAME = claude_code_protocol.PRE_TOOL_USE + report.HOOK_NAME_SEPARATOR + TOOL
+SUCCESS = report.HOOK_PREFIX + generated.lowercase_token()
+NOW = float(generated.number() + report.SECONDS_PER_DAY * (report.DEFAULT_DAYS + report.DEFAULT_DAYS))
+WINDOW = 1
+ONCE = 1
+PRE_TOOL_USE_KEY = (claude_code_protocol.PRE_TOOL_USE, NAME)
+
+
+def drive_folder() -> str:
+    return folder(word())
+
+
+def day(seconds: float) -> str:
+    return datetime.fromtimestamp(seconds, UTC).strftime(report.DAY_FORMAT)
+
+
+def midnight(on: str) -> str:
+    return datetime.strptime(on, report.DAY_FORMAT).replace(tzinfo=UTC).isoformat()
+
+
+def hook(
+    kind: str,
+    duration: int | None = None,
+    timed_out: bool = False,
+    budget: int | None = None,
+    record_id: str | None = None,
+    on: str | None = None,
+    name: str = NAME,
+) -> dict[str, Any]:
+    attachment: dict[str, str | int | bool | None] = {
+        claude_code_protocol.TYPE: kind,
+        report.HOOKEVENT: claude_code_protocol.PRE_TOOL_USE,
+        claude_code_protocol.HOOK_NAME: name,
+    }
+    if duration is not None:
+        attachment[report.DURATION_MS] = duration
+    if timed_out:
+        attachment[report.TIMEDOUT] = True
+        attachment[report.TIMEOUTMS] = budget
+    return {
+        claude_code_protocol.TYPE: claude_code_protocol.ATTACHMENT,
+        claude_code_protocol.UUID: record_id or generated.session_id(),
+        claude_code_protocol.TIMESTAMP: midnight(on or day(NOW)),
+        claude_code_protocol.ATTACHMENT: attachment,
+    }
+
+
+def tool_call(name: str = TOOL) -> dict[str, Any]:
+    block = {claude_code_protocol.TYPE: claude_code_protocol.TOOL_USE, claude_code_protocol.TOOL_NAME_FIELD: name}
+    return {
+        claude_code_protocol.TYPE: claude_code_protocol.ASSISTANT,
+        claude_code_protocol.MESSAGE: {claude_code_protocol.CONTENT: [block]},
+    }
+
+
+def tool_calls(count: int) -> list[dict[str, Any]]:
+    return [tool_call() for _ in range(count)]
+
+
+def transcript(files: FakeFiles, at: str, *records: dict[str, Any], stamp: float = NOW) -> str:
+    path = os.path.join(at, generated.file_name(claude_code_protocol.TRANSCRIPT_SUFFIX))
+    files.write_text(path, text_lines.LINE_END.join(json.dumps(record) for record in records) + text_lines.LINE_END)
+    files.stamps[path] = stamp
+    return path
+
+
+def projects(home: str) -> str:
+    return os.path.join(home, claude_temp.CLAUDE_FOLDER, claude_code_protocol.PROJECTS_FOLDER, word())
+
+
+def collected(*records: dict[str, Any]) -> dict[tuple[str, ...], report.HookStats]:
+    files = FakeFiles()
+    return report.collect([transcript(files, drive_folder(), *records)], files)
+
+
+def stop_line(check: str, spent: int, calls: int, total: int) -> str:
+    when, timings = datetime.fromtimestamp(NOW, UTC), {check: (float(spent), calls)}
+    return stop_timings.timings_line(generated.session_id(), word(), total, ONCE, when, timings)
+
+
+def cadence_line(total_ms: int, span: str, spent: int, at: float = NOW) -> str:
+    ticks = iter([0.0, total_ms / utc_marks.MILLISECONDS_PER_SECOND])
+    clock = hook_timings.Clock(now=lambda: next(ticks))
+    clock.add(span, spent)
+    return hook_timings.line(clock, [(word(), word())], datetime.fromtimestamp(at, UTC))
+
+
+def daily_log(account: str, on: str) -> str:
+    return os.path.join(account, hook_timings.FOLDER, hook_timings.LOG_NAME.format(hook=word(), day=on))
+
+
+def totals_of(runs: Iterable[tuple[int, str, str, list[tuple[int, str]]]]) -> list[int]:
+    return [total for total, *_ in runs]
+
+
+def days_of(daily: dict[tuple[str, ...], report.HookStats]) -> list[str]:
+    return sorted(key[0] for key in daily)
+
+
+def label_of(event: str, name: str) -> str:
+    return report.HOOK_LABEL.format(event=event, hook=name)
+
+
+def daily_row(on: str, runs: int, median: str, timeouts: int, blocked_ms: float) -> str:
+    label = label_of(claude_code_protocol.PRE_TOOL_USE, NAME)[: report.DAILY_LABEL_WIDTH]
+    blocked = report.MINUTES_SHOWN.format(blocked_ms / report.MILLISECONDS_PER_MINUTE)
+    return report.DAILY_HEADER.format(on, label, runs, median, timeouts, blocked)
+
+
+def table_cells(line: str, separator: str) -> dict[str, str]:
+    return dict(zip(report.TABLE_TITLES, line.split(separator), strict=True))
+
+
+def timings_of(cells: dict[str, str]) -> list[str]:
+    return [cells[title] for title in report.TIMING_TITLES]
+
+
+def plain_header(separator: str) -> str:
+    return separator.join("{}" for _ in report.TABLE_TITLES)
+
+
+def budgets_of() -> dict[str, float]:
+    return {word(): float(generated.number()) for _ in range(generated.count())}
+
+
+def event_stats(event: str, durations: list[float]) -> dict[tuple[str, ...], report.HookStats]:
+    key = (event, word())
+    return {key: report.HookStats(durations=durations, timeouts=0, budget=None, runs=len(durations))}
+
+
+def printed_lines(paragraphs: list[str]) -> list[str]:
+    return text_lines.printed(paragraphs).splitlines()
+
+
+def lines_opening(paragraphs: list[str], opening: str) -> list[str]:
+    return [line for line in printed_lines(paragraphs) if line.startswith(opening)]
+
+
+def roots() -> tuple[str, str]:
+    return drive_folder(), drive_folder()
+
+
+def test_must_read_a_stop_run_s_total_and_its_slowest_check_with_its_call_count() -> None:
+    check, calls, total = word(), generated.number(), generated.number()
+    spent = total + generated.number()
+    parsed = report.run_spans(stop_line(check, spent, calls, total))
+    assert parsed is not None
+    _, read_total, spans = parsed
+    assert (read_total, spans[0]) == (total, (spent, report.span_label(check, str(calls))))
+
+
+def test_must_read_a_cadence_run_s_total_and_its_slowest_check() -> None:
+    span, spent, total = word(), generated.number(), generated.number()
+    parsed = report.run_spans(cadence_line(total, span, spent))
+    assert parsed is not None
+    _, read_total, spans = parsed
+    assert (read_total, spans[0]) == (total, (spent, span))
+
+
+def test_control_a_line_with_no_total_is_no_run() -> None:
+    span = hook_timings.SPAN_FIELD.format(name=word(), spent=generated.number())
+    line = hook_timings.FIELD_JOIN.join([day(NOW), word(), span])
+    assert report.run_spans(line + text_lines.LINE_END) is None
+
+
+def test_must_list_the_slowest_runs_first_from_a_given_day_on() -> None:
+    files, log, span = FakeFiles(), folder(word(), word()), word()
+    faster = generated.number()
+    slower = faster + generated.number()
+    files.write_text(log, cadence_line(slower, span, ONCE) + cadence_line(faster, span, ONCE))
+    assert totals_of(report.slowest_runs([log], day(NOW), ONCE, files)) == [slower]
+
+
+def test_control_a_run_before_the_window_is_left_out() -> None:
+    files, log = FakeFiles(), folder(word(), word())
+    files.write_text(log, cadence_line(generated.number(), word(), ONCE))
+    later = day(NOW + report.SECONDS_PER_DAY)
+    assert report.slowest_runs([log], later, generated.number(), files) == []
+
+
+def test_a_successful_run_is_timed_and_a_timeout_counts_its_budget_not_its_duration() -> None:
+    duration, budget = generated.number(), generated.number()
+    late = budget + generated.number()
+    records = (hook(SUCCESS, duration=duration), hook(report.HOOK_CANCELLED, late, timed_out=True, budget=budget))
+    entry = collected(*records)[PRE_TOOL_USE_KEY]
+    read = (entry[report.DURATIONS], entry[report.TIMEOUTS], entry[report.BUDGET], entry[report.RUNS])
+    assert read == ([duration], ONCE, budget, len(records))
+
+
+def test_a_record_a_resume_copied_counts_once() -> None:
+    copied, duration = generated.session_id(), generated.number()
+    stats = collected(hook(SUCCESS, duration, record_id=copied), hook(SUCCESS, duration, record_id=copied))
+    assert stats[PRE_TOOL_USE_KEY][report.RUNS] == ONCE
+
+
+def test_a_user_cancellation_is_no_timeout() -> None:
+    stats = collected(hook(report.HOOK_CANCELLED, duration=generated.number()))
+    assert stats[PRE_TOOL_USE_KEY][report.TIMEOUTS] == 0
+
+
+def test_a_pretooluse_hook_unrecorded_on_success_takes_its_runs_from_the_tool_calls() -> None:
+    calls, budget = generated.count(), generated.number()
+    timeout = hook(report.HOOK_CANCELLED, budget + ONCE, timed_out=True, budget=budget)
+    entry = collected(*tool_calls(calls), timeout)[PRE_TOOL_USE_KEY]
+    assert (entry[report.RUNS], entry[report.UNRECORDED_SUCCESSES]) == (calls, calls - ONCE)
+
+
+def test_by_day_keeps_each_days_runs_apart() -> None:
+    files, first = FakeFiles(), day(NOW)
+    second = day(NOW + report.SECONDS_PER_DAY)
+    daily: defaultdict[tuple[str, ...], report.HookStats] = defaultdict(report.new_stats)
+    path = transcript(files, drive_folder(), hook(SUCCESS, ONCE, on=first), hook(SUCCESS, ONCE, on=second))
+    report.collect([path], files, daily)
+    assert days_of(daily) == [first, second]
+
+
+def test_transcript_files_skips_a_transcript_older_than_the_window() -> None:
+    files, root, project = FakeFiles(), drive_folder(), word()
+    fresh = transcript(files, os.path.join(root, project), hook(SUCCESS, ONCE))
+    stale = NOW - (WINDOW + ONCE) * report.SECONDS_PER_DAY
+    transcript(files, os.path.join(root, project), hook(SUCCESS, ONCE), stamp=stale)
+    assert list(report.transcript_files(root, project, WINDOW, files, NOW)) == [fresh]
+
+
+def test_control_a_file_that_is_no_transcript_is_skipped() -> None:
+    files, root = FakeFiles(), drive_folder()
+    kept = transcript(files, root, hook(SUCCESS, ONCE))
+    files.write_text(os.path.join(root, generated.file_name(generated.extension())), generated.text())
+    assert list(report.transcript_files(root, None, WINDOW, files, NOW)) == [kept]
+
+
+def test_control_a_transcript_that_cannot_be_read_yields_no_line() -> None:
+    missing = os.path.join(drive_folder(), generated.file_name(claude_code_protocol.TRANSCRIPT_SUFFIX))
+    assert list(report.transcript_lines([missing], FakeFiles())) == []
+
+
+def test_must_read_the_projects_folder_under_the_home_it_is_given() -> None:
+    files, home = FakeFiles(), drive_folder()
+    transcript(files, projects(home), hook(SUCCESS, generated.number()))
+    code, paragraphs = report.run([report.DAYS, str(WINDOW)], home, roots(), drive_folder(), files, NOW)
+    assert (code, paragraphs[0]) == (0, report.SCANNED_LINE.format(count=ONCE, days=WINDOW))
+    assert len(lines_opening(paragraphs, label_of(claude_code_protocol.PRE_TOOL_USE, NAME))) == ONCE
+
+
+def test_must_print_the_table_apart_from_its_note_and_the_closing_note_last() -> None:
+    files, home = FakeFiles(), drive_folder()
+    transcript(files, projects(home), hook(SUCCESS, generated.number()))
+    _, paragraphs = report.run([report.DAYS, str(WINDOW)], home, roots(), drive_folder(), files, NOW)
+    assert (paragraphs[1], paragraphs[-1]) == (report.TABLE_NOTE, text_lines.LINE_END.join(report.CLOSING_NOTE))
+
+
+def test_must_print_each_days_row_with_its_median_and_blocked_minutes_by_day() -> None:
+    files, home, on = FakeFiles(), drive_folder(), day(NOW)
+    duration = generated.count() * report.MILLISECONDS_PER_MINUTE
+    transcript(files, projects(home), hook(SUCCESS, int(duration), on=on))
+    argv = [report.DAYS, str(WINDOW), report.BY_DAY]
+    _, paragraphs = report.run(argv, home, roots(), drive_folder(), files, NOW)
+    median = report.MILLISECONDS_SHOWN.format(duration)
+    assert lines_opening(paragraphs, on) == [daily_row(on, ONCE, median, 0, duration)]
+
+
+def test_must_say_so_when_there_are_no_hook_records() -> None:
+    _, paragraphs = report.run([], drive_folder(), roots(), drive_folder(), FakeFiles(), NOW)
+    assert printed_lines(paragraphs)[-1] == report.NO_HOOK_RECORDS_FOUND
+
+
+def test_must_label_a_span_of_several_calls_with_its_count() -> None:
+    name, calls = word(), generated.number()
+    assert report.span_label(name, str(calls)) == name + report.CALLS_MARK.format(calls=calls)
+
+
+def test_control_a_span_of_one_call_carries_no_count() -> None:
+    name = word()
+    assert report.span_label(name, str(ONCE)) == name
+
+
+def test_control_a_span_naming_no_calls_carries_no_count() -> None:
+    name = word()
+    assert report.span_label(name, None) == name
+
+
+def test_must_list_the_daily_logs_from_a_day_on_and_the_stop_gates_timings() -> None:
+    files, account, stop = FakeFiles(), drive_folder(), drive_folder()
+    since = day(NOW + report.SECONDS_PER_DAY)
+    before, kept = daily_log(account, day(NOW)), daily_log(account, since)
+    other = os.path.join(account, hook_timings.FOLDER, generated.file_name(generated.extension()))
+    stop_log = os.path.join(stop, report.TIMINGS_LOG)
+    files.write_text(before, generated.text())
+    files.write_text(kept, generated.text())
+    files.write_text(other, generated.text())
+    files.write_text(stop_log, generated.text())
+    assert report.timing_logs(since, (account, stop), files) == [kept, stop_log]
+
+
+def test_control_no_timing_folder_and_no_stop_log_lists_nothing() -> None:
+    assert report.timing_logs(day(NOW), roots(), FakeFiles()) == []
+
+
+def test_must_print_each_slow_run_with_its_slowest_checks() -> None:
+    files, account = FakeFiles(), drive_folder()
+    check, spent, calls, total = word(), generated.number(), generated.number(), generated.number()
+    files.write_text(daily_log(account, day(NOW)), stop_line(check, spent, calls, total))
+    lines = report.check_lines(day(NOW), generated.number(), (account, drive_folder()), files)
+    assert lines[0] == report.CHECKS_TITLE.format(since=day(NOW))
+    assert report.MILLISECONDS_SHOWN.format(total) in lines[-1].split()
+    assert report.CHECK_ENTRY.format(name=report.span_label(check, str(calls)), ms=spent) in lines[-1]
+
+
+def test_must_print_the_slowest_checks_when_run_is_asked_for_them() -> None:
+    argv = [report.CHECKS, str(generated.number())]
+    _, lines = report.run(argv, drive_folder(), roots(), drive_folder(), FakeFiles(), NOW)
+    since = day(NOW - report.DEFAULT_DAYS * report.SECONDS_PER_DAY)
+    assert lines == [report.CHECKS_TITLE.format(since=since)]
+
+
+def test_must_fail_on_an_event_over_its_budget() -> None:
+    files, home, budgets, budget = FakeFiles(), drive_folder(), drive_folder(), generated.number()
+    files.write_text(budgets, json.dumps({report.P95_MS: {claude_code_protocol.PRE_TOOL_USE: budget}}))
+    transcript(files, projects(home), hook(SUCCESS, budget + generated.number()))
+    code, paragraphs = report.run([report.BUDGETS], home, roots(), budgets, files, NOW)
+    assert (code, printed_lines(paragraphs)[-1]) == (report.OVER, report.EVENTS_OVER_LINE.format(count=ONCE))
+
+
+def test_control_no_hook_attachment_reads_as_none() -> None:
+    assert report.hook_record(json.dumps({claude_code_protocol.TYPE: claude_code_protocol.USER})) is None
+
+
+def test_control_a_hook_attachment_line_that_does_not_parse_reads_as_none() -> None:
+    assert report.hook_record(f'{{"{claude_code_protocol.ATTACHMENT}": {word()}') is None
+
+
+def test_control_a_record_that_is_no_attachment_reads_as_none() -> None:
+    record = {claude_code_protocol.TYPE: claude_code_protocol.ASSISTANT, claude_code_protocol.ATTACHMENT: {}}
+    assert report.hook_record(json.dumps(record)) is None
+
+
+def test_control_an_attachment_that_is_no_hook_s_reads_as_none() -> None:
+    assert report.hook_record(json.dumps({claude_code_protocol.TYPE: claude_code_protocol.ATTACHMENT})) is None
+
+
+def test_must_read_a_hook_attachment_record() -> None:
+    attachment = {claude_code_protocol.TYPE: SUCCESS, claude_code_protocol.HOOK_NAME: word()}
+    record = {claude_code_protocol.TYPE: claude_code_protocol.ATTACHMENT, claude_code_protocol.ATTACHMENT: attachment}
+    assert report.hook_record(json.dumps(record)) == record
+
+
+def test_control_an_unreadable_tool_use_line_names_no_tool() -> None:
+    line = f'"{claude_code_protocol.ASSISTANT}" "{claude_code_protocol.TOOL_USE}" {{{word()}'
+    assert report.tool_use_names(line) == []
+
+
+def test_must_name_a_tool_use_block_with_no_name_as_unknown() -> None:
+    blocks = [{claude_code_protocol.TYPE: claude_code_protocol.TOOL_USE}, word()]
+    message = {claude_code_protocol.CONTENT: blocks}
+    line = json.dumps(
+        {claude_code_protocol.TYPE: claude_code_protocol.ASSISTANT, claude_code_protocol.MESSAGE: message}
+    )
+    assert report.tool_use_names(line) == [report.UNKNOWN]
+
+
+def test_control_a_hook_on_another_event_keeps_its_recorded_runs() -> None:
+    event, runs = word(), generated.number()
+    key = (event, event + report.HOOK_NAME_SEPARATOR + TOOL)
+    stats: dict[tuple[str, ...], report.HookStats] = {
+        key: report.HookStats(durations=[], timeouts=0, budget=None, runs=runs)
+    }
+    report.credit_unrecorded_successes(stats, {TOOL: runs + generated.number()})
+    assert stats[key][report.RUNS] == runs
+
+
+def test_control_a_pretooluse_hook_recorded_on_every_call_credits_no_unrecorded_run() -> None:
+    runs = generated.number()
+    stats: dict[tuple[str, ...], report.HookStats] = {
+        PRE_TOOL_USE_KEY: report.HookStats(durations=[], timeouts=0, budget=None, runs=runs)
+    }
+    report.credit_unrecorded_successes(stats, {TOOL: runs})
+    assert report.UNRECORDED_SUCCESSES not in stats[PRE_TOOL_USE_KEY]
+
+
+def test_must_keep_no_budget_from_a_timeout_naming_none() -> None:
+    entry = report.new_stats()
+    report.add_hook_run(
+        entry, {claude_code_protocol.TYPE: report.HOOK_CANCELLED, report.TIMEDOUT: True, report.TIMEOUTMS: word()}
+    )
+    assert (entry[report.TIMEOUTS], entry[report.BUDGET]) == (ONCE, None)
+
+
+def test_must_block_a_hook_that_only_timed_out_at_the_default_budget_with_no_timings() -> None:
+    separator = word()
+    entry = report.HookStats(durations=[], timeouts=ONCE, budget=None, runs=ONCE)
+    line, blocked = report.hook_row(plain_header(separator), PRE_TOOL_USE_KEY, entry)
+    expected = [report.NO_TIMING for _ in report.TIMING_TITLES]
+    assert (timings_of(table_cells(line, separator)), blocked) == (
+        expected,
+        report.DEFAULT_BUDGET_MS / utc_marks.MILLISECONDS_PER_SECOND,
+    )
+
+
+def test_control_a_day_with_no_successful_run_prints_no_median() -> None:
+    on = day(NOW)
+    entry = report.HookStats(durations=[], timeouts=ONCE, budget=None, runs=ONCE)
+    lines = report.daily_lines({(on, *PRE_TOOL_USE_KEY): entry})
+    assert lines[-1] == daily_row(on, ONCE, report.NO_TIMING, ONCE, report.DEFAULT_BUDGET_MS)
+
+
+def test_must_report_an_event_whose_tail_is_over_its_budget() -> None:
+    event, budget = word(), float(generated.number())
+    durations = [budget, budget + generated.number()]
+    stats = event_stats(event, durations)
+    assert report.over_budget(stats, {event: budget}) == [(event, durations[-1], budget, len(durations))]
+
+
+def test_control_an_event_whose_tail_is_within_its_budget_is_not_reported() -> None:
+    event, budget = word(), float(generated.number())
+    assert report.over_budget(event_stats(event, [budget]), {event: budget}) == []
+
+
+def test_must_read_each_event_s_budget_from_the_budgets_file() -> None:
+    files, path, budgets = FakeFiles(), folder(word(), word()), budgets_of()
+    files.write_text(path, json.dumps({report.P95_MS: budgets}))
+    assert report.load_budgets(path, files) == budgets

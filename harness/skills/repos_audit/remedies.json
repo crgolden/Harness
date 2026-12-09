@@ -1,0 +1,135 @@
+{
+  "titles": {
+    "test-literal": "Hardcoded passwords in test code",
+    "generated-or-key-file": "Generated reports or key files tracked in the repo",
+    "secret-scanning-disabled": "GitHub secret scanning is off",
+    "secret-scan-unavailable": "GitHub secret-scanning alerts could not be read",
+    "history-not-scanned": "Full git history not yet scanned for secrets",
+    "cross-app": "Docs link to or name other apps' repositories",
+    "workspace-ref": "Docs refer to the private workspace",
+    "workspace-coupling": "Files name the workspace or a path into a sibling repo",
+    "unlinked-doc": "Root docs README.md does not link",
+    "dead-link": "Links to files a clone does not have",
+    "nested-doc": "Docs nested below the root",
+    "agent-file": "Agent instruction files shipped publicly",
+    "design-without-ui": "DESIGN.md in a repo with no UI",
+    "readme-topic": "README sections missing",
+    "uncovered-part": "Folders and projects no doc names",
+    "secret:history": "Secrets in the published git history",
+    "private:term": "Private machine, account or address names in public files",
+    "private:lan-address": "Private network addresses in public files",
+    "private:user-profile-path": "Local user-profile paths in public files"
+  },
+  "missingDocHow": {
+    "ARCHITECTURE.md": "a bird's-eye view, a codemap naming each part below with one line on what it does, invariants, boundaries and cross-cutting concerns, naming files rather than linking them",
+    "TESTING.md": "every test tier with the exact command that runs it and what it needs (environment, services), taken from the test projects, package scripts and the CI workflow's run steps listed below",
+    "DESIGN.md": "the UI's tokens, typography, layout and components, in Google's DESIGN.md section order"
+  },
+  "entries": {
+    "test-literal": {
+      "class": "secret",
+      "owner": "{agent}",
+      "action": "Replace each hardcoded password literal in test code with generated test data from the generator the row names (the helpers this repo's tests already define), so no credential-shaped literal is published; where the row says none exists, adding one is part of the fix. Rows give file:line; the value is never shown."
+    },
+    "secret": {
+      "class": "secret",
+      "owner": "operator: rotate, then {agent}",
+      "action": "Rotate the credential first if it is live (operator), then remove the value from the file and read it from configuration. A value already pushed stays in the public history until the history is rewritten; that rewrite is the operator's call."
+    },
+    "secret:github-alert": {
+      "class": "secret",
+      "owner": "operator: rotate, then {agent}",
+      "action": "Open alert on GitHub's Security tab: rotate the credential (operator), remove it from the file if it is still in the tree, then close the alert as revoked."
+    },
+    "generated-or-key-file": {
+      "class": "private",
+      "owner": "{agent}",
+      "action": "Stop tracking the file and ignore it: `git rm --cached <file>` and add its pattern to `.gitignore` (a generated report or a key file never belongs in the repo). It stays in history; rewriting history is the operator's call."
+    },
+    "private": {
+      "class": "private",
+      "owner": "{agent}",
+      "action": "Delete the private value at each line (a machine name, a LAN address, a user-profile path, a personal address) and say what the reader needs generically, for example \"on your machine\" or a placeholder such as `<host>`."
+    },
+    "secret-scanning-disabled": {
+      "class": "scanning",
+      "owner": "operator: repository settings",
+      "action": "Enable secret scanning and push protection in the repo's GitHub settings (Settings > Code security), then run inventory.py again."
+    },
+    "secret-scan-unavailable": {
+      "class": "scanning",
+      "owner": "{agent}",
+      "action": "Re-run inventory.py once `gh auth status` succeeds; the alert list could not be read: {detail}"
+    },
+    "history-not-scanned": {
+      "class": "history",
+      "owner": "{agent}",
+      "action": "Install gitleaks on the machine that runs the audit, or pass its path with --gitleaks, then run inventory.py again; it scans every public repo's full history with redacted output. The row says why this run could not: {detail}"
+    },
+    "private-doc": {
+      "class": "private-doc",
+      "owner": "{agent}",
+      "action": "Delete every link to or mention of `{target}` at the lines below, and write in the same file the rule the reader needs, verified against this repo's own code and config (the private doc is not a source and no public reader can open it)."
+    },
+    "workspace-ref": {
+      "class": "private-doc",
+      "owner": "{agent}",
+      "action": "Reword each line for a reader who has only this repo: drop the private workspace (\"never the workspace root\", \"workspace-level\") and say what to do from the repo itself, for example \"run from the repo root\"."
+    },
+    "cross-app": {
+      "class": "cross-app",
+      "owner": "{agent}",
+      "action": "Replace each link to another app's repository with what this app needs from that service: the setting that holds its address (name the key from {configuration}) and the contract it uses (endpoint, scope or package), so a cloner can point it at their own instance or a stand-in. Never tell the reader to clone or run the other app."
+    },
+    "workspace-coupling": {
+      "class": "isolation",
+      "owner": "{agent}",
+      "action": "Remove each path into a sibling repo or the workspace, and each mention of the workspace's name, at the lines below: read what the file needs from an argument, configuration or the repo's own root, so the repo runs beside any group of repos or none."
+    },
+    "missing-doc": {
+      "class": "missing-doc",
+      "owner": "{agent}",
+      "action": "Create `{doc}` at the repo root with {how}, then link it from README.md.{sources_note}"
+    },
+    "unlinked-doc": {
+      "class": "link",
+      "owner": "{agent}",
+      "action": "Add a link to the doc from README.md, in the section whose subject it covers, so README is the one entry point and every root doc is one click from it."
+    },
+    "dead-link": {
+      "class": "link",
+      "owner": "{agent}",
+      "action": "Point the link at a file the repo tracks, or replace it with prose: the target is not in a clone (a file generated at deploy time is described, never linked)."
+    },
+    "nested-doc": {
+      "class": "nested",
+      "owner": "{agent}",
+      "action": "Move what the nested doc says that a reader needs into the matching root doc and delete it; a CLI-generated README or CHANGELOG is deleted outright."
+    },
+    "agent-file": {
+      "class": "nested",
+      "owner": "{agent}",
+      "action": "An agent instruction file is public too: keep it only if it holds no private reference and README links it; otherwise delete it."
+    },
+    "design-without-ui": {
+      "class": "nested",
+      "owner": "{agent}",
+      "action": "Delete DESIGN.md, or add the UI it describes; DESIGN.md belongs only to a repo that renders a UI."
+    },
+    "readme-topic": {
+      "class": "readme",
+      "owner": "{agent}",
+      "action": "Add a README.md section for each missing topic, sourced from this repo: technologies from {technologies}; prerequisites from {prerequisites}; configuration and secrets from {configuration}; run locally from {run_locally}; tests from TESTING.md and {tests}; gate: the command that checks a change before it is committed, from {gate}."
+    },
+    "uncovered-part": {
+      "class": "coverage",
+      "owner": "{agent}",
+      "action": "Name each part below in ARCHITECTURE.md's codemap with one line on what it does."
+    },
+    "unknown": {
+      "class": "readme",
+      "owner": "{agent}",
+      "action": "Read the finding and fix it: {detail}"
+    }
+  }
+}

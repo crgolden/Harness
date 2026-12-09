@@ -1,0 +1,15 @@
+{
+  "$schema": "./skill-commands.schema.json",
+  "fleet-audit": { "audit": ["pwsh", "-File", "audits/fleet-audit.ps1"] },
+  "machine-audit": { "audit": ["pwsh", "-File", "audits/machine-audit.ps1"] },
+  "sdlc-audit": { "audit": ["pwsh", "-File", "audits/sdlc-audit.ps1"] },
+  "version-audit": { "audit": ["pwsh", "-File", "audits/version-audit.ps1"] },
+  "observability-audit": { "audit": ["pwsh", "-File", "audits/observability-audit.ps1"] },
+  "triage-audit": {
+    "status": ["pwsh", "-File", "triage/status.ps1"],
+    "refresh": ["pwsh", "-File", "triage/refresh.ps1"],
+    "regate": ["pwsh", "-File", "triage/regate.ps1"]
+  },
+  "coordination": { "poke": ["pwsh", "-File", "messaging/poke.ps1"] },
+  "config-audit": { "dump": ["pwsh", "-File", "audits/dump-live-config.ps1"] }
+}

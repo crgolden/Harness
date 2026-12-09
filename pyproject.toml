@@ -1,0 +1,81 @@
+[project]
+name = "harness"
+version = "0.1.0"
+requires-python = ">=3.15"
+
+[tool.ruff]
+target-version = "py314"
+line-length = 120
+extend-exclude = ["coverage-reports"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W", "F", "I", "UP", "B", "SIM", "RUF", "PT", "ERA", "TID251", "S102", "S307",
+    "PTH101", "PTH102", "PTH103", "PTH104", "PTH105", "PTH106", "PTH107", "PTH108", "PTH109", "PTH110", "PTH112",
+    "PTH113", "PTH114", "PTH115", "PTH116", "PTH121", "PTH123", "PTH202", "PTH203", "PTH204", "PTH205", "PTH207",
+    "PTH208", "PTH211",
+]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"subprocess".msg = "CODE-STYLE rule 24: Start processes only through an adapter (harness/adapters/): logic takes a runner, tests pass a fake."
+"urllib.request".msg = "CODE-STYLE rule 24: Reach the network only through an adapter (harness/adapters/); urllib.parse is pure and allowed."
+"http.client".msg = "CODE-STYLE rule 24: Reach the network only through an adapter (harness/adapters/)."
+"socket".msg = "CODE-STYLE rule 24: Reach the network only through an adapter (harness/adapters/)."
+"shutil".msg = "CODE-STYLE rule 24: Reach the filesystem only through an adapter (harness/adapters/)."
+"tempfile".msg = "CODE-STYLE rule 24: Reach the filesystem only through an adapter (harness/adapters/)."
+"glob".msg = "CODE-STYLE rule 24: Reach the filesystem only through an adapter (harness/adapters/)."
+"pathlib".msg = "CODE-STYLE rule 24: Reach the filesystem only through an adapter (harness/adapters/): logic takes str paths and joins them with os.path."
+"os.path.realpath".msg = "CODE-STYLE rule 24: Reach the filesystem only through an adapter (harness/adapters/)."
+"os.path.lexists".msg = "CODE-STYLE rule 24: Reach the filesystem only through an adapter (harness/adapters/)."
+"os.path.isjunction".msg = "CODE-STYLE rule 24: Reach the filesystem only through an adapter (harness/adapters/)."
+"os.scandir".msg = "CODE-STYLE rule 24: Reach the filesystem only through an adapter (harness/adapters/)."
+"os.walk".msg = "CODE-STYLE rule 24: Reach the filesystem only through an adapter (harness/adapters/)."
+"os.open".msg = "CODE-STYLE rule 24: Reach the filesystem only through an adapter (harness/adapters/)."
+"os.fdopen".msg = "CODE-STYLE rule 24: Reach the filesystem only through an adapter (harness/adapters/)."
+"os.lstat".msg = "CODE-STYLE rule 24: Reach the filesystem only through an adapter (harness/adapters/)."
+"os.fstat".msg = "CODE-STYLE rule 24: Reach the filesystem only through an adapter (harness/adapters/)."
+"os.system".msg = "CODE-STYLE rule 24: Start processes only through an adapter (harness/adapters/)."
+"ctypes".msg = "CODE-STYLE rule 24: Call the operating system only through an adapter (harness/adapters/)."
+"sqlite3".msg = "CODE-STYLE rule 24: Reach a database only through an adapter (harness/adapters/)."
+"cosmic_ray.work_db".msg = "CODE-STYLE rule 24: Reach a Cosmic Ray session only through harness.adapters.cosmic_ray_io: logic takes a store, tests pass a fake."
+"importlib".msg = "CODE-STYLE rule 24: Load modules only through harness.adapters.module_io: logic takes a loader, tests pass a fake."
+"runpy".msg = "CODE-STYLE rule 24: Run a file as a script only from a launcher (harness/launch_*.py), which must load with the standard library alone."
+
+[tool.ruff.lint.per-file-ignores]
+"!harness/**" = ["TID251", "PTH", "S102", "S307"]
+"harness/adapters/**" = ["TID251", "PTH", "S102", "S307"]
+"harness/launch_*.py" = ["TID251"]
+
+[tool.importlinter]
+root_packages = ["harness", "tests"]
+
+[[tool.importlinter.contracts]]
+name = "CODE-STYLE rule 24: logic reaches no adapter and no entry"
+type = "forbidden"
+source_modules = ["harness.hooks", "harness.shared", "harness.skills", "harness.ports"]
+forbidden_modules = ["harness.adapters", "harness.entries"]
+
+[[tool.importlinter.contracts]]
+name = "CODE-STYLE rule 24: a unit test reaches no adapter and no entry"
+type = "forbidden"
+source_modules = ["tests"]
+forbidden_modules = ["harness.adapters", "harness.entries"]
+
+[tool.harness.mutation]
+mutant-timeout-baseline-multiple = 10
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests", "integration"]
+xfail_strict = true
+
+[tool.coverage.run]
+core = "ctrace"
+branch = true
+patch = ["subprocess"]
+source = ["harness"]
+
+[tool.mypy]
+strict = true
+files = ["harness", "tests"]
+mypy_path = "stubs"

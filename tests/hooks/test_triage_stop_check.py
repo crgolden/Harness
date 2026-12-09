@@ -1,0 +1,120 @@
+import dataclasses
+import json
+import os
+from typing import Any
+
+import pytest
+
+from harness.hooks import triage_stop_check as stop_check
+from harness.shared import claude_code_protocol, messages, text_lines
+from harness.testing import generated
+from tests import words
+from tests.hooks import triage_bench
+from tests.hooks.triage_bench import LinkedFiles
+
+JSON_OPEN = "{"
+
+
+@dataclasses.dataclass(frozen=True)
+class StopBench:
+    root: str
+    files: LinkedFiles
+
+    def stops(self) -> stop_check.Stops:
+        return triage_bench.stops_of(self.files, triage_bench.environ_for(self.root))
+
+    def run(self, path: str, stops: stop_check.Stops | None = None) -> str | None:
+        return stop_check.respond(stop_payload(path), stops or self.stops())[0]
+
+    def transcript(self, records: list[dict[str, Any]], folder: str | None = None) -> str:
+        path = os.path.join(folder or self.root, generated.file_name(claude_code_protocol.TRANSCRIPT_SUFFIX))
+        self.files.write_text(path, "".join(json.dumps(record) + text_lines.LINE_END for record in records))
+        return path
+
+
+@pytest.fixture
+def bench() -> StopBench:
+    return StopBench(triage_bench.new_root(), LinkedFiles())
+
+
+def stop_payload(path: str) -> bytes:
+    payload = {claude_code_protocol.TRANSCRIPT_PATH: path, claude_code_protocol.STOP_HOOK_ACTIVE: False}
+    return json.dumps(payload).encode()
+
+
+def blocked_record() -> dict[str, Any]:
+    feedback = words.line(words.word(), stop_check.MARKER, words.word())
+    return {
+        claude_code_protocol.TYPE: claude_code_protocol.USER,
+        claude_code_protocol.MESSAGE: {claude_code_protocol.CONTENT: feedback},
+    }
+
+
+def blocked_records(count: int) -> list[dict[str, Any]]:
+    return [blocked_record() for _ in range(count)]
+
+
+def result_record() -> dict[str, Any]:
+    call = {
+        claude_code_protocol.TYPE: claude_code_protocol.TOOL_USE,
+        claude_code_protocol.TOOL_NAME_FIELD: claude_code_protocol.STRUCTURED_OUTPUT,
+        claude_code_protocol.TOOL_INPUT_FIELD: {words.word(): words.word()},
+    }
+    return {
+        claude_code_protocol.TYPE: claude_code_protocol.ASSISTANT,
+        claude_code_protocol.MESSAGE: {claude_code_protocol.CONTENT: [call]},
+    }
+
+
+def blocked(reason: str) -> dict[str, str]:
+    return {
+        claude_code_protocol.DECISION: claude_code_protocol.DECISION_BLOCK,
+        claude_code_protocol.DECISION_REASON: stop_check.MARKER + stop_check.MARKER_GAP + reason,
+    }
+
+
+def test_must_block_a_session_with_no_structured_result_through_the_hook_json(bench: StopBench) -> None:
+    out = bench.run(bench.transcript([]))
+    assert json.loads(str(out)) == blocked(messages.render(messages.text(stop_check.NO_RESULT), {}))
+
+
+def test_must_render_the_stop_reason_through_the_messages_override_behind_its_marker(bench: StopBench) -> None:
+    override = generated.text()
+    stops = dataclasses.replace(bench.stops(), catalog=lambda: {stop_check.NO_RESULT.key: override})
+    assert json.loads(str(bench.run(bench.transcript([]), stops))) == blocked(override)
+
+
+def test_must_not_read_a_transcript_outside_the_triage_root(bench: StopBench) -> None:
+    assert bench.run(bench.transcript([], folder=triage_bench.new_root())) is None
+
+
+def test_must_not_read_a_transcript_that_resolves_outside_the_triage_root(bench: StopBench) -> None:
+    outside = bench.transcript([], folder=triage_bench.new_root())
+    link = os.path.join(bench.root, generated.lowercase_token())
+    bench.files.link(link, os.path.dirname(outside))
+    assert bench.run(os.path.join(link, os.path.basename(outside))) is None
+
+
+def test_must_answer_on_stderr_and_let_the_stop_through_when_it_cannot_judge(bench: StopBench) -> None:
+    raw = JSON_OPEN + words.word()
+    with pytest.raises(json.JSONDecodeError) as raised:
+        json.loads(raw)
+    unjudged = messages.render(messages.text(stop_check.UNJUDGED, error=raised.value), {})
+    assert stop_check.respond(raw.encode(), bench.stops()) == (None, unjudged)
+
+
+def test_one_block_under_the_cap_still_blocks(bench: StopBench) -> None:
+    assert bench.run(bench.transcript(blocked_records(stop_check.MAX_BLOCKS - 1))) is not None
+
+
+def test_control_the_stop_goes_through_after_the_cap_of_blocks(bench: StopBench) -> None:
+    assert bench.run(bench.transcript(blocked_records(stop_check.MAX_BLOCKS))) is None
+
+
+def test_control_the_stop_goes_through_once_a_structured_result_was_given(bench: StopBench) -> None:
+    assert bench.run(bench.transcript([result_record()])) is None
+
+
+def test_control_an_unreadable_transcript_lets_the_stop_through(bench: StopBench) -> None:
+    missing = os.path.join(bench.root, generated.file_name(claude_code_protocol.TRANSCRIPT_SUFFIX))
+    assert bench.run(missing) is None

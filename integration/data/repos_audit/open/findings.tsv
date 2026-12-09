@@ -1,0 +1,2 @@
+id	kind	severity	file	line	detail
+Fbadcafe	dead-link	definitive	README.txt	1	a link to a file that is not there

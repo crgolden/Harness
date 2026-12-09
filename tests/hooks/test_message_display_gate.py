@@ -1,0 +1,186 @@
+import json
+from typing import Any
+
+from harness.hooks import message_display_check as display
+from harness.hooks import parking_lot_fields, question_mentions
+from harness.shared import claude_code_protocol as protocol
+from harness.shared import text_lines
+from harness.testing import generated
+from tests.artifact_results import fetched
+from tests.fakes import narrowed
+from tests.words import folder, line, word
+
+
+def short_id() -> str:
+    return parking_lot_fields.QUESTION_LETTER + str(generated.number())
+
+
+def human(text: str) -> dict[str, Any]:
+    return {
+        protocol.TYPE: protocol.USER,
+        protocol.ORIGIN: {protocol.ORIGIN_KIND: protocol.HUMAN},
+        protocol.MESSAGE: {protocol.ROLE: protocol.USER, protocol.CONTENT: text},
+    }
+
+
+def read_of(doc_id: str, status: str) -> list[dict[str, Any]]:
+    tool_id = word()
+    document = {parking_lot_fields.QUESTION: word(), parking_lot_fields.STATUS: status}
+    call = {
+        protocol.TYPE: protocol.TOOL_USE,
+        protocol.BLOCK_ID: tool_id,
+        protocol.TOOL_NAME_FIELD: protocol.ARTIFACT_DATA,
+        protocol.TOOL_INPUT_FIELD: {
+            protocol.ACTION: protocol.ARTIFACT_GET,
+            protocol.COLLECTION: parking_lot_fields.QUESTIONS,
+            protocol.DOC_ID: doc_id,
+        },
+    }
+    result = {
+        protocol.TYPE: protocol.TOOL_RESULT,
+        protocol.TOOL_USE_ID: tool_id,
+        protocol.CONTENT: fetched(document),
+    }
+    return [
+        {
+            protocol.TYPE: protocol.ASSISTANT,
+            protocol.MESSAGE: {protocol.ROLE: protocol.ASSISTANT, protocol.CONTENT: [call]},
+        },
+        {protocol.TYPE: protocol.USER, protocol.MESSAGE: {protocol.ROLE: protocol.USER, protocol.CONTENT: [result]}},
+    ]
+
+
+def waiting(asked: str) -> str:
+    return line(word(), asked, word())
+
+
+class Turns:
+    def __init__(self, *records: dict[str, Any]) -> None:
+        self.records, self.asked = list(records), list[str]()
+
+    def __call__(self, transcript: str) -> list[dict[str, Any]]:
+        self.asked.append(transcript)
+        return self.records
+
+
+def test_must_mark_a_line_naming_a_parked_question_no_read_covered() -> None:
+    asked = short_id()
+    text = waiting(asked)
+    assert display.displayed(text, [human(word())]) == text + display.MARK.format(ids=asked)
+
+
+def test_control_a_read_showing_the_question_open_leaves_the_line_as_written() -> None:
+    asked = short_id()
+    records = [human(word()), *read_of(asked + display.ID_JOIN + word(), display.OPEN)]
+    assert display.displayed(waiting(asked), records) is None
+
+
+def test_must_mark_a_line_whose_question_a_read_showed_answered() -> None:
+    asked = short_id()
+    text = waiting(asked)
+    records = [human(word()), *read_of(asked + display.ID_JOIN + word(), parking_lot_fields.ANSWERED)]
+    assert display.displayed(text, records) == text + display.MARK.format(ids=asked)
+
+
+def test_control_a_question_id_inside_a_double_quoted_quote_names_nothing() -> None:
+    assert display.displayed(line(word(), '"' + line(word(), short_id(), word()) + '"'), [human(word())]) is None
+
+
+def test_control_a_line_naming_no_question_is_never_touched() -> None:
+    assert display.displayed(line(word(), word()), [human(word())]) is None
+
+
+def test_must_mark_only_the_line_naming_the_question() -> None:
+    asked, marked, other = short_id(), line(word(), word()), line(word(), word())
+    named = line(marked, asked)
+    expected = named + display.MARK.format(ids=asked) + text_lines.LINE_END + other
+    assert display.displayed(named + text_lines.LINE_END + other, []) == expected
+
+
+def test_must_name_every_question_a_line_marks_in_order() -> None:
+    first, second = sorted([short_id(), short_id()])
+    text = line(word(), first, second)
+    assert display.displayed(text, []) == text + display.MARK.format(ids=display.MARK_JOIN.join([first, second]))
+
+
+def test_must_parse_a_json_value_that_is_no_object_as_no_record() -> None:
+    assert display.parse(json.dumps([word()]).encode()) is None
+
+
+def test_control_a_json_object_parses_as_its_record() -> None:
+    record = human(word())
+    assert display.parse(json.dumps(record).encode()) == record
+
+
+def test_control_a_line_that_is_no_json_parses_as_no_record() -> None:
+    assert display.parse(word().encode()) is None
+
+
+def test_control_a_line_reporting_the_question_answered_names_nothing() -> None:
+    report = line(short_id(), generated.one_of(question_mentions.REPORT_VERBS), parking_lot_fields.ANSWERED)
+    assert display.unshown(report, False, {}) == []
+
+
+def test_control_a_table_row_with_no_operator_wait_cue_names_nothing() -> None:
+    assert display.unshown("| " + short_id() + " | " + word() + " |", False, {}) == []
+
+
+def test_control_a_question_id_inside_a_url_names_nothing() -> None:
+    assert display.unshown(line(word(), generated.url(generated.host(), short_id())), False, {}) == []
+
+
+def test_control_a_read_covering_every_question_shows_one_it_does_not_hold_as_open() -> None:
+    assert display.unshown(waiting(short_id()), True, {}) == []
+
+
+def test_must_name_a_question_no_read_covered() -> None:
+    asked = short_id()
+    assert display.unshown(waiting(asked), False, {}) == [asked]
+
+
+def test_must_respond_with_the_marked_delta_as_the_display_content() -> None:
+    asked = short_id()
+    text = waiting(asked)
+    printed = display.respond({display.DELTA: text}, folder(word()), Turns(human(word())), {})
+    assert json.loads(narrowed(printed, str)) == {
+        protocol.HOOK_SPECIFIC_OUTPUT: {
+            protocol.HOOK_EVENT_NAME_OUTPUT: protocol.MESSAGE_DISPLAY,
+            display.DISPLAYCONTENT: text + display.MARK.format(ids=asked),
+        }
+    }
+
+
+def test_must_render_the_mark_under_the_catalog() -> None:
+    asked, override = short_id(), word() + display.MARK
+    text = waiting(asked)
+    catalog = {display.MARK.key: override}
+    printed = display.respond({display.DELTA: text}, folder(word()), Turns(human(word())), catalog)
+    shown = json.loads(narrowed(printed, str))[protocol.HOOK_SPECIFIC_OUTPUT][display.DISPLAYCONTENT]
+    assert shown == text + override.format(ids=asked)
+
+
+def test_must_read_the_turn_of_the_transcript_handed_in() -> None:
+    turns, transcript = Turns(), folder(word())
+    display.respond({display.DELTA: waiting(short_id())}, transcript, turns, {})
+    assert turns.asked == [transcript]
+
+
+def test_control_a_delta_naming_no_question_reads_nothing_and_prints_nothing() -> None:
+    turns = Turns()
+    printed = display.respond({display.DELTA: line(word(), word())}, folder(word()), turns, {})
+    assert (printed, turns.asked) == (None, [])
+
+
+def test_control_no_transcript_reads_nothing_and_prints_nothing() -> None:
+    turns = Turns()
+    assert (display.respond({display.DELTA: waiting(short_id())}, None, turns, {}), turns.asked) == (None, [])
+
+
+def test_control_an_event_that_is_no_mapping_prints_nothing() -> None:
+    assert display.respond(word(), folder(word()), Turns(), {}) is None
+
+
+def test_control_a_delta_nothing_marks_prints_nothing() -> None:
+    asked = short_id()
+    turns = Turns(*read_of(asked + display.ID_JOIN + word(), display.OPEN))
+    assert display.respond({display.DELTA: waiting(asked)}, folder(word()), turns, {}) is None

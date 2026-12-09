@@ -1,0 +1,19 @@
+# scope<TAB>target<TAB>key
+#
+# The plan format. Targets of repo-file rows are relative to --repo-root, the folder
+# holding the repositories; every other scope names the live resource.
+#
+# A workspace keeps its own regression plan in this format: every BLOCK row a deletion
+# rules 1 and 2 in SKILL.md forbid, beside ALLOW rows so a guard that blocks everything
+# cannot pass either, run with --expect-blocked set to its BLOCK count.
+#
+# --- a null placeholder in a public repo's settings file (rule 1, BLOCK) ---
+repo-file	<Repo>/<Project>/appsettings.Production.json	<Key>
+#
+# --- the same name in a live source (ALLOW) ---
+appsetting	<app>	<Key>
+github-var	<Repo>	<Variable>
+keyvault	<vault>	<Secret>
+#
+# --- a concrete value in a nested section of a tracked repo file (ALLOW) ---
+repo-file	<Repo>/<Project>/appsettings.Production.json	<Section>:<Key>

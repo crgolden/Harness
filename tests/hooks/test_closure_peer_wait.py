@@ -1,0 +1,351 @@
+import os
+from datetime import UTC, datetime
+
+from harness.hooks import declaration, declaration_fields, parking_lot_fields
+from harness.hooks import work_product_closure as closure
+from harness.shared import env_names, safe_names, text_lines
+from harness.testing import generated
+from tests.fakes import FakeFiles
+from tests.hooks.closure_bench import CLEAN, Answer, Bench, RoutedGit, folder, relative
+from tests.words import status_code
+
+
+def spoken(*words: str) -> str:
+    return generated.blank().join((generated.text(), *words, generated.text()))
+
+
+class PeerWorld:
+    def __init__(self) -> None:
+        self.repo, self.peer, self.waited = generated.repo_name(), generated.session_id(), relative()
+        self.checkout, self.declaration = folder(), folder()
+        self.now, self.budget = float(generated.number()), float(generated.number())
+        self.age = float(0)
+        self.entry: closure.Record = {
+            declaration_fields.ITEM: generated.text(),
+            declaration_fields.NAMED: spoken(self.waited),
+            declaration_fields.WAITS_ON: {declaration_fields.PEER: self.peer, declaration.FILES: [self.waited]},
+        }
+        self.items: list[closure.Record] = [
+            {declaration_fields.ITEM: generated.text(), declaration_fields.NAMED: spoken(self.waited)}
+        ]
+        self.status: Answer = (0, status_code() + self.waited + text_lines.LINE_END)
+        self.ahead: Answer = CLEAN
+
+    def peer_item(self, done: bool, names_waited: bool = True) -> None:
+        named = spoken(self.waited) if names_waited else generated.text()
+        self.items = [
+            {declaration_fields.ITEM: generated.text(), declaration_fields.NAMED: named, declaration_fields.DONE: done}
+        ]
+
+    def bench(self) -> Bench:
+        waited = os.path.join(self.checkout, self.waited)
+        files = FakeFiles({waited: generated.text()})
+        files.stamps[os.path.normpath(waited)] = self.now - self.age
+        git = RoutedGit(
+            {
+                (self.checkout, closure.peer_status_arguments([self.waited])): self.status,
+                (self.checkout, closure.peer_log_arguments([self.waited])): self.ahead,
+            }
+        )
+        views = {self.declaration: {declaration_fields.REPOS: {self.repo: self.items}}}
+        return Bench(files=files, git=git, views=views)
+
+    def judge(
+        self, live: bool = True, budget: float | None = None, gating: bool = True, bench: Bench | None = None
+    ) -> tuple[str, str]:
+        return closure.verify_peer_wait(
+            self.repo,
+            self.entry,
+            [self.peer.upper()] if live else [],
+            self.declaration,
+            self.checkout,
+            self.budget if budget is None else budget,
+            self.now,
+            gating,
+            closure=(bench or self.bench()).closure(),
+        )
+
+    def short(self) -> str:
+        return self.peer[: safe_names.SHORT_ID_LENGTH]
+
+
+def test_must_wait_on_a_peer_measured_in_every_part() -> None:
+    world = PeerWorld()
+    expected = closure.PEER_HOLDS.format(peer=world.short(), files=world.waited)
+    assert world.judge() == (closure.WAITING, expected)
+
+
+def test_must_wait_on_a_peers_open_item_naming_the_file_with_no_git() -> None:
+    world = PeerWorld()
+    world.peer_item(done=False)
+    bench = world.bench()
+    assert (world.judge(bench=bench)[0], bench.git.calls) == (closure.WAITING, [])
+
+
+def test_must_expire_a_wait_on_a_peer_whose_gate_is_not_running() -> None:
+    world = PeerWorld()
+    assert world.judge(gating=False) == (closure.EXPIRED, closure.PEER_NOT_GATING.format(peer=world.short()))
+
+
+def test_must_refuse_a_wait_naming_no_files() -> None:
+    world = PeerWorld()
+    world.entry[declaration_fields.WAITS_ON] = {declaration_fields.PEER: world.peer, declaration.FILES: []}
+    assert world.judge() == (closure.INVALID, closure.WAIT_NEEDS_PEER)
+
+
+def test_must_refuse_a_peer_named_by_anything_but_its_session_id() -> None:
+    world = PeerWorld()
+    world.entry[declaration_fields.WAITS_ON] = {
+        declaration_fields.PEER: generated.text(),
+        declaration.FILES: [world.waited],
+    }
+    assert world.judge() == (closure.INVALID, closure.WAIT_NEEDS_PEER)
+
+
+def test_must_refuse_an_item_naming_none_of_the_files_it_waits_on() -> None:
+    world = PeerWorld()
+    world.entry[declaration_fields.NAMED] = generated.text()
+    assert world.judge() == (closure.INVALID, closure.WAIT_NAMES_NO_FILE)
+
+
+def test_must_refuse_a_wait_with_no_budget() -> None:
+    world = PeerWorld()
+    found = closure.verify_peer_wait(
+        world.repo,
+        world.entry,
+        [world.peer],
+        world.declaration,
+        world.checkout,
+        None,
+        world.now,
+        closure=world.bench().closure(),
+    )
+    assert found == (closure.INVALID, closure.NO_PEER_WAIT_MAX.format(setting=env_names.HARNESS_PEER_WAIT_MAX_SECONDS))
+
+
+def test_must_refuse_a_wait_handed_no_peer_checkout() -> None:
+    world = PeerWorld()
+    found = closure.verify_peer_wait(
+        world.repo,
+        world.entry,
+        [world.peer],
+        world.declaration,
+        None,
+        world.budget,
+        world.now,
+        closure=world.bench().closure(),
+    )
+    assert found == (closure.INVALID, closure.WAIT_NEEDS_PEER)
+
+
+def test_must_refuse_a_peer_not_running_here() -> None:
+    world = PeerWorld()
+    assert world.judge(live=False) == (closure.INVALID, closure.PEER_NOT_RUNNING.format(peer=world.short()))
+
+
+def test_must_expire_when_the_peer_names_none_of_the_files_and_holds_no_change_to_them() -> None:
+    world = PeerWorld()
+    world.peer_item(done=False, names_waited=False)
+    world.status = CLEAN
+    expected = closure.PEER_NOTHING_UNLANDED.format(peer=world.short(), files=world.waited)
+    assert world.judge() == (closure.EXPIRED, expected)
+
+
+def test_must_wait_on_a_peer_whose_items_name_no_file_while_its_worktree_holds_the_change() -> None:
+    world = PeerWorld()
+    world.peer_item(done=False, names_waited=False)
+    assert world.judge()[0] == closure.WAITING
+
+
+def test_must_refuse_a_peer_whose_worktree_git_cannot_read() -> None:
+    world = PeerWorld()
+    world.peer_item(done=False, names_waited=False)
+    world.status = (generated.number(), generated.lowercase_token())
+    expected = closure.PEER_UNREADABLE.format(peer=world.short(), repo=world.repo)
+    assert world.judge() == (closure.INVALID, expected)
+
+
+def test_must_expire_once_the_peers_item_is_done_and_landed() -> None:
+    world = PeerWorld()
+    world.peer_item(done=True)
+    world.status = CLEAN
+    expected = closure.PEER_ITEM_LANDED.format(peer=world.short(), files=world.waited)
+    assert world.judge() == (closure.EXPIRED, expected)
+
+
+def test_must_wait_on_a_done_peer_item_whose_file_is_still_unlanded() -> None:
+    world = PeerWorld()
+    world.peer_item(done=True)
+    world.status = CLEAN
+    world.ahead = (0, world.waited + text_lines.LINE_END)
+    assert world.judge()[0] == closure.WAITING
+
+
+def test_must_expire_a_wait_whose_files_went_stale() -> None:
+    world = PeerWorld()
+    world.age = world.budget + 1
+    expected = closure.PEER_FILES_STALE.format(peer=world.short(), seconds=int(world.budget))
+    assert world.judge() == (closure.EXPIRED, expected)
+
+
+def test_control_a_change_at_the_budgets_edge_still_waits() -> None:
+    world = PeerWorld()
+    world.age = world.budget
+    assert world.judge()[0] == closure.WAITING
+
+
+def changed(status: Answer, ahead: Answer, waited: list[str]) -> set[str] | None:
+    checkout = folder()
+    git = RoutedGit(
+        {
+            (checkout, closure.peer_status_arguments(waited)): status,
+            (checkout, closure.peer_log_arguments(waited)): ahead,
+        }
+    )
+    files = FakeFiles({os.path.join(checkout, waited[0]): generated.text()})
+    return closure.peer_changed_files(checkout, waited, closure=Bench(files=files, git=git).closure())
+
+
+def test_must_name_a_waited_file_the_peer_holds_uncommitted() -> None:
+    held, other = relative(), relative()
+    assert changed((0, status_code() + held + text_lines.LINE_END), CLEAN, [other, held]) == {held}
+
+
+def test_must_name_a_waited_file_in_a_commit_origin_lacks() -> None:
+    held, other = relative(), relative()
+    assert changed(CLEAN, (0, held.upper() + text_lines.LINE_END), [other, held]) == {held}
+
+
+def test_must_name_the_new_side_of_a_rename() -> None:
+    old, new = relative(), relative()
+    quoted_old, quoted_new = closure.QUOTE + old + closure.QUOTE, closure.QUOTE + new + closure.QUOTE
+    renamed = status_code() + quoted_old + closure.RENAME_ARROW + quoted_new + text_lines.LINE_END
+    assert changed((0, renamed), CLEAN, [old, new]) == {new}
+
+
+def test_control_a_peer_holding_no_waited_change_names_nothing() -> None:
+    assert changed(CLEAN, CLEAN, [relative()]) == set()
+
+
+def test_control_a_log_git_cannot_read_verifies_nothing() -> None:
+    assert changed(CLEAN, (generated.number(), generated.lowercase_token()), [relative()]) is None
+
+
+def test_control_git_that_cannot_start_verifies_nothing() -> None:
+    assert changed((None, None), CLEAN, [relative()]) is None
+
+
+def test_control_a_missing_checkout_verifies_nothing() -> None:
+    bench = Bench()
+    assert (closure.peer_changed_files(folder(), [relative()], closure=bench.closure()), bench.git.calls) == (None, [])
+
+
+def test_must_take_the_declarations_own_time_when_no_waited_file_is_there() -> None:
+    stamp, declaration = float(generated.number()), folder()
+    files = FakeFiles({declaration: generated.text()})
+    files.stamps[os.path.normpath(declaration)] = stamp
+    assert closure.newest_change(folder(), [relative()], declaration, closure=Bench(files=files).closure()) == stamp
+
+
+def test_control_no_file_there_has_no_newest_change() -> None:
+    assert closure.newest_change(folder(), [relative()], None, closure=Bench().closure()) is None
+
+
+class HandoffWorld:
+    def __init__(self) -> None:
+        self.own: str | None = generated.session_id()
+        self.peer = generated.session_id()
+        self.handoff: str | None = generated.lowercase_token()
+        self.budget = float(generated.number())
+        self.now = self.budget + float(generated.number())
+        self.row: object = self.read_row(self.own, self.peer, parking_lot_fields.OPEN, float(0))
+
+    def read_row(self, sender: str | None, receiver: str, status: str, age: float) -> closure.Record:
+        written = datetime.fromtimestamp(self.now - age, UTC).isoformat()
+        return {
+            closure.ROW_FROM: sender,
+            closure.ROW_TO: receiver,
+            parking_lot_fields.STATUS: status,
+            closure.ROW_AT: written,
+        }
+
+    def judge(self, live: bool = True, budget: float | None = None) -> tuple[str, str]:
+        wait = {declaration_fields.PEER: self.peer, declaration_fields.HANDOFF: self.handoff}
+        held = self.budget if budget is None else budget
+        return closure.verify_handoff_wait(wait, [self.peer] if live else [], self.row, self.own, held, self.now)
+
+
+def test_must_wait_on_an_open_fresh_row_to_a_live_peer() -> None:
+    world = HandoffWorld()
+    expected = closure.HANDOFF_OWED.format(peer=world.peer[: safe_names.SHORT_ID_LENGTH], handoff=world.handoff)
+    assert world.judge() == (closure.WAITING, expected)
+
+
+def test_must_refuse_a_handoff_wait_with_no_read_of_the_row() -> None:
+    world = HandoffWorld()
+    world.row = None
+    assert world.judge() == (closure.INVALID, closure.HANDOFF_UNREAD.format(handoff=world.handoff))
+
+
+def test_must_expire_a_wait_on_a_closed_row() -> None:
+    world, status = HandoffWorld(), generated.lowercase_token()
+    world.row = world.read_row(world.own, world.peer, status, float(0))
+    assert world.judge() == (closure.EXPIRED, closure.HANDOFF_CLOSED.format(handoff=world.handoff, status=status))
+
+
+def test_must_refuse_a_row_to_another_peer() -> None:
+    world = HandoffWorld()
+    world.row = world.read_row(world.own, generated.session_id(), parking_lot_fields.OPEN, float(0))
+    expected = closure.HANDOFF_NOT_OURS.format(handoff=world.handoff, peer=world.peer[: safe_names.SHORT_ID_LENGTH])
+    assert world.judge() == (closure.INVALID, expected)
+
+
+def test_must_refuse_a_handoff_wait_on_a_peer_not_running_here() -> None:
+    world = HandoffWorld()
+    assert world.judge(live=False)[0] == closure.INVALID
+
+
+def test_must_expire_a_stale_row() -> None:
+    world = HandoffWorld()
+    world.row = world.read_row(world.own, world.peer, parking_lot_fields.OPEN, world.budget + 1)
+    expected = closure.HANDOFF_STALE.format(handoff=world.handoff, seconds=int(world.budget))
+    assert world.judge() == (closure.EXPIRED, expected)
+
+
+def test_must_refuse_a_row_with_no_readable_time() -> None:
+    world = HandoffWorld()
+    world.row = {**world.read_row(world.own, world.peer, parking_lot_fields.OPEN, float(0)), closure.ROW_AT: None}
+    assert world.judge() == (closure.INVALID, closure.HANDOFF_NO_TIME.format(handoff=world.handoff))
+
+
+def test_must_refuse_a_handoff_wait_naming_no_row() -> None:
+    world = HandoffWorld()
+    world.handoff = None
+    assert world.judge() == (closure.INVALID, closure.HANDOFF_NEEDS_PEER)
+
+
+def test_must_refuse_a_handoff_wait_naming_a_blank_row() -> None:
+    world = HandoffWorld()
+    world.handoff = generated.blank()
+    assert world.judge() == (closure.INVALID, closure.HANDOFF_NEEDS_PEER)
+
+
+def test_must_refuse_a_row_judged_with_no_session_of_its_own() -> None:
+    world = HandoffWorld()
+    world.row = world.read_row(None, world.peer, parking_lot_fields.OPEN, float(0))
+    world.own = None
+    expected = closure.HANDOFF_NOT_OURS.format(handoff=world.handoff, peer=world.peer[: safe_names.SHORT_ID_LENGTH])
+    assert world.judge() == (closure.INVALID, expected)
+
+
+def test_must_refuse_a_handoff_wait_with_no_budget() -> None:
+    world = HandoffWorld()
+    found = closure.verify_handoff_wait(
+        {declaration_fields.PEER: world.peer, declaration_fields.HANDOFF: world.handoff},
+        [world.peer],
+        world.row,
+        world.own,
+        None,
+        world.now,
+    )
+    assert found == (closure.INVALID, closure.NO_PEER_WAIT_MAX.format(setting=env_names.HARNESS_PEER_WAIT_MAX_SECONDS))

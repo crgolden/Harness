@@ -1,0 +1,192 @@
+import dataclasses
+from typing import Any
+
+from harness.hooks import stop_check as gate
+from harness.shared import claude_code_protocol
+from harness.testing import generated
+from tests.artifact_results import as_text, written
+from tests.fakes import FakeFiles
+from tests.words import line, word
+
+BLOCKED_CLAIM = line(
+    word(),
+    generated.one_of(gate.WRITE_TARGETS),
+    gate.WRITE_NOUN,
+    generated.one_of(gate.WRITE_STATES),
+    generated.one_of(gate.BLOCKED_STATES),
+    word(),
+)
+
+
+@dataclasses.dataclass(frozen=True)
+class Asked:
+    path: str
+    kind: str
+    needles: tuple[bytes, ...]
+    starts: Any
+    wanted: tuple[bytes, ...]
+
+
+def write_call(call_id: str, action: str = claude_code_protocol.ARTIFACT_SET) -> dict[str, Any]:
+    part = {
+        claude_code_protocol.TYPE: claude_code_protocol.TOOL_USE,
+        claude_code_protocol.TOOL_NAME_FIELD: claude_code_protocol.ARTIFACT_DATA,
+        claude_code_protocol.BLOCK_ID: call_id,
+        claude_code_protocol.TOOL_INPUT_FIELD: {claude_code_protocol.ACTION: action},
+    }
+    return {claude_code_protocol.MESSAGE: {claude_code_protocol.CONTENT: [part]}}
+
+
+def write_result(call_id: str, text: str, is_error: bool = False) -> dict[str, Any]:
+    part = {
+        claude_code_protocol.TYPE: claude_code_protocol.TOOL_RESULT,
+        claude_code_protocol.TOOL_USE_ID: call_id,
+        claude_code_protocol.CONTENT: text,
+        claude_code_protocol.IS_ERROR: is_error,
+    }
+    return {claude_code_protocol.MESSAGE: {claude_code_protocol.CONTENT: [part]}}
+
+
+def committed() -> str:
+    return as_text(written())
+
+
+@dataclasses.dataclass
+class Turn:
+    records: list[dict[str, Any]] = dataclasses.field(default_factory=list)
+    path: str = dataclasses.field(default_factory=word)
+    files: FakeFiles = dataclasses.field(default_factory=FakeFiles)
+    asked: list[Asked] = dataclasses.field(default_factory=list)
+    errors: list[BaseException] = dataclasses.field(default_factory=list)
+    raises: bool = False
+
+    def __post_init__(self) -> None:
+        self.files.write_text(self.path, word())
+
+    def starts_turn(self, record: dict[str, Any]) -> bool:
+        return False
+
+    def records_after(
+        self, path: str, kind: str, needles: tuple[bytes, ...], starts: Any, wanted: tuple[bytes, ...], *_: Any
+    ) -> list[dict[str, Any]]:
+        self.asked.append(Asked(path, kind, needles, starts, wanted))
+        if self.raises:
+            raise OSError(self.path)
+        return self.records
+
+    def bundle(self) -> gate.TurnWrites:
+        return gate.TurnWrites(
+            files=self.files, records_after=self.records_after, starts_turn=self.starts_turn, record=self.errors.append
+        )
+
+    def judged(self, text: str = BLOCKED_CLAIM) -> str | None:
+        return gate.false_write_block(text, self.path, turn=self.bundle())
+
+
+def test_must_refuse_a_blocked_writes_claim_after_a_write_landed() -> None:
+    call = word()
+    assert Turn([write_call(call), write_result(call, committed())]).judged() == BLOCKED_CLAIM
+
+
+def test_control_a_blocked_writes_claim_with_only_refused_writes_stands() -> None:
+    call = word()
+    assert Turn([write_call(call), write_result(call, committed(), is_error=True)]).judged() is None
+
+
+def test_control_a_result_that_committed_nothing_is_no_landed_write() -> None:
+    call = word()
+    assert Turn([write_call(call), write_result(call, word())]).judged() is None
+
+
+def test_control_a_read_that_returned_the_marker_is_no_landed_write() -> None:
+    call = word()
+    records = [write_call(call, claude_code_protocol.ARTIFACT_GET), write_result(call, committed())]
+    assert Turn(records).judged() is None
+
+
+def test_control_a_result_for_another_call_is_no_landed_write() -> None:
+    assert Turn([write_call(word()), write_result(word(), committed())]).judged() is None
+
+
+def judged_for(action: str) -> str | None:
+    call = word()
+    return Turn([write_call(call, action), write_result(call, committed())]).judged()
+
+
+def every_write_action_judged() -> list[str | None]:
+    return [judged_for(action) for action in gate.ARTIFACT_WRITE_ACTIONS]
+
+
+def test_must_count_every_write_action_as_a_write() -> None:
+    assert set(every_write_action_judged()) == {BLOCKED_CLAIM}
+
+
+def test_must_read_the_turn_from_its_start_for_artifact_writes_and_results() -> None:
+    turn = Turn()
+    turn.judged()
+    assert turn.asked == [
+        Asked(
+            turn.path,
+            gate.TURN_START_KIND,
+            (gate.USER_RECORD_BYTES,),
+            turn.starts_turn,
+            (gate.ARTIFACT_DATA_BYTES, claude_code_protocol.ARTIFACTS_SERVER_NEEDLE, gate.TOOL_RESULT_BYTES),
+        )
+    ]
+
+
+def test_must_count_a_db_write_that_committed_as_a_landed_write() -> None:
+    call = word()
+    part = {
+        claude_code_protocol.TYPE: claude_code_protocol.TOOL_USE,
+        claude_code_protocol.TOOL_NAME_FIELD: claude_code_protocol.DB_WRITE,
+        claude_code_protocol.BLOCK_ID: call,
+        claude_code_protocol.TOOL_INPUT_FIELD: {
+            claude_code_protocol.DB_SLUG: word(),
+            claude_code_protocol.DB_OPS: [{claude_code_protocol.WRITE_OP: claude_code_protocol.ARTIFACT_SET}],
+        },
+    }
+    records = [{claude_code_protocol.MESSAGE: {claude_code_protocol.CONTENT: [part]}}, write_result(call, committed())]
+    assert Turn(records).judged() == BLOCKED_CLAIM
+
+
+def test_control_a_missing_transcript_reads_nothing() -> None:
+    turn = Turn()
+    turn.files = FakeFiles()
+    assert (turn.judged(), turn.asked) == (None, [])
+
+
+def test_control_a_reply_claiming_no_block_reads_nothing() -> None:
+    turn = Turn()
+    assert (turn.judged(word()), turn.asked) == (None, [])
+
+
+def test_must_record_a_failed_read_and_let_the_claim_stand() -> None:
+    turn = Turn(raises=True)
+    assert (turn.judged(), [type(error) for error in turn.errors]) == (None, [OSError])
+
+
+def test_must_find_a_general_block() -> None:
+    assert gate.writes_blocked_line(BLOCKED_CLAIM) == BLOCKED_CLAIM
+
+
+def test_must_find_a_claim_that_the_page_cannot_be_written() -> None:
+    claim = line(
+        word(),
+        generated.one_of(gate.UNABLE_LEADS),
+        generated.one_of(gate.WRITING_VERBS),
+        generated.one_of(gate.WRITE_PLACES),
+        generated.one_of(gate.PLACE_OWNERS),
+        generated.one_of(gate.WRITE_TARGETS),
+        word(),
+    )
+    assert gate.writes_blocked_line(claim) == claim
+
+
+def test_control_one_refused_call_named_is_no_block() -> None:
+    named = line(word(), generated.one_of(gate.BLOCKED_STATES), word(), gate.WRITE_NOUN, word())
+    assert gate.writes_blocked_line(named) is None
+
+
+def test_control_a_claim_inside_a_code_fence_is_no_block() -> None:
+    assert not gate.writes_blocked_line("```\n" + BLOCKED_CLAIM + "\n```")

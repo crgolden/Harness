@@ -1,0 +1,404 @@
+<title>{{SESSION}} Parking Lot</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.1.11/dist/index.global.js" integrity="sha384-XXN6/S6yXj8EpXnBTw3JGR9ZM+hixGxFCLYn0FHtg9cWh0ziKmAgTPEhecbCDOmj" crossorigin="anonymous"></script>
+<style type="text/tailwindcss">
+@theme {
+  --color-bg: light-dark(#f4f5f2, #121411);
+  --color-surface: light-dark(#ffffff, #1b1e1a);
+  --color-ink: light-dark(#1b1d1a, #eef0ea);
+  --color-ink-2: light-dark(#50544d, #c0c4ba);
+  --color-muted: light-dark(#868a82, #8d9188);
+  --color-rule: light-dark(#dfe1da, #2d312b);
+  --color-accent: light-dark(#2f6b4f, #6fb58f);
+  --color-accent-ink: light-dark(#ffffff, #0f1a14);
+  --color-wait: light-dark(#b8741a, #e0a14a);
+  --color-done: light-dark(#2f6b4f, #6fb58f);
+  --font-sans: "Public Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
+}
+@layer base {
+  html { color-scheme: light dark; }
+  html[data-theme=dark] { color-scheme: dark; }
+  html[data-theme=light] { color-scheme: light; }
+  body { background: var(--color-bg); color: var(--color-ink); font: 15px/1.55 var(--font-sans); }
+  h1 { font-size: 1.6rem; font-weight: 700; margin: 0; text-wrap: balance; letter-spacing: -0.01em; }
+  h2 { font-size: 1.05rem; font-weight: 600; margin: 0; }
+  section { display: grid; gap: 14px; min-width: 0; }
+  button { font: inherit; font-size: 0.9rem; border-radius: 5px; padding: 7px 12px; cursor: pointer; border: 1px solid var(--color-rule); background: var(--color-bg); color: var(--color-ink); }
+  button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+  button:disabled { opacity: 0.55; cursor: default; }
+  textarea { font: inherit; width: 100%; box-sizing: border-box; min-height: 64px; padding: 8px 10px; border-radius: 5px; border: 1px solid var(--color-rule); background: var(--color-bg); color: var(--color-ink); resize: vertical; }
+  summary { font-size: 1.05rem; font-weight: 600; cursor: pointer; }
+}
+</style>
+<div class="max-w-[760px] mx-auto px-4 pt-7 pb-14 grid gap-7">
+  <header class="grid gap-1.5">
+    <span class="text-[0.72rem] uppercase tracking-[0.08em] text-muted font-semibold">Questions parked by {{SESSION}}</span>
+    <h1>{{SESSION}} Parking Lot</h1>
+    <div class="flex flex-wrap gap-x-3.5 gap-y-1 text-[0.82rem] text-muted"><span>Session id</span><span class="font-mono text-[0.85em]">{{SESSION_ID}}</span></div>
+    <p class="text-ink-2 m-0 max-w-[65ch]">Your goal for this session, the questions waiting on you, and a ledger of what has been done, each entry with its evidence. Every question carries its context, my recommendation and the choices, and I keep working on everything else while it waits. Your answer is saved for the session to read.</p>
+  </header>
+  <section aria-labelledby="goal-h">
+    <h2 id="goal-h">Goal</h2>
+    <div id="goal"><p class="text-ink-2 m-0 bg-surface border border-dashed border-rule rounded-md px-[18px] py-4">No goal recorded yet. The session records your original ask here, word for word, when it starts.</p></div>
+  </section>
+  <section aria-labelledby="asks-h">
+    <h2 id="asks-h">Ask the session</h2>
+    <p class="text-ink-2 m-0 max-w-[65ch]">Ask anything here instead of in chat, and the answer stays on this page. The session reads these before it ends each turn, and questions you ask in chat are recorded here with their answers too.</p>
+    <div id="ask-form"></div>
+    <div id="asks"><p class="text-ink-2 m-0 bg-surface border border-dashed border-rule rounded-md px-[18px] py-4">Connecting to the question store.</p></div>
+  </section>
+  <details class="grid gap-3.5 [&[open]>summary]:mb-3.5">
+    <summary id="asks-read-h">Replies you have read</summary>
+    <div id="asks-read"><p class="text-ink-2 m-0 bg-surface border border-dashed border-rule rounded-md px-[18px] py-4">No reply read yet.</p></div>
+  </details>
+  <section aria-labelledby="open-h">
+    <h2 id="open-h">Waiting on you</h2>
+    <div id="open"><p class="text-ink-2 m-0 bg-surface border border-dashed border-rule rounded-md px-[18px] py-4">Connecting to the question store. Questions parked by the session appear here.</p></div>
+  </section>
+  <section aria-labelledby="commits-h">
+    <h2 id="commits-h">Commit messages waiting on you</h2>
+    <p class="text-ink-2 m-0 max-w-[65ch]">One per repo that passed its gate and is not yet committed, with every file it covers. Mark one committed once you have used it; it folds away below, and folds there by itself once the session finds the repo committed.</p>
+    <div id="commits"><p class="text-ink-2 m-0 bg-surface border border-dashed border-rule rounded-md px-[18px] py-4">No commit message is waiting.</p></div>
+  </section>
+  <details class="grid gap-3.5 [&[open]>summary]:mb-3.5">
+    <summary id="committed-h">Committed messages</summary>
+    <div id="committed"><p class="text-ink-2 m-0 bg-surface border border-dashed border-rule rounded-md px-[18px] py-4">No commit message is committed yet.</p></div>
+  </details>
+  <details class="grid gap-3.5 [&[open]>summary]:mb-3.5">
+    <summary id="done-h">Answered and withdrawn questions</summary>
+    <div id="done"><p class="text-ink-2 m-0 bg-surface border border-dashed border-rule rounded-md px-[18px] py-4">No answered questions yet.</p></div>
+  </details>
+  <details class="grid gap-3.5 [&[open]>summary]:mb-3.5">
+    <summary id="log-h">Done so far</summary>
+    <p class="text-ink-2 m-0 max-w-[65ch]">Every entry names its evidence: a file and line, a command and what it printed, or a message id. Check any entry against that evidence; none of it asks to be taken on trust.</p>
+    <div id="log"><p class="text-ink-2 m-0 bg-surface border border-dashed border-rule rounded-md px-[18px] py-4">Nothing done yet. Each finished piece of work is added here with its evidence.</p></div>
+  </details>
+</div>
+<script>
+(function () {
+  var C = {
+    "wrap": "max-w-[760px] mx-auto px-4 pt-7 pb-14 grid gap-7",
+    "header": "grid gap-1.5",
+    "lede": "text-ink-2 m-0 max-w-[65ch]",
+    "label": "text-[0.72rem] uppercase tracking-[0.08em] text-muted font-semibold",
+    "card": "bg-surface border border-rule border-l-4 border-l-wait rounded-md px-[18px] py-4 grid gap-3 min-w-0",
+    "card answered": "bg-surface border border-rule border-l-4 border-l-done rounded-md px-[18px] py-4 grid gap-3 min-w-0",
+    "q": "text-[1.05rem] font-semibold m-0 text-balance",
+    "block": "grid gap-1",
+    "text": "m-0 text-ink-2 whitespace-pre-wrap wrap-anywhere max-w-[68ch]",
+    "meta": "flex flex-wrap gap-x-3.5 gap-y-1 text-[0.82rem] text-muted",
+    "mono": "font-mono text-[0.85em]",
+    "options": "flex flex-wrap gap-2",
+    "primary": "bg-accent border-accent text-accent-ink font-semibold",
+    "row": "flex flex-wrap gap-2 items-center",
+    "status": "text-[0.85rem] text-ink-2",
+    "answer": "bg-bg rounded-[5px] px-2.5 py-2 m-0 whitespace-pre-wrap wrap-anywhere",
+    "goal": "bg-surface border border-rule rounded-md px-[18px] py-4 grid gap-2",
+    "quote": "m-0 text-[1.05rem] font-medium whitespace-pre-wrap wrap-anywhere border-l-[3px] border-l-accent pl-3",
+    "log": "list-none m-0 p-0 grid border border-rule rounded-md bg-surface",
+    "entry": "grid grid-cols-[2.2rem_minmax(0,1fr)] gap-x-2.5 gap-y-0.5 px-3.5 py-2.5 border-b border-rule last:border-b-0",
+    "n": "tabular-nums text-muted text-[0.85rem] pt-px",
+    "what": "m-0 wrap-anywhere",
+    "ev mono": "col-start-2 m-0 text-[0.82rem] text-ink-2 wrap-anywhere font-mono",
+    "at": "col-start-2 text-[0.78rem] text-muted",
+    "warn": "m-0 text-wait font-semibold",
+    "msg": "m-0 bg-bg rounded-[5px] px-3 py-2.5 font-mono text-[0.85rem] leading-normal whitespace-pre-wrap wrap-anywhere",
+    "fold": "grid gap-3.5 [&[open]>summary]:mb-3.5",
+    "empty": "text-ink-2 m-0 bg-surface border border-dashed border-rule rounded-md px-[18px] py-4"
+  };
+  var openEl = document.getElementById("open"), doneEl = document.getElementById("done");
+  var goalEl = document.getElementById("goal"), logEl = document.getElementById("log");
+  var commitsEl = document.getElementById("commits"), doneSummary = document.getElementById("done-h");
+  var committedEl = document.getElementById("committed"), committedSummary = document.getElementById("committed-h");
+  var logSummary = document.getElementById("log-h");
+  var askForm = document.getElementById("ask-form"), asksEl = document.getElementById("asks");
+  var asksReadEl = document.getElementById("asks-read"), asksReadSummary = document.getElementById("asks-read-h");
+
+  function buildAskForm() {
+    if (!db || !canWrite) { return; }
+    var ta = el("textarea"); ta.id = "ask-text"; ta.setAttribute("aria-label", "Your question for the session"); ta.placeholder = "Your question for the session";
+    try { ta.value = localStorage.getItem("ask-draft") || ""; } catch (e) { }
+    ta.addEventListener("input", function () { try { localStorage.setItem("ask-draft", ta.value); } catch (e) { } });
+    var send = el("button", C["primary"], "Ask"); send.type = "button";
+    var status = el("span", C["status"]);
+    send.addEventListener("click", function () {
+      var text = ta.value.trim();
+      if (!text) { return; }
+      var now = new Date();
+      send.disabled = true; status.textContent = "Saving";
+      db.collection("asks").doc("p-" + now.getTime()).set({ question: text, askedAt: now.toISOString(), source: "page", status: "open" })
+        .then(function () { ta.value = ""; try { localStorage.removeItem("ask-draft"); } catch (e) { } send.disabled = false; status.textContent = "Sent. The session replies here."; })
+        .catch(function (e) {
+          send.disabled = false;
+          status.textContent = e && e.code === "invalid_argument" ? "You can read this page but not ask here. Ask the owner for Contributor access." : "Not saved. Try again.";
+        });
+    });
+    var row = el("div", C["row"]); row.appendChild(send); row.appendChild(status);
+    askForm.replaceChildren(ta, row);
+  }
+
+  function markRead(id, btn, statusEl) {
+    if (!db) { return; }
+    btn.disabled = true; statusEl.textContent = "Saving";
+    db.collection("asks").doc(id).update({ readAt: new Date().toISOString() })
+      .then(function () { statusEl.textContent = "Saved"; })
+      .catch(function () { btn.disabled = false; statusEl.textContent = "Not saved. Try again."; });
+  }
+
+  function askCard(d, read) {
+    var a = d.data(), card = el("article", a.status === "replied" ? C["card answered"] : C["card"]);
+    card.appendChild(el("p", C["q"], a.question || ""));
+    var meta = el("div", C["meta"]);
+    meta.appendChild(el("span", "", (a.source === "chat" ? "Asked in chat " : "Asked here ") + when(a.askedAt)));
+    meta.appendChild(el("span", C["mono"], d.id));
+    if (a.repliedAt) { meta.appendChild(el("span", "", "Replied " + when(a.repliedAt))); }
+    card.appendChild(meta);
+    if (a.status === "replied") {
+      card.appendChild(block("The session's reply", a.reply || ""));
+      if (!read && canWrite) {
+        var status = el("span", C["status"]), mark = el("button", "", "Mark read"); mark.type = "button";
+        mark.addEventListener("click", function () { markRead(d.id, mark, status); });
+        var row = el("div", C["row"]); row.appendChild(mark); row.appendChild(status); card.appendChild(row);
+      }
+    } else {
+      card.appendChild(el("p", C["status"], "Waiting for the session's reply."));
+    }
+    return card;
+  }
+
+  function renderAsks(snap) {
+    var live = [], read = [];
+    snap.docs.forEach(function (d) { if (d.exists) { (d.data().readAt ? read : live).push(d); } });
+    live.sort(function (a, b) { return String(b.data().askedAt).localeCompare(String(a.data().askedAt)); });
+    read.sort(function (a, b) { return String(b.data().readAt).localeCompare(String(a.data().readAt)); });
+    asksReadSummary.textContent = "Replies you have read (" + read.length + ")";
+    asksEl.replaceChildren();
+    if (!live.length) { asksEl.appendChild(el("p", C["empty"], "No question waiting and no unread reply.")); }
+    live.forEach(function (d) { asksEl.appendChild(askCard(d, false)); });
+    asksReadEl.replaceChildren();
+    if (!read.length) { asksReadEl.appendChild(el("p", C["empty"], "No reply read yet.")); }
+    read.forEach(function (d) { asksReadEl.appendChild(askCard(d, true)); });
+  }
+
+  function markCommitted(id, btns, statusEl) {
+    if (!db) { return; }
+    btns.forEach(function (b) { b.disabled = true; });
+    statusEl.textContent = "Saving";
+    db.collection("commits").doc(id).update({ committedAt: new Date().toISOString() })
+      .then(function () { statusEl.textContent = "Saved"; })
+      .catch(function (e) {
+        btns.forEach(function (b) { b.disabled = false; });
+        statusEl.textContent = e && e.code === "invalid_argument" ? "You can read this page but not mark it here. Ask the owner for Contributor access." : "Not saved. Try again.";
+      });
+  }
+
+  function after(ts, since) { var t = new Date(ts), s = new Date(since); return !Number.isNaN(t.getTime()) && (Number.isNaN(s.getTime()) || t >= s); }
+  function committedAtOf(c) {
+    var marks = [c.committedAt, c.landedAt].filter(function (ts) { return ts && after(ts, c.writtenAt); });
+    return marks.sort().pop() || null;
+  }
+
+  function committedCard(d) {
+    var c = d.data(), card = el("article", C["card answered"]);
+    card.appendChild(el("p", C["q"], c.repo || d.id));
+    var meta = el("div", C["meta"]);
+    if (c.committedAt && after(c.committedAt, c.writtenAt)) { meta.appendChild(el("span", "", "Marked committed " + when(c.committedAt))); }
+    if (c.landedAt && after(c.landedAt, c.writtenAt)) { meta.appendChild(el("span", "", "Found committed " + when(c.landedAt))); }
+    card.appendChild(meta);
+    card.appendChild(el("pre", C["msg"], c.message || ""));
+    return card;
+  }
+
+  function gateLine(c, fileCount) {
+    var covered = null;
+    if (typeof c.gateCoveredCount === "number") { covered = c.gateCoveredCount; }
+    else if (Array.isArray(c.gateCoveredFiles)) { covered = c.gateCoveredFiles.length; }
+    var reach = covered === null ? "these files" : covered + " of its " + fileCount + " file(s)";
+    if (covered === 0) { return el("p", "", "Gate: no gate covers these files (markdown, .github/)."); }
+    if (!c.gateState) { return null; }
+    if (c.gateState !== "GREEN-CURRENT") { return el("p", "", "Gate: UNGATED. The state is " + c.gateState + ", and the gate covers " + reach + "."); }
+    return el("p", "", "Gate: " + c.gateState + ", covering " + reach + ".");
+  }
+
+  function asOf(c) {
+    return c.writtenAt ? " (as of " + when(c.writtenAt) + ")" : "";
+  }
+
+  function appendReadiness(card, c) {
+    if (c.ready === false) {
+            card.appendChild(el("p", C["warn"], "Not ready to commit: " + (c.notReadyReason || "the session gave no reason.") + asOf(c)));
+    } else if (c.ready === true && c.gateState === "RUNNING") {
+            card.appendChild(el("p", C["warn"], "Not ready to commit: a gate is running on this checkout." + asOf(c)));
+    } else if (c.ready === true) {
+      card.appendChild(el("p", "", "Ready to commit." + asOf(c)));
+    } else {
+      card.appendChild(el("p", C["warn"], "Readiness not recorded: this card was written before cards carried it."));
+    }
+  }
+
+  function renderCommits(snap) {
+    var rows = [], marked = [];
+    snap.docs.forEach(function (d) { if (d.exists) { (committedAtOf(d.data()) ? marked : rows).push(d); } });
+    rows.sort(function (a, b) { return String(a.id).localeCompare(String(b.id)); });
+    marked.sort(function (a, b) { return String(committedAtOf(b.data())).localeCompare(String(committedAtOf(a.data()))); });
+    committedSummary.textContent = "Committed messages (" + marked.length + ")";
+    committedEl.replaceChildren();
+    if (!marked.length) { committedEl.appendChild(el("p", C["empty"], "No commit message is committed yet.")); }
+    marked.forEach(function (d) { committedEl.appendChild(committedCard(d)); });
+    if (!rows.length) { commitsEl.replaceChildren(el("p", C["empty"], "No commit message is waiting.")); return; }
+    commitsEl.replaceChildren();
+    rows.forEach(function (d) {
+      var c = d.data(), card = el("article", C["card"]);
+      card.appendChild(el("p", C["q"], c.repo || d.id));
+      var meta = el("div", C["meta"]);
+      if (c.checkout) { meta.appendChild(el("span", "", c.checkout)); }
+      var fileCount = 0;
+      if (typeof c.fileCount === "number") { fileCount = c.fileCount; }
+      else if (Array.isArray(c.files)) { fileCount = c.files.length; }
+      meta.appendChild(el("span", "", fileCount + " file(s)"));
+      if (c.gateCompletedAt) { meta.appendChild(el("span", "", "Gate " + (c.gateVerdict || "") + " " + when(c.gateCompletedAt))); }
+      if (c.writtenAt) { meta.appendChild(el("span", "", "Written " + when(c.writtenAt))); }
+      card.appendChild(meta);
+      var gate = gateLine(c, fileCount);
+      if (gate) { card.appendChild(gate); }
+      if (Array.isArray(c.gateUnproven) && c.gateUnproven.length) {
+        card.appendChild(el("p", C["meta"], "Unproven steps: " + c.gateUnproven.join(", ")));
+      }
+      appendReadiness(card, c);
+      card.appendChild(el("pre", C["msg"], c.message || ""));
+      var status = el("span", C["status"]), copy = el("button", C["primary"], "Copy message"); copy.type = "button";
+      copy.addEventListener("click", function () {
+        if (!navigator.clipboard) { status.textContent = "Select the text above to copy it."; return; }
+        navigator.clipboard.writeText(c.message || "").then(function () { status.textContent = "Copied"; }, function () { status.textContent = "Copy failed: select the text above."; });
+      });
+      var row = el("div", C["row"]); row.appendChild(copy);
+      if (canWrite) {
+        var mark = el("button", "", "Committed"); mark.type = "button";
+        mark.addEventListener("click", function () { markCommitted(d.id, [mark], status); });
+        row.appendChild(mark);
+      }
+      row.appendChild(status); card.appendChild(row);
+      commitsEl.appendChild(card);
+    });
+  }
+
+  function renderGoal(snap) {
+    if (!snap.exists) { return; }
+    var g = snap.data(), box = el("div", C["goal"]);
+    box.appendChild(el("span", C["label"], "Your original ask, verbatim"));
+    box.appendChild(el("blockquote", C["quote"], g.goal || ""));
+    var meta = el("div", C["meta"]);
+    if (g.session) { meta.appendChild(el("span", C["mono"], g.session)); }
+    if (g.setAt) { meta.appendChild(el("span", "", "Asked " + when(g.setAt))); }
+    if (g.status) { meta.appendChild(el("span", "", g.status)); }
+    box.appendChild(meta);
+    goalEl.replaceChildren(box);
+  }
+
+  function renderLog(snap) {
+    var rows = snap.docs.filter(function (d) { return d.exists; });
+    rows.sort(function (a, b) { return String(a.data().at).localeCompare(String(b.data().at)); });
+    logSummary.textContent = "Done so far (" + rows.length + ")";
+    if (!rows.length) { logEl.replaceChildren(el("p", C["empty"], "Nothing done yet. Each finished piece of work is added here with its evidence.")); return; }
+    var list = el("ol", C["log"]);
+    rows.forEach(function (d, i) {
+      var e = d.data(), li = el("li", C["entry"]);
+      li.appendChild(el("span", C["n"], i + 1));
+      li.appendChild(el("p", C["what"], e.summary || ""));
+      if (e.evidence) { li.appendChild(el("p", C["ev mono"], "Evidence: " + e.evidence)); }
+      if (e.at) { li.appendChild(el("span", C["at"], when(e.at))); }
+      list.appendChild(li);
+    });
+    logEl.replaceChildren(list);
+  }
+  var db = null, canWrite = true, drafts = {};
+  function el(tag, cls, text) { var n = document.createElement(tag); if (cls) { n.className = cls; } if (text != null) { n.textContent = String(text); } return n; }
+  function when(ts) { if (!ts) { return ""; } var d = new Date(ts); return Number.isNaN(d.getTime()) ? String(ts) : d.toLocaleString(); }
+  function lost() { openEl.replaceChildren(el("p", C["empty"], "The question store stopped responding. Reload the page.")); }
+  function block(label, text) { var b = el("div", C["block"]); b.appendChild(el("span", C["label"], label)); b.appendChild(el("p", C["text"], text)); return b; }
+
+  function answer(id, text, btns, statusEl) {
+    if (!db || !text.trim()) { return; }
+    btns.forEach(function (b) { b.disabled = true; });
+    statusEl.textContent = "Saving";
+    db.collection("questions").doc(id).update({ status: "answered", answer: text.trim(), answeredAt: new Date().toISOString() })
+      .then(function () { delete drafts[id]; statusEl.textContent = "Saved"; })
+      .catch(function (e) {
+        btns.forEach(function (b) { b.disabled = false; });
+        statusEl.textContent = e && e.code === "invalid_argument" ? "You can read this page but not answer here. Ask the owner for Contributor access." : "Not saved. Try again.";
+      });
+  }
+
+  function openCard(snap) {
+    var q = snap.data(), id = snap.id, card = el("article", C["card"]);
+    card.appendChild(el("p", C["q"], q.question));
+    var meta = el("div", C["meta"]); meta.appendChild(el("span", "", "Parked " + when(q.askedAt))); meta.appendChild(el("span", C["mono"], id)); card.appendChild(meta);
+    if (q.context) { card.appendChild(block("Context", q.context)); }
+    if (q.recommendation) { card.appendChild(block("My recommendation", q.recommendation)); }
+    var statusEl = el("span", C["status"]), btns = [];
+    if (canWrite) {
+      var opts = Array.isArray(q.options) ? q.options : [];
+      if (opts.length) {
+        var row = el("div", C["options"]);
+        opts.forEach(function (o, i) {
+          var b = el("button", i === 0 ? C["primary"] : "", o); b.type = "button";
+          b.addEventListener("click", function () { answer(id, o, btns, statusEl); });
+          btns.push(b); row.appendChild(b);
+        });
+        card.appendChild(row);
+      }
+      var ta = el("textarea"); ta.id = "answer-" + id; ta.setAttribute("aria-label", "Your own answer"); ta.placeholder = "Or write your own answer";
+      ta.value = drafts[id] || ""; ta.addEventListener("input", function () { drafts[id] = ta.value; });
+      var send = el("button", "", "Send answer"); send.type = "button"; btns.push(send);
+      send.addEventListener("click", function () { answer(id, ta.value, btns, statusEl); });
+      card.appendChild(ta);
+      var r2 = el("div", C["row"]); r2.appendChild(send); r2.appendChild(statusEl); card.appendChild(r2);
+    }
+    return card;
+  }
+
+  function doneCard(snap) {
+    var q = snap.data(), card = el("article", C["card answered"]);
+    card.appendChild(el("p", C["q"], q.question));
+    var meta = el("div", C["meta"]); meta.appendChild(el("span", "", "Answered " + when(q.answeredAt))); card.appendChild(meta);
+    card.appendChild(el("p", C["answer"], q.answer || ""));
+    return card;
+  }
+
+  function render(snap) {
+    var open = [], done = [];
+    snap.docs.forEach(function (d) { if (!d.exists) { return; } var s = d.data().status; (s === "answered" || s === "withdrawn" ? done : open).push(d); });
+    doneSummary.textContent = "Answered and withdrawn questions (" + done.length + ")";
+    open.sort(function (a, b) { return String(a.data().askedAt).localeCompare(String(b.data().askedAt)); });
+    done.sort(function (a, b) { return String(b.data().answeredAt).localeCompare(String(a.data().answeredAt)); });
+    openEl.replaceChildren(); doneEl.replaceChildren();
+    if (!open.length) { openEl.appendChild(el("p", C["empty"], "Nothing is waiting on you. When the session needs a decision only you can make, it parks the question here with its context.")); }
+    open.forEach(function (d) { openEl.appendChild(openCard(d)); });
+    if (!done.length) { doneEl.appendChild(el("p", C["empty"], "No answered questions yet.")); }
+    done.forEach(function (d) { doneEl.appendChild(doneCard(d)); });
+  }
+
+  if (!window.claude || typeof window.claude.use !== "function") {
+    openEl.replaceChildren(el("p", C["empty"], "Open this page on claude.ai to see and answer the parked questions."));
+    return;
+  }
+  Promise.all([window.claude.use("db"), window.claude.use("user")]).then(function (r) {
+    db = r[0]; var user = r[1];
+    if (!db) { openEl.replaceChildren(el("p", C["empty"], "Sign in on claude.ai to see the parked questions.")); return; }
+    var start = function () {
+      db.collection("questions").onSnapshot(render, lost);
+      db.doc("session/goal").onSnapshot(renderGoal, lost);
+      db.collection("log").onSnapshot(renderLog, lost);
+      db.collection("commits").onSnapshot(renderCommits, lost);
+      db.collection("asks").onSnapshot(renderAsks, lost);
+      buildAskForm();
+    };
+    if (user && typeof user.can === "function") {
+      Promise.resolve(user.can("data.write")).then(function (v) { if (v === false) { canWrite = false; } start(); }, start);
+    } else { start(); }
+  });
+})();
+</script>

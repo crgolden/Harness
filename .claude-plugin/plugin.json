@@ -1,0 +1,12 @@
+{
+  "name": "harness",
+  "version": "0.1.0",
+  "description": "Hooks and skills that keep a Claude Code session working toward an operator-set goal: a Stop hook that earns every stop, PreToolUse checks, and audit skills.",
+  "userConfig": {
+    "messages": {
+      "type": "file",
+      "title": "Message overrides",
+      "description": "A JSON file mapping hook message keys to replacement text (export the defaults with harness/entries/messages_cli.py export). Leave empty to keep the defaults."
+    }
+  }
+}

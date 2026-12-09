@@ -1,0 +1,197 @@
+import os
+
+from harness.hooks import declaration_fields
+from harness.hooks import work_product_closure as closure
+from harness.shared import claude_code_protocol as protocol
+from harness.shared import safe_names, session_home
+from harness.testing import generated
+from tests.hooks.closure_bench import (
+    Bench,
+    FakeAudits,
+    FakeCadence,
+    RoutedGit,
+    absolute,
+    folder,
+    relative,
+    status_output,
+    status_routes,
+)
+
+
+class World:
+    def __init__(self, data: closure.Record) -> None:
+        self.session, self.workspace = generated.session_id(), folder()
+        self.transcript = os.path.join(folder(), self.session + protocol.TRANSCRIPT_SUFFIX)
+        self.cadence = FakeCadence()
+        self.bench = Bench(git=RoutedGit())
+        self.bench.views[self.cadence.declaration] = data
+        self.landings: list[str] = []
+        self.state = generated.uppercase_token()
+
+    def edit(self, repo: str) -> tuple[str, str]:
+        checkout, path = folder(), relative()
+        edited = absolute(checkout, path)
+        self.cadence.checkouts.append((checkout, repo))
+        self.cadence.repo_edits.append((repo, edited))
+        self.cadence.edit_times[closure.checkout_key(edited)] = float(generated.number())
+        self.bench.git.routes.update(status_routes(checkout, (0, status_output(path))))
+        return checkout, path
+
+    def landing(self, repo: str, workspace: str, session: str, checkout: str) -> tuple[str]:
+        self.landings.append(repo)
+        return (self.state,)
+
+    def problem(self, text: str | None, waits_on_gate: bool = False) -> str | None:
+        return closure.closure_problem(
+            self.cadence,
+            self.transcript,
+            self.workspace,
+            self.session,
+            text,
+            waits_on_gate,
+            self.landing,
+            closure.every_path,
+            cache={},
+            closure=self.bench.closure(),
+        )
+
+    def done(self) -> str | None:
+        return closure.done_problem(self.cadence, self.transcript, self.workspace, {}, closure=self.bench.closure())
+
+
+def done_item(repo: str) -> closure.Record:
+    return {
+        declaration_fields.REPOS: {repo: [{declaration_fields.ITEM: generated.text(), declaration_fields.DONE: True}]}
+    }
+
+
+def standing(item: str, peer: str) -> closure.Record:
+    return {
+        declaration_fields.STANDING: [
+            {declaration_fields.ITEM: item, declaration_fields.PEER: peer, declaration_fields.DONE: False}
+        ]
+    }
+
+
+def uncovered(world: World, repo: str, path: str) -> str:
+    return closure.UNCOVERED_REASON.format(count=1, files=repo + closure.SLASH + path, path=world.cadence.declaration)
+
+
+def test_must_judge_nothing_with_no_declaration() -> None:
+    world = World({})
+    world.bench.views.clear()
+    assert world.problem(generated.text()) is None
+
+
+def test_must_refuse_an_edit_no_item_covers() -> None:
+    world, repo = World({}), generated.repo_name()
+    _, path = world.edit(repo)
+    assert world.problem(generated.text()) == uncovered(world, repo, path)
+
+
+def test_must_refuse_a_done_items_repo_its_gate_has_not_proven() -> None:
+    repo = generated.repo_name()
+    world = World(done_item(repo))
+    checkout, path = world.edit(repo)
+    expected = closure.UNGATED_REASON.format(repo=repo, files=path, checkout=checkout, state=world.state)
+    assert (world.problem(generated.text()), world.landings) == (expected, [repo])
+
+
+def test_must_excuse_an_unproven_repo_while_the_stop_waits_on_a_gate() -> None:
+    repo = generated.repo_name()
+    world = World(done_item(repo))
+    world.edit(repo)
+    assert world.problem(generated.text(), waits_on_gate=True) is None
+
+
+def test_must_refuse_a_hand_off_naming_no_open_standing_items_peer() -> None:
+    item, peer = generated.text(), generated.session_id()
+    world = World(standing(item, peer))
+    expected = closure.STANDING_UNNAMED_REASON.format(token=closure.HANDOFF_WORD, items=item, peers=peer)
+    assert world.problem(generated.text()) == expected
+
+
+def test_control_a_hand_off_naming_the_standing_items_peer_passes() -> None:
+    item, peer = generated.text(), generated.session_id()
+    world = World(standing(item, peer))
+    assert world.problem(generated.blank().join((generated.text(), peer))) is None
+
+
+def test_must_name_the_standing_item_that_cancels_a_gate_wait() -> None:
+    repo, item, peer = generated.repo_name(), generated.text(), generated.session_id()
+    world = World({**done_item(repo), **standing(item, peer)})
+    checkout, _ = world.edit(repo)
+    expected = closure.STANDING_CANCELS_REASON.format(
+        repo=repo, checkout=checkout, state=world.state, items=closure.QUOTED.format(item), peers=peer
+    )
+    assert world.problem(peer, waits_on_gate=True) == expected
+
+
+def test_must_refuse_a_standing_item_no_operator_approved_first() -> None:
+    item = generated.text()
+    world = World(standing(item, closure.OPERATOR_PEER))
+    found = closure.closure_problem(
+        world.cadence,
+        world.transcript,
+        world.workspace,
+        world.session,
+        generated.text(),
+        False,
+        world.landing,
+        closure.every_path,
+        judges=closure.ClosureJudges(approved=lambda words: False),
+        cache={},
+        closure=world.bench.closure(),
+    )
+    assert found == closure.STANDING_UNAPPROVED_REASON.format(items=item)
+
+
+def test_must_refuse_an_uncovered_edit_before_an_unnamed_peer() -> None:
+    repo, item, peer = generated.repo_name(), generated.text(), generated.session_id()
+    world = World(standing(item, peer))
+    _, path = world.edit(repo)
+    assert world.problem(generated.text()) == uncovered(world, repo, path)
+
+
+def test_must_never_ask_the_audit_on_a_hand_off_that_claims_nothing_done() -> None:
+    world = World({})
+    world.bench.audit = FakeAudits(unrecorded_ids=[generated.session_id()])
+    assert (world.problem(generated.text()), world.bench.audit.asked) == (None, [])
+
+
+def test_must_refuse_a_done_while_a_standing_item_is_open() -> None:
+    item, peer = generated.text(), generated.session_id()
+    world = World(standing(item, peer))
+    assert world.done() == closure.STANDING_REASON.format(items=item, peers=peer)
+
+
+def test_must_refuse_a_done_while_the_audit_holds_an_unrecorded_message() -> None:
+    message = generated.session_id()
+    world = World({})
+    world.bench.audit = FakeAudits(unrecorded_ids=[message])
+    expected = closure.UNRECORDED_REASON.format(count=1, ids=message[: safe_names.SHORT_ID_LENGTH])
+    assert world.done() == expected
+
+
+def test_must_refuse_a_done_while_a_worktree_holds_unlanded_work() -> None:
+    world = World({})
+    child = os.path.join(world.bench.worktrees, world.session, generated.lowercase_token())
+    world.bench.files.write_text(os.path.join(child, session_home.DOT_GIT), generated.text())
+    world.bench.git.routes.update(status_routes(child, (0, status_output(relative()))))
+    assert world.done() == closure.UNLANDED_REASON.format(items=child)
+
+
+def test_must_refuse_a_done_with_an_edit_no_item_covers() -> None:
+    world, repo = World({}), generated.repo_name()
+    _, path = world.edit(repo)
+    assert world.done() == uncovered(world, repo, path)
+
+
+def test_control_a_done_with_nothing_open_passes() -> None:
+    assert World({}).done() is None
+
+
+def test_control_a_done_with_no_declaration_judges_nothing() -> None:
+    world = World({})
+    world.bench.views.clear()
+    assert world.done() is None

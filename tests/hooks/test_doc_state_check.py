@@ -1,0 +1,526 @@
+import os
+from datetime import UTC, date, datetime
+from typing import Any
+
+from harness.hooks import doc_state_check as gate
+from harness.shared import claude_temp, env_names, messages, plain_words, session_home, text_lines, workspace_names
+from harness.testing import generated
+from tests.fakes import FakeFiles, fake_adapters
+
+
+class UnreadableDocs(FakeFiles):
+    def __init__(self) -> None:
+        super().__init__()
+        self.refusal = OSError(generated.text())
+
+    def read_text(self, path: str, errors: str = text_lines.REPLACE) -> str:
+        raise self.refusal
+
+
+class Bench:
+    def __init__(self, files: FakeFiles | None = None) -> None:
+        self.files = FakeFiles() if files is None else files
+        self.doc = os.path.join(self.files.temp, generated.file_name(workspace_names.MARKDOWN_SUFFIX))
+        self.account = os.path.join(self.files.temp, generated.lowercase_token())
+        self.gate_root = os.path.join(self.files.temp, generated.lowercase_token())
+        self.widened: messages.Text | None = None
+        self.raised: Exception | None = None
+        self.asked: list[object] = []
+        self.recorded: list[BaseException] = []
+        self.status_doc = generated.file_name(workspace_names.MARKDOWN_SUFFIX)
+
+    def roots(self) -> tuple[str, ...]:
+        return gate.state_roots_under(self.account, self.gate_root)
+
+    def widening(self, file_path: object) -> messages.Text | None:
+        self.asked.append(file_path)
+        if self.raised is not None:
+            raise self.raised
+        return self.widened
+
+    def docs(self) -> gate.Docs:
+        return gate.Docs(self.files, self.roots, self.widening, self.recorded.append, frozenset({self.status_doc}))
+
+    def evaluate(self, text: object, path: str | None = None, old: str | None = None) -> gate.Verdict:
+        return gate.evaluate(self.doc if path is None else path, text, old, docs=self.docs())
+
+
+def day() -> date:
+    return datetime.fromtimestamp(generated.number(), UTC).date()
+
+
+def iso_date() -> str:
+    return day().isoformat()
+
+
+def slash_date() -> str:
+    moment = day()
+    return gate.DATE_SLASH.join(map(str, (moment.month, moment.day, moment.year)))
+
+
+def month_date() -> str:
+    moment = day()
+    return (
+        gate.MONTHS[moment.month - 1]
+        + generated.blank()
+        + str(moment.day)
+        + gate.DAY_COMMA
+        + generated.blank()
+        + str(moment.year)
+    )
+
+
+def words(*parts: str) -> str:
+    return generated.blank().join(parts)
+
+
+def status() -> str:
+    return generated.one_of(gate.SHOUTED_STATUS_WORDS)
+
+
+def phrase_free_status() -> str:
+    return generated.one_of(tuple(word for word in gate.SHOUTED_STATUS_WORDS if not gate.STATE_PHRASE.search(word)))
+
+
+def dated_status() -> str:
+    return words(generated.text(), status(), iso_date())
+
+
+def heading(*parts: str) -> str:
+    return words(gate.HEADING_MARK, *parts)
+
+
+def header() -> str:
+    return generated.one_of(gate.HEADER_NAMES) + gate.HEADER_SEPARATOR + generated.blank() + generated.lowercase_token()
+
+
+def reason(path: str, finding: str, line: str) -> str:
+    what, remedy = gate.FINDINGS[finding]
+    return gate.REASON_TEMPLATE.format(path=path, what=what, line=line, remedy=remedy)
+
+
+def test_must_deny_a_shouted_status_beside_an_iso_date() -> None:
+    bench, line = Bench(), dated_status()
+    assert bench.evaluate(line) == (gate.DENY, reason(bench.doc, gate.DATED_STATUS, line))
+
+
+def test_must_deny_a_shouted_status_beside_a_slashed_date() -> None:
+    bench, line = Bench(), words(status(), slash_date())
+    assert bench.evaluate(line) == (gate.DENY, reason(bench.doc, gate.DATED_STATUS, line))
+
+
+def test_must_deny_a_shouted_status_beside_a_date_naming_its_month() -> None:
+    bench, line = Bench(), words(month_date(), status())
+    assert bench.evaluate(line) == (gate.DENY, reason(bench.doc, gate.DATED_STATUS, line))
+
+
+def test_control_a_shouted_status_with_no_date_defers() -> None:
+    assert Bench().evaluate(words(generated.text(), phrase_free_status())) == (gate.DEFER, None)
+
+
+def test_control_a_date_with_no_status_word_defers() -> None:
+    assert Bench().evaluate(words(generated.text(), iso_date())) == (gate.DEFER, None)
+
+
+def test_control_a_number_grouped_by_commas_defers() -> None:
+    grouped = gate.DAY_COMMA.join((str(generated.number()), str(generated.number())))
+    assert Bench().evaluate(words(generated.text(), grouped, generated.text())) == (gate.DEFER, None)
+
+
+def test_control_a_count_of_anything_defers() -> None:
+    line = words(generated.text(), str(generated.number()), generated.lowercase_token())
+    assert Bench().evaluate(line) == (gate.DEFER, None)
+
+
+def test_control_a_dated_finding_with_no_status_word_defers() -> None:
+    line = words(generated.lowercase_token().capitalize(), iso_date() + gate.HEADER_SEPARATOR, generated.text())
+    assert Bench().evaluate(line) == (gate.DEFER, None)
+
+
+def test_control_a_status_word_in_lowercase_beside_a_date_defers() -> None:
+    assert Bench().evaluate(words(status().lower(), iso_date())) == (gate.DEFER, None)
+
+
+def test_control_a_status_word_run_into_a_longer_word_defers() -> None:
+    word = generated.uppercase_token() + status() + generated.uppercase_token()
+    assert Bench().evaluate(words(word, iso_date())) == (gate.DEFER, None)
+
+
+def test_must_deny_the_writers_own_git_or_deploy_state() -> None:
+    bench = Bench()
+    line = words(generated.text(), generated.one_of(gate.STATE_PHRASES), generated.text())
+    assert bench.evaluate(line) == (gate.DENY, reason(bench.doc, gate.GIT_DEPLOY_STATE, line))
+
+
+def test_must_deny_a_state_phrase_in_capitals_with_any_whitespace_between_its_words() -> None:
+    phrase = generated.blank().join(generated.one_of(gate.STATE_PHRASES).upper().split())
+    assert Bench().evaluate(words(generated.text(), phrase))[0] == gate.DENY
+
+
+def test_control_a_state_phrase_run_into_a_longer_word_defers() -> None:
+    line = words(generated.text(), generated.one_of(gate.STATE_PHRASES) + generated.lowercase_token())
+    assert Bench().evaluate(line) == (gate.DEFER, None)
+
+
+def test_must_deny_a_heading_asserting_a_present_condition() -> None:
+    bench = Bench()
+    line = heading(generated.text(), generated.one_of(gate.HEADING_ONLY_WORDS))
+    assert bench.evaluate(line) == (gate.DENY, reason(bench.doc, gate.HEADING_STATUS_FINDING, line))
+
+
+def test_must_deny_a_heading_saying_what_is_currently_so() -> None:
+    bench = Bench()
+    line = heading(generated.text(), gate.CURRENTLY, generated.lowercase_token())
+    assert bench.evaluate(line) == (gate.DENY, reason(bench.doc, gate.HEADING_STATUS_FINDING, line))
+
+
+def test_must_deny_a_heading_carrying_a_shouted_status_with_no_date() -> None:
+    bench = Bench()
+    line = heading(generated.text(), status())
+    assert bench.evaluate(line) == (gate.DENY, reason(bench.doc, gate.HEADING_STATUS_FINDING, line))
+
+
+def test_must_deny_a_heading_at_the_deepest_level() -> None:
+    line = words(
+        gate.HEADING_MARK * gate.HEADING_DEPTH_LIMIT, generated.text(), generated.one_of(gate.HEADING_ONLY_WORDS)
+    )
+    assert Bench().evaluate(line)[0] == gate.DENY
+
+
+def test_control_a_heading_deeper_than_markdown_allows_defers() -> None:
+    line = words(
+        gate.HEADING_MARK * (gate.HEADING_DEPTH_LIMIT + 1), generated.text(), generated.one_of(gate.HEADING_ONLY_WORDS)
+    )
+    assert Bench().evaluate(line) == (gate.DEFER, None)
+
+
+def test_control_a_heading_indented_past_the_limit_defers() -> None:
+    indent = generated.blank() * (gate.HEADING_INDENT_LIMIT + 1)
+    line = indent + heading(generated.text(), generated.one_of(gate.HEADING_ONLY_WORDS))
+    assert Bench().evaluate(line) == (gate.DEFER, None)
+
+
+def test_control_a_heading_mark_with_no_space_after_it_defers() -> None:
+    line = gate.HEADING_MARK + words(generated.lowercase_token(), generated.one_of(gate.HEADING_ONLY_WORDS))
+    assert Bench().evaluate(line) == (gate.DEFER, None)
+
+
+def test_control_a_heading_word_in_prose_defers() -> None:
+    line = words(generated.text(), generated.one_of(gate.HEADING_ONLY_WORDS))
+    assert Bench().evaluate(line) == (gate.DEFER, None)
+
+
+def test_must_deny_a_pasted_response_header() -> None:
+    bench, line = Bench(), words(generated.text(), header())
+    assert bench.evaluate(line) == (gate.DENY, reason(bench.doc, gate.PASTED_HEADER_FINDING, line))
+
+
+def test_must_deny_a_pasted_header_in_any_case() -> None:
+    assert Bench().evaluate(words(generated.text(), header().lower()))[0] == gate.DENY
+
+
+def test_control_a_header_name_with_no_value_after_it_defers() -> None:
+    line = words(generated.text(), generated.one_of(gate.HEADER_NAMES) + gate.HEADER_SEPARATOR)
+    assert Bench().evaluate(line) == (gate.DEFER, None)
+
+
+def test_must_name_a_heading_before_a_header_on_its_line() -> None:
+    bench = Bench()
+    line = heading(header(), generated.one_of(gate.HEADING_ONLY_WORDS))
+    assert bench.evaluate(line) == (gate.DENY, reason(bench.doc, gate.HEADING_STATUS_FINDING, line))
+
+
+def test_must_name_a_header_before_a_dated_status_on_its_line() -> None:
+    bench, line = Bench(), words(header(), status(), iso_date())
+    assert bench.evaluate(line) == (gate.DENY, reason(bench.doc, gate.PASTED_HEADER_FINDING, line))
+
+
+def test_must_name_a_dated_status_before_a_state_phrase_on_its_line() -> None:
+    bench = Bench()
+    line = words(generated.one_of(gate.STATE_PHRASES), status(), iso_date())
+    assert bench.evaluate(line) == (gate.DENY, reason(bench.doc, gate.DATED_STATUS, line))
+
+
+def test_must_name_the_first_offending_line() -> None:
+    bench, first = Bench(), words(generated.text(), header())
+    text = text_lines.LINE_END.join((generated.text(), first, dated_status()))
+    assert bench.evaluate(text) == (gate.DENY, reason(bench.doc, gate.PASTED_HEADER_FINDING, first))
+
+
+def test_must_quote_the_offending_line_stripped() -> None:
+    bench, line = Bench(), dated_status()
+    assert bench.evaluate(generated.blank() + line + generated.blank())[1] == reason(bench.doc, gate.DATED_STATUS, line)
+
+
+def test_must_cut_the_quoted_line_at_its_limit() -> None:
+    bench = Bench()
+    line = words(dated_status(), generated.lowercase_token(gate.LINE_LIMIT))
+    assert bench.evaluate(line)[1] == reason(bench.doc, gate.DATED_STATUS, line[: gate.LINE_LIMIT])
+
+
+def test_control_a_status_inside_inline_code_defers() -> None:
+    line = words(generated.text(), gate.CODE_MARK + dated_status() + gate.CODE_MARK)
+    assert Bench().evaluate(line) == (gate.DEFER, None)
+
+
+def test_control_a_status_inside_double_quotes_defers() -> None:
+    opening, closing = gate.QUOTE_PAIRS[0]
+    assert Bench().evaluate(words(generated.text(), opening + dated_status() + closing)) == (gate.DEFER, None)
+
+
+def test_control_a_status_inside_single_quotes_defers() -> None:
+    opening, closing = gate.QUOTE_PAIRS[1]
+    assert Bench().evaluate(words(generated.text(), opening + dated_status() + closing)) == (gate.DEFER, None)
+
+
+def test_control_a_status_inside_curly_quotes_defers() -> None:
+    opening, closing = gate.QUOTE_PAIRS[-1]
+    assert Bench().evaluate(words(generated.text(), opening + dated_status() + closing)) == (gate.DEFER, None)
+
+
+def test_must_judge_the_text_outside_a_quoted_span() -> None:
+    opening, closing = gate.QUOTE_PAIRS[0]
+    line = words(opening + generated.text() + closing, status(), iso_date())
+    assert Bench().evaluate(line)[0] == gate.DENY
+
+
+def test_control_a_status_inside_a_fence_in_the_new_text_defers() -> None:
+    fence = plain_words.FENCE_MARKS[0]
+    assert Bench().evaluate(text_lines.LINE_END.join((fence, dated_status(), fence))) == (gate.DEFER, None)
+
+
+def test_control_a_tilde_fence_hides_its_lines_too() -> None:
+    fence = plain_words.FENCE_MARKS[-1]
+    assert Bench().evaluate(text_lines.LINE_END.join((fence, dated_status(), fence))) == (gate.DEFER, None)
+
+
+def test_control_an_indented_fence_hides_its_lines_too() -> None:
+    fence = generated.blank() + plain_words.FENCE_MARKS[0]
+    assert Bench().evaluate(text_lines.LINE_END.join((fence, dated_status(), fence))) == (gate.DEFER, None)
+
+
+def test_must_judge_a_line_after_the_fence_closes() -> None:
+    bench, fence, line = Bench(), plain_words.FENCE_MARKS[0], dated_status()
+    text = text_lines.LINE_END.join((fence, generated.text(), fence, line))
+    assert bench.evaluate(text) == (gate.DENY, reason(bench.doc, gate.DATED_STATUS, line))
+
+
+def test_control_plain_prose_defers() -> None:
+    assert Bench().evaluate(text_lines.LINE_END.join((generated.text(), generated.text()))) == (gate.DEFER, None)
+
+
+def test_control_a_file_that_is_not_markdown_defers() -> None:
+    bench = Bench()
+    path = os.path.join(bench.files.temp, generated.lowercase_token())
+    assert bench.evaluate(dated_status(), path) == (gate.DEFER, None)
+
+
+def test_must_judge_a_markdown_file_whose_suffix_is_in_capitals() -> None:
+    bench = Bench()
+    path = os.path.join(bench.files.temp, generated.lowercase_token() + workspace_names.MARKDOWN_SUFFIX.upper())
+    assert bench.evaluate(dated_status(), path)[0] == gate.DENY
+
+
+def test_control_no_path_defers_and_asks_nothing() -> None:
+    bench = Bench()
+    assert gate.evaluate(None, dated_status(), None, docs=bench.docs()) == (gate.DEFER, None)
+    assert bench.asked == []
+
+
+def test_must_build_the_live_docs_over_the_handed_adapters() -> None:
+    adapters = fake_adapters()
+    docs = gate.process_docs(adapters)
+    roots = gate.state_roots_under(claude_temp.account_root_of(adapters), claude_temp.gate_slot_root_of(adapters))
+    widening: Any = docs.widening
+    assert (docs.files, docs.state_roots(), widening.func, widening.keywords, docs.record, docs.status_docs) == (
+        adapters.files,
+        roots,
+        gate.live_widening,
+        dict(adapters=adapters),
+        adapters.record,
+        gate.status_docs_in(adapters.environ),
+    )
+
+
+def test_must_read_the_status_docs_setting_as_lowercase_names_dropping_blanks() -> None:
+    first, second = (
+        generated.file_name(workspace_names.MARKDOWN_SUFFIX),
+        generated.file_name(workspace_names.MARKDOWN_SUFFIX),
+    )
+    named = os.pathsep.join((first.upper(), generated.blank(), generated.blank() + second))
+    assert gate.status_docs_in({env_names.HARNESS_STATUS_DOCS: named}) == frozenset({first, second})
+
+
+def test_control_no_status_docs_setting_names_none() -> None:
+    assert gate.status_docs_in({}) == frozenset()
+
+
+def test_must_refuse_an_edit_of_a_declaration_in_the_adapters_work_products_folder() -> None:
+    adapters = fake_adapters()
+    products = session_home.work_products_dir(claude_temp.account_root_of(adapters))
+    path = os.path.join(products, generated.session_id() + session_home.JSON_SUFFIX)
+    assert gate.live_widening(path, adapters=adapters) is not None
+
+
+def test_control_a_file_outside_the_adapters_work_products_folder_is_no_declaration() -> None:
+    adapters = fake_adapters()
+    path = os.path.join(os.path.abspath(generated.lowercase_token()), generated.session_id() + session_home.JSON_SUFFIX)
+    assert gate.live_widening(path, adapters=adapters) is None
+
+
+def test_control_a_doc_in_the_handed_accounts_state_folder_defers() -> None:
+    adapters = fake_adapters()
+    folder = os.path.join(claude_temp.account_root_of(adapters), claude_temp.PARKING_LOT)
+    path = os.path.join(folder, generated.file_name(workspace_names.MARKDOWN_SUFFIX))
+    assert gate.evaluate(path, dated_status(), docs=adapters) == (gate.DEFER, None)
+
+
+def test_control_text_that_is_no_string_defers() -> None:
+    assert Bench().evaluate(generated.number()) == (gate.DEFER, None)
+
+
+def test_control_blank_text_defers() -> None:
+    assert Bench().evaluate(generated.blank()) == (gate.DEFER, None)
+
+
+def test_control_a_doc_exempt_by_its_name_defers() -> None:
+    bench = Bench()
+    path = os.path.join(bench.files.temp, bench.status_doc.upper())
+    assert bench.evaluate(dated_status(), path) == (gate.DEFER, None)
+
+
+def test_control_a_doc_exempt_by_its_prefix_defers() -> None:
+    bench = Bench()
+    name = generated.one_of(gate.EXEMPT_PREFIXES) + generated.file_name(workspace_names.MARKDOWN_SUFFIX)
+    assert bench.evaluate(dated_status(), os.path.join(bench.files.temp, name)) == (gate.DEFER, None)
+
+
+def test_control_a_doc_in_an_exempt_folder_defers() -> None:
+    bench = Bench()
+    folder = generated.one_of(tuple(gate.EXEMPT_DIR_PARTS)).upper()
+    path = gate.SLASH.join((bench.files.temp, folder, generated.file_name(workspace_names.MARKDOWN_SUFFIX)))
+    assert bench.evaluate(dated_status(), path) == (gate.DEFER, None)
+
+
+def test_control_a_doc_under_a_session_state_folder_defers() -> None:
+    bench = Bench()
+    path = os.path.join(generated.one_of(bench.roots()), generated.file_name(workspace_names.MARKDOWN_SUFFIX))
+    assert bench.evaluate(dated_status(), path) == (gate.DEFER, None)
+
+
+def test_must_judge_a_doc_in_a_folder_whose_name_starts_with_a_session_state_folders() -> None:
+    bench = Bench()
+    folder = generated.one_of(bench.roots()) + generated.lowercase_token()
+    path = os.path.join(folder, generated.file_name(workspace_names.MARKDOWN_SUFFIX))
+    assert bench.evaluate(dated_status(), path)[0] == gate.DENY
+
+
+def test_must_name_the_three_session_state_folders_and_the_gate_root() -> None:
+    account, gate_root = generated.lowercase_token(), generated.lowercase_token()
+    assert gate.state_roots_under(account, gate_root) == (
+        os.path.join(account, claude_temp.AUDITS),
+        os.path.join(account, claude_temp.PARKING_LOT),
+        os.path.join(account, claude_temp.WORK_PRODUCTS),
+        gate_root,
+    )
+
+
+def fenced_doc(bench: Bench) -> tuple[str, str]:
+    inside, after, fence = generated.text(), generated.text(), plain_words.FENCE_MARKS[0]
+    bench.files.texts[bench.doc] = text_lines.LINE_END.join((generated.text(), fence, inside, fence, after))
+    return inside, after
+
+
+def test_control_an_edit_landing_inside_a_fence_the_file_opened_earlier_defers() -> None:
+    bench = Bench()
+    inside, _ = fenced_doc(bench)
+    assert bench.evaluate(dated_status(), old=inside) == (gate.DEFER, None)
+
+
+def test_must_judge_an_edit_landing_after_that_fence_closed() -> None:
+    bench = Bench()
+    _, after = fenced_doc(bench)
+    assert bench.evaluate(dated_status(), old=after)[0] == gate.DENY
+
+
+def test_must_judge_an_edit_whose_anchor_the_file_lacks() -> None:
+    bench = Bench()
+    fenced_doc(bench)
+    assert bench.evaluate(dated_status(), old=generated.text())[0] == gate.DENY
+
+
+def test_must_judge_an_edit_to_a_file_that_does_not_exist() -> None:
+    assert Bench().evaluate(dated_status(), old=generated.text())[0] == gate.DENY
+
+
+def test_must_judge_an_edit_to_an_unreadable_file_and_record_why() -> None:
+    files = UnreadableDocs()
+    bench = Bench(files)
+    files.texts[bench.doc] = generated.text()
+    assert bench.evaluate(dated_status(), old=generated.text())[0] == gate.DENY
+    assert bench.recorded == [files.refusal]
+
+
+def test_control_a_write_never_reads_the_file() -> None:
+    files = UnreadableDocs()
+    bench = Bench(files)
+    files.texts[bench.doc] = generated.text()
+    assert bench.evaluate(dated_status())[0] == gate.DENY
+    assert bench.recorded == []
+
+
+def declaration(bench: Bench) -> str:
+    return os.path.join(bench.files.temp, claude_temp.WORK_PRODUCTS, generated.lowercase_token())
+
+
+def test_must_deny_an_edit_of_a_declaration_with_the_cadence_checks_reason() -> None:
+    bench = Bench()
+    bench.widened, path = messages.Text(generated.text()), declaration(bench)
+    assert bench.evaluate(generated.text(), path) == (gate.DENY, bench.widened)
+    assert bench.asked == [path]
+
+
+def test_must_deny_a_blank_write_of_a_declaration() -> None:
+    bench = Bench()
+    bench.widened = messages.Text(generated.text())
+    assert bench.evaluate(generated.blank(), declaration(bench)) == (gate.DENY, bench.widened)
+
+
+def test_must_ask_about_a_declaration_named_with_backslashes_in_capitals() -> None:
+    bench = Bench()
+    path = gate.BACKSLASH.join(
+        (generated.lowercase_token(), claude_temp.WORK_PRODUCTS.upper(), generated.lowercase_token())
+    )
+    bench.evaluate(generated.text(), path)
+    assert bench.asked == [path]
+
+
+def test_must_judge_a_doc_the_cadence_check_passes_like_any_doc() -> None:
+    bench = Bench()
+    path = os.path.join(
+        bench.files.temp, claude_temp.WORK_PRODUCTS, generated.file_name(workspace_names.MARKDOWN_SUFFIX)
+    )
+    line = dated_status()
+    assert bench.evaluate(line, path) == (gate.DENY, reason(path, gate.DATED_STATUS, line))
+
+
+def test_control_a_path_outside_every_work_products_folder_asks_nothing() -> None:
+    bench = Bench()
+    bench.evaluate(dated_status())
+    assert bench.asked == []
+
+
+def test_must_deny_a_declaration_edit_the_cadence_check_could_not_judge_and_record_why() -> None:
+    bench = Bench()
+    bench.raised = RuntimeError(generated.text())
+    expected = gate.WIDENING_FAILED.format(kind=RuntimeError.__name__, detail=str(bench.raised))
+    assert bench.evaluate(generated.text(), declaration(bench)) == (gate.DENY, expected)
+    assert bench.recorded == [bench.raised]
+
+
+def test_must_cut_the_detail_of_an_error_the_cadence_check_raised() -> None:
+    bench = Bench()
+    detail = generated.lowercase_token(gate.DETAIL_LIMIT + 1)
+    bench.raised = RuntimeError(detail)
+    expected = gate.WIDENING_FAILED.format(kind=RuntimeError.__name__, detail=detail[: gate.DETAIL_LIMIT])
+    assert bench.evaluate(generated.text(), declaration(bench))[1] == expected

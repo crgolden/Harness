@@ -1,0 +1,152 @@
+import os
+
+from harness.hooks import master_session
+from harness.hooks import protected_path_check as gate
+from harness.shared import claude_code_protocol, claude_temp, messages, session_home, workspace_names
+from harness.testing import generated
+from tests.fakes import FakeFiles
+from tests.words import folder, word
+
+MASTER = {master_session.MASTER_SESSION_VARIABLE: master_session.SET}
+OTHER_SESSION: dict[str, str] = {}
+
+
+def code_folder() -> str:
+    return generated.one_of([name for name in gate.PROTECTED_FOLDERS if name != claude_temp.CLAUDE_FOLDER])
+
+
+def project() -> str:
+    return folder(word(), claude_temp.CLAUDE_FOLDER, claude_code_protocol.PROJECTS_FOLDER, word())
+
+
+def transcript_in(project_folder: str) -> str:
+    return os.path.join(project_folder, word() + claude_code_protocol.TRANSCRIPT_SUFFIX)
+
+
+def note() -> str:
+    return word() + workspace_names.MARKDOWN_SUFFIX
+
+
+def claude_worktree() -> str:
+    return folder(word(), claude_temp.CLAUDE_FOLDER, session_home.WORKTREES, word())
+
+
+def decide(
+    path: str,
+    tool: str = claude_code_protocol.WRITE,
+    environ: dict[str, str] = MASTER,
+    transcript: str | None = None,
+    key: str = claude_code_protocol.FILE_PATH,
+) -> tuple[str, messages.Text | None]:
+    tool_input = {key: path, claude_code_protocol.CONTENT: word()}
+    return gate.evaluate(tool, tool_input, environ, transcript_path=transcript, files=FakeFiles())
+
+
+def test_must_deny_a_write_inside_a_protected_code_folder_offering_no_route() -> None:
+    name = code_folder()
+    path = folder(word(), name, word())
+    assert decide(path) == (gate.DENY, gate.CODE_FOLDER_REASON.format(path=path, folder=name))
+
+
+def test_must_deny_a_write_inside_a_claude_folder_naming_the_script_route() -> None:
+    path = folder(word(), claude_temp.CLAUDE_FOLDER, word())
+    assert decide(path) == (gate.DENY, gate.REASON.format(path=path, folder=claude_temp.CLAUDE_FOLDER))
+
+
+def test_must_deny_every_write_tool() -> None:
+    assert decide(folder(word(), code_folder(), word()), generated.one_of(gate.WRITE_TOOLS))[0] == gate.DENY
+
+
+def test_must_deny_a_write_inside_a_protected_folder_pair() -> None:
+    pair = generated.one_of(gate.PROTECTED_FOLDER_PAIRS)
+    path = folder(word(), *pair, word())
+    assert decide(path) == (gate.DENY, gate.CODE_FOLDER_REASON.format(path=path, folder=gate.PAIR_JOIN.join(pair)))
+
+
+def test_must_deny_a_write_of_a_protected_file_naming_it() -> None:
+    name = generated.one_of(gate.PROTECTED_FILES)
+    path = folder(word(), name)
+    assert decide(path) == (gate.DENY, gate.CODE_FOLDER_REASON.format(path=path, folder=name))
+
+
+def test_must_deny_a_protected_folder_spelled_in_another_case() -> None:
+    assert decide(folder(word(), claude_temp.CLAUDE_FOLDER.upper(), word()))[0] == gate.DENY
+
+
+def test_must_judge_a_notebook_edit_by_its_notebook_path() -> None:
+    path = folder(word(), code_folder(), word())
+    assert decide(path, claude_code_protocol.NOTEBOOK_EDIT, key=claude_code_protocol.NOTEBOOK_PATH)[0] == gate.DENY
+
+
+def test_control_another_sessions_write_to_a_protected_folder_defers() -> None:
+    assert decide(folder(word(), code_folder(), word()), environ=OTHER_SESSION) == (gate.DEFER, None)
+
+
+def test_control_a_read_of_a_protected_folder_defers() -> None:
+    assert decide(folder(word(), code_folder(), word()), claude_code_protocol.READ) == (gate.DEFER, None)
+
+
+def test_control_an_ordinary_file_defers() -> None:
+    assert decide(folder(word(), word(), word())) == (gate.DEFER, None)
+
+
+def test_control_a_folder_only_ending_in_a_protected_name_defers() -> None:
+    assert decide(folder(word(), word() + claude_temp.CLAUDE_FOLDER, word())) == (gate.DEFER, None)
+
+
+def test_control_a_file_named_like_a_protected_folder_defers() -> None:
+    assert decide(folder(word(), word(), claude_temp.CLAUDE_FOLDER)) == (gate.DEFER, None)
+
+
+def test_control_the_first_folder_of_a_pair_alone_defers() -> None:
+    first = generated.one_of(gate.PROTECTED_FOLDER_PAIRS)[0]
+    assert decide(folder(word(), first, word(), word())) == (gate.DEFER, None)
+
+
+def test_control_a_file_ending_in_a_protected_name_defers() -> None:
+    assert decide(folder(word(), word() + generated.one_of(gate.PROTECTED_FILES))) == (gate.DEFER, None)
+
+
+def test_control_a_blank_target_defers() -> None:
+    assert decide(generated.blank()) == (gate.DEFER, None)
+
+
+def test_control_an_input_that_is_no_mapping_defers() -> None:
+    assert gate.evaluate(claude_code_protocol.WRITE, word(), MASTER, files=FakeFiles()) == (gate.DEFER, None)
+
+
+def test_control_markdown_in_the_sessions_own_memory_folder_defers() -> None:
+    own = project()
+    path = os.path.join(own, gate.MEMORY_FOLDER, note())
+    assert decide(path, transcript=transcript_in(own)) == (gate.DEFER, None)
+
+
+def test_must_deny_the_same_memory_note_from_another_project() -> None:
+    path = os.path.join(project(), gate.MEMORY_FOLDER, note())
+    assert decide(path, transcript=transcript_in(project()))[0] == gate.DENY
+
+
+def test_must_deny_a_file_in_its_own_memory_folder_that_is_no_markdown() -> None:
+    own = project()
+    path = os.path.join(own, gate.MEMORY_FOLDER, word())
+    assert decide(path, transcript=transcript_in(own))[0] == gate.DENY
+
+
+def test_must_deny_markdown_one_folder_below_its_own_memory_folder() -> None:
+    own = project()
+    path = os.path.join(own, gate.MEMORY_FOLDER, word(), note())
+    assert decide(path, transcript=transcript_in(own))[0] == gate.DENY
+
+
+def test_control_a_file_in_claude_codes_own_worktree_defers() -> None:
+    assert decide(os.path.join(claude_worktree(), word())) == (gate.DEFER, None)
+
+
+def test_must_deny_a_write_naming_the_worktrees_folder_itself() -> None:
+    assert decide(folder(word(), claude_temp.CLAUDE_FOLDER, session_home.WORKTREES))[0] == gate.DENY
+
+
+def test_must_deny_a_protected_folder_inside_claude_codes_own_worktree() -> None:
+    name = code_folder()
+    path = os.path.join(claude_worktree(), name, word())
+    assert decide(path) == (gate.DENY, gate.CODE_FOLDER_REASON.format(path=path, folder=name))

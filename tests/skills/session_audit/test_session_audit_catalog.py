@@ -1,0 +1,537 @@
+import json
+import os
+from typing import Any
+
+from harness.hooks import mid_turn
+from harness.shared import claude_code_protocol, safe_names, text_lines
+from harness.skills.session_audit import session_audit as audit
+from harness.testing import generated
+from tests.fakes import narrowed
+from tests.skills.session_audit.bench import (
+    HUMAN,
+    PEER,
+    Bench,
+    answer,
+    assistant,
+    blob,
+    folder,
+    last_prompt,
+    line,
+    queued,
+    rejection,
+    said,
+    slash,
+    stamp,
+    text_block,
+    tool_result,
+    tool_use,
+    typed,
+    uid,
+    user,
+    words,
+)
+
+
+def markup() -> str:
+    tag = generated.lowercase_token()
+    return f"<{tag}>{words()}</{tag}>"
+
+
+def ids(rows: list[dict[str, Any]]) -> list[str]:
+    return [row[claude_code_protocol.BLOCK_ID] for row in rows]
+
+
+def texts(rows: list[dict[str, Any]]) -> list[str]:
+    return [row[claude_code_protocol.TEXT] for row in rows]
+
+
+def counted_once(lines: list[str], channel: str) -> bool:
+    entry = repr({channel: 1})[1:-1]
+    return any(entry in text for text in lines)
+
+
+def appended(cache: audit.Cache, message: dict[str, Any]) -> None:
+    cache.files.append_text(cache.messages_path, json.dumps(message) + text_lines.LINE_END)
+
+
+class Channels:
+    def __init__(self) -> None:
+        self.bench = Bench()
+        self.ask_tool, self.shell_tool, self.rejected_tool = uid(), uid(), uid()
+        self.feedback = words()
+        self.typed, self.mid, self.slash = uid(), uid(), uid()
+        self.queued, self.skill, self.rider = uid(), uid(), uid()
+        self.rejected, self.answered = uid(), uid()
+        self.marker, self.markup_rider = uid(), uid()
+        local = sorted(audit.LOCAL_COMMANDS)[0]
+        early = [
+            typed(self.typed, words()),
+            queued(self.mid, words(), HUMAN),
+        ]
+        late = [
+            user(self.slash, slash(generated.lowercase_token(), words())),
+            user(self.queued, [text_block(words())], HUMAN, claude_code_protocol.QUEUED_SOURCE),
+            user(self.skill, slash(generated.lowercase_token(), generated.blank())),
+            user(self.rider, [tool_result(uid(), words()), text_block(words())]),
+            rejection(self.rejected, self.rejected_tool, self.feedback),
+            assistant(uid(), tool_use(self.ask_tool, audit.QUESTION_TOOL, {})),
+            answer(self.answered, self.ask_tool, f"{audit.ANSWER_PREFIXES[0]}: {words()}"),
+        ]
+        quoted = f"{words()} {audit.REJECTION_PREFIX} {audit.REJECTION_FEEDBACK} {audit.ANSWER_PREFIXES[0]}"
+        skip = [
+            user(uid(), markup(), PEER),
+            user(
+                uid(),
+                markup(),
+                {claude_code_protocol.ORIGIN_KIND: claude_code_protocol.TASK_NOTIFICATION},
+                claude_code_protocol.SYSTEM,
+            ),
+            user(uid(), words(), isMeta=True),
+            user(uid(), words(), HUMAN, isCompactSummary=True),
+            user(uid(), [tool_result(uid(), words())]),
+            queued(uid(), markup(), PEER),
+            queued(uid(), markup(), None),
+            user(uid(), slash(local, generated.blank())),
+            said(uid(), words()),
+            assistant(uid(), tool_use(self.shell_tool, claude_code_protocol.POWERSHELL, {})),
+            user(uid(), [tool_result(self.shell_tool, quoted, error=True)]),
+            user(uid(), [tool_result(uid(), f"{audit.REJECTION_PREFIX} {words()}", error=True)]),
+            user(uid(), [tool_result(uid(), words()), text_block(words())], PEER),
+        ]
+        residue = [
+            user(self.marker, [text_block(audit.INTERRUPT_MARKERS[0])]),
+            user(self.markup_rider, [tool_result(uid(), words()), text_block(markup())]),
+        ]
+        self.cache, self.result = self.bench.synced(*early, *skip, *late, *residue)
+        self.rejected_key = self.rejected + audit.ID_SUFFIX_MARK + self.rejected_tool
+        self.order = [
+            self.typed,
+            self.mid,
+            self.slash,
+            self.queued,
+            self.skill,
+            self.rider,
+            self.rejected_key,
+            self.answered + audit.ID_SUFFIX_MARK + self.ask_tool,
+        ]
+
+    def channel_of(self) -> dict[str, str]:
+        return {m[claude_code_protocol.BLOCK_ID]: m[audit.CHANNEL_FIELD] for m in self.result[audit.NEW_FIELD]}
+
+    def text_of(self, key: str) -> str:
+        return narrowed(
+            {m[claude_code_protocol.BLOCK_ID]: m[claude_code_protocol.TEXT] for m in self.result[audit.NEW_FIELD]}[key],
+            str,
+        )
+
+
+def test_must_catalog_every_operator_channel_and_nothing_else() -> None:
+    seen = Channels()
+    assert sorted(ids(seen.result[audit.NEW_FIELD])) == sorted(seen.order)
+
+
+def test_must_give_each_message_its_channel() -> None:
+    seen = Channels()
+    assert seen.channel_of() == dict(
+        zip(
+            seen.order,
+            [
+                claude_code_protocol.TYPED_SOURCE,
+                audit.MID_TURN_CHANNEL,
+                audit.SLASH_CHANNEL,
+                claude_code_protocol.QUEUED_SOURCE,
+                audit.SLASH_CHANNEL,
+                audit.RIDER_CHANNEL,
+                audit.REJECTION_CHANNEL,
+                audit.ANSWER_CHANNEL,
+            ],
+            strict=True,
+        )
+    )
+
+
+def test_must_keep_only_the_operators_words_of_rejection_feedback() -> None:
+    seen = Channels()
+    assert seen.text_of(seen.rejected_key) == seen.feedback
+
+
+def test_must_catch_an_interrupt_marker_and_a_markup_rider_as_residue() -> None:
+    seen = Channels()
+    assert ids(seen.result[audit.RESIDUE_FIELD]) == [seen.marker, seen.markup_rider]
+
+
+def test_must_number_each_message_by_its_transcript_position() -> None:
+    seen = Channels()
+    assert ids(sorted(seen.result[audit.NEW_FIELD], key=lambda m: m[audit.SEQ_FIELD])) == seen.order
+
+
+def test_must_recount_every_channel_by_a_second_route_and_match() -> None:
+    seen = Channels()
+    code, lines = audit.reconcile(seen.cache)
+    counts = {
+        claude_code_protocol.TYPED_SOURCE: 1,
+        audit.MID_TURN_CHANNEL: 1,
+        claude_code_protocol.QUEUED_SOURCE: 1,
+        audit.RIDER_CHANNEL: 1,
+        audit.REJECTION_CHANNEL: 1,
+        audit.ANSWER_CHANNEL: 1,
+    }
+    expected = audit.SECOND_COUNT.format(counts=dict(sorted(counts.items())))
+    assert (code, expected in lines, lines[-1]) == (0, True, audit.RECONCILE_MATCH)
+
+
+def test_must_print_a_typed_records_shape_in_the_shape_table() -> None:
+    seen = Channels()
+    _, lines = audit.reconcile(seen.cache)
+    shape = (
+        claude_code_protocol.USER,
+        audit.HUMAN_ORIGIN,
+        claude_code_protocol.TYPED_SOURCE,
+        audit.NO_FIELD,
+        audit.TEXT_SHAPE,
+        audit.NO_FIELD,
+        audit.NO_FIELD,
+    )
+    assert (audit.SHAPES_HEAD in lines, audit.SHAPE_ROW.format(count=1, shape=shape) in lines) == (True, True)
+
+
+def enqueued(content: str) -> bytes:
+    return line(
+        {
+            claude_code_protocol.TYPE: claude_code_protocol.QUEUE_OPERATION,
+            claude_code_protocol.OPERATION: claude_code_protocol.ENQUEUE,
+            claude_code_protocol.TIMESTAMP: stamp(),
+            claude_code_protocol.CONTENT: content,
+        }
+    )
+
+
+def absorbed(content: str, command: str) -> bytes:
+    return line(
+        {
+            claude_code_protocol.TYPE: claude_code_protocol.QUEUE_OPERATION,
+            claude_code_protocol.OPERATION: claude_code_protocol.REMOVE,
+            claude_code_protocol.TIMESTAMP: stamp(),
+            claude_code_protocol.CONTENT: content,
+            mid_turn.REASON: mid_turn.ABSORBED_MID_TURN,
+            claude_code_protocol.COMMAND_UUID: command,
+        }
+    )
+
+
+def surfaced(*shown: str) -> bytes:
+    return blob(*(mid_turn.MID_TURN_PREFIX + text + mid_turn.MID_TURN_SUFFIX + " " + words() for text in shown))
+
+
+class MidTurn:
+    def __init__(self) -> None:
+        self.bench = Bench()
+        self.absorbed, self.peer, self.unqueued, self.second, self.typed_text, self.after = (
+            words(),
+            markup(),
+            words(),
+            words(),
+            words(),
+            words(),
+        )
+        self.mid_turn = (self.absorbed, self.second, self.after)
+        self.command = uid()
+        self.transcript = self.bench.write(
+            self.bench.transcript(),
+            typed(uid(), self.typed_text),
+            enqueued(self.absorbed),
+            absorbed(self.absorbed, self.command),
+            surfaced(self.absorbed),
+            absorbed(self.peer, uid()),
+            absorbed(self.second, uid()),
+            surfaced(self.unqueued, self.second),
+            enqueued(self.typed_text),
+            absorbed(self.typed_text, uid()),
+            absorbed(self.after, uid()),
+            surfaced(self.typed_text, self.after),
+            said(uid(), words()),
+        )
+        self.cache = self.bench.cache()
+        self.first = audit.sync(self.transcript, self.cache)
+
+    def land(self) -> dict[str, Any]:
+        attachment = {
+            claude_code_protocol.TYPE: claude_code_protocol.QUEUED_COMMAND,
+            claude_code_protocol.PROMPT: self.absorbed,
+            claude_code_protocol.ORIGIN: HUMAN,
+            claude_code_protocol.SOURCE_UUID: self.command,
+        }
+        self.bench.append(
+            self.transcript,
+            line(
+                {
+                    claude_code_protocol.TYPE: claude_code_protocol.ATTACHMENT,
+                    claude_code_protocol.UUID: uid(),
+                    claude_code_protocol.ATTACHMENT: attachment,
+                }
+            ),
+        )
+        return audit.sync(self.transcript, self.cache)
+
+
+def test_must_catalog_a_mid_turn_message_before_its_attachment_lands() -> None:
+    seen = MidTurn()
+    found = [
+        (m[claude_code_protocol.TEXT], m[audit.HAS_IMAGE_FIELD])
+        for m in seen.first[audit.NEW_FIELD]
+        if m[audit.CHANNEL_FIELD] == audit.MID_TURN_CHANNEL
+    ]
+    assert found == [(seen.absorbed, False), (seen.second, False), (seen.after, False)]
+
+
+def test_must_catalog_a_mid_turn_message_once_though_the_queue_also_recorded_its_enqueue() -> None:
+    seen = MidTurn()
+    assert texts(seen.first[audit.NEW_FIELD]).count(seen.absorbed) == 1
+
+
+def test_control_a_queued_peer_message_is_never_cataloged() -> None:
+    seen = MidTurn()
+    assert seen.peer not in texts(seen.first[audit.NEW_FIELD])
+
+
+def test_control_a_surfaced_text_no_queue_operation_handed_over_is_never_cataloged() -> None:
+    seen = MidTurn()
+    assert seen.unqueued not in texts(seen.first[audit.NEW_FIELD])
+
+
+def test_control_a_mid_turn_text_the_catalog_already_holds_adds_no_second_row() -> None:
+    seen = MidTurn()
+    assert texts(seen.first[audit.NEW_FIELD]).count(seen.typed_text) == 1
+
+
+def test_control_the_attachment_that_lands_later_adds_no_second_row() -> None:
+    assert MidTurn().land()[audit.NEW_FIELD] == []
+
+
+def mid_turn_count(seen: MidTurn) -> str:
+    return f"{audit.MID_TURN_CHANNEL!r}: {len(seen.mid_turn)}"
+
+
+def test_must_recount_each_mid_turn_message_once_before_it_lands() -> None:
+    seen = MidTurn()
+    code, lines = audit.reconcile(seen.cache)
+    assert (code, any(mid_turn_count(seen) in text for text in lines)) == (0, True)
+
+
+def test_must_recount_each_mid_turn_message_once_after_it_lands() -> None:
+    seen = MidTurn()
+    seen.land()
+    code, lines = audit.reconcile(seen.cache)
+    assert (code, any(mid_turn_count(seen) in text for text in lines)) == (0, True)
+
+
+class Interrupted:
+    def __init__(self) -> None:
+        self.bench = Bench()
+        self.marker_record, self.carried = uid(), uid()
+        self.marker = audit.INTERRUPT_MARKERS[0] + text_lines.LINE_END
+        self.carried_text, self.after = words(), words() + ">"
+        self.transcript = self.bench.write(
+            self.bench.transcript(),
+            typed(uid(), words()),
+            user(self.marker_record, [text_block(self.marker)]),
+            blob(self.marker, self.carried_text),
+            typed(self.carried, self.carried_text),
+            blob(self.marker, markup()),
+            blob(self.marker, self.after),
+            last_prompt(self.after),
+        )
+        self.cache = self.bench.cache()
+        self.first = audit.sync(self.transcript, self.cache)
+        self.size_before_reply = self.bench.files.size(self.transcript)
+        self.bench.append(self.transcript, said(uid(), words()))
+        self.next = audit.sync(self.transcript, self.cache)
+
+    def every(self) -> list[dict[str, Any]]:
+        return narrowed(self.first[audit.NEW_FIELD] + self.next[audit.NEW_FIELD], list)
+
+    def other(self, **fields: str) -> dict[str, Any]:
+        return dict(self.cache.messages()[0], **fields)
+
+
+def test_must_wait_for_the_reply_that_settles_a_blob_only_message() -> None:
+    seen = Interrupted()
+    assert (
+        seen.after in texts(seen.first[audit.NEW_FIELD]),
+        seen.first[audit.SCANNED_FIELD][0][audit.TO_FIELD] < seen.size_before_reply,
+    ) == (
+        False,
+        True,
+    )
+
+
+def test_must_catalog_once_text_typed_after_an_interrupt_that_only_a_blob_carries() -> None:
+    seen = Interrupted()
+    assert [
+        m[claude_code_protocol.TEXT] for m in seen.every() if m[audit.CHANNEL_FIELD] == audit.AFTER_INTERRUPT_CHANNEL
+    ] == [seen.after]
+
+
+def test_control_blob_text_a_user_record_carries_is_not_cataloged_again() -> None:
+    seen = Interrupted()
+    assert texts(seen.every()).count(seen.carried_text) == 1
+
+
+def test_control_harness_markup_after_an_interrupt_is_not_cataloged() -> None:
+    seen = Interrupted()
+    assert [m for m in seen.every() if m[claude_code_protocol.TEXT].startswith(audit.BLOB_HARNESS_PREFIXES[0])] == []
+
+
+def test_must_keep_an_interrupt_marker_alone_as_residue() -> None:
+    seen = Interrupted()
+    assert seen.marker_record in ids(seen.first[audit.RESIDUE_FIELD])
+
+
+def test_control_a_resync_after_settling_adds_nothing() -> None:
+    seen = Interrupted()
+    assert audit.sync(seen.transcript, seen.cache)[audit.NEW_FIELD] == []
+
+
+def test_must_recount_the_after_interrupt_message_by_its_second_route() -> None:
+    code, lines = audit.reconcile(Interrupted().cache)
+    assert (code, counted_once(lines, audit.AFTER_INTERRUPT_CHANNEL)) == (0, True)
+
+
+def test_must_list_a_message_from_a_transcript_outside_the_chain_and_not_recount_it() -> None:
+    seen = Interrupted()
+    elsewhere = os.path.join(folder(), generated.file_name(claude_code_protocol.TRANSCRIPT_SUFFIX))
+    message = seen.other(id=uid(), file=elsewhere)
+    appended(seen.cache, message)
+    code, lines = audit.reconcile(seen.cache)
+    row = audit.ELSEWHERE_ROW.format(
+        id=message[claude_code_protocol.BLOCK_ID][: safe_names.SHORT_ID_LENGTH],
+        channel=message[audit.CHANNEL_FIELD],
+        path=elsewhere,
+    )
+    head, first_row, *_ = lines
+    assert (code, head, first_row) == (0, audit.ELSEWHERE_HEAD.format(count=1), row)
+
+
+def test_must_list_a_message_whose_record_the_transcript_no_longer_holds_and_not_recount_it() -> None:
+    seen = Interrupted()
+    message = seen.other(id=uid(), file=audit.portable(seen.transcript))
+    appended(seen.cache, message)
+    code, lines = audit.reconcile(seen.cache)
+    row = audit.LOST_ROW.format(
+        id=message[claude_code_protocol.BLOCK_ID][: safe_names.SHORT_ID_LENGTH],
+        channel=message[audit.CHANNEL_FIELD],
+        text=audit.excerpt(message[claude_code_protocol.TEXT], audit.LOST_TEXT),
+    )
+    head, first_row, *_ = lines
+    assert (code, head, first_row) == (0, audit.LOST_HEAD.format(count=1), row)
+
+
+def test_must_recount_a_message_cataloged_under_another_case_of_the_same_path() -> None:
+    seen = Interrupted()
+    appended(seen.cache, seen.other(id=seen.carried + audit.ID_SUFFIX_MARK + uid(), file=seen.transcript.swapcase()))
+    code, lines = audit.reconcile(seen.cache)
+    assert (code, audit.ELSEWHERE_HEAD.format(count=1) in lines) == (1, False)
+
+
+def test_control_an_extra_message_whose_record_the_transcript_holds_is_recounted_and_mismatches() -> None:
+    seen = Interrupted()
+    appended(
+        seen.cache, seen.other(id=seen.carried + audit.ID_SUFFIX_MARK + uid(), file=audit.portable(seen.transcript))
+    )
+    code, lines = audit.reconcile(seen.cache)
+    assert (code, lines[-1]) == (1, audit.RECONCILE_MISMATCH)
+
+
+def test_control_an_invented_message_in_the_chains_transcript_mismatches() -> None:
+    seen = Interrupted()
+    appended(seen.cache, seen.other(id=generated.lowercase_token(), file=audit.portable(seen.transcript)))
+    code, lines = audit.reconcile(seen.cache)
+    assert (code, lines[-1]) == (1, audit.RECONCILE_MISMATCH)
+
+
+def cut_prompt(text: str) -> bytes:
+    return last_prompt(text[:-1] + claude_code_protocol.LAST_PROMPT_ELLIPSIS)
+
+
+class PromptOnly:
+    def __init__(self) -> None:
+        self.bench = Bench()
+        self.typed_text = words()
+        self.prompt = words()
+        reminder = markup()
+        self.cache, self.first = self.bench.synced(
+            typed(uid(), self.typed_text),
+            cut_prompt(self.typed_text),
+            blob(reminder, reminder, self.prompt),
+            cut_prompt(self.prompt),
+            said(uid(), words()),
+        )
+
+
+def test_must_catalog_a_prompt_only_a_last_prompt_records_with_its_full_blob_text() -> None:
+    seen = PromptOnly()
+    assert [
+        m[claude_code_protocol.TEXT]
+        for m in seen.first[audit.NEW_FIELD]
+        if m[audit.CHANNEL_FIELD] == audit.LAST_PROMPT_CHANNEL
+    ] == [seen.prompt]
+
+
+def test_control_a_last_prompt_naming_a_cataloged_message_adds_nothing() -> None:
+    seen = PromptOnly()
+    assert texts(seen.first[audit.NEW_FIELD]).count(seen.typed_text) == 1
+
+
+def test_control_a_resync_after_cataloging_a_prompt_only_message_adds_nothing() -> None:
+    seen = PromptOnly()
+    assert audit.sync(seen.bench.transcript(), seen.cache)[audit.NEW_FIELD] == []
+
+
+def test_must_match_once_the_prompt_only_message_is_cataloged() -> None:
+    code, lines = audit.reconcile(PromptOnly().cache)
+    assert (code, lines[-1]) == (0, audit.RECONCILE_MATCH)
+
+
+class Incremental:
+    def __init__(self) -> None:
+        self.bench = Bench()
+        self.cache, _ = self.bench.synced(typed(uid(), words()))
+        self.transcript = self.bench.transcript()
+        self.again = audit.sync(self.transcript, self.cache)
+        self.next, self.late = uid(), uid()
+        partial = typed(self.late, words())
+        head, self.rest = partial[:1], partial[1:]
+        self.bench.append(self.transcript, typed(self.next, words()), head)
+        self.grown = audit.sync(self.transcript, self.cache)
+        self.complete_end = self.bench.files.size(self.transcript) - len(head)
+
+    def offset(self) -> int:
+        held = self.cache.state()[audit.FILES_FIELD][self.bench.audit.portable(self.transcript)]
+        return int(held[audit.OFFSET_FIELD])
+
+    def finish(self) -> dict[str, Any]:
+        self.bench.append(self.transcript, self.rest)
+        return audit.sync(self.transcript, self.cache)
+
+
+def test_control_an_idempotent_resync_reads_nothing_and_adds_nothing() -> None:
+    again = Incremental().again
+    assert (again[audit.NEW_FIELD], [s[audit.FROM_FIELD] == s[audit.TO_FIELD] for s in again[audit.SCANNED_FIELD]]) == (
+        [],
+        [True],
+    )
+
+
+def test_must_find_only_the_new_complete_line() -> None:
+    seen = Incremental()
+    assert ids(seen.grown[audit.NEW_FIELD]) == [seen.next]
+
+
+def test_must_leave_a_partial_trailing_line_unread() -> None:
+    seen = Incremental()
+    assert seen.offset() == seen.complete_end
+
+
+def test_must_find_a_completed_partial_line_once() -> None:
+    seen = Incremental()
+    assert ids(seen.finish()[audit.NEW_FIELD]) == [seen.late]

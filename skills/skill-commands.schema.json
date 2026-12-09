@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Harness skill commands",
+  "description": "Maps each skill's action to the command line that implements it. HARNESS_SKILL_COMMANDS names this file, relative to the workspace. The skill's arguments follow the listed words; the command runs in the workspace.",
+  "type": "object",
+  "additionalProperties": {
+    "type": "object",
+    "additionalProperties": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 }
+    }
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "fixture_turns": 1500,
+  "allowance_bytes": 262144,
+  "growth_slack_bytes": 16384,
+  "share_divisor": 8,
+  "filler_length": 300,
+  "reader_depth": 6,
+  "heaviest_shown": 3,
+  "stop_budget": 3
+}

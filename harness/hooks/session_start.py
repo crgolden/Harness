@@ -1,0 +1,934 @@
+import json
+import ntpath
+import re
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextlib import AbstractContextManager
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+from harness.shared import claude_code_protocol, env_names, messages, text_lines
+
+OPERATOR_ACTION = messages.Fixed("session_start.OPERATOR_ACTION", "OPERATOR ACTION:")
+START_AT = "at"
+START_SAVED = "saved"
+START_READ = "read"
+START_TEXT = "text"
+STALE_TAIL = messages.Message(
+    "session_start.STALE_TAIL",
+    "Hooks, skills and settings in this session may be older than origin's; a file this checkout lacks is a stale "
+    "checkout, never proof that what it names does not exist.",
+)
+SETTING_LINE = messages.Message("session_start.SETTING_LINE", "{variable}={value}")
+MACHINE_TYPE_UNSET = messages.Message(
+    "session_start.MACHINE_TYPE_UNSET",
+    "WARNING: {variable} is not set for this account, so the machine type is unknown here; the machine's "
+    "configuration step sets it.",
+)
+BOARD_LINE = messages.Message(
+    "session_start.BOARD_LINE",
+    "Coordination board: {url} ({variable}). Register this session on it before any goal (the coordination skill); "
+    "every cross-session and cross-machine row goes there.",
+)
+BOARD_UNSET = messages.Message(
+    "session_start.BOARD_UNSET",
+    "WARNING: {variable} is not set in this session's settings, so the coordination board's URL is unknown here; it "
+    "is not evidence that no board exists. Ask the operator for the URL.",
+)
+RULES_CARD_LINE = messages.Message(
+    "session_start.RULES_CARD_LINE",
+    "Stop-hook rules, in force for every turn of this session ({label}):\n{text}",
+)
+RULES_CARD_MISSING = messages.Message(
+    "session_start.RULES_CARD_MISSING",
+    "WARNING: the Stop-hook rules card did not load. Read {label} in full before ending any turn.",
+)
+RULES_CARD_MISSING_MESSAGE = messages.Message(
+    "session_start.RULES_CARD_MISSING_MESSAGE",
+    "The Stop-hook rules card is missing at {label}, so this session started without it. Redeploy the hooks.",
+)
+ARTIFACT_SKILL_LINE = messages.Message(
+    "session_start.ARTIFACT_SKILL_LINE",
+    "The artifact-usage skill, in force for every write to a parking-lot page ({label}):\n{text}",
+)
+ARTIFACT_SKILL_MISSING = messages.Message(
+    "session_start.ARTIFACT_SKILL_MISSING",
+    "WARNING: the artifact-usage skill did not load. Read {label} in full before writing to any parking-lot page.",
+)
+ARTIFACT_SKILL_MISSING_MESSAGE = messages.Message(
+    "session_start.ARTIFACT_SKILL_MISSING_MESSAGE",
+    "The artifact-usage skill is missing at {label}, so this session started without it. Pull the checkout.",
+)
+SKILL_LINKED = messages.Message("session_start.SKILL_LINKED", "Linked the new skill {name}: {link} -> {target}")
+SKILL_MISLINKED = messages.Message(
+    "session_start.SKILL_MISLINKED",
+    "Skill {name} at {path} links to {target}, not {wanted}. Left untouched.",
+)
+SKILL_RETIRED = messages.Message(
+    "session_start.SKILL_RETIRED",
+    "Removed the link to the retired skill {name}: {path} -> {target}, a skill the source does not hold",
+)
+SKILL_COPIES = messages.Message(
+    "session_start.SKILL_COPIES",
+    "Skills {names} under {destination} are real directories, not links, so they were left untouched: "
+    "fleet-audit's skill-link fix turns a copy into a link once nothing in it is lost.",
+)
+SKILL_LINK_FAILED = messages.Message("session_start.SKILL_LINK_FAILED", "Skill link {path} was not changed: {error}")
+SKILLS_UNCHECKED = messages.Message("session_start.SKILLS_UNCHECKED", "Skill links were not checked: {error}")
+LEGACY_SKILLS = messages.Message(
+    "session_start.LEGACY_SKILLS",
+    "~\\.claude\\skills still holds {names}, left untouched: removing any of them deletes the same skill from the "
+    "other machines' checkouts through OneDrive, so the operator removes them (SKILLS-AS-LINKS.md).",
+)
+TEMP_UNSET = messages.Message(
+    "session_start.TEMP_UNSET",
+    "CLAUDE_CODE_TMPDIR is not set: Claude Code keeps this session's scratchpad and task output in {scratch_root}, "
+    "the account's own temp folder on this machine, and every scratch file goes there. The hooks and gates keep "
+    "their working state (declarations, parking-lot state, audits, handoffs, gate records) in {account_root}, the "
+    "same folder for every logon of this account; it is temp, swept like any temp file.",
+)
+TEMP_NOT_SECURED = messages.Message(
+    "session_start.TEMP_NOT_SECURED",
+    "WARNING: the Claude temp root {tmpdir} was not secured ({error}); other accounts on this machine may read this "
+    "session's scratch and task output.",
+)
+TEMP_NOT_SECURED_MESSAGE = messages.Message(
+    "session_start.TEMP_NOT_SECURED_MESSAGE",
+    "The Claude temp root {tmpdir} was not secured: {error}",
+)
+TEMP_SECURED = messages.Message(
+    "session_start.TEMP_SECURED",
+    "Claude temp root {tmpdir} is secured to this account, Administrators and SYSTEM.",
+)
+TEMP_CREATED = messages.Message(
+    "session_start.TEMP_CREATED",
+    "Created the Claude temp root {tmpdir} and cut its inherited ACL: only this account, Administrators and SYSTEM "
+    "can read it.",
+)
+TEMP_RESECURED = messages.Message(
+    "session_start.TEMP_RESECURED",
+    "Re-secured the Claude temp root {tmpdir} and cut its inherited ACL: only this account, Administrators and "
+    "SYSTEM can read it.",
+)
+RENDERER_REMOVED = messages.Message(
+    "session_start.RENDERER_REMOVED",
+    "Removed the User variable {variable}: it belongs only on Windows Server 2019.",
+)
+QUICK_EDIT_RESTORE = messages.Message(
+    "session_start.QUICK_EDIT_RESTORE",
+    "Started the console quick-edit restore {variable} names (drag-select and right-click paste).",
+)
+QUICK_EDIT_UNREADABLE = messages.Message(
+    "session_start.QUICK_EDIT_UNREADABLE",
+    "{variable} is set but is no JSON list of words, so the console quick-edit restore did not run.",
+)
+RENDERER_SET = messages.Message(
+    "session_start.RENDERER_SET",
+    "{variable}={value} (classic renderer, native scrollback)",
+)
+RENDERER_UNSET = messages.Message(
+    "session_start.RENDERER_UNSET",
+    "{variable} is not set in this session: the operator must restart Claude Code from a new window to get scrollback.",
+)
+RENDERER_UNSET_MESSAGE = messages.Message(
+    "session_start.RENDERER_UNSET_MESSAGE",
+    "This session started in fullscreen mode, so scrollback is unreachable on Windows Server 2019. {variable}={value} "
+    "is now set for this user; type /exit and start Claude Code from a NEW PowerShell window.",
+)
+NO_ORIGIN_DEFAULT = messages.Message("session_start.NO_ORIGIN_DEFAULT", "origin has no default branch to follow")
+LS_REMOTE_FAILED = messages.Message("session_start.LS_REMOTE_FAILED", "git ls-remote origin exited {code}: {output}")
+BEHIND_DIFFERS = messages.Message(
+    "session_start.BEHIND_DIFFERS",
+    "{behind} commit(s) behind {target}, not advanced: {refused} differs from {target}, so it may be someone's work",
+)
+BEHIND_ADD_FAILED = messages.Message(
+    "session_start.BEHIND_ADD_FAILED",
+    "{behind} commit(s) behind {target}, not advanced: git add of the files already matching {target} failed",
+)
+BEHIND_RESET_FAILED = messages.Message(
+    "session_start.BEHIND_RESET_FAILED",
+    "{behind} commit(s) behind {target}, not advanced: git reset --keep {target} exited {code}, so no file changed",
+)
+REV_PARSE_FAILED = messages.Message("session_start.REV_PARSE_FAILED", "git rev-parse exited {code}: {output}")
+FETCH_FAILED_DETAIL = messages.Message(
+    "session_start.FETCH_FAILED_DETAIL",
+    "git fetch origin {branch} exited {code}: {output}",
+)
+UNCOMMITTED_NOTE = messages.Message("session_start.UNCOMMITTED_NOTE", ", with {count} uncommitted file(s): {files}")
+DETACHED_HEAD = messages.Message("session_start.DETACHED_HEAD", "a detached HEAD")
+OTHER_BRANCH_DETAIL = messages.Message("session_start.OTHER_BRANCH_DETAIL", "on {branch}, not {default}")
+AHEAD_DETAIL = messages.Message("session_start.AHEAD_DETAIL", "{ahead} commit(s) not on {target}")
+DIVERGED_DETAIL = messages.Message(
+    "session_start.DIVERGED_DETAIL",
+    "{behind} commit(s) behind {target} and {ahead} local commit(s) not on it, so it cannot fast-forward",
+)
+BEHIND_GATE_HELD = messages.Message(
+    "session_start.BEHIND_GATE_HELD",
+    "{behind} commit(s) behind {target}, not advanced while a gate holds the slot ({holder})",
+)
+SYNC_CURRENT = messages.Message(
+    "session_start.SYNC_CURRENT",
+    "The checkout at {checkout} is current with origin/{branch} ({head}).",
+)
+SYNC_ADVANCED = messages.Message(
+    "session_start.SYNC_ADVANCED",
+    "Fast-forwarded the checkout at {checkout} from {head} to {target} (origin/{branch}) before reading the rules "
+    "card and the skills.",
+)
+SYNC_STATE = messages.Message(
+    "session_start.SYNC_STATE",
+    "The checkout at {checkout} was not brought to origin ({state})",
+)
+SYNC_STATE_DETAIL = messages.Message(
+    "session_start.SYNC_STATE_DETAIL",
+    "The checkout at {checkout} was not brought to origin ({state}: {detail})",
+)
+SYNC_BLOCKED = messages.Message("session_start.SYNC_BLOCKED", "{note}. {stale}")
+SYNC_BLOCKED_MESSAGE = messages.Message("session_start.SYNC_BLOCKED_MESSAGE", "{note}.")
+SYNC_UNCHECKED = messages.Message(
+    "session_start.SYNC_UNCHECKED",
+    "WARNING: the checkout at {checkout} was not checked against origin ({error}). {stale}",
+)
+SYNC_UNCHECKED_MESSAGE = messages.Message(
+    "session_start.SYNC_UNCHECKED_MESSAGE",
+    "The checkout at {checkout} was not checked against origin: {error}",
+)
+ANSWERS_UNRESTORED = messages.Message(
+    "session_start.ANSWERS_UNRESTORED",
+    "WARNING: the operator's parking-lot answers were not restored after the compaction ({error}). Read the page's "
+    "answered questions before asking anything.",
+)
+OUTSIDE_WORKSPACE = messages.Message(
+    "session_start.OUTSIDE_WORKSPACE",
+    "This session started outside the workspace ({cwd}), so the session context (the Stop-hook rules card, the "
+    "artifact-usage skill, the coordination board) was not loaded.",
+)
+IN_CHECKOUT_MESSAGE = messages.Message(
+    "session_start.IN_CHECKOUT_MESSAGE",
+    "This session started in the hook checkout ({cwd}). Start Claude Code in the workspace instead: a session there "
+    "keeps a separate project folder, transcripts and memory link that the rest of the fleet does not read.",
+)
+IN_CHECKOUT_WARNING = messages.Message(
+    "session_start.IN_CHECKOUT_WARNING",
+    "WARNING: this session's working directory is the hook checkout, not the workspace; the operator was told to "
+    "start sessions in the workspace.",
+)
+NAME_JOIN = ", "
+SHOWN_UNCOMMITTED = 10
+SPACE = " "
+RENDERER_ON = "1"
+SERVER_INSTALLATION = "Server"
+SERVER_2019_BUILD = "17763"
+SKILL_FILE = "SKILL.md"
+LEGACY_KEPT = "synced"
+COMPACT = "compact"
+UNKNOWN_SOURCE = "unknown"
+FRONTMATTER = re.compile(r"\A---\r?\n.*?\r?\n---\r?\n", re.DOTALL)
+SDDL_ACE = re.compile(r"\(([^)]*)\)")
+SDDL_PROTECTED = "P"
+SYMREF_PREFIX = "ref: refs/heads/"
+ORIGIN_DEFAULT = re.compile(re.escape(SYMREF_PREFIX) + r"(\S+)\s+HEAD")
+
+CURRENT = "current"
+ADVANCED = "advanced"
+AHEAD = "ahead"
+BEHIND = "behind"
+BLOCKED = "blocked"
+OTHER_BRANCH = "other-branch"
+UNREADABLE = "unreadable"
+FETCH_FAILED = "fetch-failed"
+EMPTY_ORIGIN = "empty-origin"
+
+IN_CHECKOUT = "checkout"
+IN_WORKSPACE = "workspace"
+OUTSIDE = "outside"
+
+SECURED = "secured"
+CREATED = "created"
+RESECURED = "re-secured"
+
+
+@dataclass(frozen=True)
+class Report:
+    context: tuple[messages.Text, ...] = ()
+    told: tuple[messages.Text, ...] = ()
+
+
+def joined(reports: Iterable[Report]) -> Report:
+    context: list[messages.Text] = []
+    told: list[messages.Text] = []
+    for report in reports:
+        context.extend(report.context)
+        told.extend(report.told)
+    return Report(tuple(context), tuple(told))
+
+
+def action_line(body: messages.Text) -> messages.Text:
+    return messages.joined(SPACE, [messages.text(OPERATOR_ACTION), body])
+
+
+def machine_report(machine_type: str | None) -> Report:
+    if machine_type:
+        return Report((messages.text(SETTING_LINE, variable=env_names.AGENT_MACHINE_TYPE, value=machine_type),))
+    return Report((messages.text(MACHINE_TYPE_UNSET, variable=env_names.AGENT_MACHINE_TYPE),))
+
+
+def board_report(url: str | None) -> Report:
+    if url:
+        return Report((messages.text(BOARD_LINE, url=url, variable=env_names.HARNESS_BOARD_URL),))
+    return Report((messages.text(BOARD_UNSET, variable=env_names.HARNESS_BOARD_URL),))
+
+
+def rules_card_report(text: str | None, label: str) -> Report:
+    if text is not None:
+        return Report((messages.text(RULES_CARD_LINE, label=label, text=text),))
+    return Report(
+        (messages.text(RULES_CARD_MISSING, label=label),),
+        (messages.text(RULES_CARD_MISSING_MESSAGE, label=label),),
+    )
+
+
+def artifact_skill_report(text: str | None, label: str) -> Report:
+    if text is not None:
+        return Report((messages.text(ARTIFACT_SKILL_LINE, label=label, text=FRONTMATTER.sub("", text, count=1)),))
+    return Report(
+        (messages.text(ARTIFACT_SKILL_MISSING, label=label),),
+        (messages.text(ARTIFACT_SKILL_MISSING_MESSAGE, label=label),),
+    )
+
+
+@dataclass(frozen=True)
+class SkillSource:
+    name: str
+    path: str
+    has_skill: bool
+
+
+@dataclass(frozen=True)
+class SkillEntry:
+    name: str
+    path: str
+    target: str | None = None
+    target_has_skill: bool = False
+
+
+@dataclass(frozen=True)
+class SkillAction:
+    kind: str
+    path: str
+    target: str
+    note: messages.Text
+
+
+LINK = "link"
+REMOVE = "remove"
+PATH_ENDS = "\\/"
+DACL_MARK = "D:"
+ACE_OPEN = "("
+ACE_TEMPLATE = "(A;OICI;FA;;;{sid})"
+ADMINISTRATORS = "BA"
+LOCAL_SYSTEM = "SY"
+
+
+def same_path(left: str, right: str) -> bool:
+    return ntpath.normcase(left.rstrip(PATH_ENDS)) == ntpath.normcase(right.rstrip(PATH_ENDS))
+
+
+def plan_skill_links(
+    sources: Sequence[SkillSource], entries: Sequence[SkillEntry], source_root: str, destination: str
+) -> tuple[list[SkillAction], Report]:
+    by_name = {ntpath.normcase(entry.name): entry for entry in entries}
+    actions: list[SkillAction] = []
+    context: list[messages.Text] = []
+    copies: list[str] = []
+    for source in sources:
+        if not source.has_skill:
+            continue
+        entry = by_name.get(ntpath.normcase(source.name))
+        wanted = source.path.rstrip(PATH_ENDS)
+        if entry is None:
+            link = ntpath.join(destination, source.name)
+            note = messages.text(SKILL_LINKED, name=source.name, link=link, target=wanted)
+            actions.append(SkillAction(LINK, link, wanted, note))
+        elif entry.target is None:
+            copies.append(source.name)
+        elif not same_path(entry.target, wanted):
+            context.append(
+                messages.text(SKILL_MISLINKED, name=source.name, path=entry.path, target=entry.target, wanted=wanted)
+            )
+    for entry in entries:
+        if entry.target is None or entry.target_has_skill:
+            continue
+        if not same_path(ntpath.dirname(entry.target.rstrip(PATH_ENDS)), source_root):
+            continue
+        note = messages.text(SKILL_RETIRED, name=entry.name, path=entry.path, target=entry.target)
+        actions.append(SkillAction(REMOVE, entry.path, entry.target, note))
+    if copies:
+        context.append(messages.text(SKILL_COPIES, names=NAME_JOIN.join(copies), destination=destination))
+    return actions, Report(tuple(context))
+
+
+def skill_link_report(planned: Report, results: Sequence[tuple[SkillAction, str | None]]) -> Report:
+    done = [
+        action.note if error is None else messages.text(SKILL_LINK_FAILED, path=action.path, error=error)
+        for action, error in results
+    ]
+    return Report(planned.context + tuple(done))
+
+
+def skills_unchecked_report(error: str) -> Report:
+    return Report((messages.text(SKILLS_UNCHECKED, error=error),))
+
+
+def legacy_skill_report(names: Sequence[str] | None) -> Report:
+    left = [name for name in names or () if name != LEGACY_KEPT]
+    if not left:
+        return Report()
+    return Report((messages.text(LEGACY_SKILLS, names=NAME_JOIN.join(left)),))
+
+
+def wanted_dacl(user_sid: str) -> str:
+    aces = (ACE_TEMPLATE.format(sid=sid) for sid in (user_sid, ADMINISTRATORS, LOCAL_SYSTEM))
+    return DACL_MARK + SDDL_PROTECTED + "".join(aces)
+
+
+def dacl_parts(sddl: str) -> tuple[str | None, frozenset[str]]:
+    if DACL_MARK not in sddl:
+        return None, frozenset()
+    body = sddl.split(DACL_MARK, 1)[1]
+    return body.split(ACE_OPEN, 1)[0], frozenset(SDDL_ACE.findall(body))
+
+
+def dacl_secured(current: str, wanted: str) -> bool:
+    flags, entries = dacl_parts(current)
+    return flags is not None and SDDL_PROTECTED in flags and entries == dacl_parts(wanted)[1]
+
+
+def temp_root_report(
+    tmpdir: str | None, outcome: str | None, error: str | None, scratch_root: str, account_root: str
+) -> Report:
+    if not tmpdir:
+        return Report((messages.text(TEMP_UNSET, scratch_root=scratch_root, account_root=account_root),))
+    if error is not None:
+        return Report(
+            (messages.text(TEMP_NOT_SECURED, tmpdir=tmpdir, error=error),),
+            (messages.text(TEMP_NOT_SECURED_MESSAGE, tmpdir=tmpdir, error=error),),
+        )
+    if outcome == SECURED:
+        return Report((messages.text(TEMP_SECURED, tmpdir=tmpdir),))
+    made = TEMP_CREATED if outcome == CREATED else TEMP_RESECURED
+    return Report((messages.text(made, tmpdir=tmpdir),))
+
+
+@dataclass(frozen=True)
+class RendererFacts:
+    installation_type: str
+    build: str
+    user_value: str | None
+    session_value: str | None
+
+
+@dataclass(frozen=True)
+class RendererPlan:
+    report: Report
+    writes_user: bool
+    user_value: str | None
+    restore_quick_edit: bool
+
+
+def quick_edit_command(value: str | None) -> list[str] | None:
+    if value is None:
+        return None
+    try:
+        words = json.loads(value)
+    except ValueError:
+        return None
+    if not isinstance(words, list) or not words or not all(isinstance(word, str) and word.strip() for word in words):
+        return None
+    return words
+
+
+def quick_edit_line(value: str | None, command: list[str] | None) -> messages.Text | None:
+    variable = env_names.HARNESS_QUICK_EDIT_COMMAND
+    if command is not None:
+        return messages.text(QUICK_EDIT_RESTORE, variable=variable)
+    if value is not None:
+        return messages.text(QUICK_EDIT_UNREADABLE, variable=variable)
+    return None
+
+
+def renderer_plan(facts: RendererFacts, quick_edit: messages.Text | None) -> RendererPlan:
+    variable = env_names.CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN
+    if facts.installation_type != SERVER_INSTALLATION or facts.build != SERVER_2019_BUILD:
+        if facts.user_value:
+            return RendererPlan(Report((messages.text(RENDERER_REMOVED, variable=variable),)), True, None, False)
+        return RendererPlan(Report(), False, None, False)
+    restores = quick_edit is not None and messages.holds(quick_edit, QUICK_EDIT_RESTORE)
+    tail = () if quick_edit is None else (quick_edit,)
+    writes_user = facts.user_value != RENDERER_ON
+    if facts.session_value == RENDERER_ON:
+        report = Report((messages.text(RENDERER_SET, variable=variable, value=RENDERER_ON), *tail))
+        return RendererPlan(report, writes_user, RENDERER_ON, restores)
+    return RendererPlan(
+        Report(
+            (action_line(messages.text(RENDERER_UNSET, variable=variable)), *tail),
+            (messages.text(RENDERER_UNSET_MESSAGE, variable=variable, value=RENDERER_ON),),
+        ),
+        writes_user,
+        RENDERER_ON,
+        restores,
+    )
+
+
+@dataclass
+class SyncResult:
+    state: str = CURRENT
+    branch: str | None = None
+    default: str | None = None
+    head: str | None = None
+    target: str | None = None
+    detail: messages.Text | None = None
+
+
+@dataclass(frozen=True)
+class GitRun:
+    code: int
+    output: str
+
+
+class SyncGit(Protocol):
+    def run(self, *arguments: str) -> GitRun: ...
+
+    def remote(self, *arguments: str) -> GitRun: ...
+
+    def file_blob(self, path: str) -> str: ...
+
+    def file_exists(self, path: str) -> bool: ...
+
+    def empty_skill_folders(self) -> list[str]: ...
+
+    def remove_folder(self, path: str) -> None: ...
+
+
+STATUS_PATH_START = 3
+PATH_QUOTE = '"'
+HEAD = "HEAD"
+QUOTE_PATH_OFF = ("-c", "core.quotePath=false")
+STATUS = (*QUOTE_PATH_OFF, "status", "--porcelain", "--untracked-files=no")
+INSIDE_WORK_TREE = ("rev-parse", "--is-inside-work-tree")
+SHOW_BRANCH = ("branch", "--show-current")
+LS_REMOTE_HEAD = ("ls-remote", "--symref", "origin", HEAD)
+FETCH = ("fetch", "--quiet", "origin")
+SHORT_NAME = ("rev-parse", "--short")
+REVISION_COUNT = ("rev-list", "--count")
+BEHIND_RANGE = "HEAD..{target}"
+AHEAD_RANGE = "{target}..HEAD"
+VERIFY_QUIETLY = ("rev-parse", "--verify", "--quiet")
+BLOB_SPEC = "{target}:{path}"
+ADDED_FILES = (*QUOTE_PATH_OFF, "diff", "--name-only", "--no-renames", "--diff-filter=A", HEAD)
+ADD = ("add", "--")
+REFRESH_INDEX = ("update-index", "-q", "--refresh")
+RESET_KEEP = ("reset", "--quiet", "--keep")
+UNSTAGE = ("reset", "--quiet", "--")
+ORIGIN_BRANCH = "origin/{branch}"
+
+
+def dirty_paths(git: SyncGit) -> list[str]:
+    named = (line[STATUS_PATH_START:].strip().strip(PATH_QUOTE) for line in git.run(*STATUS).output.splitlines())
+    return [path for path in named if path]
+
+
+def origin_default(git: SyncGit) -> tuple[str | None, str | None, messages.Text | None]:
+    remote = git.remote(*LS_REMOTE_HEAD)
+    found = ORIGIN_DEFAULT.search(remote.output)
+    if remote.code == 0 and found:
+        return found.group(1), None, None
+    if remote.code == 0:
+        return None, EMPTY_ORIGIN, messages.text(NO_ORIGIN_DEFAULT)
+    return None, FETCH_FAILED, messages.text(LS_REMOTE_FAILED, code=remote.code, output=remote.output)
+
+
+def count(git: SyncGit, revisions: str) -> int:
+    text = git.run(*REVISION_COUNT, revisions).output.strip()
+    return int(text) if text.isdigit() else 0
+
+
+def blob_at(git: SyncGit, target: str, path: str) -> str | None:
+    return git.run(*VERIFY_QUIETLY, BLOB_SPEC.format(target=target, path=path)).output.strip() or None
+
+
+def matching_paths(git: SyncGit, target: str) -> tuple[str | None, list[str]]:
+    added = (path.strip() for path in git.run(*ADDED_FILES, target).output.splitlines())
+    paths = dirty_paths(git) + [path for path in added if path and git.file_exists(path)]
+    for path in paths:
+        work = git.file_blob(path) if git.file_exists(path) else None
+        if work != blob_at(git, target, path):
+            return path, []
+    return None, paths
+
+
+def advance(git: SyncGit, result: SyncResult, target: str, behind: int) -> None:
+    refused, paths = matching_paths(git, target)
+    if refused is not None:
+        result.detail = messages.text(BEHIND_DIFFERS, behind=behind, target=target, refused=refused)
+        return
+    if paths and git.run(*ADD, *paths).code != 0:
+        result.detail = messages.text(BEHIND_ADD_FAILED, behind=behind, target=target)
+        return
+    git.run(*REFRESH_INDEX)
+    reset = git.run(*RESET_KEEP, target)
+    if reset.code != 0:
+        if paths:
+            git.run(*UNSTAGE, *paths)
+        result.detail = messages.text(BEHIND_RESET_FAILED, behind=behind, target=target, code=reset.code)
+        return
+    for folder in git.empty_skill_folders():
+        git.remove_folder(folder)
+    result.state = ADVANCED
+
+
+def uncommitted_note(modified: Sequence[str]) -> messages.Text | None:
+    if not modified:
+        return None
+    return messages.text(UNCOMMITTED_NOTE, count=len(modified), files=NAME_JOIN.join(modified[:SHOWN_UNCOMMITTED]))
+
+
+def sync(git: SyncGit, gate_holder: str | None) -> SyncResult:
+    result = SyncResult()
+    readable = git.remote(*INSIDE_WORK_TREE)
+    if readable.code != 0:
+        result.state = UNREADABLE
+        result.detail = messages.text(REV_PARSE_FAILED, code=readable.code, output=readable.output)
+        return result
+    result.branch = git.run(*SHOW_BRANCH).output.strip() or None
+    default, state, detail = origin_default(git)
+    if default is None:
+        result.state, result.detail = state or UNREADABLE, detail
+        return result
+    result.default = default
+    fetched = git.remote(*FETCH, default)
+    if fetched.code != 0:
+        result.state = FETCH_FAILED
+        result.detail = messages.text(FETCH_FAILED_DETAIL, branch=default, code=fetched.code, output=fetched.output)
+        return result
+    target = ORIGIN_BRANCH.format(branch=default)
+    result.head = git.run(*SHORT_NAME, HEAD).output.strip()
+    result.target = git.run(*SHORT_NAME, target).output.strip()
+    modified = dirty_paths(git)
+    note = uncommitted_note(modified)
+    if result.branch != default:
+        result.state = BLOCKED if modified else OTHER_BRANCH
+        branch = result.branch if result.branch is not None else messages.text(DETACHED_HEAD)
+        result.detail = messages.concatenated(messages.text(OTHER_BRANCH_DETAIL, branch=branch, default=default), note)
+        return result
+    return position(git, result, target, gate_holder, note)
+
+
+def position(
+    git: SyncGit, result: SyncResult, target: str, gate_holder: str | None, note: messages.Text | None
+) -> SyncResult:
+    behind = count(git, BEHIND_RANGE.format(target=target))
+    ahead = count(git, AHEAD_RANGE.format(target=target))
+    if not behind:
+        if ahead:
+            result.state, result.detail = AHEAD, messages.text(AHEAD_DETAIL, ahead=ahead, target=target)
+        return result
+    result.state = BEHIND
+    if ahead:
+        result.detail = messages.text(DIVERGED_DETAIL, behind=behind, target=target, ahead=ahead)
+    elif gate_holder:
+        result.detail = messages.text(BEHIND_GATE_HELD, behind=behind, target=target, holder=gate_holder)
+    else:
+        advance(git, result, target, behind)
+    if result.state == BEHIND and result.detail is not None:
+        result.detail = messages.concatenated(result.detail, note)
+    return result
+
+
+def sync_report(result: SyncResult, checkout: str) -> Report:
+    if result.state == CURRENT:
+        return Report((messages.text(SYNC_CURRENT, checkout=checkout, branch=result.default, head=result.head),))
+    if result.state == ADVANCED:
+        advanced = messages.text(
+            SYNC_ADVANCED, checkout=checkout, head=result.head, target=result.target, branch=result.default
+        )
+        return Report((advanced,))
+    if result.detail is None:
+        note = messages.text(SYNC_STATE, checkout=checkout, state=result.state)
+    else:
+        note = messages.text(SYNC_STATE_DETAIL, checkout=checkout, state=result.state, detail=result.detail)
+    return Report(
+        (action_line(messages.text(SYNC_BLOCKED, note=note, stale=messages.text(STALE_TAIL))),),
+        (messages.text(SYNC_BLOCKED_MESSAGE, note=note),),
+    )
+
+
+def sync_failure_report(checkout: str, error: str) -> Report:
+    return Report(
+        (messages.text(SYNC_UNCHECKED, checkout=checkout, error=error, stale=messages.text(STALE_TAIL)),),
+        (messages.text(SYNC_UNCHECKED_MESSAGE, checkout=checkout, error=error),),
+    )
+
+
+def directory_verdict(cwd: str | None, checkout: str, workspace: str) -> str:
+    if not cwd:
+        return IN_WORKSPACE
+    where = ntpath.normcase(ntpath.normpath(cwd)).rstrip("\\")
+    if where == ntpath.normcase(ntpath.normpath(checkout)).rstrip("\\"):
+        return IN_CHECKOUT
+    root = ntpath.normcase(ntpath.normpath(workspace)).rstrip("\\")
+    return IN_WORKSPACE if where == root or where.startswith(root + "\\") else OUTSIDE
+
+
+def answered_report(source: str, digest: str | None, error: str | None) -> Report:
+    if source != COMPACT:
+        return Report()
+    if error is not None:
+        return Report((messages.text(ANSWERS_UNRESTORED, error=error),))
+    if not digest:
+        return Report()
+    return Report((digest if isinstance(digest, messages.Text) else messages.Text(digest),))
+
+
+@dataclass(frozen=True)
+class StartFacts:
+    reports: Sequence[Report]
+    cwd: str | None
+    verdict: str
+    answered: Report = field(default_factory=Report)
+
+
+def rendered_lines(texts: Sequence[messages.Text], catalog: Mapping[str, object]) -> str:
+    return text_lines.LINE_END.join(messages.render(text, catalog) for text in texts)
+
+
+def output(facts: StartFacts, catalog: Mapping[str, object]) -> dict[str, Any]:
+    whole = joined(facts.reports)
+    told = list(whole.told)
+    if facts.verdict == OUTSIDE:
+        context = [messages.text(OUTSIDE_WORKSPACE, cwd=facts.cwd)]
+    else:
+        context = list(whole.context)
+        if facts.verdict == IN_CHECKOUT:
+            told.append(messages.text(IN_CHECKOUT_MESSAGE, cwd=facts.cwd))
+            context.append(messages.text(IN_CHECKOUT_WARNING))
+        context.extend(facts.answered.context)
+    result: dict[str, Any] = {
+        claude_code_protocol.HOOK_SPECIFIC_OUTPUT: {
+            claude_code_protocol.HOOK_EVENT_NAME_OUTPUT: claude_code_protocol.SESSION_START,
+            claude_code_protocol.ADDITIONAL_CONTEXT: rendered_lines(context, catalog),
+        }
+    }
+    if told:
+        result[claude_code_protocol.SYSTEM_MESSAGE] = rendered_lines(told, catalog)
+    return result
+
+
+RULES_CARD_LABEL = "harness/hooks/stop-hook-rules.txt"
+ARTIFACT_SKILL_LABEL = "skills/artifact-usage/SKILL.md"
+SKILL_DESTINATION = (".claude", "skills")
+ERROR_JOIN = ": "
+SPAN_MACHINE_TYPE = "machine_type"
+SPAN_CHECKOUT_SYNC = "checkout_sync"
+SPAN_BOARD = "board"
+SPAN_RULES_CARD = "rules_card"
+SPAN_ARTIFACT_SKILL = "artifact_skill"
+SPAN_SKILL_LINKS = "skill_links"
+SPAN_LEGACY_SKILLS = "legacy_skills"
+SPAN_TEMP_ROOT = "temp_root"
+SPAN_RENDERER = "renderer"
+SPAN_ANSWERED_DIGEST = "answered_digest"
+SPAN_MESSAGES = "messages"
+MESSAGE_PROBLEM_JOIN = "; "
+MESSAGES_BROKEN = messages.Message(
+    "session_start.MESSAGES_BROKEN",
+    "the message override {path} has {count} problem(s), and each renders its default text instead: {problems}. "
+    "Correct the file; python -m harness.entries.messages_cli check names every problem.",
+)
+MESSAGES_UNREAD = messages.Message(
+    "session_start.MESSAGES_UNREAD",
+    "the message override {path} could not be checked ({error}), so every message renders its default text.",
+)
+
+
+class Spans(Protocol):
+    def span(self, name: str) -> AbstractContextManager[object]: ...
+
+
+@dataclass(frozen=True)
+class Start:
+    environ: Mapping[str, str]
+    checkout: str
+    workspace: str
+    rules_card: str
+    artifact_skill: str
+    skill_source: str
+    legacy_skills: str
+    scratch_root: str
+    account_root: str
+    read_text: Callable[[str], str | None]
+    git: Callable[[str], SyncGit]
+    sync: Callable[[SyncGit, str | None], SyncResult]
+    gate_holder: Callable[[], str | None]
+    skill_sources: Callable[[str], list[SkillSource]]
+    skill_entries: Callable[[str], list[SkillEntry]]
+    apply_skill_action: Callable[[SkillAction], str | None]
+    legacy_skill_names: Callable[[str], list[str] | None]
+    protect_temp_root: Callable[[str], str]
+    windows_version: Callable[[], tuple[str, str]]
+    user_variable: Callable[[str], str | None]
+    set_user_variable: Callable[[str, str | None], None]
+    start_quick_edit: Callable[[list[str], str], None]
+    answered_digest: Callable[[str], str | None]
+    message_problems: Callable[[str], list[str]]
+    catalog: Callable[[], Mapping[str, object]]
+
+
+def setting(environ: Mapping[str, str], name: str) -> str | None:
+    value = environ.get(name)
+    return value.strip() or None if value is not None else None
+
+
+def error_text(error: BaseException) -> str:
+    return type(error).__name__ + ERROR_JOIN + str(error)
+
+
+def skill_destination(workspace: str) -> str:
+    return ntpath.join(workspace, *SKILL_DESTINATION)
+
+
+def machine_step(start: Start) -> Report:
+    return machine_report(setting(start.environ, env_names.AGENT_MACHINE_TYPE))
+
+
+def checkout_step(start: Start) -> Report:
+    try:
+        return sync_report(start.sync(start.git(start.checkout), start.gate_holder()), start.checkout)
+    except Exception as error:
+        return sync_failure_report(start.checkout, error_text(error))
+
+
+def board_step(start: Start) -> Report:
+    return board_report(setting(start.environ, env_names.HARNESS_BOARD_URL))
+
+
+def rules_card_step(start: Start) -> Report:
+    return rules_card_report(start.read_text(start.rules_card), RULES_CARD_LABEL)
+
+
+def artifact_skill_step(start: Start) -> Report:
+    return artifact_skill_report(start.read_text(start.artifact_skill), ARTIFACT_SKILL_LABEL)
+
+
+def skill_links_step(start: Start) -> Report:
+    destination = skill_destination(start.workspace)
+    try:
+        actions, planned = plan_skill_links(
+            start.skill_sources(start.skill_source), start.skill_entries(destination), start.skill_source, destination
+        )
+        return skill_link_report(planned, [(action, start.apply_skill_action(action)) for action in actions])
+    except OSError as error:
+        return skills_unchecked_report(str(error))
+
+
+def legacy_skills_step(start: Start) -> Report:
+    return legacy_skill_report(start.legacy_skill_names(start.legacy_skills))
+
+
+def temp_root_step(start: Start) -> Report:
+    tmpdir = setting(start.environ, env_names.CLAUDE_CODE_TMPDIR)
+    if tmpdir is None:
+        return temp_root_report(tmpdir, None, None, start.scratch_root, start.account_root)
+    try:
+        return temp_root_report(tmpdir, start.protect_temp_root(tmpdir), None, start.scratch_root, start.account_root)
+    except OSError as error:
+        return temp_root_report(tmpdir, None, str(error), start.scratch_root, start.account_root)
+
+
+def renderer_step(start: Start) -> Report:
+    variable = env_names.CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN
+    installation, build = start.windows_version()
+    facts = RendererFacts(installation, build, start.user_variable(variable), setting(start.environ, variable))
+    configured = setting(start.environ, env_names.HARNESS_QUICK_EDIT_COMMAND)
+    command = quick_edit_command(configured)
+    plan = renderer_plan(facts, quick_edit_line(configured, command))
+    if plan.writes_user:
+        start.set_user_variable(variable, plan.user_value)
+    if plan.restore_quick_edit and command is not None:
+        start.start_quick_edit(command, start.workspace)
+    return plan.report
+
+
+def messages_report(path: str, problems: Sequence[str] | None, error: str | None) -> Report:
+    if error is not None:
+        line = action_line(messages.text(MESSAGES_UNREAD, path=path, error=error))
+        return Report((line,), (line,))
+    if not problems:
+        return Report()
+    joined_problems = MESSAGE_PROBLEM_JOIN.join(problems)
+    line = action_line(messages.text(MESSAGES_BROKEN, path=path, count=len(problems), problems=joined_problems))
+    return Report((line,), (line,))
+
+
+def messages_step(start: Start) -> Report:
+    path = messages.override_path(start.environ, lambda: start.workspace)
+    if path is None:
+        return Report()
+    try:
+        return messages_report(path, start.message_problems(path), None)
+    except Exception as error:
+        return messages_report(path, None, error_text(error))
+
+
+STEPS: tuple[tuple[str, Callable[[Start], Report]], ...] = (
+    (SPAN_MACHINE_TYPE, machine_step),
+    (SPAN_CHECKOUT_SYNC, checkout_step),
+    (SPAN_BOARD, board_step),
+    (SPAN_RULES_CARD, rules_card_step),
+    (SPAN_ARTIFACT_SKILL, artifact_skill_step),
+    (SPAN_SKILL_LINKS, skill_links_step),
+    (SPAN_LEGACY_SKILLS, legacy_skills_step),
+    (SPAN_TEMP_ROOT, temp_root_step),
+    (SPAN_RENDERER, renderer_step),
+    (SPAN_MESSAGES, messages_step),
+)
+
+
+def source_of(payload: Mapping[str, Any]) -> str:
+    return str(payload.get(claude_code_protocol.SOURCE) or UNKNOWN_SOURCE)
+
+
+def answered_step(payload: Mapping[str, Any], start: Start, clock: Spans) -> Report:
+    source = source_of(payload)
+    transcript = payload.get(claude_code_protocol.TRANSCRIPT_PATH)
+    if source != COMPACT or not isinstance(transcript, str) or not transcript:
+        return Report()
+    with clock.span(SPAN_ANSWERED_DIGEST):
+        try:
+            return answered_report(source, start.answered_digest(transcript), None)
+        except Exception as error:
+            return answered_report(source, None, error_text(error))
+
+
+def gather(payload: Mapping[str, Any], clock: Spans, start: Start) -> dict[str, Any]:
+    reports: list[Report] = []
+    for name, step in STEPS:
+        with clock.span(name):
+            reports.append(step(start))
+    answered = answered_step(payload, start, clock)
+    named = payload.get(claude_code_protocol.CWD)
+    cwd = str(named) if named else None
+    verdict = directory_verdict(cwd, start.checkout, start.workspace)
+    return output(StartFacts(reports, cwd, verdict, answered), start.catalog())
+
+
+def payload_of(text: str) -> dict[str, Any]:
+    try:
+        payload = json.loads(text)
+    except ValueError:
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def respond(text: str, clock: Spans, start: Start) -> tuple[str, str]:
+    payload = payload_of(text)
+    return json.dumps(gather(payload, clock, start)), source_of(payload)

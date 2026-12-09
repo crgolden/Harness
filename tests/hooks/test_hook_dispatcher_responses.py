@@ -1,0 +1,455 @@
+import json
+from unittest import mock
+
+from harness import launch_dispatcher
+from harness.hooks import invoke_hook_dispatcher as dispatcher
+from harness.shared import claude_code_protocol as protocol
+from harness.shared import messages
+from harness.testing import generated
+from tests.fakes import narrowed
+from tests.hooks.dispatch_bench import Bench, answering, call_payload, modules_for, quiet_stages, said, verdict
+
+NON_ASCII = "é"
+
+
+def tool() -> str:
+    return generated.uppercase_token()
+
+
+def denied(reason: str) -> dict[str, object]:
+    return {protocol.HOOK_SPECIFIC_OUTPUT: dispatcher.decision_output(dispatcher.DENY, reason)}
+
+
+def test_must_let_a_deny_win_over_an_allow() -> None:
+    denial = verdict(dispatcher.DENY)
+    assert dispatcher.merge([verdict(dispatcher.ALLOW), denial]) == denial
+
+
+def test_must_let_an_ask_win_over_an_allow() -> None:
+    question = verdict(dispatcher.ASK)
+    assert dispatcher.merge([verdict(dispatcher.ALLOW), question]) == question
+
+
+def test_must_keep_every_reason_of_the_winning_decision_and_skip_an_absent_one() -> None:
+    first, second = verdict(dispatcher.ALLOW), verdict(dispatcher.ALLOW)
+    merged = dispatcher.merge([first, (dispatcher.ALLOW, None), second])
+    assert merged == (dispatcher.ALLOW, first[1] + dispatcher.REASON_JOIN + second[1])
+
+
+def test_must_merge_allows_carrying_no_reason_to_an_allow_with_none() -> None:
+    assert dispatcher.merge([(dispatcher.ALLOW, None), (dispatcher.DEFER, None)]) == (dispatcher.ALLOW, None)
+
+
+def test_must_print_an_allow_with_no_reason_without_a_reason_field() -> None:
+    assert dispatcher.decision_output(dispatcher.ALLOW, None) == {
+        protocol.HOOK_EVENT_NAME_OUTPUT: protocol.PRE_TOOL_USE,
+        protocol.PERMISSION_DECISION: dispatcher.ALLOW,
+    }
+
+
+def test_control_every_gate_deferring_leaves_the_call_out_of_scope() -> None:
+    assert dispatcher.merge([verdict(dispatcher.DEFER)]) == dispatcher.NOT_IN_SCOPE
+
+
+def test_must_add_the_help_line_after_a_denials_own_reason() -> None:
+    reason = said()
+    assert dispatcher.helped(reason) == reason + dispatcher.REASON_JOIN + dispatcher.GATE_HELPS
+
+
+def test_must_add_the_help_line_only_once() -> None:
+    once = dispatcher.helped(said())
+    assert dispatcher.helped(once) == once
+
+
+def test_must_give_a_denial_with_no_reason_the_help_line_alone() -> None:
+    assert dispatcher.helped(None) == messages.text(dispatcher.GATE_HELPS)
+
+
+def test_must_merge_the_verdicts_of_every_gate_judging_a_tool() -> None:
+    name = tool()
+    modules = modules_for(dispatcher.PRE_GATES, name, verdict(dispatcher.DEFER))
+    denial = verdict(dispatcher.DENY)
+    modules[dispatcher.INVOKE_GOAL_GATE] = answering(denial)
+    assert dispatcher.pre_tool_use(call_payload(name), Bench(modules).dispatch()) == denial
+
+
+def test_must_deny_a_call_a_gate_could_not_judge_naming_that_gate() -> None:
+    name = tool()
+    modules = modules_for(dispatcher.PRE_GATES, name, verdict(dispatcher.DEFER))
+    del modules[dispatcher.INVOKE_GOAL_GATE]
+    bench = Bench(modules)
+    decision, reason = dispatcher.pre_tool_use(call_payload(name), bench.dispatch())
+    assert (decision, bench.error_types()) == (dispatcher.DENY, [KeyError])
+    said = narrowed(reason, messages.Text)
+    assert messages.holds(said, dispatcher.FAILURE_LINE)
+    assert dispatcher.INVOKE_GOAL_GATE in said
+    assert bench.checkout in said
+
+
+def test_must_keep_every_gates_denial_beside_a_gate_that_could_not_judge() -> None:
+    name = tool()
+    modules = modules_for(dispatcher.PRE_GATES, name, verdict(dispatcher.DEFER))
+    del modules[dispatcher.INVOKE_GOAL_GATE]
+    denial = verdict(dispatcher.DENY)
+    modules[dispatcher.INVOKE_PEER_MESSAGE_GATE] = answering(denial)
+    _, reason = dispatcher.pre_tool_use(call_payload(name), Bench(modules).dispatch())
+    assert narrowed(reason, str).endswith(dispatcher.REASON_JOIN + denial[1])
+
+
+def test_must_let_a_reply_tool_through_a_gate_that_could_not_judge() -> None:
+    modules = modules_for(dispatcher.PRE_GATES, protocol.SEND_MESSAGE, verdict(dispatcher.DEFER))
+    del modules[dispatcher.INVOKE_GOAL_GATE]
+    payload = call_payload(protocol.SEND_MESSAGE)
+    assert dispatcher.pre_tool_use(payload, Bench(modules).dispatch()) == dispatcher.NOT_IN_SCOPE
+
+
+def test_must_join_every_reminder_into_one_context() -> None:
+    name = tool()
+    first, second = said(), said()
+    modules = {
+        **modules_for(dispatcher.POST_REMINDERS, name, None),
+        dispatcher.INVOKE_PAGE_READ_REMINDER: answering(first),
+        dispatcher.INVOKE_DEFERRED_REFUSAL_REMINDER: answering(second),
+    }
+    payload = call_payload(name, event=protocol.POST_TOOL_USE)
+    assert dispatcher.post_tool_use(payload, Bench(modules).dispatch()) == {
+        protocol.HOOK_SPECIFIC_OUTPUT: {
+            protocol.HOOK_EVENT_NAME_OUTPUT: protocol.POST_TOOL_USE,
+            dispatcher.ADDITIONAL_CONTEXT: first + dispatcher.REASON_JOIN + second,
+        }
+    }
+
+
+def test_control_reminders_with_nothing_to_say_print_nothing() -> None:
+    name = tool()
+    modules = modules_for(dispatcher.POST_REMINDERS, name, None)
+    payload = call_payload(name, event=protocol.POST_TOOL_USE)
+    assert dispatcher.post_tool_use(payload, Bench(modules).dispatch()) == {}
+
+
+def test_must_warn_the_operator_and_the_agent_of_a_reminder_that_could_not_run() -> None:
+    name = tool()
+    modules = modules_for(dispatcher.POST_REMINDERS, name, None)
+    del modules[dispatcher.INVOKE_PAGE_READ_REMINDER]
+    output = dispatcher.post_tool_use(call_payload(name, event=protocol.POST_TOOL_USE), Bench(modules).dispatch())
+    warning = output[protocol.SYSTEM_MESSAGE]
+    assert dispatcher.INVOKE_PAGE_READ_REMINDER in warning
+    assert output[protocol.HOOK_SPECIFIC_OUTPUT][dispatcher.ADDITIONAL_CONTEXT] == warning
+
+
+def test_must_render_a_reminder_under_the_catalogs_override() -> None:
+    name, template = tool(), generated.text()
+    modules = modules_for(dispatcher.POST_REMINDERS, name, None)
+    del modules[dispatcher.INVOKE_PAGE_READ_REMINDER]
+    bench = Bench(modules)
+    bench.catalog[dispatcher.POST_FAILURE_MESSAGE.key] = template + dispatcher.POST_FAILURE_MESSAGE
+    output = dispatcher.post_tool_use(call_payload(name, event=protocol.POST_TOOL_USE), bench.dispatch())
+    assert output[protocol.SYSTEM_MESSAGE].startswith(template)
+
+
+def test_must_halt_and_deny_a_pretooluse_call() -> None:
+    reason = said()
+    assert dispatcher.halt_output(call_payload(tool()), reason, {}) == {
+        dispatcher.CONTINUE: False,
+        protocol.STOP_REASON: reason,
+        **denied(reason),
+    }
+
+
+def test_must_halt_a_posttooluse_call_without_a_permission_decision() -> None:
+    reason = said()
+    payload = call_payload(tool(), event=protocol.POST_TOOL_USE)
+    assert dispatcher.halt_output(payload, reason, {}) == {dispatcher.CONTINUE: False, protocol.STOP_REASON: reason}
+
+
+def test_must_halt_with_the_reason_rendered_under_the_catalog() -> None:
+    template = generated.text()
+    catalog = {dispatcher.GATE_HELPS.key: template}
+    halt = dispatcher.halt_output(call_payload(tool()), messages.text(dispatcher.GATE_HELPS), catalog)
+    assert (halt[protocol.STOP_REASON], type(halt[protocol.STOP_REASON])) == (template, str)
+
+
+def test_must_halt_a_quarantined_session_with_its_records_reason() -> None:
+    reason = said()
+    stages = quiet_stages()
+    stages[dispatcher.SESSION_QUARANTINE].halt_envelope.return_value = {protocol.STOP_REASON: reason}
+    payload = call_payload(tool())
+    dispatch = Bench(stages).dispatch()
+    assert dispatcher.quarantine_halt(payload, dispatch) == dispatcher.halt_output(payload, reason, {})
+    module = stages[dispatcher.SESSION_QUARANTINE]
+    module.process_quarantine.assert_called_once_with(dispatch.adapters)
+    module.halt_envelope.assert_called_once_with(
+        payload[protocol.SESSION_ID], payload[protocol.TRANSCRIPT_PATH], module.process_quarantine.return_value
+    )
+
+
+def test_control_a_session_with_no_quarantine_record_is_not_halted() -> None:
+    assert dispatcher.quarantine_halt(call_payload(tool()), Bench(quiet_stages()).dispatch()) is None
+
+
+def test_must_halt_a_session_whose_quarantine_record_cannot_be_judged() -> None:
+    stages = quiet_stages()
+    stages[dispatcher.SESSION_QUARANTINE].halt_envelope.side_effect = LookupError()
+    bench = Bench(stages)
+    halt = dispatcher.quarantine_halt(call_payload(tool()), bench.dispatch())
+    assert halt is not None
+    assert (halt[dispatcher.CONTINUE], bench.error_types()) == (False, [LookupError])
+    assert dispatcher.SESSION_QUARANTINE in halt[protocol.STOP_REASON]
+
+
+def test_must_quarantine_and_halt_a_call_that_changes_a_gate_judging_the_session() -> None:
+    why, reason = generated.text(), said()
+    stages = quiet_stages()
+    stages[dispatcher.INVOKE_MAIN_CHECKOUT_GATE].gate_change.return_value = why
+    stages[dispatcher.SESSION_QUARANTINE].quarantine.return_value = reason
+    payload = call_payload(protocol.EDIT)
+    dispatch = Bench(stages).dispatch()
+    assert dispatcher.eject_on_gate_change(payload, dispatch) == dispatcher.halt_output(payload, reason, {})
+    stages[dispatcher.INVOKE_MAIN_CHECKOUT_GATE].gate_change.assert_called_once_with(
+        payload[protocol.TOOL_NAME], payload[protocol.TOOL_INPUT], files=dispatch.files, environ=dispatch.environ
+    )
+    evidence = json.dumps(
+        {protocol.TOOL_NAME: payload[protocol.TOOL_NAME], protocol.TOOL_INPUT: payload[protocol.TOOL_INPUT]}
+    )
+    module = stages[dispatcher.SESSION_QUARANTINE]
+    module.process_quarantine.assert_called_once_with(dispatch.adapters)
+    module.quarantine.assert_called_once_with(
+        payload[protocol.SESSION_ID], why, evidence, module.process_quarantine.return_value
+    )
+
+
+def test_control_a_call_changing_no_gate_is_not_ejected() -> None:
+    stages = quiet_stages()
+    assert dispatcher.eject_on_gate_change(call_payload(protocol.EDIT), Bench(stages).dispatch()) is None
+    stages[dispatcher.SESSION_QUARANTINE].quarantine.assert_not_called()
+
+
+def test_control_a_posttooluse_call_is_never_judged_for_a_gate_change() -> None:
+    bench = Bench()
+    payload = call_payload(protocol.EDIT, event=protocol.POST_TOOL_USE)
+    assert (dispatcher.eject_on_gate_change(payload, bench.dispatch()), bench.errors) == (None, [])
+
+
+def test_must_leave_the_call_to_the_gates_when_the_gate_change_check_raises() -> None:
+    stages = quiet_stages()
+    stages[dispatcher.INVOKE_MAIN_CHECKOUT_GATE].gate_change.side_effect = LookupError()
+    bench = Bench(stages)
+    assert dispatcher.eject_on_gate_change(call_payload(protocol.EDIT), bench.dispatch()) is None
+    assert bench.error_types() == [LookupError]
+
+
+def test_must_sweep_a_cleared_goal_for_the_payloads_session_and_transcript() -> None:
+    stages = quiet_stages()
+    payload = call_payload(tool())
+    dispatch = Bench(stages).dispatch()
+    dispatcher.sweep_cleared_goal(payload, dispatch)
+    stages[dispatcher.GOAL_CLEAR].sweep.assert_called_once_with(
+        payload[protocol.SESSION_ID], payload[protocol.TRANSCRIPT_PATH], dispatch.adapters
+    )
+
+
+def test_must_record_a_sweep_that_fails_and_never_decide_the_call() -> None:
+    stages = quiet_stages()
+    stages[dispatcher.GOAL_CLEAR].sweep.side_effect = LookupError()
+    bench = Bench(stages)
+    dispatcher.sweep_cleared_goal(call_payload(tool()), bench.dispatch())
+    assert bench.error_types() == [LookupError]
+
+
+def test_must_log_a_tool_batch_and_print_nothing() -> None:
+    log = mock.Mock()
+    bench = Bench({dispatcher.ARTIFACT_CALL_LOG: log})
+    payload = call_payload(tool(), event=dispatcher.POST_TOOL_BATCH)
+    assert dispatcher.respond(payload, bench.dispatch()) is None
+    log.record_batch.assert_called_once_with(payload, log=bench.adapters)
+    assert bench.clock.spans == [dispatcher.CALL_LOG_SPAN]
+
+
+def test_must_record_a_tool_batch_that_cannot_be_logged() -> None:
+    bench = Bench()
+    assert dispatcher.respond(call_payload(tool(), event=dispatcher.POST_TOOL_BATCH), bench.dispatch()) is None
+    assert bench.error_types() == [KeyError]
+
+
+def test_must_answer_a_quarantined_session_before_any_other_stage() -> None:
+    reason = said()
+    stages = quiet_stages()
+    stages[dispatcher.SESSION_QUARANTINE].halt_envelope.return_value = {protocol.STOP_REASON: reason}
+    bench = Bench(stages)
+    payload = call_payload(tool())
+    assert dispatcher.respond(payload, bench.dispatch()) == dispatcher.halt_output(payload, reason, {})
+    assert bench.clock.spans == [dispatcher.QUARANTINE_SPAN]
+    stages[dispatcher.GOAL_CLEAR].sweep.assert_not_called()
+
+
+def test_must_answer_an_ejected_session_before_the_sweep() -> None:
+    stages = quiet_stages()
+    stages[dispatcher.INVOKE_MAIN_CHECKOUT_GATE].gate_change.return_value = generated.text()
+    stages[dispatcher.SESSION_QUARANTINE].quarantine.return_value = said()
+    bench = Bench(stages)
+    assert dispatcher.respond(call_payload(protocol.EDIT), bench.dispatch()) is not None
+    assert bench.clock.spans == [dispatcher.QUARANTINE_SPAN, dispatcher.EJECT_SPAN]
+
+
+def test_must_print_nothing_when_every_gate_defers_after_timing_each_stage() -> None:
+    name = tool()
+    bench = Bench({**modules_for(dispatcher.PRE_GATES, name, verdict(dispatcher.DEFER)), **quiet_stages()})
+    assert dispatcher.respond(call_payload(name), bench.dispatch()) is None
+    assert bench.clock.spans == [dispatcher.QUARANTINE_SPAN, dispatcher.EJECT_SPAN, dispatcher.SWEEP_SPAN]
+
+
+def test_must_print_a_denial_with_the_help_line() -> None:
+    name = tool()
+    denial = verdict(dispatcher.DENY)
+    modules = {**modules_for(dispatcher.PRE_GATES, name, verdict(dispatcher.DEFER)), **quiet_stages()}
+    modules[dispatcher.INVOKE_GOAL_GATE] = answering(denial)
+    output = dispatcher.respond(call_payload(name), Bench(modules).dispatch())
+    assert output == denied(dispatcher.helped(denial[1]))
+
+
+def test_must_print_a_denial_rendered_under_the_catalogs_override() -> None:
+    name, template = tool(), generated.text()
+    denial = verdict(dispatcher.DENY)
+    modules = {**modules_for(dispatcher.PRE_GATES, name, verdict(dispatcher.DEFER)), **quiet_stages()}
+    modules[dispatcher.INVOKE_GOAL_GATE] = answering(denial)
+    bench = Bench(modules)
+    bench.catalog[dispatcher.GATE_HELPS.key] = template
+    output = dispatcher.respond(call_payload(name), bench.dispatch())
+    assert output == denied(denial[1] + dispatcher.REASON_JOIN + template)
+
+
+def test_control_an_allow_carries_no_help_line() -> None:
+    name = tool()
+    allowed = verdict(dispatcher.ALLOW)
+    modules = {**modules_for(dispatcher.PRE_GATES, name, verdict(dispatcher.DEFER)), **quiet_stages()}
+    modules[dispatcher.INVOKE_GOAL_GATE] = answering(allowed)
+    assert dispatcher.respond(call_payload(name), Bench(modules).dispatch()) == {
+        protocol.HOOK_SPECIFIC_OUTPUT: dispatcher.decision_output(*allowed)
+    }
+
+
+def test_must_stamp_an_artifact_call_after_it_ran() -> None:
+    log = mock.Mock()
+    modules = {
+        **modules_for(dispatcher.POST_REMINDERS, protocol.ARTIFACT, None),
+        **quiet_stages(),
+        dispatcher.ARTIFACT_CALL_LOG: log,
+    }
+    bench = Bench(modules)
+    payload = call_payload(protocol.ARTIFACT, event=protocol.POST_TOOL_USE)
+    assert dispatcher.respond(payload, bench.dispatch()) is None
+    log.record_completion.assert_called_once_with(payload, log=bench.adapters)
+    assert bench.clock.spans[-1] == dispatcher.CALL_STAMP_SPAN
+
+
+def test_must_stamp_a_db_write_in_the_form_the_checks_judge() -> None:
+    log = mock.Mock()
+    modules = {
+        **modules_for(dispatcher.POST_REMINDERS, protocol.ARTIFACT_DATA, None),
+        **quiet_stages(),
+        dispatcher.ARTIFACT_CALL_LOG: log,
+    }
+    slug = generated.lowercase_token()
+    path = protocol.DB_PATH_SEPARATOR.join((generated.lowercase_token(), generated.lowercase_token()))
+    tool_input = {
+        protocol.DB_SLUG: slug,
+        protocol.DB_OPS: [{protocol.WRITE_OP: protocol.ARTIFACT_SET, protocol.DB_PATH: path}],
+    }
+    payload = call_payload(protocol.DB_WRITE, event=protocol.POST_TOOL_USE, tool_input=tool_input)
+    assert dispatcher.respond(payload, Bench(modules).dispatch()) is None
+    stamped = log.record_completion.call_args.args[0]
+    assert (stamped[protocol.TOOL_NAME], stamped[protocol.TOOL_INPUT][protocol.ARTIFACT_URL]) == (
+        protocol.ARTIFACT_DATA,
+        protocol.ARTIFACT_PAGE_URL + slug,
+    )
+
+
+def test_control_a_call_to_another_tool_is_never_stamped() -> None:
+    name = tool()
+    bench = Bench({**modules_for(dispatcher.POST_REMINDERS, name, None), **quiet_stages()})
+    assert dispatcher.respond(call_payload(name, event=protocol.POST_TOOL_USE), bench.dispatch()) is None
+    assert bench.errors == []
+
+
+def test_must_record_an_artifact_stamp_that_fails_and_still_answer() -> None:
+    bench = Bench({**modules_for(dispatcher.POST_REMINDERS, protocol.ARTIFACT, None), **quiet_stages()})
+    payload = call_payload(protocol.ARTIFACT, event=protocol.POST_TOOL_USE)
+    assert dispatcher.respond(payload, bench.dispatch()) is None
+    assert bench.error_types() == [KeyError]
+
+
+def test_must_name_an_event_the_dispatcher_does_not_handle() -> None:
+    event = generated.uppercase_token()
+    output = dispatcher.respond(call_payload(tool(), event=event), Bench(quiet_stages()).dispatch())
+    assert output == {protocol.SYSTEM_MESSAGE: dispatcher.UNKNOWN_EVENT_MESSAGE.format(event=event)}
+
+
+def test_must_read_a_payload_object_with_its_non_ascii_text_intact() -> None:
+    payload = {generated.lowercase_token(): generated.text() + NON_ASCII}
+    assert dispatcher.parse_payload(json.dumps(payload, ensure_ascii=False).encode()) == payload
+
+
+def test_control_json_that_is_no_object_is_no_payload() -> None:
+    assert dispatcher.parse_payload(json.dumps([generated.text()]).encode()) is None
+
+
+def test_control_text_that_is_no_json_is_no_payload() -> None:
+    assert dispatcher.parse_payload(generated.text().encode()) is None
+
+
+def test_must_deny_a_call_whose_payload_cannot_be_read() -> None:
+    bench = Bench()
+    failure = dispatcher.FAILURE_REASON.format(
+        failures=dispatcher.STDIN_NOT_JSON, here=bench.root, checkout=bench.checkout
+    )
+    assert dispatcher.unreadable_output(bench.dispatch()) == denied(failure + dispatcher.FAILURE_TAIL)
+
+
+def test_must_keep_the_failure_tail_whatever_the_catalog_holds() -> None:
+    bench = Bench()
+    bench.catalog[dispatcher.FAILURE_TAIL.key] = generated.text()
+    output = dispatcher.unreadable_output(bench.dispatch())
+    assert output[protocol.HOOK_SPECIFIC_OUTPUT][protocol.PERMISSION_DECISION_REASON].endswith(dispatcher.FAILURE_TAIL)
+
+
+def test_must_time_a_call_that_printed_nothing_as_a_defer() -> None:
+    assert dispatcher.decision_of(None) == dispatcher.DEFER
+
+
+def test_must_time_a_halted_call_as_a_halt() -> None:
+    assert dispatcher.decision_of(dispatcher.halt_output(call_payload(tool()), said(), {})) == dispatcher.HALT
+
+
+def test_must_time_a_decided_call_by_its_decision() -> None:
+    assert dispatcher.decision_of(denied(generated.text())) == dispatcher.DENY
+
+
+def test_must_time_a_message_alone_as_a_message() -> None:
+    assert dispatcher.decision_of({protocol.SYSTEM_MESSAGE: generated.text()}) == protocol.MESSAGE
+
+
+def test_must_put_the_event_tool_short_session_and_decision_on_the_timings_line() -> None:
+    payload = call_payload(tool())
+    assert dispatcher.timing_fields(payload, None) == [
+        (dispatcher.EVENT_FIELD, payload[protocol.HOOK_EVENT_NAME]),
+        (dispatcher.TOOL_FIELD, payload[protocol.TOOL_NAME]),
+        (dispatcher.SESSION_FIELD, payload[protocol.SESSION_ID][: dispatcher.SHORT_SESSION]),
+        (protocol.DECISION, dispatcher.DEFER),
+    ]
+
+
+def test_must_time_a_call_with_no_session_as_naming_none() -> None:
+    payload = {protocol.HOOK_EVENT_NAME: protocol.PRE_TOOL_USE, protocol.TOOL_NAME: tool()}
+    assert (dispatcher.SESSION_FIELD, None) in dispatcher.timing_fields(payload, None)
+
+
+def test_must_keep_the_launcher_a_short_bootstrap_since_a_long_program_is_scanned_on_every_start() -> None:
+    assert len(dispatcher.LAUNCHER) < dispatcher.LAUNCHER_BUDGET
+
+
+def test_must_let_every_reply_tool_through_a_launcher_that_finds_no_harness() -> None:
+    assert [name for name in protocol.REPLY_TOOLS if repr(name) not in dispatcher.LAUNCHER] == []
+
+
+def test_must_let_the_same_reply_tools_through_a_launch_that_fails() -> None:
+    assert launch_dispatcher.REPLY_TOOLS == protocol.REPLY_TOOLS

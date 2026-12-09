@@ -1,0 +1,507 @@
+import os
+import re
+from collections.abc import Sequence
+
+from harness.hooks import gate_cadence_check as gate
+from harness.hooks import transcript_scan
+from harness.shared import pwsh_args, workspace_names
+from harness.testing import generated
+from tests.fakes import narrowed
+from tests.hooks.cadence_bench import (
+    ASSIGN,
+    DOT,
+    Bench,
+    listed,
+    powershell_command,
+    powershell_harness,
+    python_command,
+    python_script,
+    source,
+)
+from tests.words import SPACE, folder, line, quoted, word
+
+KEYS = gate.TRIGGER_INDENT + gate.TRIGGER_INDENT
+ITEMS = KEYS + gate.TRIGGER_INDENT
+ITEM_KEYS = ITEMS + gate.TRIGGER_INDENT
+BLOCK = ITEM_KEYS + gate.TRIGGER_INDENT
+
+
+def header(indent: str | None, name: str) -> str:
+    return "".join(part for part in (indent, name, gate.YAML_KEY_END) if part)
+
+
+def entry(indent: str | None, name: str, value: str) -> str:
+    return header(indent, name) + SPACE + value
+
+
+def item(name: str, value: str) -> str:
+    return ITEMS + gate.LIST_ITEM + entry(None, name, value)
+
+
+def run_step(command: str) -> str:
+    return item(gate.RUN_KEY, command)
+
+
+def if_step(condition: str, command: str) -> str:
+    return source(item(gate.IF_KEY, condition), entry(ITEM_KEYS, gate.RUN_KEY, command))
+
+
+def against(operator: str, event: str) -> str:
+    return line(word(), operator, gate.EVENT_QUOTE + event + gate.EVENT_QUOTE)
+
+
+def workflow(event: str, *steps: str) -> str:
+    return source(
+        header(None, word()),
+        header(gate.TRIGGER_INDENT, event),
+        header(None, word()),
+        header(gate.TRIGGER_INDENT, word()),
+        header(KEYS, word()),
+        *steps,
+    )
+
+
+def parsed(text: str) -> list[list[str]]:
+    return [step[gate.STEP_COMMANDS] for step in gate.workflow_steps(text)]
+
+
+def npm_step() -> str:
+    return line(transcript_scan.NPM, transcript_scan.RUN_WORD, generated.one_of(gate.NPM_STEP_SCRIPTS))
+
+
+def ruff_step() -> str:
+    return line(transcript_scan.RUFF, transcript_scan.CHECK_WORD)
+
+
+def tier_project() -> str:
+    return word() + DOT + gate.TESTS_PART + DOT + word()
+
+
+def test_must_read_an_inline_run_step() -> None:
+    command = line(word(), word())
+    assert parsed(workflow(gate.PUSH, run_step(command))) == [[command]]
+
+
+def test_must_read_each_line_of_a_block_run_step_as_a_command() -> None:
+    first, second = line(word(), word()), line(word(), word())
+    block = source(run_step(gate.BLOCK_SCALAR_MARKS[0]), BLOCK + first, BLOCK + second)
+    assert parsed(workflow(gate.PUSH, block)) == [[first, second]]
+
+
+def test_control_a_block_line_at_the_keys_own_indent_ends_the_block() -> None:
+    first = line(word(), word())
+    block = source(run_step(gate.BLOCK_SCALAR_MARKS[0]), BLOCK + first, ITEM_KEYS + entry(None, word(), word()))
+    assert parsed(workflow(gate.PUSH, block)) == [[first]]
+
+
+def test_must_join_a_powershell_continuation_into_one_command() -> None:
+    first, second = line(word(), word()), word()
+    block = source(run_step(gate.BLOCK_SCALAR_MARKS[0]), BLOCK + first + SPACE + gate.PS_CONTINUATION, BLOCK + second)
+    assert parsed(workflow(gate.PUSH, block)) == [[first + SPACE + SPACE + second]]
+
+
+def test_must_join_a_posix_continuation_into_one_command() -> None:
+    first, second = line(word(), word()), word()
+    block = source(run_step(gate.BLOCK_SCALAR_MARKS[0]), BLOCK + first + gate.POSIX_CONTINUATION, BLOCK + second)
+    assert parsed(workflow(gate.PUSH, block)) == [[first + SPACE + SPACE + second]]
+
+
+def test_must_keep_a_continuation_left_open_at_the_end_as_its_own_command() -> None:
+    first = line(word(), word())
+    assert gate.joined_commands([first + gate.POSIX_CONTINUATION]) == [first]
+
+
+def test_must_read_a_steps_own_condition() -> None:
+    condition = line(word(), word())
+    assert gate.workflow_steps(workflow(gate.PUSH, if_step(condition, word())))[0][gate.IF_KEY] == condition
+
+
+def test_must_carry_its_jobs_condition_onto_each_step() -> None:
+    condition = line(word(), word())
+    text = workflow(gate.PUSH, entry(KEYS, gate.IF_KEY, condition), run_step(word()))
+    assert gate.workflow_steps(text)[0][gate.STEP_JOB_IF] == condition
+
+
+def test_control_a_new_job_starts_with_no_condition() -> None:
+    text = source(
+        workflow(gate.PUSH, entry(KEYS, gate.IF_KEY, word()), run_step(word())),
+        header(gate.TRIGGER_INDENT, word()),
+        run_step(word()),
+    )
+    assert gate.workflow_steps(text)[-1][gate.STEP_JOB_IF] is None
+
+
+def test_control_a_comment_line_is_no_step() -> None:
+    commented = ITEMS + gate.YAML_COMMENT + SPACE + gate.LIST_ITEM + entry(None, gate.RUN_KEY, word())
+    assert parsed(workflow(gate.PUSH, commented)) == []
+
+
+def test_must_run_every_step_of_a_pull_request_workflow() -> None:
+    command = word()
+    assert gate.on_trigger_commands(workflow(gate.PULL_REQUEST, run_step(command))) == [command]
+
+
+def test_must_leave_off_a_step_kept_off_pull_requests() -> None:
+    kept = word()
+    text = workflow(gate.PULL_REQUEST, if_step(against(gate.NOT_EQUAL, gate.PULL_REQUEST), word()), run_step(kept))
+    assert gate.on_trigger_commands(text) == [kept]
+
+
+def test_must_leave_off_a_push_only_step_of_a_pull_request_workflow() -> None:
+    text = workflow(gate.PULL_REQUEST, if_step(against(gate.EQUAL, gate.PUSH), word()))
+    assert gate.on_trigger_commands(text) == []
+
+
+def test_must_leave_off_a_job_run_only_on_a_branch_ref() -> None:
+    condition = line(gate.GITHUB_REF, gate.EQUAL, word())
+    text = workflow(gate.PULL_REQUEST, entry(KEYS, gate.IF_KEY, condition), run_step(word()))
+    assert gate.on_trigger_commands(text) == []
+
+
+def test_must_run_a_push_workflows_steps_when_it_has_no_pull_request_trigger() -> None:
+    kept = word()
+    text = workflow(gate.PUSH, if_step(against(gate.EQUAL, gate.PULL_REQUEST), word()), run_step(kept))
+    assert gate.on_trigger_commands(text) == [kept]
+
+
+def test_must_leave_off_a_dispatch_only_step() -> None:
+    text = workflow(gate.PUSH, if_step(line(word(), gate.DISPATCH), word()))
+    assert gate.on_trigger_commands(text) == []
+
+
+def test_control_a_workflow_with_no_ordinary_trigger_runs_nothing() -> None:
+    assert gate.on_trigger_commands(workflow(gate.SCHEDULE, run_step(word()))) == []
+
+
+def test_must_identify_a_test_tier_by_its_project_and_trait() -> None:
+    project, trait = tier_project(), word()
+    command = line(transcript_scan.DOTNET, gate.TEST_WORD, project, gate.CATEGORY_FILTER + trait)
+    expected = frozenset({gate.token_pattern(project, gate.WORD_CHARACTER), re.escape(gate.CATEGORY_FILTER + trait)})
+    assert gate.step_identity(command) == expected
+
+
+def test_must_identify_an_npm_script_by_its_name() -> None:
+    name = word()
+    assert gate.step_identity(line(transcript_scan.NPM, transcript_scan.RUN_WORD, name)) == frozenset(
+        {gate.token_pattern(name)}
+    )
+
+
+def test_must_identify_npm_test_by_its_own_pattern() -> None:
+    command = line(transcript_scan.NPM, generated.one_of(gate.NPM_TEST_WORDS))
+    assert gate.step_identity(command) == frozenset({gate.NPM_TEST_IDENTITY})
+
+
+def test_must_identify_a_tool_step_by_its_tool() -> None:
+    assert gate.step_identity(ruff_step()) == frozenset(
+        {gate.tool_identity(transcript_scan.RUFF, transcript_scan.CHECK_WORD)}
+    )
+
+
+def test_must_identify_a_playwright_run_by_the_tool_alone() -> None:
+    command = line(gate.PLAYWRIGHT, gate.TEST_WORD)
+    assert gate.step_identity(command) == frozenset({gate.tool_identity(gate.PLAYWRIGHT)})
+
+
+def test_control_a_step_no_pattern_names_is_left_unchecked() -> None:
+    assert gate.step_identity(line(word(), word())) == frozenset()
+
+
+def workflows_of(bench: Bench, repo: str) -> str:
+    return os.path.join(bench.workspace, repo, workspace_names.GITHUB_FOLDER, workspace_names.WORKFLOWS_FOLDER)
+
+
+def workflow_file(bench: Bench, repo: str, text: str, suffix: str | None = None) -> str:
+    name = generated.file_name(suffix or generated.one_of(gate.WORKFLOW_SUFFIXES))
+    bench.files.write_text(os.path.join(workflows_of(bench, repo), name), text)
+    return name
+
+
+def required(bench: Bench, repo: str) -> list[tuple[str, frozenset[str], str]]:
+    return gate.required_steps(bench.workspace, repo, cadence=bench.cadence)
+
+
+def test_must_require_each_gate_step_a_repos_workflow_runs_naming_its_file() -> None:
+    bench = Bench()
+    step, repo = ruff_step(), generated.repo_name()
+    name = workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)))
+    assert required(bench, repo) == [
+        (step, frozenset({gate.tool_identity(transcript_scan.RUFF, transcript_scan.CHECK_WORD)}), name)
+    ]
+
+
+def test_must_require_a_step_two_workflows_share_once() -> None:
+    bench = Bench()
+    step, repo = ruff_step(), generated.repo_name()
+    workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)))
+    workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)))
+    assert len(required(bench, repo)) == 1
+
+
+def test_must_require_a_plain_dotnet_build_step() -> None:
+    bench = Bench()
+    step, repo = line(transcript_scan.DOTNET, transcript_scan.BUILD_WORD), generated.repo_name()
+    workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)))
+    assert required(bench, repo)[0][0] == step
+
+
+def test_control_a_setup_step_is_not_required() -> None:
+    bench = Bench()
+    repo = generated.repo_name()
+    workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(line(word(), word()))))
+    assert required(bench, repo) == []
+
+
+def test_control_a_file_that_is_no_workflow_is_not_read() -> None:
+    bench = Bench()
+    repo = generated.repo_name()
+    workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(ruff_step())), DOT + word())
+    assert required(bench, repo) == []
+
+
+def test_control_a_repo_with_no_workflows_folder_requires_nothing() -> None:
+    bench = Bench()
+    assert required(bench, generated.repo_name()) == []
+
+
+def gate_script(bench: Bench, repo: str, *lines: str) -> str:
+    reaches = quoted(os.path.join(bench.workspace, repo))
+    return powershell_command(bench.script(generated.file_name(workspace_names.POWERSHELL_SUFFIX), reaches, *lines))
+
+
+def missing(bench: Bench, command: str) -> Sequence[str]:
+    return gate.missing_steps(command, bench.workspace, cadence=bench.cadence)
+
+
+def test_must_name_a_workflow_step_a_gate_script_naming_the_repo_leaves_out() -> None:
+    bench = Bench()
+    step, repo = ruff_step(), generated.repo_name()
+    name = workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)))
+    assert missing(bench, gate_script(bench, repo, npm_step())) == [
+        gate.MISSING_STEP.format(repo=repo, command=step, workflow=name)
+    ]
+
+
+def test_control_a_gate_script_running_every_step_misses_none() -> None:
+    bench = Bench()
+    step, repo = ruff_step(), generated.repo_name()
+    workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)))
+    assert missing(bench, gate_script(bench, repo, step)) == []
+
+
+def test_must_count_a_step_named_only_in_a_comment_as_left_out() -> None:
+    bench = Bench()
+    step, repo = ruff_step(), generated.repo_name()
+    workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)))
+    commented = generated.one_of(gate.LINE_COMMENT_MARKS) + SPACE + step
+    assert len(missing(bench, gate_script(bench, repo, commented))) == 1
+
+
+def test_must_cut_a_missing_steps_command_to_its_width() -> None:
+    bench = Bench()
+    repo = generated.repo_name()
+    step = line(ruff_step(), word() * gate.MISSING_STEP_WIDTH)
+    name = workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)))
+    cut = step[: gate.MISSING_STEP_WIDTH]
+    assert missing(bench, gate_script(bench, repo)) == [gate.MISSING_STEP.format(repo=repo, command=cut, workflow=name)]
+
+
+def test_control_a_harness_names_repos_as_fixture_data() -> None:
+    bench = Bench()
+    repo = generated.repo_name()
+    workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(ruff_step())))
+    path = bench.script(powershell_harness(), os.path.join(bench.workspace, repo))
+    assert missing(bench, powershell_command(path)) == []
+
+
+def test_control_a_script_that_is_not_there_misses_nothing() -> None:
+    bench = Bench()
+    command = powershell_command(folder(word(), generated.file_name(workspace_names.POWERSHELL_SUFFIX)))
+    assert missing(bench, command) == []
+
+
+def test_control_a_named_repo_with_no_workflows_owes_no_step() -> None:
+    bench = Bench()
+    assert missing(bench, gate_script(bench, generated.repo_name())) == []
+
+
+def bypassed(bench: Bench, command: str) -> list[str]:
+    return gate.bypassed_gates(command, bench.workspace, cadence=bench.cadence)
+
+
+def test_must_name_the_checked_in_gate_a_scratch_gate_stands_in_for() -> None:
+    bench = Bench()
+    repo = generated.repo_name()
+    checked_in = os.path.join(bench.workspace, repo, workspace_names.GATE_PS1)
+    bench.files.write_text(checked_in, word())
+    assert bypassed(bench, gate_script(bench, repo, npm_step())) == [checked_in]
+
+
+def test_control_a_repo_with_no_checked_in_gate_is_bypassed_by_nothing() -> None:
+    bench = Bench()
+    assert bypassed(bench, gate_script(bench, generated.repo_name(), npm_step())) == []
+
+
+def test_control_the_checked_in_gate_itself_bypasses_nothing() -> None:
+    bench = Bench()
+    repo = generated.repo_name()
+    checked_in = os.path.join(bench.workspace, repo, workspace_names.GATE_PS1)
+    bench.files.write_text(checked_in, os.path.join(bench.workspace, repo))
+    assert bypassed(bench, powershell_command(checked_in)) == []
+
+
+def test_control_a_harness_bypasses_no_checked_in_gate() -> None:
+    bench = Bench()
+    repo = generated.repo_name()
+    bench.files.write_text(os.path.join(bench.workspace, repo, workspace_names.GATE_PS1), word())
+    path = bench.script(powershell_harness(), os.path.join(bench.workspace, repo))
+    assert bypassed(bench, powershell_command(path)) == []
+
+
+def tier_step() -> tuple[str, str]:
+    project = tier_project()
+    return line(transcript_scan.DOTNET, gate.TEST_WORD, project, gate.CATEGORY_FILTER + word()), project
+
+
+def test_must_count_a_tier_run_without_its_trait_as_left_out() -> None:
+    bench = Bench()
+    (step, project), repo = tier_step(), generated.repo_name()
+    workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)))
+    assert len(missing(bench, gate_script(bench, repo, line(transcript_scan.DOTNET, gate.TEST_WORD, project)))) == 1
+
+
+def test_control_a_tier_named_anywhere_in_the_code_with_its_trait_is_run() -> None:
+    bench = Bench()
+    (step, project), repo = tier_step(), generated.repo_name()
+    workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)))
+    trait = narrowed(gate.RE_TRAIT.search(step), re.Match).group(0)
+    assert missing(bench, gate_script(bench, repo, quoted(folder(word(), project)), quoted(trait))) == []
+
+
+def test_must_count_an_npm_script_of_the_test_family_as_no_npm_test() -> None:
+    bench = Bench()
+    repo = generated.repo_name()
+    step = line(transcript_scan.NPM, generated.one_of(gate.NPM_TEST_WORDS))
+    workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)))
+    family = line(transcript_scan.NPM, transcript_scan.RUN_WORD, gate.TEST_WORD + gate.YAML_KEY_END + word())
+    assert len(missing(bench, gate_script(bench, repo, family))) == 1
+
+
+def test_control_npm_test_in_the_code_runs_the_npm_test_step() -> None:
+    bench = Bench()
+    repo = generated.repo_name()
+    step = line(transcript_scan.NPM, generated.one_of(gate.NPM_TEST_WORDS))
+    workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)))
+    assert missing(bench, gate_script(bench, repo, line(transcript_scan.NPM, gate.TEST_WORD))) == []
+
+
+def test_must_require_a_workflows_inspection_step() -> None:
+    bench = Bench()
+    repo = generated.repo_name()
+    step = line(transcript_scan.DOTNET, transcript_scan.JB, gate.INSPECTCODE, word())
+    workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)))
+    assert len(missing(bench, gate_script(bench, repo, line(transcript_scan.DOTNET, transcript_scan.BUILD_WORD)))) == 1
+
+
+def python_gate(bench: Bench, repo: str, *lines: str) -> str:
+    return python_command(bench.script(python_script(), quoted(os.path.join(bench.workspace, repo)), *lines))
+
+
+def narrowed_to(value: str) -> str:
+    return line(
+        transcript_scan.DOTNET,
+        gate.TEST_WORD,
+        gate.LONG_LEAD,
+        gate.FILTER_OPTION + generated.one_of(gate.FILTER_KINDS),
+        value,
+    )
+
+
+def delta() -> str:
+    return gate.GATE_DELTA_NAME + ASSIGN + listed(quoted(gate.PLANT_PREFIX + word()))
+
+
+def script_refusal(bench: Bench, command: str) -> gate.Decision | None:
+    return gate.gate_script_refusal(command, bench.workspace, None, gate.GateShape(command, bench.cadence))
+
+
+def checked_in_gate(bench: Bench, repo: str) -> str:
+    checked_in = os.path.join(bench.workspace, repo, workspace_names.GATE_PS1)
+    bench.files.write_text(checked_in, word())
+    return checked_in
+
+
+def test_must_redirect_a_scratch_gate_to_the_checked_in_gate_it_stands_in_for() -> None:
+    bench = Bench()
+    repo = generated.repo_name()
+    checked_in = checked_in_gate(bench, repo)
+    reason = gate.GATE_PROTOCOL_HEAD + gate.CHECKED_IN_REASON.format(
+        opt_out=gate.OPT_OUT.format(listing=gate.data_listing()), commands=pwsh_args.FILE_COMMAND.format(checked_in)
+    )
+    assert script_refusal(bench, python_gate(bench, repo, npm_step())) == (gate.DENY, reason)
+
+
+def test_must_redirect_a_script_declaring_a_delta_it_does_not_narrow_to() -> None:
+    bench = Bench()
+    repo = generated.repo_name()
+    checked_in = checked_in_gate(bench, repo)
+    reason = gate.GATE_PROTOCOL_HEAD + gate.CHECKED_IN_REASON.format(
+        opt_out=gate.OPT_OUT.format(listing=gate.data_listing()), commands=pwsh_args.FILE_COMMAND.format(checked_in)
+    )
+    assert script_refusal(bench, python_gate(bench, repo, delta(), npm_step())) == (gate.DENY, reason)
+
+
+def test_must_refuse_a_gate_script_leaving_out_a_workflow_step() -> None:
+    bench = Bench()
+    step, repo = ruff_step(), generated.repo_name()
+    name = workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)))
+    left_out = gate.MISSING_STEP.format(repo=repo, command=step, workflow=name)
+    reason = gate.GATE_PROTOCOL_HEAD + gate.MISSING_REASON.format(missing=left_out, listing=gate.data_listing())
+    expected = (gate.DENY, reason)
+    assert script_refusal(bench, python_gate(bench, repo, npm_step())) == expected
+
+
+def test_must_refuse_a_narrowed_script_declaring_no_delta() -> None:
+    bench = Bench()
+    narrowed = narrowed_to(word())
+    command = python_gate(bench, generated.repo_name(), narrowed)
+    expected = (
+        gate.DENY,
+        gate.GATE_PROTOCOL_HEAD
+        + gate.NARROWED_REASON.format(
+            opt_out=gate.OPT_OUT.format(listing=gate.data_listing()), match=gate.narrowed_run(narrowed)
+        ),
+    )
+    assert script_refusal(bench, command) == expected
+
+
+def test_control_a_script_narrowed_to_its_declared_delta_owes_neither_the_checked_in_gate_nor_a_step() -> None:
+    bench = Bench()
+    repo = generated.repo_name()
+    checked_in_gate(bench, repo)
+    workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(ruff_step())))
+    assert script_refusal(bench, python_gate(bench, repo, delta(), narrowed_to(word()))) is None
+
+
+def test_control_a_gate_script_running_every_step_of_a_repo_with_no_checked_in_gate_is_let_through() -> None:
+    bench = Bench()
+    step, repo = ruff_step(), generated.repo_name()
+    workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)))
+    assert script_refusal(bench, python_gate(bench, repo, step)) is None
+
+
+def test_must_find_every_repo_the_code_reaches_through_the_workspace_folder() -> None:
+    workspace = folder(word())
+    first, second = generated.repo_name(), generated.repo_name()
+    code = source(os.path.join(workspace, first), os.path.join(workspace, second))
+    assert gate.workspace_repo_names(code, workspace) == [first, second]
+
+
+def test_must_find_a_repo_through_the_workspace_folder_in_any_case() -> None:
+    workspace = folder(word())
+    repo = generated.repo_name()
+    assert gate.workspace_repo_names(os.path.join(workspace.upper(), repo), workspace) == [repo]
+
+
+def test_control_a_drive_root_workspace_names_no_folder_to_search_by() -> None:
+    assert gate.workspace_repo_names(word(), folder()) == []

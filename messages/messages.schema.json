@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Harness hook messages",
+  "description": "An override of the hook messages: each key is a message's module and constant name, each value its template, holding exactly the default's placeholders. A key the override leaves out keeps its default.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    }
+  },
+  "patternProperties": {
+    "^[a-z][a-z0-9_]*\\.[A-Z][A-Z0-9_]*$": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,38 @@
+import re
+
+from harness.shared import text_lines
+
+TOKEN_COLON = ":"
+NEEDED = "NEEDED"
+REFUSING = "REFUSING"
+QUEUED = "QUEUED"
+WAITING = "WAITING"
+DONE = "DONE"
+VERIFIED = "VERIFIED"
+BUGGED = "BUGGED"
+IDLE = "IDLE"
+
+
+def token_line(token: str) -> re.Pattern[str]:
+    return re.compile(
+        r"^[ \t]*(?:\*\*)?" + token + TOKEN_COLON + r"(?:\*\*)?[ \t]*(\S[^\r\n]*?)[ \t]*\r?$", re.MULTILINE
+    )
+
+
+QUESTION_MARK = "?"
+CLOSING_WINDOW = 6
+RE_TRAILING_QUESTION = re.compile(re.escape(QUESTION_MARK) + r"[\"')\]]*\s*$")
+GOAL_TOKEN = "GOAL"
+RE_GOAL_LINE = token_line(GOAL_TOKEN)
+HANDOFF_TOKENS = (QUEUED, WAITING, NEEDED)
+STOP_HOOK_MARK = "STOP HOOK:"
+REASON_SUFFIX = "_REASON"
+
+
+def is_question_line(line: str) -> bool:
+    return bool(RE_TRAILING_QUESTION.search(line)) and not RE_GOAL_LINE.match(line)
+
+
+def closing_question(text: str | None) -> str | None:
+    lines = [ln for ln in text.split(text_lines.LINE_END) if ln.strip()] if text else []
+    return next((line for line in reversed(lines[-CLOSING_WINDOW:]) if is_question_line(line)), None)

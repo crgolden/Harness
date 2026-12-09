@@ -1,0 +1,7 @@
+cosmic-ray==8.8.0
+coverage==7.17.2
+import-linter==2.17
+mypy==2.4.0
+pytest==9.1.1
+pytest-cov==7.1.0
+ruff==0.17.2

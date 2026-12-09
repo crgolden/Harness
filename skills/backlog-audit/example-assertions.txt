@@ -1,0 +1,29 @@
+# Example assertion set for validate_doc.py.
+#
+# Every GONE line is a stale claim the audit removed from the document; every PRESENT line is something
+# that must survive the cull. Run the set against the audited document at the end of every pass and keep
+# it beside the document, so the next pass inherits proof rather than a promise.
+#
+# Format: KIND<TAB>phrase.  KIND is GONE or PRESENT.
+#
+# Assert on the stale WORDING, never a section number: a number can be re-used by new open content, and
+# a must-be-gone check keyed on it then fires on correct work. validate_doc.py rejects a bare section
+# number as an assertion for that reason. Keep phrases free of dash characters: an em-dash normalized to
+# a hyphen (or the reverse) silently stops a phrase matching, and a GONE assertion then passes for the
+# wrong reason.
+
+# --- a branch the document named that no repository holds ---
+GONE	Status of the cleanup sweep branch
+
+# --- an item the operator reverted after it was listed ---
+GONE	the inline login frame
+
+# --- an item listed open after it shipped ---
+GONE	DROP MIGRATION WRITTEN
+
+# --- a completion report (the commit is the record) ---
+GONE	the one genuine correctness fix
+
+# --- must survive ---
+PRESENT	A closed item is deleted, not annotated
+PRESENT	Every migration through the latest one is applied

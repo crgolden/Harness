@@ -1,0 +1,614 @@
+from harness.hooks import gate_cadence_check as gate
+from harness.hooks import transcript_scan
+from harness.shared import messages, python_args, text_lines, workspace_names
+from harness.testing import generated
+from tests import words
+from tests.fakes import narrowed
+from tests.hooks.cadence_bench import (
+    ASSIGN,
+    DOT,
+    SINGLE_QUOTE,
+    Bench,
+    listed,
+    powershell_command,
+    powershell_script,
+    python_command,
+    python_harness,
+    python_script,
+    single_quoted,
+    source,
+)
+from tests.words import SPACE, folder, line, quoted, word
+
+SLASH = "/"
+BACKSLASH = "\\"
+COLON = ":"
+EQUALS = "="
+COMMENT = "#"
+TILDE = "~"
+ARRAY_OPEN = "@("
+ARRAY_CLOSE = ")"
+
+
+def path_of(*parts: str) -> str:
+    return SLASH.join(parts)
+
+
+def spec() -> str:
+    name = word() + DOT + generated.one_of(gate.SPEC_KINDS) + DOT + generated.one_of(gate.SCRIPT_EXTENSIONS)
+    return path_of(word(), name)
+
+
+def full_run() -> str:
+    return line(transcript_scan.DOTNET, gate.TEST_WORD, gate.LONG_LEAD + word(), word())
+
+
+def filtered(kind: str, value: str) -> str:
+    return line(transcript_scan.DOTNET, gate.TEST_WORD, gate.LONG_LEAD, gate.FILTER_OPTION + kind, value)
+
+
+def branch(condition: str, *body: str) -> str:
+    opening = line(gate.IF_WORD, gate.CONDITION_OPEN + condition + gate.CONDITION_CLOSE, gate.BLOCK_OPEN)
+    return source(opening, *body, gate.BLOCK_CLOSE) + text_lines.LINE_END
+
+
+def only_probe() -> str:
+    return branch(gate.ONLY_PARAMETER, filtered(generated.one_of(gate.FILTER_KINDS), gate.ONLY_PARAMETER))
+
+
+def test_must_find_each_narrowing_option() -> None:
+    option = generated.one_of((gate.GREP_OPTION, gate.NAME_PATTERN_OPTION))
+    command = line(
+        transcript_scan.NPM, transcript_scan.RUN_WORD, gate.E2E_SCRIPT + COLON + word(), gate.LONG_LEAD, option, word()
+    )
+    assert gate.narrowed_run(command) == option
+
+
+def test_must_find_each_filter_kind() -> None:
+    kind = generated.one_of(gate.FILTER_KINDS)
+    assert gate.narrowed_run(filtered(kind, word())) == gate.FILTER_OPTION + kind
+
+
+def test_must_find_a_fully_qualified_name_filter() -> None:
+    command = line(transcript_scan.DOTNET, gate.TEST_WORD, word(), gate.FULLY_QUALIFIED_NAME + TILDE + word())
+    assert gate.narrowed_run(command) == gate.FULLY_QUALIFIED_NAME
+
+
+def test_must_find_a_vitest_run_narrowed_to_a_spec_file() -> None:
+    named = spec()
+    assert gate.narrowed_run(line(gate.NPX, gate.VITEST, transcript_scan.RUN_WORD, named)) == line(
+        gate.VITEST, transcript_scan.RUN_WORD, named
+    )
+
+
+def test_must_find_a_vitest_run_narrowed_to_a_test_name() -> None:
+    command = line(gate.VITEST, transcript_scan.RUN_WORD, gate.TEST_NAME_OPTION, word())
+    assert gate.narrowed_run(command) == line(gate.VITEST, transcript_scan.RUN_WORD, gate.TEST_NAME_OPTION)
+
+
+def test_must_find_a_playwright_run_narrowed_to_a_spec_file() -> None:
+    named = spec()
+    command = line(gate.NPX, gate.PLAYWRIGHT, gate.TEST_WORD, named)
+    assert gate.narrowed_run(command) == line(gate.PLAYWRIGHT, gate.TEST_WORD, named)
+
+
+def test_must_find_a_pytest_run_narrowed_to_one_file() -> None:
+    named = path_of(word(), python_harness())
+    command = line(gate.PYTHON, python_args.MODULE_OPTION, gate.PYTEST, named, gate.SHORT_LEAD + word())
+    assert gate.narrowed_run(command) == line(gate.PYTEST, named)
+
+
+def test_must_find_a_pytest_run_narrowed_by_keyword() -> None:
+    command = line(gate.PYTEST, gate.KEYWORD_OPTION, word())
+    assert gate.narrowed_run(command) == line(gate.PYTEST, gate.KEYWORD_OPTION)
+
+
+def test_must_find_a_test_executable_narrowed_by_method_or_class() -> None:
+    suffix = gate.TESTS_SUFFIX + DOT + word() + gate.EXE_SUFFIX
+    selector = gate.SHORT_LEAD + generated.one_of(gate.TEST_EXE_SELECTORS)
+    assert gate.narrowed_run(line(word() + suffix, selector, word())) == line(suffix, selector)
+
+
+def test_must_find_an_inspection_narrowed_by_include_or_project() -> None:
+    solution = quoted(folder(word(), word()))
+    narrowing = gate.LONG_LEAD + generated.one_of(gate.INSPECT_NARROWINGS)
+    command = line(transcript_scan.JB, gate.INSPECTCODE, solution, narrowing + EQUALS + word())
+    assert gate.narrowed_run(command) == line(gate.INSPECTCODE, solution, narrowing)
+
+
+def test_control_a_full_inspection_is_no_narrowing() -> None:
+    command = line(transcript_scan.JB, gate.INSPECTCODE, quoted(folder(word(), word())), gate.LONG_LEAD + word())
+    assert gate.narrowed_run(command) is None
+
+
+def test_control_a_trait_filter_is_ci_s_tier_filter_and_no_narrowing() -> None:
+    assert gate.narrowed_run(filtered(gate.TRAIT_KIND, word())) is None
+
+
+def test_control_a_script_with_no_narrowing_is_a_full_gate() -> None:
+    assert gate.narrowed_run(full_run()) is None
+
+
+def test_control_a_dotnet_probe_branch_is_no_narrowing() -> None:
+    assert gate.narrowed_run(only_probe() + full_run()) is None
+
+
+def test_control_a_vitest_probe_branch_is_no_narrowing() -> None:
+    probe = branch(
+        gate.ONLY_PARAMETER, line(gate.NPX, gate.VITEST, transcript_scan.RUN_WORD, gate.TEST_NAME_OPTION, word())
+    )
+    assert gate.narrowed_run(probe + full_run()) is None
+
+
+def test_control_a_playwright_probe_branch_is_no_narrowing() -> None:
+    probe = branch(gate.ONLY_PARAMETER, line(gate.NPX, gate.PLAYWRIGHT, gate.TEST_WORD, gate.GREP_OPTION, word()))
+    assert gate.narrowed_run(probe + full_run()) is None
+
+
+def test_control_a_probe_branch_with_a_compound_condition_is_no_narrowing() -> None:
+    inner = gate.CONDITION_OPEN + gate.ONLY_PARAMETER + DOT + word() + gate.CONDITION_CLOSE
+    condition = line(gate.ONLY_PARAMETER, gate.SHORT_LEAD + word(), inner)
+    probe = branch(condition, filtered(generated.one_of(gate.FILTER_KINDS), word()))
+    assert gate.narrowed_run(probe + full_run()) is None
+
+
+def test_control_a_block_nested_in_the_probe_branch_stays_inside_it() -> None:
+    nested = line(gate.BLOCK_OPEN, word(), gate.BLOCK_CLOSE)
+    probe = branch(gate.ONLY_PARAMETER, nested, filtered(generated.one_of(gate.FILTER_KINDS), word()))
+    assert gate.narrowed_run(probe + full_run()) is None
+
+
+def test_control_a_probe_branch_that_never_closes_holds_the_rest_of_the_script() -> None:
+    opening = line(gate.IF_WORD, gate.CONDITION_OPEN + gate.ONLY_PARAMETER + gate.CONDITION_CLOSE, gate.BLOCK_OPEN)
+    assert gate.narrowed_run(source(opening, filtered(generated.one_of(gate.FILTER_KINDS), word()))) is None
+
+
+def test_must_find_a_narrowing_after_the_probe_branch_closes() -> None:
+    kind = generated.one_of(gate.FILTER_KINDS)
+    assert gate.narrowed_run(only_probe() + filtered(kind, word())) == gate.FILTER_OPTION + kind
+
+
+def test_must_find_a_filter_in_a_block_another_parameter_guards() -> None:
+    kind = generated.one_of(gate.FILTER_KINDS)
+    guarded = branch(gate.VARIABLE_MARK + word(), filtered(kind, word()))
+    assert gate.narrowed_run(guarded + full_run()) == gate.FILTER_OPTION + kind
+
+
+def test_must_find_a_filter_after_a_branch_whose_quotes_and_comments_hold_braces() -> None:
+    kind = generated.one_of(gate.FILTER_KINDS)
+    quoted_brace = words.QUOTE + word() + SINGLE_QUOTE + word() + SPACE + gate.BLOCK_OPEN + words.QUOTE
+    commented_brace = line(COMMENT, word() + SINGLE_QUOTE + gate.BLOCK_OPEN)
+    probe = branch(gate.ONLY_PARAMETER, line(word(), quoted_brace, commented_brace))
+    assert gate.narrowed_run(probe + filtered(kind, word())) == gate.FILTER_OPTION + kind
+
+
+def test_must_read_the_terms_a_harness_run_selects() -> None:
+    first, second = word(), word()
+    command = python_command(folder(word(), python_harness()), generated.one_of(gate.HARNESS_SELECTORS), first, second)
+    assert gate.harness_selection(command) == [first, second]
+
+
+def test_must_stop_the_selection_at_the_next_option() -> None:
+    term = word()
+    selector = generated.one_of(gate.HARNESS_SELECTORS)
+    command = python_command(folder(word(), python_harness()), selector, term, gate.SHORT_LEAD + word(), word())
+    assert gate.harness_selection(command) == [term]
+
+
+def test_control_a_selection_on_a_script_that_is_no_harness_is_none() -> None:
+    command = python_command(folder(word(), python_script()), generated.one_of(gate.HARNESS_SELECTORS), word())
+    assert gate.harness_selection(command) is None
+
+
+def test_control_a_harness_run_selecting_nothing_is_none() -> None:
+    assert gate.harness_selection(python_command(folder(word(), python_harness()), word())) is None
+
+
+def test_must_read_an_unbalanced_selection_as_selecting_nothing() -> None:
+    selector = generated.one_of(gate.HARNESS_SELECTORS)
+    command = python_command(folder(word(), python_harness()), selector, words.QUOTE + word())
+    assert gate.harness_selection(command) == []
+
+
+def test_must_refuse_a_selection_that_runs_no_harness() -> None:
+    refused = gate.unverified_harness_selection(word(), [word()], [], cadence=Bench().cadence)
+    assert messages.holds(narrowed(refused, messages.Text), gate.RUNS_NO_HARNESS)
+
+
+def test_must_refuse_a_selection_of_no_terms() -> None:
+    command = python_command(folder(word(), python_harness()))
+    assert gate.unverified_harness_selection(command, [], [], cadence=Bench().cadence) == messages.text(
+        gate.SELECTS_NOTHING
+    )
+
+
+def test_must_refuse_a_selection_of_a_harness_the_session_never_edited() -> None:
+    bench = Bench()
+    term = word()
+    path = bench.script(python_harness(), term)
+    reason = gate.unverified_harness_selection(python_command(path), [term], [], cadence=bench.cadence)
+    assert reason == messages.text(gate.HARNESS_NOT_EDITED)
+
+
+def test_control_an_edit_naming_no_path_is_no_edit_to_the_harness() -> None:
+    bench = Bench()
+    term = word()
+    path = bench.script(python_harness(), term)
+    edits: list[gate.Edit] = [(generated.number(), None)]
+    reason = gate.unverified_harness_selection(python_command(path), [term], edits, cadence=bench.cadence)
+    assert reason == messages.text(gate.HARNESS_NOT_EDITED)
+
+
+def test_must_refuse_a_term_the_harness_names_no_case_for() -> None:
+    bench = Bench()
+    term = word()
+    path = bench.script(python_harness(), word())
+    edits: list[gate.Edit] = [(generated.number(), path)]
+    reason = gate.unverified_harness_selection(python_command(path), [term], edits, cadence=bench.cadence)
+    assert reason == messages.text(gate.NO_CASE_NAMED, term=term)
+
+
+def test_control_a_selection_of_an_edited_harness_naming_each_term_passes() -> None:
+    bench = Bench()
+    term = word()
+    path = bench.script(python_harness(), line(word(), term.upper()))
+    edits: list[gate.Edit] = [(generated.number(), path)]
+    assert gate.unverified_harness_selection(python_command(path), [term], edits, cadence=bench.cadence) is None
+
+
+def test_must_read_a_harness_narrowing_from_its_command_line() -> None:
+    selector = generated.one_of(gate.HARNESS_SELECTORS)
+    command = python_command(folder(word(), python_harness()), selector, word())
+    assert gate.narrowing(command, cadence=Bench().cadence) == selector
+
+
+def test_control_a_harness_body_quoting_a_narrowing_flag_is_fixture_data() -> None:
+    bench = Bench()
+    path = bench.script(python_harness(), line(gate.GREP_OPTION, word()))
+    assert gate.narrowing(python_command(path), cadence=bench.cadence) is None
+
+
+def test_must_read_a_script_s_narrowing_from_its_code() -> None:
+    bench = Bench()
+    kind = generated.one_of(gate.FILTER_KINDS)
+    path = bench.script(powershell_script(), full_run(), filtered(kind, word()))
+    assert gate.narrowing(powershell_command(path), cadence=bench.cadence) == gate.FILTER_OPTION + kind
+
+
+def test_control_a_narrowing_in_a_comment_narrows_nothing() -> None:
+    bench = Bench()
+    path = bench.script(powershell_script(), line(COMMENT, filtered(generated.one_of(gate.FILTER_KINDS), word())))
+    assert gate.narrowing(powershell_command(path), cadence=bench.cadence) is None
+
+
+def test_control_a_missing_script_narrows_nothing() -> None:
+    command = powershell_command(folder(word(), powershell_script()))
+    assert gate.narrowing(command, cadence=Bench().cadence) is None
+
+
+def test_control_a_command_running_no_script_narrows_nothing() -> None:
+    assert gate.narrowing(filtered(generated.one_of(gate.FILTER_KINDS), word()), cadence=Bench().cadence) is None
+
+
+def test_must_read_a_python_delta_declaration() -> None:
+    bench = Bench()
+    first, second = word(), word()
+    declared = gate.GATE_DELTA_NAME + ASSIGN + listed(quoted(first), single_quoted(second))
+    path = bench.script(python_script(), declared, full_run())
+    assert gate.declared_delta(python_command(path), cadence=bench.cadence) == [first, second]
+
+
+def test_must_read_a_powershell_delta_declaration() -> None:
+    bench = Bench()
+    entry = word()
+    declared = gate.GATE_DELTA_VARIABLE + ASSIGN + ARRAY_OPEN + single_quoted(entry) + ARRAY_CLOSE
+    path = bench.script(powershell_script(), declared, full_run())
+    assert gate.declared_delta(powershell_command(path), cadence=bench.cadence) == [entry]
+
+
+def test_must_read_an_empty_delta_declaration_as_no_entries() -> None:
+    bench = Bench()
+    path = bench.script(python_script(), gate.GATE_DELTA_NAME + ASSIGN + listed())
+    assert gate.declared_delta(python_command(path), cadence=bench.cadence) == []
+
+
+def test_control_a_delta_in_a_comment_declares_nothing() -> None:
+    bench = Bench()
+    declared = line(COMMENT, gate.GATE_DELTA_NAME + ASSIGN + listed(quoted(word())))
+    path = bench.script(python_script(), declared, full_run())
+    assert gate.declared_delta(python_command(path), cadence=bench.cadence) is None
+
+
+def test_control_a_script_with_no_delta_declares_nothing() -> None:
+    bench = Bench()
+    path = bench.script(python_script(), full_run())
+    assert gate.declared_delta(python_command(path), cadence=bench.cadence) is None
+
+
+def test_control_a_harness_quoting_a_delta_declares_nothing() -> None:
+    bench = Bench()
+    path = bench.script(python_harness(), gate.GATE_DELTA_NAME + ASSIGN + listed(quoted(word())))
+    assert gate.declared_delta(python_command(path), cadence=bench.cadence) is None
+
+
+def test_control_a_missing_script_declares_nothing() -> None:
+    assert gate.declared_delta(python_command(folder(word(), python_script())), cadence=Bench().cadence) is None
+
+
+def test_must_match_an_edit_to_the_same_path_in_any_spelling() -> None:
+    edited = folder(word(), word())
+    assert gate.edited_path_matches(edited.upper(), edited.replace(BACKSLASH, SLASH))
+
+
+def test_must_match_a_repo_relative_entry_at_a_folder_boundary() -> None:
+    entry = path_of(word(), word())
+    assert gate.edited_path_matches(folder(word(), entry), entry)
+
+
+def test_control_an_entry_ending_inside_a_name_is_no_match() -> None:
+    name = word()
+    assert not gate.edited_path_matches(folder(word(), word() + name), name)
+
+
+def test_must_find_a_plant_the_script_names_and_writes() -> None:
+    bench = Bench()
+    planted = path_of(word(), word() + DOT + word())
+    path = bench.script(python_script(), line(gate.PATH_WRITES[0], quoted(path_of(word(), planted))))
+    assert gate.planted_by_script(python_command(path), planted, cadence=bench.cadence)
+
+
+def test_control_a_script_naming_the_plant_without_writing_it_plants_nothing() -> None:
+    bench = Bench()
+    planted = path_of(word(), word() + DOT + word())
+    path = bench.script(python_script(), line(word(), quoted(planted)))
+    assert not gate.planted_by_script(python_command(path), planted, cadence=bench.cadence)
+
+
+def test_control_a_script_writing_another_file_plants_nothing() -> None:
+    bench = Bench()
+    planted = path_of(word(), word() + DOT + word())
+    path = bench.script(python_script(), line(gate.PATH_WRITES[0], quoted(word())))
+    assert not gate.planted_by_script(python_command(path), planted, cadence=bench.cadence)
+
+
+def test_must_refuse_an_empty_delta() -> None:
+    refused = gate.unverified_delta(word(), [], [], None, cadence=Bench().cadence)
+    assert messages.holds(narrowed(refused, messages.Text), gate.EMPTY_DELTA)
+
+
+def test_must_refuse_a_plant_the_script_never_writes() -> None:
+    bench = Bench()
+    planted = path_of(word(), word())
+    path = bench.script(python_script(), full_run())
+    reason = gate.unverified_delta(python_command(path), [gate.PLANT_PREFIX + planted], [], None, cadence=bench.cadence)
+    assert reason == messages.text(gate.PLANT_NOT_WRITTEN, planted=planted)
+
+
+def test_control_a_plant_the_script_writes_and_restores_is_verified() -> None:
+    bench = Bench()
+    planted = path_of(word(), word() + DOT + word())
+    path = bench.script(python_script(), line(gate.PATH_WRITES[0], quoted(planted)))
+    assert (
+        gate.unverified_delta(python_command(path), [gate.PLANT_PREFIX + planted], [], None, cadence=bench.cadence)
+        is None
+    )
+
+
+def test_control_an_entry_edited_after_the_previous_gate_is_verified() -> None:
+    entry = path_of(word(), word())
+    since = generated.number()
+    edits: list[gate.Edit] = [(since + 1, folder(word(), entry))]
+    assert gate.unverified_delta(word(), [entry], edits, since, cadence=Bench().cadence) is None
+
+
+def test_must_refuse_an_entry_edited_only_before_the_previous_gate() -> None:
+    entry = path_of(word(), word())
+    since = generated.number()
+    edits: list[gate.Edit] = [(since - 1, folder(word(), entry))]
+    reason = gate.unverified_delta(word(), [entry], edits, since, cadence=Bench().cadence)
+    assert reason == gate.DELTA_NOT_EDITED.format(entry=entry)
+
+
+def test_must_refuse_an_entry_edited_at_the_previous_gate_s_own_moment() -> None:
+    entry = path_of(word(), word())
+    since = generated.number()
+    reason = gate.unverified_delta(word(), [entry], [(since, folder(word(), entry))], since, cadence=Bench().cadence)
+    assert reason == gate.DELTA_NOT_EDITED.format(entry=entry)
+
+
+def test_control_with_no_previous_gate_any_edit_verifies_an_entry() -> None:
+    entry = path_of(word(), word())
+    edits: list[gate.Edit] = [(generated.number(), folder(word(), entry))]
+    assert gate.unverified_delta(word(), [entry], edits, None, cadence=Bench().cadence) is None
+
+
+def test_must_refuse_an_entry_the_session_never_edited() -> None:
+    entry = path_of(word(), word())
+    edits: list[gate.Edit] = [(generated.number(), folder(word(), word()))]
+    assert gate.unverified_delta(word(), [entry], edits, None, cadence=Bench().cadence) == gate.DELTA_NOT_EDITED.format(
+        entry=entry
+    )
+
+
+def test_control_an_edit_naming_no_path_verifies_no_entry() -> None:
+    entry = path_of(word(), word())
+    edits: list[gate.Edit] = [(generated.number(), None)]
+    assert gate.unverified_delta(word(), [entry], edits, None, cadence=Bench().cadence) == gate.DELTA_NOT_EDITED.format(
+        entry=entry
+    )
+
+
+def test_must_read_a_delta_of_test_files_of_every_language_as_test_files_only() -> None:
+    python_test = path_of(word(), python_harness())
+    csharp_test = path_of(word(), word() + gate.TEST_CLASS_WORD + gate.CSHARP_SUFFIX)
+    assert gate.test_files_only([python_test, csharp_test, spec()])
+
+
+def test_control_a_delta_holding_a_production_file_is_not_test_files_only() -> None:
+    assert not gate.test_files_only([spec(), path_of(word(), word() + workspace_names.PYTHON_SUFFIX)])
+
+
+def test_control_a_delta_holding_a_plant_is_not_test_files_only() -> None:
+    assert not gate.test_files_only([spec(), gate.PLANT_PREFIX + spec()])
+
+
+def test_control_an_empty_delta_is_not_test_files_only() -> None:
+    assert not gate.test_files_only([])
+
+
+def test_must_find_a_whole_tier_dotnet_run_in_a_script() -> None:
+    bench = Bench()
+    path = bench.script(powershell_script(), full_run())
+    assert gate.full_test_run(powershell_command(path), cadence=bench.cadence) == line(
+        transcript_scan.DOTNET, gate.TEST_WORD
+    )
+
+
+def test_must_find_a_trait_filtered_run_as_a_whole_tier() -> None:
+    bench = Bench()
+    path = bench.script(powershell_script(), line(gate.LONG_LEAD + word(), gate.FILTER_OPTION + gate.TRAIT_KIND))
+    assert gate.full_test_run(powershell_command(path), cadence=bench.cadence) == gate.FILTER_OPTION + gate.TRAIT_KIND
+
+
+def test_control_a_method_filtered_dotnet_run_is_no_whole_tier() -> None:
+    bench = Bench()
+    path = bench.script(powershell_script(), filtered(generated.one_of(gate.FILTER_KINDS), word()))
+    assert gate.full_test_run(powershell_command(path), cadence=bench.cadence) is None
+
+
+def test_must_find_a_whole_tier_npm_test_script() -> None:
+    bench = Bench()
+    script = gate.TEST_WORD + COLON + word()
+    path = bench.script(powershell_script(), line(transcript_scan.NPM, transcript_scan.RUN_WORD, script))
+    assert gate.full_test_run(powershell_command(path), cadence=bench.cadence) == line(
+        transcript_scan.NPM, transcript_scan.RUN_WORD, script
+    )
+
+
+def test_control_an_npm_test_script_naming_a_spec_is_no_whole_tier() -> None:
+    bench = Bench()
+    path = bench.script(
+        powershell_script(), line(transcript_scan.NPM, transcript_scan.RUN_WORD, gate.TEST_WORD, spec())
+    )
+    assert gate.full_test_run(powershell_command(path), cadence=bench.cadence) is None
+
+
+def test_control_an_e2e_script_narrowed_by_grep_is_no_whole_tier() -> None:
+    bench = Bench()
+    path = bench.script(
+        powershell_script(),
+        line(transcript_scan.NPM, transcript_scan.RUN_WORD, gate.E2E_SCRIPT, gate.GREP_OPTION, word()),
+    )
+    assert gate.full_test_run(powershell_command(path), cadence=bench.cadence) is None
+
+
+def test_must_find_a_whole_tier_vitest_run() -> None:
+    bench = Bench()
+    path = bench.script(powershell_script(), line(gate.NPX, gate.VITEST, transcript_scan.RUN_WORD))
+    assert gate.full_test_run(powershell_command(path), cadence=bench.cadence) == line(
+        gate.VITEST, transcript_scan.RUN_WORD
+    )
+
+
+def test_control_a_vitest_run_naming_a_test_is_no_whole_tier() -> None:
+    bench = Bench()
+    path = bench.script(powershell_script(), line(gate.VITEST, transcript_scan.RUN_WORD, gate.TEST_NAME_OPTION, word()))
+    assert gate.full_test_run(powershell_command(path), cadence=bench.cadence) is None
+
+
+def test_must_find_a_whole_tier_playwright_run() -> None:
+    bench = Bench()
+    path = bench.script(powershell_script(), line(gate.NPX, gate.PLAYWRIGHT, gate.TEST_WORD))
+    assert gate.full_test_run(powershell_command(path), cadence=bench.cadence) == line(gate.PLAYWRIGHT, gate.TEST_WORD)
+
+
+def test_control_a_playwright_run_naming_a_spec_is_no_whole_tier() -> None:
+    bench = Bench()
+    path = bench.script(powershell_script(), line(gate.PLAYWRIGHT, gate.TEST_WORD, spec()))
+    assert gate.full_test_run(powershell_command(path), cadence=bench.cadence) is None
+
+
+def refusal(
+    bench: Bench, command: str, edits: list[gate.Edit], launched: list[float]
+) -> tuple[str, messages.Text | None] | None:
+    return gate.narrowing_refusal(
+        command, gate.GateShape(command, bench.cadence), edits, launched, cadence=bench.cadence
+    )
+
+
+def test_must_refuse_a_harness_selection_the_session_s_edits_do_not_support() -> None:
+    bench = Bench()
+    selector = generated.one_of(gate.HARNESS_SELECTORS)
+    command = python_command(bench.script(python_harness(), word()), selector, word())
+    reason = gate.GATE_PROTOCOL_HEAD + gate.HARNESS_SELECTION_REASON.format(
+        match=selector, problem=gate.HARNESS_NOT_EDITED
+    )
+    assert refusal(bench, command, [], []) == (gate.DENY, reason)
+
+
+def test_control_a_harness_selection_of_an_edited_harness_naming_the_case_passes() -> None:
+    bench = Bench()
+    term = word()
+    path = bench.script(python_harness(), term)
+    command = python_command(path, generated.one_of(gate.HARNESS_SELECTORS), term)
+    assert refusal(bench, command, [(generated.number(), path)], []) is None
+
+
+def test_must_refuse_a_narrowed_script_whose_delta_is_unverified() -> None:
+    bench = Bench()
+    kind = generated.one_of(gate.FILTER_KINDS)
+    path = bench.script(python_script(), gate.GATE_DELTA_NAME + ASSIGN + listed(), filtered(kind, word()))
+    reason = gate.GATE_PROTOCOL_HEAD + gate.DELTA_REASON.format(
+        match=gate.FILTER_OPTION + kind, problem=gate.EMPTY_DELTA
+    )
+    assert refusal(bench, python_command(path), [], []) == (gate.DENY, reason)
+
+
+def test_must_judge_a_delta_against_the_newest_earlier_launch() -> None:
+    bench = Bench()
+    entry = path_of(word(), word())
+    kind = generated.one_of(gate.FILTER_KINDS)
+    declared = gate.GATE_DELTA_NAME + ASSIGN + listed(quoted(entry))
+    path = bench.script(python_script(), declared, filtered(kind, word()))
+    since = generated.number()
+    edits: list[gate.Edit] = [(since, folder(word(), entry))]
+    problem = gate.DELTA_NOT_EDITED.format(entry=entry)
+    reason = gate.GATE_PROTOCOL_HEAD + gate.DELTA_REASON.format(match=gate.FILTER_OPTION + kind, problem=problem)
+    assert refusal(bench, python_command(path), edits, [since - 1, since]) == (gate.DENY, reason)
+
+
+def test_must_refuse_a_rerun_of_a_test_only_delta_that_still_runs_a_whole_tier() -> None:
+    bench = Bench()
+    declared = gate.GATE_DELTA_NAME + ASSIGN + listed(quoted(spec()))
+    path = bench.script(python_script(), declared, full_run())
+    reason = gate.GATE_PROTOCOL_HEAD + gate.BLAST_RADIUS_REASON.format(
+        opt_out=gate.OPT_OUT.format(listing=gate.data_listing()), match=line(transcript_scan.DOTNET, gate.TEST_WORD)
+    )
+    assert refusal(bench, python_command(path), [], [generated.number()]) == (gate.DENY, reason)
+
+
+def test_control_the_first_run_of_a_test_only_delta_is_the_baseline() -> None:
+    bench = Bench()
+    declared = gate.GATE_DELTA_NAME + ASSIGN + listed(quoted(spec()))
+    path = bench.script(python_script(), declared, full_run())
+    assert refusal(bench, python_command(path), [], []) is None
+
+
+def test_control_a_rerun_whose_delta_holds_production_code_may_run_a_whole_tier() -> None:
+    bench = Bench()
+    declared = gate.GATE_DELTA_NAME + ASSIGN + listed(quoted(path_of(word(), word() + workspace_names.PYTHON_SUFFIX)))
+    path = bench.script(python_script(), declared, full_run())
+    assert refusal(bench, python_command(path), [], [generated.number()]) is None
+
+
+def test_control_a_missing_script_runs_no_whole_tier() -> None:
+    assert gate.full_test_run(powershell_command(folder(word(), powershell_script())), cadence=Bench().cadence) is None
+
+
+def test_control_a_line_break_ends_a_test_run_s_arguments() -> None:
+    bench = Bench()
+    filter_line = line(gate.LONG_LEAD, gate.FILTER_OPTION + generated.one_of(gate.FILTER_KINDS), word())
+    path = bench.script(powershell_script(), line(transcript_scan.DOTNET, gate.TEST_WORD), filter_line)
+    assert gate.full_test_run(powershell_command(path), cadence=bench.cadence) == line(
+        transcript_scan.DOTNET, gate.TEST_WORD
+    )

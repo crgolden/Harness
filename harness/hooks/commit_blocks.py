@@ -1,0 +1,427 @@
+import hashlib
+import json
+import os
+import re
+from collections.abc import Iterable, Sequence
+from typing import Protocol
+
+from harness.ports import ErrorRecorder, FolderChecks, GitCalls, PathChecks, Ran
+from harness.shared import plain_words, run_output, session_home, text_lines
+
+RE_FENCE_BODY = re.compile(
+    r"^\s*" + re.escape(plain_words.FENCE) + r"[^\n]*\n(.*?)^\s*" + re.escape(plain_words.FENCE),
+    re.MULTILINE | re.DOTALL,
+)
+FILES_LABELS = ("files", "file", "touches", "covers")
+LABEL_MARK = ":"
+BULLETS = ("-", "*")
+LIST_COMMA = ","
+CODE_MARK = "`"
+UNGATED_MARK = "UNGATED:"
+SLASH = "/"
+BACKSLASH = "\\"
+PATH_EDGES = "." + SLASH
+PATH_START = 3
+RENAME_ARROW = " -> "
+PATH_QUOTE = '"'
+BULLET_CLASS = "[" + "".join(re.escape(bullet) for bullet in BULLETS) + "]"
+RE_PATH_TOKEN = re.compile(r"^`?(?:[\w.@~+-]+[\\/])*[\w.@~+-]+`?,?$")
+RE_PATH_SHAPED = re.compile(r"[\\/]|\.\w{1,8}`?,?$|^`?\.\w+`?,?$")
+RE_FILES_LABEL = re.compile(
+    r"^\s*(?:"
+    + BULLET_CLASS
+    + r"\s*)?(?:"
+    + "|".join(re.escape(label) for label in FILES_LABELS)
+    + r")\s*"
+    + re.escape(LABEL_MARK)
+    + r"\s*",
+    re.IGNORECASE,
+)
+RE_BULLET = re.compile("^" + BULLET_CLASS + r"\s+")
+RE_LIST_SPLIT = re.compile(r"[\s" + re.escape(LIST_COMMA) + "]+")
+
+LANDED_HISTORY_DEPTH = 50
+MAX_STATUS_WORKERS = 8
+REPOS = "repos"
+PATHS = "paths"
+REPOS_SUFFIX = ".repos.json"
+WRITTEN_SUFFIX = ".written.json"
+STATUS = ("status", "--porcelain", "--untracked-files=all")
+BATCH = ("cat-file", "--batch")
+BLOB = b"blob"
+HEAD_OBJECT = "HEAD:{path}"
+STATUS_DID_NOT_START = "git status did not start in {checkout}"
+BATCH_DID_NOT_START = "git cat-file --batch did not start in {checkout}"
+BATCH_FAILED = "git cat-file --batch exited {code}: {stderr}"
+
+type SessionPaths = dict[str, set[str] | None]
+type RepoPaths = dict[str, list[str]]
+
+
+class CommitFiles(FolderChecks, PathChecks, Protocol):
+    def read_text(self, path: str) -> str: ...
+
+    def write_text(self, path: str, text: str) -> None: ...
+
+    def read_bytes(self, path: str) -> bytes: ...
+
+
+class ByteRan(Protocol):
+    @property
+    def returncode(self) -> int | None: ...
+
+    @property
+    def stdout(self) -> bytes | None: ...
+
+    @property
+    def stderr(self) -> str | None: ...
+
+
+class CommitGit(GitCalls, Protocol):
+    def git_bytes(self, checkout: str, arguments: Sequence[str], input_bytes: bytes) -> ByteRan: ...
+
+
+def repo_relative(path: str, workspace: str, *, files: FolderChecks, record: ErrorRecorder) -> tuple[str, str] | None:
+    try:
+        full = os.path.abspath(path)
+        base = os.path.abspath(workspace)
+        prefix = base + os.sep
+        if not full.lower().startswith(prefix.lower()):
+            return None
+        parts = full[len(prefix) :].split(os.sep)
+        if len(parts) < 2 or not parts[0]:
+            return None
+        if not files.is_dir(os.path.join(base, parts[0], session_home.DOT_GIT)):
+            return None
+        return parts[0], SLASH.join(parts[1:])
+    except Exception as hook_error:
+        record(hook_error)
+        return None
+
+
+def porcelain_paths(output: str | None) -> list[str]:
+    paths = []
+    for line in output.splitlines() if output is not None else []:
+        if len(line) <= PATH_START:
+            continue
+        entry = line[PATH_START:].strip()
+        if RENAME_ARROW in entry:
+            entry = entry.split(RENAME_ARROW, 1)[1]
+        if len(entry) > len(PATH_QUOTE) and entry.startswith(PATH_QUOTE) and entry.endswith(PATH_QUOTE):
+            entry = entry[len(PATH_QUOTE) : -len(PATH_QUOTE)]
+        entry = entry.replace(BACKSLASH, SLASH).rstrip(SLASH)
+        if entry:
+            paths.append(entry)
+    return paths
+
+
+def dirty_paths(names: Iterable[str], workspace: str, *, git: GitCalls, record: ErrorRecorder) -> RepoPaths:
+    names = sorted({n for n in names if n.strip()})
+    if not names:
+        return {}
+    runner = git
+
+    def check(name: str) -> tuple[str, list[str] | None]:
+        checkout = os.path.join(workspace, name)
+        try:
+            out: Ran = runner.git(checkout, *STATUS)
+            if out.returncode is None:
+                raise OSError(STATUS_DID_NOT_START.format(checkout=checkout))
+            if out.returncode != 0:
+                return name, None
+            return name, porcelain_paths(out.stdout)
+        except Exception as hook_error:
+            record(hook_error)
+            return name, None
+
+    from concurrent.futures import ThreadPoolExecutor
+
+    try:
+        with ThreadPoolExecutor(max_workers=min(MAX_STATUS_WORKERS, len(names))) as pool:
+            return {name: paths for name, paths in pool.map(check, names) if paths is not None}
+    except Exception as hook_error:
+        record(hook_error)
+        return {}
+
+
+def read_record(path: str, files: CommitFiles) -> object:
+    if not files.exists(path):
+        return None
+    return json.loads(files.read_text(path).removeprefix(plain_words.BYTE_ORDER_MARK))
+
+
+def remember_edited_paths(
+    state_root: str, safe_id: str, touched: dict[str, set[str]], *, files: CommitFiles, record: ErrorRecorder
+) -> SessionPaths:
+    path = os.path.join(state_root, safe_id + REPOS_SUFFIX)
+    repos: set[str] = set()
+    paths: dict[str, set[str]] = {}
+    try:
+        stored = read_record(path, files)
+        if isinstance(stored, dict):
+            repos = set(stored.get(REPOS, []))
+            paths = {r: set(v) for r, v in (stored.get(PATHS) or {}).items() if isinstance(v, list)}
+    except Exception as hook_error:
+        record(hook_error)
+        repos, paths = set(), {}
+    before = (set(repos), {r: set(v) for r, v in paths.items()})
+    for repo, edited in touched.items():
+        repos.add(repo)
+        paths.setdefault(repo, set()).update(edited)
+    if (repos, paths) != before:
+        try:
+            files.write_text(
+                path,
+                json.dumps(
+                    {REPOS: sorted(repos), PATHS: {r: sorted(v) for r, v in paths.items()}}, separators=(",", ":")
+                ),
+            )
+        except Exception as hook_error:
+            record(hook_error)
+    return {repo: paths.get(repo) for repo in repos}
+
+
+def content_digest(data: bytes) -> str:
+    return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()
+
+
+def remember_written_digests(
+    state_root: str,
+    safe_id: str,
+    digests: dict[str, dict[str, str | None]],
+    *,
+    files: CommitFiles,
+    record: ErrorRecorder,
+) -> dict[str, dict[str, str]]:
+    path = os.path.join(state_root, safe_id + WRITTEN_SUFFIX)
+    written: dict[str, dict[str, str]] = {}
+    try:
+        stored = read_record(path, files)
+        if isinstance(stored, dict):
+            written = {r: dict(v) for r, v in stored.items() if isinstance(v, dict)}
+    except Exception as hook_error:
+        record(hook_error)
+        written = {}
+    if digests:
+        for repo, held in digests.items():
+            entry = written.setdefault(repo, {})
+            for rel, digest in held.items():
+                if digest:
+                    entry[rel] = digest
+                else:
+                    entry.pop(rel, None)
+        try:
+            files.write_text(path, json.dumps(written, separators=(",", ":")))
+        except Exception as hook_error:
+            record(hook_error)
+    return written
+
+
+def superseded_after_landing(
+    repo_path: str, digests: dict[str, str], *, files: CommitFiles, git: CommitGit, record: ErrorRecorder
+) -> set[str]:
+    runner = git
+    superseded: set[str] = set()
+    tracked: set[str] | None = None
+    listed = False
+    for rel in sorted(digests):
+        try:
+            if content_digest(files.read_bytes(os.path.join(repo_path, *rel.split(SLASH)))) == digests[rel]:
+                continue
+            if not listed:
+                tracked, listed = tracked_paths(repo_path, runner), True
+            if tracked is not None and rel not in tracked:
+                continue
+            blobs = history_blobs(repo_path, rel, runner)
+            if blobs and digests[rel] in (
+                content_digest(blob) for blob in batch_contents(repo_path, blobs, runner) if blob is not None
+            ):
+                superseded.add(rel)
+        except Exception as hook_error:
+            record(hook_error)
+            continue
+    return superseded
+
+
+class BatchFailed(Exception): ...
+
+
+LS_FILES = ("ls-files", "-z")
+PATH_SEPARATOR = "\0"
+
+
+def tracked_paths(repo_path: str, git: GitCalls) -> set[str] | None:
+    listed = git.git(repo_path, *LS_FILES)
+    if listed.returncode != 0 or listed.stdout is None:
+        return None
+    return {name for name in listed.stdout.split(PATH_SEPARATOR) if name}
+
+
+RAW_LINE = ":"
+RAW_FIELDS = 4
+RAW_BLOB_FIELD = 3
+
+
+def history_command(rel: str) -> tuple[str, ...]:
+    return ("log", "-n", str(LANDED_HISTORY_DEPTH), "--format=", "--raw", "--no-abbrev", "--", rel)
+
+
+def history_blobs(repo_path: str, rel: str, git: GitCalls) -> list[str]:
+    log = git.git(repo_path, *history_command(rel))
+    if log.returncode != 0:
+        return []
+    return [
+        line.split()[RAW_BLOB_FIELD]
+        for line in run_output.output_lines(log)
+        if line.startswith(RAW_LINE) and len(line.split()) > RAW_FIELDS
+    ]
+
+
+def batch_contents(repo_path: str, objects: list[str], git: CommitGit) -> list[bytes | None]:
+    out = git.git_bytes(repo_path, list(BATCH), "".join(name + "\n" for name in objects).encode())
+    if out.returncode is None or out.stdout is None:
+        raise OSError(BATCH_DID_NOT_START.format(checkout=repo_path))
+    if out.returncode != 0:
+        raise BatchFailed(
+            BATCH_FAILED.format(code=out.returncode, stderr=out.stderr.strip() if out.stderr is not None else None)
+        )
+    data, position = out.stdout, 0
+    contents: list[bytes | None] = []
+    for _ in objects:
+        end = data.index(b"\n", position)
+        header = data[position:end].split()
+        position = end + 1
+        if len(header) != 3 or header[1] != BLOB:
+            contents.append(None)
+            continue
+        size = int(header[2])
+        contents.append(data[position : position + size])
+        position += size + 1
+    return contents
+
+
+def landed_in_head(repo_path: str, digests: dict[str, str], *, git: CommitGit, record: ErrorRecorder) -> set[str]:
+    rels = sorted(digests)
+    if not rels:
+        return set()
+    try:
+        contents = batch_contents(repo_path, [HEAD_OBJECT.format(path=r) for r in rels], git)
+    except BatchFailed:
+        return set()
+    except Exception as hook_error:
+        record(hook_error)
+        return set()
+    return {
+        rel
+        for rel, content in zip(rels, contents, strict=True)
+        if content is not None and content_digest(content) == digests[rel]
+    }
+
+
+def same_file(a: str, b: str) -> bool:
+    pa = [p for p in a.replace(BACKSLASH, SLASH).lower().strip(PATH_EDGES).split(SLASH) if p]
+    pb = [p for p in b.replace(BACKSLASH, SLASH).lower().strip(PATH_EDGES).split(SLASH) if p]
+    if not pa or not pb:
+        return False
+    short, long_ = (pa, pb) if len(pa) <= len(pb) else (pb, pa)
+    return long_[-len(short) :] == short
+
+
+def block_file_lines(text: str) -> list[str]:
+    tokens: list[str] = []
+    for body in RE_FENCE_BODY.findall(text):
+        for line in body.split(text_lines.LINE_END):
+            candidate = RE_BULLET.sub("", RE_FILES_LABEL.sub("", line.strip()))
+            if not candidate:
+                continue
+            parts = [p for p in RE_LIST_SPLIT.split(candidate) if p]
+            if all(RE_PATH_TOKEN.match(p) and RE_PATH_SHAPED.search(p) for p in parts):
+                tokens.extend(p.strip(CODE_MARK + LIST_COMMA) for p in parts)
+    return tokens
+
+
+def block_subjects(text: str) -> list[str]:
+    subjects = []
+    for body in RE_FENCE_BODY.findall(text):
+        lines = [line.strip() for line in body.split(text_lines.LINE_END) if line.strip()]
+        if lines and lines[0].startswith(UNGATED_MARK):
+            lines = lines[1:]
+        if lines:
+            subjects.append(lines[0])
+    return subjects
+
+
+def has_commit_block(text: str) -> bool:
+    return bool(block_subjects(text))
+
+
+def resolve_named(named: Iterable[str], known: dict[str, set[str]]) -> tuple[RepoPaths, RepoPaths]:
+    by_lower = {repo.lower(): repo for repo in known}
+    claimed: dict[str, list[str]] = {repo: [] for repo in known}
+    ambiguous: dict[str, list[str]] = {}
+    for token in named:
+        parts = [p for p in token.replace(BACKSLASH, SLASH).split(SLASH) if p]
+        if len(parts) > 1 and parts[0].lower() in by_lower:
+            claimed[by_lower[parts[0].lower()]].append(token)
+            continue
+        owners = sorted(repo for repo, paths in known.items() if any(same_file(p, token) for p in paths))
+        if len(owners) == 1:
+            claimed[owners[0]].append(token)
+        elif owners:
+            ambiguous[token] = owners
+    return claimed, ambiguous
+
+
+def owed_files(session_paths: SessionPaths, dirty: RepoPaths, landed: dict[str, set[str]]) -> RepoPaths:
+    owed: RepoPaths = {}
+    for repo, present in dirty.items():
+        remembered = session_paths.get(repo)
+        if remembered is None:
+            files = sorted(present)
+        else:
+            done = landed.get(repo, ())
+            files = sorted(
+                p
+                for p in present
+                if any(same_file(p, s) for s in remembered) and not any(same_file(p, d) for d in done)
+            )
+        if files:
+            owed[repo] = files
+    return owed
+
+
+def stale_listed(session_paths: SessionPaths, dirty: RepoPaths, claimed: RepoPaths) -> RepoPaths:
+    stale: RepoPaths = {}
+    for repo, present in dirty.items():
+        remembered = session_paths.get(repo)
+        if not remembered:
+            continue
+        gone = [s for s in sorted(remembered) if not any(same_file(s, p) for p in present)]
+        hits = [s for s in gone if any(same_file(s, n) for n in claimed.get(repo, ()))]
+        if hits:
+            stale[repo] = hits
+    return stale
+
+
+def judge_commit_blocks(
+    text: str,
+    session_paths: SessionPaths,
+    dirty: RepoPaths,
+    landed: dict[str, set[str]] | None = None,
+    parked: RepoPaths | None = None,
+) -> tuple[RepoPaths, RepoPaths, list[str], RepoPaths]:
+    owed = owed_files(session_paths, dirty, landed or {})
+    known = {
+        repo: set(remembered) if remembered is not None else set(dirty.get(repo, ()))
+        for repo, remembered in session_paths.items()
+    }
+    claimed, ambiguous = resolve_named(block_file_lines(text), known)
+    stale = stale_listed(session_paths, dirty, claimed)
+    subjects = set(block_subjects(text))
+    missing = [
+        repo
+        for repo, files in owed.items()
+        if not subjects.intersection((parked or {}).get(repo, ()))
+        and not any(same_file(f, n) for f in files for n in claimed.get(repo, ()))
+    ]
+    return owed, stale, missing, ambiguous

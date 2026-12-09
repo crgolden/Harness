@@ -1,0 +1,119 @@
+# Harness
+
+Hooks and skills for [Claude Code](https://code.claude.com) that keep a session working toward a goal its operator
+set, until the work is finished and proven:
+
+- **A Stop hook** that lets a turn end only on an earned stop: a closing question, a `NEEDED:` line naming
+  something only the operator can supply, a declared wait, or a `DONE:` carrying the proof. Every refusal names the
+  step that earns the next stop. The rules a session reads are `harness/hooks/stop-hook-rules.txt`; the design is
+  [STOP-HOOK.md](STOP-HOOK.md).
+- **PreToolUse and PostToolUse checks**, run by one dispatcher: a goal before any tool, a declared work product, gate
+  cadence, read scope, protected paths, shell command rules, page-write rules and more. The design is
+  [PRETOOLUSE-HOOK.md](PRETOOLUSE-HOOK.md); the map of every check is
+  [skills/hook-status/HOOKS-AND-GATES.md](skills/hook-status/HOOKS-AND-GATES.md).
+- **Skills** under `skills/`: audits of docs, memory, backlogs, repos, configuration and the session itself, the
+  parking-lot page a session keeps for its operator, and hook and gate status. A skill whose work is specific to
+  one fleet (`fleet-audit`, `machine-audit`, `sdlc-audit`, `version-audit`, `observability-audit`, `triage-audit`,
+  `coordination`'s poke, `config-audit`'s dump) is a thin stub that runs the command you configure.
+- **An optional triage profile** for an unattended agent: [TRIAGE.md](TRIAGE.md).
+
+How the code is laid out is [ARCHITECTURE.md](ARCHITECTURE.md); how it is tested is [TESTING.md](TESTING.md); how
+its two pages are styled is [DESIGN.md](DESIGN.md).
+
+## Prerequisites
+
+- Claude Code.
+- Python 3.15 on `PATH` as `python`. The hooks use the standard library alone; the tests need
+  `requirements-dev.txt`.
+- git.
+- Windows. CI runs on `windows-latest`; paths, the account's temp folder and process checks are written for it.
+- PowerShell 7 and a gate library, only to run the gate (see Gate).
+
+## Install
+
+Clone the repository, then wire it up one of two ways.
+
+### As a plugin
+
+The repository is a Claude Code plugin: `.claude-plugin/plugin.json`, `hooks/hooks.json` and `skills/`. Install it
+with Claude Code's plugin commands from a marketplace that lists the clone. The plugin registers PreToolUse,
+PostToolUse, SessionStart, Stop, UserPromptSubmit and MessageDisplay, and offers one option, `messages`, a message
+override file (see Messages).
+
+### From a project settings file
+
+[settings/settings.sample.json](settings/settings.sample.json) holds the hook entries and the `env` values to put in
+the workspace's `.claude/settings.local.json`, so the hooks run only in sessions started in that workspace. Each
+launcher is a `python -c` program that finds the clone at `HARNESS_ROOT`, joined onto the project folder Claude Code
+hands every hook (`CLAUDE_PROJECT_DIR`), so `HARNESS_ROOT` may be relative to it or absolute. A launcher that finds
+no clone fails closed: PreToolUse denies, Stop blocks, and the prompt check refuses a goal, each naming the
+setting. Link each skill you want into `<workspace>\.claude\skills\<name>`.
+
+## Configuration
+
+Nothing beyond `HARNESS_ROOT` (settings form) is required. Every other value is optional, and every check that reads
+one does nothing when it is unset. Put the `HARNESS_*` values in the settings file's `env`;
+[settings/settings.sample.json](settings/settings.sample.json) shows each with an example value. Claude Code copies an
+`env` value as written, so a value naming a folder is relative or spelled out in full, never `~` or `%VAR%`.
+`GATE_LIBRARY` and `GATE_STATE_ROOT` are account environment variables instead, since a gate run from a terminal or
+a scheduled task never reads a settings file.
+
+| Variable | Unset | Set |
+|---|---|---|
+| `HARNESS_ROOT` | the settings launchers fail closed | the clone, relative to the project folder or absolute |
+| `HARNESS_WORKSPACE` | a skill script run from a tool call refuses (`set HARNESS_WORKSPACE`); hooks use `CLAUDE_PROJECT_DIR` | the workspace folder, for skill scripts (Claude Code gives `CLAUDE_PROJECT_DIR` to hooks only) |
+| `HARNESS_BOARD_URL` | no registration rule | an artifact used as a coordination board; every session registers a row on it before taking a goal |
+| `HARNESS_MESSAGES` | the built-in messages | a message override file, relative to the workspace or absolute |
+| `HARNESS_GATE_PROTOCOL_DOC` | no read owed before a gate | a workspace-relative doc a session reads in full before running a gate |
+| `HARNESS_REPO_GUIDE` | the guide check defers | a workspace-relative template naming `{repo}`, the guide a session reads before editing that repo |
+| `HARNESS_DOCS_FOLDER` | no workspace docs folder | the workspace-relative folder holding the workspace's private docs |
+| `HARNESS_STATUS_DOCS` | no doc is status-bearing by name | the file names of status-bearing docs (a backlog, an audit ledger), separated by the platform's path separator, which the doc-state check and the prose reminder leave alone |
+| `HARNESS_GATE_STEP_DATA` | every script a command runs is judged for gate steps | workspace-relative scripts, separated by the platform's path separator, whose gate-step strings are data, so running one is no gate |
+| `HARNESS_GIT_WRITE_DATA` | every script a command runs is judged for git writes | workspace-relative scripts, separated by the platform's path separator, whose `git commit` and `git push` strings are test data |
+| `HARNESS_PEER_WAIT_MAX_SECONDS` | no wait on a peer session measures true | how recently a peer must have changed the files a session waits on |
+| `HARNESS_QUEUE_HEAD_EXPIRY_SECONDS` | no gate-queue head expires | how long the first session in the gate queue may leave a free slot untaken |
+| `HARNESS_STOP_BUDGET_MILLISECONDS` | no latency alarm | the Stop hook's budget; a slower judgment is reported |
+| `HARNESS_SKILL_COMMANDS` | a fleet stub refuses, naming this variable | a JSON file mapping each stub skill and action to its command line ([sample](skills/skill-commands.sample.json), [schema](skills/skill-commands.schema.json)) |
+| `HARNESS_MASTER_WAKE_TASK` | a master session's `IDLE:` is refused, since no wake task is known | the scheduled task that wakes a master session |
+| `HARNESS_QUICK_EDIT_COMMAND` | nothing restores the console's quick-edit mode after the classic renderer is set on Windows Server 2019 | a JSON list of words, run detached in the workspace at session start on that platform, that restores quick-edit mode |
+| `HARNESS_TRIAGE_ROOT` | the triage hooks refuse everything | the triage account's state folder ([TRIAGE.md](TRIAGE.md)) |
+| `GATE_LIBRARY` | no gate runs; the cadence check judges no library load | the gate library script (see Gate) |
+| `GATE_STATE_ROOT` | the gate library's default state folder | the folder the gate library writes its slot, queue and records in |
+
+A launcher you run outside Claude Code may set a role: `MASTER_SESSION` (a master session that keeps a standing
+goal), `MASTER_WAKE` (a turn its wake task started) or `HARNESS_SESSION_POKE` (a turn another session's poke
+started). With none set, a session is an ordinary one.
+
+State lives in the account root, a `claude` folder in the account's local temp folder that
+`harness/shared/claude_temp.py` alone computes (`CLAUDE_CODE_TMPDIR` names Claude Code's own scratch), where Windows
+sweeps it like any other temp file. Every reader treats a missing file as a fresh start.
+
+### Messages
+
+A refusal is a fixed head and a body you can override, for a localized or a workspace-specific wording.
+`messages/defaults.json` holds every default by key, and its `$schema` key names `messages/messages.schema.json`
+for an editor to check a copy's shape against; copy it, keep the keys you change, and point `HARNESS_MESSAGES` (or
+the plugin's `messages` option) at the copy. `python
+harness/entries/messages_cli.py check [<file>]` names any key no message holds and any value whose placeholders
+differ from the default's. A key the file lacks, or a value that fails the check, keeps its default.
+
+## Run the tests
+
+```
+python -m pip install -r requirements-dev.txt
+python -m pytest tests -q
+python -m pytest integration -q --basetemp=.state
+```
+
+## Gate
+
+Every change passes the repository's gate, the steps in `gate.steps.psd1`, which mirror
+`.github/workflows/ci.yml`. `gate.ps1` hands the manifest to a gate library: set `GATE_LIBRARY` to that library's
+entry script, then run
+
+```
+pwsh -File gate.ps1
+```
+
+It prints a step table and ends on a `GATE:` line. Without a library, run the workflow's `run:` steps in order; the
+same commands judge the change in CI.

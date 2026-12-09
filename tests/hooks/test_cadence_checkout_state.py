@@ -1,0 +1,161 @@
+from typing import NamedTuple
+
+from harness.hooks import gate_cadence_check as gate
+from harness.shared import git_args
+from harness.testing import generated
+from tests import words
+from tests.hooks.cadence_bench import Bench, printed
+from tests.words import SPACE, folder, line, word
+
+
+def status_line(path: str) -> str:
+    return generated.uppercase_token(gate.STATUS_PATH_START - 1) + SPACE + path
+
+
+def lists(bench: Bench, *paths: str) -> None:
+    bench.replies[git_args.STATUS] = (0, printed(*(status_line(path) for path in paths)))
+
+
+class GatedCheckout(NamedTuple):
+    command: str
+    repo: str
+    checkout: str
+
+
+def gated(bench: Bench) -> GatedCheckout:
+    repo = generated.repo_name()
+    command, checkout = bench.workspace_gate(repo)
+    return GatedCheckout(command, repo, checkout)
+
+
+def green_entry(repo: str) -> dict[str, object]:
+    return {gate.RECORD_REPO: repo, gate.RECORD_COMPLETED_AT: word(), gate.MACHINE: generated.host()}
+
+
+def test_must_block_a_clean_checkout_that_is_not_pushed_naming_it_and_the_reader() -> None:
+    bench = Bench()
+    found = gated(bench)
+    command, checkout = found.command, found.checkout
+    lists(bench)
+    assert gate.checkout_state_refusal(command, bench.workspace, cadence=bench.cadence) == (
+        gate.DENY,
+        gate.GATE_PROTOCOL_HEAD + gate.CLEAN_REASON.format(checkout=checkout, cli=bench.reader),
+    )
+
+
+def test_control_a_clean_checkout_at_origins_head_may_be_gated() -> None:
+    bench = Bench()
+    found = gated(bench)
+    command, checkout = found.command, found.checkout
+    lists(bench)
+    bench.pushed.add(checkout)
+    assert gate.checkout_state_refusal(command, bench.workspace, cadence=bench.cadence) is None
+
+
+def test_control_a_dirty_checkout_is_no_clean_checkout() -> None:
+    bench = Bench()
+    command = gated(bench).command
+    lists(bench, word())
+    assert gate.checkout_state_refusal(command, bench.workspace, cadence=bench.cadence) is None
+
+
+def test_must_read_a_checkout_holding_only_a_gate_builds_leftovers_as_clean() -> None:
+    bench = Bench()
+    found = gated(bench)
+    command, checkout = found.command, found.checkout
+    leftover = word()
+    bench.leftovers.add(leftover)
+    lists(bench, leftover)
+    assert gate.unpushed_clean_checkout(command, bench.workspace, cadence=bench.cadence) == checkout
+
+
+def test_must_read_a_quoted_status_path_unquoted() -> None:
+    bench = Bench()
+    found = gated(bench)
+    command, checkout = found.command, found.checkout
+    leftover = line(word(), word())
+    bench.leftovers.add(leftover)
+    lists(bench, words.QUOTE + leftover + words.QUOTE)
+    assert gate.clean_checkout(command, bench.workspace, cadence=bench.cadence) == checkout
+
+
+def test_must_ask_git_status_of_every_changed_and_untracked_file_in_the_checkout() -> None:
+    bench = Bench()
+    found = gated(bench)
+    command, checkout = found.command, found.checkout
+    gate.clean_checkout(command, bench.workspace, cadence=bench.cadence)
+    assert bench.git.calls == [(checkout, gate.CHANGED_FILE_ARGUMENTS)]
+
+
+def test_control_a_status_that_cannot_be_read_is_no_clean_checkout() -> None:
+    bench = Bench()
+    command = gated(bench).command
+    bench.replies[git_args.STATUS] = (1, word())
+    assert gate.clean_checkout(command, bench.workspace, cadence=bench.cadence) is None
+
+
+def test_must_block_a_gate_whose_record_is_green_current_naming_the_record() -> None:
+    bench = Bench()
+    command, repo, checkout = gated(bench)
+    lists(bench, word())
+    entry = green_entry(repo)
+    bench.greens[checkout] = entry
+    assert gate.checkout_state_refusal(command, bench.workspace, cadence=bench.cadence) == (
+        gate.DENY,
+        gate.GATE_PROTOCOL_HEAD
+        + gate.GREEN_REASON.format(
+            repo=repo, at=entry[gate.RECORD_COMPLETED_AT], machine=entry[gate.MACHINE], cli=bench.reader
+        ),
+    )
+
+
+def test_must_ask_for_the_green_entry_of_this_repo_workspace_and_checkout() -> None:
+    bench = Bench()
+    command, repo, checkout = gated(bench)
+    lists(bench, word())
+    gate.green_record(command, bench.workspace, cadence=bench.cadence)
+    assert bench.green_asks == [(repo, bench.workspace, checkout)]
+
+
+def test_control_a_record_another_checkout_wrote_never_stands_for_this_one() -> None:
+    bench = Bench()
+    command, repo, checkout = gated(bench)
+    bench.gate_records[(repo, checkout)] = {gate.REPOPATH: folder(word(), repo)}
+    bench.greens[checkout] = green_entry(repo)
+    assert gate.green_record(command, bench.workspace, cadence=bench.cadence) is None
+    assert bench.green_asks == []
+
+
+def test_must_read_a_record_naming_this_checkout_in_another_case_as_this_checkouts() -> None:
+    bench = Bench()
+    command, repo, checkout = gated(bench)
+    bench.gate_records[(repo, checkout)] = {gate.REPOPATH: checkout.upper()}
+    entry = green_entry(repo)
+    bench.greens[checkout] = entry
+    assert gate.green_record(command, bench.workspace, cadence=bench.cadence) == entry
+
+
+def test_control_a_record_naming_no_checkout_leaves_the_green_entry_standing() -> None:
+    bench = Bench()
+    command, repo, checkout = gated(bench)
+    bench.gate_records[(repo, checkout)] = {gate.REPOPATH: generated.number()}
+    entry = green_entry(repo)
+    bench.greens[checkout] = entry
+    assert gate.green_record(command, bench.workspace, cadence=bench.cadence) == entry
+
+
+def test_control_a_record_that_is_no_mapping_leaves_the_green_entry_standing() -> None:
+    bench = Bench()
+    command, repo, checkout = gated(bench)
+    bench.gate_records[(repo, checkout)] = word()
+    entry = green_entry(repo)
+    bench.greens[checkout] = entry
+    assert gate.green_record(command, bench.workspace, cadence=bench.cadence) == entry
+
+
+def test_control_a_gate_outside_the_workspace_reads_no_checkout_state() -> None:
+    bench = Bench()
+    command = bench.gate_command()
+    assert gate.checkout_state_refusal(command, bench.workspace, cadence=bench.cadence) is None
+    assert bench.git.calls == []
+    assert bench.green_asks == []

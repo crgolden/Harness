@@ -1,0 +1,5 @@
+DOCTYPE_OPEN = "<!doctype"
+HTML_OPEN = "<html"
+HEAD_OPEN = "<head>"
+BODY_OPEN = "<body"
+SKELETON_MARKS = (DOCTYPE_OPEN, HTML_OPEN, HEAD_OPEN, BODY_OPEN)

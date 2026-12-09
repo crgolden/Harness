@@ -1,0 +1,93 @@
+import fnmatch
+import json
+import os
+import re
+from collections.abc import Mapping, Sequence
+
+from harness.ports import TextFiles
+from harness.shared import claude_code_protocol, claude_temp, os_names
+
+SETTINGS_JSON = "settings.json"
+PERMISSIONS = "permissions"
+ALLOW = "allow"
+HOME_ANCHOR = "~/"
+ROOT_ANCHOR = "//"
+ANY_DEPTH = "**"
+RULE_SEPARATOR = "/"
+BACKSLASH = "\\"
+DRIVE_MARK = ":"
+RULE_OPEN = "("
+RULE_CLOSE = ")"
+TOOL_GROUP = "tool"
+BODY_GROUP = "body"
+RE_TOOL_RULE = re.compile(
+    r"\A(?P<"
+    + TOOL_GROUP
+    + r">[A-Za-z]+)"
+    + re.escape(RULE_OPEN)
+    + r"(?P<"
+    + BODY_GROUP
+    + r">.*)"
+    + re.escape(RULE_CLOSE)
+    + r"\Z"
+)
+
+
+def user_settings_path(environ: Mapping[str, str]) -> str:
+    folder = environ.get(claude_code_protocol.CONFIG_DIR_ENV) or os.path.join(
+        claude_temp.home_in(environ), claude_temp.CLAUDE_FOLDER
+    )
+    return os.path.join(folder, SETTINGS_JSON)
+
+
+def read_settings(path: str, files: TextFiles) -> object:
+    try:
+        return json.loads(files.read_text(path))
+    except OSError, ValueError:
+        return {}
+
+
+def allow_rules(settings: object, tool: str) -> tuple[str, ...]:
+    permissions = settings.get(PERMISSIONS) if isinstance(settings, dict) else None
+    rules = permissions.get(ALLOW) if isinstance(permissions, dict) else None
+    bodies = []
+    for rule in rules if isinstance(rules, list) else []:
+        found = RE_TOOL_RULE.match(rule) if isinstance(rule, str) else None
+        if found and found[TOOL_GROUP] == tool:
+            bodies.append(found[BODY_GROUP])
+    return tuple(bodies)
+
+
+def rule_segments(body: str, home: str) -> list[str] | None:
+    if body.startswith(HOME_ANCHOR):
+        return path_segments(home) + [part for part in body[len(HOME_ANCHOR) :].split(RULE_SEPARATOR) if part]
+    if body.startswith(ROOT_ANCHOR):
+        parts = [part for part in body[len(ROOT_ANCHOR) :].split(RULE_SEPARATOR) if part]
+        if os.name == os_names.WINDOWS and parts and len(parts[0]) == 1 and parts[0].isalpha():
+            parts[0] = parts[0] + DRIVE_MARK
+        return parts
+    return None
+
+
+def path_segments(path: str) -> list[str]:
+    normal = os.path.normcase(os.path.abspath(path)).replace(BACKSLASH, RULE_SEPARATOR)
+    return [part for part in normal.split(RULE_SEPARATOR) if part]
+
+
+def segments_match(pattern: Sequence[str], path: Sequence[str]) -> bool:
+    if not pattern:
+        return not path
+    head, rest = pattern[0], pattern[1:]
+    if head == ANY_DEPTH:
+        return any(segments_match(rest, path[skip:]) for skip in range(len(path) + 1))
+    return bool(path) and fnmatch.fnmatchcase(path[0], os.path.normcase(head)) and segments_match(rest, path[1:])
+
+
+def rule_reaches(body: str, path: str, home: str) -> bool:
+    pattern = rule_segments(body, home)
+    if pattern is None:
+        return False
+    target = path_segments(path)
+    if segments_match(pattern, target):
+        return True
+    return bool(pattern) and pattern[-1] == ANY_DEPTH and segments_match(pattern[:-1], target)

@@ -1,0 +1,195 @@
+import json
+from typing import Any, cast
+
+import pytest
+
+from harness.hooks import transcript_scan as scan
+from harness.shared import claude_code_protocol as protocol
+from harness.shared import text_lines
+from harness.testing import generated
+from tests.fakes import FakeFiles, RecordedFiles, RefusingFolders, fake_adapters
+from tests.words import folder, word
+
+
+def recorded() -> list[BaseException]:
+    return []
+
+
+def transcript() -> str:
+    return folder(word(), word() + protocol.TRANSCRIPT_SUFFIX)
+
+
+def scans(files: FakeFiles, errors: list[BaseException]) -> scan.Scans:
+    return scan.Scans(files=files, producer=generated.hex_token(), record=errors.append)
+
+
+def call_line(name: str, call: str, command: str) -> str:
+    block = {
+        protocol.TYPE: protocol.TOOL_USE,
+        protocol.BLOCK_ID: call,
+        protocol.TOOL_NAME_FIELD: name,
+        protocol.TOOL_INPUT_FIELD: {protocol.COMMAND: command},
+    }
+    return json.dumps({protocol.TYPE: protocol.ASSISTANT, protocol.MESSAGE: {protocol.CONTENT: [block]}})
+
+
+def result_line(call: str) -> str:
+    block = {protocol.TYPE: protocol.TOOL_RESULT, protocol.TOOL_USE_ID: call, protocol.CONTENT: word()}
+    return json.dumps({protocol.TYPE: protocol.USER, protocol.MESSAGE: {protocol.CONTENT: [block]}})
+
+
+def long_shell_line() -> str:
+    return call_line(protocol.POWERSHELL, word(), word() * scan.SCAN_HEAD_BYTES)
+
+
+def ended(*lines: str) -> str:
+    return text_lines.LINE_END.join(lines) + text_lines.LINE_END
+
+
+def saved_scan(path: str, root: str, given: scan.Scans) -> dict[str, Any]:
+    found, _ = scan.read_scan(path, root, scans=given)
+    scan.save_scan(root, path, found, scans=given)
+    return found
+
+
+def walked(path: str, given: scan.Scans) -> dict[str, Any]:
+    found, _ = scan.read_scan(path, folder(word()), scans=given)
+    return found
+
+
+def test_must_demand_a_cache_root_of_every_read_scan_caller() -> None:
+    read_scan = cast(Any, scan.read_scan)
+    path = transcript()
+    given = scans(FakeFiles(), recorded())
+    with pytest.raises(TypeError):
+        read_scan(path, scans=given)
+
+
+def test_control_a_transcript_never_scanned_has_no_cache_and_records_no_error() -> None:
+    errors: list[BaseException] = []
+    assert scan.load_scan(folder(word()), transcript(), scans=scans(FakeFiles(), errors)) is None
+    assert errors == []
+
+
+def test_must_record_a_cache_that_cannot_be_parsed() -> None:
+    files, errors, root, path = FakeFiles(), recorded(), folder(word()), transcript()
+    files.write_text(scan.scan_cache_file(root, path), word())
+    assert scan.load_scan(root, path, scans=scans(files, errors)) is None
+    assert isinstance(errors.pop(), ValueError)
+    assert errors == []
+
+
+def test_must_read_a_saved_scan_back() -> None:
+    files, errors, root, path = FakeFiles(), recorded(), folder(word()), transcript()
+    given = scans(files, errors)
+    saved = {scan.PRODUCER: given.producer, scan.OFFSET: generated.number()}
+    scan.save_scan(root, path, saved, scans=given)
+    assert scan.load_scan(root, path, scans=given) == saved
+    assert errors == []
+
+
+def test_must_read_a_scan_another_producer_wrote_as_no_cache() -> None:
+    files, errors, root, path = FakeFiles(), recorded(), folder(word()), transcript()
+    scan.save_scan(root, path, {scan.PRODUCER: generated.hex_token()}, scans=scans(files, errors))
+    assert scan.load_scan(root, path, scans=scans(files, errors)) is None
+    assert errors == []
+
+
+def test_must_record_a_scan_that_cannot_be_saved() -> None:
+    errors: list[BaseException] = []
+    scan.save_scan(folder(word()), transcript(), scan.empty_scan(), scans=scans(RefusingFolders(), errors))
+    assert isinstance(errors.pop(), OSError)
+    assert errors == []
+
+
+def test_must_record_a_transcript_that_cannot_be_read_and_read_it_as_an_empty_scan() -> None:
+    errors: list[BaseException] = []
+    given = scans(FakeFiles(), errors)
+    assert scan.read_scan(transcript(), folder(word()), scans=given) == (scan.empty_scan(given.producer), False)
+    assert isinstance(errors.pop(), OSError)
+
+
+def test_must_record_a_line_holding_a_needle_that_does_not_parse() -> None:
+    files, errors, path = FakeFiles(), recorded(), transcript()
+    files.write_text(path, ended(json.dumps(protocol.TOOL_USE) + word()))
+    scan.read_scan(path, folder(word()), scans=scans(files, errors))
+    assert isinstance(errors.pop(), ValueError)
+    assert errors == []
+
+
+def test_must_name_its_producer_and_the_bytes_it_consumed() -> None:
+    files, errors, path = FakeFiles(), recorded(), transcript()
+    files.write_text(path, ended(call_line(protocol.POWERSHELL, word(), word())))
+    given = scans(files, errors)
+    found, advanced = scan.read_scan(path, folder(word()), scans=given)
+    assert [found[scan.PRODUCER], found[scan.OFFSET], advanced] == [given.producer, files.size(path), True]
+
+
+def test_must_resume_a_cached_scan_from_the_offset_it_reached() -> None:
+    files, errors, root, path = RecordedFiles(), recorded(), folder(word()), transcript()
+    files.write_text(path, ended(call_line(protocol.POWERSHELL, word(), word())))
+    given = scans(files, errors)
+    saved_scan(path, root, given)
+    _, advanced = scan.read_scan(path, root, scans=given)
+    assert [files.offsets, advanced] == [[0, files.size(path)], False]
+
+
+def test_must_wait_for_a_half_written_line_and_then_match_a_full_walk() -> None:
+    files, errors, root, path = RecordedFiles(), recorded(), folder(word()), transcript()
+    whole = call_line(protocol.POWERSHELL, word(), word())
+    files.write_text(path, ended(long_shell_line()) + whole[:-1])
+    given = scans(files, errors)
+    first = saved_scan(path, root, given)
+    files.append_text(path, whole[-1:] + text_lines.LINE_END)
+    resumed, _ = scan.read_scan(path, root, scans=given)
+    full, _ = scan.read_scan(path, folder(word()), scans=given)
+    assert [resumed, files.offsets] == [full, [0, first[scan.OFFSET], 0]]
+
+
+def test_control_the_half_written_line_is_not_yet_in_the_scan() -> None:
+    files, errors, path, call = FakeFiles(), recorded(), transcript(), word()
+    files.write_text(path, ended(long_shell_line()) + call_line(protocol.POWERSHELL, call, word())[:-1])
+    found, _ = scan.read_scan(path, folder(word()), scans=scans(files, errors))
+    assert call not in found[scan.GATES]
+
+
+def test_must_walk_a_rewritten_file_from_the_start() -> None:
+    files, errors, root, path = RecordedFiles(), recorded(), folder(word()), transcript()
+    files.write_text(path, ended(call_line(protocol.POWERSHELL, word(), word())))
+    given = scans(files, errors)
+    saved_scan(path, root, given)
+    files.write_text(path, ended(long_shell_line(), call_line(protocol.POWERSHELL, word(), word())))
+    rewritten, _ = scan.read_scan(path, root, scans=given)
+    full, _ = scan.read_scan(path, folder(word()), scans=given)
+    assert [rewritten, files.offsets] == [full, [0, 0, 0]]
+
+
+def test_must_walk_a_file_shorter_than_its_cached_offset_from_the_start() -> None:
+    files, errors, root, path = RecordedFiles(), recorded(), folder(word()), transcript()
+    head = long_shell_line()
+    files.write_text(path, ended(head, call_line(protocol.POWERSHELL, word(), word())))
+    given = scans(files, errors)
+    saved_scan(path, root, given)
+    files.write_text(path, ended(head))
+    shortened, _ = scan.read_scan(path, root, scans=given)
+    full, _ = scan.read_scan(path, folder(word()), scans=given)
+    assert [shortened, files.offsets] == [full, [0, 0, 0]]
+
+
+def test_must_not_keep_the_result_of_a_call_the_scan_does_not_track() -> None:
+    files, errors, path, call = FakeFiles(), recorded(), transcript(), word()
+    files.write_text(path, ended(call_line(protocol.READ, call, word()), result_line(call)))
+    assert walked(path, scans(files, errors))[scan.RESULTS] == {}
+
+
+def test_must_build_the_live_scans_over_the_handed_adapters() -> None:
+    files = FakeFiles()
+    adapters = fake_adapters(files)
+    built = scan.process_scans(adapters)
+    assert (built.files, built.producer, built.record) == (files, scan.own_digest(), adapters.record)
+
+
+def test_control_the_result_of_a_tracked_shell_call_is_kept() -> None:
+    files, errors, path, call = FakeFiles(), recorded(), transcript(), word()
+    files.write_text(path, ended(call_line(protocol.POWERSHELL, call, word()), result_line(call)))
+    assert call in walked(path, scans(files, errors))[scan.RESULTS]

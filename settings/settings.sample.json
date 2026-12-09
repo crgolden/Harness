@@ -1,0 +1,108 @@
+{
+  "env": {
+    "HARNESS_ROOT": "Harness",
+    "HARNESS_WORKSPACE": "C:\\workspace",
+    "HARNESS_BOARD_URL": "https://claude.ai/artifact/<board id>",
+    "HARNESS_MESSAGES": "config/messages.json",
+    "HARNESS_GATE_PROTOCOL_DOC": "docs/GATES.md",
+    "HARNESS_REPO_GUIDE": "docs/repos/{repo}.md",
+    "HARNESS_DOCS_FOLDER": "docs",
+    "HARNESS_STATUS_DOCS": "BACKLOG.md;AUDIT_LEDGER.md",
+    "HARNESS_GATE_STEP_DATA": "scripts/Get-RunnerReport.ps1",
+    "HARNESS_GIT_WRITE_DATA": "scripts/Test-GitFence.ps1",
+    "HARNESS_PEER_WAIT_MAX_SECONDS": "14400",
+    "HARNESS_QUEUE_HEAD_EXPIRY_SECONDS": "900",
+    "HARNESS_STOP_BUDGET_MILLISECONDS": "30000",
+    "HARNESS_SKILL_COMMANDS": "config/skill-commands.json",
+    "HARNESS_MASTER_WAKE_TASK": "Master Wake",
+    "HARNESS_QUICK_EDIT_COMMAND": "[\"pwsh\", \"-File\", \"scripts/Restore-QuickEdit.ps1\"]"
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-c",
+              "import os,runpy,sys\np=os.path.join(os.environ.get('CLAUDE_PROJECT_DIR',''),os.environ.get('HARNESS_ROOT') or '?','harness','launch_dispatcher.py')\ntry:runpy.run_path(p,run_name='__main__')\nexcept OSError:\n import json\n try:j=json.loads(sys.stdin.read())\n except ValueError:j={}\n j=j if isinstance(j,dict) else {}\n if j.get('hook_event_name')=='PreToolUse' and j.get('tool_name') not in('SendMessage','ListAgents','ToolSearch'):sys.stdout.write('{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"Blocked: no Harness hook launcher under HARNESS_ROOT. End the turn with a NEEDED: line asking the operator to set it or pull the Harness checkout on main.\"}}')\n"
+            ]
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-c",
+              "import os,runpy,sys\np=os.path.join(os.environ.get('CLAUDE_PROJECT_DIR',''),os.environ.get('HARNESS_ROOT') or '?','harness','launch_dispatcher.py')\ntry:runpy.run_path(p,run_name='__main__')\nexcept OSError:\n import json\n try:j=json.loads(sys.stdin.read())\n except ValueError:j={}\n j=j if isinstance(j,dict) else {}\n if j.get('hook_event_name')=='PreToolUse' and j.get('tool_name') not in('SendMessage','ListAgents','ToolSearch'):sys.stdout.write('{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"Blocked: no Harness hook launcher under HARNESS_ROOT. End the turn with a NEEDED: line asking the operator to set it or pull the Harness checkout on main.\"}}')\n"
+            ]
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-c",
+              "import os,runpy,sys\np=os.path.join(os.environ.get('CLAUDE_PROJECT_DIR',''),os.environ.get('HARNESS_ROOT') or '?','harness','launch_session_start.py')\ntry:runpy.run_path(p,run_name='__main__')\nexcept OSError:sys.stdout.write('{\"systemMessage\":\"The SessionStart hook launcher is missing under HARNESS_ROOT, so this session started without its context. Set it or pull the checkout.\",''\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"WARNING: the SessionStart hook did not run, so the Stop-hook rules are not in context. Read harness/hooks/stop-hook-rules.txt in full before ending any turn, and tell the operator the checkout needs to be pulled.\"}}')\n"
+            ]
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-c",
+              "import os,runpy,sys\np=os.path.join(os.environ.get('CLAUDE_PROJECT_DIR',''),os.environ.get('HARNESS_ROOT') or '?','harness','launch_stop.py')\ntry:runpy.run_path(p,run_name='__main__')\nexcept OSError:sys.stdout.write('{\"decision\":\"block\",\"reason\":\"STOP HOOK: the Harness stop hook launcher is missing under HARNESS_ROOT, so every stop is blocked. Tell the operator in plain prose to set it or pull the Harness checkout on main.\"}')\n"
+            ]
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-c",
+              "import json,os,runpy,sys\np=os.path.join(os.environ.get('CLAUDE_PROJECT_DIR',''),os.environ.get('HARNESS_ROOT') or '?','harness','launch_prompt.py')\ntry:runpy.run_path(p,run_name='__main__')\nexcept OSError:\n t=str(json.loads(sys.stdin.read() or '{}').get('prompt') or '')\n if t.lstrip().startswith('/goal') or any(l.lstrip().lstrip('*').startswith('GOAL:') for l in t.splitlines()):sys.stdout.write('{\"decision\":\"block\",\"reason\":\"The Harness prompt check launcher is missing, so no goal can be accepted until the Harness checkout is pulled on main. Other messages still reach the session.\"}')\n"
+            ]
+          }
+        ]
+      }
+    ],
+    "MessageDisplay": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-c",
+              "import os,runpy,sys\nr=os.path.join(os.environ.get('CLAUDE_PROJECT_DIR',''),os.environ.get('HARNESS_ROOT') or '?')\nsys.path.insert(0,r)\np=os.path.join(r,'harness','entries','message_display_hook.py')\ntry:runpy.run_path(p,run_name='__main__')\nexcept OSError:pass\n"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

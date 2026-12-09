@@ -1,0 +1,88 @@
+from collections.abc import Callable, Sequence
+
+from harness.hooks import goal_pin, parking_lot_fields, question_mentions, stop_tokens
+from harness.hooks import stop_check as gate
+from harness.shared import plain_words, text_lines
+from harness.testing import generated
+from tests.words import QUOTE, SPACE, folder, line, word
+
+SHORT = parking_lot_fields.QUESTION_LETTER + str(generated.number())
+OPEN_WORD = question_mentions.OPEN_CLAIM_PHRASES[0]
+OPERATOR_ASK = line(word(), word(), SHORT, word(), OPEN_WORD)
+
+
+def answered() -> set[str]:
+    return {SHORT + parking_lot_fields.ID_JOIN + word()}
+
+
+def quoted(text: str) -> str:
+    return QUOTE + text + QUOTE
+
+
+def operator_said() -> list[str]:
+    return [goal_pin.normalised_words(OPERATOR_ASK)]
+
+
+def claims(
+    text: str, operator_words: Callable[[], list[str]] | None = None, sources: Sequence[str] = ()
+) -> list[tuple[str, str, str]]:
+    return gate.answered_question_claimed_open([(gate.YOUR_MESSAGE, text)], answered, sources, None, operator_words)
+
+
+def shorts(found: list[tuple[str, str, str]]) -> list[str]:
+    return [short for short, _, _ in found]
+
+
+def said(token: str, *words: str) -> str:
+    return token + stop_tokens.TOKEN_COLON + SPACE + line(*words)
+
+
+def state(kind: str | None, tag: str | None) -> dict[str, str | None]:
+    return {gate.STATE_KIND: kind, gate.STATE_TAG: tag}
+
+
+def test_control_a_quote_of_an_old_operator_message_is_no_claim() -> None:
+    text = line(word(), quoted(OPERATOR_ASK + stop_tokens.QUESTION_MARK))
+    assert claims(text, operator_said) == []
+
+
+def test_must_block_a_quote_of_the_sessions_own_words_is_still_a_claim() -> None:
+    text = line(word(), quoted(line(SHORT, word(), OPEN_WORD, word())))
+    assert shorts(claims(text, operator_said)) == [SHORT]
+
+
+def test_must_block_an_unquoted_claim_is_charged_whatever_the_operator_wrote() -> None:
+    text = line(SHORT, word(), OPEN_WORD) + plain_words.FULL_STOP
+    assert shorts(claims(text, operator_said)) == [SHORT]
+
+
+def test_control_the_operator_corpus_is_not_read_when_the_turn_sources_cover_the_quote() -> None:
+    calls: list[bool] = []
+
+    def operator_words() -> list[str]:
+        calls.append(True)
+        return []
+
+    text = line(word(), quoted(OPERATOR_ASK))
+    assert (claims(text, operator_words, sources=[OPERATOR_ASK]), calls) == ([], [])
+
+
+def test_control_a_new_token_after_an_answered_claim_refusal_is_no_switch() -> None:
+    prior = state(parking_lot_fields.QUESTION, gate.ANSWERED_CLAIM)
+    assert gate.token_switch(prior, said(stop_tokens.NEEDED, SHORT, word()), 0) is None
+
+
+def test_control_a_repeat_prefixed_answered_claim_refusal_is_no_switch_either() -> None:
+    prior = state(parking_lot_fields.QUESTION, gate.REPEAT_REFUSED_TAG + gate.ANSWERED_CLAIM)
+    assert gate.token_switch(prior, said(stop_tokens.NEEDED, SHORT, word()), 0) is None
+
+
+def test_must_block_the_screen_line_stays_one_line_without_the_help_line() -> None:
+    reason = stop_tokens.STOP_HOOK_MARK + SPACE + generated.text()
+    shown = gate.unearned_text(reason, word(), folder(word(), word()))
+    assert (gate.said(gate.GATE_HELPS) in shown, text_lines.LINE_END in shown) == (False, False)
+
+
+def test_must_block_a_new_token_after_a_refused_token_is_still_a_switch_with_no_tag() -> None:
+    switched = gate.token_switch(state(stop_tokens.DONE, None), said(stop_tokens.WAITING, word()), 0)
+    assert switched == (gate.NO_STOP_TAG, stop_tokens.WAITING)

@@ -1,0 +1,9 @@
+# A migration index's rows, as phrase<TAB>target
+access token	ARCHITECTURE.md
+configuration-store row by	ARCHITECTURE.md
+pass through the exact defect	TESTING.md
+local gate that is not exactly the CI step list	TESTING.md
+could a unit test catch	TESTING.md
+results-directory	TESTING.md
+information_schema	TESTING.md
+migration is applied to the target database BEFORE the writer ships	DEPLOYMENT.md

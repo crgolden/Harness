@@ -1,0 +1,73 @@
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+from harness.adapters import file_io, process_io
+from harness.shared import env_names, git_args, python_args, text_lines
+from harness.testing import generated
+
+PRINT_TEXT = """\
+print({text!r})
+"""
+ECHO_INPUT = """\
+import sys
+print(sys.stdin.read())
+"""
+PRINT_FOLDER = """\
+import os
+print(os.getcwd())
+"""
+
+
+@pytest.fixture
+def directory(tmp_path: Path) -> str:
+    return str(tmp_path)
+
+
+def printed(done: process_io.ProcessRun) -> str | None:
+    return None if done.stdout is None else done.stdout.rstrip()
+
+
+def test_must_read_output_outside_the_console_code_page_whole() -> None:
+    text = f"✅ {generated.lowercase_token()} ❌"
+    environment = {**os.environ, env_names.PYTHONIOENCODING: text_lines.UTF8}
+    done = process_io.run([sys.executable, python_args.INLINE_OPTION, PRINT_TEXT.format(text=text)], env=environment)
+    assert (done.returncode, printed(done)) == (0, text)
+
+
+def test_must_hand_input_text_to_the_process() -> None:
+    text = generated.lowercase_token()
+    done = process_io.run([sys.executable, python_args.INLINE_OPTION, ECHO_INPUT], input_text=text)
+    assert printed(done) == text
+
+
+def test_must_run_in_the_folder_named(directory: str) -> None:
+    done = process_io.run([sys.executable, python_args.INLINE_OPTION, PRINT_FOLDER], cwd=directory)
+    assert done.stdout is not None
+    assert os.path.normcase(file_io.real_path(done.stdout.rstrip())) == os.path.normcase(file_io.real_path(directory))
+
+
+def test_must_return_a_program_that_cannot_start_with_no_exit_code(directory: str) -> None:
+    done = process_io.run([os.path.join(directory, generated.file_name(generated.extension()))])
+    assert (done.returncode, bool(done.stderr)) == (None, True)
+
+
+def test_must_read_a_running_process_as_opened_active_and_timed() -> None:
+    status = process_io.process_status(os.getpid())
+    assert (status.opened, status.active, status.created is not None) == (True, True, True)
+
+
+def test_must_run_git_with_its_prompt_off(directory: str) -> None:
+    done = process_io.git(directory, git_args.INIT, git_args.QUIET)
+    environment = process_io.git_environment()
+    assert (done.returncode, environment.get(process_io.GIT_TERMINAL_PROMPT)) == (0, process_io.PROMPT_OFF)
+
+
+def test_must_return_a_byte_call_unchanged(directory: str) -> None:
+    process_io.git(directory, git_args.INIT, git_args.QUIET)
+    data = generated.lowercase_token().encode()
+    done = process_io.git_bytes(directory, [git_args.HASH_OBJECT, git_args.FROM_STDIN], data)
+    again = process_io.git_bytes(directory, [git_args.HASH_OBJECT, git_args.FROM_STDIN], data)
+    assert (done.returncode, bool(done.stdout), done.stdout) == (0, True, again.stdout)

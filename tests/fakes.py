@@ -1,0 +1,487 @@
+import contextlib
+import functools
+import inspect
+import io
+import os
+import re
+import stat
+import types
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
+from typing import BinaryIO
+
+from harness.shared import claude_temp, env_names, text_lines
+from harness.shared.adapter_set import Adapters
+from harness.testing import generated
+from tests.words import folder, word
+
+CR = "\r"
+CRLF = CR + text_lines.LINE_END
+
+
+class FakeFiles:
+    def __init__(self, texts: dict[str, str] | None = None) -> None:
+        self.texts: dict[str, str] = dict(texts or {})
+        self.created: set[str] = set()
+        self.folders: set[str] = set()
+        self.links: dict[str, bytes] = {}
+        self.held: set[str] = set()
+        self.long_names: dict[str, str] = {}
+        self.stamps: dict[str, float] = {}
+        self.zips: dict[str, list[tuple[str, bytes]]] = {}
+        self.temp = folder(word())
+        self.working = folder(word())
+
+    def cwd(self) -> str:
+        return self.working
+
+    def exists(self, path: str) -> bool:
+        return os.path.normpath(path) in self.known()
+
+    def entry_exists(self, path: str) -> bool:
+        return self.exists(path)
+
+    def long_name(self, path: str) -> str:
+        return self.long_names.get(os.path.normpath(path), path) if self.exists(path) else path
+
+    def temp_dir(self) -> str:
+        return self.temp
+
+    def make_temp_dir(self, prefix: str, folder: str) -> str:
+        made = os.path.join(folder, prefix + generated.lowercase_token())
+        self.folders.add(os.path.normpath(made))
+        return made
+
+    def real_path(self, path: str) -> str:
+        return os.path.normpath(path)
+
+    def is_link(self, path: str) -> bool:
+        return False
+
+    def is_junction(self, path: str) -> bool:
+        return os.path.normpath(path) in self.links
+
+    def subfolders_and_files(self, path: str) -> list[tuple[str, bool]]:
+        entries = [os.path.join(path, name) for name in self.list_dir(path)]
+        return [(entry, self.is_dir(entry) and not self.is_junction(entry)) for entry in entries]
+
+    def unlink_posix(self, path: str) -> None:
+        entry = os.path.normpath(path)
+        if entry in self.held:
+            raise PermissionError(path)
+        if entry in self.links:
+            del self.links[entry]
+            self.folders.discard(entry)
+        elif entry in self.file_paths():
+            self.texts = {name: text for name, text in self.texts.items() if os.path.normpath(name) != entry}
+        elif entry in self.known():
+            if any(name.startswith(entry + os.sep) for name in self.known()):
+                raise OSError(path)
+            self.folders.discard(entry)
+        else:
+            raise FileNotFoundError(path)
+
+    def remove_tree(self, path: str) -> None:
+        top = os.path.normpath(path)
+        self.texts = {name: text for name, text in self.texts.items() if not within(name, top)}
+        self.folders = {name for name in self.folders if not within(name, top)}
+        self.links = {name: data for name, data in self.links.items() if not within(name, top)}
+
+    def files_under(self, folder: str) -> list[str]:
+        top = os.path.normpath(folder)
+        return sorted(name for name in self.file_paths() if name.startswith(top + os.sep))
+
+    def stored(self, path: str) -> str:
+        if path in self.texts:
+            return self.texts[path]
+        wanted = os.path.normpath(path)
+        for name, text in self.texts.items():
+            if os.path.normpath(name) == wanted:
+                return text
+        raise FileNotFoundError(path)
+
+    def stored_bytes(self, path: str) -> bytes:
+        return self.stored(path).encode(text_lines.UTF8, text_lines.SURROGATE_ESCAPE)
+
+    def keep_bytes(self, path: str, data: bytes) -> None:
+        self.texts[path] = data.decode(text_lines.UTF8, text_lines.SURROGATE_ESCAPE)
+
+    def read_text(self, path: str, errors: str = text_lines.STRICT) -> str:
+        return self.stored(path).replace(CRLF, text_lines.LINE_END).replace(CR, text_lines.LINE_END)
+
+    def write_text(self, path: str, text: str) -> None:
+        self.texts[path] = text
+
+    def write_temp_text(self, folder: str, suffix: str, text: str) -> str:
+        count = len(self.texts)
+        while self.exists(os.path.join(folder, str(count) + suffix)):
+            count += 1
+        path = os.path.join(folder, str(count) + suffix)
+        self.texts[path] = text
+        return path
+
+    def create_new(self, path: str) -> None:
+        if self.exists(path):
+            raise FileExistsError(path)
+        self.created.add(os.path.normpath(path))
+
+    def read_first_line(self, path: str) -> str:
+        for line in self.stream_lines(path):
+            return line
+        return self.read_text(path)
+
+    def append_text(self, path: str, text: str, newline: str | None = None) -> None:
+        self.texts[path] = self.texts[path] + text if path in self.texts else text
+
+    def read_lines(self, path: str, errors: str = text_lines.STRICT) -> list[str]:
+        return list(self.stream_lines(path, errors))
+
+    def read_text_head(self, path: str, limit: int, encoding: str, errors: str) -> str:
+        return self.read_text(path).encode()[:limit].decode(errors=text_lines.REPLACE)
+
+    def write_temp_bytes(self, folder: str, suffix: str, data: bytes) -> str:
+        path = os.path.join(folder, generated.lowercase_token() + suffix)
+        self.keep_bytes(path, data)
+        return path
+
+    def replace(self, source: str, target: str) -> None:
+        self.texts[target] = self.texts.pop(source)
+
+    def replace_existing(self, source: str, target: str) -> None:
+        if not self.is_file(target):
+            raise FileNotFoundError(target)
+        self.replace(source, target)
+
+    def copy_file(self, source: str, target: str) -> None:
+        self.texts[target] = self.stored(source)
+
+    def remove(self, path: str) -> None:
+        if path not in self.texts:
+            raise FileNotFoundError(path)
+        del self.texts[path]
+
+    def is_file(self, path: str) -> bool:
+        return os.path.normpath(path) in self.file_paths()
+
+    def is_dir(self, path: str) -> bool:
+        path = os.path.normpath(path)
+        return path in self.known() and path not in self.file_paths()
+
+    def make_dirs(self, path: str) -> None:
+        self.folders.add(os.path.normpath(path))
+
+    def make_link(self, path: str, reparse: bytes) -> None:
+        self.make_dirs(path)
+        self.links[os.path.normpath(path)] = reparse
+
+    def attributes(self, path: str) -> int | None:
+        path = os.path.normpath(path)
+        if path in self.links:
+            return stat.FILE_ATTRIBUTE_DIRECTORY | stat.FILE_ATTRIBUTE_REPARSE_POINT
+        if path in self.file_paths():
+            return stat.FILE_ATTRIBUTE_ARCHIVE
+        return stat.FILE_ATTRIBUTE_DIRECTORY if path in self.known() else None
+
+    def reparse_data(self, path: str) -> bytes | None:
+        return self.links.get(os.path.normpath(path))
+
+    def stream_lines(self, path: str, errors: str = text_lines.STRICT) -> Iterator[str]:
+        *ended, last = self.read_text(path).split(text_lines.LINE_END)
+        yield from (line + text_lines.LINE_END for line in ended)
+        if last:
+            yield last
+
+    def modified(self, path: str) -> float:
+        if not self.exists(path):
+            raise FileNotFoundError(path)
+        return self.stamps.get(os.path.normpath(path), 0.0)
+
+    def size(self, path: str) -> int:
+        return len(self.stored_bytes(path))
+
+    def stamp(self, path: str) -> tuple[int, int] | None:
+        try:
+            data = self.stored_bytes(path)
+        except FileNotFoundError:
+            return None
+        return len(data), hash(data)
+
+    def read_bytes_from(self, path: str, offset: int) -> bytes:
+        return self.stored_bytes(path)[offset:]
+
+    def read_bytes(self, path: str) -> bytes:
+        return self.stored_bytes(path)
+
+    def byte_lines_from(self, path: str, offset: int) -> Iterator[bytes]:
+        *ended, last = self.read_bytes(path)[offset:].split(text_lines.LINE_END.encode())
+        yield from (line + text_lines.LINE_END.encode() for line in ended)
+        if last:
+            yield last
+
+    def read_byte_range(self, path: str, begin: int, end: int) -> bytes:
+        return self.read_bytes(path)[begin:end]
+
+    @contextlib.contextmanager
+    def opened(self, path: str) -> Iterator[tuple[BinaryIO, int, int]]:
+        data = self.read_bytes(path)
+        yield self.handle(data), len(data), hash(self.stored(path))
+
+    def handle(self, data: bytes) -> BinaryIO:
+        return io.BytesIO(data)
+
+    def write_bytes(self, path: str, data: bytes) -> None:
+        self.keep_bytes(path, data)
+
+    def write_zip(self, path: str, members: Sequence[tuple[str, str]]) -> None:
+        self.zips[os.path.normpath(path)] = [(name, self.read_bytes(source)) for source, name in members]
+
+    def zip_first_bad_entry(self, path: str) -> str | None:
+        self.archive(path)
+        return None
+
+    def zip_names(self, path: str) -> list[str]:
+        return [name for name, _ in self.archive(path)]
+
+    def zip_sizes(self, path: str) -> list[tuple[str, int]]:
+        return [(name, len(data)) for name, data in self.archive(path)]
+
+    def zip_read(self, path: str, name: str) -> bytes:
+        found = [data for entry, data in self.archive(path) if entry == name]
+        if not found:
+            raise KeyError(name)
+        return found[-1]
+
+    def archive(self, path: str) -> list[tuple[str, bytes]]:
+        key = os.path.normpath(path)
+        if key not in self.zips:
+            raise FileNotFoundError(path)
+        return self.zips[key]
+
+    def list_dir(self, path: str) -> list[str]:
+        folder = os.path.normpath(path)
+        inside = [name for name in self.known() if name.startswith(folder + os.sep)]
+        if folder not in self.folders and not inside:
+            raise FileNotFoundError(path)
+        return sorted({os.path.relpath(name, folder).split(os.sep)[0] for name in inside})
+
+    def read_first_byte(self, path: str) -> bytes:
+        if os.path.normpath(path) in self.held:
+            raise PermissionError(path)
+        return self.read_bytes(path)[:1]
+
+    def list_stamps(self, path: str) -> list[tuple[str, int, int]]:
+        folder = os.path.normpath(path)
+        return [(name, *(self.stamp(os.path.join(folder, name)) or (0, 0))) for name in self.list_dir(folder)]
+
+    def walk(self, root: str) -> Iterator[tuple[str, list[str], list[str]]]:
+        root = os.path.normpath(root)
+        names = self.file_names(root)
+        inside = [path for path in self.known() if path.startswith(root + os.sep)]
+        children = sorted({os.path.relpath(path, root).split(os.sep)[0] for path in inside} - names)
+        yield root, children, sorted(names)
+        for child in children:
+            yield from self.walk(os.path.join(root, child))
+
+    def file_paths(self) -> set[str]:
+        return {os.path.normpath(name) for name in self.texts} | set(self.zips) | self.created
+
+    def known(self) -> set[str]:
+        found = self.file_paths() | self.folders
+        return found | {parent for path in found for parent in parents(path)}
+
+    def file_names(self, folder: str) -> set[str]:
+        return {os.path.basename(path) for path in self.file_paths() if os.path.dirname(path) == folder}
+
+
+class RefusingFolders(FakeFiles):
+    def make_dirs(self, path: str) -> None:
+        raise NotADirectoryError(path)
+
+
+class RefusingAppends(FakeFiles):
+    def append_text(self, path: str, text: str, newline: str | None = None) -> None:
+        raise FileNotFoundError(path)
+
+
+class RefusingByteReads(FakeFiles):
+    def __init__(self, refusals: int) -> None:
+        super().__init__()
+        self.refusals = refusals
+        self.reads = 0
+
+    def read_bytes_from(self, path: str, offset: int) -> bytes:
+        self.reads += 1
+        if self.reads <= self.refusals:
+            raise OSError(path)
+        return super().read_bytes_from(path, offset)
+
+
+class RefusingLines(FakeFiles):
+    def byte_lines_from(self, path: str, offset: int) -> Iterator[bytes]:
+        raise OSError(path)
+
+
+class RefusingListings(FakeFiles):
+    def list_dir(self, path: str) -> list[str]:
+        raise OSError(path)
+
+
+class ChunkHandle(io.BytesIO):
+    def __init__(self, data: bytes, chunk_bytes: int, chunks: list[bytes]) -> None:
+        super().__init__(data)
+        self.chunk_bytes = chunk_bytes
+        self.chunks = chunks
+
+    def read(self, size: int | None = -1) -> bytes:
+        data = super().read(size)
+        if size == self.chunk_bytes:
+            self.chunks.append(data)
+        return data
+
+
+class RecordedFiles(FakeFiles):
+    def __init__(self, chunk_bytes: int = 0) -> None:
+        super().__init__()
+        self.chunk_bytes = chunk_bytes
+        self.loads: list[str] = []
+        self.saves: list[str] = []
+        self.offsets: list[int] = []
+        self.chunks: list[bytes] = []
+
+    def read_text(self, path: str, errors: str = text_lines.STRICT) -> str:
+        self.loads.append(path)
+        return super().read_text(path, errors)
+
+    def write_temp_bytes(self, folder: str, suffix: str, data: bytes) -> str:
+        self.saves.append(folder)
+        return super().write_temp_bytes(folder, suffix, data)
+
+    def read_bytes_from(self, path: str, offset: int) -> bytes:
+        self.offsets.append(offset)
+        return super().read_bytes_from(path, offset)
+
+    def handle(self, data: bytes) -> BinaryIO:
+        return ChunkHandle(data, self.chunk_bytes, self.chunks)
+
+
+@dataclass(frozen=True)
+class FakeRun:
+    returncode: int | None
+    stdout: str | None
+    stderr: str | None = None
+
+
+@dataclass(frozen=True)
+class FakeByteRun:
+    returncode: int | None
+    stdout: bytes | None
+    stderr: str | None = None
+
+
+type Answer = tuple[int | None, str | None] | tuple[int | None, str | None, str | None]
+
+
+class FakeGit:
+    def __init__(self, answer: Callable[[str | None, tuple[str, ...]], Answer]) -> None:
+        self.answer = answer
+        self.calls: list[tuple[str | None, tuple[str, ...]]] = []
+
+    def git(self, checkout: str | None, *arguments: str) -> FakeRun:
+        self.calls.append((checkout, arguments))
+        return FakeRun(*self.answer(checkout, arguments))
+
+
+class FakeProcesses:
+    def __init__(self, answer: Callable[[list[str]], Answer]) -> None:
+        self.answer = answer
+        self.calls: list[tuple[list[str], dict[str, str]]] = []
+
+    def run(
+        self, arguments: Sequence[str], *, env: Mapping[str, str] | None = None, timeout: float | None = None
+    ) -> FakeRun:
+        self.calls.append((list(arguments), dict(env or {})))
+        return FakeRun(*self.answer(list(arguments)))
+
+
+class UnloadableModules:
+    def __init__(self) -> None:
+        self.asked: list[tuple[str, str]] = []
+
+    def load(self, module_name: str, path: str) -> types.ModuleType:
+        self.asked.append((module_name, path))
+        raise ImportError(module_name)
+
+
+class LoadedModules:
+    def __init__(self, module: types.ModuleType) -> None:
+        self.module = module
+        self.asked: list[tuple[str, str]] = []
+
+    def load(self, module_name: str, path: str) -> types.ModuleType:
+        self.asked.append((module_name, path))
+        return self.module
+
+
+def bound(value: object) -> tuple[object, dict[str, object]]:
+    partial = narrowed(value, functools.partial)
+    return partial.func, dict(partial.keywords)
+
+
+def original(value: object) -> tuple[object, dict[str, object]]:
+    partial = narrowed(value, functools.partial)
+    return inspect.unwrap(partial.func), dict(partial.keywords)
+
+
+def dropped(error: BaseException) -> None:
+    return None
+
+
+def exactly(text: str) -> str:
+    return f"^{re.escape(text)}$"
+
+
+def narrowed[T](value: object, kind: type[T]) -> T:
+    if not isinstance(value, kind):
+        raise TypeError(value)
+    return value
+
+
+def fake_adapters(
+    files: FakeFiles | None = None,
+    errors: list[BaseException] | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> Adapters:
+    processes = FakeProcesses(lambda arguments: (None, None))
+    recorded: list[BaseException] = [] if errors is None else errors
+    held = files or FakeFiles()
+    return Adapters(
+        files=held,
+        git=FakeGit(lambda checkout, arguments: (None, None)),
+        run=processes.run,
+        process_status=lambda pid: None,
+        load=UnloadableModules().load,
+        record=recorded.append,
+        environ=generated_environ(held) if environ is None else environ,
+        resolve=unresolvable,
+    )
+
+
+def unresolvable(host: str, port: None) -> list[object]:
+    raise OSError(host)
+
+
+def generated_environ(files: FakeFiles) -> dict[str, str]:
+    local = os.path.join(files.temp, generated.lowercase_token())
+    return {env_names.LOCALAPPDATA: local, env_names.TEMP: os.path.join(local, claude_temp.TEMP_FOLDER)}
+
+
+def within(path: str, top: str) -> bool:
+    found = os.path.normpath(path)
+    return found == top or found.startswith(top + os.sep)
+
+
+def parents(path: str) -> Iterator[str]:
+    parent = os.path.dirname(path)
+    while parent and parent != path:
+        yield parent
+        path, parent = parent, os.path.dirname(parent)

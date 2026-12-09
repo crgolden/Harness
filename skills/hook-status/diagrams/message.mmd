@@ -1,0 +1,48 @@
+flowchart TD
+  OP([Operator message]) --> GOAL{Goal pinned?<br/>/goal, else a GOAL: line}
+  GOAL -- no --> NOGOAL[Goal gate denies every tool but<br/>SendMessage, ListAgents, ToolSearch, AskUserQuestion]
+  NOGOAL --> AGENT
+  GOAL -- yes --> AGENT[Agent writes text and tool calls]
+  AGENT --> CALL{Tool call?}
+  CALL -- no --> STOPHOOK
+  CALL -- yes --> PRE[PreToolUse hook<br/>LAUNCHER -> launch_dispatcher.py -> invoke_hook_dispatcher.py]
+  PRE --> QUAR{Quarantine record<br/>for this session?}
+  QUAR -- yes --> HALT[continue:false + deny<br/>EJECTED: only the operator deletes the record]
+  QUAR -- no --> EJECT{Edit changes settings.json hooks<br/>or writes a quarantine record?}
+  EJECT -- yes --> WRITEQ[Write the quarantine record] --> HALT
+  EJECT -- no --> FAN[Every gate registered for this tool<br/>is imported, then judged at once]
+  FAN --> G1[peer-message gate<br/>every tool]
+  FAN --> G2[goal gate<br/>every tool]
+  FAN --> G3[main-checkout gate<br/>Edit, Write, NotebookEdit]
+  FAN --> G4[shell gate<br/>PowerShell]
+  FAN --> G5[gate-cadence gate<br/>PowerShell]
+  FAN --> G6[agent-guide check<br/>Edit, Write]
+  FAN --> G7[doc-state gate<br/>Edit, Write]
+  FAN --> G8[read-scope gate<br/>Read, Grep, Glob]
+  FAN --> G9[artifact gate<br/>claude-artifacts db and publish tools, Edit, Write]
+  G1 & G2 & G3 & G4 & G5 & G6 & G7 & G8 & G9 --> MERGE{Merge the verdicts}
+  MERGE -- a gate failed to load,<br/>raised, or overran 50 s --> FAILDENY[deny naming the gate<br/>reply tools exempt]
+  MERGE -- any deny --> DENY[Tool result: PreToolUse:Tool hook error: Blocked ...]
+  FAILDENY --> DENY
+  DENY --> AGENT
+  MERGE -- any ask --> PROMPT[Operator permission prompt]
+  MERGE -- any allow --> RUN[Tool runs]
+  MERGE -- every gate deferred --> PERM{permissions.allow<br/>and permission mode}
+  PERM -- rule matches --> RUN
+  PERM -- no rule --> PROMPT
+  PROMPT -- approved --> RUN
+  PROMPT -- rejected --> AGENT
+  RUN --> POST{Edit or Write?}
+  POST -- yes --> REM[PostToolUse reminders<br/>comment reminder, doc-prose reminder: context only]
+  REM --> AGENT
+  POST -- no --> AGENT
+  STOPHOOK[Turn ends: Stop hooks fire] --> SG[Stop hook: launch_stop.py -> stop_check.py]
+  SG --> VERDICT{Earned, vetoed or ejected?<br/>see the Stop hook chart}
+  VERDICT -- block --> AGENT
+  VERDICT -- allow --> GOALHOOK{/goal active?}
+  GOALHOOK -- no --> END([Turn ended])
+  GOALHOOK -- yes, wait signal --> END
+  GOALHOOK -- yes, DONE: --> EVAL{/goal evaluator: condition met?}
+  EVAL -- yes --> END
+  EVAL -- no --> AGENT
+  VERDICT -- eject --> END

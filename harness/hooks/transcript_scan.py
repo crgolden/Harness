@@ -1,0 +1,428 @@
+import dataclasses
+import functools
+import hashlib
+import json
+import os
+import re
+from typing import Any, Protocol
+
+from harness import ports
+from harness.hooks import transcript_index
+from harness.ports import ErrorRecorder
+from harness.shared import atomic_write, claude_code_protocol, json_fields, plain_words, session_home, workspace_names
+from harness.shared.adapter_set import Adapters
+
+SCAN_HEAD_BYTES = 4096
+DIGEST_WIDTH = 16
+
+PRODUCER = "producer"
+OFFSET = "offset"
+HEAD = "head"
+GATES = "gates"
+RESULTS = "results"
+FINISHED = "finished"
+STOPPED = "stopped"
+STOP_CALLS = "stop_calls"
+EDITS = "edits"
+AGENT_COMMAND = "{tool}: {description}"
+RESULT_PART_JOIN = " "
+
+DOTNET = "dotnet"
+NPM = "npm"
+RUFF = "ruff"
+JB = "jb"
+EXE_SUFFIX = ".exe"
+BUILD_WORD = "build"
+CHECK_WORD = "check"
+FORMAT_WORD = "format"
+CLEANUP_WORD = "cleanupcode"
+RUN_WORD = "run"
+RUN_SCRIPT_SUFFIX = "-script"
+PREFIX_OPTION = "--prefix"
+FIX_OPTION = "--fix"
+SELECT_OPTION = "--select"
+TARGET_OPTIONS = ("-t", "-target", "--target")
+FORMAT_REPORT_OPTIONS = ("--check", "--diff")
+FIX_REPORT_OPTIONS = (
+    "--diff",
+    "--no-fix",
+    "--unsafe-fixes",
+    "--extend-select",
+    "--statistics",
+    "--exit-non-zero-on-fix",
+)
+IMPORT_SORT_RULE = "I"
+UNUSED_IMPORT_RULE = "F401"
+RULE_SEPARATOR = ","
+
+
+def words(*parts: str) -> str:
+    return r"\s+".join(re.escape(part) for part in parts)
+
+
+DOTNET_PATH = r'"[^"]+"|[^\s"-][^\s"]*'
+PREFIX_PATH = r'"[^"]+"|[^\s"]+'
+OPTION_VALUE = r'(?:[=\s](?!-)(?:"[^"]*"|[^\s"-][^\s"]*))?'
+NOT_A_TARGET = "(?!" + "|".join(re.escape(option) + r"\b" for option in TARGET_OPTIONS) + ")"
+PREFIX = re.escape(PREFIX_OPTION) + r"\s+"
+RE_PLAIN_BUILD = re.compile(
+    r"^\s*(?:"
+    + words(DOTNET, BUILD_WORD)
+    + r"\s+(?P<dotnet>"
+    + DOTNET_PATH
+    + r")(?:\s+"
+    + NOT_A_TARGET
+    + r"-{1,2}[\w:.-]+"
+    + OPTION_VALUE
+    + r")*|"
+    + re.escape(NPM)
+    + r"\s+(?:"
+    + PREFIX
+    + r"(?P<before>"
+    + PREFIX_PATH
+    + r")\s+)?"
+    + re.escape(RUN_WORD)
+    + "(?:"
+    + re.escape(RUN_SCRIPT_SUFFIX)
+    + r")?\s+"
+    + re.escape(BUILD_WORD)
+    + r"(?:\s+"
+    + PREFIX
+    + r"(?P<after>"
+    + PREFIX_PATH
+    + r"))?)\s*$",
+    re.IGNORECASE,
+)
+REST_OF_LINE = r"[^\r\n]*"
+LATER = REST_OF_LINE + r"\s"
+FIXED_RULE = "(?:" + re.escape(IMPORT_SORT_RULE) + r"\d*|" + re.escape(UNUSED_IMPORT_RULE) + ")"
+RE_EDITING_COMMAND = re.compile(
+    r"\b"
+    + re.escape(JB)
+    + "(?:"
+    + re.escape(EXE_SUFFIX)
+    + r")?\s+"
+    + re.escape(CLEANUP_WORD)
+    + r"\b|\b"
+    + words(RUFF, FORMAT_WORD)
+    + r"\b(?!"
+    + LATER
+    + plain_words.either(FORMAT_REPORT_OPTIONS)
+    + r"\b)"
+    + REST_OF_LINE
+    + r"|\b"
+    + words(RUFF, CHECK_WORD)
+    + r"\b(?="
+    + LATER
+    + re.escape(FIX_OPTION)
+    + r"\b)(?="
+    + LATER
+    + re.escape(SELECT_OPTION)
+    + r"[=\s]+"
+    + FIXED_RULE
+    + "(?:"
+    + re.escape(RULE_SEPARATOR)
+    + FIXED_RULE
+    + r")*(?:\s|$))(?!"
+    + LATER
+    + plain_words.either(FIX_REPORT_OPTIONS)
+    + r"\b)(?!"
+    + LATER
+    + re.escape(SELECT_OPTION)
+    + r"\b"
+    + LATER
+    + re.escape(SELECT_OPTION)
+    + r"\b)"
+    + REST_OF_LINE,
+    re.IGNORECASE,
+)
+TASK_ID_OPEN, TASK_ID_CLOSE = claude_code_protocol.NOTIFICATION_TASK_ID.split("{}")
+RE_TASK_ID = re.compile(re.escape(TASK_ID_OPEN) + "([^<]+)" + re.escape(TASK_ID_CLOSE))
+RE_OUTPUT_FILE = re.compile(
+    re.escape(claude_code_protocol.OUTPUT_WRITTEN) + "(.+?" + re.escape(claude_code_protocol.OUTPUT_SUFFIX) + ")"
+)
+RE_HOOK_REFUSAL = re.compile(
+    r"\s*"
+    + re.escape(claude_code_protocol.PRE_TOOL_USE + claude_code_protocol.EVENT_SEPARATOR)
+    + r"\w+"
+    + re.escape(claude_code_protocol.HOOK_ERROR)
+)
+RE_ABSOLUTE_ARGUMENT = re.compile(r'"([A-Za-z]:[\\/][^"]+)"|(?<!\S)([A-Za-z]:[\\/][^\s"]+)')
+
+EDIT_TOOLS = {
+    claude_code_protocol.EDIT,
+    claude_code_protocol.WRITE,
+    claude_code_protocol.NOTEBOOK_EDIT,
+    claude_code_protocol.MULTI_EDIT,
+}
+SHELL_TOOLS = {claude_code_protocol.POWERSHELL, claude_code_protocol.BASH}
+AGENT_TOOLS = {claude_code_protocol.AGENT, claude_code_protocol.TASK}
+LINE_NEEDLES = (
+    json.dumps(claude_code_protocol.TOOL_USE),
+    json.dumps(claude_code_protocol.TOOL_RESULT),
+    claude_code_protocol.TASK_NOTIFICATION,
+)
+
+
+class ScanFiles(ports.ReplacedFiles, ports.GrowingFiles, Protocol):
+    def read_byte_range(self, path: str, begin: int, end: int) -> bytes: ...
+
+
+@dataclasses.dataclass(frozen=True)
+class Scans:
+    files: ScanFiles
+    producer: str
+    record: ErrorRecorder
+
+
+@functools.cache
+def own_digest() -> str:
+    digest = hashlib.sha256()
+    for pattern in (
+        RE_PLAIN_BUILD,
+        RE_EDITING_COMMAND,
+        RE_TASK_ID,
+        RE_OUTPUT_FILE,
+        RE_HOOK_REFUSAL,
+        RE_ABSOLUTE_ARGUMENT,
+    ):
+        digest.update(pattern.pattern.encode("utf-8"))
+    for function in SCAN_CODE:
+        for part in transcript_index.code_parts(function.__code__):
+            digest.update(part)
+    return digest.hexdigest()[:DIGEST_WIDTH]
+
+
+def process_scans(adapters: Adapters) -> Scans:
+    return Scans(files=adapters.files, producer=own_digest(), record=adapters.record)
+
+
+def plain_build_target(command: str | None) -> str | None:
+    match = RE_PLAIN_BUILD.match(command) if isinstance(command, str) else None
+    if match is None:
+        return None
+    path = match.group("dotnet") or match.group("before") or match.group("after")
+    return os.path.abspath(path.strip('"')) if path else None
+
+
+def is_editing_command(command: str) -> bool:
+    return bool(RE_EDITING_COMMAND.search(command))
+
+
+def message_blocks(record: dict[str, Any]) -> list[dict[str, Any]]:
+    message = record.get(claude_code_protocol.MESSAGE)
+    if not isinstance(message, dict):
+        return []
+    content = message.get(claude_code_protocol.CONTENT)
+    return [block for block in content if isinstance(block, dict)] if isinstance(content, list) else []
+
+
+def result_text(block: dict[str, Any]) -> str | None:
+    content = block.get(claude_code_protocol.CONTENT)
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list):
+        return None
+    return RESULT_PART_JOIN.join(
+        text for part in content if (text := json_fields.text(part, claude_code_protocol.TEXT)) is not None
+    )
+
+
+def hook_refused(block: dict[str, Any]) -> bool:
+    text = result_text(block)
+    return bool(block.get(claude_code_protocol.IS_ERROR)) and text is not None and bool(RE_HOOK_REFUSAL.match(text))
+
+
+def output_file(block: dict[str, Any]) -> str | None:
+    text = result_text(block)
+    found = RE_OUTPUT_FILE.search(text) if text is not None else None
+    return found.group(1) if found else None
+
+
+def empty_scan(producer: str | None = None, head: str | None = None) -> dict[str, Any]:
+    return {
+        PRODUCER: producer,
+        HEAD: head,
+        OFFSET: 0,
+        GATES: {},
+        RESULTS: {},
+        FINISHED: [],
+        STOPPED: [],
+        STOP_CALLS: {},
+        EDITS: [],
+    }
+
+
+def absorb(scan: dict[str, Any], line: str, record_error: ErrorRecorder) -> None:
+    if not any(needle in line for needle in LINE_NEEDLES):
+        return
+    if claude_code_protocol.TASK_NOTIFICATION in line:
+        scan[FINISHED].extend(task.strip() for task in RE_TASK_ID.findall(line))
+    try:
+        record = json.loads(line)
+    except ValueError as error:
+        record_error(error)
+        return
+    if not isinstance(record, dict):
+        return
+    if record.get(claude_code_protocol.TYPE) == claude_code_protocol.API_REQUEST_BLOB:
+        absorb_request_copy(scan, record)
+        return
+    timestamp = record.get(claude_code_protocol.TIMESTAMP)
+    for block in message_blocks(record):
+        if block.get(claude_code_protocol.TYPE) == claude_code_protocol.TOOL_USE:
+            absorb_tool_use(scan, block, timestamp)
+        elif block.get(claude_code_protocol.TYPE) == claude_code_protocol.TOOL_RESULT and isinstance(
+            block.get(claude_code_protocol.TOOL_USE_ID), str
+        ):
+            absorb_tool_result(scan, block, record.get(claude_code_protocol.TOOL_USE_RESULT))
+
+
+def absorb_request_copy(scan: dict[str, Any], record: dict[str, Any]) -> None:
+    for block in message_blocks(record):
+        call_id = block.get(claude_code_protocol.TOOL_USE_ID)
+        if (
+            block.get(claude_code_protocol.TYPE) != claude_code_protocol.TOOL_RESULT
+            or not isinstance(call_id, str)
+            or call_id not in scan[GATES]
+            or call_id in scan[RESULTS]
+        ):
+            continue
+        if hook_refused(block):
+            scan[GATES].pop(call_id, None)
+        elif output_file(block) is None:
+            scan[RESULTS][call_id] = [None, None]
+
+
+def absorb_edit(scan: dict[str, Any], tool_input: dict[str, Any], timestamp: Any) -> None:
+    target = tool_input.get(claude_code_protocol.FILE_PATH) or tool_input.get(claude_code_protocol.NOTEBOOK_PATH)
+    if isinstance(target, str) and not target.lower().endswith(workspace_names.MARKDOWN_SUFFIX):
+        scan[EDITS].append([timestamp, target])
+
+
+def editing_targets(command: str) -> list[str | None]:
+    paths: list[str | None] = [quoted or bare for quoted, bare in RE_ABSOLUTE_ARGUMENT.findall(command)]
+    return paths or [None]
+
+
+def absorb_shell(scan: dict[str, Any], tool_input: dict[str, Any], call_id: object, timestamp: Any) -> None:
+    command = tool_input.get(claude_code_protocol.COMMAND)
+    if not isinstance(command, str):
+        return
+    if is_editing_command(command):
+        scan[EDITS].extend([timestamp, target] for target in editing_targets(command))
+    elif isinstance(call_id, str):
+        scan[GATES][call_id] = {
+            claude_code_protocol.BLOCK_ID: call_id,
+            claude_code_protocol.TIMESTAMP: timestamp,
+            claude_code_protocol.COMMAND: command,
+        }
+
+
+def absorb_tool_use(scan: dict[str, Any], block: dict[str, Any], timestamp: Any) -> None:
+    name = block.get(claude_code_protocol.TOOL_NAME_FIELD)
+    tool_input = json_fields.mapping(block, claude_code_protocol.TOOL_INPUT_FIELD)
+    call_id = block.get(claude_code_protocol.BLOCK_ID)
+    task_id = tool_input.get(claude_code_protocol.TASK_ID)
+    if name == claude_code_protocol.TASK_STOP and isinstance(task_id, str) and isinstance(call_id, str):
+        scan.setdefault(STOP_CALLS, {})[call_id] = task_id
+    if name in EDIT_TOOLS:
+        absorb_edit(scan, tool_input, timestamp)
+    elif name in SHELL_TOOLS:
+        absorb_shell(scan, tool_input, call_id, timestamp)
+    elif name in AGENT_TOOLS and tool_input.get(claude_code_protocol.RUN_IN_BACKGROUND) and isinstance(call_id, str):
+        description = json_fields.text(tool_input, claude_code_protocol.DESCRIPTION)
+        scan[GATES][call_id] = {
+            claude_code_protocol.BLOCK_ID: call_id,
+            claude_code_protocol.TIMESTAMP: timestamp,
+            claude_code_protocol.COMMAND: AGENT_COMMAND.format(tool=claude_code_protocol.AGENT, description=description)
+            if description
+            else claude_code_protocol.AGENT,
+        }
+
+
+def absorb_tool_result(scan: dict[str, Any], block: dict[str, Any], tool_use_result: object) -> None:
+    call_id = block[claude_code_protocol.TOOL_USE_ID]
+    stopped_task = scan.setdefault(STOP_CALLS, {}).pop(call_id, None)
+    if stopped_task is not None and not block.get(claude_code_protocol.IS_ERROR):
+        scan[STOPPED].append(stopped_task)
+    if call_id not in scan[GATES]:
+        return
+    if hook_refused(block):
+        scan[GATES].pop(call_id, None)
+        return
+    scan[RESULTS][call_id] = list(result_task(block, tool_use_result))
+
+
+def result_task(block: dict[str, Any], tool_use_result: object) -> tuple[Any, str | None]:
+    result = tool_use_result if isinstance(tool_use_result, dict) else {}
+    task_id, written = result.get(claude_code_protocol.BACKGROUND_TASK_ID), output_file(block)
+    agent_id = result.get(claude_code_protocol.RESULT_AGENT_ID)
+    if task_id or not isinstance(agent_id, str) or not result.get(claude_code_protocol.IS_ASYNC):
+        return task_id, written
+    recorded = result.get(claude_code_protocol.OUTPUT_FILE)
+    return agent_id, recorded if isinstance(recorded, str) and recorded.strip() else None
+
+
+def scan_cache_file(cache_root: str, path: str) -> str:
+    digest = hashlib.sha256(os.path.normcase(os.path.abspath(path)).encode("utf-8")).hexdigest()
+    return os.path.join(cache_root, digest + session_home.JSON_SUFFIX)
+
+
+def load_scan(cache_root: str, path: str, *, scans: Scans) -> dict[str, Any] | None:
+    try:
+        scan = json.loads(scans.files.read_text(scan_cache_file(cache_root, path)))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as error:
+        scans.record(error)
+        return None
+    return scan if isinstance(scan, dict) and scan.get(PRODUCER) == scans.producer else None
+
+
+def save_scan(cache_root: str, path: str, scan: dict[str, Any], *, scans: Scans) -> None:
+    try:
+        atomic_write.write(
+            scan_cache_file(cache_root, path), json.dumps(scan, separators=(",", ":")).encode("utf-8"), scans.files
+        )
+    except OSError as error:
+        scans.record(error)
+
+
+def read_scan(path: str, cache_root: str, *, scans: Scans) -> tuple[dict[str, Any], bool]:
+    try:
+        head = hashlib.sha256(scans.files.read_byte_range(path, 0, SCAN_HEAD_BYTES)).hexdigest()
+        size = scans.files.size(path)
+        scan = load_scan(cache_root, path, scans=scans)
+        if not scan or scan.get(HEAD) != head or scan.get(OFFSET, 0) > size:
+            scan = empty_scan(scans.producer, head)
+        data = scans.files.read_bytes_from(path, scan[OFFSET])
+    except OSError as error:
+        scans.record(error)
+        return empty_scan(scans.producer), False
+    end = data.rfind(b"\n") + 1
+    for raw in data[:end].split(b"\n") if end else []:
+        if raw:
+            absorb(scan, raw.decode("utf-8", errors="replace"), scans.record)
+    scan[OFFSET] += end
+    return scan, bool(end)
+
+
+SCAN_CODE = (
+    plain_build_target,
+    is_editing_command,
+    message_blocks,
+    result_text,
+    hook_refused,
+    output_file,
+    empty_scan,
+    absorb,
+    absorb_request_copy,
+    absorb_edit,
+    editing_targets,
+    absorb_shell,
+    absorb_tool_use,
+    absorb_tool_result,
+    result_task,
+    read_scan,
+)

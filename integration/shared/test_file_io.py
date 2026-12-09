@@ -1,0 +1,243 @@
+import _winapi
+import contextlib
+import msvcrt
+import os
+import stat
+from collections.abc import Iterator
+from ctypes import wintypes
+from pathlib import Path
+from typing import Protocol
+
+import pytest
+
+from harness.adapters import file_io
+from harness.shared import claude_temp, text_lines
+from harness.testing import generated
+from integration.checked_in import LAYOUT, ROOT
+from tests.contracts import file_reads
+
+NUL = "\0"
+
+
+@pytest.fixture
+def directory(tmp_path: Path) -> str:
+    return str(tmp_path)
+
+
+def test_must_copy_a_file_keeping_its_modified_time(directory: str) -> None:
+    source, target = (
+        os.path.join(directory, generated.lowercase_token()),
+        os.path.join(directory, generated.lowercase_token()),
+    )
+    data, moment = generated.text().encode(text_lines.UTF8), generated.number()
+    file_io.write_bytes(source, data)
+    os.utime(source, (moment, moment))
+    file_io.copy_file(source, target)
+    assert (file_io.read_bytes(target), file_io.modified(target)) == (data, moment)
+
+
+def test_must_open_a_file_with_the_size_and_time_its_stamp_reads(directory: str) -> None:
+    path = os.path.join(directory, generated.lowercase_token())
+    file_io.write_text(path, generated.text())
+    with file_io.opened(path) as (handle, size, modified):
+        assert (handle.read(), (size, modified)) == (file_io.read_bytes(path), file_io.stamp(path))
+
+
+def test_must_stamp_a_missing_path_as_none(directory: str) -> None:
+    assert file_io.stamp(os.path.join(directory, generated.lowercase_token())) is None
+
+
+def test_must_stamp_a_path_holding_a_nul_as_none(directory: str) -> None:
+    assert file_io.stamp(os.path.join(directory, generated.lowercase_token() + NUL)) is None
+
+
+def test_must_list_each_entry_with_its_stamp(directory: str) -> None:
+    name = generated.lowercase_token()
+    path = os.path.join(directory, name)
+    file_io.write_text(path, generated.text())
+    assert file_io.list_stamps(directory) == [(name, *(file_io.stamp(path) or ()))]
+
+
+def test_must_remove_a_tree_holding_a_read_only_file(directory: str) -> None:
+    tree = os.path.join(directory, generated.lowercase_token())
+    path = os.path.join(tree, generated.lowercase_token())
+    file_io.make_dirs(tree)
+    file_io.write_text(path, generated.text())
+    os.chmod(path, stat.S_IREAD)
+    file_io.remove_tree(tree)
+    assert not file_io.entry_exists(tree)
+
+
+def staged_and_target(directory: str) -> tuple[str, str, str]:
+    staged, target, text = (
+        os.path.join(directory, generated.lowercase_token()),
+        os.path.join(directory, generated.uppercase_token()),
+        generated.text(),
+    )
+    file_io.write_text(staged, text)
+    return staged, target, text
+
+
+def test_must_replace_a_file_a_delete_sharing_reader_holds_open(directory: str) -> None:
+    staged, target, text = staged_and_target(directory)
+    file_io.write_text(target, generated.text())
+    with open(target, file_io.READ_BYTES, opener=file_io.READER):
+        file_io.replace_existing(staged, target)
+    assert (file_io.read_text(target), file_io.exists(staged)) == (text, False)
+
+
+@pytest.fixture
+def dangling_junction(directory: str) -> Iterator[str]:
+    target, junction = (
+        os.path.join(directory, generated.lowercase_token()),
+        os.path.join(directory, generated.uppercase_token()),
+    )
+    file_io.make_dirs(target)
+    _winapi.CreateJunction(target, junction)
+    os.rmdir(target)
+    yield junction
+    os.rmdir(junction)
+
+
+def test_must_find_an_entry_for_a_junction_whose_target_is_gone(dangling_junction: str) -> None:
+    assert (file_io.entry_exists(dangling_junction), file_io.exists(dangling_junction)) == (True, False)
+
+
+class UnlinkFiles(Protocol):
+    def unlink_posix(self, path: str) -> None: ...
+    def entry_exists(self, path: str) -> bool: ...
+    def make_dirs(self, path: str) -> None: ...
+    def write_text(self, path: str, text: str) -> None: ...
+    def remove_tree(self, path: str) -> None: ...
+
+
+def held_file(directory: str) -> str:
+    folder = os.path.join(directory, generated.lowercase_token())
+    path = os.path.join(folder, generated.lowercase_token())
+    file_io.make_dirs(folder)
+    file_io.write_text(path, generated.text())
+    return path
+
+
+@contextlib.contextmanager
+def held_open(path: str) -> Iterator[None]:
+    handle = _winapi.CreateFile(path, _winapi.GENERIC_READ, file_io.SHARE_EVERY_ACCESS, 0, _winapi.OPEN_EXISTING, 0, 0)
+    try:
+        yield
+    finally:
+        _winapi.CloseHandle(handle)
+
+
+def folder_left_after_unlinking_past_a_handle(files: UnlinkFiles, path: str) -> bool:
+    folder = os.path.dirname(path)
+    with held_open(path):
+        files.unlink_posix(path)
+        os.rmdir(folder)
+    return files.entry_exists(folder)
+
+
+def past_max_path(top: str) -> str:
+    folder = top
+    while len(folder) <= wintypes.MAX_PATH:
+        folder = os.path.join(folder, generated.lowercase_token())
+    return folder
+
+
+def unlinked_past_max_path(files: UnlinkFiles, directory: str) -> tuple[int, bool]:
+    top = os.path.join(claude_temp.extended_length_path(directory), generated.lowercase_token())
+    folder = past_max_path(top)
+    path = os.path.join(folder, generated.lowercase_token())
+    files.make_dirs(folder)
+    files.write_text(path, generated.text())
+    try:
+        files.unlink_posix(path)
+        return len(path), files.entry_exists(path)
+    finally:
+        files.remove_tree(top)
+
+
+def test_must_unlink_a_file_another_handle_holds_so_its_folder_can_go(directory: str) -> None:
+    assert folder_left_after_unlinking_past_a_handle(file_io, held_file(directory)) is False
+
+
+def test_must_unlink_a_file_whose_path_is_past_max_path(directory: str) -> None:
+    length, left = unlinked_past_max_path(file_io, directory)
+    assert (length > wintypes.MAX_PATH, left) == (True, False)
+
+
+def test_file_io_raises_file_not_found_replacing_a_missing_target_and_keeps_the_source() -> None:
+    file_reads.replacing_a_missing_target_raises_file_not_found_and_keeps_the_source(file_io, ROOT, LAYOUT)
+
+
+def test_file_io_raises_file_not_found_for_a_missing_file() -> None:
+    file_reads.a_missing_file_raises_file_not_found(file_io, ROOT, LAYOUT)
+
+
+def test_file_io_tells_a_file_from_a_folder() -> None:
+    file_reads.a_file_is_a_file_and_its_folder_a_folder(file_io, ROOT, LAYOUT)
+
+
+def test_file_io_lists_each_file_and_folder_once() -> None:
+    file_reads.a_listing_names_each_file_and_folder_once(file_io, ROOT, LAYOUT)
+
+
+def test_file_io_raises_file_not_found_listing_a_missing_folder() -> None:
+    file_reads.a_listing_of_a_missing_folder_raises_file_not_found(file_io, ROOT, LAYOUT)
+
+
+def test_file_io_walks_every_folder_with_its_files() -> None:
+    file_reads.a_walk_yields_every_folder_with_its_files(file_io, ROOT, LAYOUT)
+
+
+def test_file_io_skips_a_folder_removed_from_the_walk() -> None:
+    file_reads.a_folder_removed_from_the_yielded_list_is_not_walked(file_io, ROOT, LAYOUT)
+
+
+def test_file_io_reads_a_grown_file_from_a_byte_offset() -> None:
+    file_reads.a_grown_file_reads_from_a_byte_offset_to_its_end(file_io, ROOT, LAYOUT)
+
+
+def test_file_io_streams_lines_with_their_newlines() -> None:
+    file_reads.streamed_lines_keep_their_newlines(file_io, ROOT, LAYOUT)
+
+
+def test_file_io_reads_a_byte_order_mark_as_the_first_character() -> None:
+    file_reads.a_byte_order_mark_reads_as_the_first_character(file_io, ROOT, LAYOUT)
+
+
+def test_file_io_reads_crlf_lines_as_lf() -> None:
+    file_reads.crlf_lines_read_as_lf(file_io, ROOT, LAYOUT)
+
+
+def test_file_io_reads_a_forward_slash_path_as_the_same_file() -> None:
+    file_reads.a_forward_slash_path_names_the_same_file(file_io, ROOT, LAYOUT)
+
+
+def test_file_io_keeps_a_form_feed_and_a_line_separator_inside_their_line() -> None:
+    file_reads.a_form_feed_and_a_line_separator_stay_inside_their_line(file_io, ROOT, LAYOUT)
+
+
+def test_file_io_reads_byte_lines_keeping_crlf_and_ending_only_at_lf() -> None:
+    file_reads.byte_lines_keep_crlf_and_end_only_at_lf(file_io, ROOT, LAYOUT)
+
+
+def test_file_io_reads_an_opened_files_bytes_untranslated_from_an_offset() -> None:
+    file_reads.an_opened_file_reads_its_bytes_untranslated_from_an_offset(file_io, ROOT, LAYOUT)
+
+
+def test_file_io_reads_an_unheld_files_first_byte() -> None:
+    file_reads.an_unheld_file_reads_its_first_byte(file_io, ROOT, LAYOUT)
+
+
+@contextlib.contextmanager
+def byte_range_held(path: str) -> Iterator[None]:
+    with open(path, file_io.READ_BYTES) as handle:
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        try:
+            yield
+        finally:
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+def test_file_io_refuses_the_read_of_a_byte_another_handle_holds() -> None:
+    file_reads.a_held_first_byte_refuses_its_read(file_io, ROOT, LAYOUT, byte_range_held)

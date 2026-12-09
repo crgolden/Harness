@@ -1,0 +1,47 @@
+flowchart TD
+  S([Stop hook: last_assistant_message]) --> Q{Quarantined?}
+  Q -- yes --> EJ[eject:quarantined<br/>continue:false]
+  Q -- no --> SIG{Which signal does the message carry?}
+  SIG -- no assistant text --> A0[allow:no-assistant-text]
+  SIG -- the operator's own grant --> A1[allow:operator-grant]
+  SIG -- NEEDED: line --> ASK
+  SIG -- closing question --> ASK
+  SIG -- REFUSING: --> REF{Quotes four words of an<br/>operator message?}
+  REF -- no, or the check cannot judge --> B1[block:refusal-unquoted]
+  REF -- yes --> VETO
+  SIG -- DONE: + VERIFIED: + a tool call --> WP{Declaration closed and<br/>acceptance checks pass?}
+  WP -- no --> B2[block:done-open / done-unaccepted]
+  WP -- yes --> VETO
+  SIG -- QUEUED: on another session's live work or the held slot --> VETO
+  SIG -- WAITING: on this session's own running work --> VETO
+  SIG -- IDLE: from the master, its wake task scheduled --> VETO
+  SIG -- none of these --> B3[block: nothing earns a stop<br/>names the next open item]
+  ASK{Parked on the page, not a repeat,<br/>names the open item?}
+  ASK -- repeated before the operator wrote --> B4[block:repeat-question]
+  ASK -- an open item it does not name --> B5[block:open-item]
+  ASK -- not parked --> B6[block:unparked-question / unparked-needed]
+  ASK -- asks to commit without the message,<br/>to land a peer's change, or says not on origin with no fetch --> B7[block:commit-ask / peer-landing / stale-landing]
+  ASK -- yes --> VETO
+  VETO{Vetoes, in order} -- workspace missing --> V0[block:workspace-missing]
+  VETO -- a peer's reply owed --> V1[block:peer-owed]
+  VETO -- a green dirty repo with no parked message --> V2[block:unparked-commit]
+  VETO -- a merged branch still present --> V3[block:merged-branch]
+  VETO -- a finished gate the gate queue's head was not told of --> V4[block:unreported-gate]
+  VETO -- DONE: does not restate the goal --> V5[block:goal]
+  VETO -- a green or ready claim the record denies --> V6[block:gate-claim]
+  VETO -- DONE: with dirty files and no or a stale commit block --> V7[block:commitblock / stale]
+  VETO -- a SessionStart context and no parking-lot page --> V8[block:no-page]
+  VETO -- DONE: past an unparked SessionStart decision --> V9[block:unparked-start-decision]
+  VETO -- none --> ALLOW[allow: the stop is earned]
+  ALLOW --> G{/goal active?}
+  G -- no --> END([Turn ends])
+  G -- yes, a wait signal --> END2([continue:false: turn ends over /goal])
+  G -- yes, DONE: --> E{/goal evaluator: met?}
+  E -- yes --> END
+  E -- no --> CONT[Turn continues]
+  B1 & B2 & B3 & B4 & B5 & B6 & B7 & V0 & V1 & V2 & V3 & V4 & V5 & V6 & V7 & V8 & V9 --> FIL
+  FIL{Fourth refusal in a row<br/>with no working tool call between?} -- yes --> FILL([eject:filler-streak<br/>continue:false, the reason shown])
+  FIL -- no --> CONT
+  CONT --> CAP{Nine consecutive blocks?}
+  CAP -- yes --> OVER([Claude Code overrides and ends the turn])
+  CAP -- no --> S

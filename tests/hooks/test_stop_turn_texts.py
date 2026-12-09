@@ -1,0 +1,63 @@
+from datetime import UTC, datetime, timedelta
+
+from harness.hooks import parking_lot_fields, question_mentions
+from harness.hooks import stop_check as gate
+from harness.shared import plain_words, text_lines
+from harness.testing import generated
+from tests.words import line, word
+
+
+def short_id() -> str:
+    return parking_lot_fields.QUESTION_LETTER + str(generated.number())
+
+
+def doc_id(short: str) -> str:
+    return short + parking_lot_fields.ID_JOIN + word()
+
+
+def moment(offset: timedelta = timedelta()) -> str:
+    return (ANSWERED_AT + offset).isoformat()
+
+
+def later() -> timedelta:
+    return timedelta(seconds=generated.number())
+
+
+def open_claim(short: str) -> str:
+    return line(word(), short, generated.one_of(question_mentions.OPEN_CLAIM_PHRASES))
+
+
+def fenced(text: str) -> str:
+    return plain_words.FENCE + text_lines.LINE_END + text + text_lines.LINE_END + plain_words.FENCE
+
+
+ANSWERED_AT = datetime.fromtimestamp(generated.number(), UTC)
+
+
+def test_must_charge_a_mid_turn_line_calling_a_question_open_after_its_answer() -> None:
+    short = short_id()
+    found = gate.earlier_open_claims([(moment(later()), open_claim(short))], {doc_id(short): moment()})
+    assert [claim[0] for claim in found] == [short]
+
+
+def test_control_a_mid_turn_line_written_before_the_answer_is_not_charged() -> None:
+    short = short_id()
+    assert gate.earlier_open_claims([(moment(-later()), open_claim(short))], {doc_id(short): moment()}) == []
+
+
+def test_control_a_mid_turn_line_with_no_readable_time_is_not_charged() -> None:
+    short = short_id()
+    assert gate.earlier_open_claims([(word(), open_claim(short))], {doc_id(short): moment()}) == []
+
+
+def test_must_read_a_final_message_reporting_the_question_answered_as_the_correction() -> None:
+    short = short_id()
+    assert gate.corrected_ids(line(word(), short, parking_lot_fields.ANSWERED)) == {short}
+
+
+def test_control_a_final_message_calling_it_open_again_corrects_nothing() -> None:
+    assert gate.corrected_ids(open_claim(short_id())) == set()
+
+
+def test_control_a_correction_inside_a_fence_corrects_nothing() -> None:
+    assert gate.corrected_ids(fenced(line(word(), short_id(), parking_lot_fields.ANSWERED))) == set()

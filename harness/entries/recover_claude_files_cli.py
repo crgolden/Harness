@@ -1,0 +1,20 @@
+import os
+import sys
+from datetime import datetime
+
+from harness.adapters import console_io, file_io
+from harness.entries import live_paths
+from harness.shared import env_names, session_home, text_lines
+from harness.shared import recover_claude_files as recovery
+
+
+def main(arguments: list[str]) -> int:
+    profile = os.environ.get(env_names.USERPROFILE) or os.path.expanduser("~")
+    places = recovery.Places(profile, session_home.workspace_root(os.environ), live_paths.roots())
+    code, paragraphs = recovery.run(arguments, places, file_io, datetime.now().astimezone())
+    console_io.write_out(recovery.PARAGRAPH_BREAK.join(paragraphs) + text_lines.LINE_END)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

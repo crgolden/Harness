@@ -1,0 +1,117 @@
+from typing import Any
+
+from harness.hooks import stop_check as gate
+from harness.shared import claude_code_protocol
+from harness.testing import generated
+from tests.fakes import bound, fake_adapters
+from tests.hooks.stop_bench import FakeCadence, Raising, Recorder
+from tests.words import folder, line, word
+
+
+class Bench:
+    def __init__(self) -> None:
+        self.transcript = folder(word(), generated.session_id() + claude_code_protocol.TRANSCRIPT_SUFFIX)
+        self.cadence: Any = FakeCadence()
+        self.declared: Any = Recorder(None)
+        self.cache: dict[Any, Any] = {}
+        self.caches = Recorder(self.cache)
+        self.closure: Any = Recorder(None)
+        self.root = Recorder(folder(word()))
+        self.errors: list[BaseException] = []
+
+    @property
+    def completion(self) -> gate.Completion:
+        return gate.Completion(
+            cadence_module=lambda: self.cadence,
+            declaration_problem=self.declared,
+            decision_cache=self.caches,
+            done_problem=self.closure,
+            workspace_root=self.root,
+            record=self.errors.append,
+        )
+
+    def problem(self, workspace: str | None = None) -> str | None:
+        return gate.completion_work_product_problem(self.transcript, workspace, completion=self.completion)
+
+
+def test_must_build_the_live_bundle_from_the_module_readers() -> None:
+    adapters = fake_adapters()
+    reads = gate.process_completion(adapters)
+    loader, declared = reads.cadence_module, reads.declaration_problem
+    assert (
+        bound(loader),
+        bound(declared),
+        reads.decision_cache,
+    ) == (
+        (gate.cadence_module, dict(adapters=adapters)),
+        (gate.declaration_problem, dict(stamp=adapters)),
+        gate.decision_cache,
+    )
+
+
+def test_control_no_transcript_owes_nothing_and_reads_nothing() -> None:
+    bench = Bench()
+    found = gate.completion_work_product_problem(None, completion=bench.completion)
+    assert (found, bench.declared.asked) == (None, False)
+
+
+def test_control_no_cadence_hook_owes_nothing() -> None:
+    bench = Bench()
+    bench.cadence = None
+    assert (bench.problem(), bench.declared.asked) == (None, False)
+
+
+def test_must_name_the_repo_and_the_declaration_problem() -> None:
+    bench = Bench()
+    repo, reason = generated.repo_name(), line(word(), word())
+    bench.declared.answer = (repo, reason)
+    assert bench.problem() == gate.DECLARATION_PROBLEM_LINE.format(repo=repo, problem=reason)
+
+
+def test_must_judge_no_closure_beside_a_declaration_problem() -> None:
+    bench = Bench()
+    bench.declared.answer = (generated.repo_name(), word())
+    bench.problem()
+    assert bench.closure.asked is False
+
+
+def test_must_hand_the_declaration_check_the_cadence_transcript_and_named_workspace() -> None:
+    bench, workspace = Bench(), folder(word())
+    bench.problem(workspace)
+    assert bench.declared.args == (bench.cadence, bench.transcript, workspace)
+
+
+def test_must_judge_the_workspace_root_when_none_is_named() -> None:
+    bench = Bench()
+    bench.problem()
+    assert bench.declared.args[-1] == bench.root.answer
+
+
+def test_must_lead_the_closure_problem_with_its_mark() -> None:
+    bench = Bench()
+    bench.closure.answer = line(word(), word())
+    assert bench.problem() == gate.CLOSURE_PROBLEM_LEAD + bench.closure.answer
+
+
+def test_must_hand_the_closure_the_cadence_transcript_workspace_and_git_cache() -> None:
+    bench, workspace = Bench(), folder(word())
+    bench.problem(workspace)
+    assert (bench.closure.args, bench.closure.handed) == ((bench.cadence, bench.transcript, workspace), (bench.cache,))
+
+
+def test_must_take_the_decision_s_git_cache() -> None:
+    bench = Bench()
+    bench.problem()
+    assert bench.caches.args == (gate.GIT_STATE,)
+
+
+def test_control_a_closed_work_product_owes_nothing() -> None:
+    bench = Bench()
+    assert bench.problem() is None
+
+
+def test_must_record_a_check_that_raised_and_owe_nothing() -> None:
+    bench, raising = Bench(), Raising()
+    bench.closure = raising
+    found = bench.problem()
+    assert (found, str(bench.errors[0])) == (None, raising.message)

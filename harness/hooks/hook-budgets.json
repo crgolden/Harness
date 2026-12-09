@@ -1,0 +1,8 @@
+{
+  "p95Ms": {
+    "PreToolUse": 1500,
+    "PostToolUse": 500,
+    "Stop": 5000,
+    "SessionStart": 5000
+  }
+}

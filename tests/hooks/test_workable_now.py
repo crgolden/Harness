@@ -1,0 +1,202 @@
+import json
+import os
+from collections.abc import Sequence
+from typing import Any
+
+from harness.hooks import stop_check, turn_origin, workable_now
+from harness.testing import generated
+from tests.fakes import FakeFiles, RefusingFolders, bound, fake_adapters
+
+
+class Place:
+    def __init__(self, files: FakeFiles | None = None) -> None:
+        self.item: str | None = None
+        self.expired: str | None = None
+        self.owed_lines: list[str] = []
+        self.master = False
+        self.held = False
+        self.total = generated.number()
+        self.files = files or FakeFiles()
+        self.asked: list[Any] = []
+        self.transcript = os.path.join(self.files.temp, generated.lowercase_token())
+        self.session = generated.session_id()
+        self.root = os.path.join(self.files.temp, generated.lowercase_token())
+
+    def workable(self) -> workable_now.Workable:
+        return workable_now.Workable(
+            item_or_holds=self.item_or_holds,
+            owed=self.owed,
+            is_master=self.is_master,
+            holds_writes=self.holds_writes,
+            work_total=self.work_total,
+            files=self.files,
+        )
+
+    def item_or_holds(self, path: str | None) -> tuple[str | None, str | None, Any]:
+        self.asked.append(path)
+        return self.item, self.expired, []
+
+    def owed(self, session: str) -> list[str]:
+        self.asked.append(session)
+        return list(self.owed_lines)
+
+    def is_master(self) -> bool:
+        return self.master
+
+    def holds_writes(self, path: str | None) -> bool:
+        return self.held
+
+    def work_total(self, path: str | None) -> int:
+        self.asked.append(path)
+        return self.total
+
+    def found(self) -> Sequence[str]:
+        return workable_now.workable(self.transcript, self.session, place=self.workable())
+
+    def remember(self, items: list[str], work: int, marker: str | None = None) -> None:
+        workable_now.remember(self.root, self.session, items, work, marker, files=self.files)
+
+    def repeats(self, items: list[str], work: int, marker: str | None = None) -> bool:
+        return workable_now.repeats(self.root, self.session, items, work, marker, files=self.files)
+
+
+def card_and_red(place: Place) -> tuple[str, str]:
+    card = generated.text() + workable_now.PAGE_WRITE + generated.text()
+    red = generated.text()
+    place.owed_lines = [card, red]
+    return workable_now.OWED_LEAD.format(line=card), workable_now.OWED_LEAD.format(line=red)
+
+
+def test_must_list_the_item_the_wait_and_each_owed_action_in_that_order() -> None:
+    place = Place()
+    place.item, place.expired, place.owed_lines = generated.text(), generated.text(), [generated.text()]
+    assert place.found() == [
+        workable_now.ITEM_LEAD.format(item=place.item),
+        workable_now.EXPIRED_LEAD.format(wait=place.expired),
+        workable_now.OWED_LEAD.format(line=place.owed_lines[0]),
+    ]
+
+
+def test_control_nothing_open_and_nothing_owed_is_nothing_workable() -> None:
+    assert Place().found() == []
+
+
+def test_must_ask_the_item_measure_for_the_transcript_and_the_owed_actions_for_the_session() -> None:
+    place = Place()
+    place.found()
+    assert place.asked == [place.transcript, place.session]
+
+
+def test_must_hold_back_a_card_write_the_master_cannot_make_in_a_turn_the_operator_did_not_type() -> None:
+    place = Place()
+    place.master, place.held = True, True
+    _card, red = card_and_red(place)
+    assert place.found() == [red]
+
+
+def test_control_the_master_in_a_typed_turn_is_still_sent_to_the_card_write() -> None:
+    place = Place()
+    place.master = True
+    card, red = card_and_red(place)
+    assert place.found() == [card, red]
+
+
+def test_control_a_session_not_the_master_is_still_sent_to_the_card_write() -> None:
+    place = Place()
+    place.held = True
+    card, red = card_and_red(place)
+    assert place.found() == [card, red]
+
+
+def test_must_count_the_work_the_held_records_total() -> None:
+    place = Place()
+    assert workable_now.work_count(place.transcript, place=place.workable()) == place.total
+    assert place.asked == [place.transcript]
+
+
+def test_must_build_the_live_workable_over_the_handed_adapters() -> None:
+    adapters = fake_adapters()
+    live = workable_now.process_workable(adapters)
+    measure = live.item_or_holds
+    assert (*bound(measure), live.files) == (
+        stop_check.workable_item_or_holds,
+        dict(items=adapters),
+        adapters.files,
+    )
+
+
+def test_must_read_the_turns_page_writes_through_the_handed_adapters() -> None:
+    adapters = fake_adapters()
+    held = workable_now.process_workable(adapters).holds_writes
+    assert bound(held) == (turn_origin.holds_writes, dict(turns=adapters))
+
+
+def test_must_read_the_same_list_and_count_in_any_order_as_a_repeat() -> None:
+    place, items = Place(), [generated.text(), generated.text()]
+    place.remember(items, place.total)
+    assert place.repeats(list(reversed(items)), place.total) is True
+
+
+def test_must_read_the_same_list_under_the_same_operator_message_as_a_repeat() -> None:
+    place, items, marker = Place(), [generated.text()], generated.text()
+    place.remember(items, place.total, marker)
+    assert place.repeats(items, place.total, marker) is True
+
+
+def test_control_a_changed_list_is_no_repeat() -> None:
+    place = Place()
+    place.remember([generated.text()], place.total)
+    assert place.repeats([generated.text()], place.total) is False
+
+
+def test_control_a_working_call_since_is_no_repeat() -> None:
+    place, items = Place(), [generated.text()]
+    place.remember(items, place.total)
+    assert place.repeats(items, place.total + 1) is False
+
+
+def test_control_an_operator_message_between_two_stops_is_no_repeat() -> None:
+    place, items = Place(), [generated.text()]
+    place.remember(items, place.total, generated.text())
+    assert place.repeats(items, place.total, generated.text()) is False
+
+
+def test_control_no_state_is_no_repeat() -> None:
+    place = Place()
+    assert place.repeats([generated.text()], place.total) is False
+
+
+def test_control_a_state_that_is_no_json_is_no_repeat() -> None:
+    place, items = Place(), [generated.text()]
+    place.files.write_text(workable_now.state_path(place.root, place.session), generated.text())
+    assert place.repeats(items, place.total) is False
+
+
+def test_must_write_the_state_under_the_sessions_name() -> None:
+    place, items, marker = Place(), [generated.text()], generated.text()
+    place.remember(items, place.total, marker)
+    written = place.files.read_text(workable_now.state_path(place.root, place.session))
+    assert json.loads(written) == workable_now.state_of(items, place.total, marker)
+
+
+def test_must_name_the_state_file_for_the_session() -> None:
+    place = Place()
+    expected = os.path.join(place.root, place.session + workable_now.WORKABLE_SUFFIX)
+    assert workable_now.state_path(place.root, place.session) == expected
+
+
+def test_control_a_state_that_cannot_be_written_is_left_unwritten() -> None:
+    place = Place(RefusingFolders())
+    place.remember([generated.text()], place.total)
+    assert place.files.file_paths() == set()
+
+
+def test_must_list_every_item_in_order() -> None:
+    items = [generated.text(), generated.text()]
+    assert workable_now.listing(items) == workable_now.LISTING.format(items=workable_now.ITEM_JOIN.join(items))
+
+
+def test_must_name_every_item_in_the_repeat_reason() -> None:
+    items = [generated.text(), generated.text()]
+    expected = workable_now.REPEAT_REASON.format(items=workable_now.ITEM_JOIN.join(items))
+    assert workable_now.repeat_reason(items) == expected

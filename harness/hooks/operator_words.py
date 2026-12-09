@@ -1,0 +1,294 @@
+import json
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+from harness.hooks.mid_turn import ABSORBED_NEEDLES, MID_TURN_NEEDLES, absorbed_text, surfaced_texts
+from harness.shared import claude_code_protocol as protocol
+from harness.shared import json_fields
+from harness.shared.adapter_set import Adapters, built
+
+OPERATOR_NEEDLES = (json.dumps(protocol.HUMAN).encode(),)
+GOAL_NEEDLES = (json.dumps(protocol.GOAL_STATUS).encode(),)
+REJECTION_NEEDLES = (protocol.REJECTION_SAID.encode(),)
+JSON_OPEN = "{"
+ANSWER_NEEDLES = (
+    (
+        json.dumps(protocol.TOOL_USE_RESULT)
+        + protocol.RECORD_KEY_SEPARATOR
+        + JSON_OPEN
+        + json.dumps(protocol.QUESTION_PROMPTS)
+    ).encode(),
+)
+LAST_PROMPT_NEEDLES = (json.dumps(protocol.LAST_PROMPT_RECORD).encode(),)
+AUTO_CONTINUATION_NEEDLES = (json.dumps(protocol.AUTO_CONTINUATION).encode(),)
+REJECTION_PREFIX = "Error: The user doesn't want to proceed with this tool use."
+REJECTION_NOTE = "\n\nNote: The user's next message"
+COMMAND_LEADS = ("/", "<")
+WORD_JOIN = " "
+FOLD_KIND = "operator words"
+HUMAN = "human"
+REJECTION = "rejection"
+GOAL = "goal"
+HARNESS = "harness"
+ABSORBED = "absorbed"
+SURFACED = "surfaced"
+
+type Timed = list[tuple[float | None, str]]
+type Scan = tuple[Timed, Timed, Timed]
+type Folded = dict[str, list[Any]]
+type Step = Callable[[Folded, bytes, int], Folded]
+
+OPERATOR_TEXT_SCANS: dict[tuple[str, int, int], Scan] = {}
+
+
+@dataclass(frozen=True)
+class Words:
+    stamp: Callable[[str], tuple[int, int] | None]
+    chain: Callable[[str | None], list[str]]
+    fold: Callable[[str, str, Callable[[], Folded], Step, list[bytes]], Folded]
+    candidates: Callable[[str | None, Iterable[bytes | tuple[bytes, ...]]], list[dict[str, Any]]]
+    answers: Callable[[str | None], list[tuple[str, Any]]]
+    scans: dict[tuple[str, int, int], Scan] = field(default_factory=dict)
+
+
+def process_words(adapters: Adapters) -> Words:
+    def chain(transcript: str | None) -> list[str]:
+        from harness.hooks import transcript_index
+
+        return transcript_index.chain(transcript)
+
+    def fold(transcript: str, kind: str, initial: Callable[[], Folded], step: Step, needles: list[bytes]) -> Folded:
+        from harness.hooks import transcript_fold, transcript_index
+
+        digest = transcript_fold.reader_digest(*FOLD_CODE)
+        groups = transcript_index.as_groups(needles)
+        folded: Folded = transcript_fold.fold_lines(
+            transcript, kind, initial, step, digest, folds=adapters, groups=groups
+        )
+        return folded
+
+    def candidates(transcript: str | None, needles: Iterable[bytes | tuple[bytes, ...]]) -> list[dict[str, Any]]:
+        from harness.hooks import transcript_index
+
+        return transcript_index.candidate_records(transcript, needles, indexes=adapters)
+
+    def answers(transcript: str | None) -> list[tuple[str, Any]]:
+        from harness.hooks import artifact_check
+
+        return artifact_check.page_answers(transcript, adapters)
+
+    return Words(
+        stamp=adapters.files.stamp,
+        chain=chain,
+        fold=fold,
+        candidates=candidates,
+        answers=answers,
+        scans=OPERATOR_TEXT_SCANS,
+    )
+
+
+def transcript_records(
+    transcript: str | None, needles: Iterable[bytes | tuple[bytes, ...]], *, words: Words | Adapters
+) -> list[dict[str, Any]]:
+    return built(words, process_words).candidates(transcript, needles)
+
+
+def parse_timestamp(value: object) -> float | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return datetime.fromisoformat(value).timestamp()
+    except ValueError:
+        return None
+
+
+def record_time(record: dict[str, Any]) -> float | None:
+    return parse_timestamp(record.get(protocol.TIMESTAMP))
+
+
+def operator_texts(
+    transcript_path: str | None,
+    since: float | None = None,
+    goals: bool = True,
+    until: float | None = None,
+    *,
+    words: Words | Adapters,
+) -> list[str]:
+    def within(at: float | None) -> bool:
+        if since is not None and (at or 0) <= since:
+            return False
+        return until is None or (at is not None and at <= until)
+
+    said, pinned, answered = timed_operator_texts(transcript_path, words=words)
+    texts = [text for at, text in said if within(at)]
+    if goals:
+        for at, condition in pinned:
+            if within(at) and condition not in texts:
+                texts.append(condition)
+    texts += [answer for at, answer in answered if within(at)]
+    return texts
+
+
+def timed_operator_texts(transcript_path: str | None, *, words: Words | Adapters) -> Scan:
+    words = built(words, process_words)
+    key: tuple[str, int, int] | None = None
+    if transcript_path is not None:
+        stamp = words.stamp(transcript_path)
+        key = (transcript_path, *stamp) if stamp is not None else None
+    if key is not None and key in words.scans:
+        return words.scans[key]
+    folds = [operator_fold(transcript, words=words) for transcript in words.chain(transcript_path)]
+    said: Timed = [(at, text) for folded in folds for at, text in folded[HUMAN]]
+    said += [(at, text) for folded in folds for at, text in folded[REJECTION]]
+    said += mid_turn_texts(
+        [(at, text) for folded in folds for at, text in folded[ABSORBED]],
+        [text for folded in folds for text in folded[SURFACED]],
+        [text for _, text in said],
+    )
+    pinned: Timed = [(at, text) for folded in folds for at, text in folded[GOAL]]
+    harness = [text for folded in folds for text in folded[HARNESS]]
+    known = [text for _, text in said + pinned] + harness
+    said += [
+        (None, prompt)
+        for prompt in prompt_only_texts([text for folded in folds for text in folded[protocol.PROMPT]], known)
+    ]
+    answered = [(parse_timestamp(answered_at), answer) for answered_at, answer in words.answers(transcript_path)]
+    scan = (said, pinned, answered)
+    if key is not None:
+        words.scans[key] = scan
+    return scan
+
+
+def empty_fold() -> Folded:
+    return {name: [] for name, *_ in READERS}
+
+
+def fold_step(state: Folded, line: bytes, _offset: int) -> Folded:
+    matched = [reader for reader in READERS if any(needle in line for needle in reader[1])]
+    record = line_record(line) if matched else None
+    if record is not None:
+        for name, _needles, read, timed in matched:
+            fold_read(state[name], read(record), record_time(record) if timed else None, timed)
+    return state
+
+
+def operator_fold(transcript: str, *, words: Words | Adapters) -> Folded:
+    needles = [needle for _name, needles, *_ in READERS for needle in needles]
+    return built(words, process_words).fold(transcript, FOLD_KIND, empty_fold, fold_step, needles)
+
+
+def line_record(line: bytes) -> dict[str, Any] | None:
+    try:
+        record = json.loads(line.decode(errors="replace"))
+    except ValueError:
+        return None
+    return record if isinstance(record, dict) else None
+
+
+def fold_read(held: list[Any], read: object, at: float | None, timed: bool) -> None:
+    if isinstance(read, list):
+        held.extend(read)
+    elif read is not None:
+        held.append([at, read] if timed else read)
+
+
+def origin_kind(record: dict[str, Any]) -> object:
+    attachment = json_fields.mapping(record, protocol.ATTACHMENT)
+    origin = record.get(protocol.ORIGIN) or attachment.get(protocol.ORIGIN)
+    return origin.get(protocol.ORIGIN_KIND) if isinstance(origin, dict) else None
+
+
+def human_text(record: dict[str, Any]) -> str | None:
+    if origin_kind(record) != protocol.HUMAN:
+        return None
+    content = json_fields.mapping(record, protocol.MESSAGE).get(protocol.CONTENT)
+    if record.get(protocol.TYPE) == protocol.USER and isinstance(content, str):
+        return content
+    attachment = json_fields.mapping(record, protocol.ATTACHMENT)
+    prompt = attachment.get(protocol.PROMPT)
+    if attachment.get(protocol.TYPE) == protocol.QUEUED_COMMAND and isinstance(prompt, str):
+        return prompt
+    return None
+
+
+def mid_turn_texts(absorbed: Timed, surfaced: Iterable[str], known: Iterable[str]) -> Timed:
+    shown, seen = set(surfaced), set(known)
+    return [(at, text) for at, text in absorbed if text in shown and text not in seen]
+
+
+def rejection_text(record: dict[str, Any]) -> str | None:
+    result = record.get(protocol.TOOL_USE_RESULT) if record.get(protocol.TYPE) == protocol.USER else None
+    if not isinstance(result, str) or not result.startswith(REJECTION_PREFIX) or protocol.REJECTION_SAID not in result:
+        return None
+    text = result.split(protocol.REJECTION_SAID, 1)[1].split(REJECTION_NOTE, 1)[0].strip()
+    return text or None
+
+
+def answer_texts(record: dict[str, Any]) -> list[str]:
+    result = record.get(protocol.TOOL_USE_RESULT) if record.get(protocol.TYPE) == protocol.USER else None
+    if not isinstance(result, dict) or not isinstance(result.get(protocol.QUESTION_PROMPTS), list):
+        return []
+    answers = result.get(protocol.QUESTION_ANSWERS)
+    if not isinstance(answers, dict):
+        return []
+    return [text for text in answers.values() if isinstance(text, str) and text.strip()]
+
+
+def last_prompt_text(record: dict[str, Any]) -> str | None:
+    prompt = record.get(protocol.LAST_PROMPT) if record.get(protocol.TYPE) == protocol.LAST_PROMPT_RECORD else None
+    if not isinstance(prompt, str):
+        return None
+    return WORD_JOIN.join(prompt.split()).removesuffix(protocol.LAST_PROMPT_ELLIPSIS).rstrip() or None
+
+
+def auto_continuation_text(record: dict[str, Any]) -> str | None:
+    if origin_kind(record) != protocol.AUTO_CONTINUATION:
+        return None
+    prompt = json_fields.mapping(record, protocol.ATTACHMENT).get(protocol.PROMPT)
+    return prompt if isinstance(prompt, str) else None
+
+
+def prompt_only_texts(prompts: Iterable[str | None], known: Iterable[str]) -> list[str]:
+    folded = [WORD_JOIN.join(text.split()) for text in known]
+    kept: list[str] = []
+    for prompt in prompts:
+        if (
+            not prompt
+            or prompt.startswith(COMMAND_LEADS)
+            or prompt in kept
+            or any(text.startswith(prompt) for text in folded)
+        ):
+            continue
+        kept.append(prompt)
+    return kept
+
+
+def pinned_condition(record: dict[str, Any]) -> str | None:
+    attachment = json_fields.mapping(record, protocol.ATTACHMENT)
+    if attachment.get(protocol.TYPE) != protocol.GOAL_STATUS or not attachment.get(protocol.GOAL_SENTINEL):
+        return None
+    condition = attachment.get(protocol.GOAL_CONDITION)
+    return condition if isinstance(condition, str) and condition.strip() else None
+
+
+type Reader = tuple[str, tuple[bytes, ...], Callable[[dict[str, Any]], Any], bool]
+
+READERS: tuple[Reader, ...] = (
+    (HUMAN, OPERATOR_NEEDLES, human_text, True),
+    (REJECTION, REJECTION_NEEDLES, rejection_text, True),
+    (GOAL, GOAL_NEEDLES, pinned_condition, True),
+    (HARNESS, AUTO_CONTINUATION_NEEDLES, auto_continuation_text, False),
+    (protocol.PROMPT, LAST_PROMPT_NEEDLES, last_prompt_text, False),
+    (ABSORBED, ABSORBED_NEEDLES, absorbed_text, True),
+    (SURFACED, MID_TURN_NEEDLES, surfaced_texts, False),
+)
+FOLD_CODE: tuple[Callable[..., Any], ...] = (
+    fold_step,
+    fold_read,
+    line_record,
+    record_time,
+    origin_kind,
+    *(read for _, _, read, _ in READERS),
+)

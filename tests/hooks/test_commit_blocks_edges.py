@@ -1,0 +1,509 @@
+import json
+import os
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+
+import pytest
+
+from harness.hooks import commit_blocks
+from harness.shared import plain_words, session_home, text_lines, workspace_names
+from harness.testing import generated
+from tests.fakes import FakeFiles, FakeGit, exactly
+from tests.words import drive, status_code
+
+LF = b"\n"
+SPACE = " "
+FAILED = 1
+
+
+def porcelain(*paths: str) -> str:
+    return "".join(status_code() + path + text_lines.LINE_END for path in paths)
+
+
+@pytest.fixture
+def recorded() -> list[BaseException]:
+    return []
+
+
+def token() -> str:
+    return generated.lowercase_token()
+
+
+def drive_folder() -> str:
+    return os.path.join(drive(), token())
+
+
+def content() -> bytes:
+    return token().encode() + LF
+
+
+@dataclass(frozen=True)
+class ByteAnswer:
+    returncode: int | None
+    stdout: bytes
+    stderr: str
+
+
+class Git(FakeGit):
+    def __init__(
+        self,
+        answer: tuple[int | None, str | None] = (0, porcelain()),
+        batch: tuple[int | None, bytes] = (0, b""),
+        tracked: Sequence[str] | None = None,
+    ) -> None:
+        listing = (0, "".join(name + commit_blocks.PATH_SEPARATOR for name in tracked or []))
+
+        def answering(checkout: str | None, arguments: tuple[str, ...]) -> tuple[int | None, str | None]:
+            return listing if tracked is not None and arguments == commit_blocks.LS_FILES else answer
+
+        super().__init__(answering)
+        self.batch = batch
+        self.stderr = generated.text()
+        self.batches: list[tuple[str, list[str], bytes]] = []
+
+    def git_bytes(self, checkout: str, arguments: Sequence[str], input_bytes: bytes) -> ByteAnswer:
+        self.batches.append((checkout, list(arguments), input_bytes))
+        return ByteAnswer(self.batch[0], self.batch[1], self.stderr)
+
+
+def batch_line(name: str, held: bytes | None) -> bytes:
+    if held is None:
+        return SPACE.join((name, token())).encode() + LF
+    return SPACE.join((token(), commit_blocks.BLOB.decode(), str(len(held)))).encode() + LF + held + LF
+
+
+def batch_output(objects: Mapping[str, bytes | None]) -> bytes:
+    return b"".join(batch_line(name, held) for name, held in objects.items())
+
+
+def raw_line(blob: str) -> str:
+    return ":" + " ".join([token(), token(), token(), blob, token()]) + "\n"
+
+
+class RefusingChecks(FakeFiles):
+    def is_dir(self, path: str) -> bool:
+        raise OSError(path)
+
+
+class RefusingWrites(FakeFiles):
+    def write_text(self, path: str, text: str) -> None:
+        raise FileNotFoundError(path)
+
+
+class CountingWrites(FakeFiles):
+    def __init__(self) -> None:
+        super().__init__()
+        self.writes = 0
+
+    def write_text(self, path: str, text: str) -> None:
+        self.writes += 1
+        super().write_text(path, text)
+
+
+class Workspace:
+    def __init__(self, files: FakeFiles | None = None) -> None:
+        self.files = files or FakeFiles()
+        self.root, self.repo = drive_folder(), generated.repo_name()
+        self.files.make_dirs(os.path.join(self.root, self.repo, session_home.DOT_GIT))
+
+
+def test_must_place_a_file_inside_a_workspace_repo_by_its_forward_slash_path() -> None:
+    workspace = Workspace()
+    folder, leaf = token(), generated.file_name(workspace_names.PYTHON_SUFFIX)
+    path = os.path.join(workspace.root, workspace.repo, folder, leaf)
+    assert commit_blocks.repo_relative(
+        path, workspace.root, files=workspace.files, record=list[BaseException]().append
+    ) == (
+        workspace.repo,
+        folder + "/" + leaf,
+    )
+
+
+def test_control_a_file_directly_in_the_workspace_is_in_no_repo() -> None:
+    workspace = Workspace()
+    assert (
+        commit_blocks.repo_relative(
+            os.path.join(workspace.root, token()),
+            workspace.root,
+            files=workspace.files,
+            record=list[BaseException]().append,
+        )
+        is None
+    )
+
+
+def test_control_a_folder_without_git_is_no_repo() -> None:
+    workspace = Workspace()
+    path = os.path.join(workspace.root, token(), token())
+    assert (
+        commit_blocks.repo_relative(path, workspace.root, files=workspace.files, record=list[BaseException]().append)
+        is None
+    )
+
+
+def test_control_a_file_outside_the_workspace_is_in_no_repo() -> None:
+    workspace = Workspace()
+    path = os.path.join(drive_folder(), workspace.repo, token())
+    assert (
+        commit_blocks.repo_relative(path, workspace.root, files=workspace.files, record=list[BaseException]().append)
+        is None
+    )
+
+
+def test_must_record_and_place_nothing_when_the_repo_check_fails(recorded: list[BaseException]) -> None:
+    workspace = Workspace(RefusingChecks())
+    path = os.path.join(workspace.root, workspace.repo, token())
+    assert commit_blocks.repo_relative(path, workspace.root, files=workspace.files, record=recorded.append) is None
+    assert [type(error) for error in recorded] == [OSError]
+
+
+def test_must_read_a_renamed_and_a_quoted_porcelain_path() -> None:
+    old, new, odd = token(), token(), token()
+    spaced = odd + SPACE + odd
+    renamed = status_code() + old + commit_blocks.RENAME_ARROW + new
+    quoted = status_code() + commit_blocks.PATH_QUOTE + spaced + commit_blocks.PATH_QUOTE
+    output = text_lines.LINE_END.join((renamed, quoted)) + text_lines.LINE_END
+    assert commit_blocks.porcelain_paths(output) == [new, spaced]
+
+
+def test_control_a_short_or_empty_porcelain_line_names_nothing() -> None:
+    short = generated.uppercase_token(commit_blocks.PATH_START - 1)
+    edges_only = status_code() + commit_blocks.SLASH
+    assert commit_blocks.porcelain_paths(text_lines.LINE_END.join((short, edges_only)) + text_lines.LINE_END) == []
+
+
+def test_control_blank_repo_names_ask_git_nothing() -> None:
+    git = Git()
+    names = [generated.blank(), generated.blank()]
+    assert (
+        commit_blocks.dirty_paths(names, drive_folder(), git=git, record=list[BaseException]().append),
+        git.calls,
+    ) == ({}, [])
+
+
+def test_must_read_a_repos_dirty_paths_from_its_status_in_its_checkout() -> None:
+    workspace, leaf = drive_folder(), token()
+    repo = generated.repo_name()
+    git = Git((0, porcelain(leaf)))
+    assert commit_blocks.dirty_paths([repo], workspace, git=git, record=list[BaseException]().append) == {repo: [leaf]}
+    assert git.calls == [(os.path.join(workspace, repo), commit_blocks.STATUS)]
+
+
+def test_must_leave_out_a_repo_whose_git_status_fails() -> None:
+    assert (
+        commit_blocks.dirty_paths(
+            [generated.repo_name()], drive_folder(), git=Git((FAILED, token())), record=list[BaseException]().append
+        )
+        == {}
+    )
+
+
+def test_must_leave_out_and_record_a_repo_whose_git_cannot_start(recorded: list[BaseException]) -> None:
+    assert (
+        commit_blocks.dirty_paths(
+            [generated.repo_name()], drive_folder(), git=Git((None, None)), record=recorded.append
+        )
+        == {}
+    )
+    assert [type(error) for error in recorded] == [OSError]
+
+
+def test_must_union_this_turns_edited_paths_into_the_session_record() -> None:
+    files, root, safe_id = FakeFiles(), drive_folder(), generated.session_id()
+    repo, first, second = generated.repo_name(), token(), token()
+    commit_blocks.remember_edited_paths(
+        root, safe_id, {repo: {first}}, files=files, record=list[BaseException]().append
+    )
+    assert commit_blocks.remember_edited_paths(
+        root, safe_id, {repo: {second}}, files=files, record=list[BaseException]().append
+    ) == {repo: {first, second}}
+
+
+def test_must_keep_the_edited_paths_in_the_session_record_for_a_later_turn() -> None:
+    files, root, safe_id = FakeFiles(), drive_folder(), generated.session_id()
+    repo, leaf = generated.repo_name(), token()
+    commit_blocks.remember_edited_paths(root, safe_id, {repo: {leaf}}, files=files, record=list[BaseException]().append)
+    assert commit_blocks.remember_edited_paths(root, safe_id, {}, files=files, record=list[BaseException]().append) == {
+        repo: {leaf}
+    }
+
+
+def test_control_an_unchanged_edited_paths_record_is_not_written_again() -> None:
+    files, root, safe_id = CountingWrites(), drive_folder(), generated.session_id()
+    touched = {generated.repo_name(): {token()}}
+    commit_blocks.remember_edited_paths(root, safe_id, touched, files=files, record=list[BaseException]().append)
+    commit_blocks.remember_edited_paths(root, safe_id, touched, files=files, record=list[BaseException]().append)
+    assert files.writes == 1
+
+
+def test_must_read_an_edited_paths_record_that_does_not_parse_as_empty(recorded: list[BaseException]) -> None:
+    files, root, safe_id = FakeFiles(), drive_folder(), generated.session_id()
+    files.write_text(os.path.join(root, safe_id + commit_blocks.REPOS_SUFFIX), "{" + token())
+    repo, leaf = generated.repo_name(), token()
+    assert commit_blocks.remember_edited_paths(root, safe_id, {repo: {leaf}}, files=files, record=recorded.append) == {
+        repo: {leaf}
+    }
+    assert [type(error) for error in recorded] == [json.JSONDecodeError]
+
+
+def test_must_read_an_edited_paths_record_that_opens_with_a_byte_order_mark() -> None:
+    files, root, safe_id = FakeFiles(), drive_folder(), generated.session_id()
+    repo, kept = generated.repo_name(), token()
+    record = json.dumps({commit_blocks.REPOS: [repo], commit_blocks.PATHS: {repo: [kept]}})
+    files.write_text(os.path.join(root, safe_id + commit_blocks.REPOS_SUFFIX), plain_words.BYTE_ORDER_MARK + record)
+    assert commit_blocks.remember_edited_paths(root, safe_id, {}, files=files, record=list[BaseException]().append) == {
+        repo: {kept}
+    }
+
+
+def test_must_return_the_edited_paths_when_their_record_cannot_be_written(recorded: list[BaseException]) -> None:
+    repo, leaf = generated.repo_name(), token()
+    found = commit_blocks.remember_edited_paths(
+        drive_folder(), token(), {repo: {leaf}}, files=RefusingWrites(), record=recorded.append
+    )
+    assert (found, [type(error) for error in recorded]) == ({repo: {leaf}}, [FileNotFoundError])
+
+
+def test_must_keep_the_written_digests_in_the_session_record_for_a_later_turn() -> None:
+    files, root, safe_id = FakeFiles(), drive_folder(), generated.session_id()
+    repo, leaf, digest = generated.repo_name(), token(), token()
+    commit_blocks.remember_written_digests(
+        root, safe_id, {repo: {leaf: digest}}, files=files, record=list[BaseException]().append
+    )
+    assert commit_blocks.remember_written_digests(
+        root, safe_id, {}, files=files, record=list[BaseException]().append
+    ) == {repo: {leaf: digest}}
+
+
+def test_must_forget_a_written_path_whose_file_is_gone() -> None:
+    files, root, safe_id = FakeFiles(), drive_folder(), generated.session_id()
+    repo, leaf = generated.repo_name(), token()
+    commit_blocks.remember_written_digests(
+        root, safe_id, {repo: {leaf: token()}}, files=files, record=list[BaseException]().append
+    )
+    assert commit_blocks.remember_written_digests(
+        root, safe_id, {repo: {leaf: None}}, files=files, record=list[BaseException]().append
+    ) == {repo: {}}
+
+
+def test_must_read_a_written_digests_record_that_does_not_parse_as_empty(recorded: list[BaseException]) -> None:
+    files, root, safe_id = FakeFiles(), drive_folder(), generated.session_id()
+    files.write_text(os.path.join(root, safe_id + commit_blocks.WRITTEN_SUFFIX), "{" + token())
+    assert commit_blocks.remember_written_digests(root, safe_id, {}, files=files, record=recorded.append) == {}
+    assert [type(error) for error in recorded] == [json.JSONDecodeError]
+
+
+def test_control_no_written_digests_write_no_record() -> None:
+    files = CountingWrites()
+    commit_blocks.remember_written_digests(
+        drive_folder(), generated.session_id(), {}, files=files, record=list[BaseException]().append
+    )
+    assert files.writes == 0
+
+
+def test_must_return_the_written_digests_when_their_record_cannot_be_written(recorded: list[BaseException]) -> None:
+    repo, leaf, digest = generated.repo_name(), token(), token()
+    found = commit_blocks.remember_written_digests(
+        drive_folder(), token(), {repo: {leaf: digest}}, files=RefusingWrites(), record=recorded.append
+    )
+    assert (found, [type(error) for error in recorded]) == ({repo: {leaf: digest}}, [FileNotFoundError])
+
+
+def test_must_supersede_nothing_and_record_for_a_file_that_cannot_be_read(recorded: list[BaseException]) -> None:
+    git = Git()
+    assert (
+        commit_blocks.superseded_after_landing(
+            drive_folder(), {token(): token()}, files=FakeFiles(), git=git, record=recorded.append
+        )
+        == set()
+    )
+    assert [type(error) for error in recorded] == [FileNotFoundError]
+
+
+def test_control_a_working_copy_still_holding_the_write_asks_git_nothing() -> None:
+    files, checkout, leaf, mine = FakeFiles(), drive_folder(), token(), content()
+    files.write_bytes(os.path.join(checkout, leaf), mine)
+    git = Git()
+    digests = {leaf: commit_blocks.content_digest(mine)}
+    assert (
+        commit_blocks.superseded_after_landing(
+            checkout, digests, files=files, git=git, record=list[BaseException]().append
+        )
+        == set()
+    )
+    assert (git.calls, git.batches) == ([], [])
+
+
+def test_must_supersede_a_write_a_later_writer_changed_after_it_landed() -> None:
+    files, checkout, leaf, mine, blob = FakeFiles(), drive_folder(), token(), content(), token()
+    files.write_bytes(os.path.join(checkout, leaf), content())
+    git = Git((0, raw_line(blob)), (0, batch_output({blob: mine})), tracked=[leaf])
+    digests = {leaf: commit_blocks.content_digest(mine)}
+    assert commit_blocks.superseded_after_landing(
+        checkout, digests, files=files, git=git, record=list[BaseException]().append
+    ) == {leaf}
+
+
+def test_control_an_untracked_changed_file_asks_git_for_no_history() -> None:
+    files, checkout, leaf = FakeFiles(), drive_folder(), token()
+    files.write_bytes(os.path.join(checkout, leaf), content())
+    git = Git(tracked=[token()])
+    digests = {leaf: commit_blocks.content_digest(content())}
+    found = commit_blocks.superseded_after_landing(
+        checkout, digests, files=files, git=git, record=list[BaseException]().append
+    )
+    assert (found, git.calls, git.batches) == (set(), [(checkout, commit_blocks.LS_FILES)], [])
+
+
+def test_must_list_the_tracked_paths_once_for_every_changed_file() -> None:
+    files, checkout, first, second = FakeFiles(), drive_folder(), token(), token()
+    files.write_bytes(os.path.join(checkout, first), content())
+    files.write_bytes(os.path.join(checkout, second), content())
+    git = Git(tracked=[])
+    digests = {first: commit_blocks.content_digest(content()), second: commit_blocks.content_digest(content())}
+    commit_blocks.superseded_after_landing(checkout, digests, files=files, git=git, record=list[BaseException]().append)
+    assert git.calls == [(checkout, commit_blocks.LS_FILES)]
+
+
+def test_control_a_failed_listing_still_reads_each_changed_files_history() -> None:
+    files, checkout, leaf = FakeFiles(), drive_folder(), token()
+    files.write_bytes(os.path.join(checkout, leaf), content())
+    git = Git((FAILED, None))
+    digests = {leaf: commit_blocks.content_digest(content())}
+    commit_blocks.superseded_after_landing(checkout, digests, files=files, git=git, record=list[BaseException]().append)
+    assert git.calls == [(checkout, commit_blocks.LS_FILES), (checkout, commit_blocks.history_command(leaf))]
+
+
+def test_control_a_write_no_recent_commit_holds_is_not_superseded() -> None:
+    files, checkout, leaf, blob = FakeFiles(), drive_folder(), token(), token()
+    files.write_bytes(os.path.join(checkout, leaf), content())
+    git = Git((0, raw_line(blob)), (0, batch_output({blob: content()})), tracked=[leaf])
+    digests = {leaf: commit_blocks.content_digest(content())}
+    assert (
+        commit_blocks.superseded_after_landing(
+            checkout, digests, files=files, git=git, record=list[BaseException]().append
+        )
+        == set()
+    )
+
+
+def test_must_read_the_blob_ids_of_a_paths_raw_history_lines() -> None:
+    blob, checkout, rel = token(), drive_folder(), token()
+    git = Git((0, generated.text() + "\n" + raw_line(blob)))
+    assert commit_blocks.history_blobs(checkout, rel, git) == [blob]
+    assert git.calls == [(checkout, commit_blocks.history_command(rel))]
+
+
+def test_must_read_no_history_when_git_log_fails() -> None:
+    assert commit_blocks.history_blobs(drive_folder(), token(), Git((FAILED, raw_line(token())))) == []
+
+
+def test_must_raise_naming_the_exit_when_the_batch_read_fails() -> None:
+    git = Git(batch=(FAILED, b""))
+    expected = commit_blocks.BATCH_FAILED.format(code=FAILED, stderr=git.stderr)
+    given = drive_folder()
+    given_2 = [token()]
+    with pytest.raises(commit_blocks.BatchFailed) as raised:
+        commit_blocks.batch_contents(given, given_2, git)
+    assert str(raised.value) == expected
+
+
+def test_must_raise_when_the_batch_read_cannot_start() -> None:
+    checkout = drive_folder()
+    given = [token()]
+    given_2 = Git(batch=(None, b""))
+    with pytest.raises(OSError, match=exactly(commit_blocks.BATCH_DID_NOT_START.format(checkout=checkout))):
+        commit_blocks.batch_contents(checkout, given, given_2)
+
+
+def test_must_read_an_object_that_is_no_blob_as_none() -> None:
+    name = token()
+    git = Git(batch=(0, batch_output({name: None})))
+    assert commit_blocks.batch_contents(drive_folder(), [name], git) == [None]
+
+
+def test_control_no_paths_land_nothing_without_asking_git() -> None:
+    git = Git()
+    assert (
+        commit_blocks.landed_in_head(drive_folder(), {}, git=git, record=list[BaseException]().append),
+        git.batches,
+    ) == (set(), [])
+
+
+def test_must_land_each_path_whose_head_blob_holds_what_was_written() -> None:
+    first, second, mine = token(), token(), content()
+    objects = {commit_blocks.HEAD_OBJECT.format(path=path): content() for path in (first, second)}
+    objects[commit_blocks.HEAD_OBJECT.format(path=first)] = mine
+    ordered = dict(sorted(objects.items()))
+    git = Git(batch=(0, batch_output(ordered)))
+    digests: dict[str, str] = {
+        first: commit_blocks.content_digest(mine),
+        second: commit_blocks.content_digest(content()),
+    }
+    assert commit_blocks.landed_in_head(drive_folder(), digests, git=git, record=list[BaseException]().append) == {
+        first
+    }
+
+
+def test_control_a_path_head_does_not_hold_has_not_landed() -> None:
+    leaf, mine = token(), content()
+    git = Git(batch=(0, batch_output({commit_blocks.HEAD_OBJECT.format(path=leaf): None})))
+    assert (
+        commit_blocks.landed_in_head(
+            drive_folder(), {leaf: commit_blocks.content_digest(mine)}, git=git, record=list[BaseException]().append
+        )
+        == set()
+    )
+
+
+def test_must_land_nothing_when_the_batch_read_fails(recorded: list[BaseException]) -> None:
+    leaf, mine = token(), content()
+    git = Git(batch=(FAILED, batch_output({commit_blocks.HEAD_OBJECT.format(path=leaf): mine})))
+    digests = {leaf: commit_blocks.content_digest(mine)}
+    assert (commit_blocks.landed_in_head(drive_folder(), digests, git=git, record=recorded.append), recorded) == (
+        set(),
+        [],
+    )
+
+
+def test_must_land_nothing_and_record_when_git_cannot_start(recorded: list[BaseException]) -> None:
+    git = Git(batch=(None, b""))
+    assert commit_blocks.landed_in_head(drive_folder(), {token(): token()}, git=git, record=recorded.append) == set()
+    assert [type(error) for error in recorded] == [OSError]
+
+
+def test_control_an_empty_path_names_no_file() -> None:
+    assert not commit_blocks.same_file("./", token())
+
+
+def test_must_take_the_subject_after_an_ungated_line() -> None:
+    subject = token()
+    ungated = commit_blocks.UNGATED_MARK + SPACE + token()
+    text = text_lines.LINE_END.join((plain_words.FENCE, ungated, subject, plain_words.FENCE)) + text_lines.LINE_END
+    assert commit_blocks.block_subjects(text) == [subject]
+
+
+def test_control_a_block_holding_only_an_ungated_line_has_no_subject() -> None:
+    ungated = commit_blocks.UNGATED_MARK + SPACE + token()
+    text = text_lines.LINE_END.join((plain_words.FENCE, ungated, plain_words.FENCE)) + text_lines.LINE_END
+    assert commit_blocks.block_subjects(text) == []
+
+
+def test_must_report_a_bare_path_two_session_repos_hold_as_ambiguous() -> None:
+    first, second, leaf = (
+        generated.repo_name(),
+        generated.repo_name(),
+        generated.file_name(workspace_names.MARKDOWN_SUFFIX),
+    )
+    claimed, ambiguous = commit_blocks.resolve_named([leaf], {first: {leaf}, second: {leaf}})
+    assert (claimed, ambiguous) == ({first: [], second: []}, {leaf: sorted([first, second])})
+
+
+def test_control_a_path_written_with_its_repo_first_belongs_to_that_repo() -> None:
+    first, second, leaf = (
+        generated.repo_name(),
+        generated.repo_name(),
+        generated.file_name(workspace_names.MARKDOWN_SUFFIX),
+    )
+    claimed, _ = commit_blocks.resolve_named([f"{first}/{leaf}"], {first: {leaf}, second: {leaf}})
+    assert claimed[first] == [f"{first}/{leaf}"]

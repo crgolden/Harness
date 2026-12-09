@@ -1,0 +1,265 @@
+import os
+
+from harness.hooks import gate_cadence_check as gate
+from harness.shared import gates_checkout, pytest_args, python_args, workspace_names
+from harness.testing import generated
+from tests.hooks.cadence_bench import (
+    ASSIGN,
+    CLOSE_LIST,
+    DOT,
+    OPEN_CALL,
+    VARIABLE,
+    Bench,
+    call,
+    import_line,
+    launch,
+    listed,
+    powershell_command,
+    powershell_script,
+    python_command,
+    python_script,
+    single_quoted,
+    source,
+)
+from tests.words import folder, line, quoted, word
+
+
+def work() -> str:
+    return line(word(), word())
+
+
+def package_module(suffix: str) -> str:
+    return folder(word(), gate.PACKAGE_NAME, word() + suffix)
+
+
+def library_module(library: str, suffix: str) -> str:
+    return folder(word(), library, word() + suffix)
+
+
+def path_mutation() -> str:
+    return call(gate.SYS_PATH + DOT + gate.PATH_MUTATIONS[0], quoted(folder(word(), word())))
+
+
+def package_import(*parts: str) -> str:
+    return import_line(DOT.join((gate.PACKAGE_NAME, *parts)))
+
+
+def dot_sourced(path: str) -> str:
+    return line(gate.DOT_SOURCE, OPEN_CALL + line(word(), VARIABLE + word(), path))
+
+
+def reason(path: str, test: str) -> str:
+    return gate.GATE_PROTOCOL_HEAD + gate.TEST_SCRIPT_REASON.format(script=os.path.basename(path), call=test)
+
+
+def refusal(bench: Bench, command: str) -> str | None:
+    return gate.script_abuse(command, bench.workspace, cadence=bench.cadence)
+
+
+def with_library(bench: Bench) -> str:
+    library = word()
+    bench.environ[gates_checkout.GATE_LIBRARY] = os.path.join(folder(word(), library), gate.GATE_LIBRARY_FILE)
+    return library
+
+
+def test_must_find_a_pester_run() -> None:
+    run = generated.one_of(gate.PESTER_RUNS)
+    assert gate.script_test_call(source(work(), line(run, word()))) == run
+
+
+def test_must_find_a_pester_run_called_by_its_quoted_name() -> None:
+    run = generated.one_of(gate.PESTER_RUNS)
+    assert gate.script_test_call(line(gate.CALL_OPERATOR, single_quoted(run), word())) == run
+
+
+def test_must_find_a_pester_run_inside_a_quoted_command_line() -> None:
+    run = generated.one_of(gate.PESTER_RUNS)
+    assert gate.script_test_call(line(gate.PWSH, word(), quoted(line(run, word())))) == run
+
+
+def test_must_find_a_pester_run_inside_a_python_argument_list() -> None:
+    run = generated.one_of(gate.PESTER_RUNS)
+    code = launch(quoted(gate.PWSH), quoted(word()), quoted(line(run, word())))
+    assert gate.script_test_call(code, python=True) == run
+
+
+def test_must_find_a_unittest_main_call() -> None:
+    assert gate.script_test_call(call(gate.UNITTEST_MAIN), python=True) == gate.UNITTEST_MAIN + OPEN_CALL
+
+
+def test_must_find_a_test_framework_imported() -> None:
+    imported = import_line(generated.one_of((gate.PYTEST, gate.UNITTEST)))
+    assert gate.script_test_call(source(imported, work()), python=True) == imported
+
+
+def test_must_find_a_test_framework_run_as_a_module() -> None:
+    run = line(python_args.MODULE_OPTION, generated.one_of((gate.PYTEST, gate.UNITTEST)))
+    assert gate.script_test_call(line(gate.PYTHON, run)) == run
+
+
+def test_must_find_a_bare_pytest_run_behind_the_call_operator() -> None:
+    run = line(gate.CALL_OPERATOR, gate.PYTEST)
+    assert gate.script_test_call(line(run, word())) == run
+
+
+def test_must_find_a_bare_pytest_run_opening_a_line() -> None:
+    assert gate.script_test_call(line(gate.PYTEST, word())) == gate.PYTEST
+
+
+def test_must_find_a_pytest_run_spelled_in_capitals() -> None:
+    assert gate.script_test_call(line(gate.PYTEST.upper(), word())) == gate.PYTEST.upper()
+
+
+def test_control_a_variable_named_pytest_opening_a_line_runs_no_test() -> None:
+    code = source(gate.PYTEST.upper() + ASSIGN + call(word()), call(word(), gate.PYTEST.upper()))
+    assert gate.script_test_call(code, python=True) is None
+
+
+def test_control_the_word_pytest_in_printed_prose_runs_no_test() -> None:
+    printed = call(word(), quoted(line(word(), gate.PYTEST, word())))
+    assert gate.script_test_call(printed, python=True) is None
+
+
+def test_must_find_a_pytest_argument_list_in_a_file_that_starts_a_process() -> None:
+    code = launch(gate.SYS_EXECUTABLE, quoted(python_args.MODULE_OPTION), quoted(gate.PYTEST))
+    assert gate.script_test_call(code, python=True) == quoted(gate.PYTEST) + CLOSE_LIST
+
+
+def test_control_a_planner_building_a_pytest_argument_list_as_data_runs_no_test() -> None:
+    planned = word() + ASSIGN + listed(gate.SYS_EXECUTABLE, quoted(python_args.MODULE_OPTION), quoted(gate.PYTEST))
+    assert gate.script_test_call(source(planned, work()), python=True) is None
+
+
+def test_must_find_a_python_load_of_a_package_module_by_file() -> None:
+    loader = generated.one_of(gate.PY_FILE_LOADERS)
+    code = call(loader, quoted(word()), quoted(package_module(workspace_names.PYTHON_SUFFIX)))
+    assert gate.script_test_call(code, python=True) == loader + OPEN_CALL
+
+
+def test_control_a_python_file_load_naming_no_package_folder_runs_no_test() -> None:
+    code = call(generated.one_of(gate.PY_FILE_LOADERS), quoted(word()), quoted(folder(word(), python_script())))
+    assert gate.script_test_call(code, python=True) is None
+
+
+def test_control_a_program_loading_its_own_modules_by_file_runs_no_test() -> None:
+    code = call(
+        generated.one_of(gate.PY_FILE_LOADERS), quoted(word()), quoted(package_module(workspace_names.PYTHON_SUFFIX))
+    )
+    assert gate.script_test_call(code, python=True, program=True) is None
+
+
+def test_must_find_a_program_loading_a_test_module_by_file() -> None:
+    loader = generated.one_of(gate.PY_FILE_LOADERS)
+    harness = folder(word(), gate.PACKAGE_NAME, pytest_args.TEST_PREFIX + word())
+    code = call(loader, quoted(word()), quoted(harness))
+    assert gate.script_test_call(code, python=True, program=True) == loader + OPEN_CALL
+
+
+def test_must_find_a_package_module_imported_after_a_path_change() -> None:
+    statement = package_import(word(), word())
+    assert gate.script_test_call(source(path_mutation(), statement), python=True) == statement
+
+
+def test_must_find_a_package_module_imported_from_its_package_after_a_path_change() -> None:
+    statement = line(gate.FROM, DOT.join((gate.PACKAGE_NAME, word())), gate.IMPORT, word())
+    assert gate.script_test_call(source(path_mutation(), statement), python=True) == statement
+
+
+def test_control_a_path_only_owner_imported_from_its_package_runs_no_test() -> None:
+    package, owner = generated.one_of(sorted(gate.PATH_ONLY_MODULES)).rsplit(DOT, 1)
+    statement = line(gate.FROM, package, gate.IMPORT, owner)
+    assert gate.script_test_call(source(path_mutation(), statement), python=True) is None
+
+
+def test_control_a_name_imported_from_a_path_only_owner_runs_no_test() -> None:
+    statement = line(gate.FROM, generated.one_of(sorted(gate.PATH_ONLY_MODULES)), gate.IMPORT, word())
+    assert gate.script_test_call(source(path_mutation(), statement), python=True) is None
+
+
+def test_must_find_a_package_module_imported_beside_a_path_only_owner() -> None:
+    package, owner = generated.one_of(sorted(gate.PATH_ONLY_MODULES)).rsplit(DOT, 1)
+    statement = line(gate.FROM, package, gate.IMPORT, owner + gate.LIST_COMMA, word())
+    assert gate.script_test_call(source(path_mutation(), statement), python=True) == statement
+
+
+def test_control_another_package_imported_after_a_path_change_runs_no_test() -> None:
+    statement = import_line(DOT.join((word(), word())))
+    assert gate.script_test_call(source(path_mutation(), statement), python=True) is None
+
+
+def test_must_find_a_powershell_dot_source_of_a_library_module() -> None:
+    library = word()
+    suffix = generated.one_of((workspace_names.POWERSHELL_SUFFIX, gate.POWERSHELL_MODULE_SUFFIX))
+    loaded = dot_sourced(library_module(library, suffix))
+    assert gate.script_test_call(source(loaded, work()), library=library) == loaded
+
+
+def test_must_find_a_dot_source_with_no_space_after_the_dot() -> None:
+    library = word()
+    loaded = (
+        gate.DOT_SOURCE
+        + OPEN_CALL
+        + line(word(), VARIABLE + word(), library_module(library, workspace_names.POWERSHELL_SUFFIX))
+    )
+    assert gate.script_test_call(loaded, library=library) == loaded
+
+
+def test_must_find_a_powershell_module_import_from_the_library_folder() -> None:
+    library = word()
+    loaded = line(gate.IMPORT_MODULE, library_module(library, gate.POWERSHELL_MODULE_SUFFIX))
+    assert gate.script_test_call(loaded, library=library) == loaded
+
+
+def test_control_with_no_gate_library_configured_a_dot_source_runs_no_test() -> None:
+    assert gate.script_test_call(dot_sourced(library_module(word(), workspace_names.POWERSHELL_SUFFIX))) is None
+
+
+def test_control_a_dot_source_from_another_folder_runs_no_test() -> None:
+    loaded = dot_sourced(library_module(word(), workspace_names.POWERSHELL_SUFFIX))
+    assert gate.script_test_call(loaded, library=word()) is None
+
+
+def test_control_a_program_loading_a_sibling_in_the_library_folder_runs_no_test() -> None:
+    library = word()
+    path = library_module(library, workspace_names.POWERSHELL_SUFFIX)
+    assert gate.script_test_call(dot_sourced(path), program=library, library=library) is None
+
+
+def test_must_find_a_program_elsewhere_reaching_into_the_library_folder() -> None:
+    library = word()
+    loaded = dot_sourced(library_module(library, workspace_names.POWERSHELL_SUFFIX))
+    assert gate.script_test_call(loaded, program=word(), library=library) == loaded
+
+
+def test_control_a_script_that_only_reads_files_runs_no_test() -> None:
+    reader = call(word(), call(word(), quoted(folder(word(), word()))) + DOT + call(word()))
+    assert gate.script_test_call(source(import_line(word()), reader), python=True) is None
+
+
+def test_must_refuse_a_session_script_running_pester_naming_the_run() -> None:
+    bench = Bench()
+    run = generated.one_of(gate.PESTER_RUNS)
+    path = bench.script(powershell_script(), line(run, word()))
+    assert refusal(bench, powershell_command(path)) == reason(path, run)
+
+
+def test_must_refuse_a_session_script_dot_sourcing_a_library_module() -> None:
+    bench = Bench()
+    loaded = dot_sourced(library_module(with_library(bench), workspace_names.POWERSHELL_SUFFIX))
+    path = bench.script(powershell_script(), loaded, work())
+    assert refusal(bench, powershell_command(path)) == reason(path, loaded)
+
+
+def test_control_a_session_script_that_only_reads_files_is_no_refusal() -> None:
+    bench = Bench()
+    path = bench.script(python_script(), import_line(word()), call(word(), quoted(folder(word(), word()))))
+    assert refusal(bench, python_command(path)) is None
+
+
+def test_control_a_reviewed_script_loading_a_library_module_is_its_own_repos_judgment() -> None:
+    bench = Bench()
+    path = bench.script(
+        powershell_script(), dot_sourced(library_module(with_library(bench), workspace_names.POWERSHELL_SUFFIX))
+    )
+    bench.reviewed_paths.add(path)
+    assert refusal(bench, powershell_command(path)) is None

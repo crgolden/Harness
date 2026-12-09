@@ -1,0 +1,92 @@
+from harness.hooks import stop_bugged, work_product_closure
+from harness.hooks import stop_check as gate
+from harness.hooks import stop_hook_card_lint as lint
+from harness.testing import generated
+
+
+def wording_tag() -> str:
+    return generated.one_of(gate.WORDING_ONLY_REMEDIES)
+
+
+def refused(kind: str | None) -> dict[str, str | None]:
+    return {gate.STATE_KIND: kind, gate.STATE_TAG: wording_tag()}
+
+
+def test_must_count_a_retry_after_a_wording_only_refusal_as_its_remedy() -> None:
+    assert gate.followed_wording_remedy(wording_tag()) is True
+
+
+def test_must_count_a_wording_refusal_behind_the_repeat_prefix_as_its_remedy() -> None:
+    assert gate.followed_wording_remedy(gate.REPEAT_REFUSED_TAG + wording_tag()) is True
+
+
+def test_control_a_refusal_whose_remedy_is_work_is_no_wording_remedy() -> None:
+    assert gate.followed_wording_remedy(gate.OPEN_ITEM) is False
+
+
+def test_control_a_bare_repeat_is_no_wording_remedy() -> None:
+    assert gate.followed_wording_remedy(gate.REPEAT_REFUSED_TAG) is False
+
+
+def test_control_a_tag_naming_no_wording_refusal_is_no_wording_remedy() -> None:
+    assert gate.followed_wording_remedy(gate.NO_STOP_TAG) is False
+
+
+def test_control_no_refusal_is_no_wording_remedy() -> None:
+    assert gate.followed_wording_remedy(None) is False
+
+
+def test_must_count_a_token_added_after_a_message_that_carried_none_as_its_remedy() -> None:
+    assert gate.added_missing_token(refused(None), gate.WAITING_TOKEN) is True
+
+
+def test_control_a_second_message_with_no_token_is_no_remedy() -> None:
+    assert gate.added_missing_token(refused(None), None) is False
+
+
+def test_control_the_same_token_again_is_no_remedy() -> None:
+    assert gate.added_missing_token(refused(gate.WAITING_TOKEN), gate.WAITING_TOKEN) is False
+
+
+def test_control_a_stop_after_no_refused_stop_is_no_remedy() -> None:
+    assert gate.added_missing_token({}, gate.WAITING_TOKEN) is False
+
+
+def test_must_tag_an_unnamed_operator_wait_as_a_wording_remedy() -> None:
+    why = work_product_closure.STANDING_OPERATOR_UNNAMED_REASON.format(items=generated.text())
+    assert gate.wait_claim_tag(why) == gate.PEER_UNNAMED_TAG
+
+
+def test_must_tag_an_unnamed_peer_wait_as_a_wording_remedy() -> None:
+    why = work_product_closure.STANDING_UNNAMED_REASON.format(
+        token=generated.uppercase_token(), items=generated.text(), peers=generated.session_id()
+    )
+    assert gate.wait_claim_tag(why) == gate.PEER_UNNAMED_TAG
+
+
+def test_control_a_wait_claim_refused_for_its_state_is_tagged_as_one() -> None:
+    why = work_product_closure.STANDING_CANCELS_REASON.format(
+        repo=generated.repo_name(),
+        checkout=generated.text(),
+        state=generated.uppercase_token(),
+        items=generated.text(),
+        peers=generated.session_id(),
+    )
+    assert gate.wait_claim_tag(why) == gate.WAIT_CLAIM
+
+
+def test_must_count_naming_the_peer_after_an_unnamed_wait_as_its_remedy() -> None:
+    why = work_product_closure.STANDING_OPERATOR_UNNAMED_REASON.format(items=generated.text())
+    assert gate.followed_wording_remedy(gate.wait_claim_tag(why)) is True
+
+
+def test_must_point_the_repeat_refusal_at_bugged_and_its_review() -> None:
+    opening = gate.refused(gate.REPEAT_REFUSED_OPENING)
+    assert (lint.BUGGED_MARK in opening, stop_bugged.REVIEW_SCRIPT in opening) == (True, True)
+
+
+def test_must_point_the_filler_streak_eject_at_bugged_and_its_review() -> None:
+    reason = gate.said(
+        gate.FILLER_STREAK_REASON, count=gate.FILLER_STREAK_LIMIT, streak=generated.number(), tag=gate.NO_STOP_TAG
+    )
+    assert (lint.BUGGED_MARK in reason, stop_bugged.REVIEW_SCRIPT in reason) == (True, True)

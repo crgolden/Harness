@@ -1,0 +1,167 @@
+from harness.hooks import gate_cadence_check as gate
+from harness.hooks import parking_lot_fields, stop_tokens
+from harness.shared import claude_code_protocol, messages, text_lines
+from harness.testing import generated
+from tests.hooks.cadence_bench import Bench, python_script
+from tests.words import SPACE, folder, line, word
+
+DOT = "."
+
+
+def words(count: int) -> list[str]:
+    return [word() for _ in range(count)]
+
+
+def phrase() -> str:
+    return line(*words(gate.SHARED_RUN))
+
+
+def question_id() -> str:
+    return parking_lot_fields.QUESTION_LETTER + str(generated.number())
+
+
+def doc_id(question: str) -> str:
+    return question + gate.QUESTION_SLUG_SEPARATOR + word()
+
+
+def approved(question: str) -> str:
+    return line(question, gate.APPROVED)
+
+
+def question_data(text: str, **fields: object) -> dict[str, object]:
+    return {parking_lot_fields.QUESTION: text, **fields}
+
+
+def parked_set(doc: str, data: dict[str, object], collection: str = parking_lot_fields.QUESTIONS) -> dict[str, object]:
+    return {
+        claude_code_protocol.ACTION: claude_code_protocol.ARTIFACT_SET,
+        claude_code_protocol.COLLECTION: collection,
+        claude_code_protocol.DOC_ID: doc,
+        claude_code_protocol.DOCUMENT_DATA: data,
+    }
+
+
+def batch(doc: str, data: dict[str, object]) -> dict[str, object]:
+    write = {
+        claude_code_protocol.WRITE_OP: claude_code_protocol.ARTIFACT_SET,
+        claude_code_protocol.COLLECTION: parking_lot_fields.QUESTIONS,
+        claude_code_protocol.DOC_ID: doc,
+        claude_code_protocol.DOCUMENT_DATA: data,
+    }
+    return {claude_code_protocol.ACTION: claude_code_protocol.ARTIFACT_BATCH, claude_code_protocol.WRITES: [write]}
+
+
+def parked(tool_input: dict[str, object]) -> dict[str, str]:
+    bench = Bench()
+    transcript = bench.transcript()
+    bench.called(transcript, claude_code_protocol.ARTIFACT_DATA, tool_input)
+    return gate.parked_question_texts(transcript, cadence=bench.cadence)
+
+
+def test_must_refuse_a_quote_from_a_sentence_that_asks() -> None:
+    quote = phrase()
+    said = [line(word(), quote, word()) + stop_tokens.QUESTION_MARK]
+    assert gate.directive_problem(phrase(), quote, said, {}) == messages.text(gate.SENTENCE_ASKS)
+
+
+def test_must_pass_a_quote_from_a_sentence_that_directs() -> None:
+    quote = phrase()
+    assert gate.directive_problem(phrase(), quote, [line(word(), quote) + DOT], {}) is None
+
+
+def test_control_a_directing_sentence_beside_a_question_in_one_message_passes() -> None:
+    quote = phrase()
+    said = [line(word(), word()) + stop_tokens.QUESTION_MARK + SPACE + line(quote, word()) + DOT]
+    assert gate.directive_problem(phrase(), quote, said, {}) is None
+
+
+def test_control_a_line_break_ends_a_sentence() -> None:
+    quote = phrase()
+    said = [line(word(), quote) + text_lines.LINE_END + line(word(), word()) + stop_tokens.QUESTION_MARK]
+    assert gate.directive_problem(phrase(), quote, said, {}) is None
+
+
+def test_control_a_file_path_does_not_end_its_sentence() -> None:
+    path = word() + DOT + word()
+    quote = line(word(), path, word(), word())
+    sentence = line(word(), quote) + DOT
+    assert (gate.operator_sentences(sentence), gate.directive_problem(phrase(), quote, [sentence], {})) == (
+        [sentence],
+        None,
+    )
+
+
+def test_must_refuse_words_no_single_sentence_holds() -> None:
+    first, second = phrase(), phrase()
+    said = [first + DOT + SPACE + second + DOT]
+    assert gate.directive_problem(phrase(), line(first, second), said, {}) == messages.text(gate.NO_SENTENCE)
+
+
+def test_must_pass_a_bare_approval_of_the_question_that_proposed_the_item() -> None:
+    shared, question = phrase(), question_id()
+    item = line(word(), shared, word())
+    questions = {question: line(word(), shared)}
+    assert gate.directive_problem(item, approved(question), [approved(question)], questions) is None
+
+
+def test_must_refuse_a_bare_approval_lifted_onto_other_work() -> None:
+    question = question_id()
+    questions = {question: phrase()}
+    problem = gate.directive_problem(phrase(), approved(question), [approved(question)], questions)
+    assert problem == gate.ASKS_ELSE.format(question=question)
+
+
+def test_must_refuse_a_bare_approval_of_a_question_never_parked() -> None:
+    question = question_id()
+    assert gate.directive_problem(phrase(), approved(question), [approved(question)], {}) == messages.text(
+        gate.NEVER_PARKED
+    )
+
+
+def test_control_an_approval_naming_a_question_past_the_bare_length_is_judged_as_a_quote() -> None:
+    quote = line(question_id(), gate.APPROVED, *words(gate.BARE_APPROVAL_WORDS))
+    assert gate.directive_problem(phrase(), quote, [quote + DOT], {}) is None
+
+
+def test_must_share_a_run_of_words_with_the_question_not_fewer() -> None:
+    shared = words(gate.SHARED_RUN)
+    assert (
+        gate.shares_four_words(line(*shared), line(word(), *shared)),
+        gate.shares_four_words(line(*shared[:-1]), line(*shared)),
+    ) == (True, False)
+
+
+def test_must_read_a_question_parked_with_a_plain_set() -> None:
+    question, text = question_id(), phrase()
+    assert parked(parked_set(doc_id(question), question_data(text))) == {question: text}
+
+
+def test_must_read_a_question_parked_in_a_batch() -> None:
+    question, text = question_id(), phrase()
+    assert parked(batch(doc_id(question), question_data(text))) == {question: text}
+
+
+def test_must_read_a_parked_question_with_its_recommendation_and_options() -> None:
+    question, text, advice, options = question_id(), phrase(), phrase(), [phrase(), phrase()]
+    data = question_data(text, **{parking_lot_fields.RECOMMENDATION: advice, parking_lot_fields.OPTIONS: options})
+    assert parked(parked_set(doc_id(question), data)) == {question: line(text, advice, *options)}
+
+
+def test_control_a_set_in_another_collection_is_no_parked_question() -> None:
+    assert parked(parked_set(doc_id(question_id()), question_data(phrase()), word())) == {}
+
+
+def test_control_a_document_whose_id_names_no_question_is_no_parked_question() -> None:
+    assert parked(parked_set(word(), question_data(phrase()))) == {}
+
+
+def test_control_a_missing_transcript_holds_no_parked_question() -> None:
+    bench = Bench()
+    assert gate.parked_question_texts(folder(word(), python_script()), cadence=bench.cadence) == {}
+
+
+def test_must_fold_the_transcript_for_its_page_writes() -> None:
+    bench = Bench()
+    transcript = bench.transcript()
+    gate.parked_question_texts(transcript, cadence=bench.cadence)
+    assert bench.folds == [(transcript, gate.PARKED_KIND)]

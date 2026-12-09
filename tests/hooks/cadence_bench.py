@@ -1,0 +1,485 @@
+import json
+import os
+from collections.abc import Callable, Collection, Sequence
+from typing import Any, NamedTuple
+
+from harness.hooks import declaration_fields, transcript_scan
+from harness.hooks import gate_cadence_check as gate
+from harness.shared import (
+    claude_code_protocol,
+    claude_temp,
+    env_names,
+    git_args,
+    pytest_args,
+    session_home,
+    skill_commands,
+    text_lines,
+    workspace_names,
+)
+from harness.testing import generated
+from tests.fakes import FakeFiles, FakeGit, FakeRun
+from tests.words import SPACE, folder, line, quoted, word
+
+SINGLE_QUOTE = "'"
+DOT = "."
+OPEN_CALL = "("
+CLOSE_CALL = ")"
+OPEN_LIST = "["
+CLOSE_LIST = "]"
+COMMA = ", "
+ASSIGN = " = "
+VARIABLE = "$"
+
+
+def single_quoted(text: str) -> str:
+    return SINGLE_QUOTE + text + SINGLE_QUOTE
+
+
+def source(*lines: str) -> str:
+    return text_lines.LINE_END.join(lines)
+
+
+def printed(*lines: str) -> str:
+    return "".join(text + text_lines.LINE_END for text in lines)
+
+
+def python_harness() -> str:
+    return pytest_args.TEST_PREFIX + word() + workspace_names.PYTHON_SUFFIX
+
+
+def powershell_harness() -> str:
+    return gate.HARNESS_PS_PREFIX + generated.repo_name() + workspace_names.POWERSHELL_SUFFIX
+
+
+def python_script() -> str:
+    return generated.file_name(workspace_names.PYTHON_SUFFIX)
+
+
+def powershell_script() -> str:
+    return generated.file_name(workspace_names.POWERSHELL_SUFFIX)
+
+
+def gate_path() -> str:
+    return folder(word(), generated.repo_name(), workspace_names.GATE_PS1)
+
+
+def call(function: str, *arguments: str) -> str:
+    return function + OPEN_CALL + COMMA.join(arguments) + CLOSE_CALL
+
+
+def listed(*items: str) -> str:
+    return OPEN_LIST + COMMA.join(items) + CLOSE_LIST
+
+
+def launch(*arguments: str) -> str:
+    return call(gate.SUBPROCESS + DOT + word(), listed(*arguments))
+
+
+def import_line(module: str) -> str:
+    return line(gate.IMPORT, module)
+
+
+def python_command(path: str, *arguments: str) -> str:
+    return line(gate.PYTHON, quoted(path), *arguments)
+
+
+def powershell_command(path: str, *arguments: str) -> str:
+    return line(gate.PWSH, gate.FILE_OPTION, quoted(path), *arguments)
+
+
+class WorkspaceGate(NamedTuple):
+    command: str
+    checkout: str
+
+
+class BrokenDeclaration(Exception): ...
+
+
+def answered_call(record: dict[str, Any]) -> object:
+    block = record[claude_code_protocol.MESSAGE][claude_code_protocol.CONTENT][0]
+    return block.get(claude_code_protocol.TOOL_USE_ID)
+
+
+def empty_scan() -> dict[str, Any]:
+    return {
+        transcript_scan.GATES: {},
+        transcript_scan.RESULTS: {},
+        transcript_scan.FINISHED: [],
+        transcript_scan.STOPPED: [],
+        transcript_scan.EDITS: [],
+    }
+
+
+class CountingFiles(FakeFiles):
+    def __init__(self) -> None:
+        super().__init__()
+        self.resolutions: list[str] = []
+
+    def real_path(self, path: str) -> str:
+        self.resolutions.append(path)
+        return super().real_path(path)
+
+
+class Bench:
+    def __init__(
+        self,
+        files: FakeFiles | None = None,
+        reviewed: Sequence[str] = (),
+        committed: dict[str, str] | None = None,
+        workspace: str | None = None,
+    ) -> None:
+        self.files = files if files is not None else FakeFiles()
+        self.reviewed_paths = set(reviewed)
+        self.committed = dict(committed or {})
+        self.workspace = workspace if workspace is not None else folder(word())
+        self.checkout = folder(word(), generated.repo_name())
+        self.slot = folder(word())
+        self.records = folder(word())
+        self.own = generated.text().encode()
+        self.errors: list[BaseException] = []
+        self.asked: list[tuple[str, str]] = []
+        self.replies: dict[str, tuple[int, str]] = {}
+        self.worktrees: dict[str, list[str]] = {}
+        self.scans: dict[str, dict[str, Any]] = {}
+        self.unread: set[str] = set()
+        self.saved: list[tuple[str, str]] = []
+        self.full_reads: set[tuple[str, str]] = set()
+        self.read_asks: list[tuple[str, str]] = []
+        self.declared = folder(word())
+        self.docs: dict[str, dict[str, Any]] = {}
+        self.logs: dict[str, list[dict[str, Any]]] = {}
+        self.views: dict[str, dict[str, Any]] = {}
+        self.editing: dict[str, dict[str, list[str]]] = {}
+        self.said: list[str] = []
+        self.spoken_asks: list[tuple[str, float | None, bool]] = []
+        self.timed_said: list[tuple[float | None, str]] = []
+        self.timed_pinned: list[tuple[float | None, str]] = []
+        self.timed_answered: list[tuple[float | None, str]] = []
+        self.sessions: dict[str, str] = {}
+        self.lines: dict[str, list[dict[str, Any]]] = {}
+        self.folds: list[tuple[str, str]] = []
+        self.answers: dict[str, list[dict[str, Any]]] = {}
+        self.problems: list[str] = []
+        self.problem_error: Exception | None = None
+        self.problem_asks: list[tuple[str, str, str, str]] = []
+        self.leftovers: set[str] = set()
+        self.pushed: set[str] = set()
+        self.gate_records: dict[tuple[str, str], object] = {}
+        self.unreadable_records: set[str] = set()
+        self.unreadable_greens: set[str] = set()
+        self.state_root = folder(word())
+        self.environ: dict[str, str] = {}
+        self.greens: dict[str, dict[str, Any]] = {}
+        self.green_asks: list[tuple[str, str, str]] = []
+        self.reader = folder(word(), python_script())
+        self.git = FakeGit(self.reply)
+        self.cadence = gate.Cadence(
+            files=self.files,
+            git=self.run_git,
+            reviewed=self.judge,
+            committed_text=self.head_text,
+            record=self.errors.append,
+            workspace=self.workspace,
+            checkout=self.checkout,
+            slot_root=self.slot_root,
+            record_file=self.record_file,
+            checkouts=self.listed_checkouts,
+            own_code=self.own_code,
+            read_scan=self.read_scan,
+            save_scan=self.save_scan,
+            full_read=self.full_read,
+            declarations=gate.DeclarationReads(
+                path=self.declaration_path,
+                load=self.docs.get,
+                events=self.events,
+                view=self.views.get,
+                in_flight=self.in_flight,
+                error=BrokenDeclaration,
+            ),
+            spoken=gate.OperatorReads(texts=self.operator_texts, timed=self.timed_operator_texts),
+            fold=self.fold,
+            results=self.result_records,
+            commit_problems=self.commit_problems,
+            records=gate.RecordReads(
+                leftover=self.is_leftover,
+                pushed=self.is_pushed,
+                read=self.gate_record,
+                green=self.green,
+                cli=self.reader_cli,
+            ),
+            state_root=self.state_root,
+            environ=self.environ,
+        )
+
+    def is_leftover(self, path: str) -> bool:
+        return path in self.leftovers
+
+    def is_pushed(self, checkout: str) -> bool:
+        return checkout in self.pushed
+
+    def gate_record(self, repo: str, checkout: str) -> object:
+        if checkout in self.unreadable_records:
+            raise OSError(checkout)
+        return self.gate_records.get((repo, checkout))
+
+    def green(self, repo: str, workspace: str, checkout: str) -> dict[str, Any] | None:
+        self.green_asks.append((repo, workspace, checkout))
+        if checkout in self.unreadable_greens:
+            raise ValueError(checkout)
+        return self.greens.get(checkout)
+
+    def reader_cli(self) -> str:
+        return self.reader
+
+    def fold(
+        self,
+        path: str,
+        kind: str,
+        needles: Sequence[Any],
+        initial: Callable[[], dict[str, Any]],
+        step: gate.FoldStep,
+        readers: Sequence[Callable[..., Any]],
+    ) -> dict[str, Any]:
+        self.folds.append((path, kind))
+        state = initial()
+        for record in self.lines.get(path, []):
+            state = step(state, record)
+        return state
+
+    def result_records(self, transcript: str, ids: Collection[str]) -> list[dict[str, Any]]:
+        return [record for record in self.answers.get(transcript, []) if answered_call(record) in ids]
+
+    def commit_problems(self, workspace: str, session: str, repo: str, checkout: str) -> list[str]:
+        self.problem_asks.append((workspace, session, repo, checkout))
+        if self.problem_error is not None:
+            raise self.problem_error
+        return list(self.problems)
+
+    def wrote(self, transcript: str, target: str, at: str) -> str:
+        return self.called(transcript, claude_code_protocol.EDIT, {claude_code_protocol.FILE_PATH: target}, at)
+
+    def called(self, transcript: str, tool: str, tool_input: dict[str, Any], at: str | None = None) -> str:
+        call = generated.hex_token()
+        block = {
+            claude_code_protocol.TYPE: claude_code_protocol.TOOL_USE,
+            claude_code_protocol.BLOCK_ID: call,
+            gate.BLOCK_NAME: tool,
+            gate.BLOCK_INPUT: tool_input,
+        }
+        self.recorded(transcript, claude_code_protocol.ASSISTANT, block, at or word())
+        return call
+
+    def shell(self, transcript: str, command: str) -> str:
+        call = self.called(transcript, claude_code_protocol.POWERSHELL, {claude_code_protocol.COMMAND: command})
+        answered = {
+            claude_code_protocol.TYPE: claude_code_protocol.TOOL_RESULT,
+            claude_code_protocol.TOOL_USE_ID: call,
+            claude_code_protocol.CONTENT: word(),
+        }
+        self.recorded(transcript, claude_code_protocol.USER, answered, word())
+        return call
+
+    def spoke(self, transcript: str, text: str) -> None:
+        block = {claude_code_protocol.TYPE: claude_code_protocol.TEXT, claude_code_protocol.TEXT: text}
+        self.recorded(transcript, claude_code_protocol.USER, block, word())
+
+    def queued(self, transcript: str) -> None:
+        self.lines.setdefault(transcript, []).append({claude_code_protocol.TYPE: gate.QUEUE_OPERATION})
+
+    def open_item(self, transcript: str, text: str, done: bool = False) -> None:
+        path = self.declaration_path(self.sessions[transcript])
+        view = self.views.setdefault(path, {declaration_fields.REPOS: {}, declaration_fields.DROPPED: {}})
+        entry = {declaration_fields.ITEM: text, declaration_fields.DONE: done}
+        view[declaration_fields.REPOS].setdefault(generated.repo_name(), []).append(entry)
+
+    def refused(self, transcript: str, call: str, at: str) -> None:
+        block = {
+            claude_code_protocol.TYPE: claude_code_protocol.TOOL_RESULT,
+            claude_code_protocol.TOOL_USE_ID: call,
+            claude_code_protocol.IS_ERROR: True,
+        }
+        self.recorded(transcript, claude_code_protocol.USER, block, at)
+
+    def recorded(self, transcript: str, role: str, block: dict[str, Any], at: str) -> None:
+        record = {
+            claude_code_protocol.TYPE: role,
+            claude_code_protocol.TIMESTAMP: at,
+            claude_code_protocol.MESSAGE: {claude_code_protocol.CONTENT: [block]},
+        }
+        self.lines.setdefault(transcript, []).append(record)
+
+    def worktree_gate(self, main: str) -> tuple[str, str]:
+        worktree = folder(word(), word())
+        pointer = (
+            git_args.GITDIR_PREFIX + SPACE + os.path.join(main, session_home.DOT_GIT, session_home.WORKTREES, word())
+        )
+        self.files.write_text(os.path.join(worktree, session_home.DOT_GIT), pointer)
+        return powershell_command(os.path.join(worktree, workspace_names.GATE_PS1)), worktree
+
+    def workspace_gate(self, repo: str) -> WorkspaceGate:
+        checkout = os.path.join(self.workspace, repo)
+        return WorkspaceGate(powershell_command(os.path.join(checkout, workspace_names.GATE_PS1)), checkout)
+
+    def declaration_path(self, session: str) -> str:
+        return os.path.join(self.declared, session + session_home.JSON_SUFFIX)
+
+    def events(self, path: str) -> list[dict[str, Any]]:
+        return list(self.logs.get(path, []))
+
+    def in_flight(self, session: str) -> dict[str, list[str]]:
+        return dict(self.editing.get(session, {}))
+
+    def operator_texts(self, transcript: str, since: float | None, goals: bool) -> list[str]:
+        self.spoken_asks.append((transcript, since, goals))
+        return list(self.said)
+
+    def timed_operator_texts(self, transcript: str) -> tuple[list[tuple[float | None, str]], ...]:
+        return list(self.timed_said), list(self.timed_pinned), list(self.timed_answered)
+
+    def full_read(self, transcript: str, doc: str) -> bool:
+        self.read_asks.append((transcript, doc))
+        return (transcript, doc) in self.full_reads
+
+    def read_scan(self, path: str, cache_root: str) -> tuple[dict[str, Any], bool]:
+        fresh = path in self.unread
+        self.unread.discard(path)
+        return self.scans.setdefault(path, empty_scan()), fresh
+
+    def save_scan(self, cache_root: str, path: str, scan: dict[str, Any]) -> None:
+        self.saved.append((cache_root, path))
+
+    def transcript(self) -> str:
+        session = generated.session_id()
+        path = folder(word(), session + claude_code_protocol.TRANSCRIPT_SUFFIX)
+        self.files.write_bytes(path, b"")
+        self.scans[path] = empty_scan()
+        self.sessions[path] = session
+        return path
+
+    def declare(self, session: str, repo: str, text: str, at: str) -> str:
+        return self.added(session, {declaration_fields.REPO: repo, declaration_fields.TEXT: text}, at)
+
+    def declare_standing(self, session: str, text: str, peer: str, at: str) -> str:
+        return self.added(session, {declaration_fields.TEXT: text, declaration_fields.PEER: peer}, at)
+
+    def added(self, session: str, entry: dict[str, Any], at: str) -> str:
+        path = self.declaration_path(session)
+        doc = self.docs.setdefault(path, {declaration_fields.ITEMS: {}, declaration_fields.DROPPED: {}})
+        item = generated.hex_token()
+        doc[declaration_fields.ITEMS][item] = entry
+        self.logged(path, item, declaration_fields.ADD, at)
+        return item
+
+    def drop(self, session: str, item: str, at: str) -> None:
+        path = self.declaration_path(session)
+        doc = self.docs[path]
+        doc[declaration_fields.DROPPED][item] = doc[declaration_fields.ITEMS].pop(item)
+        self.logged(path, item, declaration_fields.DROP, at)
+
+    def logged(self, path: str, item: str, command: str, at: str) -> None:
+        event = {
+            declaration_fields.ID: item,
+            declaration_fields.EVENT_COMMAND: command,
+            declaration_fields.EVENT_AT: at,
+        }
+        self.logs.setdefault(path, []).append(event)
+
+    def gate_command(self) -> str:
+        path = gate_path()
+        self.files.write_bytes(path, generated.text().encode())
+        return powershell_command(path)
+
+    def launch(self, transcript: str, command: str) -> str:
+        call = generated.hex_token()
+        self.scans[transcript][transcript_scan.GATES][call] = {
+            claude_code_protocol.BLOCK_ID: call,
+            claude_code_protocol.COMMAND: command,
+        }
+        self.unread.add(transcript)
+        return call
+
+    def background(self, transcript: str, call: str, output: str | None = None) -> str:
+        task = generated.hex_token()
+        self.scans[transcript][transcript_scan.RESULTS][call] = [task, output or folder(word(), word())]
+        return task
+
+    def finish(self, transcript: str, task: str) -> None:
+        self.scans[transcript][transcript_scan.FINISHED].append(task)
+
+    def stop(self, transcript: str, task: str) -> None:
+        self.scans[transcript][transcript_scan.STOPPED].append(task)
+
+    def edit(self, transcript: str, at: str, target: str) -> None:
+        self.scans[transcript][transcript_scan.EDITS].append([at, target])
+
+    def listed_checkouts(self, repo: str, workspace: str) -> list[str]:
+        return list(self.worktrees.get(repo, []))
+
+    def slot_root(self) -> str:
+        return self.slot
+
+    def record_file(self, checkout: str) -> str:
+        return os.path.join(self.records, os.path.basename(checkout))
+
+    def record(self, checkout: str, record: object) -> None:
+        self.files.write_text(self.record_file(checkout), json.dumps(record))
+
+    def hold_slot(self) -> str:
+        lock = os.path.join(self.slot, claude_temp.GATE_SLOT_LOCK)
+        self.files.write_bytes(lock, generated.text().encode())
+        self.files.held.add(os.path.normpath(lock))
+        return lock
+
+    def reply(self, checkout: str | None, arguments: tuple[str, ...]) -> tuple[int, str]:
+        subcommand = gate.git_subcommand(list(arguments))
+        return self.replies.get(subcommand, (0, printed())) if subcommand is not None else (0, printed())
+
+    def run_git(self, checkout: str, arguments: list[str]) -> FakeRun:
+        return self.git.git(checkout, *arguments)
+
+    def git_calls(self) -> int:
+        return len(self.git.calls)
+
+    def repo(self, root: str) -> str:
+        self.files.make_dirs(os.path.join(root, session_home.DOT_GIT))
+        return root
+
+    def judge(self, path: str, workspace: str) -> bool:
+        self.asked.append((path, workspace))
+        return path in self.reviewed_paths
+
+    def head_text(self, path: str, workspace: str) -> str | None:
+        return self.committed.get(path)
+
+    def own_code(self) -> bytes:
+        return self.own
+
+    def script(self, name: str, *lines: str) -> str:
+        path = folder(word(), name)
+        self.files.write_text(path, source(*lines))
+        return path
+
+    def workspace_script(self, name: str, *lines: str) -> tuple[str, str]:
+        relative = os.path.join(word(), name)
+        path = os.path.join(self.workspace, relative)
+        self.files.write_text(path, source(*lines))
+        self.environ[session_home.WORKSPACE_VARIABLE] = self.workspace
+        return relative, path
+
+    def data_script(self, name: str, *lines: str) -> str:
+        relative, path = self.workspace_script(name, *lines)
+        self.environ[env_names.HARNESS_GATE_STEP_DATA] = relative
+        return path
+
+    def skill_bootstrap(self, action: str, relative: str) -> str:
+        skill = word()
+        bootstrap = folder(
+            word(), workspace_names.SKILLS_FOLDER, skill, workspace_names.SCRIPTS_FOLDER, skill_commands.BOOTSTRAP
+        )
+        self.files.write_text(bootstrap, source(line(word(), quoted(word()))))
+        commands = generated.file_name(session_home.JSON_SUFFIX)
+        mapping = {skill: {action: [gate.PWSH, gate.FILE_OPTION, relative]}}
+        self.files.write_text(os.path.join(self.workspace, commands), json.dumps(mapping))
+        self.environ[session_home.WORKSPACE_VARIABLE] = self.workspace
+        self.environ[env_names.HARNESS_SKILL_COMMANDS] = commands
+        return bootstrap
