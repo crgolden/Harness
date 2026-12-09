@@ -2,6 +2,8 @@ import json
 import os
 from typing import Any
 
+import pytest
+
 from harness.hooks import card_owed, card_owed_check, gate_turn, master_session, parking_lot_commits, tool_work
 from harness.shared import (
     claude_code_protocol,
@@ -119,23 +121,27 @@ class OwedHandover:
         )
 
 
-def test_must_let_every_discharging_tool_through() -> None:
+@pytest.mark.parametrize("discharging_tool", card_owed_check.DISCHARGING_TOOLS)
+def test_must_let_every_discharging_tool_through(discharging_tool: str) -> None:
     owner = Owner(Bench())
-    assert card_owed_check.discharges(generated.one_of(card_owed_check.DISCHARGING_TOOLS), {}, owner.scratch_root)
+    assert card_owed_check.discharges(discharging_tool, {}, owner.scratch_root)
 
 
-def test_must_let_a_command_running_a_discharging_script_through() -> None:
-    command = shell(word(), folder(word(), generated.one_of(card_owed_check.DISCHARGING_COMMANDS)), word())
+@pytest.mark.parametrize("discharging_command", card_owed_check.DISCHARGING_COMMANDS)
+def test_must_let_a_command_running_a_discharging_script_through(discharging_command: str) -> None:
+    command = shell(word(), folder(word(), discharging_command), word())
     assert card_owed_check.discharges(claude_code_protocol.POWERSHELL, command, folder(word()))
 
 
-def test_control_a_discharging_command_run_by_another_tool_discharges_nothing() -> None:
-    command = shell(generated.one_of(card_owed_check.DISCHARGING_COMMANDS))
+@pytest.mark.parametrize("discharging_command", card_owed_check.DISCHARGING_COMMANDS)
+def test_control_a_discharging_command_run_by_another_tool_discharges_nothing(discharging_command: str) -> None:
+    command = shell(discharging_command)
     assert not card_owed_check.discharges(claude_code_protocol.EDIT, command, folder(word()))
 
 
-def test_must_let_the_git_catch_up_a_behind_checkout_needs_through() -> None:
-    command = git(generated.one_of(card_owed_check.CATCH_UP_VERBS), word())
+@pytest.mark.parametrize("catch_up_verb", card_owed_check.CATCH_UP_VERBS)
+def test_must_let_the_git_catch_up_a_behind_checkout_needs_through(catch_up_verb: str) -> None:
+    command = git(catch_up_verb, word())
     assert card_owed_check.discharges(claude_code_protocol.POWERSHELL, command, folder(word()))
 
 
@@ -149,13 +155,15 @@ def test_must_let_a_checkout_of_paths_through() -> None:
     assert card_owed_check.discharges(claude_code_protocol.POWERSHELL, command, folder(word()))
 
 
-def test_must_let_each_whole_set_aside_command_through() -> None:
-    command = git(generated.one_of(card_owed_check.SET_ASIDE_WHOLE))
+@pytest.mark.parametrize("set_aside_whole", card_owed_check.SET_ASIDE_WHOLE)
+def test_must_let_each_whole_set_aside_command_through(set_aside_whole: str) -> None:
+    command = git(set_aside_whole)
     assert card_owed_check.discharges(claude_code_protocol.POWERSHELL, command, folder(word()))
 
 
-def test_control_a_set_aside_command_with_more_after_it_discharges_nothing() -> None:
-    command = git(generated.one_of(card_owed_check.SET_ASIDE_WHOLE), word())
+@pytest.mark.parametrize("set_aside_whole", card_owed_check.SET_ASIDE_WHOLE)
+def test_control_a_set_aside_command_with_more_after_it_discharges_nothing(set_aside_whole: str) -> None:
+    command = git(set_aside_whole, word())
     assert not card_owed_check.discharges(claude_code_protocol.POWERSHELL, command, folder(word()))
 
 
@@ -179,8 +187,9 @@ def test_control_an_update_of_another_ref_discharges_nothing() -> None:
     assert not card_owed_check.discharges(claude_code_protocol.POWERSHELL, command, folder(word()))
 
 
-def test_must_let_a_read_only_git_command_through_while_a_card_is_owed() -> None:
-    command = git(generated.one_of(tool_work.READ_ONLY_GIT_VERBS))
+@pytest.mark.parametrize("read_only_git_verb", tool_work.READ_ONLY_GIT_VERBS)
+def test_must_let_a_read_only_git_command_through_while_a_card_is_owed(read_only_git_verb: str) -> None:
+    command = git(read_only_git_verb)
     assert card_owed_check.discharges(claude_code_protocol.POWERSHELL, command, folder(word()))
 
 
@@ -324,10 +333,11 @@ def test_control_a_scratchpad_write_is_never_an_edit_of_a_ready_checkout() -> No
     assert judged(owner, claude_code_protocol.WRITE, edit(owner.scratch_file())) is None
 
 
-def test_must_let_a_discharging_call_through_while_a_card_is_owed() -> None:
+@pytest.mark.parametrize("discharging_tool", card_owed_check.DISCHARGING_TOOLS)
+def test_must_let_a_discharging_call_through_while_a_card_is_owed(discharging_tool: str) -> None:
     owner = Owner(absolute_bench())
     owed_card(owner.bench)
-    assert judged(owner, generated.one_of(card_owed_check.DISCHARGING_TOOLS), {}) is None
+    assert judged(owner, discharging_tool, {}) is None
 
 
 def test_must_let_a_publish_of_the_sessions_own_page_through_while_a_card_is_owed() -> None:

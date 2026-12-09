@@ -1,8 +1,9 @@
 import os
 
+import pytest
+
 from harness.shared import claude_temp, env_names, plain_words, pytest_args, text_lines, workspace_names
 from harness.shared import tree_source_lint as lint
-from harness.testing import generated
 from tests.fakes import FakeFiles
 from tests.words import folder, line, word
 
@@ -32,8 +33,8 @@ def tmpdir_read() -> str:
     return assigned(called(environ() + lint.GET_SUFFIX, single(env_names.CLAUDE_CODE_TMPDIR)))
 
 
-def temp_claude() -> str:
-    variable = OPEN_KEY + single(generated.one_of(lint.TEMP_VARIABLES)) + CLOSE_KEY
+def temp_claude(temp_variable: str = (lint.TEMP_VARIABLES)[0]) -> str:
+    variable = OPEN_KEY + single(temp_variable) + CLOSE_KEY
     return assigned(called(lint.OS_PATH_JOIN, environ() + variable, single(claude_temp.CLAUDE_FOLDER)))
 
 
@@ -45,12 +46,12 @@ def workspace_join(workspace: str, name: str) -> str:
     return assigned(called(lint.OS_PATH_JOIN, workspace, name))
 
 
-def workspace() -> str:
-    return generated.one_of(lint.WORKSPACE_WORDS)
+def workspace(workspace_word: str = (lint.WORKSPACE_WORDS)[0]) -> str:
+    return workspace_word
 
 
-def creator() -> str:
-    return generated.one_of(lint.TEMP_CREATORS)
+def creator(temp_creator: str = (lint.TEMP_CREATORS)[0]) -> str:
+    return temp_creator
 
 
 class Tree:
@@ -79,9 +80,10 @@ def test_must_report_a_module_reading_the_temp_override_itself() -> None:
     assert tree.problems() == [lint.TEMP_READ.format(path=relative, line=tree.text_line, resolver=lint.RESOLVER)]
 
 
-def test_must_report_a_module_joining_the_claude_folder_onto_temp() -> None:
+@pytest.mark.parametrize("temp_variable", lint.TEMP_VARIABLES)
+def test_must_report_a_module_joining_the_claude_folder_onto_temp(temp_variable: str) -> None:
     tree = Tree()
-    relative = tree.module(temp_claude())
+    relative = tree.module(temp_claude(temp_variable=temp_variable))
     assert tree.problems() == [lint.TEMP_READ.format(path=relative, line=tree.text_line, resolver=lint.RESOLVER)]
 
 
@@ -109,9 +111,10 @@ def test_must_report_a_temp_file_created_outside_the_scratch_root() -> None:
     assert tree.problems() == [lint.BARE_CREATOR.format(path=relative, line=tree.text_line)]
 
 
-def test_must_read_a_creator_call_across_lines() -> None:
+@pytest.mark.parametrize("temp_creator", lint.TEMP_CREATORS)
+def test_must_read_a_creator_call_across_lines(temp_creator: str) -> None:
     tree = Tree()
-    relative = tree.module(SPLIT_CREATOR.format(creator=creator(), argument=word()))
+    relative = tree.module(SPLIT_CREATOR.format(creator=creator(temp_creator=temp_creator), argument=word()))
     assert tree.problems() == [lint.BARE_CREATOR.format(path=relative, line=tree.text_line)]
 
 
@@ -127,9 +130,12 @@ def test_control_a_creator_given_its_folder_on_a_later_line_is_not_reported() ->
     assert tree.problems() == []
 
 
-def test_must_report_a_literal_joined_onto_the_workspace_root() -> None:
+@pytest.mark.parametrize("workspace_word", lint.WORKSPACE_WORDS)
+def test_must_report_a_literal_joined_onto_the_workspace_root(workspace_word: str) -> None:
     tree = Tree()
-    relative = tree.module(workspace_join(workspace() + NAME_JOIN + word(), single(word())))
+    relative = tree.module(
+        workspace_join(workspace(workspace_word=workspace_word) + NAME_JOIN + word(), single(word()))
+    )
     assert tree.problems() == [lint.WORKSPACE_LITERAL.format(path=relative, line=tree.text_line)]
 
 
@@ -145,10 +151,11 @@ def test_control_a_name_joined_onto_the_workspace_root_is_no_literal() -> None:
     assert tree.problems() == []
 
 
-def test_control_a_skipped_folder_is_not_walked() -> None:
+@pytest.mark.parametrize("skipped_folder", sorted(lint.SKIPPED_FOLDERS))
+def test_control_a_skipped_folder_is_not_walked(skipped_folder: str) -> None:
     tree = Tree()
     tree.write(
-        os.path.join(generated.one_of(sorted(lint.SKIPPED_FOLDERS)), word() + workspace_names.PYTHON_SUFFIX),
+        os.path.join(skipped_folder, word() + workspace_names.PYTHON_SUFFIX),
         tmpdir_read(),
     )
     assert tree.problems() == []

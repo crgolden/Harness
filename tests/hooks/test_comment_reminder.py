@@ -4,6 +4,8 @@ import os
 import re
 from typing import Any
 
+import pytest
+
 from harness.hooks import invoke_comment_reminder as hook
 from harness.shared import claude_code_protocol, gates_checkout, messages, session_home, text_lines
 from harness.testing import generated
@@ -101,12 +103,12 @@ def reminded(payload: dict[str, Any]) -> messages.Message | None:
     return None if found is None else found.message
 
 
-def slash() -> str:
-    return source_file(generated.one_of(SLASH_LANGUAGES))
+def slash(slash_language: str = (SLASH_LANGUAGES)[0]) -> str:
+    return source_file(slash_language)
 
 
-def hashed() -> str:
-    return source_file(generated.one_of(HASH_LANGUAGES))
+def hashed(hash_language: str = (HASH_LANGUAGES)[0]) -> str:
+    return source_file(hash_language)
 
 
 def code() -> str:
@@ -124,8 +126,9 @@ def test_must_parse_the_published_scope() -> None:
     )
 
 
-def test_must_read_a_scope_extension_in_any_case() -> None:
-    extension, language = uncovered_extension(), generated.one_of(LANGUAGES)
+@pytest.mark.parametrize("language_member", LANGUAGES)
+def test_must_read_a_scope_extension_in_any_case(language_member: str) -> None:
+    extension, language = uncovered_extension(), language_member
     parsed = hook.parse_scope(SCOPE_DATA.text(**{hook.EXTENSIONS: {extension.upper(): language}}))
     assert parsed is not None
     assert parsed[0] == {extension: language}
@@ -147,9 +150,10 @@ def test_control_a_scope_with_no_extensions_is_none() -> None:
     assert hook.parse_scope(SCOPE_DATA.text(**{hook.EXTENSIONS: {}})) is None
 
 
-def test_control_a_scope_missing_an_allowed_pattern_is_none() -> None:
+@pytest.mark.parametrize("allowed_pattern_name", hook.ALLOWED_PATTERN_NAMES)
+def test_control_a_scope_missing_an_allowed_pattern_is_none(allowed_pattern_name: str) -> None:
     allowed = dict(SCOPE_DATA.allowed)
-    del allowed[generated.one_of(hook.ALLOWED_PATTERN_NAMES)]
+    del allowed[allowed_pattern_name]
     missing = dataclasses.replace(SCOPE_DATA, allowed=allowed)
     assert hook.parse_scope(missing.text()) is None
 
@@ -170,8 +174,12 @@ def test_control_a_checkout_publishing_no_scope_reads_none_and_records_why() -> 
     assert (loaded, [type(error) for error in errors]) == (None, [FileNotFoundError])
 
 
-def test_must_remind_of_a_slash_comment() -> None:
-    assert reminded(edit(slash(), line(SLASH_COMMENT, word()) + text_lines.LINE_END + code())) is hook.REMINDER
+@pytest.mark.parametrize("slash_language", SLASH_LANGUAGES)
+def test_must_remind_of_a_slash_comment(slash_language: str) -> None:
+    assert (
+        reminded(edit(slash(slash_language=slash_language), line(SLASH_COMMENT, word()) + text_lines.LINE_END + code()))
+        is hook.REMINDER
+    )
 
 
 def test_must_remind_of_a_slash_comment_after_a_statement() -> None:
@@ -182,8 +190,9 @@ def test_must_remind_of_a_slash_block_comment() -> None:
     assert reminded(edit(slash(), line(BLOCK_OPEN, word(), BLOCK_CLOSE))) is hook.REMINDER
 
 
-def test_must_remind_of_a_hash_comment_in_a_file_a_write_creates() -> None:
-    payload = written(hashed(), line(HASH, word()) + text_lines.LINE_END + code(), word())
+@pytest.mark.parametrize("hash_language", HASH_LANGUAGES)
+def test_must_remind_of_a_hash_comment_in_a_file_a_write_creates(hash_language: str) -> None:
+    payload = written(hashed(hash_language=hash_language), line(HASH, word()) + text_lines.LINE_END + code(), word())
     assert reminded(payload) is hook.REMINDER
 
 
@@ -245,8 +254,9 @@ def test_control_a_suppression_named_inside_a_string_is_silent() -> None:
     assert judged(edit(hashed(), line(word(), ASSIGN, quoted(SCOPE_DATA.suppression)))) is None
 
 
-def test_control_a_comment_an_allowed_pattern_matches_is_silent() -> None:
-    marker = SCOPE_DATA.allowed[generated.one_of(hook.ALLOWED_PATTERN_NAMES)]
+@pytest.mark.parametrize("allowed_pattern_name", hook.ALLOWED_PATTERN_NAMES)
+def test_control_a_comment_an_allowed_pattern_matches_is_silent(allowed_pattern_name: str) -> None:
+    marker = SCOPE_DATA.allowed[allowed_pattern_name]
     assert judged(edit(slash(), line(SLASH_COMMENT, marker))) is None
 
 
@@ -287,14 +297,16 @@ def test_must_name_a_suppression_ahead_of_the_comment_beside_it() -> None:
     assert reminded(edit(slash(), suppressed)) is hook.SUPPRESSION_REMINDER
 
 
-def test_must_remind_that_comment_based_help_is_never_allowed() -> None:
-    keyword = HELP_MARK + generated.one_of(hook.HELP_KEYWORDS)
+@pytest.mark.parametrize("help_keyword", hook.HELP_KEYWORDS)
+def test_must_remind_that_comment_based_help_is_never_allowed(help_keyword: str) -> None:
+    keyword = HELP_MARK + help_keyword
     help_block = text_lines.LINE_END.join([SHELL_BLOCK_OPEN, keyword, word(), SHELL_BLOCK_CLOSE])
     assert reminded(edit(source_file(claude_code_protocol.POWERSHELL), help_block)) is hook.HELP_REMINDER
 
 
-def test_control_a_help_keyword_outside_powershell_is_no_help() -> None:
-    keyword = HELP_MARK + generated.one_of(hook.HELP_KEYWORDS)
+@pytest.mark.parametrize("help_keyword", hook.HELP_KEYWORDS)
+def test_control_a_help_keyword_outside_powershell_is_no_help(help_keyword: str) -> None:
+    keyword = HELP_MARK + help_keyword
     assert judged(edit(source_file(hook.PYTHON), line(keyword, ASSIGN, word()))) is None
 
 

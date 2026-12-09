@@ -34,10 +34,23 @@ DATE_DASH = "-"
 DATE_SLASH = "/"
 DAY_COMMA = ","
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+SLASH_FIELD_WIDTHS = (1, 2)
+SLASH_YEAR_WIDTHS = (2, 4)
+SLASH_FIELD = r"\d{" + str(SLASH_FIELD_WIDTHS[0]) + "," + str(SLASH_FIELD_WIDTHS[-1]) + "}"
+SLASH_YEAR = r"\d{" + str(SLASH_YEAR_WIDTHS[0]) + "," + str(SLASH_YEAR_WIDTHS[-1]) + "}"
 DATE = re.compile(
     r"(?:\d{4}" + DATE_DASH + r"\d{2}" + DATE_DASH + r"\d{2}"
-    r"|\d{1,2}" + DATE_SLASH + r"\d{1,2}" + DATE_SLASH + r"\d{2,4}"
-    r"|(?:" + "|".join(MONTHS) + r")[a-z]*\s+\d{1,2}" + DAY_COMMA + r"?\s+\d{4})"
+    r"|"
+    + SLASH_FIELD
+    + DATE_SLASH
+    + SLASH_FIELD
+    + DATE_SLASH
+    + SLASH_YEAR
+    + r"|(?:"
+    + "|".join(MONTHS)
+    + r")[a-z]*\s+\d{1,2}"
+    + DAY_COMMA
+    + r"?\s+\d{4})"
 )
 
 

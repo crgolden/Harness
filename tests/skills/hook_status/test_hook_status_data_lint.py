@@ -1,5 +1,7 @@
 import os
 
+import pytest
+
 from harness.shared import text_lines, workspace_names
 from harness.skills.hook_status import hook_status
 from harness.skills.hook_status import hook_status_data_lint as lint
@@ -166,14 +168,16 @@ def test_control_every_flowchart_top_down_and_linked_is_no_problem() -> None:
     assert lint.doc_problems(linking_doc(), charts()) == []
 
 
-def test_must_name_a_flowchart_that_is_not_top_down() -> None:
-    title = generated.one_of(hook_status.DIAGRAM_TITLES)
+@pytest.mark.parametrize("diagram_title", hook_status.DIAGRAM_TITLES)
+def test_must_name_a_flowchart_that_is_not_top_down(diagram_title: str) -> None:
+    title = diagram_title
     found = [*charts(), (title, generated.text())]
     assert lint.doc_problems(linking_doc(), found) == [lint.NOT_TOP_DOWN.format(title=title)]
 
 
-def test_must_name_a_flowchart_the_doc_does_not_link() -> None:
-    title, name = generated.one_of(hook_status.DIAGRAMS)
+@pytest.mark.parametrize("diagram", hook_status.DIAGRAMS)
+def test_must_name_a_flowchart_the_doc_does_not_link(diagram: tuple[str, ...]) -> None:
+    title, name = diagram
     link = lint.DIAGRAM_LINK.format(name)
     assert lint.doc_problems(linking_doc().replace(link, ""), charts()) == [
         lint.UNLINKED_DIAGRAM.format(title=title, link=link)

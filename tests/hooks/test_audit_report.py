@@ -1,9 +1,10 @@
 from collections.abc import Collection
 from typing import Any
 
+import pytest
+
 from harness.hooks import audit_report, parking_lot_fields
 from harness.shared import claude_code_protocol as protocol
-from harness.testing import generated
 from tests.words import folder, line, phrase, word
 
 type Record = dict[str, Any]
@@ -51,8 +52,9 @@ class Transcript:
         )
 
 
-def test_must_read_a_goal_naming_an_audit_as_an_audit_goal() -> None:
-    goal = line(word(), generated.one_of(audit_report.AUDIT_STEMS).upper() + word(), word())
+@pytest.mark.parametrize("audit_stem", audit_report.AUDIT_STEMS)
+def test_must_read_a_goal_naming_an_audit_as_an_audit_goal(audit_stem: str) -> None:
+    goal = line(word(), audit_stem.upper() + word(), word())
     assert audit_report.audit_goal(goal) is True
 
 

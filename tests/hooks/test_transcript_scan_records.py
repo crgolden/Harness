@@ -1,6 +1,8 @@
 import json
 from typing import Any
 
+import pytest
+
 from harness.hooks import transcript_scan as scan
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import workspace_names
@@ -260,8 +262,9 @@ def test_must_count_a_notebook_edit_by_its_notebook_path() -> None:
     assert scanned(edit)[scan.EDITS] == [[moment, path]]
 
 
-def test_control_an_edit_of_a_markdown_file_in_any_case_is_no_edit() -> None:
-    path = folder(word(), word() + generated.one_of((workspace_names.MARKDOWN_SUFFIX, MARKDOWN_UPPER)))
+@pytest.mark.parametrize("member", [workspace_names.MARKDOWN_SUFFIX, MARKDOWN_UPPER])
+def test_control_an_edit_of_a_markdown_file_in_any_case_is_no_edit(member: str) -> None:
+    path = folder(word(), word() + member)
     edit = call_line(generated.number(), call_block(protocol.WRITE, word(), {protocol.FILE_PATH: path}))
     assert scanned(edit)[scan.EDITS] == []
 

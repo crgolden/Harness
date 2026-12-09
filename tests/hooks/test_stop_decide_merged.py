@@ -18,6 +18,10 @@ def test_control_the_operators_grant_owes_no_landing_work() -> None:
     assert gate.landing_owed(gate.GRANT_SIGNAL, False) is False
 
 
+def test_control_a_stop_for_the_operators_queued_input_owes_no_landing_work() -> None:
+    assert gate.landing_owed(gate.QUEUED_INPUT_SIGNAL, False) is False
+
+
 def test_control_a_stop_with_no_text_owes_no_landing_work() -> None:
     assert gate.landing_owed(gate.NO_TEXT_SIGNAL, False) is False
 

@@ -1,5 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from harness.hooks import parking_lot_fields, question_mentions
 from harness.hooks import stop_check as gate
 from harness.shared import plain_words, text_lines
@@ -23,8 +25,8 @@ def later() -> timedelta:
     return timedelta(seconds=generated.number())
 
 
-def open_claim(short: str) -> str:
-    return line(word(), short, generated.one_of(question_mentions.OPEN_CLAIM_PHRASES))
+def open_claim(short: str, open_claim_phrase: str = (question_mentions.OPEN_CLAIM_PHRASES)[0]) -> str:
+    return line(word(), short, open_claim_phrase)
 
 
 def fenced(text: str) -> str:
@@ -34,9 +36,12 @@ def fenced(text: str) -> str:
 ANSWERED_AT = datetime.fromtimestamp(generated.number(), UTC)
 
 
-def test_must_charge_a_mid_turn_line_calling_a_question_open_after_its_answer() -> None:
+@pytest.mark.parametrize("open_claim_phrase", question_mentions.OPEN_CLAIM_PHRASES)
+def test_must_charge_a_mid_turn_line_calling_a_question_open_after_its_answer(open_claim_phrase: str) -> None:
     short = short_id()
-    found = gate.earlier_open_claims([(moment(later()), open_claim(short))], {doc_id(short): moment()})
+    found = gate.earlier_open_claims(
+        [(moment(later()), open_claim(short, open_claim_phrase=open_claim_phrase))], {doc_id(short): moment()}
+    )
     assert [claim[0] for claim in found] == [short]
 
 

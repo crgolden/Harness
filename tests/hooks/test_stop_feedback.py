@@ -1,6 +1,8 @@
 import json
 from typing import Any
 
+import pytest
+
 from harness.hooks import (
     coordination,
     parked_questions,
@@ -289,24 +291,21 @@ def settled_as(short: str) -> set[str]:
     return {short + parking_lot_fields.ID_JOIN + word()}
 
 
-def test_must_block_an_open_claim_outside_the_goal_is_still_charged() -> None:
+@pytest.mark.parametrize("plain_claim", PLAIN_CLAIMS)
+def test_must_block_an_open_claim_outside_the_goal_is_still_charged(plain_claim: str) -> None:
     short = short_id()
     goal = goal_naming(short)
-    claimed = line(short, generated.one_of(PLAIN_CLAIMS)) + plain_words.FULL_STOP
+    claimed = line(short, plain_claim) + plain_words.FULL_STOP
     texts = [(gate.YOUR_MESSAGE, line(claimed, said(stop_tokens.GOAL_TOKEN, goal)))]
     found = gate.answered_question_claimed_open(texts, lambda: settled_as(short), goal=goal)
     assert [each[0] for each in found] == [short]
 
 
-def test_control_the_goal_alone_is_no_open_claim() -> None:
+@pytest.mark.parametrize("plain_claim", PLAIN_CLAIMS)
+def test_control_the_goal_alone_is_no_open_claim(plain_claim: str) -> None:
     short = short_id()
     goal = goal_naming(short)
-    text = (
-        said(stop_tokens.WAITING, word(), goal)
-        + plain_words.FULL_STOP
-        + SPACE
-        + line(word(), generated.one_of(PLAIN_CLAIMS))
-    )
+    text = said(stop_tokens.WAITING, word(), goal) + plain_words.FULL_STOP + SPACE + line(word(), plain_claim)
     assert gate.answered_question_claimed_open([(gate.YOUR_MESSAGE, text)], lambda: settled_as(short), goal=goal) == []
 
 

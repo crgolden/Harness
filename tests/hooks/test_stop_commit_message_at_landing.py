@@ -1,3 +1,5 @@
+import pytest
+
 from harness.hooks import landing_claims, landing_words, stop_tokens
 from harness.hooks import stop_check as gate
 from harness.shared import plain_words, text_lines
@@ -9,8 +11,8 @@ def token(name: str) -> str:
     return name + stop_tokens.TOKEN_COLON
 
 
-def landing() -> str:
-    return line(generated.one_of(landing_words.LANDING_VERBS), word())
+def landing(landing_verb: str = (landing_words.LANDING_VERBS)[0]) -> str:
+    return line(landing_verb, word())
 
 
 def fenced(text: str) -> str:
@@ -21,12 +23,14 @@ def test_must_owe_the_message_on_a_done_line() -> None:
     assert gate.owes_commit_message(line(token(stop_tokens.DONE), generated.text())) is True
 
 
-def test_must_owe_the_message_on_a_needed_line_asking_a_landing() -> None:
-    assert gate.owes_commit_message(line(token(stop_tokens.NEEDED), landing())) is True
+@pytest.mark.parametrize("landing_verb", landing_words.LANDING_VERBS)
+def test_must_owe_the_message_on_a_needed_line_asking_a_landing(landing_verb: str) -> None:
+    assert gate.owes_commit_message(line(token(stop_tokens.NEEDED), landing(landing_verb=landing_verb))) is True
 
 
-def test_must_owe_the_message_on_a_wait_for_a_landing() -> None:
-    condition = generated.one_of(landing_claims.LANDING_CONDITIONS)
+@pytest.mark.parametrize("landing_condition", landing_claims.LANDING_CONDITIONS)
+def test_must_owe_the_message_on_a_wait_for_a_landing(landing_condition: str) -> None:
+    condition = landing_condition
     text = text_lines.LINE_END.join((generated.text(), line(token(stop_tokens.QUEUED), condition, landing())))
     assert gate.owes_commit_message(text) is True
 

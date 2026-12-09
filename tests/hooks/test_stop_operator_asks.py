@@ -1,6 +1,8 @@
 import os
 from typing import Any
 
+import pytest
+
 from harness.hooks import stop_check as gate
 from harness.hooks import stop_tokens
 from harness.shared import claude_code_protocol as protocol
@@ -139,8 +141,9 @@ def test_must_read_work_into_a_directive_verb_followed_by_punctuation() -> None:
     assert gate.directs_work(gate.COMMIT + stop_tokens.TOKEN_COLON) is True
 
 
-def test_must_read_work_into_a_directive_past_the_fillers() -> None:
-    filler = generated.one_of(gate.DIRECTIVE_FILLER_WORDS)
+@pytest.mark.parametrize("directive_filler_word", gate.DIRECTIVE_FILLER_WORDS)
+def test_must_read_work_into_a_directive_past_the_fillers(directive_filler_word: str) -> None:
+    filler = directive_filler_word
     assert gate.directs_work(line(filler, filler.upper(), directive(word()))) is True
 
 
@@ -148,25 +151,30 @@ def test_must_read_work_into_a_directive_past_a_number() -> None:
     assert gate.directs_work(line(str(generated.number()), directive(word()))) is True
 
 
-def test_must_read_work_into_a_framed_directive() -> None:
-    assert gate.directs_work(line(generated.one_of(gate.DIRECTIVE_FRAMES), directive(word()))) is True
+@pytest.mark.parametrize("directive_frame", gate.DIRECTIVE_FRAMES)
+def test_must_read_work_into_a_framed_directive(directive_frame: str) -> None:
+    assert gate.directs_work(line(directive_frame, directive(word()))) is True
 
 
-def test_must_read_work_into_a_framed_directive_past_a_filler() -> None:
-    frame, filler = generated.one_of(gate.DIRECTIVE_FRAMES), generated.one_of(gate.DIRECTIVE_FILLER_WORDS)
+@pytest.mark.parametrize("directive_frame", gate.DIRECTIVE_FRAMES)
+@pytest.mark.parametrize("directive_filler_word", gate.DIRECTIVE_FILLER_WORDS)
+def test_must_read_work_into_a_framed_directive_past_a_filler(directive_frame: str, directive_filler_word: str) -> None:
+    frame, filler = directive_frame, directive_filler_word
     assert gate.directs_work(line(frame, filler, directive(word()))) is True
 
 
-def test_control_a_framed_sentence_with_no_directive_verb_directs_nothing() -> None:
-    assert gate.directs_work(line(generated.one_of(gate.DIRECTIVE_FRAMES), word(), word())) is False
+@pytest.mark.parametrize("directive_frame", gate.DIRECTIVE_FRAMES)
+def test_control_a_framed_sentence_with_no_directive_verb_directs_nothing(directive_frame: str) -> None:
+    assert gate.directs_work(line(directive_frame, word(), word())) is False
 
 
 def test_control_a_sentence_opening_on_another_word_directs_nothing() -> None:
     assert gate.directs_work(line(word(), gate.COMMIT)) is False
 
 
-def test_control_a_sentence_of_fillers_alone_directs_nothing() -> None:
-    assert gate.directs_work(generated.one_of(gate.DIRECTIVE_FILLER_WORDS)) is False
+@pytest.mark.parametrize("directive_filler_word", gate.DIRECTIVE_FILLER_WORDS)
+def test_control_a_sentence_of_fillers_alone_directs_nothing(directive_filler_word: str) -> None:
+    assert gate.directs_work(directive_filler_word) is False
 
 
 def test_control_a_directive_ending_in_a_question_mark_directs_nothing() -> None:

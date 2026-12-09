@@ -1,5 +1,7 @@
 import os
 
+import pytest
+
 from harness.hooks import gate_cadence_check as gate
 from harness.shared import git_args, session_home
 from harness.testing import generated
@@ -73,9 +75,10 @@ def test_control_a_status_that_failed_names_no_path() -> None:
     assert gate.uncommitted_paths(bench.checkout, cadence=bench.cadence) == frozenset()
 
 
-def test_must_answer_a_repeated_read_only_query_once_while_a_decision_is_open() -> None:
+@pytest.mark.parametrize("read_only_git", sorted(gate.READ_ONLY_GIT))
+def test_must_answer_a_repeated_read_only_query_once_while_a_decision_is_open(read_only_git: str) -> None:
     bench = Bench()
-    arguments = [generated.one_of(sorted(gate.READ_ONLY_GIT)), word()]
+    arguments = [read_only_git, word()]
     gate.begin_decision(cadence=bench.cadence)
     gate.run_git(bench.checkout, arguments, cadence=bench.cadence)
     gate.run_git(bench.checkout, arguments, cadence=bench.cadence)
@@ -93,9 +96,10 @@ def test_control_a_command_that_is_no_read_runs_every_time_in_a_decision() -> No
     assert bench.git_calls() == len(runs)
 
 
-def test_control_another_argument_list_is_its_own_query() -> None:
+@pytest.mark.parametrize("read_only_git", sorted(gate.READ_ONLY_GIT))
+def test_control_another_argument_list_is_its_own_query(read_only_git: str) -> None:
     bench = Bench()
-    subcommand = generated.one_of(sorted(gate.READ_ONLY_GIT))
+    subcommand = read_only_git
     gate.begin_decision(cadence=bench.cadence)
     runs = (
         gate.run_git(bench.checkout, [subcommand, word()], cadence=bench.cadence),

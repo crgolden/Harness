@@ -1,6 +1,8 @@
 import os
 from typing import Any
 
+import pytest
+
 from harness.hooks import doc_state_check
 from harness.hooks import invoke_comment_reminder as added
 from harness.hooks import invoke_doc_prose_reminder as hook
@@ -163,16 +165,18 @@ def test_control_a_write_that_updated_the_doc_with_no_patch_is_silent() -> None:
     assert hook.reminder(write(doc, generated.text(), added.UPDATE), None, prose) is None
 
 
-def test_control_only_a_fenced_block_added_is_silent() -> None:
+@pytest.mark.parametrize("fence_mark", plain_words.FENCE_MARKS)
+def test_control_only_a_fenced_block_added_is_silent(fence_mark: str) -> None:
     prose, doc = place()
-    fence = generated.one_of(plain_words.FENCE_MARKS)
+    fence = fence_mark
     new = fence + text_lines.LINE_END + generated.text() + text_lines.LINE_END + fence
     assert hook.reminder(edit(doc, new), None, prose) is None
 
 
-def test_must_remind_prose_after_a_fence_closes() -> None:
+@pytest.mark.parametrize("fence_mark", plain_words.FENCE_MARKS)
+def test_must_remind_prose_after_a_fence_closes(fence_mark: str) -> None:
     prose, doc = place()
-    fence = generated.one_of(plain_words.FENCE_MARKS)
+    fence = fence_mark
     new = text_lines.LINE_END.join([fence, generated.text(), fence, generated.text()])
     assert hook.reminder(edit(doc, new), None, prose) == reminded(doc, 1)
 
@@ -216,9 +220,10 @@ def test_control_a_status_bearing_doc_by_name_is_silent() -> None:
     assert hook.reminder(edit(doc, generated.text()), None, prose) is None
 
 
-def test_control_a_status_bearing_doc_by_prefix_is_silent() -> None:
+@pytest.mark.parametrize("exempt_prefix", doc_state_check.EXEMPT_PREFIXES)
+def test_control_a_status_bearing_doc_by_prefix_is_silent(exempt_prefix: str) -> None:
     prose, _ = place()
-    name = generated.one_of(doc_state_check.EXEMPT_PREFIXES) + generated.file_name(workspace_names.MARKDOWN_SUFFIX)
+    name = exempt_prefix + generated.file_name(workspace_names.MARKDOWN_SUFFIX)
     doc = os.path.join(DRIVE, generated.lowercase_token(), name)
     assert hook.reminder(edit(doc, generated.text()), None, prose) is None
 

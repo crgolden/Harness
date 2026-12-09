@@ -1,7 +1,6 @@
 import pytest
 
 from harness.hooks import landing_words, push_check
-from harness.testing import generated
 from tests.words import SPACE, line, word
 
 
@@ -54,23 +53,27 @@ def test_must_catch_a_phrasal_verb_joined_by_its_compound_mark() -> None:
     assert found_word(line(landing_words.CHECK + landing_words.COMPOUND_MARK + landing_words.IN, word()))
 
 
-def test_must_catch_a_phrasal_verb_around_its_object() -> None:
-    phrasal = (landing_words.CHECK, generated.one_of(landing_words.PHRASAL_OBJECTS), landing_words.IN)
+@pytest.mark.parametrize("phrasal_object", landing_words.PHRASAL_OBJECTS)
+def test_must_catch_a_phrasal_verb_around_its_object(phrasal_object: str) -> None:
+    phrasal = (landing_words.CHECK, phrasal_object, landing_words.IN)
     assert found_word(line(word(), *phrasal, word()))
 
 
-def test_control_a_landing_verb_naming_a_noun_that_is_no_landing() -> None:
-    assert not found_word(line(word(), landing_words.PUSH, generated.one_of(landing_words.NOT_LANDING_NOUNS)))
+@pytest.mark.parametrize("not_landing_noun", landing_words.NOT_LANDING_NOUNS)
+def test_control_a_landing_verb_naming_a_noun_that_is_no_landing(not_landing_noun: str) -> None:
+    assert not found_word(line(word(), landing_words.PUSH, not_landing_noun))
 
 
-def test_control_a_compound_naming_a_noun_that_is_no_landing() -> None:
-    noun = generated.one_of(landing_words.NOT_LANDING_NOUNS)
+@pytest.mark.parametrize("not_landing_noun", landing_words.NOT_LANDING_NOUNS)
+def test_control_a_compound_naming_a_noun_that_is_no_landing(not_landing_noun: str) -> None:
+    noun = not_landing_noun
     assert not found_word(line(word(), landing_words.PUSH + landing_words.COMPOUND_MARK + noun))
 
 
-def test_control_a_progressive_naming_a_noun_that_is_no_landing() -> None:
+@pytest.mark.parametrize("not_landing_noun", landing_words.NOT_LANDING_NOUNS)
+def test_control_a_progressive_naming_a_noun_that_is_no_landing(not_landing_noun: str) -> None:
     progressive = landing_words.LAND + landing_words.PROGRESSIVE
-    assert not found_word(line(progressive, generated.one_of(landing_words.NOT_LANDING_NOUNS), word()))
+    assert not found_word(line(progressive, not_landing_noun, word()))
 
 
 def test_control_a_landing_verb_ending_a_longer_word_is_no_landing_word() -> None:

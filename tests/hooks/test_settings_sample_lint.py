@@ -83,9 +83,12 @@ def test_must_parse_a_sample_opening_with_a_byte_order_mark() -> None:
     assert settings_sample_lint.parsed(plain_words.BYTE_ORDER_MARK + json.dumps(held)) == held
 
 
-def test_control_a_sample_that_is_no_json_object_parses_as_none() -> None:
-    text = generated.one_of((word(), json.dumps([word()])))
-    assert settings_sample_lint.parsed(text) is None
+def test_control_a_sample_that_is_no_json_parses_as_none() -> None:
+    assert settings_sample_lint.parsed(word()) is None
+
+
+def test_control_a_sample_that_is_a_json_list_parses_as_none() -> None:
+    assert settings_sample_lint.parsed(json.dumps([word()])) is None
 
 
 def test_control_a_sample_that_could_not_be_read_parses_as_none() -> None:

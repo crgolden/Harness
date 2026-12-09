@@ -1,5 +1,7 @@
 import ast
 
+import pytest
+
 from harness.hooks import stop_bugged, stop_tokens
 from harness.hooks import stop_check as gate
 from harness.hooks import stop_hook_card_lint as lint
@@ -30,8 +32,8 @@ def found(name: str, text: str, refuser: str) -> dict[str, str]:
     return lint.refusals(message_source(name, text) + refusing_source(refuser, name), refuser)
 
 
-def hindering_word() -> str:
-    return generated.one_of(lint.HINDERING_WORDS)
+def hindering_word(hindering_word_member: str = (lint.HINDERING_WORDS)[0]) -> str:
+    return hindering_word_member
 
 
 def card(*paragraphs: str) -> str:
@@ -107,8 +109,9 @@ def test_must_name_a_help_line_never_saying_the_gate_helps() -> None:
     assert lint.help_line_problems((generated.text(),)) == [lint.HELP_LINE_LACKS_PROBLEM.format(lint.OPENING_HELP)]
 
 
-def test_must_name_a_help_line_reading_as_hindering() -> None:
-    hinders = hindering_word()
+@pytest.mark.parametrize("hindering_word_member", lint.HINDERING_WORDS)
+def test_must_name_a_help_line_reading_as_hindering(hindering_word_member: str) -> None:
+    hinders = hindering_word(hindering_word_member=hindering_word_member)
     found = lint.help_line_problems((line(lint.OPENING_HELP, hinders, word()),))
     assert found == [lint.HELP_LINE_HINDERS_PROBLEM.format(hinders)]
 

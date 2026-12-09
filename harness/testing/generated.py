@@ -1,7 +1,6 @@
 import random
 import string
 import uuid
-from collections.abc import Sequence
 from datetime import date
 
 SMALLEST_NUMBER = 2
@@ -78,10 +77,6 @@ def digits(length: int) -> str:
 
 def number(smallest: int = SMALLEST_NUMBER, largest: int = LARGEST_NUMBER) -> int:
     return RANDOM.randrange(smallest, largest)
-
-
-def one_of[T](choices: Sequence[T]) -> T:
-    return RANDOM.choice(choices)
 
 
 def session_id() -> str:

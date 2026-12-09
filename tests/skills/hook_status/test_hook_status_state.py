@@ -1,5 +1,7 @@
 import os
 
+import pytest
+
 from harness.hooks import declaration, peer_message_check
 from harness.shared import claude_temp, session_home, text_lines
 from harness.skills.hook_status import hook_status as status
@@ -247,7 +249,8 @@ def test_must_report_a_repo_with_no_record_as_never_gated() -> None:
     assert status.gate_entry(repo, Bench().status()) == {status.REPO: repo, status.VERDICT: status.NEVER_GATED}
 
 
-def test_must_report_a_completed_record_with_its_steps_that_did_not_pass() -> None:
+@pytest.mark.parametrize("passed_step", status.PASSED_STEPS)
+def test_must_report_a_completed_record_with_its_steps_that_did_not_pass(passed_step: str) -> None:
     bench, repo, verdict, step, failed = (
         Bench(),
         generated.repo_name(),
@@ -263,7 +266,7 @@ def test_must_report_a_completed_record_with_its_steps_that_did_not_pass() -> No
         status.PID: generated.number(),
         status.MACHINE: bench.places.machine,
         status.STEPS: [
-            {status.STEP_NAME: generated.text(), status.VERDICT: generated.one_of(status.PASSED_STEPS)},
+            {status.STEP_NAME: generated.text(), status.VERDICT: passed_step},
             {status.STEP_NAME: step, status.VERDICT: failed},
             generated.text(),
         ],

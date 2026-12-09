@@ -1,21 +1,32 @@
 import dataclasses
 from typing import Any
 
+import pytest
+
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol
-from harness.testing import generated
 from tests.artifact_results import as_text, written
 from tests.fakes import FakeFiles
 from tests.words import line, word
 
-BLOCKED_CLAIM = line(
-    word(),
-    generated.one_of(gate.WRITE_TARGETS),
-    gate.WRITE_NOUN,
-    generated.one_of(gate.WRITE_STATES),
-    generated.one_of(gate.BLOCKED_STATES),
-    word(),
-)
+
+def general_block(
+    target: str = gate.WRITE_TARGETS[0], state: str = gate.WRITE_STATES[0], blocked: str = gate.BLOCKED_STATES[0]
+) -> str:
+    return line(word(), target, gate.WRITE_NOUN, state, blocked, word())
+
+
+def page_claim(
+    lead: str = gate.UNABLE_LEADS[0],
+    verb: str = gate.WRITING_VERBS[0],
+    place: str = gate.WRITE_PLACES[0],
+    owner: str = gate.PLACE_OWNERS[0],
+    target: str = gate.WRITE_TARGETS[0],
+) -> str:
+    return line(word(), lead, verb, place, owner, target, word())
+
+
+BLOCKED_CLAIM = general_block()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -166,25 +177,57 @@ def test_must_record_a_failed_read_and_let_the_claim_stand() -> None:
     assert (turn.judged(), [type(error) for error in turn.errors]) == (None, [OSError])
 
 
-def test_must_find_a_general_block() -> None:
-    assert gate.writes_blocked_line(BLOCKED_CLAIM) == BLOCKED_CLAIM
-
-
-def test_must_find_a_claim_that_the_page_cannot_be_written() -> None:
-    claim = line(
-        word(),
-        generated.one_of(gate.UNABLE_LEADS),
-        generated.one_of(gate.WRITING_VERBS),
-        generated.one_of(gate.WRITE_PLACES),
-        generated.one_of(gate.PLACE_OWNERS),
-        generated.one_of(gate.WRITE_TARGETS),
-        word(),
-    )
+@pytest.mark.parametrize("target", gate.WRITE_TARGETS)
+def test_must_find_a_general_block_naming_each_write_target(target: str) -> None:
+    claim = general_block(target=target)
     assert gate.writes_blocked_line(claim) == claim
 
 
-def test_control_one_refused_call_named_is_no_block() -> None:
-    named = line(word(), generated.one_of(gate.BLOCKED_STATES), word(), gate.WRITE_NOUN, word())
+@pytest.mark.parametrize("state", gate.WRITE_STATES)
+def test_must_find_a_general_block_in_each_write_state(state: str) -> None:
+    claim = general_block(state=state)
+    assert gate.writes_blocked_line(claim) == claim
+
+
+@pytest.mark.parametrize("blocked", gate.BLOCKED_STATES)
+def test_must_find_a_general_block_in_each_blocked_state(blocked: str) -> None:
+    claim = general_block(blocked=blocked)
+    assert gate.writes_blocked_line(claim) == claim
+
+
+@pytest.mark.parametrize("lead", gate.UNABLE_LEADS)
+def test_must_find_a_page_claim_after_each_unable_lead(lead: str) -> None:
+    claim = page_claim(lead=lead)
+    assert gate.writes_blocked_line(claim) == claim
+
+
+@pytest.mark.parametrize("verb", gate.WRITING_VERBS)
+def test_must_find_a_page_claim_naming_each_writing_verb(verb: str) -> None:
+    claim = page_claim(verb=verb)
+    assert gate.writes_blocked_line(claim) == claim
+
+
+@pytest.mark.parametrize("place", gate.WRITE_PLACES)
+def test_must_find_a_page_claim_naming_each_write_place(place: str) -> None:
+    claim = page_claim(place=place)
+    assert gate.writes_blocked_line(claim) == claim
+
+
+@pytest.mark.parametrize("owner", gate.PLACE_OWNERS)
+def test_must_find_a_page_claim_naming_each_place_owner(owner: str) -> None:
+    claim = page_claim(owner=owner)
+    assert gate.writes_blocked_line(claim) == claim
+
+
+@pytest.mark.parametrize("target", gate.WRITE_TARGETS)
+def test_must_find_a_page_claim_naming_each_write_target(target: str) -> None:
+    claim = page_claim(target=target)
+    assert gate.writes_blocked_line(claim) == claim
+
+
+@pytest.mark.parametrize("blocked", gate.BLOCKED_STATES)
+def test_control_one_refused_call_named_is_no_block(blocked: str) -> None:
+    named = line(word(), blocked, word(), gate.WRITE_NOUN, word())
     assert gate.writes_blocked_line(named) is None
 
 

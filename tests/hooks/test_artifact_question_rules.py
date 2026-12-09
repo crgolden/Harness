@@ -1,3 +1,5 @@
+import pytest
+
 from harness.hooks import artifact_check as gate
 from harness.hooks import landing_words, parking_lot_fields, question_authority, stop_tokens
 from harness.shared import claude_code_protocol, messages
@@ -28,8 +30,9 @@ def around(word: str) -> str:
     return generated.text() + gate.SPACE + word + gate.SPACE + generated.text()
 
 
-def test_must_refuse_a_landing_word_in_the_question() -> None:
-    verb = landing_verb()
+@pytest.mark.parametrize("landing_verb_member", landing_words.LANDING_VERBS)
+def test_must_refuse_a_landing_word_in_the_question(landing_verb_member: str) -> None:
+    verb = landing_verb(landing_verb_member=landing_verb_member)
     data = question_data(**{parking_lot_fields.QUESTION: around(verb)})
     assert gate.asks_about_committing(data) == gate.committing_problem(verb, verb, parking_lot_fields.QUESTION)
 
@@ -63,8 +66,9 @@ def test_control_a_question_naming_no_landing_word() -> None:
     assert gate.asks_about_committing(question_data()) is None
 
 
-def test_must_refuse_a_defect_offer_in_the_recommendation() -> None:
-    word = defect_word()
+@pytest.mark.parametrize("plain_defect_word", question_authority.PLAIN_DEFECT_WORDS)
+def test_must_refuse_a_defect_offer_in_the_recommendation(plain_defect_word: str) -> None:
+    word = defect_word(plain_defect_word=plain_defect_word)
     data = question_data(**{gate.RECOMMENDATION: around(word)})
     assert gate.offers_a_defect(data) == gate.defect_wording_problem(word, gate.RECOMMENDATION)
 
@@ -96,50 +100,58 @@ def test_must_refuse_an_authority_the_list_does_not_hold() -> None:
     assert problem == gate.NO_AUTHORITY_PROBLEM.format(meanings=meanings, found=found)
 
 
-def test_control_a_listed_authority_is_accepted() -> None:
-    assert gate.authority_problem(question_data()) is None
+@pytest.mark.parametrize("authority", question_authority.AUTHORITIES)
+def test_control_a_listed_authority_is_accepted(authority: str) -> None:
+    assert gate.authority_problem(question_data(**{parking_lot_fields.AUTHORITY: authority})) is None
 
 
-def test_must_find_an_ask_to_run_a_gate() -> None:
-    asked = around(generated.one_of(gate.GATE_ASK_VERBS) + gate.SPACE + generated.one_of(gate.GATE_OBJECTS))
+@pytest.mark.parametrize("gate_ask_verb", gate.GATE_ASK_VERBS)
+@pytest.mark.parametrize("gate_object", gate.GATE_OBJECTS)
+def test_must_find_an_ask_to_run_a_gate(gate_ask_verb: str, gate_object: str) -> None:
+    asked = around(gate_ask_verb + gate.SPACE + gate_object)
     assert gate.asks_to_run_a_gate(question_data(**{parking_lot_fields.QUESTION: asked})) is True
 
 
-def test_must_find_an_ask_to_run_a_gate_in_an_option() -> None:
-    asked = around(generated.one_of(gate.GATE_ASK_VERBS) + gate.SPACE + generated.one_of(gate.GATE_OBJECTS))
+@pytest.mark.parametrize("gate_ask_verb", gate.GATE_ASK_VERBS)
+@pytest.mark.parametrize("gate_object", gate.GATE_OBJECTS)
+def test_must_find_an_ask_to_run_a_gate_in_an_option(gate_ask_verb: str, gate_object: str) -> None:
+    asked = around(gate_ask_verb + gate.SPACE + gate_object)
     assert gate.asks_to_run_a_gate(question_data(**{gate.OPTIONS: [asked]})) is True
 
 
-def test_must_find_an_ask_to_stop_a_gate() -> None:
-    asked = around(
-        gate.STOP_VERB + gate.SPACE + generated.lowercase_token() + gate.SPACE + generated.one_of(gate.GATE_OBJECTS)
-    )
+@pytest.mark.parametrize("gate_object", gate.GATE_OBJECTS)
+def test_must_find_an_ask_to_stop_a_gate(gate_object: str) -> None:
+    asked = around(gate.STOP_VERB + gate.SPACE + generated.lowercase_token() + gate.SPACE + gate_object)
     assert gate.asks_to_run_a_gate(question_data(**{parking_lot_fields.QUESTION: asked})) is True
 
 
-def test_control_stop_after_a_determiner_is_a_noun() -> None:
-    determiner = generated.one_of(gate.STOP_DETERMINERS)
+@pytest.mark.parametrize("stop_determiner", gate.STOP_DETERMINERS)
+@pytest.mark.parametrize("gate_object", gate.GATE_OBJECTS)
+def test_control_stop_after_a_determiner_is_a_noun(stop_determiner: str, gate_object: str) -> None:
+    determiner = stop_determiner
     noun = determiner + gate.SPACE + gate.STOP_VERB + gate.SPACE + generated.lowercase_token()
-    asked = around(noun + gate.SPACE + generated.one_of(gate.GATE_OBJECTS))
+    asked = around(noun + gate.SPACE + gate_object)
     assert gate.asks_to_run_a_gate(question_data(**{parking_lot_fields.QUESTION: asked})) is False
 
 
-def test_control_stop_before_the_word_gate_or_hook_is_a_noun() -> None:
-    asked = around(gate.STOP_VERB + gate.SPACE + generated.one_of(gate.STOP_NOUNS))
+@pytest.mark.parametrize("stop_noun", gate.STOP_NOUNS)
+def test_control_stop_before_the_word_gate_or_hook_is_a_noun(stop_noun: str) -> None:
+    asked = around(gate.STOP_VERB + gate.SPACE + stop_noun)
     assert gate.asks_to_run_a_gate(question_data(**{parking_lot_fields.QUESTION: asked})) is False
 
 
-def test_control_a_gate_hook_is_no_gate() -> None:
+@pytest.mark.parametrize("gate_ask_verb", gate.GATE_ASK_VERBS)
+def test_control_a_gate_hook_is_no_gate(gate_ask_verb: str) -> None:
     noun = gate.STOP_NOUNS[0] + gate.SPACE + gate.HOOK_NOUN
-    asked = around(generated.one_of(gate.GATE_ASK_VERBS) + gate.SPACE + noun)
+    asked = around(gate_ask_verb + gate.SPACE + noun)
     assert gate.asks_to_run_a_gate(question_data(**{parking_lot_fields.QUESTION: asked})) is False
 
 
-def test_control_a_gate_word_beyond_the_span_is_no_ask() -> None:
+@pytest.mark.parametrize("gate_ask_verb", gate.GATE_ASK_VERBS)
+@pytest.mark.parametrize("gate_object", gate.GATE_OBJECTS)
+def test_control_a_gate_word_beyond_the_span_is_no_ask(gate_ask_verb: str, gate_object: str) -> None:
     filler = words(gate.GATE_ASK_SPAN)
-    asked = around(
-        generated.one_of(gate.GATE_ASK_VERBS) + gate.SPACE + filler + gate.SPACE + generated.one_of(gate.GATE_OBJECTS)
-    )
+    asked = around(gate_ask_verb + gate.SPACE + filler + gate.SPACE + gate_object)
     assert gate.asks_to_run_a_gate(question_data(**{parking_lot_fields.QUESTION: asked})) is False
 
 
@@ -235,8 +247,9 @@ def test_must_refuse_a_question_id_not_shaped_qn_slug() -> None:
     assert gate.new_question_problem(doc, question_data(), None, ()) == gate.BAD_QUESTION_ID.format(id=doc)
 
 
-def test_must_refuse_a_question_missing_a_text_field() -> None:
-    field = generated.one_of(gate.QUESTION_TEXT_FIELDS)
+@pytest.mark.parametrize("question_text_field", gate.QUESTION_TEXT_FIELDS)
+def test_must_refuse_a_question_missing_a_text_field(question_text_field: str) -> None:
+    field = question_text_field
     data = question_data(**{field: generated.blank()})
     assert gate.new_question_problem(question_id(), data, None, ()) == gate.MISSING_QUESTION_FIELDS.format(fields=field)
 
@@ -297,8 +310,9 @@ def test_must_refuse_a_new_question_about_made_work_naming_the_item_cut() -> Non
     assert gate.new_question_problem(question_id(), data, None, [item]) == expected
 
 
-def test_must_refuse_a_status_other_than_withdrawn() -> None:
-    status = generated.one_of(gate.QUESTION_STATUSES[:-1])
+@pytest.mark.parametrize("member", gate.QUESTION_STATUSES[:-1])
+def test_must_refuse_a_status_other_than_withdrawn(member: str) -> None:
+    status = member
     expected = gate.AGENT_STATUS.format(statuses=gate.LIST_JOIN.join(gate.QUESTION_STATUSES), status=status)
     assert gate.question_status_problem({parking_lot_fields.STATUS: status}) == expected
 
@@ -323,23 +337,28 @@ def test_control_an_update_setting_no_status_is_accepted() -> None:
     assert gate.question_status_problem({parking_lot_fields.CONTEXT: generated.text()}) is None
 
 
-def test_must_refuse_an_edit_in_place_of_the_answer_or_status() -> None:
-    field = generated.one_of((*gate.ANSWER_FIELDS, parking_lot_fields.STATUS))
+@pytest.mark.parametrize("member", [*gate.ANSWER_FIELDS, parking_lot_fields.STATUS])
+def test_must_refuse_an_edit_in_place_of_the_answer_or_status(member: str) -> None:
+    field = member
     assert gate.question_edit_problem(field, generated.text()) == gate.EDITED_IN_PLACE.format(field=field)
 
 
-def test_must_refuse_an_edit_in_place_putting_a_landing_word_in_the_ask() -> None:
-    verb, field = landing_verb(), generated.one_of(gate.QUESTION_ASK_FIELDS)
+@pytest.mark.parametrize("question_ask_field", gate.QUESTION_ASK_FIELDS)
+def test_must_refuse_an_edit_in_place_putting_a_landing_word_in_the_ask(question_ask_field: str) -> None:
+    verb, field = landing_verb(), question_ask_field
     assert gate.question_edit_problem(field, around(verb)) == gate.committing_problem(verb, verb, field)
 
 
-def test_must_refuse_an_edit_in_place_offering_a_defect() -> None:
-    word, field = defect_word(), generated.one_of(gate.QUESTION_ASK_FIELDS)
+@pytest.mark.parametrize("question_ask_field", gate.QUESTION_ASK_FIELDS)
+def test_must_refuse_an_edit_in_place_offering_a_defect(question_ask_field: str) -> None:
+    word, field = defect_word(), question_ask_field
     assert gate.question_edit_problem(field, around(word)) == gate.defect_wording_problem(word, field)
 
 
-def test_must_refuse_an_edit_in_place_asking_to_run_a_gate() -> None:
-    asked = around(generated.one_of(gate.GATE_ASK_VERBS) + gate.SPACE + generated.one_of(gate.GATE_OBJECTS))
+@pytest.mark.parametrize("gate_ask_verb", gate.GATE_ASK_VERBS)
+@pytest.mark.parametrize("gate_object", gate.GATE_OBJECTS)
+def test_must_refuse_an_edit_in_place_asking_to_run_a_gate(gate_ask_verb: str, gate_object: str) -> None:
+    asked = around(gate_ask_verb + gate.SPACE + gate_object)
     assert gate.question_edit_problem(parking_lot_fields.QUESTION, asked) == messages.text(gate.GATE_QUESTION_PROBLEM)
 
 
@@ -351,8 +370,9 @@ def test_control_an_edit_in_place_with_no_text_is_not_judged() -> None:
     assert gate.question_edit_problem(parking_lot_fields.QUESTION, None) is None
 
 
-def test_control_a_plain_edit_in_place_is_accepted() -> None:
-    assert gate.question_edit_problem(generated.one_of(gate.QUESTION_ASK_FIELDS), generated.text()) is None
+@pytest.mark.parametrize("question_ask_field", gate.QUESTION_ASK_FIELDS)
+def test_control_a_plain_edit_in_place_is_accepted(question_ask_field: str) -> None:
+    assert gate.question_edit_problem(question_ask_field, generated.text()) is None
 
 
 def test_must_refuse_deleting_a_question() -> None:
@@ -374,12 +394,13 @@ def test_must_refuse_question_data_that_cannot_be_read() -> None:
     )
 
 
-def test_must_refuse_writing_an_answer_naming_each_field() -> None:
+@pytest.mark.parametrize("member", [claude_code_protocol.ARTIFACT_SET, claude_code_protocol.ARTIFACT_UPDATE])
+def test_must_refuse_writing_an_answer_naming_each_field(member: str) -> None:
     data = question_data(**{parking_lot_fields.ANSWER: generated.text(), parking_lot_fields.ANSWERED_AT: instant()})
     expected = gate.ANSWER_WRITTEN.format(fields=gate.OR_JOIN.join(gate.ANSWER_FIELDS))
     assert (
         gate.question_problem(
-            generated.one_of((claude_code_protocol.ARTIFACT_SET, claude_code_protocol.ARTIFACT_UPDATE)),
+            member,
             question_id(),
             data,
             None,
@@ -388,23 +409,21 @@ def test_must_refuse_writing_an_answer_naming_each_field() -> None:
     )
 
 
-def test_must_judge_a_landing_word_before_a_gate_ask() -> None:
+@pytest.mark.parametrize("gate_ask_verb", gate.GATE_ASK_VERBS)
+@pytest.mark.parametrize("gate_object", gate.GATE_OBJECTS)
+def test_must_judge_a_landing_word_before_a_gate_ask(gate_ask_verb: str, gate_object: str) -> None:
     verb = landing_verb()
-    asked = (
-        around(verb)
-        + gate.SPACE
-        + generated.one_of(gate.GATE_ASK_VERBS)
-        + gate.SPACE
-        + generated.one_of(gate.GATE_OBJECTS)
-    )
+    asked = around(verb) + gate.SPACE + gate_ask_verb + gate.SPACE + gate_object
     data = question_data(**{parking_lot_fields.QUESTION: asked})
     assert gate.question_problem(
         claude_code_protocol.ARTIFACT_SET, question_id(), data, None
     ) == gate.committing_problem(verb, verb, parking_lot_fields.QUESTION)
 
 
-def test_must_refuse_a_written_question_asking_to_run_a_gate() -> None:
-    asked = around(generated.one_of(gate.GATE_ASK_VERBS) + gate.SPACE + generated.one_of(gate.GATE_OBJECTS))
+@pytest.mark.parametrize("gate_ask_verb", gate.GATE_ASK_VERBS)
+@pytest.mark.parametrize("gate_object", gate.GATE_OBJECTS)
+def test_must_refuse_a_written_question_asking_to_run_a_gate(gate_ask_verb: str, gate_object: str) -> None:
+    asked = around(gate_ask_verb + gate.SPACE + gate_object)
     data = question_data(**{parking_lot_fields.QUESTION: asked})
     assert gate.question_problem(claude_code_protocol.ARTIFACT_UPDATE, question_id(), data, None) == messages.text(
         gate.GATE_QUESTION_PROBLEM

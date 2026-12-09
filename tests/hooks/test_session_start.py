@@ -722,9 +722,20 @@ def test_control_a_quick_edit_setting_that_is_no_json_is_no_command() -> None:
     assert session_start.quick_edit_command(word()) is None
 
 
-def test_control_a_quick_edit_setting_holding_a_blank_or_no_word_is_no_command() -> None:
-    held = generated.one_of(([word(), generated.blank()], [word(), generated.number()], [], {word(): word()}))
-    assert session_start.quick_edit_command(json.dumps(held)) is None
+def test_control_a_quick_edit_setting_holding_a_blank_word_is_no_command() -> None:
+    assert session_start.quick_edit_command(json.dumps([word(), generated.blank()])) is None
+
+
+def test_control_a_quick_edit_setting_holding_a_number_is_no_command() -> None:
+    assert session_start.quick_edit_command(json.dumps([word(), generated.number()])) is None
+
+
+def test_control_a_quick_edit_setting_holding_no_word_is_no_command() -> None:
+    assert session_start.quick_edit_command(json.dumps([])) is None
+
+
+def test_control_a_quick_edit_setting_holding_an_object_is_no_command() -> None:
+    assert session_start.quick_edit_command(json.dumps({word(): word()})) is None
 
 
 def test_control_no_quick_edit_setting_is_no_command_and_no_line() -> None:

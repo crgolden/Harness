@@ -15,11 +15,11 @@ def recorded() -> list[BaseException]:
 
 
 def verb() -> str:
-    return generated.one_of(landing_words.LANDING_VERBS)
+    return landing_words.LANDING_VERBS[0]
 
 
-def asking() -> str:
-    return line(word(), verb(), word())
+def asking(landing_verb: str = landing_words.LANDING_VERBS[0]) -> str:
+    return line(word(), landing_verb, word())
 
 
 def token_line(token: str, *words: str) -> str:
@@ -46,16 +46,16 @@ def block() -> str:
     return fenced(generated.text(), generated.blank(), generated.text())
 
 
-def pointer() -> str:
-    return line(landing_claims.POINTER_NOUN, word(), generated.one_of(landing_claims.POINTER_PHRASES))
+def pointer(pointer_phrase: str = (landing_claims.POINTER_PHRASES)[0]) -> str:
+    return line(landing_claims.POINTER_NOUN, word(), pointer_phrase)
 
 
-def wait_token() -> str:
-    return generated.one_of((stop_tokens.REFUSING, stop_tokens.QUEUED, stop_tokens.WAITING))
+def wait_token(member: str = ((stop_tokens.REFUSING, stop_tokens.QUEUED, stop_tokens.WAITING))[0]) -> str:
+    return member
 
 
-def condition() -> str:
-    return generated.one_of(landing_claims.LANDING_CONDITIONS)
+def condition(landing_condition: str = (landing_claims.LANDING_CONDITIONS)[0]) -> str:
+    return landing_condition
 
 
 def within_reach() -> str:
@@ -102,31 +102,42 @@ class Registry:
         )
 
 
-def test_must_read_a_landing_verb_as_an_ask() -> None:
-    assert landing_claims.asks_to_land(asking())
+@pytest.mark.parametrize("landing_verb", landing_words.LANDING_VERBS)
+def test_must_read_a_landing_verb_as_an_ask(landing_verb: str) -> None:
+    assert landing_claims.asks_to_land(asking(landing_verb))
 
 
-def test_control_a_verb_after_a_determiner_is_a_noun() -> None:
-    assert not landing_claims.asks_to_land(line(generated.one_of(landing_claims.NOUN_DETERMINERS), verb()))
+@pytest.mark.parametrize("noun_determiner", landing_claims.NOUN_DETERMINERS)
+def test_control_a_verb_after_a_determiner_is_a_noun(noun_determiner: str) -> None:
+    assert not landing_claims.asks_to_land(line(noun_determiner, verb()))
 
 
-def test_control_a_verb_after_a_determiner_and_a_modifier_is_a_noun() -> None:
-    assert not landing_claims.asks_to_land(line(generated.one_of(landing_claims.NOUN_DETERMINERS), word(), verb()))
+@pytest.mark.parametrize("noun_determiner", landing_claims.NOUN_DETERMINERS)
+def test_control_a_verb_after_a_determiner_and_a_modifier_is_a_noun(noun_determiner: str) -> None:
+    assert not landing_claims.asks_to_land(line(noun_determiner, word(), verb()))
 
 
-def test_must_read_a_verb_after_a_determiner_led_by_a_verb_as_an_ask() -> None:
-    lead = generated.one_of(landing_claims.VERB_LEADS)
-    determiner = generated.one_of(landing_claims.NOUN_DETERMINERS)
+@pytest.mark.parametrize("verb_lead", landing_claims.VERB_LEADS)
+@pytest.mark.parametrize("noun_determiner", landing_claims.NOUN_DETERMINERS)
+def test_must_read_a_verb_after_a_determiner_led_by_a_verb_as_an_ask(verb_lead: str, noun_determiner: str) -> None:
+    lead = verb_lead
+    determiner = noun_determiner
     assert landing_claims.asks_to_land(line(lead, determiner, word(), verb()))
 
 
-def test_must_read_a_verb_after_a_determiner_and_an_addressee_as_an_ask() -> None:
-    determiner = generated.one_of(landing_claims.NOUN_DETERMINERS)
-    assert landing_claims.asks_to_land(line(determiner, generated.one_of(landing_claims.NOT_MODIFIERS), verb()))
+@pytest.mark.parametrize("noun_determiner", landing_claims.NOUN_DETERMINERS)
+def test_must_read_a_verb_after_each_determiner_and_an_addressee_as_an_ask(noun_determiner: str) -> None:
+    assert landing_claims.asks_to_land(line(noun_determiner, landing_claims.NOT_MODIFIERS[0], verb()))
 
 
-def test_control_a_verb_before_a_following_noun_names_a_thing() -> None:
-    assert not landing_claims.asks_to_land(line(word(), verb(), generated.one_of(landing_claims.FOLLOWING_NOUNS)))
+@pytest.mark.parametrize("addressee", landing_claims.NOT_MODIFIERS)
+def test_must_read_a_verb_after_a_determiner_and_each_addressee_as_an_ask(addressee: str) -> None:
+    assert landing_claims.asks_to_land(line(landing_claims.NOUN_DETERMINERS[0], addressee, verb()))
+
+
+@pytest.mark.parametrize("following_noun", landing_claims.FOLLOWING_NOUNS)
+def test_control_a_verb_before_a_following_noun_names_a_thing(following_noun: str) -> None:
+    assert not landing_claims.asks_to_land(line(word(), verb(), following_noun))
 
 
 def test_control_a_verb_run_into_a_longer_word_asks_nothing() -> None:
@@ -137,8 +148,9 @@ def test_control_a_compound_asks_nothing() -> None:
     assert not landing_claims.asks_to_land(line(word(), verb() + landing_words.COMPOUND_MARK + word()))
 
 
-def test_control_a_verb_naming_a_notification_asks_nothing() -> None:
-    assert not landing_claims.asks_to_land(line(word(), verb(), generated.one_of(landing_words.NOT_LANDING_NOUNS)))
+@pytest.mark.parametrize("not_landing_noun", landing_words.NOT_LANDING_NOUNS)
+def test_control_a_verb_naming_a_notification_asks_nothing(not_landing_noun: str) -> None:
+    assert not landing_claims.asks_to_land(line(word(), verb(), not_landing_noun))
 
 
 def test_must_read_a_needed_line_asking_to_land() -> None:
@@ -154,8 +166,12 @@ def test_must_read_every_question_sentence_of_the_closing_line() -> None:
     assert landing_claims.landing_asked(text)
 
 
-def test_must_read_a_wait_line_conditioned_on_a_landing() -> None:
-    assert landing_claims.landing_asked(token_line(wait_token(), condition(), asking()))
+@pytest.mark.parametrize("landing_condition", landing_claims.LANDING_CONDITIONS)
+@pytest.mark.parametrize("member", [stop_tokens.REFUSING, stop_tokens.QUEUED, stop_tokens.WAITING])
+def test_must_read_a_wait_line_conditioned_on_a_landing(landing_condition: str, member: str) -> None:
+    assert landing_claims.landing_asked(
+        token_line(wait_token(member=member), condition(landing_condition=landing_condition), asking())
+    )
 
 
 def test_control_a_wait_line_naming_a_landing_on_no_condition_asks_nothing() -> None:
@@ -183,8 +199,11 @@ def test_must_owe_a_block_for_a_landing_ask_with_none() -> None:
     assert landing_claims.commit_ask_without_message(needed(asking()))
 
 
-def test_must_owe_a_block_for_a_landing_ask_pointing_elsewhere() -> None:
-    assert landing_claims.commit_ask_without_message(lines(block(), pointer(), needed(asking())))
+@pytest.mark.parametrize("pointer_phrase", landing_claims.POINTER_PHRASES)
+def test_must_owe_a_block_for_a_landing_ask_pointing_elsewhere(pointer_phrase: str) -> None:
+    assert landing_claims.commit_ask_without_message(
+        lines(block(), pointer(pointer_phrase=pointer_phrase), needed(asking()))
+    )
 
 
 def test_control_a_landing_ask_carrying_its_block_owes_nothing() -> None:
@@ -215,21 +234,24 @@ def test_must_withhold_with_a_pointer_in_capitals() -> None:
     assert landing_claims.withholds_a_commit_block(lines(block(), pointer().upper()))
 
 
-def test_must_withhold_with_a_plural_pointer() -> None:
-    phrase = generated.one_of(landing_claims.POINTER_PHRASES)
+@pytest.mark.parametrize("pointer_phrase", landing_claims.POINTER_PHRASES)
+def test_must_withhold_with_a_plural_pointer(pointer_phrase: str) -> None:
+    phrase = pointer_phrase
     plural = landing_claims.POINTER_NOUN + landing_claims.POINTER_PLURAL
     assert landing_claims.withholds_a_commit_block(lines(block(), line(plural, phrase)))
 
 
-def test_must_withhold_with_a_pointer_at_its_reach() -> None:
-    phrase = generated.one_of(landing_claims.POINTER_PHRASES)
+@pytest.mark.parametrize("pointer_phrase", landing_claims.POINTER_PHRASES)
+def test_must_withhold_with_a_pointer_at_its_reach(pointer_phrase: str) -> None:
+    phrase = pointer_phrase
     text = line(landing_claims.POINTER_NOUN, within_reach(), phrase)
     assert landing_claims.withholds_a_commit_block(lines(block(), text))
 
 
-def test_control_a_pointer_past_its_reach_withholds_nothing() -> None:
+@pytest.mark.parametrize("pointer_phrase", landing_claims.POINTER_PHRASES)
+def test_control_a_pointer_past_its_reach_withholds_nothing(pointer_phrase: str) -> None:
     reach = generated.lowercase_token(landing_claims.POINTER_REACH)
-    phrase = generated.one_of(landing_claims.POINTER_PHRASES)
+    phrase = pointer_phrase
     assert not landing_claims.withholds_a_commit_block(lines(block(), line(landing_claims.POINTER_NOUN, reach, phrase)))
 
 
@@ -314,8 +336,10 @@ def test_must_keep_this_sessions_name_apart_from_its_peers(recorded: list[BaseEx
     assert landing_claims.split_registry(lambda: entries, own, recorded.append) == ([peer], {name})
 
 
-def test_must_name_a_queued_unlanded_claim_with_no_fetch() -> None:
-    claim = line(generated.one_of(landing_claims.NEGATIONS), generated.one_of(landing_claims.UNLANDED_STATES))
+@pytest.mark.parametrize("negation", landing_claims.NEGATIONS)
+@pytest.mark.parametrize("unlanded_state", landing_claims.UNLANDED_STATES)
+def test_must_name_a_queued_unlanded_claim_with_no_fetch(negation: str, unlanded_state: str) -> None:
+    claim = line(negation, unlanded_state)
     text = token_line(stop_tokens.QUEUED, word(), claim)
     assert landing_claims.unlanded_claim_without_fetch(text, [line(git_args.GIT, word())]) == (
         landing_claims.QUEUED,
@@ -323,29 +347,36 @@ def test_must_name_a_queued_unlanded_claim_with_no_fetch() -> None:
     )
 
 
-def test_must_name_a_needed_unlanded_word_with_no_fetch() -> None:
-    claim = generated.one_of(landing_claims.UNLANDED_WORDS)
+@pytest.mark.parametrize("unlanded_word", landing_claims.UNLANDED_WORDS)
+def test_must_name_a_needed_unlanded_word_with_no_fetch(unlanded_word: str) -> None:
+    claim = unlanded_word
     assert landing_claims.unlanded_claim_without_fetch(needed(word(), claim), []) == (landing_claims.NEEDED, claim)
 
 
-def test_must_name_words_between_the_negation_and_the_state() -> None:
-    claim = line(generated.one_of(landing_claims.NEGATIONS), word(), generated.one_of(landing_claims.UNLANDED_STATES))
+@pytest.mark.parametrize("negation", landing_claims.NEGATIONS)
+@pytest.mark.parametrize("unlanded_state", landing_claims.UNLANDED_STATES)
+def test_must_name_words_between_the_negation_and_the_state(negation: str, unlanded_state: str) -> None:
+    claim = line(negation, word(), unlanded_state)
     assert landing_claims.unlanded_claim_without_fetch(needed(word(), claim), []) == (landing_claims.NEEDED, claim)
 
 
-def test_must_name_origin_lacking_the_change() -> None:
-    claim = line(landing_claims.ORIGIN, generated.one_of(landing_claims.ORIGIN_LACKS))
+@pytest.mark.parametrize("origin_lack", landing_claims.ORIGIN_LACKS)
+def test_must_name_origin_lacking_the_change(origin_lack: str) -> None:
+    claim = line(landing_claims.ORIGIN, origin_lack)
     assert landing_claims.unlanded_claim_without_fetch(needed(word(), claim), []) == (landing_claims.NEEDED, claim)
 
 
-def test_must_name_a_change_placed_against_origin() -> None:
-    claim = line(generated.one_of(landing_claims.ORIGIN_PLACES), landing_claims.ORIGIN)
+@pytest.mark.parametrize("origin_place", landing_claims.ORIGIN_PLACES)
+def test_must_name_a_change_placed_against_origin(origin_place: str) -> None:
+    claim = line(origin_place, landing_claims.ORIGIN)
     assert landing_claims.unlanded_claim_without_fetch(needed(word(), claim), []) == (landing_claims.NEEDED, claim)
 
 
-def test_control_a_fetch_this_turn_makes_the_claim_current() -> None:
-    fetch = line(git_args.GIT, word(), generated.one_of(landing_claims.FETCH_VERBS), word())
-    text = needed(word(), generated.one_of(landing_claims.UNLANDED_WORDS))
+@pytest.mark.parametrize("fetch_verb", landing_claims.FETCH_VERBS)
+@pytest.mark.parametrize("unlanded_word", landing_claims.UNLANDED_WORDS)
+def test_control_a_fetch_this_turn_makes_the_claim_current(fetch_verb: str, unlanded_word: str) -> None:
+    fetch = line(git_args.GIT, word(), fetch_verb, word())
+    text = needed(word(), unlanded_word)
     assert landing_claims.unlanded_claim_without_fetch(text, [fetch]) is None
 
 
@@ -353,13 +384,15 @@ def test_control_a_line_claiming_nothing_about_origin_is_no_claim() -> None:
     assert landing_claims.unlanded_claim_without_fetch(needed(generated.text()), []) is None
 
 
-def test_control_a_claim_on_a_wait_line_is_not_judged() -> None:
-    text = token_line(stop_tokens.WAITING, generated.one_of(landing_claims.UNLANDED_WORDS))
+@pytest.mark.parametrize("unlanded_word", landing_claims.UNLANDED_WORDS)
+def test_control_a_claim_on_a_wait_line_is_not_judged(unlanded_word: str) -> None:
+    text = token_line(stop_tokens.WAITING, unlanded_word)
     assert landing_claims.unlanded_claim_without_fetch(text, []) is None
 
 
-def test_control_a_fenced_claim_is_not_judged() -> None:
-    text = fenced(needed(generated.one_of(landing_claims.UNLANDED_WORDS)))
+@pytest.mark.parametrize("unlanded_word", landing_claims.UNLANDED_WORDS)
+def test_control_a_fenced_claim_is_not_judged(unlanded_word: str) -> None:
+    text = fenced(needed(unlanded_word))
     assert landing_claims.unlanded_claim_without_fetch(text, []) is None
 
 

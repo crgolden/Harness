@@ -66,10 +66,15 @@ def test_must_allow_the_operators_grant_read_from_their_own_words() -> None:
     assert narrowed(allows.operator_granted_stop, Recorder).asked == [(v.facts[gate.LAST_USER_TEXT],)]
 
 
-def test_must_allow_a_grant_by_input_the_operator_queued() -> None:
+def test_must_allow_input_the_operator_queued_under_its_own_signal_never_the_grant() -> None:
     v, (allows, _) = spoken(), checks(operator_input_queued=True)
-    assert gate.allow_signal(v, allows) == gate.GRANT_SIGNAL
+    assert gate.allow_signal(v, allows) == gate.QUEUED_INPUT_SIGNAL
     assert narrowed(allows.operator_input_queued, Recorder).asked == [(v.transcript_path,)]
+
+
+def test_must_report_the_grant_when_the_operator_both_granted_and_queued_input() -> None:
+    v, (allows, _) = spoken(), checks(operator_granted_stop=True, operator_input_queued=True)
+    assert gate.allow_signal(v, allows) == gate.GRANT_SIGNAL
 
 
 def test_must_ask_no_later_check_once_an_earlier_one_holds() -> None:

@@ -3,6 +3,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+import pytest
+
 from harness.hooks import main_checkout_check as gate
 from harness.hooks import shell_command_rules
 from harness.shared import (
@@ -133,8 +135,8 @@ def variable() -> str:
     return DOLLAR + word()
 
 
-def python() -> str:
-    return generated.one_of(gate.PYTHON_PROGRAMS)
+def python(python_program: str = (gate.PYTHON_PROGRAMS)[0]) -> str:
+    return python_program
 
 
 def test_must_deny_an_edit_inside_the_main_checkout_naming_the_worktree_to_make() -> None:
@@ -259,15 +261,19 @@ def test_control_export_csv_into_a_worktree_defers() -> None:
     assert place.shell(command) == gate.DEFER
 
 
-def python_writer(path: str) -> str:
-    mode = APOSTROPHE + generated.one_of(gate.WRITE_MODES) + APOSTROPHE
+def python_writer(path: str, write_mode: str = (gate.WRITE_MODES)[0]) -> str:
+    mode = APOSTROPHE + write_mode + APOSTROPHE
     return PYTHON_WRITER.format(name=word(), path=single(path), mode=mode, handle=word())
 
 
-def test_must_deny_a_python_script_that_opens_a_main_checkout_file_for_writing() -> None:
+@pytest.mark.parametrize("python_program", gate.PYTHON_PROGRAMS)
+@pytest.mark.parametrize("write_mode", gate.WRITE_MODES)
+def test_must_deny_a_python_script_that_opens_a_main_checkout_file_for_writing(
+    python_program: str, write_mode: str
+) -> None:
     place = Place()
-    script = place.script(python_writer(place.inside()), workspace_names.PYTHON_SUFFIX)
-    assert place.shell(line(python(), quoted(script))) == gate.DENY
+    script = place.script(python_writer(place.inside(), write_mode=write_mode), workspace_names.PYTHON_SUFFIX)
+    assert place.shell(line(python(python_program=python_program), quoted(script))) == gate.DENY
 
 
 def test_control_the_same_python_write_into_a_worktree_defers() -> None:
@@ -287,18 +293,19 @@ def git_in(place: Place, *arguments: str) -> str:
     return line(git_args.GIT, git_args.CHECKOUT_OPTION, quoted(place.checkout), *arguments)
 
 
-def write_verb() -> str:
-    return generated.one_of([verb for verb in gate.GIT_WRITE_VERBS if verb not in gate.FAST_FORWARD_VERBS])
+WRITE_VERBS = tuple(verb for verb in gate.GIT_WRITE_VERBS if verb not in gate.FAST_FORWARD_VERBS)
 
 
-def test_must_deny_a_git_write_into_the_main_checkout() -> None:
+@pytest.mark.parametrize("write_verb", WRITE_VERBS)
+def test_must_deny_a_git_write_into_the_main_checkout(write_verb: str) -> None:
     place = Place()
-    assert place.shell(git_in(place, write_verb(), word() + generated.extension())) == gate.DENY
+    assert place.shell(git_in(place, write_verb, word() + generated.extension())) == gate.DENY
 
 
-def test_must_deny_a_git_checkout_of_a_ref_over_a_main_checkout_path() -> None:
+@pytest.mark.parametrize("write_verb", WRITE_VERBS)
+def test_must_deny_a_git_checkout_of_a_ref_over_a_main_checkout_path(write_verb: str) -> None:
     place = Place()
-    assert place.shell(git_in(place, write_verb(), git_args.ORIGIN_MAIN, TARGET_SEPARATOR, word())) == gate.DENY
+    assert place.shell(git_in(place, write_verb, git_args.ORIGIN_MAIN, TARGET_SEPARATOR, word())) == gate.DENY
 
 
 def test_must_deny_set_content_of_a_main_checkout_file() -> None:
@@ -343,9 +350,10 @@ def test_control_git_status_of_the_main_checkout_defers() -> None:
     assert place.shell(git_in(place, git_args.STATUS, long_option())) == gate.DEFER
 
 
-def test_must_pass_a_stash_read_of_the_main_checkout() -> None:
+@pytest.mark.parametrize("stash_read", gate.STASH_READS)
+def test_must_pass_a_stash_read_of_the_main_checkout(stash_read: str) -> None:
     place = Place()
-    read = generated.one_of(gate.STASH_READS)
+    read = stash_read
     assert place.shell(git_in(place, gate.STASH_VERB, read, option())) == gate.DEFER
 
 
@@ -354,9 +362,10 @@ def test_control_a_stash_write_in_the_main_checkout_is_denied() -> None:
     assert place.shell(git_in(place, gate.STASH_VERB, word(), option(), word())) == gate.DENY
 
 
-def test_control_a_fast_forward_of_the_main_checkout_defers() -> None:
+@pytest.mark.parametrize("fast_forward_verb", gate.FAST_FORWARD_VERBS)
+def test_control_a_fast_forward_of_the_main_checkout_defers(fast_forward_verb: str) -> None:
     place = Place()
-    verb = generated.one_of(gate.FAST_FORWARD_VERBS)
+    verb = fast_forward_verb
     assert place.shell(git_in(place, verb, gate.FAST_FORWARD_OPTION, word(), word())) == gate.DEFER
 
 

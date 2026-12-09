@@ -1,5 +1,7 @@
 from datetime import datetime
 
+import pytest
+
 from harness.shared import claude_code_protocol as protocol
 from harness.skills.hook_status import hook_status as status
 from harness.testing import generated
@@ -87,8 +89,9 @@ def test_control_a_feedback_record_without_the_stop_gate_mark_names_goal() -> No
     )
 
 
-def test_must_read_a_goal_record_as_the_goal() -> None:
-    condition, when, met = generated.text(), at(), generated.one_of((True, False))
+@pytest.mark.parametrize("member", [True, False])
+def test_must_read_a_goal_record_as_the_goal(member: bool) -> None:
+    condition, when, met = generated.text(), at(), member
     state = scanned(goal_status(when, condition, met))
     assert state[status.GOAL] == {
         status.TEXT: condition,

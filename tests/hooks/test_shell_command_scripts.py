@@ -1,3 +1,5 @@
+import pytest
+
 from harness.hooks import shell_command_rules as rules
 from harness.shared import env_names, git_args, python_args, text_lines
 from harness.testing import generated
@@ -74,10 +76,11 @@ def test_must_refuse_a_py_behind_a_glued_option_value() -> None:
     assert bench.decide(command)[1] == body_refusal(rules.COMMIT_REASON, path)
 
 
-def test_must_refuse_a_py_behind_a_long_option_and_its_value() -> None:
+@pytest.mark.parametrize("python_long_options_with_value", rules.PYTHON_LONG_OPTIONS_WITH_VALUE)
+def test_must_refuse_a_py_behind_a_long_option_and_its_value(python_long_options_with_value: str) -> None:
     bench = Bench()
     path = bench.script(generated.file_name(rules.EXE), [commit_line()])
-    command = run_py(path, generated.one_of(rules.PYTHON_LONG_OPTIONS_WITH_VALUE), word())
+    command = run_py(path, python_long_options_with_value, word())
     assert bench.decide(command)[1] == body_refusal(rules.COMMIT_REASON, path)
 
 

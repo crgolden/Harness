@@ -56,12 +56,12 @@ def page_url() -> str:
     return short_url(generated.lowercase_token())
 
 
-def landing_verb() -> str:
-    return generated.one_of(landing_words.LANDING_VERBS)
+def landing_verb(landing_verb_member: str = (landing_words.LANDING_VERBS)[0]) -> str:
+    return landing_verb_member
 
 
-def defect_word() -> str:
-    return generated.one_of(question_authority.PLAIN_DEFECT_WORDS)
+def defect_word(plain_defect_word: str = (question_authority.PLAIN_DEFECT_WORDS)[0]) -> str:
+    return plain_defect_word
 
 
 def not_settled(document: str) -> str:
@@ -77,7 +77,7 @@ def question_data(**changes: Any) -> Record:
         gate.ASKEDBY: generated.lowercase_token(),
         gate.ASKEDAT: instant(),
         parking_lot_fields.STATUS: parking_lot_fields.OPEN,
-        parking_lot_fields.AUTHORITY: generated.one_of(question_authority.AUTHORITIES),
+        parking_lot_fields.AUTHORITY: question_authority.AUTHORITIES[0],
     }
     return {**data, **changes}
 
@@ -133,9 +133,14 @@ def write(url: str, collection: str, doc_id: str | None, data: Any, action: str 
     }
 
 
-def read(url: str | None, collection: str = parking_lot_fields.QUESTIONS, **fields: Any) -> Record:
+def read(
+    url: str | None,
+    collection: str = parking_lot_fields.QUESTIONS,
+    read_action: str = (gate.READ_ACTIONS)[0],
+    **fields: Any,
+) -> Record:
     return {
-        protocol.ACTION: generated.one_of(gate.READ_ACTIONS),
+        protocol.ACTION: read_action,
         protocol.ARTIFACT_URL: url,
         protocol.COLLECTION: collection,
         **fields,

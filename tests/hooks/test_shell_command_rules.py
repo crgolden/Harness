@@ -1,3 +1,5 @@
+import pytest
+
 from harness.hooks import shell_command_rules as rules
 from harness.hooks import user_settings
 from harness.shared import claude_code_protocol, git_args, python_args, text_lines
@@ -284,8 +286,9 @@ def test_must_skip_an_option_value_shaped_like_a_script_before_reading_c() -> No
     assert rules.runs_inline_code(command)
 
 
-def test_must_skip_a_long_option_value_before_reading_c() -> None:
-    long_option = generated.one_of(rules.PYTHON_LONG_OPTIONS_WITH_VALUE)
+@pytest.mark.parametrize("python_long_options_with_value", rules.PYTHON_LONG_OPTIONS_WITH_VALUE)
+def test_must_skip_a_long_option_value_before_reading_c(python_long_options_with_value: str) -> None:
+    long_option = python_long_options_with_value
     command = line(rules.PYTHON, long_option, word(), python_args.INLINE_OPTION, word())
     assert rules.runs_inline_code(command)
 
@@ -343,8 +346,9 @@ def test_control_a_flag_alone_holds_no_inline_code() -> None:
     assert not rules.runs_inline_code(line(rules.PYTHON, "-" + generated.uppercase_token()))
 
 
-def test_must_read_node_eval_with_its_value_glued_as_inline_code() -> None:
-    long_flag = generated.one_of(rules.NODE_EVAL_LONG_FLAGS)
+@pytest.mark.parametrize("node_eval_long_flag", rules.NODE_EVAL_LONG_FLAGS)
+def test_must_read_node_eval_with_its_value_glued_as_inline_code(node_eval_long_flag: str) -> None:
+    long_flag = node_eval_long_flag
     assert rules.runs_inline_code(line(rules.NODE, long_flag + rules.OPTION_VALUE_MARK + word()))
 
 

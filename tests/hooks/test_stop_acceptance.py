@@ -239,9 +239,10 @@ def test_must_read_the_operator_texts_once_for_every_check() -> None:
     assert bench.cadence.texts_read == 1
 
 
-def test_must_refuse_a_pattern_that_does_not_compile() -> None:
+@pytest.mark.parametrize("member", ["(", "[", "*"])
+def test_must_refuse_a_pattern_that_does_not_compile(member: str) -> None:
     bench = Bench()
-    pattern = generated.one_of(("(", "[", "*"))
+    pattern = member
     entry = bench.check(**{declaration_fields.EXPECT: pattern})
     bench.declare(entry)
     with pytest.raises(re.error) as refused:

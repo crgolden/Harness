@@ -2,11 +2,12 @@ import json
 from collections.abc import Callable, Sequence
 from typing import Any
 
+import pytest
+
 from harness.hooks import held_records
 from harness.hooks import stop_check as gate
 from harness.hooks.queued_commands import NOT_OPERATOR_INPUT
 from harness.shared import claude_code_protocol as protocol
-from harness.testing import generated
 from tests.words import folder, word
 
 type Record = dict[str, Any]
@@ -252,16 +253,18 @@ def test_must_take_a_message_its_record_carries_before_any_delivery() -> None:
     assert state[held_records.RECORD] == record
 
 
-def test_control_a_queued_task_notification_is_no_operator_message() -> None:
+@pytest.mark.parametrize("not_operator_input", NOT_OPERATOR_INPUT)
+def test_control_a_queued_task_notification_is_no_operator_message(not_operator_input: str) -> None:
     first = typed(word())
-    notice = generated.one_of(NOT_OPERATOR_INPUT) + word()
+    notice = not_operator_input + word()
     state = operator(first, queued(protocol.ENQUEUE, notice), queued(protocol.DEQUEUE))
     assert (state[held_records.RECORD], state[held_records.MARKER]) == (first, None)
 
 
-def test_must_deliver_a_queued_notice_ahead_of_the_operator_message_behind_it() -> None:
+@pytest.mark.parametrize("not_operator_input", NOT_OPERATOR_INPUT)
+def test_must_deliver_a_queued_notice_ahead_of_the_operator_message_behind_it(not_operator_input: str) -> None:
     first = typed(word())
-    notice = generated.one_of(NOT_OPERATOR_INPUT) + word()
+    notice = not_operator_input + word()
     state = operator(
         first, queued(protocol.ENQUEUE, notice), queued(protocol.ENQUEUE, word()), queued(protocol.DEQUEUE)
     )

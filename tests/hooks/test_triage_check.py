@@ -395,8 +395,9 @@ def cmdlet_parameters(cmdlet: str) -> list[str]:
     return sorted(gate.READ_CMDLET_PARAMETERS[cmdlet.lower()])
 
 
-def test_must_refuse_an_unlisted_cmdlet() -> None:
-    command = words.line(new_name(), parameter(generated.one_of(cmdlet_parameters(gate.CONTENT))), new_name())
+@pytest.mark.parametrize("member", cmdlet_parameters(gate.CONTENT))
+def test_must_refuse_an_unlisted_cmdlet(member: str) -> None:
+    command = words.line(new_name(), parameter(member), new_name())
     assert gate.read_cmdlet_parameters_allowed(command) is False
 
 
@@ -404,40 +405,50 @@ def test_must_refuse_an_unlisted_parameter() -> None:
     assert gate.read_cmdlet_parameters_allowed(words.line(gate.CONTENT, parameter(new_name()), new_name())) is False
 
 
-def test_must_refuse_an_abbreviated_parameter() -> None:
-    abbreviated = generated.one_of(cmdlet_parameters(gate.CONTENT))[:-1]
+@pytest.mark.parametrize("member", cmdlet_parameters(gate.CONTENT))
+def test_must_refuse_an_abbreviated_parameter(member: str) -> None:
+    abbreviated = member[:-1]
     assert gate.read_cmdlet_parameters_allowed(words.line(gate.CONTENT, parameter(abbreviated), new_name())) is False
 
 
-def test_must_refuse_a_parameter_listed_for_another_cmdlet_only() -> None:
-    other = sorted(set(cmdlet_parameters(gate.CONTENT)) - set(cmdlet_parameters(gate.SELECT_STRING)))
-    command = words.line(gate.SELECT_STRING, parameter(generated.one_of(other)), new_name())
+CONTENT_ONLY_PARAMETERS = tuple(
+    sorted(set(cmdlet_parameters(gate.CONTENT)) - set(cmdlet_parameters(gate.SELECT_STRING)))
+)
+LISTED_PARAMETERS = tuple((cmdlet, name) for cmdlet in gate.READ_CMDLETS for name in cmdlet_parameters(cmdlet))
+
+
+@pytest.mark.parametrize("other", CONTENT_ONLY_PARAMETERS)
+def test_must_refuse_a_parameter_listed_for_another_cmdlet_only(other: str) -> None:
+    command = words.line(gate.SELECT_STRING, parameter(other), new_name())
     assert gate.read_cmdlet_parameters_allowed(command) is False
 
 
-def test_control_a_cmdlets_listed_parameters_pass() -> None:
-    cmdlet = generated.one_of(gate.READ_CMDLETS)
+@pytest.mark.parametrize("read_cmdlet_member", gate.READ_CMDLETS)
+def test_control_a_cmdlets_listed_parameters_pass(read_cmdlet_member: str) -> None:
+    cmdlet = read_cmdlet_member
     listed = (parameter(name) for name in cmdlet_parameters(cmdlet))
     assert gate.read_cmdlet_parameters_allowed(words.line(cmdlet, *listed)) is True
 
 
-def test_control_listed_parameters_in_another_case_one_colon_joined_pass() -> None:
-    cmdlet = generated.one_of(gate.READ_CMDLETS)
-    name = generated.one_of(cmdlet_parameters(cmdlet)).upper()
-    command = words.line(cmdlet.lower(), parameter(name) + words.DRIVE_MARK + new_name())
+@pytest.mark.parametrize(("cmdlet", "listed"), LISTED_PARAMETERS)
+def test_control_listed_parameters_in_another_case_one_colon_joined_pass(cmdlet: str, listed: str) -> None:
+    command = words.line(cmdlet.lower(), parameter(listed.upper()) + words.DRIVE_MARK + new_name())
     assert gate.read_cmdlet_parameters_allowed(command) is True
 
 
-def read_cmdlet(path: str) -> str:
-    return words.line(gate.CONTENT, parameter(generated.one_of(cmdlet_parameters(gate.CONTENT))), words.quoted(path))
+def read_cmdlet(path: str, member: str = (cmdlet_parameters(gate.CONTENT))[0]) -> str:
+    return words.line(gate.CONTENT, parameter(member), words.quoted(path))
 
 
 def test_must_refuse_a_read_cmdlet_naming_a_path_outside_every_read_root(tree: Tree, config: gate.Config) -> None:
     assert not gate.read_cmdlet_allowed(read_cmdlet(os.path.join(tree.outside, new_name())), config)
 
 
-def test_control_a_read_cmdlet_naming_a_path_under_a_read_root_is_allowed(tree: Tree, config: gate.Config) -> None:
-    assert gate.read_cmdlet_allowed(read_cmdlet(os.path.join(tree.reads, new_name())), config)
+@pytest.mark.parametrize("member", cmdlet_parameters(gate.CONTENT))
+def test_control_a_read_cmdlet_naming_a_path_under_a_read_root_is_allowed(
+    tree: Tree, config: gate.Config, member: str
+) -> None:
+    assert gate.read_cmdlet_allowed(read_cmdlet(os.path.join(tree.reads, new_name()), member=member), config)
 
 
 def single_quoted(text: str) -> str:
@@ -561,21 +572,26 @@ def test_literal_arguments_is_whether_literal_tokens_found_any_reading() -> None
     assert (gate.literal_arguments(new_name()), gate.literal_arguments(subexpression(new_name()))) == (True, False)
 
 
-def gcx_query(*rest: str) -> list[str]:
-    return [gate.GCX, generated.one_of(gate.GCX_QUERY_GROUPS), generated.one_of(gate.GCX_QUERY_VERBS), *rest]
+def gcx_query(
+    *rest: str, gcx_query_group: str = (gate.GCX_QUERY_GROUPS)[0], gcx_query_verb: str = (gate.GCX_QUERY_VERBS)[0]
+) -> list[str]:
+    return [gate.GCX, gcx_query_group, gcx_query_verb, *rest]
 
 
-def listed_gcx_flag() -> str:
-    return generated.one_of(sorted(flag for flag in gate.GCX_FLAGS if flag not in (gate.OUTPUT, gate.OUTPUT_SHORT)))
+LISTED_GCX_FLAGS = tuple(sorted(flag for flag in gate.GCX_FLAGS if flag not in (gate.OUTPUT, gate.OUTPUT_SHORT)))
 
 
-def test_control_listed_gcx_flags_joined_and_separate_pass() -> None:
-    tokens = gcx_query(listed_gcx_flag() + VALUE_MARK + new_name(), listed_gcx_flag(), new_name())
+@pytest.mark.parametrize("flag", LISTED_GCX_FLAGS)
+def test_control_listed_gcx_flags_joined_and_separate_pass(flag: str) -> None:
+    tokens = gcx_query(flag + VALUE_MARK + new_name(), flag, new_name())
     assert gate.gcx_flags_allowed(tokens) is True
 
 
-def test_control_a_gcx_output_format_other_than_pprof_passes() -> None:
-    assert gate.gcx_flags_allowed(gcx_query(gate.OUTPUT_SHORT, new_name())) is True
+@pytest.mark.parametrize("gcx_query_group", gate.GCX_QUERY_GROUPS)
+@pytest.mark.parametrize("gcx_query_verb", gate.GCX_QUERY_VERBS)
+def test_control_a_gcx_output_format_other_than_pprof_passes(gcx_query_group: str, gcx_query_verb: str) -> None:
+    tokens = gcx_query(gate.OUTPUT_SHORT, new_name(), gcx_query_group=gcx_query_group, gcx_query_verb=gcx_query_verb)
+    assert gate.gcx_flags_allowed(tokens) is True
 
 
 def test_control_a_gcx_output_flag_with_no_value_passes() -> None:
@@ -598,8 +614,8 @@ def run_id() -> str:
     return str(generated.number())
 
 
-def listed_gh_flag() -> str:
-    return generated.one_of(sorted(gate.GH_FLAGS - {gate.GH_WORKFLOW_SHORT}))
+def listed_gh_flag(member: str = (sorted(gate.GH_FLAGS - {gate.GH_WORKFLOW_SHORT}))[0]) -> str:
+    return member
 
 
 def test_must_refuse_gh_alone_as_a_flag_reading() -> None:
@@ -614,8 +630,9 @@ def test_must_refuse_a_run_list_flag_on_gh_api() -> None:
     assert gate.gh_flags_allowed([gate.GH, gate.GH_API, new_name(), gate.LIMIT, run_id()]) is False
 
 
-def test_control_a_gh_api_flag_joined_on_gh_api_passes() -> None:
-    flag = generated.one_of(sorted(gate.GH_API_FLAGS)) + VALUE_MARK + new_name()
+@pytest.mark.parametrize("gh_api_flag", sorted(gate.GH_API_FLAGS))
+def test_control_a_gh_api_flag_joined_on_gh_api_passes(gh_api_flag: str) -> None:
+    flag = gh_api_flag + VALUE_MARK + new_name()
     assert gate.gh_flags_allowed([gate.GH, gate.GH_API, new_name(), flag]) is True
 
 
@@ -628,25 +645,32 @@ def test_must_refuse_the_workflow_flag_on_a_view() -> None:
     assert gate.gh_flags_allowed([gate.GH, gate.GH_RUN, gate.GH_VIEW, run_id(), gate.GH_WORKFLOW_SHORT]) is False
 
 
-def test_must_refuse_an_unlisted_flag_on_a_view() -> None:
-    group = generated.one_of(gate.GH_READ_GROUPS)
+@pytest.mark.parametrize("gh_read_group", gate.GH_READ_GROUPS)
+def test_must_refuse_an_unlisted_flag_on_a_view(gh_read_group: str) -> None:
+    group = gh_read_group
     assert gate.gh_flags_allowed([gate.GH, group, gate.GH_VIEW, run_id(), LONG_MARK + new_name()]) is False
 
 
-def test_control_a_listed_flag_on_a_view_passes() -> None:
-    assert gate.gh_flags_allowed([gate.GH, gate.GH_RUN, gate.GH_VIEW, run_id(), listed_gh_flag()]) is True
+@pytest.mark.parametrize("member", sorted(gate.GH_FLAGS - {gate.GH_WORKFLOW_SHORT}))
+def test_control_a_listed_flag_on_a_view_passes(member: str) -> None:
+    assert gate.gh_flags_allowed([gate.GH, gate.GH_RUN, gate.GH_VIEW, run_id(), listed_gh_flag(member=member)]) is True
 
 
-def az_list(*rest: str) -> list[str]:
-    return [gate.AZ, *generated.one_of(gate.AZ_SHOWN).split(), gate.LIST, *rest]
+def az_list(*rest: str, az_shown: str = (gate.AZ_SHOWN)[0]) -> list[str]:
+    return [gate.AZ, *az_shown.split(), gate.LIST, *rest]
 
 
-def secret_query() -> str:
-    return JMES_ALL + generated.one_of(gate.AZ_SECRET_WORDS) + new_name()
+def secret_query(az_secret_word: str = (gate.AZ_SECRET_WORDS)[0]) -> str:
+    return JMES_ALL + az_secret_word + new_name()
 
 
-def test_must_find_a_separate_query_value_naming_a_secret() -> None:
-    assert gate.az_query_reads_secrets(az_list(gate.QUERY, secret_query())) is True
+@pytest.mark.parametrize("az_shown", gate.AZ_SHOWN)
+@pytest.mark.parametrize("az_secret_word", gate.AZ_SECRET_WORDS)
+def test_must_find_a_separate_query_value_naming_a_secret(az_shown: str, az_secret_word: str) -> None:
+    assert (
+        gate.az_query_reads_secrets(az_list(gate.QUERY, secret_query(az_secret_word=az_secret_word), az_shown=az_shown))
+        is True
+    )
 
 
 def test_must_find_a_joined_query_in_another_case_naming_a_secret() -> None:
@@ -815,16 +839,16 @@ def test_must_refuse_a_local_ref_by_full_name() -> None:
     assert gate.git_revision_allowed(posixpath.join(new_name(), new_name(), new_name())) is False
 
 
-def pickaxe() -> str:
-    return PARAMETER_MARK + generated.one_of(gate.GIT_PICKAXE_LETTERS) + new_name()
+def pickaxe(git_pickaxe_letter: str = (gate.GIT_PICKAXE_LETTERS)[0]) -> str:
+    return PARAMETER_MARK + git_pickaxe_letter + new_name()
 
 
-def listed_git_flag() -> str:
-    return LONG_MARK + generated.one_of(gate.GIT_FLAG_OPTIONS)
+def listed_git_flag(git_flag_option: str = (gate.GIT_FLAG_OPTIONS)[0]) -> str:
+    return LONG_MARK + git_flag_option
 
 
-def revision_subcommand_but_log() -> str:
-    return generated.one_of(sorted(gate.GIT_REVISION_SUBCOMMANDS - {gate.GIT_LOG}))
+def revision_subcommand_but_log(member: str = (sorted(gate.GIT_REVISION_SUBCOMMANDS - {gate.GIT_LOG}))[0]) -> str:
+    return member
 
 
 def test_must_refuse_git_arguments_with_no_subcommand() -> None:
@@ -844,8 +868,15 @@ def test_control_a_log_pickaxe_before_the_paths_mark_passes() -> None:
     assert gate.git_arguments_allowed(arguments) is True
 
 
-def test_must_refuse_a_pickaxe_on_another_subcommand() -> None:
-    assert gate.git_arguments_allowed([revision_subcommand_but_log(), pickaxe(), gate.GIT_HEAD]) is False
+@pytest.mark.parametrize("git_pickaxe_letter", gate.GIT_PICKAXE_LETTERS)
+@pytest.mark.parametrize("member", sorted(gate.GIT_REVISION_SUBCOMMANDS - {gate.GIT_LOG}))
+def test_must_refuse_a_pickaxe_on_another_subcommand(git_pickaxe_letter: str, member: str) -> None:
+    assert (
+        gate.git_arguments_allowed(
+            [revision_subcommand_but_log(member=member), pickaxe(git_pickaxe_letter=git_pickaxe_letter), gate.GIT_HEAD]
+        )
+        is False
+    )
 
 
 def test_must_refuse_a_pickaxe_shaped_option_after_the_paths_mark() -> None:
@@ -885,9 +916,12 @@ def located(folder: str, *rest: str) -> str:
     return words.line(git_args.GIT, gate.LOCATED, words.quoted(folder), *rest)
 
 
-def test_control_git_in_an_editable_worktree_is_allowed(tree: Tree, config: gate.Config) -> None:
+@pytest.mark.parametrize("git_flag_option", gate.GIT_FLAG_OPTIONS)
+def test_control_git_in_an_editable_worktree_is_allowed(tree: Tree, config: gate.Config, git_flag_option: str) -> None:
     count = PARAMETER_MARK + str(generated.number())
-    assert gate.git_target_allowed(located(tree.editable, gate.GIT_LOG, listed_git_flag(), count), config)
+    assert gate.git_target_allowed(
+        located(tree.editable, gate.GIT_LOG, listed_git_flag(git_flag_option=git_flag_option), count), config
+    )
 
 
 def test_control_git_in_a_listed_worktree_that_is_not_editable_is_allowed(tree: Tree, config: gate.Config) -> None:
@@ -1028,8 +1062,9 @@ def test_control_a_quoted_gcx_query_is_its_familys_read() -> None:
     assert gate.query_family_allowed(command) == (gate.ALLOW, gate.triaged(gate.GCX_REASON))
 
 
-def test_must_refuse_a_gcx_target_option_in_quotes() -> None:
-    target = LONG_MARK + generated.one_of(gate.GCX_TARGET_OPTIONS) + VALUE_MARK + new_name()
+@pytest.mark.parametrize("gcx_target_option", gate.GCX_TARGET_OPTIONS)
+def test_must_refuse_a_gcx_target_option_in_quotes(gcx_target_option: str) -> None:
+    target = LONG_MARK + gcx_target_option + VALUE_MARK + new_name()
     assert gate.query_family_allowed(words.line(gcx_read(), single_quoted(target))) == denied()
 
 
@@ -1038,8 +1073,9 @@ def test_must_refuse_a_quoted_gcx_query_with_an_unlisted_flag() -> None:
     assert gate.query_family_allowed(command) == denied()
 
 
-def test_control_a_gh_api_pipe_in_quotes_is_its_familys_read() -> None:
-    flag = generated.one_of(sorted(gate.GH_API_FLAGS))
+@pytest.mark.parametrize("gh_api_flag", sorted(gate.GH_API_FLAGS))
+def test_control_a_gh_api_pipe_in_quotes_is_its_familys_read(gh_api_flag: str) -> None:
+    flag = gh_api_flag
     command = words.line(gate.GH, gate.GH_API, new_name(), flag, quoted_pipe())
     assert gate.query_family_allowed(command) == (gate.ALLOW, gate.triaged(gate.GH_REASON))
 
@@ -1049,8 +1085,9 @@ def test_must_refuse_gh_api_to_a_quoted_absolute_url() -> None:
     assert gate.query_family_allowed(words.line(gate.GH, gate.GH_API, single_quoted(url))) == denied()
 
 
-def test_must_refuse_a_gh_write_option_in_quotes() -> None:
-    write = PARAMETER_MARK + generated.one_of(gate.GH_SHORT_WRITE_LETTERS) + new_name()
+@pytest.mark.parametrize("gh_short_write_letter", gate.GH_SHORT_WRITE_LETTERS)
+def test_must_refuse_a_gh_write_option_in_quotes(gh_short_write_letter: str) -> None:
+    write = PARAMETER_MARK + gh_short_write_letter + new_name()
     command = words.line(gate.GH, gate.GH_API, new_name(), single_quoted(write))
     assert gate.query_family_allowed(command) == denied()
 
@@ -1064,8 +1101,9 @@ def test_must_refuse_a_quoted_az_query_naming_a_secret() -> None:
     assert gate.query_family_allowed(az_read(gate.QUERY, single_quoted(secret_query()))) == denied()
 
 
-def test_must_refuse_an_az_secret_option_in_quotes() -> None:
-    assert gate.query_family_allowed(az_read(single_quoted(generated.one_of(gate.AZ_SECRET_OPTIONS)))) == denied()
+@pytest.mark.parametrize("az_secret_option", gate.AZ_SECRET_OPTIONS)
+def test_must_refuse_an_az_secret_option_in_quotes(az_secret_option: str) -> None:
+    assert gate.query_family_allowed(az_read(single_quoted(az_secret_option))) == denied()
 
 
 def test_control_a_query_with_an_expression_is_left_to_the_shell_gate() -> None:
@@ -1161,9 +1199,12 @@ def test_must_deny_a_quoted_query_the_shell_gate_denies_with_its_reason(config: 
     assert gate.evaluate_shell(command, judged_by(config, judge)) == (gate.DENY, judge.reason)
 
 
-def test_must_deny_a_quoted_query_its_own_family_refuses_without_asking_the_shell_gate(config: gate.Config) -> None:
+@pytest.mark.parametrize("gcx_target_option", gate.GCX_TARGET_OPTIONS)
+def test_must_deny_a_quoted_query_its_own_family_refuses_without_asking_the_shell_gate(
+    config: gate.Config, gcx_target_option: str
+) -> None:
     judge = allowing()
-    target = LONG_MARK + generated.one_of(gate.GCX_TARGET_OPTIONS) + VALUE_MARK + new_name()
+    target = LONG_MARK + gcx_target_option + VALUE_MARK + new_name()
     assert gate.evaluate_shell(words.line(gcx_read(), single_quoted(target)), judged_by(config, judge)) == denied()
     assert judge.judged == []
 
@@ -1223,13 +1264,19 @@ def test_control_an_edit_inside_an_editable_worktree_is_allowed(tree: Tree, conf
     assert gate.evaluate_edit(source_file(tree.editable), config) == (gate.ALLOW, gate.triaged(gate.EDIT_REASON))
 
 
-def test_must_deny_an_edit_inside_a_folder_a_later_session_loads(tree: Tree, config: gate.Config) -> None:
-    folder = generated.one_of(sorted(gate.PROTECTED_SEGMENTS))
+@pytest.mark.parametrize("protected_segment", sorted(gate.PROTECTED_SEGMENTS))
+def test_must_deny_an_edit_inside_a_folder_a_later_session_loads(
+    tree: Tree, config: gate.Config, protected_segment: str
+) -> None:
+    folder = protected_segment
     assert gate.evaluate_edit(os.path.join(tree.editable, folder, new_name()), config) == edit_denied()
 
 
-def test_must_deny_an_edit_of_a_file_a_later_session_loads_in_another_case(tree: Tree, config: gate.Config) -> None:
-    name = generated.one_of(sorted(gate.PROTECTED_NAMES)).upper()
+@pytest.mark.parametrize("protected_name", sorted(gate.PROTECTED_NAMES))
+def test_must_deny_an_edit_of_a_file_a_later_session_loads_in_another_case(
+    tree: Tree, config: gate.Config, protected_name: str
+) -> None:
+    name = protected_name.upper()
     assert gate.evaluate_edit(os.path.join(tree.editable, new_name(), name), config) == edit_denied()
 
 
@@ -1622,8 +1669,9 @@ def test_must_block_web_fetch_of_the_loopback_name() -> None:
     assert not gate.web_fetch_allowed(https_url(gate.LOCALHOST), [gate.LOCALHOST], public_answer)
 
 
-def test_must_block_web_fetch_of_a_local_network_name() -> None:
-    host = new_name() + generated.one_of(gate.LOCAL_SUFFIXES)
+@pytest.mark.parametrize("local_suffix", gate.LOCAL_SUFFIXES)
+def test_must_block_web_fetch_of_a_local_network_name(local_suffix: str) -> None:
+    host = new_name() + local_suffix
     assert not gate.web_fetch_allowed(https_url(host), [host], public_answer)
 
 

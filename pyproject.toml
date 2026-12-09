@@ -68,6 +68,7 @@ mutant-timeout-baseline-multiple = 10
 pythonpath = ["."]
 testpaths = ["tests", "integration"]
 xfail_strict = true
+empty_parameter_set_mark = "fail_at_collect"
 
 [tool.coverage.run]
 core = "ctrace"

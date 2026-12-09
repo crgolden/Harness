@@ -4,6 +4,8 @@ import os
 from collections.abc import Callable
 from typing import Any
 
+import pytest
+
 from harness.hooks import answer_owed as owed_module
 from harness.hooks import operator_words, stop_tokens
 from harness.shared import claude_code_protocol as protocol
@@ -148,22 +150,28 @@ def test_must_arm_on_a_question() -> None:
     assert asks(question())
 
 
-def test_must_arm_on_a_verb_that_asks_for_an_answer() -> None:
-    assert asks(generated.one_of(sorted(owed_module.ASK_VERBS)) + owed_module.BLANK + generated.text())
+@pytest.mark.parametrize("ask_verb", sorted(owed_module.ASK_VERBS))
+def test_must_arm_on_a_verb_that_asks_for_an_answer(ask_verb: str) -> None:
+    assert asks(ask_verb + owed_module.BLANK + generated.text())
 
 
-def test_must_arm_on_an_asking_verb_past_a_filler() -> None:
-    filler, verb = generated.one_of(sorted(owed_module.FILLERS)), generated.one_of(sorted(owed_module.ASK_VERBS))
+@pytest.mark.parametrize("filler_member", sorted(owed_module.FILLERS))
+@pytest.mark.parametrize("ask_verb", sorted(owed_module.ASK_VERBS))
+def test_must_arm_on_an_asking_verb_past_a_filler(filler_member: str, ask_verb: str) -> None:
+    filler, verb = filler_member, ask_verb
     assert asks(filler + owed_module.BLANK + verb + owed_module.BLANK + generated.text())
 
 
-def test_must_arm_on_a_request_to_give_an_answer() -> None:
-    recipient = generated.one_of(owed_module.RECIPIENTS)
+@pytest.mark.parametrize("recipient_member", owed_module.RECIPIENTS)
+def test_must_arm_on_a_request_to_give_an_answer(recipient_member: str) -> None:
+    recipient = recipient_member
     assert asks(owed_module.GIVE + owed_module.BLANK + recipient + owed_module.BLANK + generated.text())
 
 
-def test_must_arm_on_a_polite_request_for_an_answer() -> None:
-    opener, verb = generated.one_of(owed_module.POLITE_OPENERS), generated.one_of(sorted(owed_module.ASK_VERBS))
+@pytest.mark.parametrize("polite_opener", owed_module.POLITE_OPENERS)
+@pytest.mark.parametrize("ask_verb", sorted(owed_module.ASK_VERBS))
+def test_must_arm_on_a_polite_request_for_an_answer(polite_opener: str, ask_verb: str) -> None:
+    opener, verb = polite_opener, ask_verb
     assert asks(
         opener + owed_module.BLANK + owed_module.YOU + owed_module.BLANK + verb + owed_module.BLANK + question()
     )
@@ -173,8 +181,9 @@ def test_control_a_question_beside_a_directive_asks_for_work() -> None:
     assert not asks(question() + owed_module.BLANK + directive())
 
 
-def test_control_a_polite_request_naming_a_directive_verb_directs_work() -> None:
-    opener = generated.one_of(owed_module.POLITE_OPENERS)
+@pytest.mark.parametrize("polite_opener", owed_module.POLITE_OPENERS)
+def test_control_a_polite_request_naming_a_directive_verb_directs_work(polite_opener: str) -> None:
+    opener = polite_opener
     assert not asks(
         opener
         + owed_module.BLANK
@@ -233,10 +242,11 @@ def test_must_read_a_stop_with_no_token_after_an_ask_as_its_answer() -> None:
     assert bench.answers(generated.text())
 
 
-def test_control_a_stop_carrying_a_token_is_no_answer() -> None:
+@pytest.mark.parametrize("stop_token", owed_module.STOP_TOKENS)
+def test_control_a_stop_carrying_a_token_is_no_answer(stop_token: str) -> None:
     bench = Bench()
     bench.write(typed(question()))
-    token = generated.one_of(owed_module.STOP_TOKENS) + stop_tokens.TOKEN_COLON + owed_module.BLANK + generated.text()
+    token = stop_token + stop_tokens.TOKEN_COLON + owed_module.BLANK + generated.text()
     assert not bench.answers(generated.text() + text_lines.LINE_END + token)
 
 

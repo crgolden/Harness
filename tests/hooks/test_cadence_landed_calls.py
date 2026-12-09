@@ -5,6 +5,8 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
+import pytest
+
 from harness.hooks import gate_cadence_check as gate
 from harness.hooks import transcript_fold, transcript_scan
 from harness.shared import claude_code_protocol, git_args, text_lines
@@ -41,10 +43,8 @@ def edited(bench: Bench, transcript: str, path: str, at: str | None = None) -> s
     return landed(bench, transcript, claude_code_protocol.EDIT, {claude_code_protocol.FILE_PATH: path}, at)
 
 
-def git_changing(checkout: str) -> str:
-    return line(
-        git_args.GIT, gate.GIT_DIRECTORY_OPTION, quoted(checkout), generated.one_of(gate.GIT_CHANGING_VERBS), word()
-    )
+def git_changing(checkout: str, git_changing_verb: str = (gate.GIT_CHANGING_VERBS)[0]) -> str:
+    return line(git_args.GIT, gate.GIT_DIRECTORY_OPTION, quoted(checkout), git_changing_verb, word())
 
 
 def ran(bench: Bench, transcript: str, command: str) -> str:
@@ -323,11 +323,12 @@ def test_control_an_empty_declaration_of_a_session_that_edited_only_outside_ever
     )
 
 
-def test_must_name_a_checkout_a_landed_changing_command_ran_in() -> None:
+@pytest.mark.parametrize("git_changing_verb", gate.GIT_CHANGING_VERBS)
+def test_must_name_a_checkout_a_landed_changing_command_ran_in(git_changing_verb: str) -> None:
     bench = Bench()
     main = workspace_repo(bench)
     transcript = bench.transcript()
-    ran(bench, transcript, git_changing(main))
+    ran(bench, transcript, git_changing(main, git_changing_verb=git_changing_verb))
     assert gate.session_command_checkouts(transcript, bench.workspace, cadence=bench.cadence) == {
         os.path.normcase(main)
     }
@@ -393,33 +394,41 @@ def test_must_take_a_quoted_checkout_from_a_changing_git_command() -> None:
     assert gate.command_changed_checkout(git_changing(checkout)) == checkout
 
 
-def test_must_take_a_bare_checkout_from_a_changing_git_command() -> None:
+@pytest.mark.parametrize("git_changing_verb", gate.GIT_CHANGING_VERBS)
+def test_must_take_a_bare_checkout_from_a_changing_git_command(git_changing_verb: str) -> None:
     checkout = folder(word())
-    command = line(git_args.GIT, gate.GIT_DIRECTORY_OPTION, checkout, generated.one_of(gate.GIT_CHANGING_VERBS))
+    command = line(git_args.GIT, gate.GIT_DIRECTORY_OPTION, checkout, git_changing_verb)
     assert gate.command_changed_checkout(command) == checkout
 
 
-def test_must_read_git_with_its_extension_in_any_case() -> None:
+@pytest.mark.parametrize("git_changing_verb", gate.GIT_CHANGING_VERBS)
+def test_must_read_git_with_its_extension_in_any_case(git_changing_verb: str) -> None:
     checkout = folder(word())
     program = (git_args.GIT + gate.EXE_SUFFIX).upper()
-    command = line(program, gate.GIT_DIRECTORY_OPTION, checkout, generated.one_of(gate.GIT_CHANGING_VERBS))
+    command = line(program, gate.GIT_DIRECTORY_OPTION, checkout, git_changing_verb)
     assert gate.command_changed_checkout(command) == checkout
 
 
-def test_control_a_dry_run_changes_no_checkout() -> None:
-    command = line(git_changing(folder(word())), generated.one_of(gate.DRY_RUN_OPTIONS))
+@pytest.mark.parametrize("dry_run_option", gate.DRY_RUN_OPTIONS)
+def test_control_a_dry_run_changes_no_checkout(dry_run_option: str) -> None:
+    command = line(git_changing(folder(word())), dry_run_option)
     assert gate.command_changed_checkout(command) is None
 
 
-def test_must_take_a_later_changing_command_past_a_dry_run() -> None:
+@pytest.mark.parametrize("dry_run_option", gate.DRY_RUN_OPTIONS)
+def test_must_take_a_later_changing_command_past_a_dry_run(dry_run_option: str) -> None:
     checkout = folder(word())
-    dry = line(git_changing(folder(word())), generated.one_of(gate.DRY_RUN_OPTIONS))
+    dry = line(git_changing(folder(word())), dry_run_option)
     command = dry + os.linesep + git_changing(checkout)
     assert gate.command_changed_checkout(command) == checkout
 
 
-def test_control_a_git_verb_running_into_a_word_changes_no_checkout() -> None:
-    verb = generated.one_of(gate.GIT_CHANGING_VERBS) + generated.one_of(gate.GIT_CHANGING_VERBS)
+@pytest.mark.parametrize("git_changing_verb", gate.GIT_CHANGING_VERBS)
+@pytest.mark.parametrize("git_changing_verb_member", gate.GIT_CHANGING_VERBS)
+def test_control_a_git_verb_running_into_a_word_changes_no_checkout(
+    git_changing_verb: str, git_changing_verb_member: str
+) -> None:
+    verb = git_changing_verb + git_changing_verb_member
     command = line(git_args.GIT, gate.GIT_DIRECTORY_OPTION, folder(word()), verb)
     assert gate.command_changed_checkout(command) is None
 
@@ -429,15 +438,17 @@ def test_control_a_git_query_changes_no_checkout() -> None:
     assert gate.command_changed_checkout(command) is None
 
 
-def test_must_take_the_prefix_of_a_changing_npm_command() -> None:
+@pytest.mark.parametrize("npm_changing_verb", gate.NPM_CHANGING_VERBS)
+def test_must_take_the_prefix_of_a_changing_npm_command(npm_changing_verb: str) -> None:
     checkout = folder(word(), line(word(), word()))
-    verb = generated.one_of(gate.NPM_CHANGING_VERBS)
+    verb = npm_changing_verb
     command = line(transcript_scan.NPM, verb, transcript_scan.PREFIX_OPTION, quoted(checkout))
     assert gate.command_changed_checkout(command) == checkout
 
 
-def test_control_an_npm_command_with_no_prefix_changes_no_checkout() -> None:
-    command = line(transcript_scan.NPM, generated.one_of(gate.NPM_CHANGING_VERBS), word())
+@pytest.mark.parametrize("npm_changing_verb", gate.NPM_CHANGING_VERBS)
+def test_control_an_npm_command_with_no_prefix_changes_no_checkout(npm_changing_verb: str) -> None:
+    command = line(transcript_scan.NPM, npm_changing_verb, word())
     assert gate.command_changed_checkout(command) is None
 
 

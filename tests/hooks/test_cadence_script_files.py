@@ -1,5 +1,7 @@
 import os
 
+import pytest
+
 from harness.hooks import gate_cadence_check as gate
 from harness.shared import git_args, session_home, text_lines, workspace_names
 from harness.testing import generated
@@ -69,8 +71,9 @@ def test_control_a_missing_scratch_script_handed_gate_step_words_is_no_gate() ->
     assert (gate.is_gate_step(arguments), gate.classify(command, cadence=Bench().cadence)) == (True, None)
 
 
-def test_must_classify_a_missing_script_named_as_a_gate_step_as_one() -> None:
-    command = powershell_command(folder(word(), generated.one_of(gate.CATALOG_SCRIPTS)))
+@pytest.mark.parametrize("catalog_script", gate.CATALOG_SCRIPTS)
+def test_must_classify_a_missing_script_named_as_a_gate_step_as_one(catalog_script: str) -> None:
+    command = powershell_command(folder(word(), catalog_script))
     assert gate.classify(command, cadence=Bench().cadence) == gate.INLINE
 
 

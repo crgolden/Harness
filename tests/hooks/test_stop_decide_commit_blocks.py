@@ -18,8 +18,8 @@ def done() -> str:
     return line(stop_tokens.DONE + stop_tokens.TOKEN_COLON, generated.text())
 
 
-def listing(*paths: str) -> str:
-    label = generated.one_of(blocks.FILES_LABELS) + blocks.LABEL_MARK
+def listing(*paths: str, files_label: str = (blocks.FILES_LABELS)[0]) -> str:
+    label = files_label + blocks.LABEL_MARK
     listed = line(label, (blocks.LIST_COMMA + SPACE).join(paths))
     return text_lines.LINE_END.join((plain_words.FENCE, generated.text(), generated.blank(), listed, plain_words.FENCE))
 

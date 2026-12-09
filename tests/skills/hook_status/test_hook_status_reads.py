@@ -73,9 +73,10 @@ def test_must_read_each_diagram_from_its_own_file_titled_in_order() -> None:
     assert hook_status.diagrams(where, bench.files) == ((one, first), (two, second), (three, third))
 
 
-def test_must_fail_naming_a_diagram_file_that_is_missing() -> None:
+@pytest.mark.parametrize("diagram", hook_status.DIAGRAMS)
+def test_must_fail_naming_a_diagram_file_that_is_missing(diagram: tuple[str, ...]) -> None:
     bench, where = Bench(), place()
-    _, name = generated.one_of(hook_status.DIAGRAMS)
+    _, name = diagram
     (_, one_file), (_, two_file), (_, three_file) = hook_status.DIAGRAMS
     bench.files.write_text(os.path.join(where, one_file), generated.text())
     bench.files.write_text(os.path.join(where, two_file), generated.text())
@@ -352,18 +353,18 @@ def test_must_sign_a_gate_with_its_reason_constant() -> None:
     assert hook_status.module_signatures(label, module, {}) == [(label, literal)]
 
 
-def test_must_sign_a_template_by_its_longest_literal_run() -> None:
+@pytest.mark.parametrize("reason_name", hook_status.REASON_NAMES)
+def test_must_sign_a_template_by_its_longest_literal_run(reason_name: str) -> None:
     label, literal = generated.text(), generated.lowercase_token(hook_status.SIGNATURE_MIN_CHARS)
     template = placeholder() + generated.lowercase_token(1) + placeholder() + literal + placeholder()
-    module = labelled_module(generated.one_of(hook_status.REASON_NAMES), template)
+    module = labelled_module(reason_name, template)
     assert hook_status.module_signatures(label, module, {}) == [(label, literal)]
 
 
-def test_must_sign_a_reason_of_several_lines_by_its_longest_line() -> None:
+@pytest.mark.parametrize("reason_name", hook_status.REASON_NAMES)
+def test_must_sign_a_reason_of_several_lines_by_its_longest_line(reason_name: str) -> None:
     label, literal = generated.text(), generated.lowercase_token(hook_status.SIGNATURE_MIN_CHARS)
-    module = labelled_module(
-        generated.one_of(hook_status.REASON_NAMES), generated.lowercase_token(1) + text_lines.LINE_END + literal
-    )
+    module = labelled_module(reason_name, generated.lowercase_token(1) + text_lines.LINE_END + literal)
     assert hook_status.module_signatures(label, module, {}) == [(label, literal)]
 
 
@@ -384,9 +385,10 @@ def test_control_an_override_whose_slots_differ_keeps_the_default_signature() ->
     assert hook_status.module_signatures(label, module, {default.key: override}) == [(label, literal)]
 
 
-def test_control_a_reason_shorter_than_a_signature_signs_nothing() -> None:
+@pytest.mark.parametrize("reason_name", hook_status.REASON_NAMES)
+def test_control_a_reason_shorter_than_a_signature_signs_nothing(reason_name: str) -> None:
     literal = generated.lowercase_token(hook_status.SIGNATURE_MIN_CHARS - 1)
-    module = labelled_module(generated.one_of(hook_status.REASON_NAMES), literal)
+    module = labelled_module(reason_name, literal)
     assert hook_status.module_signatures(generated.text(), module, {}) == []
 
 

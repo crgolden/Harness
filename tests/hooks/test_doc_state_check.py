@@ -1,6 +1,9 @@
+import itertools
 import os
 from datetime import UTC, date, datetime
 from typing import Any
+
+import pytest
 
 from harness.hooks import doc_state_check as gate
 from harness.shared import claude_temp, env_names, messages, plain_words, session_home, text_lines, workspace_names
@@ -53,45 +56,41 @@ def iso_date() -> str:
     return day().isoformat()
 
 
-def slash_date() -> str:
-    moment = day()
-    return gate.DATE_SLASH.join(map(str, (moment.month, moment.day, moment.year)))
+SLASH_SHAPES = tuple(itertools.product(gate.SLASH_FIELD_WIDTHS, gate.SLASH_FIELD_WIDTHS, gate.SLASH_YEAR_WIDTHS))
 
 
-def month_date() -> str:
+def slash_date(widths: tuple[int, int, int]) -> str:
+    return gate.DATE_SLASH.join(generated.digits(width) for width in widths)
+
+
+def month_date(month: str) -> str:
     moment = day()
-    return (
-        gate.MONTHS[moment.month - 1]
-        + generated.blank()
-        + str(moment.day)
-        + gate.DAY_COMMA
-        + generated.blank()
-        + str(moment.year)
-    )
+    return month + generated.blank() + str(moment.day) + gate.DAY_COMMA + generated.blank() + str(moment.year)
 
 
 def words(*parts: str) -> str:
     return generated.blank().join(parts)
 
 
-def status() -> str:
-    return generated.one_of(gate.SHOUTED_STATUS_WORDS)
-
-
-def phrase_free_status() -> str:
-    return generated.one_of(tuple(word for word in gate.SHOUTED_STATUS_WORDS if not gate.STATE_PHRASE.search(word)))
+PHRASE_FREE_STATUSES = tuple(word for word in gate.SHOUTED_STATUS_WORDS if word.lower() not in gate.STATE_PHRASES)
+PHRASE_STATUSES = tuple(word for word in gate.SHOUTED_STATUS_WORDS if word.lower() in gate.STATE_PHRASES)
+STATUS = gate.SHOUTED_STATUS_WORDS[0]
+STATE_PHRASE = gate.STATE_PHRASES[0]
+HEADING_ONLY = gate.HEADING_ONLY_WORDS[0]
+HEADER_NAME = gate.HEADER_NAMES[0]
+ROOT_COUNT = len(gate.state_roots_under(generated.lowercase_token(), generated.lowercase_token()))
 
 
 def dated_status() -> str:
-    return words(generated.text(), status(), iso_date())
+    return words(generated.text(), STATUS, iso_date())
 
 
 def heading(*parts: str) -> str:
     return words(gate.HEADING_MARK, *parts)
 
 
-def header() -> str:
-    return generated.one_of(gate.HEADER_NAMES) + gate.HEADER_SEPARATOR + generated.blank() + generated.lowercase_token()
+def header(name: str = HEADER_NAME) -> str:
+    return name + gate.HEADER_SEPARATOR + generated.blank() + generated.lowercase_token()
 
 
 def reason(path: str, finding: str, line: str) -> str:
@@ -99,23 +98,33 @@ def reason(path: str, finding: str, line: str) -> str:
     return gate.REASON_TEMPLATE.format(path=path, what=what, line=line, remedy=remedy)
 
 
-def test_must_deny_a_shouted_status_beside_an_iso_date() -> None:
-    bench, line = Bench(), dated_status()
+@pytest.mark.parametrize("status", gate.SHOUTED_STATUS_WORDS)
+def test_must_deny_each_shouted_status_beside_an_iso_date(status: str) -> None:
+    bench, line = Bench(), words(generated.text(), status, iso_date())
     assert bench.evaluate(line) == (gate.DENY, reason(bench.doc, gate.DATED_STATUS, line))
 
 
-def test_must_deny_a_shouted_status_beside_a_slashed_date() -> None:
-    bench, line = Bench(), words(status(), slash_date())
+@pytest.mark.parametrize("widths", SLASH_SHAPES)
+def test_must_deny_a_shouted_status_beside_each_shape_of_slashed_date(widths: tuple[int, int, int]) -> None:
+    bench, line = Bench(), words(STATUS, slash_date(widths))
     assert bench.evaluate(line) == (gate.DENY, reason(bench.doc, gate.DATED_STATUS, line))
 
 
-def test_must_deny_a_shouted_status_beside_a_date_naming_its_month() -> None:
-    bench, line = Bench(), words(month_date(), status())
+@pytest.mark.parametrize("month", gate.MONTHS)
+def test_must_deny_a_shouted_status_beside_a_date_naming_each_month(month: str) -> None:
+    bench, line = Bench(), words(month_date(month), STATUS)
     assert bench.evaluate(line) == (gate.DENY, reason(bench.doc, gate.DATED_STATUS, line))
 
 
-def test_control_a_shouted_status_with_no_date_defers() -> None:
-    assert Bench().evaluate(words(generated.text(), phrase_free_status())) == (gate.DEFER, None)
+@pytest.mark.parametrize("status", PHRASE_FREE_STATUSES)
+def test_control_each_shouted_status_no_state_phrase_matches_with_no_date_defers(status: str) -> None:
+    assert Bench().evaluate(words(generated.text(), status)) == (gate.DEFER, None)
+
+
+@pytest.mark.parametrize("status", PHRASE_STATUSES)
+def test_must_deny_each_shouted_status_a_state_phrase_matches_with_no_date(status: str) -> None:
+    bench, line = Bench(), words(generated.text(), status)
+    assert bench.evaluate(line) == (gate.DENY, reason(bench.doc, gate.GIT_DEPLOY_STATE, line))
 
 
 def test_control_a_date_with_no_status_word_defers() -> None:
@@ -137,34 +146,46 @@ def test_control_a_dated_finding_with_no_status_word_defers() -> None:
     assert Bench().evaluate(line) == (gate.DEFER, None)
 
 
-def test_control_a_status_word_in_lowercase_beside_a_date_defers() -> None:
-    assert Bench().evaluate(words(status().lower(), iso_date())) == (gate.DEFER, None)
+@pytest.mark.parametrize("status", PHRASE_FREE_STATUSES)
+def test_control_each_status_word_no_state_phrase_matches_in_lowercase_beside_a_date_defers(status: str) -> None:
+    assert Bench().evaluate(words(status.lower(), iso_date())) == (gate.DEFER, None)
 
 
-def test_control_a_status_word_run_into_a_longer_word_defers() -> None:
-    word = generated.uppercase_token() + status() + generated.uppercase_token()
-    assert Bench().evaluate(words(word, iso_date())) == (gate.DEFER, None)
-
-
-def test_must_deny_the_writers_own_git_or_deploy_state() -> None:
-    bench = Bench()
-    line = words(generated.text(), generated.one_of(gate.STATE_PHRASES), generated.text())
+@pytest.mark.parametrize("status", PHRASE_STATUSES)
+def test_must_deny_each_status_word_a_state_phrase_matches_in_lowercase_beside_a_date(status: str) -> None:
+    bench, line = Bench(), words(status.lower(), iso_date())
     assert bench.evaluate(line) == (gate.DENY, reason(bench.doc, gate.GIT_DEPLOY_STATE, line))
 
 
-def test_must_deny_a_state_phrase_in_capitals_with_any_whitespace_between_its_words() -> None:
-    phrase = generated.blank().join(generated.one_of(gate.STATE_PHRASES).upper().split())
-    assert Bench().evaluate(words(generated.text(), phrase))[0] == gate.DENY
+@pytest.mark.parametrize("status", gate.SHOUTED_STATUS_WORDS)
+def test_control_each_status_word_run_into_a_longer_word_defers(status: str) -> None:
+    word = generated.uppercase_token() + status + generated.uppercase_token()
+    assert Bench().evaluate(words(word, iso_date())) == (gate.DEFER, None)
 
 
-def test_control_a_state_phrase_run_into_a_longer_word_defers() -> None:
-    line = words(generated.text(), generated.one_of(gate.STATE_PHRASES) + generated.lowercase_token())
+@pytest.mark.parametrize("phrase", gate.STATE_PHRASES)
+def test_must_deny_each_phrase_of_the_writers_own_git_or_deploy_state(phrase: str) -> None:
+    bench = Bench()
+    line = words(generated.text(), phrase, generated.text())
+    assert bench.evaluate(line) == (gate.DENY, reason(bench.doc, gate.GIT_DEPLOY_STATE, line))
+
+
+@pytest.mark.parametrize("phrase", gate.STATE_PHRASES)
+def test_must_deny_each_state_phrase_in_capitals_with_any_whitespace_between_its_words(phrase: str) -> None:
+    shouted = generated.blank().join(phrase.upper().split())
+    assert Bench().evaluate(words(generated.text(), shouted))[0] == gate.DENY
+
+
+@pytest.mark.parametrize("phrase", gate.STATE_PHRASES)
+def test_control_each_state_phrase_run_into_a_longer_word_defers(phrase: str) -> None:
+    line = words(generated.text(), phrase + generated.lowercase_token())
     assert Bench().evaluate(line) == (gate.DEFER, None)
 
 
-def test_must_deny_a_heading_asserting_a_present_condition() -> None:
+@pytest.mark.parametrize("status", gate.HEADING_ONLY_WORDS)
+def test_must_deny_each_heading_word_asserting_a_present_condition(status: str) -> None:
     bench = Bench()
-    line = heading(generated.text(), generated.one_of(gate.HEADING_ONLY_WORDS))
+    line = heading(generated.text(), status)
     assert bench.evaluate(line) == (gate.DENY, reason(bench.doc, gate.HEADING_STATUS_FINDING, line))
 
 
@@ -174,70 +195,70 @@ def test_must_deny_a_heading_saying_what_is_currently_so() -> None:
     assert bench.evaluate(line) == (gate.DENY, reason(bench.doc, gate.HEADING_STATUS_FINDING, line))
 
 
-def test_must_deny_a_heading_carrying_a_shouted_status_with_no_date() -> None:
+@pytest.mark.parametrize("status", gate.SHOUTED_STATUS_WORDS)
+def test_must_deny_a_heading_carrying_each_shouted_status_with_no_date(status: str) -> None:
     bench = Bench()
-    line = heading(generated.text(), status())
+    line = heading(generated.text(), status)
     assert bench.evaluate(line) == (gate.DENY, reason(bench.doc, gate.HEADING_STATUS_FINDING, line))
 
 
 def test_must_deny_a_heading_at_the_deepest_level() -> None:
-    line = words(
-        gate.HEADING_MARK * gate.HEADING_DEPTH_LIMIT, generated.text(), generated.one_of(gate.HEADING_ONLY_WORDS)
-    )
+    line = words(gate.HEADING_MARK * gate.HEADING_DEPTH_LIMIT, generated.text(), HEADING_ONLY)
     assert Bench().evaluate(line)[0] == gate.DENY
 
 
 def test_control_a_heading_deeper_than_markdown_allows_defers() -> None:
-    line = words(
-        gate.HEADING_MARK * (gate.HEADING_DEPTH_LIMIT + 1), generated.text(), generated.one_of(gate.HEADING_ONLY_WORDS)
-    )
+    line = words(gate.HEADING_MARK * (gate.HEADING_DEPTH_LIMIT + 1), generated.text(), HEADING_ONLY)
     assert Bench().evaluate(line) == (gate.DEFER, None)
 
 
 def test_control_a_heading_indented_past_the_limit_defers() -> None:
     indent = generated.blank() * (gate.HEADING_INDENT_LIMIT + 1)
-    line = indent + heading(generated.text(), generated.one_of(gate.HEADING_ONLY_WORDS))
+    line = indent + heading(generated.text(), HEADING_ONLY)
     assert Bench().evaluate(line) == (gate.DEFER, None)
 
 
 def test_control_a_heading_mark_with_no_space_after_it_defers() -> None:
-    line = gate.HEADING_MARK + words(generated.lowercase_token(), generated.one_of(gate.HEADING_ONLY_WORDS))
+    line = gate.HEADING_MARK + words(generated.lowercase_token(), HEADING_ONLY)
     assert Bench().evaluate(line) == (gate.DEFER, None)
 
 
 def test_control_a_heading_word_in_prose_defers() -> None:
-    line = words(generated.text(), generated.one_of(gate.HEADING_ONLY_WORDS))
+    line = words(generated.text(), HEADING_ONLY)
     assert Bench().evaluate(line) == (gate.DEFER, None)
 
 
-def test_must_deny_a_pasted_response_header() -> None:
-    bench, line = Bench(), words(generated.text(), header())
+@pytest.mark.parametrize("name", gate.HEADER_NAMES)
+def test_must_deny_each_pasted_response_header(name: str) -> None:
+    bench, line = Bench(), words(generated.text(), header(name))
     assert bench.evaluate(line) == (gate.DENY, reason(bench.doc, gate.PASTED_HEADER_FINDING, line))
 
 
-def test_must_deny_a_pasted_header_in_any_case() -> None:
-    assert Bench().evaluate(words(generated.text(), header().lower()))[0] == gate.DENY
+@pytest.mark.parametrize("name", gate.HEADER_NAMES)
+def test_must_deny_each_pasted_header_in_any_case(name: str) -> None:
+    assert Bench().evaluate(words(generated.text(), header(name).lower()))[0] == gate.DENY
 
 
-def test_control_a_header_name_with_no_value_after_it_defers() -> None:
-    line = words(generated.text(), generated.one_of(gate.HEADER_NAMES) + gate.HEADER_SEPARATOR)
+@pytest.mark.parametrize("name", gate.HEADER_NAMES)
+def test_control_each_header_name_with_no_value_after_it_defers(name: str) -> None:
+    line = words(generated.text(), name + gate.HEADER_SEPARATOR)
     assert Bench().evaluate(line) == (gate.DEFER, None)
 
 
 def test_must_name_a_heading_before_a_header_on_its_line() -> None:
     bench = Bench()
-    line = heading(header(), generated.one_of(gate.HEADING_ONLY_WORDS))
+    line = heading(header(), HEADING_ONLY)
     assert bench.evaluate(line) == (gate.DENY, reason(bench.doc, gate.HEADING_STATUS_FINDING, line))
 
 
 def test_must_name_a_header_before_a_dated_status_on_its_line() -> None:
-    bench, line = Bench(), words(header(), status(), iso_date())
+    bench, line = Bench(), words(header(), STATUS, iso_date())
     assert bench.evaluate(line) == (gate.DENY, reason(bench.doc, gate.PASTED_HEADER_FINDING, line))
 
 
 def test_must_name_a_dated_status_before_a_state_phrase_on_its_line() -> None:
     bench = Bench()
-    line = words(generated.one_of(gate.STATE_PHRASES), status(), iso_date())
+    line = words(STATE_PHRASE, STATUS, iso_date())
     assert bench.evaluate(line) == (gate.DENY, reason(bench.doc, gate.DATED_STATUS, line))
 
 
@@ -280,7 +301,7 @@ def test_control_a_status_inside_curly_quotes_defers() -> None:
 
 def test_must_judge_the_text_outside_a_quoted_span() -> None:
     opening, closing = gate.QUOTE_PAIRS[0]
-    line = words(opening + generated.text() + closing, status(), iso_date())
+    line = words(opening + generated.text() + closing, STATUS, iso_date())
     assert Bench().evaluate(line)[0] == gate.DENY
 
 
@@ -389,28 +410,32 @@ def test_control_a_doc_exempt_by_its_name_defers() -> None:
     assert bench.evaluate(dated_status(), path) == (gate.DEFER, None)
 
 
-def test_control_a_doc_exempt_by_its_prefix_defers() -> None:
+@pytest.mark.parametrize("prefix", gate.EXEMPT_PREFIXES)
+def test_control_a_doc_exempt_by_each_prefix_defers(prefix: str) -> None:
     bench = Bench()
-    name = generated.one_of(gate.EXEMPT_PREFIXES) + generated.file_name(workspace_names.MARKDOWN_SUFFIX)
+    name = prefix + generated.file_name(workspace_names.MARKDOWN_SUFFIX)
     assert bench.evaluate(dated_status(), os.path.join(bench.files.temp, name)) == (gate.DEFER, None)
 
 
-def test_control_a_doc_in_an_exempt_folder_defers() -> None:
+@pytest.mark.parametrize("part", sorted(gate.EXEMPT_DIR_PARTS))
+def test_control_a_doc_in_each_exempt_folder_in_capitals_defers(part: str) -> None:
     bench = Bench()
-    folder = generated.one_of(tuple(gate.EXEMPT_DIR_PARTS)).upper()
+    folder = part.upper()
     path = gate.SLASH.join((bench.files.temp, folder, generated.file_name(workspace_names.MARKDOWN_SUFFIX)))
     assert bench.evaluate(dated_status(), path) == (gate.DEFER, None)
 
 
-def test_control_a_doc_under_a_session_state_folder_defers() -> None:
+@pytest.mark.parametrize("index", range(ROOT_COUNT))
+def test_control_a_doc_under_each_session_state_folder_defers(index: int) -> None:
     bench = Bench()
-    path = os.path.join(generated.one_of(bench.roots()), generated.file_name(workspace_names.MARKDOWN_SUFFIX))
+    path = os.path.join(bench.roots()[index], generated.file_name(workspace_names.MARKDOWN_SUFFIX))
     assert bench.evaluate(dated_status(), path) == (gate.DEFER, None)
 
 
-def test_must_judge_a_doc_in_a_folder_whose_name_starts_with_a_session_state_folders() -> None:
+@pytest.mark.parametrize("index", range(ROOT_COUNT))
+def test_must_judge_a_doc_in_a_folder_whose_name_starts_with_each_session_state_folders(index: int) -> None:
     bench = Bench()
-    folder = generated.one_of(bench.roots()) + generated.lowercase_token()
+    folder = bench.roots()[index] + generated.lowercase_token()
     path = os.path.join(folder, generated.file_name(workspace_names.MARKDOWN_SUFFIX))
     assert bench.evaluate(dated_status(), path)[0] == gate.DENY
 

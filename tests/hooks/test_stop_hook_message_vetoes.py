@@ -1,4 +1,7 @@
 import os
+from collections.abc import Callable
+
+import pytest
 
 from harness.hooks import commit_blocks
 from harness.hooks import stop_check as gate
@@ -40,12 +43,11 @@ def co_author() -> str:
     return line(gate.CO_AUTHOR_TRAILER, gate.ATTRIBUTION_NAME, word())
 
 
-def session_link() -> str:
-    return line(gate.SESSION_TRAILER, generated.one_of(gate.SESSION_URL_SCHEMES) + word())
+def session_link(session_url_scheme: str = (gate.SESSION_URL_SCHEMES)[0]) -> str:
+    return line(gate.SESSION_TRAILER, session_url_scheme + word())
 
 
-def trailer() -> str:
-    return generated.one_of((co_author(), session_link()))
+TRAILERS = (co_author, session_link)
 
 
 def test_must_report_a_name_by_the_pattern_handed_in() -> None:
@@ -139,25 +141,30 @@ def test_must_catch_a_co_author_line_in_a_fence() -> None:
     assert gate.carries_attribution_trailer(text) is True
 
 
-def test_must_catch_a_session_link_line() -> None:
-    assert gate.carries_attribution_trailer(lines(word(), session_link())) is True
+@pytest.mark.parametrize("scheme", gate.SESSION_URL_SCHEMES)
+def test_must_catch_a_session_link_line(scheme: str) -> None:
+    assert gate.carries_attribution_trailer(lines(word(), session_link(scheme))) is True
 
 
-def test_must_catch_an_indented_trailer() -> None:
+@pytest.mark.parametrize("trailer", TRAILERS)
+def test_must_catch_an_indented_trailer(trailer: Callable[[], str]) -> None:
     assert gate.carries_attribution_trailer(lines(word(), generated.blank() + trailer())) is True
 
 
-def test_must_catch_a_trailer_in_lower_case() -> None:
+@pytest.mark.parametrize("trailer", TRAILERS)
+def test_must_catch_a_trailer_in_lower_case(trailer: Callable[[], str]) -> None:
     assert gate.carries_attribution_trailer(trailer().lower()) is True
 
 
-def test_control_a_trailer_inside_a_sentence_is_none() -> None:
+@pytest.mark.parametrize("trailer", TRAILERS)
+def test_control_a_trailer_inside_a_sentence_is_none(trailer: Callable[[], str]) -> None:
     assert gate.carries_attribution_trailer(line(word(), code(trailer()))) is False
 
 
-def test_control_a_trailer_behind_a_list_marker_is_none() -> None:
-    marker = generated.one_of(commit_blocks.BULLETS)
-    assert gate.carries_attribution_trailer(line(marker, trailer())) is False
+@pytest.mark.parametrize("bullet", commit_blocks.BULLETS)
+@pytest.mark.parametrize("trailer", TRAILERS)
+def test_control_a_trailer_behind_a_list_marker_is_none(bullet: str, trailer: Callable[[], str]) -> None:
+    assert gate.carries_attribution_trailer(line(bullet, trailer())) is False
 
 
 def test_control_another_co_author_is_none() -> None:

@@ -1,6 +1,8 @@
 import os
 from typing import Any
 
+import pytest
+
 from harness.hooks import commit_blocks as blocks
 from harness.shared import plain_words, text_lines
 from harness.testing import generated
@@ -29,8 +31,8 @@ def message(subject: str, *lines: str) -> str:
     )
 
 
-def labeled(*paths: str) -> str:
-    label = generated.one_of(blocks.FILES_LABELS) + blocks.LABEL_MARK
+def labeled(*paths: str, files_label: str = (blocks.FILES_LABELS)[0]) -> str:
+    label = files_label + blocks.LABEL_MARK
     return line(label, (blocks.LIST_COMMA + SPACE).join(paths))
 
 
@@ -198,15 +200,17 @@ def test_must_read_a_list_after_its_label_on_one_line() -> None:
     assert blocks.block_file_lines(listing(path)) == [path]
 
 
-def test_must_read_a_label_in_capitals() -> None:
+@pytest.mark.parametrize("files_label", blocks.FILES_LABELS)
+def test_must_read_a_label_in_capitals(files_label: str) -> None:
     path = file()
-    label = generated.one_of(blocks.FILES_LABELS).upper() + blocks.LABEL_MARK
+    label = files_label.upper() + blocks.LABEL_MARK
     assert blocks.block_file_lines(message(generated.text(), line(label, path))) == [path]
 
 
-def test_must_read_a_bulleted_path() -> None:
+@pytest.mark.parametrize("bullet", blocks.BULLETS)
+def test_must_read_a_bulleted_path(bullet: str) -> None:
     path = nested()
-    bulleted = line(generated.one_of(blocks.BULLETS), path)
+    bulleted = line(bullet, path)
     assert blocks.block_file_lines(message(generated.text(), bulleted)) == [path]
 
 

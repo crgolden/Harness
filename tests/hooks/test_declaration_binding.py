@@ -13,16 +13,16 @@ def instant() -> datetime:
     return datetime.fromtimestamp(generated.number(), UTC)
 
 
-def approve_word() -> str:
-    return generated.one_of(sorted(declaration.APPROVE_WORDS))
+def approve_word(approve_word_member: str = (sorted(declaration.APPROVE_WORDS))[0]) -> str:
+    return approve_word_member
 
 
-def negation() -> str:
-    return generated.one_of(sorted(declaration.NEGATION_WORDS))
+def negation(negation_word: str = (sorted(declaration.NEGATION_WORDS))[0]) -> str:
+    return negation_word
 
 
-def removal() -> str:
-    return generated.one_of(sorted(declaration.REMOVAL_WORDS))
+def removal(removal_word: str = (sorted(declaration.REMOVAL_WORDS))[0]) -> str:
+    return removal_word
 
 
 def goal_line() -> str:
@@ -52,9 +52,10 @@ def test_must_read_a_zulu_time_as_utc() -> None:
     assert declaration.parse_at(zulu) == at
 
 
-def test_must_read_a_curly_apostrophe_as_a_straight_one() -> None:
+@pytest.mark.parametrize("curly_apostrophe", declaration.CURLY_APOSTROPHES)
+def test_must_read_a_curly_apostrophe_as_a_straight_one(curly_apostrophe: str) -> None:
     first, second = generated.lowercase_token(), generated.lowercase_token()
-    typed = first + generated.one_of(declaration.CURLY_APOSTROPHES) + second
+    typed = first + curly_apostrophe + second
     assert declaration.words(typed) == [first + plain_words.APOSTROPHE + second]
 
 
@@ -72,8 +73,9 @@ def test_control_the_same_words_out_of_order_are_no_quote() -> None:
     assert declaration.quotes(declaration.SPACE.join(reversed(quote_of(said).split(declaration.SPACE))), said) is False
 
 
-def test_must_accept_a_short_approval_naming_and_approving_its_question() -> None:
-    asked, approve = question_id(), approve_word()
+@pytest.mark.parametrize("approve_word_member", sorted(declaration.APPROVE_WORDS))
+def test_must_accept_a_short_approval_naming_and_approving_its_question(approve_word_member: str) -> None:
+    asked, approve = question_id(), approve_word(approve_word_member=approve_word_member)
     approval = approve + declaration.SPACE + asked
     assert (
         declaration.quotes(
@@ -88,10 +90,11 @@ def test_must_accept_a_short_approval_naming_and_approving_its_question() -> Non
     )
 
 
-def test_control_a_short_approval_the_message_negates_is_refused() -> None:
+@pytest.mark.parametrize("negation_word", sorted(declaration.NEGATION_WORDS))
+def test_control_a_short_approval_the_message_negates_is_refused(negation_word: str) -> None:
     asked, approve = question_id(), approve_word()
     approval = approve + declaration.SPACE + asked
-    assert declaration.quotes(approval, negation() + declaration.SPACE + approval) is False
+    assert declaration.quotes(approval, negation(negation_word=negation_word) + declaration.SPACE + approval) is False
 
 
 def test_control_a_short_approval_naming_no_question_is_refused() -> None:
@@ -117,23 +120,19 @@ def test_control_a_short_quoted_approval_of_another_question_is_refused() -> Non
     assert declaration.quoted(approve + declaration.SPACE + asked, approve + declaration.SPACE + other) is False
 
 
-def test_must_match_a_straight_apostrophe_quote_of_words_typed_with_a_curly_one() -> None:
+@pytest.mark.parametrize("curly_apostrophe", declaration.CURLY_APOSTROPHES)
+def test_must_match_a_straight_apostrophe_quote_of_words_typed_with_a_curly_one(curly_apostrophe: str) -> None:
     first, second, rest = generated.lowercase_token(), generated.lowercase_token(), generated.text()
     typed = (
-        first
-        + generated.one_of(declaration.CURLY_APOSTROPHES)
-        + second
-        + declaration.SPACE
-        + rest
-        + declaration.SPACE
-        + generated.lowercase_token()
+        first + curly_apostrophe + second + declaration.SPACE + rest + declaration.SPACE + generated.lowercase_token()
     )
     assert declaration.quoted(first + plain_words.APOSTROPHE + second + declaration.SPACE + rest, typed) is True
 
 
-def test_control_an_apostrophe_quote_of_words_never_typed_is_refused() -> None:
+@pytest.mark.parametrize("curly_apostrophe", declaration.CURLY_APOSTROPHES)
+def test_control_an_apostrophe_quote_of_words_never_typed_is_refused(curly_apostrophe: str) -> None:
     first, second, rest = generated.lowercase_token(), generated.lowercase_token(), generated.text()
-    typed = first + generated.one_of(declaration.CURLY_APOSTROPHES) + second + declaration.SPACE + rest
+    typed = first + curly_apostrophe + second + declaration.SPACE + rest
     assert (
         declaration.quoted(first + plain_words.APOSTROPHE + second + declaration.SPACE + generated.text(), typed)
         is False
@@ -259,8 +258,11 @@ def test_must_refuse_words_with_no_removal_as_a_goal_s_approval() -> None:
     )
 
 
-def test_control_a_removal_word_lets_a_goal_approve_the_drop() -> None:
-    assert declaration.removal_refusal(removal() + declaration.SPACE + generated.text()) is None
+@pytest.mark.parametrize("removal_word", sorted(declaration.REMOVAL_WORDS))
+def test_control_a_removal_word_lets_a_goal_approve_the_drop(removal_word: str) -> None:
+    assert (
+        declaration.removal_refusal(removal(removal_word=removal_word) + declaration.SPACE + generated.text()) is None
+    )
 
 
 def test_must_number_a_new_id_past_one_a_dropped_item_holds() -> None:

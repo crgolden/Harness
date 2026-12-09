@@ -1,6 +1,8 @@
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import pytest
+
 from harness.hooks import parking_lot_fields, question_mentions, work_product_checks
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol
@@ -18,8 +20,8 @@ def doc_id(short: str) -> str:
     return short + parking_lot_fields.ID_JOIN + word()
 
 
-def open_claim(short: str) -> str:
-    return line(word(), short, generated.one_of(question_mentions.OPEN_CLAIM_PHRASES))
+def open_claim(short: str, open_claim_phrase: str = (question_mentions.OPEN_CLAIM_PHRASES)[0]) -> str:
+    return line(word(), short, open_claim_phrase)
 
 
 def stamp(offset: int) -> str:
@@ -95,9 +97,10 @@ def test_control_no_transcript_finds_no_claim() -> None:
     assert gate.open_claims_about_answered(bench.facts, None, claims=bench.claims) == []
 
 
-def test_must_charge_this_message_calling_an_answered_question_open() -> None:
+@pytest.mark.parametrize("open_claim_phrase", question_mentions.OPEN_CLAIM_PHRASES)
+def test_must_charge_this_message_calling_an_answered_question_open(open_claim_phrase: str) -> None:
     bench = Bench()
-    claim = open_claim(bench.short)
+    claim = open_claim(bench.short, open_claim_phrase=open_claim_phrase)
     bench.facts[gate.ASSISTANT_TEXT] = claim
     assert bench.found() == [(bench.short, gate.YOUR_MESSAGE, claim)]
 

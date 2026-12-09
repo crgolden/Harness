@@ -1,5 +1,7 @@
 import os
 
+import pytest
+
 from harness.shared import text_lines, workspace_names
 from harness.skills.repos_audit import inventory
 from harness.testing import generated
@@ -72,12 +74,12 @@ def test_must_report_a_path_into_the_workspace_state_folder() -> None:
     assert inventory.CONSUMER_PATH in kinds_of(line, workspace)
 
 
-def holder_word() -> str:
-    return generated.one_of(inventory.WORKSPACE_VARIABLE_WORDS)
+def holder_word(workspace_variable_word: str = (inventory.WORKSPACE_VARIABLE_WORDS)[0]) -> str:
+    return workspace_variable_word
 
 
-def agent_file() -> str:
-    return generated.one_of(inventory.WORKSPACE_AGENT_FILES)
+def agent_file(workspace_agent_file: str = (inventory.WORKSPACE_AGENT_FILES)[0]) -> str:
+    return workspace_agent_file
 
 
 def private_docs() -> inventory.PrivateDocs:
@@ -98,9 +100,21 @@ def test_must_report_an_agent_file_joined_onto_a_camel_case_workspace_variable()
     assert inventory.CONSUMER_PATH in kinds_of(powershell_join(holder, agent_file()), generated.lowercase_token())
 
 
-def test_must_report_an_agent_file_joined_onto_a_workspace_variable_in_python() -> None:
-    holder = holder_word() + UNDERSCORE + generated.lowercase_token()
-    line = inventory.PYTHON_PATH_JOIN + holder + ", " + QUOTE + agent_file() + QUOTE + CLOSE
+@pytest.mark.parametrize("workspace_agent_file", inventory.WORKSPACE_AGENT_FILES)
+@pytest.mark.parametrize("workspace_variable_word", inventory.WORKSPACE_VARIABLE_WORDS)
+def test_must_report_an_agent_file_joined_onto_a_workspace_variable_in_python(
+    workspace_agent_file: str, workspace_variable_word: str
+) -> None:
+    holder = holder_word(workspace_variable_word=workspace_variable_word) + UNDERSCORE + generated.lowercase_token()
+    line = (
+        inventory.PYTHON_PATH_JOIN
+        + holder
+        + ", "
+        + QUOTE
+        + agent_file(workspace_agent_file=workspace_agent_file)
+        + QUOTE
+        + CLOSE
+    )
     assert inventory.CONSUMER_PATH in kinds_of(line, generated.lowercase_token())
 
 

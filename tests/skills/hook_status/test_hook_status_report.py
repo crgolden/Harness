@@ -2,6 +2,8 @@ import json
 from dataclasses import asdict
 from typing import Any
 
+import pytest
+
 from harness.shared import claude_code_protocol, claude_temp, plain_words, safe_names, text_lines, utc_marks
 from harness.skills.hook_status import hook_status as status
 from harness.testing import generated
@@ -17,9 +19,11 @@ from tests.skills.hook_status.hook_status_bench import (
 )
 
 
-def stuck(severity: str | None = None, label: str | None = None) -> Record:
+def stuck(
+    severity: str | None = None, label: str | None = None, severity_order: str = (status.SEVERITY_ORDER)[0]
+) -> Record:
     return {
-        status.SEVERITY: severity or generated.one_of(status.SEVERITY_ORDER),
+        status.SEVERITY: severity or severity_order,
         status.LABEL: label or generated.text(),
         status.DETAIL: generated.text(),
     }
@@ -369,8 +373,9 @@ def test_must_print_a_local_session_with_what_it_is_stuck_on() -> None:
     ]
 
 
-def test_must_print_a_stuck_label_with_no_detail_alone() -> None:
-    row = session_row(**{status.STUCK: {**stuck(), status.DETAIL: None}})
+@pytest.mark.parametrize("severity_order", status.SEVERITY_ORDER)
+def test_must_print_a_stuck_label_with_no_detail_alone(severity_order: str) -> None:
+    row = session_row(**{status.STUCK: {**stuck(severity_order=severity_order), status.DETAIL: None}})
     assert status.session_text_lines(row, Bench().now)[1] == status.TEXT_STUCK.format(
         label=row[status.STUCK][status.LABEL]
     )
@@ -757,11 +762,13 @@ def test_must_escape_what_a_session_is_stuck_on() -> None:
     assert status.CODE_OPEN not in status.session_card(row, Bench().now)
 
 
-def test_must_list_every_hook_table_row_and_heading() -> None:
+@pytest.mark.parametrize("hook_table_heading", status.HOOK_TABLE_HEADINGS)
+@pytest.mark.parametrize("hook_table_field", status.HOOK_TABLE_FIELDS)
+def test_must_list_every_hook_table_row_and_heading(hook_table_heading: str, hook_table_field: str) -> None:
     row = {field: generated.text() for field in status.HOOK_TABLE_FIELDS}
     table = status.hooks_table([row])
-    heading = generated.one_of(status.HOOK_TABLE_HEADINGS)
-    assert (row[generated.one_of(status.HOOK_TABLE_FIELDS)] in table, heading in table) == (True, True)
+    heading = hook_table_heading
+    assert (row[hook_table_field] in table, heading in table) == (True, True)
 
 
 def test_must_count_this_machines_sessions_blocks_denials_waits_and_gates() -> None:
@@ -789,17 +796,19 @@ def test_must_draw_one_mermaid_block_per_flowchart() -> None:
     assert page.count(status.MERMAID_BLOCK) == len(status.DIAGRAM_TITLES)
 
 
-def test_must_show_every_flowcharts_title_and_source() -> None:
+@pytest.mark.parametrize("title", status.DIAGRAM_TITLES)
+def test_must_show_every_flowcharts_title_and_source(title: str) -> None:
     data = page_data()
-    title, source = generated.one_of(data.charts)
+    source = dict(data.charts)[title]
     page = status.render_html(report_of(Bench()), data)
     assert (status.esc(title) in page, status.esc(source) in page) == (True, True)
 
 
-def test_must_list_the_hook_tables_rows_on_the_page() -> None:
+@pytest.mark.parametrize("hook_table_field", status.HOOK_TABLE_FIELDS)
+def test_must_list_the_hook_tables_rows_on_the_page(hook_table_field: str) -> None:
     data = page_data()
     page = status.render_html(report_of(Bench()), data)
-    assert data.rows[0][generated.one_of(status.HOOK_TABLE_FIELDS)] in page
+    assert data.rows[0][hook_table_field] in page
 
 
 def test_must_show_every_session_on_the_page() -> None:
@@ -820,14 +829,15 @@ def test_must_list_a_quarantined_session_on_the_page() -> None:
     assert (session_id in page, why in page, status.NO_QUARANTINE in page) == (True, True, False)
 
 
-def test_must_show_the_machine_moment_tiles_slot_and_places() -> None:
+@pytest.mark.parametrize("tile_label", status.TILE_LABELS)
+def test_must_show_the_machine_moment_tiles_slot_and_places(tile_label: str) -> None:
     bench = Bench()
     report = report_of(bench)
     page = status.render_html(report, page_data())
     assert (
         bench.places.machine in page,
         bench.now.isoformat(timespec=utc_marks.SECONDS) in page,
-        generated.one_of(status.TILE_LABELS) in page,
+        tile_label in page,
         report[status.SLOT][status.NOTE] in page,
         bench.places.registry in page,
         bench.places.projects in page,

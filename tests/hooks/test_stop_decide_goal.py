@@ -9,6 +9,10 @@ def test_must_carve_the_operator_s_grant_out_of_the_goal_veto() -> None:
     assert gate.carves_out(gate.GRANT_SIGNAL) is True
 
 
+def test_must_carve_a_stop_for_the_operators_queued_input_out_of_the_goal_veto() -> None:
+    assert gate.carves_out(gate.QUEUED_INPUT_SIGNAL) is True
+
+
 def test_must_carve_a_refusal_out_of_the_goal_veto() -> None:
     assert gate.carves_out(gate.REFUSAL_PREFIX + word()) is True
 

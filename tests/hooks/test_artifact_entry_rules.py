@@ -1,3 +1,5 @@
+import pytest
+
 from harness.hooks import artifact_check as gate
 from harness.hooks import parking_lot_fields
 from harness.shared import claude_code_protocol as protocol
@@ -46,8 +48,9 @@ def test_control_a_string_replace_of_the_reply_is_accepted() -> None:
     assert gate.ask_problem(protocol.STR_REPLACE, chat_ask_id(), None, gate.REPLY) is None
 
 
-def test_must_refuse_a_string_replace_of_any_other_field() -> None:
-    field = generated.one_of((parking_lot_fields.QUESTION, gate.ASKEDAT, gate.SOURCE, gate.READ_AT))
+@pytest.mark.parametrize("member", [parking_lot_fields.QUESTION, gate.ASKEDAT, gate.SOURCE, gate.READ_AT])
+def test_must_refuse_a_string_replace_of_any_other_field(member: str) -> None:
+    field = member
     assert gate.ask_problem(protocol.STR_REPLACE, chat_ask_id(), None, field) == gate.ASK_FIELD_EDIT.format(field=field)
 
 

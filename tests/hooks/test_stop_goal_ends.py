@@ -1,5 +1,7 @@
 from typing import Any
 
+import pytest
+
 from harness.hooks import goal_pin, parked_questions, stop_tokens
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol, plain_words, text_lines
@@ -54,13 +56,12 @@ class Bench:
         return self.ended(gate.WORK_COMPLETE_SIGNAL, text)
 
 
-def retire_word() -> str:
-    return generated.one_of(sorted(gate.GOAL_RETIRE_WORDS))
+RETIRE_WORDS = sorted(gate.GOAL_RETIRE_WORDS)
 
 
-def quote_of(count: int) -> str:
+def quote_of(count: int, retire_word: str = RETIRE_WORDS[0]) -> str:
     words = phrase(count).split()
-    words[0], words[1] = parked_questions.GOAL_WORD, retire_word()
+    words[0], words[1] = parked_questions.GOAL_WORD, retire_word
     return line(*words)
 
 
@@ -167,19 +168,22 @@ def test_control_no_cadence_retires_nothing() -> None:
     assert bench.retired(done_line(quoted(retiring()))) is False
 
 
-def test_control_a_negated_quote_retires_nothing_and_asks_no_judge() -> None:
+@pytest.mark.parametrize("goal_retire_negation", sorted(gate.GOAL_RETIRE_NEGATIONS))
+def test_control_a_negated_quote_retires_nothing_and_asks_no_judge(goal_retire_negation: str) -> None:
     bench = Bench()
-    negated = line(retiring(), generated.one_of(sorted(gate.GOAL_RETIRE_NEGATIONS)))
+    negated = line(retiring(), goal_retire_negation)
     assert (bench.retired(done_line(quoted(negated))), bench.cadence.judged) == (False, [])
 
 
-def test_control_a_contracted_negation_retires_nothing() -> None:
-    negated = line(retiring(), generated.one_of(gate.GOAL_RETIRE_CONTRACTIONS))
+@pytest.mark.parametrize("goal_retire_contraction", gate.GOAL_RETIRE_CONTRACTIONS)
+def test_control_a_contracted_negation_retires_nothing(goal_retire_contraction: str) -> None:
+    negated = line(retiring(), goal_retire_contraction)
     assert Bench().retired(done_line(quoted(negated))) is False
 
 
-def test_control_a_curly_contracted_negation_retires_nothing() -> None:
-    contraction = generated.one_of(gate.GOAL_RETIRE_CONTRACTIONS)
+@pytest.mark.parametrize("goal_retire_contraction", gate.GOAL_RETIRE_CONTRACTIONS)
+def test_control_a_curly_contracted_negation_retires_nothing(goal_retire_contraction: str) -> None:
+    contraction = goal_retire_contraction
     curly = contraction.replace(plain_words.APOSTROPHE, plain_words.CURLY_APOSTROPHES[0])
     assert Bench().retired(done_line(quoted(line(retiring(), curly)))) is False
 
@@ -190,8 +194,9 @@ def test_must_retire_on_a_quote_naming_the_goal_in_a_contraction() -> None:
     assert Bench().retired(done_line(quoted(line(*words)))) is True
 
 
-def test_must_retire_on_a_quote_at_the_word_floor() -> None:
-    assert Bench().retired(done_line(quoted(quote_of(gate.GOAL_RETIRE_MIN_WORDS)))) is True
+@pytest.mark.parametrize("retire_word", RETIRE_WORDS)
+def test_must_retire_on_a_quote_at_the_word_floor(retire_word: str) -> None:
+    assert Bench().retired(done_line(quoted(quote_of(gate.GOAL_RETIRE_MIN_WORDS, retire_word)))) is True
 
 
 def test_control_a_quote_one_word_short_of_the_floor_retires_nothing() -> None:
@@ -199,7 +204,7 @@ def test_control_a_quote_one_word_short_of_the_floor_retires_nothing() -> None:
 
 
 def test_control_a_quote_naming_no_goal_retires_nothing() -> None:
-    quote = line(retire_word(), phrase(gate.GOAL_RETIRE_MIN_WORDS))
+    quote = line(RETIRE_WORDS[0], phrase(gate.GOAL_RETIRE_MIN_WORDS))
     assert Bench().retired(done_line(quoted(quote))) is False
 
 

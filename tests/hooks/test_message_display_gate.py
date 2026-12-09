@@ -1,6 +1,8 @@
 import json
 from typing import Any
 
+import pytest
+
 from harness.hooks import message_display_check as display
 from harness.hooks import parking_lot_fields, question_mentions
 from harness.shared import claude_code_protocol as protocol
@@ -116,8 +118,9 @@ def test_control_a_line_that_is_no_json_parses_as_no_record() -> None:
     assert display.parse(word().encode()) is None
 
 
-def test_control_a_line_reporting_the_question_answered_names_nothing() -> None:
-    report = line(short_id(), generated.one_of(question_mentions.REPORT_VERBS), parking_lot_fields.ANSWERED)
+@pytest.mark.parametrize("report_verb", question_mentions.REPORT_VERBS)
+def test_control_a_line_reporting_the_question_answered_names_nothing(report_verb: str) -> None:
+    report = line(short_id(), report_verb, parking_lot_fields.ANSWERED)
     assert display.unshown(report, False, {}) == []
 
 

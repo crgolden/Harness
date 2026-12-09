@@ -1,5 +1,7 @@
 import types
 
+import pytest
+
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol
 from harness.testing import generated
@@ -14,8 +16,9 @@ def padded(text: str) -> str:
     return SPACE + text + SPACE
 
 
-def test_must_word_a_repeat_on_a_wake_as_the_wake_reason() -> None:
-    question, refused_turn = word(), generated.one_of((True, False))
+@pytest.mark.parametrize("member", [True, False])
+def test_must_word_a_repeat_on_a_wake_as_the_wake_reason(member: bool) -> None:
+    question, refused_turn = word(), member
     v = decision(repeated=padded(question), repeated_on_wake=True, refused_turn=refused_turn)
     expected = gate.turn_reason(gate.refused(gate.REPEATED_ON_WAKE_REASON, question=question), refused_turn)
     assert gate.repeated_refusal(v) == (expected, gate.REPEAT_QUESTION_TAG)

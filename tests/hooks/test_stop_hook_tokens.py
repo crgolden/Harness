@@ -1,3 +1,5 @@
+import pytest
+
 from harness.hooks import parked_questions, parking_lot_fields, stop_tokens
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol as protocol
@@ -30,10 +32,12 @@ def filler(count: int) -> list[str]:
     return [status() for _ in range(count)]
 
 
-def unapostrophed(phrases: tuple[str, ...]) -> str:
-    return generated.one_of([phrase for phrase in phrases if plain_words.APOSTROPHE in phrase]).replace(
-        plain_words.APOSTROPHE, ""
-    )
+APOSTROPHED_PROMISES = tuple(phrase for phrase in gate.ANNOUNCE_PHRASES if plain_words.APOSTROPHE in phrase)
+APOSTROPHED_GRANTS = tuple(phrase for phrase in gate.GRANT_PHRASES if plain_words.APOSTROPHE in phrase)
+
+
+def unapostrophed(phrase: str) -> str:
+    return phrase.replace(plain_words.APOSTROPHE, "")
 
 
 def text(*lines: str) -> str:
@@ -44,12 +48,12 @@ def fenced(*lines: str) -> str:
     return text(plain_words.FENCE, *lines, plain_words.FENCE)
 
 
-def promise() -> str:
-    return generated.one_of(gate.ANNOUNCE_PHRASES)
+def promise(announce_phrase: str = (gate.ANNOUNCE_PHRASES)[0]) -> str:
+    return announce_phrase
 
 
-def grant() -> str:
-    return generated.one_of(gate.GRANT_PHRASES)
+def grant(grant_phrase: str = (gate.GRANT_PHRASES)[0]) -> str:
+    return grant_phrase
 
 
 def sentence(*parts: str) -> str:
@@ -139,16 +143,18 @@ def test_control_a_restated_goal_line_ending_in_a_question_mark_earns_nothing() 
     assert gate.continuing_is_impossible(token(stop_tokens.GOAL_TOKEN, question())) is None
 
 
-def test_control_a_question_promising_the_next_step_on_its_line_earns_nothing() -> None:
-    assert gate.continuing_is_impossible(line(promise(), question())) is None
+@pytest.mark.parametrize("announce_phrase", gate.ANNOUNCE_PHRASES)
+def test_control_a_question_promising_the_next_step_on_its_line_earns_nothing(announce_phrase: str) -> None:
+    assert gate.continuing_is_impossible(line(promise(announce_phrase=announce_phrase), question())) is None
 
 
 def test_control_a_promise_in_capitals_still_cancels_its_question() -> None:
     assert gate.continuing_is_impossible(line(promise().upper(), question())) is None
 
 
-def test_control_a_promise_without_its_apostrophe_still_cancels_its_question() -> None:
-    assert gate.continuing_is_impossible(line(unapostrophed(gate.ANNOUNCE_PHRASES), question())) is None
+@pytest.mark.parametrize("apostrophed", APOSTROPHED_PROMISES)
+def test_control_a_promise_without_its_apostrophe_still_cancels_its_question(apostrophed: str) -> None:
+    assert gate.continuing_is_impossible(line(unapostrophed(apostrophed), question())) is None
 
 
 def test_must_earn_the_question_when_a_promise_runs_into_a_word() -> None:
@@ -168,16 +174,18 @@ def test_control_no_message_earns_nothing() -> None:
     assert gate.continuing_is_impossible(None) is None
 
 
-def test_must_read_a_grant_in_a_sentence_that_tells() -> None:
-    assert gate.operator_granted_stop(sentence(word(), grant())) is True
+@pytest.mark.parametrize("grant_phrase", gate.GRANT_PHRASES)
+def test_must_read_a_grant_in_a_sentence_that_tells(grant_phrase: str) -> None:
+    assert gate.operator_granted_stop(sentence(word(), grant(grant_phrase=grant_phrase))) is True
 
 
 def test_must_read_a_grant_in_capitals() -> None:
     assert gate.operator_granted_stop(sentence(grant().upper())) is True
 
 
-def test_must_read_a_grant_without_its_apostrophe() -> None:
-    assert gate.operator_granted_stop(sentence(unapostrophed(gate.GRANT_PHRASES))) is True
+@pytest.mark.parametrize("apostrophed", APOSTROPHED_GRANTS)
+def test_must_read_a_grant_without_its_apostrophe(apostrophed: str) -> None:
+    assert gate.operator_granted_stop(sentence(unapostrophed(apostrophed))) is True
 
 
 def test_must_read_a_grant_after_a_sentence_that_asks() -> None:

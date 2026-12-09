@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from harness.hooks import parking_lot_fields, question_mentions, stop_tokens
 from harness.hooks import stop_check as gate
 from harness.shared import artifact_db_calls, plain_words, text_lines
@@ -20,8 +22,8 @@ def two_questions() -> tuple[tuple[str, str], tuple[str, str]]:
     return (first, second) if first[0] != second[0] else two_questions()
 
 
-def open_words() -> str:
-    return generated.one_of(question_mentions.OPEN_CLAIM_PHRASES)
+def open_words(open_claim_phrase: str = (question_mentions.OPEN_CLAIM_PHRASES)[0]) -> str:
+    return open_claim_phrase
 
 
 def charged(text: str, settled: set[str], where: str = gate.YOUR_MESSAGE) -> list[tuple[str, str, str]]:
@@ -65,16 +67,22 @@ def test_control_no_first_ask_names_nothing() -> None:
     assert not gate.same_parked_ask(None, line(short, word()), {short})
 
 
-def test_must_charge_an_open_phrase_that_holds_the_answered_word() -> None:
+ANSWERED_PHRASES = tuple(
+    found for found in question_mentions.OPEN_CLAIM_PHRASES if parking_lot_fields.ANSWERED in found
+)
+
+
+@pytest.mark.parametrize("holding", ANSWERED_PHRASES)
+def test_must_charge_an_open_phrase_that_holds_the_answered_word(holding: str) -> None:
     short, doc_id = question()
-    holding = [found for found in question_mentions.OPEN_CLAIM_PHRASES if parking_lot_fields.ANSWERED in found]
-    text = line(word(), short, generated.one_of(holding))
+    text = line(word(), short, holding)
     assert [claim[0] for claim in charged(text, {doc_id})] == [short]
 
 
-def test_must_charge_a_quote_no_tool_result_or_peer_said() -> None:
+@pytest.mark.parametrize("open_claim_phrase", question_mentions.OPEN_CLAIM_PHRASES)
+def test_must_charge_a_quote_no_tool_result_or_peer_said(open_claim_phrase: str) -> None:
     short, doc_id = question()
-    text = line(word(), quoted(line(short, open_words())))
+    text = line(word(), quoted(line(short, open_words(open_claim_phrase=open_claim_phrase))))
     assert [claim[0] for claim in charged(text, {doc_id})] == [short]
 
 

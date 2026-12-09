@@ -1,19 +1,22 @@
+import pytest
+
 from harness.hooks import stop_bugged, work_product_closure
 from harness.hooks import stop_check as gate
 from harness.hooks import stop_hook_card_lint as lint
 from harness.testing import generated
 
 
-def wording_tag() -> str:
-    return generated.one_of(gate.WORDING_ONLY_REMEDIES)
+def wording_tag(wording_only_remedy: str = (gate.WORDING_ONLY_REMEDIES)[0]) -> str:
+    return wording_only_remedy
 
 
 def refused(kind: str | None) -> dict[str, str | None]:
     return {gate.STATE_KIND: kind, gate.STATE_TAG: wording_tag()}
 
 
-def test_must_count_a_retry_after_a_wording_only_refusal_as_its_remedy() -> None:
-    assert gate.followed_wording_remedy(wording_tag()) is True
+@pytest.mark.parametrize("wording_only_remedy", gate.WORDING_ONLY_REMEDIES)
+def test_must_count_a_retry_after_a_wording_only_refusal_as_its_remedy(wording_only_remedy: str) -> None:
+    assert gate.followed_wording_remedy(wording_tag(wording_only_remedy=wording_only_remedy)) is True
 
 
 def test_must_count_a_wording_refusal_behind_the_repeat_prefix_as_its_remedy() -> None:

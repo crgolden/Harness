@@ -2,6 +2,8 @@ import json
 import os
 from dataclasses import dataclass
 
+import pytest
+
 from harness.hooks import declaration, declaration_fields, parking_lot_fields
 from harness.shared import allowed_paths, claude_code_protocol, text_lines, workspace_names
 from harness.testing import generated
@@ -18,12 +20,12 @@ from tests.hooks.declaration_bench import (
 )
 
 
-def removal() -> str:
-    return generated.one_of(sorted(declaration.REMOVAL_WORDS))
+def removal(removal_word: str = (sorted(declaration.REMOVAL_WORDS))[0]) -> str:
+    return removal_word
 
 
-def negation() -> str:
-    return generated.one_of(sorted(declaration.NEGATION_WORDS))
+def negation(negation_word: str = (sorted(declaration.NEGATION_WORDS))[0]) -> str:
+    return negation_word
 
 
 @dataclass(frozen=True)
@@ -180,10 +182,11 @@ def pinned(place: Bench, goal: str) -> None:
     place.goals.append((declaration.GOAL_MESSAGE_ID, place.later(), goal))
 
 
-def test_must_bind_a_drop_to_a_pinned_goal_that_directs_the_removal() -> None:
+@pytest.mark.parametrize("removal_word", sorted(declaration.REMOVAL_WORDS))
+def test_must_bind_a_drop_to_a_pinned_goal_that_directs_the_removal(removal_word: str) -> None:
     place = bench().declared()
     item_id = place.added(generated.repo_name(), generated.text())
-    quote = removal() + declaration.SPACE + generated.text()
+    quote = removal(removal_word=removal_word) + declaration.SPACE + generated.text()
     pinned(place, generated.text() + declaration.SPACE + quote)
     place.ok(declaration_fields.DROP, item_id, declaration.APPROVAL, quote)
     drop_approval = place.doc()[declaration_fields.DROPPED][item_id][declaration.DROP_APPROVAL]
@@ -201,10 +204,11 @@ def test_must_refuse_a_drop_quoting_a_pinned_goal_that_restates_the_work() -> No
     )
 
 
-def test_must_refuse_a_drop_quoting_a_pinned_goal_s_negated_removal() -> None:
+@pytest.mark.parametrize("negation_word", sorted(declaration.NEGATION_WORDS))
+def test_must_refuse_a_drop_quoting_a_pinned_goal_s_negated_removal(negation_word: str) -> None:
     place = bench().declared()
     item_id = place.added(generated.repo_name(), generated.text())
-    quote = negation() + declaration.SPACE + removal() + declaration.SPACE + generated.text()
+    quote = negation(negation_word=negation_word) + declaration.SPACE + removal() + declaration.SPACE + generated.text()
     pinned(place, quote)
     refused = declaration.GOAL_DROP_REFUSAL.format(declaration.LIST_JOIN.join(sorted(declaration.REMOVAL_WORDS)))
     assert place.run(declaration_fields.DROP, item_id, declaration.APPROVAL, quote) == refusal(

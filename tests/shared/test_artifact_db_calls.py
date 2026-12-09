@@ -1,6 +1,8 @@
 import json
 import uuid
 
+import pytest
+
 from harness.shared import artifact_db_calls as calls
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import text_lines
@@ -12,8 +14,8 @@ WIDTH = len(ZERO.bytes)
 FIRST, SECOND = calls.BASE58_ALPHABET[0], calls.BASE58_ALPHABET[1]
 
 
-def short() -> str:
-    return generated.one_of(calls.BASE58_ALPHABET[1:]) + generated.lowercase_token()
+def short(member: str = (calls.BASE58_ALPHABET[1:])[0]) -> str:
+    return member + generated.lowercase_token()
 
 
 def collection() -> str:
@@ -160,9 +162,10 @@ def test_must_judge_a_db_list_as_a_list_of_its_collection() -> None:
     assert (form[1][protocol.ACTION], form[1][protocol.COLLECTION]) == (protocol.ARTIFACT_LIST, folder)
 
 
-def test_must_read_a_db_query_filter_list_with_named_operators_as_symbols() -> None:
+@pytest.mark.parametrize("member", list(calls.OPERATOR_WORDS))
+def test_must_read_a_db_query_filter_list_with_named_operators_as_symbols(member: str) -> None:
     field, value = generated.lowercase_token(), generated.text()
-    word = generated.one_of(list(calls.OPERATOR_WORDS))
+    word = member
     clause = {protocol.DB_FIELD: field, protocol.DB_FILTER_OP: word, protocol.DB_FILTER_VALUE: value}
     tool_input = {protocol.DB_SLUG: short(), protocol.COLLECTION: collection(), protocol.ARTIFACT_WHERE: [clause]}
     form = calls.artifact_form(protocol.DB_QUERY, tool_input)
@@ -246,9 +249,10 @@ def test_must_judge_delete_artifact_as_a_delete_of_its_page() -> None:
     )
 
 
-def test_must_judge_an_asset_tool_as_a_publish_carrying_assets() -> None:
+@pytest.mark.parametrize("asset_tool", protocol.ASSET_TOOLS)
+def test_must_judge_an_asset_tool_as_a_publish_carrying_assets(asset_tool: str) -> None:
     slug = short()
-    assert calls.artifact_form(generated.one_of(protocol.ASSET_TOOLS), {protocol.DB_SLUG: slug}) == (
+    assert calls.artifact_form(asset_tool, {protocol.DB_SLUG: slug}) == (
         protocol.ARTIFACT,
         {
             protocol.ACTION: protocol.PUBLISH_ACTION,

@@ -1,3 +1,5 @@
+import pytest
+
 from harness.hooks import parking_lot_fields, question_mentions
 from harness.hooks import stop_check as gate
 from harness.shared import plain_words, text_lines
@@ -15,8 +17,8 @@ def two_questions() -> tuple[tuple[str, str], tuple[str, str]]:
     return (first, second) if first[0] != second[0] else two_questions()
 
 
-def open_words() -> str:
-    return generated.one_of(question_mentions.OPEN_CLAIM_PHRASES)
+def open_words(open_claim_phrase: str = (question_mentions.OPEN_CLAIM_PHRASES)[0]) -> str:
+    return open_claim_phrase
 
 
 def claim(short: str) -> str:
@@ -51,27 +53,33 @@ def test_control_a_claim_about_a_question_the_page_shows_open_charges_nothing() 
     assert charged(claim(short), set()) == []
 
 
-def test_control_a_clause_naming_the_newest_answered_question_charges_nothing() -> None:
+@pytest.mark.parametrize("newest_answer_phrase", question_mentions.NEWEST_ANSWER_PHRASES)
+def test_control_a_clause_naming_the_newest_answered_question_charges_nothing(newest_answer_phrase: str) -> None:
     short, doc_id = question()
-    text = line(word(), generated.one_of(question_mentions.NEWEST_ANSWER_PHRASES), short)
+    text = line(word(), newest_answer_phrase, short)
     assert charged(text, {doc_id}) == []
 
 
-def test_control_a_clause_reporting_something_called_it_open_charges_nothing() -> None:
+@pytest.mark.parametrize("calling_word", question_mentions.CALLING_WORDS)
+def test_control_a_clause_reporting_something_called_it_open_charges_nothing(calling_word: str) -> None:
     short, doc_id = question()
-    calling = generated.one_of(question_mentions.CALLING_WORDS)
+    calling = calling_word
     assert charged(line(word(), calling, short, parking_lot_fields.OPEN), {doc_id}) == []
 
 
-def test_control_a_clause_clearing_the_question_charges_nothing() -> None:
+@pytest.mark.parametrize("cleared_phrase", question_mentions.CLEARED_PHRASES)
+def test_control_a_clause_clearing_the_question_charges_nothing(cleared_phrase: str) -> None:
     short, doc_id = question()
-    cleared = generated.one_of(question_mentions.CLEARED_PHRASES)
+    cleared = cleared_phrase
     assert charged(line(short, cleared, open_words()), {doc_id}) == []
 
 
-def test_must_charge_only_the_id_beside_the_open_words_in_a_joined_clause() -> None:
+@pytest.mark.parametrize("open_claim_phrase", question_mentions.OPEN_CLAIM_PHRASES)
+def test_must_charge_only_the_id_beside_the_open_words_in_a_joined_clause(open_claim_phrase: str) -> None:
     (first, first_doc), (second, second_doc) = two_questions()
-    text = line(first, parking_lot_fields.ANSWERED, gate.CLAUSE_WORD, second, open_words())
+    text = line(
+        first, parking_lot_fields.ANSWERED, gate.CLAUSE_WORD, second, open_words(open_claim_phrase=open_claim_phrase)
+    )
     assert charged(text, {first_doc, second_doc}) == [second]
 
 

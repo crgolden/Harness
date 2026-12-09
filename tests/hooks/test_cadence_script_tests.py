@@ -1,8 +1,9 @@
 import os
 
+import pytest
+
 from harness.hooks import gate_cadence_check as gate
 from harness.shared import gates_checkout, pytest_args, python_args, workspace_names
-from harness.testing import generated
 from tests.hooks.cadence_bench import (
     ASSIGN,
     CLOSE_LIST,
@@ -62,23 +63,27 @@ def with_library(bench: Bench) -> str:
     return library
 
 
-def test_must_find_a_pester_run() -> None:
-    run = generated.one_of(gate.PESTER_RUNS)
+@pytest.mark.parametrize("pester_run", gate.PESTER_RUNS)
+def test_must_find_a_pester_run(pester_run: str) -> None:
+    run = pester_run
     assert gate.script_test_call(source(work(), line(run, word()))) == run
 
 
-def test_must_find_a_pester_run_called_by_its_quoted_name() -> None:
-    run = generated.one_of(gate.PESTER_RUNS)
+@pytest.mark.parametrize("pester_run", gate.PESTER_RUNS)
+def test_must_find_a_pester_run_called_by_its_quoted_name(pester_run: str) -> None:
+    run = pester_run
     assert gate.script_test_call(line(gate.CALL_OPERATOR, single_quoted(run), word())) == run
 
 
-def test_must_find_a_pester_run_inside_a_quoted_command_line() -> None:
-    run = generated.one_of(gate.PESTER_RUNS)
+@pytest.mark.parametrize("pester_run", gate.PESTER_RUNS)
+def test_must_find_a_pester_run_inside_a_quoted_command_line(pester_run: str) -> None:
+    run = pester_run
     assert gate.script_test_call(line(gate.PWSH, word(), quoted(line(run, word())))) == run
 
 
-def test_must_find_a_pester_run_inside_a_python_argument_list() -> None:
-    run = generated.one_of(gate.PESTER_RUNS)
+@pytest.mark.parametrize("pester_run", gate.PESTER_RUNS)
+def test_must_find_a_pester_run_inside_a_python_argument_list(pester_run: str) -> None:
+    run = pester_run
     code = launch(quoted(gate.PWSH), quoted(word()), quoted(line(run, word())))
     assert gate.script_test_call(code, python=True) == run
 
@@ -87,13 +92,15 @@ def test_must_find_a_unittest_main_call() -> None:
     assert gate.script_test_call(call(gate.UNITTEST_MAIN), python=True) == gate.UNITTEST_MAIN + OPEN_CALL
 
 
-def test_must_find_a_test_framework_imported() -> None:
-    imported = import_line(generated.one_of((gate.PYTEST, gate.UNITTEST)))
+@pytest.mark.parametrize("member", [gate.PYTEST, gate.UNITTEST])
+def test_must_find_a_test_framework_imported(member: str) -> None:
+    imported = import_line(member)
     assert gate.script_test_call(source(imported, work()), python=True) == imported
 
 
-def test_must_find_a_test_framework_run_as_a_module() -> None:
-    run = line(python_args.MODULE_OPTION, generated.one_of((gate.PYTEST, gate.UNITTEST)))
+@pytest.mark.parametrize("member", [gate.PYTEST, gate.UNITTEST])
+def test_must_find_a_test_framework_run_as_a_module(member: str) -> None:
+    run = line(python_args.MODULE_OPTION, member)
     assert gate.script_test_call(line(gate.PYTHON, run)) == run
 
 
@@ -130,26 +137,28 @@ def test_control_a_planner_building_a_pytest_argument_list_as_data_runs_no_test(
     assert gate.script_test_call(source(planned, work()), python=True) is None
 
 
-def test_must_find_a_python_load_of_a_package_module_by_file() -> None:
-    loader = generated.one_of(gate.PY_FILE_LOADERS)
+@pytest.mark.parametrize("py_file_loader", gate.PY_FILE_LOADERS)
+def test_must_find_a_python_load_of_a_package_module_by_file(py_file_loader: str) -> None:
+    loader = py_file_loader
     code = call(loader, quoted(word()), quoted(package_module(workspace_names.PYTHON_SUFFIX)))
     assert gate.script_test_call(code, python=True) == loader + OPEN_CALL
 
 
-def test_control_a_python_file_load_naming_no_package_folder_runs_no_test() -> None:
-    code = call(generated.one_of(gate.PY_FILE_LOADERS), quoted(word()), quoted(folder(word(), python_script())))
+@pytest.mark.parametrize("py_file_loader", gate.PY_FILE_LOADERS)
+def test_control_a_python_file_load_naming_no_package_folder_runs_no_test(py_file_loader: str) -> None:
+    code = call(py_file_loader, quoted(word()), quoted(folder(word(), python_script())))
     assert gate.script_test_call(code, python=True) is None
 
 
-def test_control_a_program_loading_its_own_modules_by_file_runs_no_test() -> None:
-    code = call(
-        generated.one_of(gate.PY_FILE_LOADERS), quoted(word()), quoted(package_module(workspace_names.PYTHON_SUFFIX))
-    )
+@pytest.mark.parametrize("py_file_loader", gate.PY_FILE_LOADERS)
+def test_control_a_program_loading_its_own_modules_by_file_runs_no_test(py_file_loader: str) -> None:
+    code = call(py_file_loader, quoted(word()), quoted(package_module(workspace_names.PYTHON_SUFFIX)))
     assert gate.script_test_call(code, python=True, program=True) is None
 
 
-def test_must_find_a_program_loading_a_test_module_by_file() -> None:
-    loader = generated.one_of(gate.PY_FILE_LOADERS)
+@pytest.mark.parametrize("py_file_loader", gate.PY_FILE_LOADERS)
+def test_must_find_a_program_loading_a_test_module_by_file(py_file_loader: str) -> None:
+    loader = py_file_loader
     harness = folder(word(), gate.PACKAGE_NAME, pytest_args.TEST_PREFIX + word())
     code = call(loader, quoted(word()), quoted(harness))
     assert gate.script_test_call(code, python=True, program=True) == loader + OPEN_CALL
@@ -165,19 +174,22 @@ def test_must_find_a_package_module_imported_from_its_package_after_a_path_chang
     assert gate.script_test_call(source(path_mutation(), statement), python=True) == statement
 
 
-def test_control_a_path_only_owner_imported_from_its_package_runs_no_test() -> None:
-    package, owner = generated.one_of(sorted(gate.PATH_ONLY_MODULES)).rsplit(DOT, 1)
+@pytest.mark.parametrize("path_only_module", sorted(gate.PATH_ONLY_MODULES))
+def test_control_a_path_only_owner_imported_from_its_package_runs_no_test(path_only_module: str) -> None:
+    package, owner = path_only_module.rsplit(DOT, 1)
     statement = line(gate.FROM, package, gate.IMPORT, owner)
     assert gate.script_test_call(source(path_mutation(), statement), python=True) is None
 
 
-def test_control_a_name_imported_from_a_path_only_owner_runs_no_test() -> None:
-    statement = line(gate.FROM, generated.one_of(sorted(gate.PATH_ONLY_MODULES)), gate.IMPORT, word())
+@pytest.mark.parametrize("path_only_module", sorted(gate.PATH_ONLY_MODULES))
+def test_control_a_name_imported_from_a_path_only_owner_runs_no_test(path_only_module: str) -> None:
+    statement = line(gate.FROM, path_only_module, gate.IMPORT, word())
     assert gate.script_test_call(source(path_mutation(), statement), python=True) is None
 
 
-def test_must_find_a_package_module_imported_beside_a_path_only_owner() -> None:
-    package, owner = generated.one_of(sorted(gate.PATH_ONLY_MODULES)).rsplit(DOT, 1)
+@pytest.mark.parametrize("path_only_module", sorted(gate.PATH_ONLY_MODULES))
+def test_must_find_a_package_module_imported_beside_a_path_only_owner(path_only_module: str) -> None:
+    package, owner = path_only_module.rsplit(DOT, 1)
     statement = line(gate.FROM, package, gate.IMPORT, owner + gate.LIST_COMMA, word())
     assert gate.script_test_call(source(path_mutation(), statement), python=True) == statement
 
@@ -187,9 +199,10 @@ def test_control_another_package_imported_after_a_path_change_runs_no_test() -> 
     assert gate.script_test_call(source(path_mutation(), statement), python=True) is None
 
 
-def test_must_find_a_powershell_dot_source_of_a_library_module() -> None:
+@pytest.mark.parametrize("member", [workspace_names.POWERSHELL_SUFFIX, gate.POWERSHELL_MODULE_SUFFIX])
+def test_must_find_a_powershell_dot_source_of_a_library_module(member: str) -> None:
     library = word()
-    suffix = generated.one_of((workspace_names.POWERSHELL_SUFFIX, gate.POWERSHELL_MODULE_SUFFIX))
+    suffix = member
     loaded = dot_sourced(library_module(library, suffix))
     assert gate.script_test_call(source(loaded, work()), library=library) == loaded
 
@@ -236,9 +249,10 @@ def test_control_a_script_that_only_reads_files_runs_no_test() -> None:
     assert gate.script_test_call(source(import_line(word()), reader), python=True) is None
 
 
-def test_must_refuse_a_session_script_running_pester_naming_the_run() -> None:
+@pytest.mark.parametrize("pester_run", gate.PESTER_RUNS)
+def test_must_refuse_a_session_script_running_pester_naming_the_run(pester_run: str) -> None:
     bench = Bench()
-    run = generated.one_of(gate.PESTER_RUNS)
+    run = pester_run
     path = bench.script(powershell_script(), line(run, word()))
     assert refusal(bench, powershell_command(path)) == reason(path, run)
 

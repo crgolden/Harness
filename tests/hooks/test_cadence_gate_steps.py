@@ -1,3 +1,5 @@
+import pytest
+
 from harness.hooks import gate_cadence_check as gate
 from harness.hooks import transcript_scan
 from harness.shared import git_args, pytest_args, python_args, workspace_names
@@ -19,57 +21,79 @@ def path() -> str:
     return quoted(folder(word(), word()))
 
 
-def suffixed_or_not(name: str, suffix: str) -> str:
-    return generated.one_of((name, name + suffix))
+def spellings(name: str, suffix: str) -> tuple[str, str]:
+    return name, name + suffix
 
 
-def test_control_a_read_only_git_command_is_no_gate_step() -> None:
-    assert classified(line(git_args.GIT, generated.one_of(gate.READ_ONLY_GIT_VERBS), word())) is None
+@pytest.mark.parametrize("read_only_git_verb", gate.READ_ONLY_GIT_VERBS)
+def test_control_a_read_only_git_command_is_no_gate_step(read_only_git_verb: str) -> None:
+    assert classified(line(git_args.GIT, read_only_git_verb, word())) is None
 
 
-def test_must_classify_a_read_only_head_that_pipes_into_an_evaluator_by_what_it_runs() -> None:
-    reader = line(generated.one_of(gate.READ_ONLY_READERS), word())
-    command = reader + generated.one_of(JOINERS) + line(transcript_scan.DOTNET, gate.TEST_WORD)
+@pytest.mark.parametrize("read_only_reader", gate.READ_ONLY_READERS)
+@pytest.mark.parametrize("joiner", JOINERS)
+def test_must_classify_a_read_only_head_that_pipes_into_an_evaluator_by_what_it_runs(
+    read_only_reader: str, joiner: str
+) -> None:
+    reader = line(read_only_reader, word())
+    command = reader + joiner + line(transcript_scan.DOTNET, gate.TEST_WORD)
     assert classified(command) == gate.INLINE
 
 
-def catalog() -> str:
-    return folder(word(), generated.one_of(gate.CATALOG_SCRIPTS))
+def catalog(catalog_script: str = (gate.CATALOG_SCRIPTS)[0]) -> str:
+    return folder(word(), catalog_script)
 
 
-def test_control_a_reader_naming_a_harness_reads_it() -> None:
+@pytest.mark.parametrize("read_only_reader", gate.READ_ONLY_READERS)
+def test_control_a_reader_naming_a_harness_reads_it(read_only_reader: str) -> None:
     harness = folder(word(), pytest_args.TEST_PREFIX + word() + workspace_names.PYTHON_SUFFIX)
-    assert classified(line(generated.one_of(gate.READ_ONLY_READERS), quoted(harness))) is None
+    assert classified(line(read_only_reader, quoted(harness))) is None
 
 
-def test_control_a_git_read_naming_a_catalog_script_reads_it() -> None:
+@pytest.mark.parametrize("read_only_git_verb", gate.READ_ONLY_GIT_VERBS)
+def test_control_a_git_read_naming_a_catalog_script_reads_it(read_only_git_verb: str) -> None:
     directory = line(gate.GIT_DIRECTORY_OPTION, path())
-    read = line(git_args.GIT, directory, generated.one_of(gate.READ_ONLY_GIT_VERBS), LONG_OPTION, catalog())
+    read = line(git_args.GIT, directory, read_only_git_verb, LONG_OPTION, catalog())
     assert classified(read) is None
 
 
-def test_control_a_reader_naming_a_catalog_script_reads_it() -> None:
-    assert classified(line(generated.one_of(gate.READ_ONLY_READERS), quoted(catalog()))) is None
+@pytest.mark.parametrize("read_only_reader", gate.READ_ONLY_READERS)
+def test_control_a_reader_naming_a_catalog_script_reads_it(read_only_reader: str) -> None:
+    assert classified(line(read_only_reader, quoted(catalog()))) is None
 
 
-def test_must_classify_a_reader_piped_into_an_evaluator_by_the_catalog_it_names() -> None:
-    reader = line(generated.one_of(gate.READ_ONLY_READERS), quoted(catalog()))
-    assert classified(reader + JOINERS[1] + generated.one_of(gate.EVALUATORS)) == gate.INLINE
+@pytest.mark.parametrize("read_only_reader", gate.READ_ONLY_READERS)
+@pytest.mark.parametrize("evaluator", gate.EVALUATORS)
+def test_must_classify_a_reader_piped_into_an_evaluator_by_the_catalog_it_names(
+    read_only_reader: str, evaluator: str
+) -> None:
+    reader = line(read_only_reader, quoted(catalog()))
+    assert classified(reader + JOINERS[1] + evaluator) == gate.INLINE
 
 
-def test_must_classify_a_git_read_joined_to_a_gate_step_by_the_step() -> None:
-    read = line(git_args.GIT, gate.GIT_DIRECTORY_OPTION, path(), generated.one_of(gate.READ_ONLY_GIT_VERBS))
-    step = line(transcript_scan.NPM, transcript_scan.RUN_WORD, generated.one_of(gate.NPM_STEP_SCRIPTS))
-    assert classified(read + generated.one_of(JOINERS) + step) == gate.INLINE
+@pytest.mark.parametrize("read_only_git_verb", gate.READ_ONLY_GIT_VERBS)
+@pytest.mark.parametrize("npm_step_script", gate.NPM_STEP_SCRIPTS)
+@pytest.mark.parametrize("joiner", JOINERS)
+def test_must_classify_a_git_read_joined_to_a_gate_step_by_the_step(
+    read_only_git_verb: str, npm_step_script: str, joiner: str
+) -> None:
+    read = line(git_args.GIT, gate.GIT_DIRECTORY_OPTION, path(), read_only_git_verb)
+    step = line(transcript_scan.NPM, transcript_scan.RUN_WORD, npm_step_script)
+    assert classified(read + joiner + step) == gate.INLINE
 
 
-def test_must_classify_a_catalog_script_run_by_the_call_operator_as_a_gate_step() -> None:
-    assert classified(line(gate.CALL_OPERATOR, quoted(catalog()), HYPHEN + word(), word())) == gate.INLINE
+@pytest.mark.parametrize("catalog_script", gate.CATALOG_SCRIPTS)
+def test_must_classify_a_catalog_script_run_by_the_call_operator_as_a_gate_step(catalog_script: str) -> None:
+    assert (
+        classified(line(gate.CALL_OPERATOR, quoted(catalog(catalog_script=catalog_script)), HYPHEN + word(), word()))
+        == gate.INLINE
+    )
 
 
-def test_must_classify_a_catalog_script_on_disk_as_a_gate_step_whatever_its_body_names() -> None:
+@pytest.mark.parametrize("catalog_script", gate.CATALOG_SCRIPTS)
+def test_must_classify_a_catalog_script_on_disk_as_a_gate_step_whatever_its_body_names(catalog_script: str) -> None:
     bench = Bench()
-    path_on_disk = bench.script(generated.one_of(gate.CATALOG_SCRIPTS), line(word(), word()))
+    path_on_disk = bench.script(catalog_script, line(word(), word()))
     command = line(gate.PWSH, gate.FILE_OPTION, quoted(path_on_disk), HYPHEN + word(), word())
     assert gate.classify(command, cadence=bench.cadence) == gate.INLINE
 
@@ -98,8 +122,9 @@ def test_control_an_npm_script_no_step_names_is_no_gate_step() -> None:
     assert classified(line(transcript_scan.NPM, transcript_scan.RUN_WORD, word() + COLON + word())) is None
 
 
-def test_control_a_module_pip_install_naming_pytest_is_setup() -> None:
-    launcher = generated.one_of(gate.PYTHON_LAUNCHERS)
+@pytest.mark.parametrize("python_launcher", gate.PYTHON_LAUNCHERS)
+def test_control_a_module_pip_install_naming_pytest_is_setup(python_launcher: str) -> None:
+    launcher = python_launcher
     command = line(launcher, python_args.MODULE_OPTION, gate.PIP, gate.INSTALL_WORD, gate.PYTEST, word())
     assert classified(command) is None
 
@@ -108,10 +133,11 @@ def test_control_a_bare_pip_install_naming_pytest_is_setup() -> None:
     assert classified(line(gate.PIP + gate.VERSION_THREE, gate.INSTALL_WORD, gate.PYTEST)) is None
 
 
-def test_must_classify_a_pytest_run_joined_after_a_pip_install_as_a_gate_step() -> None:
+@pytest.mark.parametrize("joiner", JOINERS)
+def test_must_classify_a_pytest_run_joined_after_a_pip_install_as_a_gate_step(joiner: str) -> None:
     install = line(gate.PIP, gate.INSTALL_WORD, gate.PYTEST)
     run = line(gate.PYTHON, python_args.MODULE_OPTION, gate.PYTEST, word())
-    assert classified(install + generated.one_of(JOINERS) + run) == gate.INLINE
+    assert classified(install + joiner + run) == gate.INLINE
 
 
 def test_control_a_ruff_format_rewriting_files_is_an_edit() -> None:
@@ -130,8 +156,9 @@ def test_control_a_ruff_format_rewriting_files_is_an_edit() -> None:
     )
 
 
-def test_must_classify_a_ruff_format_that_only_reports_as_a_gate_step() -> None:
-    report = generated.one_of(transcript_scan.FORMAT_REPORT_OPTIONS)
+@pytest.mark.parametrize("format_report_option", transcript_scan.FORMAT_REPORT_OPTIONS)
+def test_must_classify_a_ruff_format_that_only_reports_as_a_gate_step(format_report_option: str) -> None:
+    report = format_report_option
     assert classified(line(transcript_scan.RUFF, transcript_scan.FORMAT_WORD, report, word())) == gate.INLINE
 
 
@@ -162,54 +189,68 @@ def test_control_a_plain_dotnet_build_of_a_path_is_the_proof_a_gate_needs() -> N
     )
 
 
-def test_must_classify_a_dotnet_build_naming_a_target_as_a_gate_step() -> None:
-    lead = generated.one_of(tuple(gate.OPTION_LEADS))
-    target = lead + generated.one_of(gate.TARGET_OPTIONS) + COLON + word()
+@pytest.mark.parametrize("member", tuple(gate.OPTION_LEADS))
+@pytest.mark.parametrize("target_option", gate.TARGET_OPTIONS)
+def test_must_classify_a_dotnet_build_naming_a_target_as_a_gate_step(member: str, target_option: str) -> None:
+    lead = member
+    target = lead + target_option + COLON + word()
     assert classified(line(transcript_scan.DOTNET, transcript_scan.BUILD_WORD, path(), target)) == gate.INLINE
 
 
-def test_must_classify_a_dotnet_build_joined_to_a_test_run_as_a_gate_step() -> None:
+@pytest.mark.parametrize("joiner", JOINERS)
+def test_must_classify_a_dotnet_build_joined_to_a_test_run_as_a_gate_step(joiner: str) -> None:
     build = line(transcript_scan.DOTNET, transcript_scan.BUILD_WORD, path())
-    assert classified(build + generated.one_of(JOINERS) + line(transcript_scan.DOTNET, gate.TEST_WORD)) == gate.INLINE
+    assert classified(build + joiner + line(transcript_scan.DOTNET, gate.TEST_WORD)) == gate.INLINE
 
 
 def test_must_classify_a_dotnet_build_naming_no_path_as_a_gate_step() -> None:
     assert classified(line(transcript_scan.DOTNET, transcript_scan.BUILD_WORD)) == gate.INLINE
 
 
-def test_must_classify_each_dotnet_step_verb_as_a_gate_step() -> None:
-    assert classified(line(transcript_scan.DOTNET, generated.one_of(gate.DOTNET_STEP_VERBS), word())) == gate.INLINE
+@pytest.mark.parametrize("dotnet_step_verb", gate.DOTNET_STEP_VERBS)
+def test_must_classify_each_dotnet_step_verb_as_a_gate_step(dotnet_step_verb: str) -> None:
+    assert classified(line(transcript_scan.DOTNET, dotnet_step_verb, word())) == gate.INLINE
 
 
 def test_must_classify_a_coverage_collection_as_a_gate_step() -> None:
     assert classified(line(gate.DOTNET_COVERAGE, gate.COLLECT_WORD, word())) == gate.INLINE
 
 
-def test_must_classify_an_npm_test_as_a_gate_step() -> None:
-    assert classified(line(transcript_scan.NPM, generated.one_of(gate.NPM_TEST_WORDS))) == gate.INLINE
+@pytest.mark.parametrize("npm_test_word", gate.NPM_TEST_WORDS)
+def test_must_classify_an_npm_test_as_a_gate_step(npm_test_word: str) -> None:
+    assert classified(line(transcript_scan.NPM, npm_test_word)) == gate.INLINE
 
 
-def test_must_classify_an_npm_step_script_and_its_suffixed_forms_as_a_gate_step() -> None:
-    script = suffixed_or_not(generated.one_of(gate.NPM_STEP_SCRIPTS), COLON + word())
-    run = generated.one_of((transcript_scan.RUN_WORD, transcript_scan.RUN_WORD + transcript_scan.RUN_SCRIPT_SUFFIX))
-    assert classified(line(transcript_scan.NPM, run, script)) == gate.INLINE
+@pytest.mark.parametrize("npm_step_script", gate.NPM_STEP_SCRIPTS)
+@pytest.mark.parametrize("run", spellings(transcript_scan.RUN_WORD, transcript_scan.RUN_SCRIPT_SUFFIX))
+def test_must_classify_an_npm_step_script_as_a_gate_step(npm_step_script: str, run: str) -> None:
+    assert classified(line(transcript_scan.NPM, run, npm_step_script)) == gate.INLINE
 
 
-def test_must_classify_each_npx_step_as_a_gate_step() -> None:
-    assert classified(line(gate.NPX, *generated.one_of(gate.NPX_STEPS), word())) == gate.INLINE
+@pytest.mark.parametrize("npm_step_script", gate.NPM_STEP_SCRIPTS)
+@pytest.mark.parametrize("run", spellings(transcript_scan.RUN_WORD, transcript_scan.RUN_SCRIPT_SUFFIX))
+def test_must_classify_an_npm_step_scripts_suffixed_form_as_a_gate_step(npm_step_script: str, run: str) -> None:
+    assert classified(line(transcript_scan.NPM, run, npm_step_script + COLON + word())) == gate.INLINE
 
 
-def test_must_classify_a_vitest_run_as_a_gate_step() -> None:
-    vitest = suffixed_or_not(gate.VITEST, gate.CMD_SUFFIX)
+@pytest.mark.parametrize("npx_step", gate.NPX_STEPS)
+def test_must_classify_each_npx_step_as_a_gate_step(npx_step: tuple[str, ...]) -> None:
+    assert classified(line(gate.NPX, *npx_step, word())) == gate.INLINE
+
+
+@pytest.mark.parametrize("vitest", spellings(gate.VITEST, gate.CMD_SUFFIX))
+def test_must_classify_a_vitest_run_as_a_gate_step(vitest: str) -> None:
     assert classified(line(vitest, transcript_scan.RUN_WORD)) == gate.INLINE
 
 
-def test_must_classify_an_angular_step_as_a_gate_step() -> None:
-    assert classified(line(gate.NG, generated.one_of(gate.NG_STEPS))) == gate.INLINE
+@pytest.mark.parametrize("ng_step", gate.NG_STEPS)
+def test_must_classify_an_angular_step_as_a_gate_step(ng_step: str) -> None:
+    assert classified(line(gate.NG, ng_step)) == gate.INLINE
 
 
-def test_must_classify_pytest_run_as_a_module_as_a_gate_step() -> None:
-    spelling = generated.one_of(gate.PY_TEST_SPELLINGS)
+@pytest.mark.parametrize("py_test_spelling", gate.PY_TEST_SPELLINGS)
+def test_must_classify_pytest_run_as_a_module_as_a_gate_step(py_test_spelling: str) -> None:
+    spelling = py_test_spelling
     assert classified(line(gate.PYTHON, python_args.MODULE_OPTION, spelling, word())) == gate.INLINE
 
 
@@ -238,8 +279,9 @@ def test_must_classify_mypy_over_paths_as_a_gate_step() -> None:
     assert classified(line(gate.MYPY, word(), word())) == gate.INLINE
 
 
-def test_control_mypy_asked_its_version_is_no_gate_step() -> None:
-    assert classified(line(gate.MYPY, generated.one_of(gate.MYPY_VERSION_OPTIONS))) is None
+@pytest.mark.parametrize("mypy_version_option", gate.MYPY_VERSION_OPTIONS)
+def test_control_mypy_asked_its_version_is_no_gate_step(mypy_version_option: str) -> None:
+    assert classified(line(gate.MYPY, mypy_version_option)) is None
 
 
 def test_must_classify_a_test_executable_as_a_gate_step() -> None:
@@ -247,13 +289,13 @@ def test_must_classify_a_test_executable_as_a_gate_step() -> None:
     assert classified(line(executable, word())) == gate.INLINE
 
 
-def test_must_classify_the_resharper_inspection_as_a_gate_step() -> None:
-    jb = suffixed_or_not(transcript_scan.JB, gate.EXE_SUFFIX)
+@pytest.mark.parametrize("jb", spellings(transcript_scan.JB, gate.EXE_SUFFIX))
+def test_must_classify_the_resharper_inspection_as_a_gate_step(jb: str) -> None:
     assert classified(line(jb, gate.INSPECTCODE, path(), LONG_OPTION + word())) == gate.INLINE
 
 
-def test_must_classify_the_sonar_scanner_by_either_name_as_a_gate_step() -> None:
-    scanner = suffixed_or_not(gate.SONAR_SCANNER, gate.BATCH_SUFFIX)
+@pytest.mark.parametrize("scanner", spellings(gate.SONAR_SCANNER, gate.BATCH_SUFFIX))
+def test_must_classify_the_sonar_scanner_by_either_name_as_a_gate_step(scanner: str) -> None:
     assert classified(line(scanner, word())) == gate.INLINE
 
 

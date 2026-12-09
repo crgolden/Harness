@@ -1,6 +1,8 @@
 from collections.abc import Iterable, Iterator
 from typing import Any
 
+import pytest
+
 from harness.hooks import landing_words
 from harness.hooks import push_check as gate
 from harness.shared import claude_code_protocol as protocol
@@ -46,8 +48,8 @@ def question() -> tuple[str, str]:
     return number, gate.QUESTION_PREFIX + number
 
 
-def asking(name: str) -> str:
-    return line(name, word(), generated.one_of(gate.DECISION_WORDS), word())
+def asking(name: str, decision_word: str = (gate.DECISION_WORDS)[0]) -> str:
+    return line(name, word(), decision_word, word())
 
 
 def test_must_block_a_push_naming_a_question_the_session_never_parked() -> None:
@@ -59,9 +61,10 @@ def test_must_block_a_push_naming_a_question_the_session_never_parked() -> None:
     )
 
 
-def test_control_a_push_naming_a_parked_question_reaches_the_operator() -> None:
+@pytest.mark.parametrize("decision_word", gate.DECISION_WORDS)
+def test_control_a_push_naming_a_parked_question_reaches_the_operator(decision_word: str) -> None:
     _, name = question()
-    assert Bench([], [name]).judge(asking(name)) == (gate.DEFER, None)
+    assert Bench([], [name]).judge(asking(name, decision_word=decision_word)) == (gate.DEFER, None)
 
 
 def test_must_record_a_parked_read_that_failed_and_let_the_push_through() -> None:
@@ -79,25 +82,29 @@ def test_must_block_a_push_that_asks_nothing() -> None:
     assert Bench([]).judge(line(word(), word(), word())) == (gate.DENY, messages.text(gate.NOTHING_REASON))
 
 
-def test_must_block_a_push_whose_only_ask_is_negated() -> None:
-    message = line(word(), gate.NOTHING, gate.NEGATION_LINK, generated.one_of(landing_words.LANDING_VERBS))
+@pytest.mark.parametrize("landing_verb", landing_words.LANDING_VERBS)
+def test_must_block_a_push_whose_only_ask_is_negated(landing_verb: str) -> None:
+    message = line(word(), gate.NOTHING, gate.NEGATION_LINK, landing_verb)
     assert Bench([]).judge(message) == (gate.DENY, messages.text(gate.NOTHING_REASON))
 
 
-def test_must_block_a_push_negating_an_ask_with_words_between() -> None:
+@pytest.mark.parametrize("decision_word", gate.DECISION_WORDS)
+def test_must_block_a_push_negating_an_ask_with_words_between(decision_word: str) -> None:
     between = [word() for _ in range(gate.WORDS_BETWEEN)]
-    message = line(word(), gate.NO, *between, gate.NEGATION_LINK, generated.one_of(gate.DECISION_WORDS))
+    message = line(word(), gate.NO, *between, gate.NEGATION_LINK, decision_word)
     assert Bench([]).judge(message) == (gate.DENY, messages.text(gate.NOTHING_REASON))
 
 
-def test_control_an_ask_negated_past_its_reach_still_asks() -> None:
+@pytest.mark.parametrize("decision_word", gate.DECISION_WORDS)
+def test_control_an_ask_negated_past_its_reach_still_asks(decision_word: str) -> None:
     between = [word() for _ in range(gate.WORDS_BETWEEN + 1)]
-    message = line(word(), gate.NO, *between, gate.NEGATION_LINK, generated.one_of(gate.DECISION_WORDS))
+    message = line(word(), gate.NO, *between, gate.NEGATION_LINK, decision_word)
     assert Bench([]).judge(message) == (gate.DEFER, None)
 
 
-def test_control_a_push_asking_a_decision_reaches_the_operator() -> None:
-    assert Bench([]).judge(line(word(), generated.one_of(gate.DECISION_WORDS), word())) == (gate.DEFER, None)
+@pytest.mark.parametrize("decision_word", gate.DECISION_WORDS)
+def test_control_a_push_asking_a_decision_reaches_the_operator(decision_word: str) -> None:
+    assert Bench([]).judge(line(word(), decision_word, word())) == (gate.DEFER, None)
 
 
 def test_must_block_the_same_text_pushed_twice_whatever_its_spacing_and_case() -> None:
@@ -111,9 +118,10 @@ def test_must_block_a_push_naming_only_questions_an_earlier_push_named() -> None
     assert Bench([asking(name)]).judge(asking(name)) == (gate.DENY, gate.REPEATED_IDS_REASON.format(ids=name))
 
 
-def test_control_a_landing_ask_after_the_question_reaches_the_operator() -> None:
+@pytest.mark.parametrize("landing_verb", landing_words.LANDING_VERBS)
+def test_control_a_landing_ask_after_the_question_reaches_the_operator(landing_verb: str) -> None:
     _, name = question()
-    message = line(name, word(), generated.one_of(landing_words.LANDING_VERBS), word())
+    message = line(name, word(), landing_verb, word())
     assert Bench([asking(name)]).judge(message) == (gate.DEFER, None)
 
 

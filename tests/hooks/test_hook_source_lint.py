@@ -1,6 +1,8 @@
 import ast
 import os
 
+import pytest
+
 from harness.hooks import hook_exit_reach, hook_source_lint, stop_tokens
 from harness.shared import adapter_set, messages, workspace_names
 from harness.testing import generated
@@ -179,18 +181,20 @@ def raw_token_pattern(stop_token: str) -> str:
     return RAW_TOKEN_PATTERN.format(name=generated.uppercase_token(), pattern=pattern)
 
 
-def test_must_report_a_raw_pattern_spelling_a_stop_token() -> None:
+@pytest.mark.parametrize("hand_rolled_word", hook_source_lint.HAND_ROLLED_WORDS)
+def test_must_report_a_raw_pattern_spelling_a_stop_token(hand_rolled_word: str) -> None:
     folder, name = token(), generated.file_name(workspace_names.PYTHON_SUFFIX)
-    stop_token = generated.one_of(hook_source_lint.HAND_ROLLED_WORDS)
+    stop_token = hand_rolled_word
     text = raw_token_pattern(stop_token)
     files = FakeFiles({os.path.join(folder, name): text})
     at = hook_source_lint.AT.format(module=name, line=len(text.splitlines()))
     assert hook_source_lint.token_pattern_problems(files, folder) == [hook_source_lint.HAND_ROLLED_TOKEN.format(at=at)]
 
 
-def test_control_the_tokens_own_module_may_spell_them() -> None:
+@pytest.mark.parametrize("hand_rolled_word", hook_source_lint.HAND_ROLLED_WORDS)
+def test_control_the_tokens_own_module_may_spell_them(hand_rolled_word: str) -> None:
     folder = token()
-    owned = raw_token_pattern(generated.one_of(hook_source_lint.HAND_ROLLED_WORDS))
+    owned = raw_token_pattern(hand_rolled_word)
     files = FakeFiles({os.path.join(folder, hook_source_lint.TOKENS_OWNER): owned})
     assert hook_source_lint.token_pattern_problems(files, folder) == []
 

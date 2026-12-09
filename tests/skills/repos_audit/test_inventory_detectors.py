@@ -2,6 +2,8 @@ import base64
 import json
 import os
 
+import pytest
+
 from harness.shared import plain_words, text_lines, workspace_names
 from harness.skills.repos_audit import common, findings_ledger, inventory
 from harness.testing import generated
@@ -49,8 +51,8 @@ def line_kinds(line: str, terms: list[str] | None = None, markers: bool = True, 
     )
 
 
-def password() -> str:
-    return generated.one_of(inventory.PASSWORD_WORDS)
+def password(password_word: str = (inventory.PASSWORD_WORDS)[0]) -> str:
+    return password_word
 
 
 def secret_value() -> str:
@@ -91,12 +93,13 @@ def private(name: str) -> str:
     return inventory.PRIVATE_PREFIX + name
 
 
-def github_token(length: int) -> str:
-    return generated.one_of(inventory.GITHUB_TOKEN_PREFIXES) + generated.lowercase_token(length)
+def github_token(length: int, github_token_prefix: str = (inventory.GITHUB_TOKEN_PREFIXES)[0]) -> str:
+    return github_token_prefix + generated.lowercase_token(length)
 
 
-def test_must_report_a_github_token() -> None:
-    token = github_token(inventory.GITHUB_TOKEN_LENGTH)
+@pytest.mark.parametrize("github_token_prefix", inventory.GITHUB_TOKEN_PREFIXES)
+def test_must_report_a_github_token(github_token_prefix: str) -> None:
+    token = github_token(inventory.GITHUB_TOKEN_LENGTH, github_token_prefix=github_token_prefix)
     assert secret(inventory.TOKEN) in line_kinds(assigned(generated.lowercase_token(), token))
 
 
@@ -105,14 +108,16 @@ def test_must_report_an_aws_access_key() -> None:
     assert secret(inventory.TOKEN) in line_kinds(assigned(generated.lowercase_token(), key))
 
 
-def test_must_report_an_openai_project_key() -> None:
-    kind = generated.one_of(inventory.OPENAI_KINDS)
+@pytest.mark.parametrize("openai_kind", inventory.OPENAI_KINDS)
+def test_must_report_an_openai_project_key(openai_kind: str) -> None:
+    kind = openai_kind
     key = inventory.OPENAI_PREFIX + kind + generated.lowercase_token(inventory.OPENAI_LENGTH)
     assert secret(inventory.TOKEN) in line_kinds(assigned(generated.lowercase_token(), key))
 
 
-def test_must_report_a_stripe_live_key() -> None:
-    prefix = generated.one_of(inventory.LIVE_KEY_PREFIXES)
+@pytest.mark.parametrize("live_key_prefix", inventory.LIVE_KEY_PREFIXES)
+def test_must_report_a_stripe_live_key(live_key_prefix: str) -> None:
+    prefix = live_key_prefix
     key = prefix + generated.lowercase_token(inventory.LIVE_KEY_LENGTH)
     assert secret(inventory.TOKEN) in line_kinds(assigned(generated.lowercase_token(), key))
 
@@ -127,14 +132,16 @@ def test_control_a_token_prefix_with_too_short_a_body_is_no_token() -> None:
     assert secret(inventory.TOKEN) not in line_kinds(assigned(generated.lowercase_token(), short))
 
 
-def test_must_report_a_key_named_value_of_thirty_two_hex_digits() -> None:
-    name = KEY_JOIN.join((generated.one_of(inventory.HEX_KEY_OWNERS), inventory.HEX_KEY_WORD))
+@pytest.mark.parametrize("hex_key_owner", inventory.HEX_KEY_OWNERS)
+def test_must_report_a_key_named_value_of_thirty_two_hex_digits(hex_key_owner: str) -> None:
+    name = KEY_JOIN.join((hex_key_owner, inventory.HEX_KEY_WORD))
     line = assigned(name, generated.hex_token(inventory.HEX_KEY_LENGTH))
     assert secret(inventory.KEY_LIKE_HEX) in line_kinds(line)
 
 
-def test_must_report_an_account_key_in_a_connection_string() -> None:
-    name = generated.one_of(inventory.ACCOUNT_KEY_NAMES) + inventory.SETTING_EQUALS
+@pytest.mark.parametrize("account_key_name", inventory.ACCOUNT_KEY_NAMES)
+def test_must_report_an_account_key_in_a_connection_string(account_key_name: str) -> None:
+    name = account_key_name + inventory.SETTING_EQUALS
     line = name + generated.uppercase_token(inventory.ACCOUNT_KEY_LENGTH)
     assert secret(inventory.ACCOUNT_KEY) in line_kinds(line)
 
@@ -156,8 +163,11 @@ def test_control_a_one_line_placeholder_key_block_is_no_private_key() -> None:
     assert secret(inventory.PRIVATE_KEY) not in line_kinds(line)
 
 
-def test_must_report_a_password_literal() -> None:
-    assert secret(inventory.PASSWORD_LITERAL) in line_kinds(assigned(password(), secret_value()))
+@pytest.mark.parametrize("password_word", inventory.PASSWORD_WORDS)
+def test_must_report_a_password_literal(password_word: str) -> None:
+    assert secret(inventory.PASSWORD_LITERAL) in line_kinds(
+        assigned(password(password_word=password_word), secret_value())
+    )
 
 
 def test_control_a_value_that_names_a_password_is_a_name() -> None:
@@ -170,9 +180,10 @@ def test_control_a_placeholder_value_is_no_password_literal() -> None:
     assert secret(inventory.PASSWORD_LITERAL) not in line_kinds(line)
 
 
-def test_control_a_lockfile_package_key_is_no_password_literal() -> None:
+@pytest.mark.parametrize("lockfile_name", inventory.LOCKFILE_NAMES)
+def test_control_a_lockfile_package_key_is_no_password_literal(lockfile_name: str) -> None:
     line = assigned(password(), secret_value())
-    lockfile = generated.one_of(inventory.LOCKFILE_NAMES)
+    lockfile = lockfile_name
     assert secret(inventory.PASSWORD_LITERAL) not in line_kinds(line, rel=lockfile)
 
 
@@ -222,8 +233,9 @@ def test_control_a_private_repo_may_hold_a_private_term() -> None:
     assert inventory.PRIVATE_TERM not in line_kinds(generated.text() + " " + term, terms=[term], markers=False)
 
 
-def test_must_report_a_tracked_key_file_in_any_repo() -> None:
-    extension = generated.EXTENSION_MARK + generated.one_of(inventory.SENSITIVE_EXTENSIONS)
+@pytest.mark.parametrize("sensitive_extension", inventory.SENSITIVE_EXTENSIONS)
+def test_must_report_a_tracked_key_file_in_any_repo(sensitive_extension: str) -> None:
+    extension = generated.EXTENSION_MARK + sensitive_extension
     found = findings_of({generated.file_name(extension): generated.text()}, markers=False)
     assert inventory.SENSITIVE_FILE in kinds(found)
 

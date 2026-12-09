@@ -1,5 +1,7 @@
 import os
 
+import pytest
+
 from harness.hooks import master_session
 from harness.hooks import protected_path_check as gate
 from harness.shared import claude_code_protocol, claude_temp, messages, session_home, workspace_names
@@ -11,8 +13,11 @@ MASTER = {master_session.MASTER_SESSION_VARIABLE: master_session.SET}
 OTHER_SESSION: dict[str, str] = {}
 
 
+CODE_FOLDERS = tuple(name for name in gate.PROTECTED_FOLDERS if name != claude_temp.CLAUDE_FOLDER)
+
+
 def code_folder() -> str:
-    return generated.one_of([name for name in gate.PROTECTED_FOLDERS if name != claude_temp.CLAUDE_FOLDER])
+    return CODE_FOLDERS[0]
 
 
 def project() -> str:
@@ -42,8 +47,8 @@ def decide(
     return gate.evaluate(tool, tool_input, environ, transcript_path=transcript, files=FakeFiles())
 
 
-def test_must_deny_a_write_inside_a_protected_code_folder_offering_no_route() -> None:
-    name = code_folder()
+@pytest.mark.parametrize("name", CODE_FOLDERS)
+def test_must_deny_a_write_inside_a_protected_code_folder_offering_no_route(name: str) -> None:
     path = folder(word(), name, word())
     assert decide(path) == (gate.DENY, gate.CODE_FOLDER_REASON.format(path=path, folder=name))
 
@@ -53,18 +58,21 @@ def test_must_deny_a_write_inside_a_claude_folder_naming_the_script_route() -> N
     assert decide(path) == (gate.DENY, gate.REASON.format(path=path, folder=claude_temp.CLAUDE_FOLDER))
 
 
-def test_must_deny_every_write_tool() -> None:
-    assert decide(folder(word(), code_folder(), word()), generated.one_of(gate.WRITE_TOOLS))[0] == gate.DENY
+@pytest.mark.parametrize("write_tool", gate.WRITE_TOOLS)
+def test_must_deny_every_write_tool(write_tool: str) -> None:
+    assert decide(folder(word(), code_folder(), word()), write_tool)[0] == gate.DENY
 
 
-def test_must_deny_a_write_inside_a_protected_folder_pair() -> None:
-    pair = generated.one_of(gate.PROTECTED_FOLDER_PAIRS)
+@pytest.mark.parametrize("protected_folder_pair", gate.PROTECTED_FOLDER_PAIRS)
+def test_must_deny_a_write_inside_a_protected_folder_pair(protected_folder_pair: tuple[str, ...]) -> None:
+    pair = protected_folder_pair
     path = folder(word(), *pair, word())
     assert decide(path) == (gate.DENY, gate.CODE_FOLDER_REASON.format(path=path, folder=gate.PAIR_JOIN.join(pair)))
 
 
-def test_must_deny_a_write_of_a_protected_file_naming_it() -> None:
-    name = generated.one_of(gate.PROTECTED_FILES)
+@pytest.mark.parametrize("protected_file", gate.PROTECTED_FILES)
+def test_must_deny_a_write_of_a_protected_file_naming_it(protected_file: str) -> None:
+    name = protected_file
     path = folder(word(), name)
     assert decide(path) == (gate.DENY, gate.CODE_FOLDER_REASON.format(path=path, folder=name))
 
@@ -98,13 +106,15 @@ def test_control_a_file_named_like_a_protected_folder_defers() -> None:
     assert decide(folder(word(), word(), claude_temp.CLAUDE_FOLDER)) == (gate.DEFER, None)
 
 
-def test_control_the_first_folder_of_a_pair_alone_defers() -> None:
-    first = generated.one_of(gate.PROTECTED_FOLDER_PAIRS)[0]
+@pytest.mark.parametrize("protected_folder_pair", gate.PROTECTED_FOLDER_PAIRS)
+def test_control_the_first_folder_of_a_pair_alone_defers(protected_folder_pair: tuple[str, ...]) -> None:
+    first = protected_folder_pair[0]
     assert decide(folder(word(), first, word(), word())) == (gate.DEFER, None)
 
 
-def test_control_a_file_ending_in_a_protected_name_defers() -> None:
-    assert decide(folder(word(), word() + generated.one_of(gate.PROTECTED_FILES))) == (gate.DEFER, None)
+@pytest.mark.parametrize("protected_file", gate.PROTECTED_FILES)
+def test_control_a_file_ending_in_a_protected_name_defers(protected_file: str) -> None:
+    assert decide(folder(word(), word() + protected_file)) == (gate.DEFER, None)
 
 
 def test_control_a_blank_target_defers() -> None:

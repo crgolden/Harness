@@ -105,39 +105,46 @@ def prose_ask_in_report(asked: str) -> str | None:
     return gate.prose_operator_ask(line(word(), word()) + plain_words.FULL_STOP + text_lines.LINE_END + asked)
 
 
-def operator_action() -> str:
-    return generated.one_of(gate.OPERATOR_ACTIONS)
+def operator_action(operator_action_member: str = (gate.OPERATOR_ACTIONS)[0]) -> str:
+    return operator_action_member
 
 
-def test_must_find_a_please_ask() -> None:
-    asked = line(gate.ASK_PLEASE, operator_action(), word())
+@pytest.mark.parametrize("operator_action_member", gate.OPERATOR_ACTIONS)
+def test_must_find_a_please_ask(operator_action_member: str) -> None:
+    asked = line(gate.ASK_PLEASE, operator_action(operator_action_member=operator_action_member), word())
     assert prose_ask_in_report(asked) == asked
 
 
-def test_must_find_a_you_will_need_to_ask() -> None:
-    owing = (gate.ASKED_SUBJECT, gate.WILL, generated.one_of(gate.OWING_VERBS), gate.OWING_LINK)
+@pytest.mark.parametrize("owing_verb", gate.OWING_VERBS)
+def test_must_find_a_you_will_need_to_ask(owing_verb: str) -> None:
+    owing = (gate.ASKED_SUBJECT, gate.WILL, owing_verb, gate.OWING_LINK)
     asked = line(*owing, operator_action(), word())
     assert prose_ask_in_report(asked) == asked
 
 
-def test_must_find_a_contracted_you_will_need_to_ask() -> None:
-    owing = (gate.ASKED_SUBJECT + gate.CONTRACTED_WILL, generated.one_of(gate.OWING_VERBS), gate.OWING_LINK)
+@pytest.mark.parametrize("owing_verb", gate.OWING_VERBS)
+def test_must_find_a_contracted_you_will_need_to_ask(owing_verb: str) -> None:
+    owing = (gate.ASKED_SUBJECT + gate.CONTRACTED_WILL, owing_verb, gate.OWING_LINK)
     asked = line(*owing, operator_action(), word())
     assert prose_ask_in_report(asked) == asked
 
 
-def test_must_find_a_modal_ask() -> None:
-    asked = line(generated.one_of(gate.ASKING_MODALS), gate.ASKED_SUBJECT, operator_action(), word())
+@pytest.mark.parametrize("asking_modal", gate.ASKING_MODALS)
+def test_must_find_a_modal_ask(asking_modal: str) -> None:
+    asked = line(asking_modal, gate.ASKED_SUBJECT, operator_action(), word())
     assert prose_ask_in_report(asked + stop_tokens.QUESTION_MARK) == asked + stop_tokens.QUESTION_MARK
 
 
-def test_must_find_an_imperative_bullet_ask() -> None:
-    asked = line(generated.one_of(gate.BULLET_MARKS), generated.one_of(gate.LEADING_ACTIONS), word())
+@pytest.mark.parametrize("bullet_mark", gate.BULLET_MARKS)
+@pytest.mark.parametrize("leading_action", gate.LEADING_ACTIONS)
+def test_must_find_an_imperative_bullet_ask(bullet_mark: str, leading_action: str) -> None:
+    asked = line(bullet_mark, leading_action, word())
     assert prose_ask_in_report(asked) == asked
 
 
-def test_control_an_action_that_does_not_open_the_line_is_no_prose_ask() -> None:
-    assert prose_ask_in_report(line(word(), generated.one_of(gate.LEADING_ACTIONS), word())) is None
+@pytest.mark.parametrize("leading_action", gate.LEADING_ACTIONS)
+def test_control_an_action_that_does_not_open_the_line_is_no_prose_ask(leading_action: str) -> None:
+    assert prose_ask_in_report(line(word(), leading_action, word())) is None
 
 
 def test_control_a_quoted_ask_is_no_prose_ask() -> None:
@@ -154,24 +161,26 @@ def test_control_a_line_naming_a_parked_question_is_no_prose_ask() -> None:
     assert prose_ask_in_report(line(gate.ASK_PLEASE, operator_action(), parked)) is None
 
 
-def test_control_a_fenced_command_is_no_prose_ask() -> None:
-    fenced = text_lines.LINE_END.join(
-        [plain_words.FENCE, line(generated.one_of(gate.LEADING_ACTIONS), word()), plain_words.FENCE]
-    )
+@pytest.mark.parametrize("leading_action", gate.LEADING_ACTIONS)
+def test_control_a_fenced_command_is_no_prose_ask(leading_action: str) -> None:
+    fenced = text_lines.LINE_END.join([plain_words.FENCE, line(leading_action, word()), plain_words.FENCE])
     assert prose_ask_in_report(fenced) is None
 
 
-def test_control_a_line_opening_with_a_cmdlet_name_is_no_prose_ask() -> None:
-    cmdlet = generated.one_of(gate.LEADING_ACTIONS) + CMDLET_JOIN + word()
+@pytest.mark.parametrize("leading_action", gate.LEADING_ACTIONS)
+def test_control_a_line_opening_with_a_cmdlet_name_is_no_prose_ask(leading_action: str) -> None:
+    cmdlet = leading_action + CMDLET_JOIN + word()
     assert prose_ask_in_report(line(cmdlet, word())) is None
 
 
-def test_control_a_typed_action_opening_the_line_is_no_prose_ask() -> None:
-    assert prose_ask_in_report(line(generated.one_of(gate.TYPED_ACTIONS), word())) is None
+@pytest.mark.parametrize("typed_action", gate.TYPED_ACTIONS)
+def test_control_a_typed_action_opening_the_line_is_no_prose_ask(typed_action: str) -> None:
+    assert prose_ask_in_report(line(typed_action, word())) is None
 
 
-def test_control_a_leading_action_before_a_number_is_no_prose_ask() -> None:
-    assert prose_ask_in_report(line(generated.one_of(gate.LEADING_ACTIONS), str(generated.number()))) is None
+@pytest.mark.parametrize("leading_action", gate.LEADING_ACTIONS)
+def test_control_a_leading_action_before_a_number_is_no_prose_ask(leading_action: str) -> None:
+    assert prose_ask_in_report(line(leading_action, str(generated.number()))) is None
 
 
 def test_must_refuse_a_prose_ask_naming_the_park_then_needed_remedy() -> None:
@@ -219,11 +228,10 @@ def test_control_a_refusal_naming_no_next_step_shows_none() -> None:
     assert gate.said(gate.NEXT_ITEM_LEAD) not in shown
 
 
-def test_must_show_the_exact_line_an_unnamed_peer_refusal_asks_for() -> None:
+@pytest.mark.parametrize("handoff_token", stop_tokens.HANDOFF_TOKENS)
+def test_must_show_the_exact_line_an_unnamed_peer_refusal_asks_for(handoff_token: str) -> None:
     peer = generated.session_id()
-    handoff = work_product_closure.HANDOFF_LINE.format(
-        token=generated.one_of(stop_tokens.HANDOFF_TOKENS), payload=word()
-    )
+    handoff = work_product_closure.HANDOFF_LINE.format(token=handoff_token, payload=word())
     standing = work_product_closure.standing_reason([(word(), peer)], handoff=True, line=handoff)
     shown = gate.unearned_text(gate.rendered(standing), handoff, reason_file=word())
     named = messages.render(messages.text(work_product_closure.PEER_NAMED_SUFFIX, peers=peer), {})

@@ -1,8 +1,9 @@
 import os
 
+import pytest
+
 from harness.hooks import gate_cadence_check as gate
 from harness.shared import claude_temp
-from harness.testing import generated
 from tests.hooks.cadence_bench import (
     ASSIGN,
     CLOSE_CALL,
@@ -34,24 +35,26 @@ def elsewhere() -> str:
     return folder(word(), word())
 
 
-def opened(target: str) -> str:
-    return gate.OPEN_CALL + target + COMMA + quoted(generated.one_of(gate.WRITE_MODES)) + CLOSE_CALL
+def opened(target: str, write_mode: str = (gate.WRITE_MODES)[0]) -> str:
+    return gate.OPEN_CALL + target + COMMA + quoted(write_mode) + CLOSE_CALL
 
 
 def argument() -> str:
     return gate.SYS_ARGV + OPEN_LIST + str(1) + CLOSE_LIST
 
 
-def test_must_find_a_cmdlet_writing_a_declaration() -> None:
-    assert gate.writes_declaration(line(generated.one_of(gate.TARGET_FIRST_WRITES), declaration(), word()))
+@pytest.mark.parametrize("target_first_write", gate.TARGET_FIRST_WRITES)
+def test_must_find_a_cmdlet_writing_a_declaration(target_first_write: str) -> None:
+    assert gate.writes_declaration(line(target_first_write, declaration(), word()))
 
 
 def test_control_a_command_only_naming_a_declaration_writes_none() -> None:
     assert not gate.writes_declaration(line(word(), declaration()))
 
 
-def test_control_a_command_writing_elsewhere_writes_no_declaration() -> None:
-    assert not gate.writes_declaration(line(generated.one_of(gate.CMDLET_WRITES), elsewhere(), word()))
+@pytest.mark.parametrize("cmdlet_write", gate.CMDLET_WRITES)
+def test_control_a_command_writing_elsewhere_writes_no_declaration(cmdlet_write: str) -> None:
+    assert not gate.writes_declaration(line(cmdlet_write, elsewhere(), word()))
 
 
 def test_must_find_a_copy_onto_a_declaration_named_by_its_destination() -> None:
@@ -72,9 +75,10 @@ def test_must_find_a_quoted_destination_naming_a_declaration() -> None:
     assert gate.writes_declaration(command)
 
 
-def test_must_refuse_a_bare_command_writing_a_declaration() -> None:
+@pytest.mark.parametrize("target_first_write", gate.TARGET_FIRST_WRITES)
+def test_must_refuse_a_bare_command_writing_a_declaration(target_first_write: str) -> None:
     bench = Bench()
-    command = line(generated.one_of(gate.TARGET_FIRST_WRITES), declaration(), word())
+    command = line(target_first_write, declaration(), word())
     assert (
         gate.script_abuse(command, bench.workspace, cadence=bench.cadence)
         == gate.GATE_PROTOCOL_HEAD + gate.DECLARATION_COMMAND_REASON
@@ -100,12 +104,14 @@ def test_must_find_an_open_through_a_chain_of_assigned_names() -> None:
     assert gate.writes_a_declaration(code)
 
 
-def test_must_find_an_open_naming_a_declaration_itself() -> None:
-    assert gate.writes_a_declaration(opened(quoted(declaration())))
+@pytest.mark.parametrize("write_mode", gate.WRITE_MODES)
+def test_must_find_an_open_naming_a_declaration_itself(write_mode: str) -> None:
+    assert gate.writes_a_declaration(opened(quoted(declaration()), write_mode=write_mode))
 
 
-def test_must_find_a_path_write_called_on_a_declaration() -> None:
-    write = quoted(declaration()) + generated.one_of(gate.PATH_WRITES) + word() + CLOSE_CALL
+@pytest.mark.parametrize("path_write", gate.PATH_WRITES)
+def test_must_find_a_path_write_called_on_a_declaration(path_write: str) -> None:
+    write = quoted(declaration()) + path_write + word() + CLOSE_CALL
     assert gate.writes_a_declaration(write)
 
 
@@ -131,9 +137,10 @@ def test_control_a_copy_out_of_a_declaration_by_its_first_argument_writes_none()
     assert not gate.writes_a_declaration(copy)
 
 
-def test_must_find_a_static_write_naming_a_declaration() -> None:
+@pytest.mark.parametrize("dotnet_write", gate.DOTNET_WRITES)
+def test_must_find_a_static_write_naming_a_declaration(dotnet_write: str) -> None:
     owner = OPEN_LIST + word() + DOT + word() + CLOSE_LIST + STATIC_MEMBER
-    write = owner + call(generated.one_of(gate.DOTNET_WRITES), quoted(declaration()), word())
+    write = owner + call(dotnet_write, quoted(declaration()), word())
     assert gate.writes_a_declaration(write)
 
 
@@ -184,11 +191,12 @@ def test_control_a_session_script_given_no_folder_reads_its_argument_as_no_decla
     assert gate.script_abuse(python_command(path, elsewhere()), bench.workspace, cadence=bench.cadence) is None
 
 
-def test_must_refuse_a_powershell_script_piping_into_a_declaration_it_assigned() -> None:
+@pytest.mark.parametrize("target_first_write", gate.TARGET_FIRST_WRITES)
+def test_must_refuse_a_powershell_script_piping_into_a_declaration_it_assigned(target_first_write: str) -> None:
     bench = Bench()
     name = VARIABLE + word()
     assigned = name + ASSIGN + line(word(), single_quoted(declaration()))
-    written = line(single_quoted(word()), PIPE, generated.one_of(gate.TARGET_FIRST_WRITES), name)
+    written = line(single_quoted(word()), PIPE, target_first_write, name)
     path = bench.script(powershell_script(), assigned, written)
     reason = gate.script_abuse(powershell_command(path), bench.workspace, cadence=bench.cadence)
     assert reason == gate.GATE_PROTOCOL_HEAD + gate.DECLARATION_SCRIPT_REASON.format(script=os.path.basename(path))

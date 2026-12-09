@@ -1,6 +1,8 @@
 import os
 from collections.abc import Callable
 
+import pytest
+
 from harness.shared import session_home, text_lines
 from harness.skills.backlog_audit import reconcile, repo_truth
 from harness.testing import generated
@@ -76,9 +78,10 @@ def test_control_a_repo_below_the_depth_named_is_not_found() -> None:
     assert repo_truth.discover(bench.root, repo_truth.DEFAULT_DEPTH - 1, bench.files) == []
 
 
-def test_control_a_skipped_folder_is_never_searched() -> None:
+@pytest.mark.parametrize("skipped_folder", repo_truth.SKIPPED_FOLDERS)
+def test_control_a_skipped_folder_is_never_searched(skipped_folder: str) -> None:
     bench = Bench()
-    bench.repo(generated.one_of(repo_truth.SKIPPED_FOLDERS))
+    bench.repo(skipped_folder)
     assert repo_truth.discover(bench.root, repo_truth.DEFAULT_DEPTH, bench.files) == []
 
 

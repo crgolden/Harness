@@ -2,6 +2,8 @@ import os
 import re
 from collections.abc import Sequence
 
+import pytest
+
 from harness.hooks import gate_cadence_check as gate
 from harness.hooks import transcript_scan
 from harness.shared import pwsh_args, workspace_names
@@ -65,8 +67,8 @@ def parsed(text: str) -> list[list[str]]:
     return [step[gate.STEP_COMMANDS] for step in gate.workflow_steps(text)]
 
 
-def npm_step() -> str:
-    return line(transcript_scan.NPM, transcript_scan.RUN_WORD, generated.one_of(gate.NPM_STEP_SCRIPTS))
+def npm_step(npm_step_script: str = (gate.NPM_STEP_SCRIPTS)[0]) -> str:
+    return line(transcript_scan.NPM, transcript_scan.RUN_WORD, npm_step_script)
 
 
 def ruff_step() -> str:
@@ -187,8 +189,9 @@ def test_must_identify_an_npm_script_by_its_name() -> None:
     )
 
 
-def test_must_identify_npm_test_by_its_own_pattern() -> None:
-    command = line(transcript_scan.NPM, generated.one_of(gate.NPM_TEST_WORDS))
+@pytest.mark.parametrize("npm_test_word", gate.NPM_TEST_WORDS)
+def test_must_identify_npm_test_by_its_own_pattern(npm_test_word: str) -> None:
+    command = line(transcript_scan.NPM, npm_test_word)
     assert gate.step_identity(command) == frozenset({gate.NPM_TEST_IDENTITY})
 
 
@@ -211,8 +214,10 @@ def workflows_of(bench: Bench, repo: str) -> str:
     return os.path.join(bench.workspace, repo, workspace_names.GITHUB_FOLDER, workspace_names.WORKFLOWS_FOLDER)
 
 
-def workflow_file(bench: Bench, repo: str, text: str, suffix: str | None = None) -> str:
-    name = generated.file_name(suffix or generated.one_of(gate.WORKFLOW_SUFFIXES))
+def workflow_file(
+    bench: Bench, repo: str, text: str, suffix: str | None = None, workflow_suffix: str = (gate.WORKFLOW_SUFFIXES)[0]
+) -> str:
+    name = generated.file_name(suffix or workflow_suffix)
     bench.files.write_text(os.path.join(workflows_of(bench, repo), name), text)
     return name
 
@@ -221,10 +226,11 @@ def required(bench: Bench, repo: str) -> list[tuple[str, frozenset[str], str]]:
     return gate.required_steps(bench.workspace, repo, cadence=bench.cadence)
 
 
-def test_must_require_each_gate_step_a_repos_workflow_runs_naming_its_file() -> None:
+@pytest.mark.parametrize("workflow_suffix", gate.WORKFLOW_SUFFIXES)
+def test_must_require_each_gate_step_a_repos_workflow_runs_naming_its_file(workflow_suffix: str) -> None:
     bench = Bench()
     step, repo = ruff_step(), generated.repo_name()
-    name = workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)))
+    name = workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)), workflow_suffix=workflow_suffix)
     assert required(bench, repo) == [
         (step, frozenset({gate.tool_identity(transcript_scan.RUFF, transcript_scan.CHECK_WORD)}), name)
     ]
@@ -273,11 +279,12 @@ def missing(bench: Bench, command: str) -> Sequence[str]:
     return gate.missing_steps(command, bench.workspace, cadence=bench.cadence)
 
 
-def test_must_name_a_workflow_step_a_gate_script_naming_the_repo_leaves_out() -> None:
+@pytest.mark.parametrize("npm_step_script", gate.NPM_STEP_SCRIPTS)
+def test_must_name_a_workflow_step_a_gate_script_naming_the_repo_leaves_out(npm_step_script: str) -> None:
     bench = Bench()
     step, repo = ruff_step(), generated.repo_name()
     name = workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)))
-    assert missing(bench, gate_script(bench, repo, npm_step())) == [
+    assert missing(bench, gate_script(bench, repo, npm_step(npm_step_script=npm_step_script))) == [
         gate.MISSING_STEP.format(repo=repo, command=step, workflow=name)
     ]
 
@@ -289,11 +296,12 @@ def test_control_a_gate_script_running_every_step_misses_none() -> None:
     assert missing(bench, gate_script(bench, repo, step)) == []
 
 
-def test_must_count_a_step_named_only_in_a_comment_as_left_out() -> None:
+@pytest.mark.parametrize("line_comment_mark", gate.LINE_COMMENT_MARKS)
+def test_must_count_a_step_named_only_in_a_comment_as_left_out(line_comment_mark: str) -> None:
     bench = Bench()
     step, repo = ruff_step(), generated.repo_name()
     workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)))
-    commented = generated.one_of(gate.LINE_COMMENT_MARKS) + SPACE + step
+    commented = line_comment_mark + SPACE + step
     assert len(missing(bench, gate_script(bench, repo, commented))) == 1
 
 
@@ -378,19 +386,21 @@ def test_control_a_tier_named_anywhere_in_the_code_with_its_trait_is_run() -> No
     assert missing(bench, gate_script(bench, repo, quoted(folder(word(), project)), quoted(trait))) == []
 
 
-def test_must_count_an_npm_script_of_the_test_family_as_no_npm_test() -> None:
+@pytest.mark.parametrize("npm_test_word", gate.NPM_TEST_WORDS)
+def test_must_count_an_npm_script_of_the_test_family_as_no_npm_test(npm_test_word: str) -> None:
     bench = Bench()
     repo = generated.repo_name()
-    step = line(transcript_scan.NPM, generated.one_of(gate.NPM_TEST_WORDS))
+    step = line(transcript_scan.NPM, npm_test_word)
     workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)))
     family = line(transcript_scan.NPM, transcript_scan.RUN_WORD, gate.TEST_WORD + gate.YAML_KEY_END + word())
     assert len(missing(bench, gate_script(bench, repo, family))) == 1
 
 
-def test_control_npm_test_in_the_code_runs_the_npm_test_step() -> None:
+@pytest.mark.parametrize("npm_test_word", gate.NPM_TEST_WORDS)
+def test_control_npm_test_in_the_code_runs_the_npm_test_step(npm_test_word: str) -> None:
     bench = Bench()
     repo = generated.repo_name()
-    step = line(transcript_scan.NPM, generated.one_of(gate.NPM_TEST_WORDS))
+    step = line(transcript_scan.NPM, npm_test_word)
     workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)))
     assert missing(bench, gate_script(bench, repo, line(transcript_scan.NPM, gate.TEST_WORD))) == []
 
@@ -407,12 +417,12 @@ def python_gate(bench: Bench, repo: str, *lines: str) -> str:
     return python_command(bench.script(python_script(), quoted(os.path.join(bench.workspace, repo)), *lines))
 
 
-def narrowed_to(value: str) -> str:
+def narrowed_to(value: str, filter_kind: str = (gate.FILTER_KINDS)[0]) -> str:
     return line(
         transcript_scan.DOTNET,
         gate.TEST_WORD,
         gate.LONG_LEAD,
-        gate.FILTER_OPTION + generated.one_of(gate.FILTER_KINDS),
+        gate.FILTER_OPTION + filter_kind,
         value,
     )
 
@@ -461,9 +471,10 @@ def test_must_refuse_a_gate_script_leaving_out_a_workflow_step() -> None:
     assert script_refusal(bench, python_gate(bench, repo, npm_step())) == expected
 
 
-def test_must_refuse_a_narrowed_script_declaring_no_delta() -> None:
+@pytest.mark.parametrize("filter_kind", gate.FILTER_KINDS)
+def test_must_refuse_a_narrowed_script_declaring_no_delta(filter_kind: str) -> None:
     bench = Bench()
-    narrowed = narrowed_to(word())
+    narrowed = narrowed_to(word(), filter_kind=filter_kind)
     command = python_gate(bench, generated.repo_name(), narrowed)
     expected = (
         gate.DENY,

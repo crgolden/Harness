@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from harness.hooks import peer_message_check
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol as protocol
@@ -19,8 +21,8 @@ def closing(opening: str) -> str:
     )
 
 
-def grant() -> str:
-    return generated.one_of(gate.GRANT_PHRASES)
+def grant(grant_phrase: str = (gate.GRANT_PHRASES)[0]) -> str:
+    return grant_phrase
 
 
 def envelope(text: str) -> str:
@@ -101,9 +103,10 @@ def test_must_grant_no_stop_from_another_stop_hook_s_feedback_saying_the_session
     assert not granted(user(phrase()), tool_use(), hook_feedback(grant()), assistant(phrase()))
 
 
-def test_control_the_operators_own_grant_grants_the_stop() -> None:
+@pytest.mark.parametrize("grant_phrase", gate.GRANT_PHRASES)
+def test_control_the_operators_own_grant_grants_the_stop(grant_phrase: str) -> None:
     later = generated.lowercase_token()
-    assert granted(user(phrase()), tool_use(), user(grant(), later), assistant(phrase()))
+    assert granted(user(phrase()), tool_use(), user(grant(grant_phrase=grant_phrase), later), assistant(phrase()))
 
 
 def test_control_the_operator_quoting_a_peers_envelope_still_grants_the_stop() -> None:

@@ -11,6 +11,10 @@ All of the logic, and nothing else.
   `harness/ports.py`). It touches no disk, process, clock or randomness except through what it hands in.
 - A value the code under test owns (a key, a message, a command word) is borrowed from its constant, never
   retyped; every other value is generated. A test holds no logic and no literal data.
+- A generated value is only ever opaque data: a value that can change the code path is never drawn at random.
+  A test whose subject is a member of a list the code holds (a word it matches, a suffix, a state) runs once per
+  member, through `pytest.mark.parametrize` over that list, so every member has its own verdict on every run; a
+  test that only needs some member takes the list's first. An empty parameter list fails collection.
 - Each test is one row of its function's truth table, named for the rule it holds (`test_must_...`,
   `test_control_...`). A second row for the same truth-table row is deleted.
 - No test patches the module under test: a collaborator is a parameter.

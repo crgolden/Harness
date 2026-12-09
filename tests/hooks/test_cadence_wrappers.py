@@ -1,9 +1,10 @@
 import os
 
+import pytest
+
 from harness.hooks import gate_cadence_check as gate
 from harness.hooks import transcript_scan
 from harness.shared import gates_checkout, git_args, python_args, workspace_names
-from harness.testing import generated
 from tests.hooks.cadence_bench import (
     ASSIGN,
     CLOSE_CALL,
@@ -166,9 +167,10 @@ def test_control_a_git_run_over_harness_names_runs_no_harness() -> None:
     assert refusal(bench, python_command(path)) is None
 
 
-def test_control_compiling_a_harness_runs_nothing() -> None:
+@pytest.mark.parametrize("member", [gate.PY_COMPILE, gate.COMPILEALL])
+def test_control_compiling_a_harness_runs_nothing(member: str) -> None:
     bench = Bench()
-    compiler = generated.one_of((gate.PY_COMPILE, gate.COMPILEALL))
+    compiler = member
     compiled = launch(executable(), quoted(python_args.MODULE_OPTION), quoted(compiler), quoted(python_harness()))
     path = bench.script(python_script(), compiled)
     assert refusal(bench, python_command(path)) is None
@@ -223,15 +225,15 @@ def test_must_judge_a_script_that_loads_the_library_a_gate() -> None:
     assert gate.script_judgment(powershell_script(), code, data=False) == (False, code, True)
 
 
-def test_must_judge_a_script_running_a_gate_step_a_gate() -> None:
-    code = line(gate.CALL_OPERATOR, generated.one_of(gate.CATALOG_SCRIPTS))
+@pytest.mark.parametrize("catalog_script", gate.CATALOG_SCRIPTS)
+def test_must_judge_a_script_running_a_gate_step_a_gate(catalog_script: str) -> None:
+    code = line(gate.CALL_OPERATOR, catalog_script)
     assert gate.script_judgment(powershell_script(), code, data=False)[-1]
 
 
-def test_must_judge_a_script_running_steps_through_a_variable_a_gate() -> None:
-    code = line(
-        generated.one_of((transcript_scan.DOTNET, line(transcript_scan.NPM, transcript_scan.RUN_WORD))), variable()
-    )
+@pytest.mark.parametrize("member", [transcript_scan.DOTNET, line(transcript_scan.NPM, transcript_scan.RUN_WORD)])
+def test_must_judge_a_script_running_steps_through_a_variable_a_gate(member: str) -> None:
+    code = line(member, variable())
     assert gate.script_judgment(powershell_script(), code, data=False)[-1]
 
 
@@ -243,50 +245,51 @@ def test_control_a_script_doing_only_work_is_no_gate() -> None:
     assert not gate.script_judgment(powershell_script(), source(work(), work()), data=False)[-1]
 
 
-def test_control_a_gate_step_named_only_in_comments_makes_no_gate() -> None:
-    step = generated.one_of(gate.CATALOG_SCRIPTS)
+@pytest.mark.parametrize("catalog_script", gate.CATALOG_SCRIPTS)
+def test_control_a_gate_step_named_only_in_comments_makes_no_gate(catalog_script: str) -> None:
+    step = catalog_script
     commented = source(line(COMMENT, step), gate.COMMENT_BLOCK_OPEN + step + gate.COMMENT_BLOCK_CLOSE, work())
     assert not gate.script_judgment(powershell_script(), commented, data=False)[-1]
 
 
-def test_must_judge_a_gate_step_in_code_beside_the_same_step_in_a_comment_a_gate() -> None:
-    step = generated.one_of(gate.CATALOG_SCRIPTS)
+@pytest.mark.parametrize("catalog_script", gate.CATALOG_SCRIPTS)
+def test_must_judge_a_gate_step_in_code_beside_the_same_step_in_a_comment_a_gate(catalog_script: str) -> None:
+    step = catalog_script
     assert gate.script_judgment(powershell_script(), source(line(COMMENT, step), line(word(), step)), data=False)[-1]
 
 
-def test_control_a_script_listed_as_data_is_exempt_whatever_steps_it_names() -> None:
-    code = line(word(), generated.one_of(gate.CATALOG_SCRIPTS))
+@pytest.mark.parametrize("catalog_script", gate.CATALOG_SCRIPTS)
+def test_control_a_script_listed_as_data_is_exempt_whatever_steps_it_names(catalog_script: str) -> None:
+    code = line(word(), catalog_script)
     assert gate.script_judgment(powershell_script(), code, data=True) == (True, code, False)
 
 
-def test_must_take_a_script_the_setting_lists_out_of_the_gate() -> None:
+@pytest.mark.parametrize("catalog_script", gate.CATALOG_SCRIPTS)
+def test_must_take_a_script_the_setting_lists_out_of_the_gate(catalog_script: str) -> None:
     bench = Bench()
-    path = bench.data_script(powershell_script(), line(gate.CALL_OPERATOR, generated.one_of(gate.CATALOG_SCRIPTS)))
+    path = bench.data_script(powershell_script(), line(gate.CALL_OPERATOR, catalog_script))
     assert gate.classify(powershell_command(path), cadence=bench.cadence) is None
 
 
-def test_control_the_same_script_unlisted_is_a_gate() -> None:
+@pytest.mark.parametrize("catalog_script", gate.CATALOG_SCRIPTS)
+def test_control_the_same_script_unlisted_is_a_gate(catalog_script: str) -> None:
     bench = Bench()
-    _, path = bench.workspace_script(
-        powershell_script(), line(gate.CALL_OPERATOR, generated.one_of(gate.CATALOG_SCRIPTS))
-    )
+    _, path = bench.workspace_script(powershell_script(), line(gate.CALL_OPERATOR, catalog_script))
     assert gate.classify(powershell_command(path), cadence=bench.cadence) == gate.SCRIPT
 
 
-def test_must_judge_a_skill_call_by_the_script_its_action_maps_to() -> None:
+@pytest.mark.parametrize("catalog_script", gate.CATALOG_SCRIPTS)
+def test_must_judge_a_skill_call_by_the_script_its_action_maps_to(catalog_script: str) -> None:
     bench = Bench()
-    relative, _ = bench.workspace_script(
-        powershell_script(), line(gate.CALL_OPERATOR, generated.one_of(gate.CATALOG_SCRIPTS))
-    )
+    relative, _ = bench.workspace_script(powershell_script(), line(gate.CALL_OPERATOR, catalog_script))
     action = word()
     bootstrap = bench.skill_bootstrap(action, relative)
     assert gate.classify(python_command(bootstrap, action), cadence=bench.cadence) == gate.SCRIPT
 
 
-def test_control_a_skill_call_naming_an_unmapped_action_is_judged_as_itself() -> None:
+@pytest.mark.parametrize("catalog_script", gate.CATALOG_SCRIPTS)
+def test_control_a_skill_call_naming_an_unmapped_action_is_judged_as_itself(catalog_script: str) -> None:
     bench = Bench()
-    relative, _ = bench.workspace_script(
-        powershell_script(), line(gate.CALL_OPERATOR, generated.one_of(gate.CATALOG_SCRIPTS))
-    )
+    relative, _ = bench.workspace_script(powershell_script(), line(gate.CALL_OPERATOR, catalog_script))
     bootstrap = bench.skill_bootstrap(word(), relative)
     assert gate.classify(python_command(bootstrap, word()), cadence=bench.cadence) is None

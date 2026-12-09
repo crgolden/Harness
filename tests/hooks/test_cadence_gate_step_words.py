@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from harness.hooks import gate_cadence_check as gate
 from harness.hooks import transcript_scan
 from harness.shared import python_args, text_lines
@@ -128,8 +130,10 @@ def test_control_a_build_with_options_naming_no_target_is_no_gate_step() -> None
     assert not gate.is_gate_step(build(LONG_OPTION_MARK + word(), option()))
 
 
-def test_must_block_a_build_naming_a_target() -> None:
-    target = generated.one_of(gate.OPTION_LEADS) + generated.one_of(gate.TARGET_OPTIONS) + TARGET_MARK + word()
+@pytest.mark.parametrize("option_lead", gate.OPTION_LEADS)
+@pytest.mark.parametrize("target_option", gate.TARGET_OPTIONS)
+def test_must_block_a_build_naming_a_target(option_lead: str, target_option: str) -> None:
+    target = option_lead + target_option + TARGET_MARK + word()
     assert gate.is_gate_step(build(target))
 
 

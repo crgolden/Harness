@@ -1,5 +1,7 @@
 import types
 
+import pytest
+
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol as protocol
 from harness.testing import generated
@@ -52,9 +54,10 @@ def test_must_carry_the_idle_count_while_the_hook_holds_the_stop() -> None:
     assert counts(stopping(marker, 0), state, active=True)[1] == idle + 1
 
 
-def test_control_a_stop_that_followed_a_wording_remedy_starts_the_idle_count_again() -> None:
+@pytest.mark.parametrize("wording_only_remedy", gate.WORDING_ONLY_REMEDIES)
+def test_control_a_stop_that_followed_a_wording_remedy_starts_the_idle_count_again(wording_only_remedy: str) -> None:
     marker = word()
-    tag = word() + generated.one_of(gate.WORDING_ONLY_REMEDIES)
+    tag = word() + wording_only_remedy
     state = {**carried(marker, generated.number()), gate.STATE_IDLE: generated.number(), gate.STATE_TAG: tag}
     assert counts(stopping(marker, 0), state, active=True)[1] == 1
 

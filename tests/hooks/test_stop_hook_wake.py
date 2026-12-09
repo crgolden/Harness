@@ -1,3 +1,5 @@
+import pytest
+
 from harness.hooks import parking_lot_fields, question_mentions, stop_tokens
 from harness.hooks import stop_check as gate
 from harness.shared import text_lines
@@ -55,17 +57,20 @@ def asked_again(*shorts: str) -> str:
     return gate.said(gate.ASKS_AGAIN_PROBLEM, ids=gate.ASKED_IDS_JOIN.join(sorted(shorts)))
 
 
-def open_claim() -> str:
-    return generated.one_of(question_mentions.OPEN_CLAIM_PHRASES)
+def open_claim(open_claim_phrase: str = (question_mentions.OPEN_CLAIM_PHRASES)[0]) -> str:
+    return open_claim_phrase
 
 
-def promise() -> str:
-    return generated.one_of(gate.ANNOUNCE_PHRASES)
+def promise(announce_phrase: str = (gate.ANNOUNCE_PHRASES)[0]) -> str:
+    return announce_phrase
 
 
-def test_must_refuse_a_status_claim_on_the_asked_question() -> None:
+@pytest.mark.parametrize("open_claim_phrase", question_mentions.OPEN_CLAIM_PHRASES)
+def test_must_refuse_a_status_claim_on_the_asked_question(open_claim_phrase: str) -> None:
     short = short_id()
-    assert gate.loud_wake_problem(line(word(), short, open_claim()), asked(short)) == asked_again(short)
+    assert gate.loud_wake_problem(
+        line(word(), short, open_claim(open_claim_phrase=open_claim_phrase)), asked(short)
+    ) == asked_again(short)
 
 
 def test_must_refuse_a_re_ask_of_the_asked_question() -> None:
@@ -112,8 +117,9 @@ def test_control_no_text_is_quiet() -> None:
     assert gate.loud_wake_problem(None, asked(short_id())) is None
 
 
-def test_must_refuse_a_promise_of_more_work() -> None:
-    phrase = promise()
+@pytest.mark.parametrize("announce_phrase", gate.ANNOUNCE_PHRASES)
+def test_must_refuse_a_promise_of_more_work(announce_phrase: str) -> None:
+    phrase = promise(announce_phrase=announce_phrase)
     expected = gate.said(gate.PROMISES_WORK_PROBLEM, promise=phrase)
     assert gate.loud_wake_problem(line(word(), phrase, word()), asked(short_id())) == expected
 

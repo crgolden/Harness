@@ -4,6 +4,8 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import pytest
+
 from harness.hooks import coordination, goal_check, goal_clear, goal_pin, session_start
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import claude_temp, messages, safe_names, text_lines, workspace_names
@@ -233,8 +235,9 @@ def get_date(*options: str) -> Record:
     return {protocol.COMMAND: generated.blank().join([goal_check.GET_DATE, *options])}
 
 
-def test_must_defer_an_exempt_tool_before_any_read() -> None:
-    assert goal_check.evaluate(generated.one_of(goal_check.EXEMPT_TOOLS), None, None, goals=Bench().goals()) == (
+@pytest.mark.parametrize("exempt_tool", goal_check.EXEMPT_TOOLS)
+def test_must_defer_an_exempt_tool_before_any_read(exempt_tool: str) -> None:
+    assert goal_check.evaluate(exempt_tool, None, None, goals=Bench().goals()) == (
         goal_check.DEFER,
         None,
     )
@@ -338,10 +341,11 @@ def test_must_ask_consent_with_the_stop_gate_state() -> None:
     assert (bench.is_consented, bench.transcript, bench.session, bench.state_root) in bench.asked
 
 
-def test_control_an_unconsented_session_still_reads() -> None:
+@pytest.mark.parametrize("consent_free_tool", goal_check.CONSENT_FREE_TOOLS)
+def test_control_an_unconsented_session_still_reads(consent_free_tool: str) -> None:
     bench = Bench()
     bench.consented = False
-    assert bench.judge(generated.one_of(goal_check.CONSENT_FREE_TOOLS)) == (goal_check.DEFER, None)
+    assert bench.judge(consent_free_tool) == (goal_check.DEFER, None)
 
 
 def test_control_no_board_configured_owes_no_registration() -> None:
@@ -363,43 +367,48 @@ def test_control_a_call_with_no_input_mapping_is_no_registration() -> None:
     assert not Bench().registration(protocol.SKILL, generated.text())
 
 
-def test_must_take_a_read_of_the_board_as_registration() -> None:
+@pytest.mark.parametrize("read_action", coordination.READ_ACTIONS)
+def test_must_take_a_read_of_the_board_as_registration(read_action: str) -> None:
     bench = Bench()
-    call = {protocol.ARTIFACT_URL: bench.board[0], protocol.ACTION: generated.one_of(coordination.READ_ACTIONS)}
+    call = {protocol.ARTIFACT_URL: bench.board[0], protocol.ACTION: read_action}
     assert bench.registration(protocol.ARTIFACT_DATA, call)
 
 
-def test_must_take_a_write_of_the_sessions_own_row_as_registration() -> None:
+@pytest.mark.parametrize("own_row_action", coordination.OWN_ROW_ACTIONS)
+def test_must_take_a_write_of_the_sessions_own_row_as_registration(own_row_action: str) -> None:
     bench = Bench()
     call = {
         protocol.ARTIFACT_URL: bench.board[0],
-        protocol.ACTION: generated.one_of(coordination.OWN_ROW_ACTIONS),
+        protocol.ACTION: own_row_action,
         protocol.COLLECTION: bench.board[1],
         protocol.DOC_ID: bench.session,
     }
     assert bench.registration(protocol.ARTIFACT_DATA, call)
 
 
-def test_control_a_write_of_another_row_is_no_registration() -> None:
+@pytest.mark.parametrize("own_row_action", coordination.OWN_ROW_ACTIONS)
+def test_control_a_write_of_another_row_is_no_registration(own_row_action: str) -> None:
     bench = Bench()
     call = {
         protocol.ARTIFACT_URL: bench.board[0],
-        protocol.ACTION: generated.one_of(coordination.OWN_ROW_ACTIONS),
+        protocol.ACTION: own_row_action,
         protocol.COLLECTION: bench.board[1],
         protocol.DOC_ID: generated.session_id(),
     }
     assert not bench.registration(protocol.ARTIFACT_DATA, call)
 
 
-def test_control_a_read_of_another_artifact_is_no_registration() -> None:
-    call = {protocol.ARTIFACT_URL: generated.host(), protocol.ACTION: generated.one_of(coordination.READ_ACTIONS)}
+@pytest.mark.parametrize("read_action", coordination.READ_ACTIONS)
+def test_control_a_read_of_another_artifact_is_no_registration(read_action: str) -> None:
+    call = {protocol.ARTIFACT_URL: generated.host(), protocol.ACTION: read_action}
     assert not Bench().registration(protocol.ARTIFACT_DATA, call)
 
 
-def test_control_no_board_named_takes_no_artifact_call_as_registration() -> None:
+@pytest.mark.parametrize("read_action", coordination.READ_ACTIONS)
+def test_control_no_board_named_takes_no_artifact_call_as_registration(read_action: str) -> None:
     bench = Bench()
     bench.board = (None, None)
-    call = {protocol.ARTIFACT_URL: None, protocol.ACTION: generated.one_of(coordination.READ_ACTIONS)}
+    call = {protocol.ARTIFACT_URL: None, protocol.ACTION: read_action}
     assert not bench.registration(protocol.ARTIFACT_DATA, call)
 
 
@@ -476,9 +485,10 @@ def test_must_name_the_file_a_read_reads() -> None:
     assert goal_check.read_target(protocol.READ, {protocol.FILE_PATH: path}) == path
 
 
-def test_must_name_the_path_a_search_reads() -> None:
+@pytest.mark.parametrize("member", [protocol.GLOB, protocol.GREP])
+def test_must_name_the_path_a_search_reads(member: str) -> None:
     path = generated.lowercase_token()
-    tool = generated.one_of((protocol.GLOB, protocol.GREP))
+    tool = member
     assert goal_check.read_target(tool, {protocol.SEARCH_PATH: path}) == path
 
 
@@ -873,18 +883,21 @@ def test_must_hold_every_start_to_the_rule_with_no_rule_time() -> None:
     assert goal_check.started_under_the_rule({session_start.START_AT: moment().isoformat()}, Bench().goals())
 
 
-def test_must_take_a_page_setup_tool_as_setup() -> None:
-    assert goal_check.is_page_setup(generated.one_of(goal_check.PAGE_SETUP_TOOLS), None)
+@pytest.mark.parametrize("page_setup_tool", goal_check.PAGE_SETUP_TOOLS)
+def test_must_take_a_page_setup_tool_as_setup(page_setup_tool: str) -> None:
+    assert goal_check.is_page_setup(page_setup_tool, None)
 
 
-def test_must_take_loading_tools_and_declaring_the_pages_store_as_setup() -> None:
-    tool = generated.one_of((protocol.TOOL_SEARCH, protocol.DECLARE_CAPABILITIES))
+@pytest.mark.parametrize("member", [protocol.TOOL_SEARCH, protocol.DECLARE_CAPABILITIES])
+def test_must_take_loading_tools_and_declaring_the_pages_store_as_setup(member: str) -> None:
+    tool = member
     assert goal_check.is_page_setup(tool, None)
 
 
-def test_must_take_a_parking_lot_setup_command_as_setup() -> None:
+@pytest.mark.parametrize("setup_command", goal_check.SETUP_COMMANDS)
+def test_must_take_a_parking_lot_setup_command_as_setup(setup_command: str) -> None:
     script = os.path.join(generated.lowercase_token(), goal_check.PARKING_LOT_SCRIPT)
-    words = [goal_check.PYTHON, script, generated.one_of(goal_check.SETUP_COMMANDS), generated.session_id()]
+    words = [goal_check.PYTHON, script, setup_command, generated.session_id()]
     command = {protocol.COMMAND: generated.blank().join(words)}
     assert goal_check.is_page_setup(protocol.POWERSHELL, command)
 
@@ -932,11 +945,12 @@ def test_must_deny_work_until_the_page_is_recorded() -> None:
     assert bench.judge(generated.uppercase_token(), {}) == (goal_check.DENY, messages.text(goal_check.NO_PAGE_REASON))
 
 
-def test_must_let_page_setup_run_before_the_page_is_recorded() -> None:
+@pytest.mark.parametrize("page_setup_tool", goal_check.PAGE_SETUP_TOOLS)
+def test_must_let_page_setup_run_before_the_page_is_recorded(page_setup_tool: str) -> None:
     bench = Bench()
     bench.page = None
     read_back(bench)
-    assert bench.judge(generated.one_of(goal_check.PAGE_SETUP_TOOLS), {}) == (goal_check.DEFER, None)
+    assert bench.judge(page_setup_tool, {}) == (goal_check.DEFER, None)
 
 
 def test_control_a_start_before_the_rule_owes_no_page() -> None:

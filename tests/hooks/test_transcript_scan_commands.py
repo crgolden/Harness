@@ -1,5 +1,7 @@
 import os
 
+import pytest
+
 from harness.hooks import transcript_scan as scan
 from harness.shared import claude_code_protocol
 from harness.testing import generated
@@ -38,8 +40,9 @@ def test_must_read_a_format_run_as_an_edit() -> None:
     assert scan.is_editing_command(line(scan.RUFF, scan.FORMAT_WORD, word(), word()))
 
 
-def test_control_a_format_run_that_only_reports_is_no_edit() -> None:
-    command = line(scan.RUFF, scan.FORMAT_WORD, generated.one_of(scan.FORMAT_REPORT_OPTIONS), word())
+@pytest.mark.parametrize("format_report_option", scan.FORMAT_REPORT_OPTIONS)
+def test_control_a_format_run_that_only_reports_is_no_edit(format_report_option: str) -> None:
+    command = line(scan.RUFF, scan.FORMAT_WORD, format_report_option, word())
     assert not scan.is_editing_command(command)
 
 
@@ -65,8 +68,9 @@ def test_control_a_fix_selecting_a_rule_it_only_reports_still_lints() -> None:
     assert not scan.is_editing_command(fix_selecting(rules, word()))
 
 
-def test_control_a_fix_widened_by_a_reporting_option_still_lints() -> None:
-    command = fix_selecting(scan.IMPORT_SORT_RULE, generated.one_of(scan.FIX_REPORT_OPTIONS), word())
+@pytest.mark.parametrize("fix_report_option", scan.FIX_REPORT_OPTIONS)
+def test_control_a_fix_widened_by_a_reporting_option_still_lints(fix_report_option: str) -> None:
+    command = fix_selecting(scan.IMPORT_SORT_RULE, fix_report_option, word())
     assert not scan.is_editing_command(command)
 
 
@@ -86,8 +90,9 @@ def test_must_name_the_path_a_plain_dotnet_build_builds() -> None:
     assert scan.plain_build_target(command) == os.path.abspath(built)
 
 
-def test_control_a_dotnet_build_naming_a_target_is_no_plain_build() -> None:
-    target = generated.one_of(scan.TARGET_OPTIONS) + COLON + word()
+@pytest.mark.parametrize("target_option", scan.TARGET_OPTIONS)
+def test_control_a_dotnet_build_naming_a_target_is_no_plain_build(target_option: str) -> None:
+    target = target_option + COLON + word()
     assert scan.plain_build_target(line(scan.DOTNET, scan.BUILD_WORD, quoted(path()), target)) is None
 
 

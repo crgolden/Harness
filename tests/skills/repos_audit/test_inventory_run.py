@@ -26,8 +26,8 @@ def lan_address() -> str:
     return inventory.HOME_NETWORK_PREFIX + generated.OCTET_JOIN.join((generated.octet(), generated.octet()))
 
 
-def password_line() -> str:
-    name = generated.one_of(inventory.PASSWORD_WORDS)
+def password_line(password_word: str = (inventory.PASSWORD_WORDS)[0]) -> str:
+    name = password_word
     return assigned(name, generated.hex_token(inventory.PASSWORD_LENGTH))
 
 

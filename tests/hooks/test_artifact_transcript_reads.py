@@ -1,5 +1,7 @@
 from typing import NamedTuple
 
+import pytest
+
 from harness.hooks import artifact_check as gate
 from harness.hooks import declaration_fields, master_session, parking_lot_fields
 from harness.shared import claude_code_protocol, messages
@@ -410,11 +412,12 @@ def test_control_no_transcript_reads_no_answered_rows() -> None:
     assert gate.answered_rows(None, Bench().page()) == []
 
 
-def test_must_hand_each_answer_and_its_time_once() -> None:
+@pytest.mark.parametrize("read_action", gate.READ_ACTIONS)
+def test_must_hand_each_answer_and_its_time_once(read_action: str) -> None:
     bench, url = Bench(), page_url()
     first, second = answered(), answered()
     rows = store_rows((question_id(), first), (question_id(), second))
-    bench.write(bench.published(url) + data_call(read(url), rows))
+    bench.write(bench.published(url) + data_call(read(url, read_action=read_action), rows))
     expected = [
         (first[parking_lot_fields.ANSWERED_AT], first[parking_lot_fields.ANSWER]),
         (second[parking_lot_fields.ANSWERED_AT], second[parking_lot_fields.ANSWER]),

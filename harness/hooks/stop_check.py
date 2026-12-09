@@ -389,6 +389,8 @@ BLOCKER_SIGNAL = "allow:blocker-token"
 QUESTION_SIGNAL = "allow:question-mark"
 NO_TEXT_SIGNAL = "allow:no-assistant-text"
 GRANT_SIGNAL = "allow:operator-grant"
+QUEUED_INPUT_SIGNAL = "allow:operator-input-queued"
+OPERATOR_ENDINGS = (GRANT_SIGNAL, QUEUED_INPUT_SIGNAL)
 WORK_COMPLETE_SIGNAL = "allow:work-complete"
 QUEUED_GATE_SIGNAL = "allow:queued-for-gate"
 QUEUED_PEER_SIGNAL = "allow:queued-on-peer-wait"
@@ -4348,7 +4350,7 @@ def registration_hold(
     board: coordination.Board | Adapters,
 ) -> tuple[str | None, str | None]:
     clear = (None, None)
-    if signal in (GRANT_SIGNAL, NO_TEXT_SIGNAL) or signal in MESSENGER_SIGNALS or refused_signal(signal):
+    if signal in (*OPERATOR_ENDINGS, NO_TEXT_SIGNAL) or signal in MESSENGER_SIGNALS or refused_signal(signal):
         return clear
     board = built(board, coordination.process_board)
     if not coordination.in_force(board):
@@ -6354,7 +6356,7 @@ def session_obligation_vetoes(
         undeclared=False,
         idle_audits=[],
     )
-    owed_stop = bool(signal) and signal not in (GRANT_SIGNAL, NO_TEXT_SIGNAL) and signal not in MESSENGER_SIGNALS
+    owed_stop = bool(signal) and signal not in (*OPERATOR_ENDINGS, NO_TEXT_SIGNAL) and signal not in MESSENGER_SIGNALS
     if (
         require_parked
         and owed_stop
@@ -6709,10 +6711,8 @@ class Decision:
 
 ALLOW_SIGNALS: tuple[tuple[str | None, Callable[[Any, Allows], Any]], ...] = (
     (NO_TEXT_SIGNAL, lambda v, a: not v.facts[ASSISTANT_TEXT]),
-    (
-        GRANT_SIGNAL,
-        lambda v, a: a.operator_granted_stop(v.facts[LAST_USER_TEXT]) or a.operator_input_queued(v.transcript_path),
-    ),
+    (GRANT_SIGNAL, lambda v, a: a.operator_granted_stop(v.facts[LAST_USER_TEXT])),
+    (QUEUED_INPUT_SIGNAL, lambda v, a: a.operator_input_queued(v.transcript_path)),
     (None, lambda v, a: a.continuing_is_impossible(v.facts[ASSISTANT_TEXT])),
     (WORK_COMPLETE_SIGNAL, lambda v, a: a.work_is_complete(v.facts[ASSISTANT_TEXT], v.facts[TOOL_CALLS])),
     (
@@ -7417,7 +7417,7 @@ def verdict_actions_owed(session_id: str, *, adapters: Adapters) -> list[str]:
 def landing_owed(signal: str | None, goal_ask: bool) -> bool:
     return (
         bool(signal)
-        and signal not in (GRANT_SIGNAL, NO_TEXT_SIGNAL)
+        and signal not in (*OPERATOR_ENDINGS, NO_TEXT_SIGNAL)
         and not cast(str, signal).startswith(REFUSAL_PREFIX)
         and not goal_ask
     )
@@ -7487,7 +7487,7 @@ def parked_commit_problems(v: types.SimpleNamespace, commits: ParkedCommits | No
 
 
 def hands_off(signal: str | None) -> bool:
-    return signal is not None and signal != GRANT_SIGNAL and not signal.startswith(REFUSAL_PREFIX)
+    return signal is not None and signal not in OPERATOR_ENDINGS and not signal.startswith(REFUSAL_PREFIX)
 
 
 def open_gate_turn(v: types.SimpleNamespace) -> str | None:
@@ -7503,7 +7503,7 @@ def open_gate_turn(v: types.SimpleNamespace) -> str | None:
 
 
 def unreported_handover(v: types.SimpleNamespace) -> dict[str, Any] | None:
-    if v.claimed == GRANT_SIGNAL or v.goal_ask:
+    if v.claimed in OPERATOR_ENDINGS or v.goal_ask:
         return None
     handovers = v.decision.handovers or v.adapters
     return owed_handover(
@@ -7564,7 +7564,7 @@ def question_state(v: types.SimpleNamespace) -> dict[str, Any]:
 
 
 def carves_out(signal: str | None) -> bool:
-    return signal in (NO_TEXT_SIGNAL, GRANT_SIGNAL) or (signal is not None and signal.startswith(REFUSAL_PREFIX))
+    return signal in (NO_TEXT_SIGNAL, *OPERATOR_ENDINGS) or (signal is not None and signal.startswith(REFUSAL_PREFIX))
 
 
 def owes_no_peer_reply(carved_out: bool, goal_ask: bool, signal: str | None) -> bool:
@@ -8731,7 +8731,7 @@ def promise_beside_wait(text: str | None) -> str | None:
 
 def vetoed(decided: Verdict, text: str | None, token_answer: bool, report: Callable[[], str | None]) -> Verdict:
     signal, reason = decided
-    ending = bool(signal and signal.startswith(ALLOW_PREFIX) and signal != GRANT_SIGNAL)
+    ending = bool(signal and signal.startswith(ALLOW_PREFIX) and signal not in OPERATOR_ENDINGS)
     if token_answer and ending:
         return ANSWER_TOKEN_SIGNAL, refused(ANSWER_TOKEN_REASON)
     promise = promise_beside_wait(text) if ending else None

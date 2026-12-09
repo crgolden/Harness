@@ -235,15 +235,17 @@ def test_control_with_no_profile_the_checkout_is_spelled_by_its_own_path_alone()
     assert set(gate.checkout_spellings(checkout, {})) == {full, full.replace(os.sep, SLASH)}
 
 
-def test_must_find_a_copy_whose_last_word_lands_in_the_checkout() -> None:
+@pytest.mark.parametrize("copy_verb", gate.COPY_VERBS)
+def test_must_find_a_copy_whose_last_word_lands_in_the_checkout(copy_verb: str) -> None:
     checkout = folder(word())
-    statement = line(generated.one_of(gate.COPY_VERBS), word(), os.path.join(checkout, word()))
+    statement = line(copy_verb, word(), os.path.join(checkout, word()))
     assert gate.statement_writes(statement, spelling(checkout), python=False)
 
 
-def test_control_a_copy_naming_nothing_writes_nothing() -> None:
+@pytest.mark.parametrize("copy_verb", gate.COPY_VERBS)
+def test_control_a_copy_naming_nothing_writes_nothing(copy_verb: str) -> None:
     checkout = folder(word())
-    assert not gate.statement_writes(generated.one_of(gate.COPY_VERBS), spelling(checkout), python=False)
+    assert not gate.statement_writes(copy_verb, spelling(checkout), python=False)
 
 
 def spelling(path: str) -> list[str]:
@@ -363,15 +365,18 @@ def test_control_a_string_replace_on_text_read_from_a_checkout_path_writes_nothi
     assert gate.writing_statement(text, spelling(checkout), python=True) is None
 
 
-def test_must_block_a_shell_write_word_outside_quotes_naming_a_checkout_path() -> None:
+@pytest.mark.parametrize("file_write_command", gate.FILE_WRITE_COMMANDS)
+def test_must_block_a_shell_write_word_outside_quotes_naming_a_checkout_path(file_write_command: str) -> None:
     checkout = folder(word())
     first, second = quoted_path(checkout_file(checkout)), quoted_path(checkout_file(checkout))
-    assert gate.writing_statement(line(generated.one_of(gate.FILE_WRITE_COMMANDS), first, second), spelling(checkout))
+    assert gate.writing_statement(line(file_write_command, first, second), spelling(checkout))
 
 
-def test_control_a_write_word_inside_a_quoted_argument_is_data() -> None:
+@pytest.mark.parametrize("file_write_command", gate.FILE_WRITE_COMMANDS)
+@pytest.mark.parametrize("python_program", gate.PYTHON_PROGRAMS)
+def test_control_a_write_word_inside_a_quoted_argument_is_data(file_write_command: str, python_program: str) -> None:
     checkout = folder(word())
     script = quoted_path(os.path.join(checkout, generated.file_name(workspace_names.PYTHON_SUFFIX)))
-    data = quoted_path(line(generated.one_of(gate.FILE_WRITE_COMMANDS), word()))
-    command = line(generated.one_of(gate.PYTHON_PROGRAMS), script, word(), data)
+    data = quoted_path(line(file_write_command, word()))
+    command = line(python_program, script, word(), data)
     assert gate.writing_statement(command, spelling(checkout)) is None

@@ -259,6 +259,7 @@ Stopping is the exception and takes one of these signals:
 | Signal | Meaning | Forgeable by the agent? |
 |---|---|---|
 | An operator grant | The user's own last message released the agent | **No**: read from a record the agent does not write, and never from a peer's message or a task notification |
+| Queued operator input (`allow:operator-input-queued`) | The operator queued input the running turn has not taken, so ending the turn delivers it; it claims no grant | **No**: read from Claude Code's queue records, never from a peer's message or a task notification |
 | A question to the user | A closing line ends in `?`, and that line does not announce the agent's next step (nor is a bare tag under an announcement) | Yes |
 | A blocker or refusal | A line beginning `NEEDED:` naming a thing, or a line beginning `REFUSING:` | Yes, but only on purpose |
 | The work is finished | The original ask is complete, with proof stated and tool calls in the turn | Yes; the tool-call floor raises the price of the forgery, it does not remove it |
@@ -586,7 +587,7 @@ marks the record delivered (`gate_handover.mark_delivered`), and so does the hea
 - **A session no handover names reads nothing.** The record is read first, and a record from another session, or a
   delivered one, ends the check.
 - **Only a `SendMessage` to the head satisfies it**; a message to any other session reports nothing to the head.
-- **`allow:operator-grant` is carved out**, like the other vetoes.
+- **`allow:operator-grant` and `allow:operator-input-queued` are carved out**, like the other vetoes.
 - **A missing handover file is no handover**; an unreadable one is recorded and the stop proceeds, since a backstop
   that crashed a stop would cost more than the blocked peer it protects.
 

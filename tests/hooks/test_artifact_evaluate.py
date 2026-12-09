@@ -1,5 +1,7 @@
 import os
 
+import pytest
+
 from harness.hooks import artifact_check as gate
 from harness.hooks import master_session, parking_lot_fields
 from harness.shared import claude_code_protocol, messages
@@ -60,12 +62,11 @@ def test_control_another_tool_defers() -> None:
     )
 
 
-def test_must_deny_a_file_tool_edit_of_a_pages_state() -> None:
+@pytest.mark.parametrize("file_tool", gate.FILE_TOOLS)
+def test_must_deny_a_file_tool_edit_of_a_pages_state(file_tool: str) -> None:
     bench = Bench()
     path = os.path.join(bench.session_dir(bench.session), parking_lot_fields.STATE_FILE)
-    assert judge(bench, generated.one_of(gate.FILE_TOOLS), {claude_code_protocol.FILE_PATH: path}) == denied(
-        gate.STATE_FILE_EDIT
-    )
+    assert judge(bench, file_tool, {claude_code_protocol.FILE_PATH: path}) == denied(gate.STATE_FILE_EDIT)
 
 
 def test_must_deny_publishing_a_changed_page() -> None:

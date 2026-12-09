@@ -1,6 +1,8 @@
 import ast
 import os
 
+import pytest
+
 from harness.shared import pytest_args, session_home, text_lines, workspace_names
 from harness.skills.repos_audit import common, findings_ledger, inventory
 from harness.testing import generated
@@ -29,8 +31,8 @@ def python_definition(name: str) -> str:
     return ast.unparse(ast.fix_missing_locations(ast.Module(body=[function]))).splitlines()[0]
 
 
-def ui_file() -> str:
-    return generated.file_name(generated.one_of(inventory.UI_EXTENSIONS))
+def ui_file(ui_extension: str = (inventory.UI_EXTENSIONS)[0]) -> str:
+    return generated.file_name(ui_extension)
 
 
 def github(owner: str, name: str) -> str:
@@ -97,8 +99,9 @@ def test_must_report_a_missing_required_doc_at_the_root() -> None:
     assert (common.MISSING_DOC, inventory.TESTING_DOC) in keys(found)
 
 
-def test_must_require_design_md_naming_the_ui_evidence_when_a_repo_renders_a_ui() -> None:
-    page = generated.lowercase_token() + SLASH + ui_file()
+@pytest.mark.parametrize("ui_extension", inventory.UI_EXTENSIONS)
+def test_must_require_design_md_naming_the_ui_evidence_when_a_repo_renders_a_ui(ui_extension: str) -> None:
+    page = generated.lowercase_token() + SLASH + ui_file(ui_extension=ui_extension)
     found = judged({**required(), page: generated.text()})
     evidence = inventory.UI_EVIDENCE.format(files=page)
     expected = inventory.REQUIRED_AT_ROOT.format(name=inventory.UI_DOC) + evidence
@@ -135,9 +138,10 @@ def test_must_name_every_topic_no_heading_covers() -> None:
     assert found.rows[(inventory.README_TOPIC, workspace_names.README_MD)][findings_ledger.DETAIL_COLUMN] == expected
 
 
-def test_a_topic_covered_by_its_own_command_under_another_heading_is_covered() -> None:
+@pytest.mark.parametrize("run_command", inventory.RUN_COMMANDS)
+def test_a_topic_covered_by_its_own_command_under_another_heading_is_covered(run_command: str) -> None:
     commands = [HEADING + topic for topic in inventory.README_TOPICS if topic != inventory.RUN_LOCALLY]
-    run = generated.one_of(inventory.RUN_COMMANDS)
+    run = run_command
     text = text_lines.LINE_END.join([*commands, HEADING + generated.lowercase_token(), FENCE, run, FENCE])
     assert inventory.readme_missing_topics(text) == []
 

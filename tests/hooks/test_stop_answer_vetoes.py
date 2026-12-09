@@ -1,7 +1,8 @@
+import pytest
+
 from harness.hooks import stop_check as gate
 from harness.hooks import stop_tokens
 from harness.shared import text_lines
-from harness.testing import generated
 from tests.words import line, phrase, word
 
 
@@ -38,8 +39,9 @@ def test_control_a_refused_stop_beside_an_answer_keeps_its_refusal() -> None:
     assert gate.vetoed(decided, phrase(), True, Report()) == decided
 
 
-def test_must_refuse_a_wait_that_promises_more_work() -> None:
-    promise = generated.one_of(gate.FUTURE_WORK_PHRASES)
+@pytest.mark.parametrize("future_work_phrase", gate.FUTURE_WORK_PHRASES)
+def test_must_refuse_a_wait_that_promises_more_work(future_work_phrase: str) -> None:
+    promise = future_work_phrase
     text = text_lines.LINE_END.join((line(promise, phrase()), token_line(stop_tokens.WAITING)))
     found = gate.vetoed((gate.OWN_GATE_SIGNAL, word()), text, False, Report())
     assert found == (gate.WAIT_PROMISE_SIGNAL, gate.refused(gate.WAIT_PROMISE_REASON, promise=promise))
@@ -62,23 +64,25 @@ def test_control_a_hand_off_with_its_report_published_stands() -> None:
     assert gate.vetoed(decided, phrase(), False, Report()) == decided
 
 
-def test_must_read_a_promise_beside_a_queued_line() -> None:
-    promise = generated.one_of(gate.FUTURE_WORK_PHRASES)
+@pytest.mark.parametrize("future_work_phrase", gate.FUTURE_WORK_PHRASES)
+def test_must_read_a_promise_beside_a_queued_line(future_work_phrase: str) -> None:
+    promise = future_work_phrase
     text = text_lines.LINE_END.join((line(promise, phrase()), token_line(stop_tokens.QUEUED)))
     assert gate.promise_beside_wait(text) == promise
 
 
-def test_control_a_promise_that_waits_first_is_no_promise() -> None:
-    waits = generated.one_of(gate.WAITS_FIRST_WORDS)
-    promise = generated.one_of(gate.FUTURE_WORK_PHRASES)
+@pytest.mark.parametrize("waits_first_word", gate.WAITS_FIRST_WORDS)
+@pytest.mark.parametrize("future_work_phrase", gate.FUTURE_WORK_PHRASES)
+def test_control_a_promise_that_waits_first_is_no_promise(waits_first_word: str, future_work_phrase: str) -> None:
+    waits = waits_first_word
+    promise = future_work_phrase
     text = text_lines.LINE_END.join((line(waits, word(), promise, phrase()), token_line(stop_tokens.QUEUED)))
     assert gate.promise_beside_wait(text) is None
 
 
-def test_control_a_promise_with_no_wait_line_is_left_to_the_other_checks() -> None:
-    text = text_lines.LINE_END.join(
-        (line(generated.one_of(gate.FUTURE_WORK_PHRASES), phrase()), token_line(stop_tokens.NEEDED))
-    )
+@pytest.mark.parametrize("future_work_phrase", gate.FUTURE_WORK_PHRASES)
+def test_control_a_promise_with_no_wait_line_is_left_to_the_other_checks(future_work_phrase: str) -> None:
+    text = text_lines.LINE_END.join((line(future_work_phrase, phrase()), token_line(stop_tokens.NEEDED)))
     assert gate.promise_beside_wait(text) is None
 
 
@@ -86,8 +90,9 @@ def test_control_a_wait_with_no_promise_is_none() -> None:
     assert gate.promise_beside_wait(text_lines.LINE_END.join((phrase(), token_line(stop_tokens.WAITING)))) is None
 
 
-def test_must_read_the_first_promise_of_a_later_sentence() -> None:
-    promise = generated.one_of(gate.FUTURE_WORK_PHRASES)
+@pytest.mark.parametrize("future_work_phrase", gate.FUTURE_WORK_PHRASES)
+def test_must_read_the_first_promise_of_a_later_sentence(future_work_phrase: str) -> None:
+    promise = future_work_phrase
     text = text_lines.LINE_END.join(
         (phrase() + gate.SENTENCE_MARKS[0], line(promise, phrase()), token_line(stop_tokens.WAITING))
     )

@@ -1,5 +1,6 @@
+import pytest
+
 from harness.hooks import gate_cadence_check as gate
-from harness.testing import generated
 from tests.words import word
 
 SPACE = " "
@@ -18,8 +19,9 @@ def test_must_read_a_bare_explicit_no_as_declining() -> None:
     assert gate.refuses(opening(0)) is True
 
 
-def test_must_read_any_declining_opening_followed_by_words_as_declining() -> None:
-    chosen = SPACE.join(generated.one_of(gate.DECLINING_OPENINGS))
+@pytest.mark.parametrize("declining_opening", gate.DECLINING_OPENINGS)
+def test_must_read_any_declining_opening_followed_by_words_as_declining(declining_opening: tuple[str, ...]) -> None:
+    chosen = SPACE.join(declining_opening)
     assert gate.refuses(SPACE.join([chosen, word(), word()])) is True
 
 

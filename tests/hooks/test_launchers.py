@@ -1,6 +1,8 @@
 import json
 from typing import Any
 
+import pytest
+
 from harness import launch_dispatcher, launch_session_start, launch_stop
 from harness.hooks import invoke_hook_dispatcher, session_start
 from harness.shared import claude_code_protocol as protocol
@@ -54,8 +56,9 @@ def test_must_cut_the_failure_named_in_the_denial_at_its_width() -> None:
     assert (said[: launch_dispatcher.ERROR_WIDTH] in reason, said in reason) == (True, False)
 
 
-def test_control_a_reply_tool_is_never_denied() -> None:
-    tool = generated.one_of(launch_dispatcher.REPLY_TOOLS)
+@pytest.mark.parametrize("reply_tool", launch_dispatcher.REPLY_TOOLS)
+def test_control_a_reply_tool_is_never_denied(reply_tool: str) -> None:
+    tool = reply_tool
     sent = payload(protocol.PRE_TOOL_USE, tool)
     assert launch_dispatcher.failure_response(sent, Planted(), folder(word())) is None
 
