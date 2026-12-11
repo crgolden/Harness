@@ -7,6 +7,7 @@ from harness.hooks import declaration_fields, operator_words, stop_bugged, stop_
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol as protocol
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, bound, fake_adapters
 from tests.hooks.stop_bench import FakeCadence, Raising, Recorder
 from tests.words import folder, line, word
@@ -72,7 +73,7 @@ def bugged_line() -> str:
 
 def uncovered_reason(repo: str, relative: str, path: str) -> str:
     files = repo + work_product_closure.SLASH + relative
-    return work_product_closure.UNCOVERED_REASON.format(count=1, files=files, path=path)
+    return work_product_closure.UNCOVERED_REASON.format(count=len([files]), files=files, path=path)
 
 
 def test_must_build_the_live_bundle_from_the_operator_records_reader() -> None:
@@ -173,7 +174,7 @@ def test_must_record_a_declaration_read_that_raised_and_find_no_uncovered_edit()
     bench, raising = Bench(), Raising()
     bugged = dataclasses.replace(bench.bugged, read_declaration=raising)
     found = gate.uncovered_edit_problem(bench.transcript, None, bugged=bugged)
-    assert (found, str(bench.errors[0])) == (None, raising.message)
+    assert (found, str(picks.first(bench.errors))) == (None, raising.message)
 
 
 def test_must_digest_the_declaration_bytes() -> None:
@@ -191,7 +192,7 @@ def test_control_no_cadence_hook_has_no_declaration_digest() -> None:
 def test_must_record_a_missing_declaration_and_have_no_digest() -> None:
     bench = Bench()
     digest = bench.digest()
-    assert (digest, str(bench.errors[0])) == (stop_bugged.NO_DECLARATION_DIGEST, bench.cadence.declaration)
+    assert (digest, str(picks.first(bench.errors))) == (stop_bugged.NO_DECLARATION_DIGEST, bench.cadence.declaration)
 
 
 def test_must_read_no_session_state_for_a_stop_with_no_bugged_line() -> None:

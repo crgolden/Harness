@@ -7,6 +7,7 @@ from harness.hooks import session_quarantine as quarantine
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import plain_words, session_home
 from harness.testing import generated
+from tests import picks
 from tests.fakes import CRLF, FakeFiles, RefusingFolders
 
 type Record = dict[str, Any]
@@ -187,7 +188,7 @@ def test_must_still_eject_and_record_the_error_when_the_record_cannot_be_written
 def test_must_read_an_unparsable_record_as_unreadable_and_record_the_error() -> None:
     bench = Bench()
     bench.files.write_text(quarantine.record_path(bench.session, bench.root), generated.text())
-    assert (bench.quarantined(), len(bench.errors)) == (quarantine.UNREADABLE_RECORD, 1)
+    assert (bench.quarantined(), bench.errors) == (quarantine.UNREADABLE_RECORD, [picks.first(bench.errors)])
 
 
 def test_must_read_a_record_holding_no_object_as_unreadable() -> None:

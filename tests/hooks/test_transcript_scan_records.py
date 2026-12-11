@@ -256,6 +256,30 @@ def test_must_count_an_edit_of_a_file_that_is_not_markdown() -> None:
     assert scanned(edit)[scan.EDITS] == [[moment, path]]
 
 
+def test_must_keep_only_the_newest_edit_of_a_file() -> None:
+    earlier, path = generated.number(), folder(word(), word())
+    later = earlier + generated.number()
+    first = call_line(earlier, call_block(protocol.EDIT, word(), {protocol.FILE_PATH: path}))
+    second = call_line(later, call_block(protocol.EDIT, word(), {protocol.FILE_PATH: path}))
+    assert scanned(first, second)[scan.EDITS] == [[later, path]]
+
+
+def test_control_edits_of_two_files_are_both_kept() -> None:
+    moment, path, other = generated.number(), folder(word(), word()), folder(word(), word())
+    first = call_line(moment, call_block(protocol.EDIT, word(), {protocol.FILE_PATH: path}))
+    second = call_line(moment, call_block(protocol.EDIT, word(), {protocol.FILE_PATH: other}))
+    assert scanned(first, second)[scan.EDITS] == [[moment, path], [moment, other]]
+
+
+def test_must_drop_a_call_and_its_result_naming_the_judge_that_dropped_it() -> None:
+    call, task, output, judge = word(), word(), output_path(), generated.hex_token()
+    launch = call_line(generated.number(), call_block(protocol.POWERSHELL, call, {protocol.COMMAND: word()}))
+    own = result_line(result_block(call, background_text(task, output), False), {protocol.BACKGROUND_TASK_ID: task})
+    found = scanned(launch, own)
+    scan.drop_calls(found, [call], judge)
+    assert (call in found[scan.GATES], call in found[scan.RESULTS], found[scan.PRUNED_UNDER]) == (False, False, judge)
+
+
 def test_must_count_a_notebook_edit_by_its_notebook_path() -> None:
     moment, path = generated.number(), folder(word(), word())
     edit = call_line(moment, call_block(protocol.NOTEBOOK_EDIT, word(), {protocol.NOTEBOOK_PATH: path}))

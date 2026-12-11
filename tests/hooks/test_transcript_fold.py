@@ -10,6 +10,7 @@ from typing import Any
 from harness.hooks import transcript_fold, transcript_index
 from harness.shared import claude_code_protocol, session_home, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, RefusingFolders
 from tests.words import folder, word
 
@@ -21,12 +22,12 @@ FILLER = generated.count()
 class StampedFiles(FakeFiles):
     def __init__(self) -> None:
         super().__init__()
-        self.moments = 0
+        self.replaced: list[str] = []
 
     def replace(self, source: str, target: str) -> None:
         super().replace(source, target)
-        self.moments += 1
-        self.stamps[os.path.normpath(target)] = float(self.moments)
+        self.replaced.append(target)
+        self.stamps[os.path.normpath(target)] = float(len(self.replaced))
 
 
 def folds(files: FakeFiles, chunk_bytes: int = transcript_index.CHUNK_BYTES) -> transcript_fold.Folds:
@@ -144,7 +145,7 @@ def test_control_a_rewritten_transcript_is_folded_again_from_its_first_line() ->
     files, root, digest, kind = FakeFiles(), folder(word()), word(), word()
     path = written(files, mixed(words(FILLER)))
     counted(folds(files), path, root, digest, kind)
-    rewritten = mixed(words(1))
+    rewritten = mixed([word()])
     files.write_text(path, text_of(rewritten))
     assert len(counted(folds(files), path, root, digest, kind).lines) == len(rewritten)
 
@@ -191,7 +192,7 @@ def test_control_an_unreadable_saved_state_is_folded_again_from_the_first_line()
 def test_control_a_saved_state_of_another_reader_is_folded_again_from_the_first_line() -> None:
     files, root, digest, kind, records = FakeFiles(), folder(word()), word(), word(), mixed(words(FILLER))
     path = written(files, records)
-    saved = {transcript_fold.DIGEST: word(), transcript_fold.OFFSET: 0, transcript_fold.STATE: []}
+    saved = {transcript_fold.DIGEST: word(), transcript_fold.OFFSET: text_lines.FILE_START, transcript_fold.STATE: []}
     files.write_bytes(transcript_fold.state_file(root, path, kind, digest), zlib.compress(json.dumps(saved).encode()))
     assert len(counted(folds(files), path, root, digest, kind).lines) == len(records)
 
@@ -222,7 +223,7 @@ def test_control_a_missing_transcript_folds_to_the_initial_state() -> None:
 
 def states_kept(files: StampedFiles, digests: list[str]) -> list[bool]:
     root, kind = folder(word()), word()
-    path = written(files, mixed(words(1)))
+    path = written(files, mixed([word()]))
     for digest in digests:
         counted(folds(files), path, root, digest, kind)
     return [files.exists(transcript_fold.state_file(root, path, kind, digest)) for digest in digests]
@@ -235,8 +236,9 @@ def test_must_keep_only_the_newest_reader_versions_states() -> None:
 
 def test_must_name_the_stale_versions_past_the_newest_kept() -> None:
     stem = word() + transcript_fold.VERSION_JOIN
-    names = version_names(stem, transcript_fold.KEPT_READER_VERSIONS + 1)
-    assert transcript_fold.stale_versions(stamped(names), stem) == [names[0]]
+    stale = version_names(stem, generated.count())
+    names = [*stale, *version_names(stem, transcript_fold.KEPT_READER_VERSIONS)]
+    assert transcript_fold.stale_versions(stamped(names), stem) == list(reversed(stale))
 
 
 def test_control_another_kind_or_suffix_is_never_a_stale_version() -> None:
@@ -249,7 +251,7 @@ def test_must_read_the_first_matching_record_from_the_head() -> None:
     files, values = FakeFiles(), words(FILLER)
     path = written(files, mixed(values))
     found = transcript_fold.first_record(path, word(), (NEEDLE,), has_key, word(), folder(word()), folds=folds(files))
-    assert found == marked(values[0])
+    assert found == marked(picks.first(values))
 
 
 def has_key(record: dict[str, Any]) -> bool:
@@ -305,7 +307,7 @@ def test_must_read_the_first_record_carrying_a_timestamp() -> None:
 def test_must_take_the_first_stamp_without_reading_past_its_record() -> None:
     files, stamped = FakeFiles(), {claude_code_protocol.TIMESTAMP: word()}
     path = transcript()
-    undecodable = bytes([generated.number(0x80, 0xFF)]) + word().encode()
+    undecodable = bytes([generated.non_ascii_byte()]) + word().encode()
     files.write_bytes(
         path, (json.dumps(stamped) + text_lines.LINE_END).encode() + undecodable + text_lines.LINE_END.encode()
     )
@@ -367,8 +369,9 @@ def boundary_lines(files: FakeFiles, path: str, max_bytes: int | None, include_p
 def test_must_start_a_capped_read_at_the_first_whole_line_inside_the_cap() -> None:
     files, records = FakeFiles(), mixed(words(FILLER))
     path = written(files, records)
-    last = (json.dumps(records[-1]) + text_lines.LINE_END).encode()
-    assert boundary_lines(files, path, len(last) + 1, False) == [last]
+    *_, previous, final = [(json.dumps(record) + text_lines.LINE_END).encode() for record in records]
+    cap = len(final) + generated.positive_below(len(previous))
+    assert boundary_lines(files, path, cap, False) == [final]
 
 
 def test_control_an_unended_last_line_is_kept_only_when_asked() -> None:

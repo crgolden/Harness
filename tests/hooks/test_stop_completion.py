@@ -3,6 +3,7 @@ from typing import Any
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol
 from harness.testing import generated
+from tests import picks
 from tests.fakes import bound, fake_adapters
 from tests.hooks.stop_bench import FakeCadence, Raising, Recorder
 from tests.words import folder, line, word
@@ -84,7 +85,7 @@ def test_must_hand_the_declaration_check_the_cadence_transcript_and_named_worksp
 def test_must_judge_the_workspace_root_when_none_is_named() -> None:
     bench = Bench()
     bench.problem()
-    assert bench.declared.args[-1] == bench.root.answer
+    assert picks.last(bench.declared.args) == bench.root.answer
 
 
 def test_must_lead_the_closure_problem_with_its_mark() -> None:
@@ -114,4 +115,4 @@ def test_must_record_a_check_that_raised_and_owe_nothing() -> None:
     bench, raising = Bench(), Raising()
     bench.closure = raising
     found = bench.problem()
-    assert (found, str(bench.errors[0])) == (None, raising.message)
+    assert (found, str(picks.first(bench.errors))) == (None, raising.message)

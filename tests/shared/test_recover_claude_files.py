@@ -1,17 +1,17 @@
 import json
 import os
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 
-from harness.shared import claude_code_protocol, cli_paths, text_lines, workspace_names
+from harness.shared import claude_code_protocol, cli_paths, exit_codes, text_lines, workspace_names
 from harness.shared import recover_claude_files as recovery
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 from tests.words import drive
 
-DRIVE_LETTER = 1
 TAB = "\t"
 
 
@@ -26,7 +26,9 @@ def source_path() -> str:
 
 
 def numbered(lines: list[str]) -> str:
-    return "\n".join(generated.blank() + str(number) + TAB + line for number, line in enumerate(lines, 1))
+    return "\n".join(
+        generated.blank() + str(number) + TAB + line for number, line in enumerate(lines, text_lines.FIRST_LINE)
+    )
 
 
 def tool_use(path: str, use_id: str | None = None, **params: str) -> dict[str, Any]:
@@ -127,8 +129,8 @@ def test_must_not_keep_a_capture_of_the_minimum_length() -> None:
     assert harvested(wrote(source_path(), generated.lowercase_token(recovery.MIN_CAPTURE))) == {}
 
 
-def test_control_a_capture_one_past_the_minimum_is_kept() -> None:
-    path, content = source_path(), generated.lowercase_token(recovery.MIN_CAPTURE + 1)
+def test_control_a_capture_past_the_minimum_is_kept() -> None:
+    path, content = source_path(), generated.lowercase_token(generated.above(recovery.MIN_CAPTURE))
     assert harvested(wrote(path, content)) == {path: content}
 
 
@@ -160,13 +162,13 @@ def test_must_stop_walking_a_record_nested_past_the_depth_limit() -> None:
 def test_control_a_record_nested_within_the_depth_limit_is_walked() -> None:
     path, content = source_path(), generated.text()
     found: dict[str, str] = {}
-    recovery.harvest(nested(wrote(path, content), generated.number(1, recovery.MAX_DEPTH)), {}, found)
+    recovery.harvest(nested(wrote(path, content), generated.positive_below(recovery.MAX_DEPTH)), {}, found)
     assert found == {path: content}
 
 
 def test_must_drop_the_drive_colon_and_parent_segments_when_flattening() -> None:
     drive, folder, name = (
-        generated.uppercase_token(DRIVE_LETTER),
+        generated.upper_letter(),
         generated.lowercase_token(),
         generated.file_name(workspace_names.MARKDOWN_SUFFIX),
     )
@@ -180,14 +182,14 @@ def test_must_name_the_fallback_file_for_a_path_of_no_segments() -> None:
 
 def test_must_read_every_transcript_and_skip_lines_that_are_not_records() -> None:
     home, path, content = Home(), source_path(), generated.text()
-    home.transcript(wrote(path, content))
-    assert recovery.build_index(home.projects, home.files) == ({path: content}, 1)
+    transcripts = [home.transcript(wrote(path, content))]
+    assert recovery.build_index(home.projects, home.files) == ({path: content}, len(transcripts))
 
 
 def test_must_skip_a_line_that_opens_like_a_record_but_does_not_parse() -> None:
     home = Home()
-    home.transcript(extra=recovery.RECORD_OPENING + generated.text())
-    assert recovery.build_index(home.projects, home.files) == ({}, 1)
+    transcripts = [home.transcript(extra=recovery.RECORD_OPENING + generated.text())]
+    assert recovery.build_index(home.projects, home.files) == ({}, len(transcripts))
 
 
 def test_must_count_only_transcript_files() -> None:
@@ -195,41 +197,43 @@ def test_must_count_only_transcript_files() -> None:
     home.files.write_text(
         os.path.join(home.projects, generated.file_name(workspace_names.MARKDOWN_SUFFIX)), generated.text()
     )
-    assert recovery.build_index(home.projects, home.files) == ({}, 0)
+    transcripts: list[str] = []
+    assert recovery.build_index(home.projects, home.files) == ({}, len(transcripts))
 
 
 def test_must_read_no_transcript_under_a_root_that_is_no_folder() -> None:
-    home = Home()
-    assert recovery.build_index(home.projects, home.files) == ({}, 0)
+    home, transcripts = Home(), list[str]()
+    assert recovery.build_index(home.projects, home.files) == ({}, len(transcripts))
 
 
 def test_must_name_the_oldest_time_and_its_age() -> None:
     oldest = datetime.fromtimestamp(generated.number(), tz=UTC)
-    days, hours = generated.number(), generated.number(0, timedelta(days=1) // timedelta(hours=1))
+    days, hours = generated.number(), generated.natural_below(recovery.DAY // recovery.HOUR)
     expected = recovery.AGE.format(oldest=oldest, days=days, hours=hours)
-    assert recovery.describe_age(oldest, oldest + timedelta(days=days, hours=hours)) == expected
+    assert recovery.describe_age(oldest, oldest + days * recovery.DAY + hours * recovery.HOUR) == expected
 
 
 def test_must_list_each_recoverable_path_with_its_size() -> None:
     home, path, content = Home(), source_path(), generated.text()
     home.transcript(wrote(path, content))
-    code, paragraphs = home.run(recovery.PROJECTS_OPTION, home.projects, recovery.LIST_OPTION)
-    assert (code, paragraphs[1:]) == (
-        0,
-        [recovery.LISTED.format(size=len(content), path=path), recovery.LIST_COUNT.format(count=1)],
+    listed = [path]
+    code, (_, *paragraphs) = home.run(recovery.PROJECTS_OPTION, home.projects, recovery.LIST_OPTION)
+    assert (code, paragraphs) == (
+        exit_codes.SUCCEEDED,
+        [recovery.LISTED.format(size=len(content), path=path), recovery.LIST_COUNT.format(count=len(listed))],
     )
 
 
 def test_must_list_only_paths_holding_the_filter() -> None:
     home, kept, content = Home(), source_path(), generated.text()
     writes = (wrote(kept, content), wrote(source_path(), generated.text()))
-    home.transcript(*writes)
+    transcripts, listed = [home.transcript(*writes)], [kept]
     wanted = os.path.basename(kept).upper()
     _, lines = home.run(recovery.LIST_OPTION, recovery.FILTER_OPTION, wanted)
     assert lines == [
-        recovery.SCANNED.format(count=1, paths=len(writes)),
+        recovery.SCANNED.format(count=len(transcripts), paths=len(writes)),
         recovery.LISTED.format(size=len(content), path=kept),
-        recovery.LIST_COUNT.format(count=1) + recovery.LIST_MATCHING.format(wanted=wanted),
+        recovery.LIST_COUNT.format(count=len(listed)) + recovery.LIST_MATCHING.format(wanted=wanted),
     ]
 
 
@@ -238,7 +242,7 @@ def test_must_write_each_matching_file_under_out_as_its_text() -> None:
     home.transcript(wrote(path, content))
     out = home.out()
     code, _ = home.run(recovery.RECOVER_OPTION, os.path.basename(path), recovery.OUT_OPTION, out)
-    assert (code, home.files.stored(os.path.join(out, recovery.flatten(path)))) == (0, content)
+    assert (code, home.files.stored(os.path.join(out, recovery.flatten(path)))) == (exit_codes.SUCCEEDED, content)
 
 
 def test_must_write_nothing_on_a_dry_run() -> None:
@@ -246,16 +250,15 @@ def test_must_write_nothing_on_a_dry_run() -> None:
     home.transcript(wrote(path, generated.text()))
     before = home.files.file_paths()
     code, _ = home.run(recovery.RECOVER_OPTION, os.path.basename(path), recovery.DRY_RUN_OPTION)
-    assert (code, home.files.file_paths()) == (0, before)
+    assert (code, home.files.file_paths()) == (exit_codes.SUCCEEDED, before)
 
 
 def test_must_fail_a_recovery_no_path_matches() -> None:
     home = Home()
     home.transcript(wrote(source_path(), generated.text()))
     wanted = generated.lowercase_token()
-    assert home.run(recovery.RECOVER_OPTION, wanted, recovery.DRY_RUN_OPTION)[1][-1] == recovery.NO_MATCH.format(
-        wanted=wanted
-    )
+    _, lines = home.run(recovery.RECOVER_OPTION, wanted, recovery.DRY_RUN_OPTION)
+    assert picks.last(lines) == recovery.NO_MATCH.format(wanted=wanted)
 
 
 def test_must_refuse_a_recovery_with_neither_out_nor_a_dry_run(capsys: pytest.CaptureFixture[str]) -> None:
@@ -279,21 +282,23 @@ def test_must_skip_a_recovered_name_that_leads_outside_the_output_folder() -> No
 
 
 def test_must_print_the_usage_when_no_action_is_asked() -> None:
-    assert Home().run()[1][-1] == recovery.parser().format_help()
+    _, lines = Home().run()
+    assert picks.last(lines) == recovery.parser().format_help()
 
 
 def test_must_count_the_transcripts_under_the_home_it_is_given_and_name_the_oldest() -> None:
     home = Home()
     path = home.transcript(wrote(source_path(), generated.text()))
+    transcripts = [path]
     stamp = home.now.timestamp() - generated.number()
     home.files.stamps[path] = stamp
     _, paragraphs = home.run(recovery.SOURCES_OPTION)
     age = recovery.describe_age(datetime.fromtimestamp(stamp, UTC), home.now)
-    assert paragraphs[1] == text_lines.LINE_END.join(
+    assert picks.second(paragraphs) == text_lines.LINE_END.join(
         [
             recovery.TRANSCRIPTS_HEADING,
             recovery.FOLDER_LINE.format(folder=home.projects),
-            recovery.TRANSCRIPT_COUNT.format(count=1),
+            recovery.TRANSCRIPT_COUNT.format(count=len(transcripts)),
             recovery.OLDEST.format(age=age),
             recovery.TRANSCRIPTS_AGE_OUT,
         ]
@@ -301,13 +306,13 @@ def test_must_count_the_transcripts_under_the_home_it_is_given_and_name_the_olde
 
 
 def test_control_a_home_with_no_transcripts_names_no_oldest() -> None:
-    home = Home()
+    home, transcripts = Home(), list[str]()
     _, paragraphs = home.run(recovery.SOURCES_OPTION)
-    assert paragraphs[1] == text_lines.LINE_END.join(
+    assert picks.second(paragraphs) == text_lines.LINE_END.join(
         [
             recovery.TRANSCRIPTS_HEADING,
             recovery.FOLDER_LINE.format(folder=home.projects),
-            recovery.TRANSCRIPT_COUNT.format(count=0),
+            recovery.TRANSCRIPT_COUNT.format(count=len(transcripts)),
             recovery.TRANSCRIPTS_AGE_OUT,
         ]
     )

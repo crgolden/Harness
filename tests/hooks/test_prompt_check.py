@@ -180,7 +180,7 @@ def test_must_confine_a_transcript_to_the_handed_workspace() -> None:
 def test_control_a_transcript_outside_the_handed_folders_is_confined_to_none() -> None:
     files = FakeFiles()
     _, adapters = handed_workspace(files)
-    outside = os.path.join(generated.uppercase_token(1) + ":" + os.sep, generated.lowercase_token())
+    outside = os.path.join(generated.upper_letter() + ":" + os.sep, generated.lowercase_token())
     assert prompt_check.confiner(adapters)(outside) is None
 
 

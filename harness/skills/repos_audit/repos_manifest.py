@@ -4,7 +4,7 @@ import os
 from collections.abc import Collection
 from typing import Any
 
-from harness.shared import run_manifest, run_output, session_home, verdict_ledger
+from harness.shared import exit_codes, run_manifest, run_output, session_home, verdict_ledger
 from harness.skills.repos_audit import common, findings_ledger, sync_repos
 
 Refused = run_manifest.Refused
@@ -68,11 +68,11 @@ def cut(error: str | None) -> str:
 
 def visibility(audit: common.Audit, path: str) -> tuple[str, str | None]:
     code, url, _ = common.git(audit, path, *REMOTE_URL)
-    origin = url.strip() if code == 0 and url is not None else None
+    origin = url.strip() if code == exit_codes.SUCCEEDED and url is not None else None
     if not origin:
         return UNKNOWN, NO_ORIGIN
     done = audit.runs.run([*GH_VIEW, origin, *GH_VISIBILITY], timeout=GH_TIMEOUT_SECONDS)
-    if done.returncode != 0:
+    if done.returncode != exit_codes.SUCCEEDED:
         return UNKNOWN, GH_FAILED.format(error=cut(run_output.reported_text(done)))
     seen = run_output.stripped_output(done)
     return (seen.upper() if seen else UNKNOWN), None
@@ -233,12 +233,12 @@ def run(options: argparse.Namespace, audit: common.Audit) -> tuple[int, list[str
         if options.command == INIT:
             if options.workspace is None:
                 raise Refused(WORKSPACE_REQUIRED)
-            return 0, init(options.workspace, options.run, options.repo, audit)
+            return exit_codes.SUCCEEDED, init(options.workspace, options.run, options.repo, audit)
         if options.command == STATUS:
-            return 0, status(options.run, audit)
+            return exit_codes.SUCCEEDED, status(options.run, audit)
         if options.name is None:
             raise Refused(REPO_REQUIRED)
-        return 0, transition(options.run, options.name, options.command, audit)
+        return exit_codes.SUCCEEDED, transition(options.run, options.name, options.command, audit)
     except Refused as refusal:
         return REFUSED_EXIT, [*refusal.lines, str(refusal)]
     except ValueError as outside:

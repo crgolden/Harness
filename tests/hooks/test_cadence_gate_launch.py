@@ -34,7 +34,8 @@ def test_control_a_parameter_the_gate_declares_is_not_named() -> None:
 
 def test_control_a_prefix_of_a_declared_parameter_is_not_named() -> None:
     declared = word()
-    assert Gate(declared).undeclared(gate.PARAMETER_DASH + declared[:-1]) == []
+    prefix = declared[: generated.positive_below(len(declared))]
+    assert Gate(declared).undeclared(gate.PARAMETER_DASH + prefix) == []
 
 
 def test_control_a_parameter_in_other_capitals_is_not_named() -> None:

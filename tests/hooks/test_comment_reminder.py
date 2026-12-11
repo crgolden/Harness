@@ -9,6 +9,7 @@ import pytest
 from harness.hooks import invoke_comment_reminder as hook
 from harness.shared import claude_code_protocol, gates_checkout, messages, session_home, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, dropped
 from tests.words import SPACE, folder, line, quoted, word
 
@@ -53,7 +54,7 @@ def scope_data() -> ScopeData:
 
 
 def uncovered_extension() -> str:
-    return generated.EXTENSION_MARK + generated.lowercase_token(1)
+    return generated.EXTENSION_MARK + generated.letter()
 
 
 SCOPE_DATA = scope_data()
@@ -103,11 +104,11 @@ def reminded(payload: dict[str, Any]) -> messages.Message | None:
     return None if found is None else found.message
 
 
-def slash(slash_language: str = (SLASH_LANGUAGES)[0]) -> str:
+def slash(slash_language: str = picks.first(SLASH_LANGUAGES)) -> str:
     return source_file(slash_language)
 
 
-def hashed(hash_language: str = (HASH_LANGUAGES)[0]) -> str:
+def hashed(hash_language: str = picks.first(HASH_LANGUAGES)) -> str:
     return source_file(hash_language)
 
 
@@ -131,7 +132,7 @@ def test_must_read_a_scope_extension_in_any_case(language_member: str) -> None:
     extension, language = uncovered_extension(), language_member
     parsed = hook.parse_scope(SCOPE_DATA.text(**{hook.EXTENSIONS: {extension.upper(): language}}))
     assert parsed is not None
-    assert parsed[0] == {extension: language}
+    assert picks.first(parsed) == {extension: language}
 
 
 def test_control_no_scope_text_is_none() -> None:
@@ -220,7 +221,7 @@ def test_must_remind_of_a_comment_a_structured_patch_adds() -> None:
 
 def test_must_name_the_count_the_file_and_the_first_comment() -> None:
     file_path, comment = slash(), line(SLASH_COMMENT, word())
-    expected = messages.text(hook.REMINDER, count=1, file=file_path, first=comment)
+    expected = messages.text(hook.REMINDER, count=len([comment]), file=file_path, first=comment)
     assert judged(edit(file_path, comment + text_lines.LINE_END + code())) == expected
 
 
@@ -313,14 +314,16 @@ def test_control_a_help_keyword_outside_powershell_is_no_help(help_keyword: str)
 def test_must_cut_a_long_first_comment_to_its_limit() -> None:
     kept = SLASH_COMMENT + generated.lowercase_token(hook.FIRST_LINE_LIMIT - len(hook.CUT_MARK) - len(SLASH_COMMENT))
     file_path = slash()
-    expected = messages.text(hook.REMINDER, count=1, file=file_path, first=kept + hook.CUT_MARK)
+    expected = messages.text(hook.REMINDER, count=len([kept]), file=file_path, first=kept + hook.CUT_MARK)
     assert judged(edit(file_path, kept + word())) == expected
 
 
 def test_control_a_first_comment_at_its_limit_is_kept_whole() -> None:
     comment = SLASH_COMMENT + generated.lowercase_token(hook.FIRST_LINE_LIMIT - len(SLASH_COMMENT))
     file_path = slash()
-    assert judged(edit(file_path, comment)) == messages.text(hook.REMINDER, count=1, file=file_path, first=comment)
+    assert judged(edit(file_path, comment)) == messages.text(
+        hook.REMINDER, count=len([comment]), file=file_path, first=comment
+    )
 
 
 def test_must_read_the_workspace_and_the_scope_from_the_environment() -> None:

@@ -6,10 +6,11 @@ from harness.hooks import transcript_index as index
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import json_fields, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, RecordedFiles
 from tests.words import folder, word
 
-CHUNK = index.CHECK_BYTES + 1
+CHUNK = index.CHECK_BYTES + generated.count()
 
 
 def recorded() -> RecordedFiles:
@@ -70,7 +71,7 @@ def test_must_lose_no_line_across_chunk_boundaries() -> None:
     files, path, needle = FakeFiles(), transcript(), word()
     first, second, third = json_line(needle), json_line(needle), json_line(needle)
     files.write_text(path, ended(first, second, third))
-    smallest = dataclasses.replace(indexes(files), chunk_bytes=1)
+    smallest = dataclasses.replace(indexes(files), chunk_bytes=generated.positive_below(len(raw(first))))
     assert index.candidate_lines(path, [needle.encode()], None, indexes=smallest) == [
         raw(first),
         raw(second),
@@ -85,7 +86,7 @@ def test_must_scan_nothing_of_an_unchanged_transcript() -> None:
     first = index.candidate_lines(path, [needle.encode()], root, indexes=given)
     files.chunks.clear()
     again = index.candidate_lines(path, [needle.encode()], root, indexes=given)
-    assert (again, [len(chunk) for chunk in files.chunks]) == (first, [0])
+    assert (again, [bool(chunk) for chunk in files.chunks]) == (first, [False])
 
 
 def test_must_find_an_appended_line_once_and_wait_for_a_half_written_one() -> None:
@@ -94,9 +95,10 @@ def test_must_find_an_appended_line_once_and_wait_for_a_half_written_one() -> No
     files.write_text(path, ended(first))
     given = indexes(files)
     index.candidate_lines(path, [needle.encode()], root, indexes=given)
-    files.append_text(path, ended(second) + third[:-1])
+    last = picks.last(third)
+    files.append_text(path, ended(second) + third.removesuffix(last))
     waiting = index.candidate_lines(path, [needle.encode()], root, indexes=given)
-    files.append_text(path, third[-1:] + text_lines.LINE_END)
+    files.append_text(path, last + text_lines.LINE_END)
     whole = index.candidate_lines(path, [needle.encode()], root, indexes=given)
     assert [waiting, whole] == [[raw(first), raw(second)], [raw(first), raw(second), raw(third)]]
 
@@ -116,12 +118,13 @@ def test_must_scan_a_file_rewritten_past_its_head_from_the_start() -> None:
 
 def test_must_ignore_a_tampered_offset_into_the_middle_of_a_line() -> None:
     files, path, root, needle = FakeFiles(), transcript(), folder(word()), word()
-    first = json_line(needle)
-    files.write_text(path, ended(first, json_line(needle)))
+    first, second = json_line(needle), json_line(needle)
+    files.write_text(path, ended(first, second))
     given = indexes(files)
     index.candidate_lines(path, [needle.encode()], root, indexes=given)
     kind = index.needles_kind(index.as_groups([needle.encode()]))
-    saved = saved_index(files, root, path, kind) | {index.LINES: [len(raw(first)) + 1]}
+    inside = len(raw(first)) + generated.positive_below(len(raw(second)))
+    saved = saved_index(files, root, path, kind) | {index.LINES: [inside]}
     rewrite_index(files, root, path, kind, saved)
     assert index.candidate_lines(path, [needle.encode()], root, indexes=dataclasses.replace(given, memo={})) == []
 
@@ -217,7 +220,9 @@ def test_must_read_an_index_changed_on_disk_in_a_new_process() -> None:
     given = indexes(files)
     index.candidate_lines(path, [needle.encode()], root, indexes=given)
     kind = index.needles_kind(index.as_groups([needle.encode()]))
-    rewrite_index(files, root, path, kind, saved_index(files, root, path, kind) | {index.LINES: [0]})
+    rewrite_index(
+        files, root, path, kind, saved_index(files, root, path, kind) | {index.LINES: [text_lines.FILE_START]}
+    )
     new_process = dataclasses.replace(given, memo={})
     assert index.candidate_lines(path, [needle.encode()], root, indexes=new_process) == [raw(first)]
 
@@ -229,7 +234,7 @@ def test_must_rebuild_an_index_another_producer_wrote() -> None:
     given = indexes(files)
     index.candidate_lines(path, [needle.encode()], root, indexes=given)
     kind = index.needles_kind(index.as_groups([needle.encode()]))
-    foreign = {index.LINES: [0], index.PRODUCER: generated.hex_token()}
+    foreign = {index.LINES: [text_lines.FILE_START], index.PRODUCER: generated.hex_token()}
     rewrite_index(files, root, path, kind, saved_index(files, root, path, kind) | foreign)
     new_process = dataclasses.replace(given, memo={})
     assert index.candidate_lines(path, [needle.encode()], root, indexes=new_process) == [raw(first), raw(second)]
@@ -288,7 +293,10 @@ def test_must_place_each_chained_entry_by_its_transcript_and_offset() -> None:
     first, second = json_line(needle), json_line(needle)
     files.write_text(path, ended(first, second))
     found = index.chained_entries(path, [needle.encode()], None, indexes=indexes(files))
-    assert found == [((0, 0), raw(first)), ((0, len(raw(first))), raw(second))]
+    assert found == [
+        ((index.FIRST_IN_CHAIN, text_lines.FILE_START), raw(first)),
+        ((index.FIRST_IN_CHAIN, len(raw(first))), raw(second)),
+    ]
 
 
 def test_must_read_candidate_records_as_parsed_objects() -> None:

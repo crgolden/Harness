@@ -4,6 +4,7 @@ from harness.hooks import gate_cadence_check as gate
 from harness.hooks import transcript_scan
 from harness.shared import git_args, pytest_args, python_args, workspace_names
 from harness.testing import generated
+from tests import picks
 from tests.hooks.cadence_bench import DOT, Bench, call
 from tests.words import folder, line, quoted, word
 
@@ -40,7 +41,7 @@ def test_must_classify_a_read_only_head_that_pipes_into_an_evaluator_by_what_it_
     assert classified(command) == gate.INLINE
 
 
-def catalog(catalog_script: str = (gate.CATALOG_SCRIPTS)[0]) -> str:
+def catalog(catalog_script: str = picks.first(gate.CATALOG_SCRIPTS)) -> str:
     return folder(word(), catalog_script)
 
 
@@ -68,7 +69,7 @@ def test_must_classify_a_reader_piped_into_an_evaluator_by_the_catalog_it_names(
     read_only_reader: str, evaluator: str
 ) -> None:
     reader = line(read_only_reader, quoted(catalog()))
-    assert classified(reader + JOINERS[1] + evaluator) == gate.INLINE
+    assert classified(reader + picks.second(JOINERS) + evaluator) == gate.INLINE
 
 
 @pytest.mark.parametrize("read_only_git_verb", gate.READ_ONLY_GIT_VERBS)
@@ -264,7 +265,7 @@ def test_must_classify_a_pytest_main_call_as_a_gate_step() -> None:
 
 
 def test_must_classify_a_pester_run_as_a_gate_step() -> None:
-    assert classified(line(gate.PESTER_RUNS[0], word())) == gate.INLINE
+    assert classified(line(picks.first(gate.PESTER_RUNS), word())) == gate.INLINE
 
 
 def test_must_classify_a_ruff_check_as_a_gate_step() -> None:

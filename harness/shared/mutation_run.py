@@ -10,7 +10,7 @@ import toml
 from cosmic_ray.work_item import TestOutcome, WorkerOutcome, WorkItem, WorkResult
 
 from harness.ports import Ran
-from harness.shared import git_args, python_args, run_output, text_lines
+from harness.shared import equivalent_mutants, exit_codes, git_args, python_args, run_output, text_lines
 
 CHECKOUT_OPTION = "-C"
 SHOW = "show"
@@ -27,6 +27,10 @@ USER_EMAIL = "user.email=mutation-run@example.invalid"
 VERIFY = "--verify"
 QUIET_LONG = "--quiet"
 REF_SEPARATOR = ":"
+LS_FILES = "ls-files"
+LISTED_OPTIONS = ("-z", "--cached", "--others", "--exclude-standard")
+LISTED_SEPARATOR = "\0"
+UNIMPORTABLE = "raise ImportError(__name__)\n"
 
 PYTEST = "pytest"
 STOP_FIRST = "-x"
@@ -91,13 +95,18 @@ NO_ORIGIN = "{ref} does not resolve in {clone}: fetch origin, since without it e
 BASELINE_LINE = "{name}: baseline exit {code} in {seconds:.1f}s :: {last}"
 NO_OUTPUT = "(no output)"
 INVALID = "{name}: INVALID, the suite over the unmutated copy is already red"
+UNREACHED = "{name}: INVALID, the suite passes with the copy's {module} unimportable, so no mutant of it can be killed"
+NO_LISTING = "{name}: INVALID, git could not list the files of {clone} to copy"
 COSMIC_RAY_FAILED = "{name}: Cosmic Ray failed at {command}"
 COUNTS = "{name}: {killed} killed, {survived} survived, {broken} broken, of the mutants on changed lines"
 LOCATED = "{module}:{line} {operator} #{occurrence}"
 BROKEN_NOTE = "{located} ({worker}, {test})"
 PENDING_NOTE = "{located} (pending)"
 UNOBSERVABLE_SKIP = "inside an annotation or a named constant's value, which no row observes"
+EQUIVALENT_SKIP = "equivalent: the replaced comparison agrees with the original on every value its operands can hold"
+EQUIVALENT_LINE = "EQUIVALENT "
 LOCATED_SEPARATOR = ", "
+TIMEOUT_MULTIPLE_FLOOR = 0
 
 type Position = tuple[int, int]
 type Span = tuple[Position, Position]
@@ -115,11 +124,9 @@ class CommandRuns(Protocol):
 
 
 class CopyFiles(Protocol):
-    def list_dir(self, path: str) -> list[str]: ...
-
-    def is_file(self, path: str) -> bool: ...
-
     def read_text(self, path: str) -> str: ...
+
+    def read_bytes(self, path: str) -> bytes: ...
 
     def make_dirs(self, path: str) -> None: ...
 
@@ -158,26 +165,24 @@ def origin_text(bench: Bench, rel: str) -> str | None:
     return run_output.succeeded_output(shown)
 
 
-def checkout_text(bench: Bench, rel: str) -> str:
-    return bench.files.read_text(os.path.join(bench.clone, rel))
+def write_data(files: CopyFiles, folder: str, rel: str, data: bytes) -> None:
+    path = os.path.join(folder, rel)
+    files.make_dirs(os.path.dirname(path))
+    files.write_bytes(path, data)
 
 
 def write_file(files: CopyFiles, folder: str, rel: str, text: str) -> None:
-    path = os.path.join(folder, rel)
-    files.make_dirs(os.path.dirname(path))
-    files.write_bytes(path, text.encode(text_lines.UTF8))
+    write_data(files, folder, rel, text.encode(text_lines.UTF8))
 
 
-def suite_files(bench: Bench, suite: str) -> list[str]:
-    found = os.path.join(bench.clone, suite)
-    return sorted(
-        os.path.join(suite, name)
-        for name in bench.files.list_dir(found)
-        if bench.files.is_file(os.path.join(found, name))
-    )
+def tree_files(bench: Bench) -> list[str] | None:
+    listed = run_output.succeeded_output(git(bench, bench.clone, LS_FILES, *LISTED_OPTIONS))
+    if listed is None:
+        return None
+    return [rel for rel in listed.split(LISTED_SEPARATOR) if rel]
 
 
-def build_copy(bench: Bench, folder: str, module: str, suite: str) -> None:
+def build_copy(bench: Bench, folder: str, module: str, tree: list[str]) -> None:
     git(bench, folder, git_args.CONFIG_OPTION, INIT_DEFAULTBRANCH + BASE_BRANCH, INIT, QUIET)
     origin = origin_text(bench, module)
     if origin is not None:
@@ -196,9 +201,8 @@ def build_copy(bench: Bench, folder: str, module: str, suite: str) -> None:
         MESSAGE_OPTION,
         ORIGIN_MESSAGE,
     )
-    write_file(bench.files, folder, module, checkout_text(bench, module))
-    for rel in suite_files(bench, suite):
-        write_file(bench.files, folder, rel, checkout_text(bench, rel))
+    for rel in tree:
+        write_data(bench.files, folder, rel, bench.files.read_bytes(os.path.join(bench.clone, rel)))
 
 
 def suite_command(python: str, suite: str, basetemp: str) -> str:
@@ -215,19 +219,33 @@ def suite_command(python: str, suite: str, basetemp: str) -> str:
     return shlex.join(part.replace("\\", "/") for part in [*parts, suite])
 
 
-def environment(environ: Mapping[str, str], clone: str) -> dict[str, str]:
-    return dict(environ, PYTHONPATH=os.pathsep.join(filter(None, (clone, environ.get(PYTHONPATH)))))
+def environment(environ: Mapping[str, str], folder: str) -> dict[str, str]:
+    return dict(environ, PYTHONPATH=os.pathsep.join(filter(None, (folder, environ.get(PYTHONPATH)))))
+
+
+def suite_run(bench: Bench, folder: str, command: str) -> CommandRun:
+    return bench.commands.run(shlex.split(command), cwd=folder, env=environment(bench.environ, folder))
+
+
+def reaches_module(bench: Bench, folder: str, module: str, command: str) -> bool:
+    path = os.path.join(folder, module)
+    working = bench.files.read_bytes(path)
+    bench.files.write_bytes(path, UNIMPORTABLE.encode(text_lines.UTF8))
+    try:
+        return suite_run(bench, folder, command).returncode != exit_codes.SUCCEEDED
+    finally:
+        bench.files.write_bytes(path, working)
 
 
 def baseline(bench: Bench, folder: str, command: str) -> tuple[int | None, float, list[str]]:
     started = bench.clock()
-    ran = bench.commands.run(shlex.split(command), cwd=folder, env=environment(bench.environ, bench.clone))
+    ran = suite_run(bench, folder, command)
     return ran.returncode, bench.clock() - started, run_output.combined_output(ran).strip().splitlines()
 
 
 def timeout_multiple(settings: str) -> float | None:
     multiple = float(toml.loads(settings)[TOOL][HARNESS][MUTATION][TIMEOUT_MULTIPLE_KEY])
-    return multiple if multiple > 0 else None
+    return multiple if multiple > TIMEOUT_MULTIPLE_FLOOR else None
 
 
 def write_config(files: CopyFiles, folder: str, module: str, command: str, timeout: float) -> None:
@@ -244,7 +262,7 @@ def write_config(files: CopyFiles, folder: str, module: str, command: str, timeo
 
 def cosmic_ray(bench: Bench, folder: str, *arguments: str) -> tuple[int | None, list[str]]:
     ran = bench.commands.run(
-        [bench.python, python_args.MODULE_OPTION, *arguments], cwd=folder, env=environment(bench.environ, bench.clone)
+        [bench.python, python_args.MODULE_OPTION, *arguments], cwd=folder, env=environment(bench.environ, folder)
     )
     return ran.returncode, run_output.combined_output(ran).splitlines()
 
@@ -254,11 +272,11 @@ def mutate(bench: Bench, folder: str) -> tuple[str | None, list[str]]:
     for arguments in (INIT_ARGUMENTS, FILTER_ARGUMENTS):
         code, lines = cosmic_ray(bench, folder, *arguments)
         output += lines
-        if code != 0:
+        if code != exit_codes.SUCCEEDED:
             return " ".join(arguments[:NAMED_WORDS]), output
-    skip_unobservable_mutants(bench, folder)
+    output += skip_unkillable_mutants(bench, folder)
     code, lines = cosmic_ray(bench, folder, *EXEC_ARGUMENTS)
-    return (None if code == 0 else " ".join(EXEC_ARGUMENTS[:NAMED_WORDS])), output + lines
+    return (None if code == exit_codes.SUCCEEDED else " ".join(EXEC_ARGUMENTS[:NAMED_WORDS])), output + lines
 
 
 def span_of(node: ast.expr) -> Span:
@@ -317,15 +335,33 @@ def unobservable_only(item: WorkItem, folder: str, spans: dict[str, list[Span]],
     return bool(item.mutations)
 
 
-def skip_unobservable_mutants(bench: Bench, folder: str) -> None:
+def equivalent_only(item: WorkItem, sources: equivalent_mutants.Sources) -> bool:
+    return bool(item.mutations) and all(
+        equivalent_mutants.equivalent(
+            mutation.operator_name, mutation.module_path.as_posix(), position_of(mutation.start_pos), sources
+        )
+        for mutation in item.mutations
+    )
+
+
+def position_of(start: Sequence[int]) -> Position:
+    line, column = start
+    return line, column
+
+
+def skip_unkillable_mutants(bench: Bench, folder: str) -> list[str]:
     session = os.path.join(folder, SESSION_FILE)
     spans: dict[str, list[Span]] = {}
-    skipped = [
-        item.job_id for item in bench.store.pending(session) if unobservable_only(item, folder, spans, bench.files)
-    ]
-    if skipped:
-        result = WorkResult(worker_outcome=WorkerOutcome.SKIPPED, output=UNOBSERVABLE_SKIP)
-        bench.store.record(session, dict.fromkeys(skipped, result))
+    sources = equivalent_mutants.Sources(lambda rel: bench.files.read_text(os.path.join(folder, rel)))
+    pending = bench.store.pending(session)
+    unobservable = [item.job_id for item in pending if unobservable_only(item, folder, spans, bench.files)]
+    equivalent = [item for item in pending if item.job_id not in unobservable and equivalent_only(item, sources)]
+    results = dict.fromkeys(unobservable, WorkResult(worker_outcome=WorkerOutcome.SKIPPED, output=UNOBSERVABLE_SKIP))
+    skipped = WorkResult(worker_outcome=WorkerOutcome.SKIPPED, output=EQUIVALENT_SKIP)
+    results.update(dict.fromkeys((item.job_id for item in equivalent), skipped))
+    if results:
+        bench.store.record(session, results)
+    return [EQUIVALENT_LINE + located(item) for item in equivalent]
 
 
 def located(item: WorkItem) -> str:
@@ -341,14 +377,14 @@ def located(item: WorkItem) -> str:
 
 
 def outcomes(completed: Sequence[tuple[WorkItem, WorkResult]], pending: Sequence[WorkItem]) -> dict[str, Any]:
-    killed = 0
+    killed: list[str] = []
     survived: list[str] = []
     broken: list[str] = []
     for item, result in completed:
         if result.worker_outcome in IDLE_OUTCOMES:
             continue
         if result.worker_outcome == WorkerOutcome.NORMAL and result.test_outcome == TestOutcome.KILLED:
-            killed += 1
+            killed.append(located(item))
         elif result.worker_outcome == WorkerOutcome.NORMAL and result.test_outcome == TestOutcome.SURVIVED:
             survived.append(located(item))
         else:
@@ -364,7 +400,20 @@ def session_outcomes(bench: Bench, folder: str) -> dict[str, Any]:
 
 
 def origin_resolves(bench: Bench) -> bool:
-    return git(bench, bench.clone, git_args.REV_PARSE, VERIFY, QUIET_LONG, git_args.ORIGIN_HEAD).returncode == 0
+    return (
+        git(bench, bench.clone, git_args.REV_PARSE, VERIFY, QUIET_LONG, git_args.ORIGIN_HEAD).returncode
+        == exit_codes.SUCCEEDED
+    )
+
+
+def copy_refusal(bench: Bench, name: str, module: str, folder: str, command: str) -> str | None:
+    tree = tree_files(bench)
+    if tree is None:
+        return NO_LISTING.format(name=name, clone=bench.clone)
+    build_copy(bench, folder, module, tree)
+    if not reaches_module(bench, folder, module, command):
+        return UNREACHED.format(name=name, module=module)
+    return None
 
 
 def run_target(bench: Bench, name: str, module: str, suite: str) -> tuple[bool, list[str]]:
@@ -372,12 +421,14 @@ def run_target(bench: Bench, name: str, module: str, suite: str) -> tuple[bool, 
     folder = os.path.join(scratch, COPY)
     try:
         bench.files.make_dirs(folder)
-        build_copy(bench, folder, module, suite)
         command = suite_command(bench.python, suite, os.path.join(scratch, PYTEST_TEMP))
+        refusal = copy_refusal(bench, name, module, folder, command)
+        if refusal is not None:
+            return False, [refusal]
         code, seconds, output = baseline(bench, folder, command)
         last = output[-1] if output else NO_OUTPUT
         lines = [BASELINE_LINE.format(name=name, code=code, seconds=seconds, last=last)]
-        if code != 0:
+        if code != exit_codes.SUCCEEDED:
             return False, [*lines, *output, INVALID.format(name=name)]
         multiple = timeout_multiple(bench.files.read_text(os.path.join(bench.clone, SETTINGS_FILE)))
         if multiple is None:
@@ -390,7 +441,7 @@ def run_target(bench: Bench, name: str, module: str, suite: str) -> tuple[bool, 
         found = session_outcomes(bench, folder)
         lines += [SURVIVED_LINE + survivor for survivor in found[SURVIVED]]
         lines += [BROKEN_LINE + broken for broken in found[BROKEN]]
-        counts = {KILLED: found[KILLED], SURVIVED: len(found[SURVIVED]), BROKEN: len(found[BROKEN])}
+        counts = {key: len(found[key]) for key in (KILLED, SURVIVED, BROKEN)}
         lines.append(COUNTS.format(name=name, **counts))
         return not found[SURVIVED] and not found[BROKEN], lines
     finally:
@@ -407,9 +458,9 @@ def run(arguments: Sequence[str], bench: Bench) -> tuple[int, list[str]]:
     options = parser().parse_args(arguments)
     names = [name for name in TARGETS if options.only is None or name == options.only]
     if not names:
-        return 1, [NO_TARGET.format(only=options.only, names=LOCATED_SEPARATOR.join(TARGETS))]
+        return exit_codes.FAILED, [NO_TARGET.format(only=options.only, names=LOCATED_SEPARATOR.join(TARGETS))]
     if not origin_resolves(bench):
-        return 1, [NO_ORIGIN.format(ref=git_args.ORIGIN_HEAD, clone=bench.clone)]
+        return exit_codes.FAILED, [NO_ORIGIN.format(ref=git_args.ORIGIN_HEAD, clone=bench.clone)]
     lines = [CASES.format(count=len(names))]
     passed: list[bool] = []
     for name in names:

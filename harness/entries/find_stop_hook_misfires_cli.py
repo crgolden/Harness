@@ -4,7 +4,7 @@ import sys
 from harness.adapters import console_io, file_io, module_io
 from harness.entries import live_adapters, live_paths
 from harness.hooks import find_stop_hook_misfires as finder
-from harness.shared import claude_temp, env_names, session_home, text_lines
+from harness.shared import claude_temp, env_names, exit_codes, session_home, text_lines
 
 
 def main(arguments: list[str]) -> int:
@@ -29,7 +29,7 @@ def main(arguments: list[str]) -> int:
     finally:
         file_io.remove_tree(work)
     console_io.write_out(text_lines.printed(lines))
-    return 0
+    return exit_codes.SUCCEEDED
 
 
 if __name__ == "__main__":

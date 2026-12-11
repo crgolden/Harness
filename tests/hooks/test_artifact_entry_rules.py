@@ -5,6 +5,7 @@ from harness.hooks import parking_lot_fields
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import messages, utc_marks
 from harness.testing import generated
+from tests import picks
 from tests.hooks.artifact_bench import (
     Bench,
     chat_ask_data,
@@ -135,7 +136,7 @@ def test_must_refuse_a_ledger_id_not_shaped_nn_slug() -> None:
 
 
 def test_must_refuse_a_ledger_id_with_one_digit() -> None:
-    doc = str(generated.number())[0] + gate.ID_SEPARATOR + generated.lowercase_token()
+    doc = picks.first(str(generated.number())) + gate.ID_SEPARATOR + generated.lowercase_token()
     assert gate.log_problem(protocol.ARTIFACT_SET, doc, log_data()) == gate.BAD_LOG_ID.format(id=doc)
 
 

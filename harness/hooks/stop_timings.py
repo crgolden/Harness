@@ -27,6 +27,9 @@ UNKNOWN_SETUP = SETUP + hook_timings.FIELD_MARK + "?"
 SETUP_FIELD = SETUP + hook_timings.FIELD_MARK + "{setup:.0f}ms"
 OWN_SPAN = "decide-self"
 OWN_FIELD = OWN_SPAN + "={own:.0f}ms"
+NO_TIME = 0.0
+NO_CALLS = 0
+ONE_CALL = 1
 
 
 def reset() -> None:
@@ -40,7 +43,7 @@ def timed(
     @functools.wraps(function)
     def run(*args: Any, **kwargs: Any) -> Any:
         started = clock()
-        CHILD_TIME.append(0.0)
+        CHILD_TIME.append(NO_TIME)
         try:
             return function(*args, **kwargs)
         finally:
@@ -48,8 +51,8 @@ def timed(
             inside = CHILD_TIME.pop()
             if CHILD_TIME:
                 CHILD_TIME[-1] += elapsed
-            spent, calls = TIMINGS.get(name, (0.0, 0))
-            TIMINGS[name] = (spent + (elapsed - inside) * utc_marks.MILLISECONDS_PER_SECOND, calls + 1)
+            spent, calls = TIMINGS.get(name, (NO_TIME, NO_CALLS))
+            TIMINGS[name] = (spent + (elapsed - inside) * utc_marks.MILLISECONDS_PER_SECOND, calls + ONE_CALL)
 
     return run
 

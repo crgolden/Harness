@@ -10,6 +10,7 @@ from harness.shared import (
     allowed_paths,
     claude_temp,
     env_names,
+    exit_codes,
     gate_status,
     gates_checkout,
     os_names,
@@ -18,11 +19,10 @@ from harness.shared import (
     workspace_names,
 )
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, RecordedFiles, dropped, exactly, fake_adapters, narrowed
 from tests.shared.gate_status_bench import (
-    FAILED,
     RUNNING_PROCESS,
-    SUCCEEDED,
     Bench,
     RecordingFiles,
     printed,
@@ -117,7 +117,7 @@ def test_must_make_a_scratch_folder_under_the_files_temp_folder() -> None:
 
 def test_must_count_a_pid_that_is_no_positive_number_as_alive() -> None:
     bench = Bench()
-    pids = (None, True, 0, -generated.number(), word())
+    pids = (None, True, gate_status.NO_PID, -generated.number(), word())
     assert [gate_status.process_alive(pid, statuses=bench.statuses) for pid in pids] == [True] * len(pids)
 
 
@@ -133,7 +133,7 @@ def test_must_judge_a_windows_pid_by_the_one_liveness_rule() -> None:
     bench.states[pid] = RUNNING_PROCESS
     assert (
         gate_status.process_alive(pid, statuses=bench.statuses),
-        gate_status.process_alive(pid + 1, statuses=bench.statuses),
+        gate_status.process_alive(pid + generated.number(), statuses=bench.statuses),
     ) == (
         True,
         False,
@@ -148,7 +148,7 @@ def test_must_parse_an_unchanged_record_once() -> None:
     state_dir = gate_status.checkout_state_dir(checkout, statuses=bench.statuses)
     gate_status.read_record(repo, state_dir, statuses=bench.statuses)
     gate_status.read_record(repo, state_dir, statuses=bench.statuses)
-    assert narrowed(bench.files, RecordedFiles).loads.count(path) == 1
+    assert narrowed(bench.files, RecordedFiles).loads.count(path) == len([path])
 
 
 def test_control_a_rewritten_record_is_parsed_again() -> None:
@@ -323,7 +323,7 @@ def test_must_match_one_segment_character_for_a_question_mark() -> None:
     stem = word()
     spec = glob_spec(stem + gate_status.ONE_IN_SEGMENT)
     assert (
-        gate_status.fingerprinted_by(stem + generated.lowercase_token(1), [spec]),
+        gate_status.fingerprinted_by(stem + generated.letter(), [spec]),
         gate_status.fingerprinted_by(stem + "/", [spec]),
     ) == (
         False,
@@ -420,9 +420,9 @@ def tree_bench(index: str | None = None) -> TreeBench:
     specs = [glob_spec(word()), glob_spec(word())]
     bench.settings(specs)
     found = index or os.path.join(checkout, word())
-    bench.route(checkout, gate_status.INDEX_PATH, (SUCCEEDED, found))
+    bench.route(checkout, gate_status.INDEX_PATH, (exit_codes.SUCCEEDED, found))
     tree = generated.hex_token()
-    bench.route(checkout, gate_status.WRITE_TREE, (SUCCEEDED, tree))
+    bench.route(checkout, gate_status.WRITE_TREE, (exit_codes.SUCCEEDED, tree))
     return TreeBench(bench, checkout, specs, tree)
 
 
@@ -446,13 +446,14 @@ def test_must_add_everything_but_the_excluded_then_uncache_the_excluded_then_wri
 
 
 def index_files(bench: Bench) -> set[str | None]:
-    return {env.get(gate_status.GIT_INDEX_FILE) for _, env in bench.processes.calls[1:]}
+    _, *tree_steps = bench.processes.calls
+    return {env.get(gate_status.GIT_INDEX_FILE) for _, env in tree_steps}
 
 
 def test_must_point_every_tree_step_at_the_copied_index() -> None:
     case = tree_bench()
     gate_status.tree_id(case.checkout, statuses=case.bench.statuses)
-    assert index_files(case.bench) == {os.path.join(case.bench.scratches[0], gate_status.INDEX_NAME)}
+    assert index_files(case.bench) == {os.path.join(picks.first(case.bench.scratches), gate_status.INDEX_NAME)}
 
 
 def test_must_copy_the_index_into_the_scratch_folder() -> None:
@@ -462,7 +463,7 @@ def test_must_copy_the_index_into_the_scratch_folder() -> None:
     case.bench.files.write_text(index, text)
     gate_status.tree_id(case.checkout, statuses=case.bench.statuses)
     assert narrowed(case.bench.files, RecordingFiles).copies == [
-        (index, os.path.join(case.bench.scratches[0], gate_status.INDEX_NAME))
+        (index, os.path.join(picks.first(case.bench.scratches), gate_status.INDEX_NAME))
     ]
 
 
@@ -477,7 +478,9 @@ def test_must_join_a_relative_index_path_to_the_checkout() -> None:
     case = tree_bench(relative)
     case.bench.files.write_text(os.path.join(case.checkout, relative), word())
     gate_status.tree_id(case.checkout, statuses=case.bench.statuses)
-    assert narrowed(case.bench.files, RecordingFiles).copies[0][0] == os.path.join(case.checkout, relative)
+    assert picks.first(picks.first(narrowed(case.bench.files, RecordingFiles).copies)) == os.path.join(
+        case.checkout, relative
+    )
 
 
 def test_must_remove_the_scratch_folder_after_a_written_tree() -> None:
@@ -488,7 +491,7 @@ def test_must_remove_the_scratch_folder_after_a_written_tree() -> None:
 
 def test_must_remove_the_scratch_folder_after_a_failed_step() -> None:
     case = tree_bench()
-    case.bench.route(case.checkout, gate_status.WRITE_TREE, (FAILED, word(), word()))
+    case.bench.route(case.checkout, gate_status.WRITE_TREE, (exit_codes.FAILED, word(), word()))
     with pytest.raises(gate_status.GitFailed):
         gate_status.tree_id(case.checkout, statuses=case.bench.statuses)
     assert narrowed(case.bench.files, RecordingFiles).removed == case.bench.scratches
@@ -497,12 +500,12 @@ def test_must_remove_the_scratch_folder_after_a_failed_step() -> None:
 def test_must_name_the_failed_git_step_and_its_error() -> None:
     case = tree_bench()
     error = word()
-    case.bench.route(case.checkout, gate_status.WRITE_TREE, (FAILED, word(), error))
+    case.bench.route(case.checkout, gate_status.WRITE_TREE, (exit_codes.FAILED, word(), error))
     with pytest.raises(gate_status.GitFailed) as raised:
         gate_status.tree_id(case.checkout, statuses=case.bench.statuses)
     assert str(raised.value) == gate_status.GIT_FAILED.format(
         arguments=gate_status.ARGUMENT_JOIN.join(gate_status.WRITE_TREE),
-        code=FAILED,
+        code=exit_codes.FAILED,
         checkout=case.checkout,
         error=error,
     )
@@ -513,7 +516,9 @@ def test_must_list_the_files_two_trees_differ_by_sorted() -> None:
     checkout = bench.checkout()
     recorded, current = generated.hex_token(), generated.hex_token()
     names = sorted((word(), word(), word()))
-    bench.route(checkout, (*gate_status.DIFF_NAMES, recorded, current), (SUCCEEDED, printed(*reversed(names))))
+    bench.route(
+        checkout, (*gate_status.DIFF_NAMES, recorded, current), (exit_codes.SUCCEEDED, printed(*reversed(names)))
+    )
     assert gate_status.tree_changes(checkout, recorded, current, statuses=bench.statuses) == names
 
 
@@ -521,7 +526,7 @@ def test_must_name_the_recorded_tree_when_git_cannot_compare() -> None:
     bench = Bench()
     checkout = bench.checkout()
     recorded, current = generated.hex_token(), generated.hex_token()
-    bench.route(checkout, (*gate_status.DIFF_NAMES, recorded, current), (FAILED, word()))
+    bench.route(checkout, (*gate_status.DIFF_NAMES, recorded, current), (exit_codes.FAILED, word()))
     assert gate_status.tree_changes(checkout, recorded, current, statuses=bench.statuses) == [recorded]
 
 

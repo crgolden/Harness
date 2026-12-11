@@ -17,6 +17,7 @@ FILE_SHARE_READ = 1
 FILE_SHARE_WRITE = 2
 FILE_SHARE_DELETE = 4
 SHARE_EVERY_ACCESS = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
+FIRST_BYTE_LENGTH = 1
 
 
 def delete_sharing_reader(path: str, flags: int) -> int:
@@ -189,6 +190,10 @@ def modified(path: str) -> float:
     return os.path.getmtime(path)
 
 
+def born_at(path: str) -> float:
+    return os.stat(path).st_birthtime
+
+
 def size(path: str) -> int:
     return os.path.getsize(path)
 
@@ -245,7 +250,7 @@ def read_first_line(path: str) -> str:
 
 def read_first_byte(path: str) -> bytes:
     with open(path, READ_BYTES, opener=READER) as handle:
-        return handle.read(1)
+        return handle.read(FIRST_BYTE_LENGTH)
 
 
 def read_text_head(path: str, characters: int, encoding: str = text_lines.UTF8, errors: str = "strict") -> str:

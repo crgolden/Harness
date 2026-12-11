@@ -61,7 +61,7 @@ def test_control_a_reason_that_assumes_no_turn_has_no_problem() -> None:
 
 def test_must_fail_a_refusal_running_past_its_line_limit() -> None:
     name = word()
-    found = {name: lines_of(lint.REASON_LINE_LIMIT + 1)}
+    found = {name: lines_of(lint.REASON_LINE_LIMIT + generated.count())}
     assert lint.long_refusals(found) == [lint.LONG_REFUSAL_PROBLEM.format(name=name, limit=lint.REASON_LINE_LIMIT)]
 
 

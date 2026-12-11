@@ -30,6 +30,7 @@ from harness.shared import (
 from harness.shared.adapter_set import Adapters, built
 
 ALL_CHECKOUTS = "--all-checkouts"
+NO_PID = 0
 JSON = "--json"
 OPTION_MARK = "--"
 
@@ -73,7 +74,6 @@ GATED_GREEN = "gatedGreen"
 RECORD_SUFFIX = ".last.json"
 LEFTOVER_FOLDERS = ("StrykerOutput", ".sonarqube")
 LEFTOVER = re.compile(r"(^|/)" + plain_words.either(LEFTOVER_FOLDERS) + "/")
-STATUS_PATH_START = 3
 PATH_QUOTE = '"'
 
 FIELD_VERDICT = "verdict"
@@ -240,7 +240,7 @@ def chosen(statuses: Statuses | Adapters) -> Statuses:
 
 def process_alive(pid: object, *, statuses: Statuses | Adapters) -> bool:
     found = chosen(statuses)
-    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0 or found.platform != os_names.WINDOWS:
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= NO_PID or found.platform != os_names.WINDOWS:
         return True
     return process_liveness.runs(found.process_status(pid), None)
 
@@ -465,7 +465,7 @@ def origin_head(checkout: str, *, statuses: Statuses | Adapters) -> str | None:
 
 
 def status_path(line: str) -> str:
-    return line[STATUS_PATH_START:].strip(PATH_QUOTE)
+    return line[git_args.STATUS_PATH_START :].strip(PATH_QUOTE)
 
 
 def uncommitted(checkout: str, *, statuses: Statuses | Adapters) -> list[str] | None:

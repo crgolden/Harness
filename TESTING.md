@@ -54,7 +54,8 @@ One test: `python -m pytest "tests/<path>.py::<test name>" -q`.
 The gate (`gate.steps.psd1`) runs both tiers with coverage, each writing its own report (`coverage-reports/unit.xml`,
 `coverage-reports/integration.xml`). A launcher's failure paths are unit rows over its own functions, since it loads
 with the standard library alone, so no integration row repeats them. The gate also runs a Cosmic Ray mutation run over the modules `harness/shared/mutation_run.py`
-names, which fails on a surviving mutant. A mutant of a module-level constant's literal is skipped, since the row
-that borrows the constant moves with it. The docs checks (`Hook source lint`, `Stop hook card lint`,
+names, which fails on a surviving mutant. It runs in a copy of every file the clone's git lists, never with the
+clone on the path, and refuses a target whose suite passes with the copy's module made unimportable. A mutant of a
+module-level constant's literal is skipped, since the row that borrows the constant moves with it. The docs checks (`Hook source lint`, `Stop hook card lint`,
 `Hook-status data lint`, `Generated doc sections` and the rest) are fast steps of their own, each judging the
 shipped files and carrying a planted control that must fail first.

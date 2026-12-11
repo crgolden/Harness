@@ -3,9 +3,10 @@ import os
 from typing import Any
 
 from harness.hooks import declared_verdicts, parking_lot_fields, stop_tokens
-from harness.shared import claude_code_protocol, page_markup, text_lines
+from harness.shared import claude_code_protocol, exit_codes, page_markup, text_lines
 from harness.skills.session_audit import session_audit as audit
 from harness.testing import generated
+from tests import picks
 from tests.skills.session_audit.bench import Bench, refused_stop, said, typed, uid, words
 from tests.words import drive
 
@@ -14,7 +15,9 @@ TAG_OPEN, TAG_CLOSE = "<", ">"
 
 
 def payload(page: str) -> str:
-    return page.split(audit.DATA_OPEN, 1)[1].split(audit.DATA_CLOSE, 1)[0]
+    _, _, after = page.partition(audit.DATA_OPEN)
+    body, _, _ = after.partition(audit.DATA_CLOSE)
+    return body
 
 
 class Paged:
@@ -27,13 +30,16 @@ class Paged:
         self.times = generated.count()
         repeats = [record for _ in range(self.times) for record in (said(uid(), asked), refused_stop())]
         self.typed_ids = (self.ask, self.closed, self.left)
+        self.closed_ids, self.unexamined = (self.closed,), (self.ask, self.left)
         self.cache, _ = self.bench.synced(
             typed(self.ask, self.markup),
             *repeats,
             typed(self.closed, words()),
             typed(self.left, words()),
         )
-        audit.record_verdict(self.cache, self.closed, declared_verdicts.NO_ACTION, audit.NO_ACTION_REASONS[0], [])
+        audit.record_verdict(
+            self.cache, self.closed, declared_verdicts.NO_ACTION, picks.first(audit.NO_ACTION_REASONS), []
+        )
 
     def page(self) -> str:
         return audit.render_page(audit.page_data(self.cache))
@@ -43,7 +49,9 @@ class Paged:
 
     def close_all(self) -> None:
         for message in (self.ask, self.left):
-            audit.record_verdict(self.cache, message, declared_verdicts.NO_ACTION, audit.NO_ACTION_REASONS[0], [])
+            audit.record_verdict(
+                self.cache, message, declared_verdicts.NO_ACTION, picks.first(audit.NO_ACTION_REASONS), []
+            )
 
     def page_file(self) -> str:
         return os.path.join(self.cache.dir, audit.PAGE_FILE)
@@ -65,7 +73,7 @@ def test_must_count_a_closed_message_but_never_embed_it() -> None:
     seen = Paged()
     data = audit.page_data(seen.cache)
     shape = (data[audit.TOTAL_FIELD], data[audit.COUNTS_FIELD][audit.CLOSED_GROUP], embedded_ids(data))
-    assert shape == (len(seen.typed_ids), 1, [audit.short_id(seen.ask), audit.short_id(seen.left)])
+    assert shape == (len(seen.typed_ids), len(seen.closed_ids), [audit.short_id(seen.ask), audit.short_id(seen.left)])
 
 
 def test_control_an_open_message_is_embedded_by_its_short_id() -> None:
@@ -116,11 +124,11 @@ def test_must_put_a_nested_key_on_its_own_line_one_space_deeper() -> None:
 
 def test_must_refuse_the_page_while_a_message_has_no_verdict_and_reconcile_has_not_matched() -> None:
     seen = Paged()
-    unexamined = audit.UNEXAMINED_LEFT.format(count=len(seen.typed_ids) - 1)
+    unexamined = audit.UNEXAMINED_LEFT.format(count=len(seen.unexamined))
     missing = audit.PROBLEM_SEPARATOR.join([unexamined, audit.NOT_RECONCILED])
     outcome = seen.run()
     assert (outcome.code, outcome.lines, seen.bench.files.is_file(seen.page_file())) == (
-        1,
+        exit_codes.FAILED,
         [audit.PAGE_NOT_WRITTEN.format(missing=missing)],
         False,
     )
@@ -139,7 +147,7 @@ def test_must_write_the_page_into_the_session_cache_and_say_it_is_unpublished() 
     outcome = seen.run()
     written = seen.bench.files.read_text(seen.page_file())
     assert (outcome.code, outcome.lines, written) == (
-        0,
+        exit_codes.SUCCEEDED,
         [audit.PAGE_LINE.format(path=seen.page_file()), audit.NOT_PUBLISHED],
         seen.page(),
     )
@@ -151,7 +159,7 @@ def test_must_write_the_page_where_out_names() -> None:
     audit.reconcile(seen.cache)
     out = os.path.join(seen.bench.scratch_folder, generated.file_name(generated.extension()))
     outcome = seen.run(audit.OUT_FLAG, out)
-    assert (outcome.lines[0], seen.bench.files.is_file(out)) == (audit.PAGE_LINE.format(path=out), True)
+    assert (picks.first(outcome.lines), seen.bench.files.is_file(out)) == (audit.PAGE_LINE.format(path=out), True)
 
 
 def test_must_record_a_page_url_and_offer_it_on_the_next_run() -> None:
@@ -160,7 +168,7 @@ def test_must_record_a_page_url_and_offer_it_on_the_next_run() -> None:
     audit.reconcile(seen.cache)
     url = generated.url(generated.host(), generated.lowercase_token())
     recorded = seen.run(audit.RECORD_URL_FLAG, url)
-    assert (recorded.lines, seen.run().lines[-1]) == (
+    assert (recorded.lines, picks.last(seen.run().lines)) == (
         [audit.RECORDED_URL.format(url=url)],
         audit.PUBLISHED_BEFORE.format(url=url),
     )
@@ -299,7 +307,7 @@ def test_must_order_a_row_cataloged_under_another_profile_by_its_byte_offset() -
         audit.FILE_FIELD: os.path.join(drive(), generated.lowercase_token(), name),
         audit.START_FIELD: generated.number(),
     }
-    assert key(early) < key({audit.FILE_FIELD: link, audit.START_FIELD: early[audit.START_FIELD] + 1})
+    assert key(early) < key({audit.FILE_FIELD: link, audit.START_FIELD: early[audit.START_FIELD] + generated.number()})
 
 
 def test_control_a_row_from_a_transcript_no_chain_link_names_sorts_after_the_chain() -> None:
@@ -314,8 +322,6 @@ def test_control_a_row_from_a_transcript_no_chain_link_names_sorts_after_the_cha
 
 def test_must_match_a_row_from_another_machine_by_its_file_name_in_any_case() -> None:
     name = generated.file_name(claude_code_protocol.TRANSCRIPT_SUFFIX)
-    paths = [
-        os.path.join(drive(), generated.file_name(claude_code_protocol.TRANSCRIPT_SUFFIX)),
-        os.path.join(drive(), name),
-    ]
-    assert audit.chain_index(os.path.join(drive(), name.upper()), paths) == 1
+    own = os.path.join(drive(), name)
+    paths = [os.path.join(drive(), generated.file_name(claude_code_protocol.TRANSCRIPT_SUFFIX)), own]
+    assert audit.chain_index(os.path.join(drive(), name.upper()), paths) == paths.index(own)

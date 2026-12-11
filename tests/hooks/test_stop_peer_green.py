@@ -3,6 +3,7 @@ from typing import Any
 
 from harness.hooks import stop_check as gate
 from harness.testing import generated
+from tests import picks
 from tests.fakes import bound, fake_adapters
 from tests.hooks.stop_bench import Raising, Recorder
 from tests.words import folder, line, word
@@ -35,7 +36,7 @@ class Bench:
         self.green: dict[str, Any] = {
             gate.VERDICT: gate.PASSED,
             gate.SESSION: generated.session_id(),
-            gate.COMPLETEDAT: self.origin.moment + 1,
+            gate.COMPLETEDAT: self.origin.moment + generated.number(),
         }
         self.reader: Any = Recorder(self.green)
         self.errors: list[BaseException] = []
@@ -98,7 +99,7 @@ def test_control_a_green_completed_at_origins_head_holds_nothing() -> None:
 
 def test_control_a_green_older_than_origins_head_holds_nothing() -> None:
     bench = Bench()
-    bench.green[gate.COMPLETEDAT] = bench.origin.moment - 1
+    bench.green[gate.COMPLETEDAT] = bench.origin.moment - generated.number()
     assert bench.held() is False
 
 
@@ -129,7 +130,7 @@ def test_control_a_change_already_landed_holds_nothing() -> None:
 def test_must_record_a_record_read_that_raised_and_hold_nothing() -> None:
     bench, raising = Bench(), Raising()
     bench.reader = raising
-    assert (bench.held(), str(bench.errors[0])) == (False, raising.message)
+    assert (bench.held(), str(picks.first(bench.errors))) == (False, raising.message)
 
 
 def test_must_build_the_live_bundle_from_the_module_reader() -> None:

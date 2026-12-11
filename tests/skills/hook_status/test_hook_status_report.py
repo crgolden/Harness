@@ -7,6 +7,7 @@ import pytest
 from harness.shared import claude_code_protocol, claude_temp, plain_words, safe_names, text_lines, utc_marks
 from harness.skills.hook_status import hook_status as status
 from harness.testing import generated
+from tests import picks
 from tests.skills.hook_status.hook_status_bench import (
     Bench,
     Record,
@@ -20,7 +21,7 @@ from tests.skills.hook_status.hook_status_bench import (
 
 
 def stuck(
-    severity: str | None = None, label: str | None = None, severity_order: str = (status.SEVERITY_ORDER)[0]
+    severity: str | None = None, label: str | None = None, severity_order: str = picks.first(status.SEVERITY_ORDER)
 ) -> Record:
     return {
         status.SEVERITY: severity or severity_order,
@@ -49,7 +50,7 @@ def session_row(**fields: object) -> Record:
         status.PENDING_ASKS: [],
         status.GATE_RUNNING: None,
         status.PARKING_LOT: None,
-        status.BLOCKS_THIS_TURN: 0,
+        status.BLOCKS_THIS_TURN: status.NO_COUNT,
         status.LAST_ACTIVITY: None,
         **fields,
     }
@@ -114,7 +115,7 @@ def test_must_report_a_local_sessions_process_and_machine() -> None:
     bench, session_id, pid = Bench(), generated.session_id(), generated.number()
     bench.processes[pid] = running()
     bench.register(session_id, pid)
-    session = status.collect(bench.status())[status.SESSIONS][0]
+    session = picks.first(status.collect(bench.status())[status.SESSIONS])
     assert (
         session[status.SESSION_ID],
         session[status.SHORT],
@@ -128,26 +129,29 @@ def test_must_report_a_local_sessions_process_and_machine() -> None:
 def test_must_name_a_session_by_its_registry_name() -> None:
     bench, name = Bench(), generated.lowercase_token()
     live_session(bench, **{claude_code_protocol.REGISTRY_NAME: name})
-    assert status.collect(bench.status())[status.SESSIONS][0][status.NAME] == name
+    assert picks.first(status.collect(bench.status())[status.SESSIONS])[status.NAME] == name
 
 
 def test_must_name_a_session_with_no_registry_name_by_its_short_id() -> None:
     bench = Bench()
     session_id = live_session(bench)
-    assert status.collect(bench.status())[status.SESSIONS][0][status.NAME] == session_id[: safe_names.SHORT_ID_LENGTH]
+    assert (
+        picks.first(status.collect(bench.status())[status.SESSIONS])[status.NAME]
+        == session_id[: safe_names.SHORT_ID_LENGTH]
+    )
 
 
 def test_must_report_another_machines_session_with_no_liveness() -> None:
     bench, machine = Bench(), generated.uppercase_token()
     bench.register(generated.session_id(), generated.number(), machine=machine)
-    session = status.collect(bench.status())[status.SESSIONS][0]
+    session = picks.first(status.collect(bench.status())[status.SESSIONS])
     assert (session[status.LOCAL], session[status.ALIVE], session[status.MACHINE]) == (False, None, machine.lower())
 
 
 def test_must_report_a_local_session_whose_process_is_gone() -> None:
     bench = Bench()
     bench.register(generated.session_id(), generated.number())
-    session = status.collect(bench.status())[status.SESSIONS][0]
+    session = picks.first(status.collect(bench.status())[status.SESSIONS])
     assert (session[status.ALIVE], session[status.STUCK][status.LABEL]) == (False, status.PROCESS_GONE_LABEL)
 
 
@@ -164,7 +168,7 @@ def test_must_read_the_registry_fields() -> None:
         claude_code_protocol.REGISTRY_UPDATED_AT: stamp(started),
     }
     live_session(bench, **values)
-    session = status.collect(bench.status())[status.SESSIONS][0]
+    session = picks.first(status.collect(bench.status())[status.SESSIONS])
     assert (
         session[status.STATUS],
         session[status.WAITING_FOR],
@@ -185,7 +189,7 @@ def test_must_read_the_registry_fields() -> None:
 def test_control_a_session_with_no_status_update_reads_its_update_time() -> None:
     bench = Bench()
     live_session(bench, **{claude_code_protocol.REGISTRY_UPDATED_AT: stamp(bench.now)})
-    assert status.collect(bench.status())[status.SESSIONS][0][status.UPDATED_AT] == bench.now
+    assert picks.first(status.collect(bench.status())[status.SESSIONS])[status.UPDATED_AT] == bench.now
 
 
 def test_must_read_the_sessions_tail_and_last_activity() -> None:
@@ -193,7 +197,7 @@ def test_must_read_the_sessions_tail_and_last_activity() -> None:
     said = before(bench.now, generated.number())
     session_id = live_session(bench)
     transcript = bench.transcript(session_id, [assistant_text(said, text)])
-    session = status.collect(bench.status())[status.SESSIONS][0]
+    session = picks.first(status.collect(bench.status())[status.SESSIONS])
     assert (
         session[status.TRANSCRIPT],
         session[status.TAIL][status.LAST_ASSISTANT_TEXT],
@@ -204,7 +208,7 @@ def test_must_read_the_sessions_tail_and_last_activity() -> None:
 def test_control_a_session_with_no_transcript_reads_no_records() -> None:
     bench = Bench()
     live_session(bench)
-    session = status.collect(bench.status())[status.SESSIONS][0]
+    session = picks.first(status.collect(bench.status())[status.SESSIONS])
     assert (
         session[status.TRANSCRIPT],
         session[status.TAIL],
@@ -222,14 +226,14 @@ def test_must_carry_the_newest_stop_decision() -> None:
     bench, signal = Bench(), generated.lowercase_token()
     session_id = live_session(bench)
     bench.decisions([decision_line(bench.now, session_id, signal)])
-    session = status.collect(bench.status())[status.SESSIONS][0]
+    session = picks.first(status.collect(bench.status())[status.SESSIONS])
     assert session[status.LAST_STOP] == {status.AT: bench.now, status.SIGNAL: signal}
 
 
 def test_control_a_session_with_no_stop_decision_has_none() -> None:
     bench = Bench()
     live_session(bench)
-    assert status.collect(bench.status())[status.SESSIONS][0][status.LAST_STOP] == {}
+    assert picks.first(status.collect(bench.status())[status.SESSIONS])[status.LAST_STOP] == {}
 
 
 def test_must_carry_the_stop_blocks_asks_and_page() -> None:
@@ -238,7 +242,7 @@ def test_must_carry_the_stop_blocks_asks_and_page() -> None:
     bench.blocks(session_id, blocks)
     bench.asks(session_id, [ask])
     bench.urls[session_id] = url
-    session = status.collect(bench.status())[status.SESSIONS][0]
+    session = picks.first(status.collect(bench.status())[status.SESSIONS])
     assert (session[status.BLOCKS_THIS_TURN], session[status.PENDING_ASKS], session[status.PARKING_LOT]) == (
         blocks,
         [ask],
@@ -250,8 +254,8 @@ def test_must_carry_the_sessions_work_product() -> None:
     bench, repo, item = Bench(), generated.repo_name(), generated.text()
     session_id = live_session(bench)
     bench.views[bench.declaration_path(session_id)] = {status.REPOS: {repo: [{status.ITEM: item}]}}
-    product = status.collect(bench.status())[status.SESSIONS][0][status.WORK_PRODUCT]
-    assert (product[status.OPEN], product[status.DONE]) == (1, 0)
+    product = picks.first(status.collect(bench.status())[status.SESSIONS])[status.WORK_PRODUCT]
+    assert (product[status.OPEN], product[status.DONE]) == (len([item]), status.NO_COUNT)
 
 
 def test_must_list_an_ejected_session_in_the_quarantine() -> None:
@@ -259,7 +263,7 @@ def test_must_list_an_ejected_session_in_the_quarantine() -> None:
     session_id = live_session(bench)
     bench.ejections[session_id] = why
     report = status.collect(bench.status())
-    assert (report[status.SESSIONS][0][status.QUARANTINED], report[status.QUARANTINE]) == (
+    assert (picks.first(report[status.SESSIONS])[status.QUARANTINED], report[status.QUARANTINE]) == (
         why,
         [{status.QUARANTINE_SESSION: session_id, status.QUARANTINE_WHY: why}],
     )
@@ -275,7 +279,7 @@ def test_must_carry_the_running_gate_the_session_holds() -> None:
     bench, repo = Bench(), generated.repo_name()
     session_id = live_session(bench)
     bench.record(repo, {status.VERDICT: status.RUNNING, status.RECORD_SESSION: session_id})
-    gate = status.collect(bench.status())[status.SESSIONS][0][status.GATE_RUNNING]
+    gate = picks.first(status.collect(bench.status())[status.SESSIONS])[status.GATE_RUNNING]
     assert (gate[status.REPO], gate[status.VERDICT]) == (repo, status.RUNNING)
 
 
@@ -285,7 +289,7 @@ def test_control_a_finished_gate_of_the_session_is_no_running_gate() -> None:
     bench.record(
         generated.repo_name(), {status.VERDICT: generated.uppercase_token(), status.RECORD_SESSION: session_id}
     )
-    assert status.collect(bench.status())[status.SESSIONS][0][status.GATE_RUNNING] is None
+    assert picks.first(status.collect(bench.status())[status.SESSIONS])[status.GATE_RUNNING] is None
 
 
 def test_must_sort_local_sessions_before_another_machines() -> None:
@@ -294,7 +298,7 @@ def test_must_sort_local_sessions_before_another_machines() -> None:
     bench.register(remote, generated.number(), machine=generated.uppercase_token())
     local = live_session(bench)
     sessions = status.collect(bench.status())[status.SESSIONS]
-    assert (sessions[0][status.SESSION_ID], sessions[1][status.SESSION_ID]) == (local, remote)
+    assert (picks.first(sessions)[status.SESSION_ID], picks.second(sessions)[status.SESSION_ID]) == (local, remote)
 
 
 def test_must_sort_the_worst_state_first() -> None:
@@ -303,16 +307,16 @@ def test_must_sort_the_worst_state_first() -> None:
     ejected = live_session(bench)
     bench.ejections[ejected] = generated.text()
     sessions = status.collect(bench.status())[status.SESSIONS]
-    assert (sessions[0][status.SESSION_ID], sessions[1][status.SESSION_ID]) == (ejected, quiet)
+    assert (picks.first(sessions)[status.SESSION_ID], picks.second(sessions)[status.SESSION_ID]) == (ejected, quiet)
 
 
 def test_must_sort_sessions_of_one_state_by_name() -> None:
     bench, first = Bench(), generated.lowercase_token()
-    second = first + generated.lowercase_token(1)
+    second = first + generated.letter()
     live_session(bench, **{claude_code_protocol.REGISTRY_NAME: second})
     live_session(bench, **{claude_code_protocol.REGISTRY_NAME: first})
     sessions = status.collect(bench.status())[status.SESSIONS]
-    assert (sessions[0][status.NAME], sessions[1][status.NAME]) == (first, second)
+    assert (picks.first(sessions)[status.NAME], picks.second(sessions)[status.NAME]) == (first, second)
 
 
 def test_must_report_the_moment_machine_places_gates_and_slot() -> None:
@@ -376,7 +380,7 @@ def test_must_print_a_local_session_with_what_it_is_stuck_on() -> None:
 @pytest.mark.parametrize("severity_order", status.SEVERITY_ORDER)
 def test_must_print_a_stuck_label_with_no_detail_alone(severity_order: str) -> None:
     row = session_row(**{status.STUCK: {**stuck(severity_order=severity_order), status.DETAIL: None}})
-    assert status.session_text_lines(row, Bench().now)[1] == status.TEXT_STUCK.format(
+    assert picks.second(status.session_text_lines(row, Bench().now)) == status.TEXT_STUCK.format(
         label=row[status.STUCK][status.LABEL]
     )
 
@@ -384,14 +388,14 @@ def test_must_print_a_stuck_label_with_no_detail_alone(severity_order: str) -> N
 def test_must_print_another_machines_session_where_it_is_registered() -> None:
     row = session_row(**{status.LOCAL: False, status.ALIVE: None})
     where = status.REGISTERED_ON.format(machine=row[status.MACHINE])
-    assert status.session_text_lines(row, Bench().now)[0] == status.TEXT_SESSION.format(
+    assert picks.first(status.session_text_lines(row, Bench().now)) == status.TEXT_SESSION.format(
         name=row[status.NAME], short=row[status.SHORT], where=where
     )
 
 
 def test_must_mark_a_session_whose_process_is_gone() -> None:
     row = session_row(**{status.ALIVE: False})
-    assert status.session_text_lines(row, Bench().now)[0] == (
+    assert picks.first(status.session_text_lines(row, Bench().now)) == (
         status.TEXT_SESSION.format(name=row[status.NAME], short=row[status.SHORT], where=status.THIS_MACHINE)
         + status.PROCESS_GONE_MARK
     )
@@ -450,7 +454,8 @@ def test_must_print_a_running_gate_whose_process_is_gone_between_steps() -> None
     bench = Bench()
     gate = {**running_gate(alive=False), status.PROGRESS: None}
     expected = (
-        status.TEXT_GATE.format(repo=gate[status.REPO], step=status.UNKNOWN_STEP, finished=0) + status.TEXT_GATE_GONE
+        status.TEXT_GATE.format(repo=gate[status.REPO], step=status.UNKNOWN_STEP, finished=status.NO_COUNT)
+        + status.TEXT_GATE_GONE
     )
     assert expected in status.render_text(report_of(bench, gates=[gate])).splitlines()
 
@@ -469,7 +474,7 @@ def test_must_print_a_quarantined_session() -> None:
     bench, session_id, why = Bench(), generated.session_id(), generated.text()
     entry = {status.QUARANTINE_SESSION: session_id, status.QUARANTINE_WHY: why}
     expected = status.TEXT_QUARANTINED.format(session=session_id, why=why)
-    assert status.render_text(report_of(bench, quarantine=[entry])).splitlines()[-1] == expected
+    assert picks.last(status.render_text(report_of(bench, quarantine=[entry])).splitlines()) == expected
 
 
 def test_must_mark_a_stale_slot_holder_in_the_text() -> None:
@@ -489,7 +494,7 @@ def test_must_mark_a_stale_slot_holder_in_the_text() -> None:
 def test_control_a_live_slot_holder_is_not_marked_stale() -> None:
     slot = holder_slot(stale=False)
     holder = slot[status.HOLDER]
-    assert status.slot_text_lines(slot)[1] == status.TEXT_HOLDER.format(
+    assert picks.second(status.slot_text_lines(slot)) == status.TEXT_HOLDER.format(
         owner=holder[claude_temp.GATE_SLOT_OWNER],
         pid=holder[status.PID],
         since=holder[claude_temp.GATE_SLOT_ACQUIRED_AT],
@@ -536,7 +541,7 @@ def test_must_say_a_running_gates_age_step_and_rows() -> None:
 def test_must_say_a_running_gate_whose_process_is_gone_is_between_steps_and_gone() -> None:
     gate = {**running_gate(alive=False), status.PROGRESS: None}
     assert status.gate_when(gate) == (
-        status.GATE_WHEN.format(age=gate[status.AGE], step=status.BETWEEN_STEPS_WORDS, finished=0)
+        status.GATE_WHEN.format(age=gate[status.AGE], step=status.BETWEEN_STEPS_WORDS, finished=status.NO_COUNT)
         + status.GATE_WHEN_GONE
     )
 
@@ -579,7 +584,7 @@ def test_must_show_a_session_cards_stuck_detail() -> None:
 
 def test_control_a_session_card_with_no_detail_has_no_detail_paragraph() -> None:
     row = session_row(**{status.STUCK: {**stuck(), status.DETAIL: None}})
-    assert status.CARD_DETAIL.partition("{")[0] not in status.session_card(row, Bench().now)
+    assert picks.first(status.CARD_DETAIL.partition("{")) not in status.session_card(row, Bench().now)
 
 
 def test_must_show_a_code_span_as_a_code_element() -> None:
@@ -620,14 +625,15 @@ def test_must_give_a_bare_local_session_its_place_status_and_folder_rows() -> No
 def test_must_place_another_machines_session_on_its_machine() -> None:
     row = session_row(**{status.LOCAL: False})
     rows = status.card_state_rows(row, Bench().now)
-    assert rows[0] == (status.CARD_WHERE, status.CARD_REMOTE.format(machine=row[status.MACHINE]))
+    assert picks.first(rows) == (status.CARD_WHERE, status.CARD_REMOTE.format(machine=row[status.MACHINE]))
 
 
 def test_must_show_the_registry_status_what_it_waits_for_and_its_folder() -> None:
     state, waiting, folder = generated.lowercase_token(), generated.text(), place()
     row = session_row(**{status.STATUS: state, status.WAITING_FOR: waiting, status.CWD: folder})
     waits = status.CARD_WAITS.format(waiting=waiting)
-    assert status.card_state_rows(row, Bench().now)[1:] == [
+    _, *rows = status.card_state_rows(row, Bench().now)
+    assert rows == [
         (status.CARD_STATUS, state + waits),
         (status.CARD_CWD, folder),
     ]
@@ -710,7 +716,7 @@ def test_must_show_an_open_item_as_open() -> None:
 
 def test_must_show_no_more_items_than_the_card_holds() -> None:
     item = {status.DONE: True, status.REPO: generated.repo_name(), status.ITEM: generated.text()}
-    row, open_count, done = work_row([item] * (status.CARD_ITEMS + 1))
+    row, open_count, done = work_row([item] * (status.CARD_ITEMS + generated.count()))
     line = status.CARD_ITEM.format(state=status.CARD_DONE, repo=item[status.REPO], item=item[status.ITEM])
     shown = status.ROW_JOIN.join([line] * status.CARD_ITEMS)
     assert status.card_work_rows(row) == [
@@ -772,13 +778,13 @@ def test_must_list_every_hook_table_row_and_heading(hook_table_heading: str, hoo
 
 
 def test_must_count_this_machines_sessions_blocks_denials_waits_and_gates() -> None:
-    sessions = [
-        session_row(**{status.STUCK: stuck(status.SERIOUS, status.BLOCKED_PREFIX + generated.text())}),
-        session_row(**{status.STUCK: stuck(status.SERIOUS, status.DENIED_PREFIX + generated.text())}),
-        session_row(**{status.STUCK: stuck(status.WARNING)}),
-    ]
-    gates = [running_gate(), {status.VERDICT: generated.uppercase_token()}]
-    assert status.page_counts(sessions, gates) == (len(sessions), 1, 1, 1, 1)
+    blocked = [session_row(**{status.STUCK: stuck(status.SERIOUS, status.BLOCKED_PREFIX + generated.text())})]
+    denied = [session_row(**{status.STUCK: stuck(status.SERIOUS, status.DENIED_PREFIX + generated.text())})]
+    warned = [session_row(**{status.STUCK: stuck(status.WARNING)})]
+    running = [running_gate()]
+    sessions = [*blocked, *denied, *warned]
+    gates = [*running, {status.VERDICT: generated.uppercase_token()}]
+    assert status.page_counts(sessions, gates) == (len(sessions), len(blocked), len(denied), len(warned), len(running))
 
 
 def test_must_load_mermaid_and_the_page_skeleton_on_the_full_page() -> None:
@@ -808,7 +814,7 @@ def test_must_show_every_flowcharts_title_and_source(title: str) -> None:
 def test_must_list_the_hook_tables_rows_on_the_page(hook_table_field: str) -> None:
     data = page_data()
     page = status.render_html(report_of(Bench()), data)
-    assert data.rows[0][hook_table_field] in page
+    assert picks.first(data.rows)[hook_table_field] in page
 
 
 def test_must_show_every_session_on_the_page() -> None:
@@ -871,7 +877,7 @@ def test_control_the_parser_reads_no_option_as_the_text_report() -> None:
 def test_must_print_the_report_as_json() -> None:
     report = report_of(Bench())
     lines = status.report_lines(report, as_json=True)
-    assert json.loads(lines[0]) == status.jsonable(report)
+    assert json.loads(picks.first(lines)) == status.jsonable(report)
 
 
 def test_must_print_the_report_as_text() -> None:
@@ -914,4 +920,4 @@ def test_must_print_the_text_report_by_default() -> None:
 def test_must_print_the_json_report_when_asked() -> None:
     bench = Bench()
     lines, page = status.run(status.parser().parse_args([status.JSON_OPTION]), bench.status, page_data)
-    assert (json.loads(lines[0])[status.GENERATED_AT], page) == (bench.now.isoformat(), None)
+    assert (json.loads(picks.first(lines))[status.GENERATED_AT], page) == (bench.now.isoformat(), None)

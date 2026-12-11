@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from harness.ports import FileChecks, FolderListing, RealPaths, ReplacedFiles, ReportedGit, ReportedRuns
-from harness.shared import allowed_paths, plain_words, run_output, text_lines, workspace_names
+from harness.shared import allowed_paths, exit_codes, plain_words, run_output, text_lines, workspace_names
 from harness.skills.repos_audit.findings_ledger import FindingFiles
 
 GIT_NEVER_STARTED = -1
@@ -82,7 +82,7 @@ def stamp(audit: Audit) -> str:
 
 def git(audit: Audit, path: str, *arguments: str, check: bool = False) -> tuple[int, str | None, str | None]:
     done = audit.git.git(path, *QUOTE_PATH, *arguments)
-    if check and done.returncode != 0:
+    if check and done.returncode != exit_codes.SUCCEEDED:
         error = run_output.stripped_error(done)
         raise RuntimeError(GIT_FAILED.format(command=SPACE.join(arguments), path=path, error=error))
     return (GIT_NEVER_STARTED if done.returncode is None else done.returncode), done.stdout, done.stderr

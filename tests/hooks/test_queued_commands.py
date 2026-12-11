@@ -5,6 +5,7 @@ from typing import Any
 from harness.hooks import mid_turn
 from harness.hooks import queued_commands as queued
 from harness.shared import claude_code_protocol as protocol
+from tests import picks
 from tests.words import folder, word
 
 
@@ -58,7 +59,7 @@ def test_control_a_queued_peer_message_is_no_operator_input() -> None:
 
 
 def test_control_a_queued_task_notification_is_no_operator_input() -> None:
-    notice = queued.NOT_OPERATOR_INPUT[1] + word()
+    notice = picks.second(queued.NOT_OPERATOR_INPUT) + word()
     assert pending(ReplayFold(queue(protocol.ENQUEUE, notice))) == []
 
 

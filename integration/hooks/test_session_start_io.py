@@ -11,7 +11,7 @@ from harness import launch_session_start
 from harness.adapters import file_io, session_start_io
 from harness.hooks import session_start
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import git_args, messages
+from harness.shared import exit_codes, git_args, messages
 from harness.testing import generated
 from integration.entry_runs import entry_environment, entry_run
 
@@ -133,10 +133,10 @@ def test_must_warn_when_the_launcher_has_no_hook_beside_it(tmp_path: Path) -> No
     launcher = str(tmp_path / os.path.basename(launch_session_start.__file__))
     shutil.copy(launch_session_start.__file__, launcher)
     done = subprocess.run([sys.executable, launcher], input=json.dumps({}).encode(), capture_output=True)
-    assert warned(done) == (0, True, True)
+    assert warned(done) == (exit_codes.SUCCEEDED, True, True)
 
 
 def test_must_warn_when_harness_root_names_no_launcher(tmp_path: Path) -> None:
     environment = entry_environment(str(tmp_path), generated.lowercase_token())
     done = entry_run(launch_session_start.SESSION_START_LAUNCHER, {}, environment)
-    assert warned(done) == (0, True, True)
+    assert warned(done) == (exit_codes.SUCCEEDED, True, True)

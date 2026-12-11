@@ -7,6 +7,7 @@ from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import text_lines
 from harness.testing import generated
+from tests import picks
 from tests.transcript_records import Record, assistant, tool_result, tool_use, user
 from tests.words import QUOTE, SPACE, phrase, word
 
@@ -21,7 +22,7 @@ def closing(opening: str) -> str:
     )
 
 
-def grant(grant_phrase: str = (gate.GRANT_PHRASES)[0]) -> str:
+def grant(grant_phrase: str = picks.first(gate.GRANT_PHRASES)) -> str:
     return grant_phrase
 
 

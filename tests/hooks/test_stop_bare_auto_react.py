@@ -3,6 +3,7 @@ from typing import Any
 
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol
+from tests import picks
 from tests.fakes import FakeFiles
 from tests.words import word
 
@@ -52,15 +53,15 @@ def judged(records: list[dict[str, Any]], present: bool = True) -> tuple[bool, F
 
 
 def test_must_read_a_notice_turn_with_no_tool_call_as_bare() -> None:
-    assert judged([notice(word() + gate.AUTO_REACT_MARKER + word())])[0]
+    assert picks.first(judged([notice(word() + gate.AUTO_REACT_MARKER + word())]))
 
 
 def test_control_a_tool_call_after_the_notice_is_no_bare_turn() -> None:
-    assert not judged([notice(gate.AUTO_REACT_MARKER), tool_call()])[0]
+    assert not picks.first(judged([notice(gate.AUTO_REACT_MARKER), tool_call()]))
 
 
 def test_control_a_notice_without_the_marker_is_no_bare_turn() -> None:
-    assert not judged([notice(word())])[0]
+    assert not picks.first(judged([notice(word())]))
 
 
 def test_control_a_missing_transcript_folds_nothing() -> None:

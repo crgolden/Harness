@@ -1,4 +1,5 @@
 import os
+import string
 
 from harness.shared import git_args
 from harness.testing import generated
@@ -9,7 +10,17 @@ DRIVE_MARK = ":"
 
 
 def drive() -> str:
-    return generated.uppercase_token(1) + DRIVE_MARK + os.sep
+    return drive_of(generated.letter())
+
+
+def drive_of(letter: str) -> str:
+    return letter.upper() + DRIVE_MARK + os.sep
+
+
+def other_drive(taken: str) -> str:
+    return generated.RANDOM.choice(
+        [candidate for candidate in map(drive_of, string.ascii_lowercase) if candidate != taken]
+    )
 
 
 def folder(*parts: str) -> str:

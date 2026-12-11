@@ -1,9 +1,10 @@
 import os
 from datetime import UTC, datetime
 
-from harness.shared import allowed_paths, workspace_names
+from harness.shared import allowed_paths, exit_codes, workspace_names
 from harness.skills.docs_audit import snapshot
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 from tests.words import drive
 
@@ -31,7 +32,7 @@ class Tree:
 
     def archive(self, *also: str) -> str:
         code, lines = snapshot.run(snapshot.Snapshot(self.root, self.run, also), self.files, [self.top], MOMENT)
-        assert code == 0, lines
+        assert code == exit_codes.SUCCEEDED, lines
         return self.archive_path()
 
     def archive_path(self) -> str:
@@ -61,7 +62,7 @@ def test_must_archive_an_also_file_under_its_also_label() -> None:
 def test_control_a_pruned_folder_is_not_archived() -> None:
     tree = Tree()
     kept, _ = tree.doc()
-    tree.doc(snapshot.PRUNE[1])
+    tree.doc(picks.second(snapshot.PRUNE))
     assert tree.files.zip_names(tree.archive()) == [os.path.basename(kept)]
 
 
@@ -69,7 +70,7 @@ def test_must_print_the_archive_named_for_the_moment_and_its_entry_count() -> No
     tree = Tree()
     docs = (tree.doc(), tree.doc())
     result = snapshot.run(snapshot.Snapshot(tree.root, tree.run, ()), tree.files, [tree.top], MOMENT)
-    assert result == (0, [snapshot.ARCHIVED.format(archive=tree.archive_path(), entries=len(docs))])
+    assert result == (exit_codes.SUCCEEDED, [snapshot.ARCHIVED.format(archive=tree.archive_path(), entries=len(docs))])
 
 
 def test_must_refuse_a_docs_root_that_is_no_folder() -> None:
@@ -120,16 +121,17 @@ def test_must_refuse_an_archive_listing_fewer_entries_than_were_written() -> Non
     tree = Tree()
     tree.files = ShortListingFiles()
     tree.files.make_dirs(tree.root)
-    tree.doc()
+    written, listed = [tree.doc()], list[str]()
     result = snapshot.run(snapshot.Snapshot(tree.root, tree.run, ()), tree.files, [tree.top], MOMENT)
-    assert result == (snapshot.REFUSED_EXIT, [snapshot.COUNT_MISMATCH.format(listed=0, written=1)])
+    mismatch = snapshot.COUNT_MISMATCH.format(listed=len(listed), written=len(written))
+    assert result == (snapshot.REFUSED_EXIT, [mismatch])
 
 
 def test_must_accept_verifying_a_byte_identical_docs_file() -> None:
     tree = Tree()
     path, _ = tree.doc()
     archive, rel = tree.archive(), os.path.basename(path)
-    assert tree.verify(tree.root, rel) == (0, [snapshot.IDENTICAL.format(rel=rel, archive=archive)])
+    assert tree.verify(tree.root, rel) == (exit_codes.SUCCEEDED, [snapshot.IDENTICAL.format(rel=rel, archive=archive)])
 
 
 def test_must_accept_verifying_an_also_file_against_the_file_itself() -> None:
@@ -137,7 +139,7 @@ def test_must_accept_verifying_an_also_file_against_the_file_itself() -> None:
     tree.doc()
     also = tree.outside()
     archive, label = tree.archive(also), snapshot.also_label(also)
-    assert tree.verify(also, label) == (0, [snapshot.IDENTICAL.format(rel=label, archive=archive)])
+    assert tree.verify(also, label) == (exit_codes.SUCCEEDED, [snapshot.IDENTICAL.format(rel=label, archive=archive)])
 
 
 def test_must_read_a_backslash_relative_path_as_its_forward_slash_entry() -> None:
@@ -145,7 +147,7 @@ def test_must_read_a_backslash_relative_path_as_its_forward_slash_entry() -> Non
     path, _ = tree.doc(folder)
     archive, entry = tree.archive(), folder + snapshot.SLASH + os.path.basename(path)
     result = tree.verify(tree.root, folder + snapshot.BACKSLASH + os.path.basename(path))
-    assert result == (0, [snapshot.IDENTICAL.format(rel=entry, archive=archive)])
+    assert result == (exit_codes.SUCCEEDED, [snapshot.IDENTICAL.format(rel=entry, archive=archive)])
 
 
 def test_must_refuse_verifying_a_path_the_archive_lacks() -> None:

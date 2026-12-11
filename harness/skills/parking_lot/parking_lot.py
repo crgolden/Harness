@@ -301,6 +301,9 @@ def stale_page_problem(lot: Lot) -> str | None:
     )
 
 
+NOT_BEHIND = 0
+
+
 def readiness(editing: list[str], state: str, covered: int, not_ready: str | None) -> list[str]:
     reasons = []
     if editing:
@@ -357,7 +360,7 @@ def commit(lot: Lot, request: CommitRequest) -> Outcome:
     path = rule.resolve_checkout(request.repo, lot.workspace, lot.session, request.checkout)
     lines = [CHECKOUT_LINE.format(path=path)]
     branch, behind = rule.commits_behind_origin(path)
-    if behind:
+    if behind != NOT_BEHIND:
         return refused(BEHIND.format(path=path, behind=behind, branch=branch), lines)
     confined = allowed_paths.confined_in(request.message_file, lot.allowed, lot.files)
     message = lot.files.read_text(confined, errors=text_lines.STRICT).strip(text_lines.LINE_END)

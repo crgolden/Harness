@@ -11,6 +11,7 @@ from harness.shared import claude_code_protocol as protocol
 from harness.shared import claude_temp, messages, safe_names, text_lines, workspace_names
 from harness.shared.safe_names import safe_name
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, RefusingFolders
 
 type Record = dict[str, Any]
@@ -100,8 +101,8 @@ class Bench:
     ) -> State:
         self.kinds.append(kind)
         state = initial()
-        offset = 0
-        for raw in self.files.byte_lines_from(path, 0):
+        offset = text_lines.FILE_START
+        for raw in self.files.byte_lines_from(path, text_lines.FILE_START):
             if finished(state):
                 return state
             state = step(state, raw, offset)
@@ -190,12 +191,7 @@ def context(text: object, at: object = None) -> Record:
 
 def preview(saved: str) -> str:
     return (
-        goal_check.PERSISTED_OPEN
-        + text_lines.LINE_END
-        + generated.text()
-        + generated.blank()
-        + goal_check.SAVED_TO
-        + saved
+        protocol.PERSISTED_OPEN + text_lines.LINE_END + generated.text() + generated.blank() + protocol.SAVED_TO + saved
     )
 
 
@@ -370,7 +366,7 @@ def test_control_a_call_with_no_input_mapping_is_no_registration() -> None:
 @pytest.mark.parametrize("read_action", coordination.READ_ACTIONS)
 def test_must_take_a_read_of_the_board_as_registration(read_action: str) -> None:
     bench = Bench()
-    call = {protocol.ARTIFACT_URL: bench.board[0], protocol.ACTION: read_action}
+    call = {protocol.ARTIFACT_URL: picks.first(bench.board), protocol.ACTION: read_action}
     assert bench.registration(protocol.ARTIFACT_DATA, call)
 
 
@@ -378,9 +374,9 @@ def test_must_take_a_read_of_the_board_as_registration(read_action: str) -> None
 def test_must_take_a_write_of_the_sessions_own_row_as_registration(own_row_action: str) -> None:
     bench = Bench()
     call = {
-        protocol.ARTIFACT_URL: bench.board[0],
+        protocol.ARTIFACT_URL: picks.first(bench.board),
         protocol.ACTION: own_row_action,
-        protocol.COLLECTION: bench.board[1],
+        protocol.COLLECTION: picks.second(bench.board),
         protocol.DOC_ID: bench.session,
     }
     assert bench.registration(protocol.ARTIFACT_DATA, call)
@@ -390,9 +386,9 @@ def test_must_take_a_write_of_the_sessions_own_row_as_registration(own_row_actio
 def test_control_a_write_of_another_row_is_no_registration(own_row_action: str) -> None:
     bench = Bench()
     call = {
-        protocol.ARTIFACT_URL: bench.board[0],
+        protocol.ARTIFACT_URL: picks.first(bench.board),
         protocol.ACTION: own_row_action,
-        protocol.COLLECTION: bench.board[1],
+        protocol.COLLECTION: picks.second(bench.board),
         protocol.DOC_ID: generated.session_id(),
     }
     assert not bench.registration(protocol.ARTIFACT_DATA, call)
@@ -601,9 +597,9 @@ def test_control_a_missing_transcript_opens_nothing_and_folds_nothing() -> None:
 
 
 def test_must_keep_a_decided_state_whatever_line_follows() -> None:
-    state = {goal_check.SEEN: 0, goal_check.DECIDED: True, goal_check.LINE: None}
+    state = {goal_check.SEEN: generated.number(), goal_check.DECIDED: True, goal_check.LINE: None}
     raw = line(operator(pin(generated.text()))).encode()
-    assert goal_check.opening_goal_step(state, raw, 0) is state
+    assert goal_check.opening_goal_step(state, raw, generated.number()) is state
 
 
 def test_must_take_the_rule_time_from_the_gate_files_time() -> None:
@@ -824,7 +820,7 @@ def test_control_a_saved_scan_past_the_transcripts_end_starts_over() -> None:
     bench = Bench()
     cache = {
         goal_check.CACHE_TRANSCRIPT: bench.transcript,
-        goal_check.CACHE_OFFSET: bench.files.size(bench.transcript) + 1,
+        goal_check.CACHE_OFFSET: bench.files.size(bench.transcript) + generated.count(),
         goal_check.CACHE_START: {session_start.START_TEXT: generated.text()},
         goal_check.CACHE_READS: [],
     }

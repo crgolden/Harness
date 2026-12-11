@@ -368,10 +368,12 @@ command. All four must pass:
    session is refused, and a command line naming no command ends through the parser. Reconcile matching a catalog
    whose every row a transcript record holds, and catching an invented row, are unit rows of the `report` slice.
 3. `python -m harness.entries.mutation_run_cli` (from the Harness root) prints `MUTATION RUN: PASSED`. It copies
-   `session_audit.py` and every file of the unit suite's folder into a
+   every file `git ls-files` lists in the clone into a
    throwaway git repository whose one commit holds origin's `session_audit.py`, and has Cosmic Ray mutate only the
    lines the change touched against origin's default branch (`cr-filter-git`), so on a pull request it mutates the
-   pull request's lines and on the default branch itself nothing. After the suite over the unmutated copy passes, every mutant must make
+   pull request's lines and on the default branch itself nothing. The copy is the only tree on the suite's path, and
+   the run refuses a target whose suite still passes with the copy's module made unimportable, since then no mutant
+   of it could ever be killed. After the suite over the unmutated copy passes, every mutant must make
    `python -m pytest -x -q` over the copy exit non-zero; a survivor names its line and operator, and gets a unit test
    that kills it.
 4. `sweep` prints `SWEEP: N of N transcripts reconcile`. It syncs every transcript in the current

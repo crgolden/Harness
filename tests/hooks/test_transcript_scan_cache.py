@@ -7,6 +7,7 @@ from harness.hooks import transcript_scan as scan
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import text_lines
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, RecordedFiles, RefusingFolders, fake_adapters
 from tests.words import folder, word
 
@@ -131,24 +132,35 @@ def test_must_resume_a_cached_scan_from_the_offset_it_reached() -> None:
     given = scans(files, errors)
     saved_scan(path, root, given)
     _, advanced = scan.read_scan(path, root, scans=given)
-    assert [files.offsets, advanced] == [[0, files.size(path)], False]
+    assert [files.offsets, advanced] == [[text_lines.FILE_START, files.size(path)], False]
+
+
+def test_must_walk_from_the_start_on_a_fresh_read_whatever_the_cache_holds() -> None:
+    files, errors, root, path = RecordedFiles(), recorded(), folder(word()), transcript()
+    files.write_text(path, ended(call_line(protocol.POWERSHELL, word(), word())))
+    given = scans(files, errors)
+    saved_scan(path, root, given)
+    _, advanced = scan.read_scan(path, root, scans=given, fresh=True)
+    assert [files.offsets, advanced] == [[text_lines.FILE_START, text_lines.FILE_START], True]
 
 
 def test_must_wait_for_a_half_written_line_and_then_match_a_full_walk() -> None:
     files, errors, root, path = RecordedFiles(), recorded(), folder(word()), transcript()
     whole = call_line(protocol.POWERSHELL, word(), word())
-    files.write_text(path, ended(long_shell_line()) + whole[:-1])
+    last = picks.last(whole)
+    files.write_text(path, ended(long_shell_line()) + whole.removesuffix(last))
     given = scans(files, errors)
     first = saved_scan(path, root, given)
-    files.append_text(path, whole[-1:] + text_lines.LINE_END)
+    files.append_text(path, last + text_lines.LINE_END)
     resumed, _ = scan.read_scan(path, root, scans=given)
     full, _ = scan.read_scan(path, folder(word()), scans=given)
-    assert [resumed, files.offsets] == [full, [0, first[scan.OFFSET], 0]]
+    assert [resumed, files.offsets] == [full, [text_lines.FILE_START, first[scan.OFFSET], text_lines.FILE_START]]
 
 
 def test_control_the_half_written_line_is_not_yet_in_the_scan() -> None:
     files, errors, path, call = FakeFiles(), recorded(), transcript(), word()
-    files.write_text(path, ended(long_shell_line()) + call_line(protocol.POWERSHELL, call, word())[:-1])
+    whole = call_line(protocol.POWERSHELL, call, word())
+    files.write_text(path, ended(long_shell_line()) + whole.removesuffix(picks.last(whole)))
     found, _ = scan.read_scan(path, folder(word()), scans=scans(files, errors))
     assert call not in found[scan.GATES]
 
@@ -161,7 +173,7 @@ def test_must_walk_a_rewritten_file_from_the_start() -> None:
     files.write_text(path, ended(long_shell_line(), call_line(protocol.POWERSHELL, word(), word())))
     rewritten, _ = scan.read_scan(path, root, scans=given)
     full, _ = scan.read_scan(path, folder(word()), scans=given)
-    assert [rewritten, files.offsets] == [full, [0, 0, 0]]
+    assert [rewritten, set(files.offsets)] == [full, {text_lines.FILE_START}]
 
 
 def test_must_walk_a_file_shorter_than_its_cached_offset_from_the_start() -> None:
@@ -173,7 +185,7 @@ def test_must_walk_a_file_shorter_than_its_cached_offset_from_the_start() -> Non
     files.write_text(path, ended(head))
     shortened, _ = scan.read_scan(path, root, scans=given)
     full, _ = scan.read_scan(path, folder(word()), scans=given)
-    assert [shortened, files.offsets] == [full, [0, 0, 0]]
+    assert [shortened, set(files.offsets)] == [full, {text_lines.FILE_START}]
 
 
 def test_must_not_keep_the_result_of_a_call_the_scan_does_not_track() -> None:

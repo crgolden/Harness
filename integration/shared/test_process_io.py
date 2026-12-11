@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from harness.adapters import file_io, process_io
-from harness.shared import env_names, git_args, python_args, text_lines
+from harness.shared import env_names, exit_codes, git_args, python_args, text_lines
 from harness.testing import generated
 
 PRINT_TEXT = """\
@@ -34,7 +34,7 @@ def test_must_read_output_outside_the_console_code_page_whole() -> None:
     text = f"✅ {generated.lowercase_token()} ❌"
     environment = {**os.environ, env_names.PYTHONIOENCODING: text_lines.UTF8}
     done = process_io.run([sys.executable, python_args.INLINE_OPTION, PRINT_TEXT.format(text=text)], env=environment)
-    assert (done.returncode, printed(done)) == (0, text)
+    assert (done.returncode, printed(done)) == (exit_codes.SUCCEEDED, text)
 
 
 def test_must_hand_input_text_to_the_process() -> None:
@@ -62,7 +62,10 @@ def test_must_read_a_running_process_as_opened_active_and_timed() -> None:
 def test_must_run_git_with_its_prompt_off(directory: str) -> None:
     done = process_io.git(directory, git_args.INIT, git_args.QUIET)
     environment = process_io.git_environment()
-    assert (done.returncode, environment.get(process_io.GIT_TERMINAL_PROMPT)) == (0, process_io.PROMPT_OFF)
+    assert (done.returncode, environment.get(process_io.GIT_TERMINAL_PROMPT)) == (
+        exit_codes.SUCCEEDED,
+        process_io.PROMPT_OFF,
+    )
 
 
 def test_must_return_a_byte_call_unchanged(directory: str) -> None:
@@ -70,4 +73,4 @@ def test_must_return_a_byte_call_unchanged(directory: str) -> None:
     data = generated.lowercase_token().encode()
     done = process_io.git_bytes(directory, [git_args.HASH_OBJECT, git_args.FROM_STDIN], data)
     again = process_io.git_bytes(directory, [git_args.HASH_OBJECT, git_args.FROM_STDIN], data)
-    assert (done.returncode, bool(done.stdout), done.stdout) == (0, True, again.stdout)
+    assert (done.returncode, bool(done.stdout), done.stdout) == (exit_codes.SUCCEEDED, True, again.stdout)

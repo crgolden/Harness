@@ -2,6 +2,7 @@ import types
 
 from harness.hooks import stop_check as gate
 from harness.testing import generated
+from tests import picks
 from tests.fakes import fake_adapters
 from tests.hooks.test_session_quarantine import Bench, eject_record
 from tests.words import phrase, word
@@ -22,7 +23,7 @@ def test_must_halt_a_quarantined_session_at_its_stop_with_the_records_reason() -
     bench.transcript.append(eject_record(bench.moment, why))
     found = halted(bench)
     assert found is not None
-    assert (found[0], why in found[1]) == (gate.EJECT_QUARANTINED, True)
+    assert (picks.first(found), why in picks.second(found)) == (gate.EJECT_QUARANTINED, True)
 
 
 def test_control_a_session_with_no_quarantine_is_judged_as_usual() -> None:
@@ -32,7 +33,7 @@ def test_control_a_session_with_no_quarantine_is_judged_as_usual() -> None:
 def test_must_refuse_the_stop_when_the_quarantine_module_cannot_load() -> None:
     found = gate.quarantine_halt(generated.session_id(), adapters=fake_adapters(), load=unloadable)
     assert found is not None
-    assert found[0] == gate.BLOCK_QUARANTINE_UNLOADABLE_1
+    assert picks.first(found) == gate.BLOCK_QUARANTINE_UNLOADABLE_1
 
 
 def test_must_open_a_second_refused_stop_with_no_work_between_as_a_repeat() -> None:
@@ -43,7 +44,7 @@ def test_must_open_a_second_refused_stop_with_no_work_between_as_a_repeat() -> N
 
 def test_control_a_first_refused_stop_is_no_repeat() -> None:
     reason, tag = phrase(), word()
-    assert gate.repeated_stop(reason, tag, gate.REPEATED_IDLE - 1, False, False) == (reason, tag)
+    assert gate.repeated_stop(reason, tag, generated.natural_below(gate.REPEATED_IDLE), False, False) == (reason, tag)
 
 
 def test_control_a_token_switch_is_refused_as_a_switch_not_a_repeat() -> None:
@@ -63,7 +64,7 @@ def test_must_tag_a_stop_refused_at_its_budget_as_past_it() -> None:
 
 def test_control_a_stop_refused_under_its_budget_keeps_its_tag() -> None:
     tag, budget = word(), generated.number()
-    assert gate.budget_tag(tag, budget - 1, budget) == tag
+    assert gate.budget_tag(tag, generated.natural_below(budget), budget) == tag
 
 
 def stopping(owed_eject: bool = False) -> types.SimpleNamespace:
@@ -72,13 +73,22 @@ def stopping(owed_eject: bool = False) -> types.SimpleNamespace:
     )
 
 
+def under_filler_limit() -> int:
+    return generated.positive_below(gate.FILLER_STREAK_LIMIT)
+
+
+def under_idle_run_limit() -> int:
+    return generated.positive_below(gate.IDLE_RUN_LIMIT)
+
+
 def test_must_save_the_counts_the_next_stop_reads() -> None:
-    stop, blocks, tag, streak, run = stopping(), generated.number(), word(), generated.number(), 1
-    state = gate.refused_state(stop, blocks, tag, 1, streak, run)
+    stop, blocks, tag, streak = stopping(), generated.number(), word(), generated.number()
+    idle, run = under_filler_limit(), under_idle_run_limit()
+    state = gate.refused_state(stop, blocks, tag, idle, streak, run)
     expected = {
-        gate.BLOCKS: blocks + 1,
+        gate.BLOCKS: blocks + gate.ONE_REFUSAL,
         gate.STATE_TAG: tag,
-        gate.STATE_IDLE: 1,
+        gate.STATE_IDLE: idle,
         gate.STREAK: streak,
         gate.STREAKMARKER: stop.operator_marker,
         gate.STATE_KIND: stop.stop_made,
@@ -91,15 +101,26 @@ def test_must_save_the_counts_the_next_stop_reads() -> None:
 
 
 def test_must_save_a_filler_streak_at_its_limit_as_ejected() -> None:
-    state = gate.refused_state(stopping(), generated.number(), word(), gate.FILLER_STREAK_LIMIT, 1, 1)
+    state = gate.refused_state(
+        stopping(), generated.number(), word(), gate.FILLER_STREAK_LIMIT, generated.number(), under_idle_run_limit()
+    )
     assert state[gate.EJECTED] is True
 
 
 def test_must_save_an_idle_run_at_its_limit_as_ejected() -> None:
-    state = gate.refused_state(stopping(), generated.number(), word(), 1, 1, gate.IDLE_RUN_LIMIT)
+    state = gate.refused_state(
+        stopping(), generated.number(), word(), under_filler_limit(), generated.number(), gate.IDLE_RUN_LIMIT
+    )
     assert state[gate.EJECTED] is True
 
 
 def test_must_save_an_owed_eject_as_ejected() -> None:
-    state = gate.refused_state(stopping(owed_eject=True), generated.number(), word(), 1, 1, 1)
+    state = gate.refused_state(
+        stopping(owed_eject=True),
+        generated.number(),
+        word(),
+        under_filler_limit(),
+        generated.number(),
+        under_idle_run_limit(),
+    )
     assert state[gate.EJECTED] is True

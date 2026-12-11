@@ -2,6 +2,7 @@ from typing import Any
 
 from harness.hooks import landing_words, stop_tokens, work_product_checks
 from harness.hooks import stop_check as gate
+from tests import picks
 from tests.fakes import FakeFiles, bound, fake_adapters, original
 from tests.hooks.stop_bench import Recorder
 from tests.words import SPACE, folder, line, word
@@ -23,7 +24,7 @@ class Bench:
         self.files.make_dirs(self.workspace)
         self.items = gate.process_items(fake_adapters())
         self.unworked: Any = Recorder([])
-        self.unblocked: Any = Recorder(0)
+        self.unblocked: Any = Recorder(gate.NO_COUNT)
         self.handoff: Any = Recorder()
         self.first_open: Any = Recorder()
         self.first_workable: Any = Recorder((None, None))
@@ -128,7 +129,7 @@ def test_must_count_a_landing_asks_open_items_in_the_workspace_with_no_gate_work
     bench = Bench()
     bench.text, bench.gate_workspace = landing_ask(), None
     bench.judged(gate.BLOCKER_SIGNAL)
-    assert bench.unblocked.args[1] == bench.workspace
+    assert picks.second(bench.unblocked.args) == bench.workspace
 
 
 def test_must_ask_for_the_first_open_item_with_the_items_the_decision_handed() -> None:
@@ -144,7 +145,7 @@ def test_must_ask_for_the_first_open_item_with_the_items_the_decision_handed() -
 def test_must_name_a_landing_asks_first_item_unreadable_when_none_is_found() -> None:
     bench = Bench()
     bench.text, bench.unblocked.answer = landing_ask(), word()
-    assert bench.judged(gate.BLOCKER_SIGNAL)[1].landing_first == gate.UNREADABLE
+    assert picks.second(bench.judged(gate.BLOCKER_SIGNAL)).landing_first == gate.UNREADABLE
 
 
 def test_control_a_landing_ask_leaving_nothing_open_judges_the_hand_off() -> None:
@@ -153,7 +154,7 @@ def test_control_a_landing_ask_leaving_nothing_open_judges_the_hand_off() -> Non
     signal, found = bench.judged(gate.BLOCKER_SIGNAL)
     assert (signal, found.landing_left, found.landing_first, found.handoff_left) == (
         None,
-        0,
+        gate.NO_COUNT,
         None,
         bench.handoff.answer,
     )
@@ -175,8 +176,8 @@ def test_must_refuse_a_refusal_whose_basis_the_check_refuses() -> None:
 def test_must_judge_a_refusal_basis_with_the_worked_request_in_an_existing_workspace() -> None:
     bench = Bench()
     bench.judged(refusal())
-    worked = bench.basis.args[-1]
-    assert (bench.basis.args[:-1], worked(), bench.worked.args) == (
+    *handed, worked = bench.basis.args
+    assert (tuple(handed), worked(), bench.worked.args) == (
         (bench.text, bench.transcript, bench.workspace, bench.home),
         bench.worked.answer,
         (bench.transcript,),
@@ -187,14 +188,14 @@ def test_control_a_refusal_in_a_missing_workspace_judges_no_worked_request() -> 
     bench = Bench()
     bench.files = FakeFiles()
     bench.judged(refusal())
-    assert bench.basis.args[-1] is None
+    assert picks.last(bench.basis.args) is None
 
 
 def test_must_refuse_a_refusal_while_an_item_is_workable() -> None:
     bench = Bench()
     item = word()
     bench.first_workable.answer = (item, None)
-    assert bench.judged(refusal())[1].refusal_problem == work_product_checks.WORK_LEFT.format(item=item)
+    assert picks.second(bench.judged(refusal())).refusal_problem == work_product_checks.WORK_LEFT.format(item=item)
 
 
 def test_must_ask_for_the_workable_item_with_the_items_the_decision_handed() -> None:
@@ -207,7 +208,7 @@ def test_must_ask_for_the_workable_item_with_the_items_the_decision_handed() -> 
 
 def test_control_a_refusal_with_no_basis_problem_and_no_work_left_keeps_its_signal() -> None:
     signal = refusal()
-    assert Bench().judged(signal)[0] == signal
+    assert picks.first(Bench().judged(signal)) == signal
 
 
 def test_must_refuse_a_stop_claiming_unquoted_operator_words() -> None:
@@ -240,7 +241,7 @@ def test_must_refuse_a_done_whose_acceptance_fails_with_the_runner_handed() -> N
 
 
 def test_control_a_closed_work_product_keeps_the_done_signal() -> None:
-    assert Bench().judged(gate.WORK_COMPLETE_SIGNAL)[0] == gate.WORK_COMPLETE_SIGNAL
+    assert picks.first(Bench().judged(gate.WORK_COMPLETE_SIGNAL)) == gate.WORK_COMPLETE_SIGNAL
 
 
 def test_control_a_stop_that_is_no_done_judges_no_completion() -> None:

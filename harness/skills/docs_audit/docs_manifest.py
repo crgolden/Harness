@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from harness.ports import FileChecks, FolderListing, ReplacedFiles
-from harness.shared import allowed_paths, run_manifest, session_home, verdict_ledger, workspace_names
+from harness.shared import allowed_paths, exit_codes, run_manifest, session_home, verdict_ledger, workspace_names
 from harness.skills.docs_audit import claim_ledger
 
 INIT = "init"
@@ -335,13 +335,13 @@ def run(options: argparse.Namespace, docs: Docs) -> tuple[int, list[str]]:
             if options.docs_root is None:
                 raise run_manifest.Refused(DOCS_ROOT_REQUIRED)
             exclude = {name.lower() for name in options.exclude}
-            return 0, init(options.docs_root, options.run, exclude, options.also, docs)
+            return exit_codes.SUCCEEDED, init(options.docs_root, options.run, exclude, options.also, docs)
         if options.command == STATUS:
-            return 0, status(options.run, docs)
+            return exit_codes.SUCCEEDED, status(options.run, docs)
         if options.command == REFRESH:
-            return 0, refresh(options.run, options.also, docs)
+            return exit_codes.SUCCEEDED, refresh(options.run, options.also, docs)
         if options.doc is None:
             raise run_manifest.Refused(DOC_REQUIRED)
-        return 0, transition(options.run, options.doc, options.command, docs)
+        return exit_codes.SUCCEEDED, transition(options.run, options.doc, options.command, docs)
     except run_manifest.Refused as refusal:
         return REFUSED_EXIT, [*refusal.lines, str(refusal)]

@@ -5,15 +5,15 @@ from typing import Any
 
 import pytest
 
-from harness.shared import plain_words, text_lines, workspace_names
+from harness.shared import exit_codes, plain_words, text_lines, workspace_names
 from harness.skills.repos_audit import common, findings_ledger, inventory, repos_manifest, sync_repos
 from harness.testing import generated
+from tests import picks
 from tests.fakes import Answer, FakeFiles, FakeGit, FakeProcesses, narrowed
 from tests.words import drive
 
 TAB = "\t"
 SLASH = "/"
-FAILURE = 1
 ASSIGN = " = "
 TERMS_FILE = generated.extension()
 
@@ -26,7 +26,7 @@ def lan_address() -> str:
     return inventory.HOME_NETWORK_PREFIX + generated.OCTET_JOIN.join((generated.octet(), generated.octet()))
 
 
-def password_line(password_word: str = (inventory.PASSWORD_WORDS)[0]) -> str:
+def password_line(password_word: str = picks.first(inventory.PASSWORD_WORDS)) -> str:
     name = password_word
     return assigned(name, generated.hex_token(inventory.PASSWORD_LENGTH))
 
@@ -47,11 +47,11 @@ class Checkout:
         self.sync_state = sync_repos.SYNCED
         self.sync_reason: str | None = None
         self.origin: str | None = generated.lowercase_token()
-        self.alerts: Answer = (0, generated.blank(), generated.blank())
+        self.alerts: Answer = (exit_codes.SUCCEEDED, generated.blank(), generated.blank())
         self.locations: dict[str, Answer] = {}
         self.scanner: str | None = None
         self.leaks = "[]"
-        self.scanned: Answer = (0, generated.blank(), generated.blank())
+        self.scanned: Answer = (exit_codes.SUCCEEDED, generated.blank(), generated.blank())
         self.runs = FakeProcesses(self.answer_runs)
         self.moment = time.gmtime(generated.number())
         self.audit = common.Audit(self.files, FakeGit(self.answer_git), self.runs, lambda: self.moment, root)
@@ -67,24 +67,24 @@ class Checkout:
     def answer_git(self, checkout: str | None, arguments: tuple[str, ...]) -> Answer:
         command = arguments[len(common.QUOTE_PATH) :]
         if command == common.LS_FILES:
-            return 0, common.NUL.join(sorted(self.texts)) + common.NUL, generated.blank()
+            return exit_codes.SUCCEEDED, common.NUL.join(sorted(self.texts)) + common.NUL, generated.blank()
         if command == repos_manifest.REMOTE_URL:
             return (
-                (0, self.origin + text_lines.LINE_END, generated.blank())
+                (exit_codes.SUCCEEDED, self.origin + text_lines.LINE_END, generated.blank())
                 if self.origin
-                else (FAILURE, generated.blank(), generated.text())
+                else (exit_codes.FAILED, generated.blank(), generated.text())
             )
         if command == sync_repos.HEAD_COMMIT:
-            return 0, self.head + text_lines.LINE_END, generated.blank()
+            return exit_codes.SUCCEEDED, self.head + text_lines.LINE_END, generated.blank()
         raise AssertionError(command)
 
     def answer_runs(self, arguments: list[str]) -> Answer:
-        if arguments[0] == self.scanner:
-            report = arguments[arguments.index(inventory.GITLEAKS_OPTIONS[-1]) + 1]
+        if picks.first(arguments) == self.scanner:
+            report = picks.second(arguments[arguments.index(picks.last(inventory.GITLEAKS_OPTIONS)) :])
             self.files.write_text(report, self.leaks)
             return self.scanned
         place = arguments[len(inventory.GH_API) :]
-        target = place[1] if place[0] == inventory.PAGINATE else place[0]
+        target = picks.second(place) if picks.first(place) == inventory.PAGINATE else picks.first(place)
         return self.locations.get(target, self.alerts)
 
     def save(self) -> None:
@@ -129,9 +129,10 @@ class Checkout:
 
     def rows(self) -> list[dict[str, str]]:
         text = self.files.read_text(os.path.join(self.folder(), findings_ledger.FINDINGS_TSV))
+        _, *lines = text.splitlines()
         return [
             dict(zip(findings_ledger.FINDINGS_COLUMNS, line.split(findings_ledger.COLUMN_SEPARATOR), strict=True))
-            for line in text.splitlines()[1:]
+            for line in lines
         ]
 
     def of_kind(self, kind: str) -> list[dict[str, str]]:
@@ -151,29 +152,29 @@ def test_must_summarize_the_findings_it_wrote_with_a_count_line_per_kind() -> No
     checkout = Checkout()
     code, lines = checkout.inventory()
     count = len(checkout.rows())
-    definitive = sum(1 for row in checkout.rows() if row[findings_ledger.SEVERITY_COLUMN] == common.DEFINITIVE)
+    definitive = len([row for row in checkout.rows() if row[findings_ledger.SEVERITY_COLUMN] == common.DEFINITIVE])
     path = os.path.join(checkout.folder(), findings_ledger.FINDINGS_TSV)
     summary = inventory.SUMMARY.format(name=checkout.name, count=count, definitive=definitive, path=path)
-    assert (code, lines[0]) == (0, summary)
+    assert (code, picks.first(lines)) == (exit_codes.SUCCEEDED, summary)
 
 
 def test_must_say_on_a_line_that_no_docs_folder_reference_was_judged_when_none_is_configured() -> None:
     checkout = Checkout()
     checkout.private = None
-    lines = checkout.inventory()[1]
-    assert lines[-1] == inventory.PRIVATE_DOCS_UNJUDGED.format(name=checkout.name)
+    _, lines = checkout.inventory()
+    assert picks.last(lines) == inventory.PRIVATE_DOCS_UNJUDGED.format(name=checkout.name)
 
 
 def test_control_a_configured_docs_folder_prints_no_unjudged_line() -> None:
     checkout = Checkout()
-    lines = checkout.inventory()[1]
+    _, lines = checkout.inventory()
     assert inventory.PRIVATE_DOCS_UNJUDGED.format(name=checkout.name) not in lines
 
 
 def test_control_an_isolation_repo_with_no_docs_folder_prints_no_unjudged_line() -> None:
     checkout = Checkout(common.ISOLATION)
     checkout.private = None
-    lines = checkout.inventory()[1]
+    _, lines = checkout.inventory()
     assert inventory.PRIVATE_DOCS_UNJUDGED.format(name=checkout.name) not in lines
 
 
@@ -243,7 +244,13 @@ def test_must_stamp_the_receipt_with_the_head_mode_time_and_doc_digests() -> Non
     checkout.texts[rel] = generated.text()
     checkout.inventory()
     receipt = checkout.receipt()
-    expected = (checkout.name, common.ISOLATION, time.strftime(common.STAMP, checkout.moment), checkout.head, 1)
+    expected = (
+        checkout.name,
+        common.ISOLATION,
+        time.strftime(common.STAMP, checkout.moment),
+        checkout.head,
+        len(checkout.texts),
+    )
     keys = (inventory.REPO_KEY, common.MODE_KEY, inventory.AT_KEY, inventory.HEAD_KEY, inventory.FILES_KEY)
     assert (tuple(receipt[key] for key in keys), list(receipt[common.DOCS_KEY])) == (expected, [rel])
 
@@ -303,7 +310,7 @@ def test_must_inventory_a_stale_checkout_when_asked_and_stamp_why() -> None:
     checkout = Checkout()
     checkout.synced_head = None
     code, _ = checkout.inventory(inventory.UNSYNCED_OPTION)
-    assert (code, checkout.receipt()[common.UNSYNCED_KEY]) == (0, inventory.NO_SYNC)
+    assert (code, checkout.receipt()[common.UNSYNCED_KEY]) == (exit_codes.SUCCEEDED, inventory.NO_SYNC)
 
 
 def test_must_keep_the_lines_of_repos_inventoried_before_a_refusal() -> None:
@@ -311,7 +318,11 @@ def test_must_keep_the_lines_of_repos_inventoried_before_a_refusal() -> None:
     unknown = generated.repo_name()
     code, lines = checkout.inventory(names=[checkout.name, unknown])
     refusal = inventory.NOT_AUDITED.format(name=unknown)
-    assert (code, lines[0].startswith(checkout.name), lines[-1]) == (inventory.REFUSED_EXIT, True, refusal)
+    assert (code, picks.first(lines).startswith(checkout.name), picks.last(lines)) == (
+        inventory.REFUSED_EXIT,
+        True,
+        refusal,
+    )
 
 
 def test_must_redact_the_private_terms_a_file_names() -> None:
@@ -340,10 +351,10 @@ def test_must_report_each_open_alert_at_every_place_github_located_it() -> None:
     checkout = Checkout()
     owner, name = checkout.github()
     number, kind = str(generated.number()), generated.lowercase_token()
-    checkout.alerts = (0, number + TAB + kind + text_lines.LINE_END, generated.blank())
+    checkout.alerts = (exit_codes.SUCCEEDED, number + TAB + kind + text_lines.LINE_END, generated.blank())
     rel, line = generated.file_name(workspace_names.MARKDOWN_SUFFIX), generated.number()
     located = inventory.LOCATIONS_PATH.format(repo=inventory.GITHUB_REPO.format(owner=owner, name=name), number=number)
-    checkout.locations[located] = (0, rel + TAB + str(line) + text_lines.LINE_END, generated.blank())
+    checkout.locations[located] = (exit_codes.SUCCEEDED, rel + TAB + str(line) + text_lines.LINE_END, generated.blank())
     checkout.inventory()
     alert = inventory.ALERT.format(number=number, kind=kind)
     assert [placed(row) for row in checkout.of_kind(inventory.GITHUB_ALERT)] == [(rel, str(line), alert)]
@@ -353,9 +364,13 @@ def test_must_place_an_alert_github_located_nowhere_in_the_history() -> None:
     checkout = Checkout()
     owner, name = checkout.github()
     number = str(generated.number())
-    checkout.alerts = (0, number + TAB + generated.lowercase_token() + text_lines.LINE_END, generated.blank())
+    checkout.alerts = (
+        exit_codes.SUCCEEDED,
+        number + TAB + generated.lowercase_token() + text_lines.LINE_END,
+        generated.blank(),
+    )
     located = inventory.LOCATIONS_PATH.format(repo=inventory.GITHUB_REPO.format(owner=owner, name=name), number=number)
-    checkout.locations[located] = (0, generated.blank(), generated.blank())
+    checkout.locations[located] = (exit_codes.SUCCEEDED, generated.blank(), generated.blank())
     checkout.inventory()
     assert [row[findings_ledger.FILE_COLUMN] for row in checkout.of_kind(inventory.GITHUB_ALERT)] == [
         inventory.HISTORY_PLACE
@@ -366,10 +381,10 @@ def test_must_report_an_alert_whose_locations_failed_and_the_failure() -> None:
     checkout = Checkout()
     owner, name = checkout.github()
     number, kind = str(generated.number()), generated.lowercase_token()
-    checkout.alerts = (0, number + TAB + kind + text_lines.LINE_END, generated.blank())
+    checkout.alerts = (exit_codes.SUCCEEDED, number + TAB + kind + text_lines.LINE_END, generated.blank())
     located = inventory.LOCATIONS_PATH.format(repo=inventory.GITHUB_REPO.format(owner=owner, name=name), number=number)
     error = generated.text()
-    checkout.locations[located] = (FAILURE, generated.blank(), error)
+    checkout.locations[located] = (exit_codes.FAILED, generated.blank(), error)
     checkout.inventory()
     failed = inventory.LOCATIONS_FAILED.format(number=number, kind=kind, said=error)
     alerts = [row[findings_ledger.FILE_COLUMN] for row in checkout.of_kind(inventory.GITHUB_ALERT)]
@@ -381,7 +396,7 @@ def test_must_report_secret_scanning_turned_off_as_definitive() -> None:
     checkout = Checkout()
     checkout.github()
     error = generated.text() + " " + inventory.DISABLED_SIGN
-    checkout.alerts = (FAILURE, generated.blank(), error)
+    checkout.alerts = (exit_codes.FAILED, generated.blank(), error)
     checkout.inventory()
     assert [row[findings_ledger.SEVERITY_COLUMN] for row in checkout.of_kind(inventory.SECRET_SCANNING_DISABLED)] == [
         common.DEFINITIVE
@@ -392,7 +407,7 @@ def test_control_any_other_failed_alert_listing_is_an_advisory_unavailable_scan(
     checkout = Checkout()
     checkout.github()
     error = generated.text()
-    checkout.alerts = (FAILURE, generated.blank(), error)
+    checkout.alerts = (exit_codes.FAILED, generated.blank(), error)
     checkout.inventory()
     details = [row[findings_ledger.DETAIL_COLUMN] for row in checkout.of_kind(inventory.SECRET_SCAN_UNAVAILABLE)]
     assert details == [inventory.ALERTS_FAILED.format(said=error)]
@@ -426,8 +441,8 @@ def test_must_delete_the_gitleaks_report_once_it_is_read() -> None:
     checkout = Checkout()
     checkout.scanner = generated.lowercase_token()
     checkout.inventory()
-    scanned = [arguments for arguments, _ in checkout.runs.calls if arguments[0] == checkout.scanner]
-    report = scanned[0][scanned[0].index(inventory.GITLEAKS_OPTIONS[-1]) + 1]
+    scanned = [arguments for arguments, _ in checkout.runs.calls if picks.first(arguments) == checkout.scanner]
+    report = picks.second(picks.first(scanned)[picks.first(scanned).index(picks.last(inventory.GITLEAKS_OPTIONS)) :])
     assert not checkout.files.exists(report)
 
 
@@ -435,7 +450,7 @@ def test_must_report_a_gitleaks_run_that_failed() -> None:
     checkout = Checkout()
     checkout.scanner = generated.lowercase_token()
     error = generated.text()
-    checkout.scanned = (FAILURE, generated.blank(), error)
+    checkout.scanned = (exit_codes.FAILED, generated.blank(), error)
     checkout.inventory()
     assert unavailable_details(checkout) == [inventory.NOT_GITHUB, inventory.GITLEAKS_FAILED.format(said=error)]
 

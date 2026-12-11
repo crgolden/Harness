@@ -2,6 +2,7 @@ import contextlib
 import functools
 import inspect
 import io
+import itertools
 import os
 import re
 import stat
@@ -19,9 +20,35 @@ CR = "\r"
 CRLF = CR + text_lines.LINE_END
 
 
+class StampedTexts(dict[str, str]):
+    def __init__(
+        self, touch: Callable[[str, bool], None], birth: Callable[[str], None], texts: Mapping[str, str]
+    ) -> None:
+        super().__init__(texts)
+        self.touch, self.birth = touch, birth
+        for path in texts:
+            touch(path, True)
+            birth(path)
+
+    def __setitem__(self, path: str, text: str) -> None:
+        fresh = path not in self
+        super().__setitem__(path, text)
+        self.touch(path, fresh)
+        if fresh:
+            self.birth(path)
+
+    def __delitem__(self, path: str) -> None:
+        super().__delitem__(path)
+        self.touch(os.path.dirname(path), True)
+
+
 class FakeFiles:
     def __init__(self, texts: dict[str, str] | None = None) -> None:
-        self.texts: dict[str, str] = dict(texts or {})
+        self.ticks = itertools.count()
+        self.write_ticks: dict[str, float] = {}
+        self.born = float(next(self.ticks))
+        self.births: dict[str, float] = {}
+        self.texts: dict[str, str] = StampedTexts(self.touch, self.birth, texts or {})
         self.created: set[str] = set()
         self.folders: set[str] = set()
         self.links: dict[str, bytes] = {}
@@ -50,6 +77,7 @@ class FakeFiles:
     def make_temp_dir(self, prefix: str, folder: str) -> str:
         made = os.path.join(folder, prefix + generated.lowercase_token())
         self.folders.add(os.path.normpath(made))
+        self.touch(made)
         return made
 
     def real_path(self, path: str) -> str:
@@ -73,7 +101,8 @@ class FakeFiles:
             del self.links[entry]
             self.folders.discard(entry)
         elif entry in self.file_paths():
-            self.texts = {name: text for name, text in self.texts.items() if os.path.normpath(name) != entry}
+            for name in [name for name in self.texts if os.path.normpath(name) == entry]:
+                del self.texts[name]
         elif entry in self.known():
             if any(name.startswith(entry + os.sep) for name in self.known()):
                 raise OSError(path)
@@ -83,7 +112,8 @@ class FakeFiles:
 
     def remove_tree(self, path: str) -> None:
         top = os.path.normpath(path)
-        self.texts = {name: text for name, text in self.texts.items() if not within(name, top)}
+        for name in [name for name in self.texts if within(name, top)]:
+            del self.texts[name]
         self.folders = {name for name in self.folders if not within(name, top)}
         self.links = {name: data for name, data in self.links.items() if not within(name, top)}
 
@@ -113,10 +143,9 @@ class FakeFiles:
         self.texts[path] = text
 
     def write_temp_text(self, folder: str, suffix: str, text: str) -> str:
-        count = len(self.texts)
-        while self.exists(os.path.join(folder, str(count) + suffix)):
-            count += 1
-        path = os.path.join(folder, str(count) + suffix)
+        path = os.path.join(folder, generated.lowercase_token() + suffix)
+        while self.exists(path):
+            path = os.path.join(folder, generated.lowercase_token() + suffix)
         self.texts[path] = text
         return path
 
@@ -124,6 +153,7 @@ class FakeFiles:
         if self.exists(path):
             raise FileExistsError(path)
         self.created.add(os.path.normpath(path))
+        self.touch(path)
 
     def read_first_line(self, path: str) -> str:
         for line in self.stream_lines(path):
@@ -145,7 +175,9 @@ class FakeFiles:
         return path
 
     def replace(self, source: str, target: str) -> None:
-        self.texts[target] = self.texts.pop(source)
+        moved = self.texts[source]
+        del self.texts[source]
+        self.texts[target] = moved
 
     def replace_existing(self, source: str, target: str) -> None:
         if not self.is_file(target):
@@ -169,6 +201,7 @@ class FakeFiles:
 
     def make_dirs(self, path: str) -> None:
         self.folders.add(os.path.normpath(path))
+        self.touch(path)
 
     def make_link(self, path: str, reparse: bytes) -> None:
         self.make_dirs(path)
@@ -194,7 +227,25 @@ class FakeFiles:
     def modified(self, path: str) -> float:
         if not self.exists(path):
             raise FileNotFoundError(path)
-        return self.stamps.get(os.path.normpath(path), 0.0)
+        entry = os.path.normpath(path)
+        if entry in self.stamps:
+            return self.stamps[entry]
+        return self.write_ticks.get(entry, self.born)
+
+    def birth(self, path: str) -> None:
+        entry = os.path.normpath(path)
+        self.births[entry] = self.write_ticks[entry]
+
+    def born_at(self, path: str) -> float:
+        if not self.is_file(path):
+            raise FileNotFoundError(path)
+        return self.births[os.path.normpath(path)]
+
+    def touch(self, path: str, created: bool = True) -> None:
+        tick = float(next(self.ticks))
+        entry = os.path.normpath(path)
+        for each in (entry, *parents(entry)) if created else (entry,):
+            self.write_ticks[each] = tick
 
     def size(self, path: str) -> int:
         return len(self.stored_bytes(path))
@@ -234,6 +285,7 @@ class FakeFiles:
 
     def write_zip(self, path: str, members: Sequence[tuple[str, str]]) -> None:
         self.zips[os.path.normpath(path)] = [(name, self.read_bytes(source)) for source, name in members]
+        self.touch(path)
 
     def zip_first_bad_entry(self, path: str) -> str | None:
         self.archive(path)
@@ -249,7 +301,8 @@ class FakeFiles:
         found = [data for entry, data in self.archive(path) if entry == name]
         if not found:
             raise KeyError(name)
-        return found[-1]
+        *_, newest = found
+        return newest
 
     def archive(self, path: str) -> list[tuple[str, bytes]]:
         key = os.path.normpath(path)
@@ -262,22 +315,28 @@ class FakeFiles:
         inside = [name for name in self.known() if name.startswith(folder + os.sep)]
         if folder not in self.folders and not inside:
             raise FileNotFoundError(path)
-        return sorted({os.path.relpath(name, folder).split(os.sep)[0] for name in inside})
+        return sorted({top_part(os.path.relpath(name, folder)) for name in inside})
 
     def read_first_byte(self, path: str) -> bytes:
         if os.path.normpath(path) in self.held:
             raise PermissionError(path)
-        return self.read_bytes(path)[:1]
+        data = self.read_bytes(path)
+        for byte in data:
+            return bytes((byte,))
+        return data
 
     def list_stamps(self, path: str) -> list[tuple[str, int, int]]:
         folder = os.path.normpath(path)
-        return [(name, *(self.stamp(os.path.join(folder, name)) or (0, 0))) for name in self.list_dir(folder)]
+        return [(name, *self.entry_stamp(os.path.join(folder, name))) for name in self.list_dir(folder)]
+
+    def entry_stamp(self, path: str) -> tuple[int, int]:
+        return self.stamp(path) or (len(self.list_dir(path)), hash(os.path.normpath(path)))
 
     def walk(self, root: str) -> Iterator[tuple[str, list[str], list[str]]]:
         root = os.path.normpath(root)
         names = self.file_names(root)
         inside = [path for path in self.known() if path.startswith(root + os.sep)]
-        children = sorted({os.path.relpath(path, root).split(os.sep)[0] for path in inside} - names)
+        children = sorted({top_part(os.path.relpath(path, root)) for path in inside} - names)
         yield root, children, sorted(names)
         for child in children:
             yield from self.walk(os.path.join(root, child))
@@ -307,11 +366,11 @@ class RefusingByteReads(FakeFiles):
     def __init__(self, refusals: int) -> None:
         super().__init__()
         self.refusals = refusals
-        self.reads = 0
+        self.reads: list[str] = []
 
     def read_bytes_from(self, path: str, offset: int) -> bytes:
-        self.reads += 1
-        if self.reads <= self.refusals:
+        self.reads.append(path)
+        if len(self.reads) <= self.refusals:
             raise OSError(path)
         return super().read_bytes_from(path, offset)
 
@@ -327,12 +386,12 @@ class RefusingListings(FakeFiles):
 
 
 class ChunkHandle(io.BytesIO):
-    def __init__(self, data: bytes, chunk_bytes: int, chunks: list[bytes]) -> None:
+    def __init__(self, data: bytes, chunk_bytes: int | None, chunks: list[bytes]) -> None:
         super().__init__(data)
         self.chunk_bytes = chunk_bytes
         self.chunks = chunks
 
-    def read(self, size: int | None = -1) -> bytes:
+    def read(self, size: int | None = None) -> bytes:
         data = super().read(size)
         if size == self.chunk_bytes:
             self.chunks.append(data)
@@ -340,7 +399,7 @@ class ChunkHandle(io.BytesIO):
 
 
 class RecordedFiles(FakeFiles):
-    def __init__(self, chunk_bytes: int = 0) -> None:
+    def __init__(self, chunk_bytes: int | None = None) -> None:
         super().__init__()
         self.chunk_bytes = chunk_bytes
         self.loads: list[str] = []
@@ -478,6 +537,11 @@ def generated_environ(files: FakeFiles) -> dict[str, str]:
 def within(path: str, top: str) -> bool:
     found = os.path.normpath(path)
     return found == top or found.startswith(top + os.sep)
+
+
+def top_part(relative: str) -> str:
+    head, _, _ = relative.partition(os.sep)
+    return head
 
 
 def parents(path: str) -> Iterator[str]:

@@ -69,8 +69,9 @@ def test_control_an_entry_that_is_no_mapping_is_passed_over() -> None:
 
 def test_must_count_each_repo_s_open_items_that_wait_on_nothing() -> None:
     repo, other = word(), word()
-    repos = {repo: [item(), item(done=True)], other: [item()]}
-    assert gate.unpended_counts(repos, always(False)) == {repo: 1, other: 1}
+    open_here, open_there = [item()], [item()]
+    repos = {repo: [*open_here, item(done=True)], other: open_there}
+    assert gate.unpended_counts(repos, always(False)) == {repo: len(open_here), other: len(open_there)}
 
 
 def test_control_an_item_waiting_on_an_open_question_is_not_counted() -> None:
@@ -216,36 +217,41 @@ def unblocked(bench: Bench, text: str | None = None, settled: Any = None, worksp
 
 def test_must_count_an_open_item_that_waits_on_nothing_as_left_by_a_landing() -> None:
     bench = Bench()
-    bench.data = declaration({word(): [item(done=True), item()]})
-    assert unblocked(bench) == 1
+    opened = [item()]
+    bench.data = declaration({word(): [item(done=True), *opened]})
+    assert unblocked(bench) == len(opened)
 
 
 def test_control_an_item_pending_on_an_open_question_is_not_left() -> None:
     bench, doc = Bench(), question()
     bench.data = declaration({word(): [pending(doc)]})
     bench.known(doc)
-    assert unblocked(bench) == 0
+    assert unblocked(bench) == gate.NO_COUNT
 
 
 def test_must_count_an_item_pending_on_a_settled_question_as_left() -> None:
     bench, doc = Bench(), question()
-    bench.data = declaration({word(): [pending(doc)]})
+    settled = [pending(doc)]
+    bench.data = declaration({word(): settled})
     bench.known(doc)
-    assert unblocked(bench, settled={doc}) == 1
+    assert unblocked(bench, settled={doc}) == len(settled)
 
 
 def test_control_a_repo_a_peer_green_holds_leaves_nothing() -> None:
     bench, repo = Bench(), word()
     bench.data = declaration({repo: [item()], word(): [item()]})
     bench.held = Recorder(True)
-    assert unblocked(bench) == 0
+    assert unblocked(bench) == gate.NO_COUNT
 
 
 def test_must_ask_whether_a_peer_green_holds_only_a_repo_with_items_left() -> None:
     bench, repo, text = Bench(), word(), word()
     bench.data = declaration({word(): [item(done=True)], repo: [item()]})
     unblocked(bench, text)
-    assert (bench.held.calls, bench.held.args) == (1, (bench.cadence, repo, bench.workspace, bench.session, text))
+    assert (bench.held.calls, bench.held.args) == (
+        [bench.held.last_call],
+        (bench.cadence, repo, bench.workspace, bench.session, text),
+    )
 
 
 def test_must_judge_a_peer_green_in_the_workspace_handed_in() -> None:
@@ -258,7 +264,7 @@ def test_must_judge_a_peer_green_in_the_workspace_handed_in() -> None:
 def test_control_no_declaration_leaves_nothing() -> None:
     bench = Bench()
     bench.reader = Refusing(OSError)
-    assert unblocked(bench) == 0
+    assert unblocked(bench) == gate.NO_COUNT
 
 
 def test_must_name_the_repo_whose_open_item_waits_on_an_open_question() -> None:
@@ -348,7 +354,7 @@ def test_must_read_the_settled_ids_once_however_often_asked() -> None:
     settled = gate.settled_lookup(bench.transcript, items=bench.items)
     settled()
     settled()
-    assert bench.answered.calls == 1
+    assert bench.answered.calls == [bench.answered.last_call]
 
 
 def test_control_no_settled_read_runs_until_asked() -> None:
@@ -369,7 +375,7 @@ def test_must_read_the_known_ids_once_however_often_asked() -> None:
     known = gate.known_lookup(bench.transcript, items=bench.items)
     known()
     known()
-    assert (bench.parked.calls, bench.parked.args) == (1, (bench.transcript,))
+    assert (bench.parked.calls, bench.parked.args) == ([bench.parked.last_call], (bench.transcript,))
 
 
 def test_must_record_a_settled_read_that_raises_and_settle_nothing() -> None:
@@ -384,7 +390,7 @@ def test_control_a_settled_reader_reads_once() -> None:
     settled = gate.settled_reader(bench.transcript, items=bench.items)
     settled()
     settled()
-    assert bench.page_reads.calls == 1
+    assert bench.page_reads.calls == [bench.page_reads.last_call]
 
 
 def peer_bound(bench: Bench, peer: str) -> bool:

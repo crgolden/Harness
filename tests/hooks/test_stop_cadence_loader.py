@@ -9,15 +9,15 @@ from tests.words import word
 
 class Loader:
     def __init__(self) -> None:
-        self.calls = 0
+        self.calls: list[None] = []
 
     def __call__(self) -> types.ModuleType | None:
-        self.calls += 1
+        self.calls.append(None)
         return None
 
     @property
     def asked(self) -> bool:
-        return self.calls != 0
+        return self.calls != []
 
 
 def test_must_load_the_cadence_hook_through_the_decisions_loader() -> None:
@@ -53,4 +53,4 @@ def test_control_a_decision_given_no_loader_never_reaches_an_earlier_one() -> No
         pass
     with gate.decision_loader(None):
         gate.cadence_module(adapters=fake_adapters())
-    assert earlier.calls == 0
+    assert earlier.calls == []

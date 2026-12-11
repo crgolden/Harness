@@ -11,6 +11,7 @@ from harness.hooks import find_stop_hook_misfires as finder
 from harness.hooks import stop_tokens
 from harness.shared import claude_code_protocol, claude_temp, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, fake_adapters
 from tests.words import SPACE, folder, word
 
@@ -154,20 +155,20 @@ def test_must_latch_the_newest_assistant_text_ending_before_the_limit_past_junk(
     place.files.write_text(path, "".join(lines) + assistant_line(word(), word()))
     latched = finder.newest_assistant_text_before(path, limit, place.files, place.errors.append)
     expected = {finder.END: limit, finder.STAMP: at, claude_code_protocol.TEXT: first}
-    assert (latched, len(place.errors)) == (expected, 1)
+    assert (latched, [type(error) for error in place.errors]) == (expected, [json.JSONDecodeError])
 
 
 def test_control_a_limit_before_any_assistant_text_latches_nothing() -> None:
     place = Place()
     name, size = place.transcript(word())
     path = os.path.join(place.projects, name)
-    cut = generated.number(smallest=1, largest=size - len(text_lines.LINE_END) - 1)
+    cut = generated.positive_below(size - len(text_lines.LINE_END))
     assert finder.newest_assistant_text_before(path, cut, place.files, place.errors.append) is None
 
 
 def test_must_fold_whitespace_and_cut_a_line_to_its_width() -> None:
     first, second = word(), word()
-    kept = generated.number(smallest=1, largest=len(second) - 1)
+    kept = generated.positive_below(len(second))
     width = len(first) + len(SPACE) + kept
     folded = finder.one_line(first + text_lines.LINE_END + finder.TAB + SPACE + second, width)
     assert folded == first + SPACE + second[:kept]
@@ -214,7 +215,7 @@ def test_must_clear_a_state_folder_the_previous_replay_left() -> None:
 def test_control_a_replay_cuts_the_transcript_at_the_size_the_gate_read() -> None:
     place = Place()
     name, size = place.transcript(word())
-    cut = generated.number(smallest=1, largest=size - 1)
+    cut = generated.positive_below(size)
     finder.replay(place.replay(), name, os.path.join(place.projects, name), cut)
     whole = place.files.read_bytes(os.path.join(place.projects, name))
     assert place.files.read_bytes(os.path.join(place.work, name)) == whole[:cut]
@@ -248,10 +249,11 @@ def test_must_hand_the_gate_the_replays_adapters() -> None:
 def test_must_count_a_skipped_block_a_misfire_and_a_drift() -> None:
     place = Place(allows=True)
     name, size = place.transcript(word())
-    blocks = [block_row(word(), size, word()), block_row(name, size, word())]
-    counts, found = finder.replay_blocks(place.replay(), blocks, place.projects)
+    skipped, replayed = [block_row(word(), size, word())], [block_row(name, size, word())]
+    counts, found = finder.replay_blocks(place.replay(), [*skipped, *replayed], place.projects)
     marked = finder.REPLAY_LINE.format(signal=place.gate.signal) + finder.MISFIRE_MARK
-    assert (counts, marked in shown(found), finder.DRIFT_LINE in shown(found)) == ((1, 1, 1, 1), True, True)
+    expected = (len(replayed), len(skipped), len(replayed), len(replayed))
+    assert (counts, marked in shown(found), finder.DRIFT_LINE in shown(found)) == (expected, True, True)
 
 
 def test_must_mark_a_replay_that_now_allows_as_a_misfire() -> None:
@@ -284,21 +286,29 @@ def test_control_a_block_that_still_blocks_on_the_text_it_judged_prints_nothing(
     place = Place()
     text = word()
     name, size = place.transcript(text)
-    assert finder.replay_blocks(place.replay(), [block_row(name, size, text)], place.projects) == ((1, 0, 0, 0), [])
+    blocks = [block_row(name, size, text)]
+    none = finder.NONE_COUNTED
+    assert finder.replay_blocks(place.replay(), blocks, place.projects) == ((len(blocks), none, none, none), [])
 
 
 def test_control_a_run_with_a_misfire_prints_neither_the_all_clear_nor_nothing_checked() -> None:
-    lines = finder.summary_lines([block_row(word(), 0, word())], 1, 0, 1, 0)
+    none = finder.NONE_COUNTED
+    row = block_row(word(), generated.number(), word())
+    lines = finder.summary_lines([row], generated.number(), none, generated.number(), none)
     assert (finder.ALL_CLEAR in lines, finder.NOTHING_CHECKED in lines) == (False, False)
 
 
 def test_must_block_a_run_that_checked_nothing_never_prints_the_all_clear() -> None:
-    lines = finder.summary_lines([block_row(word(), 0, word())], 0, 1, 0, 0)
+    none = finder.NONE_COUNTED
+    row = block_row(word(), generated.number(), word())
+    lines = finder.summary_lines([row], none, generated.number(), none, none)
     assert (finder.NOTHING_CHECKED in lines, finder.ALL_CLEAR in lines) == (True, False)
 
 
 def test_control_a_run_that_checked_every_block_and_found_nothing_prints_the_all_clear() -> None:
-    assert finder.ALL_CLEAR in finder.summary_lines([block_row(word(), 0, word())], 1, 0, 0, 0)
+    none = finder.NONE_COUNTED
+    row = block_row(word(), generated.number(), word())
+    assert finder.ALL_CLEAR in finder.summary_lines([row], generated.number(), none, none, none)
 
 
 def test_must_report_a_facts_log_with_no_rows() -> None:
@@ -311,16 +321,14 @@ def test_must_report_a_facts_log_with_no_rows() -> None:
 def test_must_judge_only_the_session_a_session_filter_names() -> None:
     place = Place()
     kept = generated.session_id()
-    rows = [
-        [word(), kept, SIGNAL_BLOCK, field(finder.FILE_FIELD, word())],
-        [word(), generated.session_id(), SIGNAL_BLOCK, field(finder.FILE_FIELD, word())],
-    ]
+    kept_rows = [[word(), kept, SIGNAL_BLOCK, field(finder.FILE_FIELD, word())]]
+    rows = [*kept_rows, [word(), generated.session_id(), SIGNAL_BLOCK, field(finder.FILE_FIELD, word())]]
     options = finder.Options(place.facts(rows), place.projects, kept, None)
     heading = [
-        finder.COUNTS_LINE.format(rows=len(rows), blocks=1),
+        finder.COUNTS_LINE.format(rows=len(rows), blocks=len(kept_rows)),
         finder.TRANSCRIPTS_LINE.format(projects=place.projects),
     ]
-    assert finder.run(options, place.replay())[0] == text_lines.LINE_END.join(heading)
+    assert picks.first(finder.run(options, place.replay())) == text_lines.LINE_END.join(heading)
 
 
 def test_must_name_a_workspaces_transcripts_folder_by_its_slug_under_the_profile() -> None:

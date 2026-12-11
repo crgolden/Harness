@@ -7,7 +7,7 @@ from harness.hooks import parking_lot_fields, stop_tokens
 from harness.hooks import stop_check as gate
 from harness.shared import plain_words, session_home, text_lines
 from harness.testing import generated
-from tests import words
+from tests import picks, words
 from tests.fakes import FakeFiles, RefusingAppends, fake_adapters
 from tests.words import SPACE, word
 
@@ -126,7 +126,7 @@ def test_must_name_gaming_and_the_items_file_in_the_one_line_refusal() -> None:
     reason = gate.same_refusal_reason(stop_tokens.QUEUED, [(repo, item)], stop_tokens.STOP_HOOK_MARK + word())
     line = gate.unearned_text(reason, None, uuid.uuid4().hex)
     opening = gate.opening(gate.SAME_REFUSAL_OPENING).strip()
-    file = repo + PATH_JOIN + item.split(ITEM_JOIN)[0]
+    file = repo + PATH_JOIN + picks.first(item.split(ITEM_JOIN))
     assert (file in line, opening in line) == (True, True)
 
 
@@ -138,7 +138,8 @@ def test_must_read_a_missing_stop_state_as_empty_and_record_nothing() -> None:
 def test_must_read_a_stop_state_that_is_no_json_as_empty_and_record_it() -> None:
     bench = Bench()
     bench.files.write_text(bench.path, word())
-    assert (gate.read_stop_state(bench.path, refused=bench.refused), len(bench.errors)) == ({}, 1)
+    state = gate.read_stop_state(bench.path, refused=bench.refused)
+    assert (state, [type(error) for error in bench.errors]) == ({}, [json.JSONDecodeError])
 
 
 def test_must_read_a_stop_state_that_is_no_object_as_empty() -> None:
@@ -180,70 +181,73 @@ def ejected(bench: Bench, marker: str, tag: str) -> str:
 
 def test_must_owe_an_eject_with_no_tool_call_since_and_the_same_operator_message() -> None:
     bench, marker, tag = Bench(), word(), word()
-    assert gate.eject_owed(ejected(bench, marker, tag), 0, marker, refused=bench.refused) == tag
+    assert gate.eject_owed(ejected(bench, marker, tag), gate.NO_COUNT, marker, refused=bench.refused) == tag
 
 
 def test_must_forget_an_eject_a_tool_call_paid() -> None:
     bench, marker = Bench(), word()
-    paid = gate.eject_owed(ejected(bench, marker, word()), 1, marker, refused=bench.refused)
+    paid = gate.eject_owed(ejected(bench, marker, word()), generated.number(), marker, refused=bench.refused)
     state = bench.state()
     assert (paid, isinstance(state, dict) and gate.EJECTED in state) == (None, False)
 
 
 def test_must_pay_an_eject_with_an_operator_message_since() -> None:
     bench = Bench()
-    assert gate.eject_owed(ejected(bench, word(), word()), 0, word(), refused=bench.refused) is None
+    assert gate.eject_owed(ejected(bench, word(), word()), gate.NO_COUNT, word(), refused=bench.refused) is None
 
 
 def test_must_record_a_paid_eject_whose_state_cannot_be_written_and_still_pay_it() -> None:
     bench, marker = Bench(RefusingWrites()), word()
     bench.files.texts[bench.path] = json.dumps({gate.EJECTED: True, gate.EJECTMARKER: marker})
-    assert (gate.eject_owed(bench.path, 1, marker, refused=bench.refused), len(bench.errors)) == (None, 1)
+    paid = gate.eject_owed(bench.path, generated.number(), marker, refused=bench.refused)
+    assert (paid, [type(error) for error in bench.errors]) == (None, [PermissionError])
 
 
 def test_control_no_eject_in_the_state_owes_nothing() -> None:
     bench, marker = Bench(), word()
-    assert gate.eject_owed(bench.holds({gate.EJECTMARKER: marker}), 0, marker, refused=bench.refused) is None
+    assert (
+        gate.eject_owed(bench.holds({gate.EJECTMARKER: marker}), gate.NO_COUNT, marker, refused=bench.refused) is None
+    )
 
 
 def test_control_a_missing_state_owes_no_eject() -> None:
     bench = Bench()
-    assert gate.eject_owed(bench.path, 0, word(), refused=bench.refused) is None
+    assert gate.eject_owed(bench.path, gate.NO_COUNT, word(), refused=bench.refused) is None
 
 
 def test_must_zero_only_the_streak_and_run_on_an_earned_stop() -> None:
     bench, key, value = Bench(), word(), word()
     bench.holds({gate.STREAK: generated.number(), gate.IDLE_RUN: generated.number(), key: value})
     gate.reset_refusal_streak(bench.root, bench.safe_id, refused=bench.refused)
-    assert bench.state() == {gate.STREAK: 0, gate.IDLE_RUN: 0, key: value}
+    assert bench.state() == {gate.STREAK: gate.NO_COUNT, gate.IDLE_RUN: gate.NO_COUNT, key: value}
 
 
 def test_must_create_the_state_an_earned_stop_resets_when_none_exists() -> None:
     bench = Bench()
     gate.reset_refusal_streak(bench.root, bench.safe_id, refused=bench.refused)
-    assert bench.state() == {gate.STREAK: 0, gate.IDLE_RUN: 0}
+    assert bench.state() == {gate.STREAK: gate.NO_COUNT, gate.IDLE_RUN: gate.NO_COUNT}
 
 
 def test_must_reset_the_streak_over_a_state_that_is_no_object() -> None:
     bench = Bench()
     bench.holds([word()])
     gate.reset_refusal_streak(bench.root, bench.safe_id, refused=bench.refused)
-    assert bench.state() == {gate.STREAK: 0, gate.IDLE_RUN: 0}
+    assert bench.state() == {gate.STREAK: gate.NO_COUNT, gate.IDLE_RUN: gate.NO_COUNT}
 
 
 def test_must_record_a_reset_that_cannot_be_written() -> None:
     bench = Bench(RefusingWrites())
     gate.reset_refusal_streak(bench.root, bench.safe_id, refused=bench.refused)
-    assert len(bench.errors) == 1
+    assert [type(error) for error in bench.errors] == [PermissionError]
 
 
 def test_control_an_earned_stop_clears_the_idle_run() -> None:
     bench, marker = Bench(), word()
-    bench.holds({gate.STREAKMARKER: marker, gate.IDLE_RUN: gate.IDLE_RUN_LIMIT - 1})
+    bench.holds({gate.STREAKMARKER: marker, gate.IDLE_RUN: generated.positive_below(gate.IDLE_RUN_LIMIT)})
     gate.reset_refusal_streak(bench.root, bench.safe_id, refused=bench.refused)
     state = bench.state()
     assert isinstance(state, dict)
-    assert gate.idle_run(state, marker, 0) == 1
+    assert gate.idle_run(state, marker, gate.NO_COUNT) == gate.ONE_REFUSAL
 
 
 def test_must_read_a_missing_state_as_a_clear_streak_and_record_nothing() -> None:
@@ -253,7 +257,7 @@ def test_must_read_a_missing_state_as_a_clear_streak_and_record_nothing() -> Non
 
 def test_must_read_a_zero_streak_as_clear() -> None:
     bench = Bench()
-    bench.holds({gate.STREAK: 0})
+    bench.holds({gate.STREAK: gate.NO_COUNT})
     assert gate.streak_clear(bench.root, bench.safe_id, refused=bench.refused)
 
 
@@ -266,7 +270,8 @@ def test_control_a_refused_streak_is_not_clear() -> None:
 def test_must_record_an_unreadable_streak_and_read_it_not_clear() -> None:
     bench = Bench()
     bench.files.write_text(bench.path, word())
-    assert (gate.streak_clear(bench.root, bench.safe_id, refused=bench.refused), len(bench.errors)) == (False, 1)
+    clear = gate.streak_clear(bench.root, bench.safe_id, refused=bench.refused)
+    assert (clear, [type(error) for error in bench.errors]) == (False, [json.JSONDecodeError])
 
 
 def pending(bench: Bench, record: object) -> None:
@@ -281,10 +286,11 @@ def test_must_read_back_the_asks_a_stop_saved_under_its_operator_message() -> No
 
 def test_must_keep_only_the_newest_pending_asks() -> None:
     bench, marker = Bench(), word()
-    asks = [word() for _ in range(gate.PENDING_ASKS_KEPT + 1)]
-    gate.save_pending_asks(bench.root, bench.safe_id, marker, asks, refused=bench.refused)
+    newest = [word() for _ in range(gate.PENDING_ASKS_KEPT)]
+    older = [word() for _ in range(generated.count())]
+    gate.save_pending_asks(bench.root, bench.safe_id, marker, [*older, *newest], refused=bench.refused)
     kept = gate.load_pending_asks(bench.root, bench.safe_id, marker, refused=bench.refused)
-    assert kept == asks[1:]
+    assert kept == newest
 
 
 def test_control_asks_saved_under_another_operator_message_are_not_pending() -> None:
@@ -360,10 +366,10 @@ def test_must_keep_every_refusal_in_the_history_when_the_reason_file_is_overwrit
     gate.save_full_reason(bench.root, bench.safe_id, first, word(), refused=bench.refused)
     path = gate.save_full_reason(bench.root, bench.safe_id, second, word(), refused=bench.refused)
     history = bench.files.read_text(os.path.join(bench.root, bench.safe_id + gate.REFUSAL_HISTORY_SUFFIX))
-    shown = (first.split(SPACE)[-1], second.split(SPACE)[-1])
+    shown = (picks.last(first.split(SPACE)), picks.last(second.split(SPACE)))
     assert path is not None
-    assert shown[0] not in bench.files.read_text(path)
-    assert history.index(shown[0]) < history.index(shown[1])
+    assert picks.first(shown) not in bench.files.read_text(path)
+    assert history.index(picks.first(shown)) < history.index(picks.second(shown))
 
 
 def test_must_stamp_each_history_entry_with_the_stores_moment() -> None:
@@ -398,7 +404,7 @@ def test_must_cut_and_flatten_the_head_of_a_facts_row() -> None:
     facts = {gate.ASSISTANT_TEXT: text_lines.LINE_END.join(lines)}
     line = gate.facts_line(datetime.now(UTC), word(), word(), facts, None)
     fields = line.rstrip(text_lines.LINE_END).split(gate.FACT_JOIN)
-    assert gate.FACT_HEAD_FIELD + lines[0][: gate.FACT_HEAD_WIDTH] in fields
+    assert gate.FACT_HEAD_FIELD + picks.first(lines)[: gate.FACT_HEAD_WIDTH] in fields
 
 
 def test_must_flatten_line_breaks_in_the_head_of_a_facts_row() -> None:
@@ -415,7 +421,7 @@ def test_must_record_a_facts_row_that_cannot_be_written() -> None:
         None, files=bench.files, lines=fake_adapters(), held=fake_adapters(), record=list[BaseException]().append
     )
     gate.write_facts(bench.root, bench.safe_id, word(), facts, None, refused=bench.refused)
-    assert len(bench.errors) == 1
+    assert [type(error) for error in bench.errors] == [FileNotFoundError]
 
 
 def test_must_build_the_live_refused_store_over_the_handed_files() -> None:

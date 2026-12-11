@@ -5,6 +5,7 @@ import pytest
 from harness.hooks import tool_work
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import git_args, workspace_names
+from tests import picks
 from tests.words import folder, line, quoted, word
 
 
@@ -12,7 +13,7 @@ def call(name: str, **arguments: str) -> dict[str, Any]:
     return {protocol.TYPE: protocol.TOOL_USE, protocol.TOOL_NAME_FIELD: name, protocol.TOOL_INPUT_FIELD: arguments}
 
 
-def shell(command: str, shell_tool: str = (tool_work.SHELL_TOOLS)[0]) -> dict[str, Any]:
+def shell(command: str, shell_tool: str = picks.first(tool_work.SHELL_TOOLS)) -> dict[str, Any]:
     return call(shell_tool, **{protocol.COMMAND: command})
 
 
@@ -95,7 +96,7 @@ def test_must_count_a_two_word_git_read_as_no_work(read_only_git_phrase: tuple[s
 
 @pytest.mark.parametrize("read_only_git_phrase", tool_work.READ_ONLY_GIT_PHRASES)
 def test_control_the_first_word_of_a_two_word_git_read_alone_is_work(read_only_git_phrase: tuple[str, ...]) -> None:
-    assert tool_work.read_only_command(git(read_only_git_phrase[0], word())) is False
+    assert tool_work.read_only_command(git(picks.first(read_only_git_phrase), word())) is False
 
 
 def test_control_a_git_verb_that_changes_something_is_work() -> None:

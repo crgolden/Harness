@@ -5,7 +5,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from harness.ports import ErrorRecorder, GitCalls, LatchFiles
-from harness.shared import atomic_write, claude_code_protocol, git_args, json_fields, messages, run_output
+from harness.shared import atomic_write, claude_code_protocol, exit_codes, git_args, json_fields, messages, run_output
 from harness.shared.safe_names import safe_name
 
 BRANCHES_JSON = ".branches.json"
@@ -197,10 +197,10 @@ def merged_and_present(
 
 def committed_span(repo: str, branch: str, runner: GitCalls) -> tuple[str, str] | None:
     code, tip = git(runner, repo, [git_args.REV_PARSE, "--verify", "--quiet", git_args.HEADS_PREFIX + branch])
-    if code != 0 or not tip:
+    if code != exit_codes.SUCCEEDED or not tip:
         return None
     code, history = git(runner, repo, [REFLOG, "--format=%H", git_args.HEADS_PREFIX + branch])
-    made_at = history.splitlines()[-1] if code == 0 and history else None
+    made_at = history.splitlines()[-1] if code == exit_codes.SUCCEEDED and history else None
     if not made_at or made_at == tip:
         return None
     return tip, made_at
@@ -208,15 +208,15 @@ def committed_span(repo: str, branch: str, runner: GitCalls) -> tuple[str, str] 
 
 def clean_worktree(worktree: str, runner: GitCalls) -> bool:
     code, dirty = git(runner, worktree, [git_args.STATUS, "--porcelain"])
-    return code == 0 and not dirty
+    return code == exit_codes.SUCCEEDED and not dirty
 
 
 def on_origin_main(repo: str, tip: str, made_at: str, runner: GitCalls) -> bool:
     code, _ = git(runner, repo, [git_args.MERGE_BASE, "--is-ancestor", tip, git_args.ORIGIN_MAIN])
-    if code == 0:
+    if code == exit_codes.SUCCEEDED:
         return True
     code, cherry = git(runner, repo, [CHERRY, git_args.ORIGIN_MAIN, tip, made_at])
-    return code == 0 and bool(cherry and all(line.startswith("-") for line in cherry.splitlines()))
+    return code == exit_codes.SUCCEEDED and bool(cherry and all(line.startswith("-") for line in cherry.splitlines()))
 
 
 def own_session_worktree(branch: str, worktree: str | None, session_id: str | None) -> bool:

@@ -4,9 +4,10 @@ from collections import defaultdict
 from collections.abc import Iterator
 from typing import NamedTuple
 
-from harness.shared import plain_words, text_lines, workspace_names
+from harness.shared import exit_codes, plain_words, text_lines, workspace_names
 from harness.skills.config_audit import find_config_readers as readers
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 
 WORKFLOW = os.path.join(workspace_names.GITHUB_FOLDER, workspace_names.WORKFLOWS_FOLDER)
@@ -149,7 +150,7 @@ def scanned(rel: str, *lines: str) -> readers.Hits:
     return readers.scan(*tree(rel, *lines))
 
 
-def at(rel: str, line: int = 1) -> str:
+def at(rel: str, line: int = text_lines.FIRST_LINE) -> str:
     return readers.WHERE.format(path=rel, line=line)
 
 
@@ -197,7 +198,7 @@ def test_must_find_a_raw_environment_variable() -> None:
 
 
 def test_control_platform_plumbing_is_no_consumed_key() -> None:
-    plumbing = sorted(readers.PLATFORM_NOISE)[0]
+    plumbing = picks.first(sorted(readers.PLATFORM_NOISE))
     assert plumbing not in scanned(named(readers.CSHARP), environment_read(name=token(), key=plumbing))
 
 
@@ -268,7 +269,7 @@ def test_control_a_with_block_action_input_is_no_key() -> None:
 
 
 def holder(extension: str) -> str:
-    return generated.repo_name() + readers.KEY_HOLDER_NAMES[0] + extension
+    return generated.repo_name() + picks.first(readers.KEY_HOLDER_NAMES) + extension
 
 
 def test_must_find_a_const_string_in_a_key_holder_class() -> None:
@@ -279,7 +280,7 @@ def test_must_find_a_const_string_in_a_key_holder_class() -> None:
 
 def test_must_find_a_const_string_whose_identifier_names_a_key() -> None:
     wanted, rel = generated.repo_name(), named(readers.CSHARP)
-    identifier = generated.repo_name() + readers.KEYISH_WORDS[0].capitalize()
+    identifier = generated.repo_name() + picks.first(readers.KEYISH_WORDS).capitalize()
     hits = scanned(rel, const_string(name=identifier, key=wanted))
     assert (readers.CONST_STRING_KEY, at(rel)) in hits[wanted]
 
@@ -291,7 +292,7 @@ def test_control_a_const_string_in_a_class_that_holds_no_keys_is_no_key() -> Non
 
 def test_must_find_an_entry_of_a_script_setting_keys_object() -> None:
     wanted, rel = generated.repo_name(), named(readers.TYPESCRIPT)
-    name = generated.repo_name() + readers.KEY_HOLDER_NAMES[0]
+    name = generated.repo_name() + picks.first(readers.KEY_HOLDER_NAMES)
     head = (keys_object_open(name=name), keys_object_entry(name=generated.repo_name(), key=wanted))
     hits = scanned(rel, *head, readers.OBJECT_CLOSE)
     assert (readers.CONST_STRING_KEY, at(rel, len(head))) in hits[wanted]
@@ -309,13 +310,13 @@ def test_control_an_entry_of_a_script_object_that_holds_no_keys_is_no_key() -> N
 
 
 def test_must_find_a_python_settings_module_constant() -> None:
-    wanted, rel = generated.repo_name(), readers.PY_SETTINGS_FILES[0]
+    wanted, rel = generated.repo_name(), picks.first(readers.PY_SETTINGS_FILES)
     hits = scanned(rel, python_constant(name=generated.uppercase_token(), key=wanted))
     assert (readers.CONST_STRING_KEY, at(rel)) in hits[wanted]
 
 
 def test_must_find_every_name_in_a_python_env_names_tuple() -> None:
-    first, second, rel = generated.repo_name(), generated.repo_name(), readers.PY_SETTINGS_FILES[0]
+    first, second, rel = generated.repo_name(), generated.repo_name(), picks.first(readers.PY_SETTINGS_FILES)
     hits = scanned(rel, python_env_names(name=generated.uppercase_token(), first=first, second=second))
     found = {(readers.CONST_STRING_KEY, at(rel))}
     assert (hits[first], hits[second]) == (found, found)
@@ -334,7 +335,7 @@ def os_getenv(wanted: str) -> str:
 def test_control_a_file_under_a_skipped_folder_is_not_read() -> None:
     wanted = key()
     assert wanted not in scanned(
-        os.path.join(sorted(readers.SKIP_DIRS)[0], named(workspace_names.PYTHON_SUFFIX)), os_getenv(wanted)
+        os.path.join(picks.first(sorted(readers.SKIP_DIRS)), named(workspace_names.PYTHON_SUFFIX)), os_getenv(wanted)
     )
 
 
@@ -346,7 +347,7 @@ def test_control_a_file_under_a_versioned_copy_folder_is_not_read() -> None:
 
 def test_control_a_file_with_a_skipped_suffix_is_not_read() -> None:
     wanted = key()
-    assert wanted not in scanned(named(readers.SKIP_FILE_SUFFIXES[0]), os_getenv(wanted))
+    assert wanted not in scanned(named(picks.first(readers.SKIP_FILE_SUFFIXES)), os_getenv(wanted))
 
 
 def test_control_a_file_whose_extension_is_not_text_is_not_read() -> None:
@@ -373,14 +374,14 @@ def test_must_skip_a_file_that_cannot_be_read() -> None:
 def test_must_close_a_key_holder_object_opened_and_closed_on_one_line() -> None:
     wanted, where = generated.repo_name(), token()
     const_keys: readers.ConstKeys = defaultdict(set)
-    name = generated.repo_name() + readers.KEY_HOLDER_NAMES[0]
+    name = generated.repo_name() + picks.first(readers.KEY_HOLDER_NAMES)
     line = keys_object_one_line(name=name, entry=generated.repo_name(), key=wanted)
     still_open = readers.keys_object_step(line, False, where, const_keys)
     assert (still_open, dict(const_keys)) == (False, {wanted: {where}})
 
 
 def test_control_a_key_holder_object_stays_open_past_its_opening_line() -> None:
-    name = generated.repo_name() + readers.KEY_HOLDER_NAMES[0]
+    name = generated.repo_name() + picks.first(readers.KEY_HOLDER_NAMES)
     opened = readers.keys_object_step(keys_object_open(name=name), False, token(), defaultdict(set))
     assert opened is True
 
@@ -395,7 +396,7 @@ def assignment(spaces: int, name: str) -> str:
 
 def test_a_dedented_line_closes_the_workflow_env_block() -> None:
     block = indent()
-    line = assignment(block - 1, token())
+    line = assignment(generated.natural_below(block), token())
     assert readers.workflow_env_step(line, block, token(), {}) is None
 
 
@@ -406,14 +407,14 @@ def test_a_blank_line_keeps_the_workflow_env_block_open() -> None:
 
 def test_an_indented_line_keeps_the_workflow_env_block_open() -> None:
     block = indent()
-    line = INDENT * (block + 1) + WORKFLOW_STEP_ITEM + token()
+    line = INDENT * (block + generated.count()) + WORKFLOW_STEP_ITEM + token()
     assert readers.workflow_env_step(line, block, token(), {}) == block
 
 
 def test_must_not_record_a_platform_key_a_workflow_env_block_injects() -> None:
     block = indent()
     hits: readers.Hits = {}
-    line = assignment(block + 1, readers.PLATFORM_NOISE_PREFIXES[0] + key())
+    line = assignment(block + generated.count(), picks.first(readers.PLATFORM_NOISE_PREFIXES) + key())
     readers.workflow_env_step(line, block, token(), hits)
     assert hits == {}
 
@@ -421,7 +422,7 @@ def test_must_not_record_a_platform_key_a_workflow_env_block_injects() -> None:
 def test_control_must_record_an_app_key_a_workflow_env_block_injects() -> None:
     block, wanted = indent(), key()
     hits: readers.Hits = defaultdict(set)
-    readers.workflow_env_step(assignment(block + 1, wanted), block, token(), hits)
+    readers.workflow_env_step(assignment(block + generated.count(), wanted), block, token(), hits)
     assert wanted in hits
 
 
@@ -439,7 +440,7 @@ def test_must_add_a_key_shaped_constant_as_an_indirect_read() -> None:
 
 
 def test_control_a_platform_constant_is_no_indirect_read() -> None:
-    plumbing = sorted(readers.PLATFORM_NOISE)[0]
+    plumbing = picks.first(sorted(readers.PLATFORM_NOISE))
     hits: readers.Hits = defaultdict(set)
     readers.add_const_indirection(hits, {plumbing: {generated.lowercase_token()}})
     assert plumbing not in hits
@@ -507,7 +508,9 @@ def test_the_block_report_names_each_location_and_the_count() -> None:
             readers.LOCATION_LINE.format(mechanism=readers.DOTNET_CONFIG, where=where),
         ]
     )
-    assert readers.report(hits, as_json=False, keys_only=False) == block + "\n\n" + readers.CONSUMED.format(count=1)
+    assert readers.report(hits, as_json=False, keys_only=False) == block + "\n\n" + readers.CONSUMED.format(
+        count=len(hits)
+    )
 
 
 def test_must_refuse_a_path_that_is_not_a_folder() -> None:
@@ -521,4 +524,4 @@ def test_must_refuse_a_path_that_is_not_a_folder() -> None:
 def test_control_a_folder_is_reported() -> None:
     wanted = key()
     root, files = tree(named(workspace_names.PYTHON_SUFFIX), os_getenv(wanted))
-    assert readers.run(root, False, True, files) == (0, wanted)
+    assert readers.run(root, False, True, files) == (exit_codes.SUCCEEDED, wanted)

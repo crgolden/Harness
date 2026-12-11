@@ -110,7 +110,7 @@ class Bench:
     ) -> Any:
         self.viewed.append(kind)
         lines = self.files.read_lines(path)
-        start, state = (self.saved or {}).get(kind, (0, initial()))
+        start, state = (self.saved or {}).get(kind, (text_lines.FILE_START, initial()))
         for raw in lines[start:]:
             state = step(state, json.loads(raw))
         if self.saved is not None:

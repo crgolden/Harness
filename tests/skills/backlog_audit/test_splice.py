@@ -8,6 +8,7 @@ from harness.shared import text_lines, workspace_names
 from harness.skills.backlog_audit import splice
 from harness.skills.backlog_audit.splice import ANCHORS, DELETE, DRY_RUN, FIRST, LAST, NEW_FILE
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 
 
@@ -91,13 +92,15 @@ def test_control_a_dry_run_writes_nothing(document: Document) -> None:
 
 def test_a_dry_run_reports_the_span_its_anchors_and_that_nothing_was_written(document: Document) -> None:
     outcome = run(document.files, document.doc, ANCHORS, document.anchors, NEW_FILE, document.new, DRY_RUN)
-    start = document.text().split(text_lines.LINE_END).index(document.heading) + 1
+    numbered = document.text().split(text_lines.LINE_END)
+    start = numbered.index(document.heading) + text_lines.FIRST_LINE
+    end = numbered.index(document.second_body) + text_lines.FIRST_LINE
     span = len([document.heading, document.first_body, document.second_body])
     new = len(document.replacement)
     assert outcome == splice.Outcome(
         splice.SPLICED_EXIT,
         [
-            splice.SPAN_LINE.format(start=start, end=start + span - 1, span=span, new=new, delta=new - span),
+            splice.SPAN_LINE.format(start=start, end=end, span=span, new=new, delta=new - span),
             splice.FIRST_LINE.format(text=document.heading),
             splice.LAST_LINE.format(text=document.second_body),
             splice.DRY_RUN_LINE,
@@ -107,7 +110,7 @@ def test_a_dry_run_reports_the_span_its_anchors_and_that_nothing_was_written(doc
 
 def test_a_written_splice_ends_its_report_naming_the_document(document: Document) -> None:
     outcome = run(document.files, document.doc, ANCHORS, document.anchors, DELETE)
-    assert outcome.lines[-1] == splice.WROTE_LINE.format(doc=document.doc)
+    assert picks.last(outcome.lines) == splice.WROTE_LINE.format(doc=document.doc)
 
 
 def test_a_last_anchor_matching_twice_notes_the_first_match_it_uses(document: Document) -> None:
@@ -115,7 +118,9 @@ def test_a_last_anchor_matching_twice_notes_the_first_match_it_uses(document: Do
     lines = [first, last, last]
     document.files.texts[document.doc] = text_of(*lines)
     outcome = run(document.files, document.doc, FIRST, first, LAST, last, DELETE)
-    assert outcome.lines[0] == splice.LAST_AMBIGUOUS.format(count=lines.count(last), line=lines.index(last) + 1)
+    assert picks.first(outcome.lines) == splice.LAST_AMBIGUOUS.format(
+        count=lines.count(last), line=lines.index(last) + text_lines.FIRST_LINE
+    )
 
 
 def test_must_refuse_a_missing_first_anchor_and_touch_nothing(document: Document) -> None:
@@ -137,7 +142,7 @@ def test_must_refuse_a_last_anchor_only_before_the_first_and_touch_nothing(docum
         NEW_FILE,
         document.new,
     )
-    line = original.split(text_lines.LINE_END).index(document.next_heading) + 1
+    line = original.split(text_lines.LINE_END).index(document.next_heading) + text_lines.FIRST_LINE
     refusal = splice.LAST_NOT_FOUND.format(line=line, last=document.first_body)
     assert outcome == splice.Outcome(splice.REFUSED_EXIT, [refusal])
     assert document.text() == original
@@ -148,7 +153,7 @@ def test_must_refuse_an_ambiguous_first_anchor(document: Document) -> None:
     lines = [repeated, last, repeated, last]
     document.files.texts[document.doc] = text_of(*lines)
     outcome = run(document.files, document.doc, FIRST, repeated, LAST, last, NEW_FILE, document.new)
-    starts = [number for number, line in enumerate(lines, start=1) if line == repeated]
+    starts = [number for number, line in enumerate(lines, start=text_lines.FIRST_LINE) if line == repeated]
     refusal = splice.FIRST_AMBIGUOUS.format(count=len(starts), lines=starts)
     assert outcome == splice.Outcome(splice.REFUSED_EXIT, [refusal])
 

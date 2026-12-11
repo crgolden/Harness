@@ -1,12 +1,14 @@
 import dataclasses
 import functools
+import itertools
 import os
 from typing import Any
 
 from harness.hooks import master_session
 from harness.hooks import stop_check as gate
-from harness.shared import env_names, plain_words
+from harness.shared import env_names, exit_codes, plain_words
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeRun, dropped, fake_adapters
 from tests.hooks.stop_bench import FakeCadence, Raising, Recorder, open_item
 from tests.words import SPACE, folder, line, word
@@ -108,13 +110,13 @@ def test_must_read_an_idle_line_after_prose() -> None:
 def test_must_judge_the_declaration_at_the_workspace_the_idles_name() -> None:
     found = bench()
     idle(idle_line(word()), found)
-    assert found.declaration.args[-1] == found.workspace
+    assert picks.last(found.declaration.args) == found.workspace
 
 
 def test_must_judge_the_declaration_at_the_workspace_the_caller_names() -> None:
     found, workspace = bench(), folder(word())
     idle(idle_line(word()), found, workspace=workspace)
-    assert found.declaration.args[-1] == workspace
+    assert picks.last(found.declaration.args) == workspace
 
 
 def test_control_an_idle_with_no_cadence_hook_earns_nothing() -> None:
@@ -152,7 +154,7 @@ def test_control_a_poke_marker_other_than_set_earns_nothing() -> None:
 
 
 def task_row(next_run: str, status: str) -> str:
-    columns = [word() for _ in range(gate.STATUS_COLUMN + 1 + 1)]
+    columns = [word() for _ in range(gate.NEXT_RUN_COLUMN + gate.STATUS_COLUMN + generated.count())]
     columns[gate.NEXT_RUN_COLUMN], columns[gate.STATUS_COLUMN] = next_run, status
     return COMMA.join(QUOTE + column + QUOTE for column in columns)
 
@@ -169,44 +171,44 @@ def scheduled(runner: Recorder) -> bool:
 
 
 def test_must_read_a_ready_task_with_a_next_run_as_scheduled() -> None:
-    assert scheduled(query(0, task_row(word(), word()))) is True
+    assert scheduled(query(exit_codes.SUCCEEDED, task_row(word(), word()))) is True
 
 
 def test_must_ask_schtasks_for_the_wake_task_verbosely_as_csv() -> None:
-    runner = query(0, task_row(word(), word()))
+    runner = query(exit_codes.SUCCEEDED, task_row(word(), word()))
     scheduled(runner)
     assert runner.args == (gate.wake_task_query(TASK),)
 
 
 def test_must_name_the_configured_task_in_the_query() -> None:
     query_words = gate.wake_task_query(TASK)
-    assert query_words[query_words.index(gate.TASK_NAME_OPTION) + 1] == TASK
+    assert (gate.TASK_NAME_OPTION, TASK) in itertools.pairwise(query_words)
 
 
 def test_control_no_configured_wake_task_is_unscheduled_and_asks_nothing() -> None:
-    runner = query(0, task_row(word(), word()))
-    assert (gate.wake_task_scheduled(runner=runner, record=dropped, task=None), runner.calls) == (False, 0)
+    runner = query(exit_codes.SUCCEEDED, task_row(word(), word()))
+    assert (gate.wake_task_scheduled(runner=runner, record=dropped, task=None), runner.calls) == (False, [])
 
 
 def test_control_a_task_with_no_next_run_is_unscheduled() -> None:
-    assert scheduled(query(0, task_row(gate.NO_NEXT_RUN, word()))) is False
+    assert scheduled(query(exit_codes.SUCCEEDED, task_row(gate.NO_NEXT_RUN, word()))) is False
 
 
 def test_control_a_task_with_a_blank_next_run_is_unscheduled() -> None:
-    assert scheduled(query(0, task_row(generated.blank(), word()))) is False
+    assert scheduled(query(exit_codes.SUCCEEDED, task_row(generated.blank(), word()))) is False
 
 
 def test_control_a_disabled_task_is_unscheduled() -> None:
-    assert scheduled(query(0, task_row(word(), gate.DISABLED.upper()))) is False
+    assert scheduled(query(exit_codes.SUCCEEDED, task_row(word(), gate.DISABLED.upper()))) is False
 
 
 def test_control_a_task_never_registered_is_unscheduled() -> None:
-    assert scheduled(query(1, word())) is False
+    assert scheduled(query(exit_codes.FAILED, word())) is False
 
 
 def test_control_a_row_short_of_the_status_column_is_unscheduled() -> None:
     short = COMMA.join(QUOTE + word() + QUOTE for _ in range(gate.STATUS_COLUMN))
-    assert scheduled(query(0, short)) is False
+    assert scheduled(query(exit_codes.SUCCEEDED, short)) is False
 
 
 def test_must_record_a_query_that_cannot_start_and_read_it_unscheduled() -> None:

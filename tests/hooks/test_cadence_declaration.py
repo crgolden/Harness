@@ -198,8 +198,8 @@ def test_must_find_the_item_whose_words_the_until_quotes() -> None:
     assert gate.until_targets(quote, linked, [target, linked]) == [target]
 
 
-def test_must_find_nothing_for_an_until_one_word_too_short() -> None:
-    quote = words(gate.UNTIL_MIN_WORDS - 1)
+def test_must_find_nothing_for_an_until_too_short() -> None:
+    quote = words(generated.positive_below(gate.UNTIL_MIN_WORDS))
     linked = words(gate.UNTIL_MIN_WORDS)
     assert gate.until_targets(quote, linked, [line(quote, word()), linked]) == []
 
@@ -254,8 +254,8 @@ def test_must_approve_the_operator_s_words_quoted_verbatim() -> None:
     assert gate.operator_approved(approval, [line(word(), approval, word())])
 
 
-def test_must_refuse_a_quote_one_word_too_short() -> None:
-    approval = words(gate.OPERATOR_QUOTE_MIN_WORDS - 1)
+def test_must_refuse_a_quote_too_short() -> None:
+    approval = words(generated.positive_below(gate.OPERATOR_QUOTE_MIN_WORDS))
     assert not gate.operator_approved(approval, [line(word(), approval, word())])
 
 

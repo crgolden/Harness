@@ -2,6 +2,7 @@ from typing import Any
 
 from harness.hooks import gate_cadence_check as gate
 from harness.shared import git_args
+from tests import picks
 from tests.hooks.cadence_bench import Bench
 from tests.words import word
 
@@ -30,14 +31,14 @@ def decided(bench: Bench, deciding: Deciding) -> gate.Decision:
 def test_must_answer_a_repeated_git_query_once_within_one_decision() -> None:
     bench = Bench()
     decided(bench, Deciding(bench))
-    assert len(bench.git.calls) == 1
+    assert bench.git.calls == [picks.first(bench.git.calls)]
 
 
 def test_control_a_repeated_git_query_outside_a_decision_runs_each_time() -> None:
     bench = Bench()
     gate.run_git(bench.checkout, HEAD_QUERY, cadence=bench.cadence)
     gate.run_git(bench.checkout, HEAD_QUERY, cadence=bench.cadence)
-    assert len(bench.git.calls) == 1 + 1
+    assert bench.git.calls == [picks.first(bench.git.calls), picks.first(bench.git.calls)]
 
 
 def test_must_open_both_readings_for_the_decision() -> None:

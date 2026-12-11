@@ -1,0 +1,14 @@
+{
+  "files": 3,
+  "old_commits": 6,
+  "growth": 2,
+  "start_slack": 0,
+  "output_slack_bytes": 1024,
+  "turns": 1000,
+  "appended_turns": 2,
+  "pool": 4,
+  "open_slack": 0,
+  "read_slack_bytes": 16384,
+  "written_slack_bytes": 16384,
+  "call_slack": 1500
+}

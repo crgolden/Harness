@@ -4,6 +4,7 @@ from typing import Any
 
 from harness.hooks import stop_check as gate
 from harness.testing import generated
+from tests import picks
 from tests.fakes import bound, fake_adapters, narrowed
 from tests.words import folder, line, word
 
@@ -172,7 +173,7 @@ def test_must_allow_a_bugged_claim_its_review_finds_no_problem_with() -> None:
 def test_must_review_a_bugged_claim_against_the_workspace_with_no_gate_workspace() -> None:
     v, (allows, _) = stop(line(word(), word()), [], None), checks(bugged_claims=[word()])
     gate.allow_signal(v, allows)
-    assert narrowed(allows.bugged_problem, Recorder).asked[0][-1] == v.workspace
+    assert picks.last(picks.first(narrowed(allows.bugged_problem, Recorder).asked)) == v.workspace
 
 
 def test_control_a_bugged_claim_its_review_refuses_earns_nothing() -> None:
@@ -189,7 +190,8 @@ def test_control_no_bugged_claim_asks_no_review() -> None:
 def test_control_nothing_holding_earns_no_signal() -> None:
     allows, log = checks()
     assert gate.allow_signal(spoken(), allows) is None
-    assert len(log) == len(dataclasses.fields(gate.Allows)) - 1
+    asked = {getattr(allows, field.name) for field in dataclasses.fields(gate.Allows)}
+    assert set(log) == asked - {allows.bugged_problem}
 
 
 def test_must_ask_the_decisions_checks_when_none_are_handed_in() -> None:

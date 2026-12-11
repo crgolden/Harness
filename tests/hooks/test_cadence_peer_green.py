@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from harness.hooks import gate_cadence_check as gate
-from harness.shared import git_args
+from harness.shared import exit_codes, git_args
 from harness.testing import generated
 from tests.hooks.cadence_bench import Bench
 from tests.words import SPACE, folder, word
@@ -24,8 +24,8 @@ class Siblings:
         self.peer = folder(word(), self.repo)
         bench.worktrees[self.repo] = [self.main, self.peer]
         self.sha, self.origin = generated.hex_token(), moment()
-        bench.replies[gate.LOG] = (0, self.sha + SPACE + self.origin.isoformat())
-        bench.replies[git_args.MERGE_BASE] = (1, word())
+        bench.replies[gate.LOG] = (exit_codes.SUCCEEDED, self.sha + SPACE + self.origin.isoformat())
+        bench.replies[git_args.MERGE_BASE] = (exit_codes.FAILED, word())
         self.record: dict[str, Any] = {
             gate.VERDICT: gate.PASSED,
             gate.REPOPATH: self.peer,
@@ -49,15 +49,18 @@ def test_must_find_a_sibling_s_newer_green_change_not_on_origin() -> None:
 def test_must_find_a_sibling_s_newer_green_change_still_uncommitted() -> None:
     bench = Bench()
     world = Siblings(bench)
-    bench.replies[git_args.STATUS] = (0, generated.uppercase_token(gate.STATUS_PATH_START) + word())
-    bench.replies[git_args.MERGE_BASE] = (0, word())
+    bench.replies[git_args.STATUS] = (
+        exit_codes.SUCCEEDED,
+        generated.uppercase_token(git_args.STATUS_PATH_START) + word(),
+    )
+    bench.replies[git_args.MERGE_BASE] = (exit_codes.SUCCEEDED, word())
     assert world.found() == (world.peer, world.record, world.head())
 
 
 def test_control_a_sibling_change_already_on_origin_holds_nothing() -> None:
     bench = Bench()
     world = Siblings(bench)
-    bench.replies[git_args.MERGE_BASE] = (0, word())
+    bench.replies[git_args.MERGE_BASE] = (exit_codes.SUCCEEDED, word())
     assert world.found() is None
 
 
@@ -66,15 +69,18 @@ def test_control_a_sibling_holding_only_a_gate_build_s_leftovers_holds_nothing()
     world = Siblings(bench)
     leftover = word()
     bench.leftovers.add(leftover)
-    bench.replies[git_args.STATUS] = (0, generated.uppercase_token(gate.STATUS_PATH_START) + leftover)
-    bench.replies[git_args.MERGE_BASE] = (0, word())
+    bench.replies[git_args.STATUS] = (
+        exit_codes.SUCCEEDED,
+        generated.uppercase_token(git_args.STATUS_PATH_START) + leftover,
+    )
+    bench.replies[git_args.MERGE_BASE] = (exit_codes.SUCCEEDED, word())
     assert world.found() is None
 
 
 def test_control_a_sibling_whose_status_cannot_be_read_holds_nothing() -> None:
     bench = Bench()
     world = Siblings(bench)
-    bench.replies[git_args.STATUS] = (1, generated.uppercase_token(gate.STATUS_PATH_START) + word())
+    bench.replies[git_args.STATUS] = (exit_codes.FAILED, generated.uppercase_token(git_args.STATUS_PATH_START) + word())
     assert world.found() is None
 
 
@@ -191,14 +197,14 @@ def test_control_a_repo_with_no_sibling_checkout_asks_origin_nothing() -> None:
 def test_control_no_origin_head_holds_nothing() -> None:
     bench = Bench()
     world = Siblings(bench)
-    bench.replies[gate.LOG] = (1, word())
+    bench.replies[gate.LOG] = (exit_codes.FAILED, word())
     assert world.found() is None
 
 
 def test_must_try_origin_s_head_then_its_main_branch() -> None:
     bench = Bench()
     world = Siblings(bench)
-    bench.replies[gate.LOG] = (1, word())
+    bench.replies[gate.LOG] = (exit_codes.FAILED, word())
     world.found()
     asked = [(world.main, (gate.LOG, gate.LAST_COMMIT, gate.FORMAT_H_CI, ref)) for ref in gate.ORIGIN_REFS]
     assert bench.git.calls == asked
@@ -207,14 +213,14 @@ def test_must_try_origin_s_head_then_its_main_branch() -> None:
 def test_control_an_origin_head_with_no_time_holds_nothing() -> None:
     bench = Bench()
     world = Siblings(bench)
-    bench.replies[gate.LOG] = (0, world.sha + SPACE + word())
+    bench.replies[gate.LOG] = (exit_codes.SUCCEEDED, world.sha + SPACE + word())
     assert world.found() is None
 
 
 def test_control_an_origin_head_line_naming_no_time_is_no_head() -> None:
     bench = Bench()
     world = Siblings(bench)
-    bench.replies[gate.LOG] = (0, world.sha)
+    bench.replies[gate.LOG] = (exit_codes.SUCCEEDED, world.sha)
     assert gate.origin_head(world.main, cadence=bench.cadence) is None
 
 
@@ -226,7 +232,7 @@ def test_must_read_origin_s_head_sha_and_time() -> None:
 
 def test_must_read_a_checkout_with_nothing_changed_and_its_head_in_origin_as_landed() -> None:
     bench = Bench()
-    bench.replies[git_args.MERGE_BASE] = (0, word())
+    bench.replies[git_args.MERGE_BASE] = (exit_codes.SUCCEEDED, word())
     assert gate.landed(folder(word()), generated.hex_token(), cadence=bench.cadence) is True
 
 
@@ -234,8 +240,11 @@ def test_must_read_a_leftover_on_a_status_line_opening_with_a_space_whole() -> N
     bench = Bench()
     leftover = word()
     bench.leftovers.add(leftover)
-    bench.replies[git_args.STATUS] = (0, SPACE + generated.uppercase_token(gate.STATUS_PATH_START - 1) + leftover)
-    bench.replies[git_args.MERGE_BASE] = (0, word())
+    bench.replies[git_args.STATUS] = (
+        exit_codes.SUCCEEDED,
+        SPACE + generated.uppercase_token(git_args.STATUS_PATH_START - len(SPACE)) + leftover,
+    )
+    bench.replies[git_args.MERGE_BASE] = (exit_codes.SUCCEEDED, word())
     assert gate.landed(folder(word()), generated.hex_token(), cadence=bench.cadence) is True
 
 

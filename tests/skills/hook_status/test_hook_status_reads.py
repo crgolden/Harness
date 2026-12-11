@@ -11,6 +11,7 @@ from harness.shared import claude_code_protocol as protocol
 from harness.shared import claude_temp, env_names, messages, text_lines, utc_marks
 from harness.skills.hook_status import hook_status
 from harness.testing import generated
+from tests import picks
 from tests.skills.hook_status.hook_status_bench import (
     REFUSED,
     Bench,
@@ -117,7 +118,9 @@ def test_control_an_offset_time_keeps_its_offset() -> None:
 
 def test_must_say_a_moment_in_the_future_is_no_seconds_old() -> None:
     now = moment()
-    assert hook_status.age_text(now + timedelta(seconds=generated.number()), now) == hook_status.AGE_SECONDS.format(0)
+    assert hook_status.age_text(now + timedelta(seconds=generated.number()), now) == hook_status.AGE_SECONDS.format(
+        hook_status.NO_AGE
+    )
 
 
 def test_must_say_an_age_under_a_minute_in_seconds() -> None:
@@ -126,20 +129,23 @@ def test_must_say_an_age_under_a_minute_in_seconds() -> None:
 
 
 def test_must_say_an_age_under_an_hour_in_minutes() -> None:
-    now, minutes = moment(), generated.number(1, hook_status.MINUTE)
-    age = timedelta(minutes=minutes, seconds=generated.number(0, hook_status.MINUTE))
+    now, minutes = moment(), generated.positive_below(hook_status.MINUTE)
+    age = timedelta(minutes=minutes, seconds=generated.natural_below(hook_status.MINUTE))
     assert hook_status.age_text(now - age, now) == hook_status.AGE_MINUTES.format(minutes)
 
 
 def test_must_say_an_age_under_a_day_in_hours_and_minutes() -> None:
     now = moment()
-    hours, minutes = generated.number(1, hook_status.DAY // hook_status.HOUR), generated.number(0, hook_status.MINUTE)
+    hours, minutes = (
+        generated.positive_below(hook_status.DAY // hook_status.HOUR),
+        generated.natural_below(hook_status.MINUTE),
+    )
     age = timedelta(hours=hours, minutes=minutes)
     assert hook_status.age_text(now - age, now) == hook_status.AGE_HOURS.format(hours, minutes)
 
 
 def test_must_say_an_age_of_a_day_or_more_in_days() -> None:
-    now, days = moment(), generated.number(1)
+    now, days = moment(), generated.positive_below(generated.LARGEST_NUMBER)
     assert hook_status.age_text(now - timedelta(days=days), now) == hook_status.AGE_DAYS.format(days)
 
 
@@ -167,7 +173,7 @@ def test_must_judge_a_blank_recorded_start_as_none() -> None:
 
 def test_must_judge_a_process_of_another_creation_time_a_different_process() -> None:
     bench, pid, created = Bench(), generated.number(), generated.number()
-    bench.processes[pid] = running(created + 1)
+    bench.processes[pid] = running(created + generated.number())
     assert hook_status.process_running(pid, str(created), bench.status()) is False
 
 
@@ -201,8 +207,8 @@ def test_must_judge_a_pid_that_is_no_integer_not_running() -> None:
 
 def test_must_judge_pid_zero_not_running() -> None:
     bench = Bench()
-    bench.processes[0] = running()
-    assert hook_status.process_running(0, None, bench.status()) is False
+    bench.processes[hook_status.NO_PID] = running()
+    assert hook_status.process_running(hook_status.NO_PID, None, bench.status()) is False
 
 
 def test_must_judge_no_process_running_on_another_platform() -> None:
@@ -253,18 +259,18 @@ def test_must_find_the_newest_of_a_sessions_transcripts() -> None:
     bench, session_id = Bench(), generated.session_id()
     older, newer = bench.transcript(session_id, []), bench.transcript(session_id, [])
     bench.files.stamps[os.path.normpath(older)] = generated.number()
-    bench.files.stamps[os.path.normpath(newer)] = bench.files.stamps[os.path.normpath(older)] + 1
+    bench.files.stamps[os.path.normpath(newer)] = bench.files.stamps[os.path.normpath(older)] + generated.number()
     assert hook_status.transcript_for(session_id, bench.status()) == newer
 
 
 def test_must_drop_the_first_line_of_a_tail_that_starts_past_the_file_start() -> None:
     first, second = generated.text().encode(), generated.text().encode()
-    assert hook_status.tail_lines(first + hook_status.LINE_END + second, 1) == [second]
+    assert hook_status.tail_lines(first + hook_status.LINE_END + second, generated.number()) == [second]
 
 
 def test_control_a_tail_from_the_file_start_keeps_its_first_line() -> None:
     first, second = generated.text().encode(), generated.text().encode()
-    assert hook_status.tail_lines(first + hook_status.LINE_END + second, 0) == [first, second]
+    assert hook_status.tail_lines(first + hook_status.LINE_END + second, text_lines.FILE_START) == [first, second]
 
 
 def test_must_read_the_records_of_a_tail_dropping_a_partial_first_line() -> None:
@@ -330,7 +336,7 @@ def test_must_read_the_first_line_that_holds_text_stripped() -> None:
 
 
 def test_must_cut_a_first_line_past_its_limit_with_an_ellipsis() -> None:
-    text = generated.lowercase_token(hook_status.LINE_LIMIT + 1)
+    text = generated.lowercase_token(hook_status.LINE_LIMIT + generated.count())
     assert hook_status.first_line(text) == text[: hook_status.LINE_LIMIT] + hook_status.ELLIPSIS
 
 
@@ -356,7 +362,7 @@ def test_must_sign_a_gate_with_its_reason_constant() -> None:
 @pytest.mark.parametrize("reason_name", hook_status.REASON_NAMES)
 def test_must_sign_a_template_by_its_longest_literal_run(reason_name: str) -> None:
     label, literal = generated.text(), generated.lowercase_token(hook_status.SIGNATURE_MIN_CHARS)
-    template = placeholder() + generated.lowercase_token(1) + placeholder() + literal + placeholder()
+    template = placeholder() + generated.letter() + placeholder() + literal + placeholder()
     module = labelled_module(reason_name, template)
     assert hook_status.module_signatures(label, module, {}) == [(label, literal)]
 
@@ -364,7 +370,7 @@ def test_must_sign_a_template_by_its_longest_literal_run(reason_name: str) -> No
 @pytest.mark.parametrize("reason_name", hook_status.REASON_NAMES)
 def test_must_sign_a_reason_of_several_lines_by_its_longest_line(reason_name: str) -> None:
     label, literal = generated.text(), generated.lowercase_token(hook_status.SIGNATURE_MIN_CHARS)
-    module = labelled_module(reason_name, generated.lowercase_token(1) + text_lines.LINE_END + literal)
+    module = labelled_module(reason_name, generated.letter() + text_lines.LINE_END + literal)
     assert hook_status.module_signatures(label, module, {}) == [(label, literal)]
 
 
@@ -387,7 +393,7 @@ def test_control_an_override_whose_slots_differ_keeps_the_default_signature() ->
 
 @pytest.mark.parametrize("reason_name", hook_status.REASON_NAMES)
 def test_control_a_reason_shorter_than_a_signature_signs_nothing(reason_name: str) -> None:
-    literal = generated.lowercase_token(hook_status.SIGNATURE_MIN_CHARS - 1)
+    literal = generated.lowercase_token(generated.positive_below(hook_status.SIGNATURE_MIN_CHARS))
     module = labelled_module(reason_name, literal)
     assert hook_status.module_signatures(generated.text(), module, {}) == []
 
@@ -404,13 +410,13 @@ def test_control_a_constant_that_names_no_reason_signs_nothing() -> None:
 
 def test_must_sign_every_gate_module_in_the_order_they_are_listed() -> None:
     literal = generated.lowercase_token(hook_status.SIGNATURE_MIN_CHARS)
-    modules = dict.fromkeys(hook_status.GATE_MODULES, labelled_module(hook_status.REASON_NAMES[0], literal))
+    modules = dict.fromkeys(hook_status.GATE_MODULES, labelled_module(picks.first(hook_status.REASON_NAMES), literal))
     labels = tuple(hook_status.GATE_MODULES.values())
     signatures = hook_status.load_signatures(modules, {})
-    assert (len(signatures), signatures[0], signatures[-1]) == (
+    assert (len(signatures), picks.first(signatures), picks.last(signatures)) == (
         len(labels),
-        (labels[0], literal),
-        (labels[-1], literal),
+        (picks.first(labels), literal),
+        (picks.last(labels), literal),
     )
 
 
@@ -422,7 +428,9 @@ def test_must_name_the_gate_whose_reason_a_denial_carries() -> None:
 
 def test_must_name_the_first_gate_when_a_reason_carries_two() -> None:
     first, second = (generated.text(), generated.text()), (generated.text(), generated.text())
-    assert hook_status.gate_for_reason(first[1] + second[1], [first, second]) == first[0]
+    assert hook_status.gate_for_reason(picks.second(first) + picks.second(second), [first, second]) == picks.first(
+        first
+    )
 
 
 def test_control_a_reason_no_gate_wrote_names_no_gate() -> None:

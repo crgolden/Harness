@@ -2,6 +2,7 @@ from harness.hooks import peer_message_check
 from harness.shared import claude_code_protocol
 from harness.skills.hook_status import hook_status as status
 from harness.testing import generated
+from tests import picks
 from tests.skills.hook_status.hook_status_bench import Bench, Record, after, before, place
 
 LIVE: Record = {status.LOCAL: True, status.ALIVE: True}
@@ -100,13 +101,13 @@ def test_must_idle_on_an_operator_message_waiting_for_its_turn() -> None:
 def test_must_idle_on_a_mid_turn_message_waiting_for_its_turn() -> None:
     tail = {status.LAST_EVENT: status.MID_TURN_MESSAGE}
     verdict = status.idle_verdict(LIVE, tail, Bench().status())
-    assert verdict[1] == status.MESSAGE_IDLE_LABEL.format(event=status.MID_TURN_MESSAGE)
+    assert picks.second(verdict) == status.MESSAGE_IDLE_LABEL.format(event=status.MID_TURN_MESSAGE)
 
 
 def test_must_idle_on_a_task_notification_waiting_for_its_turn() -> None:
     tail = {status.LAST_EVENT: status.TASK_NOTIFICATION}
     verdict = status.idle_verdict(LIVE, tail, Bench().status())
-    assert verdict[1] == status.MESSAGE_IDLE_LABEL.format(event=status.TASK_NOTIFICATION)
+    assert picks.second(verdict) == status.MESSAGE_IDLE_LABEL.format(event=status.TASK_NOTIFICATION)
 
 
 def test_must_read_a_goal_hold_the_turn_ended_over_as_ended_over_goal() -> None:
@@ -131,7 +132,7 @@ def test_must_name_an_earned_stop_when_a_goal_hold_ended_with_no_decision_logged
         status.TURN_ENDED_AT: held,
     }
     verdict = status.idle_verdict(LIVE, tail, bench.status())
-    assert verdict[1] == status.GOAL_ENDED_LABEL.format(signal=status.EARNED_STOP)
+    assert picks.second(verdict) == status.GOAL_ENDED_LABEL.format(signal=status.EARNED_STOP)
 
 
 def test_control_a_goal_hold_after_the_turn_end_is_no_ended_goal() -> None:
@@ -177,7 +178,7 @@ def test_must_name_a_pretooluse_hook_for_a_denial_no_gate_signs() -> None:
     deny = {status.GATE: None, status.TOOL: generated.uppercase_token(), status.REASON: generated.text()}
     verdict = status.refusal_verdict(LIVE, {status.LAST_EVENT: status.DENIED, status.DENIES: [deny]})
     assert verdict is not None
-    assert verdict[1] == status.DENIED_LABEL.format(gate=status.A_PRETOOLUSE_HOOK)
+    assert picks.second(verdict) == status.DENIED_LABEL.format(gate=status.A_PRETOOLUSE_HOOK)
 
 
 def test_control_an_older_denial_is_no_refusal() -> None:
@@ -207,7 +208,7 @@ def test_must_name_a_block_signal_when_no_decision_was_logged() -> None:
     feedback = {status.HOOK: status.STOP_GATE_HOOK, status.REASON: generated.text()}
     verdict = status.refusal_verdict(LIVE, {status.LAST_EVENT: status.STOP_BLOCKED, status.STOP_FEEDBACK: feedback})
     assert verdict is not None
-    assert verdict[1] == status.BLOCKED_LABEL.format(signal=status.BLOCK_SIGNAL)
+    assert picks.second(verdict) == status.BLOCKED_LABEL.format(signal=status.BLOCK_SIGNAL)
 
 
 def test_control_a_stop_block_with_no_feedback_is_no_refusal() -> None:
@@ -244,7 +245,7 @@ def test_must_read_a_gate_between_steps_as_between_steps() -> None:
 
 def test_must_flag_a_call_open_past_the_hook_budget() -> None:
     bench = Bench()
-    call = in_flight(bench, status.HOOK_TIMEOUT_SECONDS + 1)
+    call = in_flight(bench, status.HOOK_TIMEOUT_SECONDS + generated.count())
     assert status.open_call_verdict(LIVE, {status.IN_FLIGHT: call}, bench.now) == (
         status.WARNING,
         status.SLOW_CALL_LABEL.format(tool=call[status.TOOL], age=call[status.AGE]),
@@ -267,7 +268,7 @@ def test_control_a_call_with_no_start_is_in_flight() -> None:
     call = {**in_flight(bench, generated.number()), status.SINCE: None}
     verdict = status.open_call_verdict(LIVE, {status.IN_FLIGHT: call}, bench.now)
     assert verdict is not None
-    assert verdict[1] == status.CALL_LABEL.format(tool=call[status.TOOL])
+    assert picks.second(verdict) == status.CALL_LABEL.format(tool=call[status.TOOL])
 
 
 def test_control_a_finished_gate_is_no_gating() -> None:
@@ -276,7 +277,7 @@ def test_control_a_finished_gate_is_no_gating() -> None:
     call = in_flight(bench, generated.number(largest=status.HOOK_TIMEOUT_SECONDS))
     verdict = status.open_call_verdict({**LIVE, status.GATE_RUNNING: gate}, {status.IN_FLIGHT: call}, bench.now)
     assert verdict is not None
-    assert verdict[1] == status.CALL_LABEL.format(tool=call[status.TOOL])
+    assert picks.second(verdict) == status.CALL_LABEL.format(tool=call[status.TOOL])
 
 
 def test_must_owe_a_reply_to_the_newest_peer_message() -> None:
@@ -302,7 +303,7 @@ def test_must_say_a_peer_message_is_newest_when_no_reply_is_owed() -> None:
 def test_control_a_peer_message_naming_no_peer_reads_as_working() -> None:
     verdict = status.newest_message_verdict(LIVE, {status.LAST_EVENT: status.PEER_MESSAGE}, Bench().status())
     assert verdict is not None
-    assert verdict[1] == status.WORKING_LABEL.format(event=status.PEER_MESSAGE)
+    assert picks.second(verdict) == status.WORKING_LABEL.format(event=status.PEER_MESSAGE)
 
 
 def test_must_say_an_operator_message_is_newest() -> None:
@@ -316,7 +317,7 @@ def test_must_say_an_operator_message_is_newest() -> None:
 def test_must_say_a_mid_turn_message_is_newest() -> None:
     verdict = status.newest_message_verdict(LIVE, {status.LAST_EVENT: status.MID_TURN_MESSAGE}, Bench().status())
     assert verdict is not None
-    assert verdict[1] == status.OPERATOR_NEWEST_LABEL
+    assert picks.second(verdict) == status.OPERATOR_NEWEST_LABEL
 
 
 def test_must_read_any_other_newest_event_as_working() -> None:
@@ -343,14 +344,14 @@ def test_must_put_a_registry_wait_before_an_ended_turn() -> None:
     bench, waiting = Bench(), generated.text()
     tail = {status.TURN_ENDED_AT: bench.now, status.LAST_ASSISTANT: None}
     session = {**LIVE, status.WAITING_FOR: waiting, status.TAIL: tail}
-    assert status.stuck_on(session, bench.status())[1] == status.WAITING_LABEL
+    assert picks.second(status.stuck_on(session, bench.status())) == status.WAITING_LABEL
 
 
 def test_must_read_an_ended_turn_as_idle_though_its_newest_event_is_a_denial() -> None:
     bench = Bench()
     deny = {status.GATE: generated.text(), status.TOOL: generated.uppercase_token(), status.REASON: generated.text()}
     tail = {status.TURN_ENDED_AT: bench.now, status.LAST_EVENT: status.DENIED, status.DENIES: [deny]}
-    assert status.stuck_on({**LIVE, status.TAIL: tail}, bench.status())[1] == status.IDLE_LABEL.format(
+    assert picks.second(status.stuck_on({**LIVE, status.TAIL: tail}, bench.status())) == status.IDLE_LABEL.format(
         signal=status.NO_DECISION
     )
 
@@ -358,15 +359,21 @@ def test_must_read_an_ended_turn_as_idle_though_its_newest_event_is_a_denial() -
 def test_must_put_a_refusal_before_an_open_call() -> None:
     bench, gate = Bench(), generated.text()
     deny = {status.GATE: gate, status.TOOL: generated.uppercase_token(), status.REASON: generated.text()}
-    tail = {status.LAST_EVENT: status.DENIED, status.DENIES: [deny], status.IN_FLIGHT: in_flight(bench, 0)}
-    assert status.stuck_on({**LIVE, status.TAIL: tail}, bench.status())[1] == status.DENIED_LABEL.format(gate=gate)
+    tail = {
+        status.LAST_EVENT: status.DENIED,
+        status.DENIES: [deny],
+        status.IN_FLIGHT: in_flight(bench, generated.natural_below(status.HOOK_TIMEOUT_SECONDS)),
+    }
+    assert picks.second(status.stuck_on({**LIVE, status.TAIL: tail}, bench.status())) == status.DENIED_LABEL.format(
+        gate=gate
+    )
 
 
 def test_must_put_an_open_call_before_the_newest_message() -> None:
     bench = Bench()
-    call = in_flight(bench, 0)
+    call = in_flight(bench, generated.natural_below(status.HOOK_TIMEOUT_SECONDS))
     tail = {status.LAST_EVENT: status.OPERATOR_MESSAGE, status.IN_FLIGHT: call}
-    assert status.stuck_on({**LIVE, status.TAIL: tail}, bench.status())[1] == status.CALL_LABEL.format(
+    assert picks.second(status.stuck_on({**LIVE, status.TAIL: tail}, bench.status())) == status.CALL_LABEL.format(
         tool=call[status.TOOL]
     )
 

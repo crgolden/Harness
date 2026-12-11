@@ -1,9 +1,10 @@
 import os
 from argparse import Namespace
 
-from harness.shared import workspace_names
+from harness.shared import exit_codes, text_lines, workspace_names
 from harness.skills.docs_audit import citers
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 from tests.words import drive
 
@@ -64,7 +65,7 @@ def test_control_a_quoted_section_mark_naming_a_heading_stays_quiet() -> None:
 def test_must_fire_on_a_quoted_phrase_named_as_a_section_that_is_no_heading() -> None:
     docs = Docs()
     phrase = f"{generated.lowercase_token()} {generated.uppercase_token()} {generated.lowercase_token()}"
-    line = f'{generated.lowercase_token()} "{phrase}" {citers.HEADING_WORDS[0]} {docs.link()}.'
+    line = f'{generated.lowercase_token()} "{phrase}" {picks.first(citers.HEADING_WORDS)} {docs.link()}.'
     assert docs.problems(line) == [[citers.QUOTED_HEADING + phrase]]
 
 
@@ -97,9 +98,8 @@ def test_control_a_link_to_another_repos_same_named_doc_is_no_citation() -> None
 
 def test_control_a_quoted_prefix_of_a_heading_stays_quiet() -> None:
     docs = Docs()
-    line = (
-        f'{generated.lowercase_token()} "{docs.prefix()}" {citers.HEADING_WORDS[0]} {docs.link()} {generated.text()}.'
-    )
+    heading_word = picks.first(citers.HEADING_WORDS)
+    line = f'{generated.lowercase_token()} "{docs.prefix()}" {heading_word} {docs.link()} {generated.text()}.'
     assert docs.problems(line) == [[]]
 
 
@@ -146,25 +146,27 @@ def test_must_sweep_a_markdown_file_at_the_workspace_root() -> None:
     index = os.path.join(docs.workspace, generated.file_name(workspace_names.MARKDOWN_SUFFIX))
     line = f"{generated.text()}: [{docs.name}]({docs.folder}/{docs.name}#{docs.anchor})"
     docs.files.write_text(index, line + "\n")
-    assert citers.citations(docs.doc, docs.root, docs.workspace, docs.files) == [(index, 1, [], line)]
+    assert citers.citations(docs.doc, docs.root, docs.workspace, docs.files) == [
+        (index, text_lines.FIRST_LINE, [], line)
+    ]
 
 
 def test_must_list_a_repo_folders_top_level_docs() -> None:
     docs = Docs()
-    readme = os.path.join(docs.workspace, docs.repo, citers.REPO_TOP_LEVEL[0])
+    readme = os.path.join(docs.workspace, docs.repo, picks.first(citers.REPO_TOP_LEVEL))
     docs.files.write_text(readme, generated.text())
     assert citers.workspace_entry_files(docs.workspace, docs.repo, docs.root, docs.files) == [readme]
 
 
 def test_control_must_list_nothing_for_a_pruned_folder() -> None:
-    docs, pruned = Docs(), citers.PRUNE[0]
-    docs.files.write_text(os.path.join(docs.workspace, pruned, citers.REPO_TOP_LEVEL[0]), generated.text())
+    docs, pruned = Docs(), picks.first(citers.PRUNE)
+    docs.files.write_text(os.path.join(docs.workspace, pruned, picks.first(citers.REPO_TOP_LEVEL)), generated.text())
     assert citers.workspace_entry_files(docs.workspace, pruned, docs.root, docs.files) == []
 
 
 def test_control_must_list_nothing_for_the_docs_tree_itself() -> None:
     docs = Docs()
-    docs.files.write_text(os.path.join(docs.root, citers.REPO_TOP_LEVEL[0]), generated.text())
+    docs.files.write_text(os.path.join(docs.root, picks.first(citers.REPO_TOP_LEVEL)), generated.text())
     assert citers.workspace_entry_files(docs.workspace, docs.folder, docs.root, docs.files) == []
 
 
@@ -176,20 +178,21 @@ def test_control_must_list_nothing_for_a_file_that_is_no_folder() -> None:
 
 def test_must_not_count_a_web_link_to_a_same_named_page_as_a_citation() -> None:
     docs = Docs()
-    link = f"{citers.WEB_SCHEMES[1]}{generated.host()}/{docs.name}"
+    link = f"{picks.second(citers.WEB_SCHEMES)}{generated.host()}/{docs.name}"
     line = f"{generated.lowercase_token()} [{generated.lowercase_token()}]({link})"
     assert citers.cites_this_doc(line, docs.doc, docs.root, docs.name) is False
 
 
 def test_control_must_count_a_bare_mention_beside_a_web_link_as_a_citation() -> None:
     docs = Docs()
-    web = f"[{generated.lowercase_token()}]({citers.WEB_SCHEMES[1]}{generated.host()})"
+    web = f"[{generated.lowercase_token()}]({picks.second(citers.WEB_SCHEMES)}{generated.host()})"
     assert citers.cites_this_doc(f"{generated.lowercase_token()} {docs.name} {web}", docs.doc, docs.root, docs.name)
 
 
 def test_must_skip_the_anchor_of_a_web_link() -> None:
     docs = Docs()
-    line = f"[{generated.lowercase_token()}]({citers.WEB_SCHEMES[1]}{generated.host()}#{generated.lowercase_token()})"
+    url = picks.second(citers.WEB_SCHEMES) + generated.host()
+    line = f"[{generated.lowercase_token()}]({url}#{generated.lowercase_token()})"
     cited = citers.CitedDoc(docs.doc, docs.files)
     assert citers.anchors_on_this_doc(line, docs.doc, docs.root, docs.name, cited.anchor_rx) == []
 
@@ -205,44 +208,51 @@ def test_control_must_keep_a_bare_anchor_beside_a_link_to_a_differently_named_fi
 def test_must_exit_1_printing_an_unresolved_citing_line() -> None:
     docs, dead = Docs(), generated.lowercase_token()
     line = f"{generated.text()} {docs.link(dead)}"
+    citing = [line]
     docs.problems(line)
     flag = citers.UNRESOLVED.format(problems=citers.ANCHOR + dead)
     assert docs.run() == (
         citers.UNRESOLVED_EXIT,
         [
-            citers.ROW.format(path=docs.citing, number=1, flag=flag),
+            citers.ROW.format(path=docs.citing, number=text_lines.FIRST_LINE, flag=flag),
             citers.ROW_TEXT.format(text=line),
-            citers.SUMMARY.format(rows=1, unresolved=1),
+            citers.SUMMARY.format(rows=len(citing), unresolved=len(citing)),
         ],
     )
 
 
 def test_must_write_the_receipt_on_a_clean_pass_naming_a_record_folder() -> None:
     docs = Docs()
-    record = os.path.join(docs.workspace, generated.lowercase_token())
-    docs.problems(f"{generated.text()} {docs.link(docs.anchor)}")
+    record, citing = (
+        os.path.join(docs.workspace, generated.lowercase_token()),
+        [f"{generated.text()} {docs.link(docs.anchor)}"],
+    )
+    docs.problems(picks.first(citing))
     code, lines = docs.run(record)
     receipt = docs.files.read_bytes(os.path.join(record, citers.RECEIPT_NAME))
-    assert (code, lines[-1], receipt) == (
-        0,
+    assert (code, picks.last(lines), receipt) == (
+        exit_codes.SUCCEEDED,
         citers.RECORDED.format(record=record),
-        citers.RECEIPT.format(rows=1).encode(),
+        citers.RECEIPT.format(rows=len(citing)).encode(),
     )
 
 
 def test_control_a_clean_pass_naming_no_record_folder_writes_no_receipt() -> None:
     docs = Docs()
-    docs.problems(f"{generated.text()} {docs.link(docs.anchor)}")
+    citing, unresolved = [f"{generated.text()} {docs.link(docs.anchor)}"], list[str]()
+    docs.problems(picks.first(citing))
     before = set(docs.files.texts)
     code, lines = docs.run()
-    assert (code, lines[-1], set(docs.files.texts)) == (0, citers.SUMMARY.format(rows=1, unresolved=0), before)
+    summary = citers.SUMMARY.format(rows=len(citing), unresolved=len(unresolved))
+    assert (code, picks.last(lines), set(docs.files.texts)) == (exit_codes.SUCCEEDED, summary, before)
 
 
 def test_must_cut_a_printed_citing_line_to_its_width() -> None:
     docs = Docs()
     line = f"{docs.link(docs.anchor)} {generated.lowercase_token() * citers.TEXT_WIDTH}"
     docs.problems(line)
-    assert docs.run()[1][1] == citers.ROW_TEXT.format(text=line[: citers.TEXT_WIDTH])
+    _, lines = docs.run()
+    assert picks.second(lines) == citers.ROW_TEXT.format(text=line[: citers.TEXT_WIDTH])
 
 
 def test_must_read_no_heading_from_a_heading_line_with_no_title() -> None:

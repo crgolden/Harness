@@ -1,7 +1,7 @@
 import os
 
 from harness.shared import skill_script_lint as lint
-from harness.shared import workspace_names
+from harness.shared import text_lines, workspace_names
 from tests.fakes import FakeFiles
 from tests.words import folder, line, word
 
@@ -17,7 +17,7 @@ def test_must_report_a_python_script_reading_its_own_path_unresolved() -> None:
     root = folder(word())
     files, path = script(root, workspace_names.PYTHON_SUFFIX, line(word(), lint.PYTHON_ANCHOR))
     expected = lint.UNRESOLVED_ANCHOR.format(
-        path=path, line=1, anchor=lint.PYTHON_ANCHOR, resolved=lint.PYTHON_RESOLVED
+        path=path, line=text_lines.FIRST_LINE, anchor=lint.PYTHON_ANCHOR, resolved=lint.PYTHON_RESOLVED
     )
     assert lint.problems(root, files) == [expected]
 

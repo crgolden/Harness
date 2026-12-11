@@ -6,6 +6,7 @@ from harness.hooks import landing_words, stop_tokens
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol, pwsh_args, workspace_names
 from harness.testing import generated
+from tests import picks
 from tests.hooks.stop_bench import Raising, Recorder
 from tests.words import DRIVE_MARK, folder, line, word
 
@@ -90,7 +91,7 @@ def test_must_record_a_cadence_load_that_raised_and_find_no_problem() -> None:
     bench, loader = Bench(), Raising()
     handoffs = dataclasses.replace(bench.handoffs, cadence_module=loader)
     found = gate.handoff_problem(plain_ask(), bench.transcript, handoffs=handoffs)
-    assert (found, str(bench.errors[0])) == (None, loader.message)
+    assert (found, str(picks.first(bench.errors))) == (None, loader.message)
 
 
 def test_must_answer_the_closure_problem() -> None:
@@ -114,14 +115,14 @@ def test_must_judge_the_workspace_root_when_none_is_named() -> None:
 def test_must_record_a_closure_that_raised_and_find_no_problem() -> None:
     bench, closure = Bench(), Raising()
     bench.closure = closure
-    assert (bench.problem(plain_ask()), str(bench.errors[0])) == (None, closure.message)
+    assert (bench.problem(plain_ask()), str(picks.first(bench.errors))) == (None, closure.message)
 
 
 def test_must_hand_the_closure_a_judge_blocking_a_repo_waiting_on_an_answer() -> None:
     bench = Bench()
     bench.waiting.answer = {bench.repo}
     bench.problem(plain_ask(), bench.workspace)
-    assert bench.closure.handed[0](bench.repo, bench.main) is True
+    assert picks.first(bench.closure.handed)(bench.repo, bench.main) is True
 
 
 def test_must_ask_which_repos_wait_on_an_answer_with_the_transcript_and_the_settled_ids() -> None:
@@ -217,7 +218,7 @@ def test_must_record_a_peer_green_read_that_raised_and_leave_the_checkout_unbloc
     bench, peers = Bench(), RaisingPeers()
     bench.cadence = peers
     found = bench.blocked(landing_ask(bench.worktree), bench.repo, bench.worktree)
-    assert (found, str(bench.errors[0])) == (False, peers.message)
+    assert (found, str(picks.first(bench.errors))) == (False, peers.message)
 
 
 def test_must_find_a_path_named_in_the_text() -> None:
@@ -226,7 +227,7 @@ def test_must_find_a_path_named_in_the_text() -> None:
 
 
 def test_must_find_a_path_named_with_forward_slashes() -> None:
-    letter, parent, child = generated.uppercase_token(1) + DRIVE_MARK, word(), word()
+    letter, parent, child = generated.upper_letter() + DRIVE_MARK, word(), word()
     path = os.path.join(letter + os.sep, parent, child)
     assert gate.names_path(line(word(), FORWARD_SLASH.join((letter, parent, child))), path) is True
 

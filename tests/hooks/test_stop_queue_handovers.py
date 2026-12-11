@@ -8,6 +8,7 @@ from harness.hooks import gate_handover, parking_lot_fields
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol, claude_temp, env_names, plain_words
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 from tests.hooks.stop_bench import FakeCadence, Recorder
 from tests.words import SPACE, folder, word
@@ -119,7 +120,7 @@ def test_must_count_a_message_sent_at_the_moment_since() -> None:
 
 def test_control_a_message_sent_before_since_counts_nothing() -> None:
     session, since = generated.session_id(), seconds()
-    assert gate.messaged_since({session: since - 1}, since, head(session, word())) is False
+    assert gate.messaged_since({session: since - generated.number()}, since, head(session, word())) is False
 
 
 def test_control_a_message_to_another_session_counts_nothing() -> None:
@@ -182,7 +183,7 @@ def test_must_pass_over_a_head_first_for_longer_than_the_expiry() -> None:
     bench, ahead = Bench(), generated.session_id()
     since, bench.expiry.answer = seconds(), float(generated.number())
     bench.write(gate.GATE_QUEUE_FILE, [entry(ahead, **{gate.HEAD_SINCE: stamp(since)}), entry(bench.session)])
-    bench.now = since + bench.expiry.answer + 1
+    bench.now = since + bench.expiry.answer + generated.number()
     assert bench.turn([peer(ahead)]) is None
 
 
@@ -322,7 +323,7 @@ def test_must_owe_a_head_with_no_peer_entry_by_its_session_id_alone() -> None:
 
 def test_must_still_owe_a_handover_whose_only_message_came_before_it() -> None:
     bench, ahead = Bench(), generated.session_id()
-    bench.sent.answer = {ahead: released(bench, ahead) - 1}
+    bench.sent.answer = {ahead: released(bench, ahead) - generated.number()}
     assert owed(bench) is not None
 
 
@@ -434,7 +435,7 @@ def killed_owed(bench: Bench) -> dict[str, Any] | None:
 def test_must_owe_the_head_a_handover_when_this_session_s_gate_was_killed_holding_the_slot() -> None:
     bench, ahead = Bench(), generated.session_id()
     killed(bench, ahead)
-    socket = bench.peers.answer[0][claude_code_protocol.REGISTRY_SOCKET]
+    socket = picks.first(bench.peers.answer)[claude_code_protocol.REGISTRY_SOCKET]
     assert killed_owed(bench) == {
         claude_code_protocol.COMMAND: gate.said(gate.KILLED_HANDOVER),
         gate.NEXT_HEAD: head(ahead, socket),
@@ -450,7 +451,7 @@ def test_control_a_killed_gate_whose_head_was_messaged_since_owes_nothing() -> N
 def test_control_a_killed_gate_whose_head_was_messaged_at_its_socket_owes_nothing() -> None:
     bench, ahead = Bench(), generated.session_id()
     since = killed(bench, ahead)
-    bench.sent.answer = {address(bench.peers.answer[0][claude_code_protocol.REGISTRY_SOCKET]): since}
+    bench.sent.answer = {address(picks.first(bench.peers.answer)[claude_code_protocol.REGISTRY_SOCKET]): since}
     assert killed_owed(bench) is None
 
 
@@ -474,7 +475,7 @@ def expired(bench: Bench, *behind: str) -> float:
         [entry(bench.session, **{gate.HEAD_SINCE: stamp(since)}), *(entry(session) for session in behind)],
     )
     bench.peers.answer = [peer(session) for session in behind]
-    bench.now = since + bench.expiry.answer + 1
+    bench.now = since + bench.expiry.answer + generated.number()
     return since
 
 
@@ -485,7 +486,7 @@ def expired_owed(bench: Bench) -> dict[str, Any] | None:
 def test_must_owe_the_next_live_entry_a_handover_once_this_heads_turn_expired_with_the_slot_free() -> None:
     bench, behind = Bench(), generated.session_id()
     expired(bench, behind)
-    socket = bench.peers.answer[0][claude_code_protocol.REGISTRY_SOCKET]
+    socket = picks.first(bench.peers.answer)[claude_code_protocol.REGISTRY_SOCKET]
     assert expired_owed(bench) == {
         claude_code_protocol.COMMAND: gate.said(gate.EXPIRED_HANDOVER),
         gate.NEXT_HEAD: head(behind, socket),
@@ -620,7 +621,7 @@ def test_must_read_the_queue_head_expiry_from_its_harness_setting() -> None:
 
 
 def test_control_a_zero_expiry_sets_none() -> None:
-    assert gate.queue_head_expiry_in({env_names.HARNESS_QUEUE_HEAD_EXPIRY_SECONDS: str(0)}) is None
+    assert gate.queue_head_expiry_in({env_names.HARNESS_QUEUE_HEAD_EXPIRY_SECONDS: str(gate.NO_EXPIRY)}) is None
 
 
 def test_control_an_expiry_that_is_no_number_sets_none() -> None:

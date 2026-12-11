@@ -7,6 +7,7 @@ from harness.hooks import parking_lot_fields, question_mentions, work_product_ch
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol
 from harness.testing import generated
+from tests import picks
 from tests.fakes import bound, fake_adapters, original
 from tests.hooks.stop_bench import FakeCadence, Raising, Recorder
 from tests.words import folder, line, word
@@ -20,12 +21,16 @@ def doc_id(short: str) -> str:
     return short + parking_lot_fields.ID_JOIN + word()
 
 
-def open_claim(short: str, open_claim_phrase: str = (question_mentions.OPEN_CLAIM_PHRASES)[0]) -> str:
+def open_claim(short: str, open_claim_phrase: str = picks.first(question_mentions.OPEN_CLAIM_PHRASES)) -> str:
     return line(word(), short, open_claim_phrase)
 
 
-def stamp(offset: int) -> str:
-    return (ANSWERED_AT + timedelta(seconds=offset)).isoformat()
+def answered_stamp() -> str:
+    return ANSWERED_AT.isoformat()
+
+
+def after_answer() -> str:
+    return (ANSWERED_AT + timedelta(seconds=generated.number())).isoformat()
 
 
 ANSWERED_AT = datetime.fromtimestamp(generated.number(), UTC)
@@ -121,15 +126,15 @@ def test_control_a_question_no_read_shows_settled_is_not_charged() -> None:
 def test_must_charge_an_earlier_line_of_the_turn_written_after_the_answer() -> None:
     bench = Bench()
     claim = open_claim(bench.short)
-    bench.answered.answer = {bench.doc: stamp(0)}
-    bench.facts[gate.TURN_TEXTS] = [(stamp(1), claim)]
+    bench.answered.answer = {bench.doc: answered_stamp()}
+    bench.facts[gate.TURN_TEXTS] = [(after_answer(), claim)]
     assert bench.found() == [(bench.short, gate.EARLIER_IN_THIS_TURN, claim)]
 
 
 def test_control_an_earlier_line_this_message_corrects_is_not_charged() -> None:
     bench = Bench()
-    bench.answered.answer = {bench.doc: stamp(0)}
-    bench.facts[gate.TURN_TEXTS] = [(stamp(1), open_claim(bench.short))]
+    bench.answered.answer = {bench.doc: answered_stamp()}
+    bench.facts[gate.TURN_TEXTS] = [(after_answer(), open_claim(bench.short))]
     bench.facts[gate.ASSISTANT_TEXT] = line(word(), bench.short, parking_lot_fields.ANSWERED)
     assert bench.found() == []
 
@@ -145,4 +150,4 @@ def test_must_record_a_reader_that_raised_and_find_no_claim() -> None:
     bench, raising = Bench(), Raising()
     bench.sources = raising
     found = bench.found()
-    assert (found, str(bench.errors[0])) == ([], raising.message)
+    assert (found, str(picks.first(bench.errors))) == ([], raising.message)

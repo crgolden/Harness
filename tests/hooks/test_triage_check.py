@@ -10,14 +10,22 @@ import pytest
 
 from harness.hooks import shell_command_rules
 from harness.hooks import triage_check as gate
-from harness.shared import claude_code_protocol, git_args, plain_words, pwsh_args, text_lines, workspace_names
+from harness.shared import (
+    claude_code_protocol,
+    exit_codes,
+    git_args,
+    plain_words,
+    pwsh_args,
+    text_lines,
+    workspace_names,
+)
 from harness.testing import generated
-from tests import fakes, words
+from tests import fakes, picks, words
 from tests.fakes import narrowed
 from tests.hooks import triage_bench
 from tests.hooks.triage_bench import LinkedFiles, RecordFold
 
-SCRIPT_SUFFIX = os.path.splitext(workspace_names.GATE_PS1)[1]
+SCRIPT_SUFFIX = picks.second(os.path.splitext(workspace_names.GATE_PS1))
 DEVICE_MARK = "?"
 PARAMETER_MARK = "-"
 VARIABLE_MARK = "$"
@@ -153,7 +161,7 @@ def test_load_config_lowercases_repo_names_and_keeps_only_named_skills_and_hosts
             gate.GIT_REPOS: [git_repo.upper()],
             gate.ALLOWED_SKILLS: [skill, len(skill)],
             gate.ALLOWED_CLIS: [gate.GH.upper(), len(skill)],
-            gate.WEB_FETCH_HOSTS: [host.upper() + gate.DOT_PARTS[0], gate.DOT_PARTS[0], len(host)],
+            gate.WEB_FETCH_HOSTS: [host.upper() + picks.first(gate.DOT_PARTS), picks.first(gate.DOT_PARTS), len(host)],
         },
     )
     loaded = gate.load_config(path, triage)
@@ -407,7 +415,7 @@ def test_must_refuse_an_unlisted_parameter() -> None:
 
 @pytest.mark.parametrize("member", cmdlet_parameters(gate.CONTENT))
 def test_must_refuse_an_abbreviated_parameter(member: str) -> None:
-    abbreviated = member[:-1]
+    abbreviated = member.removesuffix(picks.last(member))
     assert gate.read_cmdlet_parameters_allowed(words.line(gate.CONTENT, parameter(abbreviated), new_name())) is False
 
 
@@ -436,7 +444,7 @@ def test_control_listed_parameters_in_another_case_one_colon_joined_pass(cmdlet:
     assert gate.read_cmdlet_parameters_allowed(command) is True
 
 
-def read_cmdlet(path: str, member: str = (cmdlet_parameters(gate.CONTENT))[0]) -> str:
+def read_cmdlet(path: str, member: str = picks.first(cmdlet_parameters(gate.CONTENT))) -> str:
     return words.line(gate.CONTENT, parameter(member), words.quoted(path))
 
 
@@ -556,16 +564,22 @@ def test_literal_tokens_join_adjacent_pieces_and_read_a_doubled_single_quote_as_
 def test_a_single_quoted_piece_reads_a_doubled_quote_as_one_and_ends_after_its_closing_quote() -> None:
     first, second = new_name(), new_name()
     piece = single_quoted(first + SINGLE_QUOTE + SINGLE_QUOTE + second)
-    assert gate.single_quoted_piece(words.line(piece, new_name()), 0) == (first + SINGLE_QUOTE + second, len(piece))
+    assert gate.single_quoted_piece(words.line(piece, new_name()), gate.ARGUMENTS_START) == (
+        first + SINGLE_QUOTE + second,
+        len(piece),
+    )
 
 
 def test_must_refuse_a_single_quoted_piece_that_is_never_closed() -> None:
-    assert gate.single_quoted_piece(SINGLE_QUOTE + new_name() + SINGLE_QUOTE + SINGLE_QUOTE, 0) is None
+    assert (
+        gate.single_quoted_piece(SINGLE_QUOTE + new_name() + SINGLE_QUOTE + SINGLE_QUOTE, gate.ARGUMENTS_START) is None
+    )
 
 
 def test_a_bare_piece_ends_at_the_first_character_off_its_list() -> None:
     word = new_name()
-    assert gate.literal_piece(word + subexpression(new_name())[1:], 0) == (word, len(word))
+    unlisted = subexpression(new_name()).removeprefix(picks.first(SUBEXPRESSION_OPEN))
+    assert gate.literal_piece(word + unlisted, gate.ARGUMENTS_START) == (word, len(word))
 
 
 def test_literal_arguments_is_whether_literal_tokens_found_any_reading() -> None:
@@ -573,7 +587,9 @@ def test_literal_arguments_is_whether_literal_tokens_found_any_reading() -> None
 
 
 def gcx_query(
-    *rest: str, gcx_query_group: str = (gate.GCX_QUERY_GROUPS)[0], gcx_query_verb: str = (gate.GCX_QUERY_VERBS)[0]
+    *rest: str,
+    gcx_query_group: str = picks.first(gate.GCX_QUERY_GROUPS),
+    gcx_query_verb: str = picks.first(gate.GCX_QUERY_VERBS),
 ) -> list[str]:
     return [gate.GCX, gcx_query_group, gcx_query_verb, *rest]
 
@@ -614,7 +630,7 @@ def run_id() -> str:
     return str(generated.number())
 
 
-def listed_gh_flag(member: str = (sorted(gate.GH_FLAGS - {gate.GH_WORKFLOW_SHORT}))[0]) -> str:
+def listed_gh_flag(member: str = picks.first(sorted(gate.GH_FLAGS - {gate.GH_WORKFLOW_SHORT}))) -> str:
     return member
 
 
@@ -656,11 +672,11 @@ def test_control_a_listed_flag_on_a_view_passes(member: str) -> None:
     assert gate.gh_flags_allowed([gate.GH, gate.GH_RUN, gate.GH_VIEW, run_id(), listed_gh_flag(member=member)]) is True
 
 
-def az_list(*rest: str, az_shown: str = (gate.AZ_SHOWN)[0]) -> list[str]:
+def az_list(*rest: str, az_shown: str = picks.first(gate.AZ_SHOWN)) -> list[str]:
     return [gate.AZ, *az_shown.split(), gate.LIST, *rest]
 
 
-def secret_query(az_secret_word: str = (gate.AZ_SECRET_WORDS)[0]) -> str:
+def secret_query(az_secret_word: str = picks.first(gate.AZ_SECRET_WORDS)) -> str:
     return JMES_ALL + az_secret_word + new_name()
 
 
@@ -711,7 +727,7 @@ def test_must_refuse_a_listed_wrapper_given_a_variable_argument(tree: Tree, conf
 
 
 def test_must_refuse_a_listed_wrapper_given_an_expression_argument(tree: Tree, config: gate.Config) -> None:
-    expression = subexpression(words.line(gate.CONTENT, new_name()))[1:]
+    expression = subexpression(words.line(gate.CONTENT, new_name())).removeprefix(picks.first(SUBEXPRESSION_OPEN))
     assert not gate.script_allowed(called(words.quoted(tree.script), parameter(new_name()), expression), config)
 
 
@@ -832,22 +848,24 @@ def test_must_refuse_a_three_part_range() -> None:
 
 
 def test_must_refuse_a_hash_too_short_to_be_exact() -> None:
-    assert gate.git_revision_allowed(generated.hex_token(gate.GIT_SHORTEST_HASH - 1)) is False
+    assert gate.git_revision_allowed(generated.hex_token(generated.positive_below(gate.GIT_SHORTEST_HASH))) is False
 
 
 def test_must_refuse_a_local_ref_by_full_name() -> None:
     assert gate.git_revision_allowed(posixpath.join(new_name(), new_name(), new_name())) is False
 
 
-def pickaxe(git_pickaxe_letter: str = (gate.GIT_PICKAXE_LETTERS)[0]) -> str:
+def pickaxe(git_pickaxe_letter: str = picks.first(gate.GIT_PICKAXE_LETTERS)) -> str:
     return PARAMETER_MARK + git_pickaxe_letter + new_name()
 
 
-def listed_git_flag(git_flag_option: str = (gate.GIT_FLAG_OPTIONS)[0]) -> str:
+def listed_git_flag(git_flag_option: str = picks.first(gate.GIT_FLAG_OPTIONS)) -> str:
     return LONG_MARK + git_flag_option
 
 
-def revision_subcommand_but_log(member: str = (sorted(gate.GIT_REVISION_SUBCOMMANDS - {gate.GIT_LOG}))[0]) -> str:
+def revision_subcommand_but_log(
+    member: str = picks.first(sorted(gate.GIT_REVISION_SUBCOMMANDS - {gate.GIT_LOG})),
+) -> str:
     return member
 
 
@@ -1152,7 +1170,7 @@ class ShellJudge:
     def __call__(self, cmd: str | None, *, shell: shell_command_rules.Shell) -> tuple[str, str, int]:
         self.judged.append(str(cmd))
         self.shells.append(shell)
-        return self.decision, self.reason, 0
+        return self.decision, self.reason, shell_command_rules.PASSED
 
 
 def judged_by(config: gate.Config, judge: ShellJudge) -> gate.Config:
@@ -1436,48 +1454,51 @@ def test_must_deny_glob_in_the_tool_results_folder(tree: Tree, config: gate.Conf
 
 def test_control_grep_in_the_tool_results_folder_is_allowed(tree: Tree, config: gate.Config) -> None:
     tool_input = {**search_input(new_name()), claude_code_protocol.SEARCH_PATH: tree.spill_dir}
-    assert gate.evaluate_read(claude_code_protocol.GREP, tool_input, config)[0] == gate.ALLOW
+    assert picks.first(gate.evaluate_read(claude_code_protocol.GREP, tool_input, config)) == gate.ALLOW
 
 
 def test_must_deny_a_grep_glob_that_is_no_string(config: gate.Config) -> None:
     tool_input = {**search_input(new_name()), gate.GLOB_FIELD: generated.number()}
-    assert gate.evaluate_read(claude_code_protocol.GREP, tool_input, config)[0] == gate.DENY
+    assert picks.first(gate.evaluate_read(claude_code_protocol.GREP, tool_input, config)) == gate.DENY
 
 
 def test_must_deny_a_grep_glob_stepping_to_a_parent(config: gate.Config) -> None:
     glob = posixpath.join(gate.DOT_DOT, GLOB_MARK + generated.extension())
     tool_input = {**search_input(new_name()), gate.GLOB_FIELD: glob}
-    assert gate.evaluate_read(claude_code_protocol.GREP, tool_input, config)[0] == gate.DENY
+    assert picks.first(gate.evaluate_read(claude_code_protocol.GREP, tool_input, config)) == gate.DENY
 
 
 def test_control_a_grep_glob_inside_the_tree_is_allowed(config: gate.Config) -> None:
     tool_input = {**search_input(new_name()), gate.GLOB_FIELD: GLOB_MARK + generated.extension()}
-    assert gate.evaluate_read(claude_code_protocol.GREP, tool_input, config)[0] == gate.ALLOW
+    assert picks.first(gate.evaluate_read(claude_code_protocol.GREP, tool_input, config)) == gate.ALLOW
 
 
 def test_must_deny_a_glob_pattern_that_is_no_string(config: gate.Config) -> None:
-    assert gate.evaluate_read(claude_code_protocol.GLOB, search_input(generated.number()), config)[0] == gate.DENY
+    assert (
+        picks.first(gate.evaluate_read(claude_code_protocol.GLOB, search_input(generated.number()), config))
+        == gate.DENY
+    )
 
 
 def test_must_deny_a_glob_pattern_climbing_out(config: gate.Config) -> None:
     tool_input = search_input(os.path.join(gate.DOT_DOT, GLOB_MARK))
-    assert gate.evaluate_read(claude_code_protocol.GLOB, tool_input, config)[0] == gate.DENY
+    assert picks.first(gate.evaluate_read(claude_code_protocol.GLOB, tool_input, config)) == gate.DENY
 
 
 def test_must_deny_a_glob_whose_literal_prefix_lands_outside(tree: Tree, config: gate.Config) -> None:
     tool_input = search_input(os.path.join(tree.outside, GLOB_MARK))
-    assert gate.evaluate_read(claude_code_protocol.GLOB, tool_input, config)[0] == gate.DENY
+    assert picks.first(gate.evaluate_read(claude_code_protocol.GLOB, tool_input, config)) == gate.DENY
 
 
 def test_control_a_glob_with_no_literal_prefix_searches_the_working_directory(config: gate.Config) -> None:
     tool_input = search_input(posixpath.join(GLOB_MARK + GLOB_MARK, GLOB_MARK + generated.extension()))
-    assert gate.evaluate_read(claude_code_protocol.GLOB, tool_input, config)[0] == gate.ALLOW
+    assert picks.first(gate.evaluate_read(claude_code_protocol.GLOB, tool_input, config)) == gate.ALLOW
 
 
 def test_control_a_glob_prefix_joins_the_path_it_names(tree: Tree, config: gate.Config) -> None:
     pattern = posixpath.join(new_name(), GLOB_MARK + generated.extension())
     tool_input = {**search_input(pattern), claude_code_protocol.SEARCH_PATH: tree.editable}
-    assert gate.evaluate_read(claude_code_protocol.GLOB, tool_input, config)[0] == gate.ALLOW
+    assert picks.first(gate.evaluate_read(claude_code_protocol.GLOB, tool_input, config)) == gate.ALLOW
 
 
 def payload(tool_name: object, tool_input: object) -> dict[str, Any]:
@@ -1523,7 +1544,9 @@ def test_web_search_is_allowed(config: gate.Config) -> None:
 
 
 def public_answer(host: str, port: None) -> list[tuple[int, int, int, str, tuple[str, int]]]:
-    return [(socket.AF_INET, socket.SOCK_STREAM, 0, host, (generated.public_address(), 0))]
+    return [
+        (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, host, (generated.public_address(), generated.number()))
+    ]
 
 
 def resolving_publicly(config: gate.Config) -> gate.Config:
@@ -1628,7 +1651,15 @@ def test_control_web_fetch_of_the_same_name_resolving_publicly_passes() -> None:
 
 
 def private_answer(host: str, port: None) -> list[tuple[int, int, int, str, tuple[str, int]]]:
-    return [(socket.AF_INET, socket.SOCK_STREAM, 0, host, (generated.private_address(), 0))]
+    return [
+        (
+            socket.AF_INET,
+            socket.SOCK_STREAM,
+            socket.IPPROTO_TCP,
+            host,
+            (generated.private_address(), generated.number()),
+        )
+    ]
 
 
 def mixed_answer(host: str, port: None) -> list[tuple[int, int, int, str, tuple[str, int]]]:
@@ -1738,7 +1769,9 @@ def test_control_a_no_draft_in_lower_case_with_a_colon_says_why() -> None:
 
 
 def test_must_find_a_reason_one_word_short_says_nothing() -> None:
-    report = words.line(gate.NO_DRAFT + plain_words.FULL_STOP, reason_words(gate.NO_DRAFT_REASON_WORDS - 1))
+    report = words.line(
+        gate.NO_DRAFT + plain_words.FULL_STOP, reason_words(generated.positive_below(gate.NO_DRAFT_REASON_WORDS))
+    )
     assert gate.says_why_no_draft(report) is False
 
 
@@ -1773,12 +1806,12 @@ class StatusRuns:
 
 
 def changed_status() -> str:
-    return words.line(generated.uppercase_token(1), new_name()) + text_lines.LINE_END
+    return words.line(generated.upper_letter(), new_name()) + text_lines.LINE_END
 
 
 def test_worktree_has_changes_runs_status_porcelain_in_the_worktree_within_its_timeout() -> None:
     worktree = new_name()
-    runs = StatusRuns(0, changed_status())
+    runs = StatusRuns(exit_codes.SUCCEEDED, changed_status())
     assert gate.worktree_has_changes(worktree, runs) is True
     assert runs.calls == [(gate.status_arguments(worktree), gate.GIT_STATUS_TIMEOUT_SECONDS)]
 
@@ -1790,7 +1823,7 @@ def test_status_arguments_run_status_porcelain_in_the_worktree_safely() -> None:
 
 
 def test_control_a_clean_worktree_has_no_changes() -> None:
-    assert gate.worktree_has_changes(new_name(), StatusRuns(0, text_lines.LINE_END)) is False
+    assert gate.worktree_has_changes(new_name(), StatusRuns(exit_codes.SUCCEEDED, text_lines.LINE_END)) is False
 
 
 def test_must_answer_none_when_git_exits_non_zero() -> None:
@@ -2031,9 +2064,9 @@ def write_transcript(files: LinkedFiles, lines: list[str]) -> str:
 def test_earlier_report_calls_count_every_report_call_but_this_one(files: LinkedFiles, triage: gate.Triage) -> None:
     current, others = new_name(), [new_name(), new_name()]
     lines = [
-        assistant_line(report_call(others[0])),
+        assistant_line(report_call(picks.first(others))),
         new_name(),
-        assistant_line(report_call(current), report_call(others[1])),
+        assistant_line(report_call(current), report_call(picks.second(others))),
     ]
     transcript = write_transcript(files, lines)
     assert gate.earlier_report_calls(transcript, current, triage) == len(others)
@@ -2072,7 +2105,7 @@ def earlier_reports(count: int) -> list[str]:
 
 @pytest.fixture
 def clean_git(config: gate.Config) -> tuple[gate.Config, StatusRuns]:
-    runs = StatusRuns(0, text_lines.LINE_END)
+    runs = StatusRuns(exit_codes.SUCCEEDED, text_lines.LINE_END)
     return {**config, gate.TRIAGE: dataclasses.replace(config[gate.TRIAGE], runs=runs)}, runs
 
 
@@ -2192,7 +2225,7 @@ def test_must_deny_when_the_config_names_no_worktrees_root_and_record_why(
     write_config(files, tree.config_path, {gate.READ_ROOTS: [tree.reads]})
     recorder = Recorder()
     denial = gate.decide(shell_payload(gate.GET_DATE), tree.config_path, triage=recording(triage, recorder))
-    assert (denial, len(recorder.errors)) == (recorded_denial(recorder), 1)
+    assert (denial, [type(error) for error in recorder.errors]) == (recorded_denial(recorder), [KeyError])
 
 
 def test_must_deny_when_no_config_path_is_given(triage: gate.Triage) -> None:
@@ -2213,7 +2246,7 @@ def test_must_deny_every_tool_when_the_config_is_garbled(tree: Tree, files: Link
 
 
 def unresolved_after(files: LinkedFiles, judged: gate.Decision) -> tuple[str, list[str]]:
-    return judged[0], [path for path in files.resolved if gate.is_unc(path)]
+    return picks.first(judged), [path for path in files.resolved if gate.is_unc(path)]
 
 
 def test_must_block_an_edit_of_a_unc_path_without_resolving_it(files: LinkedFiles, config: gate.Config) -> None:

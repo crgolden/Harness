@@ -16,6 +16,7 @@ from harness.shared import (
     workspace_names,
 )
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, fake_adapters, generated_environ
 from tests.hooks.card_bench import Bench
 from tests.words import QUOTE, folder, line, word
@@ -395,7 +396,9 @@ def test_control_an_owed_line_naming_no_card_refuses_an_edit_elsewhere_too() -> 
 def test_must_refuse_every_tool_while_a_stopped_gate_owes_the_queue_head_a_message() -> None:
     owner = Owner(absolute_bench())
     handover = OwedHandover(owner.bench.session)
-    line = messages.text(gate_turn.HANDOVER_LINE, session=handover.head[0], address=handover.head[1])
+    line = messages.text(
+        gate_turn.HANDOVER_LINE, session=picks.first(handover.head), address=picks.second(handover.head)
+    )
     found = judged(owner, claude_code_protocol.EDIT, edit(folder(word())), turns=handover.turns())
     assert found == refused(line)
 

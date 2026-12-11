@@ -251,19 +251,11 @@ def key_and_action(row: dict[str, str], receipt: dict[str, Any], config: dict[st
 def entry_name(
     kind: str, rel: str, detail: str | None, config: dict[str, Any], private: inventory.PrivateDocs | None = None
 ) -> tuple[str, str]:
-    if kind == PASSWORD_LITERAL and inventory.TEST_PATH.search(rel):
-        return TEST_LITERAL_ENTRY, TEST_LITERAL_ENTRY
-    if kind.startswith(inventory.SECRET_PREFIX) and kind != inventory.GITHUB_ALERT:
-        return SECRET_ENTRY, kind
-    if kind == inventory.SENSITIVE_FILE or (kind.startswith(inventory.PRIVATE_PREFIX) and GENERATED.search(rel)):
-        return GENERATED_ENTRY, GENERATED_ENTRY
-    if kind.startswith(inventory.PRIVATE_PREFIX):
-        return PRIVATE_ENTRY, kind
+    exposure = exposure_entry(kind, rel)
+    if exposure is not None:
+        return exposure
     if kind in PRIVATE_DOC_KINDS:
-        target = doc_target(detail, private)
-        if not target:
-            return PRIVATE_DOC_ENTRY, PRIVATE_DOC_ENTRY
-        return PRIVATE_DOC_ENTRY, PRIVATE_DOC_KEY + ANCHOR.sub("", LEADING_PARENTS.sub("", target))
+        return private_doc_entry(detail, private)
     if kind in CROSS_APP_KINDS:
         return CROSS_APP_ENTRY, CROSS_APP_ENTRY
     if kind in CONSUMER_KINDS:
@@ -273,6 +265,25 @@ def entry_name(
     if kind in config[ENTRIES]:
         return kind, kind
     return UNKNOWN_ENTRY, kind
+
+
+def exposure_entry(kind: str, rel: str) -> tuple[str, str] | None:
+    if kind == PASSWORD_LITERAL and inventory.TEST_PATH.search(rel):
+        return TEST_LITERAL_ENTRY, TEST_LITERAL_ENTRY
+    if kind.startswith(inventory.SECRET_PREFIX) and kind != inventory.GITHUB_ALERT:
+        return SECRET_ENTRY, kind
+    if kind == inventory.SENSITIVE_FILE or (kind.startswith(inventory.PRIVATE_PREFIX) and GENERATED.search(rel)):
+        return GENERATED_ENTRY, GENERATED_ENTRY
+    if kind.startswith(inventory.PRIVATE_PREFIX):
+        return PRIVATE_ENTRY, kind
+    return None
+
+
+def private_doc_entry(detail: str | None, private: inventory.PrivateDocs | None) -> tuple[str, str]:
+    target = doc_target(detail, private)
+    if not target:
+        return PRIVATE_DOC_ENTRY, PRIVATE_DOC_ENTRY
+    return PRIVATE_DOC_ENTRY, PRIVATE_DOC_KEY + ANCHOR.sub("", LEADING_PARENTS.sub("", target))
 
 
 def target_pattern(private: inventory.PrivateDocs | None) -> re.Pattern[str]:

@@ -9,6 +9,7 @@ from harness.hooks import goal_pin, mid_turn, stop_tokens
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import json_fields, safe_names, text_lines, utc_marks
 from harness.testing import generated
+from tests import picks
 from tests.fakes import CRLF, FakeFiles, RefusingByteReads, RefusingFolders
 
 type Record = dict[str, Any]
@@ -149,7 +150,7 @@ def test_must_pin_the_newest_goal_line() -> None:
 
 
 def test_must_retire_the_pin_on_a_goal_line_naming_none() -> None:
-    assert Bench().goal([operator(pin(generated.text())), operator(pin(goal_pin.RETIRING_WORDS[0]))]) is None
+    assert Bench().goal([operator(pin(generated.text())), operator(pin(picks.first(goal_pin.RETIRING_WORDS)))]) is None
 
 
 def test_must_pin_a_goal_line_ending_in_crlf() -> None:
@@ -187,7 +188,7 @@ def test_control_a_skill_injection_pins_nothing() -> None:
 
 
 def test_control_a_goal_line_inside_a_quoted_span_pins_nothing() -> None:
-    mark = goal_pin.QUOTE_MARKS[0]
+    mark = picks.first(goal_pin.QUOTE_MARKS)
     quoted = (
         mark
         + generated.text()
@@ -202,7 +203,7 @@ def test_control_a_goal_line_inside_a_quoted_span_pins_nothing() -> None:
 
 def test_must_pin_past_a_stray_quote_mark_before_the_line() -> None:
     goal = generated.text()
-    stray = generated.text() + goal_pin.QUOTE_MARKS[0] + text_lines.LINE_END + pin(goal)
+    stray = generated.text() + picks.first(goal_pin.QUOTE_MARKS) + text_lines.LINE_END + pin(goal)
     assert Bench().goal([operator(stray)]) == goal
 
 
@@ -319,7 +320,8 @@ def test_control_a_message_opening_with_the_gates_line_after_blanks_is_not_their
 
 def test_control_a_user_record_holding_no_text_block_is_not_theirs() -> None:
     record = rider(generated.text(), protocol.HUMAN)
-    record[protocol.MESSAGE][protocol.CONTENT] = record[protocol.MESSAGE][protocol.CONTENT][:1]
+    first, *_ = record[protocol.MESSAGE][protocol.CONTENT]
+    record[protocol.MESSAGE][protocol.CONTENT] = [first]
     assert goal_pin.operator_text(record) is None
 
 
@@ -381,8 +383,8 @@ def test_must_start_over_from_a_latch_past_the_end_of_the_transcript() -> None:
     bench = Bench()
     bench.write([operator(pin(generated.text()))])
     size = bench.files.size(bench.transcript)
-    state, data = goal_pin.read_from_latch(bench.transcript, latched(None, size + 1), bench.files)
-    assert (state[goal_pin.OFFSET], data) == (0, bench.files.read_bytes(bench.transcript))
+    state, data = goal_pin.read_from_latch(bench.transcript, latched(None, size + generated.count()), bench.files)
+    assert (state[goal_pin.OFFSET], data) == (text_lines.FILE_START, bench.files.read_bytes(bench.transcript))
 
 
 class OffsetReads(FakeFiles):
@@ -401,7 +403,7 @@ def test_must_resume_a_second_read_from_the_latched_offset() -> None:
     bench.write([status(generated.text(), False)])
     bench.latched_goal()
     bench.latched_goal()
-    assert files.offsets == [0, bench.files.size(bench.transcript)]
+    assert files.offsets == [text_lines.FILE_START, bench.files.size(bench.transcript)]
 
 
 def test_must_change_the_digest_when_the_reader_changes() -> None:
@@ -426,8 +428,9 @@ def test_must_read_only_what_the_transcript_gained_since_the_latch() -> None:
     assert (state[goal_pin.OFFSET], data) == (size, line(later).encode())
 
 
-def test_must_read_past_one_refused_transcript_read() -> None:
-    bench, goal = Bench(RefusingByteReads(1)), generated.text()
+def test_must_read_past_refused_transcript_reads_short_of_the_attempts() -> None:
+    refused = generated.positive_below(goal_pin.TRANSCRIPT_READ_ATTEMPTS)
+    bench, goal = Bench(RefusingByteReads(refused)), generated.text()
     bench.write([operator(pin(goal))])
     assert bench.latched_goal() == goal
 
@@ -435,7 +438,7 @@ def test_must_read_past_one_refused_transcript_read() -> None:
 def test_must_answer_from_the_latch_when_every_read_is_refused() -> None:
     bench, command = Bench(RefusingByteReads(goal_pin.TRANSCRIPT_READ_ATTEMPTS)), generated.text()
     bench.write([operator(pin(generated.text()))])
-    bench.latch(latched(command, 0))
+    bench.latch(latched(command, text_lines.FILE_START))
     assert bench.latched_goal() == command
 
 

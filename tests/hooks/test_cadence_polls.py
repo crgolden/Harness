@@ -6,7 +6,7 @@ import pytest
 from harness.hooks import gate_cadence_check as gate
 from harness.shared import claude_code_protocol, text_lines, workspace_names
 from harness.testing import generated
-from tests import words
+from tests import picks, words
 from tests.hooks.cadence_bench import (
     SINGLE_QUOTE,
     Bench,
@@ -22,7 +22,7 @@ def measuring() -> str:
     return line(gate.GET_VERB + word(), word())
 
 
-def status_poll(status_script: str = (gate.STATUS_SCRIPTS)[0]) -> str:
+def status_poll(status_script: str = picks.first(gate.STATUS_SCRIPTS)) -> str:
     return python_command(folder(word(), status_script + workspace_names.PYTHON_SUFFIX))
 
 
@@ -331,7 +331,7 @@ def test_must_quote_an_item_on_one_line_with_its_double_quotes_made_single() -> 
 def test_must_cut_an_item_longer_than_the_width_ending_it_with_an_ellipsis() -> None:
     bench = Bench()
     transcript = bench.transcript()
-    long = generated.uppercase_token(gate.NEXT_ITEM_WIDTH + 1)
+    long = generated.uppercase_token(generated.above(gate.NEXT_ITEM_WIDTH))
     bench.open_item(transcript, long)
     expected = long[: gate.NEXT_ITEM_WIDTH - len(gate.ELLIPSIS)] + gate.ELLIPSIS
     assert gate.next_open_item(transcript, cadence=bench.cadence) == expected
@@ -546,7 +546,9 @@ def test_must_keep_only_the_newest_activity_up_to_its_limit() -> None:
     bench = Bench()
     transcript = bench.transcript()
     bench.called(transcript, claude_code_protocol.READ, read_input(folder(word(), word())))
-    bench.lines[transcript] = bench.lines[transcript] * (gate.RECENT_ACTIVITY_LIMIT + 1)
+    bench.lines[transcript] = bench.lines[transcript] * generated.above(
+        gate.RECENT_ACTIVITY_LIMIT, gate.RECENT_ACTIVITY_LIMIT + generated.count()
+    )
     assert len(gate.recent_activity(transcript, cadence=bench.cadence)) == gate.RECENT_ACTIVITY_LIMIT
 
 
@@ -556,7 +558,9 @@ def test_must_keep_only_the_input_keys_a_poll_judges() -> None:
     path = folder(word(), word())
     edit = {claude_code_protocol.FILE_PATH: path, word(): word()}
     bench.called(transcript, claude_code_protocol.EDIT, edit)
-    kept = gate.recent_activity(transcript, cadence=bench.cadence)[0][claude_code_protocol.MESSAGE][
-        claude_code_protocol.CONTENT
-    ][0][gate.BLOCK_INPUT]
+    kept = picks.first(
+        picks.first(gate.recent_activity(transcript, cadence=bench.cadence))[claude_code_protocol.MESSAGE][
+            claude_code_protocol.CONTENT
+        ]
+    )[gate.BLOCK_INPUT]
     assert kept == read_input(path)

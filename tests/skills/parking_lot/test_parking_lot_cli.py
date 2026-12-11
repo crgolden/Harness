@@ -4,10 +4,19 @@ from datetime import UTC, datetime
 from typing import Any
 
 from harness.hooks import parking_lot_commits, parking_lot_fields
-from harness.shared import allowed_paths, claude_code_protocol, session_home, text_lines, utc_marks, workspace_names
+from harness.shared import (
+    allowed_paths,
+    claude_code_protocol,
+    exit_codes,
+    session_home,
+    text_lines,
+    utc_marks,
+    workspace_names,
+)
 from harness.skills.parking_lot import parking_lot as lot_cli
 from harness.skills.parking_lot import parking_lot_page_lint as page_lint
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, narrowed
 
 COLON = ":"
@@ -20,7 +29,7 @@ class FakeRule:
         self.folder = folder
         self.workspace = workspace
         self.in_flight: dict[str, list[str]] = {}
-        self.behind = 0
+        self.behind = lot_cli.NOT_BEHIND
         self.branch = generated.lowercase_token()
         self.dirty: list[str] = []
         self.answered: list[str] = []
@@ -98,7 +107,7 @@ class FakeRule:
 
 class Store:
     def __init__(self, covered: bool = True) -> None:
-        self.root = os.path.join(generated.uppercase_token(1) + COLON + os.sep, generated.lowercase_token())
+        self.root = os.path.join(generated.upper_letter() + COLON + os.sep, generated.lowercase_token())
         self.workspace = os.path.join(self.root, generated.lowercase_token())
         self.repo = generated.lowercase_token()
         self.folder = os.path.join(self.root, generated.lowercase_token())
@@ -160,7 +169,7 @@ class Store:
 
 def test_must_block_a_message_file_outside_every_allowed_folder() -> None:
     store = Store()
-    outside = os.path.join(generated.uppercase_token(1) + COLON + os.sep, generated.file_name(generated.extension()))
+    outside = os.path.join(generated.upper_letter() + COLON + os.sep, generated.file_name(generated.extension()))
     store.files.write_text(outside, generated.text())
     assert store.commit(outside).refusal == allowed_paths.OUTSIDE.format(path=outside)
 
@@ -177,7 +186,7 @@ def test_must_block_a_message_carrying_an_attribution_trailer() -> None:
         generated.text()
         + text_lines.LINE_END
         + text_lines.LINE_END
-        + lot_cli.TRAILER_KEYS[0].lower()
+        + picks.first(lot_cli.TRAILER_KEYS).lower()
         + COLON
         + generated.text()
     )
@@ -220,7 +229,7 @@ def test_must_block_a_card_while_the_page_was_rendered_from_an_older_template() 
 def test_control_a_page_rendered_from_the_current_template_parks_the_card() -> None:
     store = Store()
     store.run(lot_cli.RENDER, generated.lowercase_token())
-    assert (store.commit().code, store.card() is None) == (0, False)
+    assert (store.commit().code, store.card() is None) == (exit_codes.SUCCEEDED, False)
 
 
 def test_must_park_the_message_stripped_with_a_count_of_the_files_it_answers_for() -> None:
@@ -237,14 +246,15 @@ def test_must_park_the_message_stripped_with_a_count_of_the_files_it_answers_for
 def test_must_carry_no_file_name_on_the_card() -> None:
     store = Store()
     store.commit()
-    assert store.rule.answered[0] not in json.dumps(store.card())
+    assert picks.first(store.rule.answered) not in json.dumps(store.card())
 
 
 def test_must_park_a_red_trees_message_marked_red_and_print_its_ungated_line() -> None:
     store, red = Store(), generated.uppercase_token()
     store.rule.state = (red, {lot_cli.VERDICT: generated.text()})
     outcome = store.commit()
-    line = lot_cli.UNGATED_LINE.format(repo=store.repo, state=red, covered=1, count=1)
+    files = len(store.rule.answered)
+    line = lot_cli.UNGATED_LINE.format(repo=store.repo, state=red, covered=files, count=files)
     assert (store.card()[lot_cli.GATE_STATE], line in outcome.lines) == (red, True)
 
 
@@ -265,8 +275,8 @@ def test_control_a_card_with_no_item_of_its_repo_being_edited_on_a_green_tree_is
 
 
 def test_must_cut_each_item_being_edited_to_the_item_width() -> None:
-    long_item = generated.lowercase_token(lot_cli.ITEM_WIDTH + 1)
-    reasons = lot_cli.readiness([long_item], lot_cli.GREEN_CURRENT, 1, None)
+    long_item = generated.lowercase_token(lot_cli.ITEM_WIDTH + generated.count())
+    reasons = lot_cli.readiness([long_item], lot_cli.GREEN_CURRENT, generated.number(), None)
     assert reasons == [lot_cli.EDITING_REASON.format(items=long_item[: lot_cli.ITEM_WIDTH])]
 
 
@@ -299,7 +309,7 @@ def test_must_not_ask_to_publish_a_card_the_page_already_holds_unchanged() -> No
     store.commit(message)
     store.moment = datetime.fromtimestamp(generated.number(), UTC)
     outcome = store.commit(message)
-    assert outcome.lines[-1] == lot_cli.UNCHANGED.format(key=store.repo)
+    assert picks.last(outcome.lines) == lot_cli.UNCHANGED.format(key=store.repo)
 
 
 def test_control_a_card_whose_gate_state_changed_is_published_again() -> None:
@@ -338,15 +348,15 @@ def test_must_write_gate_covered_files_with_no_pass_on_the_current_tree_as_not_r
     store, stale = Store(), generated.uppercase_token()
     store.rule.state = (stale, {lot_cli.VERDICT: generated.text()})
     store.commit()
-    reason = lot_cli.UNGATED_REASON.format(covered=1, state=stale)
+    reason = lot_cli.UNGATED_REASON.format(covered=len(store.rule.answered), state=stale)
     assert (store.card()[lot_cli.READY], store.card()[lot_cli.NOT_READY_REASON]) == (False, reason)
 
 
 def test_control_a_card_of_only_files_no_gate_covers_is_ready_on_any_state() -> None:
-    store = Store(covered=False)
+    store, covered = Store(covered=False), list[str]()
     store.rule.state = (generated.uppercase_token(), {lot_cli.VERDICT: generated.text()})
     store.commit()
-    assert (store.card()[lot_cli.READY], store.card()[lot_cli.COVERED_COUNT]) == (True, 0)
+    assert (store.card()[lot_cli.READY], store.card()[lot_cli.COVERED_COUNT]) == (True, len(covered))
 
 
 def test_must_record_a_card_as_not_ready_when_the_session_says_so() -> None:
@@ -361,7 +371,7 @@ def test_must_note_a_change_outside_the_gate_manifest_and_print_no_ungated_line(
     store.rule.state = (generated.uppercase_token(), None)
     lines = store.commit().lines
     assert lot_cli.OUTSIDE_MANIFEST.format(repo=store.repo) in lines
-    assert not any(line.startswith(lot_cli.UNGATED_LINE.split(COLON)[0]) for line in lines)
+    assert not any(line.startswith(picks.first(lot_cli.UNGATED_LINE.split(COLON))) for line in lines)
 
 
 def test_must_count_a_change_to_the_repos_own_gate_script_alone_as_covered_by_nothing() -> None:
@@ -386,16 +396,14 @@ def test_must_judge_each_file_by_the_manifest_alone() -> None:
 
 def test_must_count_only_the_files_the_gate_covers_on_the_card() -> None:
     store = Store()
-    store.rule.answered = [
-        generated.file_name(workspace_names.MARKDOWN_SUFFIX),
-        generated.file_name(workspace_names.PYTHON_SUFFIX),
-    ]
+    covered = [generated.file_name(workspace_names.PYTHON_SUFFIX)]
+    store.rule.answered = [generated.file_name(workspace_names.MARKDOWN_SUFFIX), *covered]
     store.rule.state = (generated.uppercase_token(), None)
     lines = store.commit().lines
     line = lot_cli.UNGATED_LINE.format(
-        repo=store.repo, state=store.rule.state[0], covered=1, count=len(store.rule.answered)
+        repo=store.repo, state=picks.first(store.rule.state), covered=len(covered), count=len(store.rule.answered)
     )
-    assert (store.card()[lot_cli.COVERED_COUNT], line in lines) == (1, True)
+    assert (store.card()[lot_cli.COVERED_COUNT], line in lines) == (len(covered), True)
 
 
 def test_must_resolve_a_named_checkout_through_the_rule_and_park_it_under_its_key() -> None:
@@ -404,7 +412,7 @@ def test_must_resolve_a_named_checkout_through_the_rule_and_park_it_under_its_ke
     store.rule.key = store.repo + "@" + generated.lowercase_token()
     outcome = store.commit(None, lot_cli.CHECKOUT_OPTION, worktree)
     assert (store.rule.explicit, store.card(store.rule.key)[lot_cli.CHECKOUT]) == ([worktree], worktree)
-    assert outcome.lines[0] == lot_cli.CHECKOUT_LINE.format(path=worktree)
+    assert picks.first(outcome.lines) == lot_cli.CHECKOUT_LINE.format(path=worktree)
 
 
 def test_must_block_a_checkout_the_rule_refuses_and_store_nothing() -> None:
@@ -449,16 +457,21 @@ def test_must_keep_a_message_whose_checkout_is_still_dirty() -> None:
     path = hold(store, store.repo, held_entry(store))
     outcome = store.run(lot_cli.COMMITTED, store.repo)
     checkout = os.path.join(store.workspace, store.repo)
-    refusal = lot_cli.STILL_DIRTY.format(key=store.repo, count=1, path=checkout, files=store.rule.answered[0])
+    refusal = lot_cli.STILL_DIRTY.format(
+        key=store.repo, count=len(store.rule.answered), path=checkout, files=picks.first(store.rule.answered)
+    )
     assert (outcome.code, outcome.refusal, store.files.is_file(path)) == (lot_cli.REFUSED_EXIT, refusal, True)
 
 
 def test_must_name_at_most_the_shown_files_of_a_dirty_checkout() -> None:
     store = Store()
     hold(store, store.repo, held_entry(store))
-    store.rule.answered = [generated.file_name(workspace_names.PYTHON_SUFFIX) for _ in range(lot_cli.SHOWN_FILES + 1)]
+    store.rule.answered = [
+        generated.file_name(workspace_names.PYTHON_SUFFIX) for _ in range(lot_cli.SHOWN_FILES + generated.count())
+    ]
     refusal = str(store.run(lot_cli.COMMITTED, store.repo).refusal)
-    shown, hidden = store.rule.answered[lot_cli.SHOWN_FILES - 1], store.rule.answered[lot_cli.SHOWN_FILES]
+    shown = picks.last(store.rule.answered[: lot_cli.SHOWN_FILES])
+    hidden = picks.first(store.rule.answered[lot_cli.SHOWN_FILES :])
     assert (shown in refusal, hidden in refusal) == (True, False)
 
 
@@ -487,19 +500,22 @@ def test_must_fold_a_worktrees_message_under_its_key() -> None:
     path = hold(store, key, held_entry(store))
     store.rule.answered = []
     outcome = store.run(lot_cli.COMMITTED, store.repo)
-    assert (store.files.is_file(path), outcome.lines[0]) == (False, lot_cli.FOLD.format(key=key))
+    assert (store.files.is_file(path), picks.first(outcome.lines)) == (False, lot_cli.FOLD.format(key=key))
 
 
 def test_control_committed_with_no_held_message_says_so() -> None:
     store = Store()
     store.rule.answered = []
     outcome = store.run(lot_cli.COMMITTED, store.repo)
-    assert (outcome.code, outcome.lines) == (0, [lot_cli.NO_MESSAGE.format(repo=store.repo, key=store.repo)])
+    assert (outcome.code, outcome.lines) == (
+        exit_codes.SUCCEEDED,
+        [lot_cli.NO_MESSAGE.format(repo=store.repo, key=store.repo)],
+    )
 
 
 def test_control_check_passes_when_nothing_is_owed() -> None:
     store = Store()
-    assert (store.run(lot_cli.CHECK).code, store.run(lot_cli.CHECK).lines) == (0, [lot_cli.CHECK_OK])
+    assert (store.run(lot_cli.CHECK).code, store.run(lot_cli.CHECK).lines) == (exit_codes.SUCCEEDED, [lot_cli.CHECK_OK])
 
 
 def test_must_fail_check_naming_each_owed_message() -> None:
@@ -539,7 +555,7 @@ def test_must_show_the_recorded_url() -> None:
     store = Store()
     url = artifact_url()
     store.run(lot_cli.RECORD_URL, url)
-    assert store.run(lot_cli.SHOW).lines[-1] == lot_cli.URL_LINE.format(url=url)
+    assert picks.last(store.run(lot_cli.SHOW).lines) == lot_cli.URL_LINE.format(url=url)
 
 
 def test_must_block_record_url_of_a_url_that_is_not_an_artifact() -> None:
@@ -554,7 +570,7 @@ def test_control_recording_the_same_url_again_succeeds() -> None:
     url = artifact_url()
     store.run(lot_cli.RECORD_URL, url)
     assert (store.run(lot_cli.RECORD_URL, url).code, lot_cli.read_state(store.lot())[parking_lot_fields.STATE_URL]) == (
-        0,
+        exit_codes.SUCCEEDED,
         url,
     )
 

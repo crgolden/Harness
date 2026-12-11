@@ -1,12 +1,14 @@
 import json
 import ntpath
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from harness.hooks import session_start
 from harness.hooks.session_start import GitRun, RendererFacts, Report, SkillEntry, SkillSource, SyncResult
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import env_names, messages, text_lines
+from harness.shared import env_names, exit_codes, git_args, messages, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.words import SPACE, folder, line, word
 
 
@@ -20,7 +22,7 @@ class FakeGit:
 
     def run(self, *arguments: str) -> GitRun:
         self.calls.append(arguments)
-        return self.answers.get(arguments, GitRun(0, generated.blank()))
+        return self.answers.get(arguments, GitRun(exit_codes.SUCCEEDED, generated.blank()))
 
     def remote(self, *arguments: str) -> GitRun:
         return self.run(*arguments)
@@ -42,8 +44,12 @@ def origin(branch: str) -> str:
     return session_start.ORIGIN_BRANCH.format(branch=branch)
 
 
-def count(number: int) -> str:
-    return str(number)
+def count(listed: Sequence[str]) -> str:
+    return str(len(listed))
+
+
+def commits() -> list[str]:
+    return [word() for _ in range(generated.count())]
 
 
 def symref(branch: str) -> str:
@@ -51,7 +57,7 @@ def symref(branch: str) -> str:
 
 
 def modified(path: str) -> str:
-    return generated.uppercase_token(session_start.STATUS_PATH_START - 1) + SPACE + path
+    return generated.uppercase_token(git_args.STATUS_PATH_START - len(SPACE)) + SPACE + path
 
 
 def revisions(template: str, default: str) -> tuple[str, ...]:
@@ -86,14 +92,16 @@ def texts(values: tuple[str, ...]) -> tuple[messages.Text, ...]:
     return tuple(messages.Text(value) for value in values)
 
 
-def behind_git(default: str, behind: int, ahead: int, status: str | None = None, branch: str | None = None) -> FakeGit:
+def behind_git(
+    default: str, behind: Sequence[str], ahead: Sequence[str], status: str | None = None, branch: str | None = None
+) -> FakeGit:
     return FakeGit(
         {
-            session_start.SHOW_BRANCH: GitRun(0, branch or default),
-            session_start.LS_REMOTE_HEAD: GitRun(0, symref(default)),
-            revisions(session_start.BEHIND_RANGE, default): GitRun(0, count(behind)),
-            revisions(session_start.AHEAD_RANGE, default): GitRun(0, count(ahead)),
-            session_start.STATUS: GitRun(0, status or generated.blank()),
+            session_start.SHOW_BRANCH: GitRun(exit_codes.SUCCEEDED, branch or default),
+            session_start.LS_REMOTE_HEAD: GitRun(exit_codes.SUCCEEDED, symref(default)),
+            revisions(session_start.BEHIND_RANGE, default): GitRun(exit_codes.SUCCEEDED, count(behind)),
+            revisions(session_start.AHEAD_RANGE, default): GitRun(exit_codes.SUCCEEDED, count(ahead)),
+            session_start.STATUS: GitRun(exit_codes.SUCCEEDED, status or generated.blank()),
         }
     )
 
@@ -180,7 +188,7 @@ def test_must_link_a_skill_with_no_entry() -> None:
 def test_must_not_link_a_source_folder_holding_no_skill() -> None:
     source_root, name = folder(word()), word()
     source = SkillSource(name, ntpath.join(source_root, name), False)
-    assert session_start.plan_skill_links([source], [], source_root, folder(word()))[0] == []
+    assert picks.first(session_start.plan_skill_links([source], [], source_root, folder(word()))) == []
 
 
 def test_must_not_touch_a_copy_and_must_report_it() -> None:
@@ -196,7 +204,7 @@ def test_must_name_every_copy_in_one_line() -> None:
     source_root, destination, first, second = folder(word()), folder(word()), word(), word()
     sources = skill_sources(source_root, (first, second))
     entries = copies(destination, (first, second))
-    report = session_start.plan_skill_links(sources, entries, source_root, destination)[1]
+    _, report = session_start.plan_skill_links(sources, entries, source_root, destination)
     names = session_start.NAME_JOIN.join((first, second))
     assert report.context == (session_start.SKILL_COPIES.format(names=names, destination=destination),)
 
@@ -232,7 +240,7 @@ def test_must_remove_a_junction_into_the_source_that_holds_no_skill() -> None:
 def test_control_a_dangling_junction_outside_the_source_is_left_in_place() -> None:
     source_root, destination, name = folder(word()), folder(word()), word()
     entry = SkillEntry(name, ntpath.join(destination, name), ntpath.join(folder(word()), name), False)
-    assert session_start.plan_skill_links([], [entry], source_root, destination)[0] == []
+    assert picks.first(session_start.plan_skill_links([], [entry], source_root, destination)) == []
 
 
 def test_control_a_real_folder_holding_no_skill_is_left_in_place() -> None:
@@ -415,85 +423,90 @@ def test_control_any_other_build_without_the_renderer_changes_nothing() -> None:
 
 def test_must_advance_a_clean_checkout_behind_origin() -> None:
     default = word()
-    git = behind_git(default, generated.number(), 0)
+    git = behind_git(default, commits(), [])
     assert session_start.sync(git, None).state == session_start.ADVANCED
     assert reset_keep(default) in git.calls
 
 
 def test_must_remove_skill_folders_the_advance_left_empty() -> None:
-    git = behind_git(word(), generated.number(), 0)
+    git = behind_git(word(), commits(), [])
     git.empty = [folder(word())]
     session_start.sync(git, None)
     assert git.removed == git.empty
 
 
 def test_must_not_advance_while_a_gate_holds_the_slot() -> None:
-    default, behind, holder = word(), generated.number(), word()
-    result = session_start.sync(behind_git(default, behind, 0), holder)
+    default, behind, holder = word(), commits(), word()
+    result = session_start.sync(behind_git(default, behind, []), holder)
     target = origin(default)
-    detail = session_start.BEHIND_GATE_HELD.format(behind=behind, target=target, holder=holder)
+    detail = session_start.BEHIND_GATE_HELD.format(behind=len(behind), target=target, holder=holder)
     assert (result.state, result.detail) == (session_start.BEHIND, detail)
 
 
 def test_must_not_advance_a_checkout_holding_commits_origin_lacks() -> None:
-    default, behind, ahead = word(), generated.number(), generated.number()
+    default, behind, ahead = word(), commits(), commits()
     result = session_start.sync(behind_git(default, behind, ahead), None)
     target = origin(default)
-    detail = session_start.DIVERGED_DETAIL.format(behind=behind, target=target, ahead=ahead)
+    detail = session_start.DIVERGED_DETAIL.format(behind=len(behind), target=target, ahead=len(ahead))
     assert (result.state, result.detail) == (session_start.BEHIND, detail)
 
 
 def test_must_not_advance_over_an_uncommitted_file_that_differs_from_origin() -> None:
-    default, path, behind = word(), word(), generated.number()
-    git = behind_git(default, behind, 0, status=modified(path))
+    default, path, behind = word(), word(), commits()
+    uncommitted = [path]
+    git = behind_git(default, behind, [], status=status_of(uncommitted))
     git.blobs = {path: word()}
     result = session_start.sync(git, None)
     target = origin(default)
-    differs = session_start.BEHIND_DIFFERS.format(behind=behind, target=target, refused=path)
-    note = session_start.UNCOMMITTED_NOTE.format(count=1, files=path)
+    differs = session_start.BEHIND_DIFFERS.format(behind=len(behind), target=target, refused=path)
+    note = session_start.UNCOMMITTED_NOTE.format(
+        count=len(uncommitted), files=session_start.NAME_JOIN.join(uncommitted)
+    )
     assert (result.state, result.detail) == (session_start.BEHIND, differs + note)
 
 
 def test_control_an_uncommitted_file_equal_to_origin_is_advanced_over() -> None:
     default, path, blob = word(), word(), word()
-    git = behind_git(default, generated.number(), 0, status=modified(path))
+    git = behind_git(default, commits(), [], status=modified(path))
     git.blobs = {path: blob}
-    git.answers[blob_query(default, path)] = GitRun(0, blob)
+    git.answers[blob_query(default, path)] = GitRun(exit_codes.SUCCEEDED, blob)
     assert session_start.sync(git, None).state == session_start.ADVANCED
 
 
 def test_must_report_a_checkout_ahead_of_origin_without_moving_it() -> None:
-    default, ahead = word(), generated.number()
-    result = session_start.sync(behind_git(default, 0, ahead), None)
-    detail = session_start.AHEAD_DETAIL.format(ahead=ahead, target=origin(default))
+    default, ahead = word(), commits()
+    result = session_start.sync(behind_git(default, [], ahead), None)
+    detail = session_start.AHEAD_DETAIL.format(ahead=len(ahead), target=origin(default))
     assert (result.state, result.detail) == (session_start.AHEAD, detail)
 
 
 def test_must_report_a_checkout_on_another_branch_with_work_blocked() -> None:
-    default, branch, path = word(), word(), word()
-    result = session_start.sync(behind_git(default, 1, 0, status=modified(path), branch=branch), None)
+    default, branch, uncommitted = word(), word(), [word()]
+    result = session_start.sync(behind_git(default, commits(), [], status=status_of(uncommitted), branch=branch), None)
     other = session_start.OTHER_BRANCH_DETAIL.format(branch=branch, default=default)
-    note = session_start.UNCOMMITTED_NOTE.format(count=1, files=path)
+    note = session_start.UNCOMMITTED_NOTE.format(
+        count=len(uncommitted), files=session_start.NAME_JOIN.join(uncommitted)
+    )
     assert (result.state, result.detail) == (session_start.BLOCKED, other + note)
 
 
 def test_must_report_a_clean_checkout_on_another_branch_unmoved() -> None:
     default, branch = word(), word()
-    result = session_start.sync(behind_git(default, 1, 0, branch=branch), None)
+    result = session_start.sync(behind_git(default, commits(), [], branch=branch), None)
     other = session_start.OTHER_BRANCH_DETAIL.format(branch=branch, default=default)
     assert (result.state, result.detail) == (session_start.OTHER_BRANCH, other)
 
 
 def test_control_a_status_line_naming_no_path_is_no_uncommitted_file() -> None:
-    status = SPACE * (session_start.STATUS_PATH_START + 1)
-    result = session_start.sync(behind_git(word(), 1, 0, status=status, branch=word()), None)
+    status = SPACE * git_args.STATUS_PATH_START + generated.blank()
+    result = session_start.sync(behind_git(word(), commits(), [], status=status, branch=word()), None)
     assert result.state == session_start.OTHER_BRANCH
 
 
 def test_must_name_a_detached_head_as_the_branch_it_is_on() -> None:
     default = word()
-    git = behind_git(default, 1, 0)
-    git.answers[session_start.SHOW_BRANCH] = GitRun(0, generated.blank())
+    git = behind_git(default, commits(), [])
+    git.answers[session_start.SHOW_BRANCH] = GitRun(exit_codes.SUCCEEDED, generated.blank())
     result = session_start.sync(git, None)
     detail = session_start.OTHER_BRANCH_DETAIL.format(branch=session_start.DETACHED_HEAD, default=default)
     assert (result.state, result.detail) == (session_start.OTHER_BRANCH, detail)
@@ -501,16 +514,17 @@ def test_must_name_a_detached_head_as_the_branch_it_is_on() -> None:
 
 def test_must_show_only_the_first_uncommitted_files() -> None:
     default = word()
-    paths = words(session_start.SHOWN_UNCOMMITTED + 1)
-    result = session_start.sync(behind_git(default, 1, 0, status=status_of(paths), branch=word()), None)
-    shown = session_start.NAME_JOIN.join(paths[: session_start.SHOWN_UNCOMMITTED])
+    first = words(session_start.SHOWN_UNCOMMITTED)
+    paths = [*first, *words(generated.count())]
+    result = session_start.sync(behind_git(default, commits(), [], status=status_of(paths), branch=word()), None)
+    shown = session_start.NAME_JOIN.join(first)
     assert result.detail is not None
     assert result.detail.endswith(session_start.UNCOMMITTED_NOTE.format(count=len(paths), files=shown))
 
 
 def test_control_a_current_checkout_is_left_current() -> None:
     default = word()
-    git = behind_git(default, 0, 0)
+    git = behind_git(default, [], [])
     result = session_start.sync(git, None)
     assert (result.state, result.detail) == (session_start.CURRENT, None)
     assert reset_keep(default) not in git.calls
@@ -525,7 +539,7 @@ def test_must_report_a_checkout_git_cannot_read() -> None:
 
 
 def test_must_report_an_origin_with_no_default_branch() -> None:
-    git = FakeGit({session_start.LS_REMOTE_HEAD: GitRun(0, word())})
+    git = FakeGit({session_start.LS_REMOTE_HEAD: GitRun(exit_codes.SUCCEEDED, word())})
     result = session_start.sync(git, None)
     assert (result.state, result.detail) == (session_start.EMPTY_ORIGIN, messages.text(session_start.NO_ORIGIN_DEFAULT))
 
@@ -540,7 +554,7 @@ def test_must_report_an_origin_that_could_not_be_listed() -> None:
 
 def test_must_report_a_failed_fetch() -> None:
     default, code, output = word(), generated.number(), word()
-    git = behind_git(default, 0, 0)
+    git = behind_git(default, [], [])
     git.answers[(*session_start.FETCH, default)] = GitRun(code, output)
     result = session_start.sync(git, None)
     detail = session_start.FETCH_FAILED_DETAIL.format(branch=default, code=code, output=output)

@@ -5,6 +5,7 @@ import pytest
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol
 from harness.testing import generated
+from tests import picks
 from tests.words import SPACE, word
 
 
@@ -48,7 +49,7 @@ def test_must_name_every_relayed_question_and_page_joined() -> None:
         pronoun=gate.MANY_RELAYED,
         urls=gate.LIST_JOIN.join(pages),
     )
-    assert gate.relayed_refusal(decision(relayed=asks, relayed_pages=pages))[0] == expected
+    assert picks.first(gate.relayed_refusal(decision(relayed=asks, relayed_pages=pages))) == expected
 
 
 def test_must_name_the_first_open_item_the_phase_read() -> None:

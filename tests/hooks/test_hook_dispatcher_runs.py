@@ -3,6 +3,7 @@ from unittest import mock
 from harness.hooks import invoke_hook_dispatcher as dispatcher
 from harness.shared import claude_code_protocol, messages
 from harness.testing import generated
+from tests import picks
 from tests.hooks.dispatch_bench import Bench, call_payload, gates, judged, judging, routed, said, verdict
 
 
@@ -176,21 +177,21 @@ def test_must_note_a_judgment_that_raised_failed_on_the_clock() -> None:
     gate = name()
     bench = Bench({gate: judging(LookupError())})
     dispatcher.run(gates(gate), call_payload(name()), dispatcher.is_verdict, bench.dispatch())
-    assert bench.clock.added[-1] == (dispatcher.GATE + gate, bench.clock.elapsed(), dispatcher.FAILED)
+    assert picks.last(bench.clock.added) == (dispatcher.GATE + gate, bench.clock.elapsed(), dispatcher.FAILED)
 
 
 def test_must_note_an_outcome_that_is_no_verdict_failed_on_the_clock() -> None:
     gate = name()
     bench = Bench({gate: judging(generated.text())})
     dispatcher.run(gates(gate), call_payload(name()), dispatcher.is_verdict, bench.dispatch())
-    assert bench.clock.added[-1] == (dispatcher.GATE + gate, bench.clock.elapsed(), dispatcher.FAILED)
+    assert picks.last(bench.clock.added) == (dispatcher.GATE + gate, bench.clock.elapsed(), dispatcher.FAILED)
 
 
 def test_must_note_a_reminder_that_had_something_to_say_on_the_clock() -> None:
     gate = name()
     bench = Bench({gate: judging(said())})
     dispatcher.run(gates(gate), call_payload(name()), dispatcher.is_reminder, bench.dispatch())
-    assert bench.clock.added[-1] == (dispatcher.GATE + gate, bench.clock.elapsed(), dispatcher.REMINDER)
+    assert picks.last(bench.clock.added) == (dispatcher.GATE + gate, bench.clock.elapsed(), dispatcher.REMINDER)
 
 
 def test_must_hand_back_what_a_guarded_check_returned() -> None:

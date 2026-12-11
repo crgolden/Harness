@@ -9,6 +9,7 @@ from harness.hooks.operator_words import Scan
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import text_lines
 from harness.testing import generated
+from tests import picks
 from tests.hooks.parked_bench import later, moment
 
 type Record = dict[str, Any]
@@ -256,11 +257,11 @@ def test_control_a_last_prompt_starting_a_known_text_adds_nothing() -> None:
 
 
 def test_control_a_slash_command_last_prompt_is_no_operator_text() -> None:
-    assert words.prompt_only_texts([words.COMMAND_LEADS[0] + generated.text()], []) == []
+    assert words.prompt_only_texts([picks.first(words.COMMAND_LEADS) + generated.text()], []) == []
 
 
 def test_control_a_harness_tagged_last_prompt_is_no_operator_text() -> None:
-    assert words.prompt_only_texts([words.COMMAND_LEADS[-1] + generated.text()], []) == []
+    assert words.prompt_only_texts([picks.last(words.COMMAND_LEADS) + generated.text()], []) == []
 
 
 def test_control_a_repeated_last_prompt_is_kept_once() -> None:
@@ -379,13 +380,13 @@ def test_control_no_answer_adds_nothing() -> None:
 
 
 def test_control_a_needled_line_that_is_no_json_folds_nothing() -> None:
-    line = words.OPERATOR_NEEDLES[0] + generated.text().encode()
-    assert words.fold_step(words.empty_fold(), line, 0) == words.empty_fold()
+    line = picks.first(words.OPERATOR_NEEDLES) + generated.text().encode()
+    assert words.fold_step(words.empty_fold(), line, generated.number()) == words.empty_fold()
 
 
 def test_control_a_line_no_reader_needles_folds_nothing() -> None:
     line = compact(typed(generated.text()) | {protocol.ORIGIN: origin(protocol.PEER)})
-    assert words.fold_step(words.empty_fold(), line, 0) == words.empty_fold()
+    assert words.fold_step(words.empty_fold(), line, generated.number()) == words.empty_fold()
 
 
 def test_must_fold_each_transcript_over_every_readers_needles() -> None:
@@ -414,7 +415,7 @@ def test_must_read_every_kind_of_operator_message_in_order() -> None:
     )
     seconds = at.timestamp()
     expected = [(seconds, first), (seconds, second), (seconds, rejection), (seconds, mid), (None, prompt)]
-    assert bench.scan()[0] == expected
+    assert picks.first(bench.scan()) == expected
 
 
 def test_control_the_session_s_own_text_is_no_operator_text() -> None:
@@ -440,13 +441,13 @@ def test_control_a_last_prompt_repeating_a_prompt_claude_code_sent_adds_nothing(
 def test_must_read_the_pinned_goals_with_their_times() -> None:
     bench, condition, at = Bench(), generated.text(), moment()
     bench.add(pinned(condition, at))
-    assert bench.scan()[1] == [(at.timestamp(), condition)]
+    assert picks.second(bench.scan()) == [(at.timestamp(), condition)]
 
 
 def test_must_time_the_page_answers_this_session_read_back() -> None:
     bench, answer, at = Bench(), generated.text(), moment()
     bench.page = [(at.isoformat(), answer)]
-    assert bench.scan()[-1] == [(at.timestamp(), answer)]
+    assert picks.last(bench.scan()) == [(at.timestamp(), answer)]
 
 
 def test_must_read_every_transcript_of_the_chain_earliest_first() -> None:
@@ -470,15 +471,15 @@ def test_must_scan_again_once_the_stamp_changes() -> None:
     size, modified = bench.stamp()
     bench.scan()
     bench.add(typed(text, at))
-    bench.stamps[bench.path] = (size + 1, modified)
-    assert bench.scan()[0] == [(at.timestamp(), text)]
+    bench.stamps[bench.path] = (size + generated.number(), modified)
+    assert picks.first(bench.scan()) == [(at.timestamp(), text)]
 
 
 def test_control_a_transcript_with_no_stamp_is_scanned_every_time() -> None:
     bench, text, at = Bench(), generated.text(), moment()
     bench.scan()
     bench.add(typed(text, at))
-    assert bench.scan()[0] == [(at.timestamp(), text)]
+    assert picks.first(bench.scan()) == [(at.timestamp(), text)]
 
 
 def test_control_no_transcript_reads_nothing() -> None:

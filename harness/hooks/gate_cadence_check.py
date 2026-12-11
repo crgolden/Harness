@@ -47,6 +47,8 @@ from harness.shared import (
     claude_temp,
     data_scripts,
     env_names,
+    exit_codes,
+    gate_status,
     gates_checkout,
     git_args,
     harness_root,
@@ -57,6 +59,7 @@ from harness.shared import (
     pytest_args,
     python_args,
     run_output,
+    safe_names,
     session_home,
     skill_commands,
     text_lines,
@@ -950,7 +953,12 @@ class CadenceFiles(FileChecks, PathChecks, FirstLines, RealPaths, FolderListing,
 type Reviewed = Callable[[str, str], bool]
 type CommittedText = Callable[[str, str], str | None]
 type GitRun = Callable[[str, list[str]], Ran]
-type ScanRead = Callable[[str, str], tuple[dict[str, Any], bool]]
+
+
+class ScanRead(Protocol):
+    def __call__(self, path: str, cache_root: str, *, fresh: bool = False) -> tuple[dict[str, Any], bool]: ...
+
+
 type ScanSave = Callable[[str, str, dict[str, Any]], None]
 type FoldStep = Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]]
 type TranscriptFold = Callable[
@@ -1058,6 +1066,7 @@ class Cadence:
     records: RecordReads
     state_root: str
     environ: Mapping[str, str]
+    history_judge: Classifier | None = None
     readings: DecisionReadings = dataclasses.field(default_factory=DecisionReadings)
     scripts: dict[str, tuple[bool, str, bool]] = dataclasses.field(default_factory=dict)
     real_paths: dict[str, str] = dataclasses.field(default_factory=dict)
@@ -1479,7 +1488,7 @@ DELTA_REASON = messages.Message(
 PROBE_PARAMETER_REASON = messages.Message(
     "gate_cadence_check.PROBE_PARAMETER_REASON",
     " (PRETOOLUSE-HOOK.md): gate.ps1 takes no -Probe. A probe "
-    'runs exactly one test, named by the file it lives in: pwsh -File "<checkout>\\gate.ps1" -Only '
+    'runs one test definition, named by the file it lives in: pwsh -File "<checkout>\\gate.ps1" -Only '
     "'<file>::<test>', the file one this session edited that names the test; the gate finds what runs that file.",
 )
 
@@ -3389,7 +3398,6 @@ READ_ONLY_GIT = frozenset(
 )
 NUL_TERMINATED = "-z"
 PORCELAIN_V1 = "--porcelain=v1"
-STATUS_PATH_START = 3
 STATUS_ARGUMENTS = (
     git_args.CONFIG_OPTION,
     git_args.NO_FSMONITOR,
@@ -3434,7 +3442,9 @@ def uncommitted_paths(repo_root: str, *, cadence: Cadence) -> frozenset[str]:
     printed = run_output.succeeded_output(status)
     paths = (
         frozenset(
-            entry[STATUS_PATH_START:] for entry in printed.split(READING_SEPARATOR) if len(entry) > STATUS_PATH_START
+            entry[git_args.STATUS_PATH_START :]
+            for entry in printed.split(READING_SEPARATOR)
+            if len(entry) > git_args.STATUS_PATH_START
         )
         if printed is not None
         else frozenset()
@@ -3465,7 +3475,7 @@ def tracked_at_head(checkout: str, path: str, *, cadence: Cadence) -> bool:
         EXISTS_OPTION,
         git_args.HEAD + REVISION_PATH_SEPARATOR + path,
     ]
-    return run_git(checkout, arguments, cadence=cadence).returncode == 0
+    return run_git(checkout, arguments, cadence=cadence).returncode == exit_codes.SUCCEEDED
 
 
 def workspace_repo(name: object, workspace: str | None = None, *, cadence: Cadence) -> bool:
@@ -3734,7 +3744,8 @@ def session_repo_edits(transcript_path: str, workspace: str, *, cadence: Cadence
     return edits
 
 
-REPO_WRITE_NEEDLES = tuple((b'"tool_use"', f'"{name}"'.encode("ascii")) for name in REPO_WRITE_TOOLS)
+TOOL_USE_NEEDLE = f'"{claude_code_protocol.TOOL_USE}"'.encode("ascii")
+REPO_WRITE_NEEDLES = tuple((TOOL_USE_NEEDLE, f'"{name}"'.encode("ascii")) for name in REPO_WRITE_TOOLS)
 LANDED_KIND = "landed calls"
 KIND_SEPARATOR = "\0"
 LANDED_CALLS = "calls"
@@ -3821,7 +3832,7 @@ def session_file_edit_times(transcript_path: str, *, cadence: Cadence) -> dict[s
 
 
 COMMAND_TOOLS = (claude_code_protocol.POWERSHELL, claude_code_protocol.BASH)
-COMMAND_NEEDLES = tuple((b'"tool_use"', f'"{name}"'.encode("ascii")) for name in COMMAND_TOOLS)
+COMMAND_NEEDLES = tuple((TOOL_USE_NEEDLE, f'"{name}"'.encode("ascii")) for name in COMMAND_TOOLS)
 GIT_CHANGING_VERBS = ("apply", "checkout", "restore", "merge", "pull", "reset", "am", "cherry-pick", "revert", "stash")
 NPM_CHANGING_VERBS = ("ci", "install", "i", "update", "uninstall")
 DRY_RUN_OPTIONS = ("--check", "--dry-run", "--stat", "--numstat", "--summary", "-n")
@@ -3890,6 +3901,299 @@ def session_command_checkouts(transcript_path: str, workspace: str, *, cadence: 
             if absolute == checkout or absolute.startswith(checkout + os.sep):
                 found.add(checkout)
     return found
+
+
+RUFF_NEEDLES = ((TOOL_USE_NEEDLE, transcript_scan.RUFF.encode("ascii")),)
+GATE_MANIFEST = "gate.steps.psd1"
+MANIFEST_QUOTE = "['\"]"
+RE_MANIFEST_RUFF = re.compile(
+    MANIFEST_QUOTE
+    + re.escape(python_args.MODULE_OPTION)
+    + MANIFEST_QUOTE
+    + r"\s*,\s*"
+    + MANIFEST_QUOTE
+    + re.escape(transcript_scan.RUFF)
+    + MANIFEST_QUOTE,
+    re.IGNORECASE,
+)
+LISTED_FILES = 10
+FILE_JOIN = ", "
+MORE_FILES = messages.Message("gate_cadence_check.MORE_FILES", " and {more} more file(s)")
+UNRUFFED_REASON = messages.Message(
+    "gate_cadence_check.UNRUFFED_REASON",
+    " (PRETOOLUSE-HOOK.md): {checkout}'s manifest runs ruff, and ruff format and ruff check --fix --select "
+    "I,F401 have not both run over each Python file this session changed there since its last edit: {files}. Run "
+    "both over them, then launch: the gate's ruff steps would otherwise fail its fast tier.",
+)
+VERDICT_LOG_FOLDER = "gate-verdicts"
+VERDICT_LOG_SUFFIX = ".jsonl"
+LOGGED_CHECKOUT = "checkout"
+OBSERVED_VERDICTS = (PASSED, gate_status.VERDICT_FAILED)
+REDS_BEFORE_BRAKE = 2
+READ_NEEDLES = ((TOOL_USE_NEEDLE, f'"{claude_code_protocol.READ}"'.encode("ascii")),)
+DIFF_NEEDLES = ((TOOL_USE_NEEDLE, DIFF.encode("ascii")),)
+PERSISTED_NEEDLES = ((TOOL_USE_ID_KEY, claude_code_protocol.PERSISTED_OPEN.encode("ascii")),)
+DIFF_KIND = "diff reads"
+PATHSPEC_SEPARATOR = "--"
+OPTION_VALUE_MARK = "="
+DIFF_SUMMARY_OPTIONS = (
+    "--stat",
+    "--numstat",
+    "--shortstat",
+    "--dirstat",
+    "--name-only",
+    "--name-status",
+    "--summary",
+    "--quiet",
+    "--exit-code",
+)
+RE_DIFF_TOKEN = re.compile(r'"[^"]*"|\S+')
+RE_GIT_DIFF = re.compile(
+    r"\b"
+    + re.escape(git_args.GIT)
+    + OPTIONAL_EXE
+    + r"\s+"
+    + re.escape(GIT_DIRECTORY_OPTION)
+    + r"\s+"
+    + CHANGED_PATH
+    + r"\s+"
+    + re.escape(DIFF)
+    + r"(?![\w-])(?P<"
+    + REST_GROUP
+    + r">[^\r\n]*)",
+    re.IGNORECASE,
+)
+UNTRACKED_ARGUMENTS = (LS_FILES, "--others", "--exclude-standard", NUL_TERMINATED)
+BRAKE_REASON = messages.Message(
+    "gate_cadence_check.BRAKE_REASON",
+    " (PRETOOLUSE-HOOK.md): this session's last {reds} gates of {checkout} each ended FAILED, the newest at {at}. "
+    "Before another launch, read every change there since then: a git -C diff of the checkout whose output was shown "
+    "whole, not saved to a file (name paths after -- to read it in parts), for each tracked file, and a Read of each "
+    "untracked one. Not read since: {files}.",
+)
+
+
+def listed_files(paths: Sequence[str], checkout: str) -> messages.Text:
+    shown = [os.path.relpath(path, checkout) for path in paths[:LISTED_FILES]]
+    more = len(paths) - len(shown)
+    return messages.concatenated(
+        messages.Text(FILE_JOIN.join(shown)), messages.text(MORE_FILES, more=more) if more else None
+    )
+
+
+def checkout_file(checkout: str, relative: str) -> str:
+    return os.path.normcase(os.path.abspath(os.path.join(checkout, relative)))
+
+
+def manifest_runs_ruff(checkout: str, *, cadence: Cadence) -> bool:
+    manifest = os.path.join(checkout, GATE_MANIFEST)
+    text = read_text(manifest, cadence=cadence) if cadence.files.is_file(manifest) else None
+    return text is not None and bool(RE_MANIFEST_RUFF.search(text))
+
+
+def ruff_run(block: dict[str, Any], record: dict[str, Any]) -> tuple[str, list[str], float] | None:
+    if block.get(BLOCK_NAME) not in COMMAND_TOOLS:
+        return None
+    command = json_fields.text(json_fields.mapping(block, BLOCK_INPUT), claude_code_protocol.COMMAND)
+    kind = transcript_scan.ruff_run_kind(command) if command else None
+    at = record_time(record)
+    targets = [target for target in transcript_scan.editing_targets(command) if target] if command else []
+    if kind is None or at is None or not targets:
+        return None
+    return kind, targets, at
+
+
+def ruffed(path: str, edited_at: float, kind: str, runs: Sequence[Sequence[Any]], *, cadence: Cadence) -> bool:
+    return any(
+        run_kind == kind and at >= edited_at and any(is_under(path, target, cadence=cadence) for target in targets)
+        for run_kind, targets, at in runs
+    )
+
+
+def unruffed_files(checkout: str, transcript_path: str, *, cadence: Cadence) -> list[str]:
+    dirty = {checkout_file(checkout, relative) for relative in uncommitted_paths(checkout, cadence=cadence)}
+    edited = {
+        path: at
+        for path, at in session_file_edit_times(transcript_path, cadence=cadence).items()
+        if path.endswith(workspace_names.PYTHON_SUFFIX) and path in dirty
+    }
+    if not edited:
+        return []
+    runs = list(landed_tool_calls(transcript_path, RUFF_NEEDLES, ruff_run, cadence=cadence).values())
+    return sorted(
+        path
+        for path, at in edited.items()
+        if not all(ruffed(path, at, kind, runs, cadence=cadence) for kind in RUFF_STEPS)
+    )
+
+
+def ruff_refusal(command: str, transcript_path: str, workspace: str, *, cadence: Cadence) -> Decision | None:
+    found = gate_checkout(command, workspace, cadence=cadence)
+    if found is None or not manifest_runs_ruff(found[1], cadence=cadence):
+        return None
+    unruffed = unruffed_files(found[1], transcript_path, cadence=cadence)
+    if not unruffed:
+        return None
+    return DENY, protocol_reason(UNRUFFED_REASON, checkout=found[1], files=listed_files(unruffed, found[1]))
+
+
+def verdict_log(transcript_path: str, *, cadence: Cadence) -> str:
+    session = os.path.splitext(os.path.basename(transcript_path))[0]
+    return os.path.join(cadence.state_root, VERDICT_LOG_FOLDER, safe_names.safe_name(session) + VERDICT_LOG_SUFFIX)
+
+
+def logged_entry(line: str) -> dict[str, Any] | None:
+    try:
+        entry = json.loads(line)
+    except ValueError:
+        return None
+    return entry if isinstance(entry, dict) else None
+
+
+def logged_verdicts(log: str, *, cadence: Cadence) -> list[dict[str, Any]]:
+    text = read_text(log, cadence=cadence) if cadence.files.is_file(log) else None
+    lines = text.splitlines() if text is not None else []
+    return [entry for entry in map(logged_entry, lines) if entry is not None]
+
+
+def observed_entry(record: object, key: str, session: str, entries: Sequence[dict[str, Any]]) -> dict[str, Any] | None:
+    if (
+        not isinstance(record, dict)
+        or record.get(gate_status.SESSION) != session
+        or record.get(VERDICT) not in OBSERVED_VERDICTS
+    ):
+        return None
+    started = record.get(STARTED_AT)
+    if any(entry.get(STARTED_AT) == started for entry in entries):
+        return None
+    return {LOGGED_CHECKOUT: key, STARTED_AT: started, COMPLETED_AT: record.get(COMPLETED_AT), VERDICT: record[VERDICT]}
+
+
+def log_verdict(log: str, entry: dict[str, Any], *, cadence: Cadence) -> None:
+    try:
+        cadence.files.make_dirs(os.path.dirname(log))
+        cadence.files.append_text(log, json.dumps(entry) + text_lines.LINE_END)
+    except OSError as hook_error:
+        cadence.record(hook_error)
+
+
+def observed_reds(repo: str, checkout: str, transcript_path: str, *, cadence: Cadence) -> list[dict[str, Any]]:
+    log = verdict_log(transcript_path, cadence=cadence)
+    key = checkout_key(checkout)
+    entries = [entry for entry in logged_verdicts(log, cadence=cadence) if entry.get(LOGGED_CHECKOUT) == key]
+    session = os.path.splitext(os.path.basename(transcript_path))[0]
+    fresh = observed_entry(cadence.records.read(repo, checkout), key, session, entries)
+    if fresh is not None:
+        log_verdict(log, fresh, cadence=cadence)
+        entries.append(fresh)
+    reds: list[dict[str, Any]] = []
+    for entry in sorted(entries, key=lambda logged: str(logged.get(STARTED_AT)), reverse=True):
+        if entry.get(VERDICT) != gate_status.VERDICT_FAILED:
+            break
+        reds.append(entry)
+    return reds
+
+
+def timed_read(block: dict[str, Any], record: dict[str, Any]) -> tuple[str, float] | None:
+    if block.get(BLOCK_NAME) != claude_code_protocol.READ:
+        return None
+    file_path = json_fields.text(json_fields.mapping(block, BLOCK_INPUT), claude_code_protocol.FILE_PATH)
+    at = record_time(record)
+    return (os.path.normcase(os.path.abspath(file_path)), at) if file_path and at is not None else None
+
+
+def diff_read(block: dict[str, Any], record: dict[str, Any]) -> tuple[str, list[str], float] | None:
+    if block.get(BLOCK_NAME) not in COMMAND_TOOLS:
+        return None
+    command = json_fields.text(json_fields.mapping(block, BLOCK_INPUT), claude_code_protocol.COMMAND)
+    match = RE_GIT_DIFF.search(command) if command else None
+    at = record_time(record)
+    if match is None or at is None:
+        return None
+    tokens = [token.strip(PATH_QUOTE) for token in RE_DIFF_TOKEN.findall(match.group(REST_GROUP))]
+    if any(token.split(OPTION_VALUE_MARK)[0] in DIFF_SUMMARY_OPTIONS for token in tokens):
+        return None
+    paths = tokens[tokens.index(PATHSPEC_SEPARATOR) + 1 :] if PATHSPEC_SEPARATOR in tokens else []
+    return match.group(QUOTED_GROUP) or match.group(BARE_GROUP), paths, at
+
+
+def fold_diff_block(state: dict[str, Any], block: dict[str, Any], record: dict[str, Any]) -> None:
+    fold_call_block(state, block, record, diff_read)
+    call = block.get(claude_code_protocol.TOOL_USE_ID)
+    if block.get(claude_code_protocol.TYPE) != claude_code_protocol.TOOL_RESULT or not isinstance(call, str):
+        return
+    said = result_text(block)
+    if said is not None and claude_code_protocol.PERSISTED_OPEN in said:
+        state[FAILED_CALLS][call] = True
+
+
+def diff_reads(transcript_path: str, *, cadence: Cadence) -> list[Sequence[Any]]:
+    def step(state: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
+        for block in message_blocks(record):
+            fold_diff_block(state, block, record)
+        return state
+
+    found: list[Sequence[Any]] = []
+    for transcript in session_files(transcript_path, cadence=cadence):
+        state = cadence.fold(
+            transcript,
+            DIFF_KIND,
+            (*DIFF_NEEDLES, *FAILED_RESULT_NEEDLES, *PERSISTED_NEEDLES),
+            lambda: {LANDED_CALLS: {}, FAILED_CALLS: {}},
+            step,
+            (diff_reads, diff_read, fold_diff_block),
+        )
+        found.extend(read for call, read in state[LANDED_CALLS].items() if call not in state[FAILED_CALLS])
+    return found
+
+
+def untracked_files(checkout: str, *, cadence: Cadence) -> set[str]:
+    printed = run_output.succeeded_output(run_git(checkout, UNTRACKED_ARGUMENTS, cadence=cadence))
+    listed = printed.split(READING_SEPARATOR) if printed is not None else []
+    return {checkout_file(checkout, relative) for relative in listed if relative}
+
+
+def diffed(path: str, checkout: str, diffs: Sequence[Sequence[Any]], *, cadence: Cadence) -> bool:
+    return any(
+        same_path(target, checkout, cadence=cadence)
+        and (not paths or any(is_under(path, checkout_file(checkout, named), cadence=cadence) for named in paths))
+        for target, paths, _ in diffs
+    )
+
+
+def unread_changes(checkout: str, transcript_path: str, since: float, *, cadence: Cadence) -> list[str]:
+    untracked = untracked_files(checkout, cadence=cadence)
+    changed = {checkout_file(checkout, relative) for relative in uncommitted_paths(checkout, cadence=cadence)}
+    read_calls = landed_tool_calls(transcript_path, READ_NEEDLES, timed_read, cadence=cadence).values()
+    reads = {path for path, at in read_calls if at > since}
+    diffs = [read for read in diff_reads(transcript_path, cadence=cadence) if read[-1] > since]
+    return sorted(
+        path
+        for path in changed
+        if not (path in reads if path in untracked else diffed(path, checkout, diffs, cadence=cadence))
+    )
+
+
+def brake_refusal(command: str, transcript_path: str, workspace: str, *, cadence: Cadence) -> Decision | None:
+    found = gate_checkout(command, workspace, cadence=cadence)
+    if found is None:
+        return None
+    repo, checkout = found
+    reds = observed_reds(repo, checkout, transcript_path, cadence=cadence)
+    newest = reds[0] if len(reds) >= REDS_BEFORE_BRAKE else None
+    since = parse_timestamp(newest.get(COMPLETED_AT)) if newest is not None else None
+    if newest is None or since is None:
+        return None
+    unread = unread_changes(checkout, transcript_path, since, cadence=cadence)
+    if not unread:
+        return None
+    return DENY, protocol_reason(
+        BRAKE_REASON,
+        reds=len(reds),
+        checkout=checkout,
+        at=newest.get(COMPLETED_AT),
+        files=listed_files(unread, checkout),
+    )
 
 
 def work_product_problem(
@@ -4159,39 +4463,14 @@ ONLY_OPTION = PARAMETER_DASH + ONLY_NAME
 RE_PROBE_ONLY_ARGUMENT = re.compile(r"\s" + re.escape(ONLY_OPTION) + OPTION_VALUE, re.IGNORECASE)
 
 
-RE_PARAMETRIZED_CASE = re.compile(rf"^(?P<function>{pytest_args.TEST_PREFIX}\w+)\[(?P<case>.+)\]$")
-RE_PESTER_TEMPLATE = re.compile(
-    rf"\b{pwsh_args.PESTER_TEST}\s+'((?:[^'<]|''|<(?!\w+>))*<\w+>(?:[^']|'')*)'", re.IGNORECASE
-)
-RE_PESTER_PLACEHOLDER = re.compile(r"<(\w+)>")
-
-
-def pester_template_names(name: str, body: str) -> bool:
-    for template in RE_PESTER_TEMPLATE.findall(body):
-        pieces = RE_PESTER_PLACEHOLDER.split(template.replace("''", "'"))
-        keys = pieces[1::2]
-        pattern = "".join(
-            re.escape(piece) if index % 2 == 0 else f"(?P<k{index // 2}>.+?)" for index, piece in enumerate(pieces)
-        )
-        match = re.fullmatch(pattern, name)
-        if match and all(
-            re.search(
-                rf"\b{re.escape(key)}\s*=\s*'{re.escape(match.group(f'k{index}').replace(chr(39), chr(39) * 2))}'", body
-            )
-            for index, key in enumerate(keys)
-        ):
-            return True
-    return False
-
-
 RE_ADJACENT_LITERAL_BREAK = re.compile(r"([\"'])[ \t]*\r?\n[ \t]*\1")
 
 ONLY_PROBE_REASON = messages.Message(
     "gate_cadence_check.ONLY_PROBE_REASON",
     " (PRETOOLUSE-HOOK.md): this probe cannot be verified: "
-    '{problem}. A probe runs exactly one test and holds no gate slot: pwsh -File "<checkout>\\gate.ps1" -Only '
+    '{problem}. A probe runs one test definition and holds no gate slot: pwsh -File "<checkout>\\gate.ps1" -Only '
     "'<file>::<test>', the file one this session edited that names the test. It writes no gate record and no verdict. "
-    "More than one test is the full gate's work, which holds the slot.",
+    "More than one test definition is the full gate's work, which holds the slot.",
 )
 
 
@@ -4266,11 +4545,8 @@ def file_names_test(path: str, relative: str, name: str, *, cadence: Cadence) ->
     joined = RE_ADJACENT_LITERAL_BREAK.sub("", body)
     powershell = relative.lower().endswith(workspace_names.POWERSHELL_SUFFIX)
     unescaped = body.replace(DOUBLED_APOSTROPHE, plain_words.APOSTROPHE) if powershell else body
-    named = RE_PARAMETRIZED_CASE.match(name)
-    parts = [named.group("function"), named.group("case")] if named else [name]
-    if all(part.lower() in body or part.lower() in joined or part.lower() in unescaped for part in parts):
-        return True
-    return powershell and bool(pester_template_names(name.lower(), body))
+    wanted = name.lower()
+    return wanted in body or wanted in joined or wanted in unescaped
 
 
 def class_defines_method(source: str, name: str) -> bool:
@@ -4412,12 +4688,12 @@ def clean_checkout(command: str | None, workspace: str, *, cadence: Cadence) -> 
     if found is None:
         return None
     listed = run_git(found[1], CHANGED_FILE_ARGUMENTS, cadence=cadence)
-    if listed.returncode != 0:
+    if listed.returncode != exit_codes.SUCCEEDED:
         return None
     pending = [
         line
         for line in run_output.output_lines(listed)
-        if not cadence.records.leftover(line[STATUS_PATH_START:].strip(PATH_QUOTE))
+        if not cadence.records.leftover(line[git_args.STATUS_PATH_START :].strip(PATH_QUOTE))
     ]
     return None if pending else found[1]
 
@@ -4455,14 +4731,17 @@ def origin_head(checkout: str, *, cadence: Cadence) -> tuple[str, float | None, 
 
 def landed(checkout: str, head: str, *, cadence: Cadence) -> bool:
     listed = run_git(checkout, CHANGED_FILE_ARGUMENTS, cadence=cadence)
-    if listed.returncode != 0:
+    if listed.returncode != exit_codes.SUCCEEDED:
         return True
     if any(
-        not cadence.records.leftover(line[STATUS_PATH_START:].strip(PATH_QUOTE))
+        not cadence.records.leftover(line[git_args.STATUS_PATH_START :].strip(PATH_QUOTE))
         for line in run_output.output_lines(listed)
     ):
         return False
-    return run_git(checkout, [git_args.MERGE_BASE, IS_ANCESTOR, git_args.HEAD, head], cadence=cadence).returncode == 0
+    return (
+        run_git(checkout, [git_args.MERGE_BASE, IS_ANCESTOR, git_args.HEAD, head], cadence=cadence).returncode
+        == exit_codes.SUCCEEDED
+    )
 
 
 def peer_green_unlanded(
@@ -4560,6 +4839,7 @@ def file_age(path: str, now: float, *, cadence: Cadence) -> float | None:
 
 
 CLASSIFIED_KEY = "classified"
+CLASSIFIERS_KEPT = 8
 
 
 CODE_ATTRIBUTE = "__code__"
@@ -4586,9 +4866,14 @@ class ClassifiedCalls:
 
     def verdicts(self, path: str) -> dict[str, bool]:
         held = self.scans[path].get(CLASSIFIED_KEY)
-        if not isinstance(held, dict) or held.get("by") != self.by:
-            held = self.scans[path][CLASSIFIED_KEY] = {"by": self.by, "verdicts": {}}
-        verdicts: dict[str, bool] = held["verdicts"]
+        if not isinstance(held, dict):
+            held = self.scans[path][CLASSIFIED_KEY] = {}
+        mine = held.get(self.by)
+        if not isinstance(mine, dict):
+            mine = held[self.by] = {}
+            while len(held) > CLASSIFIERS_KEPT:
+                del held[next(iter(held))]
+        verdicts: dict[str, bool] = mine
         return verdicts
 
     def verdict(self, gate_id: str, gate: dict[str, Any]) -> bool:
@@ -4599,9 +4884,26 @@ class ClassifiedCalls:
             self.changed.add(path)
         return verdicts[gate_id]
 
+    def drop_finished(self, gates: dict[Any, dict[str, Any]]) -> set[Any]:
+        dropped = {
+            gate_id for gate_id, gate in gates.items() if gate[STATE] == FINISHED and not self.verdict(gate_id, gate)
+        }
+        for gate_id in dropped:
+            path = gates[gate_id][TRANSCRIPT]
+            scan = self.scans[path]
+            transcript_scan.drop_calls(scan, [gate_id], self.by)
+            for verdicts in scan.get(CLASSIFIED_KEY, {}).values():
+                verdicts.pop(gate_id, None)
+            self.changed.add(path)
+        return dropped
+
     def save(self, cache_root: str, advanced: Iterable[str] = ()) -> None:
         for path in sorted(self.changed | set(advanced)):
             self.cadence.save_scan(cache_root, path, self.scans[path])
+
+
+def history_judge(cadence: Cadence) -> Classifier:
+    return cadence.history_judge or functools.partial(classify, cadence=cadence)
 
 
 def scanned(path: str, cache_root: str, *, cadence: Cadence) -> dict[str, Any]:
@@ -4609,6 +4911,28 @@ def scanned(path: str, cache_root: str, *, cadence: Cadence) -> dict[str, Any]:
     if advanced:
         cadence.save_scan(cache_root, path, scan)
     return scan
+
+
+def pruned_scan(path: str, cache_root: str, pruned_by: str, cadence: Cadence) -> tuple[dict[str, Any], bool]:
+    scan, read_new = cadence.read_scan(path, cache_root)
+    if scan.get(transcript_scan.PRUNED_UNDER) in (None, pruned_by):
+        return scan, read_new
+    return cadence.read_scan(path, cache_root, fresh=True)
+
+
+def mark_gate_states(
+    gates: dict[Any, dict[str, Any]], results: dict[Any, Any], finished_tasks: set[str], stopped_tasks: set[str]
+) -> None:
+    for gate_id, gate in gates.items():
+        if gate_id not in results:
+            gate[STATE] = declaration_fields.PENDING
+            continue
+        task_id, output_file = results[gate_id]
+        gate[OUTPUT_FILE] = output_file
+        gate[GATE_TASK_ID] = task_id
+        gate[transcript_scan.STOPPED] = bool(task_id) and task_id in stopped_tasks
+        running = task_id and task_id not in finished_tasks and not gate[transcript_scan.STOPPED]
+        gate[STATE] = BACKGROUND if running else FINISHED
 
 
 def collect(
@@ -4626,9 +4950,10 @@ def collect(
     stopped_tasks: set[str] = set()
     scans: dict[str, dict[str, Any]] = {}
     advanced: set[str] = set()
+    kept = ClassifiedCalls(scans, history_judge(cadence), cadence)
     for path in paths:
         with timed("collect.read"):
-            scan, read_new = cadence.read_scan(path, cache_root)
+            scan, read_new = pruned_scan(path, cache_root, kept.by, cadence)
         scans[path] = scan
         if read_new:
             advanced.add(path)
@@ -4639,26 +4964,20 @@ def collect(
         stopped_tasks.update(scan[transcript_scan.STOPPED])
         edits.extend((timestamp, target) for timestamp, target in scan[transcript_scan.EDITS])
 
-    for gate_id, gate in gates.items():
-        if gate_id not in results:
-            gate[STATE] = declaration_fields.PENDING
-            continue
-        task_id, output_file = results[gate_id]
-        gate[OUTPUT_FILE] = output_file
-        gate[GATE_TASK_ID] = task_id
-        gate[transcript_scan.STOPPED] = bool(task_id) and task_id in stopped_tasks
-        running = task_id and task_id not in finished_tasks and not gate[transcript_scan.STOPPED]
-        gate[STATE] = BACKGROUND if running else FINISHED
-
+    mark_gate_states(gates, results, finished_tasks, stopped_tasks)
+    with timed("collect.prune"):
+        dropped = kept.drop_finished(gates)
     judged = ClassifiedCalls(scans, classifier, cadence)
     with timed("collect.classify"):
         gates = {
             gate_id: gate
             for gate_id, gate in gates.items()
-            if not (unfinished_only and gate[STATE] == FINISHED) and judged.verdict(gate_id, gate)
+            if gate_id not in dropped
+            and not (unfinished_only and gate[STATE] == FINISHED)
+            and judged.verdict(gate_id, gate)
         }
     with timed("collect.save"):
-        judged.save(cache_root, advanced)
+        judged.save(cache_root, advanced | kept.changed)
     stamped_edits = [
         (stamp, path) for stamp, path in ((parse_timestamp(value), path) for value, path in edits) if stamp is not None
     ]
@@ -4913,6 +5232,12 @@ def session_history_decision(
         refusal = declaration_refusal(command, transcript_path, workspace, cadence=shape.cadence)
     if refusal:
         return refusal
+    with timed("history.readiness"):
+        refusal = ruff_refusal(command, transcript_path, workspace, cadence=shape.cadence) or brake_refusal(
+            command, transcript_path, workspace, cadence=shape.cadence
+        )
+    if refusal:
+        return refusal
     with timed("history.collect"):
         own_gates, own_edits = collect(
             session_files(transcript_path, cadence=shape.cadence),
@@ -5155,7 +5480,7 @@ CHANGED_FILE_ARGUMENTS = (git_args.STATUS, git_args.PORCELAIN, ALL_UNTRACKED)
 
 def status_names(status: str | None) -> list[str]:
     lines = status.splitlines() if status is not None else []
-    return [line[STATUS_PATH_START:].split(RENAME_ARROW)[-1].strip().strip(PATH_QUOTE) for line in lines]
+    return [line[git_args.STATUS_PATH_START :].split(RENAME_ARROW)[-1].strip().strip(PATH_QUOTE) for line in lines]
 
 
 def checkout_changed_since(command: str | None, since: float, *, cadence: Cadence) -> bool:

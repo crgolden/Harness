@@ -8,7 +8,7 @@ from collections.abc import Iterable, Iterator
 from typing import Any, Protocol
 
 from harness.ports import PathChecks, RealPaths
-from harness.shared import allowed_paths, text_lines, workspace_names
+from harness.shared import allowed_paths, exit_codes, text_lines, workspace_names
 
 MANIFEST_FILE = "manifest.json"
 CLAIMS_FILE = "claims.tsv"
@@ -353,21 +353,25 @@ def file_tally(
     }
 
 
+NO_TALLY = 0
+CANVAS_MARGIN = 3
+
+
 def claim_tallies(claims: list[dict[str, str]], verdicts: dict[str, Verdict]) -> dict[str, dict[str, int]]:
-    counts = dict.fromkeys(VERDICTS, 0)
-    kinds = dict.fromkeys(EVIDENCE_KINDS, 0)
-    classes = dict.fromkeys(CLASSES, 0)
+    counts = dict.fromkeys(VERDICTS, NO_TALLY)
+    kinds = dict.fromkeys(EVIDENCE_KINDS, NO_TALLY)
+    classes = dict.fromkeys(CLASSES, NO_TALLY)
     words: dict[str, int] = {}
     for claim in claims:
         verdict, evidence = verdicts.get(claim[CLAIM_ID_KEY], (OPEN, None))
-        counts[verdict] = counts.get(verdict, 0) + 1
+        counts[verdict] = counts.get(verdict, NO_TALLY) + 1
         for kind in evidence_kinds(evidence) if evidence is not None and verdict == VERIFIED else ():
             kinds[kind] += 1
         for name, hits in classes_of(claim[MECH_KEY]).items():
             classes[name] += hits
         for word in WORD.findall(claim[TEXT_KEY].lower()):
             if word not in STOP and len(word) >= SHORTEST_WORD:
-                words[word] = words.get(word, 0) + 1
+                words[word] = words.get(word, NO_TALLY) + 1
     return {COUNTS_KEY: counts, KINDS_KEY: kinds, CLASSES_KEY: classes, WORDS_KEY: words}
 
 
@@ -386,10 +390,10 @@ def spiral_layout(
             y = cy + radius * math.sin(angle) * 0.58 - h / 2
             box = (x - 3, y - 2, x + w + 3, y + h + 2)
             if (
-                box[0] > 3
-                and box[1] > 3
-                and box[2] < width - 3
-                and box[3] < height - 3
+                box[0] > CANVAS_MARGIN
+                and box[1] > CANVAS_MARGIN
+                and box[2] < width - CANVAS_MARGIN
+                and box[3] < height - CANVAS_MARGIN
                 and not any(box[0] < p[2] and p[0] < box[2] and box[1] < p[3] and p[1] < box[3] for p in placed)
             ):
                 placed.append(box)
@@ -493,7 +497,7 @@ PART_SEGMENT = "<span " + SEGMENT_CLASS + ' style="width:{width:.3f}%" title="{t
 
 
 def stacked_row(label: str, parts: dict[str, int], total: int, keys: Iterable[str], suffix: str) -> str:
-    if not total:
+    if total == NO_TALLY:
         bar = FULL_SEGMENT.format(kind=OPEN_SEGMENT)
     else:
         bar = "".join(
@@ -803,4 +807,6 @@ def run(options: argparse.Namespace, allowed: Iterable[str], files: ArtifactFile
     files.write_bytes(options.out, page.encode())
     done = sum(1 for tally in tallies if tally[STATE_KEY] == DONE)
     claims = sum(tally[CLAIMS_KEY] for tally in tallies)
-    return 0, [SUMMARY.format(out=options.out, size=len(page), done=done, files=len(tallies), claims=claims)]
+    return exit_codes.SUCCEEDED, [
+        SUMMARY.format(out=options.out, size=len(page), done=done, files=len(tallies), claims=claims)
+    ]

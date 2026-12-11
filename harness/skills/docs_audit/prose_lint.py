@@ -4,7 +4,7 @@ import re
 from typing import Protocol
 
 from harness.ports import PathChecks
-from harness.shared import plain_words, text_lines, workspace_repos
+from harness.shared import exit_codes, plain_words, text_lines, workspace_repos
 
 
 def alternatives(words: tuple[str, ...]) -> str:
@@ -234,4 +234,4 @@ def run(options: argparse.Namespace, workspace: str, files: LintFiles) -> tuple[
         files.make_dirs(options.record)
         files.write_bytes(os.path.join(options.record, RECEIPT_NAME), (options.doc + text_lines.LINE_END).encode())
         lines.append(RECORDED.format(record=options.record))
-    return 0, lines
+    return exit_codes.SUCCEEDED, lines

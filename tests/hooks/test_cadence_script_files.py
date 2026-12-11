@@ -5,6 +5,7 @@ import pytest
 from harness.hooks import gate_cadence_check as gate
 from harness.shared import git_args, session_home, text_lines, workspace_names
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 from tests.hooks.cadence_bench import (
     DOT,
@@ -34,7 +35,7 @@ def argument_runner() -> str:
 
 
 def tools_import(module: str) -> tuple[str, str]:
-    mutation = call(gate.SYS_PATH + DOT + gate.PATH_MUTATIONS[0], single_quoted(folder(word(), word())))
+    mutation = call(gate.SYS_PATH + DOT + picks.first(gate.PATH_MUTATIONS), single_quoted(folder(word(), word())))
     return mutation, import_line(DOT.join((gate.PACKAGE_NAME, module)))
 
 
@@ -88,7 +89,10 @@ def test_must_judge_a_script_once_per_name_and_text_so_a_gate_ps1_and_its_copy_d
     copy = folder(word(), powershell_script())
     bench.files.write_text(named, body)
     bench.files.write_text(copy, body)
-    judged = gate.script_entry(named, cadence=bench.cadence)[-1], gate.script_entry(copy, cadence=bench.cadence)[-1]
+    judged = (
+        picks.last(gate.script_entry(named, cadence=bench.cadence)),
+        picks.last(gate.script_entry(copy, cadence=bench.cadence)),
+    )
     assert judged == (True, False)
 
 
@@ -105,7 +109,7 @@ def test_must_record_a_script_that_cannot_be_read_and_judge_it_unread() -> None:
     bench = Bench(files=UnreadableFiles())
     path = folder(word(), powershell_script())
     entry = gate.script_entry(path, cadence=bench.cadence)
-    assert (entry, len(bench.errors), bench.errors[0].args) == (gate.UNREAD_SCRIPT, 1, (path,))
+    assert (entry, [error.args for error in bench.errors]) == (gate.UNREAD_SCRIPT, [(path,)])
 
 
 def test_must_resolve_a_path_once_however_often_it_is_compared() -> None:
@@ -217,12 +221,12 @@ def test_control_a_gate_outside_every_checkout_names_no_repo() -> None:
 def test_must_list_every_workflow_file_in_either_case_and_nothing_else() -> None:
     bench = Bench()
     workflows = folder(word())
-    lower = os.path.join(workflows, word() + gate.WORKFLOW_SUFFIXES[0])
-    upper = os.path.join(workflows, word() + gate.WORKFLOW_SUFFIXES[-1].upper())
+    lower = os.path.join(workflows, word() + picks.first(gate.WORKFLOW_SUFFIXES))
+    upper = os.path.join(workflows, word() + picks.last(gate.WORKFLOW_SUFFIXES).upper())
     bench.files.write_text(lower, word())
     bench.files.write_text(upper, word())
     bench.files.write_text(os.path.join(workflows, python_script()), word())
-    bench.files.make_dirs(os.path.join(workflows, word() + gate.WORKFLOW_SUFFIXES[0]))
+    bench.files.make_dirs(os.path.join(workflows, word() + picks.first(gate.WORKFLOW_SUFFIXES)))
     assert gate.workflow_files(workflows, cadence=bench.cadence) == sorted([lower, upper])
 
 

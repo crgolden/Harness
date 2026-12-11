@@ -1,0 +1,2 @@
+SUCCEEDED = 0
+FAILED = 1

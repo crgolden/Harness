@@ -12,7 +12,7 @@ from typing import Any, Protocol
 from urllib.parse import urlparse
 
 from harness.ports import Reported
-from harness.shared import plain_words, pytest_args, run_output, session_home, text_lines, workspace_names
+from harness.shared import exit_codes, plain_words, pytest_args, run_output, session_home, text_lines, workspace_names
 from harness.skills.repos_audit import common, findings_ledger, repos_manifest, sync_repos
 
 ARCHITECTURE_DOC = "ARCHITECTURE.md"
@@ -141,7 +141,8 @@ LOCATIONS_FAILED = "alert #{number} ({kind}) locations failed: {said}"
 ALERT = "alert #{number} ({kind})"
 UNREAD_LOCATION = "(location unread)"
 HISTORY_PLACE = "(history)"
-NO_LINE = "0"
+NO_LINE_NUMBER = 0
+NO_LINE = str(NO_LINE_NUMBER)
 UNKNOWN_FILE = "(unknown file)"
 NO_GITLEAKS = (
     "gitleaks was not found, so the full commit history was not scanned; the tracked tree and GitHub's own alerts were"
@@ -671,7 +672,7 @@ def scrubber(terms: Iterable[str]) -> Scrub:
 
 
 def numbered(text: str) -> Iterator[tuple[int, str]]:
-    return enumerate(text.splitlines(), start=1)
+    return enumerate(text.splitlines(), text_lines.FIRST_LINE)
 
 
 def readme_missing_topics(readme: str) -> list[str]:
@@ -807,9 +808,9 @@ def presence_findings(root_docs: list[str], ui: list[str], required: list[str], 
             detail = REQUIRED_AT_ROOT.format(name=name)
             if name == UI_DOC:
                 detail += UI_EVIDENCE.format(files=EVIDENCE_SEPARATOR.join(ui[:UI_SHOWN]))
-            findings.add(common.MISSING_DOC, common.DEFINITIVE, name, 0, detail)
+            findings.add(common.MISSING_DOC, common.DEFINITIVE, name, NO_LINE_NUMBER, detail)
     if UI_DOC in root_docs and not ui:
-        findings.add(DESIGN_WITHOUT_UI, common.ADVISORY, UI_DOC, 0, NO_UI)
+        findings.add(DESIGN_WITHOUT_UI, common.ADVISORY, UI_DOC, NO_LINE_NUMBER, NO_UI)
 
 
 def readme_findings(tree: Tree, root_docs: list[str], findings: Findings) -> set[str]:
@@ -821,20 +822,20 @@ def readme_findings(tree: Tree, root_docs: list[str], findings: Findings) -> set
     missing = readme_missing_topics(readme)
     if missing:
         detail = TOPICS_UNCOVERED.format(topics=LIST_SEPARATOR.join(missing))
-        findings.add(README_TOPIC, common.ADVISORY, workspace_names.README_MD, 0, detail)
+        findings.add(README_TOPIC, common.ADVISORY, workspace_names.README_MD, NO_LINE_NUMBER, detail)
     return {posixpath.normpath(target.split(ANCHOR, 1)[0]) for _, target in link_targets(readme)}
 
 
 def disclosure_findings(tracked: list[str], root_docs: list[str], linked: set[str], findings: Findings) -> None:
     for rel in root_docs:
         if rel != workspace_names.README_MD and rel not in linked:
-            findings.add(UNLINKED_DOC, common.DEFINITIVE, rel, 0, README_UNLINKED)
+            findings.add(UNLINKED_DOC, common.DEFINITIVE, rel, NO_LINE_NUMBER, README_UNLINKED)
     for rel in tracked:
         if AGENT_FILES.search(rel) and rel not in linked:
-            findings.add(AGENT_FILE, common.ADVISORY, rel, 0, AGENT_FILE_UNLINKED)
+            findings.add(AGENT_FILE, common.ADVISORY, rel, NO_LINE_NUMBER, AGENT_FILE_UNLINKED)
     for rel in tracked:
         if common.is_markdown(rel) and common.SLASH in rel and not common.vendored(rel):
-            findings.add(NESTED_DOC, common.ADVISORY, rel, 0, NESTED)
+            findings.add(NESTED_DOC, common.ADVISORY, rel, NO_LINE_NUMBER, NESTED)
 
 
 def line_findings(rel: str, number: int, line: str, context: Context, findings: Findings) -> None:
@@ -951,14 +952,14 @@ def coverage(tree: Tree, findings: Findings) -> None:
     corpus = common.SPACE.join(text for text in texts if text).lower()
     for part in top_folders(tree.tracked):
         if part.lower() not in corpus:
-            findings.add(UNCOVERED_PART, common.ADVISORY, part + common.SLASH, 0, FOLDER_UNNAMED)
+            findings.add(UNCOVERED_PART, common.ADVISORY, part + common.SLASH, NO_LINE_NUMBER, FOLDER_UNNAMED)
     for rel in tree.tracked:
         if PROJECT_FILES.search(rel) and not common.vendored(rel) and common.SLASH in rel:
             stem = posixpath.splitext(posixpath.basename(rel))[0]
             named = {stem.lower(), posixpath.basename(posixpath.dirname(rel)).lower()}
             names = {name for name in named if name and name not in PROJECT_STEMS_IGNORED}
             if names and not any(name in corpus for name in names):
-                findings.add(UNCOVERED_PART, common.ADVISORY, rel, 0, PROJECT_UNNAMED)
+                findings.add(UNCOVERED_PART, common.ADVISORY, rel, NO_LINE_NUMBER, PROJECT_UNNAMED)
 
 
 def sample_jwt(text: str) -> bool:
@@ -997,7 +998,7 @@ def file_criteria(tree: Tree, terms: list[str], findings: Findings, markers: boo
     term_pattern = re.compile("|".join(re.escape(term) for term in terms), re.IGNORECASE) if terms and markers else None
     for rel in tree.tracked:
         if SENSITIVE_NAME.search(rel):
-            findings.add(SENSITIVE_FILE, common.DEFINITIVE, rel, 0, SENSITIVE)
+            findings.add(SENSITIVE_FILE, common.DEFINITIVE, rel, NO_LINE_NUMBER, SENSITIVE)
         text = None if common.vendored(rel) else tree.text(rel)
         for number, line in numbered(text) if text is not None else ():
             line_criteria(rel, number, line, findings, markers, term_pattern)
@@ -1169,45 +1170,57 @@ def said(done: Reported, limit: int) -> str:
 def github_alerts(audit: common.Audit, path: str, findings: Findings) -> None:
     origin = github_repo(audit, path)
     if origin is None:
-        findings.add(SECRET_SCAN_UNAVAILABLE, common.ADVISORY, REPO_ROOT, 0, NOT_GITHUB)
+        findings.add(SECRET_SCAN_UNAVAILABLE, common.ADVISORY, REPO_ROOT, NO_LINE_NUMBER, NOT_GITHUB)
         return
     repo = GITHUB_REPO.format(owner=origin[0], name=origin[1])
     listed = audit.runs.run([*GH_API, PAGINATE, ALERTS_PATH.format(repo=repo), JQ, ALERTS_JQ])
-    if listed.returncode != 0:
+    if listed.returncode != exit_codes.SUCCEEDED:
         text = said(listed, SAID_LIMIT)
         if DISABLED_SIGN in text.lower():
-            findings.add(SECRET_SCANNING_DISABLED, common.DEFINITIVE, REPO_ROOT, 0, SCANNING_DISABLED.format(said=text))
+            findings.add(
+                SECRET_SCANNING_DISABLED,
+                common.DEFINITIVE,
+                REPO_ROOT,
+                NO_LINE_NUMBER,
+                SCANNING_DISABLED.format(said=text),
+            )
         else:
-            findings.add(SECRET_SCAN_UNAVAILABLE, common.ADVISORY, REPO_ROOT, 0, ALERTS_FAILED.format(said=text))
+            findings.add(
+                SECRET_SCAN_UNAVAILABLE, common.ADVISORY, REPO_ROOT, NO_LINE_NUMBER, ALERTS_FAILED.format(said=text)
+            )
         return
     for line in run_output.output_lines(listed):
         number, _, kind = line.partition(findings_ledger.COLUMN_SEPARATOR)
         alert = ALERT.format(number=number, kind=kind)
         places = audit.runs.run([*GH_API, LOCATIONS_PATH.format(repo=repo, number=number), JQ, LOCATIONS_JQ])
-        if places.returncode != 0:
+        if places.returncode != exit_codes.SUCCEEDED:
             failed = LOCATIONS_FAILED.format(number=number, kind=kind, said=said(places, LOCATION_SAID_LIMIT))
-            findings.add(SECRET_SCAN_UNAVAILABLE, common.ADVISORY, REPO_ROOT, 0, failed)
-            findings.add(GITHUB_ALERT, common.DEFINITIVE, UNREAD_LOCATION, 0, alert)
+            findings.add(SECRET_SCAN_UNAVAILABLE, common.ADVISORY, REPO_ROOT, NO_LINE_NUMBER, failed)
+            findings.add(GITHUB_ALERT, common.DEFINITIVE, UNREAD_LOCATION, NO_LINE_NUMBER, alert)
             continue
         located = [place.split(findings_ledger.COLUMN_SEPARATOR) for place in run_output.output_lines(places)]
         for rel, line_number in located or [[HISTORY_PLACE, NO_LINE]]:
-            findings.add(GITHUB_ALERT, common.DEFINITIVE, rel or HISTORY_PLACE, int(line_number or 0), alert)
+            findings.add(
+                GITHUB_ALERT, common.DEFINITIVE, rel or HISTORY_PLACE, int(line_number or NO_LINE_NUMBER), alert
+            )
 
 
 def history_scan(audit: common.Audit, path: str, findings: Findings, scanner: str | None) -> None:
     if not scanner:
-        findings.add(HISTORY_NOT_SCANNED, common.ADVISORY, REPO_ROOT, 0, NO_GITLEAKS)
+        findings.add(HISTORY_NOT_SCANNED, common.ADVISORY, REPO_ROOT, NO_LINE_NUMBER, NO_GITLEAKS)
         return
     report = audit.files.write_temp_bytes(audit.scratch, session_home.JSON_SUFFIX, b"")
     try:
         done = audit.runs.run([scanner, GITLEAKS_GIT, path, *GITLEAKS_OPTIONS, report, *GITLEAKS_TAIL])
-        if done.returncode != 0:
+        if done.returncode != exit_codes.SUCCEEDED:
             failed = GITLEAKS_FAILED.format(said=said(done, SAID_LIMIT))
-            findings.add(SECRET_SCAN_UNAVAILABLE, common.ADVISORY, REPO_ROOT, 0, failed)
+            findings.add(SECRET_SCAN_UNAVAILABLE, common.ADVISORY, REPO_ROOT, NO_LINE_NUMBER, failed)
             return
         leaks = common.load_json(report, audit.files)
         if not isinstance(leaks, list):
-            findings.add(SECRET_SCAN_UNAVAILABLE, common.ADVISORY, REPO_ROOT, 0, NO_REPORT.format(error=NOT_A_LIST))
+            findings.add(
+                SECRET_SCAN_UNAVAILABLE, common.ADVISORY, REPO_ROOT, NO_LINE_NUMBER, NO_REPORT.format(error=NOT_A_LIST)
+            )
             return
         for leak in leaks:
             detail = LEAK.format(
@@ -1216,7 +1229,7 @@ def history_scan(audit: common.Audit, path: str, findings: Findings, scanner: st
                 fingerprint=leak.get(LEAK_FINGERPRINT) or UNKNOWN,
             )
             rel = str(leak.get(LEAK_FILE) or UNKNOWN_FILE)
-            findings.add(HISTORY_SECRET, common.DEFINITIVE, rel, int(leak.get(LEAK_LINE) or 0), detail)
+            findings.add(HISTORY_SECRET, common.DEFINITIVE, rel, int(leak.get(LEAK_LINE) or NO_LINE_NUMBER), detail)
     finally:
         audit.files.remove(report)
 
@@ -1327,4 +1340,4 @@ def run(options: argparse.Namespace, audit: common.Audit) -> tuple[int, list[str
             lines += inventory(request, name, audit)
         except (Refused, ValueError) as refusal:
             return REFUSED_EXIT, [*lines, str(refusal)]
-    return 0, lines
+    return exit_codes.SUCCEEDED, lines

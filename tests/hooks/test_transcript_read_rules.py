@@ -3,8 +3,9 @@ from typing import NamedTuple
 
 from harness.hooks import hook_source_lint as lint
 from harness.hooks import transcript_fold
-from harness.shared import workspace_names
+from harness.shared import text_lines, workspace_names
 from harness.testing import generated
+from tests import picks
 
 FUNCTION = """def {function}({parameter}):
     return {body}
@@ -37,20 +38,24 @@ def reader(module: str, function: str) -> set[str]:
 def test_must_catch_a_transcript_read_by_every_file_read() -> None:
     parameter = transcript_parameter()
     caught = {
-        name for name in lint.FILE_READS if readers(f"{generated.lowercase_token()}.{name}({parameter})", parameter)[0]
+        name
+        for name in lint.FILE_READS
+        if picks.first(readers(f"{generated.lowercase_token()}.{name}({parameter})", parameter))
     }
     assert caught == set(lint.FILE_READS)
 
 
 def test_must_catch_every_raw_layer_call() -> None:
     parameter = generated.lowercase_token()
-    caught = {name for name in lint.RAW_CALLS if readers(f"{name}({parameter})", parameter)[0]}
+    caught = {name for name in lint.RAW_CALLS if picks.first(readers(f"{name}({parameter})", parameter))}
     assert caught == set(lint.RAW_CALLS)
 
 
 def test_must_catch_a_transcript_passed_through_a_path_wrapper() -> None:
     parameter = transcript_parameter()
-    body = f"{lint.FILE_READS[0]}({generated.lowercase_token()}.{lint.PATH_WRAPPERS[-1]}({parameter}))"
+    body = (
+        f"{picks.first(lint.FILE_READS)}({generated.lowercase_token()}.{picks.last(lint.PATH_WRAPPERS)}({parameter}))"
+    )
     found, module, function = readers(body, parameter)
     assert found == reader(module, function)
 
@@ -65,18 +70,21 @@ def test_must_catch_a_seek_to_a_tail_of_the_files_size() -> None:
 def test_control_a_fold_call_is_no_raw_read() -> None:
     parameter = transcript_parameter()
     body = f"{generated.lowercase_token()}.{transcript_fold.fold.__name__}({parameter})"
-    assert readers(body, parameter)[0] == set()
+    assert picks.first(readers(body, parameter)) == set()
 
 
 def test_control_a_read_of_another_file_is_no_raw_read() -> None:
     parameter = generated.lowercase_token()
-    assert readers(f"{generated.lowercase_token()}.{lint.FILE_READS[-1]}({parameter})", parameter)[0] == set()
+    assert (
+        picks.first(readers(f"{generated.lowercase_token()}.{picks.last(lint.FILE_READS)}({parameter})", parameter))
+        == set()
+    )
 
 
 def test_control_a_read_of_a_path_derived_from_the_transcript_is_no_raw_read() -> None:
     parameter = transcript_parameter()
-    body = f"{lint.FILE_READS[0]}({generated.lowercase_token()}({parameter}))"
-    assert readers(body, parameter)[0] == set()
+    body = f"{picks.first(lint.FILE_READS)}({generated.lowercase_token()}({parameter}))"
+    assert picks.first(readers(body, parameter)) == set()
 
 
 def test_a_read_in_a_nested_function_is_the_nested_functions() -> None:
@@ -86,12 +94,12 @@ def test_a_read_in_a_nested_function_is_the_nested_functions() -> None:
         generated.lowercase_token(),
         transcript_parameter(),
     )
-    source = NESTED.format(outer=outer, parameter=parameter, inner=inner, read=lint.FILE_READS[0])
+    source = NESTED.format(outer=outer, parameter=parameter, inner=inner, read=picks.first(lint.FILE_READS))
     assert lint.raw_readers(ast.parse(source), module) == reader(module, inner)
 
 
 def call_line(source: str, call: str) -> int:
-    return next(number for number, text in enumerate(source.splitlines(), start=1) if call in text)
+    return next(number for number, text in enumerate(source.splitlines(), start=text_lines.FIRST_LINE) if call in text)
 
 
 def test_must_catch_a_fold_lines_call_naming_no_needles() -> None:
@@ -177,7 +185,7 @@ def test_control_an_offset_latch_given_its_cache_by_position_is_no_uncached_call
 
 def test_control_an_offset_latch_given_its_cache_by_keyword_is_no_uncached_call() -> None:
     latch = next(iter(lint.LATCH_CACHES))
-    keyword = lint.LATCH_CACHES[latch][1]
+    keyword = picks.second(lint.LATCH_CACHES[latch])
     found = latch_call_source(generated.lowercase_token(), f"{keyword}={generated.lowercase_token()}")
     source, module = found.source, found.module
     assert lint.uncached_latch_calls(ast.parse(source), module) == set()

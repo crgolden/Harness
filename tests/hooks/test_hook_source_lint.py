@@ -4,8 +4,9 @@ import os
 import pytest
 
 from harness.hooks import hook_exit_reach, hook_source_lint, stop_tokens
-from harness.shared import adapter_set, messages, workspace_names
+from harness.shared import adapter_set, messages, text_lines, workspace_names
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 from tests.words import quoted
 
@@ -118,13 +119,13 @@ def source(root: str, module: str) -> str:
 
 
 def dispatching(root: str, reached: str, text: str) -> FakeFiles:
-    package, module = reached.rsplit(MODULE_JOIN, 1)
+    package, _, module = reached.rpartition(MODULE_JOIN)
     importing = IMPORTING_MODULE.format(package=package, module=module)
     return FakeFiles({source(root, hook_source_lint.DISPATCHER_MODULE): importing, source(root, reached): text})
 
 
 def reached_module() -> str:
-    return MODULE_JOIN.join((hook_source_lint.DISPATCHER_MODULE.split(MODULE_JOIN)[0], token()))
+    return MODULE_JOIN.join((picks.first(hook_source_lint.DISPATCHER_MODULE.split(MODULE_JOIN)), token()))
 
 
 def test_must_report_an_exit_in_a_module_the_dispatcher_reaches() -> None:
@@ -238,6 +239,11 @@ def judged(text: str) -> tuple[str, list[str]]:
     return name, hook_source_lint.bundle_scope_problems([(name, ast.parse(text))])
 
 
+def problems_of(text: str) -> list[str]:
+    _, found = judged(text)
+    return found
+
+
 def test_must_report_a_bundle_built_above_its_broad_try() -> None:
     built, bundle, reads = builder(), token(), token()
     first = built_above(built, bundle, reads)
@@ -266,7 +272,7 @@ def test_control_a_handed_builder_that_is_no_builder_is_no_problem() -> None:
     built, bundle, reads = builder(), token(), token()
     first = handed_above(token(), bundle, reads)
     imported = importing(built, reached_module(), token())
-    assert judged(first + guarded(reads, hook_source_lint.BROAD_EXCEPTION) + imported)[-1] == []
+    assert problems_of(first + guarded(reads, hook_source_lint.BROAD_EXCEPTION) + imported) == []
 
 
 def test_must_follow_a_builder_that_calls_a_builder_that_imports() -> None:
@@ -291,7 +297,7 @@ def test_control_a_bundle_built_inside_its_try_is_no_problem() -> None:
         record=hook_source_lint.RECORD_CALL,
     )
     imported = importing(built, reached_module(), token())
-    assert judged(text + imported)[-1] == []
+    assert problems_of(text + imported) == []
 
 
 def test_control_a_builder_importing_only_what_its_file_imports_is_no_problem() -> None:
@@ -301,7 +307,7 @@ def test_control_a_builder_importing_only_what_its_file_imports_is_no_problem() 
     text = head + built_above(built, bundle, reads) + guarded(reads, hook_source_lint.BROAD_EXCEPTION)
     imported = importing(built, module, name)
     other = importing(builder(), reached_module(), token())
-    assert judged(text + imported + other)[-1] == []
+    assert problems_of(text + imported + other) == []
 
 
 def exempt_import_judged(module: str) -> list[str]:
@@ -309,7 +315,7 @@ def exempt_import_judged(module: str) -> list[str]:
     text = built_above(built, bundle, reads) + guarded(reads, hook_source_lint.BROAD_EXCEPTION)
     imported = importing(built, module, token())
     other = importing(builder(), reached_module(), token())
-    return judged(text + imported + other)[-1]
+    return problems_of(text + imported + other)
 
 
 def test_control_a_builder_importing_only_an_adapter_is_no_problem() -> None:
@@ -325,14 +331,14 @@ def test_control_a_narrow_try_is_no_problem() -> None:
     built, bundle, reads = builder(), token(), token()
     text = built_above(built, bundle, reads) + guarded(reads, generated.uppercase_token())
     imported = importing(built, reached_module(), token())
-    assert judged(text + imported)[-1] == []
+    assert problems_of(text + imported) == []
 
 
 def test_must_report_that_no_builder_imports_a_module_of_its_own() -> None:
     built, bundle, reads = builder(), token(), token()
     lone = BUILDER_RETURNING_NONE.format(built=built)
     text = built_above(built, bundle, reads) + guarded(reads, hook_source_lint.BROAD_EXCEPTION) + lone
-    assert judged(text)[-1] == [hook_source_lint.NO_IMPORTING_BUILDER]
+    assert problems_of(text) == [hook_source_lint.NO_IMPORTING_BUILDER]
 
 
 def test_must_see_the_planted_bundle_built_above_its_broad_try() -> None:
@@ -360,7 +366,7 @@ def reading(name: str) -> str:
 
 
 def message_at(module: str) -> str:
-    return hook_source_lint.AT.format(module=module, line=1)
+    return hook_source_lint.AT.format(module=module, line=text_lines.FIRST_LINE)
 
 
 def slot(name: str) -> str:
@@ -408,7 +414,7 @@ def test_must_report_a_key_two_messages_share() -> None:
 
 
 def test_must_report_a_message_holding_a_head_a_hook_matches() -> None:
-    module, name, head = message_module(), message_name(), hook_source_lint.READ_BACK[0]
+    module, name, head = message_module(), message_name(), picks.first(hook_source_lint.READ_BACK)
     text = SPACE.join((token(), head, token()))
     sources = [(module, ast.parse(message_line(name, own_key(module, name), text) + reading(name)))]
     expected = hook_source_lint.READ_BACK_MESSAGE.format(at=message_at(module), name=name, text=head)
@@ -534,7 +540,7 @@ def test_must_see_the_planted_fragment_handed_to_a_text_slot() -> None:
 
 
 def test_control_a_fixed_message_holding_a_head_a_hook_matches_is_no_problem() -> None:
-    module, name, head = message_module(), message_name(), hook_source_lint.READ_BACK[0]
+    module, name, head = message_module(), message_name(), picks.first(hook_source_lint.READ_BACK)
     text = SPACE.join((token(), head, token()))
     line = MESSAGE_LINE.format(
         name=name, kind=messages.Fixed.__name__, key=quoted(own_key(module, name)), text=quoted(text)

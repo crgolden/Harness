@@ -10,11 +10,12 @@ import pytest
 from harness.hooks import review_bugged_stop as bugged
 from harness.hooks import stop_bugged
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import env_names, session_home, text_lines
+from harness.shared import env_names, exit_codes, session_home, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, FakeRun, narrowed
 
-DRIVE = generated.uppercase_token(1) + ":" + os.sep
+DRIVE = generated.upper_letter() + ":" + os.sep
 PROFILE = os.path.join(DRIVE, generated.lowercase_token())
 LOCAL_CLAUDE = os.path.join(PROFILE, *protocol.LOCAL_PROGRAM)
 SCRATCH = os.path.join(DRIVE, generated.lowercase_token())
@@ -38,7 +39,7 @@ class Launch:
 
     def __call__(self, arguments: Sequence[str], *, input_text: str, cwd: str, env: Mapping[str, str]) -> FakeRun:
         self.arguments, self.input_text, self.cwd, self.env = list(arguments), input_text, cwd, dict(env)
-        self.settings = self.files.read_text(self.arguments[-1])
+        self.settings = self.files.read_text(picks.last(self.arguments))
         return self.run
 
     def stdin(self) -> str:
@@ -109,7 +110,7 @@ def installed(texts: dict[str, str] | None = None) -> FakeFiles:
 
 def reviewed(result: str, files: FakeFiles | None = None) -> tuple[Launch, dict[str, object], str, FakeFiles]:
     files = files or installed()
-    launch = Launch(files, FakeRun(0, answer(result, generated.session_id())))
+    launch = Launch(files, FakeRun(exit_codes.SUCCEEDED, answer(result, generated.session_id())))
     record, path = bugged.review(generated.text(), generated.session_id(), WORKSPACE, place(files, launch))
     return launch, record, path, files
 
@@ -129,7 +130,7 @@ def failure(run: FakeRun) -> str:
 
 def test_must_hand_the_claim_to_the_reviewer_on_its_standard_input() -> None:
     files = installed()
-    launch = Launch(files, FakeRun(0, answer(stop_bugged.BUGGED_AGREE, generated.session_id())))
+    launch = Launch(files, FakeRun(exit_codes.SUCCEEDED, answer(stop_bugged.BUGGED_AGREE, generated.session_id())))
     claim = generated.text()
     bugged.review(claim, generated.session_id(), WORKSPACE, place(files, launch))
     assert claim in launch.stdin()
@@ -137,7 +138,7 @@ def test_must_hand_the_claim_to_the_reviewer_on_its_standard_input() -> None:
 
 def test_must_never_put_the_claim_on_the_command_line() -> None:
     files = installed()
-    launch = Launch(files, FakeRun(0, answer(stop_bugged.BUGGED_AGREE, generated.session_id())))
+    launch = Launch(files, FakeRun(exit_codes.SUCCEEDED, answer(stop_bugged.BUGGED_AGREE, generated.session_id())))
     claim = generated.text()
     bugged.review(claim, generated.session_id(), WORKSPACE, place(files, launch))
     assert claim not in bugged.FIELD_SEPARATOR.join(launch.arguments)
@@ -145,7 +146,7 @@ def test_must_never_put_the_claim_on_the_command_line() -> None:
 
 def test_must_fence_the_claim_in_the_prompt() -> None:
     files = installed()
-    launch = Launch(files, FakeRun(0, answer(stop_bugged.BUGGED_AGREE, generated.session_id())))
+    launch = Launch(files, FakeRun(exit_codes.SUCCEEDED, answer(stop_bugged.BUGGED_AGREE, generated.session_id())))
     claim = generated.text()
     bugged.review(claim, generated.session_id(), WORKSPACE, place(files, launch))
     assert (
@@ -171,13 +172,13 @@ def test_must_say_the_rules_file_is_missing_when_it_cannot_be_read() -> None:
 
 def test_must_launch_the_accounts_claude_with_the_reviewer_options_and_its_settings_file() -> None:
     launch, _, _, _ = reviewed(stop_bugged.BUGGED_AGREE)
-    settings = launch.arguments[-1]
+    settings = picks.last(launch.arguments)
     assert launch.arguments == [LOCAL_CLAUDE, *bugged.REVIEWER_OPTIONS, settings]
 
 
 def test_must_write_the_settings_file_in_the_scratch_folder() -> None:
     launch, _, _, _ = reviewed(stop_bugged.BUGGED_AGREE)
-    assert os.path.dirname(launch.arguments[-1]) == SCRATCH
+    assert os.path.dirname(picks.last(launch.arguments)) == SCRATCH
 
 
 def test_must_deny_the_reviewer_every_tool() -> None:
@@ -200,7 +201,7 @@ def test_must_allow_the_reviewer_nothing() -> None:
 
 def test_must_remove_the_settings_file_after_the_run() -> None:
     launch, _, _, files = reviewed(stop_bugged.BUGGED_AGREE)
-    assert not files.exists(launch.arguments[-1])
+    assert not files.exists(picks.last(launch.arguments))
 
 
 def test_must_remove_the_settings_file_when_the_launch_raises() -> None:
@@ -239,7 +240,7 @@ def test_control_an_agree_after_the_first_line_is_a_disagreement() -> None:
 
 def test_must_append_the_verdict_where_the_stop_gate_reads_it() -> None:
     files = installed()
-    launch = Launch(files, FakeRun(0, answer(stop_bugged.BUGGED_AGREE, generated.session_id())))
+    launch = Launch(files, FakeRun(exit_codes.SUCCEEDED, answer(stop_bugged.BUGGED_AGREE, generated.session_id())))
     session = generated.session_id()
     record, path = bugged.review(generated.text(), session, WORKSPACE, place(files, launch))
     assert (path, json.loads(files.read_text(path))) == (
@@ -250,7 +251,7 @@ def test_must_append_the_verdict_where_the_stop_gate_reads_it() -> None:
 
 def test_must_record_the_claims_digest() -> None:
     files = installed()
-    launch = Launch(files, FakeRun(0, answer(stop_bugged.BUGGED_AGREE, generated.session_id())))
+    launch = Launch(files, FakeRun(exit_codes.SUCCEEDED, answer(stop_bugged.BUGGED_AGREE, generated.session_id())))
     claim = generated.text()
     record, _ = bugged.review(claim, generated.session_id(), WORKSPACE, place(files, launch))
     assert record[stop_bugged.CLAIMSHA256] == stop_bugged.claim_digest([claim])
@@ -258,7 +259,7 @@ def test_must_record_the_claims_digest() -> None:
 
 def test_must_collapse_the_claims_whitespace_in_the_record() -> None:
     files = installed()
-    launch = Launch(files, FakeRun(0, answer(stop_bugged.BUGGED_AGREE, generated.session_id())))
+    launch = Launch(files, FakeRun(exit_codes.SUCCEEDED, answer(stop_bugged.BUGGED_AGREE, generated.session_id())))
     first, second = generated.lowercase_token(), generated.lowercase_token()
     claim = first + text_lines.LINE_END + generated.blank() + second + generated.blank()
     record, _ = bugged.review(claim, generated.session_id(), WORKSPACE, place(files, launch))
@@ -268,7 +269,7 @@ def test_must_collapse_the_claims_whitespace_in_the_record() -> None:
 def test_must_record_the_reviewer_the_moment_and_the_claimant() -> None:
     files = installed()
     reviewer, session = generated.session_id(), generated.session_id()
-    launch = Launch(files, FakeRun(0, answer(stop_bugged.BUGGED_AGREE, reviewer)))
+    launch = Launch(files, FakeRun(exit_codes.SUCCEEDED, answer(stop_bugged.BUGGED_AGREE, reviewer)))
     record, _ = bugged.review(generated.text(), session, WORKSPACE, place(files, launch))
     assert (record[stop_bugged.REVIEWERSESSIONID], record[stop_bugged.REVIEWEDAT], record[bugged.CLAIMANT]) == (
         reviewer,
@@ -285,7 +286,7 @@ def test_must_keep_the_reasons_to_their_limit() -> None:
 def test_must_record_the_declarations_digest_and_quote_its_text() -> None:
     declaration, text = os.path.join(DECLARATIONS, generated.file_name(session_home.JSON_SUFFIX)), generated.text()
     files = installed({declaration: text})
-    launch = Launch(files, FakeRun(0, answer(stop_bugged.BUGGED_AGREE, generated.session_id())))
+    launch = Launch(files, FakeRun(exit_codes.SUCCEEDED, answer(stop_bugged.BUGGED_AGREE, generated.session_id())))
     review = place(files, launch, declarations=AskedPath(declaration))
     record, _ = bugged.review(generated.text(), generated.session_id(), WORKSPACE, review)
     digest = hashlib.sha256(text.encode()).hexdigest()
@@ -303,7 +304,7 @@ def test_must_say_no_declaration_file_when_none_is_readable() -> None:
 def test_must_ask_for_this_sessions_declaration() -> None:
     files, session = installed(), generated.session_id()
     declarations = AskedPath(os.path.join(DECLARATIONS, generated.lowercase_token()))
-    launch = Launch(files, FakeRun(0, answer(stop_bugged.BUGGED_AGREE, generated.session_id())))
+    launch = Launch(files, FakeRun(exit_codes.SUCCEEDED, answer(stop_bugged.BUGGED_AGREE, generated.session_id())))
     bugged.review(generated.text(), session, WORKSPACE, place(files, launch, declarations=declarations))
     assert declarations.names == [session]
 
@@ -334,7 +335,7 @@ def test_must_quote_the_refusals_in_the_prompt_and_the_record() -> None:
     session = generated.session_id()
     line = refusal(session)
     files = installed({LOG: line})
-    launch = Launch(files, FakeRun(0, answer(stop_bugged.BUGGED_AGREE, generated.session_id())))
+    launch = Launch(files, FakeRun(exit_codes.SUCCEEDED, answer(stop_bugged.BUGGED_AGREE, generated.session_id())))
     record, _ = bugged.review(generated.text(), session, WORKSPACE, place(files, launch))
     assert (line in launch.stdin(), record[stop_bugged.REFUSALS]) == (True, [line])
 
@@ -394,7 +395,7 @@ def test_control_no_stored_token_adds_none() -> None:
 def test_must_hand_the_reviewer_its_environment() -> None:
     stored = generated.hex_token()
     files = installed()
-    launch = Launch(files, FakeRun(0, answer(stop_bugged.BUGGED_AGREE, generated.session_id())))
+    launch = Launch(files, FakeRun(exit_codes.SUCCEEDED, answer(stop_bugged.BUGGED_AGREE, generated.session_id())))
     review = place(files, launch, environ={env_names.USERPROFILE: PROFILE}, stored=Asked(stored))
     bugged.review(generated.text(), generated.session_id(), WORKSPACE, review)
     assert launch.env == {env_names.USERPROFILE: PROFILE, env_names.CLAUDE_CODE_OAUTH_TOKEN: stored}
@@ -419,34 +420,34 @@ def test_control_a_nonzero_exit_that_printed_an_answer_is_read() -> None:
 
 def test_must_refuse_a_reviewer_that_printed_no_json() -> None:
     stdout = generated.text()
-    assert failure(FakeRun(0, stdout)) == bugged.NO_JSON.format(stdout=stdout)
+    assert failure(FakeRun(exit_codes.SUCCEEDED, stdout)) == bugged.NO_JSON.format(stdout=stdout)
 
 
 def test_must_refuse_an_answer_marked_an_error() -> None:
     subtype, result = generated.lowercase_token(), generated.text()
     stdout = json.dumps({protocol.IS_ERROR: True, bugged.SUBTYPE: subtype, bugged.RESULT: result})
-    assert failure(FakeRun(0, stdout)) == bugged.DID_NOT_RUN.format(subtype=subtype, result=result)
+    assert failure(FakeRun(exit_codes.SUCCEEDED, stdout)) == bugged.DID_NOT_RUN.format(subtype=subtype, result=result)
 
 
 def test_must_name_the_default_subtype_and_no_result_for_a_bare_error() -> None:
     stdout = json.dumps({protocol.IS_ERROR: True})
-    message = failure(FakeRun(0, stdout))
+    message = failure(FakeRun(exit_codes.SUCCEEDED, stdout))
     assert message == bugged.DID_NOT_RUN.format(subtype=bugged.DEFAULT_SUBTYPE, result=bugged.NO_RESULT)
 
 
 def test_must_refuse_an_answer_naming_no_session() -> None:
-    assert failure(FakeRun(0, answer(generated.text()))) == bugged.NO_SESSION
+    assert failure(FakeRun(exit_codes.SUCCEEDED, answer(generated.text()))) == bugged.NO_SESSION
 
 
 def test_must_give_the_answers_result_and_session() -> None:
     files, reviewer, result = installed(), generated.session_id(), generated.text()
-    launch = Launch(files, FakeRun(0, answer(result, reviewer)))
+    launch = Launch(files, FakeRun(exit_codes.SUCCEEDED, answer(result, reviewer)))
     assert bugged.run_reviewer(generated.text(), WORKSPACE, place(files, launch)) == (result, reviewer)
 
 
 def test_must_record_no_verdict_when_the_review_did_not_run() -> None:
     files, session = installed(), generated.session_id()
-    launch = Launch(files, FakeRun(0, answer(generated.text(), is_error=True)))
+    launch = Launch(files, FakeRun(exit_codes.SUCCEEDED, answer(generated.text(), is_error=True)))
     given = generated.text()
     given_2 = place(files, launch)
     with pytest.raises(RuntimeError):
@@ -570,14 +571,14 @@ def test_must_take_the_inline_claim() -> None:
 
 def test_must_exit_1_naming_a_review_that_could_not_run() -> None:
     files, stdout = installed(), generated.text()
-    review = place(files, Launch(files, FakeRun(0, stdout)))
+    review = place(files, Launch(files, FakeRun(exit_codes.SUCCEEDED, stdout)))
     failed = bugged.FAILED.format(error=bugged.NO_JSON.format(stdout=stdout))
     assert bugged.run(generated.text(), generated.session_id(), WORKSPACE, review) == (bugged.FAILED_EXIT, [failed])
 
 
 def test_must_exit_0_on_an_agreeing_verdict() -> None:
     files, session, reviewer = installed(), generated.session_id(), generated.session_id()
-    review = place(files, Launch(files, FakeRun(0, answer(stop_bugged.BUGGED_AGREE, reviewer))))
+    review = place(files, Launch(files, FakeRun(exit_codes.SUCCEEDED, answer(stop_bugged.BUGGED_AGREE, reviewer))))
     path = stop_bugged.verdict_path(STATE, session)
     line = bugged.REVIEWED.format(verdict=stop_bugged.BUGGED_AGREE, reviewer=reviewer, path=path)
     expected = (bugged.AGREED_EXIT, [line, stop_bugged.BUGGED_AGREE])
@@ -586,7 +587,7 @@ def test_must_exit_0_on_an_agreeing_verdict() -> None:
 
 def test_must_exit_2_on_a_disagreeing_verdict() -> None:
     files, session, reviewer = installed(), generated.session_id(), generated.session_id()
-    review = place(files, Launch(files, FakeRun(0, answer(stop_bugged.BUGGED_DISAGREE, reviewer))))
+    review = place(files, Launch(files, FakeRun(exit_codes.SUCCEEDED, answer(stop_bugged.BUGGED_DISAGREE, reviewer))))
     path = stop_bugged.verdict_path(STATE, session)
     line = bugged.REVIEWED.format(verdict=stop_bugged.BUGGED_DISAGREE, reviewer=reviewer, path=path)
     expected = (bugged.DISAGREED_EXIT, [line, stop_bugged.BUGGED_DISAGREE])

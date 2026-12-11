@@ -5,6 +5,7 @@ import pytest
 from harness.shared import claude_code_protocol as protocol
 from harness.skills.hook_status import hook_status as status
 from harness.testing import generated
+from tests import picks
 from tests.skills.hook_status.hook_status_bench import (
     Record,
     assistant_text,
@@ -44,15 +45,21 @@ def scanned(*records: Record, signatures: status.Signatures | None = None) -> Re
 
 
 def test_must_count_a_cancelled_hook_that_did_not_time_out_as_a_cancel_only() -> None:
-    state = scanned(hook_cancelled(at(), generated.text(), timed_out=False))
-    assert (state[status.HOOK_CANCELS], state[status.HOOK_TIMEOUTS], state[status.LAST_EVENT]) == (1, 0, None)
+    cancels = [hook_cancelled(at(), generated.text(), timed_out=False)]
+    state = scanned(*cancels)
+    assert (state[status.HOOK_CANCELS], state[status.HOOK_TIMEOUTS], state[status.LAST_EVENT]) == (
+        len(cancels),
+        status.NO_COUNT,
+        None,
+    )
 
 
 def test_must_count_a_timed_out_hook_and_make_it_the_newest_event() -> None:
     hook, when = generated.text(), at()
-    state = scanned(hook_cancelled(when, hook, timed_out=True))
+    timeouts = [hook_cancelled(when, hook, timed_out=True)]
+    state = scanned(*timeouts)
     assert (state[status.HOOK_TIMEOUTS], state[status.LAST_EVENT], state[status.LAST_EVENT_AT]) == (
-        1,
+        len(timeouts),
         status.HOOK_TIMED_OUT.format(hook=hook),
         when,
     )
@@ -204,13 +211,13 @@ def test_must_name_a_denial_by_the_gate_whose_reason_it_carries() -> None:
 
 def test_control_a_denial_no_gate_wrote_names_no_gate() -> None:
     state = scanned(denied(at(), generated.hex_token(), generated.uppercase_token(), generated.text()))
-    assert state[status.DENIES][0][status.GATE] is None
+    assert picks.first(state[status.DENIES])[status.GATE] is None
 
 
 def test_control_a_denial_shaped_result_that_is_no_error_is_a_result() -> None:
     reason = generated.text()
     record = denied(at(), generated.hex_token(), generated.uppercase_token(), reason)
-    record[protocol.MESSAGE][protocol.CONTENT][0][protocol.IS_ERROR] = False
+    picks.first(record[protocol.MESSAGE][protocol.CONTENT])[protocol.IS_ERROR] = False
     state = scanned(record)
     assert (state[status.DENIES], state[status.LAST_EVENT]) == ([], status.TOOL_RESULT_EVENT)
 

@@ -7,14 +7,14 @@ from harness.shared import artifact_db_calls as calls
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import text_lines
 from harness.testing import generated
+from tests import picks
 from tests.artifact_results import fetched, listed, tagged, text_block, written
 
-ZERO = uuid.UUID(int=0)
-WIDTH = len(ZERO.bytes)
-FIRST, SECOND = calls.BASE58_ALPHABET[0], calls.BASE58_ALPHABET[1]
+WIDTH = len(uuid.NIL.bytes)
+FIRST, SECOND = picks.first(calls.BASE58_ALPHABET), picks.second(calls.BASE58_ALPHABET)
 
 
-def short(member: str = (calls.BASE58_ALPHABET[1:])[0]) -> str:
+def short(member: str = SECOND) -> str:
     return member + generated.lowercase_token()
 
 
@@ -40,12 +40,13 @@ def data() -> dict[str, str]:
 
 
 def test_must_spell_a_uuid_of_leading_zero_bytes_as_that_many_first_digits() -> None:
-    assert calls.short_id(str(ZERO)) == FIRST * WIDTH
+    assert calls.short_id(str(uuid.NIL)) == FIRST * WIDTH
 
 
 def test_must_spell_a_uuid_in_base58_after_its_leading_zero_bytes() -> None:
     radix = len(calls.BASE58_ALPHABET)
-    assert calls.short_id(str(uuid.UUID(int=radix))) == FIRST * (WIDTH - 1) + SECOND + FIRST
+    leading = WIDTH - len(radix.to_bytes())
+    assert calls.short_id(str(uuid.UUID(int=radix))) == FIRST * leading + SECOND + FIRST
 
 
 def test_control_a_segment_that_is_no_uuid_is_kept() -> None:
@@ -59,12 +60,12 @@ def test_must_spell_a_bare_short_id_as_its_page_url() -> None:
 
 
 def test_must_spell_a_page_url_naming_a_uuid_by_its_short_id() -> None:
-    url = protocol.ARTIFACT_PAGE_URL + str(ZERO) + calls.URL_SLASH
+    url = protocol.ARTIFACT_PAGE_URL + str(uuid.NIL) + calls.URL_SLASH
     assert calls.page_url(url) == protocol.ARTIFACT_PAGE_URL + FIRST * WIDTH
 
 
 def test_must_spell_a_bare_uuid_by_its_short_id() -> None:
-    assert calls.page_url(str(ZERO)) == protocol.ARTIFACT_PAGE_URL + FIRST * WIDTH
+    assert calls.page_url(str(uuid.NIL)) == protocol.ARTIFACT_PAGE_URL + FIRST * WIDTH
 
 
 def test_control_another_sites_url_is_kept() -> None:
@@ -108,7 +109,8 @@ def test_must_judge_a_one_op_db_write_as_that_one_write() -> None:
 def test_must_judge_a_merge_as_a_set() -> None:
     form = calls.artifact_form(protocol.DB_WRITE, write(op(calls.MERGE, collection(), short(), data())))
     assert form is not None
-    assert form[1][protocol.ACTION] == protocol.ARTIFACT_SET
+    _, shaped = form
+    assert shaped[protocol.ACTION] == protocol.ARTIFACT_SET
 
 
 def test_must_judge_a_db_write_of_several_ops_as_a_batch() -> None:
@@ -116,8 +118,9 @@ def test_must_judge_a_db_write_of_several_ops_as_a_batch() -> None:
     second = op(protocol.ARTIFACT_DELETE, collection(), short())
     form = calls.artifact_form(protocol.DB_WRITE, write(first, second))
     assert form is not None
-    actions = [entry[protocol.WRITE_OP] for entry in form[1][protocol.WRITES]]
-    assert (form[1][protocol.ACTION], actions) == (
+    _, shaped = form
+    actions = [entry[protocol.WRITE_OP] for entry in shaped[protocol.WRITES]]
+    assert (shaped[protocol.ACTION], actions) == (
         protocol.ARTIFACT_BATCH,
         [protocol.ARTIFACT_UPDATE, protocol.ARTIFACT_DELETE],
     )
@@ -135,7 +138,8 @@ def test_must_judge_a_db_str_replace_as_a_str_replace_of_its_field() -> None:
     }
     form = calls.artifact_form(protocol.DB_STR_REPLACE, tool_input)
     assert form is not None
-    judged = form[1]
+    _, shaped = form
+    judged = shaped
     assert (judged[protocol.ACTION], judged[protocol.DOC_ID], judged[protocol.ARTIFACT_FIELD]) == (
         protocol.STR_REPLACE,
         doc_id,
@@ -147,7 +151,8 @@ def test_must_judge_a_db_get_as_a_get_of_its_document() -> None:
     folder, doc_id = collection(), short()
     form = calls.artifact_form(protocol.DB_GET, {protocol.DB_SLUG: short(), protocol.DB_PATH: path(folder, doc_id)})
     assert form is not None
-    judged = form[1]
+    _, shaped = form
+    judged = shaped
     assert (judged[protocol.ACTION], judged[protocol.COLLECTION], judged[protocol.DOC_ID]) == (
         protocol.ARTIFACT_GET,
         folder,
@@ -159,7 +164,11 @@ def test_must_judge_a_db_list_as_a_list_of_its_collection() -> None:
     folder = collection()
     form = calls.artifact_form(protocol.DB_LIST, {protocol.DB_SLUG: short(), protocol.COLLECTION: folder})
     assert form is not None
-    assert (form[1][protocol.ACTION], form[1][protocol.COLLECTION]) == (protocol.ARTIFACT_LIST, folder)
+    _, shaped = form
+    assert (shaped[protocol.ACTION], shaped[protocol.COLLECTION]) == (
+        protocol.ARTIFACT_LIST,
+        folder,
+    )
 
 
 @pytest.mark.parametrize("member", list(calls.OPERATOR_WORDS))
@@ -170,7 +179,8 @@ def test_must_read_a_db_query_filter_list_with_named_operators_as_symbols(member
     tool_input = {protocol.DB_SLUG: short(), protocol.COLLECTION: collection(), protocol.ARTIFACT_WHERE: [clause]}
     form = calls.artifact_form(protocol.DB_QUERY, tool_input)
     assert form is not None
-    query = form[1][protocol.ARTIFACT_QUERY]
+    _, shaped = form
+    query = shaped[protocol.ARTIFACT_QUERY]
     assert query[protocol.ARTIFACT_WHERE] == [[field, calls.OPERATOR_WORDS[word], value]]
 
 
@@ -179,7 +189,8 @@ def test_must_read_a_db_query_filter_object_as_equalities() -> None:
     tool_input = {protocol.DB_SLUG: short(), protocol.COLLECTION: collection(), protocol.ARTIFACT_WHERE: {field: value}}
     form = calls.artifact_form(protocol.DB_QUERY, tool_input)
     assert form is not None
-    assert form[1][protocol.ARTIFACT_QUERY][protocol.ARTIFACT_WHERE] == [[field, calls.EQUALS, value]]
+    _, shaped = form
+    assert shaped[protocol.ARTIFACT_QUERY][protocol.ARTIFACT_WHERE] == [[field, calls.EQUALS, value]]
 
 
 def test_must_carry_a_db_querys_order_and_limit_into_its_query() -> None:
@@ -192,13 +203,18 @@ def test_must_carry_a_db_querys_order_and_limit_into_its_query() -> None:
     }
     form = calls.artifact_form(protocol.DB_QUERY, tool_input)
     assert form is not None
-    assert form[1][protocol.ARTIFACT_QUERY] == {protocol.ARTIFACT_ORDER_BY: order, protocol.ARTIFACT_LIMIT: limit}
+    _, shaped = form
+    assert shaped[protocol.ARTIFACT_QUERY] == {
+        protocol.ARTIFACT_ORDER_BY: order,
+        protocol.ARTIFACT_LIMIT: limit,
+    }
 
 
 def test_control_a_read_with_no_filter_carries_no_query() -> None:
     form = calls.artifact_form(protocol.DB_LIST, {protocol.DB_SLUG: short(), protocol.COLLECTION: collection()})
     assert form is not None
-    assert protocol.ARTIFACT_QUERY not in form[1]
+    _, shaped = form
+    assert protocol.ARTIFACT_QUERY not in shaped
 
 
 def entry_file(path: str) -> dict[str, str]:
@@ -226,7 +242,8 @@ def test_must_mark_publish_files_carrying_another_file_as_carrying_assets() -> N
     files = [other_file(), entry_file(generated.lowercase_token())]
     form = calls.artifact_form(protocol.PUBLISH_FILES, {protocol.DB_SLUG: short(), protocol.DB_FILES: files})
     assert form is not None
-    assert form[1][protocol.ARTIFACT_ASSET] is True
+    _, shaped = form
+    assert shaped[protocol.ARTIFACT_ASSET] is True
 
 
 def test_must_mark_publish_files_removing_a_file_as_carrying_assets() -> None:
@@ -237,7 +254,8 @@ def test_must_mark_publish_files_removing_a_file_as_carrying_assets() -> None:
     }
     form = calls.artifact_form(protocol.PUBLISH_FILES, tool_input)
     assert form is not None
-    assert form[1][protocol.ARTIFACT_ASSET] is True
+    _, shaped = form
+    assert shaped[protocol.ARTIFACT_ASSET] is True
 
 
 def test_must_judge_delete_artifact_as_a_delete_of_its_page() -> None:

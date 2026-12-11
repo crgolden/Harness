@@ -5,8 +5,9 @@ from pathlib import Path
 
 from harness.entries import declaration_cli, live_adapters
 from harness.hooks import declaration, declaration_fields, work_product_closure
-from harness.shared import claude_code_protocol, session_home
+from harness.shared import claude_code_protocol, exit_codes, session_home
 from harness.testing import generated
+from tests import picks
 
 
 def cli(path: Path, transcript: Path, *arguments: str) -> str:
@@ -24,7 +25,7 @@ def cli(path: Path, transcript: Path, *arguments: str) -> str:
         text=True,
         check=False,
     )
-    assert run.returncode == 0, run.stdout + run.stderr
+    assert run.returncode == exit_codes.SUCCEEDED, run.stdout + run.stderr
     return run.stdout.strip()
 
 
@@ -35,7 +36,7 @@ def test_must_read_an_item_the_cli_marked_done_as_done(tmp_path: Path) -> None:
     repo = generated.repo_name()
     os.makedirs(os.path.join(os.environ[session_home.WORKSPACE_VARIABLE], repo, session_home.DOT_GIT))
     cli(path, transcript, declaration.DECLARE)
-    item_id = cli(path, transcript, declaration_fields.ADD, repo, generated.text()).split()[1]
+    item_id = picks.second(cli(path, transcript, declaration_fields.ADD, repo, generated.text()).split())
     cli(path, transcript, declaration.DONE_COMMAND, item_id)
     data = work_product_closure.read_declaration(str(path), closure=live_adapters.live())
     assert data is not None

@@ -179,8 +179,9 @@ def test_a_verdict_naming_no_reviewer_refuses() -> None:
 
 
 def test_a_reviewer_transcript_problem_refuses_with_its_reason() -> None:
-    found = judge([entry()], reviewer=[user_row(prompt()), assistant_row(tool=True), assistant_row(agreeing())])
-    assert found == stop_bugged.USED_TOOLS.format(count=1)
+    tool_rows = [assistant_row(tool=True)]
+    found = judge([entry()], reviewer=[user_row(prompt()), *tool_rows, assistant_row(agreeing())])
+    assert found == stop_bugged.USED_TOOLS.format(count=len(tool_rows))
 
 
 def test_a_verdict_older_than_the_operators_newest_message_refuses() -> None:
@@ -214,8 +215,9 @@ def test_reviewer_prompt_carrying_another_claim_refuses() -> None:
 
 
 def test_reviewer_that_used_a_tool_refuses() -> None:
-    rows = [user_row(prompt()), assistant_row(tool=True), assistant_row(agreeing())]
-    assert review(rows) == stop_bugged.USED_TOOLS.format(count=1)
+    tool_rows = [assistant_row(tool=True)]
+    rows = [user_row(prompt()), *tool_rows, assistant_row(agreeing())]
+    assert review(rows) == stop_bugged.USED_TOOLS.format(count=len(tool_rows))
 
 
 def test_reviewer_that_ends_in_disagree_refuses() -> None:

@@ -5,6 +5,7 @@ from harness.hooks import declaration_fields, landing_claims, parking_lot_fields
 from harness.hooks import work_product_closure as closure
 from harness.shared import safe_names, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 from tests.hooks.closure_bench import Bench, folder, relative
 
@@ -38,7 +39,7 @@ def test_must_read_a_line_naming_the_peers_full_id_as_naming_it() -> None:
 
 def test_control_a_line_naming_a_shorter_prefix_names_no_peer() -> None:
     peer = generated.session_id()
-    assert closure.line_names_peer(spoken(peer[: safe_names.SHORT_ID_LENGTH - 1]), peer) is False
+    assert closure.line_names_peer(spoken(peer[: generated.positive_below(safe_names.SHORT_ID_LENGTH)]), peer) is False
 
 
 def entry(item: str, peer: str, done: object = False, key: str | None = None) -> closure.Record:
@@ -185,7 +186,7 @@ def test_must_hold_a_link_to_a_done_item_whose_repo_holds_an_uncommitted_edit() 
     repo, words = generated.repo_name(), generated.text() + generated.blank() + generated.text()
     data = linked(words, repo_item(spoken(words), True), repo)
     held = closure.after_held_standing(data, [(repo, folder(), relative())])
-    assert held == {data[declaration_fields.STANDING][0][declaration_fields.ITEM]}
+    assert held == {picks.first(data[declaration_fields.STANDING])[declaration_fields.ITEM]}
 
 
 def test_control_an_uncommitted_edit_in_another_repo_holds_no_link() -> None:
@@ -211,7 +212,7 @@ def test_control_a_link_of_fewer_than_four_words_names_no_item() -> None:
 def test_control_a_done_standing_item_is_never_held() -> None:
     repo, words = generated.repo_name(), generated.text() + generated.blank() + generated.text()
     data = linked(words, repo_item(spoken(words), True), repo)
-    data[declaration_fields.STANDING][0][declaration_fields.DONE] = True
+    picks.first(data[declaration_fields.STANDING])[declaration_fields.DONE] = True
     assert closure.after_held_standing(data, [(repo, folder(), relative())]) == set()
 
 
@@ -328,8 +329,8 @@ def test_must_tell_an_operator_item_an_after_link_holds_to_name_the_operator() -
 
 def test_must_write_the_hand_off_line_naming_the_peer() -> None:
     item, peer, payload = generated.text(), generated.session_id(), generated.text()
-    line = closure.HANDOFF_LINE.format(token=stop_tokens.HANDOFF_TOKENS[0], payload=payload)
-    token = stop_tokens.HANDOFF_TOKENS[0] + closure.TOKEN_END
+    line = closure.HANDOFF_LINE.format(token=picks.first(stop_tokens.HANDOFF_TOKENS), payload=payload)
+    token = picks.first(stop_tokens.HANDOFF_TOKENS) + closure.TOKEN_END
     expected = (
         closure.STANDING_UNNAMED_REASON.format(token=token, items=item, peers=peer)
         + text_lines.LINE_END
@@ -366,11 +367,11 @@ def test_must_read_the_first_hand_off_line_of_a_stop() -> None:
     text = text_lines.LINE_END.join(
         (
             generated.text(),
-            tokens[-1] + closure.TOKEN_END + generated.blank() + first,
-            tokens[0] + closure.TOKEN_END + generated.blank() + second,
+            picks.last(tokens) + closure.TOKEN_END + generated.blank() + first,
+            picks.first(tokens) + closure.TOKEN_END + generated.blank() + second,
         )
     )
-    assert closure.handoff_line(text) == closure.HANDOFF_LINE.format(token=tokens[-1], payload=first)
+    assert closure.handoff_line(text) == closure.HANDOFF_LINE.format(token=picks.last(tokens), payload=first)
 
 
 def test_control_a_stop_with_no_hand_off_line_has_none() -> None:
@@ -379,12 +380,12 @@ def test_control_a_stop_with_no_hand_off_line_has_none() -> None:
 
 def test_must_read_an_item_whose_every_named_file_was_edited_after_it_appeared_as_made_work() -> None:
     path, since = relative(), float(generated.number())
-    assert closure.made_work_item(spoken(path), {path: since + 1}, since) is True
+    assert closure.made_work_item(spoken(path), {path: since + generated.number()}, since) is True
 
 
 def test_control_an_edit_before_the_item_appeared_makes_no_work() -> None:
     path, since = relative(), float(generated.number())
-    assert closure.made_work_item(spoken(path), {path: since - 1}, since) is False
+    assert closure.made_work_item(spoken(path), {path: float(generated.natural_below(int(since)))}, since) is False
 
 
 def test_control_an_item_of_unknown_age_is_never_made_work() -> None:
@@ -393,4 +394,7 @@ def test_control_an_item_of_unknown_age_is_never_made_work() -> None:
 
 
 def test_control_an_item_naming_no_file_is_never_made_work() -> None:
-    assert closure.made_work_item(generated.text(), {relative(): float(generated.number())}, float(0)) is False
+    assert (
+        closure.made_work_item(generated.text(), {relative(): float(generated.number())}, float(generated.number()))
+        is False
+    )

@@ -149,7 +149,9 @@ def test_control_a_stop_not_ended_does_not_end_the_turn() -> None:
 
 def test_control_a_refusal_asked_to_end_still_continues_as_stop_hook_feedback() -> None:
     reason = stop_tokens.STOP_HOOK_MARK + SPACE + line(word(), word())
-    parsed = written(gate.envelope(gate.block_signal(gate.REPEAT_QUESTION_TAG, 1), reason, end_turn=True))
+    parsed = written(
+        gate.envelope(gate.block_signal(gate.REPEAT_QUESTION_TAG, gate.ONE_REFUSAL), reason, end_turn=True)
+    )
     context = parsed[protocol.HOOK_SPECIFIC_OUTPUT][protocol.ADDITIONAL_CONTEXT]
     assert (gate.CONTINUE in parsed, context) == (False, gate.unearned_text(reason, None))
 

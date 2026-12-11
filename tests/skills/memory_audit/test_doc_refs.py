@@ -1,10 +1,11 @@
 import os
 from collections.abc import Iterable
 
-from harness.shared import text_lines, workspace_names
+from harness.shared import exit_codes, text_lines, workspace_names
 from harness.skills.docs_audit import prose_lint
 from harness.skills.memory_audit import doc_refs as refs
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 
 SPACE = " "
@@ -31,7 +32,7 @@ def anchor(words: str) -> str:
 
 class Tree:
     def __init__(self) -> None:
-        self.workspace = os.path.join(generated.uppercase_token(1) + COLON + os.sep, generated.lowercase_token())
+        self.workspace = os.path.join(generated.upper_letter() + COLON + os.sep, generated.lowercase_token())
         self.docs = os.path.join(self.workspace, generated.lowercase_token())
         self.repo = generated.repo_name()
         self.files = FakeFiles()
@@ -72,8 +73,11 @@ class Tree:
         check.check_doc(doc)
         return check
 
-    def links(self) -> tuple[str, str]:
-        return link(self.present), link(self.present + refs.FRAGMENT + anchor(self.heading))
+    def anchored(self) -> tuple[str]:
+        return (link(self.present + refs.FRAGMENT + anchor(self.heading)),)
+
+    def links(self) -> tuple[str, ...]:
+        return link(self.present), *self.anchored()
 
     def ticks(self) -> tuple[str]:
         return (ticked(self.nested),)
@@ -104,7 +108,7 @@ def test_must_report_a_dead_link_target() -> None:
 def test_control_a_live_link_is_counted_and_not_reported() -> None:
     tree = Tree()
     check = tree.check(link(tree.present))
-    assert (check.bad_target, check.ok_t) == ([], 1)
+    assert (check.bad_target, targets(check.resolved_targets)) == ([], [tree.present])
 
 
 def test_must_report_a_dead_anchor() -> None:
@@ -116,14 +120,19 @@ def test_must_report_a_dead_anchor() -> None:
 def test_control_an_anchor_whose_heading_carries_punctuation_resolves() -> None:
     tree, first, second = Tree(), generated.lowercase_token(), generated.lowercase_token()
     tree.write(tree.present, SUBHEADING + first + COMMA + SPACE + second + text_lines.LINE_END)
-    check = tree.check(link(tree.present + refs.FRAGMENT + first + refs.HYPHEN + second))
-    assert (check.bad_anchor, check.ok_a) == ([], 1)
+    linked = tree.present + refs.FRAGMENT + first + refs.HYPHEN + second
+    check = tree.check(link(linked))
+    assert (check.bad_anchor, targets(check.resolved_anchors)) == ([], [linked])
 
 
 def test_control_a_same_file_anchor_resolves_against_its_own_doc() -> None:
     tree, heading = Tree(), generated.text()
     check = tree.check(SUBHEADING + heading + text_lines.LINE_END + link(refs.FRAGMENT + anchor(heading)))
-    assert (check.bad_target, check.bad_anchor, check.ok_a) == ([], [], 1)
+    assert (check.bad_target, check.bad_anchor, targets(check.resolved_anchors)) == (
+        [],
+        [],
+        [refs.FRAGMENT + anchor(heading)],
+    )
 
 
 def test_must_report_the_line_of_a_dead_link() -> None:
@@ -135,7 +144,7 @@ def test_must_report_the_line_of_a_dead_link() -> None:
 def test_control_a_project_nested_path_resolves() -> None:
     tree = Tree()
     check = tree.check(ticked(tree.nested))
-    assert (check.unresolved, check.ok_p) == ([], 1)
+    assert (check.unresolved, targets(check.resolved_paths)) == ([], [tree.nested])
 
 
 def test_must_report_a_rooted_path_that_does_not_resolve() -> None:
@@ -147,61 +156,61 @@ def test_must_report_a_rooted_path_that_does_not_resolve() -> None:
 def test_control_a_path_the_sentence_says_was_removed_stays_silent() -> None:
     tree = Tree()
     gone = refs.SLASH.join((tree.repo, generated.lowercase_token(), generated.file_name(SOURCE)))
-    check = tree.check(refs.NEGATION_WORDS[0] + SPACE + ticked(gone))
-    assert (check.unresolved, check.ok_p) == ([], 1)
+    check = tree.check(picks.first(refs.NEGATION_WORDS) + SPACE + ticked(gone))
+    assert (check.unresolved, targets(check.resolved_paths)) == ([], [gone])
 
 
 def test_control_a_bare_filename_is_no_path_claim() -> None:
     check = Tree().check(ticked(generated.file_name(SOURCE)))
-    assert (check.unresolved, check.ok_p) == ([], 0)
+    assert (check.unresolved, check.resolved_paths) == ([], [])
 
 
 def test_control_a_path_rooted_at_no_workspace_folder_is_no_path_claim() -> None:
     path = refs.SLASH.join((generated.lowercase_token(), generated.file_name(SOURCE)))
     check = Tree().check(ticked(path))
-    assert (check.unresolved, check.ok_p) == ([], 0)
+    assert (check.unresolved, check.resolved_paths) == ([], [])
 
 
 def test_must_skip_a_web_link() -> None:
     address = (
-        refs.WEB_PREFIXES[1] + generated.host() + refs.SLASH + generated.file_name(workspace_names.MARKDOWN_SUFFIX)
+        picks.second(refs.WEB_PREFIXES)
+        + generated.host()
+        + refs.SLASH
+        + generated.file_name(workspace_names.MARKDOWN_SUFFIX)
     )
     check = Tree().check(link(address))
-    assert (check.bad_target, check.ok_t) == ([], 0)
+    assert (check.bad_target, check.resolved_targets) == ([], [])
 
 
 def test_must_skip_a_mailto_link() -> None:
-    check = Tree().check(link(refs.WEB_PREFIXES[-1] + generated.lowercase_token() + "@" + generated.host()))
-    assert (check.bad_target, check.ok_t) == ([], 0)
+    check = Tree().check(link(picks.last(refs.WEB_PREFIXES) + generated.lowercase_token() + "@" + generated.host()))
+    assert (check.bad_target, check.resolved_targets) == ([], [])
 
 
 def test_must_not_check_the_anchor_of_a_link_to_a_file_that_is_not_markdown() -> None:
     tree, name = Tree(), generated.file_name(TEXT_FILE)
     tree.write(name, generated.text())
     check = tree.check(link(name + refs.FRAGMENT + generated.lowercase_token()))
-    assert (check.bad_anchor, check.ok_t, check.ok_a) == ([], 1, 0)
+    assert (check.bad_anchor, targets(check.resolved_targets), check.resolved_anchors) == ([], [name], [])
 
 
 def test_must_skip_a_backticked_path_that_reads_as_a_web_address() -> None:
     tree = Tree()
-    rooted = refs.UNPATH_PREFIXES[0] + generated.lowercase_token()
+    rooted = picks.first(refs.UNPATH_PREFIXES) + generated.lowercase_token()
     tree.files.make_dirs(os.path.join(tree.workspace, rooted))
     check = tree.check(ticked(refs.SLASH.join((rooted, generated.file_name(SOURCE)))))
-    assert (check.unresolved, check.ok_p) == ([], 0)
+    assert (check.unresolved, check.resolved_paths) == ([], [])
 
 
-def repo_guide(tree: Tree, folder: str, guides: str | None) -> list[refs.Ref]:
+def repo_guide(tree: Tree, folder: str, guides: str | None) -> tuple[str, list[str]]:
     other, name = generated.lowercase_token(), generated.file_name(SOURCE)
+    claimed = refs.SLASH.join((other, name))
     tree.files.make_dirs(os.path.join(tree.workspace, other))
     tree.files.write_text(os.path.join(tree.workspace, tree.repo, other, name), generated.text())
-    guide = tree.write(
-        tree.repo + workspace_names.MARKDOWN_SUFFIX,
-        ticked(refs.SLASH.join((other, name))) + text_lines.LINE_END,
-        folder,
-    )
+    guide = tree.write(tree.repo + workspace_names.MARKDOWN_SUFFIX, ticked(claimed) + text_lines.LINE_END, folder)
     check = refs.RefCheck(tree.workspace, tree.files, guides)
     check.check_doc(guide)
-    return check.unresolved
+    return claimed, targets(check.unresolved)
 
 
 def guides_of(tree: Tree, folder: str) -> str:
@@ -210,16 +219,19 @@ def guides_of(tree: Tree, folder: str) -> str:
 
 def test_must_resolve_a_repo_guides_path_relative_to_its_repo() -> None:
     tree, folder = Tree(), generated.uppercase_token()
-    assert repo_guide(tree, folder, guides_of(tree, folder)) == []
+    _, unresolved = repo_guide(tree, folder, guides_of(tree, folder))
+    assert unresolved == []
 
 
 def test_control_must_leave_the_same_path_unresolved_outside_the_configured_guide_folder() -> None:
     tree = Tree()
-    assert len(repo_guide(tree, generated.uppercase_token(), guides_of(tree, generated.uppercase_token()))) == 1
+    claimed, unresolved = repo_guide(tree, generated.uppercase_token(), guides_of(tree, generated.uppercase_token()))
+    assert unresolved == [claimed]
 
 
 def test_control_must_leave_the_same_path_unresolved_with_no_guide_folder_configured() -> None:
-    assert len(repo_guide(Tree(), generated.uppercase_token(), None)) == 1
+    claimed, unresolved = repo_guide(Tree(), generated.uppercase_token(), None)
+    assert unresolved == [claimed]
 
 
 def test_must_resolve_a_path_inside_the_documented_repo_and_its_nesting() -> None:
@@ -235,7 +247,7 @@ def test_must_resolve_a_path_inside_the_documented_repo_and_its_nesting() -> Non
 
 def test_must_resolve_a_rooted_extra_path_in_every_repo() -> None:
     workspace, repo = generated.lowercase_token(), generated.repo_name()
-    path = refs.SLASH.join((sorted(refs.ROOTED_EXTRA)[0], generated.file_name(SOURCE)))
+    path = refs.SLASH.join((picks.first(sorted(refs.ROOTED_EXTRA)), generated.file_name(SOURCE)))
     expected = [os.path.join(workspace, path), os.path.join(workspace, repo, path)]
     assert refs.resolve(path, workspace, None, {repo}) == expected
 
@@ -293,23 +305,24 @@ def test_must_take_only_visible_folders_as_repo_roots() -> None:
 
 
 def test_must_read_absence_in_a_text_with_no_sentence_break_before_the_path() -> None:
-    text = refs.NEGATION_WORDS[0] + SPACE + ticked(generated.file_name(SOURCE))
+    text = picks.first(refs.NEGATION_WORDS) + SPACE + ticked(generated.file_name(SOURCE))
     assert refs.describes_absence(text, text.index(TICK)) is True
 
 
 def test_control_must_not_read_absence_into_a_sentence_without_a_negation() -> None:
-    text = refs.NEGATION_WORDS[0] + refs.SENTENCE_END + SPACE + ticked(generated.file_name(SOURCE))
+    text = picks.first(refs.NEGATION_WORDS) + refs.SENTENCE_END + SPACE + ticked(generated.file_name(SOURCE))
     assert refs.describes_absence(text, text.index(TICK)) is False
 
 
 def test_control_must_not_read_a_negation_beyond_the_absence_window() -> None:
-    text = refs.NEGATION_WORDS[0] + SPACE * refs.ABSENCE_WINDOW + ticked(generated.file_name(SOURCE))
+    text = picks.first(refs.NEGATION_WORDS) + SPACE * refs.ABSENCE_WINDOW + ticked(generated.file_name(SOURCE))
     assert refs.describes_absence(text, text.index(TICK)) is False
 
 
 def test_must_read_a_negation_inside_the_absence_window() -> None:
-    gap = SPACE * (refs.ABSENCE_WINDOW - len(refs.NEGATION_WORDS[0]) - 1)
-    text = SPACE + refs.NEGATION_WORDS[0] + gap + ticked(generated.file_name(SOURCE))
+    lead, negation = SPACE, picks.first(refs.NEGATION_WORDS)
+    gap = SPACE * (refs.ABSENCE_WINDOW - len(negation) - len(lead))
+    text = lead + negation + gap + ticked(generated.file_name(SOURCE))
     assert refs.describes_absence(text, text.index(TICK)) is True
 
 
@@ -331,29 +344,32 @@ def test_must_strip_markup_from_a_slug() -> None:
 def test_control_exit_0_over_a_tree_with_no_definitive_break() -> None:
     tree = Tree()
     tree.write(generated.file_name(workspace_names.MARKDOWN_SUFFIX), tree.clean())
+    broken: list[refs.Ref] = []
     expected = [
         text_lines.LINE_END.join(
             (
                 refs.DOCS_SCANNED.format(count=len(tree.written)),
-                refs.RESOLVED.format(targets=len(tree.links()), anchors=1, paths=len(tree.ticks())),
+                refs.RESOLVED.format(targets=len(tree.links()), anchors=len(tree.anchored()), paths=len(tree.ticks())),
             )
         ),
-        refs.TARGETS_HEADING.format(count=0),
-        refs.ANCHORS_HEADING.format(count=0),
-        refs.PATHS_HEADING.format(count=0),
+        refs.TARGETS_HEADING.format(count=len(broken)),
+        refs.ANCHORS_HEADING.format(count=len(broken)),
+        refs.PATHS_HEADING.format(count=len(broken)),
         text_lines.LINE_END.join(refs.CANNOT_SEE),
     ]
-    assert tree.run() == (0, expected)
+    assert tree.run() == (exit_codes.SUCCEEDED, expected)
 
 
 def test_must_exit_1_naming_a_broken_link_target() -> None:
     tree, absent = Tree(), generated.file_name(workspace_names.MARKDOWN_SUFFIX)
+    probe_lines = (*tree.clean_lines(), link(absent))
     probe = tree.write(
-        generated.file_name(workspace_names.MARKDOWN_SUFFIX), tree.clean() + link(absent) + text_lines.LINE_END
+        generated.file_name(workspace_names.MARKDOWN_SUFFIX),
+        "".join(line + text_lines.LINE_END for line in probe_lines),
     )
     code, lines = tree.run()
-    row = refs.ROW.format(doc=os.path.relpath(probe, tree.workspace), line=len(tree.clean_lines()) + 1, target=absent)
-    assert (code, row in text_lines.LINE_END.join(lines).splitlines()) == (1, True)
+    row = refs.ROW.format(doc=os.path.relpath(probe, tree.workspace), line=len(probe_lines), target=absent)
+    assert (code, row in text_lines.LINE_END.join(lines).splitlines()) == (exit_codes.FAILED, True)
 
 
 def test_must_name_a_broken_anchor_on_the_document_itself_by_its_link() -> None:
@@ -364,14 +380,14 @@ def test_must_name_a_broken_anchor_on_the_document_itself_by_its_link() -> None:
 
 def test_control_a_bare_fragment_link_checks_no_anchor() -> None:
     check = Tree().check(link(refs.FRAGMENT))
-    assert (check.bad_anchor, check.ok_a) == ([], 0)
+    assert (check.bad_anchor, check.resolved_anchors) == ([], [])
 
 
 def test_control_an_unresolved_path_alone_never_fails_the_run() -> None:
     tree = Tree()
     ghost = refs.SLASH.join((tree.repo, generated.lowercase_token(), generated.file_name(SOURCE)))
     tree.write(generated.file_name(workspace_names.MARKDOWN_SUFFIX), tree.clean() + ticked(ghost) + text_lines.LINE_END)
-    assert tree.run()[0] == 0
+    assert picks.first(tree.run()) == exit_codes.SUCCEEDED
 
 
 def test_must_fail_the_control_when_a_class_resolves_nothing() -> None:
@@ -381,7 +397,7 @@ def test_must_fail_the_control_when_a_class_resolves_nothing() -> None:
         link(tree.present) + text_lines.LINE_END + ticked(tree.nested) + text_lines.LINE_END,
     )
     code, lines = tree.run()
-    assert (code, lines[-1].splitlines()[-1]) == (1, refs.CONTROL_FAILED)
+    assert (code, picks.last(picks.last(lines).splitlines())) == (exit_codes.FAILED, refs.CONTROL_FAILED)
 
 
 def test_must_check_an_extra_index_outside_the_docs_folder() -> None:
@@ -389,5 +405,6 @@ def test_must_check_an_extra_index_outside_the_docs_folder() -> None:
     tree.write(generated.file_name(workspace_names.MARKDOWN_SUFFIX), tree.clean())
     extra = os.path.join(tree.workspace, generated.file_name(workspace_names.MARKDOWN_SUFFIX))
     tree.files.write_text(extra, link(absent) + text_lines.LINE_END)
-    row = refs.ROW.format(doc=os.path.basename(extra), line=1, target=absent)
-    assert row in text_lines.LINE_END.join(tree.run(extra)[1]).splitlines()
+    row = refs.ROW.format(doc=os.path.basename(extra), line=text_lines.FIRST_LINE, target=absent)
+    _, lines = tree.run(extra)
+    assert row in text_lines.LINE_END.join(lines).splitlines()

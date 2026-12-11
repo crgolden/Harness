@@ -59,11 +59,14 @@ from harness.shared import (
 from harness.skills.parking_lot import parking_lot
 from harness.testing import generated
 from integration import checked_in
+from tests import picks
 from tests.words import folder, line, word
 
 
 @dataclasses.dataclass(frozen=True)
 class Budget:
+    first_turn: int
+    appended_turns: int
     fixture_turns: int
     allowance_bytes: int
     growth_slack_bytes: int
@@ -334,7 +337,7 @@ def transcript(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     session_state(tmp_path / claude_temp.CLAUDE / claude_temp.CLAUDE)
     path = tmp_path / claude_code_protocol.PROJECTS_FOLDER / word() / (SESSION + claude_code_protocol.TRANSCRIPT_SUFFIX)
     path.parent.mkdir(parents=True)
-    path.write_bytes((session_head() + turns(0, BUDGET.fixture_turns)).encode(text_lines.UTF8))
+    path.write_bytes((session_head() + turns(BUDGET.first_turn, BUDGET.fixture_turns)).encode(text_lines.UTF8))
     return path
 
 
@@ -353,15 +356,15 @@ def reading_frame(stack: list[traceback.FrameSummary]) -> str:
         if os.path.dirname(os.path.abspath(frame.filename)).startswith(PACKAGE_ROOT)
         and os.path.dirname(os.path.abspath(frame.filename)) != ADAPTERS
     ]
-    return READER_JOIN.join(chain[: BUDGET.reader_depth]) or frame_label(stack[-1])
+    return READER_JOIN.join(chain[: BUDGET.reader_depth]) or frame_label(picks.last(stack))
 
 
 class Meter:
     def __init__(self, target: Path) -> None:
         self.name = os.path.normcase(target.name)
         self.within = os.path.normcase(os.path.abspath(target.parent.parent))
-        self.read = 0
-        self.by_reader: dict[str, int] = {}
+        self.counts: list[int] = []
+        self.by_reader: dict[str, list[int]] = {}
         self.starts: dict[str, set[int]] = {}
 
     def wrap(self, real: Callable[..., Any]) -> Callable[..., Any]:
@@ -374,13 +377,19 @@ class Meter:
                 same = os.path.basename(opened_path) == meter.name and opened_path.startswith(meter.within)
             except TypeError:
                 same = False
-            reader = reading_frame(traceback.extract_stack()[:-1])
+            *callers, _ = traceback.extract_stack()
+            reader = reading_frame(callers)
             return Counted(handle, meter, reader) if same else handle
 
         return opened
 
+    @property
+    def read(self) -> int:
+        return sum(self.counts)
+
     def heaviest(self) -> list[tuple[str, int, list[int]]]:
-        ranked = sorted(self.by_reader.items(), key=lambda pair: -pair[1])[: BUDGET.heaviest_shown]
+        totals = {reader: sum(counts) for reader, counts in self.by_reader.items()}
+        ranked = sorted(totals.items(), key=lambda pair: -picks.second(pair))[: BUDGET.heaviest_shown]
         return [(reader, count, sorted(self.starts.get(reader, set()))) for reader, count in ranked]
 
 
@@ -392,7 +401,8 @@ class Counted:
         return getattr(self.handle, name)
 
     def counted(self, data: Any) -> Any:
-        self.add(len(data or b""))
+        if data:
+            self.add(len(data))
         return data
 
     def seek(self, *args: Any) -> Any:
@@ -401,8 +411,8 @@ class Counted:
         return landed
 
     def add(self, count: int) -> None:
-        self.meter.read += count
-        self.meter.by_reader[self.reader] = self.meter.by_reader.get(self.reader, 0) + count
+        self.meter.counts.append(count)
+        self.meter.by_reader.setdefault(self.reader, []).append(count)
 
     def read(self, *args: Any) -> Any:
         return self.counted(self.handle.read(*args))
@@ -455,7 +465,7 @@ def post_reminders(module: ModuleType) -> tuple[tuple[str, Any, Any], ...]:
 def dispatcher_runs(table: Table, event: str) -> list[tuple[str, Run]]:
     runs: list[tuple[str, Run]] = []
     for name, tools, _adapter in table(dispatcher):
-        tool = claude_code_protocol.POWERSHELL if tools is dispatcher.ALL_TOOLS or not tools else tools[0]
+        tool = claude_code_protocol.POWERSHELL if tools is dispatcher.ALL_TOOLS or not tools else picks.first(tools)
 
         def run(path: Path, name: str = name, tool: str = tool) -> Any:
             from harness.hooks import invoke_hook_dispatcher
@@ -483,7 +493,7 @@ def dispatcher_runs(table: Table, event: str) -> list[tuple[str, Run]]:
 
 
 def label(function: Callable[..., Any]) -> str:
-    return function.__module__.rpartition(plain_words.FULL_STOP)[-1] + plain_words.FULL_STOP + function.__name__
+    return picks.last(function.__module__.rpartition(plain_words.FULL_STOP)) + plain_words.FULL_STOP + function.__name__
 
 
 def prompt_run(path: Path) -> Any:
@@ -647,17 +657,20 @@ class SecondRun(NamedTuple):
     readers: list[tuple[str, int, list[int]]]
 
 
-def second_run_reads(path: Path, run: Callable[[Path], Any], index: int = BUDGET.fixture_turns) -> SecondRun:
+def second_run_reads(
+    path: Path, run: Callable[[Path], Any], index: int = BUDGET.first_turn + BUDGET.fixture_turns
+) -> SecondRun:
     fresh_modules()
     run(path)
-    appended = grow(path, index, 1)
+    appended = grow(path, index, BUDGET.appended_turns)
     meter = metered(path, run)
     return SecondRun(meter.read, appended, meter.heaviest())
 
 
 def grown_run_reads(path: Path, run: Callable[[Path], Any]) -> SecondRun:
-    grow(path, BUDGET.fixture_turns + 1, BUDGET.fixture_turns)
-    return second_run_reads(path, run, BUDGET.fixture_turns + BUDGET.fixture_turns + 1)
+    grown_from = BUDGET.first_turn + BUDGET.fixture_turns + BUDGET.appended_turns
+    grow(path, grown_from, BUDGET.fixture_turns)
+    return second_run_reads(path, run, grown_from + BUDGET.fixture_turns)
 
 
 def readers_of(transcript: Path) -> set[str]:
@@ -674,7 +687,7 @@ def readers_of(transcript: Path) -> set[str]:
 def bare_transcript(tmp_path: Path) -> Path:
     path = tmp_path / claude_code_protocol.PROJECTS_FOLDER / word() / (SESSION + claude_code_protocol.TRANSCRIPT_SUFFIX)
     path.parent.mkdir(parents=True)
-    path.write_bytes((started() + turn(0)).encode(text_lines.UTF8))
+    path.write_bytes((started() + turn(BUDGET.first_turn)).encode(text_lines.UTF8))
     return path
 
 
@@ -723,7 +736,10 @@ def test_control_a_bare_transcript_stops_at_an_early_refusal(tmp_path: Path, mon
 
 def test_control_a_reader_that_reads_the_transcript_whole_is_caught(transcript: Path) -> None:
     read, appended, readers = second_run_reads(transcript, whole)
-    assert (read > appended + BUDGET.allowance_bytes, readers[0][0].endswith(LABEL_MARK + whole.__name__)) == (
+    assert (
+        read > appended + BUDGET.allowance_bytes,
+        picks.first(picks.first(readers)).endswith(LABEL_MARK + whole.__name__),
+    ) == (
         True,
         True,
     )

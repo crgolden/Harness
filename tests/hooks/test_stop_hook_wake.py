@@ -4,6 +4,7 @@ from harness.hooks import parking_lot_fields, question_mentions, stop_tokens
 from harness.hooks import stop_check as gate
 from harness.shared import text_lines
 from harness.testing import generated
+from tests import picks
 from tests.words import SPACE, line, word
 
 
@@ -57,11 +58,11 @@ def asked_again(*shorts: str) -> str:
     return gate.said(gate.ASKS_AGAIN_PROBLEM, ids=gate.ASKED_IDS_JOIN.join(sorted(shorts)))
 
 
-def open_claim(open_claim_phrase: str = (question_mentions.OPEN_CLAIM_PHRASES)[0]) -> str:
+def open_claim(open_claim_phrase: str = picks.first(question_mentions.OPEN_CLAIM_PHRASES)) -> str:
     return open_claim_phrase
 
 
-def promise(announce_phrase: str = (gate.ANNOUNCE_PHRASES)[0]) -> str:
+def promise(announce_phrase: str = picks.first(gate.ANNOUNCE_PHRASES)) -> str:
     return announce_phrase
 
 

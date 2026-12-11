@@ -3,7 +3,7 @@ from collections.abc import Iterator
 from typing import NamedTuple
 
 from harness.hooks import reviewed_code
-from harness.shared import session_home, workspace_names
+from harness.shared import exit_codes, session_home, text_lines, workspace_names
 from harness.testing import generated
 from tests.fakes import FakeFiles, FakeRun
 from tests.words import drive
@@ -72,13 +72,13 @@ class Workspace:
 
 def test_control_a_clean_tracked_file_is_reviewed_code() -> None:
     workspace, blob = Workspace(), token()
-    runner = Runner((0, blob + "\n"), (0, blob))
+    runner = Runner((exit_codes.SUCCEEDED, blob + text_lines.LINE_END), (exit_codes.SUCCEEDED, blob))
     assert reviewed_code.tracked_unmodified(workspace.repo, workspace.script, run=runner)
 
 
 def test_must_read_head_never_the_index_in_the_checkout_with_fsmonitor_off() -> None:
     workspace, blob = Workspace(), token()
-    runner = Runner((0, blob), (0, blob))
+    runner = Runner((exit_codes.SUCCEEDED, blob), (exit_codes.SUCCEEDED, blob))
     reviewed_code.tracked_unmodified(workspace.repo, workspace.script, run=runner)
     assert runner.calls == [
         reviewed_code.git_in(
@@ -96,20 +96,20 @@ def test_must_read_head_never_the_index_in_the_checkout_with_fsmonitor_off() -> 
 
 def test_must_make_a_file_head_does_not_hold_the_sessions_own_without_hashing_it() -> None:
     workspace = Workspace()
-    runner = Runner((1, token()))
+    runner = Runner((exit_codes.FAILED, token()))
     assert not reviewed_code.tracked_unmodified(workspace.repo, workspace.script, run=runner)
     assert runner.commands() == [reviewed_code.REV_PARSE]
 
 
 def test_must_make_a_modified_file_the_sessions_own() -> None:
     workspace = Workspace()
-    runner = Runner((0, token()), (0, token()))
+    runner = Runner((exit_codes.SUCCEEDED, token()), (exit_codes.SUCCEEDED, token()))
     assert not reviewed_code.tracked_unmodified(workspace.repo, workspace.script, run=runner)
 
 
 def test_must_make_a_file_that_cannot_be_hashed_the_sessions_own() -> None:
     workspace, blob = Workspace(), token()
-    runner = Runner((0, blob), (generated.number(), blob))
+    runner = Runner((exit_codes.SUCCEEDED, blob), (generated.number(), blob))
     assert not reviewed_code.tracked_unmodified(workspace.repo, workspace.script, run=runner)
 
 
@@ -120,7 +120,12 @@ def test_must_make_a_file_the_sessions_own_when_git_cannot_start() -> None:
 
 def test_must_ask_git_again_on_a_second_check() -> None:
     workspace, blob = Workspace(), token()
-    answers = ((0, blob), (0, blob), (0, blob), (0, token()))
+    answers = (
+        (exit_codes.SUCCEEDED, blob),
+        (exit_codes.SUCCEEDED, blob),
+        (exit_codes.SUCCEEDED, blob),
+        (exit_codes.SUCCEEDED, token()),
+    )
     runner = Runner(*answers)
     first = reviewed_code.tracked_unmodified(workspace.repo, workspace.script, run=runner)
     second = reviewed_code.tracked_unmodified(workspace.repo, workspace.script, run=runner)
@@ -205,23 +210,27 @@ def test_must_make_a_script_under_no_checkout_the_sessions_own_without_asking_gi
 def test_control_a_committed_unchanged_script_in_a_worktree_is_reviewed() -> None:
     workspace, blob = Workspace(), token()
     script = workspace.worktree().script
-    assert reviewed_code.reviewed(script, workspace.root, workspace.files, Runner((0, blob), (0, blob)))
+    assert reviewed_code.reviewed(
+        script, workspace.root, workspace.files, Runner((exit_codes.SUCCEEDED, blob), (exit_codes.SUCCEEDED, blob))
+    )
 
 
 def test_must_hold_a_committed_file_tracked_however_it_changed_since() -> None:
-    workspace, runner = Workspace(), Runner((0, token()))
+    workspace, runner = Workspace(), Runner((exit_codes.SUCCEEDED, token()))
     assert reviewed_code.tracked(workspace.script, workspace.root, workspace.files, runner)
     assert runner.commands() == [reviewed_code.REV_PARSE]
 
 
 def test_must_hold_a_file_head_lacks_untracked() -> None:
     workspace = Workspace()
-    assert not reviewed_code.tracked(workspace.script, workspace.root, workspace.files, Runner((1, token())))
+    assert not reviewed_code.tracked(
+        workspace.script, workspace.root, workspace.files, Runner((exit_codes.FAILED, token()))
+    )
 
 
 def test_must_read_a_files_text_at_head() -> None:
     workspace, text = Workspace(), generated.text()
-    runner = Runner((0, text))
+    runner = Runner((exit_codes.SUCCEEDED, text))
     assert reviewed_code.committed_text(workspace.script, workspace.root, workspace.files, runner) == text
     assert runner.calls == [
         reviewed_code.git_in(workspace.repo, reviewed_code.SHOW, reviewed_code.HEAD_PREFIX + workspace.inside())

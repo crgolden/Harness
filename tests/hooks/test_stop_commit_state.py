@@ -25,7 +25,8 @@ def owed_repos(count: int) -> dict[str, list[str]]:
 
 
 def state(reason: str) -> str:
-    return reason.split(text_lines.LINE_END, 1)[1]
+    _, _, body = reason.partition(text_lines.LINE_END)
+    return body
 
 
 def owed_line(repo: str, tag: str, *paths: str) -> str:
@@ -81,13 +82,14 @@ def test_must_show_nothing_for_no_state() -> None:
 
 
 def test_must_count_the_lines_past_those_shown() -> None:
-    owed = owed_repos(gate.COMMIT_STATE_SHOWN + 1)
-    assert gate.said(gate.MORE_LINES, count=1) in gate.commit_state_reason(owed, {}, [])
+    past = generated.count()
+    owed = owed_repos(gate.COMMIT_STATE_SHOWN + past)
+    assert gate.said(gate.MORE_LINES, count=past) in gate.commit_state_reason(owed, {}, [])
 
 
 def test_control_no_count_while_every_line_is_shown() -> None:
     owed = owed_repos(gate.COMMIT_STATE_SHOWN)
-    assert gate.said(gate.MORE_LINES, count=1) not in gate.commit_state_reason(owed, {}, [])
+    assert gate.said(gate.MORE_LINES, count=generated.count()) not in gate.commit_state_reason(owed, {}, [])
 
 
 def test_must_take_a_parked_messages_first_line_under_its_cards_repo() -> None:

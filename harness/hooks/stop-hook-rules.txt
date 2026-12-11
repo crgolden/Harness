@@ -291,6 +291,12 @@ would end the turn the answer owes a continuation of. A stop that only answers i
 work left the turn continues past it, and with nothing workable the honest token goes on the next reply. Your answer
 reached the operator before the gate ran, so never write it again.
 
+When the operator's newest message asks how many, the answer is one integer measured from the records. A reply
+holding a range or an estimate ("3 to 5", "between two and four", "about 40", "~12") in its first or last sentence,
+or in a sentence naming what was counted, is refused where its stop would otherwise end the turn
+(`block:ranged-count`): measure the count, or say it is
+unmeasured and name what would measure it. A range inside code, a quote or a `file:line` is no answer.
+
 While your work-product declaration has an open item, a `NEEDED:` or question earns the stop only when it names
 that item (four consecutive words of it, or the whole item when shorter). A pending peer, gate or operator answer
 is not a reason to stop working on your own items, and an order you chose yourself is not a dependency.

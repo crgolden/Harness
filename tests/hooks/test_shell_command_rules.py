@@ -4,6 +4,7 @@ from harness.hooks import shell_command_rules as rules
 from harness.hooks import user_settings
 from harness.shared import claude_code_protocol, git_args, python_args, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.hooks.shell_bench import Bench, option, prefix_of, single_quoted
 from tests.words import folder, line, quoted, word
 
@@ -79,12 +80,12 @@ def test_control_quoted_option_values_before_no_git_write_end_in_linear_time() -
     options = line(
         SPACE + rules.DIRECTORY_OPTION, quoted(word()), git_args.CONFIG_OPTION, word(), option() + "=" + quoted(word())
     )
-    unterminated = line(SPACE + rules.DIRECTORY_OPTION, '"' + word(), rules.READONLY_SUBCOMMANDS[0])
+    unterminated = line(SPACE + rules.DIRECTORY_OPTION, '"' + word(), picks.first(rules.READONLY_SUBCOMMANDS))
     assert rules.GIT_WRITE_PATTERN.search(git_args.GIT + options * generated.number() + unterminated) is None
 
 
 def test_control_a_git_log_searching_for_the_word_commit_is_approved_read_only() -> None:
-    command = line(git_args.GIT, rules.READONLY_SUBCOMMANDS[1], option() + "=" + rules.COMMIT)
+    command = line(git_args.GIT, picks.second(rules.READONLY_SUBCOMMANDS), option() + "=" + rules.COMMIT)
     assert Bench().decide(command) == (rules.ALLOW, rules.GIT_READONLY_REASON, rules.PASSED)
 
 
@@ -94,7 +95,8 @@ def test_must_refuse_a_command_naming_the_stop_gate_state_in_any_case() -> None:
 
 
 def test_control_a_folder_sharing_only_a_word_with_the_stop_gate_state_is_not_refused() -> None:
-    assert Bench().decide(line(word(), folder(word(), rules.STOP_GATE_STATE[:-1]))) == handed_back()
+    kept = rules.STOP_GATE_STATE.removesuffix(picks.last(rules.STOP_GATE_STATE))
+    assert Bench().decide(line(word(), folder(word(), kept))) == handed_back()
 
 
 def test_must_refuse_a_command_naming_the_transcript_index_in_any_case() -> None:
@@ -103,7 +105,8 @@ def test_must_refuse_a_command_naming_the_transcript_index_in_any_case() -> None
 
 
 def test_control_a_folder_sharing_only_a_word_with_the_transcript_index_is_not_refused() -> None:
-    assert Bench().decide(line(word(), folder(word(), rules.TRANSCRIPT_INDEX[:-1]))) == handed_back()
+    kept = rules.TRANSCRIPT_INDEX.removesuffix(picks.last(rules.TRANSCRIPT_INDEX))
+    assert Bench().decide(line(word(), folder(word(), kept))) == handed_back()
 
 
 def test_must_refuse_a_cd_chained_with_and() -> None:
@@ -122,17 +125,17 @@ def test_control_a_standalone_set_location_is_approved_by_its_prefix() -> None:
 
 
 def test_must_refuse_a_push_location() -> None:
-    command = line(rules.LOCATION_PUSHES[0], folder(word()))
+    command = line(picks.first(rules.LOCATION_PUSHES), folder(word()))
     assert Bench().decide(command) == refused(rules.PUSHD_REASON)
 
 
 def test_must_refuse_a_popd_alias() -> None:
-    assert Bench().decide(rules.LOCATION_PUSHES[-1]) == refused(rules.PUSHD_REASON)
+    assert Bench().decide(picks.last(rules.LOCATION_PUSHES)) == refused(rules.PUSHD_REASON)
 
 
 def test_must_refuse_a_semicolon_after_an_allowed_prefix() -> None:
     bench = Bench(prefixes=[prefix_of(word())])
-    command = line(bench.prefixes[0].strip(), word() + SEMICOLON, word())
+    command = line(picks.first(bench.prefixes).strip(), word() + SEMICOLON, word())
     assert bench.decide(command) == refused(rules.SHELL_OPERATOR_REASON)
 
 
@@ -210,13 +213,17 @@ def test_control_a_stream_merged_into_output_is_no_redirect() -> None:
 
 def test_must_refuse_a_doubled_backslash() -> None:
     command = line(
-        git_args.GIT, rules.READONLY_SUBCOMMANDS[1], option() + "=" + quoted(word() + DOUBLED_BACKSLASH + word())
+        git_args.GIT,
+        picks.second(rules.READONLY_SUBCOMMANDS),
+        option() + "=" + quoted(word() + DOUBLED_BACKSLASH + word()),
     )
     assert Bench().decide(command) == refused(rules.DOUBLED_BACKSLASH_REASON)
 
 
 def test_control_the_same_command_with_one_backslash_is_approved_read_only() -> None:
-    command = line(git_args.GIT, rules.READONLY_SUBCOMMANDS[1], option() + "=" + quoted(word() + BACKSLASH + word()))
+    command = line(
+        git_args.GIT, picks.second(rules.READONLY_SUBCOMMANDS), option() + "=" + quoted(word() + BACKSLASH + word())
+    )
     assert Bench().decide(command) == (rules.ALLOW, rules.GIT_READONLY_REASON, rules.PASSED)
 
 
@@ -251,7 +258,7 @@ def test_must_refuse_python_inline_code() -> None:
 
 
 def test_must_refuse_node_inline_code() -> None:
-    command = line(rules.NODE, rules.NODE_EVAL_FLAGS[0], quoted(word()))
+    command = line(rules.NODE, picks.first(rules.NODE_EVAL_FLAGS), quoted(word()))
     assert Bench().decide(command) == refused(rules.INLINE_CODE_REASON)
 
 
@@ -266,23 +273,29 @@ def test_must_read_a_flag_cluster_before_c_as_inline_code() -> None:
 
 
 def test_must_read_a_cluster_ending_in_c_as_inline_code() -> None:
-    assert rules.runs_inline_code(line(rules.PYTHON, "-" + word() + python_args.INLINE_OPTION[1:], word()))
+    assert rules.runs_inline_code(
+        line(rules.PYTHON, python_args.SHORT_OPTION_MARK + word() + python_args.INLINE_LETTER, word())
+    )
 
 
 def test_must_skip_the_value_of_a_warning_option_before_reading_c() -> None:
-    command = line(rules.PYTHON, rules.PYTHON_OPTIONS_WITH_VALUE[0], word(), python_args.INLINE_OPTION, word())
+    command = line(
+        rules.PYTHON, picks.first(rules.PYTHON_OPTIONS_WITH_VALUE), word(), python_args.INLINE_OPTION, word()
+    )
     assert rules.runs_inline_code(command)
 
 
 def test_must_skip_a_quoted_option_value_before_reading_c() -> None:
     value = quoted(line(word(), word()))
-    command = line(rules.PYTHON, rules.PYTHON_OPTIONS_WITH_VALUE[0], value, python_args.INLINE_OPTION, word())
+    command = line(rules.PYTHON, picks.first(rules.PYTHON_OPTIONS_WITH_VALUE), value, python_args.INLINE_OPTION, word())
     assert rules.runs_inline_code(command)
 
 
 def test_must_skip_an_option_value_shaped_like_a_script_before_reading_c() -> None:
     script = generated.file_name(rules.EXE)
-    command = line(rules.PYTHON, rules.PYTHON_OPTIONS_WITH_VALUE[1], script, python_args.INLINE_OPTION, word())
+    command = line(
+        rules.PYTHON, picks.second(rules.PYTHON_OPTIONS_WITH_VALUE), script, python_args.INLINE_OPTION, word()
+    )
     assert rules.runs_inline_code(command)
 
 
@@ -338,7 +351,7 @@ def test_control_c_after_a_module_is_the_modules_argument() -> None:
 
 
 def test_control_a_glued_warning_value_holding_c_is_no_inline_flag() -> None:
-    glued = rules.PYTHON_OPTIONS_WITH_VALUE[0] + word() + python_args.INLINE_OPTION[1:]
+    glued = picks.first(rules.PYTHON_OPTIONS_WITH_VALUE) + word() + python_args.INLINE_LETTER
     assert not rules.runs_inline_code(line(rules.PYTHON, glued, quoted(folder(word()))))
 
 
@@ -353,23 +366,27 @@ def test_must_read_node_eval_with_its_value_glued_as_inline_code(node_eval_long_
 
 
 def test_must_read_a_node_cluster_holding_p_as_inline_code() -> None:
-    assert rules.runs_inline_code(line(rules.NODE, rules.NODE_EVAL_FLAGS[1] + rules.NODE_EVAL_FLAGS[0][1:], word()))
+    assert rules.runs_inline_code(
+        line(rules.NODE, picks.second(rules.NODE_EVAL_FLAGS) + picks.first(rules.NODE_EVAL_LETTERS), word())
+    )
 
 
 def test_must_read_node_eval_after_another_options_value_as_inline_code() -> None:
     command = line(
-        rules.NODE, "-" + generated.uppercase_token(1), generated.file_name(rules.EXE), rules.NODE_EVAL_FLAGS[0]
+        rules.NODE, "-" + generated.upper_letter(), generated.file_name(rules.EXE), picks.first(rules.NODE_EVAL_FLAGS)
     )
     assert rules.runs_inline_code(command)
 
 
 def test_must_read_node_eval_after_its_script_as_inline_code_to_fail_safe() -> None:
-    command = line(rules.NODE, quoted(folder(generated.file_name(rules.EXE))), rules.NODE_EVAL_FLAGS[0])
+    command = line(rules.NODE, quoted(folder(generated.file_name(rules.EXE))), picks.first(rules.NODE_EVAL_FLAGS))
     assert rules.runs_inline_code(command)
 
 
 def test_control_node_arguments_after_a_bare_double_dash_are_no_flags() -> None:
-    assert not rules.runs_inline_code(line(rules.NODE, rules.END_OF_OPTIONS, rules.NODE_EVAL_FLAGS[0], word()))
+    assert not rules.runs_inline_code(
+        line(rules.NODE, rules.END_OF_OPTIONS, picks.first(rules.NODE_EVAL_FLAGS), word())
+    )
 
 
 def test_control_node_running_a_script_is_no_inline_code() -> None:
@@ -404,34 +421,45 @@ def test_control_a_redirect_sign_inside_a_double_quoted_argument_is_approved() -
 
 
 def test_must_approve_a_read_only_git_command() -> None:
-    command = line(git_args.GIT, rules.READONLY_SUBCOMMANDS[0], option())
+    command = line(git_args.GIT, picks.first(rules.READONLY_SUBCOMMANDS), option())
     assert Bench().decide(command) == (rules.ALLOW, rules.GIT_READONLY_REASON, rules.PASSED)
 
 
 def test_must_approve_the_last_read_only_subcommand_in_a_quoted_directory() -> None:
-    command = line(git_args.GIT, rules.DIRECTORY_OPTION, quoted(folder(word())), rules.READONLY_SUBCOMMANDS[-1])
+    command = line(git_args.GIT, rules.DIRECTORY_OPTION, quoted(folder(word())), picks.last(rules.READONLY_SUBCOMMANDS))
     assert Bench().decide(command) == (rules.ALLOW, rules.GIT_READONLY_REASON, rules.PASSED)
 
 
 def test_control_a_read_only_git_command_in_capitals_is_handed_back() -> None:
-    command = line(git_args.GIT.upper(), rules.READONLY_SUBCOMMANDS[0].upper())
+    command = line(git_args.GIT.upper(), picks.first(rules.READONLY_SUBCOMMANDS).upper())
     assert Bench().decide(command) == handed_back()
 
 
 def test_control_a_config_override_before_a_read_is_handed_back() -> None:
-    command = line(git_args.GIT, rules.DANGEROUS_GIT_FLAGS[0], word() + "=" + word(), rules.READONLY_SUBCOMMANDS[1])
+    command = line(
+        git_args.GIT,
+        picks.first(rules.DANGEROUS_GIT_FLAGS),
+        word() + "=" + word(),
+        picks.second(rules.READONLY_SUBCOMMANDS),
+    )
     assert Bench().decide(command) == handed_back()
 
 
 def test_control_a_read_writing_its_output_to_a_file_is_handed_back() -> None:
     command = line(
-        git_args.GIT, rules.READONLY_SUBCOMMANDS[1], rules.DANGEROUS_GIT_FLAGS[-1] + "=" + quoted(folder(word()))
+        git_args.GIT,
+        picks.second(rules.READONLY_SUBCOMMANDS),
+        picks.last(rules.DANGEROUS_GIT_FLAGS) + "=" + quoted(folder(word())),
     )
     assert Bench().decide(command) == handed_back()
 
 
 def test_control_an_exec_path_before_a_read_is_handed_back() -> None:
-    command = line(git_args.GIT, rules.DANGEROUS_GIT_FLAGS[1] + "=" + folder(word()), rules.READONLY_SUBCOMMANDS[1])
+    command = line(
+        git_args.GIT,
+        picks.second(rules.DANGEROUS_GIT_FLAGS) + "=" + folder(word()),
+        picks.second(rules.READONLY_SUBCOMMANDS),
+    )
     assert Bench().decide(command) == handed_back()
 
 
@@ -512,22 +540,22 @@ def test_must_read_no_prefix_from_an_allow_that_is_no_list() -> None:
 def test_control_a_command_an_intent_rule_refuses_reads_no_prefix() -> None:
     bench = Bench()
     bench.decide(line(git_args.GIT, rules.COMMIT))
-    assert bench.prefix_reads == 0
+    assert bench.prefix_reads == []
 
 
 def test_control_a_command_a_shape_rule_refuses_reads_no_prefix() -> None:
     bench = Bench()
     bench.decide(line(word(), PIPE, word()))
-    assert bench.prefix_reads == 0
+    assert bench.prefix_reads == []
 
 
 def test_must_read_the_prefixes_once_when_a_command_reaches_the_tail() -> None:
     bench = Bench()
     bench.decide(line(word(), word()))
-    assert bench.prefix_reads == 1
+    assert bench.prefix_reads == [bench.prefixes]
 
 
 def test_control_a_command_that_removes_no_worktree_reads_no_audit_folder() -> None:
     bench = Bench()
     bench.decide(line(word(), word()), generated.session_id(), folder(word()))
-    assert bench.audit_reads == 0
+    assert bench.audit_reads == []

@@ -5,8 +5,9 @@ from collections.abc import Callable
 from typing import Any
 
 from harness.hooks import merged_branches as merged
-from harness.shared import claude_code_protocol, git_args, text_lines
+from harness.shared import claude_code_protocol, exit_codes, git_args, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, FakeGit, RefusingFolders, dropped
 
 CHERRY_LANDED = "-"
@@ -52,7 +53,7 @@ def test_worktree_add_skips_a_flag_with_a_value() -> None:
     command = git_in(
         repo,
         *merged.WORKTREE_ADD,
-        merged.VALUE_FLAGS[0],
+        picks.first(merged.VALUE_FLAGS),
         generated.lowercase_token(),
         git_args.NEW_BRANCH,
         branch,
@@ -173,19 +174,26 @@ class Answers:
     tip: str | None
     made_at: str
     dirty: str = dataclasses.field(default_factory=printed)
-    ancestor: int = 0
+    ancestor: int = exit_codes.SUCCEEDED
     cherry: str | None = None
 
 
 def git_answers(given: Answers) -> Callable[[str | None, tuple[str, ...]], tuple[int | None, str]]:
     def answer(checkout: str | None, arguments: tuple[str, ...]) -> tuple[int | None, str]:
         return {
-            git_args.REV_PARSE: (1, generated.lowercase_token()) if given.tip is None else (0, given.tip),
-            merged.REFLOG: (0, printed(*(line for line in (given.tip, given.made_at) if line is not None))),
-            git_args.STATUS: (0, given.dirty),
+            git_args.REV_PARSE: (exit_codes.FAILED, generated.lowercase_token())
+            if given.tip is None
+            else (exit_codes.SUCCEEDED, given.tip),
+            merged.REFLOG: (
+                exit_codes.SUCCEEDED,
+                printed(*(line for line in (given.tip, given.made_at) if line is not None)),
+            ),
+            git_args.STATUS: (exit_codes.SUCCEEDED, given.dirty),
             git_args.MERGE_BASE: (given.ancestor, generated.lowercase_token()),
-            merged.CHERRY: (1, generated.lowercase_token()) if given.cherry is None else (0, given.cherry),
-        }[arguments[0]]
+            merged.CHERRY: (exit_codes.FAILED, generated.lowercase_token())
+            if given.cherry is None
+            else (exit_codes.SUCCEEDED, given.cherry),
+        }[picks.first(arguments)]
 
     return answer
 
@@ -230,7 +238,9 @@ def test_a_merged_branch_whose_worktree_is_gone_owes_no_remove() -> None:
 
 def test_a_squash_merged_branch_counts_when_cherry_marks_every_commit_landed() -> None:
     made = Branch()
-    assert made.owed(None, made.answers(ancestor=1, cherry=f"{CHERRY_LANDED} {made.tip}")) == made.line()
+    assert (
+        made.owed(None, made.answers(ancestor=exit_codes.FAILED, cherry=f"{CHERRY_LANDED} {made.tip}")) == made.line()
+    )
 
 
 def test_control_a_deleted_branch_owes_nothing() -> None:
@@ -245,12 +255,12 @@ def test_control_a_branch_with_no_commit_since_it_was_made_owes_nothing() -> Non
 
 def test_control_an_unmerged_branch_owes_nothing() -> None:
     made = Branch()
-    assert made.owed(None, made.answers(ancestor=1)) is None
+    assert made.owed(None, made.answers(ancestor=exit_codes.FAILED)) is None
 
 
 def test_control_a_branch_with_a_commit_origin_lacks_owes_nothing() -> None:
     made = Branch()
-    assert made.owed(None, made.answers(ancestor=1, cherry=f"{CHERRY_MISSING} {made.tip}")) is None
+    assert made.owed(None, made.answers(ancestor=exit_codes.FAILED, cherry=f"{CHERRY_MISSING} {made.tip}")) is None
 
 
 def test_control_a_merged_branch_whose_worktree_holds_uncommitted_work_owes_nothing() -> None:
@@ -294,7 +304,7 @@ def merged_problems(branch_is_session: bool, finishing: bool) -> tuple[list[str]
 
 
 def test_problems_keeps_the_own_worktree_mid_session() -> None:
-    assert merged_problems(branch_is_session=True, finishing=False)[0] == []
+    assert picks.first(merged_problems(branch_is_session=True, finishing=False)) == []
 
 
 def test_problems_counts_the_own_worktree_when_finishing() -> None:

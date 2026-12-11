@@ -14,6 +14,7 @@ from harness.shared import (
     json_fields,
     messages,
     session_home,
+    text_lines,
     utc_marks,
 )
 
@@ -93,6 +94,10 @@ class Clock(Protocol):
     def add(self, name: str, milliseconds: float, note: str | None = None) -> None: ...
 
     def span(self, name: str) -> AbstractContextManager[object]: ...
+
+    def total(self) -> float: ...
+
+    def slowest(self) -> tuple[str, float] | None: ...
 
 
 @dataclass(frozen=True)
@@ -776,6 +781,45 @@ def respond(payload: Payload, dispatch: Dispatch) -> dict[str, Any] | None:
         return post_tool_use(payload, dispatch) or None
     unknown = messages.text(UNKNOWN_EVENT_MESSAGE, event=event)
     return {claude_code_protocol.SYSTEM_MESSAGE: messages.render(unknown, dispatch.catalog())}
+
+
+HOOK_BUDGET_MILLISECONDS = 2000.0
+UNTIMED_CHECK = "no timed check"
+OVER_BUDGET = messages.Message(
+    "invoke_hook_dispatcher.OVER_BUDGET",
+    "Hook latency: this {event} call took {total:.0f} ms against its {budget:.0f} ms budget; "
+    "the slowest check was {check} at {spent:.0f} ms (the hook-timings log holds every check's time).",
+)
+
+
+def budget_in(environ: Mapping[str, str]) -> float:
+    try:
+        value = float(environ.get(env_names.HARNESS_HOOK_BUDGET_MILLISECONDS, HOOK_BUDGET_MILLISECONDS))
+    except ValueError:
+        return HOOK_BUDGET_MILLISECONDS
+    return value if value > 0 else HOOK_BUDGET_MILLISECONDS
+
+
+def with_budget(payload: Payload, output: dict[str, Any] | None, dispatch: Dispatch) -> dict[str, Any] | None:
+    budget, total = budget_in(dispatch.environ), dispatch.clock.total()
+    if total <= budget:
+        return output
+    check, spent = dispatch.clock.slowest() or (UNTIMED_CHECK, total)
+    alarm = messages.render(
+        messages.text(
+            OVER_BUDGET,
+            event=payload.get(claude_code_protocol.HOOK_EVENT_NAME),
+            total=total,
+            budget=budget,
+            check=check,
+            spent=spent,
+        ),
+        dispatch.catalog(),
+    )
+    shown = dict(output or {})
+    held = shown.get(claude_code_protocol.SYSTEM_MESSAGE)
+    shown[claude_code_protocol.SYSTEM_MESSAGE] = alarm if held is None else held + text_lines.LINE_END + alarm
+    return shown
 
 
 def stamp_artifact_call(payload: Payload, dispatch: Dispatch) -> None:

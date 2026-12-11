@@ -4,9 +4,10 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from harness.hooks import artifact_call_log as log
-from harness.shared import artifact_db_calls, safe_names, session_home
+from harness.shared import artifact_db_calls, exit_codes, safe_names, session_home
 from harness.shared import claude_code_protocol as protocol
 from harness.testing import generated
+from tests import picks
 from tests.artifact_results import as_text, fetched, listed, notice, text_block, written
 from tests.fakes import FakeFiles
 
@@ -98,20 +99,20 @@ def test_must_keep_an_artifact_call_with_the_result_the_model_received() -> None
         protocol.TOOL_INPUT_FIELD: kept[protocol.TOOL_INPUT],
         log.RESPONSE: kept[protocol.TOOL_RESPONSE],
         log.AT: bench.moment.isoformat(),
-        log.SEQ: 0,
+        log.SEQ: log.FIRST_SEQ,
     }
 
 
 def test_must_read_a_committed_call_back_as_landed() -> None:
     bench, kept = Bench(), call(response=committed())
     bench.batch(kept)
-    assert bench.calls()[0][log.IS_ERROR] is False
+    assert picks.first(bench.calls())[log.IS_ERROR] is False
 
 
 def test_must_count_a_call_whose_result_is_no_success_shape_as_not_landed() -> None:
     bench = Bench()
     bench.batch(call(response=generated.text()))
-    assert bench.calls()[0][log.IS_ERROR] is True
+    assert picks.first(bench.calls())[log.IS_ERROR] is True
 
 
 def test_must_count_a_listed_read_as_landed() -> None:
@@ -123,7 +124,8 @@ def test_must_count_a_fetched_document_as_landed() -> None:
 
 
 def test_must_count_a_read_that_matched_nothing_as_landed() -> None:
-    assert log.landed({log.RESPONSE: notice(**{artifact_db_calls.DB_COUNT: 0})})
+    matched: list[str] = []
+    assert log.landed({log.RESPONSE: notice(**{artifact_db_calls.DB_COUNT: len(matched)})})
 
 
 def test_must_judge_the_text_blocks_of_a_content_array() -> None:
@@ -140,24 +142,24 @@ def test_control_a_result_of_no_text_or_list_is_not_landed() -> None:
 
 def test_control_another_tools_call_is_not_kept() -> None:
     bench = Bench()
-    assert (bench.batch(call(generated.uppercase_token())), bench.calls()) == (0, [])
+    assert (bench.batch(call(generated.uppercase_token())), bench.calls()) == (log.NONE_WRITTEN, [])
 
 
 def test_control_a_call_with_no_tool_use_id_is_not_kept() -> None:
     bench = Bench()
-    assert bench.batch(dict(call(), **{protocol.TOOL_USE_ID: None})) == 0
+    assert bench.batch(dict(call(), **{protocol.TOOL_USE_ID: None})) == log.NONE_WRITTEN
 
 
 def test_control_a_payload_with_no_session_keeps_nothing() -> None:
     bench = Bench()
     payload = {protocol.SESSION_ID: None, protocol.TOOL_CALLS: [call()]}
-    assert log.record_batch(payload, log=bench.log()) == 0
+    assert log.record_batch(payload, log=bench.log()) == log.NONE_WRITTEN
 
 
 def test_control_a_payload_whose_calls_are_no_list_keeps_nothing() -> None:
     bench = Bench()
     payload = {protocol.SESSION_ID: bench.session, protocol.TOOL_CALLS: generated.text()}
-    assert log.record_batch(payload, log=bench.log()) == 0
+    assert log.record_batch(payload, log=bench.log()) == log.NONE_WRITTEN
 
 
 def test_must_keep_the_first_record_when_a_batch_is_recorded_again() -> None:
@@ -165,7 +167,10 @@ def test_must_keep_the_first_record_when_a_batch_is_recorded_again() -> None:
     bench.batch(kept)
     bench.later()
     replayed = dict(kept, **{protocol.TOOL_RESPONSE: generated.text()})
-    assert (bench.batch(replayed), bench.calls()[0][log.RESPONSE]) == (0, kept[protocol.TOOL_RESPONSE])
+    assert (bench.batch(replayed), picks.first(bench.calls())[log.RESPONSE]) == (
+        log.NONE_WRITTEN,
+        kept[protocol.TOOL_RESPONSE],
+    )
 
 
 def test_must_read_the_calls_back_in_the_order_they_were_recorded() -> None:
@@ -194,13 +199,13 @@ def test_must_read_a_calls_completion_stamp_back() -> None:
     stamped = bench.moment
     bench.later()
     bench.batch(kept)
-    assert bench.calls()[0][log.COMPLETED_AT] == stamped.isoformat()
+    assert picks.first(bench.calls())[log.COMPLETED_AT] == stamped.isoformat()
 
 
 def test_control_a_call_with_no_completion_stamp_knows_only_its_batch_time() -> None:
     bench = Bench()
     bench.batch(call())
-    assert bench.calls()[0][log.COMPLETED_AT] is None
+    assert picks.first(bench.calls())[log.COMPLETED_AT] is None
 
 
 def test_control_another_tools_completion_is_not_stamped() -> None:
@@ -308,7 +313,10 @@ def test_control_a_backfill_keeps_the_record_and_stamp_the_hook_already_wrote() 
     stamped = bench.moment.isoformat()
     bench.batch(kept)
     bench.exchange(kept[protocol.TOOL_USE_ID], committed(), bench.later().isoformat())
-    assert (log.backfill(bench.transcript_path, log=bench.log()), bench.calls()[0][log.COMPLETED_AT]) == (0, stamped)
+    assert (log.backfill(bench.transcript_path, log=bench.log()), picks.first(bench.calls())[log.COMPLETED_AT]) == (
+        log.NONE_WRITTEN,
+        stamped,
+    )
 
 
 def test_must_backfill_a_request_copys_result_with_no_completion_stamp() -> None:
@@ -325,27 +333,27 @@ def test_must_time_a_request_copy_by_the_newest_stamp_seen_before_it() -> None:
     bench.transcript.append({protocol.TYPE: protocol.USER, protocol.TIMESTAMP: seen})
     bench.exchange(copied, committed(), None)
     log.backfill(bench.transcript_path, log=bench.log())
-    assert bench.calls()[0][log.AT] == seen
+    assert picks.first(bench.calls())[log.AT] == seen
 
 
 def test_control_a_call_with_no_result_is_not_backfilled() -> None:
     bench = Bench()
     bench.exchange(generated.lowercase_token(), committed(), bench.moment.isoformat())
     bench.transcript.pop()
-    assert log.backfill(bench.transcript_path, log=bench.log()) == 0
+    assert log.backfill(bench.transcript_path, log=bench.log()) == log.NONE_WRITTEN
 
 
 def test_control_a_backfill_of_a_file_that_is_no_transcript_writes_nothing() -> None:
     bench = Bench()
     path = os.path.join(bench.files.temp, generated.file_name(session_home.JSON_SUFFIX))
     bench.files.write_text(path, generated.text())
-    assert (log.backfill(path, log=bench.log()), bench.asked) == (0, [])
+    assert (log.backfill(path, log=bench.log()), bench.asked) == (log.NONE_WRITTEN, [])
 
 
 def test_control_a_backfill_of_a_missing_transcript_writes_nothing() -> None:
     bench = Bench()
     missing = os.path.join(bench.files.temp, generated.session_id() + protocol.TRANSCRIPT_SUFFIX)
-    assert (log.backfill(missing, log=bench.log()), bench.asked) == (0, [])
+    assert (log.backfill(missing, log=bench.log()), bench.asked) == (log.NONE_WRITTEN, [])
 
 
 def test_control_a_log_no_backfill_ran_for_is_not_complete() -> None:
@@ -361,7 +369,7 @@ def test_must_print_one_line_per_transcript_backfilled() -> None:
     bench = Bench()
     bench.exchange(generated.lowercase_token(), committed(), bench.moment.isoformat())
     assert log.run_backfill([bench.transcript_path], bench.log()) == (
-        0,
+        exit_codes.SUCCEEDED,
         [log.WRITTEN.format(path=bench.transcript_path, written=len(bench.calls()))],
     )
 
@@ -388,7 +396,7 @@ def test_must_backfill_a_db_tool_call_in_the_form_the_hooks_judge() -> None:
     }
     bench.exchange(tool_use_id, written(), bench.moment.isoformat(), protocol.DB_WRITE, tool_input)
     log.backfill(bench.transcript_path, log=bench.log())
-    logged = bench.calls()[0]
+    logged = picks.first(bench.calls())
     assert (logged[protocol.TOOL_NAME_FIELD], logged[protocol.TOOL_INPUT_FIELD][protocol.ARTIFACT_URL]) == (
         protocol.ARTIFACT_DATA,
         protocol.ARTIFACT_PAGE_URL + slug,

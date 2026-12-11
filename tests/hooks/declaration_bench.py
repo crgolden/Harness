@@ -4,11 +4,14 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Self
 
 from harness.hooks import declaration, declaration_fields, parking_lot_fields
-from harness.shared import workspace_names
+from harness.shared import exit_codes, workspace_names
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 
-DAY = timedelta(days=1)
+
+def span() -> timedelta:
+    return timedelta(seconds=generated.number())
 
 
 def words(count: int) -> str:
@@ -16,12 +19,14 @@ def words(count: int) -> str:
 
 
 def sentence() -> str:
-    return words(declaration.SLUG_WORDS + 1 + 1)
+    return declaration.SPACE.join(
+        [generated.lowercase_token(), words(declaration.SLUG_WORDS), generated.lowercase_token()]
+    )
 
 
 def quote_of(said: str) -> str:
-    split = said.split(declaration.SPACE)
-    return declaration.SPACE.join(split[1:-1])
+    _, *quoted, _ = said.split(declaration.SPACE)
+    return declaration.SPACE.join(quoted)
 
 
 def question_id() -> str:
@@ -78,10 +83,10 @@ class Bench:
         self.store = declaration.Store(self.files, lambda: self.now)
 
     def later(self) -> str:
-        return (self.now + DAY).isoformat()
+        return (self.now + span()).isoformat()
 
     def earlier(self) -> str:
-        return (self.now - DAY).isoformat()
+        return (self.now - span()).isoformat()
 
     def says(self, text: str, at: str | None = None) -> str:
         message_id = generated.lowercase_token()
@@ -124,8 +129,8 @@ class Bench:
 
     def ok(self, *arguments: str) -> str:
         code, text = self.run(*arguments)
-        assert code == 0, text
-        return text.split(declaration.SPACE)[1]
+        assert code == exit_codes.SUCCEEDED, text
+        return picks.second(text.split(declaration.SPACE))
 
     def declared(self) -> Self:
         self.ok(declaration.DECLARE)
@@ -154,4 +159,4 @@ def bench() -> Bench:
 
 
 def refusal(text: str) -> tuple[int, str]:
-    return 1, declaration.REFUSED.format(text)
+    return exit_codes.FAILED, declaration.REFUSED.format(text)

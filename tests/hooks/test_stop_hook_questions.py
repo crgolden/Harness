@@ -7,6 +7,7 @@ from harness.hooks import stop_check as gate
 from harness.shared import artifact_db_calls, plain_words, text_lines
 from harness.shared import claude_code_protocol as protocol
 from harness.testing import generated
+from tests import picks
 from tests.artifact_results import fetched, listed, tagged, text_block
 from tests.fakes import fake_adapters
 from tests.words import folder, line, phrase, quoted, word
@@ -19,10 +20,10 @@ def question() -> tuple[str, str]:
 
 def two_questions() -> tuple[tuple[str, str], tuple[str, str]]:
     first, second = question(), question()
-    return (first, second) if first[0] != second[0] else two_questions()
+    return (first, second) if picks.first(first) != picks.first(second) else two_questions()
 
 
-def open_words(open_claim_phrase: str = (question_mentions.OPEN_CLAIM_PHRASES)[0]) -> str:
+def open_words(open_claim_phrase: str = picks.first(question_mentions.OPEN_CLAIM_PHRASES)) -> str:
     return open_claim_phrase
 
 
@@ -76,20 +77,20 @@ ANSWERED_PHRASES = tuple(
 def test_must_charge_an_open_phrase_that_holds_the_answered_word(holding: str) -> None:
     short, doc_id = question()
     text = line(word(), short, holding)
-    assert [claim[0] for claim in charged(text, {doc_id})] == [short]
+    assert [picks.first(claim) for claim in charged(text, {doc_id})] == [short]
 
 
 @pytest.mark.parametrize("open_claim_phrase", question_mentions.OPEN_CLAIM_PHRASES)
 def test_must_charge_a_quote_no_tool_result_or_peer_said(open_claim_phrase: str) -> None:
     short, doc_id = question()
     text = line(word(), quoted(line(short, open_words(open_claim_phrase=open_claim_phrase))))
-    assert [claim[0] for claim in charged(text, {doc_id})] == [short]
+    assert [picks.first(claim) for claim in charged(text, {doc_id})] == [short]
 
 
 def test_must_charge_a_sendmessage_body_with_its_own_where() -> None:
     short, doc_id = question()
     text = line(word(), short, open_words())
-    assert [claim[1] for claim in charged(text, {doc_id}, gate.A_SENDMESSAGE_THIS_TURN)] == [
+    assert [picks.second(claim) for claim in charged(text, {doc_id}, gate.A_SENDMESSAGE_THIS_TURN)] == [
         gate.A_SENDMESSAGE_THIS_TURN
     ]
 
@@ -105,13 +106,13 @@ def test_control_a_clause_exactly_the_line_long_is_kept_whole() -> None:
 
 
 def test_must_quote_each_charged_clause_once_with_its_where() -> None:
-    short, clause = question()[0], phrase()
+    short, clause = picks.first(question()), phrase()
     found = [(short, gate.YOUR_MESSAGE, clause), (short, gate.YOUR_MESSAGE, clause)]
     assert gate.quoted_open_claims(found) == gate.QUOTED_CLAIM.format(where=gate.YOUR_MESSAGE, sentence=clause)
 
 
 def test_must_join_distinct_quoted_clauses_in_order() -> None:
-    short, first, second = question()[0], phrase(), phrase()
+    short, first, second = picks.first(question()), phrase(), phrase()
     found = [(short, gate.YOUR_MESSAGE, first), (short, gate.A_SENDMESSAGE_THIS_TURN, second)]
     expected = gate.QUOTED_CLAIM_JOIN.join(
         (
@@ -140,7 +141,7 @@ def test_must_read_an_answered_query_of_a_full_page_as_reading_every_question() 
 
 
 def test_control_an_answered_query_one_short_of_a_full_page_reads_some() -> None:
-    query = answered_query(**{protocol.ARTIFACT_LIMIT: question_mentions.FULL_PAGE_LIMIT - 1})
+    query = answered_query(**{protocol.ARTIFACT_LIMIT: generated.positive_below(question_mentions.FULL_PAGE_LIMIT)})
     assert not question_mentions.reads_every_question(protocol.ARTIFACT_QUERY, query)
 
 
@@ -178,7 +179,8 @@ def test_control_a_document_whose_data_is_no_mapping_is_skipped() -> None:
 
 def test_control_a_cut_document_is_skipped() -> None:
     _, doc_id = question()
-    cut = json.dumps({protocol.BLOCK_ID: doc_id, protocol.DOCUMENT_DATA: {}})[:-1]
+    whole = json.dumps({protocol.BLOCK_ID: doc_id, protocol.DOCUMENT_DATA: {}})
+    cut = whole.removesuffix(picks.last(whole))
     assert question_mentions.page_documents([text_block(word()), text_block(tagged([cut]))]) == {}
 
 

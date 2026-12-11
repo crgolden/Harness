@@ -9,6 +9,7 @@ from harness.hooks import declared_verdicts as verdicts
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import claude_temp, text_lines, utc_marks
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, narrowed
 
 type Record = dict[str, Any]
@@ -43,8 +44,8 @@ class Bench:
     def fold(self, path: str, initial: Any, step: items.LineStep) -> items.Folded:
         self.folded.append(path)
         state = initial()
-        offset = 0
-        for line in self.files.byte_lines_from(path, 0):
+        offset = text_lines.FILE_START
+        for line in self.files.byte_lines_from(path, text_lines.FILE_START):
             state = step(state, line, offset)
             offset += len(line)
         return narrowed(state, list)
@@ -139,7 +140,7 @@ def published_bench(records_of: Any) -> Bench:
     bench.write_rows(
         claude_temp.AUDIT_VERDICTS, [verdict(generated.lowercase_token(), verdicts.ADDRESSED, at=bench.later())]
     )
-    bench.state(bench.transcript(records_of(bench, url, before)), 0, url)
+    bench.state(bench.transcript(records_of(bench, url, before)), text_lines.FILE_START, url)
     return bench
 
 
@@ -186,7 +187,7 @@ def test_must_pass_over_a_line_that_is_no_object() -> None:
         json.dumps([generated.lowercase_token()]),
         json.dumps({protocol.BLOCK_ID: generated.text()}),
     ]
-    assert items.object_rows(rows) == [json.loads(rows[-1])]
+    assert items.object_rows(rows) == [json.loads(picks.last(rows))]
 
 
 def test_control_a_session_never_audited_has_no_verdicts() -> None:
@@ -291,7 +292,10 @@ def test_must_owe_a_verdict_for_the_old_newest_once_messages_follow_the_sync() -
     third, fourth = generated.lowercase_token(), generated.lowercase_token()
     bench.write_rows(items.MESSAGES_JSONL, [cataloged(first, bench.later()), cataloged(second, bench.later())])
     bench.write_rows(claude_temp.AUDIT_VERDICTS, [verdict(first, verdicts.NO_ACTION)])
-    bench.state(bench.transcript([bench.message(third, bench.later()), bench.message(fourth, bench.later())]), 0)
+    bench.state(
+        bench.transcript([bench.message(third, bench.later()), bench.message(fourth, bench.later())]),
+        text_lines.FILE_START,
+    )
     assert bench.unrecorded() == [second, third]
 
 
@@ -314,7 +318,7 @@ def test_must_read_a_recorded_chain_name_through_its_local_spelling() -> None:
     bench.spellings[recorded] = bench.transcript(
         [bench.message(later, bench.later()), bench.message(generated.lowercase_token(), bench.later())]
     )
-    bench.state(recorded, 0)
+    bench.state(recorded, text_lines.FILE_START)
     assert bench.unrecorded() == [first, later]
 
 
@@ -338,7 +342,7 @@ def test_must_owe_a_verdict_for_every_message_since_a_sweep_but_the_newest() -> 
     first, second = generated.lowercase_token(), generated.lowercase_token()
     earlier = [bench.message(first, bench.later()), bench.message(second, bench.later())]
     newest = bench.message(generated.lowercase_token(), bench.later())
-    swept(bench, [before, *earlier, newest], 0, cleared)
+    swept(bench, [before, *earlier, newest], text_lines.FILE_START, cleared)
     assert bench.unrecorded() == [first, second]
 
 
@@ -346,7 +350,7 @@ def test_control_a_sweep_followed_only_by_the_newest_message_owes_nothing() -> N
     bench = Bench()
     before = bench.message(generated.lowercase_token(), bench.later())
     cleared = bench.later()
-    swept(bench, [before, bench.message(generated.lowercase_token(), bench.later())], 0, cleared)
+    swept(bench, [before, bench.message(generated.lowercase_token(), bench.later())], text_lines.FILE_START, cleared)
     assert bench.unrecorded() == []
 
 
@@ -433,7 +437,7 @@ def test_must_skip_a_chain_file_outside_every_allowed_folder() -> None:
     at = bench.later()
     bench.write_rows(claude_temp.AUDIT_VERDICTS, [verdict(generated.lowercase_token(), verdicts.ADDRESSED, at=at)])
     outside = bench.transcript([publish(bench.later(), {items.URL: url})], bench.files.working)
-    bench.state(outside, 0, url)
+    bench.state(outside, text_lines.FILE_START, url)
     assert bench.stale() is not None
 
 
@@ -442,21 +446,21 @@ def test_control_a_page_never_published_is_never_stale() -> None:
     bench.write_rows(
         claude_temp.AUDIT_VERDICTS, [verdict(generated.lowercase_token(), verdicts.ADDRESSED, at=bench.later())]
     )
-    bench.state(bench.transcript([]), 0)
+    bench.state(bench.transcript([]), text_lines.FILE_START)
     assert bench.stale() is None
 
 
 def test_control_a_page_with_no_timed_verdict_is_never_stale() -> None:
     bench = Bench()
     bench.write_rows(claude_temp.AUDIT_VERDICTS, [verdict(generated.lowercase_token(), verdicts.ADDRESSED)])
-    bench.state(bench.transcript([]), 0, generated.host())
+    bench.state(bench.transcript([]), text_lines.FILE_START, generated.host())
     assert bench.stale() is None
 
 
 def test_must_read_the_records_at_or_after_a_time_in_order() -> None:
     bench = Bench()
     old = bench.message(generated.lowercase_token(), bench.later())
-    since = bench.moment + timedelta(seconds=1)
+    since = bench.moment + timedelta.resolution
     kept = [
         bench.message(generated.lowercase_token(), bench.later()),
         bench.message(generated.lowercase_token(), bench.later()),
@@ -473,7 +477,7 @@ def test_control_a_missing_transcript_holds_no_records() -> None:
 def test_must_mark_the_window_covered_by_a_record_older_than_it() -> None:
     bench = Bench()
     old = json.dumps(bench.message(generated.lowercase_token(), bench.later())).encode()
-    since = bench.moment + timedelta(seconds=1)
+    since = bench.moment + timedelta.resolution
     assert items.records_in_window([old], since) == ([], True)
 
 

@@ -6,7 +6,7 @@ from collections.abc import Iterable, Sequence
 from typing import Protocol
 
 from harness.ports import ErrorRecorder, FolderChecks, GitCalls, PathChecks, Ran
-from harness.shared import plain_words, run_output, session_home, text_lines
+from harness.shared import exit_codes, git_args, plain_words, session_home, text_lines
 
 RE_FENCE_BODY = re.compile(
     r"^\s*" + re.escape(plain_words.FENCE) + r"[^\n]*\n(.*?)^\s*" + re.escape(plain_words.FENCE),
@@ -21,7 +21,6 @@ UNGATED_MARK = "UNGATED:"
 SLASH = "/"
 BACKSLASH = "\\"
 PATH_EDGES = "." + SLASH
-PATH_START = 3
 RENAME_ARROW = " -> "
 PATH_QUOTE = '"'
 BULLET_CLASS = "[" + "".join(re.escape(bullet) for bullet in BULLETS) + "]"
@@ -65,6 +64,15 @@ class CommitFiles(FolderChecks, PathChecks, Protocol):
 
     def read_bytes(self, path: str) -> bytes: ...
 
+    def born_at(self, path: str) -> float: ...
+
+
+def written_since(record_path: str, *, files: CommitFiles) -> float | None:
+    try:
+        return files.born_at(record_path)
+    except OSError:
+        return None
+
 
 class ByteRan(Protocol):
     @property
@@ -102,9 +110,9 @@ def repo_relative(path: str, workspace: str, *, files: FolderChecks, record: Err
 def porcelain_paths(output: str | None) -> list[str]:
     paths = []
     for line in output.splitlines() if output is not None else []:
-        if len(line) <= PATH_START:
+        if len(line) <= git_args.STATUS_PATH_START:
             continue
-        entry = line[PATH_START:].strip()
+        entry = line[git_args.STATUS_PATH_START :].strip()
         if RENAME_ARROW in entry:
             entry = entry.split(RENAME_ARROW, 1)[1]
         if len(entry) > len(PATH_QUOTE) and entry.startswith(PATH_QUOTE) and entry.endswith(PATH_QUOTE):
@@ -127,7 +135,7 @@ def dirty_paths(names: Iterable[str], workspace: str, *, git: GitCalls, record: 
             out: Ran = runner.git(checkout, *STATUS)
             if out.returncode is None:
                 raise OSError(STATUS_DID_NOT_START.format(checkout=checkout))
-            if out.returncode != 0:
+            if out.returncode != exit_codes.SUCCEEDED:
                 return name, None
             return name, porcelain_paths(out.stdout)
         except Exception as hook_error:
@@ -218,29 +226,62 @@ def remember_written_digests(
 
 
 def superseded_after_landing(
-    repo_path: str, digests: dict[str, str], *, files: CommitFiles, git: CommitGit, record: ErrorRecorder
+    repo_path: str,
+    digests: dict[str, str],
+    since: float | None,
+    *,
+    files: CommitFiles,
+    git: CommitGit,
+    record: ErrorRecorder,
 ) -> set[str]:
-    runner = git
-    superseded: set[str] = set()
-    tracked: set[str] | None = None
-    listed = False
+    return set(landed_times(repo_path, digests, since, files=files, git=git, record=record))
+
+
+def landed_times(
+    repo_path: str,
+    digests: dict[str, str],
+    since: float | None,
+    *,
+    files: CommitFiles,
+    git: CommitGit,
+    record: ErrorRecorder,
+) -> dict[str, str]:
+    changed: list[str] = []
     for rel in sorted(digests):
         try:
-            if content_digest(files.read_bytes(os.path.join(repo_path, *rel.split(SLASH)))) == digests[rel]:
-                continue
-            if not listed:
-                tracked, listed = tracked_paths(repo_path, runner), True
-            if tracked is not None and rel not in tracked:
-                continue
-            blobs = history_blobs(repo_path, rel, runner)
-            if blobs and digests[rel] in (
-                content_digest(blob) for blob in batch_contents(repo_path, blobs, runner) if blob is not None
-            ):
-                superseded.add(rel)
+            if content_digest(files.read_bytes(os.path.join(repo_path, *rel.split(SLASH)))) != digests[rel]:
+                changed.append(rel)
         except Exception as hook_error:
             record(hook_error)
-            continue
-    return superseded
+    if not changed:
+        return {}
+    try:
+        tracked = tracked_paths(repo_path, git)
+        asked = [rel for rel in changed if tracked is None or rel in tracked]
+        if not asked:
+            return {}
+        history = history_records(repo_path, asked, since, git)
+        objects = sorted({blob for records in history.values() for blob, _ in records})
+        if not objects:
+            return {}
+        held = {
+            blob: content_digest(body)
+            for blob, body in zip(objects, batch_contents(repo_path, objects, git), strict=True)
+            if body is not None
+        }
+    except Exception as hook_error:
+        record(hook_error)
+        return {}
+    return {
+        rel: picks_newest(history[rel])
+        for rel in asked
+        if digests[rel] in {held.get(blob) for blob, _ in history.get(rel, [])}
+    }
+
+
+def picks_newest(records: list[tuple[str, str]]) -> str:
+    _, committed = next(iter(records))
+    return committed
 
 
 class BatchFailed(Exception): ...
@@ -252,7 +293,7 @@ PATH_SEPARATOR = "\0"
 
 def tracked_paths(repo_path: str, git: GitCalls) -> set[str] | None:
     listed = git.git(repo_path, *LS_FILES)
-    if listed.returncode != 0 or listed.stdout is None:
+    if listed.returncode != exit_codes.SUCCEEDED or listed.stdout is None:
         return None
     return {name for name in listed.stdout.split(PATH_SEPARATOR) if name}
 
@@ -262,26 +303,45 @@ RAW_FIELDS = 4
 RAW_BLOB_FIELD = 3
 
 
-def history_command(rel: str) -> tuple[str, ...]:
-    return ("log", "-n", str(LANDED_HISTORY_DEPTH), "--format=", "--raw", "--no-abbrev", "--", rel)
+COMMIT_TIME_MARK = "@"
+HISTORY = ("log", "--format=" + COMMIT_TIME_MARK + "%cI", "--raw", "--no-abbrev", "--no-renames", "-z")
+PATHSPEC_END = "--"
+LANDED_SINCE_MARGIN_SECONDS = 86400
 
 
-def history_blobs(repo_path: str, rel: str, git: GitCalls) -> list[str]:
-    log = git.git(repo_path, *history_command(rel))
-    if log.returncode != 0:
-        return []
-    return [
-        line.split()[RAW_BLOB_FIELD]
-        for line in run_output.output_lines(log)
-        if line.startswith(RAW_LINE) and len(line.split()) > RAW_FIELDS
-    ]
+def history_command(rels: Sequence[str], since: float | None) -> tuple[str, ...]:
+    bound = () if since is None else (git_args.SINCE_EPOCH.format(int(since) - LANDED_SINCE_MARGIN_SECONDS),)
+    return (*HISTORY, *bound, PATHSPEC_END, *rels)
+
+
+def history_records(
+    repo_path: str, rels: Sequence[str], since: float | None, git: GitCalls
+) -> dict[str, list[tuple[str, str]]]:
+    log = git.git(repo_path, *history_command(rels, since))
+    if log.returncode != exit_codes.SUCCEEDED or log.stdout is None:
+        return {}
+    found: dict[str, list[tuple[str, str]]] = {rel: [] for rel in rels}
+    tokens = iter(token.lstrip(text_lines.LINE_END) for token in log.stdout.split(PATH_SEPARATOR))
+    committed: str | None = None
+    for token in tokens:
+        if token.startswith(COMMIT_TIME_MARK):
+            committed = token.removeprefix(COMMIT_TIME_MARK)
+            continue
+        if not token.startswith(RAW_LINE):
+            continue
+        path = next(tokens, None)
+        kept = found.get(path) if path is not None else None
+        fields = token.split()
+        if committed is not None and len(fields) > RAW_FIELDS and kept is not None and len(kept) < LANDED_HISTORY_DEPTH:
+            kept.append((fields[RAW_BLOB_FIELD], committed))
+    return found
 
 
 def batch_contents(repo_path: str, objects: list[str], git: CommitGit) -> list[bytes | None]:
     out = git.git_bytes(repo_path, list(BATCH), "".join(name + "\n" for name in objects).encode())
     if out.returncode is None or out.stdout is None:
         raise OSError(BATCH_DID_NOT_START.format(checkout=repo_path))
-    if out.returncode != 0:
+    if out.returncode != exit_codes.SUCCEEDED:
         raise BatchFailed(
             BATCH_FAILED.format(code=out.returncode, stderr=out.stderr.strip() if out.stderr is not None else None)
         )

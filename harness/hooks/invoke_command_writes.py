@@ -9,7 +9,7 @@ from harness import ports
 from harness.hooks import commit_blocks
 from harness.ports import ErrorRecorder
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import hook_errors, messages, text_lines
+from harness.shared import exit_codes, hook_errors, messages, text_lines
 from harness.shared.adapter_set import Adapters, built
 from harness.shared.safe_names import safe_name
 
@@ -18,6 +18,7 @@ BEFORE_SUFFIX = ".before.json"
 JOURNAL_SUFFIX = ".writes.jsonl"
 DEFER = "defer"
 STALE_BEFORE_SECONDS = 86400
+EPOCH = 0.0
 NAME_JOIN = "."
 COMMAND = "command"
 CHECKOUT = "checkout"
@@ -115,7 +116,7 @@ def dirty_digests(checkout: str, *, writes: Writes) -> dict[str, str | None] | N
     if resolved != base and not resolved.startswith(base + os.sep):
         return None
     done = writes.status(resolved, commit_blocks.STATUS)
-    if done.returncode != 0:
+    if done.returncode != exit_codes.SUCCEEDED:
         return None
     digests: dict[str, str | None] = {}
     for path in commit_blocks.porcelain_paths(done.stdout):
@@ -203,7 +204,7 @@ def write_times(session_id: object, *, writes: Writes | Adapters) -> dict[str, d
             entry = json.loads(line)
             times = found.setdefault(os.path.normcase(str(entry[CHECKOUT])), {})
             for path in map(str, entry[PATHS]):
-                times[path] = max(times.get(path, 0.0), float(entry.get(AT) or 0.0))
+                times[path] = max(times.get(path, EPOCH), float(entry.get(AT) or EPOCH))
         except ValueError, KeyError, TypeError:
             continue
     return found

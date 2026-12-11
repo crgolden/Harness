@@ -5,7 +5,7 @@ from collections.abc import Iterator
 from typing import Protocol
 
 from harness.ports import FolderChecks, PathChecks
-from harness.shared import session_home, text_lines, workspace_names
+from harness.shared import exit_codes, session_home, text_lines, workspace_names
 
 HEADING = re.compile(r"^#{1,6}[^\S\n]+(\S.*)?$")
 LINK = re.compile(r"\[[^\[\]]*\]\(([^)\s][^)\s#]*(?:#(?=\)))?)(?:#([^)\s]+))?\)")
@@ -169,7 +169,9 @@ class CitedDoc:
         citing_dir = os.path.dirname(path)
         return [
             (path, number, self.line_problems(line, citing_dir), line.strip())
-            for number, line in enumerate(self.files.stream_lines(path, errors=text_lines.REPLACE), start=1)
+            for number, line in enumerate(
+                self.files.stream_lines(path, errors=text_lines.REPLACE), text_lines.FIRST_LINE
+            )
             if self.base.lower() in line.lower() and cites_this_doc(line, self.doc, citing_dir, self.base)
         ]
 
@@ -233,4 +235,4 @@ def run(options: argparse.Namespace, files: CiterFiles) -> tuple[int, list[str]]
         files.make_dirs(options.record)
         files.write_bytes(os.path.join(options.record, RECEIPT_NAME), RECEIPT.format(rows=len(rows)).encode())
         lines.append(RECORDED.format(record=options.record))
-    return 0, lines
+    return exit_codes.SUCCEEDED, lines

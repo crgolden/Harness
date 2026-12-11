@@ -8,11 +8,13 @@ from harness.hooks import held_records
 from harness.hooks import stop_check as gate
 from harness.hooks.queued_commands import NOT_OPERATOR_INPUT
 from harness.shared import claude_code_protocol as protocol
+from harness.testing import generated
+from tests import picks
 from tests.words import folder, word
 
 type Record = dict[str, Any]
 
-EDIT_TOOL = gate.WRITE_TOOLS[0]
+EDIT_TOOL = picks.first(gate.WRITE_TOOLS)
 
 
 class ReplayFold:
@@ -134,8 +136,9 @@ def held_turn(edited: str) -> list[Record]:
 
 
 def test_must_count_a_held_call_as_work() -> None:
-    turn = held_turn(word())
-    assert work(*turn) == len(held(*turn)) + 1
+    made_records = [made(call(word()))]
+    turn = [*made_records, request(), blob(call(word())), request()]
+    assert work(*turn) == len(made_records) + len(held(*turn))
 
 
 def test_control_a_transcript_with_no_held_call_holds_none() -> None:
@@ -147,7 +150,8 @@ def test_must_skip_the_blobs_a_compaction_re_sends() -> None:
 
 
 def test_control_a_blob_after_the_re_send_ends_is_held() -> None:
-    assert len(held(shape(), blob(call(word())), request(), blob(call(word())))) == 1
+    after = [blob(call(word()))]
+    assert len(held(shape(), blob(call(word())), request(), *after)) == len(after)
 
 
 def test_must_not_hold_the_blob_of_a_call_its_record_already_carries() -> None:
@@ -163,7 +167,8 @@ def test_must_keep_the_work_total_across_the_flush() -> None:
 
 
 def test_must_not_clear_held_calls_at_a_sidechain_record() -> None:
-    assert len(held(request(), blob(call(word())), made(call(word()), sidechain=True))) == 1
+    blobs = [blob(call(word()))]
+    assert len(held(request(), *blobs, made(call(word()), sidechain=True))) == len(blobs)
 
 
 def test_control_a_main_thread_record_clears_held_calls() -> None:
@@ -188,7 +193,7 @@ def test_must_ask_the_fold_for_its_kind_and_needles() -> None:
 
 def test_control_no_transcript_asks_the_fold_nothing() -> None:
     fold = ReplayFold(held_turn(word()))
-    assert (held_records.work_total(None, fold=fold), fold.asked) == (0, [])
+    assert (held_records.work_total(None, fold=fold), fold.asked) == (held_records.NO_WORK, [])
 
 
 def test_must_note_a_held_edit_as_edited() -> None:
@@ -200,34 +205,39 @@ def test_must_note_a_held_edit_as_edited() -> None:
 def test_control_no_held_call_notes_no_edit() -> None:
     facts = gate.fresh_facts()
     gate.note_held_calls(facts, [])
-    assert (facts[gate.EDITED], facts[gate.HELD_CALLS]) == (set(), 0)
+    assert (facts[gate.EDITED], facts[gate.HELD_CALLS]) == (set(), gate.NO_COUNT)
 
 
 def test_must_count_a_held_call_among_the_tool_and_work_uses() -> None:
-    facts = gate.fresh_facts()
-    gate.note_held_calls(facts, held(*held_turn(word())))
-    assert (facts[gate.TOOL_USES], facts[gate.WORK_USES], facts[gate.HELD_CALLS]) == (1, 1, 1)
+    facts, calls = gate.fresh_facts(), held(*held_turn(word()))
+    gate.note_held_calls(facts, calls)
+    assert (facts[gate.TOOL_USES], facts[gate.WORK_USES], facts[gate.HELD_CALLS]) == (
+        len(calls),
+        len(calls),
+        len(calls),
+    )
 
 
 def test_must_count_work_since_the_saved_total_when_the_transcript_shows_none() -> None:
     saved = len(word())
-    moved = len(word()) + 1
-    assert gate.work_since_saved_total((0, 0), saved, saved + moved) == (moved, moved)
+    moved = generated.number()
+    assert gate.work_since_saved_total((gate.NO_COUNT, gate.NO_COUNT), saved, saved + moved) == (moved, moved)
 
 
 def test_control_an_unmoved_total_leaves_the_transcript_count() -> None:
     saved = len(word())
-    assert gate.work_since_saved_total((0, 0), saved, saved) == (0, 0)
+    assert gate.work_since_saved_total((gate.NO_COUNT, gate.NO_COUNT), saved, saved) == (gate.NO_COUNT, gate.NO_COUNT)
 
 
 def test_must_keep_the_transcript_count_when_it_shows_work() -> None:
     since = len(word())
     saved = len(word())
-    assert gate.work_since_saved_total((since, since), saved, saved + since + 1) == (since, since)
+    assert gate.work_since_saved_total((since, since), saved, saved + since + generated.number()) == (since, since)
 
 
 def test_must_ignore_a_saved_total_that_is_no_number() -> None:
-    assert gate.work_since_saved_total((0, 0), word(), len(word())) == (0, 0)
+    unmoved = (gate.NO_COUNT, gate.NO_COUNT)
+    assert gate.work_since_saved_total(unmoved, word(), len(word())) == unmoved
 
 
 def test_must_take_a_delivered_queued_message_as_the_operator_s_newest() -> None:
@@ -332,7 +342,8 @@ def test_control_no_transcript_asks_the_line_fold_nothing() -> None:
 
 def test_must_take_nothing_from_an_operator_line_that_does_not_parse() -> None:
     state = held_records.fresh_operator()
-    assert held_records.operator_step(state, raw(typed(word()))[:-1], len(word())) == state
+    *kept, _ = raw(typed(word()))
+    assert held_records.operator_step(state, bytes(kept), len(word())) == state
 
 
 def test_control_an_operator_line_that_parses_is_the_newest_record() -> None:

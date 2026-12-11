@@ -6,6 +6,7 @@ import pytest
 
 from harness.shared import run_manifest
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 
 
@@ -49,10 +50,10 @@ def test_counts_name_each_state_once_with_its_rows() -> None:
     run = Run()
     first, second = sorted([generated.lowercase_token(), generated.lowercase_token()])
     repeated = (run.row(second), run.row(second))
-    data = {run.rows: [repeated[0], run.row(first), repeated[-1]]}
+    data = {run.rows: [picks.first(repeated), run.row(first), picks.last(repeated)]}
     counted = ", ".join(
         [
-            run_manifest.COUNT.format(state=first, count=1),
+            run_manifest.COUNT.format(state=first, count=len([first])),
             run_manifest.COUNT.format(state=second, count=len(repeated)),
         ]
     )
@@ -83,7 +84,7 @@ def test_a_transition_moves_the_row_and_stamps_it_with_the_clock() -> None:
     row = run.row(generated.lowercase_token())
     run.saved(row)
     lines = run.manifest.transition(run.folder, row[run.key], target, run.files)
-    moved = run.manifest.load(run.folder, run.files)[run.rows][0]
+    moved = picks.first(run.manifest.load(run.folder, run.files)[run.rows])
     assert (moved[run_manifest.STATE], moved[target + run_manifest.AT_SUFFIX]) == (target, run.stamp)
     assert lines == [run_manifest.MOVED.format(name=row[run.key], target=target)]
 
@@ -96,6 +97,7 @@ def test_control_a_refusing_guard_leaves_the_row_where_it_was() -> None:
 
     run = Run({target: refuse})
     data = run.saved(run.row(generated.lowercase_token()))
+    key = picks.first(data[run.rows])[run.key]
     with pytest.raises(run_manifest.Refused, match=reason):
-        run.manifest.transition(run.folder, data[run.rows][0][run.key], target, run.files)
+        run.manifest.transition(run.folder, key, target, run.files)
     assert run.manifest.load(run.folder, run.files) == data

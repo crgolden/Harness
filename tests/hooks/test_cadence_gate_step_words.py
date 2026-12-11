@@ -6,6 +6,7 @@ from harness.hooks import gate_cadence_check as gate
 from harness.hooks import transcript_scan
 from harness.shared import python_args, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.words import SPACE, folder, line, quoted, word
 
 OPTION_MARK = "-"
@@ -23,7 +24,7 @@ TARGET_MARK = ":"
 
 
 def pester() -> str:
-    return gate.PESTER_RUNS[0]
+    return picks.first(gate.PESTER_RUNS)
 
 
 def option() -> str:
@@ -55,7 +56,7 @@ def test_must_block_pytest_after_the_py_launcher() -> None:
 
 
 def test_must_block_the_dotted_spelling() -> None:
-    assert gate.is_gate_step(line(gate.PY_TEST_SPELLINGS[1], word()))
+    assert gate.is_gate_step(line(picks.second(gate.PY_TEST_SPELLINGS), word()))
 
 
 def test_must_block_pytest_by_path_through_the_call_operator() -> None:

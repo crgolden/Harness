@@ -7,6 +7,7 @@ from harness.hooks import commit_blocks
 from harness.hooks import stop_check as gate
 from harness.shared import plain_words, session_home, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.words import SPACE, folder, line, quoted, word
 
 
@@ -43,7 +44,7 @@ def co_author() -> str:
     return line(gate.CO_AUTHOR_TRAILER, gate.ATTRIBUTION_NAME, word())
 
 
-def session_link(session_url_scheme: str = (gate.SESSION_URL_SCHEMES)[0]) -> str:
+def session_link(session_url_scheme: str = picks.first(gate.SESSION_URL_SCHEMES)) -> str:
     return line(gate.SESSION_TRAILER, session_url_scheme + word())
 
 
@@ -105,7 +106,7 @@ def test_control_a_session_id_is_no_name() -> None:
 
 def test_control_a_longer_suffix_is_no_name() -> None:
     names = Names()
-    assert names.named(line(word(), names.name() + generated.hex_token(1))) == []
+    assert names.named(line(word(), names.name() + generated.hex_letter())) == []
 
 
 def test_control_a_word_after_the_join_is_no_name() -> None:

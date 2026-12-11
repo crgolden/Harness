@@ -5,6 +5,11 @@ from datetime import date
 
 SMALLEST_NUMBER = 2
 LARGEST_NUMBER = 100000
+ONE_CHARACTER = 1
+SMALLEST_POSITIVE = 1
+SMALLEST_NATURAL = 0
+SMALLEST_NON_ASCII_BYTE = 0x80
+BYTE_SPAN = 0x100
 TOKEN_LENGTH = 8
 SMALLEST_BLANK = 1
 LARGEST_BLANK = 4
@@ -77,6 +82,42 @@ def digits(length: int) -> str:
 
 def number(smallest: int = SMALLEST_NUMBER, largest: int = LARGEST_NUMBER) -> int:
     return RANDOM.randrange(smallest, largest)
+
+
+def letter() -> str:
+    return lowercase_token(ONE_CHARACTER)
+
+
+def upper_letter() -> str:
+    return uppercase_token(ONE_CHARACTER)
+
+
+def hex_letter() -> str:
+    return hex_token(ONE_CHARACTER)
+
+
+def digit() -> str:
+    return digits(ONE_CHARACTER)
+
+
+def above(floor: int, ceiling: int = LARGEST_NUMBER) -> int:
+    return RANDOM.randrange(floor, ceiling) + SMALLEST_POSITIVE
+
+
+def at_most(largest: int) -> int:
+    return RANDOM.randint(SMALLEST_POSITIVE, largest)
+
+
+def positive_below(largest: int) -> int:
+    return number(SMALLEST_POSITIVE, largest)
+
+
+def natural_below(largest: int) -> int:
+    return number(SMALLEST_NATURAL, largest)
+
+
+def non_ascii_byte() -> int:
+    return number(SMALLEST_NON_ASCII_BYTE, BYTE_SPAN)
 
 
 def session_id() -> str:

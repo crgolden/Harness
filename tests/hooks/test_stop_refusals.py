@@ -8,6 +8,7 @@ from harness.hooks import stop_check as gate
 from harness.shared import messages, plain_words, text_lines
 from harness.shared.adapter_set import Adapters
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, fake_adapters
 from tests.hooks.stop_bench import REFUSAL_NAMES, Recorder, quiet
 from tests.words import SPACE, line, word
@@ -16,7 +17,7 @@ CMDLET_JOIN = "-"
 
 
 def refused(v: types.SimpleNamespace) -> tuple[str, str]:
-    return gate.every_refusal(v)[0]
+    return picks.first(gate.every_refusal(v))
 
 
 def token_line(token: str, payload: str) -> str:
@@ -105,7 +106,7 @@ def prose_ask_in_report(asked: str) -> str | None:
     return gate.prose_operator_ask(line(word(), word()) + plain_words.FULL_STOP + text_lines.LINE_END + asked)
 
 
-def operator_action(operator_action_member: str = (gate.OPERATOR_ACTIONS)[0]) -> str:
+def operator_action(operator_action_member: str = picks.first(gate.OPERATOR_ACTIONS)) -> str:
     return operator_action_member
 
 
@@ -203,7 +204,7 @@ def test_must_show_every_fired_refusal_in_the_one_line_view() -> None:
 
 def test_control_one_refusal_holding_a_numbered_list_shows_one_line() -> None:
     items = [
-        gate.LISTED_ITEM.format(number=1, item=word()),
+        gate.LISTED_ITEM.format(number=gate.FIRST_LISTED, item=word()),
         gate.LISTED_ITEM.format(number=generated.count(), item=word()),
     ]
     body = word() + plain_words.FULL_STOP + text_lines.LINE_END + text_lines.LINE_END.join(items)
@@ -241,7 +242,7 @@ def test_must_show_the_exact_line_an_unnamed_peer_refusal_asks_for(handoff_token
 def test_a_master_push_names_its_questions() -> None:
     ids = [parking_lot_fields.QUESTION_LETTER + str(generated.count())]
     reason, tag = refused(quiet(unpushed=ids))
-    assert (tag, ids[0] in reason) == (gate.MASTER_PUSH, True)
+    assert (tag, picks.first(ids) in reason) == (gate.MASTER_PUSH, True)
 
 
 def test_a_master_idle_with_open_audit_rows_names_each_row() -> None:
@@ -335,7 +336,7 @@ def test_a_refusal_is_a_stop_that_cannot_continue() -> None:
 
 
 def test_control_a_queued_stop_no_landing_check_holds_keeps_its_signal() -> None:
-    assert landing(gate.QUEUED_GATE_SIGNAL)[0] == gate.QUEUED_GATE_SIGNAL
+    assert picks.first(landing(gate.QUEUED_GATE_SIGNAL)) == gate.QUEUED_GATE_SIGNAL
 
 
 @dataclasses.dataclass
@@ -404,13 +405,13 @@ def test_control_the_master_owes_pushes() -> None:
 def test_a_master_idle_reads_the_open_audit_rows() -> None:
     session = SessionRecorders(master=True)
     obligations(gate.MASTER_IDLE_SIGNAL, session)
-    assert session.audits.calls == 1
+    assert session.audits.calls == [session.audits.last_call]
 
 
 def test_must_read_the_open_audit_rows_for_a_master_needed_stop() -> None:
     session = SessionRecorders(master=True)
     obligations(gate.BLOCKER_SIGNAL, session)
-    assert session.audits.calls == 1
+    assert session.audits.calls == [session.audits.last_call]
 
 
 def test_control_a_master_closing_question_reads_no_audit_rows() -> None:
@@ -422,7 +423,7 @@ def test_control_a_master_closing_question_reads_no_audit_rows() -> None:
 def test_must_read_the_open_audit_rows_for_a_master_waiting_on_its_own_gate() -> None:
     session = SessionRecorders(master=True)
     obligations(gate.OWN_GATE_SIGNAL, session)
-    assert session.audits.calls == 1
+    assert session.audits.calls == [session.audits.last_call]
 
 
 def test_control_a_waiting_line_from_any_other_session_reads_no_audit_rows() -> None:
@@ -434,7 +435,7 @@ def test_control_a_waiting_line_from_any_other_session_reads_no_audit_rows() -> 
 def test_must_hand_the_registration_check_the_board_it_is_given() -> None:
     session, board = SessionRecorders(), fake_adapters()
     obligations(gate.BLOCKER_SIGNAL, session, board)
-    assert session.registration.args[-1] is board
+    assert picks.last(session.registration.args) is board
 
 
 def test_must_build_the_session_vetoes_from_the_live_checks() -> None:

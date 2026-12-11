@@ -4,9 +4,10 @@ from harness.hooks import stop_bugged, work_product_closure
 from harness.hooks import stop_check as gate
 from harness.hooks import stop_hook_card_lint as lint
 from harness.testing import generated
+from tests import picks
 
 
-def wording_tag(wording_only_remedy: str = (gate.WORDING_ONLY_REMEDIES)[0]) -> str:
+def wording_tag(wording_only_remedy: str = picks.first(gate.WORDING_ONLY_REMEDIES)) -> str:
     return wording_only_remedy
 
 

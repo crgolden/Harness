@@ -9,6 +9,7 @@ from harness.shared import (
     claude_code_protocol,
     claude_temp,
     env_names,
+    exit_codes,
     git_args,
     pytest_args,
     session_home,
@@ -17,6 +18,7 @@ from harness.shared import (
     workspace_names,
 )
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, FakeGit, FakeRun
 from tests.words import SPACE, folder, line, quoted, word
 
@@ -96,7 +98,7 @@ class BrokenDeclaration(Exception): ...
 
 
 def answered_call(record: dict[str, Any]) -> object:
-    block = record[claude_code_protocol.MESSAGE][claude_code_protocol.CONTENT][0]
+    block = picks.first(record[claude_code_protocol.MESSAGE][claude_code_protocol.CONTENT])
     return block.get(claude_code_protocol.TOOL_USE_ID)
 
 
@@ -142,6 +144,8 @@ class Bench:
         self.worktrees: dict[str, list[str]] = {}
         self.scans: dict[str, dict[str, Any]] = {}
         self.unread: set[str] = set()
+        self.fresh_reads: list[str] = []
+        self.not_gates: set[str] = set()
         self.saved: list[tuple[str, str]] = []
         self.full_reads: set[tuple[str, str]] = set()
         self.read_asks: list[tuple[str, str]] = []
@@ -209,7 +213,11 @@ class Bench:
             ),
             state_root=self.state_root,
             environ=self.environ,
+            history_judge=self.judge_history,
         )
+
+    def judge_history(self, command: object) -> bool:
+        return command not in self.not_gates
 
     def is_leftover(self, path: str) -> bool:
         return path in self.leftovers
@@ -340,10 +348,14 @@ class Bench:
         self.read_asks.append((transcript, doc))
         return (transcript, doc) in self.full_reads
 
-    def read_scan(self, path: str, cache_root: str) -> tuple[dict[str, Any], bool]:
-        fresh = path in self.unread
+    def read_scan(self, path: str, cache_root: str, *, fresh: bool = False) -> tuple[dict[str, Any], bool]:
+        if fresh:
+            self.fresh_reads.append(path)
+            self.scans[path] = empty_scan()
+            return self.scans[path], True
+        unread = path in self.unread
         self.unread.discard(path)
-        return self.scans.setdefault(path, empty_scan()), fresh
+        return self.scans.setdefault(path, empty_scan()), unread
 
     def save_scan(self, cache_root: str, path: str, scan: dict[str, Any]) -> None:
         self.saved.append((cache_root, path))
@@ -432,7 +444,11 @@ class Bench:
 
     def reply(self, checkout: str | None, arguments: tuple[str, ...]) -> tuple[int, str]:
         subcommand = gate.git_subcommand(list(arguments))
-        return self.replies.get(subcommand, (0, printed())) if subcommand is not None else (0, printed())
+        return (
+            self.replies.get(subcommand, (exit_codes.SUCCEEDED, printed()))
+            if subcommand is not None
+            else (exit_codes.SUCCEEDED, printed())
+        )
 
     def run_git(self, checkout: str, arguments: list[str]) -> FakeRun:
         return self.git.git(checkout, *arguments)

@@ -4,12 +4,21 @@ import hashlib
 import json
 import os
 import re
+from collections.abc import Iterable
 from typing import Any, Protocol
 
 from harness import ports
 from harness.hooks import transcript_index
 from harness.ports import ErrorRecorder
-from harness.shared import atomic_write, claude_code_protocol, json_fields, plain_words, session_home, workspace_names
+from harness.shared import (
+    atomic_write,
+    claude_code_protocol,
+    json_fields,
+    plain_words,
+    session_home,
+    text_lines,
+    workspace_names,
+)
 from harness.shared.adapter_set import Adapters
 
 SCAN_HEAD_BYTES = 4096
@@ -24,6 +33,7 @@ FINISHED = "finished"
 STOPPED = "stopped"
 STOP_CALLS = "stop_calls"
 EDITS = "edits"
+PRUNED_UNDER = "pruned_under"
 AGENT_COMMAND = "{tool}: {description}"
 RESULT_PART_JOIN = " "
 
@@ -96,21 +106,18 @@ RE_PLAIN_BUILD = re.compile(
 REST_OF_LINE = r"[^\r\n]*"
 LATER = REST_OF_LINE + r"\s"
 FIXED_RULE = "(?:" + re.escape(IMPORT_SORT_RULE) + r"\d*|" + re.escape(UNUSED_IMPORT_RULE) + ")"
-RE_EDITING_COMMAND = re.compile(
+CLEANUP_COMMAND = r"\b" + re.escape(JB) + "(?:" + re.escape(EXE_SUFFIX) + r")?\s+" + re.escape(CLEANUP_WORD) + r"\b"
+FORMAT_COMMAND = (
     r"\b"
-    + re.escape(JB)
-    + "(?:"
-    + re.escape(EXE_SUFFIX)
-    + r")?\s+"
-    + re.escape(CLEANUP_WORD)
-    + r"\b|\b"
     + words(RUFF, FORMAT_WORD)
     + r"\b(?!"
     + LATER
     + plain_words.either(FORMAT_REPORT_OPTIONS)
     + r"\b)"
     + REST_OF_LINE
-    + r"|\b"
+)
+IMPORT_FIX_COMMAND = (
+    r"\b"
     + words(RUFF, CHECK_WORD)
     + r"\b(?="
     + LATER
@@ -133,9 +140,14 @@ RE_EDITING_COMMAND = re.compile(
     + LATER
     + re.escape(SELECT_OPTION)
     + r"\b)"
-    + REST_OF_LINE,
-    re.IGNORECASE,
+    + REST_OF_LINE
 )
+COMMAND_ALTERNATION = "|"
+RE_EDITING_COMMAND = re.compile(
+    COMMAND_ALTERNATION.join((CLEANUP_COMMAND, FORMAT_COMMAND, IMPORT_FIX_COMMAND)), re.IGNORECASE
+)
+RE_FORMAT_COMMAND = re.compile(FORMAT_COMMAND, re.IGNORECASE)
+RE_IMPORT_FIX_COMMAND = re.compile(IMPORT_FIX_COMMAND, re.IGNORECASE)
 TASK_ID_OPEN, TASK_ID_CLOSE = claude_code_protocol.NOTIFICATION_TASK_ID.split("{}")
 RE_TASK_ID = re.compile(re.escape(TASK_ID_OPEN) + "([^<]+)" + re.escape(TASK_ID_CLOSE))
 RE_OUTPUT_FILE = re.compile(
@@ -209,6 +221,14 @@ def is_editing_command(command: str) -> bool:
     return bool(RE_EDITING_COMMAND.search(command))
 
 
+def ruff_run_kind(command: str) -> str | None:
+    if RE_FORMAT_COMMAND.search(command):
+        return FORMAT_WORD
+    if RE_IMPORT_FIX_COMMAND.search(command):
+        return CHECK_WORD
+    return None
+
+
 def message_blocks(record: dict[str, Any]) -> list[dict[str, Any]]:
     message = record.get(claude_code_protocol.MESSAGE)
     if not isinstance(message, dict):
@@ -243,7 +263,7 @@ def empty_scan(producer: str | None = None, head: str | None = None) -> dict[str
     return {
         PRODUCER: producer,
         HEAD: head,
-        OFFSET: 0,
+        OFFSET: text_lines.FILE_START,
         GATES: {},
         RESULTS: {},
         FINISHED: [],
@@ -294,10 +314,21 @@ def absorb_request_copy(scan: dict[str, Any], record: dict[str, Any]) -> None:
             scan[RESULTS][call_id] = [None, None]
 
 
+def record_edit(scan: dict[str, Any], timestamp: Any, target: str | None) -> None:
+    scan[EDITS] = [[at, edited] for at, edited in scan[EDITS] if edited != target] + [[timestamp, target]]
+
+
+def drop_calls(scan: dict[str, Any], calls: Iterable[str], judge: str) -> None:
+    for call in calls:
+        scan[GATES].pop(call, None)
+        scan[RESULTS].pop(call, None)
+    scan[PRUNED_UNDER] = judge
+
+
 def absorb_edit(scan: dict[str, Any], tool_input: dict[str, Any], timestamp: Any) -> None:
     target = tool_input.get(claude_code_protocol.FILE_PATH) or tool_input.get(claude_code_protocol.NOTEBOOK_PATH)
     if isinstance(target, str) and not target.lower().endswith(workspace_names.MARKDOWN_SUFFIX):
-        scan[EDITS].append([timestamp, target])
+        record_edit(scan, timestamp, target)
 
 
 def editing_targets(command: str) -> list[str | None]:
@@ -310,7 +341,8 @@ def absorb_shell(scan: dict[str, Any], tool_input: dict[str, Any], call_id: obje
     if not isinstance(command, str):
         return
     if is_editing_command(command):
-        scan[EDITS].extend([timestamp, target] for target in editing_targets(command))
+        for target in editing_targets(command):
+            record_edit(scan, timestamp, target)
     elif isinstance(call_id, str):
         scan[GATES][call_id] = {
             claude_code_protocol.BLOCK_ID: call_id,
@@ -389,12 +421,12 @@ def save_scan(cache_root: str, path: str, scan: dict[str, Any], *, scans: Scans)
         scans.record(error)
 
 
-def read_scan(path: str, cache_root: str, *, scans: Scans) -> tuple[dict[str, Any], bool]:
+def read_scan(path: str, cache_root: str, *, scans: Scans, fresh: bool = False) -> tuple[dict[str, Any], bool]:
     try:
-        head = hashlib.sha256(scans.files.read_byte_range(path, 0, SCAN_HEAD_BYTES)).hexdigest()
+        head = hashlib.sha256(scans.files.read_byte_range(path, text_lines.FILE_START, SCAN_HEAD_BYTES)).hexdigest()
         size = scans.files.size(path)
-        scan = load_scan(cache_root, path, scans=scans)
-        if not scan or scan.get(HEAD) != head or scan.get(OFFSET, 0) > size:
+        scan = None if fresh else load_scan(cache_root, path, scans=scans)
+        if not scan or scan.get(HEAD) != head or scan.get(OFFSET, text_lines.FILE_START) > size:
             scan = empty_scan(scans.producer, head)
         data = scans.files.read_bytes_from(path, scan[OFFSET])
     except OSError as error:
@@ -418,6 +450,8 @@ SCAN_CODE = (
     empty_scan,
     absorb,
     absorb_request_copy,
+    record_edit,
+    drop_calls,
     absorb_edit,
     editing_targets,
     absorb_shell,

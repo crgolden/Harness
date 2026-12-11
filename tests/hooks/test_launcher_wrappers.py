@@ -6,7 +6,9 @@ from typing import NamedTuple, TextIO
 import pytest
 
 from harness import launch_dispatcher, launch_prompt, launch_session_start, launch_stop
+from harness.shared import exit_codes
 from harness.testing import generated
+from tests import picks
 
 Run = Callable[..., BaseException | None]
 
@@ -58,24 +60,24 @@ def launched(run: Run, ending: BaseException | None = None) -> Launched:
 def handed(run: Run) -> tuple[BaseException | None, str, str]:
     found = launched(run)
     result, loader, text = found.result, found.loader, found.text
-    return result, loader.calls[0].stdin, text
+    return result, picks.first(loader.calls).stdin, text
 
 
 def loaded_as(run: Run) -> tuple[str, object, str]:
     found = launched(run)
     loader, path = found.loader, found.path
-    return loader.calls[0].path, loader.calls[0].run_name, path
+    return picks.first(loader.calls).path, picks.first(loader.calls).run_name, path
 
 
 def exit_failure(run: Run) -> tuple[type, bool]:
     code = generated.number()
-    failure = launched(run, SystemExit(code))[0]
+    failure = picks.first(launched(run, SystemExit(code)))
     return type(failure), str(code) in str(failure)
 
 
 def raised(run: Run) -> bool:
     error = Planted(generated.text())
-    return launched(run, error)[0] is error
+    return picks.first(launched(run, error)) is error
 
 
 def kept_arguments(run: Run) -> bool:
@@ -83,7 +85,7 @@ def kept_arguments(run: Run) -> bool:
     before = list(streams.argv)
     loader = Loader(streams)
     run(generated.text().encode(), generated.lowercase_token(), loader, streams=streams)
-    return loader.calls[0].argv == before
+    return picks.first(loader.calls).argv == before
 
 
 def test_must_hand_the_dispatcher_stdins_bytes_and_report_no_failure() -> None:
@@ -105,7 +107,7 @@ def test_must_return_the_error_a_dispatcher_raises() -> None:
 
 
 def test_control_a_dispatcher_that_ends_cleanly_ends_the_launch() -> None:
-    given = SystemExit(0)
+    given = SystemExit(exit_codes.SUCCEEDED)
     with pytest.raises(SystemExit):
         launched(launch_dispatcher.run, given)
 
@@ -133,7 +135,7 @@ def test_must_return_the_error_a_prompt_hook_raises() -> None:
 
 
 def test_control_a_prompt_hook_that_ends_cleanly_ends_the_launch() -> None:
-    given = SystemExit(0)
+    given = SystemExit(exit_codes.SUCCEEDED)
     with pytest.raises(SystemExit):
         launched(launch_prompt.run, given)
 
@@ -161,7 +163,7 @@ def test_must_return_the_error_a_session_start_hook_raises() -> None:
 
 
 def test_control_a_session_start_hook_that_ends_cleanly_ends_the_launch() -> None:
-    given = SystemExit(0)
+    given = SystemExit(exit_codes.SUCCEEDED)
     with pytest.raises(SystemExit):
         launched(launch_session_start.run, given)
 
@@ -189,7 +191,7 @@ def test_must_return_the_error_a_stop_hook_raises() -> None:
 
 
 def test_control_a_stop_hook_that_ends_cleanly_ends_the_launch() -> None:
-    given = SystemExit(0)
+    given = SystemExit(exit_codes.SUCCEEDED)
     with pytest.raises(SystemExit):
         launched(launch_stop.run, given)
 
@@ -198,4 +200,4 @@ def test_must_tell_the_stop_hook_when_its_load_began() -> None:
     streams, path, began = Streams(), generated.lowercase_token(), float(generated.number())
     loader = Loader(streams)
     launch_stop.run(generated.text().encode(), path, loader, lambda: began, streams=streams)
-    assert loader.calls[0].argv == [path, launch_stop.LOAD_STARTED, repr(began)]
+    assert picks.first(loader.calls).argv == [path, launch_stop.LOAD_STARTED, repr(began)]

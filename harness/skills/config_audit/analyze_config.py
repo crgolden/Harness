@@ -5,7 +5,7 @@ from collections import defaultdict
 from typing import Any, Protocol
 
 from harness.ports import FolderChecks, ListedTextFiles, PathChecks
-from harness.shared import plain_words, session_home, text_lines
+from harness.shared import exit_codes, plain_words, session_home, text_lines
 
 type Rows = list[dict[str, Any]]
 
@@ -181,8 +181,12 @@ def setting_kind(setting: dict[str, Any]) -> str:
     return LITERAL_KIND.format(length=setting.get(LENGTH))
 
 
+NONE_UNKNOWN = 0
+FIRST_INDEX = 0
+
+
 def cull_section(apps: list[str], settings: Rows, readers: dict[str, set[str]]) -> tuple[list[str], int]:
-    blocks, unknown = [[CULL_HEADING]], 0
+    blocks, unknown = [[CULL_HEADING]], NONE_UNKNOWN
     for app in apps:
         rows = [setting for setting in settings if setting[APP] == app]
         if app not in readers:
@@ -213,7 +217,7 @@ def file_references(paths: list[str], files: ConfigFiles) -> dict[str, list[str]
             for key, value in node.items():
                 walk(value, (*steps, key), label)
         elif isinstance(node, list):
-            for index, value in enumerate(node):
+            for index, value in enumerate(node, FIRST_INDEX):
                 walk(value, (*steps, index), label)
 
     for path in paths:
@@ -366,5 +370,5 @@ def run(options: argparse.Namespace, files: ConfigFiles) -> tuple[int, list[str]
     paragraphs = report(options, settings, files)
     if options.out:
         files.write_bytes(options.out, text_lines.printed(paragraphs).encode())
-        return 0, [WRITTEN.format(path=options.out)]
-    return 0, paragraphs
+        return exit_codes.SUCCEEDED, [WRITTEN.format(path=options.out)]
+    return exit_codes.SUCCEEDED, paragraphs

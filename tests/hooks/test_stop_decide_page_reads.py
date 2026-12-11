@@ -20,7 +20,7 @@ def test_must_halt_the_session_on_an_eject_and_never_say_block() -> None:
 
 def test_must_hand_a_routine_refusal_back_as_context_marked_unearned() -> None:
     reason, text = refusal(), phrase()
-    out = written(gate.envelope(gate.block_signal(None, 1), reason, text=text))
+    out = written(gate.envelope(gate.block_signal(None, gate.ONE_REFUSAL), reason, text=text))
     context = out[claude_code_protocol.HOOK_SPECIFIC_OUTPUT][claude_code_protocol.ADDITIONAL_CONTEXT]
     assert context == gate.unearned_text(reason, text)
 

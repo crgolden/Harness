@@ -5,23 +5,26 @@ import pytest
 
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol
+from tests import picks
 from tests.artifact_results import as_text, written
 from tests.fakes import FakeFiles
 from tests.words import line, word
 
 
 def general_block(
-    target: str = gate.WRITE_TARGETS[0], state: str = gate.WRITE_STATES[0], blocked: str = gate.BLOCKED_STATES[0]
+    target: str = picks.first(gate.WRITE_TARGETS),
+    state: str = picks.first(gate.WRITE_STATES),
+    blocked: str = picks.first(gate.BLOCKED_STATES),
 ) -> str:
     return line(word(), target, gate.WRITE_NOUN, state, blocked, word())
 
 
 def page_claim(
-    lead: str = gate.UNABLE_LEADS[0],
-    verb: str = gate.WRITING_VERBS[0],
-    place: str = gate.WRITE_PLACES[0],
-    owner: str = gate.PLACE_OWNERS[0],
-    target: str = gate.WRITE_TARGETS[0],
+    lead: str = picks.first(gate.UNABLE_LEADS),
+    verb: str = picks.first(gate.WRITING_VERBS),
+    place: str = picks.first(gate.WRITE_PLACES),
+    owner: str = picks.first(gate.PLACE_OWNERS),
+    target: str = picks.first(gate.WRITE_TARGETS),
 ) -> str:
     return line(word(), lead, verb, place, owner, target, word())
 

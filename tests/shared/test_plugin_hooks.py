@@ -3,6 +3,7 @@ import os
 
 from harness.shared import claude_code_protocol, env_names, plugin_hooks, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 from tests.words import folder, word
 
@@ -117,7 +118,7 @@ def test_must_run_the_dispatcher_by_path_under_the_plugin_root_for_every_tool() 
 
 
 def test_control_an_event_with_no_tool_takes_no_matcher() -> None:
-    assert claude_code_protocol.MATCHER not in handlers(claude_code_protocol.STOP_EVENT)[0]
+    assert claude_code_protocol.MATCHER not in picks.first(handlers(claude_code_protocol.STOP_EVENT))
 
 
 def test_must_write_the_document_as_text_ending_with_a_line_end() -> None:

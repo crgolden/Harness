@@ -1,6 +1,7 @@
 from harness.hooks import shell_command_rules as rules
-from harness.shared import git_args, text_lines
+from harness.shared import exit_codes, git_args, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeGit
 from tests.hooks.shell_bench import Bench, option
 from tests.words import folder, line, word
@@ -60,13 +61,13 @@ def test_must_refuse_any_other_write_of_the_stack() -> None:
 
 
 def test_must_refuse_a_pop_by_its_position() -> None:
-    found = rules.POSITION_ONLY.format(action=rules.STASH_POSITION_ACTIONS[0])
-    assert Stash().stash(rules.STASH_POSITION_ACTIONS[0], position()) == found
+    found = rules.POSITION_ONLY.format(action=picks.first(rules.STASH_POSITION_ACTIONS))
+    assert Stash().stash(picks.first(rules.STASH_POSITION_ACTIONS), position()) == found
 
 
 def test_must_refuse_a_drop() -> None:
-    found = rules.POSITION_ONLY.format(action=rules.STASH_POSITION_ACTIONS[1])
-    assert Stash().stash(rules.STASH_POSITION_ACTIONS[1]) == found
+    found = rules.POSITION_ONLY.format(action=picks.second(rules.STASH_POSITION_ACTIONS))
+    assert Stash().stash(picks.second(rules.STASH_POSITION_ACTIONS)) == found
 
 
 def test_must_refuse_a_pop_behind_the_call_operator() -> None:
@@ -77,9 +78,9 @@ def test_must_refuse_a_pop_behind_the_call_operator() -> None:
         rules.DIRECTORY_OPTION,
         stash.worktree,
         rules.STASH,
-        rules.STASH_POSITION_ACTIONS[0],
+        picks.first(rules.STASH_POSITION_ACTIONS),
     )
-    found = rules.POSITION_ONLY.format(action=rules.STASH_POSITION_ACTIONS[0])
+    found = rules.POSITION_ONLY.format(action=picks.first(rules.STASH_POSITION_ACTIONS))
     assert rules.stash_violation(command, stash.session, stash.owned) == found
 
 
@@ -89,14 +90,14 @@ def test_must_refuse_an_autostash_on_any_subcommand() -> None:
 
 def test_must_refuse_an_apply_by_position() -> None:
     target = position()
-    found = rules.AT_POSITION.format(action=rules.STASH_BY_COMMIT[0], target=target)
-    assert Stash().stash(rules.STASH_BY_COMMIT[0], target) == found
+    found = rules.AT_POSITION.format(action=picks.first(rules.STASH_BY_COMMIT), target=target)
+    assert Stash().stash(picks.first(rules.STASH_BY_COMMIT), target) == found
 
 
 def test_must_refuse_an_apply_by_a_bare_position() -> None:
     target = str(generated.number())
-    found = rules.AT_POSITION.format(action=rules.STASH_BY_COMMIT[0], target=target)
-    assert Stash().stash(rules.STASH_BY_COMMIT[0], option(), target) == found
+    found = rules.AT_POSITION.format(action=picks.first(rules.STASH_BY_COMMIT), target=target)
+    assert Stash().stash(picks.first(rules.STASH_BY_COMMIT), option(), target) == found
 
 
 def test_must_refuse_a_branch_from_a_position() -> None:
@@ -106,27 +107,27 @@ def test_must_refuse_a_branch_from_a_position() -> None:
 
 
 def test_must_refuse_an_apply_naming_no_commit() -> None:
-    found = rules.NO_COMMIT_NAMED.format(action=rules.STASH_BY_COMMIT[0])
-    assert Stash().stash(rules.STASH_BY_COMMIT[0], option()) == found
+    found = rules.NO_COMMIT_NAMED.format(action=picks.first(rules.STASH_BY_COMMIT))
+    assert Stash().stash(picks.first(rules.STASH_BY_COMMIT), option()) == found
 
 
 def test_must_refuse_an_apply_naming_neither_a_ref_nor_a_hash() -> None:
     target = word() + "-" + word()
-    found = rules.NOT_A_COMMIT.format(action=rules.STASH_BY_COMMIT[0], target=target)
-    assert Stash().stash(rules.STASH_BY_COMMIT[0], target) == found
+    found = rules.NOT_A_COMMIT.format(action=picks.first(rules.STASH_BY_COMMIT), target=target)
+    assert Stash().stash(picks.first(rules.STASH_BY_COMMIT), target) == found
 
 
 def test_must_refuse_an_apply_of_a_commit_another_session_set_aside() -> None:
     stash = Stash()
-    found = rules.NOT_SET_ASIDE.format(action=rules.STASH_BY_COMMIT[0], target=stash.theirs)
-    assert stash.stash(rules.STASH_BY_COMMIT[0], option(), stash.theirs) == found
+    found = rules.NOT_SET_ASIDE.format(action=picks.first(rules.STASH_BY_COMMIT), target=stash.theirs)
+    assert stash.stash(picks.first(rules.STASH_BY_COMMIT), option(), stash.theirs) == found
 
 
 def test_must_refuse_an_apply_of_their_short_hash() -> None:
     stash = Stash()
     short = stash.theirs[: rules.HASH_SHORTEST]
-    found = rules.NOT_SET_ASIDE.format(action=rules.STASH_BY_COMMIT[0], target=short)
-    assert stash.stash(rules.STASH_BY_COMMIT[0], short) == found
+    found = rules.NOT_SET_ASIDE.format(action=picks.first(rules.STASH_BY_COMMIT), target=short)
+    assert stash.stash(picks.first(rules.STASH_BY_COMMIT), short) == found
 
 
 def test_must_refuse_a_branch_from_their_hash() -> None:
@@ -137,17 +138,17 @@ def test_must_refuse_a_branch_from_their_hash() -> None:
 
 def test_control_an_apply_of_its_own_hash_passes() -> None:
     stash = Stash()
-    assert stash.stash(rules.STASH_BY_COMMIT[0], option(), stash.own) is None
+    assert stash.stash(picks.first(rules.STASH_BY_COMMIT), option(), stash.own) is None
 
 
 def test_control_an_apply_of_its_own_short_hash_in_capitals_passes() -> None:
     stash = Stash()
-    assert stash.stash(rules.STASH_BY_COMMIT[0], stash.own[: rules.HASH_SHORTEST].upper()) is None
+    assert stash.stash(picks.first(rules.STASH_BY_COMMIT), stash.own[: rules.HASH_SHORTEST].upper()) is None
 
 
 def test_control_an_apply_of_its_own_ref_in_a_worktree_passes() -> None:
     stash = Stash()
-    assert stash.in_worktree(rules.STASH, rules.STASH_BY_COMMIT[0], option(), stash.own_ref) is None
+    assert stash.in_worktree(rules.STASH, picks.first(rules.STASH_BY_COMMIT), option(), stash.own_ref) is None
 
 
 def test_control_a_branch_from_its_own_hash_passes() -> None:
@@ -157,14 +158,14 @@ def test_control_a_branch_from_its_own_hash_passes() -> None:
 
 def test_must_refuse_an_apply_by_hash_when_the_stash_list_cannot_be_read() -> None:
     stash = Stash()
-    found = rules.LIST_UNREAD.format(action=rules.STASH_BY_COMMIT[0], target=stash.own)
-    command = line(git_args.GIT, rules.STASH, rules.STASH_BY_COMMIT[0], stash.own)
+    found = rules.LIST_UNREAD.format(action=picks.first(rules.STASH_BY_COMMIT), target=stash.own)
+    command = line(git_args.GIT, rules.STASH, picks.first(rules.STASH_BY_COMMIT), stash.own)
     assert rules.stash_violation(command, stash.session, unread) == found
 
 
 def test_control_an_apply_of_its_own_ref_needs_no_stash_list() -> None:
     stash = Stash()
-    command = line(git_args.GIT, rules.STASH, rules.STASH_BY_COMMIT[0], option(), stash.own_ref)
+    command = line(git_args.GIT, rules.STASH, picks.first(rules.STASH_BY_COMMIT), option(), stash.own_ref)
     assert rules.stash_violation(command, stash.session, unread) is None
 
 
@@ -181,7 +182,7 @@ def test_must_refuse_another_sessions_ref_behind_an_option() -> None:
 def test_must_refuse_restoring_another_sessions_ref() -> None:
     stash = Stash()
     found = rules.FOREIGN_REF.format(owner=stash.peer)
-    assert stash.stash(rules.STASH_BY_COMMIT[0], option(), stash.peer_ref) == found
+    assert stash.stash(picks.first(rules.STASH_BY_COMMIT), option(), stash.peer_ref) == found
 
 
 def test_control_a_stash_create_passes() -> None:
@@ -199,21 +200,24 @@ def test_control_its_own_ref_behind_an_option_passes() -> None:
 
 
 def test_control_a_stash_list_passes() -> None:
-    assert Stash().stash(rules.STASH_READS[0], option()) is None
+    assert Stash().stash(picks.first(rules.STASH_READS), option()) is None
 
 
 def test_control_a_stash_show_passes() -> None:
     stash = Stash()
-    assert stash.stash(rules.STASH_READS[1], stash.own) is None
+    assert stash.stash(picks.second(rules.STASH_READS), stash.own) is None
 
 
 def test_control_a_git_command_with_no_stash_passes() -> None:
-    assert Stash().judge(rules.READONLY_SUBCOMMANDS[0]) is None
+    assert Stash().judge(picks.first(rules.READONLY_SUBCOMMANDS)) is None
 
 
 def test_control_a_git_log_searching_for_the_word_stash_names_no_stash_invocation() -> None:
     assert (
-        rules.stash_invocation(line(git_args.GIT, rules.READONLY_SUBCOMMANDS[1], option(), rules.STASH, word())) is None
+        rules.stash_invocation(
+            line(git_args.GIT, picks.second(rules.READONLY_SUBCOMMANDS), option(), rules.STASH, word())
+        )
+        is None
     )
 
 
@@ -241,14 +245,14 @@ class StashAnswers:
         self.listing, self.otherwise = listing, otherwise
 
     def __call__(self, checkout: str | None, arguments: object) -> tuple[int | None, str]:
-        return (0, self.listing) if arguments == rules.STASH_LIST else self.otherwise
+        return (exit_codes.SUCCEEDED, self.listing) if arguments == rules.STASH_LIST else self.otherwise
 
 
 def test_must_own_the_stack_entries_carrying_the_session_id_and_the_session_ref() -> None:
     stash = Stash()
     ref = generated.hex_token(rules.HASH_LONGEST)
     listing = stack((stash.own.upper(), stash.session), (stash.theirs, stash.peer))
-    git = FakeGit(StashAnswers(listing, (0, ref + text_lines.LINE_END)))
+    git = FakeGit(StashAnswers(listing, (exit_codes.SUCCEEDED, ref + text_lines.LINE_END)))
     assert rules.owned_stash_commits(stash.worktree, stash.session, git) == {stash.own, ref}
     assert git.calls == [
         (stash.worktree, rules.STASH_LIST),
@@ -258,18 +262,18 @@ def test_must_own_the_stack_entries_carrying_the_session_id_and_the_session_ref(
 
 def test_control_a_session_with_no_ref_owns_only_its_stack_entries() -> None:
     stash = Stash()
-    git = FakeGit(StashAnswers(stack((stash.own, stash.session)), (1, word())))
+    git = FakeGit(StashAnswers(stack((stash.own, stash.session)), (exit_codes.FAILED, word())))
     assert rules.owned_stash_commits(None, stash.session, git) == {stash.own}
 
 
 def test_control_an_entry_whose_message_only_contains_the_session_id_is_not_owned() -> None:
     stash = Stash()
-    git = FakeGit(StashAnswers(stack((stash.own, stash.session + word())), (1, word())))
+    git = FakeGit(StashAnswers(stack((stash.own, stash.session + word())), (exit_codes.FAILED, word())))
     assert rules.owned_stash_commits(None, stash.session, git) == set()
 
 
 def test_must_read_no_stash_list_when_git_fails() -> None:
-    git = FakeGit(lambda checkout, arguments: (1, word()))
+    git = FakeGit(lambda checkout, arguments: (exit_codes.FAILED, word()))
     assert rules.owned_stash_commits(None, generated.session_id(), git) is None
 
 
@@ -280,9 +284,9 @@ def test_must_read_no_stash_list_when_git_cannot_start() -> None:
 
 def test_must_read_the_session_stash_through_the_shells_git() -> None:
     stash = Stash()
-    git = FakeGit(StashAnswers(stack((stash.own, stash.session)), (1, word())))
+    git = FakeGit(StashAnswers(stack((stash.own, stash.session)), (exit_codes.FAILED, word())))
     command = line(
-        git_args.GIT, rules.DIRECTORY_OPTION, stash.worktree, rules.STASH, rules.STASH_BY_COMMIT[0], stash.own
+        git_args.GIT, rules.DIRECTORY_OPTION, stash.worktree, rules.STASH, picks.first(rules.STASH_BY_COMMIT), stash.own
     )
     assert Bench(git=git).decide(command, stash.session) == (rules.DEFER, None, rules.PASSED)
-    assert git.calls[0] == (stash.worktree, rules.STASH_LIST)
+    assert picks.first(git.calls) == (stash.worktree, rules.STASH_LIST)

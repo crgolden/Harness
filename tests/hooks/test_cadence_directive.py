@@ -125,9 +125,10 @@ def test_control_an_approval_naming_a_question_past_the_bare_length_is_judged_as
 
 def test_must_share_a_run_of_words_with_the_question_not_fewer() -> None:
     shared = words(gate.SHARED_RUN)
+    *fewer, _ = shared
     assert (
         gate.shares_four_words(line(*shared), line(word(), *shared)),
-        gate.shares_four_words(line(*shared[:-1]), line(*shared)),
+        gate.shares_four_words(line(*fewer), line(*shared)),
     ) == (True, False)
 
 

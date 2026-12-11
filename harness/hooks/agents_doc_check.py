@@ -21,7 +21,6 @@ REPO_SLOT = "{repo}"
 RANGES = "ranges"
 WHOLE = "whole"
 FOLD_KIND = "doc reads\0"
-FIRST_LINE = 1
 PARTIAL_VIEW = "PARTIAL view"
 SHOWING_LINES = "showing lines "
 SPAN_DASH = "-"
@@ -191,8 +190,8 @@ def doc_read_input(block: dict[str, Any], agents_doc: str) -> dict[str, Any] | N
 
 def read_range(tool_input: dict[str, Any]) -> Range:
     limit, offset = as_int(tool_input.get(LIMIT)), as_int(tool_input.get(OFFSET))
-    start = offset if offset else FIRST_LINE
-    return start, None if limit is None else start + limit - 1
+    start = offset if offset else text_lines.FIRST_LINE
+    return start, None if limit is None else start + limit - text_lines.ONE_LINE
 
 
 def range_order(span: Range) -> tuple[int, float]:
@@ -202,7 +201,7 @@ def range_order(span: Range) -> tuple[int, float]:
 def covers(ranges: list[Range], total: int) -> bool:
     reached = 0
     for start, end in sorted(ranges, key=range_order):
-        if start > reached + 1:
+        if start > reached + text_lines.ONE_LINE:
             return False
         if end is None:
             return True
@@ -216,7 +215,7 @@ def has_full_read(transcript_path: str, agents_doc: str, reads: Reads) -> bool:
     ranges = read_ranges(transcript_path, agents_doc, reads)
     if not ranges:
         return False
-    if any(end is None and start <= FIRST_LINE for start, end in ranges):
+    if any(end is None and start <= text_lines.FIRST_LINE for start, end in ranges):
         return True
     total = count_lines(agents_doc, reads)
     return total > 0 and covers(ranges, total)

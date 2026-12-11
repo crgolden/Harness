@@ -4,9 +4,10 @@ import time
 
 import pytest
 
-from harness.shared import run_manifest, session_home, text_lines, verdict_ledger, workspace_names
+from harness.shared import exit_codes, run_manifest, session_home, text_lines, verdict_ledger, workspace_names
 from harness.skills.docs_audit import claim_ledger, docs_manifest
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 from tests.words import drive, word
 
@@ -14,8 +15,8 @@ COLON = ":"
 TAB = "\t"
 SPACE = " "
 SLASH = "/"
-EARLIER = 1.0
-LATER = EARLIER + 1
+EARLIER = float(generated.number())
+LATER = EARLIER + generated.number()
 SMALL = generated.count()
 LARGE = SMALL + generated.count()
 
@@ -106,7 +107,7 @@ def test_must_keep_an_also_rows_absolute_path() -> None:
     tree.files.write_text(tree.outside, word())
     tree.init([tree.outside])
     data = docs_manifest.manifest(tree.docs).load(tree.run, tree.files)
-    assert data[docs_manifest.ROWS_KEY][0][docs_manifest.ABS_KEY] == tree.outside
+    assert picks.first(data[docs_manifest.ROWS_KEY])[docs_manifest.ABS_KEY] == tree.outside
 
 
 def test_must_drop_an_excluded_doc_by_its_lowercased_name() -> None:
@@ -209,7 +210,7 @@ def test_must_name_the_first_pending_row_next() -> None:
     tree = Tree()
     rel = doc_name()
     tree.doc(rel)
-    assert tree.init()[-1] == docs_manifest.NEXT_ROW.format(rel=rel)
+    assert picks.last(tree.init()) == docs_manifest.NEXT_ROW.format(rel=rel)
 
 
 def test_must_refuse_start_with_no_snapshot_in_the_run() -> None:
@@ -296,7 +297,8 @@ def test_must_report_a_doc_added_after_init_as_unindexed() -> None:
     tree.doc(late)
     lines = docs_manifest.status(tree.run, tree.docs)
     unindexed = docs_manifest.UNINDEXED_LINE.format(size=SMALL, rel=late)
-    assert lines[lines.index(unindexed) :] == [unindexed, docs_manifest.NEXT_UNINDEXED.format(count=1)]
+    *_, listed, told = lines
+    assert (listed, told) == (unindexed, docs_manifest.NEXT_UNINDEXED.format(count=len([late])))
 
 
 def test_must_name_nothing_next_once_every_row_is_done() -> None:
@@ -306,7 +308,7 @@ def test_must_name_nothing_next_once_every_row_is_done() -> None:
     tree.init()
     tree.ready(rel)
     tree.move(rel, docs_manifest.DONE)
-    assert docs_manifest.status(tree.run, tree.docs)[-1] == docs_manifest.NEXT_NOTHING
+    assert picks.last(docs_manifest.status(tree.run, tree.docs)) == docs_manifest.NEXT_NOTHING
 
 
 def test_must_refresh_nothing_when_nothing_arrived() -> None:
@@ -356,7 +358,9 @@ def test_must_mark_done_a_doc_with_a_complete_ledger_and_fresh_receipts() -> Non
     tree.doc(rel)
     tree.init()
     tree.ready(rel)
-    assert tree.move(rel, docs_manifest.DONE)[-1] == run_manifest.MOVED.format(name=rel, target=docs_manifest.DONE)
+    assert picks.last(tree.move(rel, docs_manifest.DONE)) == run_manifest.MOVED.format(
+        name=rel, target=docs_manifest.DONE
+    )
 
 
 def test_must_refuse_done_while_a_claim_has_no_verdict() -> None:
@@ -408,12 +412,13 @@ def test_must_refuse_done_while_a_doc_is_unindexed_and_carry_the_status() -> Non
     tree.doc(rel)
     tree.init()
     tree.ready(rel)
-    tree.doc(doc_name())
+    unindexed = doc_name()
+    tree.doc(unindexed)
     with pytest.raises(run_manifest.Refused) as refusal:
         tree.move(rel, docs_manifest.DONE)
-    assert (str(refusal.value), refusal.value.lines[-1]) == (
+    assert (str(refusal.value), picks.last(refusal.value.lines)) == (
         docs_manifest.UNINDEXED_REFUSAL,
-        docs_manifest.NEXT_UNINDEXED.format(count=1),
+        docs_manifest.NEXT_UNINDEXED.format(count=len([unindexed])),
     )
 
 
@@ -424,9 +429,11 @@ def test_must_mark_done_a_removed_doc_whose_every_claim_is_deleted() -> None:
     tree.init()
     tree.snapshot([rel])
     tree.move(rel, docs_manifest.START)
-    tree.ledger(rel, claim_ledger.DELETE, claim_ledger.CRITERIA[0])
+    tree.ledger(rel, claim_ledger.DELETE, picks.first(claim_ledger.CRITERIA))
     tree.files.remove(path)
-    assert tree.move(rel, docs_manifest.DONE)[-1] == run_manifest.MOVED.format(name=rel, target=docs_manifest.DONE)
+    assert picks.last(tree.move(rel, docs_manifest.DONE)) == run_manifest.MOVED.format(
+        name=rel, target=docs_manifest.DONE
+    )
 
 
 def test_must_refuse_done_for_a_removed_doc_keeping_a_verified_claim() -> None:
@@ -477,7 +484,7 @@ def test_must_init_through_run_excluding_the_named_docs() -> None:
     tree.write_docs((kept, SMALL), (named, SMALL))
     chosen = options(command=docs_manifest.INIT, run=tree.run, docs_root=tree.docs_root, exclude=[named.upper()])
     code, _ = docs_manifest.run(chosen, tree.docs)
-    assert (code, tree.rows()) == (0, [kept])
+    assert (code, tree.rows()) == (exit_codes.SUCCEEDED, [kept])
 
 
 def test_must_require_the_run_folder_on_every_command_line() -> None:

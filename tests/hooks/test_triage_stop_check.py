@@ -8,7 +8,7 @@ import pytest
 from harness.hooks import triage_stop_check as stop_check
 from harness.shared import claude_code_protocol, messages, text_lines
 from harness.testing import generated
-from tests import words
+from tests import picks, words
 from tests.hooks import triage_bench
 from tests.hooks.triage_bench import LinkedFiles
 
@@ -24,7 +24,7 @@ class StopBench:
         return triage_bench.stops_of(self.files, triage_bench.environ_for(self.root))
 
     def run(self, path: str, stops: stop_check.Stops | None = None) -> str | None:
-        return stop_check.respond(stop_payload(path), stops or self.stops())[0]
+        return picks.first(stop_check.respond(stop_payload(path), stops or self.stops()))
 
     def transcript(self, records: list[dict[str, Any]], folder: str | None = None) -> str:
         path = os.path.join(folder or self.root, generated.file_name(claude_code_protocol.TRANSCRIPT_SUFFIX))
@@ -103,8 +103,9 @@ def test_must_answer_on_stderr_and_let_the_stop_through_when_it_cannot_judge(ben
     assert stop_check.respond(raw.encode(), bench.stops()) == (None, unjudged)
 
 
-def test_one_block_under_the_cap_still_blocks(bench: StopBench) -> None:
-    assert bench.run(bench.transcript(blocked_records(stop_check.MAX_BLOCKS - 1))) is not None
+def test_blocks_under_the_cap_still_block(bench: StopBench) -> None:
+    under = generated.positive_below(stop_check.MAX_BLOCKS)
+    assert bench.run(bench.transcript(blocked_records(under))) is not None
 
 
 def test_control_the_stop_goes_through_after_the_cap_of_blocks(bench: StopBench) -> None:

@@ -4,6 +4,7 @@ from harness.hooks import landing_claims, landing_words, stop_tokens
 from harness.hooks import stop_check as gate
 from harness.shared import plain_words, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.words import line, word
 
 
@@ -11,7 +12,7 @@ def token(name: str) -> str:
     return name + stop_tokens.TOKEN_COLON
 
 
-def landing(landing_verb: str = (landing_words.LANDING_VERBS)[0]) -> str:
+def landing(landing_verb: str = picks.first(landing_words.LANDING_VERBS)) -> str:
     return line(landing_verb, word())
 
 

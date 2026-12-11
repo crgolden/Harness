@@ -11,6 +11,7 @@ from harness.hooks import gate_cadence_check as gate
 from harness.hooks import transcript_fold, transcript_scan
 from harness.shared import claude_code_protocol, git_args, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 from tests.hooks.cadence_bench import Bench, python_script
 from tests.words import folder, line, quoted, word
@@ -43,7 +44,7 @@ def edited(bench: Bench, transcript: str, path: str, at: str | None = None) -> s
     return landed(bench, transcript, claude_code_protocol.EDIT, {claude_code_protocol.FILE_PATH: path}, at)
 
 
-def git_changing(checkout: str, git_changing_verb: str = (gate.GIT_CHANGING_VERBS)[0]) -> str:
+def git_changing(checkout: str, git_changing_verb: str = picks.first(gate.GIT_CHANGING_VERBS)) -> str:
     return line(git_args.GIT, gate.GIT_DIRECTORY_OPTION, quoted(checkout), git_changing_verb, word())
 
 
@@ -173,7 +174,9 @@ def test_must_list_a_subagent_s_landed_edit() -> None:
     bench, path = Bench(), target()
     transcript = bench.transcript()
     subagent = os.path.join(
-        os.path.splitext(transcript)[0], claude_code_protocol.SUBAGENTS, word() + claude_code_protocol.TRANSCRIPT_SUFFIX
+        picks.first(os.path.splitext(transcript)),
+        claude_code_protocol.SUBAGENTS,
+        word() + claude_code_protocol.TRANSCRIPT_SUFFIX,
     )
     bench.files.write_bytes(subagent, b"")
     edited(bench, subagent, path)
@@ -294,13 +297,14 @@ def test_must_count_the_edits_past_the_first_an_empty_declaration_names() -> Non
     bench = Bench()
     main = workspace_repo(bench)
     first, second = os.path.join(main, python_script()), os.path.join(main, python_script())
+    later = [second]
     transcript = bench.transcript()
     edited(bench, transcript, first)
     edited(bench, transcript, second)
     path_named = bench.declaration_path(word())
     repo = os.path.basename(main)
     problem = gate.empty_declaration_problem(transcript, bench.workspace, path_named, cadence=bench.cadence)
-    more = gate.MORE_EDITS.format(more=1)
+    more = gate.MORE_EDITS.format(more=len(later))
     assert problem == (
         repo,
         gate.GATE_PROTOCOL_HEAD

@@ -16,6 +16,7 @@ from harness.hooks import artifact_check as gate
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import text_lines
 from harness.testing import generated
+from tests import picks
 from tests.artifact_results import as_text, listed
 from tests.fakes import FakeFiles, narrowed
 
@@ -56,11 +57,11 @@ def page_url() -> str:
     return short_url(generated.lowercase_token())
 
 
-def landing_verb(landing_verb_member: str = (landing_words.LANDING_VERBS)[0]) -> str:
+def landing_verb(landing_verb_member: str = picks.first(landing_words.LANDING_VERBS)) -> str:
     return landing_verb_member
 
 
-def defect_word(plain_defect_word: str = (question_authority.PLAIN_DEFECT_WORDS)[0]) -> str:
+def defect_word(plain_defect_word: str = picks.first(question_authority.PLAIN_DEFECT_WORDS)) -> str:
     return plain_defect_word
 
 
@@ -77,7 +78,7 @@ def question_data(**changes: Any) -> Record:
         gate.ASKEDBY: generated.lowercase_token(),
         gate.ASKEDAT: instant(),
         parking_lot_fields.STATUS: parking_lot_fields.OPEN,
-        parking_lot_fields.AUTHORITY: question_authority.AUTHORITIES[0],
+        parking_lot_fields.AUTHORITY: picks.first(question_authority.AUTHORITIES),
     }
     return {**data, **changes}
 
@@ -136,7 +137,7 @@ def write(url: str, collection: str, doc_id: str | None, data: Any, action: str 
 def read(
     url: str | None,
     collection: str = parking_lot_fields.QUESTIONS,
-    read_action: str = (gate.READ_ACTIONS)[0],
+    read_action: str = picks.first(gate.READ_ACTIONS),
     **fields: Any,
 ) -> Record:
     return {
@@ -302,7 +303,7 @@ class Bench:
         self.messages.setdefault(key, []).append(path)
 
     def lines(self, needles: Sequence[bytes]) -> list[tuple[int, str]]:
-        found, offset = [], 0
+        found, offset = [], text_lines.FILE_START
         for raw in self.files.read_lines(self.transcript) if self.files.is_file(self.transcript) else []:
             if any(needle.decode() in raw for needle in needles):
                 found.append((offset, raw))

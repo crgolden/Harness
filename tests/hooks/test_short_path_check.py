@@ -4,6 +4,7 @@ from harness.hooks import short_path_check as gate
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import messages, os_names
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 from tests.words import folder, word
 
@@ -12,8 +13,8 @@ class Bench:
     def __init__(self) -> None:
         self.files = FakeFiles()
         self.parent = folder(word())
-        self.long = os.path.join(self.parent, generated.uppercase_token(gate.SHORT_STEM_LONGEST + 1))
-        stem = generated.uppercase_token(generated.number(1, gate.SHORT_STEM_LONGEST + 1))
+        self.long = os.path.join(self.parent, generated.uppercase_token(gate.SHORT_STEM_LONGEST + generated.count()))
+        stem = generated.uppercase_token(generated.at_most(gate.SHORT_STEM_LONGEST))
         self.short = os.path.join(self.parent, stem + gate.SHORT_MARK + str(generated.number()))
         self.files.make_dirs(self.long)
         self.files.make_dirs(self.short)
@@ -40,13 +41,15 @@ def test_must_block_a_read_through_an_8_3_folder_naming_the_long_one() -> None:
 def test_must_block_a_write_and_an_edit_through_an_8_3_folder() -> None:
     bench = Bench()
     path = file_named(bench.short)
-    found = [bench.judge(tool, {protocol.FILE_PATH: path})[0] for tool in (protocol.WRITE, protocol.EDIT)]
+    found = [picks.first(bench.judge(tool, {protocol.FILE_PATH: path})) for tool in (protocol.WRITE, protocol.EDIT)]
     assert found == [gate.DENY, gate.DENY]
 
 
 def test_must_block_a_notebook_edit_through_an_8_3_folder() -> None:
     bench = Bench()
-    assert bench.judge(protocol.NOTEBOOK_EDIT, {protocol.NOTEBOOK_PATH: file_named(bench.short)})[0] == gate.DENY
+    assert (
+        picks.first(bench.judge(protocol.NOTEBOOK_EDIT, {protocol.NOTEBOOK_PATH: file_named(bench.short)})) == gate.DENY
+    )
 
 
 def test_must_block_a_grep_rooted_at_an_8_3_folder() -> None:
@@ -61,7 +64,7 @@ def test_must_block_a_glob_rooted_at_an_8_3_folder() -> None:
 
 def test_must_block_a_glob_pattern_naming_an_8_3_folder() -> None:
     bench = Bench()
-    pattern = os.path.join(bench.short, gate.WILDCARD_MARKS[0] + "." + word())
+    pattern = os.path.join(bench.short, picks.first(gate.WILDCARD_MARKS) + "." + word())
     assert bench.judge(protocol.GLOB, {protocol.PATTERN: pattern}) == bench.denied(bench.short, bench.long)
 
 
@@ -92,7 +95,7 @@ def test_control_a_tilde_in_a_name_that_is_no_8_3_segment_defers() -> None:
 
 def test_control_a_stem_past_eight_characters_is_no_8_3_segment() -> None:
     bench = Bench()
-    stem = generated.uppercase_token(gate.SHORT_STEM_LONGEST + 1)
+    stem = generated.uppercase_token(gate.SHORT_STEM_LONGEST + generated.count())
     path = os.path.join(bench.parent, stem + gate.SHORT_MARK + str(generated.number()))
     bench.files.make_dirs(path)
     bench.files.long_names[os.path.normpath(path)] = bench.long

@@ -6,6 +6,7 @@ import pytest
 from harness.shared import claude_code_protocol, cli_paths, session_home, text_lines
 from harness.skills.session_audit import session_audit as audit
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, RefusingLines
 from tests.skills.session_audit.bench import (
     HUMAN,
@@ -46,7 +47,7 @@ def test_must_name_a_queued_commands_origin_and_pad_the_user_columns() -> None:
 
 def test_control_a_queued_command_with_no_origin_reads_as_no_field() -> None:
     record = record_of(queued(uid(), words(), None))
-    assert audit.shape_of(record)[1] == audit.NO_FIELD
+    assert picks.second(audit.shape_of(record)) == audit.NO_FIELD
 
 
 def test_must_read_a_user_record_with_no_content_as_holding_no_text() -> None:
@@ -251,6 +252,12 @@ def test_must_read_a_cited_line_with_its_whitespace_collapsed() -> None:
     assert audit.cited_line_text(path, len(lines), files) == f"{first} {second}"
 
 
+def test_must_read_the_first_line_of_a_file_whole_as_line_one() -> None:
+    lines = (words(), words())
+    files, path = file_holding(text_lines.LINE_END.join(lines) + text_lines.LINE_END)
+    assert audit.cited_line_text(path, text_lines.FIRST_LINE, files) == picks.first(lines)
+
+
 def test_control_a_line_past_the_end_of_a_file_cites_no_text() -> None:
     files, path = file_holding(words() + text_lines.LINE_END)
     assert audit.cited_line_text(path, generated.number(), files) is None
@@ -260,7 +267,7 @@ def test_must_resolve_a_relative_cite_under_the_base_that_holds_it() -> None:
     files, base = FakeFiles(), folder()
     name = generated.file_name(generated.extension())
     files.write_text(os.path.join(base, name), words() + text_lines.LINE_END)
-    assert audit.resolve_file_line(name, 1, [folder(), base], files) == os.path.join(base, name)
+    assert audit.resolve_file_line(name, text_lines.FIRST_LINE, [folder(), base], files) == os.path.join(base, name)
 
 
 def test_control_a_cite_past_the_files_last_line_resolves_nowhere() -> None:
@@ -272,7 +279,7 @@ def test_must_read_a_cited_file_that_cannot_be_opened_as_unresolved() -> None:
     files = RefusingLines()
     path = os.path.join(drive(), generated.file_name(generated.extension()))
     files.write_text(path, words() + text_lines.LINE_END)
-    assert audit.resolve_file_line(path, 1, [], files) is None
+    assert audit.resolve_file_line(path, text_lines.FIRST_LINE, [], files) is None
 
 
 def test_must_end_a_record_naming_no_status_through_the_parser() -> None:

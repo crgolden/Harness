@@ -1,14 +1,11 @@
-import ast
 import dataclasses
 import os
-import re
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
 from harness.hooks import work_product_closure as closure
-from harness.shared import claude_code_protocol as protocol
-from harness.shared import git_args, plain_words, pwsh_args, text_lines, workspace_names
+from harness.shared import exit_codes, workspace_names
 from harness.testing import generated
 from tests.fakes import FakeFiles, FakeGit
 from tests.words import status_code
@@ -16,33 +13,6 @@ from tests.words import status_code
 type Record = dict[str, Any]
 type Route = tuple[str | None, tuple[str, ...]]
 type Answer = tuple[int | None, str | None]
-
-CAPTURE_REST = "(.+)"
-HUNK_OPEN = "@@ -"
-HUNK_NEW = " +"
-HUNK_COUNT = ","
-HUNK_CLOSE = " @@"
-
-
-def diff_section(path: str, *hunks: str) -> str:
-    return (
-        git_args.DIFF_FILE_HEADER + path + text_lines.LINE_END + "".join(hunk + text_lines.LINE_END for hunk in hunks)
-    )
-
-
-def hunk(start: int, count: int | None = None) -> str:
-    opened = HUNK_OPEN + str(start) + HUNK_NEW + str(start)
-    counted = opened if count is None else opened + HUNK_COUNT + str(count)
-    return counted + HUNK_CLOSE
-
-
-def python_test(name: str) -> str:
-    function = ast.FunctionDef(name=name, args=ast.arguments(), body=[ast.Pass()])
-    return ast.unparse(ast.fix_missing_locations(ast.Module(body=[function]))).splitlines()[0]
-
-
-def pester_test(name: str) -> str:
-    return pwsh_args.PESTER_TEST + plain_words.SPACE + plain_words.APOSTROPHE + name + plain_words.APOSTROPHE
 
 
 def folder() -> str:
@@ -57,10 +27,6 @@ def absolute(checkout: str, relative_path: str) -> str:
     return os.path.join(checkout, *relative_path.split(closure.SLASH))
 
 
-def capture_after(lead: str) -> re.Pattern[str]:
-    return re.compile(re.escape(lead) + CAPTURE_REST)
-
-
 def status_routes(checkout: str, answer: Answer) -> dict[Route, Answer]:
     return {(checkout, closure.STATUS_ARGUMENTS): answer}
 
@@ -69,7 +35,7 @@ def status_output(*paths: str) -> str:
     return "".join(status_code() + path + closure.COMMIT_MARK for path in paths)
 
 
-CLEAN: Answer = (0, status_output())
+CLEAN: Answer = (exit_codes.SUCCEEDED, status_output())
 
 
 @dataclasses.dataclass
@@ -81,15 +47,9 @@ class FakeCadence:
     edit_times: dict[str, float] = dataclasses.field(default_factory=dict)
     repo_edits: list[tuple[str, str]] = dataclasses.field(default_factory=list)
     commanded: set[str] = dataclasses.field(default_factory=set)
-    gates: dict[str, tuple[str, str]] = dataclasses.field(default_factory=dict)
-    probes: dict[str, str] = dataclasses.field(default_factory=dict)
-    transcripts: list[str] = dataclasses.field(default_factory=list)
 
     def hook_state_root(self) -> str:
         return self.state_root
-
-    def only_probe_test(self, command: str | None, workspace: str) -> str | None:
-        return self.probes.get(str(command))
 
     def workspace_checkouts(self, workspace: str) -> list[tuple[str, str]]:
         return list(self.checkouts)
@@ -102,22 +62,6 @@ class FakeCadence:
 
     def session_command_checkouts(self, transcript_path: str, workspace: str) -> set[str]:
         return set(self.commanded)
-
-    def gate_checkout(self, command: str | None, workspace: str) -> tuple[str, str] | None:
-        return self.gates.get(str(command))
-
-    def message_blocks(self, record: Record) -> list[Record]:
-        return list(record.get(protocol.CONTENT) or [])
-
-    def result_text(self, block: Record) -> object:
-        return block.get(protocol.CONTENT)
-
-    def record_time(self, record: Record) -> float | None:
-        stamp = record.get(protocol.TIMESTAMP)
-        return float(stamp) if isinstance(stamp, (int, float)) else None
-
-    def session_files(self, transcript_path: str) -> list[str]:
-        return list(self.transcripts)
 
     def work_product_path(self, transcript_path: str) -> str:
         return self.declaration
@@ -174,18 +118,10 @@ class Bench:
     git: RoutedGit = dataclasses.field(default_factory=RoutedGit)
     views: dict[str, Record] = dataclasses.field(default_factory=dict)
     written: dict[str, dict[str, set[str]]] = dataclasses.field(default_factory=dict)
-    fold: ReplayFold = dataclasses.field(default_factory=ReplayFold)
-    digest: str = dataclasses.field(default_factory=generated.hex_token)
-    digested: list[tuple[object, ...]] = dataclasses.field(default_factory=list)
-    outputs: dict[str, str] = dataclasses.field(default_factory=dict)
     audit: FakeAudits = dataclasses.field(default_factory=FakeAudits)
     master: bool = False
     worktrees: str = dataclasses.field(default_factory=folder)
     ledger_root: str | None = dataclasses.field(default_factory=folder)
-
-    def digest_of(self, *readers: object) -> str:
-        self.digested.append(readers)
-        return self.digest
 
     def closure(self) -> closure.Closure:
         return closure.Closure(
@@ -193,9 +129,6 @@ class Bench:
             git=self.git,
             read_view=self.views.get,
             written=lambda session: self.written.get(session, {}),
-            fold=self.fold,
-            digest=self.digest_of,
-            output_file=self.outputs.get,
             audit=self.audit,
             master=self.master,
             worktrees=self.worktrees,

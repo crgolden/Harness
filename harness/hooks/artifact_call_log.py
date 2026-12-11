@@ -11,6 +11,7 @@ from harness.shared import (
     atomic_write,
     claude_code_protocol,
     claude_temp,
+    exit_codes,
     json_fields,
     session_home,
     text_lines,
@@ -89,6 +90,10 @@ def landed(record: Record) -> bool:
     return artifact_db_calls.landed(record.get(RESPONSE))
 
 
+NONE_WRITTEN = 0
+FIRST_SEQ = 0
+
+
 def text_or_none(value: object) -> str | None:
     return value if isinstance(value, str) and value else None
 
@@ -97,11 +102,11 @@ def record_batch(payload: dict[str, Any], *, log: CallLog | Adapters) -> int:
     session_id = text_or_none(payload.get(claude_code_protocol.SESSION_ID))
     calls_made = payload.get(claude_code_protocol.TOOL_CALLS)
     if session_id is None or not isinstance(calls_made, list):
-        return 0
+        return NONE_WRITTEN
     log = built(log, process_log)
     at = log.now().isoformat()
-    recorded = 0
-    for index, call in enumerate(calls_made):
+    recorded = NONE_WRITTEN
+    for index, call in enumerate(calls_made, FIRST_SEQ):
         if not isinstance(call, dict) or call.get(claude_code_protocol.TOOL_NAME) not in ARTIFACT_TOOLS:
             continue
         tool_use_id = text_or_none(call.get(claude_code_protocol.TOOL_USE_ID))
@@ -162,37 +167,39 @@ def fold_backfill(state: dict[str, Any], record: Record) -> dict[str, Any]:
         state[LAST_AT] = stamp
     content = (record.get(claude_code_protocol.MESSAGE) or {}).get(claude_code_protocol.CONTENT)
     for found_part in content if isinstance(content, list) else []:
-        if not isinstance(found_part, dict):
-            continue
-        part = artifact_db_calls.translated_part(found_part)
-        kind = part.get(claude_code_protocol.TYPE)
-        if (
-            kind == claude_code_protocol.TOOL_USE
-            and part.get(claude_code_protocol.TOOL_NAME_FIELD) in ARTIFACT_TOOLS
-            and isinstance(part.get(ID), str)
-        ):
-            state[PENDING][part[ID]] = {
-                claude_code_protocol.TOOL_NAME_FIELD: part.get(claude_code_protocol.TOOL_NAME_FIELD),
-                claude_code_protocol.TOOL_INPUT_FIELD: part.get(claude_code_protocol.TOOL_INPUT_FIELD),
-            }
-        elif kind == claude_code_protocol.TOOL_RESULT and part.get(claude_code_protocol.TOOL_USE_ID) in state[PENDING]:
-            tool_use_id = part[claude_code_protocol.TOOL_USE_ID]
-            call = state[PENDING].pop(tool_use_id)
-            completed = stamp if isinstance(stamp, str) else None
-            found = dict(call, **{ID: tool_use_id, RESPONSE: part.get(claude_code_protocol.CONTENT)})
-            state[FOUND].append(dict(found, **{COMPLETED_AT: completed, AT: completed or state.get(LAST_AT)}))
+        if isinstance(found_part, dict):
+            fold_backfill_part(state, artifact_db_calls.translated_part(found_part), stamp)
     return state
+
+
+def fold_backfill_part(state: dict[str, Any], part: dict[str, Any], stamp: object) -> None:
+    kind = part.get(claude_code_protocol.TYPE)
+    if (
+        kind == claude_code_protocol.TOOL_USE
+        and part.get(claude_code_protocol.TOOL_NAME_FIELD) in ARTIFACT_TOOLS
+        and isinstance(part.get(ID), str)
+    ):
+        state[PENDING][part[ID]] = {
+            claude_code_protocol.TOOL_NAME_FIELD: part.get(claude_code_protocol.TOOL_NAME_FIELD),
+            claude_code_protocol.TOOL_INPUT_FIELD: part.get(claude_code_protocol.TOOL_INPUT_FIELD),
+        }
+    elif kind == claude_code_protocol.TOOL_RESULT and part.get(claude_code_protocol.TOOL_USE_ID) in state[PENDING]:
+        tool_use_id = part[claude_code_protocol.TOOL_USE_ID]
+        call = state[PENDING].pop(tool_use_id)
+        completed = stamp if isinstance(stamp, str) else None
+        found = dict(call, **{ID: tool_use_id, RESPONSE: part.get(claude_code_protocol.CONTENT)})
+        state[FOUND].append(dict(found, **{COMPLETED_AT: completed, AT: completed or state.get(LAST_AT)}))
 
 
 def backfill(transcript_path: str, *, log: CallLog | Adapters) -> int:
     session_id = session_of(transcript_path)
     log = built(log, process_log)
     if session_id is None or not log.files.is_file(transcript_path):
-        return 0
+        return NONE_WRITTEN
     size = log.files.size(transcript_path)
     state = log.fold(transcript_path, BACKFILL_KIND, BACKFILL_NEEDLES, no_calls, fold_backfill)
-    written = 0
-    for seq, call in enumerate(state[FOUND]):
+    written = NONE_WRITTEN
+    for seq, call in enumerate(state[FOUND], FIRST_SEQ):
         record = {
             ID: call[ID],
             claude_code_protocol.TOOL_NAME_FIELD: call[claude_code_protocol.TOOL_NAME_FIELD],
@@ -211,7 +218,7 @@ def backfill(transcript_path: str, *, log: CallLog | Adapters) -> int:
 def run_backfill(paths: list[str], log: CallLog) -> tuple[int, list[str]]:
     if not paths:
         return USAGE_EXIT, [USAGE]
-    return 0, [WRITTEN.format(path=path, written=backfill(path, log=log)) for path in paths]
+    return exit_codes.SUCCEEDED, [WRITTEN.format(path=path, written=backfill(path, log=log)) for path in paths]
 
 
 def tool_use_part(record: Record) -> dict[str, Any]:
@@ -251,7 +258,7 @@ def calls(session_id: str, *, log: CallLog | Adapters) -> list[Record]:
 
 def call_order(record: Record) -> tuple[bool, str, int]:
     moment = record.get(COMPLETED_AT) or record.get(AT)
-    return moment is not None, str(moment), int(record.get(SEQ) or 0)
+    return moment is not None, str(moment), int(record.get(SEQ) or FIRST_SEQ)
 
 
 def read_calls(folder: str, names: list[str], files: CallFiles) -> list[Record]:

@@ -4,6 +4,8 @@ import pytest
 
 from harness.hooks import gate_cadence_check as gate
 from harness.shared import claude_temp
+from harness.testing import generated
+from tests import picks
 from tests.hooks.cadence_bench import (
     ASSIGN,
     CLOSE_CALL,
@@ -35,12 +37,12 @@ def elsewhere() -> str:
     return folder(word(), word())
 
 
-def opened(target: str, write_mode: str = (gate.WRITE_MODES)[0]) -> str:
+def opened(target: str, write_mode: str = picks.first(gate.WRITE_MODES)) -> str:
     return gate.OPEN_CALL + target + COMMA + quoted(write_mode) + CLOSE_CALL
 
 
 def argument() -> str:
-    return gate.SYS_ARGV + OPEN_LIST + str(1) + CLOSE_LIST
+    return gate.SYS_ARGV + OPEN_LIST + str(generated.number()) + CLOSE_LIST
 
 
 @pytest.mark.parametrize("target_first_write", gate.TARGET_FIRST_WRITES)

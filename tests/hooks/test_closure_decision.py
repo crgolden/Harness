@@ -3,7 +3,7 @@ import os
 from harness.hooks import declaration_fields
 from harness.hooks import work_product_closure as closure
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import safe_names, session_home
+from harness.shared import exit_codes, safe_names, session_home
 from harness.testing import generated
 from tests.hooks.closure_bench import (
     Bench,
@@ -34,7 +34,7 @@ class World:
         self.cadence.checkouts.append((checkout, repo))
         self.cadence.repo_edits.append((repo, edited))
         self.cadence.edit_times[closure.checkout_key(edited)] = float(generated.number())
-        self.bench.git.routes.update(status_routes(checkout, (0, status_output(path))))
+        self.bench.git.routes.update(status_routes(checkout, (exit_codes.SUCCEEDED, status_output(path))))
         return checkout, path
 
     def landing(self, repo: str, workspace: str, session: str, checkout: str) -> tuple[str]:
@@ -74,7 +74,9 @@ def standing(item: str, peer: str) -> closure.Record:
 
 
 def uncovered(world: World, repo: str, path: str) -> str:
-    return closure.UNCOVERED_REASON.format(count=1, files=repo + closure.SLASH + path, path=world.cadence.declaration)
+    files = [repo + closure.SLASH + path]
+    joined = closure.LIST_SEPARATOR.join(files)
+    return closure.UNCOVERED_REASON.format(count=len(files), files=joined, path=world.cadence.declaration)
 
 
 def test_must_judge_nothing_with_no_declaration() -> None:
@@ -166,10 +168,11 @@ def test_must_refuse_a_done_while_a_standing_item_is_open() -> None:
 
 
 def test_must_refuse_a_done_while_the_audit_holds_an_unrecorded_message() -> None:
-    message = generated.session_id()
+    unrecorded = [generated.session_id()]
     world = World({})
-    world.bench.audit = FakeAudits(unrecorded_ids=[message])
-    expected = closure.UNRECORDED_REASON.format(count=1, ids=message[: safe_names.SHORT_ID_LENGTH])
+    world.bench.audit = FakeAudits(unrecorded_ids=unrecorded)
+    ids = closure.LIST_SEPARATOR.join(message[: safe_names.SHORT_ID_LENGTH] for message in unrecorded)
+    expected = closure.UNRECORDED_REASON.format(count=len(unrecorded), ids=ids)
     assert world.done() == expected
 
 
@@ -177,7 +180,7 @@ def test_must_refuse_a_done_while_a_worktree_holds_unlanded_work() -> None:
     world = World({})
     child = os.path.join(world.bench.worktrees, world.session, generated.lowercase_token())
     world.bench.files.write_text(os.path.join(child, session_home.DOT_GIT), generated.text())
-    world.bench.git.routes.update(status_routes(child, (0, status_output(relative()))))
+    world.bench.git.routes.update(status_routes(child, (exit_codes.SUCCEEDED, status_output(relative()))))
     assert world.done() == closure.UNLANDED_REASON.format(items=child)
 
 

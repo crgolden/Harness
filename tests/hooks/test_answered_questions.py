@@ -2,6 +2,7 @@ from harness.hooks import answered_questions as answered
 from harness.hooks import parking_lot_fields
 from harness.shared import messages, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.words import line, word
 
 
@@ -32,21 +33,21 @@ def test_control_a_blank_answer_is_left_out() -> None:
 
 
 def test_must_cut_a_long_answer_ending_in_the_cut_mark() -> None:
-    long_answer = generated.lowercase_token(answered.ANSWER_CHARS + 1)
-    found = rows(answered.render([question(long_answer)]))[1]
+    long_answer = generated.lowercase_token(answered.ANSWER_CHARS + generated.count())
+    found = picks.second(rows(answered.render([question(long_answer)])))
     kept = long_answer[: answered.ANSWER_CHARS - len(answered.CUT_MARK)] + answered.CUT_MARK
     assert found.endswith(kept)
 
 
 def test_control_an_answer_at_the_limit_is_not_cut() -> None:
     exact = question(generated.lowercase_token(answered.ANSWER_CHARS))
-    found = rows(answered.render([exact]))[1]
+    found = picks.second(rows(answered.render([exact])))
     assert found == answered.ROW.format(exact[parking_lot_fields.ROW_ID], exact[parking_lot_fields.ANSWER])
 
 
 def test_must_fold_a_multi_line_answer_onto_one_line() -> None:
     first, second = word(), word()
     folded = question(first + text_lines.LINE_END + text_lines.LINE_END + second)
-    assert rows(answered.render([folded]))[1] == answered.ROW.format(
+    assert picks.second(rows(answered.render([folded]))) == answered.ROW.format(
         folded[parking_lot_fields.ROW_ID], line(first, second)
     )

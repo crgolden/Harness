@@ -9,7 +9,7 @@ from typing import Any
 from harness.hooks import invoke_hook_dispatcher as dispatcher
 from harness.hooks import stop_tokens
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import env_names, harness_root, plain_words, python_args, text_lines
+from harness.shared import env_names, exit_codes, harness_root, plain_words, python_args, text_lines
 from harness.testing import generated
 from integration.entry_runs import BOARD, ROOT, entry_environment, entry_run, legacy_encoding, unboarded
 
@@ -68,42 +68,42 @@ def goal_call(state: Path) -> dict[str, Any]:
 
 def test_must_hold_a_goal_session_to_the_board_its_setting_names(tmp_path: Path) -> None:
     done = entry_run(dispatcher.LAUNCHER, goal_call(tmp_path), entry_environment(str(tmp_path)))
-    assert (decision_of(done), names_board(done)) == ((0, dispatcher.DENY), True)
+    assert (decision_of(done), names_board(done)) == ((exit_codes.SUCCEEDED, dispatcher.DENY), True)
 
 
 def test_control_no_board_setting_holds_no_goal_session_to_a_board(tmp_path: Path) -> None:
     environment = unboarded(entry_environment(str(tmp_path)))
     done = entry_run(dispatcher.LAUNCHER, goal_call(tmp_path), environment)
-    assert (done.returncode, names_board(done)) == (0, False)
+    assert (done.returncode, names_board(done)) == (exit_codes.SUCCEEDED, False)
 
 
 def test_must_deny_a_call_from_a_session_with_no_goal_through_the_real_dispatcher_entry(tmp_path: Path) -> None:
     done = entry_run(dispatcher.LAUNCHER, shell_call(generated.text()), entry_environment(str(tmp_path)))
-    assert decision_of(done) == (0, dispatcher.DENY)
+    assert decision_of(done) == (exit_codes.SUCCEEDED, dispatcher.DENY)
 
 
 def test_must_judge_a_non_ascii_payload_under_the_legacy_stdin_encoding(tmp_path: Path) -> None:
     environment = legacy_encoding(entry_environment(str(tmp_path)))
     done = entry_run(dispatcher.LAUNCHER, shell_call(generated.text() + plain_words.CURLY_OPEN), environment)
-    assert decision_of(done) == (0, dispatcher.DENY)
+    assert decision_of(done) == (exit_codes.SUCCEEDED, dispatcher.DENY)
 
 
 def test_must_run_a_present_launcher_with_stdin_unread() -> None:
     sent = payload(generated.uppercase_token())
     done = launched(sent, ROOT)
-    assert (done.returncode, json.loads(done.stdout)) == (0, sent)
+    assert (done.returncode, json.loads(done.stdout)) == (exit_codes.SUCCEEDED, sent)
 
 
 def test_must_deny_a_call_when_harness_root_names_no_launcher() -> None:
     done = launched(payload(generated.uppercase_token()), generated.lowercase_token())
-    assert decision_of(done) == (0, dispatcher.DENY)
+    assert decision_of(done) == (exit_codes.SUCCEEDED, dispatcher.DENY)
 
 
 def test_control_a_reply_tool_passes_a_launcher_that_finds_no_harness() -> None:
     done = launched(payload(protocol.SEND_MESSAGE), generated.lowercase_token())
-    assert (done.returncode, len(done.stdout)) == (0, 0)
+    assert (done.returncode, not done.stdout) == (exit_codes.SUCCEEDED, True)
 
 
 def test_control_a_posttooluse_call_is_never_denied_by_a_launcher_that_finds_no_harness() -> None:
     done = launched(payload(generated.uppercase_token(), protocol.POST_TOOL_USE), generated.lowercase_token())
-    assert (done.returncode, len(done.stdout)) == (0, 0)
+    assert (done.returncode, not done.stdout) == (exit_codes.SUCCEEDED, True)

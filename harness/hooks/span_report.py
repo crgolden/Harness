@@ -9,7 +9,7 @@ from typing import Protocol
 
 from harness.hooks import hook_timings, stop_timings
 from harness.ports import Ran
-from harness.shared import run_output
+from harness.shared import exit_codes, run_output
 
 PROGRAM = "span_report.py"
 SINCE = "--since"
@@ -87,7 +87,7 @@ def read_lines(path: str, files: TimingLogs) -> list[str]:
 
 def landed_at(relative: str, checkout: str, git: Callable[..., Ran]) -> datetime | None:
     done = git(checkout, "log", "--diff-filter=A", f"--format={COMMIT_MARK}%cI", "--name-only")
-    if done.returncode != 0:
+    if done.returncode != exit_codes.SUCCEEDED:
         return None
     wanted = relative.replace(os.sep, "/")
     stamp: str | None = None
@@ -128,4 +128,4 @@ def run(
     if since is None:
         return NOT_LANDED, [NOT_LANDED_LINE.format(checkout=checkout, path=args.since_landed)]
     logs = hook_logs(*roots, files)
-    return 0, report_lines(slow_spans(logs, since, args.threshold_ms))
+    return exit_codes.SUCCEEDED, report_lines(slow_spans(logs, since, args.threshold_ms))

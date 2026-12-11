@@ -1,4 +1,6 @@
 {
+  "first_turn": 0,
+  "appended_turns": 1,
   "fixture_turns": 1500,
   "allowance_bytes": 262144,
   "growth_slack_bytes": 16384,

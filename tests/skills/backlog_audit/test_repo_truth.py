@@ -1,11 +1,13 @@
+import itertools
 import os
 from collections.abc import Callable
 
 import pytest
 
-from harness.shared import session_home, text_lines
+from harness.shared import exit_codes, session_home, text_lines
 from harness.skills.backlog_audit import reconcile, repo_truth
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, FakeGit
 
 type Reply = Callable[[str | None, tuple[str, ...]], tuple[int | None, str]]
@@ -18,7 +20,7 @@ def printed(*lines: str) -> str:
 
 
 def silent(checkout: str | None, arguments: tuple[str, ...]) -> tuple[int | None, str]:
-    return 0, printed()
+    return exit_codes.SUCCEEDED, printed()
 
 
 class Bench:
@@ -48,7 +50,7 @@ class Bench:
 
 def answering(command: tuple[str, ...], text: str) -> Reply:
     def reply(checkout: str | None, arguments: tuple[str, ...]) -> tuple[int | None, str]:
-        return (0, text) if arguments[: len(command)] == command else silent(checkout, arguments)
+        return (exit_codes.SUCCEEDED, text) if arguments[: len(command)] == command else silent(checkout, arguments)
 
     return reply
 
@@ -74,8 +76,9 @@ def test_must_find_a_repo_at_the_depth_named() -> None:
 
 def test_control_a_repo_below_the_depth_named_is_not_found() -> None:
     bench = Bench()
-    bench.repo(generated.lowercase_token(), generated.lowercase_token())
-    assert repo_truth.discover(bench.root, repo_truth.DEFAULT_DEPTH - 1, bench.files) == []
+    folders = (generated.lowercase_token(), generated.lowercase_token())
+    bench.repo(*folders)
+    assert repo_truth.discover(bench.root, generated.positive_below(len(folders)), bench.files) == []
 
 
 @pytest.mark.parametrize("skipped_folder", repo_truth.SKIPPED_FOLDERS)
@@ -99,7 +102,7 @@ def test_must_split_comma_joined_branch_names_and_drop_blanks() -> None:
 
 def test_must_keep_a_status_code_opening_with_a_space_as_its_two_characters() -> None:
     path = generated.lowercase_token()
-    code = SPACE + generated.uppercase_token(1)
+    code = SPACE + generated.upper_letter()
     bench = Bench(answering(repo_truth.STATUS, printed(code + SPACE + path)))
     repo = bench.repo(generated.lowercase_token())
     dump = repo_truth.repo_dump(repo, bench.options(), bench.git)
@@ -112,7 +115,7 @@ def test_must_strip_the_quotes_git_puts_around_a_path() -> None:
     quoted = repo_truth.PATH_QUOTE + path + repo_truth.PATH_QUOTE
     bench = Bench(answering(repo_truth.STATUS, code + SPACE + quoted))
     repo = bench.repo(generated.lowercase_token())
-    *_, found = repo_truth.repo_dump(repo, bench.options(), bench.git).dirty[0]
+    *_, found = picks.first(repo_truth.repo_dump(repo, bench.options(), bench.git).dirty)
     assert found == path
 
 
@@ -173,7 +176,7 @@ def test_must_list_the_worktrees_in_the_repos_dump() -> None:
     bench = Bench(answering(repo_truth.WORKTREE_LIST, listing))
     repo = bench.repo(generated.lowercase_token())
     lines = repo_truth.repo_dump(repo, bench.options(), bench.git).lines
-    assert lines[lines.index(repo_truth.WORKTREES_LINE) + 1] == repo_truth.INDENT + listing
+    assert (repo_truth.WORKTREES_LINE, repo_truth.INDENT + listing) in itertools.pairwise(lines)
 
 
 def test_must_write_tables_the_reconciler_reads_back() -> None:
@@ -195,11 +198,13 @@ def test_must_write_each_repos_dump_where_the_reconciler_finds_it() -> None:
 
 def test_must_report_the_repos_found_and_the_rows_written() -> None:
     bench = Bench()
-    bench.repo(generated.lowercase_token())
+    repos = [bench.repo(generated.lowercase_token())]
+    commits: list[str] = []
+    dirty: list[str] = []
     options = bench.options()
     assert repo_truth.run(options, bench.files, bench.git) == [
-        repo_truth.FOUND.format(count=1, root=options.root),
-        repo_truth.WROTE.format(commits=0, dirty=0, out=options.out),
+        repo_truth.FOUND.format(count=len(repos), root=options.root),
+        repo_truth.WROTE.format(commits=len(commits), dirty=len(dirty), out=options.out),
     ]
 
 

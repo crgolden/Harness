@@ -4,6 +4,7 @@ import os
 from harness.hooks import main_checkout_check as gate
 from harness.shared import claude_code_protocol, session_home, workspace_names
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, generated_environ
 from tests.words import drive
 
@@ -54,7 +55,7 @@ def test_must_block_a_write_that_removes_the_hooks_block() -> None:
 
 def test_must_block_a_write_that_leaves_settings_json_unparsable() -> None:
     settings = Settings()
-    assert settings.write(settings.text[:-1]) == gate.MADE_UNPARSABLE
+    assert settings.write(settings.text.removesuffix(picks.last(settings.text))) == gate.MADE_UNPARSABLE
 
 
 def test_control_an_edit_that_leaves_the_hooks_block_alone_is_no_change() -> None:

@@ -1,4 +1,5 @@
 from harness.hooks import stop_check as gate
+from tests import picks
 from tests.fakes import FakeFiles, fake_adapters
 from tests.hooks.stop_bench import Raising, Recorder
 from tests.words import folder, word
@@ -37,7 +38,7 @@ def test_must_record_a_read_that_raised_and_owe_nothing() -> None:
     raising, record = Raising(), Recorder()
     reads = gate.Undeclared(active_goal=raising, declaration_path=Recorder(), record=record)
     owed = gate.undeclared_under_goal(word(), word(), word(), FakeFiles(), undeclared=reads)
-    assert (owed, str(record.args[0])) == (False, raising.message)
+    assert (owed, str(picks.first(record.args))) == (False, raising.message)
 
 
 def test_must_build_the_live_reads_from_the_adapters() -> None:

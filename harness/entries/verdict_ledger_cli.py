@@ -3,7 +3,7 @@ from dataclasses import replace
 
 from harness.adapters import console_io
 from harness.entries import live_paths
-from harness.shared import text_lines, verdict_ledger
+from harness.shared import exit_codes, text_lines, verdict_ledger
 
 OUTSIDE_EXIT = 2
 
@@ -30,4 +30,4 @@ def main(arguments: list[str], ledger: verdict_ledger.Ledger, usage: str | None)
         console_io.write_error(printed([str(refusal)]))
         return refusal.code
     console_io.write_out(printed(lines))
-    return 0
+    return exit_codes.SUCCEEDED

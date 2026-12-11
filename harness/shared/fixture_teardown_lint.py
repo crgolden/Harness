@@ -3,7 +3,7 @@ import re
 from collections.abc import Iterable
 
 from harness import ports
-from harness.shared import pytest_args, workspace_names
+from harness.shared import pytest_args, text_lines, workspace_names
 
 JUDGED_SUFFIXES = (workspace_names.PYTHON_SUFFIX, workspace_names.POWERSHELL_SUFFIX)
 POWERSHELL_HARNESS_PREFIX = "Test-"
@@ -43,7 +43,7 @@ def teardown_problems(path: str, lines: list[str]) -> list[str]:
         return []
     return [
         SILENT_TEARDOWN.format(path=path, line=number, text=line.strip())
-        for number, line in enumerate(lines, start=1)
+        for number, line in enumerate(lines, text_lines.FIRST_LINE)
         if not line.lstrip().startswith(COMMENT_MARK) and RE_SILENT_TEARDOWN.search(line)
     ]
 

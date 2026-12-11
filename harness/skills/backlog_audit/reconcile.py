@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from typing import Protocol
 
 from harness.ports import ListedTextFiles, PathChecks
-from harness.shared import text_lines
+from harness.shared import exit_codes, text_lines
 
 type Row = dict[str, str]
 type ReversalPair = tuple[str, Row, Row, list[str]]
@@ -378,7 +378,7 @@ def uncommitted_paragraphs(dirty: list[Row]) -> list[str]:
 
 def completion_lines(lines: list[str]) -> Iterator[tuple[int, str, str]]:
     section = PREAMBLE
-    for number, line in enumerate(lines, 1):
+    for number, line in enumerate(lines, text_lines.FIRST_LINE):
         heading = HEADING.match(line)
         if heading:
             title = heading.group(2)
@@ -425,7 +425,7 @@ def parser() -> argparse.ArgumentParser:
 def run(options: argparse.Namespace, files: DumpFiles) -> tuple[int, list[str]]:
     commits_path = os.path.join(options.dump, COMMITS_FILE)
     if not files.exists(commits_path):
-        return 1, [MISSING_COMMITS.format(path=commits_path)]
+        return exit_codes.FAILED, [MISSING_COMMITS.format(path=commits_path)]
     text = files.read_text(options.doc)
     commits = load_tsv(options.dump, COMMITS_FILE, files)
     dumps = load_dumps(options.dump, files)

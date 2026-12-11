@@ -6,7 +6,7 @@ from collections import Counter
 from typing import Protocol
 
 from harness.ports import ListedTextFiles
-from harness.shared import text_lines
+from harness.shared import exit_codes, text_lines
 
 HEADING = re.compile(r"^(#{1,6})[^\S\n]+(\S.*)?$")
 COMPLETION_TOKENS = (
@@ -32,6 +32,7 @@ REMOVING = ("replace", "delete")
 ADDING = ("replace", "insert")
 TOP_SECTIONS = 20
 CANDIDATE_GROWTH = 15
+NO_CONTEXT = 0
 SHOWN_SECTION = 88
 
 DOC = "doc"
@@ -84,12 +85,12 @@ def snapshot(doc: str, folder: str, check: bool, files: DeltaFiles) -> tuple[int
     )
     if check:
         if not existing:
-            return 0, [NO_SNAPSHOT]
+            return exit_codes.SUCCEEDED, [NO_SNAPSHOT]
         same = files.read_text(os.path.join(folder, existing[-1])) == files.read_text(doc)
         return (0 if same else 1), [(UNCHANGED if same else CHANGED).format(name=existing[-1])]
     target = os.path.join(folder, SNAPSHOT_NAME.format(base=base, number=len(existing)))
     files.copy_file(doc, target)
-    return 0, [SNAPSHOT_WRITTEN.format(path=target)]
+    return exit_codes.SUCCEEDED, [SNAPSHOT_WRITTEN.format(path=target)]
 
 
 def hunk_lines(opcode: tuple[str, int, int, int, int], old: list[str], new: list[str], context: int) -> list[str]:
@@ -142,7 +143,7 @@ def parser() -> argparse.ArgumentParser:
     found.add_argument(OUT)
     found.add_argument(SNAPSHOT)
     found.add_argument(CHECK, action="store_true")
-    found.add_argument(CONTEXT, type=int, default=0)
+    found.add_argument(CONTEXT, type=int, default=NO_CONTEXT)
     return found
 
 
@@ -156,5 +157,5 @@ def run(command: argparse.ArgumentParser, options: argparse.Namespace, files: De
     report = delta_paragraphs(options.previous, options.doc, old, new, options.context)
     if options.out:
         files.write_text(options.out, text_lines.printed(report))
-        return 0, [*report, WROTE.format(path=options.out)]
-    return 0, report
+        return exit_codes.SUCCEEDED, [*report, WROTE.format(path=options.out)]
+    return exit_codes.SUCCEEDED, report

@@ -1,6 +1,7 @@
 import pytest
 
 from harness.hooks import landing_words, push_check
+from tests import picks
 from tests.words import SPACE, line, word
 
 
@@ -37,7 +38,7 @@ def test_must_catch_the_progressive_form_of_a_verb_ending_in_a_silent_e() -> Non
 
 
 def test_must_catch_the_progressive_form_with_its_last_letter_doubled() -> None:
-    progressive = landing_words.COMMIT + landing_words.COMMIT[-1] + landing_words.PROGRESSIVE
+    progressive = landing_words.COMMIT + picks.last(landing_words.COMMIT) + landing_words.PROGRESSIVE
     assert found_word(line(progressive, word()))
 
 

@@ -6,6 +6,7 @@ from harness.hooks import declaration_fields as fields
 from harness.hooks import deferral, stop_tokens
 from harness.shared import claude_temp, plain_words, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 from tests.hooks.parked_bench import later, moment, words
 
@@ -54,7 +55,7 @@ def view(*items: dict[str, Any], standing: list[dict[str, Any]] | None = None) -
 
 
 def defers() -> str:
-    return SPACE.join([generated.text(), deferral.DEFERRAL_PHRASES[0], generated.text()])
+    return SPACE.join([generated.text(), picks.first(deferral.DEFERRAL_PHRASES), generated.text()])
 
 
 def asks() -> str:
@@ -70,31 +71,31 @@ def phrase_of(text: str) -> tuple[str, str] | None:
 
 
 def wrapped(opening: str, closing: str) -> str:
-    return opening + deferral.DEFERRAL_PHRASES[0] + closing
+    return opening + picks.first(deferral.DEFERRAL_PHRASES) + closing
 
 
 def test_must_read_until_then_as_a_deferral() -> None:
-    phrase = deferral.DEFERRAL_PHRASES[0]
+    phrase = picks.first(deferral.DEFERRAL_PHRASES)
     assert phrase_of(phrase) == (deferral.HOW_DEFERS, phrase)
 
 
 def test_must_read_meanwhile_as_a_deferral() -> None:
-    phrase = deferral.DEFERRAL_PHRASES[1]
+    phrase = picks.second(deferral.DEFERRAL_PHRASES)
     assert phrase_of(phrase) == (deferral.HOW_DEFERS, phrase)
 
 
 def test_must_read_in_the_meantime_as_a_deferral() -> None:
-    phrase = deferral.DEFERRAL_PHRASES[-1]
+    phrase = picks.last(deferral.DEFERRAL_PHRASES)
     assert phrase_of(phrase) == (deferral.HOW_DEFERS, phrase)
 
 
 def test_must_read_a_wait_behind_as_a_deferral() -> None:
-    phrase = deferral.WAITS_BEHIND[0]
+    phrase = picks.first(deferral.WAITS_BEHIND)
     assert phrase_of(phrase) == (deferral.HOW_DEFERS, phrase)
 
 
 def test_must_read_waits_behind_as_a_deferral() -> None:
-    phrase = deferral.WAITS_BEHIND[-1]
+    phrase = picks.last(deferral.WAITS_BEHIND)
     assert phrase_of(phrase) == (deferral.HOW_DEFERS, phrase)
 
 
@@ -103,27 +104,41 @@ def test_must_read_still_open_as_a_deferral() -> None:
 
 
 def test_must_read_once_a_named_run_ends_as_a_deferral() -> None:
-    phrase = SPACE.join([deferral.ONCE, deferral.ONCE_SUBJECTS[0], deferral.ONCE_OBJECTS[0], deferral.ONCE_VERBS[-1]])
+    phrase = SPACE.join(
+        [
+            deferral.ONCE,
+            picks.first(deferral.ONCE_SUBJECTS),
+            picks.first(deferral.ONCE_OBJECTS),
+            picks.last(deferral.ONCE_VERBS),
+        ]
+    )
     assert phrase_of(phrase) == (deferral.HOW_DEFERS, phrase)
 
 
 def test_must_read_once_an_owners_run_ends_as_a_deferral() -> None:
     owner = generated.lowercase_token() + deferral.POSSESSIVE
-    phrase = SPACE.join([deferral.ONCE, owner, deferral.ONCE_OBJECTS[-1], deferral.ONCE_VERBS[0]])
+    phrase = SPACE.join([deferral.ONCE, owner, picks.last(deferral.ONCE_OBJECTS), picks.first(deferral.ONCE_VERBS)])
     assert phrase_of(phrase) == (deferral.HOW_DEFERS, phrase)
 
 
 def test_must_read_a_deferral_in_capitals() -> None:
-    phrase = deferral.DEFERRAL_PHRASES[1].upper()
+    phrase = picks.second(deferral.DEFERRAL_PHRASES).upper()
     assert phrase_of(phrase) == (deferral.HOW_DEFERS, phrase)
 
 
 def test_control_a_deferral_word_running_into_another_is_none() -> None:
-    assert phrase_of(deferral.DEFERRAL_PHRASES[1] + generated.lowercase_token()) is None
+    assert phrase_of(picks.second(deferral.DEFERRAL_PHRASES) + generated.lowercase_token()) is None
 
 
 def test_control_once_with_no_run_named_is_none() -> None:
-    phrase = SPACE.join([deferral.ONCE, deferral.ONCE_SUBJECTS[0], generated.lowercase_token(), deferral.ONCE_VERBS[0]])
+    phrase = SPACE.join(
+        [
+            deferral.ONCE,
+            picks.first(deferral.ONCE_SUBJECTS),
+            generated.lowercase_token(),
+            picks.first(deferral.ONCE_VERBS),
+        ]
+    )
     assert phrase_of(phrase) is None
 
 
@@ -171,7 +186,7 @@ def test_control_a_question_in_quotes_on_the_last_line_is_none() -> None:
 
 
 def test_must_name_the_deferral_before_a_closing_question() -> None:
-    phrase = deferral.DEFERRAL_PHRASES[0]
+    phrase = picks.first(deferral.DEFERRAL_PHRASES)
     text = SPACE.join([generated.text(), phrase]) + text_lines.LINE_END + generated.text() + stop_tokens.QUESTION_MARK
     assert deferral.deferral_phrase(text) == (deferral.HOW_DEFERS, phrase)
 
@@ -250,7 +265,8 @@ def test_must_find_the_item_a_link_quotes_in_full() -> None:
 
 def test_control_a_link_one_word_short_quotes_nothing() -> None:
     quoted = item()
-    link = SPACE.join(str(quoted[fields.ITEM]).split()[1:])
+    _, *rest = str(quoted[fields.ITEM]).split()
+    link = SPACE.join(rest)
     assert deferral.quoted_item(link, [quoted]) is None
 
 
@@ -352,16 +368,19 @@ def test_control_text_deferring_nothing_asks_no_block() -> None:
 def test_must_name_the_open_item_and_the_phrase() -> None:
     open_item, text = item(), defers()
     expected = deferral.REASON.format(
-        how=deferral.HOW_DEFERS, phrase=deferral.DEFERRAL_PHRASES[0], count=1, items=open_item[fields.ID]
+        how=deferral.HOW_DEFERS,
+        phrase=picks.first(deferral.DEFERRAL_PHRASES),
+        count=len([open_item]),
+        items=open_item[fields.ID],
     )
     assert deferral.deferral_problem(text, view(open_item), FakeBlocks()) == expected
 
 
 def test_must_count_every_open_item_and_name_the_first_few() -> None:
-    open_items = [item() for _ in range(deferral.SHOWN_ITEMS + 1)]
+    open_items = [item() for _ in range(deferral.SHOWN_ITEMS + generated.count())]
     shown = deferral.ITEM_JOIN.join(str(each[fields.ID]) for each in open_items[: deferral.SHOWN_ITEMS])
     expected = deferral.REASON.format(
-        how=deferral.HOW_DEFERS, phrase=deferral.DEFERRAL_PHRASES[0], count=len(open_items), items=shown
+        how=deferral.HOW_DEFERS, phrase=picks.first(deferral.DEFERRAL_PHRASES), count=len(open_items), items=shown
     )
     assert deferral.deferral_problem(defers(), view(*open_items), FakeBlocks()) == expected
 

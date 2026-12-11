@@ -4,7 +4,7 @@ from collections.abc import Callable
 from typing import Any
 
 from harness.hooks import shell_command_rules, triage_check, triage_stop_check
-from harness.shared import env_names, text_lines
+from harness.shared import env_names, exit_codes, text_lines
 from harness.testing import generated
 from tests import words
 from tests.fakes import FakeFiles, FakeProcesses, unresolvable
@@ -33,7 +33,7 @@ class LinkedFiles(FakeFiles):
 
     def followed(self, path: str) -> str:
         current = os.path.normpath(path)
-        for _ in range(len(self.targets) + 1):
+        for _ in (*self.targets, path):
             folded = os.path.normcase(current)
             prefix = next(
                 (
@@ -103,7 +103,7 @@ def triage_of(
 
     return triage_check.Triage(
         files=files,
-        runs=runs or FakeProcesses(lambda arguments: (0, text_lines.LINE_END)),
+        runs=runs or FakeProcesses(lambda arguments: (exit_codes.SUCCEEDED, text_lines.LINE_END)),
         resolve=resolve,
         environ=environ or {},
         record=record,

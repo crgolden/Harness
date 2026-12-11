@@ -7,6 +7,7 @@ from harness.hooks import goal_clear, stop_check
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import claude_temp, safe_names, session_home, text_lines, utc_marks
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, fake_adapters
 from tests.hooks.stop_bench import Raising, Recorder
 
@@ -97,6 +98,11 @@ def clear_record(at: datetime) -> Record:
     }
 
 
+def all_but_last(paths: list[str]) -> list[str]:
+    *kept, _ = paths
+    return kept
+
+
 def before(moment: datetime) -> float:
     return (moment - timedelta(seconds=generated.number())).timestamp()
 
@@ -162,7 +168,7 @@ def test_control_state_beside_the_goal_bound_paths_survives_a_clear() -> None:
 
 def test_control_another_sessions_state_survives_a_clear() -> None:
     bench, _ = cleared()
-    peer = bench.plant(bench.bound(generated.session_id())[:-1], before(bench.moment))
+    peer = bench.plant(all_but_last(bench.bound(generated.session_id())), before(bench.moment))
     bench.sweep()
     assert bench.present(peer) == peer
 
@@ -262,7 +268,7 @@ def test_must_mark_a_deleted_audit_swept_with_the_transcript_and_the_clear() -> 
     marker = goal_clear.audit_folder(bench.root, bench.session) + goal_clear.SWEPT_JSON
     assert json.loads(bench.files.read_text(marker)) == {
         goal_clear.MARKER_TRANSCRIPT: bench.transcript_path,
-        goal_clear.MARKER_OFFSET: 0,
+        goal_clear.MARKER_OFFSET: text_lines.FILE_START,
         goal_clear.MARKER_CLEARED_AT: clear[protocol.TIMESTAMP],
     }
 
@@ -305,7 +311,7 @@ def test_must_log_a_latch_that_cannot_be_written() -> None:
 def test_must_keep_the_clear_unswept_while_a_path_is_left() -> None:
     bench = Bench(RefusingRemovals())
     bench.transcript.append(clear_record(bench.moment))
-    bench.plant(bench.bound(bench.session)[:-1], before(bench.moment))
+    bench.plant(all_but_last(bench.bound(bench.session)), before(bench.moment))
     bench.sweep()
     assert bench.files.exists(goal_clear.latch_path(bench.local_root, bench.session)) is False
 
@@ -314,7 +320,7 @@ def test_must_finish_a_sweep_a_left_path_held_back_on_the_next_call() -> None:
     files = RefusingRemovals()
     bench = Bench(files)
     bench.transcript.append(clear_record(bench.moment))
-    bound = bench.plant(bench.bound(bench.session)[:-1], before(bench.moment))
+    bound = bench.plant(all_but_last(bench.bound(bench.session)), before(bench.moment))
     bench.sweep()
     files.refuse = False
     bench.sweep()
@@ -365,7 +371,7 @@ def test_must_name_a_session_whose_stem_is_its_id_once() -> None:
 def test_must_make_a_session_name_safe_for_a_path() -> None:
     first, second, stem = generated.lowercase_token(), generated.lowercase_token(), generated.lowercase_token()
     names = goal_clear.session_names(first + os.sep + second, stem + protocol.TRANSCRIPT_SUFFIX)
-    assert names[0] == first + safe_names.SAFE_REPLACEMENT + second
+    assert picks.first(names) == first + safe_names.SAFE_REPLACEMENT + second
 
 
 def test_a_failing_sweep_never_decides_a_stop_and_is_recorded() -> None:

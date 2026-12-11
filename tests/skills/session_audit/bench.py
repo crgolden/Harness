@@ -5,7 +5,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
-from harness.shared import claude_code_protocol, json_fields, session_home, text_lines
+from harness.shared import claude_code_protocol, exit_codes, json_fields, session_home, text_lines
 from harness.skills.session_audit import session_audit as audit
 from harness.testing import generated
 from tests.fakes import FakeFiles, FakeGit
@@ -13,7 +13,6 @@ from tests.words import drive
 
 HUMAN = {claude_code_protocol.ORIGIN_KIND: claude_code_protocol.HUMAN}
 PEER = {claude_code_protocol.ORIGIN_KIND: claude_code_protocol.PEER}
-GIT_MISSING = 1
 
 
 def uid() -> str:
@@ -37,7 +36,7 @@ def folder(*parts: str) -> str:
 
 
 def missing_git(checkout: str | None, arguments: tuple[str, ...]) -> tuple[int, str]:
-    return GIT_MISSING, generated.text()
+    return exit_codes.FAILED, generated.text()
 
 
 class Bench:

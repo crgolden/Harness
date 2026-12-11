@@ -8,8 +8,8 @@ from collections import defaultdict
 from collections.abc import Iterable, Iterator, Sequence
 from typing import Any, Final, NotRequired, Protocol, TypedDict
 
-from harness.hooks import hook_timings
-from harness.shared import claude_code_protocol, claude_temp, json_fields, text_lines, utc_marks
+from harness.hooks import hook_timings, stop_timings
+from harness.shared import claude_code_protocol, claude_temp, exit_codes, json_fields, text_lines, utc_marks
 
 CHECKS = "--checks"
 BUDGETS = "--budgets"
@@ -100,8 +100,11 @@ class HookStats(TypedDict):
     unrecorded_successes: NotRequired[int]
 
 
+NO_RUNS = 0
+
+
 def new_stats() -> HookStats:
-    return {DURATIONS: [], TIMEOUTS: 0, BUDGET: None, RUNS: 0}
+    return {DURATIONS: [], TIMEOUTS: NO_RUNS, BUDGET: None, RUNS: NO_RUNS}
 
 
 def transcript_files(root: str, project: str | None, days: int, files: LatencyFiles, now: float) -> Iterator[str]:
@@ -165,7 +168,7 @@ def credit_unrecorded_successes(stats: dict[tuple[str, ...], HookStats], tool_ca
             claude_code_protocol.PRE_TOOL_USE + HOOK_NAME_SEPARATOR
         ):
             continue
-        calls = tool_calls.get(name.split(HOOK_NAME_SEPARATOR, 1)[1], 0)
+        calls = tool_calls.get(name.split(HOOK_NAME_SEPARATOR, 1)[1], NO_RUNS)
         if calls > entry[RUNS]:
             entry[RUNS] = calls
             entry[UNRECORDED_SUCCESSES] = calls - entry[TIMEOUTS] - len(entry[DURATIONS])
@@ -261,7 +264,7 @@ def timing_logs(since: str, roots: tuple[str, str], files: LatencyFiles) -> list
 
 
 def span_label(name: str, calls: str | None) -> str:
-    return name + CALLS_MARK.format(calls=calls) if calls and int(calls) != 1 else name
+    return name + CALLS_MARK.format(calls=calls) if calls and int(calls) != stop_timings.ONE_CALL else name
 
 
 def run_spans(line: str) -> tuple[str, int, list[tuple[int, str]]] | None:
@@ -368,7 +371,7 @@ def run(
     args = parser().parse_args(argv)
     if args.checks:
         since = time.strftime(DAY_FORMAT, time.gmtime(now - args.days * SECONDS_PER_DAY))
-        return 0, text_lines.paragraphs(check_lines(since, args.checks, roots, files))
+        return exit_codes.SUCCEEDED, text_lines.paragraphs(check_lines(since, args.checks, roots, files))
     projects = os.path.join(home, claude_temp.CLAUDE_FOLDER, claude_code_protocol.PROJECTS_FOLDER)
     paths = list(transcript_files(projects, args.project, args.days, files, now))
     daily: defaultdict[tuple[str, ...], HookStats] | None = defaultdict(new_stats) if args.by_day else None
@@ -379,6 +382,6 @@ def run(
         return (OVER if over else 0), text_lines.paragraphs([*lines, EVENTS_OVER_LINE.format(count=len(over))])
     scanned = [SCANNED_LINE.format(count=len(paths), days=args.days)]
     if not stats:
-        return 0, text_lines.paragraphs([*scanned, NO_HOOK_RECORDS_FOUND])
+        return exit_codes.SUCCEEDED, text_lines.paragraphs([*scanned, NO_HOOK_RECORDS_FOUND])
     by_day = daily_lines(daily) if daily is not None else []
-    return 0, text_lines.paragraphs(scanned, *table_lines(stats), by_day, CLOSING_NOTE)
+    return exit_codes.SUCCEEDED, text_lines.paragraphs(scanned, *table_lines(stats), by_day, CLOSING_NOTE)

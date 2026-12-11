@@ -12,9 +12,9 @@ from harness.entries import find_stop_hook_misfires_cli as entry
 from harness.hooks import declaration_fields, master_session, stop_tokens
 from harness.hooks import find_stop_hook_misfires as finder
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import claude_temp, env_names, json_fields, session_home, text_lines
+from harness.shared import claude_temp, env_names, exit_codes, json_fields, session_home, text_lines
 from harness.testing import generated
-from tests import declaration_fixtures
+from tests import declaration_fixtures, picks
 from tests.words import SPACE
 
 STALE = generated.text()
@@ -90,7 +90,7 @@ def workspace_with(root: Path, name: str) -> Path:
     item = {declaration_fields.ITEM: generated.text(), declaration_fields.DONE: True}
     declaration = {declaration_fields.REPOS: {generated.repo_name(): [item]}}
     declaration_fixtures.write(
-        str(products / (os.path.splitext(name)[0] + session_home.JSON_SUFFIX)), declaration, files=file_io
+        str(products / (picks.first(os.path.splitext(name)) + session_home.JSON_SUFFIX)), declaration, files=file_io
     )
     return workspace
 
@@ -108,5 +108,9 @@ def test_must_report_a_block_whose_replay_now_allows_and_whose_judged_text_drift
     with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
         code = entry.main([*arguments, finder.WORKSPACE, str(workspace)])
     shown = output.getvalue()
-    found = (finder.MISFIRES_LINE.format(misfires=1) in shown, finder.DRIFTED_LINE.format(drifted=1) in shown)
-    assert (code, found) == (0, (True, True))
+    replayed = [name]
+    found = (
+        finder.MISFIRES_LINE.format(misfires=len(replayed)) in shown,
+        finder.DRIFTED_LINE.format(drifted=len(replayed)) in shown,
+    )
+    assert (code, found) == (exit_codes.SUCCEEDED, (True, True))

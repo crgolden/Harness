@@ -181,9 +181,12 @@ def test_control_a_command_running_no_workspace_gate_is_never_judged() -> None:
 def test_must_refuse_a_gate_launch_while_an_item_tied_to_no_repo_is_open() -> None:
     run = launch()
     text = item_text()
-    run.declare({run.repo: [entry(item_text(), True)], declaration.ASK_REPO: [entry(text, False)]})
+    open_items = [text]
+    run.declare(
+        {run.repo: [entry(item_text(), True)], declaration.ASK_REPO: [entry(item, False) for item in open_items]}
+    )
     reason = gate.GATE_PROTOCOL_HEAD + gate.WORK_PRODUCT_OPEN_REASON.format(
-        repo=declaration.ASK_REPO, count=1, items=text, path=run.path
+        repo=declaration.ASK_REPO, count=len(open_items), items=text, path=run.path
     )
     assert run.refusal() == (gate.DENY, reason)
 
@@ -298,9 +301,11 @@ def test_must_hold_a_done_item_open_through_a_chain_of_links() -> None:
             ]
         }
     )
-    shown = gate.PROBLEM_SEPARATOR.join([first, middle]) + gate.MORE_ITEMS.format(more=1, path=run.path)
+    chain = [first, middle, last]
+    named, rest = chain[: gate.ITEMS_SHOWN], chain[gate.ITEMS_SHOWN :]
+    shown = gate.PROBLEM_SEPARATOR.join(named) + gate.MORE_ITEMS.format(more=len(rest), path=run.path)
     reason = gate.GATE_PROTOCOL_HEAD + gate.WORK_PRODUCT_OPEN_REASON.format(
-        repo=run.repo, count=gate.ITEMS_SHOWN + 1, items=shown, path=run.path
+        repo=run.repo, count=len(chain), items=shown, path=run.path
     )
     assert run.refusal() == (gate.DENY, reason)
 
@@ -321,11 +326,12 @@ def test_control_a_done_item_whose_link_s_item_is_done_closes() -> None:
 
 def test_must_name_the_first_items_shown_and_count_the_rest() -> None:
     run = launch()
-    first, second, third = item_text(), item_text(), item_text()
-    run.declare({run.repo: [entry(first, False), entry(second, False), entry(third, False)]})
-    shown = gate.PROBLEM_SEPARATOR.join([first, second]) + gate.MORE_ITEMS.format(more=1, path=run.path)
+    named = [item_text() for _ in range(gate.ITEMS_SHOWN)]
+    rest = [item_text() for _ in range(generated.count())]
+    run.declare({run.repo: [entry(item, False) for item in (*named, *rest)]})
+    shown = gate.PROBLEM_SEPARATOR.join(named) + gate.MORE_ITEMS.format(more=len(rest), path=run.path)
     reason = gate.GATE_PROTOCOL_HEAD + gate.WORK_PRODUCT_OPEN_REASON.format(
-        repo=run.repo, count=gate.ITEMS_SHOWN + 1, items=shown, path=run.path
+        repo=run.repo, count=len(named) + len(rest), items=shown, path=run.path
     )
     assert run.refusal() == (gate.DENY, reason)
 
@@ -337,7 +343,7 @@ def test_control_an_item_exactly_the_clip_width_is_shown_whole() -> None:
 
 def test_must_cut_an_item_past_the_clip_width_to_that_width_marking_the_cut() -> None:
     kept = generated.lowercase_token(gate.ITEM_CLIP - len(gate.CLIPPED))
-    item = kept + generated.lowercase_token(len(gate.CLIPPED) + 1)
+    item = kept + generated.lowercase_token(generated.above(len(gate.CLIPPED), gate.ITEM_CLIP))
     assert gate.item_summary([item], word()) == kept + gate.CLIPPED
 
 
@@ -350,9 +356,10 @@ def test_control_an_open_item_passes_where_open_items_are_allowed() -> None:
 def test_must_refuse_a_whole_judgment_while_another_keys_item_is_open() -> None:
     run, other = launch(), generated.uppercase_token()
     text = item_text()
-    run.declare({run.repo: [entry(item_text(), True)], other: [entry(text, False)]})
+    open_items = [text]
+    run.declare({run.repo: [entry(item_text(), True)], other: [entry(item, False) for item in open_items]})
     reason = gate.GATE_PROTOCOL_HEAD + gate.WORK_PRODUCT_OPEN_REASON.format(
-        repo=other, count=1, items=text, path=run.path
+        repo=other, count=len(open_items), items=text, path=run.path
     )
     assert run.problem(allow_waiting=False) == (other, reason)
 

@@ -12,8 +12,6 @@ from tests.fakes import FakeFiles, bound, fake_adapters
 from tests.hooks.stop_bench import FakeCadence, Recorder
 from tests.words import folder, line, quoted, word
 
-ONE_SECOND = timedelta(seconds=1)
-
 
 class DeclarationError(Exception):
     pass
@@ -302,10 +300,10 @@ def test_must_hold_a_matrix_open_whose_run_start_carries_a_fraction_of_its_secon
     assert bench.matrix_open() is True
 
 
-def test_control_a_run_started_a_second_before_the_request_holds_nothing_open() -> None:
+def test_control_a_run_started_before_the_request_holds_nothing_open() -> None:
     bench = Bench()
     requested = moment()
-    started(bench, matrix_request(bench, requested), requested - ONE_SECOND)
+    started(bench, matrix_request(bench, requested), requested - timedelta(seconds=generated.number()))
     assert bench.matrix_open() is False
 
 
@@ -344,7 +342,7 @@ def test_must_judge_only_the_newest_matrix_request() -> None:
     bench = Bench()
     older_at = moment()
     older = matrix_request(bench, older_at)
-    newer = matrix_request(bench, older_at + ONE_SECOND)
+    newer = matrix_request(bench, older_at + timedelta(seconds=generated.number()))
     bench.records = records_naming(older, newer)
     bench.files.texts[older] = word()
     assert bench.matrix_open() is False

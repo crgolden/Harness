@@ -160,7 +160,7 @@ class Ledger:
     def bulk(self, folder: str, path: str) -> list[str]:
         ids = set(self.ids(folder))
         rows = []
-        for number, line in enumerate(self.files.read_lines(path), start=1):
+        for number, line in enumerate(self.files.read_lines(path), text_lines.FIRST_LINE):
             if not line.strip() or line.startswith(COMMENT):
                 continue
             parts = line.rstrip(text_lines.LINE_END).split(TAB, BULK_COLUMNS - 1)

@@ -8,6 +8,7 @@ from harness.hooks import gate_cadence_check as gate
 from harness.hooks import transcript_scan
 from harness.shared import pwsh_args, workspace_names
 from harness.testing import generated
+from tests import picks
 from tests.fakes import narrowed
 from tests.hooks.cadence_bench import (
     ASSIGN,
@@ -67,7 +68,7 @@ def parsed(text: str) -> list[list[str]]:
     return [step[gate.STEP_COMMANDS] for step in gate.workflow_steps(text)]
 
 
-def npm_step(npm_step_script: str = (gate.NPM_STEP_SCRIPTS)[0]) -> str:
+def npm_step(npm_step_script: str = picks.first(gate.NPM_STEP_SCRIPTS)) -> str:
     return line(transcript_scan.NPM, transcript_scan.RUN_WORD, npm_step_script)
 
 
@@ -86,25 +87,31 @@ def test_must_read_an_inline_run_step() -> None:
 
 def test_must_read_each_line_of_a_block_run_step_as_a_command() -> None:
     first, second = line(word(), word()), line(word(), word())
-    block = source(run_step(gate.BLOCK_SCALAR_MARKS[0]), BLOCK + first, BLOCK + second)
+    block = source(run_step(picks.first(gate.BLOCK_SCALAR_MARKS)), BLOCK + first, BLOCK + second)
     assert parsed(workflow(gate.PUSH, block)) == [[first, second]]
 
 
 def test_control_a_block_line_at_the_keys_own_indent_ends_the_block() -> None:
     first = line(word(), word())
-    block = source(run_step(gate.BLOCK_SCALAR_MARKS[0]), BLOCK + first, ITEM_KEYS + entry(None, word(), word()))
+    block = source(
+        run_step(picks.first(gate.BLOCK_SCALAR_MARKS)), BLOCK + first, ITEM_KEYS + entry(None, word(), word())
+    )
     assert parsed(workflow(gate.PUSH, block)) == [[first]]
 
 
 def test_must_join_a_powershell_continuation_into_one_command() -> None:
     first, second = line(word(), word()), word()
-    block = source(run_step(gate.BLOCK_SCALAR_MARKS[0]), BLOCK + first + SPACE + gate.PS_CONTINUATION, BLOCK + second)
+    block = source(
+        run_step(picks.first(gate.BLOCK_SCALAR_MARKS)), BLOCK + first + SPACE + gate.PS_CONTINUATION, BLOCK + second
+    )
     assert parsed(workflow(gate.PUSH, block)) == [[first + SPACE + SPACE + second]]
 
 
 def test_must_join_a_posix_continuation_into_one_command() -> None:
     first, second = line(word(), word()), word()
-    block = source(run_step(gate.BLOCK_SCALAR_MARKS[0]), BLOCK + first + gate.POSIX_CONTINUATION, BLOCK + second)
+    block = source(
+        run_step(picks.first(gate.BLOCK_SCALAR_MARKS)), BLOCK + first + gate.POSIX_CONTINUATION, BLOCK + second
+    )
     assert parsed(workflow(gate.PUSH, block)) == [[first + SPACE + SPACE + second]]
 
 
@@ -115,13 +122,13 @@ def test_must_keep_a_continuation_left_open_at_the_end_as_its_own_command() -> N
 
 def test_must_read_a_steps_own_condition() -> None:
     condition = line(word(), word())
-    assert gate.workflow_steps(workflow(gate.PUSH, if_step(condition, word())))[0][gate.IF_KEY] == condition
+    assert picks.first(gate.workflow_steps(workflow(gate.PUSH, if_step(condition, word()))))[gate.IF_KEY] == condition
 
 
 def test_must_carry_its_jobs_condition_onto_each_step() -> None:
     condition = line(word(), word())
     text = workflow(gate.PUSH, entry(KEYS, gate.IF_KEY, condition), run_step(word()))
-    assert gate.workflow_steps(text)[0][gate.STEP_JOB_IF] == condition
+    assert picks.first(gate.workflow_steps(text))[gate.STEP_JOB_IF] == condition
 
 
 def test_control_a_new_job_starts_with_no_condition() -> None:
@@ -130,7 +137,7 @@ def test_control_a_new_job_starts_with_no_condition() -> None:
         header(gate.TRIGGER_INDENT, word()),
         run_step(word()),
     )
-    assert gate.workflow_steps(text)[-1][gate.STEP_JOB_IF] is None
+    assert picks.last(gate.workflow_steps(text))[gate.STEP_JOB_IF] is None
 
 
 def test_control_a_comment_line_is_no_step() -> None:
@@ -215,7 +222,11 @@ def workflows_of(bench: Bench, repo: str) -> str:
 
 
 def workflow_file(
-    bench: Bench, repo: str, text: str, suffix: str | None = None, workflow_suffix: str = (gate.WORKFLOW_SUFFIXES)[0]
+    bench: Bench,
+    repo: str,
+    text: str,
+    suffix: str | None = None,
+    workflow_suffix: str = picks.first(gate.WORKFLOW_SUFFIXES),
 ) -> str:
     name = generated.file_name(suffix or workflow_suffix)
     bench.files.write_text(os.path.join(workflows_of(bench, repo), name), text)
@@ -241,14 +252,14 @@ def test_must_require_a_step_two_workflows_share_once() -> None:
     step, repo = ruff_step(), generated.repo_name()
     workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)))
     workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)))
-    assert len(required(bench, repo)) == 1
+    assert [required_step for required_step, _, _ in required(bench, repo)] == [step]
 
 
 def test_must_require_a_plain_dotnet_build_step() -> None:
     bench = Bench()
     step, repo = line(transcript_scan.DOTNET, transcript_scan.BUILD_WORD), generated.repo_name()
     workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)))
-    assert required(bench, repo)[0][0] == step
+    assert picks.first(picks.first(required(bench, repo))) == step
 
 
 def test_control_a_setup_step_is_not_required() -> None:
@@ -300,9 +311,10 @@ def test_control_a_gate_script_running_every_step_misses_none() -> None:
 def test_must_count_a_step_named_only_in_a_comment_as_left_out(line_comment_mark: str) -> None:
     bench = Bench()
     step, repo = ruff_step(), generated.repo_name()
-    workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)))
+    name = workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)))
     commented = line_comment_mark + SPACE + step
-    assert len(missing(bench, gate_script(bench, repo, commented))) == 1
+    expected = [gate.MISSING_STEP.format(repo=repo, command=step, workflow=name)]
+    assert missing(bench, gate_script(bench, repo, commented)) == expected
 
 
 def test_must_cut_a_missing_steps_command_to_its_width() -> None:
@@ -374,15 +386,16 @@ def tier_step() -> tuple[str, str]:
 def test_must_count_a_tier_run_without_its_trait_as_left_out() -> None:
     bench = Bench()
     (step, project), repo = tier_step(), generated.repo_name()
-    workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)))
-    assert len(missing(bench, gate_script(bench, repo, line(transcript_scan.DOTNET, gate.TEST_WORD, project)))) == 1
+    name = workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)))
+    expected = [gate.MISSING_STEP.format(repo=repo, command=step, workflow=name)]
+    assert missing(bench, gate_script(bench, repo, line(transcript_scan.DOTNET, gate.TEST_WORD, project))) == expected
 
 
 def test_control_a_tier_named_anywhere_in_the_code_with_its_trait_is_run() -> None:
     bench = Bench()
     (step, project), repo = tier_step(), generated.repo_name()
     workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)))
-    trait = narrowed(gate.RE_TRAIT.search(step), re.Match).group(0)
+    trait = narrowed(gate.RE_TRAIT.search(step), re.Match).group()
     assert missing(bench, gate_script(bench, repo, quoted(folder(word(), project)), quoted(trait))) == []
 
 
@@ -391,9 +404,10 @@ def test_must_count_an_npm_script_of_the_test_family_as_no_npm_test(npm_test_wor
     bench = Bench()
     repo = generated.repo_name()
     step = line(transcript_scan.NPM, npm_test_word)
-    workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)))
+    name = workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)))
     family = line(transcript_scan.NPM, transcript_scan.RUN_WORD, gate.TEST_WORD + gate.YAML_KEY_END + word())
-    assert len(missing(bench, gate_script(bench, repo, family))) == 1
+    expected = [gate.MISSING_STEP.format(repo=repo, command=step, workflow=name)]
+    assert missing(bench, gate_script(bench, repo, family)) == expected
 
 
 @pytest.mark.parametrize("npm_test_word", gate.NPM_TEST_WORDS)
@@ -409,15 +423,18 @@ def test_must_require_a_workflows_inspection_step() -> None:
     bench = Bench()
     repo = generated.repo_name()
     step = line(transcript_scan.DOTNET, transcript_scan.JB, gate.INSPECTCODE, word())
-    workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)))
-    assert len(missing(bench, gate_script(bench, repo, line(transcript_scan.DOTNET, transcript_scan.BUILD_WORD)))) == 1
+    name = workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)))
+    expected = [gate.MISSING_STEP.format(repo=repo, command=step, workflow=name)]
+    assert (
+        missing(bench, gate_script(bench, repo, line(transcript_scan.DOTNET, transcript_scan.BUILD_WORD))) == expected
+    )
 
 
 def python_gate(bench: Bench, repo: str, *lines: str) -> str:
     return python_command(bench.script(python_script(), quoted(os.path.join(bench.workspace, repo)), *lines))
 
 
-def narrowed_to(value: str, filter_kind: str = (gate.FILTER_KINDS)[0]) -> str:
+def narrowed_to(value: str, filter_kind: str = picks.first(gate.FILTER_KINDS)) -> str:
     return line(
         transcript_scan.DOTNET,
         gate.TEST_WORD,

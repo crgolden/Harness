@@ -3,7 +3,7 @@ import html
 import os
 from typing import Any
 
-from harness.shared import run_manifest, text_lines, verdict_ledger
+from harness.shared import exit_codes, run_manifest, text_lines, verdict_ledger
 from harness.skills.repos_audit import common, findings_ledger, remedies, repos_manifest, sync_repos
 
 RUN_ARGUMENT = "run"
@@ -225,4 +225,4 @@ def run(
     except ValueError as error:
         return FAILURE, [str(error)]
     files.write_bytes(options.out, render(options.run, config, files, ledger).encode(text_lines.UTF8))
-    return 0, [REPORTED.format(path=options.out)]
+    return exit_codes.SUCCEEDED, [REPORTED.format(path=options.out)]

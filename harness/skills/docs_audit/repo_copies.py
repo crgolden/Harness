@@ -4,7 +4,7 @@ import re
 from typing import Protocol
 
 from harness.ports import FolderChecks, PathChecks
-from harness.shared import text_lines
+from harness.shared import exit_codes, text_lines
 from harness.skills.docs_audit import citers
 
 WHITESPACE = re.compile(r"\s+")
@@ -48,7 +48,7 @@ def phrase_hits(phrases: list[str], texts: dict[str, list[str]]) -> Hits:
         results[phrase] = [
             (path, number, line.strip())
             for path, lines in texts.items()
-            for number, line in enumerate(lines, start=1)
+            for number, line in enumerate(lines, text_lines.FIRST_LINE)
             if needle in normalize(line)
         ]
     return results
@@ -82,6 +82,6 @@ def parser() -> argparse.ArgumentParser:
 
 def run(repo_dir: str, phrases: list[str], files: CopyFiles) -> tuple[int, list[str]]:
     try:
-        return 0, report_lines(*sweep(repo_dir, phrases, files))
+        return exit_codes.SUCCEEDED, report_lines(*sweep(repo_dir, phrases, files))
     except Refused as refusal:
         return REFUSED_EXIT, [str(refusal)]

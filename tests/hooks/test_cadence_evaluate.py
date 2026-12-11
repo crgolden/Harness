@@ -3,8 +3,9 @@ from datetime import UTC, datetime
 
 from harness.hooks import declaration_fields, transcript_scan
 from harness.hooks import gate_cadence_check as gate
-from harness.shared import claude_code_protocol, git_args, messages, python_args, workspace_names
+from harness.shared import claude_code_protocol, exit_codes, git_args, messages, python_args, workspace_names
 from harness.testing import generated
+from tests import picks
 from tests.fakes import narrowed
 from tests.hooks.cadence_bench import Bench, powershell_command, printed, single_quoted
 from tests.words import folder, line, word
@@ -39,7 +40,10 @@ class Launch:
             declaration_fields.BASELINE: True,
         }
         bench.views[path] = {declaration_fields.REPOS: {self.repo: [entry]}, declaration_fields.DROPPED: {}}
-        bench.replies[git_args.STATUS] = (0, generated.uppercase_token(gate.STATUS_PATH_START) + word())
+        bench.replies[git_args.STATUS] = (
+            exit_codes.SUCCEEDED,
+            generated.uppercase_token(git_args.STATUS_PATH_START) + word(),
+        )
         self.earlier = float(generated.number())
         self.now = self.earlier + generated.number() + generated.number()
 
@@ -94,7 +98,7 @@ def test_must_deny_a_gate_step_run_on_its_own() -> None:
 def test_must_hold_the_inline_reason_so_the_catalog_reaches_it() -> None:
     launch = Launch(Bench())
     step = line(gate.PYTHON, python_args.MODULE_OPTION, gate.PYTEST, word())
-    assert messages.holds(narrowed(launch.judged(step)[1], messages.Text), gate.INLINE_REASON)
+    assert messages.holds(narrowed(picks.second(launch.judged(step)), messages.Text), gate.INLINE_REASON)
 
 
 def test_must_refuse_a_launch_given_probe_with_the_only_shape() -> None:
@@ -153,7 +157,7 @@ def test_control_a_probe_never_waits_on_the_parked_commit_message() -> None:
 def test_must_refuse_a_gate_of_a_clean_checkout_not_at_origin() -> None:
     bench = Bench()
     launch = Launch(bench)
-    bench.replies[git_args.STATUS] = (0, printed())
+    bench.replies[git_args.STATUS] = (exit_codes.SUCCEEDED, printed())
     reason = gate.GATE_PROTOCOL_HEAD + gate.CLEAN_REASON.format(checkout=launch.checkout, cli=bench.reader)
     assert launch.judged() == (gate.DENY, reason)
 

@@ -4,6 +4,7 @@ import os
 from harness.hooks import session_name_check as gate
 from harness.shared import claude_code_protocol, claude_temp, env_names, messages, session_home
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, narrowed
 from tests.words import folder, line, word
 
@@ -33,7 +34,9 @@ class Registry:
         ]
         texts = {self.entry_path(generated.file_name(session_home.JSON_SUFFIX)): json.dumps(entry) for entry in entries}
         texts[self.entry_path(generated.file_name(session_home.JSON_SUFFIX))] = generated.text()
-        texts[self.entry_path(generated.file_name(session_home.JSON_SUFFIX + word()))] = json.dumps(entries[0])
+        texts[self.entry_path(generated.file_name(session_home.JSON_SUFFIX + word()))] = json.dumps(
+            picks.first(entries)
+        )
         self.files = FakeFiles(texts)
 
     def named(self, length: int) -> str:
@@ -64,30 +67,32 @@ class Registry:
 
 def test_must_block_a_send_message_whose_text_names_a_session() -> None:
     registry = Registry()
-    assert registry.send(word(), line(registry.name, generated.text()))[0] == gate.DENY
+    assert picks.first(registry.send(word(), line(registry.name, generated.text()))) == gate.DENY
 
 
 def test_must_block_a_send_message_addressed_to_a_session_name() -> None:
     registry = Registry()
-    assert registry.send(registry.name, generated.text())[0] == gate.DENY
+    assert picks.first(registry.send(registry.name, generated.text())) == gate.DENY
 
 
 def test_must_block_a_name_only_in_the_summary() -> None:
     registry = Registry()
-    assert registry.send(word(), generated.text(), line(word(), registry.name))[0] == gate.DENY
+    assert picks.first(registry.send(word(), generated.text(), line(word(), registry.name))) == gate.DENY
 
 
 def test_must_block_a_name_in_capitals() -> None:
     registry = Registry()
-    assert registry.send(word(), registry.name.upper())[0] == gate.DENY
+    assert picks.first(registry.send(word(), registry.name.upper())) == gate.DENY
 
 
 def test_must_block_a_board_write_whose_data_names_a_session() -> None:
     registry = Registry()
     assert (
-        registry.write(
-            claude_code_protocol.ARTIFACT_SET, {claude_code_protocol.DOCUMENT_DATA: {word(): registry.name}}
-        )[0]
+        picks.first(
+            registry.write(
+                claude_code_protocol.ARTIFACT_SET, {claude_code_protocol.DOCUMENT_DATA: {word(): registry.name}}
+            )
+        )
         == gate.DENY
     )
 
@@ -95,15 +100,20 @@ def test_must_block_a_board_write_whose_data_names_a_session() -> None:
 def test_must_block_a_board_doc_id_opening_with_a_session_name() -> None:
     registry = Registry()
     doc_id = registry.name + session_home.NAME_JOIN + word()
-    assert registry.write(claude_code_protocol.ARTIFACT_SET, {claude_code_protocol.DOC_ID: doc_id})[0] == gate.DENY
+    assert (
+        picks.first(registry.write(claude_code_protocol.ARTIFACT_SET, {claude_code_protocol.DOC_ID: doc_id}))
+        == gate.DENY
+    )
 
 
 def test_must_block_an_update_naming_a_session() -> None:
     registry = Registry()
     assert (
-        registry.write(
-            claude_code_protocol.ARTIFACT_UPDATE, {claude_code_protocol.DOCUMENT_DATA: {word(): registry.name}}
-        )[0]
+        picks.first(
+            registry.write(
+                claude_code_protocol.ARTIFACT_UPDATE, {claude_code_protocol.DOCUMENT_DATA: {word(): registry.name}}
+            )
+        )
         == gate.DENY
     )
 
@@ -111,49 +121,62 @@ def test_must_block_an_update_naming_a_session() -> None:
 def test_must_block_a_batch_write_naming_a_session() -> None:
     registry = Registry()
     writes = [{claude_code_protocol.DOCUMENT_DATA: {word(): line(word(), registry.name)}}]
-    assert registry.write(claude_code_protocol.ARTIFACT_BATCH, {claude_code_protocol.WRITES: writes})[0] == gate.DENY
+    assert (
+        picks.first(registry.write(claude_code_protocol.ARTIFACT_BATCH, {claude_code_protocol.WRITES: writes}))
+        == gate.DENY
+    )
 
 
 def test_must_block_a_str_replace_writing_a_session_name() -> None:
     registry = Registry()
     assert (
-        registry.write(claude_code_protocol.STR_REPLACE, {claude_code_protocol.NEW_STR: line(word(), registry.name)})[0]
+        picks.first(
+            registry.write(
+                claude_code_protocol.STR_REPLACE, {claude_code_protocol.NEW_STR: line(word(), registry.name)}
+            )
+        )
         == gate.DENY
     )
 
 
 def test_must_block_a_str_replace_matching_a_session_name() -> None:
     registry = Registry()
-    assert registry.write(claude_code_protocol.STR_REPLACE, {gate.OLD_STR: registry.name})[0] == gate.DENY
+    assert picks.first(registry.write(claude_code_protocol.STR_REPLACE, {gate.OLD_STR: registry.name})) == gate.DENY
 
 
 def test_must_block_a_push_naming_a_session() -> None:
     registry = Registry()
     push = {claude_code_protocol.MESSAGE: line(word(), registry.name)}
-    assert registry.judged(claude_code_protocol.PUSH_NOTIFICATION, push)[0] == gate.DENY
+    assert picks.first(registry.judged(claude_code_protocol.PUSH_NOTIFICATION, push)) == gate.DENY
 
 
 def test_control_a_send_message_by_address_and_session_id_defers() -> None:
     registry = Registry()
-    assert registry.send(word(), registry.first)[0] == gate.DEFER
+    assert picks.first(registry.send(word(), registry.first)) == gate.DEFER
 
 
 def test_control_a_longer_suffix_is_no_session_name() -> None:
     registry = Registry()
-    assert registry.send(word(), registry.named(session_home.NAME_SUFFIX_LENGTH + 1))[0] == gate.DEFER
+    assert (
+        picks.first(registry.send(word(), registry.named(session_home.NAME_SUFFIX_LENGTH + generated.count())))
+        == gate.DEFER
+    )
 
 
 def test_control_the_prefix_run_on_to_a_suffix_is_no_session_name() -> None:
     registry = Registry()
     assert (
-        registry.send(word(), registry.prefix + generated.hex_token(session_home.NAME_SUFFIX_LENGTH))[0] == gate.DEFER
+        picks.first(registry.send(word(), registry.prefix + generated.hex_token(session_home.NAME_SUFFIX_LENGTH)))
+        == gate.DEFER
     )
 
 
 def test_control_a_board_read_naming_a_session_defers() -> None:
     registry = Registry()
     assert (
-        registry.write(claude_code_protocol.ARTIFACT_QUERY, {claude_code_protocol.DOCUMENT_DATA: registry.name})[0]
+        picks.first(
+            registry.write(claude_code_protocol.ARTIFACT_QUERY, {claude_code_protocol.DOCUMENT_DATA: registry.name})
+        )
         == gate.DEFER
     )
 
@@ -161,19 +184,26 @@ def test_control_a_board_read_naming_a_session_defers() -> None:
 def test_control_a_shell_command_naming_a_session_defers() -> None:
     registry = Registry()
     assert (
-        registry.judged(claude_code_protocol.POWERSHELL, {claude_code_protocol.COMMAND: line(word(), registry.name)})[0]
+        picks.first(
+            registry.judged(
+                claude_code_protocol.POWERSHELL, {claude_code_protocol.COMMAND: line(word(), registry.name)}
+            )
+        )
         == gate.DEFER
     )
 
 
 def test_control_a_tool_the_gate_does_not_judge_defers() -> None:
     registry = Registry()
-    assert registry.judged(claude_code_protocol.READ, {claude_code_protocol.FILE_PATH: registry.name})[0] == gate.DEFER
+    assert (
+        picks.first(registry.judged(claude_code_protocol.READ, {claude_code_protocol.FILE_PATH: registry.name}))
+        == gate.DEFER
+    )
 
 
 def test_control_an_input_that_is_no_mapping_defers() -> None:
     registry = Registry()
-    assert registry.judged(claude_code_protocol.SEND_MESSAGE, registry.name)[0] == gate.DEFER
+    assert picks.first(registry.judged(claude_code_protocol.SEND_MESSAGE, registry.name)) == gate.DEFER
 
 
 def test_the_refusal_names_the_peer_address_its_registry_entry_records() -> None:

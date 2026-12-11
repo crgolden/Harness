@@ -5,6 +5,7 @@ from typing import Any
 
 from harness.hooks import stop_check, turn_origin, workable_now
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, RefusingFolders, bound, fake_adapters
 
 
@@ -73,7 +74,7 @@ def test_must_list_the_item_the_wait_and_each_owed_action_in_that_order() -> Non
     assert place.found() == [
         workable_now.ITEM_LEAD.format(item=place.item),
         workable_now.EXPIRED_LEAD.format(wait=place.expired),
-        workable_now.OWED_LEAD.format(line=place.owed_lines[0]),
+        workable_now.OWED_LEAD.format(line=picks.first(place.owed_lines)),
     ]
 
 
@@ -152,7 +153,7 @@ def test_control_a_changed_list_is_no_repeat() -> None:
 def test_control_a_working_call_since_is_no_repeat() -> None:
     place, items = Place(), [generated.text()]
     place.remember(items, place.total)
-    assert place.repeats(items, place.total + 1) is False
+    assert place.repeats(items, place.total + generated.count()) is False
 
 
 def test_control_an_operator_message_between_two_stops_is_no_repeat() -> None:

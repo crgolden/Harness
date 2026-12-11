@@ -614,10 +614,15 @@ def parse_time(value: object) -> datetime | None:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
+NO_AGE = 0
+NO_PID = 0
+NO_COUNT = 0
+
+
 def age_text(moment: datetime | None, now: datetime) -> str:
     if moment is None:
         return AGE_UNKNOWN
-    seconds = max(0, int((now - moment).total_seconds()))
+    seconds = max(NO_AGE, int((now - moment).total_seconds()))
     if seconds < MINUTE:
         return AGE_SECONDS.format(seconds)
     if seconds < HOUR:
@@ -628,7 +633,7 @@ def age_text(moment: datetime | None, now: datetime) -> str:
 
 
 def process_running(pid: object, started: object, status: Status) -> bool:
-    if not isinstance(pid, int) or pid <= 0 or status.platform != os_names.WINDOWS:
+    if not isinstance(pid, int) or pid <= NO_PID or status.platform != os_names.WINDOWS:
         return False
     blank = isinstance(started, str) and not started.strip()
     return process_liveness.runs(status.process_status(pid), None if blank else started)
@@ -665,14 +670,14 @@ def transcript_for(session_id: str, status: Status) -> str | None:
 
 
 def tail_lines(raw: bytes, start: int) -> list[bytes]:
-    lines = raw.split(LINE_END)
-    return lines[1:] if start > 0 else lines
+    _, *after = lines = raw.split(LINE_END)
+    return after if start > text_lines.FILE_START else lines
 
 
 def tail_records(path: str, status: Status, max_bytes: int = TAIL_BYTES) -> list[Record]:
     try:
         end = status.files.size(path)
-        start = max(0, end - max_bytes)
+        start = max(text_lines.FILE_START, end - max_bytes)
         raw = status.files.read_byte_range(path, start, end)
     except OSError:
         return []
@@ -779,8 +784,8 @@ class TailScan:
             STOP_FEEDBACK: None,
             STOP_SUMMARY: None,
             GOAL: None,
-            HOOK_TIMEOUTS: 0,
-            HOOK_CANCELS: 0,
+            HOOK_TIMEOUTS: NO_COUNT,
+            HOOK_CANCELS: NO_COUNT,
             LAST_OPERATOR_AT: None,
             LAST_PEER: None,
             LAST_ASSISTANT_TEXT: None,
@@ -953,9 +958,9 @@ def read_record(path: str, status: Status) -> Any:
 
 def stop_blocks(path: str, status: Status) -> int:
     try:
-        return int(read_record(path, status).get(STATE_BLOCKS, 0))
+        return int(read_record(path, status).get(STATE_BLOCKS, NO_COUNT))
     except OSError, ValueError, TypeError, AttributeError:
-        return 0
+        return NO_COUNT
 
 
 def stop_asks(path: str, status: Status) -> list[str]:
@@ -979,27 +984,41 @@ def work_product(session_id: str, status: Status) -> Record | None:
     try:
         declared = status.read_view(path)
     except declaration.DeclarationError as unreadable:
-        return {WORK_PATH: path, ITEMS: [], OPEN: 0, DONE: 0, ACCEPTANCE: 0, UNREADABLE: str(unreadable)}
+        return {
+            WORK_PATH: path,
+            ITEMS: [],
+            OPEN: NO_COUNT,
+            DONE: NO_COUNT,
+            ACCEPTANCE: NO_COUNT,
+            UNREADABLE: str(unreadable),
+        }
     if declared is None:
         return None
-    items: list[Record] = []
-    for repo, entries in json_fields.mapping(declared, REPOS).items():
-        for entry in entries if isinstance(entries, list) else []:
-            if isinstance(entry, dict):
-                items.append(
-                    {
-                        REPO: repo,
-                        ITEM: first_line(entry[ITEM], ITEM_LIMIT) if isinstance(entry.get(ITEM), str) else None,
-                        DONE: bool(entry.get(DONE)),
-                        PENDING: entry.get(PENDING),
-                    }
-                )
+    items = work_items(declared)
     return {
         WORK_PATH: path,
         ITEMS: items,
-        OPEN: sum(1 for item in items if not item[DONE]),
-        DONE: sum(1 for item in items if item[DONE]),
+        OPEN: len([item for item in items if not item[DONE]]),
+        DONE: len([item for item in items if item[DONE]]),
         ACCEPTANCE: len(declared.get(ACCEPTANCE) or []),
+    }
+
+
+def work_items(declared: Record) -> list[Record]:
+    return [
+        work_item(repo, entry)
+        for repo, entries in json_fields.mapping(declared, REPOS).items()
+        for entry in (entries if isinstance(entries, list) else [])
+        if isinstance(entry, dict)
+    ]
+
+
+def work_item(repo: str, entry: Record) -> Record:
+    return {
+        REPO: repo,
+        ITEM: first_line(entry[ITEM], ITEM_LIMIT) if isinstance(entry.get(ITEM), str) else None,
+        DONE: bool(entry.get(DONE)),
+        PENDING: entry.get(PENDING),
     }
 
 
@@ -1296,7 +1315,7 @@ def render_text(report: Record) -> str:
             TEXT_GATE.format(
                 repo=gate[REPO],
                 step=(gate.get(PROGRESS) or {}).get(CURRENT) or UNKNOWN_STEP,
-                finished=(gate.get(PROGRESS) or {}).get(FINISHED, 0),
+                finished=(gate.get(PROGRESS) or {}).get(FINISHED, NO_COUNT),
             ),
             None if gate.get(PROCESS_ALIVE) else TEXT_GATE_GONE,
         )
@@ -1472,10 +1491,10 @@ def hooks_table(table: Iterable[Record]) -> str:
 def page_counts(local: list[Session], gates: list[Record]) -> tuple[int, ...]:
     return (
         len(local),
-        sum(1 for session in local if session[STUCK][LABEL].startswith(BLOCKED_PREFIX)),
-        sum(1 for session in local if session[STUCK][LABEL].startswith(DENIED_PREFIX)),
-        sum(1 for session in local if session[STUCK][SEVERITY] == WARNING),
-        sum(1 for gate in gates if gate.get(VERDICT) == RUNNING),
+        len([session for session in local if session[STUCK][LABEL].startswith(BLOCKED_PREFIX)]),
+        len([session for session in local if session[STUCK][LABEL].startswith(DENIED_PREFIX)]),
+        len([session for session in local if session[STUCK][SEVERITY] == WARNING]),
+        len([gate for gate in gates if gate.get(VERDICT) == RUNNING]),
     )
 
 
@@ -1499,7 +1518,7 @@ def gate_when(gate: Record) -> str | None:
     running = GATE_WHEN.format(
         age=gate.get(AGE),
         step=progress.get(CURRENT) or BETWEEN_STEPS_WORDS,
-        finished=progress.get(FINISHED, 0),
+        finished=progress.get(FINISHED, NO_COUNT),
     )
     return suffixed(running, None if gate.get(PROCESS_ALIVE) else GATE_WHEN_GONE)
 

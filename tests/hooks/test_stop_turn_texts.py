@@ -6,6 +6,7 @@ from harness.hooks import parking_lot_fields, question_mentions
 from harness.hooks import stop_check as gate
 from harness.shared import plain_words, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.words import line, word
 
 
@@ -25,7 +26,7 @@ def later() -> timedelta:
     return timedelta(seconds=generated.number())
 
 
-def open_claim(short: str, open_claim_phrase: str = (question_mentions.OPEN_CLAIM_PHRASES)[0]) -> str:
+def open_claim(short: str, open_claim_phrase: str = picks.first(question_mentions.OPEN_CLAIM_PHRASES)) -> str:
     return line(word(), short, open_claim_phrase)
 
 
@@ -42,7 +43,7 @@ def test_must_charge_a_mid_turn_line_calling_a_question_open_after_its_answer(op
     found = gate.earlier_open_claims(
         [(moment(later()), open_claim(short, open_claim_phrase=open_claim_phrase))], {doc_id(short): moment()}
     )
-    assert [claim[0] for claim in found] == [short]
+    assert [picks.first(claim) for claim in found] == [short]
 
 
 def test_control_a_mid_turn_line_written_before_the_answer_is_not_charged() -> None:

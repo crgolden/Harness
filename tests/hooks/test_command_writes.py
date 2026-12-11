@@ -8,19 +8,19 @@ from typing import Any
 from harness.hooks import commit_blocks
 from harness.hooks import invoke_command_writes as writes
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import text_lines
+from harness.shared import exit_codes, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, FakeRun, RefusingFolders
 from tests.words import status_code
 
 RENAMED = " -> "
-FAILED = 1
 
 
 class Bench:
     def __init__(self) -> None:
         self.files = FakeFiles()
-        drive = os.path.splitdrive(self.files.temp)[0] + os.sep
+        drive = picks.first(os.path.splitdrive(self.files.temp)) + os.sep
         self.home = os.path.normcase(os.path.join(drive, generated.lowercase_token()))
         self.workspace = os.path.join(self.home, generated.lowercase_token())
         self.checkout = os.path.normcase(os.path.join(self.workspace, generated.repo_name()))
@@ -29,7 +29,7 @@ class Bench:
         self.targets: dict[str | None, str] = {self.command: self.checkout}
         self.held = [(self.checkout, generated.repo_name())]
         self.dirty: list[str] = []
-        self.code: int | None = 0
+        self.code: int | None = exit_codes.SUCCEEDED
         self.statuses: list[tuple[str, tuple[str, ...]]] = []
         self.errors: list[BaseException] = []
         self.clock = float(generated.number())
@@ -130,7 +130,7 @@ def test_must_record_only_the_file_the_command_changed_beside_a_peers() -> None:
 
 
 def test_must_journal_the_written_paths_sorted_with_their_checkout_and_moment() -> None:
-    bench, names = Bench(), sorted(file_name() for _ in range(generated.number(FAILED + 1, generated.TOKEN_LENGTH)))
+    bench, names = Bench(), sorted(file_name() for _ in range(generated.count()))
     writes.evaluate(bench.payload(), writes=bench.writes())
     bench.write_each(reversed(names))
     bench.after()
@@ -193,7 +193,7 @@ def test_control_a_payload_with_no_tool_input_takes_no_snapshot() -> None:
 
 def test_control_a_checkout_git_cannot_read_takes_no_snapshot() -> None:
     bench = Bench()
-    bench.code = FAILED
+    bench.code = exit_codes.FAILED
     writes.evaluate(bench.payload(), writes=bench.writes())
     assert not bench.files.exists(bench.before())
 
@@ -243,7 +243,7 @@ def test_control_a_dirty_path_that_climbs_out_of_its_checkout_is_never_read() ->
 def test_control_a_climbing_dirty_path_has_no_digest() -> None:
     bench = Bench()
     bench.dirty.append(posixpath.join(os.pardir, generated.lowercase_token()))
-    assert writes.dirty_digests(bench.checkout, writes=bench.writes()) == {bench.dirty[0]: None}
+    assert writes.dirty_digests(bench.checkout, writes=bench.writes()) == {picks.first(bench.dirty): None}
 
 
 def test_must_digest_a_renamed_file_by_its_new_name() -> None:
@@ -286,7 +286,7 @@ def test_must_drop_a_snapshot_a_day_old() -> None:
     bench = Bench()
     stale = writes.before_path(bench.session, generated.lowercase_token(), bench.root)
     bench.files.write_text(stale, generated.text())
-    bench.files.stamps[os.path.normpath(stale)] = bench.clock - writes.STALE_BEFORE_SECONDS - FAILED
+    bench.files.stamps[os.path.normpath(stale)] = bench.clock - writes.STALE_BEFORE_SECONDS - generated.number()
     writes.drop_stale_befores(writes.writes_dir(bench.root), writes=bench.writes())
     assert not bench.files.exists(stale)
 
@@ -340,7 +340,7 @@ def test_control_an_entry_with_no_moment_reads_as_the_epoch() -> None:
     bench, name = Bench(), file_name()
     entry = json.dumps({writes.CHECKOUT: bench.checkout, writes.PATHS: [name]}) + text_lines.LINE_END
     bench.files.write_text(bench.journal(), entry)
-    assert writes.write_times(bench.session, writes=bench.writes()) == {bench.checkout: {name: 0.0}}
+    assert writes.write_times(bench.session, writes=bench.writes()) == {bench.checkout: {name: writes.EPOCH}}
 
 
 def test_control_a_session_with_no_journal_wrote_nothing() -> None:

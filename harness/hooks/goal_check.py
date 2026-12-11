@@ -63,10 +63,8 @@ SEEN = "seen"
 DECIDED = "decided"
 LINE = "line"
 
-PERSISTED_OPEN = "<persisted-output>"
-SAVED_TO = "Full output saved to: "
 SAVED_OUTPUT = re.compile(
-    r"\A\s*" + re.escape(PERSISTED_OPEN) + r"\s*\r?\n[^\r\n]*" + re.escape(SAVED_TO) + r"([^\r\n]+)"
+    r"\A\s*" + re.escape(protocol.PERSISTED_OPEN) + r"\s*\r?\n[^\r\n]*" + re.escape(protocol.SAVED_TO) + r"([^\r\n]+)"
 )
 START_NEEDLE = protocol.HOOK_ADDITIONAL_CONTEXT.encode()
 READ_NEEDLES = (json.dumps(protocol.READ).encode(), json.dumps(protocol.TOOL_RESULT).encode())

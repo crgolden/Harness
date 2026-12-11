@@ -5,16 +5,25 @@ from typing import Any, NamedTuple
 
 import pytest
 
-from harness.shared import claude_code_protocol, gate_status, git_args, session_home, text_lines, workspace_names
+from harness.shared import (
+    claude_code_protocol,
+    exit_codes,
+    gate_status,
+    git_args,
+    session_home,
+    text_lines,
+    workspace_names,
+)
 from harness.testing import generated
-from tests.shared.gate_status_bench import FAILED, SUCCEEDED, Bench, printed
+from tests import picks
+from tests.shared.gate_status_bench import Bench, printed
 from tests.words import folder, word
 
 SLASH = "/"
 
 
 def dirty_mark() -> str:
-    return generated.uppercase_token(gate_status.STATUS_PATH_START)
+    return generated.uppercase_token(git_args.STATUS_PATH_START)
 
 
 def repo_of(checkout: str) -> str:
@@ -80,7 +89,7 @@ def test_must_date_a_running_record_by_its_start() -> None:
     branch = bench.worktree(main)
     bench.record(repo_of(main), main, completed(bench, EARLIER))
     bench.record(repo_of(main), branch, {gate_status.STARTEDAT: bench.at(bench.moment)})
-    assert gate_status.latest_checkout(repo_of(main), statuses=bench.statuses)[0] == branch
+    assert picks.first(gate_status.latest_checkout(repo_of(main), statuses=bench.statuses)) == branch
 
 
 def test_must_read_an_unreadable_record_as_no_record() -> None:
@@ -108,7 +117,7 @@ def test_must_read_a_running_records_progress_from_its_steps() -> None:
         {gate_status.STEP_NAME: finished, gate_status.FIELD_VERDICT: word()},
         {gate_status.STEP_NAME: last, gate_status.FIELD_VERDICT: verdict},
     )
-    steps = [rows[0], word(), rows[-1]]
+    steps = [picks.first(rows), word(), picks.last(rows)]
     record = {
         gate_status.FIELD_STEPS: steps,
         gate_status.CURRENTSTEP: current,
@@ -157,7 +166,7 @@ def test_must_never_read_a_peer_worktrees_newer_record_for_this_session() -> Non
     bench, main, other, session = found.bench, found.main, found.other, found.session
     bench.record(repo_of(main), main, completed(bench, EARLIER))
     bench.record(repo_of(main), other, completed(bench, RECENT))
-    assert gate_status.latest_checkout(repo_of(main), session_id=session, statuses=bench.statuses)[0] == main
+    assert picks.first(gate_status.latest_checkout(repo_of(main), session_id=session, statuses=bench.statuses)) == main
 
 
 def test_must_read_this_sessions_own_worktree_over_a_peers_newer_one() -> None:
@@ -165,7 +174,7 @@ def test_must_read_this_sessions_own_worktree_over_a_peers_newer_one() -> None:
     bench.record(repo_of(main), main, completed(bench, EARLIEST))
     bench.record(repo_of(main), own, completed(bench, EARLIER))
     bench.record(repo_of(main), other, completed(bench, RECENT))
-    assert gate_status.latest_checkout(repo_of(main), session_id=session, statuses=bench.statuses)[0] == own
+    assert picks.first(gate_status.latest_checkout(repo_of(main), session_id=session, statuses=bench.statuses)) == own
 
 
 def test_control_with_no_session_the_newest_record_of_any_checkout_is_read() -> None:
@@ -173,7 +182,7 @@ def test_control_with_no_session_the_newest_record_of_any_checkout_is_read() -> 
     bench, main, other = found.bench, found.main, found.other
     bench.record(repo_of(main), main, completed(bench, EARLIER))
     bench.record(repo_of(main), other, completed(bench, RECENT))
-    assert gate_status.latest_checkout(repo_of(main), statuses=bench.statuses)[0] == other
+    assert picks.first(gate_status.latest_checkout(repo_of(main), statuses=bench.statuses)) == other
 
 
 def test_control_the_shared_main_checkout_stays_a_sessions_checkout() -> None:
@@ -185,7 +194,11 @@ def test_control_the_shared_main_checkout_stays_a_sessions_checkout() -> None:
 def landed_state(bench: Bench, proof: Any, moved_to: str | None) -> object:
     main = bench.checkout()
     landed = generated.hex_token()
-    bench.route(main, (gate_status.REV_PARSE, gate_status.HEAD), (SUCCEEDED, landed if moved_to is None else moved_to))
+    bench.route(
+        main,
+        (gate_status.REV_PARSE, gate_status.HEAD),
+        (exit_codes.SUCCEEDED, landed if moved_to is None else moved_to),
+    )
     record = {gate_status.HEAD_FIELD: landed, gate_status.GATED_GREEN: proof, gate_status.REPOPATH: main}
     found = gate_status.landed_status(repo_of(main), bench.workspace, record, {}, bench.statuses)
     return found[gate_status.STATUS_STATE]
@@ -203,7 +216,7 @@ def test_must_read_a_landing_whose_proof_has_stale_volatile_steps_as_unproven() 
 
 def test_control_a_landing_whose_proof_has_fresh_volatile_steps_is_green_current() -> None:
     bench = Bench()
-    age = timedelta(seconds=generated.number(1, gate_status.VOLATILE_MAX_AGE // timedelta(seconds=1)))
+    age = timedelta(seconds=generated.positive_below(int(gate_status.VOLATILE_MAX_AGE.total_seconds())))
     proof = volatile_proof(bench, age)
     assert landed_state(bench, proof, None) == gate_status.GREEN_CURRENT
 
@@ -228,8 +241,8 @@ def test_control_a_gated_landing_with_uncommitted_files_is_not_green_current() -
     bench = Bench()
     main = bench.checkout()
     landed = generated.hex_token()
-    bench.route(main, (gate_status.REV_PARSE, gate_status.HEAD), (SUCCEEDED, landed))
-    bench.route(main, gate_status.STATUS_ARGUMENTS, (SUCCEEDED, dirty_mark() + word()))
+    bench.route(main, (gate_status.REV_PARSE, gate_status.HEAD), (exit_codes.SUCCEEDED, landed))
+    bench.route(main, gate_status.STATUS_ARGUMENTS, (exit_codes.SUCCEEDED, dirty_mark() + word()))
     proof = completed(bench, RECENT)
     record = {gate_status.HEAD_FIELD: landed, gate_status.GATED_GREEN: proof, gate_status.REPOPATH: main}
     found = gate_status.landed_status(repo_of(main), bench.workspace, record, {}, bench.statuses)
@@ -261,7 +274,7 @@ def test_control_a_dirty_checkout_keeps_its_state() -> None:
     bench = Bench()
     checkout = bench.checkout()
     bench.clean_at_origin(checkout, generated.hex_token())
-    bench.route(checkout, gate_status.STATUS_ARGUMENTS, (SUCCEEDED, dirty_mark() + word()))
+    bench.route(checkout, gate_status.STATUS_ARGUMENTS, (exit_codes.SUCCEEDED, dirty_mark() + word()))
     assert implicit_state(bench, checkout, stale()) == gate_status.GREEN_STALE
 
 
@@ -270,7 +283,7 @@ def test_control_a_checkout_behind_origin_keeps_its_state() -> None:
     checkout = bench.checkout()
     bench.clean_at_origin(checkout, generated.hex_token())
     origin = (gate_status.REV_PARSE, git_args.ORIGIN_HEAD)
-    bench.route(checkout, origin, (SUCCEEDED, generated.hex_token()))
+    bench.route(checkout, origin, (exit_codes.SUCCEEDED, generated.hex_token()))
     assert implicit_state(bench, checkout, stale()) == gate_status.GREEN_STALE
 
 
@@ -278,7 +291,7 @@ def test_control_a_checkout_with_no_origin_keeps_its_state() -> None:
     bench = Bench()
     checkout = bench.checkout()
     bench.clean_at_origin(checkout, generated.hex_token())
-    bench.route(checkout, (gate_status.REV_PARSE, git_args.ORIGIN_HEAD), (FAILED, word()))
+    bench.route(checkout, (gate_status.REV_PARSE, git_args.ORIGIN_HEAD), (exit_codes.FAILED, word()))
     assert implicit_state(bench, checkout, stale()) == gate_status.GREEN_STALE
 
 
@@ -305,7 +318,7 @@ def head_bench(committed: timedelta) -> tuple[Bench, str]:
     bench = Bench()
     checkout = bench.checkout()
     bench.clean_at_origin(checkout, generated.hex_token())
-    bench.route(checkout, gate_status.HEAD_COMMIT_TIME, (SUCCEEDED, bench.at(bench.moment - committed)))
+    bench.route(checkout, gate_status.HEAD_COMMIT_TIME, (exit_codes.SUCCEEDED, bench.at(bench.moment - committed)))
     return bench, checkout
 
 
@@ -339,14 +352,14 @@ def test_control_a_never_gated_pushed_head_reads_implicit() -> None:
 def test_must_read_no_commit_time_that_does_not_parse() -> None:
     bench = Bench()
     checkout = bench.checkout()
-    bench.route(checkout, gate_status.HEAD_COMMIT_TIME, (SUCCEEDED, word()))
+    bench.route(checkout, gate_status.HEAD_COMMIT_TIME, (exit_codes.SUCCEEDED, word()))
     assert gate_status.head_committed_at(checkout, statuses=bench.statuses) is None
 
 
 def test_must_read_no_commit_time_git_could_not_give() -> None:
     bench = Bench()
     checkout = bench.checkout()
-    bench.route(checkout, gate_status.HEAD_COMMIT_TIME, (FAILED, bench.at(bench.moment)))
+    bench.route(checkout, gate_status.HEAD_COMMIT_TIME, (exit_codes.FAILED, bench.at(bench.moment)))
     assert gate_status.head_committed_at(checkout, statuses=bench.statuses) is None
 
 
@@ -364,17 +377,17 @@ def test_must_list_uncommitted_paths_and_leave_out_a_gates_own_leftovers() -> No
     lines = [
         dirty_mark() + plain,
         dirty_mark() + gate_status.PATH_QUOTE + spaced + gate_status.PATH_QUOTE,
-        dirty_mark() + gate_status.LEFTOVER_FOLDERS[0] + SLASH + word(),
-        dirty_mark() + gate_status.LEFTOVER_FOLDERS[-1] + SLASH + word(),
+        dirty_mark() + picks.first(gate_status.LEFTOVER_FOLDERS) + SLASH + word(),
+        dirty_mark() + picks.last(gate_status.LEFTOVER_FOLDERS) + SLASH + word(),
     ]
-    bench.route(checkout, gate_status.STATUS_ARGUMENTS, (SUCCEEDED, printed(*lines)))
+    bench.route(checkout, gate_status.STATUS_ARGUMENTS, (exit_codes.SUCCEEDED, printed(*lines)))
     assert gate_status.uncommitted(checkout, statuses=bench.statuses) == [plain, spaced]
 
 
 def test_control_uncommitted_is_none_when_git_cannot_say() -> None:
     bench = Bench()
     checkout = bench.checkout()
-    bench.route(checkout, gate_status.STATUS_ARGUMENTS, (FAILED, word()))
+    bench.route(checkout, gate_status.STATUS_ARGUMENTS, (exit_codes.FAILED, word()))
     assert gate_status.uncommitted(checkout, statuses=bench.statuses) is None
 
 
@@ -435,7 +448,7 @@ def passed_bench(record: dict[str, Any]) -> PassedBench:
     checkout = bench.checkout()
     bench.settings([])
     tree = generated.hex_token()
-    bench.route(checkout, gate_status.WRITE_TREE, (SUCCEEDED, tree))
+    bench.route(checkout, gate_status.WRITE_TREE, (exit_codes.SUCCEEDED, tree))
     bench.record(repo_of(checkout), checkout, {gate_status.FIELD_VERDICT: gate_status.VERDICT_PASSED, **record})
     return PassedBench(bench, checkout, tree)
 
@@ -461,7 +474,7 @@ def test_must_name_the_files_a_changed_tree_differs_by() -> None:
     recorded = generated.hex_token()
     bench, checkout, tree = passed_bench({gate_status.FIELD_TREE: recorded})
     changed = word()
-    bench.route(checkout, (*gate_status.DIFF_NAMES, recorded, tree), (SUCCEEDED, changed))
+    bench.route(checkout, (*gate_status.DIFF_NAMES, recorded, tree), (exit_codes.SUCCEEDED, changed))
     found = checkout_status(bench, checkout)
     assert (found[gate_status.STATUS_STATE], found[gate_status.STATUS_CHANGED]) == (gate_status.GREEN_STALE, [changed])
 
@@ -471,7 +484,7 @@ def volatile_pass(age: timedelta) -> dict[str, Any]:
     checkout = bench.checkout()
     bench.settings([])
     tree, steps = generated.hex_token(), [word()]
-    bench.route(checkout, gate_status.WRITE_TREE, (SUCCEEDED, tree))
+    bench.route(checkout, gate_status.WRITE_TREE, (exit_codes.SUCCEEDED, tree))
     record = {
         gate_status.FIELD_VERDICT: gate_status.VERDICT_PASSED,
         gate_status.FIELD_TREE: tree,
@@ -617,14 +630,14 @@ def gated_bench() -> tuple[Bench, str]:
     checkout = bench.checkout()
     bench.files.write_text(os.path.join(checkout, workspace_names.GATE_PS1), word())
     bench.record(repo_of(checkout), checkout, {gate_status.FIELD_VERDICT: gate_status.VERDICT_FAILED})
-    bench.route(checkout, gate_status.STATUS_ARGUMENTS, (SUCCEEDED, dirty_mark() + word()))
+    bench.route(checkout, gate_status.STATUS_ARGUMENTS, (exit_codes.SUCCEEDED, dirty_mark() + word()))
     return bench, checkout
 
 
 def test_must_report_every_gated_repos_status_as_json() -> None:
     bench, checkout = gated_bench()
     code, lines = gate_status.run([gate_status.JSON], bench.statuses)
-    found = [(entry[gate_status.REPO], entry[gate_status.STATUS_STATE]) for entry in json.loads(lines[0])]
+    found = [(entry[gate_status.REPO], entry[gate_status.STATUS_STATE]) for entry in json.loads(picks.first(lines))]
     assert (code, found) == (gate_status.REPORTED_EXIT, [(repo_of(checkout), gate_status.RED)])
 
 
@@ -640,7 +653,7 @@ def test_must_read_this_sessions_checkout_from_the_environment() -> None:
     session = generated.session_id()
     own = bench.worktree(checkout, folder(session_home.WORKTREES, session, repo_of(checkout)))
     bench.record(repo_of(checkout), own, failed_at(bench, RECENT))
-    bench.route(own, gate_status.STATUS_ARGUMENTS, (SUCCEEDED, dirty_mark() + word()))
+    bench.route(own, gate_status.STATUS_ARGUMENTS, (exit_codes.SUCCEEDED, dirty_mark() + word()))
     bench.environ[claude_code_protocol.SESSION_ENV] = session
     _, lines = gate_status.run([gate_status.JSON], bench.statuses)
-    assert [entry[gate_status.CHECKOUT] for entry in json.loads(lines[0])] == [own]
+    assert [entry[gate_status.CHECKOUT] for entry in json.loads(picks.first(lines))] == [own]

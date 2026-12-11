@@ -2,12 +2,13 @@ import types
 
 from harness.hooks import stop_check as gate
 from harness.hooks import stop_tokens
+from tests import picks
 from tests.hooks.stop_bench import quiet
 from tests.words import phrase, word
 
 
 def first_tag(v: types.SimpleNamespace) -> str:
-    return gate.every_refusal(v)[0][1]
+    return picks.second(picks.first(gate.every_refusal(v)))
 
 
 def needed(words: str) -> str:
@@ -20,7 +21,7 @@ def test_must_refuse_an_unaccepted_done_under_its_own_tag() -> None:
 
 def test_must_name_the_failing_acceptance_check_in_the_refusal() -> None:
     problem = word()
-    reason = gate.every_refusal(quiet(**{gate.UNACCEPTED: problem}))[0][0]
+    reason = picks.first(picks.first(gate.every_refusal(quiet(**{gate.UNACCEPTED: problem}))))
     assert problem in reason
 
 
@@ -34,7 +35,7 @@ def test_must_refuse_an_ask_to_commit_with_no_message_under_its_tag() -> None:
 
 def test_must_refuse_an_ask_to_land_a_peer_s_change_naming_the_peer() -> None:
     peer = word()
-    reason, tag = gate.every_refusal(quiet(peer_landing=peer))[0]
+    reason, tag = picks.first(gate.every_refusal(quiet(peer_landing=peer)))
     assert (tag, peer in reason) == (gate.PEER_LANDING_TAG, True)
 
 

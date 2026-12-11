@@ -48,9 +48,9 @@ def feedback() -> Record:
 
 
 def test_must_end_the_scan_at_the_operator_s_newest_message() -> None:
-    request = phrase()
-    got = facts(user(phrase()), tool_use(), tool_use(), user(request, LATER_PROMPT), tool_use(), assistant(done()))
-    assert (got[gate.LAST_USER_TEXT], got[gate.TOOL_CALLS], got[gate.TOOL_USES]) == (request, 1, 1)
+    request, since = phrase(), [tool_use()]
+    got = facts(user(phrase()), tool_use(), tool_use(), user(request, LATER_PROMPT), *since, assistant(done()))
+    assert (got[gate.LAST_USER_TEXT], got[gate.TOOL_CALLS], got[gate.TOOL_USES]) == (request, len(since), len(since))
 
 
 def test_must_end_the_operator_turn_at_a_typed_message() -> None:
@@ -62,27 +62,27 @@ def test_control_a_system_reminder_ends_no_operator_turn() -> None:
 
 
 def test_must_count_tool_calls_up_to_their_cap_and_every_tool_use() -> None:
-    uses = [tool_use() for _ in range(gate.TOOL_CALLS_COUNTED + 1)]
+    uses = [tool_use() for _ in range(gate.TOOL_CALLS_COUNTED + generated.count())]
     got = facts(user(phrase()), *uses, assistant(done()))
     assert (got[gate.TOOL_CALLS], got[gate.TOOL_USES]) == (gate.TOOL_CALLS_COUNTED, len(uses))
 
 
 def test_must_read_text_riding_a_tool_result_without_stranding_the_calls_before_it() -> None:
-    said = phrase()
-    got = facts(user(phrase()), tool_use(), riding(said), assistant(done()))
-    assert (got[gate.LAST_USER_TEXT], got[gate.TOOL_CALLS]) == (said, 1)
+    said, calls = phrase(), [tool_use()]
+    got = facts(user(phrase()), *calls, riding(said), assistant(done()))
+    assert (got[gate.LAST_USER_TEXT], got[gate.TOOL_CALLS]) == (said, len(calls))
 
 
 def test_must_read_a_system_reminder_without_stranding_the_calls_before_it() -> None:
-    said = protocol.SYSTEM_REMINDER_OPEN + phrase()
-    got = facts(user(phrase()), tool_use(), user(said), assistant(done()))
-    assert (got[gate.LAST_USER_TEXT], got[gate.TOOL_CALLS]) == (said, 1)
+    said, calls = protocol.SYSTEM_REMINDER_OPEN + phrase(), [tool_use()]
+    got = facts(user(phrase()), *calls, user(said), assistant(done()))
+    assert (got[gate.LAST_USER_TEXT], got[gate.TOOL_CALLS]) == (said, len(calls))
 
 
 def test_control_a_fresh_prompt_after_the_work_ends_the_scan_with_no_tool_calls() -> None:
     request = phrase()
     got = facts(user(phrase()), tool_use(), tool_result(), assistant(phrase()), user(request, LATER_PROMPT))
-    assert (got[gate.LAST_USER_TEXT], got[gate.TOOL_CALLS]) == (request, 0)
+    assert (got[gate.LAST_USER_TEXT], got[gate.TOOL_CALLS]) == (request, gate.NO_COUNT)
 
 
 def test_must_latch_the_counts_at_the_gate_s_own_last_refusal() -> None:
@@ -96,7 +96,10 @@ def test_must_latch_the_counts_at_the_gate_s_own_last_refusal() -> None:
         got[gate.WORK_USES],
         got[gate.WORK_USES_SINCE_BLOCK],
     )
-    assert (got[gate.LAST_USER_TEXT], counts) == (request, (len((work, read, edit)), 1, len((work, edit)), 1))
+    assert (got[gate.LAST_USER_TEXT], counts) == (
+        request,
+        (len((work, read, edit)), len([edit]), len((work, edit)), len([edit])),
+    )
 
 
 def test_control_another_meta_record_neither_speaks_nor_latches() -> None:
@@ -153,9 +156,11 @@ def test_must_collect_a_message_sent_and_its_recipient() -> None:
 
 def test_must_count_and_skip_a_record_still_being_written() -> None:
     text = done()
-    lines = [encoded(user(phrase())), encoded(assistant(text)), encoded(assistant(phrase()))[:-1]]
+    *writing, _ = encoded(assistant(phrase()))
+    unparsed = [bytes(writing)]
+    lines = [encoded(user(phrase())), encoded(assistant(text)), *unparsed]
     got = gate.facts_from_lines(gate.fresh_facts(), lines, record=list[BaseException]().append)
-    assert (got[gate.BAD_JSON], got[gate.ASSISTANT_TEXT]) == (1, text)
+    assert (got[gate.BAD_JSON], got[gate.ASSISTANT_TEXT]) == (len(unparsed), text)
 
 
 def stored(data: bytes) -> tuple[FakeFiles, str]:
@@ -196,7 +201,7 @@ def test_must_count_a_held_call_as_a_call_of_the_turn() -> None:
     files, path = stored(encoded(user(phrase())) + text_lines.LINE_END.encode())
     held = [{protocol.TOOL_NAME_FIELD: protocol.POWERSHELL, tool_work.WORK_FLAG: True}]
     got = gate.read_facts(path, files=files, lines=nothing, held=Recorder(held), record=list[BaseException]().append)
-    assert (got[gate.HELD_CALLS], got[gate.TOOL_CALLS], got[gate.WORK_USES]) == (1, 1, 1)
+    assert (got[gate.HELD_CALLS], got[gate.TOOL_CALLS], got[gate.WORK_USES]) == (len(held), len(held), len(held))
 
 
 def test_control_a_missing_transcript_reads_as_no_facts() -> None:

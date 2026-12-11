@@ -2,6 +2,7 @@ import argparse
 import os
 from typing import Any
 
+from harness.shared import exit_codes
 from harness.skills.repos_audit import common
 
 SYNCED = "SYNCED"
@@ -53,7 +54,7 @@ REFUSED_EXIT = 2
 
 def origin_default(audit: common.Audit, path: str) -> str | None:
     code, out, _ = common.git(audit, path, *LS_REMOTE)
-    if code != 0 or out is None:
+    if code != exit_codes.SUCCEEDED or out is None:
         return None
     for line in out.splitlines():
         if line.startswith(SYMREF_PREFIX) and line.endswith(SYMREF_SUFFIX):
@@ -63,7 +64,7 @@ def origin_default(audit: common.Audit, path: str) -> str | None:
 
 def head(audit: common.Audit, path: str) -> str | None:
     code, out, _ = common.git(audit, path, *HEAD_COMMIT)
-    return out.strip() if code == 0 and out is not None else None
+    return out.strip() if code == exit_codes.SUCCEEDED and out is not None else None
 
 
 def cut(error: str | None) -> str:
@@ -82,7 +83,7 @@ def sync(audit: common.Audit, path: str) -> dict[str, Any]:
         AT: common.stamp(audit),
     }
     code, _, err = common.git(audit, path, *FETCH)
-    if code != 0:
+    if code != exit_codes.SUCCEEDED:
         result[REASON] = FETCH_FAILED.format(error=cut(err))
         return result
     default = origin_default(audit, path)
@@ -96,7 +97,7 @@ def sync(audit: common.Audit, path: str) -> dict[str, Any]:
         result[REASON] = OTHER_BRANCH.format(branch=result[BRANCH], default=default)
         return result
     code, counts, err = common.git(audit, path, *REV_LIST, AHEAD_OF + ORIGIN_PREFIX + default)
-    if code != 0 or counts is None:
+    if code != exit_codes.SUCCEEDED or counts is None:
         result[REASON] = NO_COMPARE.format(default=default, error=cut(err))
         return result
     ahead, behind = (int(value) for value in counts.split())
@@ -111,7 +112,7 @@ def sync(audit: common.Audit, path: str) -> dict[str, Any]:
         return result
     if behind:
         code, _, err = common.git(audit, path, *MERGE, ORIGIN_PREFIX + default)
-        if code != 0:
+        if code != exit_codes.SUCCEEDED:
             result[REASON] = FF_FAILED.format(error=cut(err))
             return result
         result.update({STATE: SYNCED, BEHIND: behind, HEAD: head(audit, path)})

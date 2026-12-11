@@ -407,6 +407,15 @@ def gate_change(
     target = tool_input.get(claude_code_protocol.FILE_PATH) or tool_input.get(claude_code_protocol.NOTEBOOK_PATH)
     if not isinstance(target, str):
         return None
+    refusal = state_write_refusal(target, files=files, environ=environ)
+    if refusal is not None:
+        return refusal
+    if settings is None or not same_file(target, settings, files=files):
+        return None
+    return settings_change(tool_name, tool_input, settings, files=files)
+
+
+def state_write_refusal(target: str, *, files: CheckoutFiles, environ: Mapping[str, str]) -> messages.Text | None:
     account = claude_temp.account_root_in(environ, files)
     if under(target, claude_temp.quarantine_under(account), files=files):
         return messages.text(QUARANTINE_WRITE, target=target)
@@ -416,8 +425,12 @@ def gate_change(
         return messages.text(GATE_RECORD_WRITE, target=target)
     if under(target, claude_temp.transcript_index_under(account), files=files):
         return messages.text(INDEX_WRITE, target=target)
-    if settings is None or not same_file(target, settings, files=files):
-        return None
+    return None
+
+
+def settings_change(
+    tool_name: object, tool_input: dict[str, Any], settings: str, *, files: CheckoutFiles
+) -> messages.Text | None:
     after = settings_after(tool_name, tool_input, settings, files=files)
     if after is None:
         return None

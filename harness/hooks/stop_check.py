@@ -15,6 +15,7 @@ from harness import ports
 from harness.hooks import (
     answer_owed,
     coordination,
+    count_answers,
     declaration_fields,
     gate_handover,
     gate_turn,
@@ -31,6 +32,7 @@ from harness.hooks import (
     workable_now,
 )
 from harness.hooks.commit_blocks import (
+    WRITTEN_SUFFIX,
     CommitFiles,
     CommitGit,
     RepoPaths,
@@ -44,6 +46,7 @@ from harness.hooks.commit_blocks import (
     repo_relative,
     same_file,
     superseded_after_landing,
+    written_since,
 )
 from harness.hooks.goal_pin import (
     RE_PEER_MESSAGE,
@@ -112,6 +115,7 @@ from harness.shared import (
     claude_code_protocol,
     claude_temp,
     env_names,
+    exit_codes,
     harness_root,
     hook_errors,
     json_fields,
@@ -1338,19 +1342,19 @@ def fresh_facts() -> dict[str, Any]:
         ASSISTANT_TEXT: None,
         LAST_USER_TEXT: None,
         MACHINE_WOKE: False,
-        TOOL_CALLS: 0,
+        TOOL_CALLS: NO_COUNT,
         NEWEST: None,
         FACT_SIZE: None,
-        BAD_JSON: 0,
+        BAD_JSON: NO_COUNT,
         ENDS_ON_LINE: None,
         EDITED: set(),
         COMMANDS: [],
         MESSAGED: False,
         MESSAGED_TO: set(),
         MESSAGES: [],
-        TOOL_USES: 0,
+        TOOL_USES: NO_COUNT,
         TOOL_USES_SINCE_BLOCK: None,
-        WORK_USES: 0,
+        WORK_USES: NO_COUNT,
         WORK_USES_SINCE_BLOCK: None,
     }
 
@@ -3089,7 +3093,7 @@ def queue_head_expiry_in(environ: Mapping[str, str]) -> float | None:
         value = float(raw)
     except ValueError:
         return None
-    return value if value > 0 else None
+    return value if value > NO_EXPIRY else None
 
 
 def process_handovers(adapters: Adapters) -> Handovers:
@@ -3271,7 +3275,7 @@ def unblocked_open_items(
     cadence = reads.cadence_module()
     repos = declared_repos(read_declaration_for(cadence, transcript_path, reads))
     if repos is None:
-        return 0
+        return NO_COUNT
     workspace = reads.workspace_root() if workspace is None else workspace
     session_id = os.path.splitext(os.path.basename(transcript_path))[0]
     counts = unpended_counts(repos, question_wait(transcript_path, settled, reads))
@@ -3949,7 +3953,7 @@ def wake_task_scheduled(
     if done.returncode is None:
         record(OSError(done.stderr))
         return False
-    if done.returncode != 0:
+    if done.returncode != exit_codes.SUCCEEDED:
         return False
     import csv
 
@@ -5361,7 +5365,7 @@ def acceptance_run_problem(entry: dict[str, Any], run: Callable[..., Any]) -> st
     result = run(entry[declaration_fields.EVENT_COMMAND])
     if result.returncode is None:
         return said(ACCEPTANCE_NOT_RUN, check=check, stderr=result.stderr)
-    if result.returncode != 0:
+    if result.returncode != exit_codes.SUCCEEDED:
         return said(ACCEPTANCE_EXITED, check=check, code=result.returncode)
     printed = run_output.succeeded_output(result)
     if printed is None or not re.compile(expect).search(printed):
@@ -5414,10 +5418,12 @@ def process_readings(adapters: Adapters) -> Readings:
 def unparked_standing(data: Any) -> int:
     from harness.hooks import work_product_closure
 
-    return sum(
-        1
-        for entry in work_product_closure.standing_entries(data)
-        if entry.get(declaration_fields.DONE) is not True and not held_words(entry, declaration_fields.PENDING)
+    return len(
+        [
+            entry
+            for entry in work_product_closure.standing_entries(data)
+            if entry.get(declaration_fields.DONE) is not True and not held_words(entry, declaration_fields.PENDING)
+        ]
     )
 
 
@@ -5434,7 +5440,6 @@ def wait_readings(
     *,
     readings: Readings | Adapters,
 ) -> str:
-    found = []
     try:
         reads = built(readings, process_readings)
         cadence = reads.cadence_module()
@@ -5444,12 +5449,24 @@ def wait_readings(
     except Exception as hook_error:
         hook_errors.record_through(readings, hook_error)
         return UNPARKED_ERROR_SLOT_ERROR_PEER_ERROR
+    found = [
+        unparked_reading(transcript_path, cadence, reads),
+        slot_reading(slot_directory, cadence, reads),
+        peer_reading(transcript_path, root, cadence, reads) if peer_gate else reading(PEER_READING, READING_SKIPPED),
+    ]
+    return READING_JOIN.join(found)
+
+
+def unparked_reading(transcript_path: str, cadence: Any, reads: Readings) -> str:
     try:
         data = reads.read_declaration(cadence.work_product_path(transcript_path)) or {}
-        found.append(reading(UNPARKED_READING, str(unparked_standing(data))))
+        return reading(UNPARKED_READING, str(unparked_standing(data)))
     except Exception as hook_error:
         reads.record(hook_error)
-        found.append(reading(UNPARKED_READING, READING_ERROR))
+        return reading(UNPARKED_READING, READING_ERROR)
+
+
+def slot_reading(slot_directory: str | None, cadence: Any, reads: Readings) -> str:
     try:
         holder = cadence.gate_slot_holder(slot_directory)
         owner = (
@@ -5457,20 +5474,19 @@ def wait_readings(
             if holder
             else READING_NONE
         )
-        found.append(reading(SLOT_READING, owner))
+        return reading(SLOT_READING, owner)
     except Exception as hook_error:
         reads.record(hook_error)
-        found.append(reading(SLOT_READING, READING_ERROR))
-    if not peer_gate:
-        found.append(reading(PEER_READING, READING_SKIPPED))
-        return READING_JOIN.join(found)
+        return reading(SLOT_READING, READING_ERROR)
+
+
+def peer_reading(transcript_path: str, root: str, cadence: Any, reads: Readings) -> str:
     try:
         live = cadence.live_peer_gate(transcript_path, temp_root=root)
-        found.append(reading(PEER_READING, os.path.basename(str(live[1])) if live else READING_NONE))
+        return reading(PEER_READING, os.path.basename(str(live[1])) if live else READING_NONE)
     except Exception as hook_error:
         reads.record(hook_error)
-        found.append(reading(PEER_READING, READING_ERROR))
-    return READING_JOIN.join(found)
+        return reading(PEER_READING, READING_ERROR)
 
 
 def unaccepted_wait_claim(
@@ -5629,7 +5645,7 @@ NOTHING_RUNNING_REASON = messages.Message(
 def work_is_complete(text: str | None, tool_calls: int) -> bool:
     if not text:
         return False
-    if tool_calls < 1:
+    if tool_calls == NO_COUNT:
         return False
     prose = RE_FENCE.sub("", text)
     return bool(RE_DONE_LINE.search(prose) and RE_VERIFIED.search(prose))
@@ -6210,7 +6226,7 @@ def token_switch(
     asks: Sequence[str] = (),
     refused_pending: bool = False,
 ) -> tuple[str, str] | None:
-    if not prior or STATE_KIND not in prior or tool_uses_since_block != 0:
+    if not prior or STATE_KIND not in prior or tool_uses_since_block != NO_COUNT:
         return None
     if followed_wording_remedy(prior.get(STATE_TAG)) or not prior.get(STATE_KIND):
         return None
@@ -6282,8 +6298,8 @@ def reset_refusal_streak(state_root: str, safe_id: str, *, refused: Refused) -> 
     try:
         path = os.path.join(state_root, safe_id + session_home.JSON_SUFFIX)
         state = stored_mapping(refused.files.read_text(path)) if refused.files.is_file(path) else {}
-        state[STREAK] = 0
-        state[IDLE_RUN] = 0
+        state[STREAK] = NO_COUNT
+        state[IDLE_RUN] = NO_COUNT
         refused.files.write_text(path, json.dumps(state, separators=json_fields.COMPACT_SEPARATORS))
     except (OSError, ValueError) as hook_error:
         refused.record(hook_error)
@@ -6934,6 +6950,7 @@ def every_refusal(v: types.SimpleNamespace) -> list[tuple[str, str]]:
 
 
 LISTED_ITEM = "{number}. {item}"
+FIRST_LISTED = 1
 
 
 def listed_refusals(refusals: list[tuple[str, str]]) -> tuple[str, str] | None:
@@ -6943,7 +6960,7 @@ def listed_refusals(refusals: list[tuple[str, str]]) -> tuple[str, str] | None:
         return refusals[0]
     items = [
         LISTED_ITEM.format(number=index, item=reason.removeprefix(stop_tokens.STOP_HOOK_MARK).strip())
-        for index, (reason, _) in enumerate(refusals, 1)
+        for index, (reason, _) in enumerate(refusals, FIRST_LISTED)
     ]
     return said(EVERY_REFUSAL_REASON, count=len(refusals), items=text_lines.LINE_END.join(items)), refusals[0][1]
 
@@ -7186,7 +7203,7 @@ def streak_clear(state_root: str, safe_id: str, *, refused: Refused) -> bool:
     if not refused.files.is_file(path):
         return True
     try:
-        return int(stored_mapping(refused.files.read_text(path)).get(STREAK, 0) or 0) == 0
+        return int(stored_mapping(refused.files.read_text(path)).get(STREAK, NO_COUNT) or NO_COUNT) == NO_COUNT
     except (OSError, ValueError, TypeError) as hook_error:
         refused.record(hook_error)
         return False
@@ -7637,7 +7654,8 @@ def dirty_and_landed(v: types.SimpleNamespace) -> tuple[dict[str, list[str]], di
     git, record = v.decision.git or v.adapters.git, v.adapters.record
     dirty = dirty_paths(v.session_paths, v.workspace, git=git, record=record)
     files = v.decision.files or v.adapters.files
-    return dirty, landed_writes(dirty, v.written, v.workspace, files=files, git=git, record=record)
+    since = written_since(os.path.join(v.state_root, v.safe_id + WRITTEN_SUFFIX), files=files)
+    return dirty, landed_writes(dirty, v.written, v.workspace, since, files=files, git=git, record=record)
 
 
 def refused_store(v: types.SimpleNamespace) -> Refused:
@@ -7687,6 +7705,7 @@ def landed_writes(
     dirty: dict[str, list[str]],
     written: dict[str, dict[str, str]],
     workspace: str,
+    since: float | None,
     *,
     files: CommitFiles,
     git: CommitGit,
@@ -7702,7 +7721,7 @@ def landed_writes(
         if candidates:
             repo_path = os.path.join(workspace, repo)
             landed[repo] = landed_in_head(repo_path, candidates, git=git, record=record) | superseded_after_landing(
-                repo_path, candidates, files=files, git=git, record=record
+                repo_path, candidates, since, files=files, git=git, record=record
             )
     return landed
 
@@ -7765,7 +7784,7 @@ def work_since_saved_total(
     if not isinstance(saved_total, int) or isinstance(saved_total, bool) or saved_total == work_total:
         return since_block, work_since
     moved = abs(work_total - saved_total)
-    return (moved if since_block == 0 else since_block), (moved if work_since == 0 else work_since)
+    return (moved if since_block == NO_COUNT else since_block), (moved if work_since == NO_COUNT else work_since)
 
 
 def save_refused_asks(v: types.SimpleNamespace) -> None:
@@ -7786,14 +7805,14 @@ def save_refused_asks(v: types.SimpleNamespace) -> None:
 def refused_counts(
     v: types.SimpleNamespace, state: dict[str, Any], stop_hook_active: bool, answer_stop: bool
 ) -> tuple[int, int, int, int]:
-    blocks, idle_before = block_counts(state) if stop_hook_active else (0, 0)
+    blocks, idle_before = block_counts(state) if stop_hook_active else (NO_COUNT, NO_COUNT)
     if answer_stop:
-        return blocks, 0, refusal_streak(state, v.operator_marker), 0
+        return blocks, NO_COUNT, refusal_streak(state, v.operator_marker), NO_COUNT
     remedied = stop_hook_active and (
         followed_wording_remedy(state.get(STATE_TAG)) or added_missing_token(state, v.stop_made)
     )
-    idle = idle_before + 1 if stop_hook_active and v.since_block == 0 and not remedied else 1
-    streak = refusal_streak(state, v.operator_marker) + (1 if v.work_since == 0 else 0)
+    idle = idle_before + ONE_REFUSAL if stop_hook_active and v.since_block == NO_COUNT and not remedied else ONE_REFUSAL
+    streak = refusal_streak(state, v.operator_marker) + (ONE_REFUSAL if v.work_since == NO_COUNT else NO_COUNT)
     return blocks, idle, streak, idle_run(state, v.operator_marker, v.since_block)
 
 
@@ -7852,7 +7871,7 @@ def refused_state(
     v: types.SimpleNamespace, blocks: int, tag: str | None, idle: int, streak: int, run: int
 ) -> dict[str, Any]:
     return {
-        BLOCKS: blocks + 1,
+        BLOCKS: blocks + ONE_REFUSAL,
         STATE_TAG: tag,
         STATE_IDLE: idle,
         STREAK: streak,
@@ -7894,13 +7913,16 @@ def read_stop_state(state_file: str, *, refused: Refused) -> dict[str, Any]:
 
 def block_counts(state: dict[str, Any]) -> tuple[int, int]:
     try:
-        return int(state.get(BLOCKS, 0)), int(state.get(STATE_IDLE, 0))
+        return int(state.get(BLOCKS, NO_COUNT)), int(state.get(STATE_IDLE, NO_COUNT))
     except TypeError, ValueError:
-        return 0, 0
+        return NO_COUNT, NO_COUNT
 
 
 IDLE_RUN = "idleRun"
 IDLE_RUN_LIMIT = 6
+NO_COUNT = 0
+ONE_REFUSAL = 1
+NO_EXPIRY = 0.0
 IDLE_RUN_TAG = EJECT_PREFIX + "idle-run:"
 IDLE_RUN_REASON = messages.Message(
     "stop_check.IDLE_RUN_REASON",
@@ -7916,21 +7938,21 @@ def idle_run_ended(run: int, idle: int) -> bool:
 
 
 def idle_run(state: dict[str, Any], operator_marker: str | None, since_block: int | None) -> int:
-    if state.get(STREAKMARKER) != operator_marker or since_block != 0:
-        return 1
+    if state.get(STREAKMARKER) != operator_marker or since_block != NO_COUNT:
+        return ONE_REFUSAL
     try:
-        return int(state.get(IDLE_RUN, 0) or 0) + 1
+        return int(state.get(IDLE_RUN, NO_COUNT) or NO_COUNT) + ONE_REFUSAL
     except TypeError, ValueError:
-        return 1
+        return ONE_REFUSAL
 
 
 def refusal_streak(state: dict[str, Any], operator_marker: str | None) -> int:
     if state.get(STREAKMARKER) != operator_marker:
-        return 0
+        return NO_COUNT
     try:
-        return int(state.get(STREAK, 0) or 0)
+        return int(state.get(STREAK, NO_COUNT) or NO_COUNT)
     except TypeError, ValueError:
-        return 0
+        return NO_COUNT
 
 
 OTHER_VETO = messages.Message("stop_check.OTHER_VETO", "another veto refused it")
@@ -8597,6 +8619,7 @@ def stop_envelope(
             state_root,
             payload.get(claude_code_protocol.SESSION_ID),
         ),
+        asked=functools.partial(newest_operator_text, path, adapters=adapters),
     )
     final[0] = signal
     session_id = safe_session_id(payload.get(claude_code_protocol.SESSION_ID), path)
@@ -8717,6 +8740,13 @@ AUDIT_REPORT_REASON = messages.Message(
     "{rules_pointer}",
 )
 REPORT_OWED_SIGNALS = (QUEUED_GATE_SIGNAL, QUEUED_PEER_SIGNAL, OWN_GATE_SIGNAL, WORK_COMPLETE_SIGNAL)
+RANGED_COUNT_SIGNAL = "block:ranged-count"
+RANGED_COUNT_REASON = messages.Message(
+    "stop_check.RANGED_COUNT_REASON",
+    "the operator asked how many, and this reply answers with a range or an estimate ({found!r}). A count is one "
+    "number measured from the records: measure it and state that one integer, or say it is unmeasured and name what "
+    "would measure it. Never a range, never an estimate.\n{rules_pointer}",
+)
 
 
 def promise_beside_wait(text: str | None) -> str | None:
@@ -8729,9 +8759,19 @@ def promise_beside_wait(text: str | None) -> str | None:
     return None
 
 
-def vetoed(decided: Verdict, text: str | None, token_answer: bool, report: Callable[[], str | None]) -> Verdict:
+def vetoed(
+    decided: Verdict,
+    text: str | None,
+    token_answer: bool,
+    report: Callable[[], str | None],
+    *,
+    asked: Callable[[], str | None],
+) -> Verdict:
     signal, reason = decided
     ending = bool(signal and signal.startswith(ALLOW_PREFIX) and signal not in OPERATOR_ENDINGS)
+    found = ranged_answer(text, asked) if ending else None
+    if found:
+        return RANGED_COUNT_SIGNAL, refused(RANGED_COUNT_REASON, found=found)
     if token_answer and ending:
         return ANSWER_TOKEN_SIGNAL, refused(ANSWER_TOKEN_REASON)
     promise = promise_beside_wait(text) if ending else None
@@ -8741,6 +8781,20 @@ def vetoed(decided: Verdict, text: str | None, token_answer: bool, report: Calla
     if goal:
         return AUDIT_REPORT_SIGNAL, refused(AUDIT_REPORT_REASON, goal=goal)
     return signal, reason
+
+
+def ranged_answer(text: str | None, asked: Callable[[], str | None]) -> str | None:
+    if not text or not any(pattern.search(text) for pattern in count_answers.RANGE_PATTERNS):
+        return None
+    return count_answers.ranged_count(asked(), text)
+
+
+def newest_operator_text(transcript_path: str | None, *, adapters: Adapters) -> str | None:
+    try:
+        return last_operator_text(transcript_path, adapters=adapters)
+    except Exception as hook_error:
+        adapters.record(hook_error)
+        return None
 
 
 def report_owed(

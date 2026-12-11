@@ -7,6 +7,7 @@ from harness.hooks import commit_blocks, declaration, declaration_fields, parkin
 from harness.hooks import parking_lot_commits as commits
 from harness.shared import safe_names, session_home
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, RefusingFolders
 from tests.hooks.commits_bench import Bench, later, moment, naming, repo_file
 
@@ -169,7 +170,7 @@ def test_must_return_the_set_and_record_the_error_when_it_cannot_be_kept() -> No
     refusing = dataclasses.replace(bench.commits(), files=RefusingFolders())
     checkout = generated.text()
     found = commits.remember_worked(bench.session, {bench.repo: [checkout]}, bench.state_root, commits=refusing)
-    assert (found, len(bench.errors)) == ({bench.repo: [checkout]}, 1)
+    assert (found, bench.errors) == ({bench.repo: [checkout]}, [picks.first(bench.errors)])
 
 
 def test_must_read_the_paths_written_in_a_repo_with_forward_slashes() -> None:
@@ -218,14 +219,52 @@ def test_must_ask_which_written_paths_a_later_writer_changed_with_this_sessions_
     name, digest = repo_file(), generated.hex_token()
     bench.digests({name: digest})
     bench.landed = {name}
-    found = commits.superseded_files(bench.main, bench.repo, bench.session, bench.state_root, commits=bench.commits())
-    assert (found, bench.landed_asked) == ({name}, [(bench.main, {name: digest})])
+    bench.committed[name] = moment().isoformat()
+    since = bench.files.born_at(bench.state_path(commit_blocks.WRITTEN_SUFFIX))
+    found = commits.superseded_files(
+        bench.main, bench.repo, bench.session, bench.state_root, owed=[name], commits=bench.commits()
+    )
+    assert (found, bench.landed_asked) == ({name: bench.committed[name]}, [(bench.main, {name: digest}, since)])
+
+
+def test_must_bound_the_landed_read_by_when_this_sessions_written_record_began() -> None:
+    bench = Bench()
+    name = repo_file()
+    bench.digests({name: generated.hex_token()})
+    since = bench.files.born_at(bench.state_path(commit_blocks.WRITTEN_SUFFIX))
+    bench.digests({name: generated.hex_token()})
+    commits.superseded_files(
+        bench.main, bench.repo, bench.session, bench.state_root, owed=[name], commits=bench.commits()
+    )
+    assert [asked for _, _, asked in bench.landed_asked] == [since]
+
+
+def test_must_ask_about_only_the_owed_files_of_every_path_this_session_wrote() -> None:
+    bench = Bench()
+    owed, clean = repo_file(), repo_file()
+    digest = generated.hex_token()
+    bench.digests({owed: digest, clean: generated.hex_token()})
+    commits.superseded_files(
+        bench.main, bench.repo, bench.session, bench.state_root, owed=[owed], commits=bench.commits()
+    )
+    assert [(checkout, asked) for checkout, asked, _ in bench.landed_asked] == [(bench.main, {owed: digest})]
+
+
+def test_control_with_no_owed_file_among_the_digests_nothing_is_asked() -> None:
+    bench = Bench()
+    bench.digests({repo_file(): generated.hex_token()})
+    found = commits.superseded_files(
+        bench.main, bench.repo, bench.session, bench.state_root, owed=[repo_file()], commits=bench.commits()
+    )
+    assert (found, bench.landed_asked) == ({}, [])
 
 
 def test_control_with_no_digests_nothing_is_superseded_and_nothing_is_asked() -> None:
     bench = Bench()
-    found = commits.superseded_files(bench.main, bench.repo, bench.session, bench.state_root, commits=bench.commits())
-    assert (found, bench.landed_asked) == (set(), [])
+    found = commits.superseded_files(
+        bench.main, bench.repo, bench.session, bench.state_root, owed=[repo_file()], commits=bench.commits()
+    )
+    assert (found, bench.landed_asked) == ({}, [])
 
 
 def test_must_owe_every_uncommitted_file_of_this_sessions_own_worktree() -> None:
@@ -251,6 +290,24 @@ def test_must_owe_a_file_one_of_this_sessions_items_names_in_a_shared_checkout()
     bench.items({declaration_fields.NAMED: naming(named)})
     found = commits.owed_files(bench.main, bench.repo, bench.session, bench.state_root, None, commits=bench.commits())
     assert found == [named]
+
+
+def test_must_owe_a_file_a_command_of_this_session_wrote_in_a_shared_checkout() -> None:
+    bench = Bench()
+    mine = repo_file()
+    bench.dirty(bench.main, mine, repo_file())
+    bench.written = {os.path.normcase(bench.main): {mine: bench.now}}
+    found = commits.owed_files(bench.main, bench.repo, bench.session, bench.state_root, None, commits=bench.commits())
+    assert found == [mine]
+
+
+def test_control_a_command_write_in_another_checkout_owes_nothing_here() -> None:
+    bench = Bench()
+    mine = repo_file()
+    bench.dirty(bench.main, mine)
+    bench.written = {os.path.normcase(bench.own_worktree()): {mine: bench.now}}
+    found = commits.owed_files(bench.main, bench.repo, bench.session, bench.state_root, None, commits=bench.commits())
+    assert found == []
 
 
 def test_must_read_the_items_it_is_handed_in_place_of_the_declaration() -> None:
@@ -339,32 +396,20 @@ def test_must_keep_a_superseded_file_a_command_of_this_session_wrote_after_its_l
 
 
 def test_control_a_write_before_the_files_last_commit_reclaims_nothing() -> None:
-    bench = Bench()
     mine, written = repo_file(), moment()
-    bench.committed[mine] = later(written).isoformat()
-    found = commits.reclaimed_files(bench.main, {mine}, [], {mine: written.timestamp()}, commits=bench.commits())
+    found = commits.reclaimed_files({mine: later(written).isoformat()}, [], {mine: written.timestamp()})
     assert found == set()
 
 
-def test_must_reclaim_nothing_and_record_the_error_when_a_files_last_commit_cannot_be_read() -> None:
-    bench = Bench()
-    mine = repo_file()
-    bench.failing[bench.main] = generated.text()
-    found = commits.reclaimed_files(bench.main, {mine}, [], {mine: bench.now}, commits=bench.commits())
-    assert (found, len(bench.errors)) == (set(), 1)
+def test_must_reclaim_a_file_written_after_its_last_commit() -> None:
+    mine, committed = repo_file(), moment()
+    found = commits.reclaimed_files({mine: committed.isoformat()}, [], {mine: later(committed).timestamp()})
+    assert found == {mine}
 
 
 def test_control_a_file_with_no_readable_commit_time_is_never_reclaimed() -> None:
-    bench = Bench()
     mine = repo_file()
-    assert commits.reclaimed_files(bench.main, {mine}, [], {mine: bench.now}, commits=bench.commits()) == set()
-
-
-def test_must_ask_git_for_one_files_last_commit_time() -> None:
-    bench = Bench()
-    mine = repo_file()
-    commits.reclaimed_files(bench.main, {mine}, [], None, commits=bench.commits())
-    assert bench.git.calls == [(bench.main, (*commits.COMMIT_TIME, mine))]
+    assert commits.reclaimed_files({mine: generated.lowercase_token()}, [], {mine: float(generated.number())}) == set()
 
 
 def test_must_read_each_approved_item_of_the_repo_with_its_named_files() -> None:
@@ -444,7 +489,7 @@ def test_must_record_the_path_and_the_error_when_the_written_file_cannot_be_read
     name = repo_file()
     commits.record_write(bench.session, os.path.join(bench.main, name), bench.workspace, None, commits=bench.commits())
     found = commits.session_paths(bench.session, bench.repo, bench.state_root, commits=bench.commits())
-    assert (found, len(bench.errors)) == ({name}, 1)
+    assert (found, bench.errors) == ({name}, [picks.first(bench.errors)])
 
 
 def test_must_stamp_a_ready_main_checkout_card_a_write_follows() -> None:
@@ -482,7 +527,7 @@ def test_must_record_the_error_when_a_stamp_cannot_be_written() -> None:
     card = bench.card_path()
     refusing = RefusingWrites({card: json.dumps({commits.GATESTATE: commits.GREEN_CURRENT})})
     commits.stamp_edited(card, commits=dataclasses.replace(bench.commits(), files=refusing))
-    assert len(bench.errors) == 1
+    assert bench.errors == [picks.first(bench.errors)]
 
 
 def test_must_mark_beside_a_card_when_commit_wrote_it() -> None:

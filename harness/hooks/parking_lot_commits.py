@@ -13,6 +13,7 @@ from harness.ports import ErrorRecorder, FileChecks, FolderListing, RealPaths, R
 from harness.shared import (
     claude_temp,
     env_names,
+    exit_codes,
     git_args,
     json_fields,
     messages,
@@ -89,11 +90,9 @@ STATUS_ARGUMENTS = (
     UNTRACKED_ALL,
 )
 STATUS_SEPARATOR = "\0"
-STATUS_PATH_START = 3
 FETCH = ("fetch", "--quiet", "origin")
 COUNT = "--count"
 BEHIND_RANGE = "{head}..{branch}"
-COMMIT_TIME = ("log", "-1", "--format=%cI", "--")
 ARGUMENT_JOIN = " "
 GIT_FAILED = "git {command} failed in {path}: {stderr}"
 GIT_DID_NOT_START = "git {command} did not start in {path}"
@@ -186,7 +185,7 @@ class Commits:
     view: Callable[[str], object]
     declared: Callable[[str], dict[str, Any] | None]
     write_times: Callable[[str], dict[str, dict[str, float]]]
-    landed_over: Callable[[str, dict[str, str]], set[str]]
+    landed_over: Callable[[str, dict[str, str], float | None], dict[str, str]]
     account_root: str
     state_root: str
     machine: str | None
@@ -244,8 +243,8 @@ def process_commits(adapters: Adapters) -> Commits:
         view=lambda session: declaration.read_view(session_home.declaration_path(session, adapters=adapters), adapters),
         declared=lambda session: declaration.load(session_home.declaration_path(session, adapters=adapters), adapters),
         write_times=functools.partial(live_write_times, adapters=adapters),
-        landed_over=lambda checkout, digests: commit_blocks.superseded_after_landing(
-            checkout, digests, files=adapters.files, git=adapters.git, record=adapters.record
+        landed_over=lambda checkout, digests, since: commit_blocks.landed_times(
+            checkout, digests, since, files=adapters.files, git=adapters.git, record=adapters.record
         ),
         account_root=claude_temp.account_root_of(adapters),
         state_root=str(claude_temp.stop_gate_state_root_of(adapters)),
@@ -325,7 +324,7 @@ def git_stdout(path: str, arguments: tuple[str, ...], c: Commits) -> str:
     command = ARGUMENT_JOIN.join(arguments)
     if result.returncode is None or result.stdout is None:
         raise RuntimeError(GIT_DID_NOT_START.format(command=command, path=path))
-    if result.returncode != 0:
+    if result.returncode != exit_codes.SUCCEEDED:
         raise RuntimeError(GIT_FAILED.format(command=command, path=path, stderr=run_output.stripped_error(result)))
     return result.stdout
 
@@ -337,7 +336,7 @@ def git_output(path: str, *arguments: str, commits: Commits) -> str:
 def dirty_files(path: str, *, commits: Commits) -> list[str]:
     status = git_stdout(path, STATUS_ARGUMENTS, commits)
     entries = status.split(STATUS_SEPARATOR)
-    return sorted({entry[STATUS_PATH_START:] for entry in entries if len(entry) > STATUS_PATH_START})
+    return sorted({entry[git_args.STATUS_PATH_START :] for entry in entries if len(entry) > git_args.STATUS_PATH_START})
 
 
 def commits_behind_origin(path: str, *, commits: Commits) -> tuple[str, int]:
@@ -625,8 +624,12 @@ def owed_files(
     if not files or str(session_id) in os.path.normcase(os.path.normpath(checkout)):
         return files
     named = declared_items(session_id, commits=c).get(repo, []) if items is None else items
-    own = session_paths(session_id, repo, state_root, commits=c)
+    own = session_paths(session_id, repo, state_root, commits=c) | set(command_written(session_id, checkout, commits=c))
     return [name for name in files if name in own or any(work_product_items.names_path(item, [name]) for item in named)]
+
+
+def command_written(session_id: str, checkout: str, *, commits: Commits) -> dict[str, float]:
+    return commits.write_times(session_id).get(os.path.normcase(os.path.normpath(checkout)), {})
 
 
 def record_write(
@@ -788,11 +791,23 @@ def written_digests(session_id: str, repo: str, state_root: str | None = None, *
 
 
 def superseded_files(
-    checkout: str, repo: str, session_id: str, state_root: str | None = None, *, commits: Commits
-) -> set[str]:
+    checkout: str,
+    repo: str,
+    session_id: str,
+    state_root: str | None = None,
+    *,
+    owed: Collection[str],
+    commits: Commits,
+) -> dict[str, str]:
     c = commits
-    digests = written_digests(session_id, repo, state_root, commits=c)
-    return set(c.landed_over(checkout, digests)) if digests else set()
+    wanted = set(owed)
+    written = written_digests(session_id, repo, state_root, commits=c)
+    digests = {path: digest for path, digest in written.items() if path in wanted}
+    if not digests:
+        return {}
+    record = state_file(session_id, commit_blocks.WRITTEN_SUFFIX, state_root, commits=c)
+    since = commit_blocks.written_since(record, files=c.files)
+    return dict(c.landed_over(checkout, digests, since))
 
 
 def answered_files(
@@ -811,13 +826,15 @@ def answered_files(
     files = owed_files(checkout, repo, session_id, state_root, items, commits=c)
     if not files:
         return files
-    superseded = superseded_files(checkout, repo, session_id, state_root, commits=c)
-    if superseded:
-        written = c.write_times(session_id).get(os.path.normcase(os.path.normpath(checkout)), {})
-        superseded -= reclaimed_files(
-            checkout, superseded, item_approvals(session_id, repo, commits=c), written, commits=c
+    superseded = superseded_files(checkout, repo, session_id, state_root, owed=files, commits=c)
+    reclaimed = (
+        reclaimed_files(
+            superseded, item_approvals(session_id, repo, commits=c), command_written(session_id, checkout, commits=c)
         )
-    return [name for name in files if name not in superseded]
+        if superseded
+        else set()
+    )
+    return [name for name in files if name not in superseded or name in reclaimed]
 
 
 def item_approvals(session_id: str, repo: str, *, commits: Commits) -> list[tuple[str, str]]:
@@ -838,21 +855,13 @@ def item_approvals(session_id: str, repo: str, *, commits: Commits) -> list[tupl
 
 
 def reclaimed_files(
-    checkout: str,
-    superseded: set[str],
+    superseded: dict[str, str],
     approvals: list[tuple[str, str]],
     written: dict[str, float] | None = None,
-    *,
-    commits: Commits,
 ) -> set[str]:
-    c = commits
     reclaimed: set[str] = set()
-    for relative in sorted(superseded):
-        try:
-            committed = declaration.parse_at(git_output(checkout, *COMMIT_TIME, relative, commits=c))
-        except RuntimeError as hook_error:
-            c.record_error(hook_error)
-            continue
+    for relative, landed in sorted(superseded.items()):
+        committed = declaration.parse_at(landed)
         if committed is None:
             continue
         if (written or {}).get(relative, 0.0) > committed.timestamp():

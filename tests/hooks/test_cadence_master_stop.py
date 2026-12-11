@@ -5,6 +5,7 @@ from harness.hooks import invoke_hook_dispatcher as dispatcher
 from harness.hooks import master_session
 from harness.shared import claude_code_protocol
 from harness.testing import generated
+from tests import picks
 from tests.hooks.cadence_bench import Bench
 from tests.words import folder, line, word
 
@@ -45,7 +46,7 @@ def test_must_block_the_master_stopping_its_running_gate_named_by_shell_id() -> 
     decided = gate.master_gate_stop_decision(
         {gate.SHELL_ID: run.task}, run.transcript, MASTER, cadence=run.bench.cadence
     )
-    assert decided[0] == gate.DENY
+    assert picks.first(decided) == gate.DENY
 
 
 def test_control_another_session_may_stop_its_running_gate() -> None:
@@ -59,55 +60,67 @@ def test_control_another_session_may_stop_its_running_gate() -> None:
 def test_control_the_master_may_stop_a_task_that_is_no_gate() -> None:
     run = running_gate()
     stop = stop_of(generated.hex_token())
-    assert gate.master_gate_stop_decision(stop, run.transcript, MASTER, cadence=run.bench.cadence)[0] == gate.DEFER
+    assert (
+        picks.first(gate.master_gate_stop_decision(stop, run.transcript, MASTER, cadence=run.bench.cadence))
+        == gate.DEFER
+    )
 
 
 def test_control_the_master_may_stop_a_running_command_that_is_no_gate() -> None:
     bench = Bench()
     transcript = bench.transcript()
     task = bench.background(transcript, bench.launch(transcript, line(word(), word())))
-    assert gate.master_gate_stop_decision(stop_of(task), transcript, MASTER, cadence=bench.cadence)[0] == gate.DEFER
+    assert (
+        picks.first(gate.master_gate_stop_decision(stop_of(task), transcript, MASTER, cadence=bench.cadence))
+        == gate.DEFER
+    )
 
 
 def test_control_the_master_stopping_a_finished_gate_defers() -> None:
     run = running_gate()
     run.bench.finish(run.transcript, run.task)
-    assert gate.master_gate_stop_decision(stop_of(run.task), run.transcript, MASTER, cadence=run.bench.cadence)[0] == (
-        gate.DEFER
-    )
+    assert picks.first(
+        gate.master_gate_stop_decision(stop_of(run.task), run.transcript, MASTER, cadence=run.bench.cadence)
+    ) == (gate.DEFER)
 
 
 def test_must_block_the_master_stop_whose_own_record_already_marks_the_gate_stopped() -> None:
     run = running_gate()
     run.bench.stop(run.transcript, run.task)
-    assert gate.master_gate_stop_decision(stop_of(run.task), run.transcript, MASTER, cadence=run.bench.cadence)[0] == (
-        gate.DENY
-    )
+    assert picks.first(
+        gate.master_gate_stop_decision(stop_of(run.task), run.transcript, MASTER, cadence=run.bench.cadence)
+    ) == (gate.DENY)
 
 
 def test_control_the_master_stopping_with_no_task_named_defers() -> None:
     run = running_gate()
-    assert gate.master_gate_stop_decision(stop_of(None), run.transcript, MASTER, cadence=run.bench.cadence)[0] == (
-        gate.DEFER
-    )
+    assert picks.first(
+        gate.master_gate_stop_decision(stop_of(None), run.transcript, MASTER, cadence=run.bench.cadence)
+    ) == (gate.DEFER)
 
 
 def test_control_the_master_stopping_with_no_input_defers() -> None:
     run = running_gate()
-    assert gate.master_gate_stop_decision(None, run.transcript, MASTER, cadence=run.bench.cadence)[0] == gate.DEFER
+    assert (
+        picks.first(gate.master_gate_stop_decision(None, run.transcript, MASTER, cadence=run.bench.cadence))
+        == gate.DEFER
+    )
 
 
 def test_control_the_master_stopping_with_no_transcript_on_disk_defers() -> None:
     run = running_gate()
     missing = folder(word(), word())
-    assert gate.master_gate_stop_decision(stop_of(run.task), missing, MASTER, cadence=run.bench.cadence)[0] == (
-        gate.DEFER
-    )
+    assert picks.first(
+        gate.master_gate_stop_decision(stop_of(run.task), missing, MASTER, cadence=run.bench.cadence)
+    ) == (gate.DEFER)
 
 
 def test_control_the_master_stopping_with_no_transcript_named_defers() -> None:
     run = running_gate()
-    assert gate.master_gate_stop_decision(stop_of(run.task), None, MASTER, cadence=run.bench.cadence)[0] == gate.DEFER
+    assert (
+        picks.first(gate.master_gate_stop_decision(stop_of(run.task), None, MASTER, cadence=run.bench.cadence))
+        == gate.DEFER
+    )
 
 
 def test_must_route_a_taskstop_to_the_cadence_gate() -> None:

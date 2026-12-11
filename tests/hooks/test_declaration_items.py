@@ -6,6 +6,7 @@ import pytest
 from harness.hooks import declaration, declaration_fields, parking_lot_fields
 from harness.shared import text_lines
 from harness.testing import generated
+from tests import picks
 from tests.hooks.declaration_bench import approval_of, parked_id, question_id, repo_file, words
 
 
@@ -199,14 +200,14 @@ def test_must_mark_a_file_a_files_change_creates_as_new() -> None:
 
 def test_must_add_a_named_file_and_keep_the_files_already_listed() -> None:
     doc, item_id = with_item()
-    listed, added = doc[declaration_fields.ITEMS][item_id][declaration.FILES_KEY][0], repo_file()
+    listed, added = picks.first(doc[declaration_fields.ITEMS][item_id][declaration.FILES_KEY]), repo_file()
     declaration.set_files(doc, item_id, [added])
     assert doc[declaration_fields.ITEMS][item_id][declaration.FILES_KEY] == sorted([listed, added])
 
 
 def test_must_drop_only_the_file_a_drop_names() -> None:
     doc, item_id = with_item()
-    listed, created = doc[declaration_fields.ITEMS][item_id][declaration.FILES_KEY][0], repo_file()
+    listed, created = picks.first(doc[declaration_fields.ITEMS][item_id][declaration.FILES_KEY]), repo_file()
     declaration.set_files(doc, item_id, None, [created])
     declaration.set_files(doc, item_id, None, None, [created])
     found = doc[declaration_fields.ITEMS][item_id]
@@ -215,7 +216,7 @@ def test_must_drop_only_the_file_a_drop_names() -> None:
 
 def test_must_drop_the_last_file_of_an_item() -> None:
     doc, item_id = with_item()
-    listed = doc[declaration_fields.ITEMS][item_id][declaration.FILES_KEY][0]
+    listed = picks.first(doc[declaration_fields.ITEMS][item_id][declaration.FILES_KEY])
     declaration.set_files(doc, item_id, None, None, [listed])
     assert doc[declaration_fields.ITEMS][item_id][declaration.FILES_KEY] == []
 
@@ -347,7 +348,8 @@ def test_must_refuse_an_acceptance_check_with_no_approval() -> None:
 
 
 def test_must_refuse_an_acceptance_check_quoting_one_word_too_few() -> None:
-    doc, approval = declaration.empty(), approval_of(words(declaration_fields.ACCEPTANCE_APPROVAL_MIN_WORDS - 1))
+    *short, _ = words(declaration_fields.ACCEPTANCE_APPROVAL_MIN_WORDS).split()
+    doc, approval = declaration.empty(), approval_of(declaration.SPACE.join(short))
     assert refusal_of(
         lambda: declaration.accept(
             doc, generated.text(), [generated.lowercase_token()], generated.lowercase_token(), approval
@@ -366,7 +368,7 @@ def test_must_refuse_an_acceptance_check_with_no_command() -> None:
 
 
 def test_must_refuse_an_acceptance_check_with_an_invalid_pattern() -> None:
-    doc, pattern = declaration.empty(), generated.lowercase_token() + declaration.ACCEPTANCE_BAD_PATTERN[-1]
+    doc, pattern = declaration.empty(), generated.lowercase_token() + picks.last(declaration.ACCEPTANCE_BAD_PATTERN)
     given = generated.text()
     given_2 = [generated.lowercase_token()]
     given_3 = acceptance_approval()
@@ -533,7 +535,7 @@ def test_must_show_a_page_approval_as_approved_by() -> None:
         None,
         {parking_lot_fields.QUESTION: asked, parking_lot_fields.ANSWERED_AT: generated.lowercase_token()},
     )
-    assert declaration.view(doc)[declaration_fields.REPOS][repo][0][declaration_fields.APPROVED_BY] == asked
+    assert picks.first(declaration.view(doc)[declaration_fields.REPOS][repo])[declaration_fields.APPROVED_BY] == asked
 
 
 def test_must_show_an_item_s_links_and_baseline_mark() -> None:
@@ -541,7 +543,7 @@ def test_must_show_an_item_s_links_and_baseline_mark() -> None:
     quote, waiting = words(declaration.SLUG_WORDS), parked_id()
     declaration.set_link(doc, item_id, {declaration_fields.UNTIL: quote})
     declaration.set_pending(doc, item_id, waiting)
-    shown = next(iter(declaration.view(doc)[declaration_fields.REPOS].values()))[0]
+    shown = picks.first(next(iter(declaration.view(doc)[declaration_fields.REPOS].values())))
     assert (shown[declaration_fields.UNTIL], shown[declaration_fields.PENDING], shown[declaration_fields.BASELINE]) == (
         quote,
         waiting,
@@ -556,7 +558,7 @@ def test_must_show_a_standing_item_under_standing_and_not_under_its_repo() -> No
     standing = shown[declaration_fields.STANDING]
     assert (
         [entry[declaration_fields.ID] for entry in standing],
-        standing[0][declaration_fields.PEER],
+        picks.first(standing)[declaration_fields.PEER],
         shown[declaration_fields.REPOS],
     ) == (
         [item_id],
@@ -583,7 +585,7 @@ def test_must_show_an_ask_s_attached_files_under_each_repo_naming_only_those_fil
     ask_id = declaration.add_ask(doc, generated.text() + declaration.SPACE + named_in_text, None, baseline=True)
     repo, attached = generated.repo_name(), repo_file()
     declaration.attach(doc, ask_id, repo, [attached])
-    entry = declaration.view(doc)[declaration_fields.REPOS][repo][0]
+    entry = picks.first(declaration.view(doc)[declaration_fields.REPOS][repo])
     assert (entry[declaration_fields.ID], entry[declaration.FILES_KEY], entry[declaration_fields.NAMED]) == (
         ask_id,
         [attached],
@@ -618,7 +620,7 @@ def test_must_show_a_dropped_item_approved_by_a_question() -> None:
     declaration.drop(
         doc, item_id, {parking_lot_fields.QUESTION: asked, parking_lot_fields.ANSWERED_AT: generated.lowercase_token()}
     )
-    assert declaration.view(doc)[declaration_fields.DROPPED][repo][0][declaration_fields.APPROVAL] == asked
+    assert picks.first(declaration.view(doc)[declaration_fields.DROPPED][repo])[declaration_fields.APPROVAL] == asked
 
 
 def test_must_show_the_deferred_findings() -> None:

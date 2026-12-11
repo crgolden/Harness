@@ -4,6 +4,7 @@ import pytest
 
 from harness.shared import claude_temp, env_names, plain_words, pytest_args, text_lines, workspace_names
 from harness.shared import tree_source_lint as lint
+from tests import picks
 from tests.fakes import FakeFiles
 from tests.words import folder, line, word
 
@@ -33,7 +34,7 @@ def tmpdir_read() -> str:
     return assigned(called(environ() + lint.GET_SUFFIX, single(env_names.CLAUDE_CODE_TMPDIR)))
 
 
-def temp_claude(temp_variable: str = (lint.TEMP_VARIABLES)[0]) -> str:
+def temp_claude(temp_variable: str = picks.first(lint.TEMP_VARIABLES)) -> str:
     variable = OPEN_KEY + single(temp_variable) + CLOSE_KEY
     return assigned(called(lint.OS_PATH_JOIN, environ() + variable, single(claude_temp.CLAUDE_FOLDER)))
 
@@ -46,11 +47,11 @@ def workspace_join(workspace: str, name: str) -> str:
     return assigned(called(lint.OS_PATH_JOIN, workspace, name))
 
 
-def workspace(workspace_word: str = (lint.WORKSPACE_WORDS)[0]) -> str:
+def workspace(workspace_word: str = picks.first(lint.WORKSPACE_WORDS)) -> str:
     return workspace_word
 
 
-def creator(temp_creator: str = (lint.TEMP_CREATORS)[0]) -> str:
+def creator(temp_creator: str = picks.first(lint.TEMP_CREATORS)) -> str:
     return temp_creator
 
 
@@ -58,7 +59,7 @@ class Tree:
     def __init__(self) -> None:
         self.root, self.files = folder(word()), FakeFiles()
         self.lead = [word()]
-        self.text_line = len(self.lead) + 1
+        self.text_line = len(self.lead) + text_lines.FIRST_LINE
         self.write(lint.RESOLVER, word())
 
     def write(self, relative: str, text: str) -> str:

@@ -3,8 +3,9 @@ import os
 from harness.hooks import declaration_fields
 from harness.hooks import work_product_closure as closure
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import session_home, text_lines
+from harness.shared import exit_codes, session_home, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 from tests.hooks.closure_bench import (
     Bench,
@@ -48,8 +49,8 @@ def session_edits(cadence: FakeCadence, transcript: str, bench: Bench) -> list[c
 def test_must_list_an_edited_file_still_uncommitted_in_its_checkout() -> None:
     checkout, path = folder(), relative()
     cadence, transcript = edited_world(checkout, path, float(generated.number()))
-    bench = Bench(git=RoutedGit(status_routes(checkout, (0, status_output(path)))))
-    assert session_edits(cadence, transcript, bench) == [(cadence.checkouts[0][1], checkout, path)]
+    bench = Bench(git=RoutedGit(status_routes(checkout, (exit_codes.SUCCEEDED, status_output(path)))))
+    assert session_edits(cadence, transcript, bench) == [(picks.second(picks.first(cadence.checkouts)), checkout, path)]
 
 
 def test_control_an_edited_file_now_clean_is_no_edit() -> None:
@@ -68,18 +69,21 @@ def test_control_a_checkout_git_cannot_read_judges_nothing() -> None:
 def test_must_read_an_edit_spelled_in_another_case_as_that_file() -> None:
     checkout, path = folder(), relative()
     cadence, transcript = edited_world(checkout, path, float(generated.number()))
-    repo = cadence.checkouts[0][1]
+    repo = picks.second(picks.first(cadence.checkouts))
     cadence.repo_edits = [(repo, absolute(checkout, path.upper()))]
-    bench = Bench(git=RoutedGit(status_routes(checkout, (0, status_output(path)))))
+    bench = Bench(git=RoutedGit(status_routes(checkout, (exit_codes.SUCCEEDED, status_output(path)))))
     assert session_edits(cadence, transcript, bench) == [(repo, checkout, path.upper())]
 
 
 def test_must_judge_an_edit_in_the_checkout_it_targeted_never_another() -> None:
     worktree, path = folder(), relative()
     cadence, transcript = edited_world(worktree, path, float(generated.number()))
-    repo, main = cadence.checkouts[0][1], folder()
+    repo, main = picks.second(picks.first(cadence.checkouts)), folder()
     cadence.checkouts.append((main, repo))
-    routes = {**status_routes(worktree, (0, status_output(path))), **status_routes(main, (0, status_output(path)))}
+    routes = {
+        **status_routes(worktree, (exit_codes.SUCCEEDED, status_output(path))),
+        **status_routes(main, (exit_codes.SUCCEEDED, status_output(path))),
+    }
     bench = Bench(git=RoutedGit(routes))
     assert (session_edits(cadence, transcript, bench), (main, closure.STATUS_ARGUMENTS) in bench.git.calls) == (
         [(repo, worktree, path)],
@@ -90,8 +94,8 @@ def test_must_judge_an_edit_in_the_checkout_it_targeted_never_another() -> None:
 def test_control_an_edit_outside_every_checkout_is_not_judged() -> None:
     checkout, path = folder(), relative()
     cadence, transcript = edited_world(checkout, path, float(generated.number()))
-    cadence.repo_edits = [(cadence.checkouts[0][1], absolute(folder(), path))]
-    bench = Bench(git=RoutedGit(status_routes(checkout, (0, status_output(path)))))
+    cadence.repo_edits = [(picks.second(picks.first(cadence.checkouts)), absolute(folder(), path))]
+    bench = Bench(git=RoutedGit(status_routes(checkout, (exit_codes.SUCCEEDED, status_output(path)))))
     assert (session_edits(cadence, transcript, bench), bench.git.calls) == ([], [])
 
 
@@ -99,15 +103,18 @@ def test_must_list_an_edit_made_twice_once() -> None:
     checkout, path = folder(), relative()
     cadence, transcript = edited_world(checkout, path, float(generated.number()))
     cadence.repo_edits = cadence.repo_edits + cadence.repo_edits
-    bench = Bench(git=RoutedGit(status_routes(checkout, (0, status_output(path)))))
-    assert len(session_edits(cadence, transcript, bench)) == 1
+    bench = Bench(git=RoutedGit(status_routes(checkout, (exit_codes.SUCCEEDED, status_output(path)))))
+    assert session_edits(cadence, transcript, bench) == [(picks.second(picks.first(cadence.checkouts)), checkout, path)]
 
 
 def test_must_leave_out_a_file_a_commit_changed_after_the_edit() -> None:
     checkout, path, since = folder(), relative(), float(generated.number())
     cadence, transcript = edited_world(checkout, path, since)
-    routes = status_routes(checkout, (0, status_output(path)))
-    routes[(checkout, closure.log_since_arguments(since))] = (0, commit(since + generated.number(), path))
+    routes = status_routes(checkout, (exit_codes.SUCCEEDED, status_output(path)))
+    routes[(checkout, closure.log_since_arguments(since))] = (
+        exit_codes.SUCCEEDED,
+        commit(since + generated.number(), path),
+    )
     assert session_edits(cadence, transcript, Bench(git=RoutedGit(routes))) == []
 
 
@@ -118,13 +125,16 @@ def test_must_keep_a_file_in_the_sessions_own_worktree_a_later_commit_changed() 
     cadence = FakeCadence(
         checkouts=[(checkout, repo)], repo_edits=[(repo, edited)], edit_times={closure.checkout_key(edited): since}
     )
-    routes = status_routes(checkout, (0, status_output(path)))
-    routes[(checkout, closure.log_since_arguments(since))] = (0, commit(since + generated.number(), path))
+    routes = status_routes(checkout, (exit_codes.SUCCEEDED, status_output(path)))
+    routes[(checkout, closure.log_since_arguments(since))] = (
+        exit_codes.SUCCEEDED,
+        commit(since + generated.number(), path),
+    )
     assert session_edits(cadence, transcript_of(session), Bench(git=RoutedGit(routes))) == [(repo, checkout, path)]
 
 
 def merging(checkout: str, path: str, differs: int) -> Bench:
-    routes = status_routes(checkout, (0, status_output(path)))
+    routes = status_routes(checkout, (exit_codes.SUCCEEDED, status_output(path)))
     routes[(checkout, (closure.DIFF, closure.QUIET, closure.MERGE_HEAD, closure.PATHS_FOLLOW, path))] = (differs, None)
     files = FakeFiles({os.path.join(checkout, session_home.DOT_GIT, closure.MERGE_HEAD): generated.hex_token()})
     return Bench(files=files, git=RoutedGit(routes))
@@ -133,20 +143,21 @@ def merging(checkout: str, path: str, differs: int) -> Bench:
 def test_must_leave_out_a_file_mid_merge_whose_bytes_are_the_merged_commits() -> None:
     checkout, path = folder(), relative()
     cadence, transcript = edited_world(checkout, path, float(generated.number()))
-    assert session_edits(cadence, transcript, merging(checkout, path, 0)) == []
+    assert session_edits(cadence, transcript, merging(checkout, path, exit_codes.SUCCEEDED)) == []
 
 
 def test_control_a_file_mid_merge_the_session_changed_stays_its_edit() -> None:
     checkout, path = folder(), relative()
     cadence, transcript = edited_world(checkout, path, float(generated.number()))
-    assert len(session_edits(cadence, transcript, merging(checkout, path, 1))) == 1
+    repo = picks.second(picks.first(cadence.checkouts))
+    assert session_edits(cadence, transcript, merging(checkout, path, exit_codes.FAILED)) == [(repo, checkout, path)]
 
 
 def test_must_list_every_dirty_file_a_command_left_in_the_sessions_own_worktree() -> None:
     session, repo, path = generated.session_id(), generated.repo_name(), relative()
     checkout = worktree_of(session, repo)
     cadence = FakeCadence(checkouts=[(checkout, repo)], commanded={checkout})
-    bench = Bench(git=RoutedGit(status_routes(checkout, (0, status_output(path)))))
+    bench = Bench(git=RoutedGit(status_routes(checkout, (exit_codes.SUCCEEDED, status_output(path)))))
     assert session_edits(cadence, transcript_of(session), bench) == [(repo, checkout, path)]
 
 
@@ -160,7 +171,7 @@ def test_must_list_only_the_files_a_command_measurably_wrote_in_a_shared_checkou
     )
     cadence = FakeCadence(checkouts=[(checkout, repo)], commanded={checkout})
     bench = Bench(
-        git=RoutedGit(status_routes(checkout, (0, status_output(written, peers)))),
+        git=RoutedGit(status_routes(checkout, (exit_codes.SUCCEEDED, status_output(written, peers)))),
         written={session: {checkout: {written.upper()}}},
     )
     assert session_edits(cadence, transcript_of(session), bench) == [(repo, checkout, written)]
@@ -170,7 +181,7 @@ def test_control_a_checkout_no_command_reached_holds_no_command_written_file() -
     session, repo, checkout = generated.session_id(), generated.repo_name(), folder()
     cadence = FakeCadence(checkouts=[(checkout, repo)], commanded={folder()})
     bench = Bench(
-        git=RoutedGit(status_routes(checkout, (0, status_output(relative())))),
+        git=RoutedGit(status_routes(checkout, (exit_codes.SUCCEEDED, status_output(relative())))),
         written={session: {checkout: {relative()}}},
     )
     assert session_edits(cadence, transcript_of(session), bench) == []
@@ -181,7 +192,7 @@ def test_must_list_a_file_both_edited_and_command_written_once() -> None:
     checkout = worktree_of(session, repo)
     edited = absolute(checkout, path)
     cadence = FakeCadence(checkouts=[(checkout, repo)], repo_edits=[(repo, edited)], commanded={checkout})
-    bench = Bench(git=RoutedGit(status_routes(checkout, (0, status_output(path)))))
+    bench = Bench(git=RoutedGit(status_routes(checkout, (exit_codes.SUCCEEDED, status_output(path)))))
     assert session_edits(cadence, transcript_of(session), bench) == [(repo, checkout, path)]
 
 
@@ -194,8 +205,9 @@ def declaration(repo: str) -> closure.Record:
 
 def test_must_refuse_an_edit_in_a_repo_no_item_covers() -> None:
     repo, path, place = generated.repo_name(), relative(), folder()
-    edits = [(repo, folder(), path)]
-    expected = closure.UNCOVERED_REASON.format(count=1, files=repo + closure.SLASH + path, path=place)
+    edits, uncovered = [(repo, folder(), path)], [repo + closure.SLASH + path]
+    files = closure.LIST_SEPARATOR.join(uncovered)
+    expected = closure.UNCOVERED_REASON.format(count=len(uncovered), files=files, path=place)
     assert closure.uncovered_problem(declaration(generated.repo_name()), edits, place) == expected
 
 
@@ -211,9 +223,9 @@ def test_control_an_ask_covers_an_edit_in_any_repo() -> None:
 
 def test_must_name_how_many_more_values_a_cut_list_left_out() -> None:
     first, second, third = generated.text(), generated.text(), generated.text()
-    left_out = [second, third]
-    shown = closure.listed([first, *left_out], 1)
-    assert shown == closure.ITEM_SEPARATOR.join([first, closure.MORE_FILES_TAIL.format(count=len(left_out))])
+    kept, left_out = [first], [second, third]
+    shown = closure.listed([*kept, *left_out], len(kept))
+    assert shown == closure.ITEM_SEPARATOR.join([*kept, closure.MORE_FILES_TAIL.format(count=len(left_out))])
 
 
 def test_control_a_list_within_its_limit_is_whole() -> None:

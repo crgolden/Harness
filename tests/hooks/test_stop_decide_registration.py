@@ -3,6 +3,7 @@ import os
 from harness.hooks import coordination, master_session
 from harness.hooks import stop_check as gate
 from harness.shared import session_home
+from tests import picks
 from tests.fakes import FakeFiles
 from tests.hooks.stop_bench import quiet
 from tests.words import folder, phrase, word
@@ -38,13 +39,13 @@ def test_must_hold_no_registration_while_no_board_is_configured() -> None:
 
 def test_must_refuse_an_unregistered_session_naming_the_problem() -> None:
     problem = phrase()
-    reason, tag = gate.every_refusal(quiet(unregistered=True, unregistered_problem=problem))[0]
+    reason, tag = picks.first(gate.every_refusal(quiet(unregistered=True, unregistered_problem=problem)))
     assert (tag, problem in reason) == (gate.UNREGISTERED_TAG, True)
 
 
 def test_must_refuse_an_unconsented_session_naming_the_problem() -> None:
     problem = phrase()
-    reason, tag = gate.every_refusal(quiet(unconsented=True, unconsented_problem=problem))[0]
+    reason, tag = picks.first(gate.every_refusal(quiet(unconsented=True, unconsented_problem=problem)))
     assert (tag, problem in reason) == (gate.UNCONSENTED_TAG, True)
 
 

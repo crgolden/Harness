@@ -4,7 +4,7 @@ import re
 from typing import Protocol
 
 from harness.ports import PathChecks
-from harness.shared import text_lines
+from harness.shared import exit_codes, text_lines
 
 HEADING = re.compile(r"^(#{1,6})[^\S\n]+(\S.*)?$")
 NUMBERED = re.compile(r"^#{1,6}\s+(\d+[a-z]*(?:-[a-z]+)?)\.")
@@ -94,7 +94,7 @@ def ragged_block(block: list[tuple[int, int]]) -> list[str]:
 def ragged_tables(lines: list[str]) -> list[str]:
     problems: list[str] = []
     block: list[tuple[int, int]] = []
-    for number, line in enumerate(lines, 1):
+    for number, line in enumerate(lines, text_lines.FIRST_LINE):
         if line.startswith(PIPE):
             block.append((number, line.count(PIPE)))
             continue
@@ -121,7 +121,7 @@ def dangling_citations(text: str, defined: set[str]) -> list[str]:
 def dead_index_rows(lines: list[str], defined: set[str]) -> list[str]:
     return [
         DEAD_ROW.format(line=number, section=section)
-        for number, line in enumerate(lines, 1)
+        for number, line in enumerate(lines, text_lines.FIRST_LINE)
         if line.startswith(PIPE)
         for section in CITATION.findall(line)
         if section not in defined
@@ -150,7 +150,7 @@ def bold_lead_in_orphans(lines: list[str]) -> list[str]:
 def completion_markers(lines: list[str]) -> list[str]:
     return [
         MARKER.format(line=number, text=line.strip()[:SHOWN_MARKER])
-        for number, line in enumerate(lines, 1)
+        for number, line in enumerate(lines, text_lines.FIRST_LINE)
         if COMPLETION.search(line)
     ]
 
@@ -188,7 +188,7 @@ def parser() -> argparse.ArgumentParser:
 def run(options: argparse.Namespace, files: ValidatedFiles) -> tuple[int, list[str]]:
     text = files.read_text(options.doc)
     lines = text.split(text_lines.LINE_END)
-    headings = [(index + 1, line) for index, line in enumerate(lines) if HEADING.match(line)]
+    headings = [(number, line) for number, line in enumerate(lines, text_lines.FIRST_LINE) if HEADING.match(line)]
     defined = {match.group(1) for match in (NUMBERED.match(heading) for _, heading in headings) if match}
     assertions = files.read_lines(options.assertions) if options.assertions else []
     problems = (
@@ -205,5 +205,5 @@ def run(options: argparse.Namespace, files: ValidatedFiles) -> tuple[int, list[s
     noted = [NOTES_HEADING, *(ITEM.format(text=note) for note in notes)] if notes else []
     if problems:
         listed = [PROBLEMS_HEADING.format(count=len(problems)), *(ITEM.format(text=p) for p in problems)]
-        return 1, text_lines.paragraphs(summary, noted, listed)
-    return 0, text_lines.paragraphs(summary, noted, [CLEAN])
+        return exit_codes.FAILED, text_lines.paragraphs(summary, noted, listed)
+    return exit_codes.SUCCEEDED, text_lines.paragraphs(summary, noted, [CLEAN])

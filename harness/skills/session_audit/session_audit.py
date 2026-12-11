@@ -33,6 +33,7 @@ from harness.shared import (
     claude_code_protocol,
     cli_paths,
     env_names,
+    exit_codes,
     json_fields,
     safe_names,
     session_home,
@@ -1095,7 +1096,7 @@ def resolve_file_line(path_text: str, line: int, bases: list[str], files: AuditF
 
 
 def cited_line_text(path: str, line: int, files: ByteLines) -> str | None:
-    for number, raw in enumerate(files.byte_lines_from(path, 0), 1):
+    for number, raw in enumerate(files.byte_lines_from(path, text_lines.FILE_START), text_lines.FIRST_LINE):
         if number == line:
             return " ".join(raw.decode(text_lines.UTF8, errors="replace").split())
     return None
@@ -1109,7 +1110,7 @@ def commit_exists(sha: str, bases: list[str], audit: Audit) -> bool:
     key = (sha, tuple(bases))
     if key not in audit.commits:
         audit.commits[key] = any(
-            audit.git.git(repo, CAT_FILE, EXISTS_FLAG, COMMIT_OBJECT.format(sha=sha)).returncode == 0
+            audit.git.git(repo, CAT_FILE, EXISTS_FLAG, COMMIT_OBJECT.format(sha=sha)).returncode == exit_codes.SUCCEEDED
             for repo in bases
             if audit.files.exists(os.path.join(repo, session_home.DOT_GIT))
         )
@@ -1719,7 +1720,7 @@ def report(
     if undeclared:
         row = UNDECLARED_ROWS_NO_FILE if declared is None else UNDECLARED_ROWS
         lines.append(row.format(count=undeclared, path=declaration_file(cache.audit, cache.session)))
-    return 1, lines
+    return exit_codes.FAILED, lines
 
 
 SESSION_CACHE = "Session cache: {folder}"
@@ -2306,8 +2307,8 @@ def reconcile(cache: Cache) -> tuple[int, list[str]]:
     if expected == cataloged and not unmatched:
         state[RECONCILED_FIELD] = {p: offset for p, (_, offset) in zip(chain_paths(state), limits, strict=True)}
         cache.write_state(state)
-        return 0, [*lines, RECONCILE_MATCH]
-    return 1, [*lines, RECONCILE_MISMATCH]
+        return exit_codes.SUCCEEDED, [*lines, RECONCILE_MATCH]
+    return exit_codes.FAILED, [*lines, RECONCILE_MISMATCH]
 
 
 def cataloged_counts(
@@ -2451,7 +2452,7 @@ def user_blob_blocks(record: Record) -> list[str]:
 
 def lines_between(path: str, start: int, end: int, files: ByteLines) -> Iterator[tuple[bytes, int, int, int]]:
     offset = start
-    for number, raw in enumerate(files.byte_lines_from(path, start), 1):
+    for number, raw in enumerate(files.byte_lines_from(path, start), text_lines.FIRST_LINE):
         if offset >= end or not raw.endswith(b"\n"):
             return
         yield raw, offset, offset + len(raw), number
@@ -2840,7 +2841,7 @@ def cmd_sync(options: argparse.Namespace, audit: Audit) -> tuple[int, list[str]]
     lines += new_row_lines(result[NEW_FIELD], result[RESIDUE_FIELD])
     publish_open_findings(cache)
     lines.append(CATALOG_LINE.format(count=len(cache.messages()), open=len(open_messages(cache))))
-    return 0, lines
+    return exit_codes.SUCCEEDED, lines
 
 
 CHAIN_HEAD = "Chain ({count} {noun}):"
@@ -2958,7 +2959,7 @@ def cmd_pending(options: argparse.Namespace, audit: Audit) -> tuple[int, list[st
             lines.append(
                 LAST_EVIDENCE.format(evidence=excerpt(verdicts[m[claude_code_protocol.BLOCK_ID]][EVIDENCE_FIELD], 300))
             )
-    return 0, lines
+    return exit_codes.SUCCEEDED, lines
 
 
 def first_replies(cache: Cache, messages: list[Message]) -> dict[str, tuple[Any, str, bool] | None]:
@@ -3027,12 +3028,12 @@ def cmd_replies(options: argparse.Namespace, audit: Audit) -> tuple[int, list[st
                 text=excerpt(text, REPLY_TEXT),
             )
         )
-    return 0, lines
+    return exit_codes.SUCCEEDED, lines
 
 
 def cmd_context(options: argparse.Namespace, audit: Audit) -> tuple[int, list[str]]:
     _, _, cache = resolve(options, audit)
-    return 0, context(
+    return exit_codes.SUCCEEDED, context(
         cache, options.id, options.max_chars, through=options.through, count=options.messages, find=options.find
     )
 
@@ -3049,13 +3050,13 @@ def cmd_record(options: argparse.Namespace, audit: Audit) -> tuple[int, list[str
     evidence = audit.files.read_text(options.evidence_file).strip() if options.evidence_file else options.evidence
     problem = record_verdict(cache, options.id, options.status, evidence)
     if problem:
-        return 1, [REJECTED.format(problem=problem)]
+        return exit_codes.FAILED, [REJECTED.format(problem=problem)]
     lines = [RECORDED.format(status=options.status, id=options.id)]
     publish_open_findings(cache)
     url = cache.state().get(PAGE_URL_FIELD)
     if url:
         lines.append(PAGE_STALE_RECORDED.format(url=url))
-    return 0, lines
+    return exit_codes.SUCCEEDED, lines
 
 
 RESIDUE_HEAD = "{count} unclassified prose user record(s); read each for a missed instruction:"
@@ -3076,7 +3077,7 @@ def cmd_residue(options: argparse.Namespace, audit: Audit) -> tuple[int, list[st
         )
         for r in rows
     ]
-    return 0, lines
+    return exit_codes.SUCCEEDED, lines
 
 
 def cmd_report(options: argparse.Namespace, audit: Audit) -> tuple[int, list[str]]:
@@ -3162,7 +3163,7 @@ def cmd_questions(options: argparse.Namespace, audit: Audit) -> tuple[int, list[
             )
             for asks in streak
         ]
-    return 0, lines
+    return exit_codes.SUCCEEDED, lines
 
 
 RECORDED_URL = "recorded page url {url}"
@@ -3180,18 +3181,18 @@ def cmd_page(options: argparse.Namespace, audit: Audit) -> tuple[int, list[str]]
     if options.record_url:
         state[PAGE_URL_FIELD] = options.record_url
         cache.write_state(state)
-        return 0, [RECORDED_URL.format(url=options.record_url)]
+        return exit_codes.SUCCEEDED, [RECORDED_URL.format(url=options.record_url)]
     unexamined = [m for m, status in open_messages(cache) if status == UNEXAMINED]
     missing = [UNEXAMINED_LEFT.format(count=len(unexamined))] if unexamined else []
     if not reconciled_now(state):
         missing.append(NOT_RECONCILED)
     if missing:
-        return 1, [PAGE_NOT_WRITTEN.format(missing=PROBLEM_SEPARATOR.join(missing))]
+        return exit_codes.FAILED, [PAGE_NOT_WRITTEN.format(missing=PROBLEM_SEPARATOR.join(missing))]
     out = options.out or os.path.join(cache.dir, PAGE_FILE)
     atomic_write.write(out, render_page(page_data(cache)).encode(text_lines.UTF8), audit.files)
     lines = [PAGE_LINE.format(path=out)]
     lines.append(PUBLISHED_BEFORE.format(url=state[PAGE_URL_FIELD]) if state.get(PAGE_URL_FIELD) else NOT_PUBLISHED)
-    return 0, lines
+    return exit_codes.SUCCEEDED, lines
 
 
 MISMATCH_HEAD = "=== {name}"
@@ -3222,7 +3223,7 @@ def sweep_into(scratch: str, transcripts: list[str], audit: Audit) -> tuple[list
         sync(path, cache)
         code, lines = reconcile(cache)
         messages += len(cache.messages())
-        if code != 0:
+        if code != exit_codes.SUCCEEDED:
             mismatched.append((os.path.basename(path), lines))
     return mismatched, messages
 

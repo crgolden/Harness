@@ -242,10 +242,13 @@ def misfire_lines(
     return lines
 
 
+NONE_COUNTED = 0
+
+
 def replay_blocks(
     run: Replay, blocks: list[dict[str, Any]], projects: str
 ) -> tuple[tuple[int, int, int, int], list[list[str]]]:
-    checked = skipped = misfires = drifted = 0
+    checked = skipped = misfires = drifted = NONE_COUNTED
     found: list[list[str]] = []
     for row in blocks:
         source = replay_source(row, projects, run.files)
@@ -259,8 +262,10 @@ def replay_blocks(
         latched = newest_assistant_text_before(path, size, run.files, run.record)
         latched_head = one_line(latched[claude_code_protocol.TEXT]) if latched else None
         drift = bool(judged and latched_head and not latched_head.startswith(judged[:JUDGED_PREFIX]))
-        misfires += 0 if output else 1
-        drifted += 1 if drift else 0
+        if not output:
+            misfires += 1
+        if drift:
+            drifted += 1
         if not output or drift:
             found.append(misfire_lines(row, signal, output, judged, latched_head, drift, size))
     return (checked, skipped, misfires, drifted), found

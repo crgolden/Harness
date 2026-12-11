@@ -2,8 +2,9 @@ import os
 from datetime import UTC, datetime, timedelta
 
 from harness.hooks import hook_timings, span_report, stop_timings
-from harness.shared import text_lines, workspace_names
+from harness.shared import exit_codes, text_lines, workspace_names
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, FakeGit
 from tests.words import drive
 
@@ -20,7 +21,7 @@ def threshold() -> float:
     return float(generated.number())
 
 
-def scripted_log(commits: list[tuple[datetime, list[str]]], code: int = 0) -> FakeGit:
+def scripted_log(commits: list[tuple[datetime, list[str]]], code: int = exit_codes.SUCCEEDED) -> FakeGit:
     text = "".join(
         span_report.COMMIT_MARK
         + at.isoformat()
@@ -35,8 +36,11 @@ def scripted_log(commits: list[tuple[datetime, list[str]]], code: int = 0) -> Fa
 
 def log_line(at: datetime, spans: dict[str, float]) -> str:
     total = hook_timings.TOTAL_FIELD.format(total=generated.number())
-    fields = [at.isoformat(), total, stop_timings.SETUP_FIELD.format(setup=1)]
-    checks = [stop_timings.CHECK_FIELD.format(name=name, spent=spent, calls=1) for name, spent in spans.items()]
+    fields = [at.isoformat(), total, stop_timings.SETUP_FIELD.format(setup=generated.number())]
+    checks = [
+        stop_timings.CHECK_FIELD.format(name=name, spent=spent, calls=generated.number())
+        for name, spent in spans.items()
+    ]
     return hook_timings.FIELD_JOIN.join(fields + checks) + text_lines.LINE_END
 
 
@@ -84,7 +88,7 @@ def test_must_report_a_span_whose_median_is_over_the_threshold() -> None:
 
 def test_must_report_a_span_quick_at_its_median_whose_tail_is_over_the_threshold() -> None:
     at, hook, name, limit = start(), generated.lowercase_token(), generated.lowercase_token(), threshold()
-    quick, stall = limit - 1, limit + generated.number()
+    quick, stall = float(generated.natural_below(int(limit))), limit + generated.number()
     lines = [log_line(at, {name: stall}), log_line(at, {name: quick}), log_line(at, {name: quick})]
     assert span_report.slow_spans([(hook, lines)], at, limit) == [(f"{hook}:{name}", quick, stall, stall, len(lines))]
 
@@ -97,13 +101,16 @@ def test_control_a_span_whose_tail_is_under_the_threshold_is_not_reported() -> N
 
 def test_control_a_line_before_the_window_counts_for_nothing() -> None:
     at, limit = start(), threshold()
-    lines = [log_line(at - timedelta(seconds=generated.number()), {generated.lowercase_token(): limit + 1})]
+    lines = [
+        log_line(at - timedelta(seconds=generated.number()), {generated.lowercase_token(): limit + generated.number()})
+    ]
     assert span_report.slow_spans([(generated.lowercase_token(), lines)], at, limit) == []
 
 
 def test_must_end_the_report_with_the_count_of_slow_spans() -> None:
-    stat = (generated.lowercase_token(), 1.0, 1.0, 1.0, generated.count())
-    assert span_report.report_lines([stat])[-1] == span_report.SLOW_SPANS_LINE.format(1)
+    spent = float(generated.number())
+    stats = [(generated.lowercase_token(), spent, spent, spent, generated.count())]
+    assert picks.last(span_report.report_lines(stats)) == span_report.SLOW_SPANS_LINE.format(len(stats))
 
 
 def test_must_read_every_day_log_by_hook_and_the_stop_log() -> None:
@@ -137,8 +144,10 @@ def test_must_report_a_file_no_commit_added_as_not_landed() -> None:
 
 def test_must_report_the_slow_spans_since_a_given_moment() -> None:
     files, account, stop, at, limit = FakeFiles(), drive_folder(), drive_folder(), start(), threshold()
-    name = generated.lowercase_token()
-    files.write_text(os.path.join(stop, stop_timings.TIMINGS_FILE), log_line(at, {name: limit + 1}))
+    slow = [generated.lowercase_token()]
+    files.write_text(
+        os.path.join(stop, stop_timings.TIMINGS_FILE), log_line(at, {picks.first(slow): limit + generated.number()})
+    )
     arguments = [span_report.SINCE, at.isoformat(), span_report.THRESHOLD_MS, str(limit)]
     code, lines = span_report.run(arguments, drive_folder(), (account, stop), files, scripted_log([]).git)
-    assert (code, lines[-1]) == (0, span_report.SLOW_SPANS_LINE.format(1))
+    assert (code, picks.last(lines)) == (exit_codes.SUCCEEDED, span_report.SLOW_SPANS_LINE.format(len(slow)))

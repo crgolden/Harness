@@ -7,6 +7,7 @@ from harness.hooks import invoke_page_read_reminder as reminder
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import claude_temp, messages, session_home
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, RefusingFolders, fake_adapters
 
 
@@ -234,7 +235,7 @@ def test_control_a_new_operator_message_gives_the_notice_again() -> None:
 def test_must_ask_the_operator_marker_of_the_payloads_transcript() -> None:
     place = Place()
     place.after_tool()
-    assert place.asked[0] == place.transcript
+    assert picks.first(place.asked) == place.transcript
 
 
 def test_must_record_the_notice_given_under_the_operator_marker() -> None:

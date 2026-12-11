@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from typing import Protocol
 
 from harness.ports import FolderChecks, PathChecks
-from harness.shared import plain_words, session_home, text_lines, workspace_names, workspace_repos
+from harness.shared import exit_codes, plain_words, session_home, text_lines, workspace_names, workspace_repos
 
 LOAD_BEARING = "load-bearing"
 TELLS = (
@@ -320,7 +320,7 @@ def inventory(
     lines = files.read_text(doc).split(text_lines.LINE_END)
     rows: list[ClaimRow] = []
     in_fence = False
-    for number, raw in enumerate(lines, start=1):
+    for number, raw in enumerate(lines, start=text_lines.FIRST_LINE):
         if FENCE.match(raw):
             in_fence = not in_fence
         elif not in_fence and not skipped(raw, number, lines):
@@ -365,4 +365,6 @@ def run(options: argparse.Namespace, files: InventoryFiles) -> tuple[int, list[s
     write_tsv(rows, options.out, files)
     flagged = sum(1 for row in rows if row[3])
     definitive = sum(1 for row in rows if any(mark in row[3] for mark in DEFINITIVE))
-    return 0, [SUMMARY.format(rows=len(rows), out=options.out, flagged=flagged, definitive=definitive)]
+    return exit_codes.SUCCEEDED, [
+        SUMMARY.format(rows=len(rows), out=options.out, flagged=flagged, definitive=definitive)
+    ]

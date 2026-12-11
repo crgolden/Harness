@@ -4,6 +4,8 @@ from typing import Any
 from harness.hooks import goal_check, rejection_hold
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import messages
+from harness.testing import generated
+from tests import picks
 from tests.words import folder, line, word
 
 
@@ -149,7 +151,7 @@ def test_must_block_when_the_words_came_while_another_call_waited() -> None:
 def test_must_read_a_rejection_held_in_text_parts() -> None:
     call = Call()
     rejection = rejected(call)
-    block = rejection[protocol.MESSAGE][protocol.CONTENT][0]
+    block = picks.first(rejection[protocol.MESSAGE][protocol.CONTENT])
     block[protocol.CONTENT] = [{protocol.TYPE: protocol.TEXT, protocol.TEXT: block[protocol.CONTENT]}]
     assert again(call, [typed(word()), called(call), rejection])
 
@@ -157,14 +159,14 @@ def test_must_read_a_rejection_held_in_text_parts() -> None:
 def test_control_a_rejection_naming_no_call_holds_nothing() -> None:
     call = Call()
     rejection = rejected(call)
-    del rejection[protocol.MESSAGE][protocol.CONTENT][0][protocol.TOOL_USE_ID]
+    del picks.first(rejection[protocol.MESSAGE][protocol.CONTENT])[protocol.TOOL_USE_ID]
     assert not again(call, [typed(word()), called(call), rejection])
 
 
 def test_control_a_result_holding_no_text_is_no_rejection() -> None:
     call = Call()
     rejection = rejected(call)
-    rejection[protocol.MESSAGE][protocol.CONTENT][0][protocol.CONTENT] = {word(): word()}
+    picks.first(rejection[protocol.MESSAGE][protocol.CONTENT])[protocol.CONTENT] = {word(): word()}
     assert not again(call, [typed(word()), called(call), rejection])
 
 
@@ -181,10 +183,11 @@ def test_must_name_the_reason_when_it_blocks() -> None:
 
 def test_must_skip_a_line_that_is_no_json_record() -> None:
     state = rejection_hold.initial()
-    assert rejection_hold.fold_line(state, word().encode(), 0) is state
+    assert rejection_hold.fold_line(state, word().encode(), generated.number()) is state
 
 
 def test_must_keep_only_the_newest_open_calls() -> None:
-    oldest, *rest = [Call() for _ in range(rejection_hold.OPEN_CALLS_KEPT + 1)]
-    state = reduce(rejection_hold.fold_record, [called(each) for each in (oldest, *rest)], rejection_hold.initial())
-    assert [call_id for call_id, _ in state[rejection_hold.OPEN]] == [each.id for each in rest]
+    calls = [Call() for _ in range(rejection_hold.OPEN_CALLS_KEPT + generated.count())]
+    state = reduce(rejection_hold.fold_record, [called(each) for each in calls], rejection_hold.initial())
+    kept = calls[len(calls) - rejection_hold.OPEN_CALLS_KEPT :]
+    assert [call_id for call_id, _ in state[rejection_hold.OPEN]] == [each.id for each in kept]

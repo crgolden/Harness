@@ -5,7 +5,7 @@ from collections.abc import Iterable, Sequence
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from harness.adapters import console_io, file_io
-from harness.shared import doc_sections
+from harness.shared import doc_sections, exit_codes
 from harness.shared.doc_sections import SECTIONS, WRITE, Section
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -34,7 +34,7 @@ def main(argv: Sequence[str]) -> int:
     if WRITE in argv:
         for name in write(SECTIONS):
             console_io.write_out(f"REGENERATED {name}\n")
-        return 0
+        return exit_codes.SUCCEEDED
     found = doc_sections.problems(SECTIONS, read_doc)
     console_io.write_out("".join(line + "\n" for line in found))
     console_io.write_out("DOC SECTIONS: " + ("FAILED" if found else "PASSED") + "\n")

@@ -6,6 +6,7 @@ from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import claude_temp, plain_words, session_home, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.hooks.stop_bench import Recorder
 from tests.words import SPACE, folder, line, quoted, word
 
@@ -128,53 +129,59 @@ class Bench:
 
 def test_must_count_an_open_item_pending_on_a_parked_question_as_pending() -> None:
     doc, _ = question()
-    assert gate.pending_of(declaration([pending_item(doc)])) == (0, [doc])
+    assert gate.pending_of(declaration([pending_item(doc)])) == (gate.NO_COUNT, [doc])
 
 
 def test_must_count_an_open_item_naming_no_question_as_unpended() -> None:
-    assert gate.pending_of(declaration([open_item()])) == (1, [])
+    items = [open_item()]
+    assert gate.pending_of(declaration(items)) == (len(items), [])
 
 
 def test_must_list_a_done_item_s_question_since_its_approval_waits() -> None:
     doc, _ = question()
-    assert gate.pending_of(declaration([done_pending_item(doc)])) == (0, [doc])
+    assert gate.pending_of(declaration([done_pending_item(doc)])) == (gate.NO_COUNT, [doc])
 
 
 def test_control_a_done_item_naming_no_question_is_neither() -> None:
-    assert gate.pending_of(declaration([done_item()])) == (0, [])
+    assert gate.pending_of(declaration([done_item()])) == (gate.NO_COUNT, [])
 
 
 def test_control_a_pending_that_is_no_question_id_is_unpended() -> None:
-    assert gate.pending_of(declaration([pending_item(word())])) == (1, [])
+    items = [pending_item(word())]
+    assert gate.pending_of(declaration(items)) == (len(items), [])
 
 
 def test_control_a_question_id_ending_in_its_join_is_unpended() -> None:
     doc, _ = question()
-    assert gate.pending_of(declaration([pending_item(doc + parking_lot_fields.ID_JOIN)])) == (1, [])
+    items = [pending_item(doc + parking_lot_fields.ID_JOIN)]
+    assert gate.pending_of(declaration(items)) == (len(items), [])
 
 
 def test_must_read_a_question_id_whose_slug_has_several_words() -> None:
-    doc = question()[0] + parking_lot_fields.ID_JOIN + word()
-    assert gate.pending_of(declaration([pending_item(doc)])) == (0, [doc])
+    doc = picks.first(question()) + parking_lot_fields.ID_JOIN + word()
+    assert gate.pending_of(declaration([pending_item(doc)])) == (gate.NO_COUNT, [doc])
 
 
 def test_must_read_a_question_id_in_capitals() -> None:
-    doc = question()[0].upper()
-    assert gate.pending_of(declaration([pending_item(doc)])) == (0, [doc])
+    doc = picks.first(question()).upper()
+    assert gate.pending_of(declaration([pending_item(doc)])) == (gate.NO_COUNT, [doc])
 
 
 def test_must_count_the_items_of_every_repo() -> None:
     doc, _ = question()
     opened = (open_item(), open_item())
-    assert gate.pending_of(declaration([opened[0]], [pending_item(doc)], [opened[-1]])) == (len(opened), [doc])
+    assert gate.pending_of(declaration([picks.first(opened)], [pending_item(doc)], [picks.last(opened)])) == (
+        len(opened),
+        [doc],
+    )
 
 
 def test_control_an_item_that_is_no_mapping_is_passed_over() -> None:
-    assert gate.pending_of(declaration([word()])) == (0, [])
+    assert gate.pending_of(declaration([word()])) == (gate.NO_COUNT, [])
 
 
 def test_control_a_repo_whose_items_are_no_list_is_passed_over() -> None:
-    assert gate.pending_of({declaration_fields.REPOS: {word(): word()}}) == (0, [])
+    assert gate.pending_of({declaration_fields.REPOS: {word(): word()}}) == (gate.NO_COUNT, [])
 
 
 def test_control_a_declaration_whose_repos_are_no_mapping_is_none() -> None:
@@ -189,7 +196,7 @@ def test_must_read_the_declaration_the_cadence_hook_names_for_this_transcript() 
     bench, (doc, _) = Bench(), question()
     bench.data = declaration([pending_item(doc)])
     assert (bench.pending(), bench.cadence.path_reads, bench.reads) == (
-        (0, [doc]),
+        (gate.NO_COUNT, [doc]),
         [bench.transcript],
         [bench.cadence.path],
     )
@@ -454,18 +461,18 @@ def test_control_every_pending_id_needs_its_own_park() -> None:
 def test_control_an_index_that_cannot_be_read_counts_nothing() -> None:
     bench = Bench()
     bench.entries = Refusing(OSError)
-    assert bench.marked([question()[0]], word()) is False
+    assert bench.marked([picks.first(question())], word()) is False
 
 
 def test_control_an_index_handed_no_transcript_counts_nothing() -> None:
     bench = Bench()
     bench.entries = Refusing(TypeError)
-    assert bench.marked([question()[0]], word()) is False
+    assert bench.marked([picks.first(question())], word()) is False
 
 
 def test_must_ask_the_index_for_the_park_and_mark_lines_under_its_cache_root() -> None:
     bench = Bench()
-    bench.marked([question()[0]], word())
+    bench.marked([picks.first(question())], word())
     assert bench.entries.args == (bench.transcript, gate.PARK_OR_MARK_NEEDLES, bench.root)
 
 
@@ -516,7 +523,7 @@ class Waiting:
     def __init__(self) -> None:
         self.doc, self.short = question()
         self.audit = Recorder(False)
-        self.items = Recorder((0, [self.doc]))
+        self.items = Recorder((gate.NO_COUNT, [self.doc]))
         self.blocking = Recorder([self.doc])
         self.parked = Recorder(True)
         self.transcript = folder(word())
@@ -568,13 +575,13 @@ def test_control_audit_work_left_stands_no_wait() -> None:
 
 def test_control_an_open_item_pending_on_nothing_stands_no_wait() -> None:
     wait = Waiting()
-    wait.items.answer = (1, [wait.doc])
+    wait.items.answer = (generated.number(), [wait.doc])
     assert wait.waits(needed(wait.short)) is False
 
 
 def test_control_no_pending_question_stands_no_wait() -> None:
     wait = Waiting()
-    wait.items.answer = (0, [])
+    wait.items.answer = (gate.NO_COUNT, [])
     assert wait.waits(needed(wait.short)) is False
 
 
@@ -604,20 +611,20 @@ def test_control_a_question_parked_after_its_item_was_marked_stands_no_wait() ->
 
 def test_must_ask_whether_every_pending_question_was_parked_before_its_mark_on_the_page() -> None:
     wait, (other, _) = Waiting(), question()
-    wait.items.answer = (0, [wait.doc, other])
+    wait.items.answer = (gate.NO_COUNT, [wait.doc, other])
     wait.waits(needed(wait.short))
     assert wait.parked.args == (wait.transcript, [wait.doc, other], wait.page)
 
 
 def test_control_a_pending_question_that_holds_back_no_work_is_not_the_wait() -> None:
     wait, (other, other_short) = Waiting(), question()
-    wait.items.answer = (0, [wait.doc, other])
+    wait.items.answer = (gate.NO_COUNT, [wait.doc, other])
     assert wait.waits(needed(other_short)) is False
 
 
 def test_control_a_line_naming_another_question_is_not_the_wait() -> None:
     wait = Waiting()
-    assert wait.waits(needed(question()[1])) is False
+    assert wait.waits(needed(picks.second(question()))) is False
 
 
 def test_control_a_line_naming_no_short_id_is_not_the_wait() -> None:
@@ -672,7 +679,7 @@ def test_must_name_a_question_sentence_naming_no_question_as_a_reask() -> None:
 
 
 def test_control_a_question_sentence_naming_only_another_question_is_no_reask() -> None:
-    wait, other = Waiting(), question()[1]
+    wait, other = Waiting(), picks.second(question())
     asked = needed(wait.short + plain_words.FULL_STOP, other, word() + stop_tokens.QUESTION_MARK)
     assert wait.reasks(asked) is False
 
@@ -694,12 +701,12 @@ def test_must_hear_a_held_question_in_a_sentence_naming_it() -> None:
 
 
 def test_must_hear_a_held_question_in_a_sentence_naming_no_question() -> None:
-    assert gate.asks_the_held_question(word() + stop_tokens.QUESTION_MARK, {question()[1]}) is True
+    assert gate.asks_the_held_question(word() + stop_tokens.QUESTION_MARK, {picks.second(question())}) is True
 
 
 def test_control_a_sentence_naming_only_another_question_asks_no_held_one() -> None:
-    asked = line(question()[1], word() + stop_tokens.QUESTION_MARK)
-    assert gate.asks_the_held_question(asked, {question()[1]}) is False
+    asked = line(picks.second(question()), word() + stop_tokens.QUESTION_MARK)
+    assert gate.asks_the_held_question(asked, {picks.second(question())}) is False
 
 
 def test_control_a_sentence_with_no_question_mark_asks_nothing() -> None:

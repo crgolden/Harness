@@ -211,15 +211,36 @@ def evaluate(
         return DENY, unshown
     if discharges(tool_name, arguments, owing.scratch_root):
         return None
+    found = owed_cards(tool_name, arguments, session_id, owing)
+    if found is None:
+        return None
+    return owed_refusal(tool_name, arguments, session_id, transcript_path, found, turns=turns, owing=owing)
+
+
+def owed_cards(
+    tool_name: object, arguments: dict[str, Any], session_id: str, owing: Owing
+) -> list[messages.Text] | None:
     try:
         if tool_name == claude_code_protocol.ARTIFACT and own_page_publish(
             tool_name, arguments, owing.own_page(session_id)
         ):
             return None
-        found = card_owed.owed(session_id, owing.cards)
+        return card_owed.owed(session_id, owing.cards)
     except Exception as hook_error:
         owing.record(hook_error)
         return None
+
+
+def owed_refusal(
+    tool_name: object,
+    arguments: dict[str, Any],
+    session_id: str,
+    transcript_path: object,
+    found: list[messages.Text],
+    *,
+    turns: gate_turn.Turns | None,
+    owing: Owing,
+) -> tuple[str, messages.Text] | None:
     handover = gate_turn.handover_owed(session_id, transcript_path, turns) if turns is not None else []
     if handover:
         return refusal([*found, *handover])

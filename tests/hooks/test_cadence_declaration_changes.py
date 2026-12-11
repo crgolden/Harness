@@ -5,6 +5,7 @@ from typing import Any
 from harness.hooks import declaration_fields, operator_words
 from harness.hooks import gate_cadence_check as gate
 from harness.testing import generated
+from tests import picks
 from tests.hooks.cadence_bench import Bench
 from tests.words import line, word
 
@@ -61,7 +62,7 @@ def test_must_name_a_reworded_item_by_its_current_text_from_its_add_on() -> None
     path = bench.declaration_path(session)
     bench.docs[path][declaration_fields.ITEMS][item][declaration_fields.TEXT] = reworded
     assert gate.declaration_changes(path, cadence=bench.cadence) == [
-        (operator_words.parse_timestamp(bench.logs[path][0][declaration_fields.EVENT_AT]), {(repo, reworded)})
+        (operator_words.parse_timestamp(picks.first(bench.logs[path])[declaration_fields.EVENT_AT]), {(repo, reworded)})
     ]
 
 
@@ -72,8 +73,8 @@ def test_must_read_standing_items_apart_from_repo_items() -> None:
     bench.declare(session, repo, text, stamp())
     path = bench.declaration_path(session)
     assert (
-        gate.declaration_changes(path, standing=True, cadence=bench.cadence)[-1][1],
-        gate.declaration_changes(path, cadence=bench.cadence)[-1][1],
+        picks.second(picks.last(gate.declaration_changes(path, standing=True, cadence=bench.cadence))),
+        picks.second(picks.last(gate.declaration_changes(path, cadence=bench.cadence))),
     ) == ({(declaration_fields.STANDING, standing)}, {(repo, text)})
 
 

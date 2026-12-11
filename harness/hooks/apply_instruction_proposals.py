@@ -7,7 +7,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any, Protocol
 
 from harness.ports import RealPaths
-from harness.shared import allowed_paths, claude_code_protocol, session_home, text_lines
+from harness.shared import allowed_paths, claude_code_protocol, exit_codes, session_home, text_lines
 
 READY = "READY"
 STALE = "STALE"
@@ -126,11 +126,11 @@ def run(
     folder = arguments[0]
     paths = sorted(path for path in files.files_under(folder) if path.endswith(session_home.JSON_SUFFIX))
     if not paths:
-        return 0, [NO_ROWS.format(folder=folder) + text_lines.LINE_END], None
+        return exit_codes.SUCCEEDED, [NO_ROWS.format(folder=folder) + text_lines.LINE_END], None
     report = []
     for path in paths:
         doc_id, row = row_of(path, files)
         result, detail, diff = verdict(row, files, allowed, environ)
         report.append(ROW_LINE.format(verdict=result, doc_id=doc_id, detail=detail) + text_lines.LINE_END)
         report.extend(diff)
-    return 0, report, None
+    return exit_codes.SUCCEEDED, report, None

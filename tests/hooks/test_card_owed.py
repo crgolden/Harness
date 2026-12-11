@@ -6,6 +6,7 @@ from harness.hooks import card_owed, gate_cadence_check, parking_lot_commits
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import gate_status, messages, pwsh_args, session_home, workspace_names
 from harness.testing import generated
+from tests import picks
 from tests.fakes import RefusingFolders, narrowed
 from tests.hooks import card_bench
 from tests.hooks.card_bench import Bench
@@ -327,13 +328,13 @@ def test_must_judge_again_once_the_memo_is_as_old_as_its_window() -> None:
     assert bench.asked != before
 
 
-def test_control_a_memo_one_second_inside_its_window_still_answers() -> None:
+def test_control_a_memo_inside_its_window_still_answers() -> None:
     bench, completed = Bench(), generated.lowercase_token()
     bench.record(gate_status.VERDICT_PASSED, completed)
     bench.card(gate_status.VERDICT_PASSED, completed)
     bench.owed()
     before = list(bench.asked)
-    bench.now = bench.now + card_owed.MEMO_SECONDS - 1
+    bench.now = bench.now + generated.natural_below(card_owed.MEMO_SECONDS)
     bench.owed()
     assert bench.asked == before
 
@@ -375,7 +376,7 @@ def test_must_never_parse_an_unchanged_record_twice() -> None:
     bench.card(gate_status.VERDICT_PASSED, completed)
     bench.owed_now()
     bench.owed_now()
-    assert bench.reads() == 1
+    assert bench.reads() == [picks.first(bench.reads())]
 
 
 def test_must_reread_a_record_whose_seen_cache_lacks_a_field_it_now_reads() -> None:
@@ -394,7 +395,7 @@ def test_must_reread_a_record_whose_seen_cache_lacks_a_field_it_now_reads() -> N
 
 def test_control_a_seen_cache_holding_every_field_answers_without_the_record() -> None:
     bench, cached = Bench(), generated.number()
-    bench.record(gate_status.VERDICT_RUNNING, None, extra={gate_status.PID: cached + 1})
+    bench.record(gate_status.VERDICT_RUNNING, None, extra={gate_status.PID: cached + generated.number()})
     seen = bench.seen(
         **{
             gate_status.COMPLETEDAT: None,
@@ -405,12 +406,13 @@ def test_control_a_seen_cache_holding_every_field_answers_without_the_record() -
         }
     )
     finish = card_owed.record_finish(bench.repo, bench.checkout, seen, bench.cards())
-    assert ((finish or {}).get(gate_status.PID), bench.reads()) == (cached, 0)
+    assert ((finish or {}).get(gate_status.PID), bench.reads()) == (cached, [])
 
 
 def test_must_reread_a_record_whose_seen_cache_holds_another_stamp() -> None:
     bench, cached = Bench(), generated.number()
-    bench.record(gate_status.VERDICT_RUNNING, None, extra={gate_status.PID: cached + 1})
+    current = cached + generated.number()
+    bench.record(gate_status.VERDICT_RUNNING, None, extra={gate_status.PID: current})
     seen = bench.seen(
         **{
             gate_status.COMPLETEDAT: None,
@@ -421,10 +423,10 @@ def test_must_reread_a_record_whose_seen_cache_holds_another_stamp() -> None:
         }
     )
     bench.record(
-        gate_status.VERDICT_RUNNING, None, extra={gate_status.PID: cached + 1, gate_status.MACHINE: generated.host()}
+        gate_status.VERDICT_RUNNING, None, extra={gate_status.PID: current, gate_status.MACHINE: generated.host()}
     )
     finish = card_owed.record_finish(bench.repo, bench.checkout, seen, bench.cards())
-    assert (finish or {}).get(gate_status.PID) == cached + 1
+    assert (finish or {}).get(gate_status.PID) == current
 
 
 def test_must_owe_a_waiting_session_this_sessions_newest_verdict() -> None:
@@ -466,7 +468,7 @@ def test_control_a_waiting_session_with_no_verdict_of_this_session_owes_nothing(
 
 def test_must_drop_a_waiter_older_than_the_peer_wait_budget() -> None:
     bench = Bench()
-    bench.waiter(at=bench.now - narrowed(bench.budget, float) - 1)
+    bench.waiter(at=bench.now - narrowed(bench.budget, float) - generated.number())
     assert card_owed.waiters_of(bench.session, bench.cards()) == []
 
 
@@ -512,7 +514,7 @@ def test_control_clearing_a_waiter_with_no_row_writes_nothing() -> None:
 def test_must_record_a_write_the_folder_refuses() -> None:
     bench = Bench(RefusingFolders())
     card_owed.register_wait(generated.session_id(), bench.session, [generated.lowercase_token()], bench.cards())
-    assert isinstance(bench.errors[0], NotADirectoryError)
+    assert isinstance(picks.first(bench.errors), NotADirectoryError)
 
 
 def test_must_owe_an_item_for_this_sessions_red_gate_when_none_is_open() -> None:

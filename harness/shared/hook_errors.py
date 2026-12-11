@@ -20,6 +20,8 @@ if TYPE_CHECKING:
     import ast
 
 FOLDER = "hook-errors"
+CALLER_DEPTH = 1
+HANDLER_DEPTH = 2
 BROAD = ("Exception", "BaseException")
 ROOT_VARIABLE = "HARNESS_HOOK_ERRORS_ROOT"
 
@@ -38,7 +40,7 @@ def summary(error: BaseException) -> str:
     return SUMMARY.format(kind=type(error).__name__, message=message) if message else type(error).__name__
 
 
-def caught_at(error: BaseException, depth: int = 2) -> str:
+def caught_at(error: BaseException, depth: int = HANDLER_DEPTH) -> str:
     import traceback
 
     frames = traceback.extract_tb(error.__traceback__) if error.__traceback__ else []

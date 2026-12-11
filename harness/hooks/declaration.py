@@ -17,6 +17,7 @@ from harness.shared import (
     atomic_write,
     claude_code_protocol,
     claude_temp,
+    exit_codes,
     git_args,
     plain_words,
     session_home,
@@ -125,6 +126,7 @@ ASK_FILE_SEPARATOR = ":"
 ID_JOIN = "-"
 ITEM_SLUG = "item"
 FIRST_NUMBER = 1
+NUMBER_STEP = 1
 QUEUED_MESSAGE_ID = "queued"
 GOAL_MESSAGE_ID = "goal"
 SPACE = " "
@@ -392,7 +394,7 @@ def new_id(doc: Doc, repo: str, text: str) -> str:
         stem + ID_JOIN + str(number) in doc[declaration_fields.ITEMS]
         or stem + ID_JOIN + str(number) in doc[declaration_fields.DROPPED]
     ):
-        number += 1
+        number += NUMBER_STEP
     return stem + ID_JOIN + str(number)
 
 
@@ -609,7 +611,7 @@ def write_whole(path: str, doc: Doc, store: Store) -> None:
 
 def git_output(git: GitCalls, checkout: str, *arguments: str) -> str | None:
     result = git.git(checkout, *arguments)
-    return result.stdout if result.returncode == 0 else None
+    return result.stdout if result.returncode == exit_codes.SUCCEEDED else None
 
 
 def checkout_landed(main: str, files: DeclarationFiles, git: GitCalls) -> bool:
@@ -1365,13 +1367,13 @@ def run(arguments: list[str], cli: Cli | Adapters) -> tuple[int, str]:
             if doc is not None:
                 raise DeclarationError(ALREADY_DECLARED.format(options.path))
             save(options.path, empty(), {declaration_fields.EVENT_COMMAND: DECLARE}, store)
-            return 0, COMMAND_LINE.format(DECLARE, options.path)
+            return exit_codes.SUCCEEDED, COMMAND_LINE.format(DECLARE, options.path)
         if doc is None:
             raise DeclarationError(NOT_DECLARED.format(options.path))
         if options.command == SHOW:
-            return 0, json.dumps(doc, indent=JSON_INDENT)
+            return exit_codes.SUCCEEDED, json.dumps(doc, indent=JSON_INDENT)
         if options.command == OPEN:
-            return 0, open_items(doc)
+            return exit_codes.SUCCEEDED, open_items(doc)
         item_text(options, cli)
         self_peer_check(options)
         pending_check(options, cli.parked_for)
@@ -1384,7 +1386,7 @@ def run(arguments: list[str], cli: Cli | Adapters) -> tuple[int, str]:
         )
         item_id = apply(doc, options, approval, cli, baseline)
     except DeclarationError as refusal:
-        return 1, REFUSED.format(refusal)
+        return exit_codes.FAILED, REFUSED.format(refusal)
     archived = archive_landed(options.path, doc, cli.landed_for(), store)
     event = {
         declaration_fields.EVENT_COMMAND: options.command,
@@ -1392,4 +1394,4 @@ def run(arguments: list[str], cli: Cli | Adapters) -> tuple[int, str]:
         **({ARCHIVED: archived} if archived else {}),
     }
     save(options.path, doc, event, store)
-    return 0, COMMAND_LINE.format(options.command, item_id)
+    return exit_codes.SUCCEEDED, COMMAND_LINE.format(options.command, item_id)

@@ -5,7 +5,7 @@ import sys
 
 from harness.adapters import process_io
 from harness.hooks import parking_lot_fields
-from harness.shared import claude_code_protocol, env_names, harness_root, text_lines
+from harness.shared import claude_code_protocol, env_names, exit_codes, harness_root, text_lines
 from harness.skills.parking_lot import parking_lot
 from harness.testing import generated
 from integration import checked_in
@@ -50,7 +50,7 @@ def test_must_show_the_page_and_url_the_sessions_state_records() -> None:
         parking_lot.URL_LINE.format(url=state[parking_lot_fields.STATE_URL]),
     ]
     done = lot(parking_lot.SHOW)
-    assert (done.returncode, lines_of(done.stdout)) == (0, lines)
+    assert (done.returncode, lines_of(done.stdout)) == (exit_codes.SUCCEEDED, lines)
 
 
 def test_must_refuse_a_run_with_no_session_id() -> None:

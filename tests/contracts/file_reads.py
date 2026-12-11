@@ -7,8 +7,9 @@ from typing import Protocol
 import pytest
 
 from harness.ports import ByteLines, GrowingFiles, ListedTextFiles, OpenedFiles, StreamedLines, TreeLines
-from harness.shared import claude_code_protocol
+from harness.shared import claude_code_protocol, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 
 BYTE_ORDER_MARK = "﻿"
@@ -238,7 +239,8 @@ type Hold = Callable[[str], AbstractContextManager[object]]
 
 def an_unheld_file_reads_its_first_byte(files: FirstByte, root: str, layout: Layout) -> None:
     path = os.path.join(root, layout.lines, layout.lines_file)
-    assert files.read_first_byte(path) == layout.lines_text[0][:1].encode()
+    first_character = picks.first(picks.first(layout.lines_text))
+    assert files.read_first_byte(path) == first_character.encode()
 
 
 def a_held_first_byte_refuses_its_read(files: FirstByte, root: str, layout: Layout, hold: Hold) -> None:
@@ -251,7 +253,10 @@ def byte_lines_keep_crlf_and_end_only_at_lf(files: ByteLines, root: str, layout:
     crlf = os.path.join(root, layout.crlf, layout.crlf_file)
     separated = os.path.join(root, layout.separated, layout.separated_file)
     first, *rest = (line.replace("\n", CRLF).encode() for line in layout.crlf_lines)
-    assert (list(files.byte_lines_from(crlf, len(first))), list(files.byte_lines_from(separated, 0))) == (
+    assert (
+        list(files.byte_lines_from(crlf, len(first))),
+        list(files.byte_lines_from(separated, text_lines.FILE_START)),
+    ) == (
         rest,
         [layout.separated_line.encode()],
     )

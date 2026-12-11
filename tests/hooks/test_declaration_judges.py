@@ -6,6 +6,7 @@ from harness.hooks import declaration, declaration_fields, parking_lot_fields
 from harness.hooks.stop_tokens import GOAL_TOKEN, TOKEN_COLON
 from harness.shared import claude_code_protocol, text_lines, workspace_names
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 from tests.hooks.declaration_bench import moment, repo_file
 
@@ -71,9 +72,9 @@ def test_must_gather_typed_rejected_answered_queued_and_last_prompt_words_then_p
         parking_lot_fields.ANSWER: generated.text(),
     }
     assert records_of(transcript, [page]) == [
-        as_operator_record(transcript.typed[0], typed),
-        as_operator_record(transcript.rejected[0], rejected),
-        as_operator_record(transcript.answered[0], answer),
+        as_operator_record(picks.first(transcript.typed), typed),
+        as_operator_record(picks.first(transcript.rejected), rejected),
+        as_operator_record(picks.first(transcript.answered), answer),
         (declaration.QUEUED_MESSAGE_ID, declaration.moment_of(at), queued),
         (claude_code_protocol.LAST_PROMPT, None, prompt),
         (page[declaration_fields.ID], page[parking_lot_fields.ANSWERED_AT], page[parking_lot_fields.ANSWER]),
@@ -91,7 +92,7 @@ def test_must_drop_a_typed_message_holding_only_its_goal_line() -> None:
 def test_must_keep_a_typed_message_s_words_beside_its_goal_line() -> None:
     other = generated.text()
     transcript = Transcript(typed=[record(goal_line() + text_lines.LINE_END + other)])
-    assert records_of(transcript) == [as_operator_record(transcript.typed[0], other)]
+    assert records_of(transcript) == [as_operator_record(picks.first(transcript.typed), other)]
 
 
 def test_must_drop_a_rejection_holding_only_its_goal_line() -> None:
@@ -105,7 +106,7 @@ def test_must_skip_a_rejection_with_no_feedback() -> None:
 def test_must_skip_a_timed_message_a_record_already_carries() -> None:
     typed = generated.text()
     transcript = Transcript(typed=[record(typed)], said=[(instant(), typed)])
-    assert records_of(transcript) == [as_operator_record(transcript.typed[0], typed)]
+    assert records_of(transcript) == [as_operator_record(picks.first(transcript.typed), typed)]
 
 
 def test_must_skip_a_last_prompt_a_timed_message_already_holds() -> None:
@@ -124,7 +125,7 @@ def test_must_drop_a_last_prompt_holding_only_its_goal_line() -> None:
 
 def test_must_read_each_pinned_goal_at_its_earliest_record() -> None:
     condition, earlier = generated.text(), instant()
-    transcript = Transcript(pinned=[(earlier + 1, condition), (earlier, condition)])
+    transcript = Transcript(pinned=[(earlier + generated.number(), condition), (earlier, condition)])
     assert declaration.goals_of(generated.lowercase_token(), transcript.spoken()) == [
         (declaration.GOAL_MESSAGE_ID, declaration.moment_of(earlier), condition)
     ]
@@ -299,7 +300,7 @@ def test_must_judge_with_no_parked_questions_when_there_is_no_transcript() -> No
     gate = Gate()
     gate.questions = {generated.lowercase_token(): generated.text()}
     declaration.directive_judge(None, gate.cadence())(generated.text(), generated.text(), generated.text())
-    assert gate.asked[0][-1] == {}
+    assert picks.last(picks.first(gate.asked)) == {}
 
 
 def test_must_ask_the_cadence_hook_whether_an_answer_declines() -> None:

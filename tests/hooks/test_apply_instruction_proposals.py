@@ -4,8 +4,9 @@ import os
 from typing import Any
 
 from harness.hooks import apply_instruction_proposals as applier
-from harness.shared import claude_code_protocol, session_home, text_lines, workspace_names
+from harness.shared import claude_code_protocol, exit_codes, session_home, text_lines, workspace_names
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 from tests.words import drive
 
@@ -61,7 +62,7 @@ class Export:
         for text in report:
             verdict, _, rest = text.partition(" ")
             if verdict in VERDICTS:
-                found[rest.split()[0]] = verdict
+                found[picks.first(rest.split())] = verdict
         return found
 
     def edit(self, old: str | None, new: str | None = None) -> dict[str, str | None]:
@@ -178,12 +179,16 @@ def test_the_checker_writes_nothing() -> None:
 def test_the_checker_exits_0_over_a_folder_of_rows() -> None:
     export = Export()
     export.export(export.base(edit=export.edit(export.once)))
-    assert export.run()[0] == 0
+    assert picks.first(export.run()) == exit_codes.SUCCEEDED
 
 
 def test_control_a_folder_holding_no_rows_says_so() -> None:
     export = Export()
-    assert export.run() == (0, [applier.NO_ROWS.format(folder=export.rows) + text_lines.LINE_END], None)
+    assert export.run() == (
+        exit_codes.SUCCEEDED,
+        [applier.NO_ROWS.format(folder=export.rows) + text_lines.LINE_END],
+        None,
+    )
 
 
 def test_must_report_a_row_naming_no_target_as_missing() -> None:
@@ -206,7 +211,7 @@ def test_must_name_only_the_target_of_a_ready_row_giving_no_reason() -> None:
     doc_id = export.export(export.base(why=None, edit=export.edit(export.once)))
     _, report, _ = export.run()
     assert (
-        report[0]
+        picks.first(report)
         == applier.ROW_LINE.format(verdict=applier.READY, doc_id=doc_id, detail=export.target) + text_lines.LINE_END
     )
 

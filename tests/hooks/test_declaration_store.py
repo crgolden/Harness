@@ -4,8 +4,9 @@ import os
 import pytest
 
 from harness.hooks import declaration, declaration_fields
-from harness.shared import allowed_paths, claude_code_protocol, git_args, session_home, text_lines
+from harness.shared import allowed_paths, claude_code_protocol, exit_codes, git_args, session_home, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, FakeGit
 from tests.hooks.declaration_bench import Bench, bench, repo_file
 
@@ -13,20 +14,20 @@ from tests.hooks.declaration_bench import Bench, bench, repo_file
 class CountingFiles(FakeFiles):
     def __init__(self) -> None:
         super().__init__()
-        self.reads: dict[str, int] = {}
+        self.reads: dict[str, list[str]] = {}
 
     def read_text(self, path: str, errors: str = text_lines.STRICT) -> str:
-        self.reads[path] = self.reads.get(path, 0) + 1
+        self.reads.setdefault(path, []).append(path)
         return super().read_text(path, errors)
 
 
 class HeldFiles(FakeFiles):
     def __init__(self) -> None:
         super().__init__()
-        self.tries = 0
+        self.tries: list[str] = []
 
     def replace_existing(self, source: str, target: str) -> None:
-        self.tries += 1
+        self.tries.append(target)
         raise PermissionError(target)
 
 
@@ -95,7 +96,7 @@ def test_must_parse_an_unchanged_declaration_once() -> None:
     written(place, a_doc())
     declaration.load(place.path, place.store)
     declaration.load(place.path, place.store)
-    assert files.reads[place.path] == 1
+    assert files.reads[place.path] == [place.path]
 
 
 def test_must_parse_a_rewritten_declaration_again() -> None:
@@ -104,7 +105,7 @@ def test_must_parse_a_rewritten_declaration_again() -> None:
     declaration.load(place.path, place.store)
     doc = a_doc()
     written(place, doc)
-    assert (declaration.load(place.path, place.store), files.reads[place.path]) == (doc, 1 + 1)
+    assert (declaration.load(place.path, place.store), files.reads[place.path]) == (doc, [place.path, place.path])
 
 
 def test_must_hand_every_caller_its_own_copy_of_a_load() -> None:
@@ -121,7 +122,7 @@ def test_must_build_the_view_of_an_unchanged_declaration_once() -> None:
     place.view()
     place.store.parsed.clear()
     place.view()
-    assert files.reads[place.path] == 1
+    assert files.reads[place.path] == [place.path]
 
 
 def test_must_hand_every_caller_its_own_copy_of_a_view() -> None:
@@ -178,7 +179,8 @@ def test_must_parse_an_unchanged_log_once() -> None:
     declaration.save(place.path, a_doc(), {}, place.store)
     declaration.events(place.path, place.store)
     declaration.events(place.path, place.store)
-    assert files.reads[place.path + declaration.EVENTS_SUFFIX] == 1
+    log = place.path + declaration.EVENTS_SUFFIX
+    assert files.reads[log] == [log]
 
 
 def test_must_skip_a_blank_line_of_the_log() -> None:
@@ -198,7 +200,7 @@ def test_must_fail_at_once_and_leave_the_old_declaration_when_its_replace_is_ref
     given = a_doc()
     with pytest.raises(PermissionError):
         declaration.write_whole(place.path, given, place.store)
-    assert (files.texts, files.tries) == ({place.path: old}, 1)
+    assert (files.texts, files.tries) == ({place.path: old}, [place.path])
 
 
 def test_must_read_the_time_of_the_declare_event() -> None:
@@ -229,7 +231,7 @@ def test_control_an_undeclared_session_has_no_baseline() -> None:
     assert declaration.in_baseline(place.path, [], place.store) is False
 
 
-def answering(stdout: str, code: int | None = 0) -> FakeGit:
+def answering(stdout: str, code: int | None = exit_codes.SUCCEEDED) -> FakeGit:
     return FakeGit(lambda checkout, arguments: (code, stdout))
 
 
@@ -239,7 +241,7 @@ def test_must_return_git_s_output_when_it_succeeds() -> None:
 
 
 def test_must_return_none_when_git_fails() -> None:
-    assert declaration.git_output(answering(generated.text(), 1), generated.lowercase_token()) is None
+    assert declaration.git_output(answering(generated.text(), exit_codes.FAILED), generated.lowercase_token()) is None
 
 
 def test_must_return_none_when_git_cannot_start() -> None:
@@ -257,7 +259,7 @@ def landed_git(main: str, worktree: str, status: str, ahead: str) -> FakeGit:
 
     def answer(checkout: str | None, arguments: tuple[str, ...]) -> tuple[int, str]:
         replies = {declaration.WORKTREE: listing, git_args.STATUS: status, git_args.REV_LIST: ahead}
-        return 0, replies[arguments[0]]
+        return exit_codes.SUCCEEDED, replies[picks.first(arguments)]
 
     return FakeGit(answer)
 
@@ -280,7 +282,7 @@ def test_must_measure_every_worktree_the_checkout_lists() -> None:
     main = checkout(files)
     git = landed_git(main, worktree, generated.blank(), declaration.LEVEL)
     declaration.checkout_landed(main, files, git)
-    assert [call[0] for call in git.calls] == [main, main, main, worktree, worktree]
+    assert [picks.first(call) for call in git.calls] == [main, main, main, worktree, worktree]
 
 
 def test_must_not_count_a_checkout_with_an_uncommitted_change_as_landed() -> None:
@@ -309,7 +311,7 @@ def test_must_not_count_a_checkout_listing_no_worktree_as_landed() -> None:
 
 def test_must_not_count_a_checkout_git_cannot_read_as_landed() -> None:
     files = FakeFiles()
-    assert declaration.checkout_landed(checkout(files), files, answering(generated.text(), 1)) is False
+    assert declaration.checkout_landed(checkout(files), files, answering(generated.text(), exit_codes.FAILED)) is False
 
 
 def test_must_measure_each_repo_once() -> None:
@@ -419,7 +421,7 @@ def test_must_find_a_session_s_transcript_under_the_config_folder_it_names() -> 
 def test_must_find_the_transcript_in_the_first_project_folder_holding_it() -> None:
     files, home, session = FakeFiles(), generated.lowercase_token(), generated.session_id()
     paths = sorted([transcript_place(files, home, session), transcript_place(files, home, session)])
-    assert declaration.session_transcript(session, {}, files, home) == paths[0]
+    assert declaration.session_transcript(session, {}, files, home) == picks.first(paths)
 
 
 def test_control_no_projects_folder_holds_no_transcript() -> None:

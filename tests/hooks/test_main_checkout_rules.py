@@ -15,6 +15,7 @@ from harness.shared import (
     workspace_names,
 )
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, generated_environ, narrowed
 from tests.words import folder, line, word
 
@@ -22,8 +23,11 @@ DOUBLE = '"'
 SINGLE = "'"
 SLASH = "/"
 SIBLING_JOIN = "-"
-UNPARSABLE_TAIL = 1
 OPEN_CALL, CLOSE_CALL, MEMBER, ARGUMENT_JOIN, ASSIGN = "(", ")", ".", ", ", " = "
+
+
+def unparsable(text: str) -> str:
+    return text.removesuffix(picks.last(text))
 
 
 class Desk:
@@ -68,7 +72,7 @@ def test_must_read_the_hooks_object_of_a_settings_document() -> None:
 
 
 def test_must_mark_broken_json_unparsable() -> None:
-    assert gate.hooks_block(json.dumps({word(): word()})[:-UNPARSABLE_TAIL]) is gate.UNPARSABLE
+    assert gate.hooks_block(unparsable(json.dumps({word(): word()}))) is gate.UNPARSABLE
 
 
 def test_must_mark_a_document_that_is_no_object_unparsable() -> None:
@@ -103,7 +107,8 @@ def test_control_a_write_whose_content_is_no_text_leaves_the_settings_after_it_u
 
 def test_must_replace_only_the_first_match_of_an_edit(desk: Desk) -> None:
     after = gate.settings_after(claude_code_protocol.EDIT, edit_input(DOUBLE, SINGLE), desk.settings, files=desk.files)
-    assert after == desk.text.replace(DOUBLE, SINGLE, 1)
+    before, quote, after_quote = desk.text.partition(DOUBLE)
+    assert (quote, after) == (DOUBLE, before + SINGLE + after_quote)
 
 
 def test_must_replace_every_match_of_a_replace_all_edit(desk: Desk) -> None:
@@ -191,7 +196,7 @@ def test_control_with_no_settings_named_a_write_is_no_gate_change(desk: Desk) ->
 def test_must_read_the_settings_from_the_environment_s_profile_when_none_is_named(desk: Desk) -> None:
     settings = profile_settings(desk)
     desk.files.write_text(settings, desk.text)
-    tool_input = {claude_code_protocol.FILE_PATH: settings, claude_code_protocol.CONTENT: desk.text[:-UNPARSABLE_TAIL]}
+    tool_input = {claude_code_protocol.FILE_PATH: settings, claude_code_protocol.CONTENT: unparsable(desk.text)}
     found = gate.gate_change(claude_code_protocol.WRITE, tool_input, files=desk.files, environ=desk.environ)
     assert found == messages.text(gate.MADE_UNPARSABLE)
 
@@ -283,7 +288,7 @@ def test_must_deny_a_file_tool_write_in_the_checkout_naming_the_worktree_to_use(
 def test_must_deny_a_gate_change_naming_why(desk: Desk) -> None:
     tool_input = {
         claude_code_protocol.FILE_PATH: desk.settings,
-        claude_code_protocol.CONTENT: desk.text[:-UNPARSABLE_TAIL],
+        claude_code_protocol.CONTENT: unparsable(desk.text),
     }
     decision, reason = desk.judged(claude_code_protocol.WRITE, tool_input)
     assert (decision, gate.MADE_UNPARSABLE in narrowed(reason, str)) == (gate.DENY, True)
@@ -295,7 +300,7 @@ def test_must_guard_this_clone_s_main_checkout_when_none_is_named(desk: Desk) ->
         claude_code_protocol.FILE_PATH: os.path.join(main, generated.file_name(workspace_names.PYTHON_SUFFIX))
     }
     found = gate.evaluate(claude_code_protocol.EDIT, tool_input, files=desk.files, environ=desk.environ)
-    assert found[0] == gate.DENY
+    assert picks.first(found) == gate.DENY
 
 
 def test_control_a_write_outside_the_checkout_is_deferred(desk: Desk) -> None:

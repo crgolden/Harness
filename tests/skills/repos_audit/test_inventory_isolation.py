@@ -5,12 +5,13 @@ import pytest
 from harness.shared import text_lines, workspace_names
 from harness.skills.repos_audit import inventory
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 from tests.words import drive
 
 SLASH = "/"
 AT = "@"
-STATE_FOLDER = inventory.AGENT_FOLDERS[0]
+STATE_FOLDER = picks.first(inventory.AGENT_FOLDERS)
 QUOTE = "'"
 VARIABLE = "$"
 CLOSE = ")"
@@ -74,11 +75,11 @@ def test_must_report_a_path_into_the_workspace_state_folder() -> None:
     assert inventory.CONSUMER_PATH in kinds_of(line, workspace)
 
 
-def holder_word(workspace_variable_word: str = (inventory.WORKSPACE_VARIABLE_WORDS)[0]) -> str:
+def holder_word(workspace_variable_word: str = picks.first(inventory.WORKSPACE_VARIABLE_WORDS)) -> str:
     return workspace_variable_word
 
 
-def agent_file(workspace_agent_file: str = (inventory.WORKSPACE_AGENT_FILES)[0]) -> str:
+def agent_file(workspace_agent_file: str = picks.first(inventory.WORKSPACE_AGENT_FILES)) -> str:
     return workspace_agent_file
 
 
@@ -165,7 +166,7 @@ def test_must_report_one_row_per_file_with_every_line_it_names_the_workspace() -
     rel = generated.file_name(workspace_names.PYTHON_SUFFIX)
     lines = [generated.text() + " " + workspace, generated.text(), workspace + " " + generated.text()]
     found, _ = judged({rel: text_lines.LINE_END.join(lines) + text_lines.LINE_END}, workspace)
-    assert found.rows[(inventory.CONSUMER_NAME, rel)][inventory.LINES_KEY] == [1, len(lines)]
+    assert found.rows[(inventory.CONSUMER_NAME, rel)][inventory.LINES_KEY] == [text_lines.FIRST_LINE, len(lines)]
 
 
 def test_control_a_vendored_file_is_never_judged_for_isolation() -> None:

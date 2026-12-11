@@ -4,8 +4,9 @@ from unittest import mock
 from harness import launch_dispatcher
 from harness.hooks import invoke_hook_dispatcher as dispatcher
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import messages
+from harness.shared import env_names, messages, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.fakes import narrowed
 from tests.hooks.dispatch_bench import Bench, answering, call_payload, modules_for, quiet_stages, said, verdict
 
@@ -18,6 +19,77 @@ def tool() -> str:
 
 def denied(reason: str) -> dict[str, object]:
     return {protocol.HOOK_SPECIFIC_OUTPUT: dispatcher.decision_output(dispatcher.DENY, reason)}
+
+
+def over_budget(heaviest: tuple[str, float] | None) -> tuple[Bench, float, dict[str, object]]:
+    budget = float(generated.number())
+    bench = Bench(environ={env_names.HARNESS_HOOK_BUDGET_MILLISECONDS: str(budget)})
+    bench.clock.spent = budget + generated.number()
+    bench.clock.heaviest = heaviest
+    return bench, budget, {protocol.HOOK_EVENT_NAME: tool()}
+
+
+def alarm(bench: Bench, budget: float, payload: dict[str, object], check: str, spent: float) -> str:
+    return messages.render(
+        messages.text(
+            dispatcher.OVER_BUDGET,
+            event=payload[protocol.HOOK_EVENT_NAME],
+            total=bench.clock.spent,
+            budget=budget,
+            check=check,
+            spent=spent,
+        ),
+        bench.catalog,
+    )
+
+
+def test_must_name_the_slowest_check_of_a_call_over_its_budget() -> None:
+    heaviest = (tool(), float(generated.number()))
+    bench, budget, payload = over_budget(heaviest)
+    found = dispatcher.with_budget(payload, None, bench.dispatch())
+    assert found == {protocol.SYSTEM_MESSAGE: alarm(bench, budget, payload, *heaviest)}
+
+
+def test_must_keep_the_output_and_add_the_alarm_after_its_own_message() -> None:
+    heaviest = (tool(), float(generated.number()))
+    bench, budget, payload = over_budget(heaviest)
+    held, decided = generated.text(), denied(generated.text())
+    found = dispatcher.with_budget(payload, {**decided, protocol.SYSTEM_MESSAGE: held}, bench.dispatch())
+    expected = held + text_lines.LINE_END + alarm(bench, budget, payload, *heaviest)
+    assert found == {**decided, protocol.SYSTEM_MESSAGE: expected}
+
+
+def test_must_name_no_timed_check_when_none_was_timed() -> None:
+    bench, budget, payload = over_budget(None)
+    found = dispatcher.with_budget(payload, None, bench.dispatch())
+    expected = alarm(bench, budget, payload, dispatcher.UNTIMED_CHECK, bench.clock.spent)
+    assert found == {protocol.SYSTEM_MESSAGE: expected}
+
+
+def test_control_a_call_within_its_budget_keeps_its_output_unchanged() -> None:
+    bench, budget, payload = over_budget((tool(), float(generated.number())))
+    bench.clock.spent = budget
+    decided = denied(generated.text())
+    assert dispatcher.with_budget(payload, decided, bench.dispatch()) is decided
+
+
+def test_must_hold_every_hook_to_the_default_budget_with_no_setting() -> None:
+    assert dispatcher.budget_in({}) == dispatcher.HOOK_BUDGET_MILLISECONDS
+
+
+def test_must_read_the_budget_setting() -> None:
+    budget = float(generated.number())
+    assert dispatcher.budget_in({env_names.HARNESS_HOOK_BUDGET_MILLISECONDS: str(budget)}) == budget
+
+
+def test_control_an_unreadable_budget_setting_keeps_the_default() -> None:
+    environ = {env_names.HARNESS_HOOK_BUDGET_MILLISECONDS: generated.lowercase_token()}
+    assert dispatcher.budget_in(environ) == dispatcher.HOOK_BUDGET_MILLISECONDS
+
+
+def test_control_a_budget_of_no_time_keeps_the_default() -> None:
+    environ = {env_names.HARNESS_HOOK_BUDGET_MILLISECONDS: str(-generated.number())}
+    assert dispatcher.budget_in(environ) == dispatcher.HOOK_BUDGET_MILLISECONDS
 
 
 def test_must_let_a_deny_win_over_an_allow() -> None:
@@ -33,7 +105,7 @@ def test_must_let_an_ask_win_over_an_allow() -> None:
 def test_must_keep_every_reason_of_the_winning_decision_and_skip_an_absent_one() -> None:
     first, second = verdict(dispatcher.ALLOW), verdict(dispatcher.ALLOW)
     merged = dispatcher.merge([first, (dispatcher.ALLOW, None), second])
-    assert merged == (dispatcher.ALLOW, first[1] + dispatcher.REASON_JOIN + second[1])
+    assert merged == (dispatcher.ALLOW, picks.second(first) + dispatcher.REASON_JOIN + picks.second(second))
 
 
 def test_must_merge_allows_carrying_no_reason_to_an_allow_with_none() -> None:
@@ -93,7 +165,7 @@ def test_must_keep_every_gates_denial_beside_a_gate_that_could_not_judge() -> No
     denial = verdict(dispatcher.DENY)
     modules[dispatcher.INVOKE_PEER_MESSAGE_GATE] = answering(denial)
     _, reason = dispatcher.pre_tool_use(call_payload(name), Bench(modules).dispatch())
-    assert narrowed(reason, str).endswith(dispatcher.REASON_JOIN + denial[1])
+    assert narrowed(reason, str).endswith(dispatcher.REASON_JOIN + picks.second(denial))
 
 
 def test_must_let_a_reply_tool_through_a_gate_that_could_not_judge() -> None:
@@ -304,7 +376,8 @@ def test_must_print_a_denial_with_the_help_line() -> None:
     modules = {**modules_for(dispatcher.PRE_GATES, name, verdict(dispatcher.DEFER)), **quiet_stages()}
     modules[dispatcher.INVOKE_GOAL_GATE] = answering(denial)
     output = dispatcher.respond(call_payload(name), Bench(modules).dispatch())
-    assert output == denied(dispatcher.helped(denial[1]))
+    _, reason = denial
+    assert output == denied(dispatcher.helped(reason))
 
 
 def test_must_print_a_denial_rendered_under_the_catalogs_override() -> None:
@@ -315,7 +388,7 @@ def test_must_print_a_denial_rendered_under_the_catalogs_override() -> None:
     bench = Bench(modules)
     bench.catalog[dispatcher.GATE_HELPS.key] = template
     output = dispatcher.respond(call_payload(name), bench.dispatch())
-    assert output == denied(denial[1] + dispatcher.REASON_JOIN + template)
+    assert output == denied(picks.second(denial) + dispatcher.REASON_JOIN + template)
 
 
 def test_control_an_allow_carries_no_help_line() -> None:
@@ -339,7 +412,7 @@ def test_must_stamp_an_artifact_call_after_it_ran() -> None:
     payload = call_payload(protocol.ARTIFACT, event=protocol.POST_TOOL_USE)
     assert dispatcher.respond(payload, bench.dispatch()) is None
     log.record_completion.assert_called_once_with(payload, log=bench.adapters)
-    assert bench.clock.spans[-1] == dispatcher.CALL_STAMP_SPAN
+    assert picks.last(bench.clock.spans) == dispatcher.CALL_STAMP_SPAN
 
 
 def test_must_stamp_a_db_write_in_the_form_the_checks_judge() -> None:
@@ -357,7 +430,7 @@ def test_must_stamp_a_db_write_in_the_form_the_checks_judge() -> None:
     }
     payload = call_payload(protocol.DB_WRITE, event=protocol.POST_TOOL_USE, tool_input=tool_input)
     assert dispatcher.respond(payload, Bench(modules).dispatch()) is None
-    stamped = log.record_completion.call_args.args[0]
+    stamped = picks.first(log.record_completion.call_args.args)
     assert (stamped[protocol.TOOL_NAME], stamped[protocol.TOOL_INPUT][protocol.ARTIFACT_URL]) == (
         protocol.ARTIFACT_DATA,
         protocol.ARTIFACT_PAGE_URL + slug,

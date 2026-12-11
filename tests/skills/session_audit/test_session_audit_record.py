@@ -4,12 +4,11 @@ import os
 from typing import Any
 
 from harness.hooks import declaration_fields, declared_verdicts, parking_lot_fields
-from harness.shared import claude_code_protocol, text_lines, utc_marks
+from harness.shared import claude_code_protocol, exit_codes, text_lines, utc_marks
 from harness.skills.session_audit import session_audit as audit
 from harness.testing import generated
+from tests import picks
 from tests.skills.session_audit.bench import Bench, said, typed, uid, words
-
-FOUND, MISSING = 0, 1
 
 
 class Verdicts:
@@ -19,6 +18,7 @@ class Verdicts:
         self.bench = Bench(answer or self.git_answer)
         self.repo = self.bench.repo()
         self.lines = [words() for _ in range(generated.count())]
+        self.numbered = dict(enumerate(self.lines, start=text_lines.FIRST_LINE))
         self.cited_file = self.bench.cited(self.repo, self.lines)
         self.first, self.reply, self.second = uid(), uid(), uid()
         self.first_text, self.second_text = words(), words()
@@ -27,7 +27,7 @@ class Verdicts:
         )
 
     def git_answer(self, checkout: str | None, arguments: tuple[str, ...]) -> tuple[int, str]:
-        return (FOUND if any(self.sha in part for part in arguments) else MISSING), words()
+        return (exit_codes.SUCCEEDED if any(self.sha in part for part in arguments) else exit_codes.FAILED), words()
 
     def cite(self, line: int) -> str:
         relative = os.path.relpath(self.cited_file, str(self.bench.workspace)).replace(os.sep, "/")
@@ -58,7 +58,7 @@ def test_must_refuse_addressed_evidence_holding_no_proof() -> None:
 
 def test_must_refuse_a_cited_line_past_the_end_of_the_file() -> None:
     seen = Verdicts()
-    cite = seen.cite(len(seen.lines) + 1)
+    cite = seen.cite(max(seen.numbered) + generated.number())
     assert seen.record(seen.first, declared_verdicts.ADDRESSED, cite) == audit.CITED_UNRESOLVED.format(cites=cite)
 
 
@@ -151,27 +151,29 @@ def test_must_accept_superseded_by_a_later_message() -> None:
 
 def test_must_accept_no_action_opening_with_a_listed_reason() -> None:
     seen = Verdicts()
-    assert seen.record(seen.first, declared_verdicts.NO_ACTION, f"{audit.NO_ACTION_REASONS[-1]} {words()}") is None
+    assert (
+        seen.record(seen.first, declared_verdicts.NO_ACTION, f"{picks.last(audit.NO_ACTION_REASONS)} {words()}") is None
+    )
 
 
 def test_must_record_the_hash_of_each_cited_line() -> None:
     seen = Verdicts()
-    line = generated.number(1, len(seen.lines))
+    line = picks.first(seen.numbered)
     cite = seen.cite(line)
     seen.record(seen.first, declared_verdicts.ADDRESSED, cite)
-    text = " ".join(seen.lines[line - 1].split())
+    text = " ".join(seen.numbered[line].split())
     assert seen.cache.verdicts()[seen.first][audit.CITES_FIELD] == {cite: hashlib.sha256(text.encode()).hexdigest()}
 
 
 def test_must_record_the_verdicts_moment_from_the_clock() -> None:
     seen = Verdicts()
-    seen.record(seen.first, declared_verdicts.NO_ACTION, audit.NO_ACTION_REASONS[0])
+    seen.record(seen.first, declared_verdicts.NO_ACTION, picks.first(audit.NO_ACTION_REASONS))
     assert seen.cache.verdicts()[seen.first][audit.AT_FIELD] == seen.bench.moment.isoformat(timespec=utc_marks.SECONDS)
 
 
 def test_must_leave_every_closed_verdict_out_of_the_open_set() -> None:
     seen = Verdicts()
-    seen.record(seen.first, declared_verdicts.NO_ACTION, audit.NO_ACTION_REASONS[0])
+    seen.record(seen.first, declared_verdicts.NO_ACTION, picks.first(audit.NO_ACTION_REASONS))
     assert [m[claude_code_protocol.BLOCK_ID] for m, _ in audit.open_messages(seen.cache)] == [seen.second]
 
 
@@ -316,6 +318,11 @@ def test_must_refuse_a_commit_no_workspace_repository_holds() -> None:
     assert seen.record(seen.first, declared_verdicts.ADDRESSED, f"{words()} {generated.commit_sha()}") == no_proof()
 
 
+def test_must_refuse_a_commit_git_answers_with_an_exit_code_below_zero() -> None:
+    seen = Verdicts(lambda checkout, arguments: (-generated.number(), words()))
+    assert seen.record(seen.first, declared_verdicts.ADDRESSED, f"{words()} {seen.sha}") == no_proof()
+
+
 def test_must_ask_git_for_the_commit_in_each_repository() -> None:
     seen = Verdicts()
     sha = seen.sha
@@ -350,7 +357,8 @@ def test_must_ask_git_once_per_sha_per_run() -> None:
     bases = audit.audit_bases(seen.bench.audit)
     audit.proof_findings(f"{sha} {words()} {sha}", bases, seen.bench.audit)
     audit.proof_findings(sha, bases, seen.bench.audit)
-    assert len(seen.bench.git.calls) == 1
+    (_, arguments), *more = seen.bench.git.calls
+    assert (any(sha in part for part in arguments), more) == (True, [])
 
 
 def test_must_take_the_evidence_from_the_evidence_file() -> None:
@@ -362,7 +370,7 @@ def test_must_take_the_evidence_from_the_evidence_file() -> None:
         audit.RECORD_COMMAND, seen.first, audit.STATUS_FLAG, declared_verdicts.ADDRESSED, audit.EVIDENCE_FILE_FLAG, path
     )
     assert (outcome, seen.cache.verdicts()[seen.first][audit.EVIDENCE_FIELD]) == (
-        audit.Outcome(0, [audit.RECORDED.format(status=declared_verdicts.ADDRESSED, id=seen.first)]),
+        audit.Outcome(exit_codes.SUCCEEDED, [audit.RECORDED.format(status=declared_verdicts.ADDRESSED, id=seen.first)]),
         evidence,
     )
 
@@ -377,7 +385,7 @@ def test_must_print_a_refused_verdicts_problem() -> None:
         audit.EVIDENCE_FLAG,
         words(),
     )
-    assert outcome == audit.Outcome(1, [audit.REJECTED.format(problem=audit.STALE_BY_HAND)])
+    assert outcome == audit.Outcome(exit_codes.FAILED, [audit.REJECTED.format(problem=audit.STALE_BY_HAND)])
 
 
 def test_must_name_the_published_page_a_recorded_verdict_leaves_stale() -> None:
@@ -390,9 +398,9 @@ def test_must_name_the_published_page_a_recorded_verdict_leaves_stale() -> None:
         audit.STATUS_FLAG,
         declared_verdicts.NO_ACTION,
         audit.EVIDENCE_FLAG,
-        audit.NO_ACTION_REASONS[0],
+        picks.first(audit.NO_ACTION_REASONS),
     )
-    assert outcome.lines[-1] == audit.PAGE_STALE_RECORDED.format(url=url)
+    assert picks.last(outcome.lines) == audit.PAGE_STALE_RECORDED.format(url=url)
 
 
 def published(seen: Verdicts) -> dict[str, Any]:
@@ -425,12 +433,12 @@ def test_must_publish_each_findings_status_and_excerpt() -> None:
     detail = audit.FINDING_DETAIL.format(
         status=audit.UNEXAMINED, text=audit.excerpt(seen.first_text, audit.FINDING_TEXT)
     )
-    assert published(seen)[audit.ROWS_FIELD][0][audit.DETAIL_FIELD] == detail
+    assert picks.first(published(seen)[audit.ROWS_FIELD])[audit.DETAIL_FIELD] == detail
 
 
 def test_control_a_closed_message_is_no_open_finding() -> None:
     seen = Verdicts()
-    seen.record_each((seen.first, seen.second), declared_verdicts.NO_ACTION, audit.NO_ACTION_REASONS[0])
+    seen.record_each((seen.first, seen.second), declared_verdicts.NO_ACTION, picks.first(audit.NO_ACTION_REASONS))
     audit.publish_open_findings(seen.cache)
     assert published(seen)[audit.ROWS_FIELD] == []
 
@@ -449,4 +457,7 @@ def test_must_list_unexamined_messages_before_open_ones() -> None:
     seen.record(seen.first, declared_verdicts.OUTSTANDING, words(), declared=None)
     lines = seen.bench.session_options(audit.PENDING_COMMAND).lines
     rows = [text for text in lines if text.startswith("[")]
-    assert [row.split("]")[0] for row in rows] == [f"[{audit.UNEXAMINED}", f"[{declared_verdicts.OUTSTANDING}"]
+    assert [picks.first(row.split("]")) for row in rows] == [
+        f"[{audit.UNEXAMINED}",
+        f"[{declared_verdicts.OUTSTANDING}",
+    ]

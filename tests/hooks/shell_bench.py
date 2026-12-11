@@ -3,7 +3,7 @@ import os
 from collections.abc import Sequence
 
 from harness.hooks import shell_command_rules as rules
-from harness.shared import claude_code_protocol, safe_names, text_lines
+from harness.shared import claude_code_protocol, exit_codes, safe_names, text_lines
 from harness.testing import generated
 from tests.fakes import FakeFiles, FakeGit
 from tests.words import folder, word
@@ -33,7 +33,7 @@ def shown_ids(ids: Sequence[str], shown: int) -> str:
 
 
 def unread_git(checkout: str | None, arguments: tuple[str, ...]) -> tuple[int, str]:
-    return 1, generated.blank()
+    return exit_codes.FAILED, generated.blank()
 
 
 class UnreadableFiles(FakeFiles):
@@ -57,8 +57,8 @@ class Bench:
         self.audits = audits if audits is not None else folder(word())
         self.asked: list[str] = []
         self.errors: list[BaseException] = []
-        self.prefix_reads = 0
-        self.audit_reads = 0
+        self.prefix_reads: list[Sequence[str]] = []
+        self.audit_reads: list[str] = []
         self.data_paths: set[str] = set()
         self.maps: dict[str, str] = {}
         self.mapped_asks: list[tuple[str, tuple[str, ...]]] = []
@@ -75,11 +75,11 @@ class Bench:
         return path in self.reviewed_paths
 
     def read_prefixes(self) -> Sequence[str]:
-        self.prefix_reads += 1
+        self.prefix_reads.append(self.prefixes)
         return self.prefixes
 
     def read_audits(self) -> str:
-        self.audit_reads += 1
+        self.audit_reads.append(self.audits)
         return self.audits
 
     def shell(self) -> rules.Shell:

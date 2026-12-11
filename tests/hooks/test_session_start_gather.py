@@ -7,8 +7,9 @@ from typing import Any
 from harness.hooks import session_start
 from harness.hooks.session_start import GitRun, SkillAction, SkillEntry, SkillSource, SyncResult
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import env_names
+from harness.shared import env_names, exit_codes
 from harness.testing import generated
+from tests import picks
 from tests.fakes import narrowed
 from tests.words import SPACE, folder, line, word
 
@@ -24,10 +25,10 @@ class Spans:
 
 class Repo:
     def run(self, *arguments: str) -> GitRun:
-        return GitRun(0, generated.blank())
+        return GitRun(exit_codes.SUCCEEDED, generated.blank())
 
     def remote(self, *arguments: str) -> GitRun:
-        return GitRun(0, generated.blank())
+        return GitRun(exit_codes.SUCCEEDED, generated.blank())
 
     def file_blob(self, path: str) -> str:
         return path
@@ -231,14 +232,14 @@ def test_must_tell_the_operator_each_problem_an_override_holds() -> None:
     desk, named, problems = Desk(), word(), [generated.text(), generated.text()]
     desk.environ[env_names.HARNESS_MESSAGES] = named
     desk.message_found = problems
-    expected = session_start.messages_report(ntpath.join(desk.workspace, named), problems, None).told[0]
+    expected = picks.first(session_start.messages_report(ntpath.join(desk.workspace, named), problems, None).told)
     assert expected in desk.gather()[protocol.SYSTEM_MESSAGE]
 
 
 def test_must_open_a_broken_override_report_with_the_operator_action_marker() -> None:
     path, problem = folder(word()), generated.text()
     report = session_start.messages_report(path, [problem], None)
-    assert report.context[0].startswith(session_start.OPERATOR_ACTION)
+    assert picks.first(report.context).startswith(session_start.OPERATOR_ACTION)
 
 
 def test_control_an_override_with_no_problem_reports_nothing() -> None:
@@ -252,7 +253,7 @@ def test_must_report_an_override_check_that_raised() -> None:
     desk.environ[env_names.HARNESS_MESSAGES] = named
     desk.message_raises = LookupError(text)
     error = LookupError.__name__ + session_start.ERROR_JOIN + text
-    expected = session_start.messages_report(ntpath.join(desk.workspace, named), None, error).context[0]
+    expected = picks.first(session_start.messages_report(ntpath.join(desk.workspace, named), None, error).context)
     assert expected in desk.context()
 
 
@@ -271,12 +272,12 @@ def test_must_hand_the_sync_no_holder_when_no_gate_holds_the_slot() -> None:
 
 def test_must_report_the_machine_type_the_environment_names() -> None:
     desk = Desk()
-    assert session_start.machine_report(desk.machine).context[0] in desk.context()
+    assert picks.first(session_start.machine_report(desk.machine).context) in desk.context()
 
 
 def test_must_sync_the_checkout_through_its_git_under_the_gate_holder() -> None:
     desk = Desk()
-    reported = session_start.sync_report(desk.result, desk.checkout).context[0] in desk.context()
+    reported = picks.first(session_start.sync_report(desk.result, desk.checkout).context) in desk.context()
     assert (desk.gits, desk.synced, reported) == ([desk.checkout], [(desk.repo, desk.holder)], True)
 
 
@@ -284,12 +285,12 @@ def test_must_report_a_sync_that_raised_as_not_checked() -> None:
     desk, text = Desk(), word()
     desk.sync_raises = LookupError(text)
     error = LookupError.__name__ + session_start.ERROR_JOIN + text
-    assert session_start.sync_failure_report(desk.checkout, error).context[0] in desk.context()
+    assert picks.first(session_start.sync_failure_report(desk.checkout, error).context) in desk.context()
 
 
 def test_must_report_the_board_the_environment_names() -> None:
     desk = Desk()
-    assert session_start.board_report(desk.board).context[0] in desk.context()
+    assert picks.first(session_start.board_report(desk.board).context) in desk.context()
 
 
 def test_must_read_the_rules_card_and_the_skill_from_their_paths() -> None:
@@ -301,7 +302,7 @@ def test_must_read_the_rules_card_and_the_skill_from_their_paths() -> None:
 def test_must_tell_the_operator_a_rules_card_that_did_not_load() -> None:
     desk = Desk()
     del desk.texts[desk.rules]
-    missing = session_start.rules_card_report(None, session_start.RULES_CARD_LABEL).told[0]
+    missing = picks.first(session_start.rules_card_report(None, session_start.RULES_CARD_LABEL).told)
     assert missing in desk.gather()[protocol.SYSTEM_MESSAGE]
 
 
@@ -326,27 +327,29 @@ def test_must_report_a_link_that_could_not_be_made() -> None:
     desk.sources = [SkillSource(word(), folder(word()), True)]
     desk.link_error = word()
     context = desk.context()
-    failed = session_start.skill_link_report(session_start.Report(), [(desk.applied[0], desk.link_error)])
-    assert failed.context[0] in context
+    failed = session_start.skill_link_report(session_start.Report(), [(picks.first(desk.applied), desk.link_error)])
+    assert picks.first(failed.context) in context
 
 
 def test_must_report_skills_unchecked_when_listing_them_failed() -> None:
     desk, text = Desk(), word()
     desk.sources_raise = OSError(text)
-    assert session_start.skills_unchecked_report(text).context[0] in desk.context()
+    assert picks.first(session_start.skills_unchecked_report(text).context) in desk.context()
 
 
 def test_must_ask_the_legacy_folder_for_its_skills() -> None:
     desk = Desk()
     desk.legacy_names = [word()]
-    reported = session_start.legacy_skill_report(desk.legacy_names).context[0] in desk.context()
+    reported = picks.first(session_start.legacy_skill_report(desk.legacy_names).context) in desk.context()
     assert (desk.legacy_asked, reported) == ([desk.legacy], True)
 
 
 def test_must_protect_the_temp_root_the_environment_names() -> None:
     desk, root = Desk(), folder(word())
     desk.environ[env_names.CLAUDE_CODE_TMPDIR] = root
-    line = session_start.temp_root_report(root, session_start.SECURED, None, desk.scratch, desk.account).context[0]
+    line = picks.first(
+        session_start.temp_root_report(root, session_start.SECURED, None, desk.scratch, desk.account).context
+    )
     assert (line in desk.context(), desk.protected_paths) == (True, [root])
 
 
@@ -354,13 +357,13 @@ def test_must_report_a_temp_root_that_could_not_be_protected() -> None:
     desk, root, text = Desk(), folder(word()), word()
     desk.environ[env_names.CLAUDE_CODE_TMPDIR] = root
     desk.protect_raises = OSError(text)
-    line = session_start.temp_root_report(root, None, text, desk.scratch, desk.account).context[0]
+    line = picks.first(session_start.temp_root_report(root, None, text, desk.scratch, desk.account).context)
     assert line in desk.context()
 
 
 def test_control_no_temp_root_protects_nothing_and_names_the_account_folders() -> None:
     desk = Desk()
-    line = session_start.temp_root_report(None, None, None, desk.scratch, desk.account).context[0]
+    line = picks.first(session_start.temp_root_report(None, None, None, desk.scratch, desk.account).context)
     assert (line in desk.context(), desk.protected_paths) == (True, [])
 
 
@@ -415,7 +418,7 @@ def test_must_restore_the_answers_after_a_compaction() -> None:
     desk, path = Desk(), folder(word())
     payload = {protocol.SOURCE: session_start.COMPACT, protocol.TRANSCRIPT_PATH: path}
     restored = narrowed(desk.digest, str) in narrowed(desk.context(payload), str)
-    assert (desk.digested, restored, desk.spans.names[-1]) == ([path], True, session_start.SPAN_ANSWERED_DIGEST)
+    assert (desk.digested, restored, picks.last(desk.spans.names)) == ([path], True, session_start.SPAN_ANSWERED_DIGEST)
 
 
 def test_control_a_startup_reads_no_answers() -> None:
@@ -435,7 +438,9 @@ def test_must_warn_answers_that_could_not_be_read() -> None:
     desk.digest_raises = LookupError(text)
     payload = {protocol.SOURCE: session_start.COMPACT, protocol.TRANSCRIPT_PATH: folder(word())}
     error = LookupError.__name__ + session_start.ERROR_JOIN + text
-    assert session_start.answered_report(session_start.COMPACT, None, error).context[0] in desk.context(payload)
+    assert picks.first(session_start.answered_report(session_start.COMPACT, None, error).context) in desk.context(
+        payload
+    )
 
 
 def test_must_tell_the_operator_a_session_started_in_the_checkout() -> None:
@@ -467,13 +472,13 @@ def test_must_answer_payload_text_with_the_json_output_and_its_source() -> None:
 
 def test_must_read_a_payload_that_is_no_mapping_as_empty() -> None:
     desk = Desk()
-    read = session_start.respond(json.dumps([word()]), desk.spans, desk.start())[1]
+    read = picks.second(session_start.respond(json.dumps([word()]), desk.spans, desk.start()))
     assert read == session_start.UNKNOWN_SOURCE
 
 
 def test_must_read_text_that_is_no_json_as_empty() -> None:
     desk = Desk()
-    assert session_start.respond(word(), desk.spans, desk.start())[1] == session_start.UNKNOWN_SOURCE
+    assert picks.second(session_start.respond(word(), desk.spans, desk.start())) == session_start.UNKNOWN_SOURCE
 
 
 def test_must_name_an_error_by_its_type_and_its_text() -> None:

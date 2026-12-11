@@ -3,13 +3,13 @@ import os
 from typing import Any
 
 from harness.hooks import count_stop_questions as counter
-from harness.shared import claude_code_protocol, claude_temp, text_lines
+from harness.shared import claude_code_protocol, claude_temp, exit_codes, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 from tests.words import drive
 
 NOT_JSON = "{"
-ONCE = 1
 
 
 def drive_folder() -> str:
@@ -59,42 +59,41 @@ def test_must_drop_tool_results_assistant_records_and_injected_text() -> None:
             [
                 {
                     claude_code_protocol.TYPE: claude_code_protocol.TOOL_RESULT,
-                    claude_code_protocol.CONTENT: counter.ASKED_WHY_PHRASES[0],
+                    claude_code_protocol.CONTENT: picks.first(counter.ASKED_WHY_PHRASES),
                 }
             ]
         ),
         {
             claude_code_protocol.TYPE: claude_code_protocol.ASSISTANT,
-            claude_code_protocol.MESSAGE: {claude_code_protocol.CONTENT: counter.ASKED_WHY_PHRASES[0]},
+            claude_code_protocol.MESSAGE: {claude_code_protocol.CONTENT: picks.first(counter.ASKED_WHY_PHRASES)},
         },
-        *(user(marker + counter.ASKED_WHY_PHRASES[0]) for marker in counter.INJECTED_MARKERS),
+        *(user(marker + picks.first(counter.ASKED_WHY_PHRASES)) for marker in counter.INJECTED_MARKERS),
     )
     assert counter.user_texts(path, files) == []
 
 
 def test_must_count_each_distinct_matching_message_once() -> None:
     files, folder = FakeFiles(), drive_folder()
-    transcript(
-        files, folder, user(counter.ASKED_WHY_PHRASES[0]), user(counter.ASKED_WHY_PHRASES[0]), user(generated.text())
-    )
+    asked = picks.first(counter.ASKED_WHY_PHRASES)
+    scanned = [transcript(files, folder, user(asked), user(asked), user(generated.text()))]
     code, report = counter.run([folder, counter.SUMMARY], drive_folder(), files)
-    assert code == 0
-    assert counter.TOTAL_LINE.format(label=counter.ASKED_WHY, count=ONCE) in report.splitlines()
-    assert counter.TRANSCRIPTS_SCANNED_LINE.format(ONCE) in report.splitlines()
+    assert code == exit_codes.SUCCEEDED
+    assert counter.TOTAL_LINE.format(label=counter.ASKED_WHY, count=len({asked})) in report.splitlines()
+    assert counter.TRANSCRIPTS_SCANNED_LINE.format(len(scanned)) in report.splitlines()
 
 
 def test_must_print_each_match_verbatim_without_summary() -> None:
     files, folder = FakeFiles(), drive_folder()
-    transcript(files, folder, user(counter.KEEP_GOING_PHRASES[0]))
+    transcript(files, folder, user(picks.first(counter.KEEP_GOING_PHRASES)))
     _, report = counter.run([folder], drive_folder(), files)
-    assert counter.KEEP_GOING_PHRASES[0] in report
+    assert picks.first(counter.KEEP_GOING_PHRASES) in report
 
 
 def test_control_a_summary_prints_no_match() -> None:
     files, folder = FakeFiles(), drive_folder()
-    transcript(files, folder, user(counter.KEEP_GOING_PHRASES[0]))
+    transcript(files, folder, user(picks.first(counter.KEEP_GOING_PHRASES)))
     _, report = counter.run([folder, counter.SUMMARY], drive_folder(), files)
-    assert counter.KEEP_GOING_PHRASES[0] not in report
+    assert picks.first(counter.KEEP_GOING_PHRASES) not in report
 
 
 def test_must_report_a_missing_transcript_folder_and_fail() -> None:
@@ -104,9 +103,9 @@ def test_must_report_a_missing_transcript_folder_and_fail() -> None:
 
 def test_must_read_the_default_folder_when_none_is_named() -> None:
     files, folder = FakeFiles(), drive_folder()
-    transcript(files, folder, user(counter.ASKED_WHY_PHRASES[0]))
+    scanned = [transcript(files, folder, user(picks.first(counter.ASKED_WHY_PHRASES)))]
     _, report = counter.run([counter.SUMMARY], folder, files)
-    assert counter.TRANSCRIPTS_SCANNED_LINE.format(ONCE) in report.splitlines()
+    assert counter.TRANSCRIPTS_SCANNED_LINE.format(len(scanned)) in report.splitlines()
 
 
 def test_must_list_transcripts_oldest_first_and_only_transcripts() -> None:

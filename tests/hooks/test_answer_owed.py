@@ -11,9 +11,10 @@ from harness.hooks import operator_words, stop_tokens
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import messages, plain_words, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, RefusingFolders
 
-DRIVE = generated.uppercase_token(1) + ":" + os.sep
+DRIVE = generated.upper_letter() + ":" + os.sep
 ROOT = os.path.join(DRIVE, generated.lowercase_token())
 DIRECTIVE = generated.lowercase_token()
 ANSWER = generated.lowercase_token(owed_module.SAID_WIDTH)
@@ -21,14 +22,14 @@ ANSWER = generated.lowercase_token(owed_module.SAID_WIDTH)
 
 class Judge:
     def __init__(self) -> None:
-        self.loads = 0
+        self.loads: list[owed_module.WorkJudge] = []
 
     def __call__(self) -> owed_module.WorkJudge:
-        self.loads += 1
+        self.loads.append((self.directs, frozenset({DIRECTIVE})))
         return self.directs, frozenset({DIRECTIVE})
 
     def directs(self, sentence: str) -> bool:
-        return sentence.split()[0] == DIRECTIVE if sentence.split() else False
+        return picks.first(sentence.split()) == DIRECTIVE if sentence.split() else False
 
 
 class Bench:
@@ -55,7 +56,7 @@ class Bench:
         groups: owed_module.Groups,
     ) -> owed_module.State:
         self.folds.append((kind, groups))
-        state, offset = initial(), 0
+        state, offset = initial(), text_lines.FILE_START
         for raw in self.files.read_bytes(path).splitlines(keepends=True):
             state = step(state, raw, offset)
             offset += len(raw)
@@ -126,7 +127,7 @@ def call(call_id: str) -> dict[str, Any]:
 
 
 def signed(label: str) -> str:
-    head = generated.lowercase_token(1 + 1).encode() + bytes([owed_module.SIGNATURE_LABEL_TAG, len(label)])
+    head = generated.lowercase_token(generated.count()).encode() + bytes([owed_module.SIGNATURE_LABEL_TAG, len(label)])
     return base64.b64encode(head + label.encode() + generated.lowercase_token().encode()).decode()
 
 
@@ -233,7 +234,7 @@ def test_control_no_words_ask_nothing() -> None:
 def test_control_words_that_ask_nothing_never_load_the_judge() -> None:
     judge = Judge()
     owed_module.operator_asks(generated.text(), judge)
-    assert judge.loads == 0
+    assert judge.loads == []
 
 
 def test_must_read_a_stop_with_no_token_after_an_ask_as_its_answer() -> None:
@@ -373,9 +374,11 @@ def test_must_reread_the_transcript_the_set_times_before_letting_through_a_call_
     bench = Bench()
     bench.write(typed(directive()), queued(directive()))
     bench.judged(generated.lowercase_token())
+    judging_read, rereads = [bench.transcript], range(owed_module.CALL_REREADS)
+    _, *paused = rereads
     assert (len(bench.folds), bench.pauses) == (
-        1 + owed_module.CALL_REREADS,
-        [owed_module.CALL_REREAD_SECONDS] * (owed_module.CALL_REREADS - 1),
+        len([*judging_read, *rereads]),
+        [owed_module.CALL_REREAD_SECONDS for _ in paused],
     )
 
 
@@ -472,9 +475,10 @@ def test_control_a_signature_with_no_tag_names_no_kind() -> None:
 
 def test_must_keep_only_the_newest_calls() -> None:
     oldest, kept, newest = generated.lowercase_token(), generated.lowercase_token(), generated.lowercase_token()
-    state = {**owed_module.initial(), owed_module.CALLS: [oldest, *[kept] * (owed_module.RECENT_CALLS - 1)]}
+    _, *kept_calls = [kept] * owed_module.RECENT_CALLS
+    state = {**owed_module.initial(), owed_module.CALLS: [oldest, *kept_calls]}
     folded = owed_module.fold_block(state, call(newest))
-    assert folded[owed_module.CALLS] == [*[kept] * (owed_module.RECENT_CALLS - 1), newest]
+    assert folded[owed_module.CALLS] == [*kept_calls, newest]
 
 
 def test_control_a_block_that_is_no_mapping_folds_nothing() -> None:
@@ -484,4 +488,4 @@ def test_control_a_block_that_is_no_mapping_folds_nothing() -> None:
 
 def test_control_a_line_that_is_no_json_folds_nothing() -> None:
     state = owed_module.initial()
-    assert owed_module.fold_ask(state, generated.text().encode(), 0, Judge()) == state
+    assert owed_module.fold_ask(state, generated.text().encode(), text_lines.FILE_START, Judge()) == state

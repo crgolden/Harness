@@ -4,8 +4,9 @@ from typing import Any
 import pytest
 
 from harness.hooks import commit_blocks as blocks
-from harness.shared import plain_words, text_lines
+from harness.shared import git_args, plain_words, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.words import SPACE, line, word
 
 
@@ -31,7 +32,7 @@ def message(subject: str, *lines: str) -> str:
     )
 
 
-def labeled(*paths: str, files_label: str = (blocks.FILES_LABELS)[0]) -> str:
+def labeled(*paths: str, files_label: str = picks.first(blocks.FILES_LABELS)) -> str:
     label = files_label + blocks.LABEL_MARK
     return line(label, (blocks.LIST_COMMA + SPACE).join(paths))
 
@@ -54,7 +55,7 @@ def missing_of(text: str, session: Any, dirty: Any, **options: Any) -> list[str]
 
 
 def porcelain_line(path: str) -> str:
-    return generated.uppercase_token(blocks.PATH_START - 1) + SPACE + path
+    return generated.uppercase_token(git_args.STATUS_PATH_START - len(SPACE)) + SPACE + path
 
 
 def test_must_owe_a_dirty_written_file_no_block_names() -> None:
@@ -103,7 +104,7 @@ def test_control_a_repo_git_did_not_answer_for_is_never_judged() -> None:
 
 def test_control_another_writers_dirty_file_is_not_owed() -> None:
     repo = generated.repo_name()
-    assert blocks.judge_commit_blocks(generated.text(), {repo: {file()}}, {repo: [file()]})[0] == {}
+    assert picks.first(blocks.judge_commit_blocks(generated.text(), {repo: {file()}}, {repo: [file()]})) == {}
 
 
 def test_must_owe_the_whole_tree_of_a_repo_remembered_without_paths() -> None:
@@ -133,20 +134,26 @@ def test_control_a_block_for_each_dirty_repo_misses_none() -> None:
 
 def test_control_a_landed_file_is_not_owed() -> None:
     repo, path = generated.repo_name(), file()
-    assert blocks.judge_commit_blocks(generated.text(), {repo: {path}}, {repo: [path]}, {repo: {path}})[0] == {}
+    assert (
+        picks.first(blocks.judge_commit_blocks(generated.text(), {repo: {path}}, {repo: [path]}, {repo: {path}})) == {}
+    )
 
 
 def test_must_still_owe_the_neighbour_of_a_landed_file() -> None:
     repo, landed, open_file = generated.repo_name(), file(), file()
     session: dict[str, set[str] | None] = {repo: {landed, open_file}}
-    owed = blocks.judge_commit_blocks(generated.text(), session, {repo: [landed, open_file]}, {repo: {landed}})[0]
+    owed = picks.first(
+        blocks.judge_commit_blocks(generated.text(), session, {repo: [landed, open_file]}, {repo: {landed}})
+    )
     assert owed == {repo: [open_file]}
 
 
 def test_must_call_stale_a_block_listing_a_written_file_clean_now() -> None:
     repo, committed, open_file = generated.repo_name(), nested(), nested()
     session: dict[str, set[str] | None] = {repo: {committed, open_file}}
-    assert blocks.judge_commit_blocks(listing(committed), session, {repo: [open_file]})[1] == {repo: [committed]}
+    assert picks.second(blocks.judge_commit_blocks(listing(committed), session, {repo: [open_file]})) == {
+        repo: [committed]
+    }
 
 
 def test_control_a_block_naming_only_the_still_dirty_file_is_not_stale() -> None:
@@ -165,7 +172,7 @@ def test_must_miss_and_not_call_stale_a_dropped_block_for_the_still_dirty_file()
 
 def test_must_call_stale_a_block_for_a_repo_clean_now() -> None:
     repo, path = generated.repo_name(), file()
-    assert blocks.judge_commit_blocks(listing(path), {repo: {path}}, {repo: []})[1] == {repo: [path]}
+    assert picks.second(blocks.judge_commit_blocks(listing(path), {repo: {path}}, {repo: []})) == {repo: [path]}
 
 
 def test_must_cover_neither_repo_with_a_bare_name_both_hold() -> None:

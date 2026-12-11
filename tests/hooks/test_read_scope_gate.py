@@ -6,6 +6,7 @@ from harness.hooks import user_settings
 from harness.shared import claude_code_protocol, claude_temp, env_names, messages, session_home, workspace_names
 from harness.shared.adapter_set import Adapters
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, fake_adapters
 from tests.words import drive
 
@@ -108,21 +109,23 @@ def test_must_block_the_8_3_spelling_of_another_programs_file() -> None:
     short = os.path.join(os.path.dirname(place.home), generated.uppercase_token())
     place.files.folders.add(short)
     place.files.long_names[short] = place.temp
-    assert place.read(os.path.join(short, token(), token() + LOG))[0] == gate.DENY
+    assert picks.first(place.read(os.path.join(short, token(), token() + LOG))) == gate.DENY
 
 
 def test_must_block_another_programs_file_spelled_with_forward_slashes() -> None:
     place = Place()
-    assert place.read(place.foreign().replace(BACK, FORWARD))[0] == gate.DENY
+    assert picks.first(place.read(place.foreign().replace(BACK, FORWARD))) == gate.DENY
 
 
 def test_must_block_a_grep_of_another_programs_folder() -> None:
     place = Place()
     assert (
-        place.judge(
-            claude_code_protocol.GREP,
-            {claude_code_protocol.PATTERN: token(), gate.PATH: os.path.dirname(place.foreign())},
-        )[0]
+        picks.first(
+            place.judge(
+                claude_code_protocol.GREP,
+                {claude_code_protocol.PATTERN: token(), gate.PATH: os.path.dirname(place.foreign())},
+            )
+        )
         == gate.DENY
     )
 
@@ -130,7 +133,9 @@ def test_must_block_a_grep_of_another_programs_folder() -> None:
 def test_must_block_a_glob_under_the_temp_folder() -> None:
     place = Place()
     assert (
-        place.judge(claude_code_protocol.GLOB, {claude_code_protocol.PATTERN: ANY_LOG, gate.PATH: place.temp})[0]
+        picks.first(
+            place.judge(claude_code_protocol.GLOB, {claude_code_protocol.PATTERN: ANY_LOG, gate.PATH: place.temp})
+        )
         == gate.DENY
     )
 
@@ -138,7 +143,9 @@ def test_must_block_a_glob_under_the_temp_folder() -> None:
 def test_must_block_a_grep_of_the_temp_folder_itself() -> None:
     place = Place()
     assert (
-        place.judge(claude_code_protocol.GREP, {claude_code_protocol.PATTERN: token(), gate.PATH: place.temp})[0]
+        picks.first(
+            place.judge(claude_code_protocol.GREP, {claude_code_protocol.PATTERN: token(), gate.PATH: place.temp})
+        )
         == gate.DENY
     )
 
@@ -146,46 +153,50 @@ def test_must_block_a_grep_of_the_temp_folder_itself() -> None:
 def test_must_block_an_absolute_glob_pattern_into_the_temp_folder() -> None:
     place = Place()
     pattern = os.path.join(place.temp, token()).replace(BACK, FORWARD) + FORWARD + ANY_LOG
-    assert place.judge(claude_code_protocol.GLOB, {claude_code_protocol.PATTERN: pattern})[0] == gate.DENY
+    assert picks.first(place.judge(claude_code_protocol.GLOB, {claude_code_protocol.PATTERN: pattern})) == gate.DENY
 
 
 def test_must_block_a_glob_climbing_out_of_the_workspace_into_the_temp_folder() -> None:
     place = Place()
     climb = os.path.relpath(place.temp, place.workspace).replace(BACK, FORWARD) + FORWARD + ANY_LOG
     assert (
-        place.judge(claude_code_protocol.GLOB, {claude_code_protocol.PATTERN: climb, gate.PATH: place.workspace})[0]
+        picks.first(
+            place.judge(claude_code_protocol.GLOB, {claude_code_protocol.PATTERN: climb, gate.PATH: place.workspace})
+        )
         == gate.DENY
     )
 
 
 def test_must_block_the_profiles_own_temp_above_the_session_temp() -> None:
     place = Place()
-    assert place.read(os.path.join(place.profile_temp, token() + LOG))[0] == gate.DENY
+    assert picks.first(place.read(os.path.join(place.profile_temp, token() + LOG))) == gate.DENY
 
 
 def test_must_block_a_folder_that_only_starts_like_claude() -> None:
     place = Place()
     assert (
-        place.read(os.path.join(place.temp, claude_temp.CLAUDE + token(), token() + session_home.JSON_SUFFIX))[0]
+        picks.first(
+            place.read(os.path.join(place.temp, claude_temp.CLAUDE + token(), token() + session_home.JSON_SUFFIX))
+        )
         == gate.DENY
     )
 
 
 def test_must_block_a_climb_out_of_the_scratch_root() -> None:
     place = Place()
-    assert place.read(os.path.join(place.scratch, os.pardir, token(), token() + LOG))[0] == gate.DENY
+    assert picks.first(place.read(os.path.join(place.scratch, os.pardir, token(), token() + LOG))) == gate.DENY
 
 
 def test_must_block_a_claude_folder_no_allow_rule_reaches() -> None:
     place = Place()
     path = os.path.join(place.profile_temp, token(), claude_temp.CLAUDE, token() + session_home.JSON_SUFFIX)
-    assert place.read(path)[0] == gate.DENY
+    assert picks.first(place.read(path)) == gate.DENY
 
 
 def test_control_a_session_reads_its_own_scratchpad() -> None:
     place = Place()
     assert (
-        place.read(os.path.join(place.own_session(), generated.file_name(workspace_names.PYTHON_SUFFIX)))[0]
+        picks.first(place.read(os.path.join(place.own_session(), generated.file_name(workspace_names.PYTHON_SUFFIX))))
         == gate.DEFER
     )
 
@@ -193,13 +204,15 @@ def test_control_a_session_reads_its_own_scratchpad() -> None:
 def test_control_its_own_scratchpad_through_forward_slashes_is_read() -> None:
     place = Place()
     path = os.path.join(place.own_session(), generated.file_name(workspace_names.PYTHON_SUFFIX)).replace(BACK, FORWARD)
-    assert place.read(path)[0] == gate.DEFER
+    assert picks.first(place.read(path)) == gate.DEFER
 
 
 def test_control_a_grep_of_the_whole_scratch_root_is_read() -> None:
     place = Place()
     assert (
-        place.judge(claude_code_protocol.GREP, {claude_code_protocol.PATTERN: token(), gate.PATH: place.scratch})[0]
+        picks.first(
+            place.judge(claude_code_protocol.GREP, {claude_code_protocol.PATTERN: token(), gate.PATH: place.scratch})
+        )
         == gate.DEFER
     )
 
@@ -208,7 +221,7 @@ def test_control_a_glob_over_every_sessions_folders_is_read() -> None:
     place = Place()
     folder = os.path.join(place.scratch, token())
     assert (
-        place.judge(claude_code_protocol.GLOB, {claude_code_protocol.PATTERN: ANY_LOG, gate.PATH: folder})[0]
+        picks.first(place.judge(claude_code_protocol.GLOB, {claude_code_protocol.PATTERN: ANY_LOG, gate.PATH: folder}))
         == gate.DEFER
     )
 
@@ -216,7 +229,9 @@ def test_control_a_glob_over_every_sessions_folders_is_read() -> None:
 def test_control_a_relative_glob_in_the_workspace_is_read() -> None:
     place = Place()
     assert (
-        place.judge(claude_code_protocol.GLOB, {claude_code_protocol.PATTERN: ANY_LOG, gate.PATH: place.workspace})[0]
+        picks.first(
+            place.judge(claude_code_protocol.GLOB, {claude_code_protocol.PATTERN: ANY_LOG, gate.PATH: place.workspace})
+        )
         == gate.DEFER
     )
 
@@ -224,21 +239,26 @@ def test_control_a_relative_glob_in_the_workspace_is_read() -> None:
 def test_control_a_grep_of_the_workspace_is_read() -> None:
     place = Place()
     assert (
-        place.judge(claude_code_protocol.GREP, {claude_code_protocol.PATTERN: token(), gate.PATH: place.workspace})[0]
+        picks.first(
+            place.judge(claude_code_protocol.GREP, {claude_code_protocol.PATTERN: token(), gate.PATH: place.workspace})
+        )
         == gate.DEFER
     )
 
 
 def test_control_a_sibling_named_like_the_temp_folder_is_read() -> None:
     place = Place()
-    assert place.read(os.path.join(place.local, claude_temp.TEMP_FOLDER + token(), token() + LOG))[0] == gate.DEFER
+    assert (
+        picks.first(place.read(os.path.join(place.local, claude_temp.TEMP_FOLDER + token(), token() + LOG)))
+        == gate.DEFER
+    )
 
 
 def test_control_a_temp_file_a_read_rule_in_the_user_settings_reaches_is_read() -> None:
     place = Place()
     folder = os.path.join(place.profile_temp, claude_temp.CLAUDE)
     place.allow(place.rule_for(folder))
-    assert place.read(os.path.join(folder, token(), token() + session_home.JSON_SUFFIX))[0] == gate.DEFER
+    assert picks.first(place.read(os.path.join(folder, token(), token() + session_home.JSON_SUFFIX))) == gate.DEFER
 
 
 def test_must_block_a_temp_file_a_read_rule_for_another_folder_does_not_reach() -> None:
@@ -267,36 +287,40 @@ def test_control_a_rule_reaching_every_numbered_session_claude_folder_reads_one(
 
 def test_control_a_unc_host_link_resolution_cannot_reach_is_judged_as_given() -> None:
     place = Place(UnreachableHost())
-    assert place.read(UNC + BACK.join((token(), token(), token() + session_home.JSON_SUFFIX)))[0] == gate.DEFER
+    assert (
+        picks.first(place.read(UNC + BACK.join((token(), token(), token() + session_home.JSON_SUFFIX)))) == gate.DEFER
+    )
 
 
 def test_control_a_path_no_spelling_can_be_made_of_defers() -> None:
     place = Place(Unspellable())
-    assert place.read(place.foreign())[0] == gate.DEFER
+    assert picks.first(place.read(place.foreign())) == gate.DEFER
 
 
 def test_control_a_tool_that_reads_no_file_defers() -> None:
     place = Place()
-    assert place.judge(claude_code_protocol.POWERSHELL, {claude_code_protocol.FILE_PATH: place.foreign()})[0] == (
-        gate.DEFER
-    )
+    assert picks.first(
+        place.judge(claude_code_protocol.POWERSHELL, {claude_code_protocol.FILE_PATH: place.foreign()})
+    ) == (gate.DEFER)
 
 
 def test_control_a_tool_input_that_is_not_an_object_defers() -> None:
     place = Place()
-    assert place.judge(claude_code_protocol.READ, [place.foreign()])[0] == gate.DEFER
+    assert picks.first(place.judge(claude_code_protocol.READ, [place.foreign()])) == gate.DEFER
 
 
 def test_control_a_read_with_no_input_defers() -> None:
-    assert Place().judge(claude_code_protocol.READ, None)[0] == gate.DEFER
+    assert picks.first(Place().judge(claude_code_protocol.READ, None)) == gate.DEFER
 
 
 def test_must_block_a_glob_with_no_path_reaching_into_the_temp_folder_from_its_cwd() -> None:
     place = Place()
     assert (
-        place.judge(claude_code_protocol.GLOB, {claude_code_protocol.PATTERN: token() + FORWARD + ANY_LOG}, place.temp)[
-            0
-        ]
+        picks.first(
+            place.judge(
+                claude_code_protocol.GLOB, {claude_code_protocol.PATTERN: token() + FORWARD + ANY_LOG}, place.temp
+            )
+        )
         == gate.DENY
     )
 
@@ -305,7 +329,7 @@ def test_must_block_a_glob_with_no_path_and_no_cwd_run_in_the_temp_folder() -> N
     place = Place()
     place.files.working = place.temp
     assert (
-        place.judge(claude_code_protocol.GLOB, {claude_code_protocol.PATTERN: token() + FORWARD + ANY_LOG})[0]
+        picks.first(place.judge(claude_code_protocol.GLOB, {claude_code_protocol.PATTERN: token() + FORWARD + ANY_LOG}))
         == gate.DENY
     )
 
@@ -313,15 +337,19 @@ def test_must_block_a_glob_with_no_path_and_no_cwd_run_in_the_temp_folder() -> N
 def test_control_a_glob_with_no_path_inside_the_scratch_root_defers() -> None:
     place = Place()
     assert (
-        place.judge(
-            claude_code_protocol.GLOB, {claude_code_protocol.PATTERN: token() + FORWARD + ANY_LOG}, place.own_session()
-        )[0]
+        picks.first(
+            place.judge(
+                claude_code_protocol.GLOB,
+                {claude_code_protocol.PATTERN: token() + FORWARD + ANY_LOG},
+                place.own_session(),
+            )
+        )
         == gate.DEFER
     )
 
 
 def test_control_a_glob_with_no_path_and_no_cwd_in_the_workspace_defers() -> None:
-    assert Place().judge(claude_code_protocol.GLOB, {claude_code_protocol.PATTERN: ANY_LOG})[0] == gate.DEFER
+    assert picks.first(Place().judge(claude_code_protocol.GLOB, {claude_code_protocol.PATTERN: ANY_LOG})) == gate.DEFER
 
 
 def test_must_read_a_pattern_with_no_wildcard_as_its_own_base() -> None:

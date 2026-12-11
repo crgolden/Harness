@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from harness.ports import ReportedGit
-from harness.shared import allowed_paths, plain_words, run_output, text_lines, utc_marks
+from harness.shared import allowed_paths, exit_codes, plain_words, run_output, text_lines, utc_marks
 
 REPO_ARGUMENT = "repo"
 PATHS_ARGUMENT = "paths"
@@ -181,24 +181,24 @@ def run(options: Options, files: EditFiles, git: ReportedGit) -> tuple[int, list
     diff = git.git(options.repo, *diff_command(options.paths, options.staged))
     printed = run_output.succeeded_output(diff)
     if printed is None:
-        return 1, [GIT_DIFF_FAILED.format(error=run_output.stripped_error(diff))]
+        return exit_codes.FAILED, [GIT_DIFF_FAILED.format(error=run_output.stripped_error(diff))]
     added = added_lines(printed)
     for rel in untracked:
         try:
             full = allowed_paths.confined_in(os.path.join(options.repo, rel), [options.repo], files)
             added += files.read_text(full, errors=text_lines.REPLACE).splitlines()
         except (OSError, ValueError) as error:
-            return 1, [CANNOT_READ.format(rel=rel, error=error)]
+            return exit_codes.FAILED, [CANNOT_READ.format(rel=rel, error=error)]
     lines = [UNTRACKED.format(files=NAME_SEPARATOR.join(untracked))] if untracked else []
     lines.append(ADDED_COUNT.format(count=len(added)))
     if not added:
-        return 0, [*lines, PROVES_NOTHING]
+        return exit_codes.SUCCEEDED, [*lines, PROVES_NOTHING]
     hits = [(label, line.strip()) for line in added if (label := scan(line)) is not None]
     if hits:
         lines.append(HITS.format(count=len(hits)))
         lines += [HIT.format(label=label, line=line[:HIT_WIDTH]) for label, line in hits]
-        return 1, [*lines, *REWRITE]
-    return 0, [*lines, *CLEAN]
+        return exit_codes.FAILED, [*lines, *REWRITE]
+    return exit_codes.SUCCEEDED, [*lines, *CLEAN]
 
 
 def parser() -> argparse.ArgumentParser:

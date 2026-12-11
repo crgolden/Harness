@@ -8,16 +8,20 @@ from harness.testing import generated
 from tests.fakes import FakeFiles
 
 CLOUD_TAGS = (find_links.CLOUD_TAG_FIRST, find_links.CLOUD_TAG_LAST)
-OTHER_TAGS = (find_links.CLOUD_TAG_LAST + 1, stat.IO_REPARSE_TAG_MOUNT_POINT - 1)
 
 
 def reparse_buffer(tag: int, header: int, target: str) -> bytes:
-    name = target.encode(find_links.NAME_ENCODING)
+    lead, name = generated.lowercase_token().encode(find_links.NAME_ENCODING), target.encode(find_links.NAME_ENCODING)
     buffer = bytearray(header)
-    struct.pack_into(find_links.TAG_FORMAT, buffer, 0, tag)
-    struct.pack_into(find_links.LENGTH_FORMAT, buffer, find_links.LENGTH_AT, len(name))
-    struct.pack_into(find_links.NAME_SPAN_FORMAT, buffer, find_links.NAME_SPAN_AT, 0, len(name))
-    return bytes(buffer) + name
+    struct.pack_into(find_links.TAG_FORMAT, buffer, find_links.TAG_AT, tag)
+    struct.pack_into(find_links.LENGTH_FORMAT, buffer, find_links.LENGTH_AT, len(lead) + len(name))
+    struct.pack_into(find_links.NAME_SPAN_FORMAT, buffer, find_links.NAME_SPAN_AT, len(lead), len(name))
+    return bytes(buffer) + lead + name
+
+
+def other_tag() -> int:
+    gap = stat.IO_REPARSE_TAG_MOUNT_POINT - find_links.CLOUD_TAG_LAST
+    return find_links.CLOUD_TAG_LAST + generated.positive_below(gap)
 
 
 def tree() -> str:
@@ -46,14 +50,14 @@ NAME_END = "\0"
 def mount_point_buffer(target: str) -> bytes:
     encoding = find_links.NAME_ENCODING
     substitute, printed = (NT_PREFIX + target).encode(encoding), target.encode(encoding)
-    end = NAME_END.encode(encoding)
-    names = substitute + end + printed + end
-    substitute_span = struct.pack(find_links.NAME_SPAN_FORMAT, 0, len(substitute))
-    printed_span = struct.pack(find_links.NAME_SPAN_FORMAT, len(substitute) + len(end), len(printed))
+    end, lead = NAME_END.encode(encoding), generated.lowercase_token().encode(encoding)
+    names = lead + substitute + end + printed + end
+    substitute_span = struct.pack(find_links.NAME_SPAN_FORMAT, len(lead), len(substitute))
+    printed_span = struct.pack(find_links.NAME_SPAN_FORMAT, len(lead) + len(substitute) + len(end), len(printed))
     fields = substitute_span + printed_span
     tag = struct.pack(find_links.TAG_FORMAT, stat.IO_REPARSE_TAG_MOUNT_POINT)
     length = struct.pack(find_links.LENGTH_FORMAT, len(fields) + len(names))
-    reserved = struct.pack(find_links.LENGTH_FORMAT, 0)
+    reserved = struct.pack(find_links.LENGTH_FORMAT, generated.natural_below(len(names)))
     return tag + length + reserved + fields + names
 
 
@@ -63,7 +67,7 @@ def test_must_decode_a_documented_mount_point_buffer_to_its_substitute_name() ->
 
 
 def test_control_another_tag_decodes_to_the_bare_tag() -> None:
-    tag = generated.number(*OTHER_TAGS)
+    tag = other_tag()
     decoded = find_links.decode_reparse(reparse_buffer(tag, find_links.JUNCTION_HEADER_BYTES, generated.text()))
     assert decoded == (find_links.OTHER_TAG.format(tag=tag), None)
 
@@ -85,7 +89,7 @@ def test_a_junction_is_reported_with_its_target_and_not_descended_into() -> None
 
 
 def test_another_reparse_tag_is_reported_by_its_tag() -> None:
-    root, tag = tree(), generated.number(*OTHER_TAGS)
+    root, tag = tree(), other_tag()
     entry = os.path.join(root, generated.lowercase_token())
     files = FakeFiles()
     files.make_link(entry, reparse_buffer(tag, find_links.JUNCTION_HEADER_BYTES, generated.text()))
@@ -97,7 +101,8 @@ def test_control_a_cloud_placeholder_is_no_link() -> None:
     root, files = tree(), FakeFiles()
     buffer = reparse_buffer(generated.number(*CLOUD_TAGS), find_links.JUNCTION_HEADER_BYTES, generated.text())
     files.make_link(os.path.join(root, generated.lowercase_token()), buffer)
-    assert find_links.run(root, files) == [find_links.SUMMARY.format(found=0, root=root)]
+    reported: list[str] = []
+    assert find_links.run(root, files) == [find_links.SUMMARY.format(found=len(reported), root=root)]
 
 
 def test_control_a_tree_with_no_links_reports_none() -> None:
@@ -109,4 +114,5 @@ def test_control_a_tree_with_no_links_reports_none() -> None:
             ): generated.text()
         }
     )
-    assert find_links.run(root, files) == [find_links.SUMMARY.format(found=0, root=root)]
+    reported: list[str] = []
+    assert find_links.run(root, files) == [find_links.SUMMARY.format(found=len(reported), root=root)]

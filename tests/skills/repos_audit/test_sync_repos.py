@@ -1,12 +1,14 @@
 import argparse
 import os
 import time
+from collections.abc import Sequence
 
 import pytest
 
-from harness.shared import allowed_paths, cli_paths, text_lines, workspace_names
+from harness.shared import allowed_paths, cli_paths, exit_codes, text_lines, workspace_names
 from harness.skills.repos_audit import common, sync_repos
 from harness.testing import generated
+from tests import picks
 from tests.fakes import Answer, FakeFiles, FakeGit, FakeProcesses
 from tests.words import drive
 
@@ -15,8 +17,12 @@ GIT_FAILURE = generated.number()
 PARENT = ".."
 
 
-def counted(ahead: int, behind: int) -> Answer:
-    return 0, f"{ahead}{TAB}{behind}{text_lines.LINE_END}", generated.blank()
+def counted(ahead: Sequence[str], behind: Sequence[str]) -> Answer:
+    return exit_codes.SUCCEEDED, f"{len(ahead)}{TAB}{len(behind)}{text_lines.LINE_END}", generated.blank()
+
+
+def commits() -> list[str]:
+    return [generated.hex_token() for _ in range(generated.count())]
 
 
 class Checkout:
@@ -26,22 +32,22 @@ class Checkout:
         self.path = os.path.join(self.root, generated.lowercase_token())
         symref = sync_repos.SYMREF_PREFIX + self.default + sync_repos.SYMREF_SUFFIX
         self.answers: dict[tuple[str, ...], Answer] = {
-            sync_repos.FETCH: (0, generated.blank(), generated.blank()),
+            sync_repos.FETCH: (exit_codes.SUCCEEDED, generated.blank(), generated.blank()),
             sync_repos.LS_REMOTE: (
-                0,
+                exit_codes.SUCCEEDED,
                 symref + text_lines.LINE_END + self.head + sync_repos.SYMREF_SUFFIX + text_lines.LINE_END,
                 generated.blank(),
             ),
-            sync_repos.BRANCH_NAME: (0, self.default + text_lines.LINE_END, generated.blank()),
-            sync_repos.HEAD_COMMIT: (0, self.head + text_lines.LINE_END, generated.blank()),
-            sync_repos.STATUS: (0, generated.blank(), generated.blank()),
+            sync_repos.BRANCH_NAME: (exit_codes.SUCCEEDED, self.default + text_lines.LINE_END, generated.blank()),
+            sync_repos.HEAD_COMMIT: (exit_codes.SUCCEEDED, self.head + text_lines.LINE_END, generated.blank()),
+            sync_repos.STATUS: (exit_codes.SUCCEEDED, generated.blank(), generated.blank()),
         }
-        self.counts: Answer = counted(0, 0)
-        self.merged: Answer = (0, generated.blank(), generated.blank())
+        self.counts: Answer = counted([], [])
+        self.merged: Answer = (exit_codes.SUCCEEDED, generated.blank(), generated.blank())
         self.git = FakeGit(self.answer)
         self.files = FakeFiles()
         self.moment = time.gmtime(generated.number())
-        processes = FakeProcesses(lambda arguments: (0, generated.blank()))
+        processes = FakeProcesses(lambda arguments: (exit_codes.SUCCEEDED, generated.blank()))
         self.audit = common.Audit(self.files, self.git, processes, lambda: self.moment, self.root)
 
     def answer(self, checkout: str | None, arguments: tuple[str, ...]) -> Answer:
@@ -49,8 +55,12 @@ class Checkout:
         if command[: len(sync_repos.REV_LIST)] == sync_repos.REV_LIST:
             return self.counts
         if command[: len(sync_repos.MERGE)] == sync_repos.MERGE:
-            if self.merged[0] == 0:
-                self.answers[sync_repos.HEAD_COMMIT] = (0, self.moved + text_lines.LINE_END, generated.blank())
+            if picks.first(self.merged) == exit_codes.SUCCEEDED:
+                self.answers[sync_repos.HEAD_COMMIT] = (
+                    exit_codes.SUCCEEDED,
+                    self.moved + text_lines.LINE_END,
+                    generated.blank(),
+                )
             return self.merged
         return self.answers[command]
 
@@ -82,12 +92,12 @@ def test_must_stamp_the_outcome_with_the_clock() -> None:
 
 def test_must_fast_forward_a_clean_checkout_behind_origin() -> None:
     checkout = Checkout()
-    behind = generated.number()
-    checkout.counts = counted(0, behind)
+    behind = commits()
+    checkout.counts = counted([], behind)
     result = checkout.sync()
     assert (result[sync_repos.STATE], result[sync_repos.BEHIND], result[sync_repos.HEAD], checkout.merges()) == (
         sync_repos.SYNCED,
-        behind,
+        len(behind),
         checkout.moved,
         [(*sync_repos.MERGE, sync_repos.ORIGIN_PREFIX + checkout.default)],
     )
@@ -99,15 +109,15 @@ def status_line(name: str) -> str:
 
 def test_must_skip_a_dirty_checkout_behind_origin_and_never_merge_it() -> None:
     checkout = Checkout()
-    behind = generated.number()
-    checkout.counts = counted(0, behind)
+    behind, dirty = commits(), [generated.file_name(workspace_names.MARKDOWN_SUFFIX)]
+    checkout.counts = counted([], behind)
     checkout.answers[sync_repos.STATUS] = (
-        0,
-        status_line(generated.file_name(workspace_names.MARKDOWN_SUFFIX)),
+        exit_codes.SUCCEEDED,
+        "".join(status_line(name) for name in dirty),
         generated.blank(),
     )
     result = checkout.sync()
-    reason = sync_repos.DIRTY_BEHIND.format(dirty=1, behind=behind, default=checkout.default)
+    reason = sync_repos.DIRTY_BEHIND.format(dirty=len(dirty), behind=len(behind), default=checkout.default)
     assert (result[sync_repos.STATE], result[sync_repos.REASON], checkout.merges()) == (
         sync_repos.SKIPPED,
         reason,
@@ -118,7 +128,7 @@ def test_must_skip_a_dirty_checkout_behind_origin_and_never_merge_it() -> None:
 def test_control_must_read_a_dirty_checkout_at_origins_head_as_up_to_date_listing_the_change() -> None:
     checkout = Checkout()
     name = generated.file_name(workspace_names.MARKDOWN_SUFFIX)
-    checkout.answers[sync_repos.STATUS] = (0, status_line(name), generated.blank())
+    checkout.answers[sync_repos.STATUS] = (exit_codes.SUCCEEDED, status_line(name), generated.blank())
     result = checkout.sync()
     assert (result[sync_repos.STATE], result[sync_repos.DIRTY]) == (sync_repos.UP_TO_DATE, [name])
 
@@ -153,7 +163,7 @@ def test_must_cut_a_long_git_error_to_its_limit() -> None:
 def test_must_skip_a_checkout_whose_origin_names_no_default_branch() -> None:
     checkout = Checkout()
     checkout.answers[sync_repos.LS_REMOTE] = (
-        0,
+        exit_codes.SUCCEEDED,
         checkout.head + sync_repos.SYMREF_SUFFIX + text_lines.LINE_END,
         generated.blank(),
     )
@@ -169,7 +179,7 @@ def test_must_skip_a_checkout_whose_origin_cannot_be_read() -> None:
 def test_must_skip_a_checkout_on_another_branch() -> None:
     checkout = Checkout()
     branch = generated.lowercase_token()
-    checkout.answers[sync_repos.BRANCH_NAME] = (0, branch + text_lines.LINE_END, generated.blank())
+    checkout.answers[sync_repos.BRANCH_NAME] = (exit_codes.SUCCEEDED, branch + text_lines.LINE_END, generated.blank())
     reason = sync_repos.OTHER_BRANCH.format(branch=branch, default=checkout.default)
     assert skipped_for(checkout) == (sync_repos.SKIPPED, reason)
 
@@ -184,21 +194,21 @@ def test_must_skip_a_checkout_it_cannot_compare_with_origin() -> None:
 
 def test_must_skip_a_checkout_holding_local_commits() -> None:
     checkout = Checkout()
-    ahead = generated.number()
-    checkout.counts = counted(ahead, 0)
-    reason = sync_repos.LOCAL_COMMITS.format(ahead=ahead, default=checkout.default)
+    ahead = commits()
+    checkout.counts = counted(ahead, [])
+    reason = sync_repos.LOCAL_COMMITS.format(ahead=len(ahead), default=checkout.default)
     assert skipped_for(checkout) == (sync_repos.SKIPPED, reason)
 
 
 def test_must_skip_a_checkout_whose_fast_forward_failed() -> None:
     checkout = Checkout()
     error = generated.text()
-    checkout.counts = counted(0, generated.number())
+    checkout.counts = counted([], commits())
     checkout.merged = (GIT_FAILURE, generated.blank(), error)
     assert skipped_for(checkout) == (sync_repos.SKIPPED, sync_repos.FF_FAILED.format(error=error))
 
 
-def outcome(state: str, reason: str | None = None, behind: int = 0) -> dict[str, object]:
+def outcome(state: str, reason: str | None = None, behind: int | None = None) -> dict[str, object]:
     return {sync_repos.STATE: state, sync_repos.REASON: reason, sync_repos.BEHIND: behind}
 
 
@@ -254,7 +264,7 @@ def test_must_sync_only_the_wanted_repos_that_are_not_excluded() -> None:
     rows = [row(wanted, paths[wanted]), row(other, paths[other]), row(excluded, paths[excluded], common.EXCLUDED)]
     run = manifest_run(checkout, rows)
     code, _ = sync_repos.run(options(run, [wanted, excluded]), checkout.audit)
-    assert (code, synced_paths(checkout)) == (0, [paths[wanted]])
+    assert (code, synced_paths(checkout)) == (exit_codes.SUCCEEDED, [paths[wanted]])
 
 
 def test_must_fail_a_run_with_a_checkout_that_did_not_sync() -> None:
@@ -262,7 +272,7 @@ def test_must_fail_a_run_with_a_checkout_that_did_not_sync() -> None:
     checkout.answers[sync_repos.FETCH] = (GIT_FAILURE, generated.blank(), generated.text())
     name = generated.repo_name()
     run = manifest_run(checkout, [row(name, checkout.path)])
-    assert sync_repos.run(options(run), checkout.audit)[0] == sync_repos.FAILED_EXIT
+    assert picks.first(sync_repos.run(options(run), checkout.audit)) == sync_repos.FAILED_EXIT
 
 
 def test_must_refuse_a_run_folder_with_no_manifest() -> None:

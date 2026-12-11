@@ -7,7 +7,7 @@ import re
 import types
 import zlib
 from collections.abc import Callable
-from typing import Any, Protocol, TypeGuard
+from typing import Any, BinaryIO, Protocol, TypeGuard
 
 from harness import ports
 from harness.hooks import transcript_index
@@ -429,28 +429,44 @@ def fold_lines(
     file_name = state_file(cache_root or folds.root, path, kind, digest)
     try:
         with files.opened(path) as (handle, size, _):
-            saved = load(file_name, digest, files)
-            if saved is None or not transcript_index.still_valid(saved, handle, size):
-                saved = fresh(digest, initial)
-            box = [saved[STATE]]
-
-            def select(line: bytes, offset: int) -> None:
-                box[0] = step(box[0], line, offset)
-                return None
-
-            start = saved[OFFSET]
-            if searchable(groups):
-                _, reached = transcript_index.scan_needles(handle, start, groups, select, folds.chunk_bytes)
-            else:
-                _, reached = transcript_index.scan(handle, start, select, folds.chunk_bytes)
-            if reached != start:
-                saved[STATE] = box[0]
-                saved[OFFSET] = reached
-                mark_reached(saved, handle, reached)
-                save(file_name, saved, files)
-                if start == 0:
-                    prune_versions(file_name, files)
+            saved = advanced_lines(handle, size, file_name, digest, initial, step, folds=folds, groups=groups)
     except OSError:
         return initial()
     folds.memo[memo_key] = (stamp, saved[STATE])
     return saved[STATE]
+
+
+def advanced_lines(
+    handle: BinaryIO,
+    size: int,
+    file_name: str,
+    digest: str,
+    initial: Callable[[], Any],
+    step: LineStep,
+    *,
+    folds: Folds,
+    groups: transcript_index.Groups | None,
+) -> dict[str, Any]:
+    files = folds.files
+    saved = load(file_name, digest, files)
+    if saved is None or not transcript_index.still_valid(saved, handle, size):
+        saved = fresh(digest, initial)
+    box = [saved[STATE]]
+
+    def select(line: bytes, offset: int) -> None:
+        box[0] = step(box[0], line, offset)
+        return None
+
+    start = saved[OFFSET]
+    if searchable(groups):
+        _, reached = transcript_index.scan_needles(handle, start, groups, select, folds.chunk_bytes)
+    else:
+        _, reached = transcript_index.scan(handle, start, select, folds.chunk_bytes)
+    if reached != start:
+        saved[STATE] = box[0]
+        saved[OFFSET] = reached
+        mark_reached(saved, handle, reached)
+        save(file_name, saved, files)
+        if start == 0:
+            prune_versions(file_name, files)
+    return saved

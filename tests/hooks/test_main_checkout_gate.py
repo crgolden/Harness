@@ -18,6 +18,7 @@ from harness.shared import (
     workspace_names,
 )
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, generated_environ, narrowed
 from tests.words import folder, line, quoted, word
 
@@ -95,7 +96,8 @@ class Place:
         return gate.evaluate(tool, tool_input, self.checkout, self.settings, files=self.files, environ=self.environ)
 
     def shell(self, command: str) -> str:
-        return self.judged(claude_code_protocol.POWERSHELL, {claude_code_protocol.COMMAND: command})[0]
+        decision, _ = self.judged(claude_code_protocol.POWERSHELL, {claude_code_protocol.COMMAND: command})
+        return decision
 
     def worktree_named(self, reason: str) -> bool:
         repo = os.path.basename(os.path.normpath(self.checkout))
@@ -135,7 +137,7 @@ def variable() -> str:
     return DOLLAR + word()
 
 
-def python(python_program: str = (gate.PYTHON_PROGRAMS)[0]) -> str:
+def python(python_program: str = picks.first(gate.PYTHON_PROGRAMS)) -> str:
     return python_program
 
 
@@ -148,19 +150,19 @@ def test_must_deny_an_edit_inside_the_main_checkout_naming_the_worktree_to_make(
 def test_must_deny_a_write_at_the_main_checkout_root() -> None:
     place = Place()
     target = os.path.join(place.checkout, workspace_names.AGENTS_MD)
-    assert place.judged(claude_code_protocol.WRITE, written(target))[0] == gate.DENY
+    assert picks.first(place.judged(claude_code_protocol.WRITE, written(target))) == gate.DENY
 
 
 def test_must_deny_a_notebook_edit_inside_the_main_checkout() -> None:
     place = Place()
     tool_input = {claude_code_protocol.NOTEBOOK_PATH: place.inside()}
-    assert place.judged(claude_code_protocol.NOTEBOOK_EDIT, tool_input)[0] == gate.DENY
+    assert picks.first(place.judged(claude_code_protocol.NOTEBOOK_EDIT, tool_input)) == gate.DENY
 
 
 def test_must_deny_a_forward_slash_spelling_of_a_main_checkout_file() -> None:
     place = Place()
     target = place.checkout.replace(os.sep, SLASH) + SLASH + word() + workspace_names.PYTHON_SUFFIX
-    assert place.judged(claude_code_protocol.EDIT, {claude_code_protocol.FILE_PATH: target})[0] == gate.DENY
+    assert picks.first(place.judged(claude_code_protocol.EDIT, {claude_code_protocol.FILE_PATH: target})) == gate.DENY
 
 
 def test_must_deny_a_main_checkout_file_reached_through_a_junction() -> None:
@@ -168,7 +170,7 @@ def test_must_deny_a_main_checkout_file_reached_through_a_junction() -> None:
     link = folder(word(), word())
     place.files.targets[link] = os.path.join(place.checkout, word())
     target = os.path.join(link, workspace_names.SKILL_MD)
-    assert place.judged(claude_code_protocol.EDIT, {claude_code_protocol.FILE_PATH: target})[0] == gate.DENY
+    assert picks.first(place.judged(claude_code_protocol.EDIT, {claude_code_protocol.FILE_PATH: target})) == gate.DENY
 
 
 def test_control_the_same_edit_in_a_worktree_defers() -> None:
@@ -180,13 +182,13 @@ def test_control_the_same_edit_in_a_worktree_defers() -> None:
 def test_control_a_sibling_whose_name_starts_with_the_checkout_defers() -> None:
     place = Place()
     target = os.path.join(place.checkout + word(), word() + workspace_names.PYTHON_SUFFIX)
-    assert place.judged(claude_code_protocol.WRITE, written(target))[0] == gate.DEFER
+    assert picks.first(place.judged(claude_code_protocol.WRITE, written(target))) == gate.DEFER
 
 
 def test_control_a_read_of_a_main_checkout_file_defers() -> None:
     place = Place()
     tool_input = {claude_code_protocol.FILE_PATH: place.inside()}
-    assert place.judged(claude_code_protocol.READ, tool_input)[0] == gate.DEFER
+    assert picks.first(place.judged(claude_code_protocol.READ, tool_input)) == gate.DEFER
 
 
 def test_control_running_a_main_checkout_script_defers() -> None:
@@ -261,7 +263,7 @@ def test_control_export_csv_into_a_worktree_defers() -> None:
     assert place.shell(command) == gate.DEFER
 
 
-def python_writer(path: str, write_mode: str = (gate.WRITE_MODES)[0]) -> str:
+def python_writer(path: str, write_mode: str = picks.first(gate.WRITE_MODES)) -> str:
     mode = APOSTROPHE + write_mode + APOSTROPHE
     return PYTHON_WRITER.format(name=word(), path=single(path), mode=mode, handle=word())
 
@@ -371,7 +373,7 @@ def test_control_a_fast_forward_of_the_main_checkout_defers(fast_forward_verb: s
 
 def test_control_a_read_with_its_error_stream_folded_in_defers() -> None:
     place = Place()
-    folded = generated.digits(1) + STREAM_FOLD + generated.digits(1)
+    folded = generated.digit() + STREAM_FOLD + generated.digit()
     assert place.shell(git_in(place, word(), long_option(), folded)) == gate.DEFER
 
 
@@ -393,7 +395,7 @@ def test_limit_a_path_handed_to_a_script_as_an_argument_is_not_seen() -> None:
 def test_must_deny_and_eject_a_write_to_a_quarantine_record() -> None:
     place = Place()
     target = os.path.join(claude_temp.quarantine_under(place.account), word())
-    assert (place.judged(claude_code_protocol.WRITE, written(target))[0], bool(place.changed(target))) == (
+    assert (picks.first(place.judged(claude_code_protocol.WRITE, written(target))), bool(place.changed(target))) == (
         gate.DENY,
         True,
     )

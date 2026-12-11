@@ -7,6 +7,7 @@ from typing import Any
 from harness.shared import (
     claude_temp,
     env_names,
+    exit_codes,
     gate_status,
     gates_checkout,
     git_args,
@@ -17,9 +18,6 @@ from harness.shared import (
 from harness.testing import generated
 from tests.fakes import Answer, FakeFiles, FakeProcesses
 from tests.words import folder, word
-
-SUCCEEDED = 0
-FAILED = 1
 
 
 def printed(*lines: str) -> str:
@@ -87,7 +85,7 @@ class Bench:
         )
 
     def answer(self, arguments: list[str]) -> Answer:
-        return self.routes.get(tuple(arguments), (SUCCEEDED, printed()))
+        return self.routes.get(tuple(arguments), (exit_codes.SUCCEEDED, printed()))
 
     def route(self, checkout: str, arguments: tuple[str, ...], answer: Answer) -> None:
         self.routes[tuple(gate_status.git_command(checkout, arguments))] = answer
@@ -127,6 +125,6 @@ class Bench:
         return moment.isoformat()
 
     def clean_at_origin(self, checkout: str, head: str) -> None:
-        self.route(checkout, gate_status.STATUS_ARGUMENTS, (SUCCEEDED, printed()))
-        self.route(checkout, (gate_status.REV_PARSE, gate_status.HEAD), (SUCCEEDED, head))
-        self.route(checkout, (gate_status.REV_PARSE, git_args.ORIGIN_HEAD), (SUCCEEDED, head))
+        self.route(checkout, gate_status.STATUS_ARGUMENTS, (exit_codes.SUCCEEDED, printed()))
+        self.route(checkout, (gate_status.REV_PARSE, gate_status.HEAD), (exit_codes.SUCCEEDED, head))
+        self.route(checkout, (gate_status.REV_PARSE, git_args.ORIGIN_HEAD), (exit_codes.SUCCEEDED, head))

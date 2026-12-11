@@ -6,6 +6,7 @@ from harness.hooks import parked_questions, parking_lot_fields, session_obligati
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import plain_words, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.hooks.parked_bench import (
     Bench,
     Record,
@@ -144,21 +145,21 @@ def answered_read(page: str, document: str) -> list[Record]:
 
 def test_must_read_the_page_url_from_the_sessions_state_file() -> None:
     duties, url = Duties(), generated.host()
-    duties.state(duties.folders[0], state_text(url))
+    duties.state(picks.first(duties.folders), state_text(url))
     assert duties.recorded() == url
 
 
 def test_must_read_a_state_file_opening_with_a_byte_order_mark() -> None:
     duties, url = Duties(), generated.host()
-    duties.state(duties.folders[0], plain_words.BYTE_ORDER_MARK + state_text(url))
+    duties.state(picks.first(duties.folders), plain_words.BYTE_ORDER_MARK + state_text(url))
     assert duties.recorded() == url
 
 
 def test_must_read_the_next_folder_past_an_unparsable_state() -> None:
     duties, url = Duties(), generated.host()
     duties.folders.append(os.path.join(duties.bench.files.temp, generated.lowercase_token()))
-    duties.state(duties.folders[0], generated.text())
-    duties.state(duties.folders[-1], state_text(url))
+    duties.state(picks.first(duties.folders), generated.text())
+    duties.state(picks.last(duties.folders), state_text(url))
     assert duties.recorded() == url
 
 
@@ -168,7 +169,7 @@ def test_control_a_session_with_no_state_file_has_no_page() -> None:
 
 def test_control_a_state_with_no_url_has_no_page() -> None:
     duties = Duties()
-    duties.state(duties.folders[0], state_text(None))
+    duties.state(picks.first(duties.folders), state_text(None))
     assert duties.recorded() is None
 
 
@@ -202,7 +203,7 @@ def test_control_no_start_text_owes_no_parked_decision() -> None:
 
 def test_control_a_state_that_is_no_mapping_has_no_page() -> None:
     duties = Duties()
-    duties.state(duties.folders[0], json.dumps([generated.host()]))
+    duties.state(picks.first(duties.folders), json.dumps([generated.host()]))
     assert duties.recorded() is None
 
 
@@ -269,7 +270,7 @@ def test_control_a_marked_line_a_parked_context_quotes_in_full_is_parked() -> No
 
 def test_must_return_a_marked_line_a_parked_context_quotes_only_in_part() -> None:
     duties, line = Duties(), marked_line()
-    duties.bench.write(parked_context(duties.bench.page, line.split(session_start.OPERATOR_ACTION)[-1]))
+    duties.bench.write(parked_context(duties.bench.page, picks.last(line.split(session_start.OPERATOR_ACTION))))
     assert duties.decision(line) == line
 
 
@@ -411,7 +412,7 @@ def test_control_an_unreadable_transcript_has_no_pushed_text() -> None:
 def test_control_a_push_whose_input_is_no_mapping_adds_nothing() -> None:
     duties = Duties()
     pushed = push(generated.text())
-    pushed[protocol.MESSAGE][protocol.CONTENT][0][protocol.TOOL_INPUT_FIELD] = generated.text()
+    picks.first(pushed[protocol.MESSAGE][protocol.CONTENT])[protocol.TOOL_INPUT_FIELD] = generated.text()
     duties.bench.write([pushed])
     assert duties.pushed() is None
 

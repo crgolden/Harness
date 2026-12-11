@@ -6,6 +6,7 @@ from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import claude_temp, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, RefusingAppends, bound, fake_adapters
 from tests.words import folder, word
 
@@ -72,7 +73,7 @@ def test_control_a_failed_stop_with_no_state_root_logs_nothing() -> None:
 def test_must_name_the_session_from_the_transcript_when_the_payload_names_none() -> None:
     failing, stem, root = Failing(), word(), folder(word())
     gate.failed_stop(LookupError(word()), None, folder(stem + os.extsep + word()), root, failure=failing.failure())
-    assert failing.decisions[0][1] == stem
+    assert picks.second(picks.first(failing.decisions)) == stem
 
 
 def test_must_ask_the_goal_of_the_transcript_the_stop_failed_on() -> None:
@@ -154,7 +155,7 @@ def test_must_append_each_decision_to_the_log() -> None:
 def test_must_record_a_decision_that_could_not_be_logged() -> None:
     recorded = Recorded()
     gate.write_decision(folder(word()), word(), word(), files=RefusingAppends(), now=moment(), record=recorded.record)
-    assert (len(recorded.errors), type(recorded.errors[0])) == (1, FileNotFoundError)
+    assert [type(error) for error in recorded.errors] == [FileNotFoundError]
 
 
 def test_must_log_an_error_with_its_head_line_and_its_trace() -> None:
@@ -183,4 +184,4 @@ def test_must_record_an_error_that_could_not_be_logged() -> None:
     gate.write_error(
         folder(word()), word(), LookupError(word()), files=RefusingAppends(), now=moment(), record=recorded.record
     )
-    assert (len(recorded.errors), type(recorded.errors[0])) == (1, FileNotFoundError)
+    assert [type(error) for error in recorded.errors] == [FileNotFoundError]

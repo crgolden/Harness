@@ -1,4 +1,5 @@
 from harness.ports import Ran, Reported
+from harness.shared import exit_codes
 
 
 def output_lines(run: Ran) -> list[str]:
@@ -6,7 +7,7 @@ def output_lines(run: Ran) -> list[str]:
 
 
 def succeeded_output(run: Ran) -> str | None:
-    return run.stdout if run.returncode == 0 else None
+    return run.stdout if run.returncode == exit_codes.SUCCEEDED else None
 
 
 def stripped_output(run: Ran) -> str | None:
@@ -14,7 +15,7 @@ def stripped_output(run: Ran) -> str | None:
 
 
 def succeeded_stripped(run: Ran) -> str | None:
-    return stripped_output(run) if run.returncode == 0 else None
+    return stripped_output(run) if run.returncode == exit_codes.SUCCEEDED else None
 
 
 def stripped_error(run: Reported) -> str | None:

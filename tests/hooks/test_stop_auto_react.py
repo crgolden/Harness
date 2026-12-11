@@ -106,11 +106,11 @@ def verdict(bare: bool, streak: int, achieved: bool = False) -> tuple[gate.Verdi
 
 
 def test_must_allow_a_bare_auto_react_turn_after_an_earned_stop() -> None:
-    assert verdict(bare=True, streak=0) == ((gate.AUTO_REACT_SIGNAL, None), [])
+    assert verdict(bare=True, streak=gate.NO_COUNT) == ((gate.AUTO_REACT_SIGNAL, None), [])
 
 
 def test_control_an_auto_react_turn_that_is_not_bare_is_judged() -> None:
-    assert verdict(bare=False, streak=0) == (None, [])
+    assert verdict(bare=False, streak=gate.NO_COUNT) == (None, [])
 
 
 def test_control_a_bare_auto_react_turn_after_a_refused_stop_is_judged() -> None:

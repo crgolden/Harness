@@ -45,13 +45,13 @@ def test_a_decision_reads_a_checkouts_landing_state_once() -> None:
     gate.DECISION_STATE[gate.DECIDING] = True
     landing = Recorder((gate_status.GREEN_CURRENT, generated.text(), []))
     read_twice(landing)
-    assert landing.calls == 1
+    assert landing.calls == [landing.last_call]
 
 
 def test_control_outside_a_decision_every_landing_state_read_runs() -> None:
     landing = Recorder((gate_status.GREEN_CURRENT, generated.text(), []))
     read_twice(landing)
-    assert landing.calls > 1
+    assert landing.calls == [landing.last_call, landing.last_call]
 
 
 def test_must_hand_the_landing_read_the_checkout_and_the_adapters() -> None:

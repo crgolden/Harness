@@ -4,6 +4,7 @@ import pytest
 
 from harness.shared import env_names, session_home, workspace_names
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, exactly
 from tests.words import drive
 
@@ -58,13 +59,13 @@ def test_must_resolve_a_doc_under_the_configured_docs_folder_that_exists() -> No
 
 def test_control_a_workspace_doc_that_does_not_exist_resolves_to_nothing() -> None:
     workspace, docs = drive_folder(), generated.uppercase_token()
-    relative = guide(workspace, docs)[0]
+    relative = picks.first(guide(workspace, docs))
     assert session_home.workspace_doc(relative, workspace, files=FakeFiles(), docs_folder=docs) is None
 
 
 def test_must_refuse_a_path_under_a_docs_folder_when_none_is_configured() -> None:
     workspace = drive_folder()
-    relative = guide(workspace, generated.uppercase_token())[0]
+    relative = picks.first(guide(workspace, generated.uppercase_token()))
     with pytest.raises(ValueError, match=exactly(session_home.NOT_A_WORKSPACE_DOC.format(relative=relative))):
         session_home.workspace_doc(relative, workspace, files=FakeFiles())
 
@@ -91,7 +92,7 @@ def test_must_resolve_a_doc_a_writer_creates_though_it_does_not_exist() -> None:
 
 def test_must_refuse_an_existence_check_with_no_files_port() -> None:
     workspace, docs = drive_folder(), generated.uppercase_token()
-    given = guide(workspace, docs)[0]
+    given = picks.first(guide(workspace, docs))
     with pytest.raises(TypeError, match=session_home.EXISTENCE_NEEDS_FILES):
         session_home.workspace_doc(given, workspace, docs_folder=docs)
 

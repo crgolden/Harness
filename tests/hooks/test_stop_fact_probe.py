@@ -28,7 +28,7 @@ def test_must_leave_the_line_end_unread_for_an_empty_transcript() -> None:
     files = FakeFiles()
     path = os.path.join(word(), word() + claude_code_protocol.TRANSCRIPT_SUFFIX)
     files.write_bytes(path, b"")
-    assert gate.ends_on_a_line(path, 0, files) is None
+    assert gate.ends_on_a_line(path, files.size(path), files) is None
 
 
 def test_must_read_no_size_for_a_missing_transcript() -> None:

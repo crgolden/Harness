@@ -4,6 +4,7 @@ from harness.hooks import stop_tokens
 from harness.shared import claude_code_protocol, text_lines
 from harness.skills.session_audit import session_audit as audit
 from harness.testing import generated
+from tests import picks
 from tests.skills.session_audit.bench import (
     Bench,
     answer,
@@ -30,9 +31,12 @@ def question() -> str:
 
 
 def reworded(text: str) -> str:
-    tokens = text.split()
-    tokens.pop(1)
-    return " ".join(tokens)
+    first, _, *rest = text.split()
+    return " ".join([first, *rest])
+
+
+def members(cluster: dict[str, Any]) -> list[str]:
+    return [m[claude_code_protocol.UUID] for m in cluster[audit.MEMBERS_FIELD]]
 
 
 def bold(text: str) -> str:
@@ -94,6 +98,10 @@ class Repeated(Asked):
         self.first, self.second, self.third = uid(), uid(), uid()
         self.verbatim, self.rewording = [self.first, self.second], [self.third]
         self.asked = [*self.verbatim, *self.rewording]
+        self.questions, self.unanswered, self.streaks = [self.text], [self.second], [self.verbatim]
+        self.inline, self.tool = list[str](), list[str]()
+        _, *self.repeats = self.asked
+        _, *self.streak_repeats = self.verbatim
         super().__init__(
             said(self.first, f"{words()}{text_lines.LINE_END}{bold(self.text)}"),
             refused_stop(),
@@ -105,7 +113,7 @@ class Repeated(Asked):
         )
 
     def top(self) -> dict[str, Any]:
-        return self.clusters()[0]
+        return picks.first(self.clusters())
 
 
 def test_must_fold_a_verbatim_a_labelled_and_a_reworded_repeat_into_one_question() -> None:
@@ -131,27 +139,31 @@ def test_must_count_a_question_that_ended_a_refused_turn_as_closing_and_refused(
 
 
 def test_must_count_a_repeat_unanswered_only_with_no_operator_message_since() -> None:
-    assert Repeated().top()[audit.UNANSWERED_FIELD] == 1
+    seen = Repeated()
+    assert seen.top()[audit.UNANSWERED_FIELD] == len(seen.unanswered)
 
 
 def test_must_keep_two_questions_from_one_template_apart() -> None:
     lead, tail = phrase(), question()
     first, second = f"{lead} {words()} {words()} {tail}", f"{lead} {words()} {words()} {tail}"
-    seen = Asked(said(uid(), first), refused_stop(), said(uid(), second), refused_stop())
+    one, other = uid(), uid()
+    seen = Asked(said(one, first), refused_stop(), said(other, second), refused_stop())
     found = seen.by_text()
-    assert (found[first][audit.COUNT_FIELD], found[second][audit.COUNT_FIELD]) == (1, 1)
+    assert (members(found[first]), members(found[second])) == ([one], [other])
 
 
 def test_must_count_a_question_followed_by_a_tool_call_as_inline() -> None:
     text = question()
     seen = Asked(assistant(uid(), text_block(text), tool_use(uid(), generated.uppercase_token(), {})))
-    assert seen.by_text()[text][audit.KINDS_FIELD][audit.INLINE_KIND] == 1
+    found = seen.by_text()[text]
+    assert found[audit.KINDS_FIELD][audit.INLINE_KIND] == found[audit.COUNT_FIELD]
 
 
 def test_must_count_a_question_followed_by_more_text_as_inline() -> None:
     text = question()
     seen = Asked(said(uid(), text), said(uid(), words()), refused_stop())
-    assert seen.by_text()[text][audit.KINDS_FIELD][audit.INLINE_KIND] == 1
+    found = seen.by_text()[text]
+    assert found[audit.KINDS_FIELD][audit.INLINE_KIND] == found[audit.COUNT_FIELD]
 
 
 def test_must_count_a_question_tool_prompt_as_its_own_kind() -> None:
@@ -160,7 +172,8 @@ def test_must_count_a_question_tool_prompt_as_its_own_kind() -> None:
         assistant(uid(), tool_use(tool, audit.QUESTION_TOOL, {audit.QUESTIONS_FIELD: [{audit.QUESTION_FIELD: text}]})),
         answer(uid(), tool, words()),
     )
-    assert seen.by_text()[text][audit.KINDS_FIELD][audit.ASK_TOOL_KIND] == 1
+    found = seen.by_text()[text]
+    assert found[audit.KINDS_FIELD][audit.ASK_TOOL_KIND] == found[audit.COUNT_FIELD]
 
 
 def test_must_read_a_needed_line_anywhere_in_a_block_as_an_ask() -> None:
@@ -169,8 +182,9 @@ def test_must_read_a_needed_line_anywhere_in_a_block_as_an_ask() -> None:
         f"{words()}{text_lines.LINE_END}{bold(asked)}{text_lines.LINE_END}{words()}",
         f"{asked}{text_lines.LINE_END}{question()}",
     )
-    seen = Asked(said(uid(), blocks[0]), refused_stop(), said(uid(), blocks[-1]), refused_stop())
+    seen = Asked(said(uid(), picks.first(blocks)), refused_stop(), said(uid(), picks.last(blocks)), refused_stop())
     found = seen.by_text()[asked]
+    _, *repeats = blocks
     assert (
         found[audit.COUNT_FIELD],
         found[audit.VERBATIM_FIELD],
@@ -180,7 +194,7 @@ def test_must_read_a_needed_line_anywhere_in_a_block_as_an_ask() -> None:
         len(blocks),
         len(blocks),
         len(blocks),
-        1,
+        len(repeats),
     )
 
 
@@ -202,24 +216,33 @@ def test_control_a_question_past_the_synced_offset_is_no_ask() -> None:
 
 def test_control_a_closing_ask_the_operator_answered_is_not_refused() -> None:
     text = question()
-    seen = Asked(said(uid(), text), typed(uid(), words()), said(uid(), text), refused_stop())
+    answered, refused = uid(), uid()
+    seen = Asked(said(answered, text), typed(uid(), words()), said(refused, text), refused_stop())
     found = seen.by_text()[text]
-    assert (found[audit.REFUSED_FIELD], [m[audit.REFUSED_FIELD] for m in found[audit.MEMBERS_FIELD]]) == (
-        1,
-        [False, True],
-    )
+    flags = {m[claude_code_protocol.UUID]: m[audit.REFUSED_FIELD] for m in found[audit.MEMBERS_FIELD]}
+    refused_asks = [refused]
+    assert (found[audit.REFUSED_FIELD], flags) == (len(refused_asks), {answered: False, refused: True})
 
 
 def test_must_count_an_ask_refused_through_a_stop_attachment_as_closing_and_refused() -> None:
     text = question()
     found = Asked(said(uid(), text), stop_attachment(), said(uid(), words())).by_text()[text]
-    assert (found[audit.KINDS_FIELD][audit.CLOSING_KIND], found[audit.REFUSED_FIELD]) == (1, 1)
+    assert (found[audit.KINDS_FIELD][audit.CLOSING_KIND], found[audit.REFUSED_FIELD]) == (
+        found[audit.COUNT_FIELD],
+        found[audit.COUNT_FIELD],
+    )
 
 
 def test_control_a_meta_record_that_is_no_stop_feedback_refuses_nothing() -> None:
     text = question()
     found = Asked(said(uid(), text), user(uid(), words(), isMeta=True)).by_text()[text]
-    assert (found[audit.KINDS_FIELD][audit.CLOSING_KIND], found[audit.REFUSED_FIELD]) == (1, 0)
+    assert (
+        found[audit.KINDS_FIELD][audit.CLOSING_KIND],
+        [m[audit.REFUSED_FIELD] for m in found[audit.MEMBERS_FIELD]],
+    ) == (
+        found[audit.COUNT_FIELD],
+        [False],
+    )
 
 
 def test_must_count_a_question_copied_into_a_continued_transcript_once() -> None:
@@ -228,25 +251,24 @@ def test_must_count_a_question_copied_into_a_continued_transcript_once() -> None
     child = bench.write(bench.transcript(), compact_boundary(uid(), fork), said(fork, text), typed(uid(), words()))
     cache = bench.cache()
     audit.sync(child, cache)
-    assert [
-        (c[audit.COUNT_FIELD], c[audit.KINDS_FIELD][audit.CLOSING_KIND]) for c in audit.question_clusters(cache)
-    ] == [(1, 1)]
+    (cluster,) = audit.question_clusters(cache)
+    assert (members(cluster), cluster[audit.KINDS_FIELD][audit.CLOSING_KIND]) == ([fork], cluster[audit.COUNT_FIELD])
 
 
 class Streaks(Asked):
     def __init__(self) -> None:
-        self.asks = (needed(words()), question())
+        self.asks, self.lone = (needed(words()), question()), question()
         self.first_run = (said(uid(), question()), said(uid(), question()))
-        self.second_run = (said(uid(), question()), said(uid(), text_lines.LINE_END.join(self.asks)))
+        self.second_run = (said(uid(), self.lone), said(uid(), text_lines.LINE_END.join(self.asks)))
         super().__init__(
-            self.first_run[0],
+            picks.first(self.first_run),
             refused_stop(),
-            self.first_run[-1],
+            picks.last(self.first_run),
             refused_stop(),
             typed(uid(), words()),
-            self.second_run[0],
+            picks.first(self.second_run),
             refused_stop(),
-            self.second_run[-1],
+            picks.last(self.second_run),
             refused_stop(),
         )
 
@@ -261,7 +283,8 @@ def test_must_form_one_run_of_stops_with_no_operator_message_between() -> None:
 
 def test_must_count_a_stop_with_two_asks_once_in_its_run() -> None:
     seen = Streaks()
-    assert [len(stop) for stop in seen.streaks()[1]] == [1, len(seen.asks)]
+    asked = [[ask[claude_code_protocol.TEXT] for ask in stop] for stop in picks.second(seen.streaks())]
+    assert asked == [[seen.lone], list(seen.asks)]
 
 
 def test_must_print_the_counts_and_the_split_of_every_ask() -> None:
@@ -270,29 +293,29 @@ def test_must_print_the_counts_and_the_split_of_every_ask() -> None:
     closing, inline, tool = audit.QUESTION_KINDS
     kinds = [
         audit.KIND_COUNT.format(kind=closing, count=len(seen.asked)),
-        audit.KIND_COUNT.format(kind=inline, count=0),
-        audit.KIND_COUNT.format(kind=tool, count=0),
+        audit.KIND_COUNT.format(kind=inline, count=len(seen.inline)),
+        audit.KIND_COUNT.format(kind=tool, count=len(seen.tool)),
     ]
     head = audit.QUESTIONS_HEAD.format(
         total=len(seen.asked),
         kinds=audit.LIST_SEPARATOR.join(kinds),
-        distinct=1,
-        repeated=1,
-        repeats=len(seen.asked) - 1,
+        distinct=len(seen.questions),
+        repeated=len(seen.questions),
+        repeats=len(seen.repeats),
     )
-    assert lines[0] == head + audit.REFUSED_ASKS.format(count=len(seen.asked))
+    assert picks.first(lines) == head + audit.REFUSED_ASKS.format(count=len(seen.asked))
 
 
 def test_must_print_the_rewording_of_a_repeated_question() -> None:
     seen = Repeated()
     lines = seen.bench.session_options(audit.QUESTIONS_COMMAND).lines
-    assert audit.REWORDED.format(count=1, text=reworded(seen.text)) in lines
+    assert audit.REWORDED.format(count=len(seen.rewording), text=reworded(seen.text)) in lines
 
 
 def test_must_print_the_run_of_stops_asking_again() -> None:
     seen = Repeated()
     lines = seen.bench.session_options(audit.QUESTIONS_COMMAND).lines
-    assert audit.STREAKS_HEAD.format(repeats=1, streaks=1) in lines
+    assert audit.STREAKS_HEAD.format(repeats=len(seen.streak_repeats), streaks=len(seen.streaks)) in lines
 
 
 def test_must_list_a_question_asked_once_only_with_all() -> None:
@@ -309,11 +332,13 @@ def test_must_list_a_question_asked_once_only_with_all() -> None:
 
 def test_must_name_the_repeated_questions_in_the_report() -> None:
     seen = Repeated()
-    lines = audit.report(seen.cache, audit.audit_bases(seen.bench.audit), [])[1]
+    _, lines = audit.report(seen.cache, audit.audit_bases(seen.bench.audit), [])
     expected = [
-        audit.REPEATED_SUMMARY.format(count=1) + audit.QUESTIONS_HINT,
-        audit.ASKED_SUMMARY.format(count=len(seen.asked), unanswered=1, text=seen.top()[claude_code_protocol.TEXT]),
-        audit.STREAK_SUMMARY.format(repeats=1, streaks=1),
+        audit.REPEATED_SUMMARY.format(count=len(seen.questions)) + audit.QUESTIONS_HINT,
+        audit.ASKED_SUMMARY.format(
+            count=len(seen.asked), unanswered=len(seen.unanswered), text=seen.top()[claude_code_protocol.TEXT]
+        ),
+        audit.STREAK_SUMMARY.format(repeats=len(seen.streak_repeats), streaks=len(seen.streaks)),
     ]
     assert [text for text in expected if text not in lines] == []
 
@@ -321,8 +346,8 @@ def test_must_name_the_repeated_questions_in_the_report() -> None:
 class Replies:
     def __init__(self) -> None:
         self.bench = Bench()
-        self.asks = [uid(), uid(), uid()]
-        first, middle, last = self.asks
+        self.first, self.middle, self.last = uid(), uid(), uid()
+        first, middle, last = self.first, self.middle, self.last
         self.tool_only, self.first_reply, self.last_reply = uid(), uid(), uid()
         self.first_text, self.last_text = words(), words()
         self.cache, _ = self.bench.synced(
@@ -335,21 +360,21 @@ class Replies:
         )
         self.lines = self.bench.session_options(audit.REPLIES_COMMAND, audit.ALL_FLAG).lines
 
-    def row(self, form: str, ask: int, reply: str, text: str) -> str:
-        seq = {m[claude_code_protocol.BLOCK_ID]: m[audit.SEQ_FIELD] for m in self.cache.messages()}[self.asks[ask]]
-        return form.format(id=audit.short_id(self.asks[ask]), seq=seq, uuid=reply, text=text)
+    def row(self, form: str, ask: str, reply: str, text: str) -> str:
+        seq = {m[claude_code_protocol.BLOCK_ID]: m[audit.SEQ_FIELD] for m in self.cache.messages()}[ask]
+        return form.format(id=audit.short_id(ask), seq=seq, uuid=reply, text=text)
 
 
 def test_must_skip_an_assistant_record_carrying_no_text() -> None:
     seen = Replies()
-    assert seen.row(audit.REPLY_ROW, 0, seen.first_reply, seen.first_text) in seen.lines
+    assert seen.row(audit.REPLY_ROW, seen.first, seen.first_reply, seen.first_text) in seen.lines
 
 
 def test_must_flag_a_reply_that_lands_after_the_next_operator_message() -> None:
     seen = Replies()
-    assert seen.row(audit.AFTER_NEXT_ROW, 1, seen.last_reply, seen.last_text) in seen.lines
+    assert seen.row(audit.AFTER_NEXT_ROW, seen.middle, seen.last_reply, seen.last_text) in seen.lines
 
 
 def test_control_a_reply_before_the_next_message_is_unflagged() -> None:
     seen = Replies()
-    assert seen.row(audit.REPLY_ROW, -1, seen.last_reply, seen.last_text) in seen.lines
+    assert seen.row(audit.REPLY_ROW, seen.last, seen.last_reply, seen.last_text) in seen.lines

@@ -4,10 +4,11 @@ from harness.hooks import goal_pin, parking_lot_fields, question_mentions, stop_
 from harness.hooks import stop_check as gate
 from harness.shared import plain_words, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.words import QUOTE, SPACE, folder, line, word
 
 SHORT = parking_lot_fields.QUESTION_LETTER + str(generated.number())
-OPEN_WORD = question_mentions.OPEN_CLAIM_PHRASES[0]
+OPEN_WORD = picks.first(question_mentions.OPEN_CLAIM_PHRASES)
 OPERATOR_ASK = line(word(), word(), SHORT, word(), OPEN_WORD)
 
 
@@ -69,12 +70,12 @@ def test_control_the_operator_corpus_is_not_read_when_the_turn_sources_cover_the
 
 def test_control_a_new_token_after_an_answered_claim_refusal_is_no_switch() -> None:
     prior = state(parking_lot_fields.QUESTION, gate.ANSWERED_CLAIM)
-    assert gate.token_switch(prior, said(stop_tokens.NEEDED, SHORT, word()), 0) is None
+    assert gate.token_switch(prior, said(stop_tokens.NEEDED, SHORT, word()), gate.NO_COUNT) is None
 
 
 def test_control_a_repeat_prefixed_answered_claim_refusal_is_no_switch_either() -> None:
     prior = state(parking_lot_fields.QUESTION, gate.REPEAT_REFUSED_TAG + gate.ANSWERED_CLAIM)
-    assert gate.token_switch(prior, said(stop_tokens.NEEDED, SHORT, word()), 0) is None
+    assert gate.token_switch(prior, said(stop_tokens.NEEDED, SHORT, word()), gate.NO_COUNT) is None
 
 
 def test_must_block_the_screen_line_stays_one_line_without_the_help_line() -> None:
@@ -84,5 +85,5 @@ def test_must_block_the_screen_line_stays_one_line_without_the_help_line() -> No
 
 
 def test_must_block_a_new_token_after_a_refused_token_is_still_a_switch_with_no_tag() -> None:
-    switched = gate.token_switch(state(stop_tokens.DONE, None), said(stop_tokens.WAITING, word()), 0)
+    switched = gate.token_switch(state(stop_tokens.DONE, None), said(stop_tokens.WAITING, word()), gate.NO_COUNT)
     assert switched == (gate.NO_STOP_TAG, stop_tokens.WAITING)

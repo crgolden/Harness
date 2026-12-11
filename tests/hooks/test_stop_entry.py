@@ -10,6 +10,7 @@ from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import gate_status, plain_words, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.fakes import bound, fake_adapters
 from tests.words import word
 
@@ -29,7 +30,7 @@ Failed = tuple[BaseException, dict[str, Any] | None, str | None, str | None]
 class Entry:
     def __init__(self, stdin: bytes = b"") -> None:
         self.stdin = stdin
-        self.reads = 0
+        self.reads: list[bytes] = []
         self.root = word()
         self.out = generated.text()
         self.raises: Exception | None = None
@@ -38,7 +39,7 @@ class Entry:
         self.swept: list[tuple[str | None, str | None]] = []
 
     def read(self) -> bytes:
-        self.reads += 1
+        self.reads.append(self.stdin)
         return self.stdin
 
     def judge(self, payload: dict[str, Any], path: str | None, root: str, blocks: int, started: float | None) -> str:
@@ -163,7 +164,7 @@ class Stop:
         self.handed_token_answer = token_answer
         if self.raises is not None:
             raise self.raises
-        final[0] = self.signal
+        final[:] = [self.signal]
         return self.out
 
     def decide(self, *_: Any, **__: Any) -> tuple[str, str]:
@@ -297,100 +298,101 @@ def sent(payload: Any) -> bytes:
 def test_must_exit_with_the_usage_on_an_unknown_flag() -> None:
     entry = Entry()
     usage = (gate.USAGE_EXIT, None, gate.STOP_ARGUMENT_USAGE + text_lines.LINE_END)
-    assert (entry.run([gate.INLINE_VALUE + word()]), entry.reads) == (usage, 0)
+    assert (entry.run([gate.INLINE_VALUE + word()]), entry.reads) == (usage, [])
 
 
 def test_must_exit_with_the_usage_on_a_flag_with_no_value() -> None:
     entry = Entry()
-    assert entry.run([gate.TRANSCRIPT_PATH])[0] == gate.USAGE_EXIT
+    assert picks.first(entry.run([gate.TRANSCRIPT_PATH])) == gate.USAGE_EXIT
 
 
 def test_must_exit_with_the_usage_on_a_block_limit_that_is_no_number() -> None:
     entry = Entry()
-    assert entry.run([gate.MAX_BLOCKS, word()])[0] == gate.USAGE_EXIT
+    assert picks.first(entry.run([gate.MAX_BLOCKS, word()])) == gate.USAGE_EXIT
 
 
 def test_must_exit_with_the_usage_on_a_load_time_that_is_no_number() -> None:
     entry = Entry()
-    assert entry.run([gate.LOAD_STARTED, word()])[0] == gate.USAGE_EXIT
+    assert picks.first(entry.run([gate.LOAD_STARTED, word()])) == gate.USAGE_EXIT
 
 
 def test_must_read_a_value_given_inline() -> None:
     entry, blocks = Entry(), generated.number()
     entry.run([gate.MAX_BLOCKS + gate.INLINE_VALUE + str(blocks)])
-    assert entry.judged[0].blocks == blocks
+    assert picks.first(entry.judged).blocks == blocks
 
 
 def test_must_read_a_value_given_after_its_flag() -> None:
     entry, blocks = Entry(), generated.number()
     entry.run([gate.MAX_BLOCKS, str(blocks)])
-    assert entry.judged[0].blocks == blocks
+    assert picks.first(entry.judged).blocks == blocks
 
 
 def test_must_judge_with_the_default_block_limit_when_none_is_given() -> None:
     entry = Entry()
     entry.run([])
-    assert entry.judged[0].blocks == gate.DEFAULT_MAX_BLOCKS
+    assert picks.first(entry.judged).blocks == gate.DEFAULT_MAX_BLOCKS
 
 
 def test_must_hand_the_judge_the_time_the_launcher_started_loading() -> None:
     entry, started = Entry(), float(generated.number())
     entry.run([gate.LOAD_STARTED, str(started)])
-    assert entry.judged[0].started == started
+    assert picks.first(entry.judged).started == started
 
 
 def test_must_never_read_stdin_when_told_to_skip_it() -> None:
     entry = Entry(sent({word(): word()}))
     entry.run([gate.SKIP_STDIN])
-    assert (entry.reads, entry.judged[0].payload) == (0, {})
+    assert (entry.reads, picks.first(entry.judged).payload) == ([], {})
 
 
 def test_must_judge_the_payload_read_from_stdin() -> None:
     payload = {word(): word()}
     entry = Entry(sent(payload))
     entry.run([])
-    assert entry.judged[0].payload == payload
+    assert picks.first(entry.judged).payload == payload
 
 
 def test_must_read_a_payload_that_is_no_mapping_as_empty() -> None:
     entry = Entry(sent([word()]))
     entry.run([])
-    assert entry.judged[0].payload == {}
+    assert picks.first(entry.judged).payload == {}
 
 
 def test_must_judge_a_payload_holding_bytes_that_are_no_utf8() -> None:
-    broken = plain_words.CURLY_OPEN.encode(text_lines.UTF8)[1:]
+    _, *continuation = plain_words.CURLY_OPEN.encode(text_lines.UTF8)
+    broken = bytes(continuation)
     key, value = word(), word().encode(text_lines.UTF8)
     entry = Entry(sent({key: value.decode(text_lines.UTF8)}).replace(value, value + broken))
     entry.run([])
-    assert (entry.failed, key in entry.judged[0].payload) == ([], True)
+    assert (entry.failed, key in picks.first(entry.judged).payload) == ([], True)
 
 
 def test_must_judge_the_transcript_the_payload_names() -> None:
     path = word()
     entry = Entry(sent({protocol.TRANSCRIPT_PATH: path}))
     entry.run([])
-    assert entry.judged[0].path == path
+    assert picks.first(entry.judged).path == path
 
 
 def test_must_judge_the_transcript_the_flag_names_over_the_payloads() -> None:
     path = word()
     entry = Entry(sent({protocol.TRANSCRIPT_PATH: word()}))
     entry.run([gate.TRANSCRIPT_PATH, path])
-    assert entry.judged[0].path == path
+    assert picks.first(entry.judged).path == path
 
 
 def test_must_judge_under_a_handed_state_directory_and_sweep_nothing() -> None:
     entry, root = Entry(), word()
     entry.run([gate.STATE_DIRECTORY, root])
-    assert (entry.judged[0].root, entry.swept) == (root, [])
+    assert (picks.first(entry.judged).root, entry.swept) == (root, [])
 
 
 def test_must_judge_under_the_live_root_and_sweep_the_cleared_goal() -> None:
     session, path = word(), word()
     entry = Entry(sent({protocol.SESSION_ID: session, protocol.TRANSCRIPT_PATH: path}))
     entry.run([])
-    assert (entry.judged[0].root, entry.swept) == (entry.root, [(session, path)])
+    assert (picks.first(entry.judged).root, entry.swept) == (entry.root, [(session, path)])
 
 
 def test_must_write_the_judged_envelope_and_allow_the_stop() -> None:
@@ -410,8 +412,5 @@ def test_must_answer_a_raise_while_judging_with_the_failed_stops_envelope() -> N
 def test_must_answer_stdin_that_is_no_json_with_the_failed_stops_envelope() -> None:
     entry = Entry(word().encode(text_lines.UTF8))
     entry.run([])
-    assert (entry.judged, type(entry.failed[0][0]), entry.failed[0][1:]) == (
-        [],
-        json.JSONDecodeError,
-        (None, None, None),
-    )
+    raised, *handed = picks.first(entry.failed)
+    assert (entry.judged, type(raised), handed) == ([], json.JSONDecodeError, [None, None, None])

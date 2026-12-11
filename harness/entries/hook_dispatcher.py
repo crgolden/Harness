@@ -7,7 +7,7 @@ from harness.adapters import console_io, file_io, module_io
 from harness.entries import live_adapters
 from harness.hooks import hook_timings
 from harness.hooks import invoke_hook_dispatcher as dispatcher
-from harness.shared import claude_temp, harness_root, json_fields, messages, session_home
+from harness.shared import claude_temp, exit_codes, harness_root, json_fields, messages, session_home
 from harness.shared.adapter_set import Adapters
 
 TIMINGS_HOOK = "dispatcher"
@@ -33,6 +33,7 @@ def main() -> int:
     dispatch = live_dispatch(clock, adapters)
     payload = dispatcher.parse_payload(sys.stdin.buffer.read())
     output = dispatcher.unreadable_output(dispatch) if payload is None else dispatcher.respond(payload, dispatch)
+    output = dispatcher.with_budget(payload or {}, output, dispatch)
     if output is not None:
         console_io.write_out(json.dumps(output, separators=json_fields.COMPACT_SEPARATORS))
     hook_timings.write(
@@ -43,7 +44,7 @@ def main() -> int:
         files=file_io,
         record=adapters.record,
     )
-    return 0
+    return exit_codes.SUCCEEDED
 
 
 if __name__ == "__main__":

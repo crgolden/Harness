@@ -9,7 +9,7 @@ from harness.hooks import commit_blocks, parking_lot_commits, stop_tokens
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol, gate_status, messages, text_lines, utc_marks
 from harness.testing import generated
-from tests import words
+from tests import picks, words
 from tests.fakes import FakeFiles, LoadedModules, RefusingListings, UnloadableModules, fake_adapters
 from tests.hooks.stop_records import user
 from tests.words import folder, word
@@ -120,19 +120,19 @@ def test_control_an_assistant_block_list_gives_the_text() -> None:
 def test_must_skip_a_blank_line_without_counting_it_unparsed() -> None:
     facts = empty_facts()
     parsed = gate.parsed_line(facts, generated.blank(), record=list[BaseException]().append)
-    assert (parsed, facts[gate.BAD_JSON]) == (None, 0)
+    assert (parsed, facts[gate.BAD_JSON]) == (None, gate.NO_COUNT)
 
 
 def test_control_a_line_that_does_not_parse_is_counted() -> None:
-    facts = empty_facts()
-    parsed = gate.parsed_line(facts, JSON_OPEN + word(), record=list[BaseException]().append)
-    assert (parsed, facts[gate.BAD_JSON]) == (None, 1)
+    facts, unparsed = empty_facts(), [JSON_OPEN + word()]
+    parsed = gate.parsed_line(facts, picks.first(unparsed), record=list[BaseException]().append)
+    assert (parsed, facts[gate.BAD_JSON]) == (None, len(unparsed))
 
 
 def test_must_count_a_tool_call_whose_content_is_no_list() -> None:
-    facts = empty_facts()
-    gate.count_tool_uses(facts, word())
-    assert (facts[gate.TOOL_CALLS], facts[gate.TOOL_USES]) == (1, 0)
+    facts, calls = empty_facts(), [word()]
+    gate.count_tool_uses(facts, picks.first(calls))
+    assert (facts[gate.TOOL_CALLS], facts[gate.TOOL_USES]) == (len(calls), gate.NO_COUNT)
 
 
 def edit_call(target: str | None) -> dict[str, Any]:
@@ -207,7 +207,7 @@ def test_control_a_tool_call_line_gives_its_call() -> None:
         claude_code_protocol.TOOL_NAME_FIELD: claude_code_protocol.POWERSHELL,
         claude_code_protocol.TOOL_INPUT_FIELD: call,
     }
-    assert gate.entry_tool_calls(json.dumps(assistant_with([block])).encode())[0][1] == call
+    assert picks.second(picks.first(gate.entry_tool_calls(json.dumps(assistant_with([block])).encode()))) == call
 
 
 def operator_record(text: Any, prompt_id: str) -> dict[str, Any]:
@@ -355,7 +355,10 @@ def test_must_owe_no_peer_reply_when_the_peer_check_raises() -> None:
     errors: list[BaseException] = []
     loader = LoadedModules(peer_module(decide=raise_runtime))
     adapters = dataclasses.replace(fake_adapters(errors=errors), load=loader.load)
-    assert (gate.peer_reply_owed(word(), adapters=adapters), len(errors)) == (None, 1)
+    assert (gate.peer_reply_owed(word(), adapters=adapters), [type(error) for error in errors]) == (
+        None,
+        [RuntimeError],
+    )
 
 
 def test_control_a_denied_peer_message_is_owed_and_the_check_loaded_once() -> None:
@@ -369,14 +372,14 @@ def test_control_a_denied_peer_message_is_owed_and_the_check_loaded_once() -> No
     adapters = dataclasses.replace(fake_adapters(), load=loader.load)
     gate.peer_reply_owed(word(), adapters=adapters)
     owed = gate.peer_reply_owed(word(), adapters=adapters)
-    assert (owed, handed, len(loader.asked)) == (reason, [adapters, adapters], 1)
+    assert (owed, handed, loader.asked) == (reason, [adapters, adapters], [picks.first(loader.asked)])
 
 
 def test_must_cache_no_cadence_hook_when_it_cannot_load() -> None:
     loader = UnloadableModules()
     adapters = dataclasses.replace(fake_adapters(), load=loader.load)
     gate.cadence_module(adapters=adapters)
-    assert (gate.cadence_module(adapters=adapters), len(loader.asked)) == (None, 1)
+    assert (gate.cadence_module(adapters=adapters), loader.asked) == (None, [picks.first(loader.asked)])
 
 
 def no_work_product_problem() -> None:
@@ -388,7 +391,7 @@ def test_control_a_loaded_cadence_hook_is_reused() -> None:
     loader = LoadedModules(loaded)
     adapters = dataclasses.replace(fake_adapters(), load=loader.load)
     gate.loaded_cadence(adapters)
-    assert (gate.loaded_cadence(adapters), len(loader.asked)) == (loaded, 1)
+    assert (gate.loaded_cadence(adapters), loader.asked) == (loaded, [picks.first(loader.asked)])
 
 
 def send_record(to: str, stamp: str) -> dict[str, Any]:
@@ -521,7 +524,7 @@ def test_control_two_checkouts_are_both_listed() -> None:
 
 
 def test_must_count_no_blocks_from_counts_that_are_no_numbers() -> None:
-    assert gate.block_counts({gate.BLOCKS: word(), gate.STATE_IDLE: word()}) == (0, 0)
+    assert gate.block_counts({gate.BLOCKS: word(), gate.STATE_IDLE: word()}) == (gate.NO_COUNT, gate.NO_COUNT)
 
 
 def test_control_numeric_counts_are_read() -> None:
@@ -531,7 +534,7 @@ def test_control_numeric_counts_are_read() -> None:
 
 def test_must_count_no_streak_from_a_streak_that_is_no_number() -> None:
     marker = word()
-    assert gate.refusal_streak({gate.STREAKMARKER: marker, gate.STREAK: word()}, marker) == 0
+    assert gate.refusal_streak({gate.STREAKMARKER: marker, gate.STREAK: word()}, marker) == gate.NO_COUNT
 
 
 def test_control_a_numeric_streak_is_read() -> None:

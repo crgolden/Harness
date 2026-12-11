@@ -5,9 +5,10 @@ import os
 
 import pytest
 
-from harness.shared import run_manifest, verdict_ledger
+from harness.shared import exit_codes, run_manifest, verdict_ledger
 from harness.skills.repos_audit import common, findings_ledger, inventory, remedies, report, repos_manifest, sync_repos
 from harness.testing import generated
+from tests import picks
 from tests.skills.repos_audit import run_folder
 from tests.words import drive
 
@@ -21,7 +22,7 @@ def page(folder: run_folder.RunFolder, config: dict[str, object] | None = None) 
 
 
 def work_list(text: str) -> str:
-    return text.split(report.EVIDENCE)[0].split(report.WORK_LIST)[1]
+    return picks.second(picks.first(text.split(report.EVIDENCE)).split(report.WORK_LIST))
 
 
 def tag() -> str:
@@ -30,7 +31,7 @@ def tag() -> str:
 
 def evidence_row(folder: run_folder.RunFolder, repo: str) -> str:
     place = folder.folder(repo)
-    return report.evidence_row(remedies.read_rows(place, folder.files)[0], folder.ledger.latest(place))
+    return report.evidence_row(picks.first(remedies.read_rows(place, folder.files)), folder.ledger.latest(place))
 
 
 def options(folder: run_folder.RunFolder) -> tuple[argparse.Namespace, str]:
@@ -50,7 +51,7 @@ def test_must_put_a_secret_item_before_a_missing_doc() -> None:
     folder.finding(repo, inventory.SECRET_PREFIX + inventory.TOKEN, run_folder.doc_name(), generated.number())
     work = work_list(page(folder))
     secret = remedies.SECRET_TITLE.format(kind=inventory.TOKEN)
-    assert 0 <= work.index(secret) < work.index(remedies.MISSING_TITLE.format(doc=inventory.TESTING_DOC))
+    assert work.index(secret) < work.index(remedies.MISSING_TITLE.format(doc=inventory.TESTING_DOC))
 
 
 def test_must_name_the_repos_test_projects_for_a_missing_testing_md() -> None:
@@ -80,12 +81,13 @@ def test_must_escape_finding_text_the_work_list_renders() -> None:
 def test_must_count_open_items_by_owner() -> None:
     folder = run_folder.RunFolder()
     repo = folder.repo()
-    folder.finding(repo, inventory.SECRET_PREFIX + inventory.TOKEN, run_folder.doc_name(), generated.number())
-    folder.finding(repo, inventory.DEAD_LINK, run_folder.doc_name(), generated.number())
+    operator_owned, agent_owned = [inventory.SECRET_PREFIX + inventory.TOKEN], [inventory.DEAD_LINK]
+    folder.finding(repo, picks.first(operator_owned), run_folder.doc_name(), generated.number())
+    folder.finding(repo, picks.first(agent_owned), run_folder.doc_name(), generated.number())
     text = page(folder)
     assert (
-        html.escape(report.AGENT_PILL.format(count=1)) in text,
-        html.escape(report.OPERATOR_PILL.format(count=1)) in text,
+        html.escape(report.AGENT_PILL.format(count=len(agent_owned))) in text,
+        html.escape(report.OPERATOR_PILL.format(count=len(operator_owned))) in text,
     ) == (True, True)
 
 
@@ -128,21 +130,21 @@ def test_must_show_a_repos_sync_reason() -> None:
     folder = run_folder.RunFolder()
     repo, reason = folder.repo(), generated.text()
     folder.sync(repo, {sync_repos.STATE: generated.lowercase_token(), sync_repos.REASON: reason})
-    assert report.sync_note(folder.run, folder.rows[0], folder.files) == reason
+    assert report.sync_note(folder.run, picks.first(folder.rows), folder.files) == reason
 
 
 def test_must_show_a_repos_sync_state_when_it_gives_no_reason() -> None:
     folder = run_folder.RunFolder()
     repo, state = folder.repo(), generated.lowercase_token()
     folder.sync(repo, {sync_repos.STATE: state, sync_repos.REASON: None})
-    assert report.sync_note(folder.run, folder.rows[0], folder.files) == state
+    assert report.sync_note(folder.run, picks.first(folder.rows), folder.files) == state
 
 
 def test_must_show_why_the_manifest_left_out_a_repo_with_no_sync() -> None:
     folder = run_folder.RunFolder()
     why = generated.text()
     folder.repo(**{repos_manifest.WHY_KEY: why})
-    assert report.sync_note(folder.run, folder.rows[0], folder.files) == why
+    assert report.sync_note(folder.run, picks.first(folder.rows), folder.files) == why
 
 
 def test_must_show_each_repos_mode_and_state_in_the_run_table() -> None:
@@ -173,7 +175,7 @@ def test_must_write_the_page_to_the_out_file_and_name_it() -> None:
     parsed, out = options(folder)
     found = report.run(parsed, json.dumps(config), run_folder.doc_name(), folder.files, folder.ledger)
     assert (found, folder.files.read_text(out)) == (
-        (0, [report.REPORTED.format(path=out)]),
+        (exit_codes.SUCCEEDED, [report.REPORTED.format(path=out)]),
         report.render(folder.run, config, folder.files, folder.ledger),
     )
 

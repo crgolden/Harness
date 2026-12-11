@@ -2,12 +2,13 @@ import os
 
 from harness.shared import safe_names
 from harness.testing import generated
+from tests import picks
 
 
 def test_must_spell_every_unsafe_character_safely() -> None:
     first, second = generated.lowercase_token(), generated.lowercase_token()
     expected = first + safe_names.SAFE_REPLACEMENT + second + safe_names.SAFE_REPLACEMENT
-    assert safe_names.safe_name(first + os.sep + second + generated.blank()[0]) == expected
+    assert safe_names.safe_name(first + os.sep + second + picks.first(generated.blank())) == expected
 
 
 def test_control_letters_digits_dots_underscores_and_dashes_stay() -> None:

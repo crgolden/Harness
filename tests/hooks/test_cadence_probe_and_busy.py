@@ -7,6 +7,7 @@ from harness.hooks import declaration_fields, transcript_scan
 from harness.hooks import gate_cadence_check as gate
 from harness.shared import claude_code_protocol, claude_temp, workspace_names
 from harness.testing import generated
+from tests import picks
 from tests.hooks.cadence_bench import Bench, empty_scan, powershell_command, single_quoted
 from tests.words import folder, word
 
@@ -75,8 +76,9 @@ def test_must_count_a_pending_foreground_call_within_the_limit_live() -> None:
 
 
 def test_control_a_pending_foreground_call_past_the_limit_is_over() -> None:
-    now = generated.number()
-    pending = run(word(), declaration_fields.PENDING, iso(now - gate.FOREGROUND_LIMIT_SECONDS - 1))
+    now = gate.FOREGROUND_LIMIT_SECONDS + generated.number()
+    over = generated.positive_below(now - gate.FOREGROUND_LIMIT_SECONDS)
+    pending = run(word(), declaration_fields.PENDING, iso(now - gate.FOREGROUND_LIMIT_SECONDS - over))
     assert not gate.is_live(pending, now, cadence=Bench().cadence)
 
 
@@ -113,7 +115,7 @@ def test_control_a_background_task_whose_output_went_stale_is_over() -> None:
     now = generated.number()
     output = folder(word(), word())
     bench.files.write_text(output, word())
-    bench.files.stamps[os.path.normpath(output)] = now - gate.BACKGROUND_STALE_SECONDS - 1
+    bench.files.stamps[os.path.normpath(output)] = now - gate.BACKGROUND_STALE_SECONDS - generated.number()
     assert not gate.is_live(run(word(), gate.BACKGROUND, output=output), now, cadence=bench.cadence)
 
 
@@ -203,7 +205,7 @@ def test_must_refuse_a_gate_while_this_sessions_own_run_is_live_naming_the_newes
     own = [pending_now(word(), now), pending_now(word(), now)]
     assert busy(bench, own, now) == (
         gate.DENY,
-        gate.GATE_PROTOCOL_HEAD + gate.IN_FLIGHT_REASON.format(command=own[-1][claude_code_protocol.COMMAND]),
+        gate.GATE_PROTOCOL_HEAD + gate.IN_FLIGHT_REASON.format(command=picks.last(own)[claude_code_protocol.COMMAND]),
     )
 
 
@@ -213,7 +215,7 @@ def test_must_refuse_a_probe_beside_this_sessions_own_live_full_gate() -> None:
     own = [pending_now(bench.gate_command(), now)]
     assert busy(bench, own, now, probe=True) == (
         gate.DENY,
-        gate.GATE_PROTOCOL_HEAD + gate.IN_FLIGHT_REASON.format(command=own[0][claude_code_protocol.COMMAND]),
+        gate.GATE_PROTOCOL_HEAD + gate.IN_FLIGHT_REASON.format(command=picks.first(own)[claude_code_protocol.COMMAND]),
     )
 
 
@@ -229,7 +231,7 @@ def test_must_refuse_a_full_gate_beside_this_sessions_own_live_probe() -> None:
     own = [pending_now(probe_of(folder(word(), workspace_names.GATE_PS1)), now)]
     assert busy(bench, own, now) == (
         gate.DENY,
-        gate.GATE_PROTOCOL_HEAD + gate.IN_FLIGHT_REASON.format(command=own[0][claude_code_protocol.COMMAND]),
+        gate.GATE_PROTOCOL_HEAD + gate.IN_FLIGHT_REASON.format(command=picks.first(own)[claude_code_protocol.COMMAND]),
     )
 
 
@@ -340,7 +342,7 @@ def test_control_a_peer_transcript_older_than_the_peer_window_is_not_read() -> N
     now = generated.number()
     peers = Peers(bench, now)
     peers.launched(bench.gate_command())
-    bench.files.stamps[os.path.normpath(peers.peer)] = now - gate.PEER_WINDOW_SECONDS - 1
+    bench.files.stamps[os.path.normpath(peers.peer)] = now - gate.PEER_WINDOW_SECONDS - generated.number()
     assert peers.judged() is None
 
 

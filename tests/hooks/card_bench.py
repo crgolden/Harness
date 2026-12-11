@@ -8,6 +8,7 @@ from harness.hooks import card_owed, declaration, declaration_fields, parking_lo
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import gate_status, messages, plain_words, session_home
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, narrowed
 
 type Record = dict[str, Any]
@@ -92,8 +93,8 @@ class Bench:
             return None
         return record if isinstance(record, dict) else None
 
-    def reads(self) -> int:
-        return sum(1 for call in self.asked if call[0] == self.read_record.__name__)
+    def reads(self) -> list[Any]:
+        return [call for call in self.asked if picks.first(call) == self.read_record.__name__]
 
     def seen(self, **fields: Any) -> str:
         path = self.card_path() + card_owed.SEEN_SUFFIX

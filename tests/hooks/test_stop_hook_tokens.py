@@ -5,6 +5,7 @@ from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import plain_words, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.words import QUOTE, SPACE, line, word
 
 BULLET = "-"
@@ -20,7 +21,7 @@ def words(count: int) -> str:
     return line(*(word() for _ in range(count)))
 
 
-def question(count: int = gate.TAG_QUESTION_MAX_WORDS + 1) -> str:
+def question(count: int = gate.TAG_QUESTION_MAX_WORDS + generated.count()) -> str:
     return words(count) + stop_tokens.QUESTION_MARK
 
 
@@ -48,11 +49,11 @@ def fenced(*lines: str) -> str:
     return text(plain_words.FENCE, *lines, plain_words.FENCE)
 
 
-def promise(announce_phrase: str = (gate.ANNOUNCE_PHRASES)[0]) -> str:
+def promise(announce_phrase: str = picks.first(gate.ANNOUNCE_PHRASES)) -> str:
     return announce_phrase
 
 
-def grant(grant_phrase: str = (gate.GRANT_PHRASES)[0]) -> str:
+def grant(grant_phrase: str = picks.first(gate.GRANT_PHRASES)) -> str:
     return grant_phrase
 
 
@@ -225,39 +226,45 @@ def test_control_no_operator_text_grants_nothing() -> None:
 
 def test_must_read_a_done_and_verified_pair_with_a_call_as_complete() -> None:
     message = text(status(), token(stop_tokens.DONE, word()), token(stop_tokens.VERIFIED, word()))
-    assert gate.work_is_complete(message, 1) is True
+    assert gate.work_is_complete(message, generated.number()) is True
 
 
 def test_control_the_pair_in_a_turn_with_no_call_is_incomplete() -> None:
-    assert gate.work_is_complete(text(token(stop_tokens.DONE, word()), token(stop_tokens.VERIFIED, word())), 0) is False
+    assert (
+        gate.work_is_complete(text(token(stop_tokens.DONE, word()), token(stop_tokens.VERIFIED, word())), gate.NO_COUNT)
+        is False
+    )
 
 
 def test_control_a_done_line_alone_is_incomplete() -> None:
-    assert gate.work_is_complete(token(stop_tokens.DONE, word()), 1) is False
+    assert gate.work_is_complete(token(stop_tokens.DONE, word()), generated.number()) is False
 
 
 def test_control_a_verified_line_alone_is_incomplete() -> None:
-    assert gate.work_is_complete(token(stop_tokens.VERIFIED, word()), 1) is False
+    assert gate.work_is_complete(token(stop_tokens.VERIFIED, word()), generated.number()) is False
 
 
 def test_control_the_pair_inside_a_fence_is_incomplete() -> None:
     assert (
-        gate.work_is_complete(fenced(token(stop_tokens.DONE, word()), token(stop_tokens.VERIFIED, word())), 1) is False
+        gate.work_is_complete(
+            fenced(token(stop_tokens.DONE, word()), token(stop_tokens.VERIFIED, word())), generated.number()
+        )
+        is False
     )
 
 
 def test_control_the_pair_not_in_capitals_is_incomplete() -> None:
     message = text(token(stop_tokens.DONE.lower(), word()), token(stop_tokens.VERIFIED.lower(), word()))
-    assert gate.work_is_complete(message, 1) is False
+    assert gate.work_is_complete(message, generated.number()) is False
 
 
 def test_control_the_pair_mid_line_is_incomplete() -> None:
     message = line(word(), token(stop_tokens.DONE, word()), token(stop_tokens.VERIFIED, word()))
-    assert gate.work_is_complete(message, 1) is False
+    assert gate.work_is_complete(message, generated.number()) is False
 
 
 def test_control_no_message_is_incomplete() -> None:
-    assert gate.work_is_complete(None, 1) is False
+    assert gate.work_is_complete(None, generated.number()) is False
 
 
 def test_must_read_a_done_payload_outside_fences_only() -> None:

@@ -5,7 +5,7 @@ import re
 from collections.abc import Callable, Iterator
 from typing import Any, Protocol
 
-from harness.shared import claude_code_protocol, plain_words, text_lines, utc_marks, workspace_names
+from harness.shared import claude_code_protocol, exit_codes, plain_words, text_lines, utc_marks, workspace_names
 from harness.shared.plain_words import normalised_words
 
 MEMORY_ARGUMENT = "memory_dir"
@@ -77,7 +77,7 @@ def dated_parenthetical(line: str, opening: int, closing: int) -> bool:
 
 def attributed_quotes(text: str) -> list[tuple[int, str]]:
     found: list[tuple[int, str]] = []
-    for number, raw in enumerate(text.splitlines(), 1):
+    for number, raw in enumerate(text.splitlines(), text_lines.FIRST_LINE):
         line = readable(raw)
         marks = [match.start() for match in QUOTE_MARK.finditer(line)]
         for opening, closing in zip(marks[0::2], marks[1::2], strict=False):
@@ -179,10 +179,10 @@ def run(memory_dir: str, projects_dir: str, files: QuoteFiles, operator_texts: O
     flags = unsourced(memory_dir, corpus, files)
     lines = [UNSOURCED.format(name=name, number=number, quote=quote) for name, number, quote in flags]
     if not corpus:
-        return 1, [*lines, NO_OPERATOR_TEXT.format(projects=projects_dir)]
+        return exit_codes.FAILED, [*lines, NO_OPERATOR_TEXT.format(projects=projects_dir)]
     if flags:
-        return 1, [*lines, FLAGGED.format(count=len(flags))]
-    return 0, [OK]
+        return exit_codes.FAILED, [*lines, FLAGGED.format(count=len(flags))]
+    return exit_codes.SUCCEEDED, [OK]
 
 
 def parser() -> argparse.ArgumentParser:

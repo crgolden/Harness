@@ -8,6 +8,7 @@ from harness.hooks import push_check as gate
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import messages
 from harness.testing import generated
+from tests import picks
 from tests.words import folder, line, word
 
 
@@ -48,13 +49,13 @@ def question() -> tuple[str, str]:
     return number, gate.QUESTION_PREFIX + number
 
 
-def asking(name: str, decision_word: str = (gate.DECISION_WORDS)[0]) -> str:
+def asking(name: str, decision_word: str = picks.first(gate.DECISION_WORDS)) -> str:
     return line(name, word(), decision_word, word())
 
 
 def test_must_block_a_push_naming_a_question_the_session_never_parked() -> None:
     number, name = question()
-    other = str(int(number) + 1)
+    other = str(int(number) + generated.number())
     assert Bench([], [gate.QUESTION_PREFIX + other]).judge(asking(name)) == (
         gate.DENY,
         gate.UNPARKED_REASON.format(ids=name),
@@ -70,7 +71,7 @@ def test_control_a_push_naming_a_parked_question_reaches_the_operator(decision_w
 def test_must_record_a_parked_read_that_failed_and_let_the_push_through() -> None:
     _, name = question()
     bench = Bench([], None)
-    assert (bench.judge(asking(name)), len(bench.errors)) == ((gate.DEFER, None), 1)
+    assert (bench.judge(asking(name)), bench.errors) == ((gate.DEFER, None), [picks.first(bench.errors)])
 
 
 def test_control_a_push_carrying_no_message_text_defers() -> None:
@@ -97,7 +98,7 @@ def test_must_block_a_push_negating_an_ask_with_words_between(decision_word: str
 
 @pytest.mark.parametrize("decision_word", gate.DECISION_WORDS)
 def test_control_an_ask_negated_past_its_reach_still_asks(decision_word: str) -> None:
-    between = [word() for _ in range(gate.WORDS_BETWEEN + 1)]
+    between = [word() for _ in range(gate.WORDS_BETWEEN + generated.count())]
     message = line(word(), gate.NO, *between, gate.NEGATION_LINK, decision_word)
     assert Bench([]).judge(message) == (gate.DEFER, None)
 
@@ -127,7 +128,7 @@ def test_control_a_landing_ask_after_the_question_reaches_the_operator(landing_v
 
 def test_control_a_new_question_reaches_the_operator() -> None:
     number, name = question()
-    newer = gate.QUESTION_PREFIX + str(int(number) + 1)
+    newer = gate.QUESTION_PREFIX + str(int(number) + generated.number())
     assert Bench([asking(name)], [newer]).judge(asking(newer)) == (gate.DEFER, None)
 
 
@@ -140,7 +141,7 @@ def test_control_the_call_being_judged_is_not_its_own_earlier_push() -> None:
     _, name = question()
     current = asking(name)
     bench = Bench([current], [name])
-    assert bench.judge(current, call=bench.ids[0]) == (gate.DEFER, None)
+    assert bench.judge(current, call=picks.first(bench.ids)) == (gate.DEFER, None)
 
 
 def test_must_read_the_same_text_under_another_call_id_as_a_repeat() -> None:

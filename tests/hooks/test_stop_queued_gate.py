@@ -5,6 +5,7 @@ from typing import Any
 from harness.hooks import landing_claims, landing_words
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol, plain_words, safe_names, session_home
+from tests import picks
 from tests.fakes import FakeFiles, narrowed
 from tests.hooks.stop_bench import FakeCadence, Raising, Recorder, open_item
 from tests.words import SPACE, folder, line, word
@@ -80,7 +81,7 @@ def message(*paragraphs: str) -> str:
 
 
 def landing_line() -> str:
-    return queued_line(landing_claims.LANDING_CONDITIONS[0], word(), landing_words.COMMIT, word())
+    return queued_line(picks.first(landing_claims.LANDING_CONDITIONS), word(), landing_words.COMMIT, word())
 
 
 def fenced(text: str) -> str:
@@ -172,14 +173,14 @@ def test_must_judge_a_named_peer_wait_as_no_gate_wait() -> None:
     peer = new_peer()
     found = peer_bench(peer)
     queued(peer.line(), found, messaged=True, messaged_to=peer.to)
-    assert found.closure.handed[0] is False
+    assert picks.first(found.closure.handed) is False
 
 
 def test_must_hand_the_closure_the_peer_s_change_check() -> None:
     peer = new_peer()
     found = peer_bench(peer)
     queued(peer.line(), found, messaged=True, messaged_to=peer.to)
-    assert found.closure.handed[-1](peer.repo, folder(word(), peer.repo)) is True
+    assert picks.last(found.closure.handed)(peer.repo, folder(word(), peer.repo)) is True
 
 
 def test_control_a_queued_line_naming_no_gate_no_landing_and_no_peer_earns_nothing() -> None:
@@ -234,7 +235,7 @@ def test_control_a_cadence_hook_that_cannot_load_earns_nothing() -> None:
 
 def test_must_record_a_read_that_raised_and_earn_nothing() -> None:
     found = raising_declaration()
-    assert (queued(queued_line(word()), found), len(found.errors)) == (False, 1)
+    assert (queued(queued_line(word()), found), found.errors) == (False, [picks.first(found.errors)])
 
 
 def test_must_earn_a_queued_stop_on_the_operator_s_landing_with_the_work_closed() -> None:
@@ -270,12 +271,12 @@ def test_control_a_queued_wait_on_a_peer_s_gate_is_no_landing() -> None:
 
 
 def test_control_a_landing_in_prose_with_no_token_is_no_landing_wait() -> None:
-    text = line(word(), landing_claims.LANDING_CONDITIONS[0], word(), landing_words.COMMIT, word())
+    text = line(word(), picks.first(landing_claims.LANDING_CONDITIONS), word(), landing_words.COMMIT, word())
     assert gate.queued_on_operator_landing(text) is False
 
 
 def test_control_a_landing_in_prose_beside_another_queued_line_is_no_landing_wait() -> None:
-    prose = line(word(), landing_claims.LANDING_CONDITIONS[0], word(), landing_words.COMMIT, word())
+    prose = line(word(), picks.first(landing_claims.LANDING_CONDITIONS), word(), landing_words.COMMIT, word())
     assert gate.queued_on_operator_landing(message(prose, queued_line(word()))) is False
 
 
@@ -384,14 +385,14 @@ def test_must_owe_a_message_for_a_refused_queued_line_with_no_held_slot() -> Non
 def test_must_judge_a_refused_queued_line_behind_a_held_slot_by_the_declaration() -> None:
     problem = open_item()
     found = bench(cadence=FakeCadence(holder=word()), declaration=problem)
-    reason = gate.said(gate.OPEN_DECLARATION_REASON, file=problem[0], problem=problem[1])
+    reason = gate.said(gate.OPEN_DECLARATION_REASON, file=picks.first(problem), problem=picks.second(problem))
     assert rejected(queued_line(word()), found) == (gate.QUEUED_TOKEN, reason)
 
 
 def test_must_judge_a_refused_queued_line_behind_a_woken_head_by_the_declaration_with_no_message() -> None:
     problem = open_item()
     found = bench(turn=word(), declaration=problem)
-    reason = gate.said(gate.OPEN_DECLARATION_REASON, file=problem[0], problem=problem[1])
+    reason = gate.said(gate.OPEN_DECLARATION_REASON, file=picks.first(problem), problem=picks.second(problem))
     assert rejected(queued_line(word()), found) == (gate.QUEUED_TOKEN, reason)
 
 

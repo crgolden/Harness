@@ -51,7 +51,8 @@ def test_must_reach_a_module_named_by_a_dotted_string_of_the_package() -> None:
     named = f"{name}.{generated.lowercase_token()}"
     naming = f"""{generated.uppercase_token()} = {quoted(named)}
 """
-    files = FakeFiles({source(root, start): naming, source(root, named): exiting()[0]})
+    exiting_text, _ = exiting()
+    files = FakeFiles({source(root, start): naming, source(root, named): exiting_text})
     assert sorted(hook_exit_reach.reached_modules(start, root, files)) == sorted([start, named])
 
 

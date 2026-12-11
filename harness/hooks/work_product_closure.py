@@ -19,18 +19,15 @@ from harness.hooks import (
     stop_tokens,
 )
 from harness.shared import (
-    claude_code_protocol,
     env_names,
+    exit_codes,
     git_args,
     json_fields,
     messages,
-    pwsh_args,
-    pytest_args,
     run_output,
     safe_names,
     session_home,
     text_lines,
-    workspace_names,
 )
 from harness.shared.adapter_set import Adapters, built
 
@@ -44,20 +41,17 @@ DIFF = "diff"
 QUIET = "--quiet"
 PATHS_FOLLOW = "--"
 NAME_ONLY = "--name-only"
-RECURSIVE = "-r"
-NO_CONTEXT = "-U0"
 NOT = "--not"
 ORIGIN_REMOTES = "--remotes=origin"
-LS_TREE = "ls-tree"
 MERGE_HEAD = "MERGE_HEAD"
 PACKED_REFS = "packed-refs"
 REFS = "refs"
 HEADS = "heads"
 PACKED_HEAD = " " + git_args.HEADS_PREFIX
-STATUS_PATH_START = 3
 RENAME_ARROW = " -> "
 QUOTE = '"'
 NOTHING_AHEAD = "0"
+NO_SECONDS = 0
 STATUS_READER = "uncommitted_paths"
 BOUND_MODULE = "module"
 STATUS_ARGUMENTS = (
@@ -79,10 +73,6 @@ GREEN_CURRENT = "GREEN-CURRENT"
 DONE_PROBLEM = "done_problem"
 CLOSURE_PROBLEM = "closure_problem"
 COMMAND_CHANGED_FILES = "command_changed_files"
-PYTEST = "pytest"
-PESTER = "pester"
-HARNESS = "harness"
-HARNESS_PREFIX = "Test-"
 AFTER_WORDS = 4
 FILES_SHOWN = 5
 ITEMS_SHOWN = 3
@@ -103,31 +93,14 @@ ROW_TO = "to"
 ROW_AT = "at"
 WAITING, EXPIRED, INVALID = "waiting", "expired", "invalid"
 
-LAUNCHES = "launches"
-PASSED = "passed"
-BACKGROUND = "background"
-PROBE_FOLD_KIND = "passed probes"
-FOLD_SEPARATOR = "\0"
-PROBE_NEEDLES = (b"-Only", b'"tool_result"')
-PROBE_SEPARATOR = "::"
-PROBE_PASSED = "PROBE: PASSED"
-RE_PYTEST_TEST = re.compile(r"^\s*(?:async\s+)?def\s+(test_\w+)\s*\(")
-RE_PESTER_TEST = re.compile(r"^\s*" + pwsh_args.PESTER_TEST + r"\s+(?:'([^']+)'|\"([^\"]+)\")")
-RE_HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
-RE_DIFF_FILE = re.compile("^" + re.escape(git_args.DIFF_FILE_HEADER) + "(.+)$", re.MULTILINE)
-ANY_CASE = None
-ONE_LINE = "1"
 WORK_PRODUCTS = "work-products"
 STANDING_SUFFIX = ".standing.json"
 
 type Edit = tuple[str, str, str]
 type StatusCache = dict[str, set[str] | None]
-type Launch = tuple[str, str, str, float | None]
 type Dirty = tuple[str, str, str, float | None]
 type Located = tuple[str, str]
 type Record = dict[str, Any]
-type Fold = Callable[..., Record]
-type Digest = Callable[..., str]
 
 UNCOVERED_REASON = messages.Message(
     "work_product_closure.UNCOVERED_REASON",
@@ -329,23 +302,11 @@ class CadenceReads(CommandReads, Protocol):
 
     def hook_state_root(self) -> str: ...
 
-    def only_probe_test(self, command: str | None, workspace: str) -> str | None: ...
-
     def workspace_checkouts(self, workspace: str) -> list[tuple[str, str]]: ...
 
     def session_file_edit_times(self, transcript_path: str) -> Mapping[str, float]: ...
 
     def session_repo_edits(self, transcript_path: str, workspace: str) -> Iterable[tuple[str, str]]: ...
-
-    def gate_checkout(self, command: str | None, workspace: str) -> tuple[str, str] | None: ...
-
-    def message_blocks(self, record: Record) -> list[Record]: ...
-
-    def result_text(self, block: Record) -> object: ...
-
-    def record_time(self, record: Record) -> float | None: ...
-
-    def session_files(self, transcript_path: str) -> list[str]: ...
 
     def work_product_path(self, transcript_path: str) -> object: ...
 
@@ -356,9 +317,6 @@ class Closure:
     git: ports.GitCalls
     read_view: Callable[[str], Record | None]
     written: Callable[[str], Mapping[str, set[str]]]
-    fold: Fold
-    digest: Digest
-    output_file: Callable[[str], str | None]
     audit: AuditReads
     master: bool
     worktrees: str
@@ -400,29 +358,21 @@ def peer_wait_max_in(environ: Mapping[str, str]) -> float | None:
         value = float(setting)
     except ValueError:
         return None
-    return value if value > 0 else None
+    return value if value > NO_SECONDS else None
 
 
 def process_closure(adapters: Adapters) -> Closure:
-    from harness.hooks import invoke_command_writes, master_session, transcript_fold, transcript_scan
+    from harness.hooks import invoke_command_writes, master_session
 
     return Closure(
         files=adapters.files,
         git=adapters.git,
         read_view=functools.partial(declaration.read_view, store=adapters),
         written=functools.partial(invoke_command_writes.written_files, writes=adapters),
-        fold=functools.partial(transcript_fold.fold, folds=adapters),
-        digest=transcript_fold.reader_digest,
-        output_file=functools.partial(background_output, transcript_scan.RE_OUTPUT_FILE),
         audit=LiveAudits(adapters),
         master=master_session.runs_as(master_session.MASTER_SESSION_VARIABLE, adapters.environ),
         worktrees=session_home.worktrees_in(adapters.environ),
     )
-
-
-def background_output(pattern: re.Pattern[str], text: str) -> str | None:
-    found = pattern.search(text)
-    return found.group(1) if found else None
 
 
 def read_declaration(path: str, *, closure: Closure | Adapters) -> Record | None:
@@ -577,9 +527,9 @@ def dirty_paths(
         printed = run_output.succeeded_output(closure.git.git(checkout, *STATUS_ARGUMENTS))
         cache[key] = (
             {
-                entry[STATUS_PATH_START:].replace(BACKSLASH, SLASH)
+                entry[git_args.STATUS_PATH_START :].replace(BACKSLASH, SLASH)
                 for entry in printed.split(COMMIT_MARK)
-                if len(entry) > STATUS_PATH_START
+                if len(entry) > git_args.STATUS_PATH_START
             }
             if printed is not None
             else None
@@ -613,7 +563,7 @@ def log_since_arguments(since: float) -> tuple[str, ...]:
 
 def newest_commit_times(checkout: str, since: float, *, closure: Closure) -> dict[str, int] | None:
     done = closure.git.git(checkout, *log_since_arguments(since))
-    if done.returncode != 0:
+    if done.returncode != exit_codes.SUCCEEDED:
         return None
     newest: dict[str, int] = {}
     stamp = 0
@@ -656,7 +606,7 @@ def merge_in_progress(checkout: str, *, closure: Closure | Adapters) -> bool:
 
 
 def merged_in(checkout: str, relative: str, *, closure: Closure) -> bool:
-    return closure.git.git(checkout, DIFF, QUIET, MERGE_HEAD, PATHS_FOLLOW, relative).returncode == 0
+    return closure.git.git(checkout, DIFF, QUIET, MERGE_HEAD, PATHS_FOLLOW, relative).returncode == exit_codes.SUCCEEDED
 
 
 def edit_checkout(checkouts: Iterable[tuple[str, str]], repo: str, file_path: str) -> Located | None:
@@ -805,242 +755,6 @@ def uncovered_problem(data: Record, edits: list[Edit], path: str) -> str | None:
     )
 
 
-def test_file_kind(relative: str) -> str | None:
-    name = relative.replace(BACKSLASH, SLASH).rsplit(SLASH, 1)[-1]
-    if name.startswith(pytest_args.TEST_PREFIX) and name.endswith(workspace_names.PYTHON_SUFFIX):
-        return PYTEST
-    if name.endswith(workspace_names.TESTS_PS1):
-        return PESTER
-    if name.startswith(HARNESS_PREFIX) and name.endswith(workspace_names.POWERSHELL_SUFFIX):
-        return HARNESS
-    return None
-
-
-CHANGED_LINES: dict[tuple[str, tuple[str, ...], object], dict[str, set[int] | None]] = {}
-
-
-def changed_lines_by_file(checkout: str, relatives: list[str], *, closure: Closure) -> dict[str, set[int] | None]:
-    if not relatives:
-        return {}
-    key = (checkout_key(checkout), tuple(sorted(relatives)), closure.git)
-    if key not in CHANGED_LINES:
-        CHANGED_LINES[key] = diffed_lines(checkout, relatives, closure=closure)
-    return {relative: (None if lines is None else set(lines)) for relative, lines in CHANGED_LINES[key].items()}
-
-
-def ls_tree_arguments(relatives: Sequence[str]) -> tuple[str, ...]:
-    return (
-        git_args.CONFIG_OPTION,
-        git_args.QUOTE_PATH_OFF,
-        LS_TREE,
-        RECURSIVE,
-        NAME_ONLY,
-        git_args.HEAD,
-        PATHS_FOLLOW,
-        *relatives,
-    )
-
-
-def diff_arguments(tracked: Iterable[str]) -> tuple[str, ...]:
-    return (
-        git_args.CONFIG_OPTION,
-        git_args.QUOTE_PATH_OFF,
-        DIFF,
-        NO_CONTEXT,
-        git_args.HEAD,
-        PATHS_FOLLOW,
-        *sorted(tracked),
-    )
-
-
-def diffed_lines(checkout: str, relatives: list[str], *, closure: Closure) -> dict[str, set[int] | None]:
-    shown = closure.git.git(checkout, *ls_tree_arguments(relatives))
-    tracked = {line.strip() for line in run_output.output_lines(shown)}
-    found: dict[str, set[int] | None] = {relative: (set() if relative in tracked else None) for relative in relatives}
-    if not tracked:
-        return found
-    diff = closure.git.git(checkout, *diff_arguments(tracked))
-    sections = RE_DIFF_FILE.split(diff.stdout) if diff.stdout is not None else []
-    for name, body in zip(sections[1::2], sections[2::2], strict=True):
-        changed = found.get(name.strip())
-        if changed is None:
-            continue
-        for match in RE_HUNK.finditer(body):
-            start, count = int(match.group(1)), int(match.group(2) or ONE_LINE)
-            changed.update(range(start, start + count) if count else {start})
-    return found
-
-
-def every_line(lines: list[str]) -> set[int]:
-    return set(range(1, len(lines) + 1))
-
-
-def changed_tests(
-    checkout: str, relative: str, known: dict[str, set[int] | None], *, closure: Closure
-) -> set[str | None]:
-    kind = test_file_kind(relative)
-    if kind is None:
-        return set()
-    try:
-        lines = closure.files.read_text(
-            os.path.join(checkout, *relative.split(SLASH)), errors=text_lines.REPLACE
-        ).splitlines()
-    except OSError:
-        return set()
-    changed = changed_lines(checkout, relative, lines, known, closure=closure)
-    if kind == HARNESS:
-        return {ANY_CASE} if changed else set()
-    pattern = RE_PYTEST_TEST if kind == PYTEST else RE_PESTER_TEST
-    return enclosing_tests(lines, changed, pattern)
-
-
-def enclosing_tests(lines: list[str], numbers: set[int], pattern: re.Pattern[str]) -> set[str | None]:
-    found: set[str | None] = set()
-    current: str | None = None
-    last = max(numbers, default=0)
-    for number, line in enumerate(lines[:last], start=1):
-        match = pattern.match(line)
-        if match:
-            current = next(group for group in match.groups() if group)
-        if number in numbers and current is not None:
-            found.add(current)
-    return found
-
-
-def changed_lines(
-    checkout: str, relative: str, lines: list[str], known: dict[str, set[int] | None], *, closure: Closure
-) -> set[int]:
-    held = (
-        known[relative]
-        if relative in known
-        else changed_lines_by_file(checkout, [relative], closure=closure).get(relative)
-    )
-    return every_line(lines) if held is None else held
-
-
-def probe_launch(cadence: CadenceReads, block: Record, workspace: str) -> tuple[str, str, str] | None:
-    tool_input = json_fields.mapping(block, claude_code_protocol.TOOL_INPUT_FIELD)
-    command = tool_input.get(claude_code_protocol.COMMAND)
-    if block.get(claude_code_protocol.TYPE) != claude_code_protocol.TOOL_USE or not isinstance(command, str):
-        return None
-    found = cadence.gate_checkout(command, workspace)
-    named = cadence.only_probe_test(command, workspace)
-    if not found or not named:
-        return None
-    file, separator, test = named.partition(PROBE_SEPARATOR)
-    if not separator:
-        return None
-    return checkout_key(found[1]), file.strip().replace(BACKSLASH, SLASH), test.strip()
-
-
-def probe_state() -> Record:
-    return {LAUNCHES: {}, PASSED: {}, BACKGROUND: {}}
-
-
-def passed_probes(cadence: CadenceReads, transcript_path: str, workspace: str, *, closure: Closure) -> list[Launch]:
-    def step(state: Record, record: Record) -> Record:
-        for block in cadence.message_blocks(record):
-            fold_probe_block(cadence, state, block, record, workspace, closure.output_file)
-        return state
-
-    passed: list[Launch] = []
-    digest = closure.digest(
-        passed_probes,
-        fold_probe_block,
-        probe_launch,
-        cadence.gate_checkout,
-        cadence.only_probe_test,
-        cadence.result_text,
-        cadence.record_time,
-        cadence.message_blocks,
-    )
-    for transcript in cadence.session_files(transcript_path):
-        state = closure.fold(
-            transcript,
-            PROBE_FOLD_KIND + FOLD_SEPARATOR + os.path.normcase(workspace),
-            PROBE_NEEDLES,
-            probe_state,
-            step,
-            digest,
-        )
-        for tool_id, launch in state[LAUNCHES].items():
-            output = state[BACKGROUND].get(tool_id)
-            if tool_id in state[PASSED] or (output and output_passed(output, closure=closure)):
-                passed.append((launch[0], launch[1], launch[2], launch[3]))
-    return passed
-
-
-def fold_probe_block(
-    cadence: CadenceReads,
-    state: Record,
-    block: Record,
-    record: Record,
-    workspace: str,
-    output_file: Callable[[str], str | None],
-) -> None:
-    if block.get(claude_code_protocol.TYPE) == claude_code_protocol.TOOL_USE and isinstance(
-        block.get(claude_code_protocol.BLOCK_ID), str
-    ):
-        launch = probe_launch(cadence, block, workspace)
-        if launch is not None:
-            state[LAUNCHES][block[claude_code_protocol.BLOCK_ID]] = [*launch, cadence.record_time(record)]
-        return
-    tool_id = block.get(claude_code_protocol.TOOL_USE_ID)
-    if (
-        block.get(claude_code_protocol.TYPE) != claude_code_protocol.TOOL_RESULT
-        or tool_id not in state[LAUNCHES]
-        or block.get(claude_code_protocol.IS_ERROR)
-    ):
-        return
-    text = cadence.result_text(block)
-    if not isinstance(text, str):
-        return
-    output = output_file(text)
-    if PROBE_PASSED in text:
-        state[PASSED][tool_id] = True
-    elif output:
-        state[BACKGROUND][tool_id] = output
-
-
-def output_text(path: str, *, closure: Closure) -> str | None:
-    try:
-        return closure.files.read_text(path, errors=text_lines.REPLACE)
-    except OSError:
-        return None
-
-
-def output_passed(path: str, *, closure: Closure) -> bool:
-    text = output_text(path, closure=closure)
-    return text is not None and PROBE_PASSED in text
-
-
-def probes_cover(
-    cadence: CadenceReads, transcript_path: str, workspace: str, checkout: str, files: list[str], *, closure: Closure
-) -> bool:
-    known = changed_lines_by_file(
-        checkout, [relative for relative in files if test_file_kind(relative)], closure=closure
-    )
-    owed = [
-        (relative, test) for relative in files for test in changed_tests(checkout, relative, known, closure=closure)
-    ]
-    if not owed:
-        return False
-    key = checkout_key(checkout)
-    passes = [entry for entry in passed_probes(cadence, transcript_path, workspace, closure=closure) if entry[0] == key]
-    edited = {checkout_key(path): stamp for path, stamp in cadence.session_file_edit_times(transcript_path).items()}
-    for relative, test in owed:
-        last_edit = edited.get(checkout_key(os.path.join(checkout, *relative.split(SLASH))))
-        if not any(
-            file == relative
-            and (test is ANY_CASE or name == test)
-            and launched is not None
-            and (last_edit is None or launched > last_edit)
-            for _, file, name, launched in passes
-        ):
-            return False
-    return True
-
-
 def ungated_problem(
     data: Record,
     edits: list[Edit],
@@ -1052,11 +766,10 @@ def ungated_problem(
     failed_here: Callable[[str, str, str, str], bool] | None = None,
     blocked: Callable[[str, str], bool] | None = None,
     cancelled_by: Sequence[tuple[str, str | None]] = (),
-    probed: Callable[[str, str, list[str]], bool] | None = None,
 ) -> str | None:
     for (repo, checkout), files in sorted(gated_edits_by_checkout(edits, done_repos(data), covered).items()):
         state = landing_state(repo, workspace, session_id, checkout)[0]
-        if state == GREEN_CURRENT or (probed is not None and probed(repo, checkout, files)):
+        if state == GREEN_CURRENT:
             continue
         if failed_here is not None and failed_here(repo, workspace, session_id, checkout):
             return messages.text(FAILED_HERE_REASON, repo=repo, checkout=checkout)
@@ -1244,10 +957,10 @@ def peer_changed_files(checkout: str, files: list[str], *, closure: Closure) -> 
         return None
     status = closure.git.git(checkout, *peer_status_arguments(files))
     ahead = closure.git.git(checkout, *peer_log_arguments(files))
-    if status.returncode != 0 or ahead.returncode != 0:
+    if status.returncode != exit_codes.SUCCEEDED or ahead.returncode != exit_codes.SUCCEEDED:
         return None
     changed = {
-        path_key(line[STATUS_PATH_START:].split(RENAME_ARROW)[-1].strip(QUOTE))
+        path_key(line[git_args.STATUS_PATH_START :].split(RENAME_ARROW)[-1].strip(QUOTE))
         for line in run_output.output_lines(status)
     }
     changed |= {path_key(line) for line in run_output.output_lines(ahead)}
@@ -1588,10 +1301,6 @@ def closure_problem(
         return standing_reason(unnamed, held_after, handoff=True, line=handoff_line(text))
     parked = asking | held_after | (gate_bound_standing(data, judges.gate_bound) if waits_on_gate else set())
     unparked = [(item, peer) for item, peer in standing if item not in parked]
-
-    def probed(repo: str, checkout: str, files: list[str]) -> bool:
-        return probes_cover(cadence, transcript_path, workspace, checkout, files, closure=closure)
-
     return ungated_problem(
         data,
         edits,
@@ -1603,7 +1312,6 @@ def closure_problem(
         failed_here=judges.failed_here,
         blocked=judges.blocked,
         cancelled_by=unparked if waits_on_gate else (),
-        probed=probed,
     )
 
 

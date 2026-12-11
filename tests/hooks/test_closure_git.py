@@ -3,8 +3,9 @@ import types
 
 from harness.hooks import gate_cadence_check
 from harness.hooks import work_product_closure as closure
-from harness.shared import env_names, git_args, session_home, text_lines, workspace_names
+from harness.shared import env_names, exit_codes, git_args, session_home, text_lines, workspace_names
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 from tests.hooks import cadence_bench
 from tests.hooks.closure_bench import (
@@ -14,7 +15,6 @@ from tests.hooks.closure_bench import (
     FakeCadence,
     RoutedGit,
     absolute,
-    capture_after,
     folder,
     relative,
     status_output,
@@ -39,13 +39,15 @@ def test_control_two_caches_read_two_statuses() -> None:
 
 def test_must_read_every_path_a_nul_separated_status_names() -> None:
     checkout, first, second = folder(), relative(), relative()
-    bench = Bench(git=RoutedGit(status_route(checkout, (0, status_output(first, second)))))
+    bench = Bench(git=RoutedGit(status_route(checkout, (exit_codes.SUCCEEDED, status_output(first, second)))))
     assert closure.dirty_paths(checkout, {}, None, closure=bench.closure()) == {first, second}
 
 
 def test_must_spell_a_status_path_with_forward_slashes() -> None:
     checkout, top, name = folder(), generated.lowercase_token(), generated.file_name(workspace_names.PYTHON_SUFFIX)
-    bench = Bench(git=RoutedGit(status_route(checkout, (0, status_output(top + closure.BACKSLASH + name)))))
+    bench = Bench(
+        git=RoutedGit(status_route(checkout, (exit_codes.SUCCEEDED, status_output(top + closure.BACKSLASH + name))))
+    )
     assert closure.dirty_paths(checkout, {}, None, closure=bench.closure()) == {top + closure.SLASH + name}
 
 
@@ -83,7 +85,7 @@ def test_control_a_module_holding_no_reader_shares_none() -> None:
     assert closure.shared_status_reader(types.ModuleType(generated.lowercase_token())) is None
 
 
-def landed(edited: dict[str, float], stdout: str, code: int = 0) -> tuple[set[str], RoutedGit]:
+def landed(edited: dict[str, float], stdout: str, code: int = exit_codes.SUCCEEDED) -> tuple[set[str], RoutedGit]:
     checkout = folder()
     route = (checkout, closure.log_since_arguments(min(edited.values())))
     git = RoutedGit({route: (code, stdout)})
@@ -101,34 +103,35 @@ def commit(stamp: float, *paths: str) -> str:
 
 def test_must_count_a_file_a_commit_changed_after_the_edit_as_landed() -> None:
     path, since = relative(), float(generated.number())
-    assert landed({path: since}, commit(since + generated.number(), path))[0] == {path}
+    assert picks.first(landed({path: since}, commit(since + generated.number(), path))) == {path}
 
 
 def test_control_a_commit_before_the_edit_lands_nothing() -> None:
     path, since = relative(), float(generated.number())
-    assert landed({path: since}, commit(since - 1, path))[0] == set()
+    assert picks.first(landed({path: since}, commit(generated.natural_below(int(since)), path))) == set()
 
 
 def test_control_a_log_git_cannot_answer_lands_nothing() -> None:
     path, since = relative(), float(generated.number())
-    assert landed({path: since}, commit(since + generated.number(), path), generated.number())[0] == set()
+    assert picks.first(landed({path: since}, commit(since + generated.number(), path), generated.number())) == set()
 
 
 def test_must_answer_every_edited_file_of_a_checkout_with_one_git_log() -> None:
     first, second, since = relative(), relative(), float(generated.number())
-    found, git = landed({first: since, second: since + 1}, commit(since + generated.number(), first, second))
-    assert (found, len(git.calls)) == ({first, second}, 1)
+    later = since + generated.number()
+    found, git = landed({first: since, second: later}, commit(later + generated.number(), first, second))
+    assert (found, [arguments for _, arguments in git.calls]) == ({first, second}, [closure.log_since_arguments(since)])
 
 
 def test_must_match_a_committed_path_in_another_case() -> None:
     path, since = relative(), float(generated.number())
-    assert landed({path: since}, commit(since + generated.number(), path.upper()))[0] == {path}
+    assert picks.first(landed({path: since}, commit(since + generated.number(), path.upper()))) == {path}
 
 
 def test_must_take_the_newest_commit_naming_a_file() -> None:
     path, since = relative(), float(generated.number())
-    stdout = commit(since + generated.number(), path) + commit(since - 1, path)
-    assert landed({path: since}, stdout)[0] == {path}
+    stdout = commit(since + generated.number(), path) + commit(generated.natural_below(int(since)), path)
+    assert picks.first(landed({path: since}, stdout)) == {path}
 
 
 def test_must_pass_git_no_argument_holding_a_nul() -> None:
@@ -149,8 +152,9 @@ def test_must_ask_git_nothing_for_an_edit_with_no_recorded_time() -> None:
 def test_must_read_each_checkouts_landed_files_from_its_earliest_edit() -> None:
     checkout, first, second, since = folder(), relative(), relative(), float(generated.number())
     route = (checkout, closure.log_since_arguments(since))
-    bench = Bench(git=RoutedGit({route: (0, commit(since + generated.number(), first, second))}))
-    dirty = [(generated.repo_name(), checkout, first, since + 1), (generated.repo_name(), checkout, second, since)]
+    later = since + generated.number()
+    bench = Bench(git=RoutedGit({route: (exit_codes.SUCCEEDED, commit(later + generated.number(), first, second))}))
+    dirty = [(generated.repo_name(), checkout, first, later), (generated.repo_name(), checkout, second, since)]
     assert closure.landed_by_checkout(dirty, closure=bench.closure()) == {checkout: {first, second}}
 
 
@@ -207,11 +211,11 @@ def merged(code: int) -> tuple[bool, RoutedGit]:
 
 
 def test_must_read_bytes_equal_to_merge_head_as_the_merges() -> None:
-    assert merged(0)[0] is True
+    assert picks.first(merged(exit_codes.SUCCEEDED)) is True
 
 
 def test_control_bytes_differing_from_merge_head_are_the_sessions() -> None:
-    assert merged(1)[0] is False
+    assert picks.first(merged(exit_codes.FAILED)) is False
 
 
 def unlanded(status: Answer, ahead: Answer) -> tuple[bool, RoutedGit]:
@@ -221,24 +225,26 @@ def unlanded(status: Answer, ahead: Answer) -> tuple[bool, RoutedGit]:
 
 
 def test_must_count_a_checkout_holding_uncommitted_files_unlanded_with_one_git() -> None:
-    found, git = unlanded((0, status_output(relative())), (0, str(generated.number())))
-    assert (found, len(git.calls)) == (True, 1)
+    found, git = unlanded(
+        (exit_codes.SUCCEEDED, status_output(relative())), (exit_codes.SUCCEEDED, str(generated.number()))
+    )
+    assert (found, [arguments for _, arguments in git.calls]) == (True, [closure.STATUS_ARGUMENTS])
 
 
 def test_must_count_a_clean_checkout_holding_commits_origin_lacks_unlanded() -> None:
-    assert unlanded(CLEAN, (0, str(generated.number()) + text_lines.LINE_END))[0] is True
+    assert picks.first(unlanded(CLEAN, (exit_codes.SUCCEEDED, str(generated.number()) + text_lines.LINE_END))) is True
 
 
 def test_control_a_clean_checkout_level_with_origin_is_landed() -> None:
-    assert unlanded(CLEAN, (0, str(0) + text_lines.LINE_END))[0] is False
+    assert picks.first(unlanded(CLEAN, (exit_codes.SUCCEEDED, closure.NOTHING_AHEAD + text_lines.LINE_END))) is False
 
 
 def test_control_a_checkout_git_cannot_read_is_never_unlanded() -> None:
-    assert unlanded((generated.number(), None), (0, str(generated.number())))[0] is False
+    assert picks.first(unlanded((generated.number(), None), (exit_codes.SUCCEEDED, str(generated.number())))) is False
 
 
 def test_control_a_count_git_cannot_read_is_never_unlanded() -> None:
-    assert unlanded(CLEAN, (generated.number(), str(generated.number())))[0] is False
+    assert picks.first(unlanded(CLEAN, (generated.number(), str(generated.number())))) is False
 
 
 def test_must_answer_a_cached_dirty_checkout_with_no_git() -> None:
@@ -292,16 +298,7 @@ def test_control_a_budget_that_is_no_number_reads_none() -> None:
 
 
 def test_control_a_budget_of_no_seconds_reads_none() -> None:
-    assert closure.peer_wait_max_in({env_names.HARNESS_PEER_WAIT_MAX_SECONDS: str(0)}) is None
-
-
-def test_must_name_the_output_file_a_background_result_names() -> None:
-    lead, path = generated.uppercase_token(), folder()
-    assert closure.background_output(capture_after(lead), generated.text() + lead + path) == path
-
-
-def test_control_a_result_naming_no_output_file_names_none() -> None:
-    assert closure.background_output(capture_after(generated.uppercase_token()), generated.text()) is None
+    assert closure.peer_wait_max_in({env_names.HARNESS_PEER_WAIT_MAX_SECONDS: str(closure.NO_SECONDS)}) is None
 
 
 def test_must_read_the_declaration_through_the_closures_view() -> None:

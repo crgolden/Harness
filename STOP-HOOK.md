@@ -184,6 +184,16 @@ sentence of future work (`FUTURE_WORK_PHRASES`) that names nothing it waits on f
 ends the turn, so the promised work is never done. Rows: `tests/hooks/test_stop_answer_vetoes.py`,
 `tests/hooks/test_stop_entry.py`.
 
+**A ranged answer to a how-many question is refused** (`ranged_answer()`, `block:ranged-count`) when `decide()`
+allowed the stop and it is no operator ending (`OPERATOR_ENDINGS`); a refusal `decide()` made keeps its own reasons.
+It applies when the reply holds a range (two numerals joined by `to` or a dash, two number words joined by `or` or
+`to`, two numbers joined by `and` after `between`, or an estimate word or `~` before a number;
+`count_answers.RANGE_PATTERNS`) in its first sentence, its last, or any sentence naming a word the question counts,
+and the operator's newest message asks how many (`count_answers.RE_COUNT_QUESTION`). A count is one measured
+integer. Code, quotes, a `file:line`, a line range, a decimal, a date and a time are no range. The operator's
+message is read only when the reply holds a range. Rows:
+`tests/hooks/test_count_answers.py`, `tests/hooks/test_stop_answer_vetoes.py`.
+
 **Every stop writes exactly one `facts.log` row**, at the `judged_stop` boundary (`stop_facts_row`): `write_facts`
 defers its row while a stop is judged, and the `finally` writes the deferred row, or one under the outcome's own
 signal (`continue:answer-checkpoint`, `eject:workable-repeat`) for a path that returned

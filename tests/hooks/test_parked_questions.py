@@ -736,7 +736,8 @@ def test_control_a_read_of_another_page_shows_nothing() -> None:
 def resumed_and_whole(records: list[Record], bench: Bench) -> tuple[tuple[bool, Record], tuple[bool, Record]]:
     bench.write(records)
     whole = bench.reads()
-    return bench.resumed_reads(records, generated.number(1, len(records) - 1)), whole
+    *before_last, _ = records
+    return bench.resumed_reads(records, generated.positive_below(len(before_last))), whole
 
 
 def test_must_read_a_resumed_fold_the_same_when_the_result_lands_after_the_operator_typed() -> None:

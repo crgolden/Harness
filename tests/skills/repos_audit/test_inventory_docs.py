@@ -6,6 +6,7 @@ import pytest
 from harness.shared import pytest_args, session_home, text_lines, workspace_names
 from harness.skills.repos_audit import common, findings_ledger, inventory
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 from tests.words import drive
 
@@ -19,19 +20,19 @@ NUMBER_MARK = ". "
 EXCLAIMED = "!"
 NUL = "\0"
 SPACE = " "
-AGENTS_FILE = inventory.AGENT_FILE_NAMES[1]
-WORKSPACE_PHRASE = inventory.WORKSPACE_PHRASES[1]
+AGENTS_FILE = picks.second(inventory.AGENT_FILE_NAMES)
+WORKSPACE_PHRASE = picks.second(inventory.WORKSPACE_PHRASES)
 APPSETTINGS = inventory.APPSETTINGS_STEM + session_home.JSON_SUFFIX
-CSHARP_PROJECT = generated.EXTENSION_MARK + inventory.PROJECT_EXTENSIONS[0]
-TEST_FOLDER = inventory.TEST_FOLDERS[0] + SLASH
+CSHARP_PROJECT = generated.EXTENSION_MARK + picks.first(inventory.PROJECT_EXTENSIONS)
+TEST_FOLDER = picks.first(inventory.TEST_FOLDERS) + SLASH
 
 
 def python_definition(name: str) -> str:
     function = ast.FunctionDef(name=name, args=ast.arguments(), body=[ast.Pass()])
-    return ast.unparse(ast.fix_missing_locations(ast.Module(body=[function]))).splitlines()[0]
+    return picks.first(ast.unparse(ast.fix_missing_locations(ast.Module(body=[function]))).splitlines())
 
 
-def ui_file(ui_extension: str = (inventory.UI_EXTENSIONS)[0]) -> str:
+def ui_file(ui_extension: str = picks.first(inventory.UI_EXTENSIONS)) -> str:
     return generated.file_name(ui_extension)
 
 
@@ -127,10 +128,9 @@ def test_control_a_vendored_template_is_no_ui_evidence() -> None:
 
 
 def test_must_name_every_topic_no_heading_covers() -> None:
-    texts = required()
+    texts, (_, *linked) = required(), inventory.REQUIRED_DOCS
     texts[workspace_names.README_MD] = text_lines.LINE_END.join(
-        [TITLE + generated.lowercase_token(), HEADING + generated.lowercase_token()]
-        + [link(name) for name in inventory.REQUIRED_DOCS[1:]]
+        [TITLE + generated.lowercase_token(), HEADING + generated.lowercase_token()] + [link(name) for name in linked]
     )
     topics = inventory.LIST_SEPARATOR.join(inventory.README_TOPICS)
     found = judged(texts)
@@ -247,7 +247,7 @@ def test_must_report_a_workspace_reference() -> None:
 
 def test_must_report_a_sibling_named_as_a_repo() -> None:
     sibling = generated.repo_name()
-    line = SPACE.join((generated.text(), sibling, inventory.REPO_WORDS[0]))
+    line = SPACE.join((generated.text(), sibling, picks.first(inventory.REPO_WORDS)))
     assert (inventory.CROSS_APP_NAME, workspace_names.README_MD) in keys(judged(required(line), siblings=[sibling]))
 
 
@@ -328,7 +328,8 @@ def test_must_list_a_reference_link_and_an_inline_link_but_never_one_in_code() -
         CODE_MARK + link(coded) + CODE_MARK,
     ]
     text = text_lines.LINE_END.join(lines)
-    assert list(inventory.link_targets(text)) == [(1, first), (lines.index(linked) + 1, second)]
+    first_line, linked_line = (lines.index(line) + text_lines.FIRST_LINE for line in (picks.first(lines), linked))
+    assert list(inventory.link_targets(text)) == [(first_line, first), (linked_line, second)]
 
 
 def test_control_a_link_inside_a_fenced_block_is_no_link() -> None:
@@ -364,7 +365,9 @@ def test_control_a_vendored_project_file_is_no_source() -> None:
 
 
 def test_must_cap_each_source_role_at_its_limit() -> None:
-    rels = [generated.lowercase_token() + SLASH + APPSETTINGS for _ in range(inventory.SOURCES_LIMIT + 1)]
+    rels = [
+        generated.lowercase_token() + SLASH + APPSETTINGS for _ in range(inventory.SOURCES_LIMIT + generated.count())
+    ]
     assert inventory.sources(rels)[inventory.CONFIGURATION_ROLE] == rels[: inventory.SOURCES_LIMIT]
 
 
@@ -394,7 +397,9 @@ def test_must_list_a_python_test_helper_as_a_generator() -> None:
     name = inventory.PYTHON_GENERATOR_PREFIX + generated.lowercase_token()
     rel = TEST_FOLDER + pytest_args.TEST_PREFIX + generated.file_name(workspace_names.PYTHON_SUFFIX)
     tree = tree_of({rel: python_definition(name) + text_lines.LINE_END})
-    assert inventory.test_data_generators(tree) == [inventory.GENERATOR_ROW.format(rel=rel, number=1, name=name)]
+    assert inventory.test_data_generators(tree) == [
+        inventory.GENERATOR_ROW.format(rel=rel, number=text_lines.FIRST_LINE, name=name)
+    ]
 
 
 def test_control_a_source_factory_outside_the_tests_is_no_generator() -> None:
@@ -407,7 +412,7 @@ def test_must_stop_listing_generators_at_the_limit() -> None:
     rel = TEST_FOLDER + generated.file_name(workspace_names.PYTHON_SUFFIX)
     lines = [
         python_definition(inventory.PYTHON_GENERATOR_PREFIX + generated.lowercase_token())
-        for _ in range(inventory.GENERATORS_LIMIT + 1)
+        for _ in range(inventory.GENERATORS_LIMIT + generated.count())
     ]
     assert (
         len(inventory.test_data_generators(tree_of({rel: text_lines.LINE_END.join(lines)})))

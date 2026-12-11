@@ -5,6 +5,7 @@ from harness.hooks import audit_findings, parking_lot_fields, stop_tokens
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol as protocol
 from harness.testing import generated
+from tests import picks
 from tests.artifact_results import as_text, fetched, listed, tagged, text_block
 from tests.hooks.closure_bench import ReplayFold
 from tests.words import folder, line, word
@@ -200,7 +201,8 @@ def test_control_a_document_whose_data_is_no_mapping_holds_no_row() -> None:
 def test_control_a_document_cut_short_holds_no_row() -> None:
     reads = Reads()
     doc = word()
-    cut = json.dumps({protocol.BLOCK_ID: doc, protocol.DOCUMENT_DATA: {word(): word()}})[:-1]
+    whole = json.dumps({protocol.BLOCK_ID: doc, protocol.DOCUMENT_DATA: {word(): word()}})
+    cut = whole.removesuffix(picks.last(whole))
     result = as_text([text_block(word()), text_block(tagged([cut]))])
     reads.add(call_record(doc, reads.board, protocol.ARTIFACT_LIST), result_record(call_id(doc), result))
     assert reads.rows() == {}
@@ -252,7 +254,7 @@ def test_must_find_a_read_made_after_a_new_turn_started() -> None:
 def test_must_hand_the_fold_the_kind_naming_the_board_and_the_type_needle() -> None:
     reads = Reads()
     reads.rows()
-    transcript, kind, needles, _ = reads.fold.calls[-1]
+    transcript, kind, needles, _ = picks.last(reads.fold.calls)
     assert (transcript, kind, needles) == (
         reads.transcript,
         gate.HANDOFF_ROWS_KIND + gate.HANDOFF_KIND_SEPARATOR + reads.board,

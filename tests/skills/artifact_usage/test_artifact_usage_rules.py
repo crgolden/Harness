@@ -4,9 +4,10 @@ from typing import NamedTuple
 
 import pytest
 
-from harness.shared import session_home, text_lines
+from harness.shared import exit_codes, session_home, text_lines
 from harness.skills.artifact_usage import artifact_usage as usage
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 
 COLON = ":"
@@ -38,7 +39,7 @@ class SavedInput(NamedTuple):
 
 
 def saved_input() -> SavedInput:
-    path = os.path.join(generated.uppercase_token(1) + COLON + os.sep, generated.file_name(session_home.JSON_SUFFIX))
+    path = os.path.join(generated.upper_letter() + COLON + os.sep, generated.file_name(session_home.JSON_SUFFIX))
     tool_input = {generated.lowercase_token(): generated.text()}
     files = FakeFiles()
     files.write_text(path, json.dumps(tool_input))
@@ -46,7 +47,7 @@ def saved_input() -> SavedInput:
 
 
 def check(path: str) -> usage.Check:
-    return usage.Check(path, usage.TOOLS[0])
+    return usage.Check(path, picks.first(usage.TOOLS))
 
 
 def test_must_exit_1_with_the_gates_reason_for_a_refused_input() -> None:
@@ -59,14 +60,14 @@ def test_must_exit_1_with_the_gates_reason_for_a_refused_input() -> None:
 def test_control_exit_0_with_ok_for_an_accepted_input() -> None:
     found = saved_input()
     path, files = found.path, found.files
-    assert usage.run(check(path), files, Judge()) == (0, [usage.OK])
+    assert usage.run(check(path), files, Judge()) == (exit_codes.SUCCEEDED, [usage.OK])
 
 
 def test_must_hand_the_gate_the_parsed_input_and_its_tool() -> None:
     path, tool_input, files = saved_input()
     judge = Judge()
-    usage.run(usage.Check(path, usage.TOOLS[-1]), files, judge)
-    assert judge.calls == [(usage.TOOLS[-1], tool_input)]
+    usage.run(usage.Check(path, picks.last(usage.TOOLS)), files, judge)
+    assert judge.calls == [(picks.last(usage.TOOLS), tool_input)]
 
 
 def test_must_report_an_input_that_cannot_be_read_as_a_usage_error() -> None:
@@ -86,13 +87,13 @@ def test_must_report_an_input_that_is_not_json_as_a_usage_error() -> None:
 
 def test_must_default_the_tool_to_the_first_one_named() -> None:
     options = usage.parser().parse_args([usage.CHECK, generated.file_name(session_home.JSON_SUFFIX)])
-    assert options.tool == usage.TOOLS[0]
+    assert options.tool == picks.first(usage.TOOLS)
 
 
 def test_must_read_the_tool_option() -> None:
     path = generated.file_name(session_home.JSON_SUFFIX)
-    options = usage.parser().parse_args([usage.CHECK, path, usage.TOOL_OPTION, usage.TOOLS[-1]])
-    assert (options.input, options.tool) == (path, usage.TOOLS[-1])
+    options = usage.parser().parse_args([usage.CHECK, path, usage.TOOL_OPTION, picks.last(usage.TOOLS)])
+    assert (options.input, options.tool) == (path, picks.last(usage.TOOLS))
 
 
 def test_must_refuse_a_tool_the_gate_does_not_judge() -> None:

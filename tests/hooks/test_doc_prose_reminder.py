@@ -10,9 +10,10 @@ from harness.shared import claude_code_protocol as protocol
 from harness.shared import claude_temp, env_names, plain_words, text_lines, workspace_names
 from harness.skills.docs_audit import prose_lint
 from harness.testing import generated
+from tests import picks
 from tests.fakes import fake_adapters
 
-DRIVE = generated.uppercase_token(1) + ":" + os.sep
+DRIVE = generated.upper_letter() + ":" + os.sep
 
 
 class Scanner:
@@ -66,38 +67,39 @@ def patched(file_path: str, lines: list[str]) -> dict[str, Any]:
     }
 
 
-def reminded(file_path: str, count: int) -> str:
-    return hook.REMINDER.format(count=count, file=file_path, rule=hook.RULE_FILE)
+def reminded(file_path: str, prose_lines: list[str]) -> str:
+    return hook.REMINDER.format(count=len(prose_lines), file=file_path, rule=hook.RULE_FILE)
 
 
 def test_must_remind_an_edit_adding_a_prose_line_to_a_permanent_doc() -> None:
-    prose, doc = place()
-    assert hook.reminder(edit(doc, generated.text()), None, prose) == reminded(doc, 1)
+    prose, doc, line = *place(), generated.text()
+    assert hook.reminder(edit(doc, line), None, prose) == reminded(doc, [line])
 
 
 def test_must_count_every_added_prose_line() -> None:
     prose, doc = place()
-    new = generated.text() + text_lines.LINE_END + generated.text()
-    assert hook.reminder(edit(doc, new), None, prose) == reminded(doc, 1 + 1)
+    lines = [generated.text(), generated.text()]
+    assert hook.reminder(edit(doc, text_lines.LINE_END.join(lines)), None, prose) == reminded(doc, lines)
 
 
 def test_control_a_line_the_edit_already_held_is_not_added() -> None:
     prose, doc = place()
     kept, new = generated.text(), generated.text()
-    assert hook.reminder(edit(doc, kept + text_lines.LINE_END + new, kept), None, prose) == reminded(doc, 1)
+    assert hook.reminder(edit(doc, kept + text_lines.LINE_END + new, kept), None, prose) == reminded(doc, [new])
 
 
 def test_control_blank_added_lines_are_not_prose() -> None:
     prose, doc = place()
-    new = generated.text() + text_lines.LINE_END + text_lines.LINE_END + generated.text()
-    assert hook.reminder(edit(doc, new), None, prose) == reminded(doc, 1 + 1)
+    lines = [generated.text(), generated.text()]
+    new = (text_lines.LINE_END + text_lines.LINE_END).join(lines)
+    assert hook.reminder(edit(doc, new), None, prose) == reminded(doc, lines)
 
 
 def test_must_quote_each_tell_the_scanner_finds() -> None:
     prose, doc = place()
     line, label, found = generated.text(), generated.lowercase_token(), generated.lowercase_token()
     tells = hook.TELLS_HEADER.format(tells=hook.TELL_ROW.format(label=label, found=found, line=line))
-    assert hook.reminder(edit(doc, line), Scanner([(label, found)]), prose) == reminded(doc, 1) + tells
+    assert hook.reminder(edit(doc, line), Scanner([(label, found)]), prose) == reminded(doc, [line]) + tells
 
 
 def test_must_hand_the_scanner_every_added_prose_line() -> None:
@@ -112,18 +114,18 @@ def test_must_quote_at_most_the_tell_limit() -> None:
     prose, doc = place()
     line, label, found = generated.text(), generated.lowercase_token(), generated.lowercase_token()
     row = hook.TELL_ROW.format(label=label, found=found, line=line)
-    scanner = Scanner([(label, found)] * (hook.TELL_LIMIT + 1))
-    expected = reminded(doc, 1) + hook.TELLS_HEADER.format(tells=text_lines.LINE_END.join([row] * hook.TELL_LIMIT))
+    scanner = Scanner([(label, found)] * (hook.TELL_LIMIT + generated.count()))
+    expected = reminded(doc, [line]) + hook.TELLS_HEADER.format(tells=text_lines.LINE_END.join([row] * hook.TELL_LIMIT))
     assert hook.reminder(edit(doc, line), scanner, prose) == expected
 
 
 def test_control_a_scanner_finding_nothing_adds_no_tells_section() -> None:
-    prose, doc = place()
-    assert hook.reminder(edit(doc, generated.text()), Scanner(), prose) == reminded(doc, 1)
+    prose, doc, line = *place(), generated.text()
+    assert hook.reminder(edit(doc, line), Scanner(), prose) == reminded(doc, [line])
 
 
 def test_must_cut_a_quoted_line_past_the_limit_to_the_limit() -> None:
-    clipped = hook.clip(generated.lowercase_token(hook.LINE_LIMIT + 1))
+    clipped = hook.clip(generated.lowercase_token(hook.LINE_LIMIT + generated.count()))
     assert len(clipped) == hook.LINE_LIMIT
     assert clipped.endswith(hook.ELLIPSIS)
 
@@ -136,7 +138,7 @@ def test_control_a_quoted_line_at_the_limit_is_kept_whole() -> None:
 def test_must_quote_the_added_line_stripped() -> None:
     prose, doc = place()
     line, label, found = generated.text(), generated.lowercase_token(), generated.lowercase_token()
-    expected = reminded(doc, 1) + hook.TELLS_HEADER.format(
+    expected = reminded(doc, [line]) + hook.TELLS_HEADER.format(
         tells=hook.TELL_ROW.format(label=label, found=found, line=line)
     )
     padded = generated.blank() + line + generated.blank()
@@ -145,8 +147,9 @@ def test_must_quote_the_added_line_stripped() -> None:
 
 def test_must_remind_the_added_lines_of_a_structured_patch() -> None:
     prose, doc = place()
-    lines = [generated.text(), added.ADDED_MARK + generated.text()]
-    assert hook.reminder(patched(doc, lines), None, prose) == reminded(doc, 1)
+    added_line = generated.text()
+    lines = [generated.text(), added.ADDED_MARK + added_line]
+    assert hook.reminder(patched(doc, lines), None, prose) == reminded(doc, [added_line])
 
 
 def test_control_a_patch_adding_no_prose_is_silent() -> None:
@@ -156,8 +159,8 @@ def test_control_a_patch_adding_no_prose_is_silent() -> None:
 
 def test_must_remind_a_write_of_a_new_doc() -> None:
     prose, doc = place()
-    content = generated.text() + text_lines.LINE_END + generated.text()
-    assert hook.reminder(write(doc, content), None, prose) == reminded(doc, 1 + 1)
+    lines = [generated.text(), generated.text()]
+    assert hook.reminder(write(doc, text_lines.LINE_END.join(lines)), None, prose) == reminded(doc, lines)
 
 
 def test_control_a_write_that_updated_the_doc_with_no_patch_is_silent() -> None:
@@ -177,22 +180,24 @@ def test_control_only_a_fenced_block_added_is_silent(fence_mark: str) -> None:
 def test_must_remind_prose_after_a_fence_closes(fence_mark: str) -> None:
     prose, doc = place()
     fence = fence_mark
-    new = text_lines.LINE_END.join([fence, generated.text(), fence, generated.text()])
-    assert hook.reminder(edit(doc, new), None, prose) == reminded(doc, 1)
+    after = generated.text()
+    new = text_lines.LINE_END.join([fence, generated.text(), fence, after])
+    assert hook.reminder(edit(doc, new), None, prose) == reminded(doc, [after])
 
 
 def test_control_a_doc_under_a_transient_root_is_silent() -> None:
     prose, _ = place()
-    doc = os.path.join(prose.transient[0], generated.file_name(workspace_names.MARKDOWN_SUFFIX))
+    doc = os.path.join(picks.first(prose.transient), generated.file_name(workspace_names.MARKDOWN_SUFFIX))
     assert hook.reminder(edit(doc, generated.text()), None, prose) is None
 
 
 def test_must_remind_a_doc_beside_a_transient_root_sharing_its_name() -> None:
     prose, _ = place()
     doc = os.path.join(
-        prose.transient[0] + generated.lowercase_token(), generated.file_name(workspace_names.MARKDOWN_SUFFIX)
+        picks.first(prose.transient) + generated.lowercase_token(), generated.file_name(workspace_names.MARKDOWN_SUFFIX)
     )
-    assert hook.reminder(edit(doc, generated.text()), None, prose) == reminded(doc, 1)
+    line = generated.text()
+    assert hook.reminder(edit(doc, line), None, prose) == reminded(doc, [line])
 
 
 def test_control_a_doc_in_a_memory_folder_is_silent() -> None:

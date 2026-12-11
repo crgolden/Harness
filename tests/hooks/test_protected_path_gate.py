@@ -21,7 +21,8 @@ def memory_note() -> str:
 
 def decided(environ: dict[str, str]) -> str:
     tool_input = {claude_code_protocol.FILE_PATH: memory_note(), claude_code_protocol.CONTENT: generated.text()}
-    return gate.evaluate(claude_code_protocol.WRITE, tool_input, environ, files=FakeFiles())[0]
+    decision, _ = gate.evaluate(claude_code_protocol.WRITE, tool_input, environ, files=FakeFiles())
+    return decision
 
 
 def test_must_block_the_masters_write_to_its_own_memory_folder() -> None:

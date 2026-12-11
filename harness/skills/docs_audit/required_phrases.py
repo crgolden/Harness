@@ -3,7 +3,7 @@ import json
 import os
 
 from harness.ports import TextFiles
-from harness.shared import gates_checkout, json_fields
+from harness.shared import exit_codes, gates_checkout, json_fields
 
 CONFIG_OPTION = "--config"
 NO_GATES_CHECKOUT = f"{gates_checkout.GATE_LIBRARY} names no Gates checkout, so no rule doc can be read"
@@ -51,11 +51,11 @@ def missing_phrases(root: str, required: dict[str, list[str]], files: TextFiles)
 
 def run(config: str, files: TextFiles, gates: str | None) -> tuple[int, list[str]]:
     if not gates:
-        return 1, [NO_GATES_CHECKOUT]
+        return exit_codes.FAILED, [NO_GATES_CHECKOUT]
     required = load_config(config, files)
     problems = config_problems(required)
     if problems or not isinstance(required, dict):
-        return 1, problems
+        return exit_codes.FAILED, problems
     missing = missing_phrases(gates, required, files)
     total = sum(len(phrases) for phrases in required.values())
     summary = SUMMARY.format(present=total - len(missing), total=total, docs=len(required))

@@ -3,6 +3,7 @@ import types
 from harness.hooks import stop_check as gate
 from harness.hooks import stop_hook_card_lint
 from harness.shared import claude_code_protocol
+from tests import picks
 from tests.fakes import FakeFiles
 from tests.hooks.stop_bench import quiet
 from tests.words import folder, phrase
@@ -51,7 +52,7 @@ def test_control_a_carved_out_stop_reads_no_workspace() -> None:
 
 def test_must_refuse_a_missing_workspace_naming_its_path() -> None:
     workspace = folder()
-    reason, tag = gate.every_refusal(quiet(workspace_missing=True, workspace=workspace))[0]
+    reason, tag = picks.first(gate.every_refusal(quiet(workspace_missing=True, workspace=workspace)))
     assert (tag, workspace in reason) == (gate.WORKSPACE_MISSING_TAG, True)
 
 

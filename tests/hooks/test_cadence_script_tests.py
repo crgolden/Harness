@@ -4,6 +4,7 @@ import pytest
 
 from harness.hooks import gate_cadence_check as gate
 from harness.shared import gates_checkout, pytest_args, python_args, workspace_names
+from tests import picks
 from tests.hooks.cadence_bench import (
     ASSIGN,
     CLOSE_LIST,
@@ -38,7 +39,7 @@ def library_module(library: str, suffix: str) -> str:
 
 
 def path_mutation() -> str:
-    return call(gate.SYS_PATH + DOT + gate.PATH_MUTATIONS[0], quoted(folder(word(), word())))
+    return call(gate.SYS_PATH + DOT + picks.first(gate.PATH_MUTATIONS), quoted(folder(word(), word())))
 
 
 def package_import(*parts: str) -> str:
@@ -176,7 +177,7 @@ def test_must_find_a_package_module_imported_from_its_package_after_a_path_chang
 
 @pytest.mark.parametrize("path_only_module", sorted(gate.PATH_ONLY_MODULES))
 def test_control_a_path_only_owner_imported_from_its_package_runs_no_test(path_only_module: str) -> None:
-    package, owner = path_only_module.rsplit(DOT, 1)
+    package, _, owner = path_only_module.rpartition(DOT)
     statement = line(gate.FROM, package, gate.IMPORT, owner)
     assert gate.script_test_call(source(path_mutation(), statement), python=True) is None
 
@@ -189,7 +190,7 @@ def test_control_a_name_imported_from_a_path_only_owner_runs_no_test(path_only_m
 
 @pytest.mark.parametrize("path_only_module", sorted(gate.PATH_ONLY_MODULES))
 def test_must_find_a_package_module_imported_beside_a_path_only_owner(path_only_module: str) -> None:
-    package, owner = path_only_module.rsplit(DOT, 1)
+    package, _, owner = path_only_module.rpartition(DOT)
     statement = line(gate.FROM, package, gate.IMPORT, owner + gate.LIST_COMMA, word())
     assert gate.script_test_call(source(path_mutation(), statement), python=True) == statement
 

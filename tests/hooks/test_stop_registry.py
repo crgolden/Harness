@@ -125,6 +125,6 @@ def test_must_judge_a_peer_by_the_start_time_it_registered() -> None:
     world = World()
     entry = world.enter(word())
     world.states[entry[claude_code_protocol.REGISTRY_PID]] = State(
-        created=int(entry[claude_code_protocol.REGISTRY_PROC_START]) + 1
+        created=int(entry[claude_code_protocol.REGISTRY_PROC_START]) + generated.number()
     )
     assert world.peers() == []

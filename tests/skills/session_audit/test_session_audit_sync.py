@@ -2,9 +2,10 @@ import os
 from typing import Any
 
 from harness.hooks import declared_verdicts
-from harness.shared import claude_code_protocol, plain_words, text_lines
+from harness.shared import claude_code_protocol, exit_codes, plain_words, text_lines
 from harness.skills.session_audit import session_audit as audit
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 from tests.skills.session_audit.bench import (
     HUMAN,
@@ -55,7 +56,9 @@ class Rescan:
             self.cache.messages_path,
             [m for m in self.cache.messages() if m[claude_code_protocol.BLOCK_ID] != self.second],
         )
-        audit.record_verdict(self.cache, self.first, declared_verdicts.NO_ACTION, audit.NO_ACTION_REASONS[0], [])
+        audit.record_verdict(
+            self.cache, self.first, declared_verdicts.NO_ACTION, picks.first(audit.NO_ACTION_REASONS), []
+        )
 
     def tamper(self) -> None:
         rows = self.cache.read_jsonl(self.cache.messages_path)
@@ -109,6 +112,7 @@ def test_must_print_old_to_new_and_flag_a_closed_verdict_judged_on_the_old_text(
 
 def test_must_refresh_a_cataloged_row_on_a_rescan_keeping_its_seq() -> None:
     seen = Rescan()
+    held = {m[claude_code_protocol.BLOCK_ID]: m[audit.SEQ_FIELD] for m in seen.cache.messages()}
     seen.tamper()
     refreshed = audit.sync(seen.transcript, seen.cache, rescan=True)[audit.REFRESHED_FIELD]
     rows = {
@@ -116,7 +120,11 @@ def test_must_refresh_a_cataloged_row_on_a_rescan_keeping_its_seq() -> None:
         for m in seen.cache.messages()
     }
     typed_ids = sorted([seen.first, seen.second, seen.third])
-    assert (ids(refreshed), rows[seen.first], sorted(rows)) == ([seen.first], (seen.first_text, 1), typed_ids)
+    assert (ids(refreshed), rows[seen.first], sorted(rows)) == (
+        [seen.first],
+        (seen.first_text, held[seen.first]),
+        typed_ids,
+    )
 
 
 def test_must_order_the_context_window_by_transcript_position_not_seq() -> None:
@@ -146,7 +154,9 @@ class Rewound:
         records = [*kept, typed(second, words()), said(uid(), words()), typed(third, words())]
         self.cache, _ = self.bench.synced(*records)
         self.transcript = self.bench.transcript()
-        audit.record_verdict(self.cache, self.first, declared_verdicts.NO_ACTION, audit.NO_ACTION_REASONS[0], [])
+        audit.record_verdict(
+            self.cache, self.first, declared_verdicts.NO_ACTION, picks.first(audit.NO_ACTION_REASONS), []
+        )
         self.full_size = self.bench.files.size(self.transcript)
         self.bench.write(self.transcript, *kept)
         self.cut_size = self.bench.files.size(self.transcript)
@@ -213,8 +223,9 @@ class LastPrompts:
         self.sdk, self.shell, self.sdk_text, command = uid(), uid(), words(), words()
         self.uncarried, self.goal, self.loose_goal = f"{short}, {words()}", words(), words()
         self.long_goal = words()
-        self.cut_goal = self.long_goal[:-1]
-        cut = long_ask[:-1] + claude_code_protocol.LAST_PROMPT_ELLIPSIS
+        self.cut_goal = self.long_goal.removesuffix(picks.last(self.long_goal))
+        cut = long_ask.removesuffix(picks.last(long_ask)) + claude_code_protocol.LAST_PROMPT_ELLIPSIS
+        self.unmatched: list[str] = []
         own = {claude_code_protocol.ORIGIN_KIND: audit.AUTO_CONTINUATION_ORIGIN}
         slash_prompt, pasted_prompt, shell_prompt = f"/{name} {arguments}", f'{lead} "{link}" {tail}', f"! {command}"
         self.prompts = [
@@ -234,7 +245,7 @@ class LastPrompts:
             last_prompt(cut),
             user(uid(), slash(name, arguments)),
             last_prompt(slash_prompt),
-            last_prompt("/" + sorted(audit.LOCAL_COMMANDS)[0]),
+            last_prompt("/" + picks.first(sorted(audit.LOCAL_COMMANDS))),
             typed(uid(), f"{lead} {pasted(link)} {tail}"),
             last_prompt(pasted_prompt),
             user(self.sdk, self.sdk_text, source=claude_code_protocol.SDK_SOURCE),
@@ -297,7 +308,10 @@ def test_must_catalog_a_last_prompt_no_record_carried_and_nothing_else() -> None
 def test_must_reconcile_every_last_prompt_against_the_catalog() -> None:
     seen = LastPrompts()
     code, lines = audit.reconcile(seen.cache)
-    assert (code, audit.PROMPT_COUNT.format(count=len(seen.prompts), unmatched=0) in lines) == (0, True)
+    assert (code, audit.PROMPT_COUNT.format(count=len(seen.prompts), unmatched=len(seen.unmatched)) in lines) == (
+        exit_codes.SUCCEEDED,
+        True,
+    )
 
 
 def test_must_leave_claude_codes_own_goal_prompt_out_of_reconcile() -> None:
@@ -315,7 +329,8 @@ def test_must_leave_claude_codes_own_cut_goal_prompt_out_of_reconcile() -> None:
 def test_must_list_every_unclassified_record_as_residue() -> None:
     seen = LastPrompts()
     lines = seen.bench.session_options(audit.RESIDUE_COMMAND).lines
-    assert lines == [audit.RESIDUE_HEAD.format(count=1), seen.listed(seen.residue()[0])]
+    residue = seen.residue()
+    assert lines == [audit.RESIDUE_HEAD.format(count=len(residue)), *[seen.listed(row) for row in residue]]
 
 
 def without_files(seen: LastPrompts) -> None:
@@ -346,12 +361,12 @@ def test_must_name_the_backfilled_file_in_the_residue_listing() -> None:
     seen = LastPrompts()
     without_files(seen)
     audit.sync(seen.transcript, seen.cache, rescan=True)
-    assert seen.listed(seen.residue()[0]) in seen.bench.session_options(audit.RESIDUE_COMMAND).lines
+    assert seen.listed(picks.first(seen.residue())) in seen.bench.session_options(audit.RESIDUE_COMMAND).lines
 
 
 def test_must_list_a_residue_row_cataloged_without_a_file_as_unnamed() -> None:
     seen = LastPrompts()
-    row = seen.residue()[0]
+    row = picks.first(seen.residue())
     without_files(seen)
     assert unnamed(row) in seen.bench.session_options(audit.RESIDUE_COMMAND).lines
 
@@ -360,7 +375,7 @@ class Pair:
     def __init__(self) -> None:
         self.bench = Bench()
         self.record, self.tool = uid(), uid()
-        self.blocks = [tool_result(self.tool, f"{audit.ANSWER_PREFIXES[1]}: {words()}"), text_block(words())]
+        self.blocks = [tool_result(self.tool, f"{picks.second(audit.ANSWER_PREFIXES)}: {words()}"), text_block(words())]
         transcript = self.bench.write(
             self.bench.transcript(),
             assistant(uid(), tool_use(self.tool, audit.QUESTION_TOOL, {})),
@@ -445,7 +460,7 @@ def test_must_recount_a_record_copied_into_the_child_once() -> None:
     seen = Chain()
     code, lines = audit.reconcile(seen.cache)
     counts = audit.SECOND_COUNT.format(counts={claude_code_protocol.TYPED_SOURCE: len(seen.rows())})
-    assert (code, counts in lines) == (0, True)
+    assert (code, counts in lines) == (exit_codes.SUCCEEDED, True)
 
 
 def test_must_judge_superseded_later_across_the_chain_from_a_larger_byte_offset() -> None:
@@ -462,7 +477,7 @@ def test_must_cross_from_the_parent_into_the_child_once_in_the_context_window() 
     reply = audit.ASSISTANT_LINE.format(uuid=seen.fork, text=seen.fork_text)
     stop = audit.NEXT_MESSAGE.format(id=audit.short_id(seen.late))
     after = [text for text in lines if seen.after_text in text]
-    assert (lines.count(reply), stop in lines, after) == (1, True, [])
+    assert ([text for text in lines if text == reply], stop in lines, after) == ([reply], True, [])
 
 
 class Orphan:

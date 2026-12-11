@@ -5,6 +5,7 @@ from harness.hooks import stop_check as gate
 from harness.hooks import work_product_closure
 from harness.shared import claude_code_protocol
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, bound, fake_adapters
 from tests.hooks.stop_bench import Raising, Recorder
 from tests.words import folder, word
@@ -56,7 +57,7 @@ class Bench:
         return gate.command_written_files(list(commands), self.transcript, self.workspace, writes=self.writes)
 
     def targeted(self) -> Any:
-        return self.changed.args[0].session_command_checkouts(word(), word())
+        return picks.first(self.changed.args).session_command_checkouts(word(), word())
 
 
 def test_must_build_the_live_bundle_from_the_module_readers() -> None:
@@ -130,8 +131,15 @@ def test_must_list_the_workspace_s_checkouts() -> None:
 def test_must_hand_the_closure_the_session_s_reads() -> None:
     bench = Bench()
     bench.written(bench.command_into(bench.checkout))
-    handed = bench.changed.args[1:]
-    assert handed == (bench.transcript, bench.workspace, bench.cache, bench.session, bench.cadence.checkouts, set())
+    _, *handed = bench.changed.args
+    assert tuple(handed) == (
+        bench.transcript,
+        bench.workspace,
+        bench.cache,
+        bench.session,
+        bench.cadence.checkouts,
+        set(),
+    )
 
 
 def test_must_hand_the_closure_the_decision_s_git_cache() -> None:
@@ -153,7 +161,7 @@ def test_must_record_a_closure_read_that_raised_and_find_no_written_file() -> No
     raising = Raising()
     bench.changed = raising
     found = bench.written(bench.command_into(bench.checkout))
-    assert (found, str(bench.errors[0])) == (set(), raising.message)
+    assert (found, str(picks.first(bench.errors))) == (set(), raising.message)
 
 
 def test_must_record_a_cadence_load_that_raised_and_find_no_written_file() -> None:
@@ -166,4 +174,4 @@ def test_must_record_a_cadence_load_that_raised_and_find_no_written_file() -> No
         record=bench.errors.append,
     )
     found = gate.command_written_files([word()], bench.transcript, bench.workspace, writes=writes)
-    assert (found, str(bench.errors[0])) == (set(), loader.message)
+    assert (found, str(picks.first(bench.errors))) == (set(), loader.message)

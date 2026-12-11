@@ -1,8 +1,9 @@
 import os
 
-from harness.shared import text_lines, workspace_names
+from harness.shared import exit_codes, text_lines, workspace_names
 from harness.skills.backlog_audit import reconcile, repo_truth
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 from tests.words import drive
 
@@ -44,13 +45,13 @@ def commit(repo: str, text: str) -> reconcile.Row:
 def dirty_row(repo: str) -> reconcile.Row:
     return {
         reconcile.REPO: repo,
-        reconcile.CODE: generated.uppercase_token(1),
+        reconcile.CODE: generated.upper_letter(),
         reconcile.PATH: generated.file_name(workspace_names.MARKDOWN_SUFFIX),
     }
 
 
 def claim(*claim_words: str) -> str:
-    return SPACE.join([*claim_words, reconcile.COMPLETION_TOKENS[0]])
+    return SPACE.join([*claim_words, picks.first(reconcile.COMPLETION_TOKENS)])
 
 
 class Dump:
@@ -80,7 +81,7 @@ def test_must_fail_a_branch_every_probe_finds_absent() -> None:
     probes = [probe(name, repo_truth.ABSENT_STATE), probe(name, repo_truth.ABSENT_STATE)]
     dump.table(reconcile.BRANCHES_FILE, BRANCH_COLUMNS, probes)
     code, lines = dump.run(on_branch(name))
-    assert (code, reconcile.PHANTOM.format(name=name, count=len(probes)) in lines) == (1, True)
+    assert (code, reconcile.PHANTOM.format(name=name, count=len(probes)) in lines) == (exit_codes.FAILED, True)
 
 
 def test_control_a_branch_one_probe_finds_is_ok() -> None:
@@ -91,7 +92,7 @@ def test_control_a_branch_one_probe_finds_is_ok() -> None:
         [probe(name, repo_truth.ABSENT_STATE), probe(name, reconcile.PRESENT_STATE)],
     )
     code, lines = dump.run(on_branch(name))
-    assert (code, reconcile.PROBED_PRESENT.format(name=name) in lines) == (0, True)
+    assert (code, reconcile.PROBED_PRESENT.format(name=name) in lines) == (exit_codes.SUCCEEDED, True)
 
 
 def test_must_report_an_unprobed_branch_as_a_lead_naming_its_last_part() -> None:
@@ -112,16 +113,16 @@ def test_control_a_listing_naming_the_branch_but_no_worktree_counts_for_nothing(
     found = reconcile.branch_verdict(
         first + reconcile.SLASH + last, [], {generated.repo_name(): generated.text() + SPACE + last}
     )
-    assert found[1] == reconcile.UNPROBED.format(name=first + reconcile.SLASH + last, base=last)
+    assert picks.second(found) == reconcile.UNPROBED.format(name=first + reconcile.SLASH + last, base=last)
 
 
 def test_must_reject_a_keyword_near_the_word_branch() -> None:
-    keyword = reconcile.NOT_A_BRANCH[0]
+    keyword = picks.first(reconcile.NOT_A_BRANCH)
     assert reconcile.branch_candidates(on_branch(keyword)) == (set(), {keyword})
 
 
 def test_must_reject_a_keyword_in_capitals_near_the_word_branch() -> None:
-    keyword = reconcile.NOT_A_BRANCH[0].upper()
+    keyword = picks.first(reconcile.NOT_A_BRANCH).upper()
     assert reconcile.branch_candidates(on_branch(keyword)) == (set(), {keyword})
 
 
@@ -141,13 +142,18 @@ def test_must_find_a_worktree_folder_named_after_worktrees_under() -> None:
 
 
 def test_must_skip_a_worktree_name_that_strips_to_nothing() -> None:
-    assert reconcile.branch_candidates(UNDER + reconcile.NAME_MARKS[1]) == (set(), set())
+    assert reconcile.branch_candidates(UNDER + picks.second(reconcile.NAME_MARKS)) == (set(), set())
 
 
 def test_must_name_the_words_ignored_as_not_branch_shaped() -> None:
-    keyword = reconcile.NOT_A_BRANCH[0]
+    keyword = picks.first(reconcile.NOT_A_BRANCH)
+    ignored = [keyword]
     failed, paragraphs = reconcile.phantom_paragraphs(on_branch(keyword), [], {})
-    expected = [reconcile.PHANTOM_HEADING, reconcile.NO_BRANCH, reconcile.IGNORED.format(count=1, names=keyword)]
+    expected = [
+        reconcile.PHANTOM_HEADING,
+        reconcile.NO_BRANCH,
+        reconcile.IGNORED.format(count=len(ignored), names=keyword),
+    ]
     assert (failed, paragraphs) == (False, expected)
 
 
@@ -158,26 +164,26 @@ def test_must_name_no_lead_verb_for_a_subject_opening_with_no_letter() -> None:
 def test_control_a_subject_with_no_lead_verb_pairs_with_no_inverse_verb() -> None:
     shared = generated.text()
     first = str(generated.number()) + SPACE + shared
-    assert reconcile.reversal_overlap(first, subject(reconcile.INVERSE[0][1], shared)) is None
+    assert reconcile.reversal_overlap(first, subject(picks.second(picks.first(reconcile.INVERSE)), shared)) is None
 
 
 def test_must_pair_inverse_verbs_over_a_shared_subject() -> None:
     repo, shared = generated.repo_name(), sorted([generated.lowercase_token(), generated.lowercase_token()])
-    removed, restored = reconcile.INVERSE[0]
+    removed, restored = picks.first(reconcile.INVERSE)
     first, second = commit(repo, subject(removed, *shared)), commit(repo, subject(restored, *shared))
     assert reconcile.find_reversals([first, second], reconcile.MIN_OVERLAP) == [(repo, first, second, shared)]
 
 
 def test_control_inverse_verbs_over_different_subjects_are_no_pair() -> None:
     repo = generated.repo_name()
-    removed, restored = reconcile.INVERSE[0]
+    removed, restored = picks.first(reconcile.INVERSE)
     rows = [commit(repo, subject(removed, generated.text())), commit(repo, subject(restored, generated.text()))]
     assert reconcile.find_reversals(rows, reconcile.MIN_OVERLAP) == []
 
 
 def test_control_inverse_verbs_over_a_shared_subject_in_two_repos_are_no_pair() -> None:
     shared = [generated.lowercase_token(), generated.lowercase_token()]
-    removed, restored = reconcile.INVERSE[0]
+    removed, restored = picks.first(reconcile.INVERSE)
     rows = [
         commit(generated.repo_name(), subject(removed, *shared)),
         commit(generated.repo_name(), subject(restored, *shared)),
@@ -187,14 +193,14 @@ def test_control_inverse_verbs_over_a_shared_subject_in_two_repos_are_no_pair() 
 
 def test_control_a_shared_subject_short_of_the_minimum_overlap_is_no_pair() -> None:
     repo, shared = generated.repo_name(), [generated.lowercase_token(), generated.lowercase_token()]
-    removed, restored = reconcile.INVERSE[0]
+    removed, restored = picks.first(reconcile.INVERSE)
     rows = [commit(repo, subject(removed, *shared)), commit(repo, subject(restored, *shared))]
-    assert reconcile.find_reversals(rows, len(shared) + 1) == []
+    assert reconcile.find_reversals(rows, generated.above(len(shared))) == []
 
 
 def test_control_verbs_that_are_no_inverse_pair_cannot_be_a_reversal() -> None:
     shared = generated.text()
-    verb = reconcile.INVERSE[0][0]
+    verb = picks.first(picks.first(reconcile.INVERSE))
     assert reconcile.reversal_overlap(subject(verb, shared), subject(verb, shared)) is None
 
 
@@ -207,8 +213,8 @@ def test_must_take_a_revert_anywhere_in_either_subject_as_a_reversal() -> None:
 
 def test_must_leave_stop_words_and_the_lead_verbs_out_of_the_overlap() -> None:
     shared = generated.lowercase_token()
-    removed, restored = reconcile.INVERSE[0]
-    stop = reconcile.STOP[0]
+    removed, restored = picks.first(reconcile.INVERSE)
+    stop = picks.first(reconcile.STOP)
     assert reconcile.reversal_overlap(subject(removed, stop, shared), subject(restored, stop, shared)) == {shared}
 
 
@@ -223,7 +229,7 @@ def test_must_print_a_reversal_pair_with_both_commits_and_the_shared_words() -> 
         reconcile.REVERSAL_SECOND.format(
             hash=second[reconcile.HASH], date=second[reconcile.DATE], subject=second[reconcile.SUBJECT]
         ),
-        reconcile.REVERSAL_SHARED.format(words=shared[0]),
+        reconcile.REVERSAL_SHARED.format(words=picks.first(shared)),
         reconcile.REVERSAL_ADVICE,
     ]
     assert found == [reconcile.REVERSAL_HEADING, text_lines.LINE_END.join(pair)]
@@ -244,12 +250,14 @@ def dirty_path(row: dict[str, str]) -> str:
 
 def test_must_list_the_first_dirty_paths_and_count_the_rest() -> None:
     repo = generated.repo_name()
-    rows = [dirty_row(repo) for _ in range(reconcile.LISTED_DIRTY + 1)]
-    listed = reconcile.uncommitted_paragraphs(rows)[1].split(text_lines.LINE_END)
+    shown = [dirty_row(repo) for _ in range(reconcile.LISTED_DIRTY)]
+    rest = [dirty_row(repo) for _ in range(generated.count())]
+    rows = [*shown, *rest]
+    listed = picks.second(reconcile.uncommitted_paragraphs(rows)).split(text_lines.LINE_END)
     assert listed == [
         reconcile.DIRTY_REPO.format(repo=repo, count=len(rows)),
-        *(dirty_path(row) for row in rows[: reconcile.LISTED_DIRTY]),
-        reconcile.DIRTY_MORE.format(count=1),
+        *(dirty_path(row) for row in shown),
+        reconcile.DIRTY_MORE.format(count=len(rest)),
         reconcile.DIRTY_ADVICE.format(repo=repo),
     ]
 
@@ -257,7 +265,7 @@ def test_must_list_the_first_dirty_paths_and_count_the_rest() -> None:
 def test_control_exactly_the_listed_number_of_dirty_paths_counts_no_remainder() -> None:
     repo = generated.repo_name()
     rows = [dirty_row(repo) for _ in range(reconcile.LISTED_DIRTY)]
-    listed = reconcile.uncommitted_paragraphs(rows)[1].split(text_lines.LINE_END)
+    listed = picks.second(reconcile.uncommitted_paragraphs(rows)).split(text_lines.LINE_END)
     assert listed == [
         reconcile.DIRTY_REPO.format(repo=repo, count=len(rows)),
         *(dirty_path(row) for row in rows),
@@ -267,16 +275,17 @@ def test_control_exactly_the_listed_number_of_dirty_paths_counts_no_remainder() 
 
 def test_must_report_a_completion_claim_sharing_too_few_words_with_the_commits() -> None:
     title, line = generated.lowercase_token(), claim(generated.lowercase_token())
-    doc_lines = [HEADING + title, line]
-    found = reconcile.unmatched_paragraphs(doc_lines, set(), reconcile.CLAIM_OVERLAP)
+    doc_lines, unmatched = [HEADING + title, line], [line]
+    shared_words: set[str] = set()
+    found = reconcile.unmatched_paragraphs(doc_lines, shared_words, reconcile.CLAIM_OVERLAP)
     claimed = [
         reconcile.UNMATCHED_CLAIM.format(line=len(doc_lines), section=title, text=line),
-        reconcile.UNMATCHED_OVERLAP.format(count=0),
+        reconcile.UNMATCHED_OVERLAP.format(count=len(shared_words)),
     ]
     assert found == [
         reconcile.UNMATCHED_HEADING,
         text_lines.LINE_END.join(claimed),
-        reconcile.UNMATCHED_COUNT.format(count=1),
+        reconcile.UNMATCHED_COUNT.format(count=len(unmatched)),
     ]
 
 
@@ -300,7 +309,7 @@ def test_control_a_heading_carrying_a_completion_marker_is_no_claim() -> None:
 
 def test_must_own_a_claim_before_any_heading_by_the_preamble() -> None:
     line = claim(generated.lowercase_token())
-    assert list(reconcile.completion_lines([line])) == [(1, line, reconcile.PREAMBLE)]
+    assert list(reconcile.completion_lines([line])) == [(text_lines.FIRST_LINE, line, reconcile.PREAMBLE)]
 
 
 def test_must_leave_out_a_tsv_row_whose_column_count_differs_from_the_header() -> None:
@@ -338,30 +347,33 @@ def test_must_refuse_a_dump_with_no_commits_file() -> None:
     dump = Dump()
     dump.files.remove(os.path.join(dump.folder, reconcile.COMMITS_FILE))
     path = os.path.join(dump.folder, reconcile.COMMITS_FILE)
-    assert dump.run(generated.text()) == (1, [reconcile.MISSING_COMMITS.format(path=path)])
+    assert dump.run(generated.text()) == (exit_codes.FAILED, [reconcile.MISSING_COMMITS.format(path=path)])
 
 
 def test_must_open_the_report_with_the_document_and_the_window() -> None:
     dump, repo = Dump(), generated.repo_name()
-    dump.table(reconcile.COMMITS_FILE, COMMIT_COLUMNS, [commit(repo, generated.text())])
+    repos, commits = [repo], [commit(repo, generated.text())]
+    dump.table(reconcile.COMMITS_FILE, COMMIT_COLUMNS, commits)
     dump.files.write_text(os.path.join(dump.folder, repo + reconcile.DUMP_SUFFIX), generated.text())
     code, lines = dump.run(generated.text())
     title = reconcile.TITLE.format(name=os.path.basename(dump.doc))
     first, second, *_ = lines
-    assert (code, first, second) == (0, title, reconcile.WINDOW.format(commits=1, repos=1))
+    window = reconcile.WINDOW.format(commits=len(commits), repos=len(repos))
+    assert (code, first, second) == (exit_codes.SUCCEEDED, title, window)
 
 
 def test_must_close_the_report_with_the_thresholds_the_options_set() -> None:
     dump, pairs, claims = Dump(), generated.number(), generated.number()
     options = (reconcile.MIN_OVERLAP_OPTION, str(pairs), reconcile.CLAIM_OVERLAP_OPTION, str(claims))
     _, lines = dump.run(generated.text(), options=options)
-    assert lines[-1] == reconcile.THRESHOLDS.format(pairs=pairs, claims=claims)
+    assert picks.last(lines) == reconcile.THRESHOLDS.format(pairs=pairs, claims=claims)
 
 
 def test_must_write_the_report_to_the_out_file_and_say_so() -> None:
     dump = Dump()
     _, lines = dump.run(generated.text(), options=(reconcile.OUT, dump.out))
-    assert (dump.files.stored(dump.out), lines[-1]) == (
-        text_lines.PARAGRAPH_BREAK.join(lines[:-1]) + text_lines.LINE_END,
+    *report, wrote = lines
+    assert (dump.files.stored(dump.out), wrote) == (
+        text_lines.PARAGRAPH_BREAK.join(report) + text_lines.LINE_END,
         reconcile.WROTE.format(path=dump.out),
     )

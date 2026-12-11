@@ -2,6 +2,7 @@ import argparse
 from dataclasses import dataclass
 
 from harness.ports import TextFiles
+from harness.shared import text_lines
 
 FIRST = "--first"
 LAST = "--last"
@@ -63,12 +64,12 @@ def anchored_span(stripped: list[str], first: str, last: str) -> tuple[int, int,
     if not starts:
         raise Refused(FIRST_NOT_FOUND.format(first=first))
     if len(starts) > 1:
-        raise Refused(FIRST_AMBIGUOUS.format(count=len(starts), lines=[i + 1 for i in starts]))
+        raise Refused(FIRST_AMBIGUOUS.format(count=len(starts), lines=[i + text_lines.FIRST_LINE for i in starts]))
     start = starts[0]
     ends = [i for i, line in enumerate(stripped) if line == last and i >= start]
     if not ends:
-        raise Refused(LAST_NOT_FOUND.format(line=start + 1, last=last))
-    notes = [LAST_AMBIGUOUS.format(count=len(ends), line=ends[0] + 1)] if len(ends) > 1 else []
+        raise Refused(LAST_NOT_FOUND.format(line=start + text_lines.FIRST_LINE, last=last))
+    notes = [LAST_AMBIGUOUS.format(count=len(ends), line=ends[0] + text_lines.FIRST_LINE)] if len(ends) > 1 else []
     return start, ends[0], notes
 
 
@@ -93,7 +94,13 @@ def run(ap: argparse.ArgumentParser, a: argparse.Namespace, files: TextFiles) ->
     span = end - start + 1
     report = [
         *notes,
-        SPAN_LINE.format(start=start + 1, end=end + 1, span=span, new=len(new_lines), delta=len(new_lines) - span),
+        SPAN_LINE.format(
+            start=start + text_lines.FIRST_LINE,
+            end=end + text_lines.FIRST_LINE,
+            span=span,
+            new=len(new_lines),
+            delta=len(new_lines) - span,
+        ),
         FIRST_LINE.format(text=stripped[start][:SHOWN_WIDTH]),
         LAST_LINE.format(text=stripped[end][:SHOWN_WIDTH]),
     ]

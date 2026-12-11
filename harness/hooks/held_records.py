@@ -34,8 +34,11 @@ WORK_KIND = "working calls and held calls"
 OPERATOR_KIND = "operator record and queued messages"
 
 
+NO_WORK = 0
+
+
 def fresh_work() -> dict[str, Any]:
-    return {tool_work.WORK_FLAG: 0, HELD: {}, CURRENT_IDS: [], PREVIOUS_IDS: [], RESENDING: False}
+    return {tool_work.WORK_FLAG: NO_WORK, HELD: {}, CURRENT_IDS: [], PREVIOUS_IDS: [], RESENDING: False}
 
 
 def tool_uses(message: object) -> list[dict[str, Any]]:

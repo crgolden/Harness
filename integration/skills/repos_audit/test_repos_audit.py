@@ -3,10 +3,11 @@ import os
 import sys
 
 from harness.adapters import process_io
-from harness.shared import harness_root, session_home, verdict_ledger
+from harness.shared import exit_codes, harness_root, session_home, verdict_ledger
 from harness.skills.repos_audit import findings_ledger
 from integration import checked_in
 from integration.entry_runs import skill_script
+from tests import picks
 
 
 @dataclasses.dataclass(frozen=True)
@@ -38,7 +39,10 @@ def test_must_refuse_the_check_while_a_finding_has_no_verdict() -> None:
 def test_control_a_judged_folder_completes_the_check() -> None:
     done = ledger(verdict_ledger.CHECK, os.path.join(ROOT, LAYOUT.judged))
     assert done.stdout is not None
-    assert (done.returncode, done.stdout.splitlines()[-1]) == (0, verdict_ledger.COMPLETE_LINE)
+    assert (done.returncode, picks.last(done.stdout.splitlines())) == (
+        exit_codes.SUCCEEDED,
+        verdict_ledger.COMPLETE_LINE,
+    )
 
 
 def test_must_print_the_usage_for_a_command_line_it_cannot_route() -> None:

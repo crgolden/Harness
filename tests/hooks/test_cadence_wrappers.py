@@ -5,6 +5,7 @@ import pytest
 from harness.hooks import gate_cadence_check as gate
 from harness.hooks import transcript_scan
 from harness.shared import gates_checkout, git_args, python_args, workspace_names
+from tests import picks
 from tests.hooks.cadence_bench import (
     ASSIGN,
     CLOSE_CALL,
@@ -228,34 +229,36 @@ def test_must_judge_a_script_that_loads_the_library_a_gate() -> None:
 @pytest.mark.parametrize("catalog_script", gate.CATALOG_SCRIPTS)
 def test_must_judge_a_script_running_a_gate_step_a_gate(catalog_script: str) -> None:
     code = line(gate.CALL_OPERATOR, catalog_script)
-    assert gate.script_judgment(powershell_script(), code, data=False)[-1]
+    assert picks.last(gate.script_judgment(powershell_script(), code, data=False))
 
 
 @pytest.mark.parametrize("member", [transcript_scan.DOTNET, line(transcript_scan.NPM, transcript_scan.RUN_WORD)])
 def test_must_judge_a_script_running_steps_through_a_variable_a_gate(member: str) -> None:
     code = line(member, variable())
-    assert gate.script_judgment(powershell_script(), code, data=False)[-1]
+    assert picks.last(gate.script_judgment(powershell_script(), code, data=False))
 
 
 def test_must_judge_a_script_named_for_a_gate_a_gate() -> None:
-    assert gate.script_judgment(folder(word(), workspace_names.GATE_PS1), work(), data=False)[-1]
+    assert picks.last(gate.script_judgment(folder(word(), workspace_names.GATE_PS1), work(), data=False))
 
 
 def test_control_a_script_doing_only_work_is_no_gate() -> None:
-    assert not gate.script_judgment(powershell_script(), source(work(), work()), data=False)[-1]
+    assert not picks.last(gate.script_judgment(powershell_script(), source(work(), work()), data=False))
 
 
 @pytest.mark.parametrize("catalog_script", gate.CATALOG_SCRIPTS)
 def test_control_a_gate_step_named_only_in_comments_makes_no_gate(catalog_script: str) -> None:
     step = catalog_script
     commented = source(line(COMMENT, step), gate.COMMENT_BLOCK_OPEN + step + gate.COMMENT_BLOCK_CLOSE, work())
-    assert not gate.script_judgment(powershell_script(), commented, data=False)[-1]
+    assert not picks.last(gate.script_judgment(powershell_script(), commented, data=False))
 
 
 @pytest.mark.parametrize("catalog_script", gate.CATALOG_SCRIPTS)
 def test_must_judge_a_gate_step_in_code_beside_the_same_step_in_a_comment_a_gate(catalog_script: str) -> None:
     step = catalog_script
-    assert gate.script_judgment(powershell_script(), source(line(COMMENT, step), line(word(), step)), data=False)[-1]
+    assert picks.last(
+        gate.script_judgment(powershell_script(), source(line(COMMENT, step), line(word(), step)), data=False)
+    )
 
 
 @pytest.mark.parametrize("catalog_script", gate.CATALOG_SCRIPTS)

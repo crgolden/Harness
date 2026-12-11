@@ -1,14 +1,15 @@
 import json
 import os
+from collections.abc import Sequence
 
-from harness.shared import plain_words, session_home
+from harness.shared import exit_codes, plain_words, session_home
 from harness.skills.config_audit import check_deletions as guard
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, FakeGit
 from tests.words import drive
 
 TSV_FILE = generated.extension()
-NOT_FOUND = 1
 
 
 def drive_folder() -> str:
@@ -18,7 +19,7 @@ def drive_folder() -> str:
 def git_answering(ignored: tuple[str, ...] = (), tracked: tuple[str, ...] = ()) -> FakeGit:
     def answer(checkout: str | None, arguments: tuple[str, ...]) -> tuple[int | None, str | None]:
         known = ignored if arguments[: len(guard.CHECK_IGNORE)] == guard.CHECK_IGNORE else tracked
-        return (0 if arguments[-1] in known else NOT_FOUND), None
+        return (exit_codes.SUCCEEDED if picks.last(arguments) in known else exit_codes.FAILED), None
 
     return FakeGit(answer)
 
@@ -115,7 +116,7 @@ def test_must_leave_a_check_ignore_that_could_not_run_unresolved_never_allowed()
 
 
 def ignore_found_list_failed(checkout: str | None, arguments: tuple[str, ...]) -> tuple[int | None, str | None]:
-    return (NOT_FOUND, None) if arguments[: len(guard.CHECK_IGNORE)] == guard.CHECK_IGNORE else (None, None)
+    return (exit_codes.FAILED, None) if arguments[: len(guard.CHECK_IGNORE)] == guard.CHECK_IGNORE else (None, None)
 
 
 def test_must_leave_an_ls_files_that_could_not_run_unresolved() -> None:
@@ -266,43 +267,47 @@ def cullable_row() -> tuple[str, str, str]:
     return guard.GITHUB_VAR, generated.lowercase_token(), generated.uppercase_token()
 
 
+def summary(blocked: Sequence[object], unresolved: Sequence[object], allowed: Sequence[object]) -> str:
+    rows = [*blocked, *unresolved, *allowed]
+    return guard.SUMMARY.format(blocked=len(blocked), unresolved=len(unresolved), allowed=len(allowed), rows=len(rows))
+
+
 def test_must_exit_0_when_every_row_is_allowed() -> None:
-    code, lines = Plan(cullable_row()).run()
-    assert (code, lines[-1]) == (0, guard.SUMMARY.format(blocked=0, unresolved=0, allowed=1, rows=1))
+    allowed = [cullable_row()]
+    code, lines = Plan(*allowed).run()
+    assert (code, picks.last(lines)) == (exit_codes.SUCCEEDED, summary([], [], allowed))
 
 
 def test_must_exit_1_on_a_blocked_row() -> None:
     plan = Plan(cullable_row())
     row = [guard.LOCAL_SECRET_FILE, plan.repo.target, generated.uppercase_token()]
     plan.repo.files.write_text(plan.path, guard.TAB.join(row))
-    assert plan.run()[0] == guard.BLOCKED_EXIT
+    assert picks.first(plan.run()) == guard.BLOCKED_EXIT
 
 
 def test_must_exit_2_on_an_unresolved_row() -> None:
     row = (generated.lowercase_token(), generated.lowercase_token(), generated.uppercase_token())
-    assert Plan(row).run()[0] == guard.UNRESOLVED_EXIT
+    assert picks.first(Plan(row).run()) == guard.UNRESOLVED_EXIT
 
 
 def test_must_exit_2_on_a_malformed_line() -> None:
-    plan = Plan()
-    plan.repo.files.write_text(plan.path, generated.lowercase_token())
+    plan, malformed = Plan(), [generated.lowercase_token()]
+    plan.repo.files.write_text(plan.path, picks.first(malformed))
     code, lines = plan.run()
-    assert (code, lines[-1]) == (
-        guard.UNRESOLVED_EXIT,
-        guard.SUMMARY.format(blocked=0, unresolved=1, allowed=0, rows=1),
-    )
+    assert (code, picks.last(lines)) == (guard.UNRESOLVED_EXIT, summary([], malformed, []))
 
 
 def test_must_exit_3_when_the_blocked_count_disagrees_with_expect_blocked() -> None:
-    expected = generated.number()
-    code, lines = Plan(cullable_row()).run(guard.EXPECT_BLOCKED, str(expected))
-    summary = guard.SUMMARY.format(blocked=0, unresolved=0, allowed=1, rows=1)
-    guarded = "\n".join([summary, guard.GUARD_BROKEN.format(expected=expected, blocked=0)])
-    assert (code, lines[-1]) == (guard.BROKEN_EXIT, guarded)
+    expected, allowed, blocked = generated.number(), [cullable_row()], list[object]()
+    code, lines = Plan(*allowed).run(guard.EXPECT_BLOCKED, str(expected))
+    shown = summary(blocked, [], allowed)
+    guarded = "\n".join([shown, guard.GUARD_BROKEN.format(expected=expected, blocked=len(blocked))])
+    assert (code, picks.last(lines)) == (guard.BROKEN_EXIT, guarded)
 
 
 def test_control_a_blocked_count_matching_expect_blocked_exits_by_the_verdicts() -> None:
-    assert Plan(cullable_row()).run(guard.EXPECT_BLOCKED, str(0))[0] == 0
+    blocked: list[object] = []
+    assert picks.first(Plan(cullable_row()).run(guard.EXPECT_BLOCKED, str(len(blocked)))) == exit_codes.SUCCEEDED
 
 
 def test_must_exit_3_for_a_missing_plan() -> None:
@@ -315,7 +320,7 @@ def test_must_recognize_a_local_secret_file_by_name() -> None:
     assert [
         guard.is_local_secret_path(guard.ENV_FILE),
         guard.is_local_secret_path(guard.ENV_FILE + "." + generated.lowercase_token()),
-        guard.is_local_secret_path(guard.LOCAL_SECRET_NAMES[0]),
-        guard.is_local_secret_path(guard.LOCAL_SECRET_NAMES[1].upper()),
+        guard.is_local_secret_path(picks.first(guard.LOCAL_SECRET_NAMES)),
+        guard.is_local_secret_path(picks.second(guard.LOCAL_SECRET_NAMES).upper()),
         guard.is_local_secret_path(generated.file_name(session_home.JSON_SUFFIX)),
     ] == [True, True, True, True, False]

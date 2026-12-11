@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 
 from harness.hooks import gate_cadence_check as gate
 from harness.hooks import transcript_scan
-from harness.shared import claude_code_protocol, git_args, pytest_args, workspace_names
+from harness.shared import claude_code_protocol, exit_codes, git_args, pytest_args, workspace_names
 from harness.testing import generated
 from tests.hooks.cadence_bench import CLOSE_CALL, COMMA, OPEN_CALL, Bench, powershell_command, printed, single_quoted
 from tests.words import SPACE, folder, line, quoted, word
@@ -48,7 +48,10 @@ class Probe:
         self.command = launched(self.gate_path, gate.ONLY_OPTION, single_quoted(self.test))
         self.transcript = bench.transcript()
         self.now = float(generated.number())
-        bench.replies[git_args.STATUS] = (0, generated.uppercase_token(gate.STATUS_PATH_START) + word())
+        bench.replies[git_args.STATUS] = (
+            exit_codes.SUCCEEDED,
+            generated.uppercase_token(git_args.STATUS_PATH_START) + word(),
+        )
 
     def edited(self) -> None:
         self.bench.edit(self.transcript, iso(self.now), self.file)
@@ -122,7 +125,8 @@ def test_control_a_prefix_of_a_declared_parameter_binds_as_pwsh_binds_it() -> No
     bench = Bench()
     declared = word() + word()
     path, _ = gate_declaring(bench, declared)
-    command = launched(path, option(declared[:1].upper()), single_quoted(word()))
+    prefix = declared[: generated.positive_below(len(declared))]
+    command = launched(path, option(prefix.upper()), single_quoted(word()))
     assert gate.undeclared_gate_parameters(command, bench.workspace, cadence=bench.cadence) == []
 
 
@@ -210,7 +214,7 @@ def test_must_refuse_a_probe_of_a_clean_checkout_naming_it_and_the_reader() -> N
     bench = Bench()
     probe = Probe(bench)
     probe.edited()
-    bench.replies[git_args.STATUS] = (0, printed())
+    bench.replies[git_args.STATUS] = (exit_codes.SUCCEEDED, printed())
     reason = gate.GATE_PROTOCOL_HEAD + gate.CLEAN_PROBE_REASON.format(checkout=probe.checkout, cli=bench.reader)
     assert probe.judged() == (gate.DENY, reason)
 

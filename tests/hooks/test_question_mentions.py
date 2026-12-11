@@ -8,6 +8,7 @@ from harness.hooks import parking_lot_fields, question_mentions, stop_tokens
 from harness.shared import artifact_db_calls, plain_words
 from harness.shared import claude_code_protocol as protocol
 from harness.testing import generated
+from tests import picks
 from tests.artifact_results import as_text, listed
 from tests.words import SPACE, line, word
 
@@ -90,7 +91,9 @@ def test_must_show_a_question_open_that_a_get_returned_open() -> None:
 
 def test_must_count_parking_the_question_as_reading_it_open() -> None:
     doc = doc_id()
-    assert shown(wrote(parking_lot_fields.QUESTIONS, doc, parking_lot_fields.OPEN))[1] == {doc: parking_lot_fields.OPEN}
+    assert picks.second(shown(wrote(parking_lot_fields.QUESTIONS, doc, parking_lot_fields.OPEN))) == {
+        doc: parking_lot_fields.OPEN
+    }
 
 
 def test_control_a_write_to_another_collection_shows_no_question() -> None:
@@ -98,12 +101,12 @@ def test_control_a_write_to_another_collection_shows_no_question() -> None:
 
 
 def test_must_cover_every_question_with_a_query_on_the_answered_ones() -> None:
-    assert shown(read(protocol.ARTIFACT_QUERY))[0]
+    assert picks.first(shown(read(protocol.ARTIFACT_QUERY)))
 
 
 def test_control_a_get_of_one_question_covers_no_other() -> None:
     doc = doc_id()
-    assert not shown(read(protocol.ARTIFACT_GET, doc, [(doc, parking_lot_fields.OPEN)]))[0]
+    assert not picks.first(shown(read(protocol.ARTIFACT_GET, doc, [(doc, parking_lot_fields.OPEN)])))
 
 
 def test_must_start_the_reads_over_at_an_operator_record() -> None:
@@ -123,7 +126,7 @@ def covering(full: datetime) -> datetime:
 
 
 def inside_margin(full: datetime) -> datetime:
-    return full - timedelta(seconds=question_mentions.INCREMENTAL_SKEW_SECONDS - 1)
+    return full - timedelta(seconds=generated.natural_below(question_mentions.INCREMENTAL_SKEW_SECONDS))
 
 
 def timed_query(
@@ -134,16 +137,17 @@ def timed_query(
 ) -> list[dict[str, Any]]:
     records = read(protocol.ARTIFACT_QUERY, statuses=statuses)
     if since:
-        call = records[0][protocol.MESSAGE][protocol.CONTENT][0][protocol.TOOL_INPUT_FIELD]
+        call = picks.first(picks.first(records)[protocol.MESSAGE][protocol.CONTENT])[protocol.TOOL_INPUT_FIELD]
         call[protocol.ARTIFACT_QUERY][protocol.ARTIFACT_WHERE].append(
             [field, artifact_db_calls.AFTER, since.isoformat()]
         )
-    records[1][protocol.TIMESTAMP] = landed.isoformat()
+    picks.second(records)[protocol.TIMESTAMP] = landed.isoformat()
     return records
 
 
 def covered_after(full: datetime, since: datetime, field: str = parking_lot_fields.ANSWERED_AT) -> bool:
-    return shown([*timed_query(full), OPERATOR_WROTE, *timed_query(later(full), since, field=field)])[0]
+    covered, _ = shown([*timed_query(full), OPERATOR_WROTE, *timed_query(later(full), since, field=field)])
+    return covered
 
 
 def test_must_count_an_incremental_read_from_before_the_last_full_read_as_covering_every_question() -> None:
@@ -163,13 +167,14 @@ def test_control_an_incremental_read_from_inside_the_skew_margin_covers_nothing(
 
 def test_control_an_incremental_read_with_no_full_read_before_it_covers_nothing() -> None:
     full = moment()
-    assert not shown([OPERATOR_WROTE, *timed_query(later(full), covering(full))])[0]
+    assert not picks.first(shown([OPERATOR_WROTE, *timed_query(later(full), covering(full))]))
 
 
 def test_must_show_a_question_answered_after_the_full_read_as_answered() -> None:
     full, doc = moment(), doc_id()
     answered = timed_query(later(full), covering(full), [(doc, parking_lot_fields.ANSWERED)])
-    assert shown([*timed_query(full), OPERATOR_WROTE, *answered])[1].get(doc) == parking_lot_fields.ANSWERED
+    _, statuses = shown([*timed_query(full), OPERATOR_WROTE, *answered])
+    assert statuses.get(doc) == parking_lot_fields.ANSWERED
 
 
 def asks_nothing(text: str) -> bool:
@@ -181,9 +186,9 @@ SINGLE_WORD_CLAIMS = [claim for claim in PLAIN_CLAIMS if SPACE not in claim]
 LEADING_CLAIMS = [claim for claim in PLAIN_CLAIMS if asks_nothing(line(claim, short_id()))]
 BARE_LEADS = sorted(
     {
-        claim.split()[0]
+        picks.first(claim.split())
         for claim in question_mentions.OPEN_CLAIM_PHRASES
-        if SPACE in claim and asks_nothing(claim.split()[0])
+        if SPACE in claim and asks_nothing(picks.first(claim.split()))
     }
     - set(question_mentions.OPEN_CLAIM_PHRASES)
 )
@@ -282,14 +287,16 @@ def test_must_judge_each_id_by_its_own_clause(mark: str, plain_claim: str) -> No
     assert (kind(text, first), kind(text, second)) == (question_mentions.REPORT, question_mentions.STATUS_CLAIM)
 
 
-def windowed(gap: int, single_word_claim: str = (SINGLE_WORD_CLAIMS)[0]) -> tuple[str, str]:
+def windowed(gap: int, single_word_claim: str = picks.first(SINGLE_WORD_CLAIMS)) -> tuple[str, str]:
     short = short_id()
     return line(short, *(word() for _ in range(gap)), single_word_claim), short
 
 
 @pytest.mark.parametrize("single_word_claim", SINGLE_WORD_CLAIMS)
 def test_must_claim_with_the_claim_word_at_the_window_edge(single_word_claim: str) -> None:
-    text, short = windowed(question_mentions.CLAIM_WINDOW_WORDS - 1, single_word_claim=single_word_claim)
+    text, short = windowed(
+        question_mentions.CLAIM_WINDOW_WORDS - len([single_word_claim]), single_word_claim=single_word_claim
+    )
     assert kind(text, short) == question_mentions.STATUS_CLAIM
 
 

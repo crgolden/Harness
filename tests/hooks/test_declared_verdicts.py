@@ -65,7 +65,8 @@ def test_must_name_an_item_through_punctuation_and_case() -> None:
 
 def test_control_one_word_short_names_no_item() -> None:
     item = words(declared_verdicts.DECLARED_ITEM_WORDS)
-    assert declared_verdicts.names_declared_item(" ".join(item[1:]), [" ".join(item)]) is False
+    _, *rest = item
+    assert declared_verdicts.names_declared_item(" ".join(rest), [" ".join(item)]) is False
 
 
 def test_control_a_window_of_stopwords_names_no_item() -> None:
@@ -75,7 +76,8 @@ def test_control_a_window_of_stopwords_names_no_item() -> None:
 
 
 def test_must_name_an_item_shorter_than_the_window_when_quoted_whole() -> None:
-    item = phrase(declared_verdicts.DECLARED_ITEM_WORDS - 1)
+    *short, _ = words(declared_verdicts.DECLARED_ITEM_WORDS)
+    item = " ".join(short)
     assert declared_verdicts.names_declared_item(item, [item]) is True
 
 

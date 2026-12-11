@@ -1,8 +1,9 @@
 import os
 
-from harness.shared import text_lines, workspace_names
+from harness.shared import exit_codes, text_lines, workspace_names
 from harness.skills.backlog_audit import validate_doc
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 from tests.words import drive
 
@@ -38,7 +39,7 @@ def cite(number: int) -> str:
 
 
 def long_continuation() -> str:
-    return validate_doc.CONTINUATION_WORDS[0] + SPACE + generated.text() + SPACE + generated.text()
+    return picks.first(validate_doc.CONTINUATION_WORDS) + SPACE + generated.text() + SPACE + generated.text()
 
 
 class Doc:
@@ -81,7 +82,9 @@ def test_must_judge_each_table_block_apart() -> None:
 def test_must_flag_a_ragged_table_a_line_of_prose_closes() -> None:
     ragged = row(generated.lowercase_token(), generated.text())
     lines = [row(generated.lowercase_token()), ragged, generated.text()]
-    assert validate_doc.ragged_tables(lines) == [validate_doc.RAGGED.format(line=lines.index(ragged) + 1)]
+    assert validate_doc.ragged_tables(lines) == [
+        validate_doc.RAGGED.format(line=lines.index(ragged) + text_lines.FIRST_LINE)
+    ]
 
 
 def test_must_flag_a_link_to_a_file_that_does_not_exist() -> None:
@@ -118,14 +121,18 @@ def test_control_a_web_link_is_never_checked() -> None:
 def test_must_flag_an_anchor_no_heading_makes() -> None:
     anchor = generated.lowercase_token()
     text = link(generated.lowercase_token(), FRAGMENT + anchor)
-    found = validate_doc.broken_links(text, drive_folder(), [(1, H2 + generated.lowercase_token())], FakeFiles())
+    found = validate_doc.broken_links(
+        text, drive_folder(), [(generated.number(), H2 + generated.lowercase_token())], FakeFiles()
+    )
     assert found == [validate_doc.BROKEN_ANCHOR.format(anchor=anchor)]
 
 
 def test_control_an_anchor_a_numbered_heading_makes_resolves() -> None:
     number, title = generated.number(), generated.lowercase_token()
     text = link(generated.lowercase_token(), FRAGMENT + str(number) + SLUG_JOIN + title)
-    found = validate_doc.broken_links(text, drive_folder(), [(1, numbered(number, title))], FakeFiles())
+    found = validate_doc.broken_links(
+        text, drive_folder(), [(generated.number(), numbered(number, title))], FakeFiles()
+    )
     assert found == []
 
 
@@ -152,36 +159,40 @@ def test_control_a_citation_outside_a_table_is_no_index_row() -> None:
 
 def test_must_note_a_section_whose_body_opens_with_a_long_continuation_phrase() -> None:
     title = generated.lowercase_token()
-    lines, start = [H2 + title, generated.blank(), long_continuation()], 1
-    found = validate_doc.continuation_orphans(lines, [(start, lines[0])])
-    assert found == [validate_doc.CONTINUATION_NOTE.format(line=start + 1, title=title)]
+    heading, blank = H2 + title, generated.blank()
+    lines = [heading, blank, long_continuation()]
+    found = validate_doc.continuation_orphans(lines, [(lines.index(heading) + text_lines.FIRST_LINE, heading)])
+    line = lines.index(blank) + text_lines.FIRST_LINE
+    assert found == [validate_doc.CONTINUATION_NOTE.format(line=line, title=title)]
 
 
 def test_control_a_short_continuation_phrase_is_no_orphan() -> None:
     lines = [
         H2 + generated.lowercase_token(),
-        validate_doc.CONTINUATION_WORDS[-1] + SPACE + generated.lowercase_token(),
+        picks.last(validate_doc.CONTINUATION_WORDS) + SPACE + generated.lowercase_token(),
     ]
-    assert validate_doc.continuation_orphans(lines, [(1, lines[0])]) == []
+    assert validate_doc.continuation_orphans(lines, [(text_lines.FIRST_LINE, picks.first(lines))]) == []
 
 
 def test_control_a_body_opening_with_any_other_word_is_no_orphan() -> None:
     lines = [H2 + generated.lowercase_token(), generated.text() + SPACE + generated.text()]
-    assert validate_doc.continuation_orphans(lines, [(1, lines[0])]) == []
+    assert validate_doc.continuation_orphans(lines, [(text_lines.FIRST_LINE, picks.first(lines))]) == []
 
 
 def test_must_judge_each_section_by_its_own_body() -> None:
     title = generated.lowercase_token()
     first, second = H2 + generated.lowercase_token(), H2 + title
-    lines = [first, generated.text(), second, long_continuation()]
-    second_at = lines.index(second) + 1
-    found = validate_doc.continuation_orphans(lines, [(1, first), (second_at, second)])
-    assert found == [validate_doc.CONTINUATION_NOTE.format(line=second_at + 1, title=title)]
+    body = long_continuation()
+    lines = [first, generated.text(), second, body]
+    first_at, second_at = (lines.index(heading) + text_lines.FIRST_LINE for heading in (first, second))
+    found = validate_doc.continuation_orphans(lines, [(first_at, first), (second_at, second)])
+    line = lines.index(body) + text_lines.FIRST_LINE
+    assert found == [validate_doc.CONTINUATION_NOTE.format(line=line, title=title)]
 
 
 def test_must_note_a_bolded_paragraph_right_before_a_heading() -> None:
     lines = [validate_doc.BOLD + generated.text(), H2 + generated.lowercase_token()]
-    assert validate_doc.bold_lead_in_orphans(lines) == [validate_doc.BOLD_NOTE.format(line=1)]
+    assert validate_doc.bold_lead_in_orphans(lines) == [validate_doc.BOLD_NOTE.format(line=text_lines.FIRST_LINE)]
 
 
 def test_control_a_bolded_paragraph_before_plain_text_is_no_orphan() -> None:
@@ -190,13 +201,18 @@ def test_control_a_bolded_paragraph_before_plain_text_is_no_orphan() -> None:
 
 
 def test_must_flag_a_line_still_carrying_a_completion_marker() -> None:
-    line = generated.text() + SPACE + validate_doc.COMPLETION_TOKENS[0]
+    line = generated.text() + SPACE + picks.first(validate_doc.COMPLETION_TOKENS)
     lines = [generated.text(), line]
     assert validate_doc.completion_markers(lines) == [validate_doc.MARKER.format(line=len(lines), text=line)]
 
 
 def test_control_a_completion_word_in_lowercase_is_no_marker() -> None:
-    assert validate_doc.completion_markers([generated.text() + SPACE + validate_doc.COMPLETION_TOKENS[0].lower()]) == []
+    assert (
+        validate_doc.completion_markers(
+            [generated.text() + SPACE + picks.first(validate_doc.COMPLETION_TOKENS).lower()]
+        )
+        == []
+    )
 
 
 def test_must_fail_a_gone_phrase_still_present() -> None:
@@ -243,29 +259,33 @@ def test_must_refuse_an_unknown_kind() -> None:
 
 def test_control_a_blank_line_or_a_comment_asserts_nothing() -> None:
     comment = validate_doc.COMMENT + SPACE + generated.text()
-    found = validate_doc.assertion_problems(["\n", comment + text_lines.LINE_END], generated.text())
+    found = validate_doc.assertion_problems([text_lines.LINE_END, comment + text_lines.LINE_END], generated.text())
     assert found == []
 
 
 def test_must_pass_a_clean_document() -> None:
     number, title = generated.number(), generated.lowercase_token()
-    headings = (H1 + generated.lowercase_token(), numbered(number, title))
-    doc = Doc(*headings, generated.text() + SPACE + cite(number))
-    summary = doc.summary(lines=len(headings) + 1, headings=len(headings), numbered=1)
-    assert doc.run() == (0, [summary, validate_doc.CLEAN])
+    numbered_headings = (numbered(number, title),)
+    headings = (H1 + generated.lowercase_token(), *numbered_headings)
+    doc_lines = (*headings, generated.text() + SPACE + cite(number))
+    doc = Doc(*doc_lines)
+    summary = doc.summary(lines=len(doc_lines), headings=len(headings), numbered=len(numbered_headings))
+    assert doc.run() == (exit_codes.SUCCEEDED, [summary, validate_doc.CLEAN])
 
 
 def test_must_fail_a_document_with_a_problem_and_list_it() -> None:
     number = generated.number()
-    doc_lines = (H1 + generated.lowercase_token(), generated.text() + SPACE + cite(number))
+    headings, numbered_headings = (H1 + generated.lowercase_token(),), ()
+    doc_lines = (*headings, generated.text() + SPACE + cite(number))
     doc = Doc(*doc_lines)
-    problem = validate_doc.DANGLING.format(section=number)
+    problems = [validate_doc.DANGLING.format(section=number)]
+    (problem,) = problems
     found = doc.run()
-    heading = validate_doc.PROBLEMS_HEADING.format(count=1)
+    heading = validate_doc.PROBLEMS_HEADING.format(count=len(problems))
     assert found == (
-        1,
+        exit_codes.FAILED,
         [
-            doc.summary(lines=len(doc_lines), headings=1, numbered=0),
+            doc.summary(lines=len(doc_lines), headings=len(headings), numbered=len(numbered_headings)),
             text_lines.LINE_END.join([heading, validate_doc.ITEM.format(text=problem)]),
         ],
     )
@@ -273,22 +293,24 @@ def test_must_fail_a_document_with_a_problem_and_list_it() -> None:
 
 def test_must_print_a_note_and_still_pass() -> None:
     title = generated.lowercase_token()
-    doc_lines = (H2 + title, long_continuation())
+    headings, numbered_headings = (H2 + title,), ()
+    doc_lines = (*headings, long_continuation())
     doc = Doc(*doc_lines)
     note = validate_doc.CONTINUATION_NOTE.format(line=len(doc_lines), title=title)
     found = doc.run()
     expected = [
-        doc.summary(lines=len(doc_lines), headings=1, numbered=0),
+        doc.summary(lines=len(doc_lines), headings=len(headings), numbered=len(numbered_headings)),
         text_lines.LINE_END.join([validate_doc.NOTES_HEADING, validate_doc.ITEM.format(text=note)]),
         validate_doc.CLEAN,
     ]
-    assert found == (0, expected)
+    assert found == (exit_codes.SUCCEEDED, expected)
 
 
 def test_must_judge_the_assertions_file_the_assert_option_names() -> None:
     phrase = generated.text()
     doc = Doc(generated.text(), assertions=[validate_doc.PRESENT + validate_doc.TAB + phrase])
     code, lines = doc.run(validate_doc.ASSERT, doc.assertions)
-    failed = validate_doc.ITEM.format(text=validate_doc.PRESENT_FAILED.format(phrase=phrase))
-    heading = validate_doc.PROBLEMS_HEADING.format(count=1)
-    assert (code, lines[-1]) == (1, text_lines.LINE_END.join([heading, failed]))
+    failures = [validate_doc.ITEM.format(text=validate_doc.PRESENT_FAILED.format(phrase=phrase))]
+    (failed,) = failures
+    heading = validate_doc.PROBLEMS_HEADING.format(count=len(failures))
+    assert (code, picks.last(lines)) == (exit_codes.FAILED, text_lines.LINE_END.join([heading, failed]))

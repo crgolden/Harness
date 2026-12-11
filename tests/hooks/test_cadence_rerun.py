@@ -3,8 +3,9 @@ from datetime import UTC, datetime
 
 from harness.hooks import gate_cadence_check as gate
 from harness.hooks import transcript_scan
-from harness.shared import claude_code_protocol
+from harness.shared import claude_code_protocol, exit_codes
 from harness.testing import generated
+from tests import picks
 from tests.hooks.cadence_bench import Bench
 from tests.words import folder, word
 
@@ -79,7 +80,9 @@ def test_control_a_launch_that_never_took_the_gate_slot_is_no_gate_to_repeat() -
     started = generated.number()
     finished(bench, checkout, started)
     prior = [launch(command, later(started))]
-    assert gate.rerun_decision(command, bench.workspace, prior, [], None, cadence=bench.cadence)[0] == gate.DEFER
+    assert (
+        picks.first(gate.rerun_decision(command, bench.workspace, prior, [], None, cadence=bench.cadence)) == gate.DEFER
+    )
 
 
 def test_control_a_gate_that_started_and_never_finished_is_finished_by_a_launch() -> None:
@@ -100,9 +103,9 @@ def test_control_an_edit_in_the_checkout_after_the_last_gate_lets_it_run() -> No
     command, checkout = checkout_gate(bench)
     launched = generated.number()
     edits: list[gate.Edit] = [(later(launched), os.path.join(checkout, word()))]
-    assert gate.rerun_decision(
-        command, bench.workspace, [launch(command, launched)], edits, None, cadence=bench.cadence
-    )[0] == (gate.DEFER)
+    assert picks.first(
+        gate.rerun_decision(command, bench.workspace, [launch(command, launched)], edits, None, cadence=bench.cadence)
+    ) == (gate.DEFER)
 
 
 def test_must_ask_when_the_only_later_edit_is_outside_the_checkout() -> None:
@@ -110,9 +113,9 @@ def test_must_ask_when_the_only_later_edit_is_outside_the_checkout() -> None:
     command, _ = checkout_gate(bench)
     launched = generated.number()
     edits: list[gate.Edit] = [(later(launched), folder(word(), word()))]
-    assert gate.rerun_decision(
-        command, bench.workspace, [launch(command, launched)], edits, None, cadence=bench.cadence
-    )[0] == (gate.ASK)
+    assert picks.first(
+        gate.rerun_decision(command, bench.workspace, [launch(command, launched)], edits, None, cadence=bench.cadence)
+    ) == (gate.ASK)
 
 
 def test_control_an_edit_naming_no_absolute_path_after_the_last_gate_lets_it_run() -> None:
@@ -120,9 +123,9 @@ def test_control_an_edit_naming_no_absolute_path_after_the_last_gate_lets_it_run
     command, _ = checkout_gate(bench)
     launched = generated.number()
     edits: list[gate.Edit] = [(later(launched), word())]
-    assert gate.rerun_decision(
-        command, bench.workspace, [launch(command, launched)], edits, None, cadence=bench.cadence
-    )[0] == (gate.DEFER)
+    assert picks.first(
+        gate.rerun_decision(command, bench.workspace, [launch(command, launched)], edits, None, cadence=bench.cadence)
+    ) == (gate.DEFER)
 
 
 def test_control_an_edit_naming_no_path_after_the_last_gate_lets_it_run() -> None:
@@ -130,9 +133,9 @@ def test_control_an_edit_naming_no_path_after_the_last_gate_lets_it_run() -> Non
     command, _ = checkout_gate(bench)
     launched = generated.number()
     edits: list[gate.Edit] = [(later(launched), None)]
-    assert gate.rerun_decision(
-        command, bench.workspace, [launch(command, launched)], edits, None, cadence=bench.cadence
-    )[0] == (gate.DEFER)
+    assert picks.first(
+        gate.rerun_decision(command, bench.workspace, [launch(command, launched)], edits, None, cadence=bench.cadence)
+    ) == (gate.DEFER)
 
 
 def test_control_an_edit_before_the_last_gate_changes_nothing() -> None:
@@ -141,17 +144,20 @@ def test_control_an_edit_before_the_last_gate_changes_nothing() -> None:
     edited = generated.number()
     prior = [launch(command, later(edited))]
     edits: list[gate.Edit] = [(edited, os.path.join(checkout, word()))]
-    assert gate.rerun_decision(command, bench.workspace, prior, edits, None, cadence=bench.cadence)[0] == gate.ASK
+    assert (
+        picks.first(gate.rerun_decision(command, bench.workspace, prior, edits, None, cadence=bench.cadence))
+        == gate.ASK
+    )
 
 
 def test_control_a_head_git_committed_after_the_last_gate_lets_it_run() -> None:
     bench = Bench()
     command, _ = checkout_gate(bench)
     launched = generated.number()
-    bench.replies[gate.LOG] = (0, str(int(later(launched))))
-    assert gate.rerun_decision(command, bench.workspace, [launch(command, launched)], [], None, cadence=bench.cadence)[
-        0
-    ] == (gate.DEFER)
+    bench.replies[gate.LOG] = (exit_codes.SUCCEEDED, str(int(later(launched))))
+    assert picks.first(
+        gate.rerun_decision(command, bench.workspace, [launch(command, launched)], [], None, cadence=bench.cadence)
+    ) == (gate.DEFER)
 
 
 def test_control_an_operator_message_after_the_last_gate_lets_it_run() -> None:
@@ -160,7 +166,7 @@ def test_control_an_operator_message_after_the_last_gate_lets_it_run() -> None:
     launched = generated.number()
     prior = [launch(command, launched)]
     assert (
-        gate.rerun_decision(command, bench.workspace, prior, [], [later(launched)], cadence=bench.cadence)[0]
+        picks.first(gate.rerun_decision(command, bench.workspace, prior, [], [later(launched)], cadence=bench.cadence))
         == gate.DEFER
     )
 
@@ -170,7 +176,9 @@ def test_control_a_first_gate_of_a_checkout_after_a_gate_of_another_is_no_rerun(
     command, _ = checkout_gate(bench)
     other, _ = checkout_gate(bench)
     prior = [launch(other, generated.number())]
-    assert gate.rerun_decision(command, bench.workspace, prior, [], None, cadence=bench.cadence)[0] == gate.DEFER
+    assert (
+        picks.first(gate.rerun_decision(command, bench.workspace, prior, [], None, cadence=bench.cadence)) == gate.DEFER
+    )
 
 
 def test_control_a_first_worktree_gate_after_a_gate_of_its_main_checkout_is_no_rerun() -> None:
@@ -178,7 +186,9 @@ def test_control_a_first_worktree_gate_after_a_gate_of_its_main_checkout_is_no_r
     main_command, main = checkout_gate(bench)
     command, _ = bench.worktree_gate(main)
     prior = [launch(main_command, generated.number())]
-    assert gate.rerun_decision(command, bench.workspace, prior, [], None, cadence=bench.cadence)[0] == gate.DEFER
+    assert (
+        picks.first(gate.rerun_decision(command, bench.workspace, prior, [], None, cadence=bench.cadence)) == gate.DEFER
+    )
 
 
 def test_must_ask_before_repeating_the_worktrees_own_gate_on_its_unchanged_tree() -> None:
@@ -200,9 +210,9 @@ def test_control_an_edit_in_the_main_checkout_is_no_change_to_its_worktree() -> 
     command, _ = bench.worktree_gate(main)
     launched = generated.number()
     edits: list[gate.Edit] = [(later(launched), os.path.join(main, word()))]
-    assert gate.rerun_decision(
-        command, bench.workspace, [launch(command, launched)], edits, None, cadence=bench.cadence
-    )[0] == (gate.ASK)
+    assert picks.first(
+        gate.rerun_decision(command, bench.workspace, [launch(command, launched)], edits, None, cadence=bench.cadence)
+    ) == (gate.ASK)
 
 
 def test_must_ask_before_relaunching_the_checkout_whose_gate_this_session_stopped() -> None:
@@ -231,9 +241,9 @@ def test_control_a_stopped_gate_the_operator_wrote_after_the_launch_of_relaunche
     command, _ = checkout_gate(bench)
     launched = generated.number()
     stopped = launch(command, launched, stopped=True)
-    assert gate.rerun_decision(command, bench.workspace, [stopped], [], [later(launched)], cadence=bench.cadence)[
-        0
-    ] == (gate.DEFER)
+    assert picks.first(
+        gate.rerun_decision(command, bench.workspace, [stopped], [], [later(launched)], cadence=bench.cadence)
+    ) == (gate.DEFER)
 
 
 def test_control_a_stopped_gate_of_another_checkout_holds_nothing_this_one_could_fold_in() -> None:
@@ -241,7 +251,10 @@ def test_control_a_stopped_gate_of_another_checkout_holds_nothing_this_one_could
     command, _ = checkout_gate(bench)
     other, _ = checkout_gate(bench)
     stopped = launch(other, generated.number(), stopped=True)
-    assert gate.rerun_decision(command, bench.workspace, [stopped], [], None, cadence=bench.cadence)[0] == gate.DEFER
+    assert (
+        picks.first(gate.rerun_decision(command, bench.workspace, [stopped], [], None, cadence=bench.cadence))
+        == gate.DEFER
+    )
 
 
 def test_control_a_finished_gate_after_a_stopped_one_is_the_relaunch_judged() -> None:

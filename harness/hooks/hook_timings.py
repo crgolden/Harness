@@ -52,6 +52,10 @@ class Clock:
     def total(self) -> float:
         return (self.now() - self.started) * utc_marks.MILLISECONDS_PER_SECOND
 
+    def slowest(self) -> tuple[str, float] | None:
+        with self.lock:
+            return max(self.spans.items(), key=lambda entry: entry[1], default=None)
+
 
 def log_path(hook: str, now: datetime | None, root: str) -> str:
     moment = now or datetime.now(UTC)

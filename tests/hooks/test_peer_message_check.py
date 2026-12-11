@@ -7,6 +7,7 @@ from harness.hooks import peer_message_check as gate
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import claude_temp, env_names, messages, session_home, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, RefusingFolders, RefusingLines, fake_adapters, generated_environ, narrowed
 
 type Record = dict[str, Any]
@@ -204,7 +205,9 @@ def test_control_a_question_saying_no_reply_is_needed_asks_nothing() -> None:
 
 
 def test_control_no_reply_is_needed_with_its_verb_also_waives_it() -> None:
-    waiver = gate.WORD_JOIN.join((gate.NO_REPLY_WORDS[0], gate.NO_REPLY_VERB, gate.NO_REPLY_WORDS[1]))
+    waiver = gate.WORD_JOIN.join(
+        (picks.first(gate.NO_REPLY_WORDS), gate.NO_REPLY_VERB, picks.second(gate.NO_REPLY_WORDS))
+    )
     assert replay(said(address(), question() + generated.blank() + waiver)) == {}
 
 
@@ -393,7 +396,7 @@ def test_must_save_its_state_in_the_cache() -> None:
 def test_control_a_cache_that_cannot_be_kept_still_judges_the_call() -> None:
     bench = Bench(RefusingFolders())
     bench.write(asked(address()))
-    assert bench.decide(any_tool())[0] == gate.DENY
+    assert picks.first(bench.decide(any_tool())) == gate.DENY
 
 
 def test_control_an_unparsable_cache_starts_over() -> None:
@@ -416,7 +419,7 @@ def test_control_a_cache_whose_pending_is_no_mapping_starts_over() -> None:
     bench = Bench()
     sender = address()
     bench.write(asked(sender))
-    bench.save({gate.OFFSET: 0, declaration_fields.PENDING: generated.text()})
+    bench.save({gate.OFFSET: text_lines.FILE_START, declaration_fields.PENDING: generated.text()})
     assert list(bench.scan()[declaration_fields.PENDING]) == [sender]
 
 
@@ -458,24 +461,26 @@ def test_must_name_a_peer_the_registry_does_not_know() -> None:
     sender, body = address(), question()
     bench.write(said(sender, body))
     line = gate.PENDING_LINE.format(session=gate.UNKNOWN_SESSION, address=sender, text=body)
-    assert bench.decide(any_tool())[1] == gate.PENDING_REASON.format(pending=line)
+    assert picks.second(bench.decide(any_tool())) == gate.PENDING_REASON.format(pending=line)
 
 
 def test_must_list_every_owed_peer_on_its_own_line() -> None:
     first, second = address(), address()
     pending = {first: {protocol.TEXT: question()}, second: {protocol.TEXT: question()}}
     lines = gate.pending_lines(pending, {}).split(text_lines.LINE_END)
-    assert first in lines[0]
-    assert second in lines[-1]
+    assert first in picks.first(lines)
+    assert second in picks.last(lines)
 
 
 def test_must_flatten_a_questions_whitespace_in_the_reason() -> None:
     words = [generated.lowercase_token(), generated.lowercase_token()]
-    assert gate.quote(words[0] + text_lines.LINE_END + generated.blank() + words[1]) == gate.WORD_JOIN.join(words)
+    assert gate.quote(
+        picks.first(words) + text_lines.LINE_END + generated.blank() + picks.second(words)
+    ) == gate.WORD_JOIN.join(words)
 
 
 def test_must_cut_a_question_past_the_quote_limit() -> None:
-    long = generated.lowercase_token(gate.QUOTE_LIMIT + 1)
+    long = generated.lowercase_token(gate.QUOTE_LIMIT + generated.count())
     assert gate.quote(long) == long[: gate.QUOTE_LIMIT] + gate.ELLIPSIS
 
 
@@ -495,45 +500,45 @@ def test_control_nothing_owed_lets_the_call_run() -> None:
 def test_must_never_hold_a_sendmessage() -> None:
     bench = Bench()
     bench.write(asked(address()))
-    assert bench.decide(protocol.SEND_MESSAGE, announcement(generated.text()))[0] == gate.DEFER
+    assert picks.first(bench.decide(protocol.SEND_MESSAGE, announcement(generated.text()))) == gate.DEFER
 
 
 def test_must_never_hold_listagents() -> None:
     bench = Bench()
     bench.write(asked(address()))
-    assert bench.decide(protocol.LIST_AGENTS)[0] == gate.DEFER
+    assert picks.first(bench.decide(protocol.LIST_AGENTS)) == gate.DEFER
 
 
 def test_must_never_hold_toolsearch() -> None:
     bench = Bench()
     bench.write(asked(address()))
-    assert bench.decide(protocol.TOOL_SEARCH)[0] == gate.DEFER
+    assert picks.first(bench.decide(protocol.TOOL_SEARCH)) == gate.DEFER
 
 
 def test_must_never_hold_a_call_inside_a_subagent_for_its_parents_peers() -> None:
     bench = Bench()
     bench.write(asked(address()))
-    assert bench.decide(any_tool(), agent_id=generated.hex_token())[0] == gate.DEFER
+    assert picks.first(bench.decide(any_tool(), agent_id=generated.hex_token())) == gate.DEFER
 
 
 def test_control_a_blank_agent_id_is_still_a_main_session_call() -> None:
     bench = Bench()
     bench.write(asked(address()))
-    assert bench.decide(any_tool(), agent_id=generated.blank())[0] == gate.DENY
+    assert picks.first(bench.decide(any_tool(), agent_id=generated.blank())) == gate.DENY
 
 
 def test_control_an_agent_id_that_is_no_text_is_still_a_main_session_call() -> None:
     bench = Bench()
     bench.write(asked(address()))
-    assert bench.decide(any_tool(), agent_id=generated.number())[0] == gate.DENY
+    assert picks.first(bench.decide(any_tool(), agent_id=generated.number())) == gate.DENY
 
 
 def test_control_a_missing_transcript_defers() -> None:
-    assert Bench().decide(any_tool())[0] == gate.DEFER
+    assert picks.first(Bench().decide(any_tool())) == gate.DEFER
 
 
 def test_control_no_transcript_path_defers() -> None:
-    assert gate.decide(None, any_tool(), peers=Bench().peers())[0] == gate.DEFER
+    assert picks.first(gate.decide(None, any_tool(), peers=Bench().peers())) == gate.DEFER
 
 
 def test_must_build_the_live_peers_over_the_handed_adapters() -> None:
@@ -548,13 +553,13 @@ def test_must_build_the_live_peers_over_the_handed_adapters() -> None:
 def test_must_scan_through_live_peers_built_from_handed_adapters() -> None:
     bench = Bench()
     bench.write(asked(address()))
-    assert gate.decide(bench.transcript, any_tool(), peers=fake_adapters(bench.files))[0] == gate.DENY
+    assert picks.first(gate.decide(bench.transcript, any_tool(), peers=fake_adapters(bench.files))) == gate.DENY
 
 
 def test_control_an_unreadable_transcript_defers() -> None:
     bench = Bench(RefusingLines())
     bench.write(asked(address()))
-    assert bench.decide(any_tool())[0] == gate.DEFER
+    assert picks.first(bench.decide(any_tool())) == gate.DEFER
 
 
 def test_must_deny_gate_starting_while_another_session_holds_the_slot() -> None:
@@ -571,49 +576,49 @@ def test_must_deny_gate_starting_while_another_session_holds_the_slot() -> None:
 
 def test_control_gate_starting_with_the_slot_free_is_sent() -> None:
     bench = Bench()
-    assert bench.decide(protocol.SEND_MESSAGE, announcement(gate.GATE_STARTING))[0] == gate.DEFER
+    assert picks.first(bench.decide(protocol.SEND_MESSAGE, announcement(gate.GATE_STARTING))) == gate.DEFER
 
 
 def test_control_gate_starting_while_this_session_holds_the_slot_is_sent() -> None:
     bench = Bench()
     session = generated.session_id()
     bench.holder = holder(generated.text() + generated.blank() + gate.SESSION + session)
-    decision = bench.decide(protocol.SEND_MESSAGE, announcement(gate.GATE_STARTING), session_id=session)[0]
+    decision = picks.first(bench.decide(protocol.SEND_MESSAGE, announcement(gate.GATE_STARTING), session_id=session))
     assert decision == gate.DEFER
 
 
 def test_must_deny_gate_starting_when_the_sender_names_no_session() -> None:
     bench = Bench()
     bench.holder = holder(gate.SESSION + generated.session_id())
-    assert bench.decide(protocol.SEND_MESSAGE, announcement(gate.GATE_STARTING))[0] == gate.DENY
+    assert picks.first(bench.decide(protocol.SEND_MESSAGE, announcement(gate.GATE_STARTING))) == gate.DENY
 
 
 def test_must_deny_gate_starting_while_a_holder_that_names_no_owner_holds_the_slot() -> None:
     bench = Bench()
     bench.holder = {gate.PID: generated.number()}
     decision = bench.decide(protocol.SEND_MESSAGE, announcement(gate.GATE_STARTING), session_id=generated.session_id())
-    assert decision[0] == gate.DENY
+    assert picks.first(decision) == gate.DENY
 
 
 def test_control_gate_starting_mid_line_announces_nothing() -> None:
     bench = Bench()
     bench.holder = holder()
     text = generated.text() + generated.blank() + gate.GATE_STARTING
-    assert bench.decide(protocol.SEND_MESSAGE, announcement(text))[0] == gate.DEFER
+    assert picks.first(bench.decide(protocol.SEND_MESSAGE, announcement(text))) == gate.DEFER
 
 
 def test_must_deny_gate_starting_opening_a_later_line() -> None:
     bench = Bench()
     bench.holder = holder()
     text = generated.text() + text_lines.LINE_END + generated.blank() + gate.GATE_STARTING
-    assert bench.decide(protocol.SEND_MESSAGE, announcement(text))[0] == gate.DENY
+    assert picks.first(bench.decide(protocol.SEND_MESSAGE, announcement(text))) == gate.DENY
 
 
 def test_must_deny_a_signed_gate_starting() -> None:
     bench = Bench()
     bench.holder = holder()
     text = generated.hex_token() + gate.SIGN_OFF_END + generated.blank() + gate.GATE_STARTING
-    assert bench.decide(protocol.SEND_MESSAGE, announcement(text))[0] == gate.DENY
+    assert picks.first(bench.decide(protocol.SEND_MESSAGE, announcement(text))) == gate.DENY
 
 
 def test_must_deny_an_addressed_gate_starting() -> None:
@@ -621,33 +626,33 @@ def test_must_deny_an_addressed_gate_starting() -> None:
     bench.holder = holder()
     to = generated.blank() + gate.ADDRESSED_TO + generated.blank()
     text = generated.hex_token() + to + generated.hex_token() + gate.SIGN_OFF_END + gate.GATE_STARTING
-    assert bench.decide(protocol.SEND_MESSAGE, announcement(text))[0] == gate.DENY
+    assert picks.first(bench.decide(protocol.SEND_MESSAGE, announcement(text))) == gate.DENY
 
 
 def test_control_a_send_whose_message_is_no_text_announces_nothing() -> None:
     bench = Bench()
     bench.holder = holder()
     tool_input = {gate.TO: address(), protocol.MESSAGE: generated.number()}
-    assert bench.decide(protocol.SEND_MESSAGE, tool_input)[0] == gate.DEFER
+    assert picks.first(bench.decide(protocol.SEND_MESSAGE, tool_input)) == gate.DEFER
 
 
 def test_control_a_send_whose_input_is_no_mapping_announces_nothing() -> None:
     bench = Bench()
     bench.holder = holder()
-    assert bench.decide(protocol.SEND_MESSAGE, gate.GATE_STARTING)[0] == gate.DEFER
+    assert picks.first(bench.decide(protocol.SEND_MESSAGE, gate.GATE_STARTING)) == gate.DEFER
 
 
 def test_control_another_tool_carrying_gate_starting_announces_nothing() -> None:
     bench = Bench()
     bench.holder = holder()
-    assert bench.decide(any_tool(), announcement(gate.GATE_STARTING))[0] == gate.DEFER
+    assert picks.first(bench.decide(any_tool(), announcement(gate.GATE_STARTING))) == gate.DEFER
 
 
 def test_must_judge_a_subagents_send_as_an_announcement() -> None:
     bench = Bench()
     bench.holder = holder()
     decision = bench.decide(protocol.SEND_MESSAGE, announcement(gate.GATE_STARTING), agent_id=generated.hex_token())
-    assert decision[0] == gate.DENY
+    assert picks.first(decision) == gate.DENY
 
 
 def test_must_read_each_registered_session_by_its_address() -> None:

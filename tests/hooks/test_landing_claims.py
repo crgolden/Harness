@@ -6,6 +6,7 @@ import pytest
 from harness.hooks import landing_claims, landing_words, stop_tokens
 from harness.shared import claude_code_protocol, git_args, plain_words, safe_names, session_home, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.words import SPACE, folder, line, quoted, word
 
 
@@ -15,10 +16,10 @@ def recorded() -> list[BaseException]:
 
 
 def verb() -> str:
-    return landing_words.LANDING_VERBS[0]
+    return picks.first(landing_words.LANDING_VERBS)
 
 
-def asking(landing_verb: str = landing_words.LANDING_VERBS[0]) -> str:
+def asking(landing_verb: str = picks.first(landing_words.LANDING_VERBS)) -> str:
     return line(word(), landing_verb, word())
 
 
@@ -46,15 +47,15 @@ def block() -> str:
     return fenced(generated.text(), generated.blank(), generated.text())
 
 
-def pointer(pointer_phrase: str = (landing_claims.POINTER_PHRASES)[0]) -> str:
+def pointer(pointer_phrase: str = picks.first(landing_claims.POINTER_PHRASES)) -> str:
     return line(landing_claims.POINTER_NOUN, word(), pointer_phrase)
 
 
-def wait_token(member: str = ((stop_tokens.REFUSING, stop_tokens.QUEUED, stop_tokens.WAITING))[0]) -> str:
+def wait_token(member: str = picks.first((stop_tokens.REFUSING, stop_tokens.QUEUED, stop_tokens.WAITING))) -> str:
     return member
 
 
-def condition(landing_condition: str = (landing_claims.LANDING_CONDITIONS)[0]) -> str:
+def condition(landing_condition: str = picks.first(landing_claims.LANDING_CONDITIONS)) -> str:
     return landing_condition
 
 
@@ -82,7 +83,7 @@ class Registry:
         self.own_name = prefix + generated.hex_token(session_home.NAME_SUFFIX_LENGTH)
         self.peer_name = prefix + self.other_suffix()
         self.transcript = os.path.join(folder(word()), self.own + claude_code_protocol.TRANSCRIPT_SUFFIX)
-        self.reads = 0
+        self.reads: list[str] = []
         self.errors: list[BaseException] = []
 
     def other_suffix(self) -> str:
@@ -90,7 +91,7 @@ class Registry:
         return found if not self.own_name.endswith(found) else self.other_suffix()
 
     def sessions(self) -> list[dict[str, str]]:
-        self.reads += 1
+        self.reads.append(self.transcript)
         return [
             {claude_code_protocol.REGISTRY_SESSION_ID: self.own, claude_code_protocol.REGISTRY_NAME: self.own_name},
             {claude_code_protocol.REGISTRY_SESSION_ID: self.peer, claude_code_protocol.REGISTRY_NAME: self.peer_name},
@@ -127,12 +128,12 @@ def test_must_read_a_verb_after_a_determiner_led_by_a_verb_as_an_ask(verb_lead: 
 
 @pytest.mark.parametrize("noun_determiner", landing_claims.NOUN_DETERMINERS)
 def test_must_read_a_verb_after_each_determiner_and_an_addressee_as_an_ask(noun_determiner: str) -> None:
-    assert landing_claims.asks_to_land(line(noun_determiner, landing_claims.NOT_MODIFIERS[0], verb()))
+    assert landing_claims.asks_to_land(line(noun_determiner, picks.first(landing_claims.NOT_MODIFIERS), verb()))
 
 
 @pytest.mark.parametrize("addressee", landing_claims.NOT_MODIFIERS)
 def test_must_read_a_verb_after_a_determiner_and_each_addressee_as_an_ask(addressee: str) -> None:
-    assert landing_claims.asks_to_land(line(landing_claims.NOUN_DETERMINERS[0], addressee, verb()))
+    assert landing_claims.asks_to_land(line(picks.first(landing_claims.NOUN_DETERMINERS), addressee, verb()))
 
 
 @pytest.mark.parametrize("following_noun", landing_claims.FOLLOWING_NOUNS)
@@ -304,7 +305,7 @@ def test_control_a_name_with_a_longer_suffix_names_no_peer() -> None:
 
 def test_control_a_peer_named_with_no_landing_ask_reads_no_registry() -> None:
     registry = Registry()
-    assert (registry.asked(needed(generated.text(), registry.peer)), registry.reads) == (None, 0)
+    assert (registry.asked(needed(generated.text(), registry.peer)), registry.reads) == (None, [])
 
 
 def test_must_keep_the_ids_read_before_a_registry_failure_and_record_it(recorded: list[BaseException]) -> None:

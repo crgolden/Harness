@@ -5,6 +5,8 @@ import pytest
 from harness.hooks import gate_cadence_check as gate
 from harness.hooks import transcript_scan
 from harness.shared import claude_code_protocol, claude_temp, messages, pytest_args, utc_marks, workspace_names
+from harness.testing import generated
+from tests import picks
 from tests.hooks.cadence_bench import (
     ASSIGN,
     CLOSE_CALL,
@@ -43,7 +45,7 @@ def waited(path: str, call: str) -> messages.Text:
 def matched(*lines: str) -> str:
     wait = gate.wait_call(source(*lines))
     assert wait is not None
-    return wait.group(0).strip()
+    return wait.group().strip()
 
 
 def waits(*lines: str) -> bool:
@@ -59,7 +61,15 @@ def variable() -> str:
 
 
 def pause(seconds: object) -> str:
-    return line(gate.POWERSHELL_SLEEPS[0], str(seconds))
+    return line(picks.first(gate.POWERSHELL_SLEEPS), str(seconds))
+
+
+def settling() -> int:
+    return generated.at_most(gate.SETTLE_PAUSE_SECONDS)
+
+
+def past_settling() -> int:
+    return generated.above(gate.SETTLE_PAUSE_SECONDS)
 
 
 def assigned(name: str, value: str) -> str:
@@ -168,25 +178,27 @@ def test_must_find_a_sleep_in_each_kind_of_loop(loop_statement: str, loop_head: 
     statement = line(loop_statement, OPEN_CALL + variable() + CLOSE_CALL, BLOCK_OPEN)
     head = call(loop_head, variable()) + BLOCK_OPEN
     block = line(gate.DO_WORD, BLOCK_OPEN)
-    assert matched(statement, pause(1), BLOCK_CLOSE) == gate.POWERSHELL_SLEEPS[0]
-    assert matched(head, pause(1), BLOCK_CLOSE) == gate.POWERSHELL_SLEEPS[0]
-    assert matched(block, pause(1), BLOCK_CLOSE) == gate.POWERSHELL_SLEEPS[0]
+    assert matched(statement, pause(settling()), BLOCK_CLOSE) == picks.first(gate.POWERSHELL_SLEEPS)
+    assert matched(head, pause(settling()), BLOCK_CLOSE) == picks.first(gate.POWERSHELL_SLEEPS)
+    assert matched(block, pause(settling()), BLOCK_CLOSE) == picks.first(gate.POWERSHELL_SLEEPS)
 
 
 def test_must_find_two_short_pauses_a_wait() -> None:
-    assert waits(work(), pause(1), work(), pause(1))
+    assert waits(work(), pause(settling()), work(), pause(settling()))
 
 
 @pytest.mark.parametrize("watched_state_word", gate.WATCHED_STATE_WORDS)
 def test_must_find_a_short_pause_beside_watched_state_a_wait(watched_state_word: str) -> None:
-    assert waits(line(word(), watched_state_word), pause(1), work())
-    assert waits(line(word(), word() + claude_code_protocol.OUTPUT_SUFFIX), pause(1), work())
-    assert waits(line(word(), pytest_args.TEST_PREFIX + word() + workspace_names.PYTHON_SUFFIX), pause(1), work())
+    assert waits(line(word(), watched_state_word), pause(settling()), work())
+    assert waits(line(word(), word() + claude_code_protocol.OUTPUT_SUFFIX), pause(settling()), work())
+    assert waits(
+        line(word(), pytest_args.TEST_PREFIX + word() + workspace_names.PYTHON_SUFFIX), pause(settling()), work()
+    )
 
 
 def test_must_find_a_short_pause_beside_a_gate_queue_under_any_state_root_a_wait() -> None:
     queue = os.path.join(word(), word(), claude_temp.GATE_QUEUE_RECORD)
-    assert waits(line(word(), queue), pause(1), work())
+    assert waits(line(word(), queue), pause(settling()), work())
 
 
 def test_control_one_pause_as_long_as_the_settle_bound_beside_work_is_no_wait() -> None:
@@ -194,25 +206,25 @@ def test_control_one_pause_as_long_as_the_settle_bound_beside_work_is_no_wait() 
 
 
 def test_must_find_a_pause_past_the_settle_bound_a_wait() -> None:
-    assert waits(work(), pause(gate.SETTLE_PAUSE_SECONDS + 1), work())
+    assert waits(work(), pause(past_settling()), work())
 
 
 def test_must_find_a_pause_whose_length_is_read_at_run_time_a_wait() -> None:
-    assert waits(work(), line(gate.POWERSHELL_SLEEPS[0], variable()), work())
+    assert waits(work(), line(picks.first(gate.POWERSHELL_SLEEPS), variable()), work())
 
 
 def test_must_find_a_script_whose_only_work_is_one_pause_a_wait() -> None:
-    assert waits(import_line(word()), call(gate.PYTHON_SLEEPS[0], str(1)))
+    assert waits(import_line(word()), call(picks.first(gate.PYTHON_SLEEPS), str(settling())))
 
 
 @pytest.mark.parametrize("millisecond_unit", gate.MILLISECOND_UNITS)
 def test_must_read_a_pause_in_milliseconds_by_its_unit(millisecond_unit: str) -> None:
     milliseconds = OPTION + millisecond_unit
-    within = line(gate.POWERSHELL_SLEEPS[0], milliseconds, str(utc_marks.MILLISECONDS_PER_SECOND))
+    within = line(picks.first(gate.POWERSHELL_SLEEPS), milliseconds, str(utc_marks.MILLISECONDS_PER_SECOND))
     past = line(
-        gate.POWERSHELL_SLEEPS[0],
+        picks.first(gate.POWERSHELL_SLEEPS),
         milliseconds,
-        str((gate.SETTLE_PAUSE_SECONDS + 1) * utc_marks.MILLISECONDS_PER_SECOND),
+        str(past_settling() * utc_marks.MILLISECONDS_PER_SECOND),
     )
     assert not waits(work(), within, work())
     assert waits(work(), past, work())
@@ -221,27 +233,27 @@ def test_must_read_a_pause_in_milliseconds_by_its_unit(millisecond_unit: str) ->
 @pytest.mark.parametrize("second_unit", gate.SECOND_UNITS)
 def test_control_a_pause_given_in_seconds_by_its_unit_is_no_wait(second_unit: str) -> None:
     seconds = OPTION + second_unit
-    assert not waits(work(), line(gate.POWERSHELL_SLEEPS[0], seconds, str(1)), work())
+    assert not waits(work(), line(picks.first(gate.POWERSHELL_SLEEPS), seconds, str(settling())), work())
 
 
 def test_control_a_short_python_pause_between_two_commands_is_no_wait() -> None:
-    assert not waits(work(), call(gate.PYTHON_SLEEPS[0], str(1)), work())
+    assert not waits(work(), call(picks.first(gate.PYTHON_SLEEPS), str(settling())), work())
 
 
 def test_must_find_a_shell_sleep_past_the_settle_bound_a_wait() -> None:
-    assert waits(work(), line(gate.SHELL_SLEEP, str(gate.SETTLE_PAUSE_SECONDS + 1)), work())
+    assert waits(work(), line(gate.SHELL_SLEEP, str(past_settling())), work())
     assert waits(work(), call(gate.SHELL_SLEEP, variable()), work())
 
 
 def test_must_find_a_timeout_with_nothing_else_to_do_a_wait() -> None:
-    assert matched(line(gate.TIMEOUT_COMMAND, gate.TIMEOUT_SWITCH, str(1))) == line(
+    assert matched(line(gate.TIMEOUT_COMMAND, gate.TIMEOUT_SWITCH, str(generated.number()))) == line(
         gate.TIMEOUT_COMMAND, gate.TIMEOUT_SWITCH
     )
 
 
 @pytest.mark.parametrize("ping_count", gate.PING_COUNTS)
 def test_must_find_a_ping_used_as_a_timer_a_wait(ping_count: str) -> None:
-    timer = line(gate.PING_COMMAND, ping_count, str(gate.SETTLE_PAUSE_SECONDS + 1), word())
+    timer = line(gate.PING_COMMAND, ping_count, str(past_settling()), word())
     assert waits(work(), timer, work())
 
 

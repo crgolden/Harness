@@ -4,7 +4,7 @@ import os
 from datetime import UTC, datetime
 
 from harness.hooks import gate_cadence_check as gate
-from harness.shared import claude_temp, git_args, plain_words, text_lines, workspace_names
+from harness.shared import claude_temp, exit_codes, git_args, plain_words, text_lines, workspace_names
 from harness.testing import generated
 from tests import words
 from tests.fakes import FakeFiles
@@ -36,7 +36,7 @@ def holder() -> dict[str, object]:
 
 
 def status_entry(path: str) -> str:
-    return generated.uppercase_token(gate.STATUS_PATH_START - 1) + SPACE + path
+    return generated.uppercase_token(git_args.STATUS_PATH_START - len(SPACE)) + SPACE + path
 
 
 def test_must_read_the_record_of_the_checkout_whose_gate_a_command_runs() -> None:
@@ -251,7 +251,7 @@ def test_must_read_a_head_committed_after_the_gate_as_a_change() -> None:
     bench = Bench()
     root = bench.repo(folder(word()))
     since = generated.number()
-    bench.replies[gate.LOG] = (0, str(since + generated.number()) + text_lines.LINE_END)
+    bench.replies[gate.LOG] = (exit_codes.SUCCEEDED, str(since + generated.number()) + text_lines.LINE_END)
     assert gate.checkout_changed_since(gate_command(root), since, cadence=bench.cadence) is True
 
 
@@ -262,7 +262,7 @@ def test_must_read_a_file_written_after_the_gate_as_a_change() -> None:
     path = os.path.join(root, name)
     bench.files.write_text(path, word())
     bench.files.stamps[os.path.normpath(path)] = since + generated.number()
-    bench.replies[git_args.STATUS] = (0, status_entry(name) + text_lines.LINE_END)
+    bench.replies[git_args.STATUS] = (exit_codes.SUCCEEDED, status_entry(name) + text_lines.LINE_END)
     assert gate.checkout_changed_since(gate_command(root), since, cadence=bench.cadence) is True
 
 
@@ -274,7 +274,7 @@ def test_must_judge_a_renamed_file_by_its_new_name() -> None:
     bench.files.write_text(path, word())
     bench.files.stamps[os.path.normpath(path)] = since + generated.number()
     bench.replies[git_args.STATUS] = (
-        0,
+        exit_codes.SUCCEEDED,
         status_entry(old + gate.RENAME_ARROW + words.QUOTE + new + words.QUOTE) + text_lines.LINE_END,
     )
     assert gate.checkout_changed_since(gate_command(root), since, cadence=bench.cadence) is True
@@ -287,15 +287,15 @@ def test_control_an_older_head_and_older_files_are_no_change() -> None:
     path = os.path.join(root, name)
     bench.files.write_text(path, word())
     bench.files.stamps[os.path.normpath(path)] = since
-    bench.replies[gate.LOG] = (0, str(since) + text_lines.LINE_END)
-    bench.replies[git_args.STATUS] = (0, status_entry(name) + text_lines.LINE_END)
+    bench.replies[gate.LOG] = (exit_codes.SUCCEEDED, str(since) + text_lines.LINE_END)
+    bench.replies[git_args.STATUS] = (exit_codes.SUCCEEDED, status_entry(name) + text_lines.LINE_END)
     assert gate.checkout_changed_since(gate_command(root), since, cadence=bench.cadence) is False
 
 
 def test_control_a_deleted_file_is_no_change_written_after() -> None:
     bench = Bench()
     root = bench.repo(folder(word()))
-    bench.replies[git_args.STATUS] = (0, status_entry(word()) + text_lines.LINE_END)
+    bench.replies[git_args.STATUS] = (exit_codes.SUCCEEDED, status_entry(word()) + text_lines.LINE_END)
     assert gate.checkout_changed_since(gate_command(root), generated.number(), cadence=bench.cadence) is False
 
 
@@ -303,14 +303,14 @@ def test_control_a_failing_git_reads_no_change() -> None:
     bench = Bench()
     root = bench.repo(folder(word()))
     since = generated.number()
-    bench.replies[gate.LOG] = (1, str(since + generated.number()))
+    bench.replies[gate.LOG] = (exit_codes.FAILED, str(since + generated.number()))
     assert gate.checkout_changed_since(gate_command(root), since, cadence=bench.cadence) is False
 
 
 def test_control_a_folder_that_is_no_work_tree_starts_no_git() -> None:
     bench = Bench()
     changed = gate.checkout_changed_since(gate_command(folder(word())), generated.number(), cadence=bench.cadence)
-    assert (changed, bench.git_calls()) == (False, 0)
+    assert (changed, bench.git.calls) == (False, [])
 
 
 def test_control_a_command_running_no_script_is_no_change() -> None:

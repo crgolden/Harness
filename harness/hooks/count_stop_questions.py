@@ -6,7 +6,7 @@ import re
 from collections.abc import Iterator, Sequence
 from typing import Any, Protocol
 
-from harness.shared import claude_code_protocol, claude_temp, json_fields, plain_words
+from harness.shared import claude_code_protocol, claude_temp, exit_codes, json_fields, plain_words
 
 SUMMARY = "--summary"
 OPTION = "--"
@@ -164,4 +164,4 @@ def run(arguments: Sequence[str], default_root: str, files: TranscriptFolder) ->
     lines += [TOTAL_LINE.format(label=label, count=count) for label, count in totals.items()]
     lines.append(TOTAL_LINE.format(label=DISTINCT_LABEL, count=len(seen)))
     lines.append(TRANSCRIPTS_SCANNED_LINE.format(len(paths)))
-    return 0, "\n".join(lines)
+    return exit_codes.SUCCEEDED, "\n".join(lines)

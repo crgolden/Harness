@@ -6,6 +6,7 @@ import pytest
 from harness.shared import text_lines, verdict_ledger, workspace_names
 from harness.skills.docs_audit import claim_ledger
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 from tests.words import drive, word
 
@@ -14,8 +15,8 @@ SPACE = " "
 SLASH = "/"
 COLON = ":"
 DOT = "."
-EARLIER = 1.0
-LATER = EARLIER + 1
+EARLIER = float(generated.number())
+LATER = EARLIER + generated.number()
 
 
 def code_cite() -> str:
@@ -36,15 +37,15 @@ class Case:
         rows = "".join(claim_id + TAB + word() + text_lines.LINE_END for claim_id in self.ids)
         self.files.write_text(self.ledger.rows_path(self.folder), word() + text_lines.LINE_END + rows)
 
-    def add(self, verdict: str, evidence: str, index: int = 0) -> list[str]:
-        return self.ledger.add(self.folder, self.ids[index], verdict, evidence)
+    def add(self, verdict: str, evidence: str) -> list[str]:
+        return self.ledger.add(self.folder, picks.first(self.ids), verdict, evidence)
 
     def stamp(self, path: str, moment: float) -> None:
         self.files.stamps[os.path.normpath(path)] = moment
 
     def judge_all(self) -> None:
-        for index in range(len(self.ids)):
-            self.add(claim_ledger.VERIFIED, code_cite(), index)
+        for claim_id in self.ids:
+            self.ledger.add(self.folder, claim_id, claim_ledger.VERIFIED, code_cite())
         self.stamp(self.ledger.rows_path(self.folder), EARLIER)
         self.stamp(self.ledger.verdicts_path(self.folder), LATER)
 
@@ -96,7 +97,7 @@ def test_must_refuse_a_verdict_outside_the_docs_audits_set() -> None:
 
 def accepted(case: Case, verdict: str, evidence: str) -> None:
     case.add(verdict, evidence)
-    recorded, cited, *_ = case.ledger.latest(case.folder)[case.ids[0]]
+    recorded, cited, *_ = case.ledger.latest(case.folder)[picks.first(case.ids)]
     assert (recorded, cited) == (verdict, evidence)
 
 
@@ -125,7 +126,7 @@ def test_control_must_accept_a_vendor_source() -> None:
 
 
 def test_control_must_accept_delete_with_its_criterion() -> None:
-    accepted(Case(), claim_ledger.DELETE, claim_ledger.CRITERIA[-1] + SPACE + word())
+    accepted(Case(), claim_ledger.DELETE, picks.last(claim_ledger.CRITERIA) + SPACE + word())
 
 
 def test_control_must_accept_migrate_with_its_destination() -> None:
@@ -139,15 +140,15 @@ def test_control_must_accept_unresolved_with_its_probe() -> None:
 def test_must_keep_a_disproved_claim_in_the_yield_after_its_later_verdict() -> None:
     case = Case()
     case.add(claim_ledger.FALSE, code_cite())
-    case.add(claim_ledger.DELETE, claim_ledger.CRITERIA[0])
-    assert claim_ledger.ever_false(case.ledger, case.folder) == {case.ids[0]}
+    case.add(claim_ledger.DELETE, picks.first(claim_ledger.CRITERIA))
+    assert claim_ledger.ever_false(case.ledger, case.folder) == {picks.first(case.ids)}
 
 
 def test_must_note_every_disproved_claim_in_the_status() -> None:
     case = Case()
     case.add(claim_ledger.FALSE, code_cite())
-    lines = case.ledger.status(case.folder)[1]
-    assert claim_ledger.EVER_FALSE.format(ids=case.ids[0]) in lines
+    lines = picks.second(case.ledger.status(case.folder))
+    assert claim_ledger.EVER_FALSE.format(ids=picks.first(case.ids)) in lines
 
 
 def test_control_must_note_nothing_while_no_claim_was_disproved() -> None:
@@ -183,7 +184,7 @@ def test_must_block_a_check_of_claims_rewritten_after_the_last_verdict() -> None
 def test_control_must_complete_a_judged_ledger_newer_than_its_claims() -> None:
     case = Case()
     case.judge_all()
-    assert case.ledger.check(case.folder)[-1] == verdict_ledger.COMPLETE_LINE
+    assert picks.last(case.ledger.check(case.folder)) == verdict_ledger.COMPLETE_LINE
 
 
 def test_must_block_a_check_while_a_claim_has_no_verdict() -> None:

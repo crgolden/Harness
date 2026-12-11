@@ -1,7 +1,7 @@
 from typing import NamedTuple
 
 from harness.hooks import gate_cadence_check as gate
-from harness.shared import git_args
+from harness.shared import exit_codes, git_args
 from harness.testing import generated
 from tests import words
 from tests.hooks.cadence_bench import Bench, printed
@@ -9,11 +9,11 @@ from tests.words import SPACE, folder, line, word
 
 
 def status_line(path: str) -> str:
-    return generated.uppercase_token(gate.STATUS_PATH_START - 1) + SPACE + path
+    return generated.uppercase_token(git_args.STATUS_PATH_START - len(SPACE)) + SPACE + path
 
 
 def lists(bench: Bench, *paths: str) -> None:
-    bench.replies[git_args.STATUS] = (0, printed(*(status_line(path) for path in paths)))
+    bench.replies[git_args.STATUS] = (exit_codes.SUCCEEDED, printed(*(status_line(path) for path in paths)))
 
 
 class GatedCheckout(NamedTuple):
@@ -90,7 +90,7 @@ def test_must_ask_git_status_of_every_changed_and_untracked_file_in_the_checkout
 def test_control_a_status_that_cannot_be_read_is_no_clean_checkout() -> None:
     bench = Bench()
     command = gated(bench).command
-    bench.replies[git_args.STATUS] = (1, word())
+    bench.replies[git_args.STATUS] = (exit_codes.FAILED, word())
     assert gate.clean_checkout(command, bench.workspace, cadence=bench.cadence) is None
 
 

@@ -173,7 +173,7 @@ def reachable_docs(
 def signal_lines(docs: Docs) -> list[str]:
     lines = []
     for rel in sorted(docs):
-        for number, line in enumerate(docs[rel][1].splitlines(), 1):
+        for number, line in enumerate(docs[rel][1].splitlines(), text_lines.FIRST_LINE):
             label = next((label for label, pattern in SIGNALS if pattern.search(line)), None)
             if label is not None:
                 lines.append(SIGNAL.format(label=label, rel=rel, number=number, line=line.strip()[:SIGNAL_WIDTH]))

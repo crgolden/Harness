@@ -1,9 +1,11 @@
 import os
+from typing import Any
 
 from harness.hooks import parking_lot_fields
-from harness.shared import claude_code_protocol, workspace_names
+from harness.shared import claude_code_protocol, exit_codes, workspace_names
 from harness.skills.session_audit import session_audit as audit
 from harness.testing import generated
+from tests import picks
 from tests.skills.session_audit.bench import (
     PEER,
     Bench,
@@ -20,8 +22,6 @@ from tests.skills.session_audit.bench import (
     words,
 )
 
-SMALL_WINDOW = 1
-
 
 class Window:
     def __init__(self) -> None:
@@ -33,6 +33,7 @@ class Window:
         self.reply_text, self.error_text, self.after_text = words(), words(), words()
         self.peer_name, self.peer_text, self.queued_text = generated.lowercase_token(), words(), words()
         self.next_text, self.phrase = words(), words()
+        self.phrase_holders, self.after_holders = (self.long,), (self.after,)
         self.long_text = generated.lowercase_token(audit.ASSISTANT_WINDOW_TEXT) + f" {self.phrase.upper()} {words()}"
         peer = dict(PEER, name=self.peer_name)
         self.cache, _ = self.bench.synced(
@@ -41,10 +42,10 @@ class Window:
             assistant(
                 self.reply,
                 text_block(self.reply_text),
-                tool_use(self.tool, self.tool_name, {audit.SUMMARY_KEYS[0]: self.path}),
+                tool_use(self.tool, self.tool_name, {picks.first(audit.SUMMARY_KEYS): self.path}),
             ),
             user(uid(), [tool_result(self.tool, self.error_text, error=True)]),
-            user(uid(), [text_block(audit.INTERRUPT_MARKERS[1])]),
+            user(uid(), [text_block(picks.second(audit.INTERRUPT_MARKERS))]),
             user(uid(), self.peer_text, peer, claude_code_protocol.SYSTEM),
             queued(uid(), self.queued_text, peer),
             said(self.long, self.long_text),
@@ -52,12 +53,8 @@ class Window:
             said(self.after, self.after_text),
         )
 
-    def lines(
-        self, message: str | None = None, through: str | None = None, count: int = 1, find: str | None = None
-    ) -> list[str]:
-        return audit.context(
-            self.cache, message or self.ask, audit.DEFAULT_MAX_CHARS, through=through, count=count, find=find
-        )
+    def lines(self, message: str | None = None, **options: Any) -> list[str]:
+        return audit.context(self.cache, message or self.ask, audit.DEFAULT_MAX_CHARS, **options)
 
     def found(self, needle: str, through: str | None = None) -> list[str]:
         return self.lines(through=through, find=needle)
@@ -84,7 +81,7 @@ def test_must_show_an_error_tool_result_against_its_tool() -> None:
 
 def test_must_show_residue_inside_the_window() -> None:
     seen = Window()
-    assert audit.RESIDUE_LINE.format(text=audit.INTERRUPT_MARKERS[1]) in seen.lines()
+    assert audit.RESIDUE_LINE.format(text=picks.second(audit.INTERRUPT_MARKERS)) in seen.lines()
 
 
 def test_must_show_a_peer_message() -> None:
@@ -100,7 +97,10 @@ def test_must_show_a_queued_peer_message() -> None:
 def test_must_stop_at_the_next_operator_message_and_name_it() -> None:
     seen = Window()
     lines = seen.lines()
-    assert (lines[-1], seen.after_line() in lines) == (audit.NEXT_MESSAGE.format(id=audit.short_id(seen.next)), False)
+    assert (picks.last(lines), seen.after_line() in lines) == (
+        audit.NEXT_MESSAGE.format(id=audit.short_id(seen.next)),
+        False,
+    )
 
 
 def test_must_open_with_the_message_examined() -> None:
@@ -130,26 +130,27 @@ def test_must_run_through_the_count_of_messages_named() -> None:
 def test_must_run_the_last_messages_window_to_the_end_of_the_transcript() -> None:
     seen = Window()
     lines = seen.lines(seen.next)
-    assert (seen.after_line() in lines, lines[-1]) == (True, audit.END_OF_TRANSCRIPT)
+    assert (seen.after_line() in lines, picks.last(lines)) == (True, audit.END_OF_TRANSCRIPT)
 
 
 def test_must_refuse_a_through_before_the_message_examined() -> None:
     seen = Window()
     outcome = seen.bench.session_options(audit.CONTEXT_COMMAND, seen.next, audit.THROUGH_FLAG, seen.ask)
-    assert outcome == audit.Outcome(1, [], audit.THROUGH_BEFORE)
+    assert outcome == audit.Outcome(exit_codes.FAILED, [], audit.THROUGH_BEFORE)
 
 
 def test_must_cut_the_window_at_max_chars() -> None:
     seen = Window()
-    lines = audit.context(seen.cache, seen.ask, SMALL_WINDOW)
-    assert lines[-1] == audit.TRUNCATED.format(limit=SMALL_WINDOW)
+    limit = generated.positive_below(len(seen.reply_text))
+    lines = audit.context(seen.cache, seen.ask, limit)
+    assert picks.last(lines) == audit.TRUNCATED.format(limit=limit)
 
 
 def test_must_say_the_transcript_is_missing_and_show_only_the_cached_text() -> None:
     seen = Window()
     transcript = seen.bench.transcript()
     seen.bench.files.remove(transcript)
-    assert seen.lines()[-1] == audit.CONTEXT_MISSING.format(path=transcript)
+    assert picks.last(seen.lines()) == audit.CONTEXT_MISSING.format(path=transcript)
 
 
 def test_must_cut_a_long_reply_before_its_late_phrase_in_the_plain_view() -> None:
@@ -162,8 +163,8 @@ def test_must_cut_a_long_reply_before_its_late_phrase_in_the_plain_view() -> Non
 def test_must_find_a_phrase_in_the_full_assistant_text_and_count_it() -> None:
     seen = Window()
     lines = seen.found(seen.phrase)
-    assert (lines[-1], [text for text in lines if seen.long in text] != []) == (
-        audit.FOUND_COUNT.format(found=1, needle=seen.phrase),
+    assert (picks.last(lines), [text for text in lines if seen.long in text] != []) == (
+        audit.FOUND_COUNT.format(found=len(seen.phrase_holders), needle=seen.phrase),
         True,
     )
 
@@ -171,29 +172,29 @@ def test_must_find_a_phrase_in_the_full_assistant_text_and_count_it() -> None:
 def test_must_find_a_phrase_in_any_case() -> None:
     seen = Window()
     needle = seen.phrase.title()
-    assert seen.found(needle)[-1] == audit.FOUND_COUNT.format(found=1, needle=needle)
+    assert picks.last(seen.found(needle)) == audit.FOUND_COUNT.format(found=len(seen.phrase_holders), needle=needle)
 
 
 def test_control_find_reports_no_match_for_a_tool_input() -> None:
     seen = Window()
-    assert seen.found(seen.path)[-1] == audit.NO_MATCH.format(needle=seen.path)
+    assert picks.last(seen.found(seen.path)) == audit.NO_MATCH.format(needle=seen.path)
 
 
 def test_control_find_reports_no_match_for_a_user_record() -> None:
     seen = Window()
-    needle = audit.INTERRUPT_MARKERS[1]
-    assert seen.found(needle)[-1] == audit.NO_MATCH.format(needle=needle)
+    needle = picks.second(audit.INTERRUPT_MARKERS)
+    assert picks.last(seen.found(needle)) == audit.NO_MATCH.format(needle=needle)
 
 
 def test_control_find_reports_no_match_past_the_next_operator_message() -> None:
     seen = Window()
-    assert seen.found(seen.after_text)[-1] == audit.NO_MATCH.format(needle=seen.after_text)
+    assert picks.last(seen.found(seen.after_text)) == audit.NO_MATCH.format(needle=seen.after_text)
 
 
 def test_must_find_through_the_message_named() -> None:
     seen = Window()
     lines = seen.found(seen.after_text, through=seen.next)
-    assert lines[-1] == audit.FOUND_COUNT.format(found=1, needle=seen.after_text)
+    assert picks.last(lines) == audit.FOUND_COUNT.format(found=len(seen.after_holders), needle=seen.after_text)
 
 
 def test_must_print_only_the_matches_when_finding() -> None:

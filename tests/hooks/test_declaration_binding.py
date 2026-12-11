@@ -6,6 +6,7 @@ from harness.hooks import declaration, declaration_fields, parking_lot_fields
 from harness.hooks.stop_tokens import GOAL_TOKEN, TOKEN_COLON
 from harness.shared import claude_code_protocol, plain_words, text_lines, utc_marks
 from harness.testing import generated
+from tests import picks
 from tests.hooks.declaration_bench import moment, question_id, quote_of, sentence, words
 
 
@@ -13,15 +14,15 @@ def instant() -> datetime:
     return datetime.fromtimestamp(generated.number(), UTC)
 
 
-def approve_word(approve_word_member: str = (sorted(declaration.APPROVE_WORDS))[0]) -> str:
+def approve_word(approve_word_member: str = picks.first(sorted(declaration.APPROVE_WORDS))) -> str:
     return approve_word_member
 
 
-def negation(negation_word: str = (sorted(declaration.NEGATION_WORDS))[0]) -> str:
+def negation(negation_word: str = picks.first(sorted(declaration.NEGATION_WORDS))) -> str:
     return negation_word
 
 
-def removal(removal_word: str = (sorted(declaration.REMOVAL_WORDS))[0]) -> str:
+def removal(removal_word: str = picks.first(sorted(declaration.REMOVAL_WORDS))) -> str:
     return removal_word
 
 
@@ -149,7 +150,7 @@ def test_control_a_record_with_no_time_counts_when_there_is_no_floor() -> None:
 
 def test_must_compare_a_z_time_with_an_offset_time_as_instants() -> None:
     floor = instant()
-    later = (floor + timedelta(milliseconds=1)).replace(tzinfo=None).isoformat() + utc_marks.ZULU
+    later = (floor + timedelta(milliseconds=generated.number())).replace(tzinfo=None).isoformat() + utc_marks.ZULU
     assert declaration.after(later, floor.isoformat()) is True
 
 
@@ -185,7 +186,7 @@ def test_must_bind_to_the_newest_message_holding_the_words() -> None:
     said, older, newer = sentence(), instant(), generated.lowercase_token()
     records = [
         (generated.lowercase_token(), older.isoformat(), said),
-        (newer, (older + timedelta(seconds=1)).isoformat(), said),
+        (newer, (older + timedelta(seconds=generated.number())).isoformat(), said),
     ]
     assert declaration.bind_approval(quote_of(said), records)[declaration.MESSAGEID] == newer
 
@@ -213,7 +214,7 @@ def test_must_bind_an_older_message_that_directs_the_change_past_a_newer_one_tha
     newer_text = other_said + declaration.SPACE + asked
     records = [
         (directing, older.isoformat(), said),
-        (generated.lowercase_token(), (older + timedelta(seconds=1)).isoformat(), newer_text),
+        (generated.lowercase_token(), (older + timedelta(seconds=generated.number())).isoformat(), newer_text),
     ]
     refusals, refusal = {said: None}, generated.text()
     bound = declaration.bind_approval(asked, records, lambda text: refusals.get(text, refusal))
@@ -269,7 +270,7 @@ def test_must_number_a_new_id_past_one_a_dropped_item_holds() -> None:
     doc, repo, text = declaration.empty(), generated.lowercase_token(), generated.lowercase_token()
     stem = repo + declaration.ID_JOIN + text + declaration.ID_JOIN
     doc[declaration_fields.DROPPED][stem + str(declaration.FIRST_NUMBER)] = {}
-    assert declaration.new_id(doc, repo, text) == stem + str(declaration.FIRST_NUMBER + 1)
+    assert declaration.new_id(doc, repo, text) == stem + str(declaration.FIRST_NUMBER + declaration.NUMBER_STEP)
 
 
 def test_control_text_holding_no_words_takes_the_item_slug() -> None:

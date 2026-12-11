@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Protocol
 
 from harness.ports import FileChecks, FolderChecks, RealPaths
-from harness.shared import allowed_paths, session_home, workspace_names
+from harness.shared import allowed_paths, exit_codes, session_home, workspace_names
 
 ALSO = "--also"
 VERIFY = "--verify"
@@ -142,7 +142,7 @@ def run(
 ) -> tuple[int, list[str]]:
     try:
         if isinstance(request, Verify):
-            return 0, verify(request, files, allowed)
-        return 0, snapshot(request, files, now)
+            return exit_codes.SUCCEEDED, verify(request, files, allowed)
+        return exit_codes.SUCCEEDED, snapshot(request, files, now)
     except Refused as refusal:
         return REFUSED_EXIT, [str(refusal)]

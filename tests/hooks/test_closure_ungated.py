@@ -27,7 +27,6 @@ class Ungated:
         failed_here: Callable[[str, str, str, str], bool] | None = None,
         blocked: Callable[[str, str], bool] | None = None,
         cancelled_by: Sequence[tuple[str, str | None]] = (),
-        probed: Callable[[str, str, list[str]], bool] | None = None,
     ) -> str | None:
         return closure.ungated_problem(
             self.data,
@@ -40,7 +39,6 @@ class Ungated:
             failed_here=failed_here,
             blocked=blocked,
             cancelled_by=cancelled_by,
-            probed=probed,
         )
 
     def reason(self) -> str:
@@ -104,17 +102,6 @@ def test_must_refuse_a_tree_that_failed_here_however_its_checkout_is_excused() -
 def test_control_a_checkout_the_blocked_check_clears_still_owes_its_gate() -> None:
     world = unproven()
     assert world.problem(blocked=lambda *_: False) == world.reason()
-
-
-def test_must_excuse_a_checkout_whose_changed_tests_all_passed_probes() -> None:
-    world = unproven()
-    asked: list[tuple[str, str, list[str]]] = []
-
-    def probed(repo: str, checkout: str, files: list[str]) -> bool:
-        asked.append((repo, checkout, files))
-        return True
-
-    assert (world.problem(probed=probed), asked) == (None, [(world.repo, world.checkout, [world.path])])
 
 
 def test_must_ask_the_landing_state_of_the_edits_own_checkout() -> None:

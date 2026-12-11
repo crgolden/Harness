@@ -16,7 +16,7 @@ from harness.hooks import (
     triage_check,
 )
 from harness.ports import ListedTextFiles, SourceFiles
-from harness.shared import adapter_set, harness_root, hook_errors, messages, workspace_names
+from harness.shared import adapter_set, harness_root, hook_errors, messages, text_lines, workspace_names
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -288,8 +288,16 @@ def needle_values(node: ast.expr, function: ast.FunctionDef | None, calls: Calls
     if isinstance(node, ast.Constant):
         return [node.value]
     name = node.attr if isinstance(node, ast.Attribute) else getattr(node, "id", None)
-    parameters = [argument.arg for argument in function.args.args] if function else []
-    if isinstance(node, ast.Name) and function is not None and name in parameters:
+    if isinstance(node, ast.Name) and function is not None:
+        local = local_values(node.id, function, calls)
+        if local is not None:
+            return local
+    return held_values(name)
+
+
+def local_values(name: str, function: ast.FunctionDef, calls: Calls) -> list[object] | None:
+    parameters = [argument.arg for argument in function.args.args]
+    if name in parameters:
         index = parameters.index(name)
         return [
             value
@@ -297,10 +305,13 @@ def needle_values(node: ast.expr, function: ast.FunctionDef | None, calls: Calls
             if called_name(call) == function.name and len(call.args) > index
             for value in needle_values(call.args[index], outer, calls)
         ]
-    if isinstance(node, ast.Name) and function is not None:
-        looped = loop_target_values(node.id, function)
-        if looped is not None:
-            return [value for element in looped for value in needle_values(element, function, calls)]
+    looped = loop_target_values(name, function)
+    if looped is None:
+        return None
+    return [value for element in looped for value in needle_values(element, function, calls)]
+
+
+def held_values(name: str | None) -> list[object]:
     held = next(
         (getattr(module, name) for module in (gate_cadence_check, operator_words) if name and hasattr(module, name)),
         None,
@@ -429,7 +440,7 @@ def swallow_problems(files: ListedTextFiles, folder: str) -> list[str]:
 def hand_rolled_tokens(text: str, module: str) -> list[str]:
     return [
         AT.format(module=module, line=number)
-        for number, line in enumerate(text.splitlines(), 1)
+        for number, line in enumerate(text.splitlines(), text_lines.FIRST_LINE)
         if RE_HAND_ROLLED_TOKEN.search(line)
     ]
 
@@ -749,6 +760,10 @@ def problems(files: SourceFiles) -> list[str]:
 
 
 def control_problems() -> list[str]:
+    return rule_controls() + source_controls() + message_controls()
+
+
+def rule_controls() -> list[str]:
     found = []
     planted_import = ast.Module(body=[ast.Import(names=[ast.alias(name=STOP_GATE_MODULE)])], type_ignores=[])
     if STOP_GATE_MODULE not in imported_modules(planted_import):
@@ -770,6 +785,11 @@ def control_problems() -> list[str]:
     )
     if transcript_record_needles(planted) != ["-Only"]:
         found.append("control: the needle rule no longer follows a str needle passed through a parameter")
+    return found
+
+
+def source_controls() -> list[str]:
+    found = []
     if hook_errors.unrecorded_handlers(PLANTED_SWALLOW) != [PLANTED_SWALLOW_LINE]:
         found.append(SWALLOW_CONTROL)
     if hand_rolled_tokens(PLANTED_TOKEN_PATTERN, PLANTED_MODULE) != [AT.format(module=PLANTED_MODULE, line=1)]:
@@ -779,6 +799,11 @@ def control_problems() -> list[str]:
         UNSCOPED_BUNDLE.format(at=planted_at, builder=PLANTED_BUILDER)
     ]:
         found.append(UNSCOPED_CONTROL)
+    return found
+
+
+def message_controls() -> list[str]:
+    found = []
     planted_message = AT.format(module=PLANTED_MODULE, line=1)
     expected_message = messages.module_key(
         PLANTED_MODULE.removesuffix(workspace_names.PYTHON_SUFFIX), PLANTED_MESSAGE_NAME

@@ -7,6 +7,7 @@ from harness.hooks import parking_lot_fields
 from harness.shared import artifact_db_calls, messages, text_lines
 from harness.shared import claude_code_protocol as protocol
 from harness.testing import generated
+from tests import picks
 from tests.fakes import narrowed
 from tests.hooks.artifact_bench import Bench, page_url, short_url, uuid_url
 
@@ -28,7 +29,9 @@ def test_control_two_uuids_are_two_pages() -> None:
 
 def test_must_keep_each_leading_zero_byte_as_the_alphabets_first_letter() -> None:
     key = gate.page_key(uuid_url(str(uuid.UUID(int=generated.number()))))
-    assert narrowed(key, str).startswith(artifact_db_calls.BASE58_ALPHABET[0] + artifact_db_calls.BASE58_ALPHABET[0])
+    assert narrowed(key, str).startswith(
+        picks.first(artifact_db_calls.BASE58_ALPHABET) + picks.first(artifact_db_calls.BASE58_ALPHABET)
+    )
 
 
 def test_must_key_a_short_id_as_its_segment() -> None:

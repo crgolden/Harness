@@ -4,7 +4,7 @@ from harness.hooks import gate_cadence_check as gate
 from harness.hooks import transcript_scan
 from harness.shared import messages, python_args, text_lines, workspace_names
 from harness.testing import generated
-from tests import words
+from tests import picks, words
 from tests.fakes import narrowed
 from tests.hooks.cadence_bench import (
     ASSIGN,
@@ -36,7 +36,9 @@ def path_of(*parts: str) -> str:
     return SLASH.join(parts)
 
 
-def spec(spec_kind: str = (gate.SPEC_KINDS)[0], script_extension: str = (gate.SCRIPT_EXTENSIONS)[0]) -> str:
+def spec(
+    spec_kind: str = picks.first(gate.SPEC_KINDS), script_extension: str = picks.first(gate.SCRIPT_EXTENSIONS)
+) -> str:
     name = word() + DOT + spec_kind + DOT + script_extension
     return path_of(word(), name)
 
@@ -54,7 +56,7 @@ def branch(condition: str, *body: str) -> str:
     return source(opening, *body, gate.BLOCK_CLOSE) + text_lines.LINE_END
 
 
-def only_probe(filter_kind: str = (gate.FILTER_KINDS)[0]) -> str:
+def only_probe(filter_kind: str = picks.first(gate.FILTER_KINDS)) -> str:
     return branch(gate.ONLY_PARAMETER, filtered(filter_kind, gate.ONLY_PARAMETER))
 
 
@@ -376,7 +378,7 @@ def test_control_an_entry_ending_inside_a_name_is_no_match() -> None:
 def test_must_find_a_plant_the_script_names_and_writes() -> None:
     bench = Bench()
     planted = path_of(word(), word() + DOT + word())
-    path = bench.script(python_script(), line(gate.PATH_WRITES[0], quoted(path_of(word(), planted))))
+    path = bench.script(python_script(), line(picks.first(gate.PATH_WRITES), quoted(path_of(word(), planted))))
     assert gate.planted_by_script(python_command(path), planted, cadence=bench.cadence)
 
 
@@ -390,7 +392,7 @@ def test_control_a_script_naming_the_plant_without_writing_it_plants_nothing() -
 def test_control_a_script_writing_another_file_plants_nothing() -> None:
     bench = Bench()
     planted = path_of(word(), word() + DOT + word())
-    path = bench.script(python_script(), line(gate.PATH_WRITES[0], quoted(word())))
+    path = bench.script(python_script(), line(picks.first(gate.PATH_WRITES), quoted(word())))
     assert not gate.planted_by_script(python_command(path), planted, cadence=bench.cadence)
 
 
@@ -410,7 +412,7 @@ def test_must_refuse_a_plant_the_script_never_writes() -> None:
 def test_control_a_plant_the_script_writes_and_restores_is_verified() -> None:
     bench = Bench()
     planted = path_of(word(), word() + DOT + word())
-    path = bench.script(python_script(), line(gate.PATH_WRITES[0], quoted(planted)))
+    path = bench.script(python_script(), line(picks.first(gate.PATH_WRITES), quoted(planted)))
     assert (
         gate.unverified_delta(python_command(path), [gate.PLANT_PREFIX + planted], [], None, cadence=bench.cadence)
         is None
@@ -420,14 +422,14 @@ def test_control_a_plant_the_script_writes_and_restores_is_verified() -> None:
 def test_control_an_entry_edited_after_the_previous_gate_is_verified() -> None:
     entry = path_of(word(), word())
     since = generated.number()
-    edits: list[gate.Edit] = [(since + 1, folder(word(), entry))]
+    edits: list[gate.Edit] = [(since + generated.number(), folder(word(), entry))]
     assert gate.unverified_delta(word(), [entry], edits, since, cadence=Bench().cadence) is None
 
 
 def test_must_refuse_an_entry_edited_only_before_the_previous_gate() -> None:
     entry = path_of(word(), word())
     since = generated.number()
-    edits: list[gate.Edit] = [(since - 1, folder(word(), entry))]
+    edits: list[gate.Edit] = [(generated.natural_below(since), folder(word(), entry))]
     reason = gate.unverified_delta(word(), [entry], edits, since, cadence=Bench().cadence)
     assert reason == gate.DELTA_NOT_EDITED.format(entry=entry)
 
@@ -602,7 +604,7 @@ def test_must_judge_a_delta_against_the_newest_earlier_launch(filter_kind: str) 
     edits: list[gate.Edit] = [(since, folder(word(), entry))]
     problem = gate.DELTA_NOT_EDITED.format(entry=entry)
     reason = gate.GATE_PROTOCOL_HEAD + gate.DELTA_REASON.format(match=gate.FILTER_OPTION + kind, problem=problem)
-    assert refusal(bench, python_command(path), edits, [since - 1, since]) == (gate.DENY, reason)
+    assert refusal(bench, python_command(path), edits, [generated.natural_below(since), since]) == (gate.DENY, reason)
 
 
 def test_must_refuse_a_rerun_of_a_test_only_delta_that_still_runs_a_whole_tier() -> None:

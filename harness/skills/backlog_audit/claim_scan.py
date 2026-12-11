@@ -138,7 +138,7 @@ type Claim = tuple[str, int, str, str]
 
 def sections(lines: list[str]) -> Iterator[tuple[int, str, str]]:
     current = PREAMBLE
-    for number, line in enumerate(lines, 1):
+    for number, line in enumerate(lines, text_lines.FIRST_LINE):
         heading = HEADING.match(line)
         if heading:
             title = heading.group(2)

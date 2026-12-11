@@ -22,6 +22,7 @@ from harness.shared import (
     claude_code_protocol,
     claude_temp,
     json_fields,
+    text_lines,
     utc_marks,
 )
 from harness.shared.adapter_set import Adapters, built
@@ -170,7 +171,7 @@ def messages_since(
     transcript: str, offset: int | str | None, since: str | None, audits: Audits
 ) -> list[tuple[str, str]]:
     try:
-        start = max(0, int(offset or 0))
+        start = max(text_lines.FILE_START, int(offset or text_lines.FILE_START))
         return classified_messages(audits.files.byte_lines_from(transcript, start), audits, since)
     except OSError, TypeError, ValueError:
         return []
@@ -230,8 +231,8 @@ def records_since(path: str, since: datetime.datetime, files: AuditFiles) -> lis
     try:
         end = files.size(path)
         carry = b""
-        while end > 0:
-            start = max(0, end - TAIL_BLOCK)
+        while end > text_lines.FILE_START:
+            start = max(text_lines.FILE_START, end - TAIL_BLOCK)
             lines = (files.read_byte_range(path, start, end) + carry).split(LINE_BREAK)
             carry, lines = (lines[0], lines[1:]) if start else (b"", lines)
             end = start

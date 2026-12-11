@@ -19,7 +19,6 @@ from harness.shared import (
 from harness.testing import generated
 from integration import checked_in
 
-LEGACY_ENCODING = str(0)
 MODULE_WORD_JOIN = "_"
 SKILL_WORD_JOIN = "-"
 REDIRECTED = (
@@ -61,7 +60,7 @@ def unboarded(environment: dict[str, str]) -> dict[str, str]:
 
 
 def legacy_encoding(environment: dict[str, str]) -> dict[str, str]:
-    return {**environment, env_names.PYTHONUTF8: LEGACY_ENCODING}
+    return {**environment, env_names.PYTHONUTF8: env_names.UTF8_MODE_OFF}
 
 
 def module_run(module: str, arguments: list[str], environment: dict[str, str]) -> subprocess.CompletedProcess[str]:

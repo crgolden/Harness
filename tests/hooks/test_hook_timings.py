@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from harness.hooks import gate_cadence_check, hook_timings
 from harness.shared import claude_code_protocol, git_args, hook_errors, text_lines, utc_marks
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, RefusingAppends, RefusingFolders
 from tests.hooks.cadence_bench import Bench
 from tests.words import folder, line, word
@@ -29,7 +30,7 @@ def milliseconds(seconds: float) -> float:
 
 
 def test_spans_add_up_by_name_and_keep_the_last_note() -> None:
-    clock, name, first, second = hook_timings.Clock(now=ticking(0.0)), word(), spent(), spent()
+    clock, name, first, second = hook_timings.Clock(now=ticking(spent())), word(), spent(), spent()
     earlier, later = word(), word()
     clock.add(name, first, earlier)
     clock.add(name, second, later)
@@ -37,7 +38,7 @@ def test_spans_add_up_by_name_and_keep_the_last_note() -> None:
 
 
 def test_control_a_span_with_no_note_records_none() -> None:
-    clock = hook_timings.Clock(now=ticking(0.0))
+    clock = hook_timings.Clock(now=ticking(spent()))
     clock.add(word(), spent())
     assert clock.notes == {}
 
@@ -64,9 +65,9 @@ def add_from_threads(clock: hook_timings.Clock, name: str, each: float, count: i
 
 
 def test_spans_from_many_threads_all_land() -> None:
-    clock, name, count = hook_timings.Clock(), word(), generated.number()
-    add_from_threads(clock, name, 1.0, count)
-    assert clock.spans[name] == float(count)
+    clock, name, each, count = hook_timings.Clock(), word(), spent(), generated.number()
+    add_from_threads(clock, name, each, count)
+    assert clock.spans[name] == each * count
 
 
 def field(key: str, value: object) -> str:
@@ -78,7 +79,8 @@ def test_the_line_holds_the_fields_the_total_and_the_spans_slowest_first() -> No
     slow = fast + spent()
     fast_name, slow_name, fast_note, slow_note, now = word(), word(), word(), word(), moment()
     event, tool = (word(), claude_code_protocol.PRE_TOOL_USE), (word(), word())
-    clock = hook_timings.Clock(now=ticking(0.0, elapsed))
+    started = spent()
+    clock = hook_timings.Clock(now=ticking(started, started + elapsed))
     clock.add(fast_name, fast, fast_note)
     clock.add(slow_name, slow, slow_note)
     expected = hook_timings.FIELD_JOIN.join(
@@ -119,7 +121,7 @@ def test_control_the_log_with_no_moment_is_today_s() -> None:
 
 def write_calls(files: FakeFiles, hook: str, root: str, now: datetime, count: int) -> set[bool]:
     fields = [(word(), word())]
-    clocks = [hook_timings.Clock(now=ticking(0.0, spent())) for _ in range(count)]
+    clocks = [hook_timings.Clock(now=ticking(spent(), spent())) for _ in range(count)]
     return {
         hook_timings.write(hook, clock, fields, now, root=root, files=files, record=list[BaseException]().append)
         for clock in clocks
@@ -134,7 +136,7 @@ def test_write_appends_one_line_per_call() -> None:
 
 
 def test_must_record_a_log_it_cannot_write() -> None:
-    clock, errors, root = hook_timings.Clock(now=ticking(0.0, spent())), list[BaseException](), folder(word())
+    clock, errors, root = hook_timings.Clock(now=ticking(spent(), spent())), list[BaseException](), folder(word())
     refused = hook_timings.write(word(), clock, [], moment(), root=root, files=RefusingFolders(), record=errors.append)
     assert (refused, [type(error) for error in errors]) == (False, [NotADirectoryError])
 
@@ -167,7 +169,7 @@ def test_must_write_one_cadence_line_under_the_cadence_s_state_root_naming_each_
     decision = bound(bench).timed_decide(git_status(), None)
     fields = written_fields(bench)
     checks = {gate_cadence_check.SCRIPT_ABUSE, gate_cadence_check.IN_TURN_POLL, gate_cadence_check.CLASSIFY}
-    assert (fields[gate_cadence_check.TIMING_DECISION], checks <= set(fields)) == (decision[0], True)
+    assert (fields[gate_cadence_check.TIMING_DECISION], checks <= set(fields)) == (picks.first(decision), True)
 
 
 def test_must_name_the_cadence_hook_in_the_log_it_writes() -> None:

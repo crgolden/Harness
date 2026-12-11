@@ -9,7 +9,7 @@ from typing import Any
 from harness import launch_prompt
 from harness.hooks import prompt_check as gate
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import plain_words, text_lines
+from harness.shared import exit_codes, plain_words, text_lines
 from harness.testing import generated
 from integration.entry_runs import entry_environment, entry_run, legacy_encoding, unboarded
 
@@ -47,44 +47,44 @@ def launched_alone(folder: Path, prompt: str) -> subprocess.CompletedProcess[byt
 
 def test_must_hold_back_a_goal_from_an_unregistered_session_through_the_real_entry(tmp_path: Path) -> None:
     done = entry_run(gate.PROMPT_LAUNCHER, prompt_payload(goal()), entry_environment(str(tmp_path)))
-    assert blocked(done) == (0, protocol.DECISION_BLOCK, gate.REASON)
+    assert blocked(done) == (exit_codes.SUCCEEDED, protocol.DECISION_BLOCK, gate.REASON)
 
 
 def test_control_a_goal_passes_the_real_entry_when_no_board_is_configured(tmp_path: Path) -> None:
     done = entry_run(gate.PROMPT_LAUNCHER, prompt_payload(goal()), unboarded(entry_environment(str(tmp_path))))
-    assert (done.returncode, len(done.stdout)) == (0, 0)
+    assert (done.returncode, not done.stdout) == (exit_codes.SUCCEEDED, True)
 
 
 def test_control_a_plain_prompt_passes_the_real_entry(tmp_path: Path) -> None:
     done = entry_run(gate.PROMPT_LAUNCHER, prompt_payload(generated.text()), entry_environment(str(tmp_path)))
-    assert (done.returncode, len(done.stdout)) == (0, 0)
+    assert (done.returncode, not done.stdout) == (exit_codes.SUCCEEDED, True)
 
 
 def test_must_judge_a_non_ascii_goal_under_the_legacy_stdin_encoding(tmp_path: Path) -> None:
     environment = legacy_encoding(entry_environment(str(tmp_path)))
     done = entry_run(gate.PROMPT_LAUNCHER, prompt_payload(goal() + NON_ASCII), environment)
-    assert blocked(done) == (0, protocol.DECISION_BLOCK, gate.REASON)
+    assert blocked(done) == (exit_codes.SUCCEEDED, protocol.DECISION_BLOCK, gate.REASON)
 
 
 def test_must_hold_back_a_goal_when_harness_root_names_no_launcher(tmp_path: Path) -> None:
     environment = entry_environment(str(tmp_path), generated.lowercase_token())
     done = entry_run(gate.PROMPT_LAUNCHER, prompt_payload(goal()), environment)
     code, decision, _ = blocked(done)
-    assert (code, decision) == (0, protocol.DECISION_BLOCK)
+    assert (code, decision) == (exit_codes.SUCCEEDED, protocol.DECISION_BLOCK)
 
 
 def test_control_a_plain_prompt_passes_when_harness_root_names_no_launcher(tmp_path: Path) -> None:
     environment = entry_environment(str(tmp_path), generated.lowercase_token())
     done = entry_run(gate.PROMPT_LAUNCHER, prompt_payload(generated.text()), environment)
-    assert (done.returncode, len(done.stdout)) == (0, 0)
+    assert (done.returncode, not done.stdout) == (exit_codes.SUCCEEDED, True)
 
 
 def test_must_hold_back_a_goal_when_the_launcher_has_no_check_beside_it(tmp_path: Path) -> None:
     done = launched_alone(tmp_path, goal())
     code, decision, _ = blocked(done)
-    assert (code, decision) == (0, protocol.DECISION_BLOCK)
+    assert (code, decision) == (exit_codes.SUCCEEDED, protocol.DECISION_BLOCK)
 
 
 def test_control_a_plain_prompt_passes_a_launcher_with_no_check_beside_it(tmp_path: Path) -> None:
     done = launched_alone(tmp_path, generated.text())
-    assert (done.returncode, len(done.stdout)) == (0, 0)
+    assert (done.returncode, not done.stdout) == (exit_codes.SUCCEEDED, True)

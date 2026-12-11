@@ -142,13 +142,15 @@ def test_control_a_pattern_and_a_folder_named_file_matching_test_files_are_no_pr
 
 def test_must_name_a_missing_stop_row() -> None:
     files, where, gate = FakeFiles(), folder(), generated.lowercase_token()
-    rows = complete(files, where, gate)[1:]
+    _, start_row = complete(files, where, gate)
+    rows = [start_row]
     assert lint.table_problems(rows, [], [], [where], files) == [lint.NO_EVENT_ROW.format(event=STOP)]
 
 
 def test_must_name_a_missing_session_start_row() -> None:
     files, where, gate = FakeFiles(), folder(), generated.lowercase_token()
-    rows = complete(files, where, gate)[:1]
+    stop_row, _ = complete(files, where, gate)
+    rows = [stop_row]
     assert lint.table_problems(rows, [], [], [where], files) == [lint.NO_EVENT_ROW.format(event=SESSION_START)]
 
 

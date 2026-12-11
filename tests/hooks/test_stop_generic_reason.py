@@ -2,6 +2,7 @@ import types
 
 from harness.hooks import landing_claims, stop_tokens
 from harness.hooks import stop_check as gate
+from tests import picks
 from tests.fakes import narrowed
 from tests.hooks import items_bench
 from tests.hooks import test_stop_queued_gate as queued
@@ -27,7 +28,7 @@ def test_must_name_a_refused_wait_claim_ahead_of_the_token_menu() -> None:
 
 def test_must_tag_a_refused_wait_claim_by_its_reason() -> None:
     why = word()
-    assert gate.generic_reason(word(), None, (gate.QUEUED_TOKEN, why), [])[1] == gate.wait_claim_tag(why)
+    assert picks.second(gate.generic_reason(word(), None, (gate.QUEUED_TOKEN, why), [])) == gate.wait_claim_tag(why)
 
 
 def test_must_name_the_token_a_refused_wait_claim_used() -> None:
@@ -59,7 +60,7 @@ def test_must_note_a_near_miss_in_the_head() -> None:
 
 def test_must_tell_the_pending_remedy_to_end_on_a_needed_line_naming_the_held_ids() -> None:
     held = [word()]
-    assert (landing_claims.NEEDED in pending(held), held[0] in pending(held)) == (True, True)
+    assert (landing_claims.NEEDED in pending(held), picks.first(held) in pending(held)) == (True, True)
 
 
 class Refusing:
@@ -97,8 +98,10 @@ def test_must_find_the_next_item_through_the_decisions_items() -> None:
 def test_must_refuse_a_queued_line_through_the_decisions_queues_and_waits() -> None:
     problem = open_item()
     refusing = Refusing(queued.bench(cadence=FakeCadence(holder=word()), declaration=problem))
-    tag = gate.generic_refusal(refusing.stop(queued.queued_line(word())))[1]
-    assert tag == gate.wait_claim_tag(gate.said(gate.OPEN_DECLARATION_REASON, file=problem[0], problem=problem[1]))
+    tag = picks.second(gate.generic_refusal(refusing.stop(queued.queued_line(word()))))
+    assert tag == gate.wait_claim_tag(
+        gate.said(gate.OPEN_DECLARATION_REASON, file=picks.first(problem), problem=picks.second(problem))
+    )
 
 
 def test_must_read_a_refused_waits_state_through_the_decisions_readings() -> None:

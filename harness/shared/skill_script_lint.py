@@ -2,7 +2,7 @@ import os
 from collections.abc import Iterator
 
 from harness import ports
-from harness.shared import workspace_names
+from harness.shared import text_lines, workspace_names
 
 PYTHON_ANCHOR = "__file__"
 PYTHON_RESOLVED = "os.path.realpath(" + PYTHON_ANCHOR + ")"
@@ -23,7 +23,7 @@ def anchor_problems(path: str, lines: Iterator[str]) -> list[str]:
     anchor, resolved = ANCHORS[os.path.splitext(path)[1].lower()]
     return [
         UNRESOLVED_ANCHOR.format(path=path, line=number, anchor=anchor, resolved=resolved)
-        for number, line in enumerate(lines, start=1)
+        for number, line in enumerate(lines, text_lines.FIRST_LINE)
         if anchor in line and resolved not in line
     ]
 

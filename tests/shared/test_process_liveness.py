@@ -22,7 +22,7 @@ def test_control_a_process_that_cannot_be_opened_otherwise_does_not_run() -> Non
 
 def test_must_not_run_a_reused_pid() -> None:
     created = generated.number()
-    assert process_liveness.runs(State(created=created + 1), str(created)) is False
+    assert process_liveness.runs(State(created=created + generated.number()), str(created)) is False
 
 
 def test_control_the_recorded_process_runs() -> None:

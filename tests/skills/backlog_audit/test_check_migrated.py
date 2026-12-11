@@ -1,8 +1,9 @@
 import os
 
-from harness.shared import text_lines, workspace_names
+from harness.shared import exit_codes, text_lines, workspace_names
 from harness.skills.backlog_audit import check_migrated
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 from tests.words import drive
 
@@ -48,113 +49,141 @@ class Docs:
         return check_migrated.run(check_migrated.parser().parse_args([self.map, *options]), self.files)
 
 
-def summary(ok: int = 0, missing: int = 0, weak: int = 0) -> str:
-    return check_migrated.SUMMARY.format(ok=ok, missing=missing, weak=weak)
+def summary(ok: tuple[str, ...] = (), missing: tuple[str, ...] = (), weak: tuple[str, ...] = ()) -> str:
+    return check_migrated.SUMMARY.format(ok=len(ok), missing=len(missing), weak=len(weak))
+
+
+def verified_hits() -> int:
+    return generated.positive_below(check_migrated.MAX_HITS)
 
 
 def test_must_verify_a_phrase_the_target_carries_in_another_case() -> None:
-    docs, phrase = Docs(), generated.text()
-    name = docs.target(repeated(phrase.upper(), 1))
-    found = docs.run(row(phrase, name))
-    verified = check_migrated.VERIFIED.format(hits=1, target=name, phrase=phrase)
-    assert found == (0, [verified, summary(ok=1)])
+    docs, phrase, hits = Docs(), generated.text(), verified_hits()
+    name = docs.target(repeated(phrase.upper(), hits))
+    rows = (row(phrase, name),)
+    found = docs.run(*rows)
+    verified = check_migrated.VERIFIED.format(hits=hits, target=name, phrase=phrase)
+    assert found == (exit_codes.SUCCEEDED, [verified, summary(ok=rows)])
 
 
 def test_must_verify_a_short_distinct_identifier_matching_at_most_the_few_hits_allowed() -> None:
     docs, phrase = Docs(), generated.uppercase_token()
     name = docs.target(repeated(phrase, check_migrated.FEW_HITS))
-    code, lines = docs.run(row(phrase, name))
-    assert (code, lines[-1]) == (0, summary(ok=1))
+    rows = (row(phrase, name),)
+    code, lines = docs.run(*rows)
+    assert (code, picks.last(lines)) == (exit_codes.SUCCEEDED, summary(ok=rows))
 
 
 def test_must_judge_a_short_phrase_matching_more_than_the_few_hits_allowed_unfalsifiable() -> None:
     docs, phrase = Docs(), generated.uppercase_token()
-    hits = check_migrated.FEW_HITS + 1
+    hits = generated.above(check_migrated.FEW_HITS, check_migrated.MAX_HITS)
     name = docs.target(repeated(phrase, hits))
-    found = docs.run(row(phrase, name))
+    rows = (row(phrase, name),)
+    found = docs.run(*rows)
     weak = check_migrated.UNFALSIFIABLE.format(target=name, hits=hits, phrase=phrase)
-    assert found == (1, [weak, text_lines.LINE_END.join([summary(weak=1), check_migrated.WEAK_ADVICE])])
+    assert found == (
+        exit_codes.FAILED,
+        [weak, text_lines.LINE_END.join([summary(weak=rows), check_migrated.WEAK_ADVICE])],
+    )
 
 
 def test_must_verify_a_long_phrase_matching_exactly_the_hit_limit() -> None:
     docs, phrase = Docs(), generated.text()
     name = docs.target(repeated(phrase, check_migrated.MAX_HITS))
-    code, lines = docs.run(row(phrase, name))
-    assert (code, lines[-1]) == (0, summary(ok=1))
+    rows = (row(phrase, name),)
+    code, lines = docs.run(*rows)
+    assert (code, picks.last(lines)) == (exit_codes.SUCCEEDED, summary(ok=rows))
 
 
 def test_must_judge_a_long_phrase_matching_more_than_the_hit_limit_unfalsifiable() -> None:
     docs, phrase = Docs(), generated.text()
-    name = docs.target(repeated(phrase, check_migrated.MAX_HITS + 1))
-    code, lines = docs.run(row(phrase, name))
-    assert (code, lines[-1]) == (1, text_lines.LINE_END.join([summary(weak=1), check_migrated.WEAK_ADVICE]))
+    name = docs.target(
+        repeated(phrase, generated.above(check_migrated.MAX_HITS, check_migrated.MAX_HITS + check_migrated.MAX_HITS))
+    )
+    rows = (row(phrase, name),)
+    code, lines = docs.run(*rows)
+    assert (code, picks.last(lines)) == (
+        exit_codes.FAILED,
+        text_lines.LINE_END.join([summary(weak=rows), check_migrated.WEAK_ADVICE]),
+    )
 
 
 def test_must_report_a_phrase_the_target_lacks_as_missing() -> None:
     docs, phrase = Docs(), generated.text()
-    name = docs.target(repeated(generated.text(), 1))
-    found = docs.run(row(phrase, name))
+    name = docs.target(repeated(generated.text(), verified_hits()))
+    rows = (row(phrase, name),)
+    found = docs.run(*rows)
     missing = check_migrated.MISSING_PHRASE.format(target=name, phrase=phrase)
-    assert found == (1, [missing, text_lines.LINE_END.join([summary(missing=1), *check_migrated.MISSING_ADVICE])])
+    assert found == (
+        exit_codes.FAILED,
+        [missing, text_lines.LINE_END.join([summary(missing=rows), *check_migrated.MISSING_ADVICE])],
+    )
 
 
 def test_must_report_a_target_that_does_not_exist_as_a_missing_file() -> None:
     docs, phrase, name = Docs(), generated.text(), generated.file_name(workspace_names.MARKDOWN_SUFFIX)
     code, lines = docs.run(row(phrase, name))
-    assert (code, lines[0]) == (1, check_migrated.MISSING_FILE.format(target=name, phrase=phrase))
+    assert (code, picks.first(lines)) == (
+        exit_codes.FAILED,
+        check_migrated.MISSING_FILE.format(target=name, phrase=phrase),
+    )
 
 
 def test_must_report_a_line_with_no_tab_as_a_bad_line() -> None:
     docs, raw = Docs(), generated.text()
     code, lines = docs.run(raw)
-    assert (code, lines[0]) == (1, check_migrated.BAD_LINE.format(raw=raw))
+    assert (code, picks.first(lines)) == (exit_codes.FAILED, check_migrated.BAD_LINE.format(raw=raw))
 
 
 def test_must_print_nothing_for_a_blank_line_or_a_comment() -> None:
-    docs, phrase = Docs(), generated.text()
-    name = docs.target(repeated(phrase, 1))
+    docs, phrase, hits = Docs(), generated.text(), verified_hits()
+    name = docs.target(repeated(phrase, hits))
     comment = check_migrated.COMMENT + SPACE + generated.text()
-    found = docs.run(comment, generated.blank(), row(phrase, name))
-    verified = check_migrated.VERIFIED.format(hits=1, target=name, phrase=phrase)
-    assert found == (0, [verified, summary(ok=1)])
+    rows = (row(phrase, name),)
+    found = docs.run(comment, generated.blank(), *rows)
+    verified = check_migrated.VERIFIED.format(hits=hits, target=name, phrase=phrase)
+    assert found == (exit_codes.SUCCEEDED, [verified, summary(ok=rows)])
 
 
 def test_must_read_targets_under_the_root_option_in_place_of_the_maps_folder() -> None:
     docs, phrase, root = Docs(), generated.text(), drive_folder()
-    name = docs.target(repeated(phrase, 1), root)
-    code, lines = docs.run(row(phrase, name), options=(check_migrated.ROOT, root))
-    assert (code, lines[-1]) == (0, summary(ok=1))
+    name = docs.target(repeated(phrase, verified_hits()), root)
+    rows = (row(phrase, name),)
+    code, lines = docs.run(*rows, options=(check_migrated.ROOT, root))
+    assert (code, picks.last(lines)) == (exit_codes.SUCCEEDED, summary(ok=rows))
 
 
 def test_must_honor_a_lower_hit_limit_option() -> None:
     docs, phrase, limit = Docs(), generated.text(), generated.number(check_migrated.FEW_HITS, check_migrated.MAX_HITS)
-    name = docs.target(repeated(phrase, limit + 1))
-    code, lines = docs.run(row(phrase, name), options=(check_migrated.MAX_HITS_OPTION, str(limit)))
-    assert (code, lines[-1]) == (1, text_lines.LINE_END.join([summary(weak=1), check_migrated.WEAK_ADVICE]))
+    name = docs.target(repeated(phrase, generated.above(limit, check_migrated.MAX_HITS)))
+    rows = (row(phrase, name),)
+    code, lines = docs.run(*rows, options=(check_migrated.MAX_HITS_OPTION, str(limit)))
+    assert (code, picks.last(lines)) == (
+        exit_codes.FAILED,
+        text_lines.LINE_END.join([summary(weak=rows), check_migrated.WEAK_ADVICE]),
+    )
 
 
 def test_must_honor_a_shorter_specific_length_option() -> None:
     docs, phrase = Docs(), generated.uppercase_token()
-    name = docs.target(repeated(phrase, check_migrated.FEW_HITS + 1))
-    code, lines = docs.run(row(phrase, name), options=(check_migrated.MIN_LEN_OPTION, str(len(phrase))))
-    assert (code, lines[-1]) == (0, summary(ok=1))
+    name = docs.target(repeated(phrase, generated.above(check_migrated.FEW_HITS, check_migrated.MAX_HITS)))
+    rows = (row(phrase, name),)
+    code, lines = docs.run(*rows, options=(check_migrated.MIN_LEN_OPTION, str(len(phrase))))
+    assert (code, picks.last(lines)) == (exit_codes.SUCCEEDED, summary(ok=rows))
 
 
 def test_must_read_a_target_named_by_two_rows_once() -> None:
     docs, first, second = Docs(), generated.text(), generated.text()
-    name = docs.target(repeated(first, 1) + repeated(second, 1))
+    name = docs.target(repeated(first, verified_hits()) + repeated(second, verified_hits()))
     docs.run(row(first, name), row(second, name))
     assert docs.files.reads == [docs.map, os.path.join(docs.folder, name)]
 
 
 def test_must_count_every_verdict_of_a_mixed_map() -> None:
     docs, phrase = Docs(), generated.text()
-    name = docs.target(repeated(phrase, 1))
-    rows = (
-        row(phrase, name),
-        generated.text(),
-        row(generated.text(), generated.file_name(workspace_names.MARKDOWN_SUFFIX)),
-    )
-    code, lines = docs.run(*rows)
-    report = text_lines.LINE_END.join([summary(ok=1, missing=len(rows) - 1), *check_migrated.MISSING_ADVICE])
-    assert (code, lines[-1]) == (1, report)
+    name = docs.target(repeated(phrase, verified_hits()))
+    verified = (row(phrase, name),)
+    missing = (generated.text(), row(generated.text(), generated.file_name(workspace_names.MARKDOWN_SUFFIX)))
+    code, lines = docs.run(*verified, *missing)
+    report = text_lines.LINE_END.join([summary(ok=verified, missing=missing), *check_migrated.MISSING_ADVICE])
+    assert (code, picks.last(lines)) == (exit_codes.FAILED, report)

@@ -1,7 +1,9 @@
 import os
 
+from harness.shared import exit_codes, text_lines
 from harness.skills.docs_audit import citers, repo_copies
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 from tests.words import SPACE, folder
 
@@ -28,40 +30,41 @@ class Repo:
 def test_must_find_a_phrase_whose_spacing_and_case_differ_in_a_top_level_doc() -> None:
     repo, words = Repo(), phrase().split(SPACE)
     lines = (generated.text(), (SPACE + generated.blank()).join(words).upper())
-    path = repo.doc(citers.REPO_TOP_LEVEL[0], *lines)
+    path = repo.doc(picks.first(citers.REPO_TOP_LEVEL), *lines)
     _, results = repo_copies.sweep(repo.path, [SPACE.join(words)], repo.files)
-    assert results == {SPACE.join(words): [(path, len(lines), lines[-1])]}
+    assert results == {SPACE.join(words): [(path, len(lines), picks.last(lines))]}
 
 
 def test_control_a_phrase_that_appears_nowhere_has_no_hit() -> None:
     repo, missing = Repo(), phrase()
-    repo.doc(citers.REPO_TOP_LEVEL[0], phrase())
+    repo.doc(picks.first(citers.REPO_TOP_LEVEL), phrase())
     _, results = repo_copies.sweep(repo.path, [missing], repo.files)
     assert results == {missing: []}
 
 
 def test_control_a_nested_doc_is_never_swept() -> None:
     repo, found = Repo(), phrase()
-    top = repo.doc(citers.REPO_TOP_LEVEL[-1], generated.text())
-    repo.doc(os.path.join(generated.lowercase_token(), citers.REPO_TOP_LEVEL[0]), found)
+    top = repo.doc(picks.last(citers.REPO_TOP_LEVEL), generated.text())
+    repo.doc(os.path.join(generated.lowercase_token(), picks.first(citers.REPO_TOP_LEVEL)), found)
     assert repo_copies.sweep(repo.path, [found], repo.files) == ([top], {found: []})
 
 
 def test_must_sweep_the_top_level_docs_in_their_fixed_order() -> None:
     repo = Repo()
-    last = repo.doc(citers.REPO_TOP_LEVEL[-1], generated.text())
-    first = repo.doc(citers.REPO_TOP_LEVEL[0], generated.text())
-    assert repo_copies.sweep(repo.path, [], repo.files)[0] == [first, last]
+    last = repo.doc(picks.last(citers.REPO_TOP_LEVEL), generated.text())
+    first = repo.doc(picks.first(citers.REPO_TOP_LEVEL), generated.text())
+    assert picks.first(repo_copies.sweep(repo.path, [], repo.files)) == [first, last]
 
 
 def test_must_refuse_a_phrase_under_four_words() -> None:
-    repo, short = Repo(), phrase(repo_copies.MIN_WORDS - 1)
+    *kept, _ = phrase().split()
+    repo, short = Repo(), SPACE.join(kept)
     assert repo.run(short) == (repo_copies.REFUSED_EXIT, [repo_copies.TOO_SHORT.format(phrase=short)])
 
 
 def test_control_must_accept_a_phrase_of_exactly_four_words() -> None:
     repo, found = Repo(), phrase()
-    assert repo.run(found)[0] == 0
+    assert picks.first(repo.run(found)) == exit_codes.SUCCEEDED
 
 
 def test_must_refuse_a_repo_that_is_no_folder() -> None:
@@ -74,11 +77,11 @@ def test_must_refuse_a_repo_that_is_no_folder() -> None:
 def test_must_print_the_swept_docs_and_each_hit_as_file_line_and_text() -> None:
     repo, found = Repo(), phrase()
     lines = (generated.text(), found)
-    path = repo.doc(citers.REPO_TOP_LEVEL[0], *lines)
+    path = repo.doc(picks.first(citers.REPO_TOP_LEVEL), *lines)
     assert repo.run(found) == (
-        0,
+        exit_codes.SUCCEEDED,
         [
-            repo_copies.SWEPT.format(names=citers.REPO_TOP_LEVEL[0]),
+            repo_copies.SWEPT.format(names=picks.first(citers.REPO_TOP_LEVEL)),
             repo_copies.PHRASE.format(phrase=found),
             repo_copies.HIT.format(path=path, number=len(lines), text=found),
         ],
@@ -87,16 +90,21 @@ def test_must_print_the_swept_docs_and_each_hit_as_file_line_and_text() -> None:
 
 def test_must_print_none_under_a_phrase_with_no_hit() -> None:
     repo, missing = Repo(), phrase()
-    repo.doc(citers.REPO_TOP_LEVEL[0], generated.text())
-    assert repo.run(missing)[1][1:] == [repo_copies.PHRASE.format(phrase=missing), repo_copies.NO_HIT]
+    repo.doc(picks.first(citers.REPO_TOP_LEVEL), generated.text())
+    _, lines = repo.run(missing)
+    _, *after_swept = lines
+    assert after_swept == [repo_copies.PHRASE.format(phrase=missing), repo_copies.NO_HIT]
 
 
 def test_must_cut_a_printed_hit_to_its_width() -> None:
     repo, found = Repo(), phrase()
     line = found + SPACE + generated.lowercase_token() * repo_copies.HIT_WIDTH
-    path = repo.doc(citers.REPO_TOP_LEVEL[0], line)
-    printed = repo.run(found)[1][-1]
-    assert printed == repo_copies.HIT.format(path=path, number=1, text=line[: repo_copies.HIT_WIDTH])
+    path = repo.doc(picks.first(citers.REPO_TOP_LEVEL), line)
+    _, lines = repo.run(found)
+    printed = picks.last(lines)
+    assert printed == repo_copies.HIT.format(
+        path=path, number=text_lines.FIRST_LINE, text=line[: repo_copies.HIT_WIDTH]
+    )
 
 
 def test_must_collapse_whitespace_and_lowercase_when_normalizing() -> None:

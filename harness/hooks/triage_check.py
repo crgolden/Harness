@@ -16,6 +16,7 @@ from harness.ports import ErrorRecorder
 from harness.shared import (
     claude_code_protocol,
     claude_temp,
+    exit_codes,
     git_args,
     hook_errors,
     messages,
@@ -482,10 +483,13 @@ def read_cmdlet_allowed(cmd: str, config: Config) -> bool:
     return read_cmdlet_parameters_allowed(cmd) and all(token_allowed(token, config) for token in path_tokens(arguments))
 
 
+ARGUMENTS_START = 0
+
+
 def literal_tokens(arguments: str) -> list[str] | None:
     tokens: list[str] = []
     current: str | None = None
-    i, n = 0, len(arguments)
+    i, n = ARGUMENTS_START, len(arguments)
     while i < n:
         if arguments[i] == " ":
             if current is not None:
@@ -1119,21 +1123,34 @@ def public_address(text: str) -> bool:
 
 
 def web_fetch_allowed(url: object, hosts: Iterable[str], resolve: Resolve) -> bool:
-    if not isinstance(url, str) or not RE_PRINTABLE_ASCII.match(url):
+    host = fetch_host(url)
+    if host is None or not listed_host(host, hosts):
         return False
+    return resolves_public(host, resolve)
+
+
+def fetch_host(url: object) -> str | None:
+    if not isinstance(url, str) or not RE_PRINTABLE_ASCII.match(url):
+        return None
     try:
         parts = urllib.parse.urlsplit(url)
     except ValueError:
-        return False
+        return None
     if not parts.hostname:
-        return False
+        return None
     host = parts.hostname.rstrip(".").lower()
     if parts.scheme.lower() not in (HTTP_SCHEME, HTTPS_SCHEME) or parts.username or parts.password or not host:
-        return False
+        return None
+    return host
+
+
+def listed_host(host: str, hosts: Iterable[str]) -> bool:
     if "." not in host or host == LOCALHOST or host.endswith(LOCAL_SUFFIXES):
         return False
-    if not any(host == listed or host.endswith("." + listed) for listed in hosts):
-        return False
+    return any(host == listed or host.endswith("." + listed) for listed in hosts)
+
+
+def resolves_public(host: str, resolve: Resolve) -> bool:
     try:
         ipaddress.ip_address(host)
         return False
@@ -1174,7 +1191,7 @@ def status_arguments(worktree: str) -> list[str]:
 
 def worktree_has_changes(worktree: str, runs: ports.ReportedRuns) -> bool | None:
     result = runs.run(status_arguments(worktree), timeout=GIT_STATUS_TIMEOUT_SECONDS)
-    if result.returncode != 0:
+    if result.returncode != exit_codes.SUCCEEDED:
         return None
     return bool(run_output.stripped_output(result))
 

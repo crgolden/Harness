@@ -3,7 +3,7 @@ import re
 from collections.abc import Iterator
 
 from harness import ports
-from harness.shared import claude_temp, env_names, plain_words, pytest_args, session_home, workspace_names
+from harness.shared import claude_temp, env_names, plain_words, pytest_args, session_home, text_lines, workspace_names
 
 COMMENT_MARK = "#"
 SKIPPED_FOLDERS = frozenset(
@@ -83,7 +83,7 @@ def python_sources(root: str, files: ports.TreeLines) -> Iterator[Source]:
 
 
 def code_lines(lines: list[str]) -> Iterator[tuple[int, str]]:
-    for number, line in enumerate(lines, 1):
+    for number, line in enumerate(lines, text_lines.FIRST_LINE):
         if not line.strip().startswith(COMMENT_MARK):
             yield number, line
 

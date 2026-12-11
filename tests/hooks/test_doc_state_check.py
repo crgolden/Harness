@@ -8,6 +8,7 @@ import pytest
 from harness.hooks import doc_state_check as gate
 from harness.shared import claude_temp, env_names, messages, plain_words, session_home, text_lines, workspace_names
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, fake_adapters
 
 
@@ -74,10 +75,10 @@ def words(*parts: str) -> str:
 
 PHRASE_FREE_STATUSES = tuple(word for word in gate.SHOUTED_STATUS_WORDS if word.lower() not in gate.STATE_PHRASES)
 PHRASE_STATUSES = tuple(word for word in gate.SHOUTED_STATUS_WORDS if word.lower() in gate.STATE_PHRASES)
-STATUS = gate.SHOUTED_STATUS_WORDS[0]
-STATE_PHRASE = gate.STATE_PHRASES[0]
-HEADING_ONLY = gate.HEADING_ONLY_WORDS[0]
-HEADER_NAME = gate.HEADER_NAMES[0]
+STATUS = picks.first(gate.SHOUTED_STATUS_WORDS)
+STATE_PHRASE = picks.first(gate.STATE_PHRASES)
+HEADING_ONLY = picks.first(gate.HEADING_ONLY_WORDS)
+HEADER_NAME = picks.first(gate.HEADER_NAMES)
 ROOT_COUNT = len(gate.state_roots_under(generated.lowercase_token(), generated.lowercase_token()))
 
 
@@ -173,7 +174,7 @@ def test_must_deny_each_phrase_of_the_writers_own_git_or_deploy_state(phrase: st
 @pytest.mark.parametrize("phrase", gate.STATE_PHRASES)
 def test_must_deny_each_state_phrase_in_capitals_with_any_whitespace_between_its_words(phrase: str) -> None:
     shouted = generated.blank().join(phrase.upper().split())
-    assert Bench().evaluate(words(generated.text(), shouted))[0] == gate.DENY
+    assert picks.first(Bench().evaluate(words(generated.text(), shouted))) == gate.DENY
 
 
 @pytest.mark.parametrize("phrase", gate.STATE_PHRASES)
@@ -204,16 +205,16 @@ def test_must_deny_a_heading_carrying_each_shouted_status_with_no_date(status: s
 
 def test_must_deny_a_heading_at_the_deepest_level() -> None:
     line = words(gate.HEADING_MARK * gate.HEADING_DEPTH_LIMIT, generated.text(), HEADING_ONLY)
-    assert Bench().evaluate(line)[0] == gate.DENY
+    assert picks.first(Bench().evaluate(line)) == gate.DENY
 
 
 def test_control_a_heading_deeper_than_markdown_allows_defers() -> None:
-    line = words(gate.HEADING_MARK * (gate.HEADING_DEPTH_LIMIT + 1), generated.text(), HEADING_ONLY)
+    line = words(gate.HEADING_MARK * (gate.HEADING_DEPTH_LIMIT + generated.count()), generated.text(), HEADING_ONLY)
     assert Bench().evaluate(line) == (gate.DEFER, None)
 
 
 def test_control_a_heading_indented_past_the_limit_defers() -> None:
-    indent = generated.blank() * (gate.HEADING_INDENT_LIMIT + 1)
+    indent = generated.blank() * (gate.HEADING_INDENT_LIMIT + generated.count())
     line = indent + heading(generated.text(), HEADING_ONLY)
     assert Bench().evaluate(line) == (gate.DEFER, None)
 
@@ -236,7 +237,7 @@ def test_must_deny_each_pasted_response_header(name: str) -> None:
 
 @pytest.mark.parametrize("name", gate.HEADER_NAMES)
 def test_must_deny_each_pasted_header_in_any_case(name: str) -> None:
-    assert Bench().evaluate(words(generated.text(), header(name).lower()))[0] == gate.DENY
+    assert picks.first(Bench().evaluate(words(generated.text(), header(name).lower()))) == gate.DENY
 
 
 @pytest.mark.parametrize("name", gate.HEADER_NAMES)
@@ -270,13 +271,15 @@ def test_must_name_the_first_offending_line() -> None:
 
 def test_must_quote_the_offending_line_stripped() -> None:
     bench, line = Bench(), dated_status()
-    assert bench.evaluate(generated.blank() + line + generated.blank())[1] == reason(bench.doc, gate.DATED_STATUS, line)
+    assert picks.second(bench.evaluate(generated.blank() + line + generated.blank())) == reason(
+        bench.doc, gate.DATED_STATUS, line
+    )
 
 
 def test_must_cut_the_quoted_line_at_its_limit() -> None:
     bench = Bench()
     line = words(dated_status(), generated.lowercase_token(gate.LINE_LIMIT))
-    assert bench.evaluate(line)[1] == reason(bench.doc, gate.DATED_STATUS, line[: gate.LINE_LIMIT])
+    assert picks.second(bench.evaluate(line)) == reason(bench.doc, gate.DATED_STATUS, line[: gate.LINE_LIMIT])
 
 
 def test_control_a_status_inside_inline_code_defers() -> None:
@@ -285,43 +288,43 @@ def test_control_a_status_inside_inline_code_defers() -> None:
 
 
 def test_control_a_status_inside_double_quotes_defers() -> None:
-    opening, closing = gate.QUOTE_PAIRS[0]
+    opening, closing = picks.first(gate.QUOTE_PAIRS)
     assert Bench().evaluate(words(generated.text(), opening + dated_status() + closing)) == (gate.DEFER, None)
 
 
 def test_control_a_status_inside_single_quotes_defers() -> None:
-    opening, closing = gate.QUOTE_PAIRS[1]
+    opening, closing = picks.second(gate.QUOTE_PAIRS)
     assert Bench().evaluate(words(generated.text(), opening + dated_status() + closing)) == (gate.DEFER, None)
 
 
 def test_control_a_status_inside_curly_quotes_defers() -> None:
-    opening, closing = gate.QUOTE_PAIRS[-1]
+    opening, closing = picks.last(gate.QUOTE_PAIRS)
     assert Bench().evaluate(words(generated.text(), opening + dated_status() + closing)) == (gate.DEFER, None)
 
 
 def test_must_judge_the_text_outside_a_quoted_span() -> None:
-    opening, closing = gate.QUOTE_PAIRS[0]
+    opening, closing = picks.first(gate.QUOTE_PAIRS)
     line = words(opening + generated.text() + closing, STATUS, iso_date())
-    assert Bench().evaluate(line)[0] == gate.DENY
+    assert picks.first(Bench().evaluate(line)) == gate.DENY
 
 
 def test_control_a_status_inside_a_fence_in_the_new_text_defers() -> None:
-    fence = plain_words.FENCE_MARKS[0]
+    fence = picks.first(plain_words.FENCE_MARKS)
     assert Bench().evaluate(text_lines.LINE_END.join((fence, dated_status(), fence))) == (gate.DEFER, None)
 
 
 def test_control_a_tilde_fence_hides_its_lines_too() -> None:
-    fence = plain_words.FENCE_MARKS[-1]
+    fence = picks.last(plain_words.FENCE_MARKS)
     assert Bench().evaluate(text_lines.LINE_END.join((fence, dated_status(), fence))) == (gate.DEFER, None)
 
 
 def test_control_an_indented_fence_hides_its_lines_too() -> None:
-    fence = generated.blank() + plain_words.FENCE_MARKS[0]
+    fence = generated.blank() + picks.first(plain_words.FENCE_MARKS)
     assert Bench().evaluate(text_lines.LINE_END.join((fence, dated_status(), fence))) == (gate.DEFER, None)
 
 
 def test_must_judge_a_line_after_the_fence_closes() -> None:
-    bench, fence, line = Bench(), plain_words.FENCE_MARKS[0], dated_status()
+    bench, fence, line = Bench(), picks.first(plain_words.FENCE_MARKS), dated_status()
     text = text_lines.LINE_END.join((fence, generated.text(), fence, line))
     assert bench.evaluate(text) == (gate.DENY, reason(bench.doc, gate.DATED_STATUS, line))
 
@@ -339,7 +342,7 @@ def test_control_a_file_that_is_not_markdown_defers() -> None:
 def test_must_judge_a_markdown_file_whose_suffix_is_in_capitals() -> None:
     bench = Bench()
     path = os.path.join(bench.files.temp, generated.lowercase_token() + workspace_names.MARKDOWN_SUFFIX.upper())
-    assert bench.evaluate(dated_status(), path)[0] == gate.DENY
+    assert picks.first(bench.evaluate(dated_status(), path)) == gate.DENY
 
 
 def test_control_no_path_defers_and_asks_nothing() -> None:
@@ -437,7 +440,7 @@ def test_must_judge_a_doc_in_a_folder_whose_name_starts_with_each_session_state_
     bench = Bench()
     folder = bench.roots()[index] + generated.lowercase_token()
     path = os.path.join(folder, generated.file_name(workspace_names.MARKDOWN_SUFFIX))
-    assert bench.evaluate(dated_status(), path)[0] == gate.DENY
+    assert picks.first(bench.evaluate(dated_status(), path)) == gate.DENY
 
 
 def test_must_name_the_three_session_state_folders_and_the_gate_root() -> None:
@@ -451,7 +454,7 @@ def test_must_name_the_three_session_state_folders_and_the_gate_root() -> None:
 
 
 def fenced_doc(bench: Bench) -> tuple[str, str]:
-    inside, after, fence = generated.text(), generated.text(), plain_words.FENCE_MARKS[0]
+    inside, after, fence = generated.text(), generated.text(), picks.first(plain_words.FENCE_MARKS)
     bench.files.texts[bench.doc] = text_lines.LINE_END.join((generated.text(), fence, inside, fence, after))
     return inside, after
 
@@ -465,24 +468,24 @@ def test_control_an_edit_landing_inside_a_fence_the_file_opened_earlier_defers()
 def test_must_judge_an_edit_landing_after_that_fence_closed() -> None:
     bench = Bench()
     _, after = fenced_doc(bench)
-    assert bench.evaluate(dated_status(), old=after)[0] == gate.DENY
+    assert picks.first(bench.evaluate(dated_status(), old=after)) == gate.DENY
 
 
 def test_must_judge_an_edit_whose_anchor_the_file_lacks() -> None:
     bench = Bench()
     fenced_doc(bench)
-    assert bench.evaluate(dated_status(), old=generated.text())[0] == gate.DENY
+    assert picks.first(bench.evaluate(dated_status(), old=generated.text())) == gate.DENY
 
 
 def test_must_judge_an_edit_to_a_file_that_does_not_exist() -> None:
-    assert Bench().evaluate(dated_status(), old=generated.text())[0] == gate.DENY
+    assert picks.first(Bench().evaluate(dated_status(), old=generated.text())) == gate.DENY
 
 
 def test_must_judge_an_edit_to_an_unreadable_file_and_record_why() -> None:
     files = UnreadableDocs()
     bench = Bench(files)
     files.texts[bench.doc] = generated.text()
-    assert bench.evaluate(dated_status(), old=generated.text())[0] == gate.DENY
+    assert picks.first(bench.evaluate(dated_status(), old=generated.text())) == gate.DENY
     assert bench.recorded == [files.refusal]
 
 
@@ -490,7 +493,7 @@ def test_control_a_write_never_reads_the_file() -> None:
     files = UnreadableDocs()
     bench = Bench(files)
     files.texts[bench.doc] = generated.text()
-    assert bench.evaluate(dated_status())[0] == gate.DENY
+    assert picks.first(bench.evaluate(dated_status())) == gate.DENY
     assert bench.recorded == []
 
 
@@ -545,7 +548,7 @@ def test_must_deny_a_declaration_edit_the_cadence_check_could_not_judge_and_reco
 
 def test_must_cut_the_detail_of_an_error_the_cadence_check_raised() -> None:
     bench = Bench()
-    detail = generated.lowercase_token(gate.DETAIL_LIMIT + 1)
+    detail = generated.lowercase_token(gate.DETAIL_LIMIT + generated.count())
     bench.raised = RuntimeError(detail)
     expected = gate.WIDENING_FAILED.format(kind=RuntimeError.__name__, detail=detail[: gate.DETAIL_LIMIT])
-    assert bench.evaluate(generated.text(), declaration(bench))[1] == expected
+    assert picks.second(bench.evaluate(generated.text(), declaration(bench))) == expected

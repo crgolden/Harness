@@ -5,7 +5,9 @@ from typing import Any
 from harness.hooks import parking_lot_fields, transcript_view
 from harness.hooks.declaration_fields import ASKS
 from harness.shared import claude_code_protocol as protocol
+from harness.shared import text_lines
 from harness.testing import generated
+from tests import picks
 from tests.fakes import narrowed
 
 type Record = dict[str, Any]
@@ -65,7 +67,7 @@ class LineFold:
         self, path: str, kind: str, initial: Callable[[], Record], step: transcript_view.LineStep, digest: str
     ) -> Record:
         self.handed.append((kind, digest))
-        state, offset = initial(), 0
+        state, offset = initial(), text_lines.FILE_START
         for raw in self.lines:
             state = step(state, raw, offset)
             offset += len(raw)
@@ -273,7 +275,7 @@ def test_must_fold_the_result_of_a_read_seen_on_an_earlier_line() -> None:
         line(message(protocol.ASSISTANT, [page_call(tool_id, protocol.ARTIFACT_GET, ASKS)])),
         line(message(protocol.USER, [result(tool_id, content)])),
     ]
-    assert collected(records)[1] == message(protocol.USER, [result(tool_id, content)])
+    assert picks.second(collected(records)) == message(protocol.USER, [result(tool_id, content)])
 
 
 def test_must_pass_over_a_line_that_is_no_json_object() -> None:

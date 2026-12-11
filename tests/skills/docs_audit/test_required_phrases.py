@@ -1,9 +1,10 @@
 import json
 import os
 
-from harness.shared import json_fields, text_lines
+from harness.shared import exit_codes, json_fields, text_lines
 from harness.skills.docs_audit import required_phrases
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 
 
@@ -57,38 +58,42 @@ def test_must_fail_a_doc_the_config_gives_no_phrase() -> None:
 
 
 def test_must_count_the_phrases_present_in_the_configured_docs() -> None:
-    root, name, phrase, config = gates_root(), doc_name(), generated.text(), config_path()
-    files = FakeFiles({config: json.dumps({name: [phrase]}), doc_path(root, name): phrase})
-    summary = required_phrases.SUMMARY.format(present=1, total=1, docs=1)
-    assert required_phrases.run(config, files, root) == (0, [summary])
+    root, name, phrases, config = gates_root(), doc_name(), [generated.text()], config_path()
+    configured = {name: phrases}
+    files = FakeFiles({config: json.dumps(configured), doc_path(root, name): picks.first(phrases)})
+    summary = required_phrases.SUMMARY.format(present=len(phrases), total=len(phrases), docs=len(configured))
+    assert required_phrases.run(config, files, root) == (exit_codes.SUCCEEDED, [summary])
 
 
 def test_must_read_a_configs_schema_key_as_no_doc() -> None:
-    root, name, phrase, config = gates_root(), doc_name(), generated.text(), config_path()
-    held = {json_fields.SCHEMA_KEY: generated.text(), name: [phrase]}
-    files = FakeFiles({config: json.dumps(held), doc_path(root, name): phrase})
-    summary = required_phrases.SUMMARY.format(present=1, total=1, docs=1)
-    assert required_phrases.run(config, files, root) == (0, [summary])
+    root, name, phrases, config = gates_root(), doc_name(), [generated.text()], config_path()
+    configured = {name: phrases}
+    held = {json_fields.SCHEMA_KEY: generated.text(), **configured}
+    files = FakeFiles({config: json.dumps(held), doc_path(root, name): picks.first(phrases)})
+    summary = required_phrases.SUMMARY.format(present=len(phrases), total=len(phrases), docs=len(configured))
+    assert required_phrases.run(config, files, root) == (exit_codes.SUCCEEDED, [summary])
 
 
 def test_must_fail_naming_each_missing_phrase_before_the_count() -> None:
-    root, name, phrase, config = gates_root(), doc_name(), generated.text(), config_path()
-    files = FakeFiles({config: json.dumps({name: [phrase]}), doc_path(root, name): generated.text()})
-    line = required_phrases.MISSING_LINE.format(line=required_phrases.PROBLEM.format(doc=name, phrase=phrase))
-    summary = required_phrases.SUMMARY.format(present=0, total=1, docs=1)
-    assert required_phrases.run(config, files, root) == (1, [line, summary])
+    root, name, phrases, config = gates_root(), doc_name(), [generated.text()], config_path()
+    configured, present = {name: phrases}, list[str]()
+    files = FakeFiles({config: json.dumps(configured), doc_path(root, name): generated.text()})
+    problem = required_phrases.PROBLEM.format(doc=name, phrase=picks.first(phrases))
+    line = required_phrases.MISSING_LINE.format(line=problem)
+    summary = required_phrases.SUMMARY.format(present=len(present), total=len(phrases), docs=len(configured))
+    assert required_phrases.run(config, files, root) == (exit_codes.FAILED, [line, summary])
 
 
 def test_must_fail_a_config_with_a_problem_and_read_no_doc() -> None:
     config = config_path()
     files = FakeFiles({config: json.dumps({})})
-    assert required_phrases.run(config, files, gates_root()) == (1, [required_phrases.EMPTY_CONFIG])
+    assert required_phrases.run(config, files, gates_root()) == (exit_codes.FAILED, [required_phrases.EMPTY_CONFIG])
 
 
 def test_must_fail_with_no_gates_checkout() -> None:
     config = config_path()
     files = FakeFiles({config: json.dumps({doc_name(): [generated.text()]})})
-    assert required_phrases.run(config, files, None) == (1, [required_phrases.NO_GATES_CHECKOUT])
+    assert required_phrases.run(config, files, None) == (exit_codes.FAILED, [required_phrases.NO_GATES_CHECKOUT])
 
 
 def test_must_require_the_config_option_on_the_check_command() -> None:

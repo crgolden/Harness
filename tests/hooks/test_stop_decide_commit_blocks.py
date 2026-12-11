@@ -7,6 +7,7 @@ from harness.hooks import stop_check as gate
 from harness.hooks import stop_tokens
 from harness.shared import plain_words, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.words import SPACE, line, word
 
 
@@ -18,7 +19,7 @@ def done() -> str:
     return line(stop_tokens.DONE + stop_tokens.TOKEN_COLON, generated.text())
 
 
-def listing(*paths: str, files_label: str = (blocks.FILES_LABELS)[0]) -> str:
+def listing(*paths: str, files_label: str = picks.first(blocks.FILES_LABELS)) -> str:
     label = files_label + blocks.LABEL_MARK
     listed = line(label, (blocks.LIST_COMMA + SPACE).join(paths))
     return text_lines.LINE_END.join((plain_words.FENCE, generated.text(), generated.blank(), listed, plain_words.FENCE))
@@ -31,7 +32,8 @@ def stop(*parts: str) -> str:
 def verdict(
     text: str, paths: blocks.SessionPaths, dirty: blocks.RepoPaths, landed: dict[str, set[str]]
 ) -> dict[str, Any]:
-    return gate.commit_block_verdict(text, paths, dirty, landed, {})[0]
+    judged, _ = gate.commit_block_verdict(text, paths, dirty, landed, {})
+    return judged
 
 
 def test_must_owe_a_block_for_a_dirty_file_a_done_stop_names_nowhere() -> None:
@@ -57,13 +59,13 @@ def test_must_owe_nothing_for_a_write_that_landed() -> None:
 
 def test_must_describe_a_landed_write_in_the_readings() -> None:
     repo, path = generated.repo_name(), file()
-    described = gate.commit_block_verdict(done(), {repo: {path}}, {repo: [path]}, {repo: {path}}, {})[1]
+    described = picks.second(gate.commit_block_verdict(done(), {repo: {path}}, {repo: [path]}, {repo: {path}}, {}))
     assert gate.LANDED_READING + gate.KEY_VALUE.format(repo, path) in described
 
 
 def test_must_name_a_repo_git_could_not_read_as_unjudged() -> None:
     repo = generated.repo_name()
-    described = gate.commit_block_verdict(done(), {repo: {file()}}, {}, {}, {})[1]
+    described = picks.second(gate.commit_block_verdict(done(), {repo: {file()}}, {}, {}, {}))
     assert described == [gate.UNJUDGED_READING + repo]
 
 

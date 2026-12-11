@@ -4,7 +4,7 @@ import sys
 
 from harness.adapters import process_io
 from harness.hooks import parking_lot_fields
-from harness.shared import env_names, harness_root
+from harness.shared import env_names, exit_codes, harness_root
 from harness.skills.artifact_usage import artifact_usage
 from integration import checked_in
 from integration.entry_runs import skill_script
@@ -38,4 +38,4 @@ def test_must_refuse_a_status_the_page_does_not_have() -> None:
 def test_control_a_withdrawal_with_its_reason_is_accepted() -> None:
     done = check(LAYOUT.accepted)
     assert done.stdout is not None
-    assert (done.returncode, done.stdout.splitlines()) == (0, [artifact_usage.OK])
+    assert (done.returncode, done.stdout.splitlines()) == (exit_codes.SUCCEEDED, [artifact_usage.OK])

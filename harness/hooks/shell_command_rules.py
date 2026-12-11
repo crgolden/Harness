@@ -15,6 +15,7 @@ from harness.shared import (
     claude_code_protocol,
     data_scripts,
     env_names,
+    exit_codes,
     git_args,
     messages,
     plain_words,
@@ -94,7 +95,8 @@ PYTHON = "python"
 PYTHONW = "pythonw"
 PY_LAUNCHER = "py"
 NODE = "node"
-NODE_EVAL_SHORT_FLAGS = ("-e", "-p")
+NODE_EVAL_LETTERS = ("e", "p")
+NODE_EVAL_SHORT_FLAGS = tuple(python_args.SHORT_OPTION_MARK + letter for letter in NODE_EVAL_LETTERS)
 NODE_EVAL_LONG_FLAGS = ("--eval", "--print")
 NODE_EVAL_FLAGS = (*NODE_EVAL_SHORT_FLAGS, *NODE_EVAL_LONG_FLAGS)
 END_OF_OPTIONS = "--"
@@ -261,7 +263,7 @@ RE_INTERPRETER = re.compile(
 )
 VALUE_LETTERS = {option[1] for option in SHORT_VALUE_OPTIONS}
 CLUSTER_LETTERS = "".join(sorted(set(string.ascii_letters) - VALUE_LETTERS))
-RE_PYTHON_INLINE_FLAG = re.compile(rf"^-[{CLUSTER_LETTERS}]*{re.escape(python_args.INLINE_OPTION[1:])}")
+RE_PYTHON_INLINE_FLAG = re.compile(rf"^-[{CLUSTER_LETTERS}]*{re.escape(python_args.INLINE_LETTER)}")
 NODE_SHORT_EVALS = "".join(flag[1:] for flag in NODE_EVAL_FLAGS if not flag.startswith(END_OF_OPTIONS))
 NODE_LONG_EVALS = tuple(flag for flag in NODE_EVAL_FLAGS if flag.startswith(END_OF_OPTIONS))
 RE_NODE_INLINE_FLAG = re.compile(
@@ -514,9 +516,12 @@ def same_path(left: str, right: str) -> bool:
     return os.path.normcase(os.path.normpath(left)) == os.path.normcase(os.path.normpath(right))
 
 
+NO_SUBCOMMAND = -1
+
+
 def git_subcommand(tokens: Sequence[str]) -> tuple[str | None, int]:
     if not tokens or not RE_GIT_COMMAND.match(re.split(PATH_SEPARATOR, tokens[0])[-1]):
-        return None, -1
+        return None, NO_SUBCOMMAND
     directory: str | None = None
     index = 1
     while index < len(tokens):
@@ -530,7 +535,7 @@ def git_subcommand(tokens: Sequence[str]) -> tuple[str | None, int]:
             index += 1
             continue
         return directory, index
-    return directory, -1
+    return directory, NO_SUBCOMMAND
 
 
 def names_flag(tokens: Sequence[str], flags: Sequence[str]) -> bool:
@@ -552,7 +557,7 @@ def session_branch_violation(cmd: str, session_id: str | None, profile: str | No
         return None
     tokens = plain_words.command_words(cmd)
     directory, index = git_subcommand(tokens)
-    if index < 0:
+    if index == NO_SUBCOMMAND:
         return None
     subcommand = tokens[index]
     rest = tokens[index + 1 :]
@@ -643,7 +648,7 @@ type OwnedStashes = Callable[[str | None, str], set[str] | None]
 def owned_stash_commits(directory: str | None, session_id: str, git: ports.GitCalls) -> set[str] | None:
     listed = git.git(directory, *STASH_LIST)
     ref = git.git(directory, *VERIFY_REF, SESSION_STASH_REF.format(session=session_id))
-    if listed.returncode != 0:
+    if listed.returncode != exit_codes.SUCCEEDED:
         return None
     owned = {
         commit.strip().lower()
@@ -682,7 +687,7 @@ def stash_invocation(cmd: str) -> tuple[str | None, list[str]] | None:
     while tokens and tokens[0] == CALL_OPERATOR:
         tokens = tokens[1:]
     directory, index = git_subcommand(tokens)
-    if index < 0 or tokens[index] != STASH:
+    if index == NO_SUBCOMMAND or tokens[index] != STASH:
         return None
     return directory, tokens[index + 1 :]
 
@@ -729,7 +734,7 @@ def removal_target(cmd: str, profile: str | None) -> str | None:
         return None
     tokens = plain_words.command_words(cmd)
     directory, index = git_subcommand(tokens)
-    if index >= 0:
+    if index != NO_SUBCOMMAND:
         return git_worktree_removal(tokens[index:], directory)
     if not tokens or not RE_REMOVE_COMMAND.match(tokens[0]) or not profile:
         return None

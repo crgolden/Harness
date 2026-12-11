@@ -9,6 +9,7 @@ from harness.hooks import declaration, peer_message_check, session_obligations, 
 from harness.shared import (
     claude_code_protocol,
     claude_temp,
+    exit_codes,
     gate_status,
     harness_root,
     messages,
@@ -71,7 +72,7 @@ def main(arguments: list[str]) -> int:
         file_io.write_bytes(options.out, written.encode(text_lines.UTF8))
     console_io.use_utf8_output()
     console_io.write_out("".join(line + "\n" for line in lines))
-    return 0
+    return exit_codes.SUCCEEDED
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@ import pytest
 from harness.hooks import parking_lot_commits as commits
 from harness.shared import session_home
 from harness.testing import generated
+from tests import picks
 from tests.fakes import exactly
 from tests.hooks.commits_bench import Bench, later, moment
 
@@ -104,7 +105,7 @@ def test_must_read_unknown_and_record_the_error_when_a_state_cannot_be_judged() 
     bench.record(bench.main)
     bench.gates.unjudged.add(bench.main)
     found = commits.session_gate_state(bench.repo, bench.workspace, bench.session, commits=bench.commits())
-    assert (found, len(bench.errors)) == (commits.UNKNOWN, 1)
+    assert (found, bench.errors) == (commits.UNKNOWN, [picks.first(bench.errors)])
 
 
 def test_must_judge_a_checkout_by_this_sessions_record_there() -> None:
@@ -455,7 +456,7 @@ def test_must_key_a_worktree_named_for_its_repo_by_the_folder_above_it() -> None
 def test_must_key_a_worktree_by_its_own_name_with_every_unsafe_character_replaced() -> None:
     bench = Bench()
     first, second = generated.lowercase_token(), generated.lowercase_token()
-    checkout = os.path.join(bench.root, first + generated.blank()[:1] + second)
+    checkout = os.path.join(bench.root, first + picks.first(generated.blank()) + second)
     assert commits.commit_key(bench.repo, checkout, bench.workspace, commits=bench.commits()) == (
         bench.repo + commits.KEY_SEPARATOR + first + commits.KEY_REPLACEMENT + second
     )

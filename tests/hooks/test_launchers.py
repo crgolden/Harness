@@ -51,7 +51,7 @@ def test_must_name_the_checkout_to_repair_in_the_denial() -> None:
 
 
 def test_must_cut_the_failure_named_in_the_denial_at_its_width() -> None:
-    said = generated.lowercase_token(launch_dispatcher.ERROR_WIDTH + 1)
+    said = generated.lowercase_token(launch_dispatcher.ERROR_WIDTH + generated.count())
     reason = denied(generated.uppercase_token(), Planted(said), folder(word()))[protocol.PERMISSION_DECISION_REASON]
     assert (said[: launch_dispatcher.ERROR_WIDTH] in reason, said in reason) == (True, False)
 
@@ -95,7 +95,7 @@ def test_must_name_the_failure_in_the_stop_block() -> None:
 
 
 def test_must_cut_the_failure_named_in_the_stop_block_at_its_width() -> None:
-    said = generated.lowercase_token(launch_stop.ERROR_WIDTH + 1)
+    said = generated.lowercase_token(launch_stop.ERROR_WIDTH + generated.count())
     reason = json.loads(launch_stop.failure_response(Planted(said)))[protocol.DECISION_REASON]
     assert (said[: launch_stop.ERROR_WIDTH] in reason, said in reason) == (True, False)
 
@@ -115,7 +115,7 @@ def test_must_point_the_session_at_the_rules_card_when_the_session_start_hook_fa
 
 
 def test_must_cut_the_failure_the_operator_is_told_at_its_width() -> None:
-    said = generated.lowercase_token(launch_session_start.ERROR_WIDTH + 1)
+    said = generated.lowercase_token(launch_session_start.ERROR_WIDTH + generated.count())
     message = started(Planted(said))[protocol.SYSTEM_MESSAGE]
     assert (said[: launch_session_start.ERROR_WIDTH] in message, said in message) == (True, False)
 

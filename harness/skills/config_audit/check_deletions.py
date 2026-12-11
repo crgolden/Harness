@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from harness.ports import FolderChecks, GitCalls, PathChecks, RealPaths
-from harness.shared import plain_words, session_home, text_lines
+from harness.shared import exit_codes, plain_words, session_home, text_lines
 
 GITHUB_SECRET = "github-secret"
 GITHUB_VAR = "github-var"
@@ -174,7 +174,7 @@ def classify(row: Row, repo_root: str, files: DeletionFiles, git: GitCalls) -> V
 def read_plan(text: str) -> tuple[list[Row], list[tuple[int, str]]]:
     rows: list[Row] = []
     malformed: list[tuple[int, str]] = []
-    for number, line in enumerate(text.splitlines(), 1):
+    for number, line in enumerate(text.splitlines(), text_lines.FIRST_LINE):
         stripped = line.strip()
         if not stripped or stripped.startswith(COMMENT):
             continue
@@ -231,4 +231,4 @@ def run(options: argparse.Namespace, files: DeletionFiles, git: GitCalls) -> tup
         return BLOCKED_EXIT, paragraphs
     if unresolved or malformed:
         return UNRESOLVED_EXIT, paragraphs
-    return 0, paragraphs
+    return exit_codes.SUCCEEDED, paragraphs

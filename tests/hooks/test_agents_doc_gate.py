@@ -5,6 +5,7 @@ from harness.hooks import agents_doc_check as check
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import messages, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 
 type Record = dict[str, Any]
@@ -21,7 +22,7 @@ class Bench:
         self.workspace = os.path.join(self.files.temp, generated.lowercase_token())
         self.repo, self.bare_repo = generated.repo_name(), generated.repo_name()
         self.lines = generated.count() + generated.count()
-        self.split = generated.number(check.FIRST_LINE + 1, self.lines - 1)
+        self.split = generated.number(text_lines.FIRST_LINE + text_lines.ONE_LINE, self.lines - text_lines.ONE_LINE)
         self.template = check.REPO_SLOT + generated.lowercase_token()
         self.guide = self.guide_of(self.repo)
         self.files.write_text(
@@ -87,7 +88,7 @@ def assistant(blocks: list[dict[str, Any]]) -> Record:
 
 
 def test_must_refuse_an_edit_with_no_read_of_the_guide() -> None:
-    assert Bench().evaluate()[0] == check.DENY
+    assert picks.first(Bench().evaluate()) == check.DENY
 
 
 def test_must_name_the_path_the_repo_and_the_guide_in_the_refusal() -> None:
@@ -127,30 +128,30 @@ def test_must_ask_the_fold_for_the_guides_name_and_a_compaction() -> None:
 
 def test_must_refuse_a_single_limited_read() -> None:
     bench = Bench()
-    bench.read(limit=bench.lines - 1)
-    assert bench.evaluate()[0] == check.DENY
+    bench.read(limit=bench.lines - text_lines.ONE_LINE)
+    assert picks.first(bench.evaluate()) == check.DENY
 
 
 def test_must_refuse_a_single_offset_read() -> None:
     bench = Bench()
-    bench.read(offset=generated.number(check.FIRST_LINE + 1, bench.lines))
-    assert bench.evaluate()[0] == check.DENY
+    bench.read(offset=generated.number(text_lines.FIRST_LINE + text_lines.ONE_LINE, bench.lines))
+    assert picks.first(bench.evaluate()) == check.DENY
 
 
 def test_must_refuse_chunks_that_stop_one_line_short_of_the_end() -> None:
     bench = Bench()
     half = bench.split
     bench.read(limit=half)
-    bench.read(offset=half + 1, limit=bench.lines - half - 1)
-    assert bench.evaluate()[0] == check.DENY
+    bench.read(offset=half + text_lines.ONE_LINE, limit=bench.lines - half - text_lines.ONE_LINE)
+    assert picks.first(bench.evaluate()) == check.DENY
 
 
 def test_control_chunks_that_reach_the_last_line_defer() -> None:
     bench = Bench()
     half = bench.split
     bench.read(limit=half)
-    bench.read(offset=half + 1, limit=bench.lines - half)
-    assert bench.evaluate()[0] == check.DEFER
+    bench.read(offset=half + text_lines.ONE_LINE, limit=bench.lines - half)
+    assert picks.first(bench.evaluate()) == check.DEFER
 
 
 def test_control_overlapping_chunks_that_cover_the_guide_defer() -> None:
@@ -158,38 +159,38 @@ def test_control_overlapping_chunks_that_cover_the_guide_defer() -> None:
     half = bench.split
     bench.read(limit=half)
     bench.read(offset=half, limit=bench.lines)
-    assert bench.evaluate()[0] == check.DEFER
+    assert picks.first(bench.evaluate()) == check.DEFER
 
 
 def test_must_refuse_chunks_with_a_hole_between_them() -> None:
     bench = Bench()
     half = bench.split
-    bench.read(limit=half - 1)
-    bench.read(offset=half + 1, limit=bench.lines)
-    assert bench.evaluate()[0] == check.DENY
+    bench.read(limit=half - text_lines.ONE_LINE)
+    bench.read(offset=half + text_lines.ONE_LINE, limit=bench.lines)
+    assert picks.first(bench.evaluate()) == check.DENY
 
 
 def test_must_refuse_an_open_ended_read_starting_past_the_first_line() -> None:
     bench = Bench()
-    bench.read(offset=check.FIRST_LINE + 1)
-    assert bench.evaluate()[0] == check.DENY
+    bench.read(offset=text_lines.FIRST_LINE + text_lines.ONE_LINE)
+    assert picks.first(bench.evaluate()) == check.DENY
 
 
 def test_control_an_open_ended_read_after_a_chunk_reaching_its_start_defers() -> None:
     bench = Bench()
     half = bench.split
     bench.read(limit=half)
-    bench.read(offset=half + 1)
-    assert bench.evaluate()[0] == check.DEFER
+    bench.read(offset=half + text_lines.ONE_LINE)
+    assert picks.first(bench.evaluate()) == check.DEFER
 
 
 def test_must_refuse_a_hole_before_an_open_ended_and_a_bounded_read_sharing_a_start() -> None:
     bench = Bench()
     half = bench.split
-    bench.read(limit=half - 1)
-    bench.read(offset=half + 1)
-    bench.read(offset=half + 1, limit=check.FIRST_LINE)
-    assert bench.evaluate()[0] == check.DENY
+    bench.read(limit=half - text_lines.ONE_LINE)
+    bench.read(offset=half + text_lines.ONE_LINE)
+    bench.read(offset=half + text_lines.ONE_LINE, limit=text_lines.ONE_LINE)
+    assert picks.first(bench.evaluate()) == check.DENY
 
 
 def test_must_refuse_an_edit_in_another_repo_after_reading_this_ones_guide() -> None:
@@ -198,23 +199,23 @@ def test_must_refuse_an_edit_in_another_repo_after_reading_this_ones_guide() -> 
     other_guide = bench.guide_of(other)
     bench.files.write_text(other_guide, generated.text())
     bench.read()
-    assert bench.evaluate(bench.source(other))[0] == check.DENY
+    assert picks.first(bench.evaluate(bench.source(other))) == check.DENY
 
 
 def test_must_refuse_a_full_read_a_later_compaction_dropped() -> None:
     bench = Bench()
     bench.read()
     bench.compact()
-    assert bench.evaluate()[0] == check.DENY
+    assert picks.first(bench.evaluate()) == check.DENY
 
 
 def test_must_refuse_chunked_coverage_a_later_compaction_dropped() -> None:
     bench = Bench()
     half = bench.split
     bench.read(limit=half)
-    bench.read(offset=half + 1)
+    bench.read(offset=half + text_lines.ONE_LINE)
     bench.compact()
-    assert bench.evaluate()[0] == check.DENY
+    assert picks.first(bench.evaluate()) == check.DENY
 
 
 def test_control_a_read_after_the_compaction_restores_the_credit() -> None:
@@ -222,34 +223,34 @@ def test_control_a_read_after_the_compaction_restores_the_credit() -> None:
     bench.read()
     bench.compact()
     bench.read()
-    assert bench.evaluate()[0] == check.DEFER
+    assert picks.first(bench.evaluate()) == check.DEFER
 
 
 def test_must_refuse_a_whole_file_read_the_tool_cut_short() -> None:
     bench = Bench()
-    bench.cut_short(bench.read(), check.FIRST_LINE, bench.lines - 1)
-    assert bench.evaluate()[0] == check.DENY
+    bench.cut_short(bench.read(), text_lines.FIRST_LINE, bench.lines - text_lines.ONE_LINE)
+    assert picks.first(bench.evaluate()) == check.DENY
 
 
 def test_control_a_cut_short_read_and_one_reading_the_rest_defer() -> None:
     bench = Bench()
     shown = bench.split
-    bench.cut_short(bench.read(), check.FIRST_LINE, shown)
-    bench.read(offset=shown + 1)
-    assert bench.evaluate()[0] == check.DEFER
+    bench.cut_short(bench.read(), text_lines.FIRST_LINE, shown)
+    bench.read(offset=shown + text_lines.ONE_LINE)
+    assert picks.first(bench.evaluate()) == check.DEFER
 
 
 def test_control_a_cut_short_note_for_another_call_narrows_nothing() -> None:
     bench = Bench()
     bench.read()
-    bench.cut_short(generated.lowercase_token(), check.FIRST_LINE, check.FIRST_LINE)
-    assert bench.evaluate()[0] == check.DEFER
+    bench.cut_short(generated.lowercase_token(), text_lines.FIRST_LINE, text_lines.FIRST_LINE)
+    assert picks.first(bench.evaluate()) == check.DEFER
 
 
 def test_must_refuse_a_read_of_another_file_of_the_same_name() -> None:
     bench = Bench()
     bench.read(os.path.join(bench.files.temp, os.path.basename(bench.guide)))
-    assert bench.evaluate()[0] == check.DENY
+    assert picks.first(bench.evaluate()) == check.DENY
 
 
 def test_must_refuse_a_call_of_another_tool_naming_the_guide() -> None:
@@ -260,19 +261,19 @@ def test_must_refuse_a_call_of_another_tool_naming_the_guide() -> None:
         check.BLOCK_INPUT: {protocol.FILE_PATH: bench.guide},
     }
     bench.transcript.append(assistant([block]))
-    assert bench.evaluate()[0] == check.DENY
+    assert picks.first(bench.evaluate()) == check.DENY
 
 
 def test_must_read_a_boolean_limit_as_none_given() -> None:
     bench = Bench()
     bench.read(limit=True)
-    assert bench.evaluate()[0] == check.DEFER
+    assert picks.first(bench.evaluate()) == check.DEFER
 
 
 def test_must_refuse_and_record_the_error_when_the_guide_cannot_be_read() -> None:
     bench = Bench(UnreadableGuides())
     bench.read(limit=bench.lines)
-    assert (bench.evaluate()[0], [type(error) for error in bench.errors]) == (check.DENY, [PermissionError])
+    assert (picks.first(bench.evaluate()), [type(error) for error in bench.errors]) == (check.DENY, [PermissionError])
 
 
 def test_control_an_edit_in_a_repo_with_no_guide_defers() -> None:

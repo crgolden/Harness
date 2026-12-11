@@ -3,6 +3,7 @@ import pytest
 from harness.hooks import shell_command_rules as rules
 from harness.shared import env_names, git_args, python_args, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.hooks.shell_bench import Bench, UnreadableFiles, option, prefix_of, single_quoted
 from tests.words import folder, line, quoted, word
 
@@ -35,7 +36,7 @@ def body_refusal(reason: str, path: str) -> str:
 
 
 def install_line() -> str:
-    return line(rules.INSTALL_CMDLETS[0], option(), word())
+    return line(picks.first(rules.INSTALL_CMDLETS), option(), word())
 
 
 def approved(prefix: str) -> tuple[str, str, int]:
@@ -59,21 +60,21 @@ def test_must_refuse_a_py_behind_a_flag_cluster() -> None:
     bench = Bench()
     path = bench.script(generated.file_name(rules.EXE), [commit_line()])
     command = run_py(path, "-" + generated.uppercase_token())
-    assert bench.decide(command)[1] == body_refusal(rules.COMMIT_REASON, path)
+    assert picks.second(bench.decide(command)) == body_refusal(rules.COMMIT_REASON, path)
 
 
 def test_must_refuse_a_py_behind_an_option_and_its_value() -> None:
     bench = Bench()
     path = bench.script(generated.file_name(rules.EXE), [commit_line()])
-    command = run_py(path, rules.PYTHON_OPTIONS_WITH_VALUE[1], word())
-    assert bench.decide(command)[1] == body_refusal(rules.COMMIT_REASON, path)
+    command = run_py(path, picks.second(rules.PYTHON_OPTIONS_WITH_VALUE), word())
+    assert picks.second(bench.decide(command)) == body_refusal(rules.COMMIT_REASON, path)
 
 
 def test_must_refuse_a_py_behind_a_glued_option_value() -> None:
     bench = Bench()
     path = bench.script(generated.file_name(rules.EXE), [commit_line()])
-    command = run_py(path, rules.PYTHON_OPTIONS_WITH_VALUE[0] + word())
-    assert bench.decide(command)[1] == body_refusal(rules.COMMIT_REASON, path)
+    command = run_py(path, picks.first(rules.PYTHON_OPTIONS_WITH_VALUE) + word())
+    assert picks.second(bench.decide(command)) == body_refusal(rules.COMMIT_REASON, path)
 
 
 @pytest.mark.parametrize("python_long_options_with_value", rules.PYTHON_LONG_OPTIONS_WITH_VALUE)
@@ -81,20 +82,20 @@ def test_must_refuse_a_py_behind_a_long_option_and_its_value(python_long_options
     bench = Bench()
     path = bench.script(generated.file_name(rules.EXE), [commit_line()])
     command = run_py(path, python_long_options_with_value, word())
-    assert bench.decide(command)[1] == body_refusal(rules.COMMIT_REASON, path)
+    assert picks.second(bench.decide(command)) == body_refusal(rules.COMMIT_REASON, path)
 
 
 def test_must_refuse_a_py_behind_two_flags() -> None:
     bench = Bench()
     path = bench.script(generated.file_name(rules.EXE), [commit_line()])
     command = run_py(path, "-" + generated.uppercase_token(), "-" + generated.uppercase_token())
-    assert bench.decide(command)[1] == body_refusal(rules.COMMIT_REASON, path)
+    assert picks.second(bench.decide(command)) == body_refusal(rules.COMMIT_REASON, path)
 
 
 def test_must_refuse_a_script_naming_the_stop_gate_state() -> None:
     bench = Bench()
     path = bench.script(generated.file_name(rules.EXE), [line(word(), folder(rules.STOP_GATE_STATE))])
-    assert bench.decide(run_ps1(path))[1] == body_refusal(rules.STOP_GATE_STATE_REASON, path)
+    assert picks.second(bench.decide(run_ps1(path))) == body_refusal(rules.STOP_GATE_STATE_REASON, path)
 
 
 def test_control_an_innocuous_py_behind_a_flag_is_approved() -> None:
@@ -105,7 +106,9 @@ def test_control_an_innocuous_py_behind_a_flag_is_approved() -> None:
 
 def test_control_an_innocuous_ps1_reading_git_is_approved() -> None:
     bench = Bench(prefixes=[prefix_of(rules.PWSH_FILE)])
-    read = line(git_args.GIT, rules.DIRECTORY_OPTION, single_quoted(folder(word())), rules.READONLY_SUBCOMMANDS[0])
+    read = line(
+        git_args.GIT, rules.DIRECTORY_OPTION, single_quoted(folder(word())), picks.first(rules.READONLY_SUBCOMMANDS)
+    )
     path = bench.script(generated.file_name(rules.EXE), [line(rules.SET_LOCATION, single_quoted(folder(word()))), read])
     assert bench.decide(run_ps1(path)) == approved(rules.PWSH_FILE)
 
@@ -126,7 +129,7 @@ def test_must_refuse_the_same_body_when_the_script_is_not_listed() -> None:
 def test_must_refuse_an_unlisted_script_whatever_line_its_body_carries() -> None:
     bench = Bench(prefixes=[prefix_of(rules.PWSH_FILE)])
     path = bench.script(generated.file_name(rules.EXE), [line(COMMENT, word(), word()), commit_line()])
-    assert bench.decide(run_ps1(path))[0] == rules.DENY
+    assert picks.first(bench.decide(run_ps1(path))) == rules.DENY
 
 
 def test_must_refuse_a_skill_call_whose_mapped_script_commits() -> None:
@@ -224,7 +227,7 @@ def test_must_refuse_a_sessions_own_py_installing_through_an_argument_list() -> 
     bench = Bench()
     call = word() + OPEN_LIST + COMMA.join([single_quoted(rules.PIP), single_quoted(rules.INSTALL), quoted(word())])
     path = bench.script(generated.file_name(rules.EXE), [call + CLOSE_LIST])
-    assert bench.decide(run_py(path))[0] == rules.DENY
+    assert picks.first(bench.decide(run_py(path))) == rules.DENY
 
 
 def test_must_refuse_a_script_line_writing_the_shared_stash_stack() -> None:
@@ -255,7 +258,7 @@ def test_must_find_an_install_after_a_semicolon() -> None:
 
 
 def test_must_find_an_install_assigned() -> None:
-    assert rules.RE_SCRIPT_INSTALL.search(VARIABLE + word() + ASSIGN + line(rules.INSTALL_CMDLETS[-1], word()))
+    assert rules.RE_SCRIPT_INSTALL.search(VARIABLE + word() + ASSIGN + line(picks.last(rules.INSTALL_CMDLETS), word()))
 
 
 def test_must_find_a_pip_install_through_the_interpreter() -> None:
@@ -265,24 +268,26 @@ def test_must_find_a_pip_install_through_the_interpreter() -> None:
 
 
 def test_must_find_a_global_npm_install() -> None:
-    assert rules.RE_SCRIPT_INSTALL.search(line(rules.NPM, rules.NPM_INSTALLS[0], rules.NPM_GLOBAL_FLAGS[0], word()))
+    assert rules.RE_SCRIPT_INSTALL.search(
+        line(rules.NPM, picks.first(rules.NPM_INSTALLS), picks.first(rules.NPM_GLOBAL_FLAGS), word())
+    )
 
 
 def test_must_find_a_global_npm_install_spelled_short_and_long() -> None:
-    command = line(rules.NPM, rules.NPM_INSTALLS[1], word(), rules.NPM_GLOBAL_FLAGS[1])
+    command = line(rules.NPM, picks.second(rules.NPM_INSTALLS), word(), picks.second(rules.NPM_GLOBAL_FLAGS))
     assert rules.RE_SCRIPT_INSTALL.search(command)
 
 
 def test_must_find_a_package_manager_install() -> None:
-    assert rules.RE_SCRIPT_INSTALL.search(line(rules.PACKAGE_MANAGERS[0], rules.INSTALL, option(), word()))
+    assert rules.RE_SCRIPT_INSTALL.search(line(picks.first(rules.PACKAGE_MANAGERS), rules.INSTALL, option(), word()))
 
 
 def test_must_find_the_last_package_manager_install() -> None:
-    assert rules.RE_SCRIPT_INSTALL.search(line(rules.PACKAGE_MANAGERS[-1], rules.INSTALL, word()))
+    assert rules.RE_SCRIPT_INSTALL.search(line(picks.last(rules.PACKAGE_MANAGERS), rules.INSTALL, word()))
 
 
 def test_control_a_local_npm_install_installs_nothing() -> None:
-    assert rules.RE_SCRIPT_INSTALL.search(line(rules.NPM, rules.NPM_INSTALLS[0])) is None
+    assert rules.RE_SCRIPT_INSTALL.search(line(rules.NPM, picks.first(rules.NPM_INSTALLS))) is None
 
 
 def test_control_an_install_named_in_a_string_installs_nothing() -> None:

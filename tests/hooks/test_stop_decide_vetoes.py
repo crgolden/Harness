@@ -1,11 +1,12 @@
 from harness.hooks import stop_check as gate
 from harness.shared import text_lines
+from tests import picks
 from tests.hooks.stop_bench import quiet
 from tests.words import phrase, word
 
 
 def first_refusal(**fired: object) -> tuple[str, str]:
-    return gate.every_refusal(quiet(**fired))[0]
+    return picks.first(gate.every_refusal(quiet(**fired)))
 
 
 def trailed() -> str:
@@ -34,7 +35,7 @@ def test_control_a_stop_with_no_trailer_is_no_veto() -> None:
 
 
 def test_must_refuse_a_trailer_under_its_own_tag() -> None:
-    assert first_refusal(**{gate.TRAILER: True})[1] == gate.TRAILER_TAG
+    assert picks.second(first_refusal(**{gate.TRAILER: True})) == gate.TRAILER_TAG
 
 
 def test_must_refuse_a_session_named_by_its_name_naming_it() -> None:

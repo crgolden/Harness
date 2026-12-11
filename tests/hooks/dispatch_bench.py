@@ -15,6 +15,8 @@ class SteppingClock:
         self.ticks = float(generated.number())
         self.added: list[tuple[str, float, str | None]] = []
         self.spans: list[str] = []
+        self.spent = float(generated.number())
+        self.heaviest: tuple[str, float] | None = None
 
     def now(self) -> float:
         self.ticks += self.step
@@ -30,6 +32,12 @@ class SteppingClock:
 
     def elapsed(self) -> float:
         return self.step * utc_marks.MILLISECONDS_PER_SECOND
+
+    def total(self) -> float:
+        return self.spent
+
+    def slowest(self) -> tuple[str, float] | None:
+        return self.heaviest
 
 
 class Bench:

@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterable, Iterator
 from typing import Any, BinaryIO, Protocol
 
 from harness import ports
-from harness.shared import atomic_write, claude_code_protocol, claude_temp, session_home
+from harness.shared import atomic_write, claude_code_protocol, claude_temp, session_home, text_lines
 from harness.shared.adapter_set import Adapters, built
 
 type Needles = Iterable[bytes | tuple[bytes, ...]]
@@ -151,9 +151,9 @@ def still_valid(saved: dict[str, Any], handle: BinaryIO, size: int) -> bool:
     offset = saved[OFFSET]
     if offset > size:
         return False
-    if saved.get(HEAD) != fingerprint(handle, 0, min(CHECK_BYTES, offset)):
+    if saved.get(HEAD) != fingerprint(handle, text_lines.FILE_START, min(CHECK_BYTES, offset)):
         return False
-    tail_start = max(0, offset - CHECK_BYTES)
+    tail_start = max(text_lines.FILE_START, offset - CHECK_BYTES)
     return saved.get(TAIL) == fingerprint(handle, tail_start, offset - tail_start)
 
 
@@ -287,7 +287,7 @@ def held_index(
     producer = producer_digest(select, indexes.source)
     saved = load_index(file_name, producer, indexes.files) if file_name else None
     if saved is None or not still_valid(saved, handle, stamp[0]):
-        return {PRODUCER: producer, OFFSET: 0, LINES: []}
+        return {PRODUCER: producer, OFFSET: text_lines.FILE_START, LINES: []}
     return saved
 
 
@@ -308,8 +308,8 @@ def extend_index(
         return
     saved[LINES] = saved[LINES] + found
     saved[OFFSET] = reached
-    saved[HEAD] = fingerprint(handle, 0, min(CHECK_BYTES, reached))
-    tail_start = max(0, reached - CHECK_BYTES)
+    saved[HEAD] = fingerprint(handle, text_lines.FILE_START, min(CHECK_BYTES, reached))
+    tail_start = max(text_lines.FILE_START, reached - CHECK_BYTES)
     saved[TAIL] = fingerprint(handle, tail_start, reached - tail_start)
     if file_name:
         save_index(file_name, saved, indexes.files)
@@ -392,6 +392,9 @@ def parsed(lines: Iterable[bytes]) -> list[dict[str, Any]]:
     return records
 
 
+FIRST_IN_CHAIN = 0
+
+
 def chain(path: str | None) -> list[str]:
     return [path] if path is not None else []
 
@@ -401,7 +404,7 @@ def chained_entries(
 ) -> list[tuple[tuple[int, int], bytes]]:
     return [
         ((place, offset), raw)
-        for place, transcript in enumerate(chain(path))
+        for place, transcript in enumerate(chain(path), FIRST_IN_CHAIN)
         for offset, raw in candidate_entries(transcript, needles, cache_root, indexes=indexes)
     ]
 

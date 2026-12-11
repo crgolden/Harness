@@ -17,31 +17,33 @@ def short_id() -> str:
 
 
 def test_a_different_token_after_a_refusal_is_a_switch() -> None:
-    assert gate.token_switch(PRIOR, said(stop_tokens.NEEDED, word()), 0) == (REFUSED, stop_tokens.NEEDED)
+    assert gate.token_switch(PRIOR, said(stop_tokens.NEEDED, word()), gate.NO_COUNT) == (REFUSED, stop_tokens.NEEDED)
 
 
 def test_a_question_after_a_refused_token_is_a_switch() -> None:
     asked = line(word(), word()) + stop_tokens.QUESTION_MARK
-    assert gate.token_switch(PRIOR, asked, 0) == (REFUSED, parking_lot_fields.QUESTION)
+    assert gate.token_switch(PRIOR, asked, gate.NO_COUNT) == (REFUSED, parking_lot_fields.QUESTION)
 
 
 def test_the_same_ask_put_again_while_it_is_pending_is_a_switch() -> None:
     short = short_id()
-    switched = gate.token_switch(PRIOR, said(stop_tokens.WAITING, short), 0, asks=[short], refused_pending=True)
+    switched = gate.token_switch(
+        PRIOR, said(stop_tokens.WAITING, short), gate.NO_COUNT, asks=[short], refused_pending=True
+    )
     assert switched == (REFUSED, gate.ASK_PUT_AGAIN_AFTER_THE_REFUSED_STOP_S)
 
 
 def test_control_a_tool_call_since_the_refusal_ends_the_switch() -> None:
-    assert gate.token_switch(PRIOR, said(stop_tokens.NEEDED, word()), 1) is None
+    assert gate.token_switch(PRIOR, said(stop_tokens.NEEDED, word()), generated.count()) is None
 
 
 def test_control_the_same_token_again_is_no_switch() -> None:
-    assert gate.token_switch(PRIOR, said(stop_tokens.WAITING, word()), 0) is None
+    assert gate.token_switch(PRIOR, said(stop_tokens.WAITING, word()), gate.NO_COUNT) is None
 
 
 def test_control_a_line_that_claims_no_stop_is_never_a_switch() -> None:
-    assert gate.token_switch(PRIOR, line(word(), word()) + plain_words.FULL_STOP, 0) is None
+    assert gate.token_switch(PRIOR, line(word(), word()) + plain_words.FULL_STOP, gate.NO_COUNT) is None
 
 
 def test_control_no_refused_stop_before_means_no_switch() -> None:
-    assert gate.token_switch({}, said(stop_tokens.NEEDED, word()), 0) is None
+    assert gate.token_switch({}, said(stop_tokens.NEEDED, word()), gate.NO_COUNT) is None

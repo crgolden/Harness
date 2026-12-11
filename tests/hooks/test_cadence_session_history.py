@@ -5,6 +5,7 @@ from harness.hooks import declaration_fields, transcript_scan
 from harness.hooks import gate_cadence_check as gate
 from harness.shared import claude_code_protocol, workspace_names
 from harness.testing import generated
+from tests import picks
 from tests.hooks.cadence_bench import Bench, powershell_command, single_quoted
 from tests.words import folder, line, word
 
@@ -64,9 +65,9 @@ def test_must_let_a_first_gate_of_a_finished_work_product_run() -> None:
 
 def test_must_refuse_a_gate_while_its_repo_holds_an_open_item() -> None:
     history = History(Bench())
-    text = history.declared(False)
+    open_items = [history.declared(False)]
     reason = gate.GATE_PROTOCOL_HEAD + gate.WORK_PRODUCT_OPEN_REASON.format(
-        repo=history.repo, count=1, items=text, path=history.path
+        repo=history.repo, count=len(open_items), items=picks.first(open_items), path=history.path
     )
     assert history.decision() == (gate.DENY, reason)
 

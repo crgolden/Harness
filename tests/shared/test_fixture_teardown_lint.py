@@ -1,7 +1,7 @@
 import os
 
 from harness.shared import fixture_teardown_lint as lint
-from harness.shared import pytest_args, workspace_names
+from harness.shared import pytest_args, text_lines, workspace_names
 from tests.fakes import FakeFiles
 from tests.words import folder, line, word
 
@@ -35,7 +35,7 @@ def test_must_report_a_python_harness_deleting_its_tree_silently() -> None:
 def test_must_report_a_powershell_harness_deleting_its_tree_silently() -> None:
     root = folder(word())
     files, path = harness_file(root, powershell_harness(), POWERSHELL_TEARDOWN)
-    expected = lint.SILENT_TEARDOWN.format(path=path, line=1, text=POWERSHELL_TEARDOWN)
+    expected = lint.SILENT_TEARDOWN.format(path=path, line=text_lines.FIRST_LINE, text=POWERSHELL_TEARDOWN)
     assert lint.problems([root], files) == [expected]
 
 
@@ -90,7 +90,7 @@ def test_must_judge_every_root_handed_in() -> None:
     files, _ = harness_file(first, python_harness(), word())
     _, path = harness_file(second, python_harness(), PYTHON_TEARDOWN, files)
     assert lint.problems([first, second], files) == [
-        lint.SILENT_TEARDOWN.format(path=path, line=1, text=PYTHON_TEARDOWN)
+        lint.SILENT_TEARDOWN.format(path=path, line=text_lines.FIRST_LINE, text=PYTHON_TEARDOWN)
     ]
 
 

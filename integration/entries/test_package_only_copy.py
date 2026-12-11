@@ -5,15 +5,15 @@ import sys
 from pathlib import Path
 
 from harness.hooks import parking_lot_commits
-from harness.shared import harness_root, python_args, session_home, workspace_names
+from harness.shared import exit_codes, harness_root, python_args, session_home, workspace_names
 from harness.testing import generated
 from integration.entry_runs import entry_environment
 
 PACKAGE = os.path.dirname(os.path.dirname(os.path.abspath(parking_lot_commits.__file__)))
 PROBE = """\
 import sys
-copy, workspace, session = sys.argv[1:]
-sys.path.insert(0, copy)
+_, copy, workspace, session = sys.argv
+sys.path = [copy, *sys.path]
 from harness.entries import live_adapters
 from harness.hooks import parking_lot_commits
 print(parking_lot_commits.problems(workspace, session, commits=live_adapters.live()))
@@ -44,4 +44,4 @@ def test_must_run_the_commit_check_from_a_copy_holding_only_the_harness_package(
         text=True,
         env=entry_environment(str(tmp_path), harness_root.ROOT),
     )
-    assert (ran.returncode, ran.stdout.strip()) == (0, NO_PROBLEMS)
+    assert (ran.returncode, ran.stdout.strip()) == (exit_codes.SUCCEEDED, NO_PROBLEMS)

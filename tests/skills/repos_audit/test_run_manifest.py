@@ -2,13 +2,23 @@ import argparse
 import hashlib
 import os
 import time
+from collections.abc import Sequence
 from typing import Any
 
 import pytest
 
-from harness.shared import allowed_paths, run_manifest, session_home, text_lines, verdict_ledger, workspace_names
+from harness.shared import (
+    allowed_paths,
+    exit_codes,
+    run_manifest,
+    session_home,
+    text_lines,
+    verdict_ledger,
+    workspace_names,
+)
 from harness.skills.repos_audit import common, findings_ledger, inventory, repos_manifest, sync_repos
 from harness.testing import generated
+from tests import picks
 from tests.fakes import Answer, FakeFiles, FakeGit, FakeProcesses
 from tests.words import drive
 
@@ -16,11 +26,14 @@ TAB = "\t"
 GIT_FAILURE = generated.number()
 PARENT = ".."
 LINE_MARK = ":"
-LEVEL = 0
 
 
-def counted(ahead: int, behind: int) -> Answer:
-    return 0, TAB.join([str(ahead), str(behind)]) + text_lines.LINE_END, generated.blank()
+def counted(ahead: Sequence[str], behind: Sequence[str]) -> Answer:
+    return exit_codes.SUCCEEDED, TAB.join([str(len(ahead)), str(len(behind))]) + text_lines.LINE_END, generated.blank()
+
+
+def markdown_files() -> list[str]:
+    return [generated.file_name(workspace_names.MARKDOWN_SUFFIX) for _ in range(generated.count())]
 
 
 def proof() -> str:
@@ -39,22 +52,22 @@ class Workspace:
         self.shown: dict[str, Answer] = {}
         self.unlistable: dict[str, str] = {}
         self.default, self.head = generated.lowercase_token(), generated.hex_token()
-        self.counts: Answer = counted(LEVEL, LEVEL)
+        self.counts: Answer = counted([], [])
         self.git = FakeGit(self.answer_git)
         self.runs = FakeProcesses(self.answer_gh)
         self.moment = time.gmtime(generated.number())
         self.audit = common.Audit(self.files, self.git, self.runs, lambda: self.moment, root)
 
-    def repo(self, count: int = 1, seen: str = repos_manifest.SHOWN_PUBLIC) -> str:
+    def repo(self, docs: list[str] | None = None, seen: str = repos_manifest.SHOWN_PUBLIC) -> str:
         name = generated.repo_name()
         path = os.path.join(self.workspace, name)
         self.files.make_dirs(os.path.join(path, session_home.DOT_GIT))
-        self.tracked[path] = [generated.file_name(workspace_names.MARKDOWN_SUFFIX) for _ in range(count)]
+        self.tracked[path] = docs or [generated.file_name(workspace_names.MARKDOWN_SUFFIX)]
         for rel in self.tracked[path]:
             self.files.write_text(os.path.join(path, rel), generated.text())
         url = generated.lowercase_token()
         self.origins[path] = url
-        self.shown[url] = (0, seen.lower() + text_lines.LINE_END, generated.blank())
+        self.shown[url] = (exit_codes.SUCCEEDED, seen.lower() + text_lines.LINE_END, generated.blank())
         return name
 
     def path(self, name: str) -> str:
@@ -66,23 +79,23 @@ class Workspace:
         if command == repos_manifest.REMOTE_URL:
             url = self.origins.get(path)
             return (
-                (0, url + text_lines.LINE_END, generated.blank())
+                (exit_codes.SUCCEEDED, url + text_lines.LINE_END, generated.blank())
                 if url
                 else (GIT_FAILURE, generated.blank(), generated.text())
             )
         if command == common.LS_FILES:
             if path in self.unlistable:
                 return GIT_FAILURE, generated.blank(), self.unlistable[path]
-            return 0, common.NUL.join(self.tracked[path]) + common.NUL, generated.blank()
+            return exit_codes.SUCCEEDED, common.NUL.join(self.tracked[path]) + common.NUL, generated.blank()
         if command[: len(sync_repos.REV_LIST)] == sync_repos.REV_LIST:
             return self.counts
         symref = sync_repos.SYMREF_PREFIX + self.default + sync_repos.SYMREF_SUFFIX
         answers: dict[tuple[str, ...], Answer] = {
-            sync_repos.FETCH: (0, generated.blank(), generated.blank()),
-            sync_repos.LS_REMOTE: (0, symref + text_lines.LINE_END, generated.blank()),
-            sync_repos.BRANCH_NAME: (0, self.default + text_lines.LINE_END, generated.blank()),
-            sync_repos.HEAD_COMMIT: (0, self.head + text_lines.LINE_END, generated.blank()),
-            sync_repos.STATUS: (0, generated.blank(), generated.blank()),
+            sync_repos.FETCH: (exit_codes.SUCCEEDED, generated.blank(), generated.blank()),
+            sync_repos.LS_REMOTE: (exit_codes.SUCCEEDED, symref + text_lines.LINE_END, generated.blank()),
+            sync_repos.BRANCH_NAME: (exit_codes.SUCCEEDED, self.default + text_lines.LINE_END, generated.blank()),
+            sync_repos.HEAD_COMMIT: (exit_codes.SUCCEEDED, self.head + text_lines.LINE_END, generated.blank()),
+            sync_repos.STATUS: (exit_codes.SUCCEEDED, generated.blank(), generated.blank()),
         }
         return answers[command]
 
@@ -150,7 +163,7 @@ def test_must_hold_a_repo_github_will_not_name_to_every_criterion() -> None:
 
 def test_must_order_the_smallest_repo_first() -> None:
     workspace = Workspace()
-    big = workspace.repo(count=generated.count())
+    big = workspace.repo(docs=markdown_files())
     small = workspace.repo()
     workspace.init()
     assert workspace.names() == [small, big]
@@ -182,7 +195,7 @@ def test_must_exclude_a_repo_whose_files_git_cannot_list() -> None:
 def test_must_order_an_excluded_repo_last_whatever_its_size() -> None:
     workspace = Workspace()
     excluded = workspace.repo()
-    kept = workspace.repo(count=generated.count())
+    kept = workspace.repo(docs=markdown_files())
     workspace.unlistable[workspace.path(excluded)] = generated.text()
     workspace.init()
     assert workspace.names() == [kept, excluded]
@@ -212,7 +225,10 @@ def visibility_of(workspace: Workspace, answer: Answer) -> tuple[str, str | None
 def test_must_read_the_visibility_gh_names_for_the_origin() -> None:
     workspace = Workspace()
     seen = generated.lowercase_token()
-    assert visibility_of(workspace, (0, seen + text_lines.LINE_END, generated.blank())) == (seen.upper(), None)
+    assert visibility_of(workspace, (exit_codes.SUCCEEDED, seen + text_lines.LINE_END, generated.blank())) == (
+        seen.upper(),
+        None,
+    )
 
 
 def test_must_ask_gh_about_the_repos_own_origin() -> None:
@@ -220,11 +236,18 @@ def test_must_ask_gh_about_the_repos_own_origin() -> None:
     name = workspace.repo()
     repos_manifest.visibility(workspace.audit, workspace.path(name))
     origin = workspace.origins[workspace.path(name)]
-    assert workspace.runs.calls[0][0] == [*repos_manifest.GH_VIEW, origin, *repos_manifest.GH_VISIBILITY]
+    assert picks.first(picks.first(workspace.runs.calls)) == [
+        *repos_manifest.GH_VIEW,
+        origin,
+        *repos_manifest.GH_VISIBILITY,
+    ]
 
 
 def test_must_read_visibility_unknown_when_gh_prints_nothing() -> None:
-    assert visibility_of(Workspace(), (0, text_lines.LINE_END, generated.blank())) == (repos_manifest.UNKNOWN, None)
+    assert visibility_of(Workspace(), (exit_codes.SUCCEEDED, text_lines.LINE_END, generated.blank())) == (
+        repos_manifest.UNKNOWN,
+        None,
+    )
 
 
 def test_must_read_visibility_unknown_when_gh_never_finished() -> None:
@@ -262,7 +285,7 @@ def test_must_digest_only_the_markdown_files_by_their_bytes() -> None:
     other = generated.file_name(os.extsep + generated.lowercase_token())
     workspace.files.write_text(os.path.join(path, other), generated.text())
     workspace.tracked[path].append(other)
-    doc = workspace.tracked[path][0]
+    doc = picks.first(workspace.tracked[path])
     digest = hashlib.sha256(workspace.files.read_bytes(os.path.join(path, doc))).hexdigest()
     assert repos_manifest.doc_digests(workspace.audit, path) == {doc: digest}
 
@@ -283,9 +306,9 @@ def test_must_refuse_starting_a_repo_its_sync_skipped() -> None:
     workspace = Workspace()
     name = workspace.repo()
     workspace.init()
-    ahead = generated.number()
-    workspace.counts = counted(ahead, LEVEL)
-    reason = sync_repos.LOCAL_COMMITS.format(ahead=ahead, default=workspace.default)
+    ahead = [generated.hex_token() for _ in range(generated.count())]
+    workspace.counts = counted(ahead, [])
+    reason = sync_repos.LOCAL_COMMITS.format(ahead=len(ahead), default=workspace.default)
     with pytest.raises(repos_manifest.Refused) as refused:
         workspace.transition(name, repos_manifest.START)
     assert str(refused.value) == repos_manifest.NOT_CURRENT.format(name=name, reason=reason)
@@ -386,7 +409,7 @@ def test_must_refuse_verified_when_a_doc_changed_after_its_inventory() -> None:
     started.judge()
     started.receipt()
     path = started.workspace.path(started.name)
-    doc = os.path.join(path, started.workspace.tracked[path][0])
+    doc = os.path.join(path, picks.first(started.workspace.tracked[path]))
     started.workspace.files.write_text(doc, generated.text())
     with pytest.raises(repos_manifest.Refused) as refused:
         started.verify()
@@ -398,7 +421,7 @@ def test_control_must_verify_a_repo_with_a_complete_ledger_and_a_current_receipt
     started.judge()
     started.receipt()
     lines = started.verify()
-    assert (lines[-1], started.workspace.rows()[started.name][run_manifest.STATE]) == (
+    assert (picks.last(lines), started.workspace.rows()[started.name][run_manifest.STATE]) == (
         run_manifest.MOVED.format(name=started.name, target=repos_manifest.VERIFIED),
         repos_manifest.VERIFIED,
     )
@@ -409,7 +432,8 @@ def test_must_report_the_ledgers_lines_before_the_move() -> None:
     started.judge()
     started.receipt()
     expected = started.ledger().check(started.folder)
-    assert started.verify()[:-1] == expected
+    *reported, _ = started.verify()
+    assert reported == expected
 
 
 def row_line(workspace: Workspace, name: str) -> str:
@@ -456,8 +480,8 @@ def test_must_print_the_workspace_and_counts_first() -> None:
 def test_must_name_the_first_unverified_repo_next() -> None:
     workspace = Workspace()
     first = workspace.repo()
-    workspace.repo(count=generated.count())
-    assert workspace.init()[-1] == repos_manifest.NEXT_ROW.format(name=first)
+    workspace.repo(docs=markdown_files())
+    assert picks.last(workspace.init()) == repos_manifest.NEXT_ROW.format(name=first)
 
 
 def every_row_verified(data: dict[str, Any]) -> dict[str, Any]:
@@ -473,7 +497,7 @@ def test_must_name_nothing_next_once_every_repo_is_verified() -> None:
     held = repos_manifest.manifest(workspace.audit, [])
     data = every_row_verified(repos_manifest.load(workspace.run, workspace.audit))
     held.save(workspace.run, data, workspace.files)
-    assert repos_manifest.status(workspace.run, workspace.audit)[-1] == repos_manifest.NEXT_NOTHING
+    assert picks.last(repos_manifest.status(workspace.run, workspace.audit)) == repos_manifest.NEXT_NOTHING
 
 
 def options(command: str, **values: object) -> argparse.Namespace:
@@ -511,7 +535,7 @@ def test_must_init_the_wanted_repos_from_the_command_line() -> None:
     workspace.repo()
     chosen = options(repos_manifest.INIT, run=workspace.run, workspace=workspace.workspace, repo=[wanted])
     code, _ = repos_manifest.run(chosen, workspace.audit)
-    assert (code, workspace.names()) == (0, [wanted])
+    assert (code, workspace.names()) == (exit_codes.SUCCEEDED, [wanted])
 
 
 def test_must_route_a_transition_to_the_named_repo() -> None:
@@ -520,7 +544,7 @@ def test_must_route_a_transition_to_the_named_repo() -> None:
     workspace.init()
     chosen = options(repos_manifest.START, run=workspace.run, name=name)
     assert repos_manifest.run(chosen, workspace.audit) == (
-        0,
+        exit_codes.SUCCEEDED,
         [run_manifest.MOVED.format(name=name, target=repos_manifest.START)],
     )
 
@@ -539,7 +563,7 @@ def test_must_refuse_a_repo_name_that_leads_outside_the_run() -> None:
     workspace.init()
     data = repos_manifest.load(workspace.run, workspace.audit)
     outside = os.path.join(PARENT, PARENT, generated.lowercase_token())
-    data[common.ROWS_KEY][0][common.NAME_KEY] = outside
+    picks.first(data[common.ROWS_KEY])[common.NAME_KEY] = outside
     repos_manifest.manifest(workspace.audit, []).save(workspace.run, data, workspace.files)
     target = os.path.join(workspace.run, common.REPOS, outside)
     chosen = options(repos_manifest.STATUS, run=workspace.run)

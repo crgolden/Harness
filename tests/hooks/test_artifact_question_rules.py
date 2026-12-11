@@ -4,6 +4,7 @@ from harness.hooks import artifact_check as gate
 from harness.hooks import landing_words, parking_lot_fields, question_authority, stop_tokens
 from harness.shared import claude_code_protocol, messages
 from harness.testing import generated
+from tests import picks
 from tests.hooks.artifact_bench import (
     answered,
     defect_word,
@@ -14,6 +15,8 @@ from tests.hooks.artifact_bench import (
     question_id,
     words,
 )
+
+*NOT_WITHDRAWN, _ = gate.QUESTION_STATUSES
 
 
 def already_answered(doc: str, answer: str) -> messages.Text:
@@ -142,7 +145,7 @@ def test_control_stop_before_the_word_gate_or_hook_is_a_noun(stop_noun: str) -> 
 
 @pytest.mark.parametrize("gate_ask_verb", gate.GATE_ASK_VERBS)
 def test_control_a_gate_hook_is_no_gate(gate_ask_verb: str) -> None:
-    noun = gate.STOP_NOUNS[0] + gate.SPACE + gate.HOOK_NOUN
+    noun = picks.first(gate.STOP_NOUNS) + gate.SPACE + gate.HOOK_NOUN
     asked = around(gate_ask_verb + gate.SPACE + noun)
     assert gate.asks_to_run_a_gate(question_data(**{parking_lot_fields.QUESTION: asked})) is False
 
@@ -193,7 +196,8 @@ def test_must_find_a_repeat_whatever_its_case() -> None:
 
 
 def test_control_a_run_one_word_short_is_no_repeat() -> None:
-    run = words(gate.REPEAT_RUN_WORDS - 1)
+    *short, _ = words(gate.REPEAT_RUN_WORDS).split()
+    run = gate.SPACE.join(short)
     rows = [(question_id(), answered(**{parking_lot_fields.QUESTION: run}))]
     assert gate.answered_repeat(question_data(**{parking_lot_fields.QUESTION: run}), rows) is None
 
@@ -219,22 +223,22 @@ def test_control_no_answered_rows_is_no_repeat() -> None:
 
 def test_must_find_the_item_a_question_quotes() -> None:
     item = words(gate.MADE_WORK_WORDS + gate.MADE_WORK_WORDS)
-    asked = question_data(
-        **{parking_lot_fields.QUESTION: around(gate.SPACE.join(item.split()[1 : gate.MADE_WORK_WORDS + 1]))}
-    )
+    _, *after_first = item.split()
+    asked = question_data(**{parking_lot_fields.QUESTION: around(gate.SPACE.join(after_first[: gate.MADE_WORK_WORDS]))})
     assert gate.quoted_item(asked, [generated.text(), item]) == item
 
 
 def test_control_a_question_quoting_one_word_too_few_names_no_item() -> None:
     item = words(gate.MADE_WORK_WORDS + gate.MADE_WORK_WORDS)
-    asked = question_data(
-        **{parking_lot_fields.QUESTION: around(gate.SPACE.join(item.split()[1 : gate.MADE_WORK_WORDS]))}
-    )
+    _, *after_first = item.split()
+    *too_few, _ = after_first[: gate.MADE_WORK_WORDS]
+    asked = question_data(**{parking_lot_fields.QUESTION: around(gate.SPACE.join(too_few))})
     assert gate.quoted_item(asked, [item]) is None
 
 
 def test_must_find_a_short_item_quoted_whole() -> None:
-    item = words(gate.MADE_WORK_WORDS - 1)
+    *short, _ = words(gate.MADE_WORK_WORDS).split()
+    item = gate.SPACE.join(short)
     assert gate.quoted_item(question_data(**{parking_lot_fields.QUESTION: around(item)}), [item]) == item
 
 
@@ -310,7 +314,7 @@ def test_must_refuse_a_new_question_about_made_work_naming_the_item_cut() -> Non
     assert gate.new_question_problem(question_id(), data, None, [item]) == expected
 
 
-@pytest.mark.parametrize("member", gate.QUESTION_STATUSES[:-1])
+@pytest.mark.parametrize("member", NOT_WITHDRAWN)
 def test_must_refuse_a_status_other_than_withdrawn(member: str) -> None:
     status = member
     expected = gate.AGENT_STATUS.format(statuses=gate.LIST_JOIN.join(gate.QUESTION_STATUSES), status=status)

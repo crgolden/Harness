@@ -6,6 +6,7 @@ from harness.hooks import goal_pin, operator_words, stop_tokens, work_product_ch
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import claude_temp, env_names, gates_checkout, plain_words, text_lines, workspace_names
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 from tests.hooks.parked_bench import Bench, Record, feedback, user, words
 
@@ -50,7 +51,7 @@ class Workbench:
         if self.refusal is not None:
             raise self.refusal
         state = initial()
-        offset = 0
+        offset = text_lines.FILE_START
         for line in self.files.read_lines(path):
             raw = line.encode()
             if any(all(needle in raw for needle in group) for group in groups):
@@ -157,7 +158,7 @@ def phrase(*parts: str) -> str:
 
 
 def you_said() -> str:
-    return phrase(work_product_checks.YOU_FORMS[0], work_product_checks.CLAIM_VERBS[0])
+    return phrase(picks.first(work_product_checks.YOU_FORMS), picks.first(work_product_checks.CLAIM_VERBS))
 
 
 def claim_line(*quotes: str) -> str:
@@ -381,7 +382,8 @@ def test_must_cut_an_unquoted_claim_line_to_its_width() -> None:
 
 
 def test_control_a_quote_one_word_short_is_no_quote() -> None:
-    bench, line = Workbench(), claim_line(quoted(words(work_product_checks.REFUSAL_QUOTE_WORDS - 1)))
+    *short, _ = words(work_product_checks.REFUSAL_QUOTE_WORDS).split()
+    bench, line = Workbench(), claim_line(quoted(phrase(*short)))
     bench.said(human(generated.text()))
     assert bench.claim(line) == work_product_checks.UNQUOTED_CLAIM.format(line=line)
 
@@ -432,12 +434,12 @@ def test_control_a_reply_claiming_nothing_reads_no_operator_message() -> None:
 
 
 def test_must_read_a_contracted_you_and_a_claim_verb_as_a_claim() -> None:
-    line = phrase(work_product_checks.YOU_FORMS[1], work_product_checks.CLAIM_VERBS[-1])
+    line = phrase(picks.second(work_product_checks.YOU_FORMS), picks.last(work_product_checks.CLAIM_VERBS))
     assert work_product_checks.claim_lines(line) == [line]
 
 
 def test_must_read_you_have_and_a_claim_verb_as_a_claim() -> None:
-    line = phrase(work_product_checks.YOU_FORMS[-1], work_product_checks.CLAIM_VERBS[1])
+    line = phrase(picks.last(work_product_checks.YOU_FORMS), picks.second(work_product_checks.CLAIM_VERBS))
     assert work_product_checks.claim_lines(line) == [line]
 
 
@@ -447,28 +449,32 @@ def test_must_read_per_your_as_a_claim() -> None:
 
 
 def test_must_read_as_you_and_its_verb_as_a_claim() -> None:
-    line = phrase(work_product_checks.AS_YOU, work_product_checks.AS_YOU_VERBS[-1])
+    line = phrase(work_product_checks.AS_YOU, picks.last(work_product_checks.AS_YOU_VERBS))
     assert work_product_checks.claim_lines(line) == [line]
 
 
 def test_must_read_your_and_an_act_as_a_claim() -> None:
-    line = phrase(work_product_checks.YOUR, work_product_checks.YOUR_ACTS[0])
+    line = phrase(work_product_checks.YOUR, picks.first(work_product_checks.YOUR_ACTS))
     assert work_product_checks.claim_lines(line) == [line]
 
 
 def test_must_read_at_your_and_an_act_as_a_claim() -> None:
-    line = phrase(work_product_checks.AT_YOUR, work_product_checks.AT_YOUR_ACTS[-1])
+    line = phrase(work_product_checks.AT_YOUR, picks.last(work_product_checks.AT_YOUR_ACTS))
     assert work_product_checks.claim_lines(line) == [line]
 
 
 def test_must_read_your_message_and_its_verb_as_a_claim() -> None:
-    line = phrase(work_product_checks.YOUR, work_product_checks.YOUR_MESSAGES[0], work_product_checks.MESSAGE_VERBS[-1])
+    line = phrase(
+        work_product_checks.YOUR,
+        picks.first(work_product_checks.YOUR_MESSAGES),
+        picks.last(work_product_checks.MESSAGE_VERBS),
+    )
     assert work_product_checks.claim_lines(line) == [line]
 
 
 def test_must_read_your_rulings_and_a_link_as_a_claim() -> None:
-    ruling = work_product_checks.YOUR_RULINGS[-1] + work_product_checks.PLURAL
-    line = phrase(work_product_checks.YOUR, ruling, work_product_checks.RULING_LINKS[0])
+    ruling = picks.last(work_product_checks.YOUR_RULINGS) + work_product_checks.PLURAL
+    line = phrase(work_product_checks.YOUR, ruling, picks.first(work_product_checks.RULING_LINKS))
     assert work_product_checks.claim_lines(line) == [line]
 
 
@@ -478,7 +484,7 @@ def test_must_read_a_claim_in_capitals() -> None:
 
 
 def test_control_your_ruling_with_no_link_is_no_claim() -> None:
-    line = phrase(work_product_checks.YOUR, work_product_checks.YOUR_RULINGS[0], generated.lowercase_token())
+    line = phrase(work_product_checks.YOUR, picks.first(work_product_checks.YOUR_RULINGS), generated.lowercase_token())
     assert work_product_checks.claim_lines(line) == []
 
 
@@ -555,7 +561,8 @@ def test_must_refuse_a_refusal_quoting_nothing() -> None:
 
 
 def test_must_refuse_a_refusal_quoting_three_words_of_the_request() -> None:
-    request = words(work_product_checks.REFUSAL_QUOTE_WORDS - 1)
+    *short, _ = words(work_product_checks.REFUSAL_QUOTE_WORDS).split()
+    request = phrase(*short)
     bench, _newest = asked(request)
     assert bench.refusal_of(refusing(quoted(request))) == work_product_checks.QUOTES_NOTHING_IT_RESTS_ON
 

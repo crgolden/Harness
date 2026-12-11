@@ -5,8 +5,9 @@ from dataclasses import dataclass
 import pytest
 
 from harness.hooks import declaration, declaration_fields, parking_lot_fields
-from harness.shared import allowed_paths, claude_code_protocol, text_lines, workspace_names
+from harness.shared import allowed_paths, claude_code_protocol, exit_codes, text_lines, workspace_names
 from harness.testing import generated
+from tests import picks
 from tests.hooks.declaration_bench import (
     Bench,
     bench,
@@ -20,11 +21,11 @@ from tests.hooks.declaration_bench import (
 )
 
 
-def removal(removal_word: str = (sorted(declaration.REMOVAL_WORDS))[0]) -> str:
+def removal(removal_word: str = picks.first(sorted(declaration.REMOVAL_WORDS))) -> str:
     return removal_word
 
 
-def negation(negation_word: str = (sorted(declaration.NEGATION_WORDS))[0]) -> str:
+def negation(negation_word: str = picks.first(sorted(declaration.NEGATION_WORDS))) -> str:
     return negation_word
 
 
@@ -33,16 +34,17 @@ class Approved:
     item_id: str
     quote: str
     message_id: str
+    said_at: str
 
 
 def approved(place: Bench, *extra: str) -> Approved:
-    said = sentence()
-    message_id = place.says(said)
+    said, said_at = sentence(), place.later()
+    message_id = place.says(said, said_at)
     quote = quote_of(said)
     item_id = place.ok(
         declaration_fields.ADD, generated.repo_name(), generated.text(), declaration.APPROVAL, quote, *extra
     )
-    return Approved(item_id, quote, message_id)
+    return Approved(item_id, quote, message_id, said_at)
 
 
 def answered(place: Bench) -> tuple[str, str]:
@@ -57,7 +59,7 @@ def test_must_write_an_empty_declaration_on_declare() -> None:
     place = bench()
     code, text = place.run(declaration.DECLARE)
     assert (code, text, place.doc()) == (
-        0,
+        exit_codes.SUCCEEDED,
         declaration.COMMAND_LINE.format(declaration.DECLARE, place.path),
         declaration.empty(),
     )
@@ -79,7 +81,7 @@ def test_must_print_the_command_and_the_id_it_changed() -> None:
     place, repo, text = bench().declared(), generated.repo_name(), generated.text()
     code, printed = place.run(declaration_fields.ADD, repo, text)
     assert (code, printed) == (
-        0,
+        exit_codes.SUCCEEDED,
         declaration.COMMAND_LINE.format(declaration_fields.ADD, declaration.new_id(declaration.empty(), repo, text)),
     )
 
@@ -117,7 +119,7 @@ def test_must_bind_an_approval_to_the_operator_message_it_quotes() -> None:
     assert place.item(added.item_id)[declaration_fields.APPROVAL] == {
         declaration_fields.WORDS: added.quote,
         declaration.MESSAGEID: added.message_id,
-        declaration_fields.EVENT_AT: place.later(),
+        declaration_fields.EVENT_AT: added.said_at,
     }
 
 
@@ -173,7 +175,7 @@ def test_control_a_drop_quotes_the_operator_without_a_directive_check() -> None:
     place.says(said)
     place.refusal = generated.text()
     assert place.run(declaration_fields.DROP, item_id, declaration.APPROVAL, quote_of(said)) == (
-        0,
+        exit_codes.SUCCEEDED,
         declaration.COMMAND_LINE.format(declaration_fields.DROP, item_id),
     )
 
@@ -258,7 +260,7 @@ def test_must_refuse_an_approved_by_no_answer_was_read_for() -> None:
 def test_must_refuse_an_approved_by_whose_answer_declines() -> None:
     place = bench().declared()
     asked, _ = answered(place)
-    answer = place.answers[0][parking_lot_fields.ANSWER]
+    answer = picks.first(place.answers)[parking_lot_fields.ANSWER]
     place.refused.add(answer)
     code, text = place.run(
         declaration_fields.ADD, generated.repo_name(), generated.text(), declaration.APPROVED_BY, asked
@@ -343,14 +345,14 @@ def test_must_judge_a_files_change_by_the_item_s_own_repo() -> None:
     place, repo, listed = bench().declared(), generated.repo_name(), repo_file()
     item_id = place.added(repo, generated.text())
     place.ok(declaration.FILES, item_id, declaration.FILE, listed)
-    assert place.shapes[-1] == (repo, [listed], set())
+    assert picks.last(place.shapes) == (repo, [listed], set())
 
 
 def test_control_a_files_change_that_only_drops_asks_no_shape() -> None:
     place, listed = bench().declared(), repo_file()
     item_id = place.added(generated.repo_name(), generated.text(), declaration.FILE, listed)
     place.ok(declaration.FILES, item_id, declaration.DROP_FILE, listed)
-    assert len(place.shapes) == 1
+    assert place.shapes == [picks.first(place.shapes)]
 
 
 def test_control_an_ask_asks_no_shape() -> None:
@@ -545,14 +547,15 @@ def test_must_append_one_event_per_change() -> None:
 def test_must_record_the_changed_id_on_its_event() -> None:
     place = bench().declared()
     item_id = place.added(generated.repo_name(), generated.text())
-    assert declaration.events(place.path, place.store)[-1][declaration_fields.ID] == item_id
+    assert picks.last(declaration.events(place.path, place.store))[declaration_fields.ID] == item_id
 
 
 def test_control_a_refused_change_appends_no_event() -> None:
     place = bench().declared()
     place.says(generated.text())
     place.run(declaration_fields.ADD, generated.repo_name(), generated.text())
-    assert len(declaration.events(place.path, place.store)) == 1
+    events = declaration.events(place.path, place.store)
+    assert events == [picks.first(events)]
 
 
 def test_must_archive_a_done_item_once_its_repo_has_landed_and_record_it_on_the_event() -> None:
@@ -562,7 +565,7 @@ def test_must_archive_a_done_item_once_its_repo_has_landed_and_record_it_on_the_
     place.ok(declaration.DONE_COMMAND, item_id)
     archive = declaration.load(place.path + declaration.ARCHIVE_SUFFIX, place.store)
     assert archive is not None
-    event = declaration.events(place.path, place.store)[-1]
+    event = picks.last(declaration.events(place.path, place.store))
     assert (
         item_id in place.doc()[declaration_fields.ITEMS],
         list(archive[declaration_fields.ITEMS]),
@@ -577,20 +580,20 @@ def test_must_archive_a_done_item_once_its_repo_has_landed_and_record_it_on_the_
 def test_control_a_change_archiving_nothing_records_no_archive_on_its_event() -> None:
     place = bench().declared()
     place.added(generated.repo_name(), generated.text())
-    assert declaration.ARCHIVED not in declaration.events(place.path, place.store)[-1]
+    assert declaration.ARCHIVED not in picks.last(declaration.events(place.path, place.store))
 
 
 def test_must_show_the_declaration_as_json() -> None:
     place = bench().declared()
     place.added(generated.repo_name(), generated.text())
     code, text = place.run(declaration.SHOW)
-    assert (code, json.loads(text)) == (0, place.doc())
+    assert (code, json.loads(text)) == (exit_codes.SUCCEEDED, place.doc())
 
 
 def test_must_list_the_open_items() -> None:
     place = bench().declared()
     place.added(generated.repo_name(), generated.text())
-    assert place.run(declaration.OPEN) == (0, declaration.open_items(place.doc()))
+    assert place.run(declaration.OPEN) == (exit_codes.SUCCEEDED, declaration.open_items(place.doc()))
 
 
 def text_file(place: Bench, text: str) -> str:
@@ -670,7 +673,8 @@ def session_bench() -> tuple[Bench, str]:
 
 def test_must_find_the_session_s_own_declaration_when_no_path_is_given() -> None:
     place, _ = session_bench()
-    assert place.bare(declaration.DECLARE) == (0, declaration.COMMAND_LINE.format(declaration.DECLARE, place.path))
+    declared = declaration.COMMAND_LINE.format(declaration.DECLARE, place.path)
+    assert place.bare(declaration.DECLARE) == (exit_codes.SUCCEEDED, declared)
 
 
 def test_must_bind_an_approval_through_the_session_s_own_transcript() -> None:
@@ -680,7 +684,8 @@ def test_must_bind_an_approval_through_the_session_s_own_transcript() -> None:
     place.says(said)
     place.consulted.clear()
     place.bare(declaration_fields.ADD, generated.repo_name(), generated.text(), declaration.APPROVAL, quote_of(said))
-    assert (place.consulted, len(place.doc()[declaration_fields.ITEMS])) == ([transcript], 1)
+    items = place.doc()[declaration_fields.ITEMS]
+    assert (place.consulted, [*items]) == ([transcript], [picks.first(items)])
 
 
 def test_must_refuse_an_approval_with_no_transcript_as_that_never_as_missing_words() -> None:

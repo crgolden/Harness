@@ -121,11 +121,11 @@ def held_file(directory: str) -> str:
 
 @contextlib.contextmanager
 def held_open(path: str) -> Iterator[None]:
-    handle = _winapi.CreateFile(path, _winapi.GENERIC_READ, file_io.SHARE_EVERY_ACCESS, 0, _winapi.OPEN_EXISTING, 0, 0)
+    descriptor = file_io.delete_sharing_reader(path, os.O_RDONLY)
     try:
         yield
     finally:
-        _winapi.CloseHandle(handle)
+        os.close(descriptor)
 
 
 def folder_left_after_unlinking_past_a_handle(files: UnlinkFiles, path: str) -> bool:
@@ -232,11 +232,11 @@ def test_file_io_reads_an_unheld_files_first_byte() -> None:
 @contextlib.contextmanager
 def byte_range_held(path: str) -> Iterator[None]:
     with open(path, file_io.READ_BYTES) as handle:
-        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, file_io.FIRST_BYTE_LENGTH)
         try:
             yield
         finally:
-            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, file_io.FIRST_BYTE_LENGTH)
 
 
 def test_file_io_refuses_the_read_of_a_byte_another_handle_holds() -> None:

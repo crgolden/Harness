@@ -1,6 +1,7 @@
 import json
 import os
 import time
+from collections.abc import Callable
 from typing import NamedTuple
 
 import pytest
@@ -8,6 +9,7 @@ import pytest
 from harness.shared import text_lines, verdict_ledger, workspace_names
 from harness.skills.repos_audit import findings_ledger
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 from tests.words import drive, word
 
@@ -40,8 +42,8 @@ class Case:
         text = json.dumps({findings_ledger.CONTENT_KEY: hashes})
         self.files.write_text(os.path.join(self.folder, findings_ledger.INVENTORY_JSON), prefix + text)
 
-    def add(self, verdict: str, evidence: str, index: int = 0) -> None:
-        self.ledger.add(self.folder, self.ids[index], verdict, evidence)
+    def add(self, verdict: str, evidence: str, which: Callable[[list[str]], str] = picks.first) -> None:
+        self.ledger.add(self.folder, which(self.ids), verdict, evidence)
 
 
 class Latest(NamedTuple):
@@ -51,7 +53,7 @@ class Latest(NamedTuple):
 
 
 def latest_of(case: Case) -> Latest:
-    return Latest(*case.ledger.latest(case.folder)[case.ids[0]])
+    return Latest(*case.ledger.latest(case.folder)[picks.first(case.ids)])
 
 
 def test_must_refuse_free_text_as_confirmed_evidence() -> None:
@@ -94,7 +96,7 @@ def test_control_must_accept_a_public_docs_own_file_line_as_proof() -> None:
 def test_must_record_the_content_hash_a_verdict_was_given_on() -> None:
     case = Case()
     digest = generated.hex_token()
-    case.content({case.ids[0]: digest})
+    case.content({picks.first(case.ids): digest})
     case.add(findings_ledger.CONFIRMED, file_cite())
     recorded = latest_of(case).recorded
     assert recorded == digest
@@ -116,41 +118,41 @@ def test_must_read_no_content_from_an_unparsable_inventory() -> None:
 def test_must_block_fixed_on_a_finding_the_inventory_still_reports() -> None:
     case = Case()
     case.add(findings_ledger.CONFIRMED, file_cite())
-    case.add(findings_ledger.FIXED, file_cite(), 1)
+    case.add(findings_ledger.FIXED, file_cite(), picks.second)
     problems = findings_ledger.stale_verdicts(case.folder, case.ledger.latest(case.folder), case.files)
-    assert problems == [findings_ledger.STILL_REPORTED.format(finding_id=case.ids[1])]
+    assert problems == [findings_ledger.STILL_REPORTED.format(finding_id=picks.second(case.ids))]
 
 
 def test_must_keep_a_findings_own_verdict_across_a_re_inventory() -> None:
     case = Case()
     case.add(findings_ledger.CONFIRMED, file_cite())
-    case.add(findings_ledger.FIXED, file_cite(), 1)
-    case.inventory([case.ids[0]])
-    assert case.ledger.check(case.folder)[-1] == verdict_ledger.COMPLETE_LINE
+    case.add(findings_ledger.FIXED, file_cite(), picks.second)
+    case.inventory([picks.first(case.ids)])
+    assert picks.last(case.ledger.check(case.folder)) == verdict_ledger.COMPLETE_LINE
 
 
 def test_control_must_complete_a_false_positive_on_unchanged_content() -> None:
     case = Case(single=True)
-    case.content({case.ids[0]: generated.hex_token()})
+    case.content({picks.first(case.ids): generated.hex_token()})
     case.add(findings_ledger.FALSE_POSITIVE, file_cite())
-    assert case.ledger.check(case.folder)[-1] == verdict_ledger.COMPLETE_LINE
+    assert picks.last(case.ledger.check(case.folder)) == verdict_ledger.COMPLETE_LINE
 
 
 def test_must_block_a_false_positive_whose_content_changed_since() -> None:
     case = Case(single=True)
-    case.content({case.ids[0]: generated.hex_token()})
+    case.content({picks.first(case.ids): generated.hex_token()})
     case.add(findings_ledger.FALSE_POSITIVE, file_cite())
-    case.content({case.ids[0]: generated.hex_token()})
+    case.content({picks.first(case.ids): generated.hex_token()})
     with pytest.raises(verdict_ledger.Refused) as refusal:
         case.ledger.check(case.folder)
-    problem = findings_ledger.CONTENT_CHANGED.format(finding_id=case.ids[0])
+    problem = findings_ledger.CONTENT_CHANGED.format(finding_id=picks.first(case.ids))
     assert verdict_ledger.BLOCK.format(problem=problem) in refusal.value.lines
 
 
 def test_control_must_complete_a_false_positive_judged_with_no_content_on_none_since() -> None:
     case = Case(single=True)
     case.add(findings_ledger.FALSE_POSITIVE, file_cite())
-    assert case.ledger.check(case.folder)[-1] == verdict_ledger.COMPLETE_LINE
+    assert picks.last(case.ledger.check(case.folder)) == verdict_ledger.COMPLETE_LINE
 
 
 def test_must_refuse_a_folder_with_no_findings() -> None:

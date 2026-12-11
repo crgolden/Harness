@@ -343,9 +343,17 @@ what belongs here is the wiring, the state model and the gaps.
   the same cache: each of its `collect()` calls names the cache under the temp root it was handed.
 - **Only an edit to the walk itself rescans.** A saved scan names its producer, the digest of `transcript_scan.py`
   that `process_scans()` computes, never the hook's: keyed to the whole hook, every edit to it would re-walk every
-  session's whole transcript on its next gate or probe, which costs minutes on a long session. A scan keeps a
-  result only for a call it tracks, and `collect()` writes each scan once per call, so its cache grows with the
-  session's launches, not its calls. The files are read through the `Scans` handed in, and
+  session's whole transcript on its next gate or probe, which costs minutes on a long session.
+- **A scan stays the size of what is still worth judging, never the size of the session.** Every hook call loads
+  and saves the whole scan, so a scan holding every shell call would grow with the session and make each call cost
+  more than the last. `collect()` drops a finished call that `classify` (the `Cadence`'s `history_judge`) judges no gate
+  launch, with its result and every classifier's verdict on it; a call still running and every gate launch stay.
+  The scan records the judge it pruned under (`PRUNED_UNDER`), and a scan pruned under another judge's digest (the
+  classifier's code changed) is walked again from the start once, so a new judge sees every call. Edits keep each
+  file's newest edit only, which is all a reader asks: whether a file was edited at all, or after a launch. A task
+  id the scan saw finish or stop is still kept for every background task.
+  `integration/hooks/test_hook_work_growth.py` holds every hook to this as the session doubles; the rows are in
+  `tests/hooks/test_cadence_collect.py`. The files are read through the `Scans` handed in, and
   `tests/hooks/test_transcript_scan_cache.py` holds the producer, the resume and both bounds on `FakeFiles`;
   `test_transcript_scan_records.py` holds what one line adds to a scan and `test_transcript_scan_commands.py` which
   shell commands edit and which name a plain build.
@@ -573,7 +581,7 @@ what belongs here is the wiring, the state model and the gaps.
   naming the package; in PowerShell a dot-source (`. $p`, `.(Join-Path ...)`) or `Import-Module` from the gate
   library's folder, read from `GATE_LIBRARY` at call time (with it unset, no load is judged). The path helpers
   (`claude_temp`, `session_home`) name folders and run nothing. A test outside the gate goes around the gate slot,
-  the worker budget and the gate record; the refusal names the remedy, one test run by
+  the worker budget and the gate record; the refusal names the remedy, one test definition, every row of it, run by
   `gate.ps1 -Only '<file>::<test>'`.
   Committed harnesses and tools are reviewed code and pass.
 - **git a script runs on another machine is ordinary work.** No rule judges it.
@@ -624,6 +632,24 @@ in the denial. Access denied on the lock reads as held. The unit rows hold the l
 **Every read the hooks make shares delete.** Gates replaces a gate record through `File.Replace`, which fails
 while any reader holds the file without delete sharing, so `file_io` opens every read with read, write and delete
 sharing on Windows (`delete_sharing_reader`).
+
+**A full gate launch owes ruff over the session's Python first.** When the checkout's `gate.steps.psd1` runs
+`python -m ruff` (`manifest_runs_ruff`), the launch is denied (`ruff_refusal`) while a dirty `.py` file this session
+edited has not had both a `ruff format` and an import-only `ruff check --fix --select I,F401` name it, or a folder
+above it, after its newest Edit or Write: the gate's ruff steps would fail its fast tier on what the two edits fix.
+Edit times come from `session_file_edit_times`; ruff runs from `transcript_scan.ruff_run_kind` over each landed shell
+call (`ruff_run`); a run naming no absolute path covers nothing.
+
+**Two red gates in a row hold the next launch until the change is read.** At each launch the checkout's gate record,
+when it is this session's and `PASSED` or `FAILED`, is appended once to
+`<state root>\gate-verdicts\<session>.jsonl` (`observed_reds`), since a record keeps only its newest run. After
+`REDS_BEFORE_BRAKE` `FAILED` records in a row, the launch is denied (`brake_refusal`) until, after the newest red
+completed, every changed tracked file was shown by a `git -C <checkout> diff` whose result was not saved to a file
+(`diff_reads`; a summary option shows no change, and paths after `--` narrow what a diff covers) and every untracked
+file was opened with `Read` (`unread_changes`). The log holds only records a launch saw, and a run killed before
+its verdict leaves no record to count.
+
+The rows for both are `tests/hooks/test_cadence_readiness.py`.
 
 **`live_peer_gate` answers "should I hold off launching", not "is a gate running".** A foreground call whose own
 PreToolUse hooks are still being evaluated and one that is executing are the same transcript record, a `tool_use`

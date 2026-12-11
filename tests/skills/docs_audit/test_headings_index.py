@@ -60,7 +60,7 @@ def test_run_lists_only_the_headings_the_grep_matches_then_their_count() -> None
     row = headings_index.ROW.format(rel=name, level="#", text=wanted)
     assert headings_index.run([docs, headings_index.GREP, wanted.upper()], files) == [
         row,
-        headings_index.COUNT.format(count=1),
+        headings_index.COUNT.format(count=len([row])),
     ]
 
 

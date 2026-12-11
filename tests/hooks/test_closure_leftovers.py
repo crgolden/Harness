@@ -3,8 +3,9 @@ from datetime import UTC, datetime
 
 from harness.hooks import declaration_fields
 from harness.hooks import work_product_closure as closure
-from harness.shared import messages, safe_names, session_home, text_lines, workspace_names
+from harness.shared import exit_codes, messages, safe_names, session_home, text_lines, workspace_names
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 from tests.hooks.closure_bench import (
     Bench,
@@ -69,7 +70,9 @@ class LeftoverWorld:
         return child
 
     def dirty(self, child: str) -> None:
-        self.bench.git.routes.update(status_routes(child, (0, status_output(generated.lowercase_token()))))
+        self.bench.git.routes.update(
+            status_routes(child, (exit_codes.SUCCEEDED, status_output(generated.lowercase_token())))
+        )
 
     def problem(self, finishing: bool = False) -> str | None:
         return self.problem_of(self.session, finishing)
@@ -187,26 +190,27 @@ def audited_with(audit: FakeAudits, data: closure.Record) -> tuple[str | None, s
 def test_must_name_the_messages_the_audit_holds_no_verdict_for() -> None:
     messages = [generated.session_id(), generated.session_id()]
     shown = closure.LIST_SEPARATOR.join(
-        (messages[0][: safe_names.SHORT_ID_LENGTH], messages[1][: safe_names.SHORT_ID_LENGTH])
+        (picks.first(messages)[: safe_names.SHORT_ID_LENGTH], picks.second(messages)[: safe_names.SHORT_ID_LENGTH])
     )
     expected = closure.UNRECORDED_REASON.format(count=len(messages), ids=shown)
-    assert audited(FakeAudits(unrecorded_ids=messages))[0] == expected
+    assert picks.first(audited(FakeAudits(unrecorded_ids=messages))) == expected
 
 
 def test_must_name_an_open_verdict_no_item_names() -> None:
     message, status = generated.session_id(), generated.lowercase_token()
     row = closure.AUDIT_ROW.format(id=message[: safe_names.SHORT_ID_LENGTH], status=status)
-    found, path = audited(FakeAudits(rows=[(message, status)]))
-    assert found == closure.AUDITED_REASON.format(count=1, rows=row, path=path)
+    rows = [(message, status)]
+    found, path = audited(FakeAudits(rows=rows))
+    assert found == closure.AUDITED_REASON.format(count=len(rows), rows=row, path=path)
 
 
 def test_must_name_a_page_older_than_the_newest_verdict() -> None:
     stale = datetime.fromtimestamp(generated.number(), UTC)
-    assert audited(FakeAudits(stale_at=stale))[0] == closure.STALE_PAGE_REASON.format(at=stale.isoformat())
+    assert picks.first(audited(FakeAudits(stale_at=stale))) == closure.STALE_PAGE_REASON.format(at=stale.isoformat())
 
 
 def test_control_an_audit_with_nothing_open_holds_nothing() -> None:
-    assert audited(FakeAudits())[0] is None
+    assert picks.first(audited(FakeAudits())) is None
 
 
 def test_must_ask_the_audit_nothing_while_an_item_is_edited() -> None:
@@ -216,4 +220,4 @@ def test_must_ask_the_audit_nothing_while_an_item_is_edited() -> None:
             generated.repo_name(): [{declaration_fields.ITEM: generated.text(), declaration_fields.DONE: False}]
         }
     }
-    assert (audited_with(audit, data)[0], audit.asked) == (None, [])
+    assert (picks.first(audited_with(audit, data)), audit.asked) == (None, [])

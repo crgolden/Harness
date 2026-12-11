@@ -6,7 +6,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from harness.shared import claude_code_protocol, env_names, messages, text_lines
+from harness.shared import claude_code_protocol, env_names, exit_codes, git_args, messages, text_lines
 
 OPERATOR_ACTION = messages.Fixed("session_start.OPERATOR_ACTION", "OPERATOR ACTION:")
 START_AT = "at"
@@ -509,7 +509,6 @@ class SyncGit(Protocol):
     def remove_folder(self, path: str) -> None: ...
 
 
-STATUS_PATH_START = 3
 PATH_QUOTE = '"'
 HEAD = "HEAD"
 QUOTE_PATH_OFF = ("-c", "core.quotePath=false")
@@ -533,16 +532,18 @@ ORIGIN_BRANCH = "origin/{branch}"
 
 
 def dirty_paths(git: SyncGit) -> list[str]:
-    named = (line[STATUS_PATH_START:].strip().strip(PATH_QUOTE) for line in git.run(*STATUS).output.splitlines())
+    named = (
+        line[git_args.STATUS_PATH_START :].strip().strip(PATH_QUOTE) for line in git.run(*STATUS).output.splitlines()
+    )
     return [path for path in named if path]
 
 
 def origin_default(git: SyncGit) -> tuple[str | None, str | None, messages.Text | None]:
     remote = git.remote(*LS_REMOTE_HEAD)
     found = ORIGIN_DEFAULT.search(remote.output)
-    if remote.code == 0 and found:
+    if remote.code == exit_codes.SUCCEEDED and found:
         return found.group(1), None, None
-    if remote.code == 0:
+    if remote.code == exit_codes.SUCCEEDED:
         return None, EMPTY_ORIGIN, messages.text(NO_ORIGIN_DEFAULT)
     return None, FETCH_FAILED, messages.text(LS_REMOTE_FAILED, code=remote.code, output=remote.output)
 
@@ -571,12 +572,12 @@ def advance(git: SyncGit, result: SyncResult, target: str, behind: int) -> None:
     if refused is not None:
         result.detail = messages.text(BEHIND_DIFFERS, behind=behind, target=target, refused=refused)
         return
-    if paths and git.run(*ADD, *paths).code != 0:
+    if paths and git.run(*ADD, *paths).code != exit_codes.SUCCEEDED:
         result.detail = messages.text(BEHIND_ADD_FAILED, behind=behind, target=target)
         return
     git.run(*REFRESH_INDEX)
     reset = git.run(*RESET_KEEP, target)
-    if reset.code != 0:
+    if reset.code != exit_codes.SUCCEEDED:
         if paths:
             git.run(*UNSTAGE, *paths)
         result.detail = messages.text(BEHIND_RESET_FAILED, behind=behind, target=target, code=reset.code)
@@ -595,7 +596,7 @@ def uncommitted_note(modified: Sequence[str]) -> messages.Text | None:
 def sync(git: SyncGit, gate_holder: str | None) -> SyncResult:
     result = SyncResult()
     readable = git.remote(*INSIDE_WORK_TREE)
-    if readable.code != 0:
+    if readable.code != exit_codes.SUCCEEDED:
         result.state = UNREADABLE
         result.detail = messages.text(REV_PARSE_FAILED, code=readable.code, output=readable.output)
         return result
@@ -606,7 +607,7 @@ def sync(git: SyncGit, gate_holder: str | None) -> SyncResult:
         return result
     result.default = default
     fetched = git.remote(*FETCH, default)
-    if fetched.code != 0:
+    if fetched.code != exit_codes.SUCCEEDED:
         result.state = FETCH_FAILED
         result.detail = messages.text(FETCH_FAILED_DETAIL, branch=default, code=fetched.code, output=fetched.output)
         return result

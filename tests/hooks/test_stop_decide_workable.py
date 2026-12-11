@@ -9,6 +9,7 @@ from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import plain_words
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, bound, dropped, fake_adapters
 from tests.hooks.stop_bench import written
 from tests.words import SPACE, folder, phrase, word
@@ -44,7 +45,7 @@ class Out:
 
 def refused() -> tuple[str, str]:
     reason = stop_tokens.STOP_HOOK_MARK + SPACE + phrase(generated.count()) + plain_words.FULL_STOP
-    return gate.block_signal(gate.DONE_OPEN_TAG, 1), reason
+    return gate.block_signal(gate.DONE_OPEN_TAG, gate.ONE_REFUSAL), reason
 
 
 def context(out: dict[str, Any]) -> str:
@@ -85,7 +86,7 @@ def test_must_settle_a_repeated_list_under_its_own_signal() -> None:
 def test_control_a_working_call_between_two_stops_is_no_repeat() -> None:
     bench = Out([word()])
     bench.judged(refused())
-    bench.count += 1
+    bench.count += generated.count()
     assert protocol.HOOK_SPECIFIC_OUTPUT in bench.judged(refused())
 
 
@@ -190,7 +191,7 @@ def test_must_write_the_held_facts_row_once_under_the_settled_signal() -> None:
     store = facts_store(files, deferred)
     gate.stop_facts_row(root, generated.session_id(), signal, {}, None, adapters=fake_adapters(files), refused=store)
     rows = files.read_text(os.path.join(root, gate.FACTS_LOG)).splitlines()
-    assert (len(rows), signal in rows[0], deferred) == (1, True, {})
+    assert (rows, signal in picks.first(rows), deferred) == ([picks.first(rows)], True, {})
 
 
 def test_must_hand_the_live_store_the_shared_deferred_facts() -> None:

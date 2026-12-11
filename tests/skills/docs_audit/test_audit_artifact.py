@@ -5,13 +5,12 @@ from typing import Any
 
 import pytest
 
-from harness.shared import allowed_paths, page_markup, text_lines, workspace_names
+from harness.shared import allowed_paths, exit_codes, page_markup, text_lines, workspace_names
 from harness.skills.docs_audit import audit_artifact as aa
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, exactly
-from tests.words import drive, word
-
-SHORT_WORD = aa.SHORTEST_WORD - 1
+from tests.words import drive, other_drive, word
 
 
 def doc_name() -> str:
@@ -70,12 +69,17 @@ def row(rel: str, state: str = aa.DONE, **extra: Any) -> dict[str, Any]:
     return {aa.PATH_KEY: rel, aa.BYTES_KEY: generated.number(), aa.STATE_KEY: state, **extra}
 
 
+def first_tally(gathered: tuple[dict[str, Any], list[dict[str, Any]]]) -> dict[str, Any]:
+    _, tallies = gathered
+    return picks.first(tallies)
+
+
 def one_file(claims: list[str], verdicts: list[str]) -> dict[str, Any]:
     run = Run()
     rel = doc_name()
     run.manifest(row(rel))
     run.ledger(rel, claims, verdicts)
-    return run.gather()[1][0]
+    return first_tally(run.gather())
 
 
 def test_must_tally_each_claim_by_its_latest_verdict() -> None:
@@ -88,7 +92,11 @@ def test_must_tally_each_claim_by_its_latest_verdict() -> None:
             verdict_line(second, aa.UNRESOLVED, generated.text()),
         ],
     )
-    expected = dict.fromkeys(aa.VERDICTS, 0) | {aa.VERIFIED: 1, aa.UNRESOLVED: 1, aa.OPEN: 1}
+    expected = dict.fromkeys(aa.VERDICTS, aa.NO_TALLY) | {
+        aa.VERIFIED: len([first]),
+        aa.UNRESOLVED: len([second]),
+        aa.OPEN: len([third]),
+    }
     assert tally[aa.COUNTS_KEY] == expected
 
 
@@ -114,10 +122,10 @@ def test_must_list_an_unresolved_claim_with_its_settling_probe() -> None:
 
 
 def test_must_tally_each_detector_class_a_claim_carries() -> None:
-    known, other = aa.CLASSES[0], aa.CLASSES[-1]
+    known, other = picks.first(aa.CLASSES), picks.last(aa.CLASSES)
     mech = aa.MECH_SEPARATOR.join([f"{known}{aa.NAME_SEPARATOR}{word()}", other, word()])
     tally = one_file([claim_line(claim_id(), mech, generated.text())], [])
-    assert tally[aa.CLASSES_KEY] == dict.fromkeys(aa.CLASSES, 0) | {known: 1, other: 1}
+    assert tally[aa.CLASSES_KEY] == dict.fromkeys(aa.CLASSES, aa.NO_TALLY) | {known: len([known]), other: len([other])}
 
 
 def test_must_count_evidence_kinds_of_verified_claims_only() -> None:
@@ -126,13 +134,17 @@ def test_must_count_evidence_kinds_of_verified_claims_only() -> None:
         [claim_line(cid, word(), generated.text()) for cid in (verified, unresolved)],
         [verdict_line(verified, aa.VERIFIED, doc_pointer()), verdict_line(unresolved, aa.UNRESOLVED, code_cite())],
     )
-    assert tally[aa.KINDS_KEY] == dict.fromkeys(aa.EVIDENCE_KINDS, 0) | {aa.DOC: 1}
+    assert tally[aa.KINDS_KEY] == dict.fromkeys(aa.EVIDENCE_KINDS, aa.NO_TALLY) | {aa.DOC: len([verified])}
 
 
 def test_must_keep_content_words_and_drop_stop_and_short_words() -> None:
-    content, stop, short = word(), sorted(aa.STOP)[0], generated.lowercase_token(SHORT_WORD)
+    content, stop, short = (
+        word(),
+        picks.first(sorted(aa.STOP)),
+        generated.lowercase_token(generated.positive_below(aa.SHORTEST_WORD)),
+    )
     tally = one_file([claim_line(claim_id(), word(), f"{stop} {short} {content.upper()}")], [])
-    assert tally[aa.WORDS_KEY] == {content: 1}
+    assert tally[aa.WORDS_KEY] == {content: len([content])}
 
 
 def test_must_size_an_also_row_through_its_absolute_path() -> None:
@@ -141,7 +153,7 @@ def test_must_size_an_also_row_through_its_absolute_path() -> None:
     body = generated.text()
     run.files.write_text(outside, body)
     run.manifest(row(rel, **{aa.ABS_KEY: outside}))
-    assert run.gather()[1][0][aa.AFTER_KEY] == len(body.encode())
+    assert first_tally(run.gather())[aa.AFTER_KEY] == len(body.encode())
 
 
 def test_must_size_a_listed_doc_under_the_docs_root() -> None:
@@ -149,21 +161,21 @@ def test_must_size_a_listed_doc_under_the_docs_root() -> None:
     rel, body = f"{word()}{aa.SLASH}{doc_name()}", generated.text()
     run.files.write_text(os.path.join(run.docs, rel.replace(aa.SLASH, os.sep)), body)
     run.manifest(row(rel))
-    assert run.gather()[1][0][aa.AFTER_KEY] == len(body.encode())
+    assert first_tally(run.gather())[aa.AFTER_KEY] == len(body.encode())
 
 
 def test_must_never_size_a_live_doc_outside_every_allowed_folder() -> None:
     run = Run()
-    outside = os.path.join(drive(), doc_name())
+    outside = os.path.join(other_drive(run.drive), doc_name())
     run.files.write_text(outside, generated.text())
     run.manifest(row(doc_name(), **{aa.ABS_KEY: outside}))
-    assert run.gather()[1][0][aa.AFTER_KEY] is None
+    assert first_tally(run.gather())[aa.AFTER_KEY] is None
 
 
 def test_control_a_missing_live_doc_has_no_size() -> None:
     run = Run()
     run.manifest(row(doc_name()))
-    assert run.gather()[1][0][aa.AFTER_KEY] is None
+    assert first_tally(run.gather())[aa.AFTER_KEY] is None
 
 
 def test_must_take_the_size_before_from_the_snapshot_archive() -> None:
@@ -171,14 +183,14 @@ def test_must_take_the_size_before_from_the_snapshot_archive() -> None:
     rel, size = doc_name(), generated.number()
     run.files.zips[os.path.join(run.run, generated.file_name(aa.ARCHIVE))] = [(rel, bytes(size))]
     run.manifest(row(rel))
-    assert run.gather()[1][0][aa.BEFORE_KEY] == size
+    assert first_tally(run.gather())[aa.BEFORE_KEY] == size
 
 
 def test_control_a_doc_no_archive_holds_keeps_its_manifest_size() -> None:
     run = Run()
     listed = row(doc_name())
     run.manifest(listed)
-    assert run.gather()[1][0][aa.BEFORE_KEY] == listed[aa.BYTES_KEY]
+    assert first_tally(run.gather())[aa.BEFORE_KEY] == listed[aa.BYTES_KEY]
 
 
 def test_must_read_the_first_archive_by_name_for_an_entry_two_archives_hold() -> None:
@@ -211,7 +223,9 @@ def test_control_a_slashed_manifest_path_stays_one_ledger_inside_the_run() -> No
 
 def test_must_drop_a_claims_row_with_too_few_columns() -> None:
     run = Run()
-    folder = run.ledger(doc_name(), [aa.TAB.join(word() for _ in range(aa.CLAIM_COLUMNS - 1))], [])
+    folder = run.ledger(
+        doc_name(), [aa.TAB.join(word() for _ in range(generated.positive_below(aa.CLAIM_COLUMNS)))], []
+    )
     assert aa.read_claims(folder, run.files) == []
 
 
@@ -223,7 +237,9 @@ def test_control_a_full_claims_row_is_read() -> None:
 
 def test_must_drop_a_verdicts_row_with_too_few_columns() -> None:
     run = Run()
-    folder = run.ledger(doc_name(), [], [aa.TAB.join(word() for _ in range(aa.VERDICT_COLUMNS - 1))])
+    folder = run.ledger(
+        doc_name(), [], [aa.TAB.join(word() for _ in range(generated.positive_below(aa.VERDICT_COLUMNS)))]
+    )
     assert aa.read_verdicts(folder, run.files) == ({}, {})
 
 
@@ -269,9 +285,9 @@ def test_control_a_mechanism_outside_the_classes_is_not_counted() -> None:
 
 
 def test_must_count_a_known_mechanism_each_time_it_appears() -> None:
-    name = aa.CLASSES[0]
+    name = picks.first(aa.CLASSES)
     named = (f"{name}{aa.NAME_SEPARATOR}{word()}", name)
-    mech = aa.MECH_SEPARATOR.join([named[0], generated.blank(), named[-1]])
+    mech = aa.MECH_SEPARATOR.join([picks.first(named), generated.blank(), picks.last(named)])
     assert aa.classes_of(mech) == {name: len(named)}
 
 
@@ -279,7 +295,11 @@ def test_must_place_every_word_of_a_small_corpus_inside_the_canvas() -> None:
     words = generated.count()
     corpus = [(word(), words - index) for index in range(words)]
     cloud = list(aa.spiral_layout(corpus, aa.CLOUD_WIDTH, aa.CLOUD_HEIGHT))
-    inside = all(0 <= x <= aa.CLOUD_WIDTH and 0 <= y <= aa.CLOUD_HEIGHT for _, _, x, y, _ in cloud)
+    inside = all(
+        aa.CANVAS_MARGIN <= x <= aa.CLOUD_WIDTH - aa.CANVAS_MARGIN
+        and aa.CANVAS_MARGIN <= y <= aa.CLOUD_HEIGHT - aa.CANVAS_MARGIN
+        for _, _, x, y, _ in cloud
+    )
     assert ([placed for placed, *_ in cloud], inside) == ([name for name, _ in corpus], True)
 
 
@@ -293,7 +313,7 @@ def test_must_say_so_when_no_claim_holds_a_word() -> None:
 
 
 def test_must_draw_an_open_bar_for_a_row_with_no_total() -> None:
-    bar = aa.stacked_row(word(), {}, 0, [aa.CODE], word())
+    bar = aa.stacked_row(word(), {}, aa.NO_TALLY, [aa.CODE], word())
     found = (aa.SEGMENT_CLASS.format(kind=aa.OPEN_SEGMENT) in bar, aa.SEGMENT_CLASS.format(kind=aa.CODE) in bar)
     assert found == (True, False)
 
@@ -323,7 +343,7 @@ def test_must_render_the_title_each_probe_and_each_disproof() -> None:
 
 
 def test_must_define_on_the_bare_root_every_token_the_dark_theme_redefines() -> None:
-    light, dark = aa.CSS.split(aa.MEDIA_RULE)[0], aa.CSS.split(aa.MEDIA_RULE)[1]
+    light, dark = picks.first(aa.CSS.split(aa.MEDIA_RULE)), picks.second(aa.CSS.split(aa.MEDIA_RULE))
     assert set(aa.CUSTOM_PROPERTY.findall(dark)) - set(aa.CUSTOM_PROPERTY.findall(light)) == set()
 
 
@@ -343,12 +363,13 @@ def test_must_render_a_run_with_no_ledgers() -> None:
 def test_must_write_the_page_and_report_it() -> None:
     run, rel = Run(), doc_name()
     out = os.path.join(run.drive, word())
-    run.manifest(row(rel))
-    run.ledger(rel, [claim_line(claim_id(), word(), generated.text())], [])
+    rows, claims = [row(rel)], [claim_line(claim_id(), word(), generated.text())]
+    run.manifest(*rows)
+    run.ledger(rel, claims, [])
     code, lines = aa.run(Namespace(run=run.run, out=out, docs_root=None), run.allowed, run.files)
     page = run.files.read_text(out)
-    summary = aa.SUMMARY.format(out=out, size=len(page), done=1, files=1, claims=1)
-    assert (code, lines, aa.TITLE in page) == (0, [summary], True)
+    summary = aa.SUMMARY.format(out=out, size=len(page), done=len(rows), files=len(rows), claims=len(claims))
+    assert (code, lines, aa.TITLE in page) == (exit_codes.SUCCEEDED, [summary], True)
 
 
 def test_must_read_live_docs_under_the_docs_root_it_is_handed() -> None:
@@ -356,7 +377,7 @@ def test_must_read_live_docs_under_the_docs_root_it_is_handed() -> None:
     other = os.path.join(run.drive, word())
     run.files.write_text(os.path.join(other, rel), body)
     run.manifest(row(rel))
-    tally = aa.gather(run.run, other, run.allowed, run.files)[1][0]
+    tally = first_tally(aa.gather(run.run, other, run.allowed, run.files))
     assert tally[aa.AFTER_KEY] == len(body.encode())
 
 

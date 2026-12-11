@@ -6,6 +6,7 @@ import pytest
 
 from harness.shared import text_lines, verdict_ledger
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 from tests.words import drive
 
@@ -48,17 +49,17 @@ class Case:
 def test_must_append_an_added_verdict_with_its_stamp() -> None:
     case = Case()
     evidence = case.evidence()
-    case.ledger.add(case.folder, case.ids[0], case.verdict, evidence)
-    expected = TAB.join([case.stamp(), case.ids[0], case.verdict, evidence]) + text_lines.LINE_END
+    case.ledger.add(case.folder, picks.first(case.ids), case.verdict, evidence)
+    expected = TAB.join([case.stamp(), picks.first(case.ids), case.verdict, evidence]) + text_lines.LINE_END
     assert case.files.read_text(case.ledger.verdicts_path(case.folder)) == expected
 
 
 def test_must_keep_the_latest_verdict_per_id() -> None:
     case = Case()
     first, second = case.evidence(), case.evidence()
-    case.ledger.add(case.folder, case.ids[0], case.verdict, first)
-    case.ledger.add(case.folder, case.ids[0], case.verdict, second)
-    verdict, evidence, *_ = case.ledger.latest(case.folder)[case.ids[0]]
+    case.ledger.add(case.folder, picks.first(case.ids), case.verdict, first)
+    case.ledger.add(case.folder, picks.first(case.ids), case.verdict, second)
+    verdict, evidence, *_ = case.ledger.latest(case.folder)[picks.first(case.ids)]
     assert (verdict, evidence) == (case.verdict, second)
 
 
@@ -67,7 +68,7 @@ def test_must_refuse_a_verdict_outside_the_ledgers_set() -> None:
     given = generated.lowercase_token()
     given_2 = case.evidence()
     with pytest.raises(verdict_ledger.Refused):
-        case.ledger.add(case.folder, case.ids[0], given, given_2)
+        case.ledger.add(case.folder, picks.first(case.ids), given, given_2)
 
 
 def test_must_refuse_an_id_the_rows_file_lacks() -> None:
@@ -81,14 +82,14 @@ def test_must_refuse_an_id_the_rows_file_lacks() -> None:
 def test_must_refuse_evidence_that_names_no_proof() -> None:
     case = Case()
     with pytest.raises(verdict_ledger.Refused):
-        case.ledger.add(case.folder, case.ids[0], case.verdict, generated.lowercase_token())
+        case.ledger.add(case.folder, picks.first(case.ids), case.verdict, generated.lowercase_token())
 
 
 def test_must_append_nothing_from_a_bulk_file_holding_one_bad_row() -> None:
     case = Case()
     bulk = os.path.join(drive_folder(), generated.file_name(generated.extension()))
-    good = TAB.join([case.ids[0], case.verdict, case.evidence()])
-    bad = TAB.join([case.ids[1], case.verdict, generated.lowercase_token()])
+    good = TAB.join([picks.first(case.ids), case.verdict, case.evidence()])
+    bad = TAB.join([picks.second(case.ids), case.verdict, generated.lowercase_token()])
     case.files.write_text(bulk, good + text_lines.LINE_END + bad + text_lines.LINE_END)
     with pytest.raises(verdict_ledger.Refused):
         case.ledger.bulk(case.folder, bulk)
@@ -97,7 +98,7 @@ def test_must_append_nothing_from_a_bulk_file_holding_one_bad_row() -> None:
 
 def test_must_refuse_a_check_while_a_row_has_no_verdict() -> None:
     case = Case()
-    case.ledger.add(case.folder, case.ids[0], case.verdict, case.evidence())
+    case.ledger.add(case.folder, picks.first(case.ids), case.verdict, case.evidence())
     with pytest.raises(verdict_ledger.Refused):
         case.ledger.check(case.folder)
 
@@ -105,38 +106,39 @@ def test_must_refuse_a_check_while_a_row_has_no_verdict() -> None:
 def test_control_a_check_with_every_row_judged_passes() -> None:
     case = Case()
     case.judge_every_row()
-    assert case.ledger.check(case.folder)[-1] == verdict_ledger.COMPLETE_LINE
+    assert picks.last(case.ledger.check(case.folder)) == verdict_ledger.COMPLETE_LINE
 
 
 def test_must_report_an_added_verdict_by_its_id() -> None:
     case = Case()
-    lines = case.ledger.add(case.folder, case.ids[0], case.verdict, case.evidence())
-    assert lines == [verdict_ledger.ADDED.format(row_id=case.ids[0], verdict=case.verdict)]
+    lines = case.ledger.add(case.folder, picks.first(case.ids), case.verdict, case.evidence())
+    assert lines == [verdict_ledger.ADDED.format(row_id=picks.first(case.ids), verdict=case.verdict)]
 
 
 def one_judged_summary(case: Case) -> str:
-    counts = sorted([(case.verdict, 1), (verdict_ledger.OPEN, 1)])
+    judged, still_open = [picks.first(case.ids)], [picks.second(case.ids)]
+    counts = sorted([(case.verdict, len(judged)), (verdict_ledger.OPEN, len(still_open))])
     return verdict_ledger.COUNT_SEPARATOR.join(verdict_ledger.COUNT.format(key=k, value=v) for k, v in counts)
 
 
 def test_must_carry_the_status_lines_and_the_open_count_on_a_refused_check() -> None:
     case = Case()
-    case.ledger.add(case.folder, case.ids[0], case.verdict, case.evidence())
+    case.ledger.add(case.folder, picks.first(case.ids), case.verdict, case.evidence())
     with pytest.raises(verdict_ledger.Refused) as refusal:
         case.ledger.check(case.folder)
-    unjudged = verdict_ledger.UNJUDGED.format(count=1, noun=case.ledger.noun)
+    unjudged = verdict_ledger.UNJUDGED.format(count=len([picks.second(case.ids)]), noun=case.ledger.noun)
     assert refusal.value.lines == [
         one_judged_summary(case),
-        verdict_ledger.OPEN_IDS.format(ids=case.ids[1]),
+        verdict_ledger.OPEN_IDS.format(ids=picks.second(case.ids)),
         verdict_ledger.BLOCK.format(problem=unjudged),
     ]
 
 
 def test_must_count_each_latest_verdict_and_the_open_rows() -> None:
     case = Case()
-    case.ledger.add(case.folder, case.ids[0], case.verdict, case.evidence())
+    case.ledger.add(case.folder, picks.first(case.ids), case.verdict, case.evidence())
     open_ids, lines = case.ledger.status(case.folder)
-    assert (open_ids, lines[0]) == ([case.ids[1]], one_judged_summary(case))
+    assert (open_ids, picks.first(lines)) == ([picks.second(case.ids)], one_judged_summary(case))
 
 
 def test_must_note_an_unresolved_verdict_and_complete_the_check() -> None:
@@ -155,7 +157,7 @@ def test_must_note_an_unresolved_verdict_and_complete_the_check() -> None:
     ledger.add(folder, row_id, verdict_ledger.UNRESOLVED, evidence)
     lines = ledger.check(folder)
     assert lines == [
-        verdict_ledger.COUNT.format(key=verdict_ledger.UNRESOLVED, value=1),
+        verdict_ledger.COUNT.format(key=verdict_ledger.UNRESOLVED, value=len([row_id])),
         verdict_ledger.NOTE.format(row_id=row_id, evidence=evidence),
         verdict_ledger.COMPLETE_LINE,
     ]
@@ -190,12 +192,13 @@ def test_control_must_route_nothing_for_an_unknown_command() -> None:
 def test_must_run_a_routed_status_to_its_lines() -> None:
     case = Case()
     request = verdict_ledger.Request(verdict_ledger.STATUS, case.folder)
-    assert case.ledger.run(request) == case.ledger.status(case.folder)[1]
+    assert case.ledger.run(request) == picks.second(case.ledger.status(case.folder))
 
 
 def test_must_run_a_routed_bulk_appending_its_rows() -> None:
     case = Case()
     bulk = os.path.join(drive_folder(), generated.file_name(generated.extension()))
-    case.files.write_text(bulk, TAB.join([case.ids[0], case.verdict, case.evidence()]) + text_lines.LINE_END)
+    rows = [TAB.join([picks.first(case.ids), case.verdict, case.evidence()]) + text_lines.LINE_END]
+    case.files.write_text(bulk, "".join(rows))
     lines = case.ledger.run(verdict_ledger.Request(verdict_ledger.BULK, case.folder, source=bulk))
-    assert lines == [verdict_ledger.APPENDED.format(count=1, path=bulk)]
+    assert lines == [verdict_ledger.APPENDED.format(count=len(rows), path=bulk)]

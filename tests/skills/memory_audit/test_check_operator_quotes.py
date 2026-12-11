@@ -3,10 +3,11 @@ import os
 from collections.abc import Iterator
 
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import plain_words, text_lines, workspace_names
+from harness.shared import exit_codes, plain_words, text_lines, workspace_names
 from harness.skills.memory_audit import check_operator_quotes as check
 from harness.skills.memory_audit import validate_memory
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 
 SPACE = " "
@@ -59,7 +60,7 @@ def text_block(text: str) -> dict[str, object]:
 
 def rejected(text: str) -> dict[str, object]:
     said = (
-        check.REJECTION_LEADS[0]
+        picks.first(check.REJECTION_LEADS)
         + SPACE
         + protocol.REJECTION_SAID
         + text_lines.LINE_END
@@ -72,7 +73,7 @@ def rejected(text: str) -> dict[str, object]:
 
 
 def answered(text: str) -> dict[str, object]:
-    return record([result([text_block(check.ANSWER_LEADS[-1] + COLON + SPACE + text)])])
+    return record([result([text_block(picks.last(check.ANSWER_LEADS) + COLON + SPACE + text)])])
 
 
 def rider(text: str, origin: str | None = None) -> dict[str, object]:
@@ -87,7 +88,7 @@ def pasted(text: str) -> str:
 
 class Store:
     def __init__(self) -> None:
-        root = generated.uppercase_token(1) + COLON + os.sep
+        root = generated.upper_letter() + COLON + os.sep
         self.memory = os.path.join(root, generated.lowercase_token())
         self.projects = os.path.join(root, generated.lowercase_token())
         folder = os.path.join(self.projects, generated.lowercase_token())
@@ -163,13 +164,13 @@ def test_control_a_quote_nobody_is_said_to_have_said_is_never_judged() -> None:
 def test_control_an_ellipsis_splits_a_quote_into_fragments_each_typed() -> None:
     store, first, second = Store(), generated.text(), generated.text()
     store.say(first + SPACE + generated.text() + SPACE + second)
-    assert store.note(dated(first + SPACE + check.ELLIPSES[0] + SPACE + second)) not in store.flagged()
+    assert store.note(dated(first + SPACE + picks.first(check.ELLIPSES) + SPACE + second)) not in store.flagged()
 
 
 def test_must_flag_a_quote_whose_one_fragment_was_never_typed() -> None:
     store, first = Store(), generated.text()
     store.say(first)
-    assert store.note(dated(first + SPACE + check.ELLIPSES[-1] + SPACE + generated.text())) in store.flagged()
+    assert store.note(dated(first + SPACE + picks.last(check.ELLIPSES) + SPACE + generated.text())) in store.flagged()
 
 
 def test_control_a_quote_of_nothing_but_ellipses_is_never_flagged() -> None:
@@ -210,7 +211,7 @@ def test_must_flag_the_index_form_with_text_between_the_quote_and_its_date() -> 
 def test_control_a_short_quoted_token_earlier_in_the_line_keeps_the_pairing() -> None:
     store, said = Store(), generated.text()
     store.say(said)
-    short = quoted(generated.lowercase_token(check.MIN_QUOTE_LENGTH - 1))
+    short = quoted(generated.lowercase_token(generated.positive_below(check.MIN_QUOTE_LENGTH)))
     assert store.note(short + SPACE + dated(said)) not in store.flagged()
 
 
@@ -292,21 +293,21 @@ def test_must_exit_1_naming_an_unsourced_quote_beside_real_operator_text() -> No
     store, quote = Store(), generated.text()
     store.say(generated.text())
     name = store.note(dated(quote))
-    line = check.UNSOURCED.format(name=name, number=1, quote=quote)
-    assert store.run() == (1, [line, check.FLAGGED.format(count=1)])
+    unsourced = [check.UNSOURCED.format(name=name, number=text_lines.FIRST_LINE, quote=quote)]
+    assert store.run() == (exit_codes.FAILED, [*unsourced, check.FLAGGED.format(count=len(unsourced))])
 
 
 def test_control_exit_0_when_every_attributed_quote_was_typed() -> None:
     store, said = Store(), generated.text()
     store.say(said)
     store.note(dated(said))
-    assert store.run() == (0, [check.OK])
+    assert store.run() == (exit_codes.SUCCEEDED, [check.OK])
 
 
 def test_must_fail_a_store_with_no_operator_text_at_all() -> None:
     store = Store()
     store.note(generated.text() + text_lines.LINE_END)
-    assert store.run() == (1, [check.NO_OPERATOR_TEXT.format(projects=store.projects)])
+    assert store.run() == (exit_codes.FAILED, [check.NO_OPERATOR_TEXT.format(projects=store.projects)])
 
 
 def test_must_report_the_line_number_of_an_unsourced_quote() -> None:
@@ -314,7 +315,8 @@ def test_must_report_the_line_number_of_an_unsourced_quote() -> None:
     store.say(generated.text())
     note = (generated.text(), dated(quote))
     name = store.note(text_lines.LINE_END.join(note))
-    assert check.UNSOURCED.format(name=name, number=len(note), quote=quote) in store.run()[1]
+    _, lines = store.run()
+    assert check.UNSOURCED.format(name=name, number=len(note), quote=quote) in lines
 
 
 def test_control_a_parenthetical_closed_before_the_quote_does_not_attribute_it() -> None:
@@ -330,7 +332,8 @@ def test_control_a_parenthetical_never_closed_does_not_attribute_its_quote() -> 
 
 class FailingStream(FakeFiles):
     def stream_lines(self, path: str, errors: str = text_lines.STRICT) -> Iterator[str]:
-        yield from list(super().stream_lines(path, errors))[:1]
+        first, *_ = super().stream_lines(path, errors)
+        yield first
         raise OSError(path)
 
 

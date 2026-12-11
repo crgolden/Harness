@@ -4,6 +4,7 @@ from harness.hooks import parking_lot_fields, question_mentions
 from harness.hooks import stop_check as gate
 from harness.shared import plain_words, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.words import QUOTE, line, word
 
 
@@ -14,10 +15,10 @@ def question() -> tuple[str, str]:
 
 def two_questions() -> tuple[tuple[str, str], tuple[str, str]]:
     first, second = question(), question()
-    return (first, second) if first[0] != second[0] else two_questions()
+    return (first, second) if picks.first(first) != picks.first(second) else two_questions()
 
 
-def open_words(open_claim_phrase: str = (question_mentions.OPEN_CLAIM_PHRASES)[0]) -> str:
+def open_words(open_claim_phrase: str = picks.first(question_mentions.OPEN_CLAIM_PHRASES)) -> str:
     return open_claim_phrase
 
 
@@ -29,7 +30,7 @@ def charged(text: str, settled: set[str], parked: set[str] | None = None, source
     found = gate.answered_question_claimed_open(
         [(gate.YOUR_MESSAGE, text)], lambda: settled, sources, parked=(lambda: parked) if parked is not None else None
     )
-    return [claimed[0] for claimed in found]
+    return [picks.first(claimed) for claimed in found]
 
 
 def fenced(text: str) -> str:

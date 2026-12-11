@@ -16,6 +16,29 @@ def test_fake_files_raises_file_not_found_replacing_a_missing_target_and_keeps_t
     file_reads.replacing_a_missing_target_raises_file_not_found_and_keeps_the_source(*tree())
 
 
+def written_folder(files: FakeFiles) -> tuple[str, str]:
+    parent = os.path.join(generated.lowercase_token(), generated.lowercase_token())
+    path = os.path.join(parent, generated.lowercase_token())
+    files.write_text(path, generated.text())
+    return parent, path
+
+
+def test_fake_files_keeps_a_folders_time_when_a_file_in_it_is_rewritten() -> None:
+    files = FakeFiles()
+    parent, path = written_folder(files)
+    before = files.modified(parent)
+    files.write_text(path, generated.text())
+    assert files.modified(parent) == before
+
+
+def test_fake_files_moves_a_folders_time_when_a_file_is_created_in_it() -> None:
+    files = FakeFiles()
+    parent, _ = written_folder(files)
+    before = files.modified(parent)
+    files.write_text(os.path.join(parent, generated.lowercase_token()), generated.text())
+    assert files.modified(parent) > before
+
+
 def test_fake_files_raises_file_not_found_for_a_missing_file() -> None:
     file_reads.a_missing_file_raises_file_not_found(*tree())
 

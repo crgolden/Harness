@@ -5,6 +5,7 @@ import pytest
 from harness.shared import doc_sections, text_lines
 from harness.skills.hook_status import hook_status
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 from tests.words import SPACE, phrase, word
 
@@ -25,8 +26,9 @@ def framed(before: str, name: str, body: str, after: str) -> str:
 
 def wrapped_shape(text: str) -> tuple[bool, list[str], int]:
     lines = doc_sections.bullet(text).splitlines()
-    unindented = [line for line in lines[1:] if not line.startswith(doc_sections.INDENT)]
-    return lines[0].startswith(doc_sections.BULLET_MARK), unindented, max(len(line) for line in lines)
+    _, *wrapped = lines
+    unindented = [line for line in wrapped if not line.startswith(doc_sections.INDENT)]
+    return picks.first(lines).startswith(doc_sections.BULLET_MARK), unindented, max(len(line) for line in lines)
 
 
 def spans(*names: str) -> list[str]:
@@ -54,7 +56,9 @@ def test_must_join_two_names_with_and() -> None:
 def test_must_join_three_names_as_an_english_list() -> None:
     first, second, third = word(), word(), word()
     leading = doc_sections.LIST_JOIN.join(spans(first, second))
-    assert doc_sections.spoken_list([first, second, third]) == leading + doc_sections.LAST_JOIN + spans(third)[0]
+    assert doc_sections.spoken_list([first, second, third]) == leading + doc_sections.LAST_JOIN + picks.first(
+        spans(third)
+    )
 
 
 def test_must_wrap_a_bullet_to_the_docs_width_with_its_continuation_indented() -> None:
@@ -80,7 +84,7 @@ def test_must_render_the_hook_table_from_its_rows_in_field_order() -> None:
     first, second = word(), word()
     row = dict(zip(fields, [first, second], strict=True))
     rendered = doc_sections.hook_table(headings, fields, [row]).splitlines()
-    assert rendered[-1] == doc_sections.table_row([first, second])
+    assert picks.last(rendered) == doc_sections.table_row([first, second])
 
 
 def test_must_state_the_statuses_the_gate_holds() -> None:

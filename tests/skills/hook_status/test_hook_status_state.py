@@ -6,6 +6,7 @@ from harness.hooks import declaration, peer_message_check
 from harness.shared import claude_temp, session_home, text_lines
 from harness.skills.hook_status import hook_status as status
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 from tests.skills.hook_status.hook_status_bench import (
     Bench,
@@ -58,18 +59,21 @@ def test_must_read_the_stop_gates_block_count_this_turn() -> None:
 def test_must_read_a_pending_asks_strings_only() -> None:
     bench, session_id, ask = Bench(), generated.session_id(), generated.text()
     bench.asks(session_id, [ask, generated.number()])
-    assert status.stop_state_files(session_id, bench.status()) == (0, [ask])
+    assert status.stop_state_files(session_id, bench.status()) == (status.NO_COUNT, [ask])
 
 
 def test_must_cut_a_pending_ask_to_its_width() -> None:
     bench, session_id = Bench(), generated.session_id()
-    ask = generated.lowercase_token(status.ASSISTANT_LIMIT + 1)
+    ask = generated.lowercase_token(status.ASSISTANT_LIMIT + generated.count())
     bench.asks(session_id, [ask])
-    assert status.stop_state_files(session_id, bench.status()) == (0, [ask[: status.ASSISTANT_LIMIT] + status.ELLIPSIS])
+    assert status.stop_state_files(session_id, bench.status()) == (
+        status.NO_COUNT,
+        [ask[: status.ASSISTANT_LIMIT] + status.ELLIPSIS],
+    )
 
 
 def test_control_a_session_with_no_stop_files_has_no_blocks_or_asks() -> None:
-    assert status.stop_state_files(generated.session_id(), Bench().status()) == (0, [])
+    assert status.stop_state_files(generated.session_id(), Bench().status()) == (status.NO_COUNT, [])
 
 
 def test_control_unparsable_stop_files_read_as_no_blocks_or_asks() -> None:
@@ -80,7 +84,7 @@ def test_control_unparsable_stop_files_read_as_no_blocks_or_asks() -> None:
     bench.files.write_text(
         os.path.join(bench.places.stop_state, session_id + session_home.QUESTION_SUFFIX), generated.text()
     )
-    assert status.stop_state_files(session_id, bench.status()) == (0, [])
+    assert status.stop_state_files(session_id, bench.status()) == (status.NO_COUNT, [])
 
 
 def test_must_report_a_declaration_the_reader_refuses() -> None:
@@ -90,9 +94,9 @@ def test_must_report_a_declaration_the_reader_refuses() -> None:
     assert status.work_product(session_id, bench.status()) == {
         status.WORK_PATH: path,
         status.ITEMS: [],
-        status.OPEN: 0,
-        status.DONE: 0,
-        status.ACCEPTANCE: 0,
+        status.OPEN: status.NO_COUNT,
+        status.DONE: status.NO_COUNT,
+        status.ACCEPTANCE: status.NO_COUNT,
         status.UNREADABLE: why,
     }
 
@@ -110,7 +114,7 @@ def test_must_count_declared_items_skipping_entries_that_are_no_list_or_no_objec
         generated.text(),
         generated.lowercase_token(),
     )
-    path = bench.declaration_path(session_id)
+    path, acceptance = bench.declaration_path(session_id), [generated.text()]
     bench.views[path] = {
         status.REPOS: {
             generated.repo_name(): generated.text(),
@@ -120,7 +124,7 @@ def test_must_count_declared_items_skipping_entries_that_are_no_list_or_no_objec
                 {status.ITEM: open_item, status.PENDING: pending},
             ],
         },
-        status.ACCEPTANCE: [generated.text()],
+        status.ACCEPTANCE: acceptance,
     }
     assert status.work_product(session_id, bench.status()) == {
         status.WORK_PATH: path,
@@ -128,19 +132,19 @@ def test_must_count_declared_items_skipping_entries_that_are_no_list_or_no_objec
             {status.REPO: repo, status.ITEM: done, status.DONE: True, status.PENDING: None},
             {status.REPO: repo, status.ITEM: open_item, status.DONE: False, status.PENDING: pending},
         ],
-        status.OPEN: 1,
-        status.DONE: 1,
-        status.ACCEPTANCE: 1,
+        status.OPEN: len([open_item]),
+        status.DONE: len([done]),
+        status.ACCEPTANCE: len(acceptance),
     }
 
 
 def test_must_cut_a_declared_item_to_its_width() -> None:
     bench, session_id, repo = Bench(), generated.session_id(), generated.repo_name()
-    item = generated.lowercase_token(status.ITEM_LIMIT + 1)
+    item = generated.lowercase_token(status.ITEM_LIMIT + generated.count())
     bench.views[bench.declaration_path(session_id)] = {status.REPOS: {repo: [{status.ITEM: item}]}}
     product = status.work_product(session_id, bench.status())
     assert product is not None
-    assert product[status.ITEMS][0][status.ITEM] == item[: status.ITEM_LIMIT] + status.ELLIPSIS
+    assert picks.first(product[status.ITEMS])[status.ITEM] == item[: status.ITEM_LIMIT] + status.ELLIPSIS
 
 
 def test_must_find_a_recorded_https_page() -> None:

@@ -6,6 +6,7 @@ from harness.hooks import stop_bugged, stop_tokens
 from harness.hooks import stop_check as gate
 from harness.hooks import stop_hook_card_lint as lint
 from harness.testing import generated
+from tests import picks
 from tests.words import line, word
 
 
@@ -32,7 +33,7 @@ def found(name: str, text: str, refuser: str) -> dict[str, str]:
     return lint.refusals(message_source(name, text) + refusing_source(refuser, name), refuser)
 
 
-def hindering_word(hindering_word_member: str = (lint.HINDERING_WORDS)[0]) -> str:
+def hindering_word(hindering_word_member: str = picks.first(lint.HINDERING_WORDS)) -> str:
     return hindering_word_member
 
 

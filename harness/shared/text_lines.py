@@ -2,6 +2,9 @@ from collections.abc import Iterable, Sequence
 
 LINE_END = "\n"
 PARAGRAPH_BREAK = LINE_END + LINE_END
+FIRST_LINE = 1
+ONE_LINE = 1
+FILE_START = 0
 UTF8 = "utf-8"
 STRICT = "strict"
 REPLACE = "replace"

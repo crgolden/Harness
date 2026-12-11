@@ -4,11 +4,11 @@ import os
 import re
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Protocol
 
 from harness.ports import FolderChecks, RealPaths
-from harness.shared import allowed_paths, claude_code_protocol, claude_temp, text_lines, workspace_names
+from harness.shared import allowed_paths, claude_code_protocol, claude_temp, exit_codes, text_lines, workspace_names
 
 LINE_NUMBER_PREFIX = re.compile(r"^\s*\d+\t")
 SEGMENT_SEPARATORS = re.compile(r"[\\/]+")
@@ -29,7 +29,8 @@ MIN_CAPTURE = 20
 MAX_DEPTH = 16
 SAMPLE_LINES = 25
 MIN_NUMBERED = 3
-SECONDS_PER_HOUR = 3600
+DAY = timedelta(days=1)
+HOUR = timedelta(hours=1)
 
 PROJECTS_OPTION = "--projects"
 SOURCES_OPTION = "--sources"
@@ -202,8 +203,8 @@ def build_index(root: str, files: RecoveryFiles) -> tuple[dict[str, str], int]:
 
 
 def describe_age(oldest: datetime, now: datetime) -> str:
-    age = now - oldest
-    return AGE.format(oldest=oldest, days=age.days, hours=age.seconds // SECONDS_PER_HOUR)
+    days, rest = divmod(now - oldest, DAY)
+    return AGE.format(oldest=oldest, days=days, hours=rest // HOUR)
 
 
 def presence(folder: str, files: RecoveryFiles) -> str:
@@ -245,7 +246,7 @@ def recover(
     needle = wanted.lower()
     matches = {path: text for path, text in found.items() if needle in path.lower()}
     if not matches:
-        return 1, [NO_MATCH.format(wanted=wanted)]
+        return exit_codes.FAILED, [NO_MATCH.format(wanted=wanted)]
     lines: list[str] = []
     for path, text in sorted(matches.items()):
         flat = flatten(path)
@@ -253,7 +254,7 @@ def recover(
             lines.append(WOULD_WRITE.format(size=len(text), path=flat))
         else:
             lines.append(write_recovered(out, flat, text, files))
-    return 0, [text_lines.LINE_END.join(lines), RECOVERED_COUNT.format(count=len(matches))]
+    return exit_codes.SUCCEEDED, [text_lines.LINE_END.join(lines), RECOVERED_COUNT.format(count=len(matches))]
 
 
 def write_recovered(out: str, flat: str, text: str, files: RecoveryFiles) -> str:
@@ -293,14 +294,14 @@ def run(arguments: Sequence[str], places: Places, files: RecoveryFiles, now: dat
     projects = confine(command, options.projects, places, files)
     out = confine(command, options.out, places, files)
     if options.sources:
-        return 0, source_paragraphs(places, files, now)
+        return exit_codes.SUCCEEDED, source_paragraphs(places, files, now)
     if options.recover and not out and not options.dry_run:
         command.error(NEEDS_OUT)
     found, scanned = build_index(projects or os.path.join(places.home, PROJECTS), files)
     summary = SCANNED.format(count=scanned, paths=len(found))
     if options.list:
-        return 0, [summary, *list_paragraphs(found, options.filter)]
+        return exit_codes.SUCCEEDED, [summary, *list_paragraphs(found, options.filter)]
     if options.recover:
         code, recovered = recover(found, options.recover, out, options.dry_run, files)
         return code, [summary, *recovered]
-    return 0, [summary, command.format_help()]
+    return exit_codes.SUCCEEDED, [summary, command.format_help()]

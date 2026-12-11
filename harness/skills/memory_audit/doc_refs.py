@@ -5,7 +5,7 @@ from collections.abc import Iterator
 from typing import Protocol
 from urllib.parse import unquote
 
-from harness.shared import claude_temp, session_home, text_lines, workspace_names
+from harness.shared import claude_temp, exit_codes, session_home, text_lines, workspace_names
 
 DOCS_ARGUMENT = "docs_dir"
 EXTRA_ARGUMENT = "extra"
@@ -137,7 +137,9 @@ class RefCheck:
         self.bad_target: list[Ref] = []
         self.bad_anchor: list[Ref] = []
         self.unresolved: list[Ref] = []
-        self.ok_t = self.ok_a = self.ok_p = 0
+        self.resolved_targets: list[Ref] = []
+        self.resolved_anchors: list[Ref] = []
+        self.resolved_paths: list[Ref] = []
 
     def anchors_of(self, path: str) -> frozenset[str]:
         if path not in self.anchors:
@@ -164,7 +166,7 @@ class RefCheck:
         href, fragment = unquote(found.group(1)), found.group(2)
         if href.startswith(WEB_PREFIXES):
             return
-        line = text[: found.start()].count(text_lines.LINE_END) + 1
+        line = text[: found.start()].count(text_lines.LINE_END) + text_lines.FIRST_LINE
         if href.startswith(FRAGMENT):
             self.check_anchor((relative, line, href), doc, href.removeprefix(FRAGMENT))
             return
@@ -172,7 +174,7 @@ class RefCheck:
         if not self.files.exists(target):
             self.bad_target.append((relative, line, href))
             return
-        self.ok_t += 1
+        self.resolved_targets.append((relative, line, href))
         if fragment:
             self.check_anchor((relative, line, href + FRAGMENT + fragment), target, fragment)
 
@@ -180,7 +182,7 @@ class RefCheck:
         if not fragment or not target.endswith(workspace_names.MARKDOWN_SUFFIX):
             return
         if slug(fragment) in self.anchors_of(target):
-            self.ok_a += 1
+            self.resolved_anchors.append(ref)
         else:
             self.bad_anchor.append(ref)
 
@@ -190,10 +192,11 @@ class RefCheck:
         if unpath or path.split(SLASH)[0] not in self.rooted:
             return
         candidates = resolve(path, self.workspace, doc_repo, self.repos)
+        ref = (relative, text[: found.start()].count(text_lines.LINE_END) + text_lines.FIRST_LINE, path)
         if any(self.files.exists(candidate) for candidate in candidates) or describes_absence(text, found.start()):
-            self.ok_p += 1
+            self.resolved_paths.append(ref)
             return
-        self.unresolved.append((relative, text[: found.start()].count(text_lines.LINE_END) + 1, path))
+        self.unresolved.append(ref)
 
 
 def scan(docs_dir: str, extra: list[str], files: DocRefFiles, guides: str | None = None) -> tuple[list[str], RefCheck]:
@@ -213,10 +216,12 @@ def run(docs_dir: str, extra: list[str], files: DocRefFiles, guides: str | None 
     docs, check = scan(docs_dir, extra, files, guides)
     counts = [
         DOCS_SCANNED.format(count=len(docs)),
-        RESOLVED.format(targets=check.ok_t, anchors=check.ok_a, paths=check.ok_p),
+        RESOLVED.format(
+            targets=len(check.resolved_targets), anchors=len(check.resolved_anchors), paths=len(check.resolved_paths)
+        ),
     ]
-    if not (check.ok_t and check.ok_a and check.ok_p):
-        return 1, text_lines.paragraphs([*counts, CONTROL_FAILED])
+    if not (check.resolved_targets and check.resolved_anchors and check.resolved_paths):
+        return exit_codes.FAILED, text_lines.paragraphs([*counts, CONTROL_FAILED])
     found = text_lines.paragraphs(
         counts,
         section(TARGETS_HEADING, check.bad_target),
@@ -224,7 +229,7 @@ def run(docs_dir: str, extra: list[str], files: DocRefFiles, guides: str | None 
         section(PATHS_HEADING, check.unresolved),
         CANNOT_SEE,
     )
-    return (1 if check.bad_target or check.bad_anchor else 0), found
+    return (exit_codes.FAILED if check.bad_target or check.bad_anchor else exit_codes.SUCCEEDED), found
 
 
 def parser() -> argparse.ArgumentParser:

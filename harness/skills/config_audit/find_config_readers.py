@@ -8,7 +8,7 @@ from collections import defaultdict
 from collections.abc import Iterator
 
 from harness.ports import ConfigTree
-from harness.shared import plain_words, session_home, text_lines, workspace_names
+from harness.shared import exit_codes, plain_words, session_home, text_lines, workspace_names
 
 CSHARP = ".cs"
 TYPESCRIPT = ".ts"
@@ -238,7 +238,7 @@ def scan_file(path: str, rel: str, lines: list[str], hits: Hits, const_keys: Con
     py_settings = os.path.basename(path).lower() in PY_SETTINGS_FILES
     env_indent: int | None = None
     in_keys_object = False
-    for n, line in enumerate(lines, 1):
+    for n, line in enumerate(lines, text_lines.FIRST_LINE):
         where = WHERE.format(path=rel, line=n)
         add_pattern_hits(line, patterns, where, hits)
         if is_workflow:
@@ -353,4 +353,4 @@ def parser() -> argparse.ArgumentParser:
 def run(root: str, as_json: bool, keys_only: bool, files: ConfigTree) -> tuple[int, str]:
     if not files.is_dir(root):
         return USAGE_EXIT, NOT_A_DIRECTORY.format(root=root)
-    return 0, report(scan(root, files), as_json, keys_only)
+    return exit_codes.SUCCEEDED, report(scan(root, files), as_json, keys_only)

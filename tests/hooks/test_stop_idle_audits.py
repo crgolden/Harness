@@ -6,6 +6,7 @@ from harness.hooks import audit_findings, parked_questions, parking_lot_fields, 
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol, claude_temp
 from harness.testing import generated
+from tests import picks
 from tests.fakes import bound, fake_adapters, original
 from tests.hooks.stop_bench import FakeCadence, Raising, Recorder
 from tests.words import folder, word
@@ -55,7 +56,7 @@ class Bench:
 
     def live(self, holder: str) -> bool:
         self.owed()
-        return bool(self.uncovered.args[-1](holder))
+        return bool(picks.last(self.uncovered.args)(holder))
 
 
 def test_must_build_the_live_bundle_from_the_module_readers() -> None:
@@ -97,7 +98,10 @@ def test_must_owe_the_audits_naming_a_read_that_raised() -> None:
     bench, raising = Bench(), Raising()
     bench.uncovered = raising
     found = bench.owed()
-    assert (found, str(bench.errors[0])) == ([gate.said(gate.AUDITS_UNREAD, error=raising.message)], raising.message)
+    assert (found, str(picks.first(bench.errors))) == (
+        [gate.said(gate.AUDITS_UNREAD, error=raising.message)],
+        raising.message,
+    )
 
 
 def test_must_read_the_declaration_view_at_the_cadence_hook_path() -> None:
@@ -117,13 +121,14 @@ def test_must_judge_the_findings_against_the_view_root_moment_and_session() -> N
     bench.view.answer = {word(): word()}
     root, now = folder(word()), datetime.fromtimestamp(generated.number(), UTC)
     bench.owed(root, now)
-    assert bench.uncovered.args[:-1] == (bench.view.answer, root, now, bench.session)
+    *handed, _ = bench.uncovered.args
+    assert tuple(handed) == (bench.view.answer, root, now, bench.session)
 
 
 def test_must_judge_the_findings_under_the_bundle_s_audits_root_when_none_is_named() -> None:
     bench = Bench()
     bench.owed()
-    assert bench.uncovered.args[1] == bench.audits_root
+    assert picks.second(bench.uncovered.args) == bench.audits_root
 
 
 def test_must_build_the_audits_root_from_the_handed_adapters() -> None:
@@ -134,7 +139,7 @@ def test_must_build_the_audits_root_from_the_handed_adapters() -> None:
 def test_must_judge_an_absent_declaration_as_empty() -> None:
     bench = Bench()
     bench.owed()
-    assert bench.uncovered.args[0] == {}
+    assert picks.first(bench.uncovered.args) == {}
 
 
 def test_must_ask_the_page_reads_for_the_named_page() -> None:

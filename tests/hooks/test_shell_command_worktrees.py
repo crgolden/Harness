@@ -4,6 +4,7 @@ import os
 from harness.hooks import shell_command_rules as rules
 from harness.shared import claude_code_protocol, git_args, plain_words, safe_names, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.hooks.shell_bench import Bench, ascending_moments, option, prefix_of, shown_ids
 from tests.words import drive, folder, line, quoted, word
 
@@ -30,7 +31,7 @@ def handed_back() -> tuple[str, str | None, int]:
 
 def test_control_a_worktree_add_on_the_session_branch_and_path_is_handed_back() -> None:
     place = Place()
-    command = place.add(rules.BRANCH_FLAGS[0], place.session, quoted(place.worktree), word())
+    command = place.add(picks.first(rules.BRANCH_FLAGS), place.session, quoted(place.worktree), word())
     assert place.decide(command) == handed_back()
 
 
@@ -48,7 +49,7 @@ def test_control_a_worktree_of_another_repository_in_its_own_subfolder_is_handed
         quoted(folder(word(), other)),
         rules.WORKTREE,
         rules.ADD,
-        rules.BRANCH_FLAGS[0],
+        picks.first(rules.BRANCH_FLAGS),
         place.session,
         quoted(rules.session_worktree_path(place.profile, place.session, other)),
     )
@@ -60,14 +61,18 @@ def test_must_refuse_a_worktree_named_for_another_repository_than_its_checkout()
     path = rules.session_worktree_path(place.profile, place.session, generated.repo_name())
     found = rules.WRONG_PATH.format(path=path)
     reason = rules.SESSION_BRANCH_REASON.format(branch=place.session, path=place.worktree, found=found)
-    command = place.add(rules.BRANCH_FLAGS[0], place.session, quoted(path))
+    command = place.add(picks.first(rules.BRANCH_FLAGS), place.session, quoted(path))
     assert place.decide(command) == (rules.DENY, reason, rules.DENIED)
 
 
 def test_control_a_reason_options_value_is_no_worktree_path() -> None:
     place = Place()
     command = place.add(
-        rules.WORKTREE_ADD_OPTIONS_WITH_VALUE[0], word(), rules.BRANCH_FLAGS[0], place.session, quoted(place.worktree)
+        picks.first(rules.WORKTREE_ADD_OPTIONS_WITH_VALUE),
+        word(),
+        picks.first(rules.BRANCH_FLAGS),
+        place.session,
+        quoted(place.worktree),
     )
     assert place.decide(command) == handed_back()
 
@@ -75,25 +80,31 @@ def test_control_a_reason_options_value_is_no_worktree_path() -> None:
 def test_control_a_relative_path_resolves_against_the_checkout() -> None:
     place = Place()
     relative = os.path.relpath(place.worktree, place.checkout)
-    assert place.decide(place.add(rules.BRANCH_FLAGS[0], place.session, relative)) == handed_back()
+    assert place.decide(place.add(picks.first(rules.BRANCH_FLAGS), place.session, relative)) == handed_back()
 
 
 def test_control_a_worktree_add_naming_no_checkout_may_use_any_subfolder_of_the_session_folder() -> None:
     place = Place()
     command = line(
-        git_args.GIT, rules.WORKTREE, rules.ADD, rules.BRANCH_FLAGS[0], place.session, quoted(place.worktree)
+        git_args.GIT, rules.WORKTREE, rules.ADD, picks.first(rules.BRANCH_FLAGS), place.session, quoted(place.worktree)
     )
     assert place.decide(command) == handed_back()
 
 
 def test_control_creating_the_session_branch_on_checkout_is_handed_back() -> None:
     place = Place()
-    assert place.decide(line(git_args.GIT, rules.CHECKOUT, rules.BRANCH_FLAGS[0], place.session)) == handed_back()
+    assert (
+        place.decide(line(git_args.GIT, rules.CHECKOUT, picks.first(rules.BRANCH_FLAGS), place.session))
+        == handed_back()
+    )
 
 
 def test_control_creating_the_session_branch_on_switch_is_handed_back() -> None:
     place = Place()
-    assert place.decide(line(git_args.GIT, rules.SWITCH, rules.SWITCH_CREATE_FLAGS[0], place.session)) == handed_back()
+    assert (
+        place.decide(line(git_args.GIT, rules.SWITCH, picks.first(rules.SWITCH_CREATE_FLAGS), place.session))
+        == handed_back()
+    )
 
 
 def test_control_creating_the_session_branch_with_a_long_switch_flag_is_handed_back() -> None:
@@ -118,26 +129,28 @@ def test_must_refuse_a_worktree_add_on_another_branch() -> None:
     branch = word()
     found = rules.WRONG_BRANCH.format(branch=branch)
     reason = rules.SESSION_BRANCH_REASON.format(branch=place.session, path=place.worktree, found=found)
-    command = place.add(rules.BRANCH_FLAGS[0], branch, quoted(place.worktree), word())
+    command = place.add(picks.first(rules.BRANCH_FLAGS), branch, quoted(place.worktree), word())
     assert place.decide(command) == (rules.DENY, reason, rules.DENIED)
 
 
 def test_must_refuse_a_worktree_add_outside_the_session_folder() -> None:
     place = Place()
-    command = place.add(rules.BRANCH_FLAGS[0], place.session, quoted(folder(word(), place.repo)))
-    assert place.decide(command)[0] == rules.DENY
+    command = place.add(picks.first(rules.BRANCH_FLAGS), place.session, quoted(folder(word(), place.repo)))
+    assert picks.first(place.decide(command)) == rules.DENY
 
 
 def test_must_refuse_a_worktree_add_in_another_sessions_folder() -> None:
     place = Place()
     path = rules.session_worktree_path(place.profile, generated.session_id(), place.repo)
-    assert place.decide(place.add(rules.BRANCH_FLAGS[0], place.session, quoted(path)))[0] == rules.DENY
+    assert (
+        picks.first(place.decide(place.add(picks.first(rules.BRANCH_FLAGS), place.session, quoted(path)))) == rules.DENY
+    )
 
 
 def test_must_refuse_a_relative_worktree_path_with_no_checkout() -> None:
     place = Place()
     relative = os.path.join(os.pardir, word())
-    command = line(git_args.GIT, rules.WORKTREE, rules.ADD, rules.BRANCH_FLAGS[0], place.session, relative)
+    command = line(git_args.GIT, rules.WORKTREE, rules.ADD, picks.first(rules.BRANCH_FLAGS), place.session, relative)
     found = rules.WRONG_PATH.format(path=relative)
     assert rules.session_branch_violation(command, place.session, place.profile) == found
 
@@ -152,14 +165,14 @@ def test_must_refuse_a_worktree_add_naming_no_branch() -> None:
 def test_must_refuse_a_detached_worktree() -> None:
     place = Place()
     start = word()
-    command = place.add(rules.DETACH_FLAGS[0], quoted(place.worktree), start)
+    command = place.add(picks.first(rules.DETACH_FLAGS), quoted(place.worktree), start)
     found = rules.PROBLEM_JOIN.join([rules.DETACHED, rules.WRONG_BRANCH.format(branch=start)])
     assert rules.session_branch_violation(command, place.session, place.profile) == found
 
 
 def test_must_refuse_a_worktree_add_naming_no_path() -> None:
     place = Place()
-    command = place.add(rules.BRANCH_FLAGS[0], place.session)
+    command = place.add(picks.first(rules.BRANCH_FLAGS), place.session)
     found = rules.WRONG_PATH.format(path=rules.NO_PATH)
     assert rules.session_branch_violation(command, place.session, place.profile) == found
 
@@ -167,7 +180,7 @@ def test_must_refuse_a_worktree_add_naming_no_path() -> None:
 def test_must_refuse_a_forced_worktree_branch_of_another_name() -> None:
     place = Place()
     branch = word()
-    command = place.add(rules.BRANCH_FLAGS[1], branch, quoted(place.worktree))
+    command = place.add(picks.second(rules.BRANCH_FLAGS), branch, quoted(place.worktree))
     assert rules.session_branch_violation(command, place.session, place.profile) == rules.WRONG_BRANCH.format(
         branch=branch
     )
@@ -177,7 +190,7 @@ def test_must_refuse_a_checkout_creating_another_branch() -> None:
     place = Place()
     branch = word()
     found = rules.CREATING_BRANCH.format(subcommand=rules.CHECKOUT, branch=branch)
-    command = line(git_args.GIT, rules.CHECKOUT, rules.BRANCH_FLAGS[0], branch)
+    command = line(git_args.GIT, rules.CHECKOUT, picks.first(rules.BRANCH_FLAGS), branch)
     assert rules.session_branch_violation(command, place.session, place.profile) == found
 
 
@@ -188,24 +201,24 @@ def test_must_refuse_a_forced_checkout_of_another_branch_in_a_checkout() -> None
         rules.DIRECTORY_OPTION,
         quoted(place.checkout),
         rules.CHECKOUT,
-        rules.BRANCH_FLAGS[1],
+        picks.second(rules.BRANCH_FLAGS),
         word(),
     )
-    assert place.decide(command)[0] == rules.DENY
+    assert picks.first(place.decide(command)) == rules.DENY
 
 
 def test_must_refuse_a_switch_creating_another_branch() -> None:
     place = Place()
     branch = word()
     found = rules.CREATING_BRANCH.format(subcommand=rules.SWITCH, branch=branch)
-    command = line(git_args.GIT, rules.SWITCH, rules.SWITCH_CREATE_FLAGS[0], branch)
+    command = line(git_args.GIT, rules.SWITCH, picks.first(rules.SWITCH_CREATE_FLAGS), branch)
     assert rules.session_branch_violation(command, place.session, place.profile) == found
 
 
 def test_must_refuse_a_checkout_create_flag_naming_no_branch() -> None:
     place = Place()
     found = rules.CREATING_BRANCH.format(subcommand=rules.CHECKOUT, branch=rules.NO_BRANCH)
-    command = line(git_args.GIT, rules.CHECKOUT, rules.BRANCH_FLAGS[0])
+    command = line(git_args.GIT, rules.CHECKOUT, picks.first(rules.BRANCH_FLAGS))
     assert rules.session_branch_violation(command, place.session, place.profile) == found
 
 
@@ -217,7 +230,7 @@ def test_control_a_checkout_naming_no_create_flag_creates_no_branch() -> None:
 
 def test_must_refuse_a_worktree_add_whose_branch_flag_names_nothing() -> None:
     place = Place()
-    command = place.add(quoted(place.worktree), place.session, rules.BRANCH_FLAGS[0])
+    command = place.add(quoted(place.worktree), place.session, picks.first(rules.BRANCH_FLAGS))
     found = rules.WRONG_BRANCH.format(branch=rules.NO_BRANCH)
     assert rules.session_branch_violation(command, place.session, place.profile) == found
 
@@ -225,26 +238,31 @@ def test_must_refuse_a_worktree_add_whose_branch_flag_names_nothing() -> None:
 def test_must_refuse_a_long_switch_flag_creating_another_branch() -> None:
     place = Place()
     command = line(git_args.GIT, rules.SWITCH, git_args.CREATE + rules.OPTION_VALUE_MARK + word())
-    assert place.decide(command)[0] == rules.DENY
+    assert picks.first(place.decide(command)) == rules.DENY
 
 
 def test_must_refuse_git_with_its_extension_adding_a_worktree_on_another_branch() -> None:
     place = Place()
     command = line(
-        git_args.GIT + rules.EXE, rules.WORKTREE, rules.ADD, rules.BRANCH_FLAGS[0], word(), quoted(place.worktree)
+        git_args.GIT + rules.EXE,
+        rules.WORKTREE,
+        rules.ADD,
+        picks.first(rules.BRANCH_FLAGS),
+        word(),
+        quoted(place.worktree),
     )
-    assert place.decide(command)[0] == rules.DENY
+    assert picks.first(place.decide(command)) == rules.DENY
 
 
 def test_control_a_branch_rule_judges_nothing_with_no_session() -> None:
     place = Place()
-    command = line(git_args.GIT, rules.CHECKOUT, rules.BRANCH_FLAGS[0], word())
+    command = line(git_args.GIT, rules.CHECKOUT, picks.first(rules.BRANCH_FLAGS), word())
     assert rules.session_branch_violation(command, None, place.profile) is None
 
 
 def test_control_a_branch_rule_judges_nothing_with_no_profile() -> None:
     place = Place()
-    command = line(git_args.GIT, rules.CHECKOUT, rules.BRANCH_FLAGS[0], word())
+    command = line(git_args.GIT, rules.CHECKOUT, picks.first(rules.BRANCH_FLAGS), word())
     assert rules.session_branch_violation(command, place.session, None) is None
 
 
@@ -255,17 +273,17 @@ def test_control_a_git_line_with_no_subcommand_creates_no_branch() -> None:
 
 
 def test_must_skip_gits_global_options_to_find_the_subcommand() -> None:
-    directory = folder(word())
-    tokens = [git_args.GIT, git_args.CONFIG_OPTION, word(), rules.DIRECTORY_OPTION, directory, option(), word()]
-    assert rules.git_subcommand(tokens) == (directory, len(tokens) - 1)
+    directory, subcommand = folder(word()), word()
+    tokens = [git_args.GIT, git_args.CONFIG_OPTION, word(), rules.DIRECTORY_OPTION, directory, option(), subcommand]
+    assert rules.git_subcommand(tokens) == (directory, tokens.index(subcommand))
 
 
 def test_control_git_with_only_options_has_no_subcommand() -> None:
-    assert rules.git_subcommand([git_args.GIT, option()]) == (None, -1)
+    assert rules.git_subcommand([git_args.GIT, option()]) == (None, rules.NO_SUBCOMMAND)
 
 
 def test_control_a_command_that_is_no_git_has_no_subcommand() -> None:
-    assert rules.git_subcommand([word(), word()]) == (None, -1)
+    assert rules.git_subcommand([word(), word()]) == (None, rules.NO_SUBCOMMAND)
 
 
 def test_must_split_an_untokenizable_command_on_whitespace() -> None:
@@ -274,7 +292,7 @@ def test_must_split_an_untokenizable_command_on_whitespace() -> None:
 
 
 def test_must_read_a_flag_ending_the_command_as_naming_nothing() -> None:
-    assert rules.flag_value([word(), rules.BRANCH_FLAGS[0]], rules.BRANCH_FLAGS) is None
+    assert rules.flag_value([word(), picks.first(rules.BRANCH_FLAGS)], rules.BRANCH_FLAGS) is None
 
 
 class Audit:
@@ -313,14 +331,14 @@ def test_must_refuse_removing_a_worktree_before_any_audit() -> None:
 def test_must_refuse_removing_a_worktree_while_a_message_but_the_newest_has_no_verdict() -> None:
     audit = Audit()
     audit.bench.audit(audit.place.session, audit.messages, [])
-    problem = rules.UNRECORDED.format(count=1, ids=audit.first[: safe_names.SHORT_ID_LENGTH])
+    problem = rules.UNRECORDED.format(count=len([audit.first]), ids=audit.first[: safe_names.SHORT_ID_LENGTH])
     assert audit.decide(audit.remove) == audit.refusal(problem)
 
 
 def test_must_refuse_removing_a_worktree_a_verdict_cites() -> None:
     audit = Audit()
     audit.bench.audit(audit.place.session, audit.messages, [(audit.first, audit.cited(audit.place.worktree))])
-    problem = rules.CITING.format(count=1, ids=audit.first[: safe_names.SHORT_ID_LENGTH])
+    problem = rules.CITING.format(count=len([audit.first]), ids=audit.first[: safe_names.SHORT_ID_LENGTH])
     assert audit.decide(audit.remove) == audit.refusal(problem)
 
 
@@ -340,22 +358,23 @@ def test_control_a_sibling_path_sharing_the_worktrees_name_is_not_under_it() -> 
 def test_must_refuse_deleting_the_worktree_folder() -> None:
     audit = Audit()
     audit.bench.audit(audit.place.session, audit.messages, [(audit.first, audit.cited(audit.place.worktree))])
-    command = line(rules.REMOVE_COMMANDS[0], option(), quoted(audit.place.worktree))
-    assert audit.decide(command)[0] == rules.DENY
+    command = line(picks.first(rules.REMOVE_COMMANDS), option(), quoted(audit.place.worktree))
+    assert picks.first(audit.decide(command)) == rules.DENY
 
 
 def test_control_deleting_one_file_inside_the_worktree_is_handed_back() -> None:
     audit = Audit()
     path = os.path.join(audit.place.worktree, word(), generated.file_name(rules.EXE))
-    assert audit.decide(line(rules.REMOVE_COMMANDS[0], option(), quoted(path))) == handed_back()
+    assert audit.decide(line(picks.first(rules.REMOVE_COMMANDS), option(), quoted(path))) == handed_back()
 
 
 def test_must_refuse_a_script_removing_the_worktree() -> None:
     audit = Audit()
     audit.bench.audit(audit.place.session, audit.messages, [(audit.first, audit.cited(audit.place.worktree))])
     path = audit.bench.script(generated.file_name(rules.EXE), [audit.remove])
-    problem = rules.CITING.format(count=1, ids=audit.first[: safe_names.SHORT_ID_LENGTH])
-    reason = audit.refusal(problem)[1] + rules.SCRIPT_FOUND.format(script=path)
+    problem = rules.CITING.format(count=len([audit.first]), ids=audit.first[: safe_names.SHORT_ID_LENGTH])
+    _, refused, _ = audit.refusal(problem)
+    reason = refused + rules.SCRIPT_FOUND.format(script=path)
     assert audit.decide(line(rules.PWSH_FILE, quoted(path))) == (rules.DENY, reason, rules.DENIED)
 
 
@@ -410,7 +429,9 @@ def test_must_name_the_placeholder_repo_in_the_reason_for_a_worktree_add_naming_
     path = os.path.join(rules.session_folder(place.profile, place.session), rules.REPO_PLACEHOLDER)
     found = rules.WRONG_BRANCH.format(branch=branch)
     reason = rules.SESSION_BRANCH_REASON.format(branch=place.session, path=path, found=found)
-    command = line(git_args.GIT, rules.WORKTREE, rules.ADD, rules.BRANCH_FLAGS[0], branch, quoted(place.worktree))
+    command = line(
+        git_args.GIT, rules.WORKTREE, rules.ADD, picks.first(rules.BRANCH_FLAGS), branch, quoted(place.worktree)
+    )
     assert place.decide(command) == (rules.DENY, reason, rules.DENIED)
 
 
@@ -418,13 +439,14 @@ def test_must_show_only_the_first_unrecorded_messages_by_their_moment() -> None:
     audit = Audit()
     ids = [generated.session_id() for _ in range(rules.SHOWN_UNRECORDED + generated.count())]
     audit.bench.audit(audit.place.session, list(zip(ids, ascending_moments(len(ids)), strict=True)), [])
-    problem = rules.UNRECORDED.format(count=len(ids) - 1, ids=shown_ids(ids, rules.SHOWN_UNRECORDED))
+    *unrecorded, _ = ids
+    problem = rules.UNRECORDED.format(count=len(unrecorded), ids=shown_ids(ids, rules.SHOWN_UNRECORDED))
     assert audit.decide(audit.remove) == audit.refusal(problem)
 
 
 def test_must_show_only_the_first_citing_verdicts_by_their_id() -> None:
     audit = Audit()
-    ids = sorted(generated.session_id() for _ in range(rules.SHOWN_CITING + 1))
+    ids = sorted(generated.session_id() for _ in range(rules.SHOWN_CITING + generated.count()))
     audit.bench.audit(
         audit.place.session,
         list(zip(ids, ascending_moments(len(ids)), strict=True)),
@@ -437,9 +459,9 @@ def test_must_show_only_the_first_citing_verdicts_by_their_id() -> None:
 def test_must_read_the_audit_folder_once_for_a_worktree_removal() -> None:
     audit = Audit()
     audit.decide(audit.remove)
-    assert audit.bench.audit_reads == 1
+    assert audit.bench.audit_reads == [audit.bench.audits]
 
 
 def test_control_a_delete_with_no_profile_names_no_worktree() -> None:
     place = Place()
-    assert rules.removal_target(line(rules.REMOVE_COMMANDS[0], place.worktree), None) is None
+    assert rules.removal_target(line(picks.first(rules.REMOVE_COMMANDS), place.worktree), None) is None

@@ -4,11 +4,12 @@ import os
 from harness.hooks import user_settings
 from harness.shared import claude_code_protocol, claude_temp, env_names
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 from tests.words import drive, word
 
 DRIVE_ROOT = drive()
-DRIVE_LETTER = DRIVE_ROOT.split(user_settings.DRIVE_MARK)[0]
+DRIVE_LETTER = picks.first(DRIVE_ROOT.split(user_settings.DRIVE_MARK))
 HOME = os.path.join(DRIVE_ROOT, word())
 FOLDER = word()
 OTHER = word()
@@ -25,7 +26,7 @@ def allowing(*rules: object) -> dict[str, object]:
 
 
 def a_file() -> str:
-    return generated.file_name(os.path.splitext(user_settings.SETTINGS_JSON)[1])
+    return generated.file_name(picks.second(os.path.splitext(user_settings.SETTINGS_JSON)))
 
 
 def pattern(anchor: str, *segments: str) -> str:

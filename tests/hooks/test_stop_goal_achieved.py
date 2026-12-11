@@ -70,7 +70,8 @@ def test_control_a_goal_never_recorded_met_is_not_achieved() -> None:
 
 
 def test_must_take_a_met_goal_past_a_line_that_does_not_parse() -> None:
-    assert achieved(raw(status(phrase()))[:-1], status(phrase(), met=True)) is True
+    *cut, _ = raw(status(phrase()))
+    assert achieved(bytes(cut), status(phrase(), met=True)) is True
 
 
 def test_must_ask_the_index_for_the_goal_lines_of_the_transcript() -> None:
@@ -188,15 +189,15 @@ def refusal(*sentences: str) -> str:
 
 
 def routine() -> str:
-    return gate.block_signal(gate.DONE_OPEN_TAG, 1)
+    return gate.block_signal(gate.DONE_OPEN_TAG, gate.ONE_REFUSAL)
 
 
 class Met:
     def __init__(self, met: bool) -> None:
-        self.met, self.asked = met, 0
+        self.met, self.asked = met, list[bool]()
 
     def __call__(self) -> bool:
-        self.asked += 1
+        self.asked.append(self.met)
         return self.met
 
 
@@ -210,7 +211,7 @@ def test_control_a_routine_refusal_under_a_goal_not_met_is_not_deferred() -> Non
 
 def test_control_an_earned_stop_never_asks_for_the_goal_s_verdict() -> None:
     met = Met(True)
-    assert (gate.deferred_to_goal(gate.OWN_GATE_SIGNAL, None, met), met.asked) == (False, 0)
+    assert (gate.deferred_to_goal(gate.OWN_GATE_SIGNAL, None, met), met.asked) == (False, [])
 
 
 def test_must_end_a_deferred_refusal_with_a_message_and_no_hold() -> None:

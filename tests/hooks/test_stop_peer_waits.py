@@ -8,6 +8,7 @@ from harness.hooks import stop_check as gate
 from harness.hooks import work_product_closure as closure
 from harness.shared import claude_code_protocol, claude_temp, plain_words, safe_names, session_home
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, bound, fake_adapters, narrowed
 from tests.hooks.stop_bench import Raising, Recorder
 from tests.words import SPACE, folder, word
@@ -242,7 +243,7 @@ def test_must_read_the_live_peers_once_for_every_wait() -> None:
     bench.item(generated.repo_name(), **peer_wait(generated.session_id()))
     bench.item(generated.repo_name(), **peer_wait(generated.session_id()))
     bench.found()
-    assert bench.peers.calls == 1
+    assert bench.peers.calls == [bench.peers.last_call]
 
 
 def test_must_tell_the_peer_wait_the_peer_gates_when_its_session_holds_the_slot() -> None:
@@ -455,7 +456,7 @@ def test_must_excuse_the_waited_repo_from_the_closure_in_any_case() -> None:
     repo, peer = generated.repo_name(), generated.session_id()
     bench.item(repo, **peer_wait(peer))
     bench.queued(queued_line(peer))
-    assert bench.closure.handed[-1](repo.upper(), word()) is True
+    assert picks.last(bench.closure.handed)(repo.upper(), word()) is True
 
 
 def test_control_another_repo_is_not_excused_from_the_closure() -> None:
@@ -463,7 +464,7 @@ def test_control_another_repo_is_not_excused_from_the_closure() -> None:
     peer = generated.session_id()
     bench.item(generated.repo_name(), **peer_wait(peer))
     bench.queued(queued_line(peer))
-    assert bench.closure.handed[-1](generated.repo_name(), word()) is False
+    assert picks.last(bench.closure.handed)(generated.repo_name(), word()) is False
 
 
 def test_must_record_a_check_that_raised_and_refuse() -> None:
@@ -472,7 +473,7 @@ def test_must_record_a_check_that_raised_and_refuse() -> None:
     raising = Raising()
     bench.closure = raising
     bench.item(generated.repo_name(), **peer_wait(peer))
-    assert (bench.queued(queued_line(peer)), str(bench.errors[-1])) == (False, raising.message)
+    assert (bench.queued(queued_line(peer)), str(picks.last(bench.errors))) == (False, raising.message)
 
 
 def test_must_build_the_live_bundle_from_the_module_checks() -> None:

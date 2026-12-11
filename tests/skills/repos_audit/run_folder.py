@@ -17,7 +17,8 @@ TARGET_ACTION = OPEN_FIELD + remedies.TARGET_FIELD + CLOSE_FIELD
 
 
 def tsv_line(row: dict[str, Any]) -> str:
-    line = findings_ledger.COLUMN_SEPARATOR.join(row[column] for column in findings_ledger.FINDINGS_COLUMNS[:-1])
+    *leading, _ = findings_ledger.FINDINGS_COLUMNS
+    line = findings_ledger.COLUMN_SEPARATOR.join(row[column] for column in leading)
     detail = row[findings_ledger.DETAIL_COLUMN]
     return line + findings_ledger.COLUMN_SEPARATOR + detail if detail else line + findings_ledger.COLUMN_SEPARATOR
 
@@ -84,7 +85,7 @@ class RunFolder:
         repo: str,
         kind: str,
         rel: str,
-        line: int = 0,
+        line: int = inventory.NO_LINE_NUMBER,
         detail: str | None = None,
         severity: str = common.DEFINITIVE,
     ) -> str:

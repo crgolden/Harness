@@ -4,6 +4,7 @@ from typing import Any
 from harness.hooks import settings_sample_lint
 from harness.shared import claude_code_protocol, env_names, plain_words
 from harness.testing import generated
+from tests import picks
 from tests.words import folder, word
 
 
@@ -20,11 +21,11 @@ def rooted() -> dict[str, str]:
 
 
 def shifted(held: dict[str, str]) -> dict[str, str]:
-    return {event: launcher + generated.lowercase_token(1) for event, launcher in held.items()}
+    return {event: launcher + generated.letter() for event, launcher in held.items()}
 
 
 def lacked_entry(held: dict[str, str]) -> str:
-    return settings_sample_lint.lacked_entries(settings_sample_lint.launcher_settings(held), set())[0]
+    return picks.first(settings_sample_lint.lacked_entries(settings_sample_lint.launcher_settings(held), set()))
 
 
 def test_control_a_sample_holding_every_launcher_and_the_root_is_no_problem() -> None:

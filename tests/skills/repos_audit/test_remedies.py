@@ -6,6 +6,7 @@ import pytest
 from harness.shared import plain_words, verdict_ledger, workspace_names
 from harness.skills.repos_audit import common, findings_ledger, inventory, remedies
 from harness.testing import generated
+from tests import picks
 from tests.fakes import exactly
 from tests.skills.repos_audit import run_folder
 
@@ -77,7 +78,7 @@ def test_must_refuse_config_that_is_no_json_object() -> None:
 def test_must_refuse_config_lacking_a_section() -> None:
     source = run_folder.doc_name()
     with pytest.raises(
-        ValueError, match=exactly(remedies.NO_SECTION.format(source=source, section=remedies.SECTIONS[0]))
+        ValueError, match=exactly(remedies.NO_SECTION.format(source=source, section=picks.first(remedies.SECTIONS)))
     ):
         remedies.load_config(json.dumps({}), source)
 
@@ -93,7 +94,9 @@ def test_must_refuse_an_entry_whose_class_is_not_a_priority() -> None:
 def test_must_refuse_an_entry_with_no_action() -> None:
     source, name = run_folder.doc_name(), generated.lowercase_token()
     config = run_folder.work_list_config()
-    config[remedies.ENTRIES] = {name: {remedies.CLASS: remedies.PRIORITY[0], remedies.OWNER: generated.text()}}
+    config[remedies.ENTRIES] = {
+        name: {remedies.CLASS: picks.first(remedies.PRIORITY), remedies.OWNER: generated.text()}
+    }
     with pytest.raises(ValueError, match=exactly(remedies.BAD_ENTRY.format(source=source, name=name))):
         remedies.load_config(json.dumps(config), source)
 
@@ -143,7 +146,7 @@ def test_control_an_unknown_key_is_its_own_title() -> None:
 
 
 def test_must_group_a_password_literal_in_test_code_as_the_test_literal_fix() -> None:
-    rel = inventory.TEST_FOLDERS[0] + SLASH + run_folder.doc_name()
+    rel = picks.first(inventory.TEST_FOLDERS) + SLASH + run_folder.doc_name()
     found = remedies.entry_name(remedies.PASSWORD_LITERAL, rel, None, run_folder.work_list_config())
     assert found == (remedies.TEST_LITERAL_ENTRY, remedies.TEST_LITERAL_ENTRY)
 
@@ -165,7 +168,7 @@ def test_must_group_a_sensitive_file_as_a_generated_or_key_file() -> None:
 
 
 def test_must_group_a_private_value_in_a_generated_report_as_a_generated_file() -> None:
-    rel = generated.lowercase_token() + remedies.GENERATED_SUFFIXES[0]
+    rel = generated.lowercase_token() + picks.first(remedies.GENERATED_SUFFIXES)
     kind = inventory.PRIVATE_PREFIX + inventory.USER_PROFILE_PATH
     found = remedies.entry_name(kind, rel, None, run_folder.work_list_config())
     assert found == (remedies.GENERATED_ENTRY, remedies.GENERATED_ENTRY)
@@ -199,7 +202,7 @@ def test_control_with_no_private_docs_named_the_folder_path_is_no_target() -> No
     doc = run_folder.doc_name()
     detail = private_doc_detail(doc)
     found = remedies.entry_name(inventory.PRIVATE_DOC_REF, doc, detail, run_folder.work_list_config())
-    assert found[1] != private_key(doc)
+    assert picks.second(found) != private_key(doc)
 
 
 def test_must_key_an_outside_link_to_a_private_doc_as_that_doc() -> None:
@@ -210,7 +213,7 @@ def test_must_key_an_outside_link_to_a_private_doc_as_that_doc() -> None:
 
 
 def test_must_key_a_private_doc_reference_naming_no_private_doc_by_its_detail() -> None:
-    detail, config = generated.lowercase_token(remedies.TARGET_LIMIT + 1), run_folder.work_list_config()
+    detail, config = generated.lowercase_token(remedies.TARGET_LIMIT + generated.count()), run_folder.work_list_config()
     found = remedies.entry_name(inventory.PRIVATE_DOC_REF, run_folder.doc_name(), detail, config)
     assert found == (remedies.PRIVATE_DOC_ENTRY, remedies.PRIVATE_DOC_KEY + detail[: remedies.TARGET_LIMIT])
 
@@ -285,12 +288,12 @@ def test_must_place_a_finding_at_its_file_and_line() -> None:
 
 
 def test_must_place_a_finding_at_every_line_its_detail_names() -> None:
-    rel, first, second = run_folder.doc_name(), generated.number(), generated.number()
-    more = inventory.MORE_LINES.format(count=1, numbers=str(second))
+    rel, first, extras = run_folder.doc_name(), generated.number(), [generated.number()]
+    more = inventory.MORE_LINES.format(count=len(extras), numbers=inventory.NUMBER_SEPARATOR.join(map(str, extras)))
     found = row(
         inventory.DEAD_LINK, rel, **{findings_ledger.LINE_COLUMN: str(first), findings_ledger.DETAIL_COLUMN: more}
     )
-    assert remedies.lines_of(found) == place(rel, first, second)
+    assert remedies.lines_of(found) == place(rel, first, *extras)
 
 
 def test_must_base_a_missing_architecture_md_on_the_parts_to_map() -> None:
@@ -324,7 +327,7 @@ def test_must_base_a_readme_topic_on_its_detail() -> None:
 
 
 def test_must_base_a_test_password_literal_on_the_first_generators() -> None:
-    made = [generated.lowercase_token() for _ in range(remedies.GENERATORS_SHOWN + 1)]
+    made = [generated.lowercase_token() for _ in range(remedies.GENERATORS_SHOWN + generated.count())]
     receipt = {inventory.GENERATORS_KEY: made}
     found = remedies.basis_for(row(remedies.PASSWORD_LITERAL, run_folder.doc_name()), receipt)
     shown = remedies.LIST_SEPARATOR.join(listed(name) for name in made[: remedies.GENERATORS_SHOWN])
@@ -361,7 +364,7 @@ def test_must_show_no_basis_for_a_private_value() -> None:
 
 
 def test_must_base_any_other_row_on_its_detail_cut_to_the_limit() -> None:
-    detail = generated.lowercase_token(remedies.BASIS_LIMIT + 1)
+    detail = generated.lowercase_token(remedies.BASIS_LIMIT + generated.count())
     found = row(inventory.DEAD_LINK, workspace_names.README_MD, **{findings_ledger.DETAIL_COLUMN: detail})
     assert remedies.basis_for(found, {}) == detail[: remedies.BASIS_LIMIT]
 
@@ -485,7 +488,8 @@ def test_must_make_one_item_per_fix_covering_every_repo_it_touches() -> None:
 def test_must_show_two_detectors_on_the_same_lines_as_one_row_listing_every_line() -> None:
     folder = run_folder.RunFolder()
     repo, doc, line, more = folder.repo(), run_folder.doc_name(), generated.number(), generated.number()
-    extra = inventory.MORE_LINES.format(count=1, numbers=str(line + more))
+    extras = [line + more]
+    extra = inventory.MORE_LINES.format(count=len(extras), numbers=inventory.NUMBER_SEPARATOR.join(map(str, extras)))
     folder.finding(repo, inventory.OUTSIDE_LINK, doc, line, private_doc_detail(doc) + extra)
     folder.finding(repo, inventory.PRIVATE_DOC_REF, doc, line, private_doc_detail(doc))
     folder.receipt(repo, PRIVATE_RECEIPT)
@@ -562,7 +566,7 @@ def test_must_list_a_doc_missing_the_sections_most_repos_share_with_what_it_lack
 
 def test_control_a_section_fewer_repos_than_the_minimum_share_is_no_shape() -> None:
     folder = run_folder.RunFolder()
-    sharing = [folder.repo() for _ in range(remedies.MIN_SHARING - 1)]
+    sharing = [folder.repo() for _ in range(generated.positive_below(remedies.MIN_SHARING))]
     kept, shared = generated.lowercase_token(), generated.lowercase_token()
     share_sections(folder, sharing, [kept, shared])
     share_sections(folder, [folder.repo()], [kept])

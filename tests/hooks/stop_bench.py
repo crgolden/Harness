@@ -24,12 +24,16 @@ class Recorder:
         self.answer = answer
         self.args: tuple[Any, ...] = ()
         self.kwargs: dict[str, Any] = {}
-        self.calls = 0
+        self.calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
 
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
         self.args, self.kwargs = args, kwargs
-        self.calls += 1
+        self.calls.append((args, kwargs))
         return self.answer
+
+    @property
+    def last_call(self) -> tuple[tuple[Any, ...], dict[str, Any]]:
+        return self.args, self.kwargs
 
     def asked_with(self, value: object) -> bool:
         return any(given is value for given in self.kwargs.values())
@@ -40,7 +44,7 @@ class Recorder:
 
     @property
     def asked(self) -> bool:
-        return self.calls != 0
+        return self.calls != []
 
 
 class Raising:

@@ -12,6 +12,7 @@ from harness.hooks import hook_timings, stop_timings, work_product_closure
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol, env_names, text_lines, utc_marks
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, RefusingAppends, dropped
 from tests.hooks.stop_bench import written
 from tests.words import folder, word
@@ -46,14 +47,14 @@ def own_and_inner(moments: tuple[float, float, float, float]) -> tuple[float, fl
 def test_must_record_a_spanned_step_under_its_name_and_return_its_result() -> None:
     name, result = word(), word()
     assert stop_timings.spanned(name, lambda: result) == result
-    assert stop_timings.TIMINGS[name][1] == 1
+    assert picks.second(stop_timings.TIMINGS[name]) == stop_timings.ONE_CALL
 
 
 def test_control_a_spanned_step_inside_a_timed_check_leaves_the_check_s_own_time() -> None:
     outer, inner, moments = word(), word(), nested_moments()
     clock = readings(*moments)
     stop_timings.timed(outer, lambda: stop_timings.spanned(inner, lambda: None, clock), clock)()
-    actual = (stop_timings.TIMINGS[outer][0], stop_timings.TIMINGS[inner][0])
+    actual = (picks.first(stop_timings.TIMINGS[outer]), picks.first(stop_timings.TIMINGS[inner]))
     assert actual == own_and_inner(moments)
 
 
@@ -64,7 +65,7 @@ def test_a_checks_time_leaves_out_the_timed_checks_it_calls() -> None:
     stop_timings.timed(outer, lambda: nested(), clock)()
     own, spent = own_and_inner(moments)
     timings = stop_timings.TIMINGS
-    assert timings == {inner: (spent, 1), outer: (own, 1)}
+    assert timings == {inner: (spent, stop_timings.ONE_CALL), outer: (own, stop_timings.ONE_CALL)}
 
 
 def unwrapped(name: str) -> types.FunctionType:
@@ -180,8 +181,12 @@ def fields(line: str) -> list[str]:
     return line.removesuffix(text_lines.LINE_END).split(hook_timings.FIELD_JOIN)
 
 
-def check_field(name: str, spent: float) -> str:
-    return stop_timings.CHECK_FIELD.format(name=name, spent=spent, calls=1)
+def check_field(name: str, spent: float, calls: int) -> str:
+    return stop_timings.CHECK_FIELD.format(name=name, spent=spent, calls=calls)
+
+
+def timing(spent: float) -> tuple[float, int]:
+    return spent, generated.number()
 
 
 def own_field(total: float, *spent: float) -> str:
@@ -191,7 +196,7 @@ def own_field(total: float, *spent: float) -> str:
 def test_the_checks_and_decides_own_body_add_up_to_the_whole() -> None:
     fast_name, fast, slow_name, slow = two_spans()
     total, setup = fast + slow + generated.number(), float(generated.number())
-    stop_timings.TIMINGS.update({fast_name: (fast, 1), slow_name: (slow, 1)})
+    stop_timings.TIMINGS.update({fast_name: timing(fast), slow_name: timing(slow)})
     shown = fields(stop_timings.timings_line(gate.SESSION, word(), total, setup, moment()))
     expected = [
         stop_timings.SETUP_FIELD.format(setup=setup),
@@ -203,7 +208,8 @@ def test_the_checks_and_decides_own_body_add_up_to_the_whole() -> None:
 
 def test_the_line_lists_each_check_slowest_first() -> None:
     fast_name, fast, slow_name, slow = two_spans()
-    stop_timings.TIMINGS.update({fast_name: (fast, 1), slow_name: (slow, 1)})
+    fast_calls, slow_calls = generated.number(), generated.number()
+    stop_timings.TIMINGS.update({fast_name: (fast, fast_calls), slow_name: (slow, slow_calls)})
     total, signal, when = fast + slow + generated.number(), word(), moment()
     shown = fields(stop_timings.timings_line(gate.SESSION, signal, total, None, when))
     assert shown == [
@@ -213,8 +219,8 @@ def test_the_line_lists_each_check_slowest_first() -> None:
         stop_timings.UNKNOWN_SETUP,
         hook_timings.TOTAL_FIELD.format(total=total),
         own_field(total, fast, slow),
-        check_field(slow_name, slow),
-        check_field(fast_name, fast),
+        check_field(slow_name, slow, slow_calls),
+        check_field(fast_name, fast, fast_calls),
     ]
 
 
@@ -222,7 +228,7 @@ def test_a_timed_copy_returns_what_the_check_returned_and_counts_the_call() -> N
     name, answer = word(), word()
     copy = stop_timings.timed(name, lambda value: value)
     assert copy(answer) == answer
-    assert stop_timings.TIMINGS[name][1] == 1
+    assert picks.second(stop_timings.TIMINGS[name]) == stop_timings.ONE_CALL
 
 
 class Planted(LookupError):
@@ -238,7 +244,7 @@ def test_a_timed_copy_raises_what_the_check_raised_and_still_counts_the_call() -
     check = stop_timings.timed(name, failing)
     with pytest.raises(Planted):
         check()
-    assert stop_timings.TIMINGS[name][1] == 1
+    assert picks.second(stop_timings.TIMINGS[name]) == stop_timings.ONE_CALL
 
 
 def test_wrap_leaves_a_name_the_namespace_lacks_alone() -> None:
@@ -275,18 +281,18 @@ def test_must_name_the_slowest_check_when_a_stop_runs_over_its_budget() -> None:
     expected = stop_timings.LATENCY_ALARM.format(
         total=total, budget=budget, check=stop_timings.SLOWEST_CHECK.format(name=slow_name, spent=slow)
     )
-    timings = {fast_name: (fast, 1), slow_name: (slow, 1)}
+    timings = {fast_name: timing(fast), slow_name: timing(slow)}
     assert stop_timings.latency_alarm(total, budget, timings) == expected
 
 
 def test_control_a_stop_exactly_at_its_budget_raises_no_alarm() -> None:
     budget, _, slow, spent = over_budget()
-    assert stop_timings.latency_alarm(budget, budget, {slow: (spent, 1)}) is None
+    assert stop_timings.latency_alarm(budget, budget, {slow: timing(spent)}) is None
 
 
 def test_control_no_budget_raises_no_alarm() -> None:
     _, total, slow, spent = over_budget()
-    assert stop_timings.latency_alarm(total, None, {slow: (spent, 1)}) is None
+    assert stop_timings.latency_alarm(total, None, {slow: timing(spent)}) is None
 
 
 def test_must_say_no_check_was_timed_when_an_over_budget_stop_timed_none() -> None:
@@ -332,7 +338,7 @@ def test_must_append_the_alarm_to_a_message_the_output_already_shows() -> None:
 
 def test_must_alarm_an_output_from_the_budget_its_settings_name() -> None:
     budget, total, slow, spent = over_budget()
-    stop_timings.TIMINGS[slow] = (spent, 1)
+    stop_timings.TIMINGS[slow] = timing(spent)
     budgeted = {env_names.HARNESS_STOP_BUDGET_MILLISECONDS: str(budget)}
     shown = written(stop_timings.alarmed(None, total, budgeted, dict))
     assert shown == {
@@ -342,7 +348,7 @@ def test_must_alarm_an_output_from_the_budget_its_settings_name() -> None:
 
 def test_must_render_the_alarm_through_the_messages_override() -> None:
     budget, total, slow, spent = over_budget()
-    stop_timings.TIMINGS[slow] = (spent, 1)
+    stop_timings.TIMINGS[slow] = timing(spent)
     override = word() + stop_timings.LATENCY_ALARM
     budgeted = {env_names.HARNESS_STOP_BUDGET_MILLISECONDS: str(budget)}
     shown = written(stop_timings.alarmed(None, total, budgeted, lambda: {stop_timings.LATENCY_ALARM.key: override}))

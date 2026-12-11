@@ -4,7 +4,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from harness.adapters import console_io, file_io
-from harness.shared import harness_root, plugin_hooks, text_lines
+from harness.shared import exit_codes, harness_root, plugin_hooks, text_lines
 
 WRITE = "--write"
 CHECK = "--check"
@@ -16,7 +16,7 @@ def main(arguments: list[str]) -> int:
     path = harness_root.PLUGIN_HOOKS
     if arguments == [WRITE]:
         file_io.write_text(path, plugin_hooks.text())
-        return 0
+        return exit_codes.SUCCEEDED
     if arguments == [CHECK]:
         found = plugin_hooks.problems(harness_root.ROOT, path, harness_root.PLUGIN_MANIFEST, file_io)
         lines = found or [plugin_hooks.CURRENT.format(path=path)]

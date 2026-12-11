@@ -3,6 +3,7 @@ from typing import Any
 from harness.hooks import triage_settings_template as template_lint
 from harness.shared import claude_code_protocol, env_names
 from harness.testing import generated
+from tests import picks
 from tests.fakes import narrowed
 
 
@@ -45,11 +46,14 @@ def permissions(settings: dict[str, Any]) -> dict[str, Any]:
 
 
 def pre_tool_entry(settings: dict[str, Any]) -> dict[str, Any]:
-    return narrowed(settings[template_lint.HOOKS][claude_code_protocol.PRE_TOOL_USE][0], dict)
+    return narrowed(picks.first(settings[template_lint.HOOKS][claude_code_protocol.PRE_TOOL_USE]), dict)
 
 
 def stop_hook(settings: dict[str, Any]) -> dict[str, Any]:
-    return narrowed(settings[template_lint.HOOKS][claude_code_protocol.STOP_EVENT][0][template_lint.HOOKS][0], dict)
+    return narrowed(
+        picks.first(picks.first(settings[template_lint.HOOKS][claude_code_protocol.STOP_EVENT])[template_lint.HOOKS]),
+        dict,
+    )
 
 
 def first_triage_plugin() -> str:

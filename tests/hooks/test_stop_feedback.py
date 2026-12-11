@@ -15,10 +15,11 @@ from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import plain_words, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.hooks.stop_bench import written
 from tests.words import SPACE, line, quoted, word
 
-ROUTINE = gate.block_signal(None, 1)
+ROUTINE = gate.block_signal(None, gate.ONE_REFUSAL)
 PLAIN_CLAIMS = [claim for claim in question_mentions.OPEN_CLAIM_PHRASES if question_mentions.claims_open(claim)]
 
 
@@ -174,7 +175,9 @@ def feedback(reason: str, text: str | None = None, reason_file: str | None = Non
 def test_must_fire_a_routine_refusal_is_sent_as_stop_feedback() -> None:
     body = sentence()
     out = written(
-        gate.envelope(gate.block_signal(gate.WAIT_CLAIM, 1), refusal(body), text=said(stop_tokens.QUEUED, word()))
+        gate.envelope(
+            gate.block_signal(gate.WAIT_CLAIM, gate.ONE_REFUSAL), refusal(body), text=said(stop_tokens.QUEUED, word())
+        )
     )
     assert out == {
         protocol.HOOK_SPECIFIC_OUTPUT: {
@@ -250,7 +253,8 @@ def test_must_fire_an_allowed_stop_tells_the_operator_it_was_earned() -> None:
 
 
 def signal_kind(signal: str) -> str:
-    return signal.split(gate.SIGNAL_KIND_SEPARATOR, 1)[-1]
+    _, _, kind = signal.partition(gate.SIGNAL_KIND_SEPARATOR)
+    return kind
 
 
 def test_must_fire_a_stop_earned_by_no_token_names_the_rule_that_allowed_it() -> None:
@@ -298,7 +302,7 @@ def test_must_block_an_open_claim_outside_the_goal_is_still_charged(plain_claim:
     claimed = line(short, plain_claim) + plain_words.FULL_STOP
     texts = [(gate.YOUR_MESSAGE, line(claimed, said(stop_tokens.GOAL_TOKEN, goal)))]
     found = gate.answered_question_claimed_open(texts, lambda: settled_as(short), goal=goal)
-    assert [each[0] for each in found] == [short]
+    assert [picks.first(each) for each in found] == [short]
 
 
 @pytest.mark.parametrize("plain_claim", PLAIN_CLAIMS)

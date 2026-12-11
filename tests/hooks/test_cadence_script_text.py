@@ -1,5 +1,6 @@
 from harness.hooks import gate_cadence_check as gate
 from harness.shared import git_args, pytest_args, python_args, workspace_names
+from tests import picks
 from tests.hooks.cadence_bench import (
     ASSIGN,
     CLOSE_LIST,
@@ -40,7 +41,7 @@ def package_import(*parts: str) -> str:
 
 
 def path_mutation() -> str:
-    return call(gate.SYS_PATH + DOT + gate.PATH_MUTATIONS[0], tools_path())
+    return call(gate.SYS_PATH + DOT + picks.first(gate.PATH_MUTATIONS), tools_path())
 
 
 def test_must_name_the_gate_a_call_operator_runs_by_a_single_quoted_path() -> None:

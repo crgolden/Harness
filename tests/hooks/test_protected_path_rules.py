@@ -6,6 +6,7 @@ from harness.hooks import master_session
 from harness.hooks import protected_path_check as gate
 from harness.shared import claude_code_protocol, claude_temp, messages, session_home, workspace_names
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles
 from tests.words import folder, word
 
@@ -17,7 +18,7 @@ CODE_FOLDERS = tuple(name for name in gate.PROTECTED_FOLDERS if name != claude_t
 
 
 def code_folder() -> str:
-    return CODE_FOLDERS[0]
+    return picks.first(CODE_FOLDERS)
 
 
 def project() -> str:
@@ -60,7 +61,7 @@ def test_must_deny_a_write_inside_a_claude_folder_naming_the_script_route() -> N
 
 @pytest.mark.parametrize("write_tool", gate.WRITE_TOOLS)
 def test_must_deny_every_write_tool(write_tool: str) -> None:
-    assert decide(folder(word(), code_folder(), word()), write_tool)[0] == gate.DENY
+    assert picks.first(decide(folder(word(), code_folder(), word()), write_tool)) == gate.DENY
 
 
 @pytest.mark.parametrize("protected_folder_pair", gate.PROTECTED_FOLDER_PAIRS)
@@ -78,12 +79,15 @@ def test_must_deny_a_write_of_a_protected_file_naming_it(protected_file: str) ->
 
 
 def test_must_deny_a_protected_folder_spelled_in_another_case() -> None:
-    assert decide(folder(word(), claude_temp.CLAUDE_FOLDER.upper(), word()))[0] == gate.DENY
+    assert picks.first(decide(folder(word(), claude_temp.CLAUDE_FOLDER.upper(), word()))) == gate.DENY
 
 
 def test_must_judge_a_notebook_edit_by_its_notebook_path() -> None:
     path = folder(word(), code_folder(), word())
-    assert decide(path, claude_code_protocol.NOTEBOOK_EDIT, key=claude_code_protocol.NOTEBOOK_PATH)[0] == gate.DENY
+    assert (
+        picks.first(decide(path, claude_code_protocol.NOTEBOOK_EDIT, key=claude_code_protocol.NOTEBOOK_PATH))
+        == gate.DENY
+    )
 
 
 def test_control_another_sessions_write_to_a_protected_folder_defers() -> None:
@@ -108,7 +112,7 @@ def test_control_a_file_named_like_a_protected_folder_defers() -> None:
 
 @pytest.mark.parametrize("protected_folder_pair", gate.PROTECTED_FOLDER_PAIRS)
 def test_control_the_first_folder_of_a_pair_alone_defers(protected_folder_pair: tuple[str, ...]) -> None:
-    first = protected_folder_pair[0]
+    first = picks.first(protected_folder_pair)
     assert decide(folder(word(), first, word(), word())) == (gate.DEFER, None)
 
 
@@ -133,19 +137,19 @@ def test_control_markdown_in_the_sessions_own_memory_folder_defers() -> None:
 
 def test_must_deny_the_same_memory_note_from_another_project() -> None:
     path = os.path.join(project(), gate.MEMORY_FOLDER, note())
-    assert decide(path, transcript=transcript_in(project()))[0] == gate.DENY
+    assert picks.first(decide(path, transcript=transcript_in(project()))) == gate.DENY
 
 
 def test_must_deny_a_file_in_its_own_memory_folder_that_is_no_markdown() -> None:
     own = project()
     path = os.path.join(own, gate.MEMORY_FOLDER, word())
-    assert decide(path, transcript=transcript_in(own))[0] == gate.DENY
+    assert picks.first(decide(path, transcript=transcript_in(own))) == gate.DENY
 
 
 def test_must_deny_markdown_one_folder_below_its_own_memory_folder() -> None:
     own = project()
     path = os.path.join(own, gate.MEMORY_FOLDER, word(), note())
-    assert decide(path, transcript=transcript_in(own))[0] == gate.DENY
+    assert picks.first(decide(path, transcript=transcript_in(own))) == gate.DENY
 
 
 def test_control_a_file_in_claude_codes_own_worktree_defers() -> None:
@@ -153,7 +157,7 @@ def test_control_a_file_in_claude_codes_own_worktree_defers() -> None:
 
 
 def test_must_deny_a_write_naming_the_worktrees_folder_itself() -> None:
-    assert decide(folder(word(), claude_temp.CLAUDE_FOLDER, session_home.WORKTREES))[0] == gate.DENY
+    assert picks.first(decide(folder(word(), claude_temp.CLAUDE_FOLDER, session_home.WORKTREES))) == gate.DENY
 
 
 def test_must_deny_a_protected_folder_inside_claude_codes_own_worktree() -> None:

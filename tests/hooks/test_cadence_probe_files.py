@@ -6,6 +6,7 @@ from typing import NamedTuple
 from harness.hooks import gate_cadence_check as gate
 from harness.shared import claude_code_protocol, plain_words, pwsh_args, pytest_args, workspace_names
 from harness.testing import generated
+from tests import picks
 from tests.hooks.cadence_bench import ASSIGN, COMMA, Bench, python_harness, single_quoted, source
 from tests.words import SPACE, folder, line, quoted, word
 
@@ -181,18 +182,18 @@ def test_control_a_class_name_in_a_source_that_does_not_parse_names_nothing() ->
     assert gate.class_defines_method(OPEN_CASE, word() + gate.TEST_SEPARATOR + word()) is False
 
 
-def test_control_one_parametrized_case_passes_by_its_function_and_case() -> None:
+def test_control_a_parametrized_function_passes_by_its_name_alone() -> None:
     bench = Bench()
     function, case = pytest_args.TEST_PREFIX + word(), word()
     path = suite(bench, workspace_names.PYTHON_SUFFIX, function_source(function), quoted(case))
-    assert verdict(bench, probed(path, function + OPEN_CASE + case + CLOSE_CASE), edit_of(path)) is None
+    assert verdict(bench, probed(path, function), edit_of(path)) is None
 
 
-def test_must_block_a_parametrized_case_the_file_does_not_name() -> None:
+def test_must_block_one_parametrized_case_since_a_probe_names_a_definition() -> None:
     bench = Bench()
-    function = pytest_args.TEST_PREFIX + word()
-    name = function + OPEN_CASE + word() + CLOSE_CASE
-    path = suite(bench, workspace_names.PYTHON_SUFFIX, function_source(function))
+    function, case = pytest_args.TEST_PREFIX + word(), word()
+    name = function + OPEN_CASE + case + CLOSE_CASE
+    path = suite(bench, workspace_names.PYTHON_SUFFIX, function_source(function), quoted(case))
     assert verdict(bench, probed(path, name), edit_of(path)) == gate.NAMES_NO_TEST.format(
         relative=relative(bench, path), name=name
     )
@@ -255,17 +256,18 @@ def template_suite(bench: Bench, key: str, value: str) -> tuple[str, str, str]:
     return path, lead, tail
 
 
-def test_control_a_pester_foreach_row_passes_by_its_expanded_name() -> None:
+def test_control_a_pester_foreach_it_passes_by_its_title_as_written() -> None:
+    bench = Bench()
+    key = word()
+    path, lead, tail = template_suite(bench, key, word())
+    assert verdict(bench, probed(path, line(lead, OPEN_TEMPLATE + key + CLOSE_TEMPLATE, tail)), edit_of(path)) is None
+
+
+def test_must_block_one_expanded_foreach_row_since_a_probe_names_a_definition() -> None:
     bench = Bench()
     value = word()
     path, lead, tail = template_suite(bench, word(), value)
-    assert verdict(bench, probed(path, line(lead, value, tail)), edit_of(path)) is None
-
-
-def test_must_block_a_foreach_name_whose_value_no_row_assigns() -> None:
-    bench = Bench()
-    path, lead, tail = template_suite(bench, word(), word())
-    name = line(lead, word(), tail)
+    name = line(lead, value, tail)
     assert verdict(bench, probed(path, name), edit_of(path)) == gate.NAMES_NO_TEST.format(
         relative=relative(bench, path), name=name
     )
@@ -339,7 +341,7 @@ def test_control_a_repo_listing_no_checkout_is_its_main_checkout() -> None:
 def test_must_list_a_session_transcript_then_its_subagents_in_order() -> None:
     bench = Bench()
     transcript = folder(word(), word() + claude_code_protocol.TRANSCRIPT_SUFFIX)
-    subagents = os.path.join(os.path.splitext(transcript)[0], claude_code_protocol.SUBAGENTS)
+    subagents = os.path.join(picks.first(os.path.splitext(transcript)), claude_code_protocol.SUBAGENTS)
     first, second = sorted(
         [word() + claude_code_protocol.TRANSCRIPT_SUFFIX, word() + claude_code_protocol.TRANSCRIPT_SUFFIX]
     )
@@ -367,11 +369,15 @@ def peer_world(bench: Bench, now: float) -> PeerWorld:
     own = os.path.join(projects, word(), word() + claude_code_protocol.TRANSCRIPT_SUFFIX)
     peer = os.path.join(projects, word(), word() + claude_code_protocol.TRANSCRIPT_SUFFIX)
     helper = os.path.join(
-        os.path.splitext(peer)[0], claude_code_protocol.SUBAGENTS, word() + claude_code_protocol.TRANSCRIPT_SUFFIX
+        picks.first(os.path.splitext(peer)),
+        claude_code_protocol.SUBAGENTS,
+        word() + claude_code_protocol.TRANSCRIPT_SUFFIX,
     )
     old = os.path.join(os.path.dirname(peer), word() + claude_code_protocol.TRANSCRIPT_SUFFIX)
     own_helper = os.path.join(
-        os.path.splitext(own)[0], claude_code_protocol.SUBAGENTS, word() + claude_code_protocol.TRANSCRIPT_SUFFIX
+        picks.first(os.path.splitext(own)),
+        claude_code_protocol.SUBAGENTS,
+        word() + claude_code_protocol.TRANSCRIPT_SUFFIX,
     )
     for path in (own, peer, helper, old, own_helper):
         bench.files.write_text(path, word())

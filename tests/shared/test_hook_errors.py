@@ -89,7 +89,7 @@ def test_must_place_a_raised_exception_at_the_frame_holding_the_try() -> None:
 
 def test_control_an_exception_never_raised_is_placed_at_the_frame_the_depth_names() -> None:
     def caller() -> tuple[str, int]:
-        return hook_errors.caught_at(RuntimeError(), depth=1), sys._getframe().f_lineno
+        return hook_errors.caught_at(RuntimeError(), depth=hook_errors.CALLER_DEPTH), sys._getframe().f_lineno
 
     found, line = caller()
     assert found == hook_errors.CAUGHT_AT.format(file=os.path.basename(__file__), line=line, name=caller.__name__)

@@ -3,14 +3,14 @@ import os
 import pytest
 
 from harness.hooks import gate_cadence_check as gate
-from harness.shared import git_args, session_home
+from harness.shared import exit_codes, git_args, session_home
 from harness.testing import generated
 from tests.hooks.cadence_bench import Bench, python_script
 from tests.words import SPACE, folder, line, word
 
 
 def status_line(path: str) -> str:
-    return generated.uppercase_token(gate.STATUS_PATH_START - 1) + SPACE + path + gate.READING_SEPARATOR
+    return generated.uppercase_token(git_args.STATUS_PATH_START - len(SPACE)) + SPACE + path + gate.READING_SEPARATOR
 
 
 def changed(path: str) -> str:
@@ -20,11 +20,15 @@ def changed(path: str) -> str:
 def test_must_answer_one_status_per_checkout_while_a_decision_is_open() -> None:
     bench = Bench()
     path = changed(python_script())
-    bench.replies[git_args.STATUS] = (0, status_line(path))
+    bench.replies[git_args.STATUS] = (exit_codes.SUCCEEDED, status_line(path))
     gate.begin_decision(cadence=bench.cadence)
     first = gate.uncommitted_paths(bench.checkout, cadence=bench.cadence)
     again = gate.uncommitted_paths(bench.checkout, cadence=bench.cadence)
-    assert (first, again, bench.git_calls()) == (frozenset({path}), frozenset({path}), 1)
+    assert (first, again, bench.git.calls) == (
+        frozenset({path}),
+        frozenset({path}),
+        [(bench.checkout, gate.STATUS_ARGUMENTS)],
+    )
 
 
 def test_control_outside_a_decision_every_status_is_read_fresh() -> None:
@@ -64,14 +68,14 @@ def test_must_ask_git_for_the_status_in_the_checkout_with_the_status_arguments()
 def test_must_read_every_path_of_a_status_and_skip_an_entry_too_short_to_hold_one() -> None:
     bench = Bench()
     first, second = changed(python_script()), changed(python_script())
-    short = generated.uppercase_token(gate.STATUS_PATH_START) + gate.READING_SEPARATOR
-    bench.replies[git_args.STATUS] = (0, status_line(first) + short + status_line(second))
+    short = generated.uppercase_token(git_args.STATUS_PATH_START) + gate.READING_SEPARATOR
+    bench.replies[git_args.STATUS] = (exit_codes.SUCCEEDED, status_line(first) + short + status_line(second))
     assert gate.uncommitted_paths(bench.checkout, cadence=bench.cadence) == {first, second}
 
 
 def test_control_a_status_that_failed_names_no_path() -> None:
     bench = Bench()
-    bench.replies[git_args.STATUS] = (1, status_line(changed(python_script())))
+    bench.replies[git_args.STATUS] = (exit_codes.FAILED, status_line(changed(python_script())))
     assert gate.uncommitted_paths(bench.checkout, cadence=bench.cadence) == frozenset()
 
 
@@ -82,7 +86,7 @@ def test_must_answer_a_repeated_read_only_query_once_while_a_decision_is_open(re
     gate.begin_decision(cadence=bench.cadence)
     gate.run_git(bench.checkout, arguments, cadence=bench.cadence)
     gate.run_git(bench.checkout, arguments, cadence=bench.cadence)
-    assert bench.git_calls() == 1
+    assert bench.git.calls == [(bench.checkout, tuple(arguments))]
 
 
 def test_control_a_command_that_is_no_read_runs_every_time_in_a_decision() -> None:
@@ -129,7 +133,7 @@ def test_must_ask_git_whether_head_holds_the_path() -> None:
 
 def test_control_a_path_head_lacks_is_not_tracked() -> None:
     bench = Bench()
-    bench.replies[git_args.CAT_FILE] = (1, word())
+    bench.replies[git_args.CAT_FILE] = (exit_codes.FAILED, word())
     assert gate.tracked_at_head(bench.checkout, changed(python_script()), cadence=bench.cadence) is False
 
 

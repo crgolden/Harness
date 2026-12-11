@@ -5,8 +5,9 @@ from typing import Any
 
 from harness.hooks import commit_blocks, declaration, declaration_fields
 from harness.hooks import parking_lot_commits as rule
-from harness.shared import git_args, session_home, text_lines
+from harness.shared import exit_codes, git_args, session_home, text_lines
 from harness.testing import generated
+from tests import picks
 from tests.fakes import FakeFiles, FakeGit
 
 type Record = dict[str, Any]
@@ -25,11 +26,11 @@ def repo_file() -> str:
 
 
 def status_lead() -> str:
-    return generated.uppercase_token(rule.STATUS_PATH_START)
+    return generated.uppercase_token(git_args.STATUS_PATH_START)
 
 
 def blank_lead() -> str:
-    return generated.blank()[:1] + generated.uppercase_token(rule.STATUS_PATH_START - 1)
+    return (generated.blank() + status_lead())[: git_args.STATUS_PATH_START]
 
 
 def status_text(paths: list[str], lead: str | None = None) -> str:
@@ -91,7 +92,7 @@ class Bench:
         self.gates.trees[self.repo] = [self.main]
         self.status: dict[str, str] = {}
         self.failing: dict[str, str] = {}
-        self.fetch_code = 0
+        self.fetch_code = exit_codes.SUCCEEDED
         self.branch = generated.lowercase_token()
         self.behind = generated.number()
         self.committed: dict[str, str] = {}
@@ -100,7 +101,7 @@ class Bench:
         self.declared: Record | None = None
         self.written: dict[str, dict[str, float]] = {}
         self.landed: set[str] = set()
-        self.landed_asked: list[tuple[str, dict[str, str]]] = []
+        self.landed_asked: list[tuple[str, dict[str, str], float | None]] = []
         self.now = float(generated.number())
         self.errors: list[BaseException] = []
         self.gate_states: dict[Any, str] = {}
@@ -124,23 +125,23 @@ class Bench:
             gate_states=self.gate_states,
         )
 
-    def landed_over(self, checkout: str, digests: dict[str, str]) -> set[str]:
-        self.landed_asked.append((checkout, digests))
-        return set(self.landed)
+    def landed_over(self, checkout: str, digests: dict[str, str], since: float | None) -> dict[str, str]:
+        self.landed_asked.append((checkout, digests, since))
+        return {name: self.committed.get(name, generated.lowercase_token()) for name in self.landed}
 
     def answer(self, checkout: str | None, arguments: tuple[str, ...]) -> tuple[int, str, str]:
         key = str(checkout)
         if key in self.failing:
             return generated.number(), generated.lowercase_token(), self.failing[key]
         if arguments == rule.STATUS_ARGUMENTS:
-            return 0, self.status.get(key, status_text([])), generated.lowercase_token()
+            return exit_codes.SUCCEEDED, self.status.get(key, status_text([])), generated.lowercase_token()
         if arguments == rule.FETCH:
             return self.fetch_code, generated.lowercase_token(), self.branch
-        if arguments[:1] == (git_args.REV_PARSE,):
-            return 0, self.branch, generated.lowercase_token()
-        if arguments[:1] == (git_args.REV_LIST,):
-            return 0, str(self.behind), generated.lowercase_token()
-        return 0, log_text(self.committed.get(arguments[-1])), generated.lowercase_token()
+        if arguments and picks.first(arguments) == git_args.REV_PARSE:
+            return exit_codes.SUCCEEDED, self.branch, generated.lowercase_token()
+        if arguments and picks.first(arguments) == git_args.REV_LIST:
+            return exit_codes.SUCCEEDED, str(self.behind), generated.lowercase_token()
+        return exit_codes.SUCCEEDED, log_text(self.committed.get(picks.last(arguments))), generated.lowercase_token()
 
     def dirty(self, checkout: str, *paths: str) -> list[str]:
         self.files.make_dirs(checkout)
