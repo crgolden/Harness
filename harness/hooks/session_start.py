@@ -6,7 +6,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from harness.shared import claude_code_protocol, env_names, exit_codes, git_args, messages, text_lines
+from harness.shared import claude_code_protocol, env_names, exit_codes, gates_checkout, git_args, messages, text_lines
 
 OPERATOR_ACTION = messages.Fixed("session_start.OPERATOR_ACTION", "OPERATOR ACTION:")
 START_AT = "at"
@@ -739,6 +739,17 @@ SPAN_TEMP_ROOT = "temp_root"
 SPAN_RENDERER = "renderer"
 SPAN_ANSWERED_DIGEST = "answered_digest"
 SPAN_MESSAGES = "messages"
+SPAN_GATE_LIBRARY = "gate_library"
+GATE_LIBRARY_UNSET = messages.Message(
+    "session_start.GATE_LIBRARY_UNSET",
+    "WARNING: {variable} is not set in this session, so every gate.ps1 stops at its first line; the account's "
+    "configuration step sets it, and a session started before that step does not see it.",
+)
+GATE_LIBRARY_MISSING = messages.Message(
+    "session_start.GATE_LIBRARY_MISSING",
+    "{variable} names {value}, which resolves from the workspace to {path}, and no file is there, so every gate.ps1 "
+    "stops at its first line. Point {variable} at the gate library script and start Claude Code from a new window.",
+)
 MESSAGE_PROBLEM_JOIN = "; "
 MESSAGES_BROKEN = messages.Message(
     "session_start.MESSAGES_BROKEN",
@@ -781,6 +792,7 @@ class Start:
     start_quick_edit: Callable[[list[str], str], None]
     answered_digest: Callable[[str], str | None]
     message_problems: Callable[[str], list[str]]
+    library_file: Callable[[str], bool]
     catalog: Callable[[], Mapping[str, object]]
 
 
@@ -880,6 +892,28 @@ def messages_step(start: Start) -> Report:
         return messages_report(path, None, error_text(error))
 
 
+def library_path(value: str, workspace: str) -> str:
+    return ntpath.join(workspace, value)
+
+
+def gate_library_report(value: str | None, path: str | None, present: bool) -> Report:
+    variable = gates_checkout.GATE_LIBRARY
+    if value is None:
+        return Report((messages.text(GATE_LIBRARY_UNSET, variable=variable),))
+    if present:
+        return Report((messages.text(SETTING_LINE, variable=variable, value=value),))
+    line = action_line(messages.text(GATE_LIBRARY_MISSING, variable=variable, value=value, path=path))
+    return Report((line,), (line,))
+
+
+def gate_library_step(start: Start) -> Report:
+    value = setting(start.environ, gates_checkout.GATE_LIBRARY)
+    if value is None:
+        return gate_library_report(None, None, False)
+    path = library_path(value, start.workspace)
+    return gate_library_report(value, path, start.library_file(path))
+
+
 STEPS: tuple[tuple[str, Callable[[Start], Report]], ...] = (
     (SPAN_MACHINE_TYPE, machine_step),
     (SPAN_CHECKOUT_SYNC, checkout_step),
@@ -891,6 +925,7 @@ STEPS: tuple[tuple[str, Callable[[Start], Report]], ...] = (
     (SPAN_TEMP_ROOT, temp_root_step),
     (SPAN_RENDERER, renderer_step),
     (SPAN_MESSAGES, messages_step),
+    (SPAN_GATE_LIBRARY, gate_library_step),
 )
 
 

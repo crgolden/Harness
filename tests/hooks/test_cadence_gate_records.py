@@ -11,8 +11,6 @@ from tests.fakes import FakeFiles
 from tests.hooks.cadence_bench import Bench, powershell_command, python_harness, source
 from tests.words import SPACE, folder, line, word
 
-INTEGRATION_MARKER = line(gate.COMMENT_MARK, gate.INTEGRATION_MARK)
-
 
 class FolderAtTheLock(FakeFiles):
     def read_first_byte(self, path: str) -> bytes:
@@ -216,35 +214,6 @@ def test_must_refuse_a_gate_while_the_slot_is_held_naming_its_holder() -> None:
         since=named[claude_temp.GATE_SLOT_ACQUIRED_AT],
     )
     assert decision == (gate.DENY, reason)
-
-
-def test_must_read_a_harness_whose_header_carries_the_integration_marker_as_integration() -> None:
-    bench = Bench()
-    path = bench.script(python_harness(), line(word(), word()), INTEGRATION_MARKER, word())
-    assert gate.integration_marked(path, cadence=bench.cadence) is True
-
-
-def test_control_a_harness_with_no_marker_is_no_integration_suite() -> None:
-    bench = Bench()
-    path = bench.script(python_harness(), line(word(), word()), word())
-    assert gate.integration_marked(path, cadence=bench.cadence) is False
-
-
-def test_control_the_marker_named_mid_line_marks_nothing() -> None:
-    bench = Bench()
-    path = bench.script(python_harness(), line(word(), INTEGRATION_MARKER, word()))
-    assert gate.integration_marked(path, cadence=bench.cadence) is False
-
-
-def test_control_a_marker_past_the_header_marks_nothing() -> None:
-    bench = Bench()
-    header = text_lines.LINE_END.join([word()] * gate.INTEGRATION_HEADER_LINES)
-    path = bench.script(python_harness(), header, INTEGRATION_MARKER)
-    assert gate.integration_marked(path, cadence=bench.cadence) is False
-
-
-def test_control_a_harness_that_cannot_be_read_is_no_integration_suite() -> None:
-    assert gate.integration_marked(folder(word(), python_harness()), cadence=Bench().cadence) is False
 
 
 def test_must_read_a_head_committed_after_the_gate_as_a_change() -> None:

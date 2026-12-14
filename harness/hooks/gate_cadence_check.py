@@ -3100,21 +3100,6 @@ def checked_in_gate_repo(command: str | None, workspace: str, *, cadence: Cadenc
     return found[0] if found else None
 
 
-COMMENT_MARK = "#"
-INTEGRATION_MARK = "GATE-INTEGRATION"
-RE_INTEGRATION_MARKER = re.compile(rf"^{COMMENT_MARK}\s*{INTEGRATION_MARK}\s*$")
-INTEGRATION_HEADER_LINES = 30
-
-
-def integration_marked(path: str, *, cadence: Cadence) -> bool:
-    try:
-        text = cadence.files.read_text(path, errors=text_lines.REPLACE)
-    except OSError:
-        return False
-    head = text.splitlines()[:INTEGRATION_HEADER_LINES]
-    return any(RE_INTEGRATION_MARKER.match(line.strip()) for line in head)
-
-
 def session_stem(transcript_path: str) -> str:
     absolute = os.path.abspath(transcript_path)
     parent = os.path.dirname(absolute)
@@ -4518,7 +4503,7 @@ def unverified_file_probe(test: str, checkout: str, edits: Iterable[Edit], *, ca
     if not is_under(path, checkout, cadence=cadence) or not cadence.files.is_file(path):
         return messages.text(NOT_A_FILE, file=file, checkout=checkout)
     relative = os.path.relpath(path, checkout).replace(os.sep, SLASH)
-    if relative.lower().startswith(pytest_args.INTEGRATION_FOLDER) or integration_marked(path, cadence=cadence):
+    if relative.lower().startswith(pytest_args.INTEGRATION_FOLDER):
         return messages.text(INTEGRATION_SUITE, relative=relative)
     wanted, name_of_file = os.path.normcase(cadence.files.real_path(path)), os.path.normcase(os.path.basename(path))
     candidates = {

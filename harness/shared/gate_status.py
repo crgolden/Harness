@@ -65,6 +65,15 @@ COMPLETEDAT = "completedAt"
 STARTEDAT = "startedAt"
 MACHINE = "machine"
 PID = "pid"
+PROCESS_STARTED_AT = "processStartedAt"
+FILETIME_EPOCH = datetime(1601, 1, 1, tzinfo=UTC)
+ONE_MICROSECOND = timedelta(microseconds=1)
+TICKS_PER_MICROSECOND = 10
+MICROSECOND_DIGITS = 6
+FRACTION_PAD = "0"
+RE_ROUND_TRIP_MOMENT = re.compile(
+    r"^(?P<seconds>\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(?P<fraction>\d+))?" + re.escape(utc_marks.ZULU) + "$"
+)
 PROGRESS = "progress"
 CURRENTSTEPSTARTEDAT = "currentStepStartedAt"
 CURRENTSTEP = "currentStep"
@@ -88,7 +97,8 @@ CHECKOUT_OPTION = "-C"
 INDEX_NAME = "index"
 INDEX_PATH = ("rev-parse", "--git-path", INDEX_NAME)
 ADD_ALL = ("add", "-A", OPTION_MARK, ".")
-UNCACHE = ("rm", "--cached", "-r", "-q", "--ignore-unmatch", OPTION_MARK)
+FORCE_OPTION = "-f"
+UNCACHE = ("rm", "--cached", "-r", "-q", FORCE_OPTION, "--ignore-unmatch", OPTION_MARK)
 WRITE_TREE = ("write-tree",)
 DIFF_NAMES = ("diff", "--name-only", "--no-renames")
 HEAD = "HEAD"
@@ -238,11 +248,32 @@ def chosen(statuses: Statuses | Adapters) -> Statuses:
     return built(statuses, process_statuses)
 
 
-def process_alive(pid: object, *, statuses: Statuses | Adapters) -> bool:
+def started_microseconds(moment: object) -> int | None:
+    found = RE_ROUND_TRIP_MOMENT.match(moment) if isinstance(moment, str) else None
+    if found is None:
+        return None
+    whole = datetime.fromisoformat(found["seconds"]).replace(tzinfo=UTC)
+    fraction = (found["fraction"] or "")[:MICROSECOND_DIGITS].ljust(MICROSECOND_DIGITS, FRACTION_PAD)
+    return (whole - FILETIME_EPOCH) // ONE_MICROSECOND + int(fraction)
+
+
+def reused(state: ports.ProcessState, started: int | None) -> bool:
+    return (
+        started is not None
+        and state.opened
+        and state.created is not None
+        and state.created // TICKS_PER_MICROSECOND != started
+    )
+
+
+def process_alive(pid: object, *, statuses: Statuses | Adapters, started: int | None = None) -> bool:
     found = chosen(statuses)
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= NO_PID or found.platform != os_names.WINDOWS:
         return True
-    return process_liveness.runs(found.process_status(pid), None)
+    state = found.process_status(pid)
+    if reused(state, started):
+        return False
+    return process_liveness.runs(state, None)
 
 
 def run_is_gone(record: dict[str, Any], *, statuses: Statuses | Adapters) -> bool:
@@ -251,7 +282,8 @@ def run_is_gone(record: dict[str, Any], *, statuses: Statuses | Adapters) -> boo
     here = found.environ.get(env_names.COMPUTERNAME)
     if not isinstance(machine, str) or here is None or machine.upper() != here.upper():
         return False
-    return not process_alive(record.get(PID), statuses=found)
+    started = started_microseconds(record.get(PROCESS_STARTED_AT))
+    return not process_alive(record.get(PID), statuses=found, started=started)
 
 
 def glob_pattern(glob: str) -> str:

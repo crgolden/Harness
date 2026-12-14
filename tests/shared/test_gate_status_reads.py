@@ -23,9 +23,12 @@ from tests import picks
 from tests.fakes import FakeFiles, RecordedFiles, dropped, exactly, fake_adapters, narrowed
 from tests.shared.gate_status_bench import (
     RUNNING_PROCESS,
+    TICKS_PER_SECOND,
     Bench,
     RecordingFiles,
     printed,
+    round_trip_moment,
+    running_since,
 )
 from tests.words import folder, word
 
@@ -73,6 +76,51 @@ def test_control_another_machines_running_record_stays_running() -> None:
     repo = os.path.basename(checkout)
     bench.record(repo, checkout, running_record(bench, generated.number(), generated.uppercase_token()))
     assert state_of(bench, repo, checkout) == gate_status.VERDICT_RUNNING
+
+
+def test_control_a_running_record_whose_pid_runs_with_its_recorded_start_stays_running() -> None:
+    bench = Bench()
+    checkout = bench.checkout()
+    repo = os.path.basename(checkout)
+    pid = generated.number()
+    created = generated.number() * TICKS_PER_SECOND + generated.number()
+    bench.states[pid] = running_since(created)
+    bench.record(
+        repo, checkout, running_record(bench, pid) | {gate_status.PROCESS_STARTED_AT: round_trip_moment(created)}
+    )
+    assert state_of(bench, repo, checkout) == gate_status.VERDICT_RUNNING
+
+
+def test_must_read_a_running_record_whose_pid_now_runs_with_another_start_as_stopped() -> None:
+    bench = Bench()
+    checkout = bench.checkout()
+    repo = os.path.basename(checkout)
+    pid = generated.number()
+    created = generated.number() * TICKS_PER_SECOND + generated.number()
+    bench.states[pid] = running_since(created + gate_status.TICKS_PER_MICROSECOND)
+    bench.record(
+        repo, checkout, running_record(bench, pid) | {gate_status.PROCESS_STARTED_AT: round_trip_moment(created)}
+    )
+    assert state_of(bench, repo, checkout) == gate_status.STOPPED
+
+
+def test_control_a_running_record_without_a_start_time_keeps_the_bare_pid_rule() -> None:
+    bench = Bench()
+    checkout = bench.checkout()
+    repo = os.path.basename(checkout)
+    pid = generated.number()
+    bench.states[pid] = running_since(generated.number())
+    bench.record(repo, checkout, running_record(bench, pid))
+    assert state_of(bench, repo, checkout) == gate_status.VERDICT_RUNNING
+
+
+def test_must_read_a_round_trip_moment_as_microseconds_since_the_filetime_epoch() -> None:
+    created = generated.number() * TICKS_PER_SECOND + generated.number()
+    assert gate_status.started_microseconds(round_trip_moment(created)) == created // gate_status.TICKS_PER_MICROSECOND
+
+
+def test_control_a_moment_in_another_form_reads_as_no_start_time() -> None:
+    assert gate_status.started_microseconds(word()) is None
 
 
 def test_must_build_the_statuses_from_the_adapters_ports() -> None:
@@ -443,6 +491,13 @@ def test_must_add_everything_but_the_excluded_then_uncache_the_excluded_then_wri
         gate_status.git_command(case.checkout, gate_status.WRITE_TREE),
     ]
     assert case.bench.git_calls() == expected
+
+
+def test_must_force_the_excluded_paths_out_of_an_index_copy_staging_content_unlike_file_and_head() -> None:
+    case = tree_bench()
+    gate_status.tree_id(case.checkout, statuses=case.bench.statuses)
+    uncache = gate_status.git_command(case.checkout, [*gate_status.UNCACHE, *case.specs])
+    assert gate_status.FORCE_OPTION in picks.first([call for call in case.bench.git_calls() if call == uncache])
 
 
 def index_files(bench: Bench) -> set[str | None]:

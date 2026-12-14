@@ -110,16 +110,6 @@ def test_must_block_a_test_in_the_integration_folder() -> None:
     assert verdict(bench, test, edit_of(path)) == gate.INTEGRATION_SUITE.format(relative=relative(bench, path))
 
 
-def test_must_block_a_test_in_a_file_marked_as_the_integration_suite() -> None:
-    bench = Bench()
-    name = pytest_args.TEST_PREFIX + word()
-    marker = line(gate.COMMENT_MARK, gate.INTEGRATION_MARK)
-    path = suite(bench, workspace_names.PYTHON_SUFFIX, marker, function_source(name))
-    assert verdict(bench, probed(path, name), edit_of(path)) == gate.INTEGRATION_SUITE.format(
-        relative=relative(bench, path)
-    )
-
-
 def test_must_block_a_test_in_a_file_this_session_never_edited() -> None:
     bench = Bench()
     path, name = python_test(bench)

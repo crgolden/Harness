@@ -150,6 +150,13 @@ LEVEL = "0"
 NO_TEXT = "an item needs text"
 ASK_NO_TEXT = "an ask needs text"
 STANDING_NAMES_FILES = "a standing item edits no file; name the files on a repo item instead"
+GATE_WORD_FORMS = ("gate", "gates", "gated", "gating")
+RE_GATE_WORD = re.compile(plain_words.phrase_alternation(GATE_WORD_FORMS))
+GATE_WORD_ITEM = (
+    "an item never names the gate, in any form ('{}'): an item is the edit that makes its deliverable, finished "
+    "only when that edit is in the tree, and a gate run proves the tree afterwards, never an item; word it as the "
+    "fix and put any run's verdict in acceptance"
+)
 NEEDS_WORDS = (
     "the operator has written since this declaration was started, so an added item needs "
     "their words (--approval or --approved-by)"
@@ -409,6 +416,11 @@ def file_list(files: Iterable[str] | None, new_files: Iterable[str] | None) -> l
     return sorted(set(files or []) | set(new_files or []))
 
 
+def refuse_gate_word(text: str) -> None:
+    if RE_GATE_WORD.search(plain_words.normalised_words(text)):
+        raise DeclarationError(GATE_WORD_ITEM.format(text.strip()))
+
+
 def add(
     doc: Doc,
     repo: str,
@@ -421,6 +433,7 @@ def add(
 ) -> str:
     if not text or not text.strip():
         raise DeclarationError(NO_TEXT)
+    refuse_gate_word(text)
     listed = file_list(files, new_files)
     if peer is not None and listed:
         raise DeclarationError(STANDING_NAMES_FILES)
@@ -444,6 +457,7 @@ def add(
 def reword(doc: Doc, item_id: str, text: str, approval: Approval | None) -> None:
     if not text or not text.strip():
         raise DeclarationError(NO_TEXT)
+    refuse_gate_word(text)
     found = item(doc, item_id)
     found[declaration_fields.TEXT] = text.strip()
     if approval is not None:
@@ -453,6 +467,7 @@ def reword(doc: Doc, item_id: str, text: str, approval: Approval | None) -> None
 def add_ask(doc: Doc, text: str, approval: Approval | None, baseline: bool = False) -> str:
     if not text or not text.strip():
         raise DeclarationError(ASK_NO_TEXT)
+    refuse_gate_word(text)
     if approval is None and not baseline:
         raise DeclarationError(ASK_NEEDS_WORDS)
     item_id = new_id(doc, ASK_REPO, text)

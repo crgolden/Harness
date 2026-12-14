@@ -361,6 +361,7 @@ def process_start(adapters: Adapters) -> session_start.Start:
         start_quick_edit=start_quick_edit_restore,
         answered_digest=functools.partial(answered_digest, adapters=adapters),
         message_problems=message_problems,
+        library_file=os.path.isfile,
         catalog=functools.partial(messages.process_catalog, adapters),
     )
 

@@ -249,6 +249,8 @@
   "session_start.DETACHED_HEAD": "a detached HEAD",
   "session_start.DIVERGED_DETAIL": "{behind} commit(s) behind {target} and {ahead} local commit(s) not on it, so it cannot fast-forward",
   "session_start.FETCH_FAILED_DETAIL": "git fetch origin {branch} exited {code}: {output}",
+  "session_start.GATE_LIBRARY_MISSING": "{variable} names {value}, which resolves from the workspace to {path}, and no file is there, so every gate.ps1 stops at its first line. Point {variable} at the gate library script and start Claude Code from a new window.",
+  "session_start.GATE_LIBRARY_UNSET": "WARNING: {variable} is not set in this session, so every gate.ps1 stops at its first line; the account's configuration step sets it, and a session started before that step does not see it.",
   "session_start.IN_CHECKOUT_MESSAGE": "This session started in the hook checkout ({cwd}). Start Claude Code in the workspace instead: a session there keeps a separate project folder, transcripts and memory link that the rest of the fleet does not read.",
   "session_start.IN_CHECKOUT_WARNING": "WARNING: this session's working directory is the hook checkout, not the workspace; the operator was told to start sessions in the workspace.",
   "session_start.LEGACY_SKILLS": "~\\.claude\\skills still holds {names}, left untouched: removing any of them deletes the same skill from the other machines' checkouts through OneDrive, so the operator removes them (SKILLS-AS-LINKS.md).",

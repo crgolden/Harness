@@ -7,7 +7,7 @@ from typing import Any
 from harness.hooks import session_start
 from harness.hooks.session_start import GitRun, SkillAction, SkillEntry, SkillSource, SyncResult
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import env_names, exit_codes
+from harness.shared import env_names, exit_codes, gates_checkout
 from harness.testing import generated
 from tests import picks
 from tests.fakes import narrowed
@@ -86,6 +86,8 @@ class Desk:
         self.message_found: list[str] = []
         self.message_raises: Exception | None = None
         self.message_paths: list[str] = []
+        self.library_present = False
+        self.library_paths: list[str] = []
         self.spans = Spans()
 
     def read_text(self, path: str) -> str | None:
@@ -158,6 +160,10 @@ class Desk:
             raise self.message_raises
         return self.message_found
 
+    def library_file(self, path: str) -> bool:
+        self.library_paths.append(path)
+        return self.library_present
+
     def start(self) -> session_start.Start:
         return session_start.Start(
             environ=self.environ,
@@ -184,6 +190,7 @@ class Desk:
             start_quick_edit=self.start_quick_edit,
             answered_digest=self.answered_digest,
             message_problems=self.message_problems,
+            library_file=self.library_file,
             catalog=self.read_catalog,
         )
 
@@ -211,8 +218,54 @@ def test_must_time_every_step_under_its_own_span_in_order() -> None:
         session_start.SPAN_TEMP_ROOT,
         session_start.SPAN_RENDERER,
         session_start.SPAN_MESSAGES,
+        session_start.SPAN_GATE_LIBRARY,
     ]
     assert desk.spans.names == order
+
+
+def test_must_look_for_a_relative_gate_library_under_the_workspace() -> None:
+    desk, named = Desk(), word()
+    desk.environ[gates_checkout.GATE_LIBRARY] = named
+    desk.gather()
+    assert desk.library_paths == [ntpath.join(desk.workspace, named)]
+
+
+def test_must_look_for_an_absolute_gate_library_where_it_names() -> None:
+    desk, named = Desk(), folder(word())
+    desk.environ[gates_checkout.GATE_LIBRARY] = named
+    desk.gather()
+    assert desk.library_paths == [named]
+
+
+def test_control_a_gate_library_holding_a_file_tells_the_operator_nothing() -> None:
+    desk, named = Desk(), word()
+    desk.environ[gates_checkout.GATE_LIBRARY] = named
+    desk.library_present = True
+    setting_line = picks.first(session_start.gate_library_report(named, folder(word()), True).context)
+    gathered = desk.gather()
+    shown = setting_line in gathered[protocol.HOOK_SPECIFIC_OUTPUT][protocol.ADDITIONAL_CONTEXT]
+    assert (shown, protocol.SYSTEM_MESSAGE in gathered) == (True, False)
+
+
+def test_must_tell_the_operator_a_gate_library_naming_no_file() -> None:
+    desk, named = Desk(), word()
+    desk.environ[gates_checkout.GATE_LIBRARY] = named
+    path = ntpath.join(desk.workspace, named)
+    missing = picks.first(session_start.gate_library_report(named, path, False).told)
+    assert missing in desk.gather()[protocol.SYSTEM_MESSAGE]
+
+
+def test_must_open_a_missing_gate_library_report_with_the_operator_action_marker() -> None:
+    report = session_start.gate_library_report(word(), folder(word()), False)
+    assert picks.first(report.context).startswith(session_start.OPERATOR_ACTION)
+
+
+def test_must_warn_an_unset_gate_library_without_an_operator_action() -> None:
+    desk = Desk()
+    gathered = desk.gather()
+    warning = picks.first(session_start.gate_library_report(None, None, False).context)
+    shown = warning in gathered[protocol.HOOK_SPECIFIC_OUTPUT][protocol.ADDITIONAL_CONTEXT]
+    assert (shown, desk.library_paths, protocol.SYSTEM_MESSAGE in gathered) == (True, [], False)
 
 
 def test_control_no_override_named_checks_no_messages() -> None:

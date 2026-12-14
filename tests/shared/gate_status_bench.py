@@ -1,7 +1,7 @@
 import json
 import os
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from harness.shared import (
@@ -14,6 +14,7 @@ from harness.shared import (
     os_names,
     session_home,
     text_lines,
+    utc_marks,
 )
 from harness.testing import generated
 from tests.fakes import Answer, FakeFiles, FakeProcesses
@@ -49,6 +50,18 @@ class Process:
 
 RUNNING_PROCESS = Process(opened=True, access_denied=False, created=None, active=True)
 ENDED_PROCESS = Process(opened=False, access_denied=False, created=None, active=False)
+
+TICKS_PER_SECOND = int(timedelta(seconds=1) / gate_status.ONE_MICROSECOND) * gate_status.TICKS_PER_MICROSECOND
+TICK_DIGITS = len(str(TICKS_PER_SECOND - 1))
+
+
+def running_since(created: int) -> Process:
+    return Process(opened=True, access_denied=False, created=created, active=True)
+
+
+def round_trip_moment(created: int) -> str:
+    whole = gate_status.FILETIME_EPOCH + timedelta(seconds=created // TICKS_PER_SECOND)
+    return f"{whole:%Y-%m-%dT%H:%M:%S}.{created % TICKS_PER_SECOND:0{TICK_DIGITS}d}" + utc_marks.ZULU
 
 
 @dataclass

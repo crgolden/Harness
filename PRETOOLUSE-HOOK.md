@@ -377,8 +377,8 @@ what belongs here is the wiring, the state model and the gaps.
   what it reads to an interpreter (`| Invoke-Expression`, `; npm run lint`), so a `git diff` naming a catalog
   script is no step run on its own. A script's
   classification by step verb reads its code, so a step named only in a comment makes no gate; a script
-  that quotes runner strings as data opts out with the `GATE-CADENCE:` marker, which every script denial
-  names. A package install names packages, not steps: every `pip install ...` segment, up to the next shell
+  that quotes runner strings as data is listed in `HARNESS_GATE_STEP_DATA` (Narrowing, below), which every
+  script denial names. A package install names packages, not steps: every `pip install ...` segment, up to the next shell
   separator, is removed before steps are matched, so `pip install pytest` runs nothing while
   `pip install pytest; python -m pytest` is still a step. Setup (`npm ci`, `dotnet restore`),
   maintenance (`dotnet build-server`) and the synthetic walkers are not gate steps, and the harness pins
@@ -541,7 +541,7 @@ what belongs here is the wiring, the state model and the gaps.
   only in the new one, so a launch whose tool_use id the session's own transcript also holds is judged there,
   never as a peer's gate in the transcript it left.
 - **Work product.** A checked-in `<workspace>\<Repo>\gate.ps1`, or a worktree's, is judged against the session's declaration
-  in `work-products/<session>.json` under `%TEMP%\claude` (`session_home.py`;
+  in `work-products/<session>.json` under the account root (`session_home.declaration_path`;
   `work_product_problem`). `declaration_cli.py` is the declaration's only writer: the
   hook denies every Edit or Write of it and every shell command that writes it (`script_abuse`,
   `DECLARATION_COMMAND_REASON`), and the CLI binds a drop's approval when it writes it, so no item leaves the file
@@ -550,9 +550,10 @@ what belongs here is the wiring, the state model and the gaps.
   `"plant": "<path in the repo>"` is a planted proof: `plant_in_place` reads that file for the `PLANTED`
   marker, and only the launch check passes `allow_plants=True`, so the planted run can start while every
   other item is done, a plant item claimed done with its marker still in the file is denied in every mode,
-  and the Stop hook's finished-work checks give a plant no allowance. Every launch passes `allow_open`: an open item
-  never blocks a gate, since the gate's verdict is what tells the session whether its edits are finished. Every other
-  declaration check still refuses a launch, and the Stop hook's `DONE:` still owes every item done.
+  and the Stop hook's finished-work checks give a plant no allowance. A launch (`declaration_refusal`) is refused
+  while the gated repo, or the declaration's items tied to no repo, holds an item that is open or held open by an
+  `until` link, pending and waiting ones included (`WORK_PRODUCT_OPEN_REASON`): a gate before the last edit is a check
+  mid-batch. Every other declaration check refuses a launch too, and the Stop hook's `DONE:` owes every item done.
 - **A commit message before the run.** A gate or probe of a checkout the session's transcript shows it writing in
   is denied while the parking lot owes that repo a commit message (`unparked_commit_message`, which runs
   `parking_lot_commits.problems`, the Stop hook's own check, and keeps the problems naming that repo): none held,
@@ -842,7 +843,10 @@ own `main()` calls, so every gate keeps its harness.
   (`stop-hook-rules.txt`) in full, since a Stop block names only
   the check that failed, and the artifact-usage skill's `SKILL.md` without its front matter; a missing one is reported
   to the operator and the agent, never skipped. `AGENT_MACHINE_TYPE` is read from the environment, which the
-  account's configuration step sets; unset, it is reported. Before anything is read from it, the checkout the hook
+  account's configuration step sets; unset, it is reported. `GATE_LIBRARY` is read the same way and resolved against
+  the workspace, where a session's `gate.ps1` resolves it: unset, it is a warning; naming no file, it is an
+  `OPERATOR ACTION:` line, since every gate stops at its first line (`gate_library_step`); a value naming a file is
+  only shown. Before anything is read from it, the checkout the hook
   runs from is fast-forwarded to origin's default branch (`session_start.sync`), only on that branch with no local
   commits, no uncommitted file that differs from origin and no gate holding the account's slot; a checkout left
   behind is reported to both readers, and so is a missing board URL (`HARNESS_BOARD_URL`), whose value goes in

@@ -4,7 +4,7 @@ from collections.abc import Callable
 import pytest
 
 from harness.hooks import declaration, declaration_fields, parking_lot_fields
-from harness.shared import text_lines
+from harness.shared import plain_words, text_lines
 from harness.testing import generated
 from tests import picks
 from tests.hooks.declaration_bench import approval_of, parked_id, question_id, repo_file, words
@@ -109,6 +109,47 @@ def test_control_an_approved_item_carries_its_approval_and_no_baseline_mark() ->
 def test_must_refuse_a_rewording_with_blank_text() -> None:
     doc, item_id = with_item()
     assert refusal_of(lambda: declaration.reword(doc, item_id, generated.blank(), None)) == declaration.NO_TEXT
+
+
+def gate_word_text(form: str) -> str:
+    return plain_words.SPACE.join((generated.text(), form.upper(), generated.text()))
+
+
+@pytest.mark.parametrize("form", declaration.GATE_WORD_FORMS)
+def test_must_refuse_an_added_item_whose_text_names_the_gate(form: str) -> None:
+    text = gate_word_text(form)
+    assert refusal_of(
+        lambda: declaration.add(declaration.empty(), generated.repo_name(), text, None, baseline=True)
+    ) == declaration.GATE_WORD_ITEM.format(text)
+
+
+@pytest.mark.parametrize("form", declaration.GATE_WORD_FORMS)
+def test_must_refuse_a_rewording_whose_text_names_the_gate(form: str) -> None:
+    doc, item_id = with_item()
+    text = gate_word_text(form)
+    assert refusal_of(lambda: declaration.reword(doc, item_id, text, None)) == declaration.GATE_WORD_ITEM.format(text)
+
+
+@pytest.mark.parametrize("form", declaration.GATE_WORD_FORMS)
+def test_must_refuse_an_ask_whose_text_names_the_gate(form: str) -> None:
+    text = gate_word_text(form)
+    assert refusal_of(
+        lambda: declaration.add_ask(declaration.empty(), text, None, baseline=True)
+    ) == declaration.GATE_WORD_ITEM.format(text)
+
+
+def test_control_a_rewording_naming_no_gate_keeps_the_new_text() -> None:
+    doc, item_id = with_item()
+    text = generated.text()
+    declaration.reword(doc, item_id, text, None)
+    assert doc[declaration_fields.ITEMS][item_id][declaration_fields.TEXT] == text
+
+
+def test_control_the_gate_word_run_into_another_word_is_added() -> None:
+    text = generated.word() + picks.first(declaration.GATE_WORD_FORMS)
+    doc = declaration.empty()
+    item_id = declaration.add(doc, generated.repo_name(), text, None, baseline=True)
+    assert doc[declaration_fields.ITEMS][item_id][declaration_fields.TEXT] == text
 
 
 def test_must_replace_the_approval_with_the_one_a_rewording_carries() -> None:
