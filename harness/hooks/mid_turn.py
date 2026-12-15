@@ -1,6 +1,6 @@
 from typing import Any
 
-from harness.shared import claude_code_protocol, json_fields
+from harness.shared import claude_code_protocol, json_fields, plain_words
 
 ABSORBED_MID_TURN = "absorbed_mid_turn"
 REASON = "reason"
@@ -33,7 +33,7 @@ def surfaced_texts(record: dict[str, Any]) -> list[str]:
         is_text = isinstance(block, dict) and block.get(claude_code_protocol.TYPE) == claude_code_protocol.TEXT
         text = block.get(claude_code_protocol.TEXT) if is_text else None
         if isinstance(text, str) and text.startswith(MID_TURN_PREFIX):
-            said = text.removeprefix(MID_TURN_PREFIX).split(MID_TURN_SUFFIX, 1)[0].strip()
+            said = plain_words.before(text.removeprefix(MID_TURN_PREFIX), MID_TURN_SUFFIX).strip()
             if said and not said.startswith(HARNESS_TAG):
                 texts.append(said)
     return texts

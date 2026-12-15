@@ -12,6 +12,9 @@ from harness.shared import claude_code_protocol as protocol
 from harness.shared import gate_status, json_fields, messages, plain_words, session_home, workspace_names
 from harness.shared.adapter_set import Adapters, built
 
+SCRIPT_PATH_GROUP = "path"
+NEVER_REMEMBERED = 0.0
+
 type Record = dict[str, Any]
 
 SEEN_SUFFIX = ".seen"
@@ -392,7 +395,7 @@ def launch_checkout(command: str | None) -> str | None:
     call = gate_cadence_check.script_call(command)
     if call is None:
         return None
-    path = call.group("path").strip("\"'")
+    path = call.group(SCRIPT_PATH_GROUP).strip(plain_words.TOKEN_QUOTES)
     if os.path.basename(path).lower() != workspace_names.GATE_PS1 or gate_cadence_check.is_probe_command(command):
         return None
     return os.path.dirname(path)
@@ -432,7 +435,7 @@ def owed(session_id: str, cards: Cards | Adapters) -> list[messages.Text]:
     cards = built(cards, process_cards)
     moment = cards.clock()
     memo = read_json(memo_path(session_id, cards), cards.files)
-    if isinstance(memo, dict) and moment - float(memo.get(MEMO_AT) or 0) < MEMO_SECONDS:
+    if isinstance(memo, dict) and moment - float(memo.get(MEMO_AT) or NEVER_REMEMBERED) < MEMO_SECONDS:
         records = [str(path) for path in memo.get(MEMO_RECORDS) or []]
         if memo.get(MEMO_FINGERPRINT) == fingerprint(session_id, records, cards):
             lines = remembered(memo)
@@ -515,7 +518,7 @@ def owed_checkouts(session_id: str, lines: Sequence[str], cards: Cards | Adapter
     held = {key: entry.get(parking_lot_commits.CHECKOUT) for key, entry in cards.held_messages(session_id)}
     checkouts: list[str] = []
     for line in lines:
-        checkout = held.get(line.split(KEY_SEPARATOR, 1)[0])
+        checkout = held.get(plain_words.before(line, KEY_SEPARATOR))
         if not isinstance(checkout, str) or not checkout:
             return None
         checkouts.append(checkout)
@@ -627,7 +630,7 @@ def process_cards(adapters: Adapters) -> Cards:
     def lot() -> parking_lot_commits.Commits:
         if not held:
             held.append(parking_lot_commits.process_commits(adapters))
-        return held[0]
+        return next(iter(held))
 
     return Cards(
         files=adapters.files,

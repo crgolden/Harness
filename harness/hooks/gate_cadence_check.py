@@ -54,6 +54,7 @@ from harness.shared import (
     harness_root,
     json_fields,
     messages,
+    path_parts,
     plain_words,
     pwsh_args,
     pytest_args,
@@ -68,6 +69,43 @@ from harness.shared import (
 )
 from harness.shared.adapter_set import Adapters
 from harness.shared.plain_words import normalised_words
+
+SPAN_CHECKOUT_CLEAN = "checkout.clean"
+SPAN_CHECKOUT_GREEN = "checkout.green"
+SPAN_COLLECT_CLASSIFY = "collect.classify"
+SPAN_COLLECT_PRUNE = "collect.prune"
+SPAN_COLLECT_READ = "collect.read"
+SPAN_COLLECT_SAVE = "collect.save"
+SPAN_COMMAND_REFUSAL = "command_refusal"
+SPAN_DOCS_READ = "docs_read"
+SPAN_EVALUATE = "evaluate"
+SPAN_HISTORY_COLLECT = "history.collect"
+SPAN_HISTORY_DECLARATION = "history.declaration"
+SPAN_HISTORY_DECLARATION_WORK_PRODUCT = "history.declaration.work_product"
+SPAN_HISTORY_MACHINE_BUSY = "history.machine_busy"
+SPAN_HISTORY_NARROWING = "history.narrowing"
+SPAN_HISTORY_READINESS = "history.readiness"
+SPAN_HISTORY_RERUN = "history.rerun"
+SPAN_HISTORY_RERUN_OPERATOR_TIMES = "history.rerun.operator_times"
+SPAN_IN_TURN_POLL_RUNNING_OUTPUTS = "in_turn_poll.running_outputs"
+SPAN_IN_TURN_POLL_STREAK = "in_turn_poll.streak"
+SPAN_PROBE_CALL_ID = "probe_call_id"
+SPAN_PROBE_CLEAN_CHECKOUT = "probe_clean_checkout"
+SPAN_PROBE_COLLECT = "probe_collect"
+SPAN_PROBE_FILE = "probe_file"
+SPAN_PROBE_MACHINE_BUSY = "probe_machine_busy"
+SPAN_SCRIPT_BYPASSED = "script.bypassed"
+SPAN_SCRIPT_MISSING_STEPS = "script.missing_steps"
+SPAN_SCRIPT_UNPARKED_MESSAGE = "script.unparked_message"
+SPAN_SCRIPT_AND_CHECKOUT_REFUSAL = "script_and_checkout_refusal"
+AMOUNT_GROUP = "amount"
+BODY_GROUP = "body"
+MODULES_GROUP = "modules"
+NAMES_GROUP = "names"
+PACKAGE_GROUP = "package"
+TARGET_GROUP = "target"
+UNIT_GROUP = "unit"
+VALUE_GROUP = "value"
 
 SESSION_HISTORY = "session_history"
 
@@ -161,10 +199,42 @@ HARNESS_NAMES = (
     + re.escape(workspace_names.POWERSHELL_SUFFIX)
     + ")"
 )
+FIRST_INDEX = 0
+OUTSIDE = 0
+NO_CALLS = 0
+ONE_LEVEL = 1
+ONE_CHARACTER = 1
+NEXT_LINE = 1
+ONE_CALL = 1
+ONE_SLEEP = 1
+ONE_TOKEN = 1
+INCLUSIVE_END = 1
+ESCAPE_AND_CHARACTER = 2
+OPTION_AND_VALUE = 2
+WORKTREE_GITDIR_PARTS = 4
+SEPARATORS_AFTER_MAIN = 3
+NOT_FOUND = -1
+LAST_CHARACTER = -1
+WITHOUT_LAST_CHARACTER = -1
+KEY_PARTS = -2
+SCRIPT_NAME_GROUP = 1
+DESTINATION_GROUP = 1
+PARKED_NUMBER_GROUP = 1
+QUESTION_NUMBER_GROUP = 1
+ARGUMENT_QUOTES = ("'", '"')
+FOLDER_CHILD = r"{folder}[\\/]+([A-Za-z0-9_.-]+)"
+COMPARED_EVENT = r"{operator}\s*{event}"
+VARIABLE_USE = r"\${name}(?![\w:])"
+TOKEN_CHARACTER = r"[\w:.-]"
+TOKEN = r"(?<![\w:.-]){name}(?!{trailing})"
+PROCESS_EXIT_WAIT = r"(?<![\w$])\$?{name}{wait}"
+LIBRARY_LOAD = (
+    r"{line_start}{dot_source}\s*[('\"$]|{import_module}\b)[^\r\n]*?(?<![\w-]){folder}[\\/](?P<module>[\w-]+){suffixes}"
+)
 
 
 def words(*parts: str) -> str:
-    return r"\s+".join(re.escape(part) for part in parts)
+    return plain_words.WHITESPACE_RUN.join(re.escape(part) for part in parts)
 
 
 NPX = "npx"
@@ -592,7 +662,7 @@ WATCHED_STATE_WORDS = (
     claude_temp.GATE_SLOT_LOCK,
     claude_temp.GATE_QUEUE_RECORD,
     "GateSlot",
-    "claude-stopgate",
+    claude_temp.CLAUDE_STOPGATE,
     "gateresults",
     "gatejobs",
     ".gate.log",
@@ -840,7 +910,7 @@ def workspace_repo_names(code: str, workspace: str) -> list[str]:
     folder = os.path.basename(os.path.normpath(workspace))
     if not folder:
         return []
-    return re.findall(re.escape(folder) + r"[\\/]+([A-Za-z0-9_.-]+)", code, re.IGNORECASE)
+    return re.findall(FOLDER_CHILD.format(folder=re.escape(folder)), code, re.IGNORECASE)
 
 
 PULL_REQUEST = "pull_request"
@@ -860,7 +930,7 @@ def trigger_line(event: str) -> re.Pattern[str]:
 
 
 def compared(operator: str, event: str) -> str:
-    return re.escape(operator) + r"\s*" + re.escape(EVENT_QUOTE + event + EVENT_QUOTE)
+    return COMPARED_EVENT.format(operator=re.escape(operator), event=re.escape(EVENT_QUOTE + event + EVENT_QUOTE))
 
 
 RE_PULL_REQUEST_TRIGGER = trigger_line(PULL_REQUEST)
@@ -1086,8 +1156,10 @@ CADENCES: dict[int, tuple[Adapters, Cadence]] = {}
 
 def process_cadence(adapters: Adapters) -> Cadence:
     held = CADENCES.get(id(adapters))
-    if held is not None and held[0] is adapters:
-        return held[1]
+    if held is not None:
+        held_adapters, held_cadence = held
+        if held_adapters is adapters:
+            return held_cadence
     scans = transcript_scan.Scans(
         files=adapters.files,
         producer=transcript_scan.own_digest(),
@@ -1692,7 +1764,7 @@ def launcher_call(node: ast.Call) -> bool:
     if not isinstance(function, ast.Attribute) or not isinstance(function.value, ast.Name):
         return False
     module = function.value.id
-    return module in LAUNCHER_MODULES or (module == "os" and function.attr.startswith(LAUNCHER_OS_PREFIXES))
+    return module in LAUNCHER_MODULES or (module == OS_MODULE and function.attr.startswith(LAUNCHER_OS_PREFIXES))
 
 
 def launched_nodes(tree: ast.AST) -> set[int]:
@@ -1724,10 +1796,10 @@ def launched_text(text: str) -> str:
     except SyntaxError, ValueError:
         return text
     launched = launched_nodes(tree)
-    data = bytearray(text.encode("utf-8"))
-    starts = [0]
-    for line in text.encode("utf-8").splitlines(keepends=True):
-        starts.append(starts[-1] + len(line))
+    data = bytearray(text.encode(text_lines.UTF8))
+    starts = [text_lines.FILE_START]
+    for line in text.encode(text_lines.UTF8).splitlines(keepends=True):
+        starts.append(next(reversed(starts)) + len(line))
     for node in ast.walk(tree):
         if (
             isinstance(node, ast.Constant)
@@ -1736,12 +1808,12 @@ def launched_text(text: str) -> str:
             and node.end_lineno is not None
             and node.end_col_offset is not None
         ):
-            start = starts[node.lineno - 1] + node.col_offset
-            end = min(starts[node.end_lineno - 1] + node.end_col_offset, len(data))
+            start = starts[node.lineno - text_lines.FIRST_LINE] + node.col_offset
+            end = min(starts[node.end_lineno - text_lines.FIRST_LINE] + node.end_col_offset, len(data))
             for index in range(start, end):
                 if data[index] not in b"\r\n":
                     data[index] = ord(" ")
-    return data.decode("utf-8", errors="replace")
+    return data.decode(text_lines.UTF8, errors=text_lines.REPLACE)
 
 
 def code_text(body: str) -> str:
@@ -1757,10 +1829,10 @@ def read_code(path: str, *, cadence: Cadence) -> str | None:
 def loads_gate_library(code: str) -> bool:
     variables = {name.lower() for name in RE_GATE_LIBRARY_VARIABLE.findall(code)}
     for load in RE_SCRIPT_LOAD.finditer(code):
-        target = load.group("target")
+        target = load.group(TARGET_GROUP)
         if RE_GATE_LIBRARY.search(target):
             return True
-        if any(re.search(r"\$" + re.escape(name) + r"(?![\w:])", target, re.IGNORECASE) for name in variables):
+        if any(re.search(VARIABLE_USE.format(name=re.escape(name)), target, re.IGNORECASE) for name in variables):
             return True
     return False
 
@@ -1830,9 +1902,8 @@ def runs_a_named_harness(command: str, path: str, *, cadence: Cadence) -> bool:
     arguments = command[call.end() :]
     if not RE_ARGUMENT_HARNESS.search(arguments):
         return False
-    return runs_its_arguments(
-        script_entry(path, cadence=cadence)[1], python=path.lower().endswith(workspace_names.PYTHON_SUFFIX)
-    )
+    _, entry, _ = script_entry(path, cadence=cadence)
+    return runs_its_arguments(entry, python=path.lower().endswith(workspace_names.PYTHON_SUFFIX))
 
 
 def mapped_kind(command: str, match: re.Match[str], *, cadence: Cadence) -> str | None:
@@ -1870,11 +1941,8 @@ def called_script_kind(command: str, path: str, *, cadence: Cadence) -> str | No
     if is_gate_step(os.path.basename(path)):
         return INLINE
     if cadence.files.is_file(path):
-        return (
-            SCRIPT
-            if script_entry(path, cadence=cadence)[2] or runs_a_named_harness(command, path, cadence=cadence)
-            else None
-        )
+        _, _, runs_harness = script_entry(path, cadence=cadence)
+        return SCRIPT if runs_harness or runs_a_named_harness(command, path, cadence=cadence) else None
     call = script_call(command)
     if (
         call is not None
@@ -1912,14 +1980,14 @@ RE_BLOCK_START = re.compile(r"\s*" + re.escape(BLOCK_OPEN))
 
 
 def closing_index(code: str, start: int, opener: str, closer: str) -> int:
-    depth = 0
+    depth = OUTSIDE
     for index, char in code_characters(code, start):
         if char == opener:
-            depth += 1
+            depth += ONE_LEVEL
         elif char == closer:
-            depth -= 1
-            if depth == 0:
-                return index + 1
+            depth -= ONE_LEVEL
+            if depth == OUTSIDE:
+                return index + ONE_CHARACTER
     return len(code)
 
 
@@ -1928,19 +1996,19 @@ def code_characters(code: str, start: int) -> Iterator[tuple[int, str]]:
     while index < len(code):
         char = code[index]
         if quote == '"' and char == "`":
-            index += 2
+            index += ESCAPE_AND_CHARACTER
             continue
         if quote is not None:
             quote = None if char == quote else quote
         elif char == "#":
-            newline = code.find("\n", index)
-            index = len(code) if newline < 0 else newline
+            newline = code.find(text_lines.LINE_END, index)
+            index = len(code) if newline == NOT_FOUND else newline
             continue
         elif char in "'\"":
             quote = char
         else:
             yield index, char
-        index += 1
+        index += ONE_CHARACTER
 
 
 def only_branches(code: str) -> list[tuple[int, int]]:
@@ -1949,7 +2017,7 @@ def only_branches(code: str) -> list[tuple[int, int]]:
         condition_end = closing_index(code, found.end(), CONDITION_OPEN, CONDITION_CLOSE)
         body = RE_BLOCK_START.match(code, condition_end)
         if body:
-            body_start = body.end() - 1
+            body_start = body.end() - ONE_CHARACTER
             spans.append((body_start, closing_index(code, body_start, BLOCK_OPEN, BLOCK_CLOSE)))
     return spans
 
@@ -1960,7 +2028,7 @@ def narrowed_run(code: str | None) -> str | None:
     branches = only_branches(code)
     for found in RE_NARROWED_RUN.finditer(code):
         if not any(start <= found.start() < end for start, end in branches):
-            return found.group(0).strip()
+            return found.group().strip()
     return None
 
 
@@ -2020,7 +2088,7 @@ def declared_delta(command: str | None, *, cadence: Cadence) -> list[str] | None
     delta = RE_GATE_DELTA.search(code) if code else None
     if not delta:
         return None
-    return [first or second for first, second in RE_QUOTED.findall(delta.group("body"))]
+    return [first or second for first, second in RE_QUOTED.findall(delta.group(BODY_GROUP))]
 
 
 def normalised_path(value: str) -> str:
@@ -2086,7 +2154,7 @@ def full_test_run(command: str | None, *, cadence: Cadence) -> str | None:
         return None
     code = read_code(path, cadence=cadence)
     found = RE_FULL_TEST_RUN.search(code) if code else None
-    return found.group(0).strip() if found else None
+    return found.group().strip() if found else None
 
 
 def indent_of(line: str) -> int:
@@ -2109,13 +2177,13 @@ WORD_SPACE = " "
 
 def scalar(lines: list[str], index: int, key_indent: int, value: str) -> tuple[list[str], int]:
     value = value.strip()
-    if value and value[0] not in BLOCK_SCALAR_MARKS:
+    if value and next(iter(value)) not in BLOCK_SCALAR_MARKS:
         return [value], index
     body = []
     while index < len(lines) and (not lines[index].strip() or indent_of(lines[index]) > key_indent):
         if lines[index].strip():
             body.append(lines[index].strip())
-        index += 1
+        index += NEXT_LINE
     return body, index
 
 
@@ -2124,7 +2192,7 @@ def joined_commands(lines: Iterable[str]) -> list[str]:
     pending: list[str] = []
     for line in lines:
         if line.endswith((PS_CONTINUATION, POSIX_CONTINUATION)):
-            pending.append(line[:-1])
+            pending.append(line[:WITHOUT_LAST_CHARACTER])
             continue
         commands.append(WORD_SPACE.join([*pending, line]))
         pending = []
@@ -2139,12 +2207,12 @@ def workflow_steps(text: str) -> list[dict[str, Any]]:
     steps: list[dict[str, Any]] = []
     job_if: str | None = None
     step: dict[str, Any] | None = None
-    index = 0
+    index = FIRST_INDEX
     while index < len(lines):
         line = lines[index]
         stripped = line.strip()
         indent = indent_of(line)
-        index += 1
+        index += NEXT_LINE
         if not stripped or stripped.startswith(YAML_COMMENT):
             continue
         if indent <= JOB_INDENT and stripped.endswith(YAML_KEY_END):
@@ -2180,8 +2248,8 @@ def read_step_key(
 WORD_CHARACTER = r"\w"
 
 
-def token_pattern(name: str, trailing: str = r"[\w:.-]") -> str:
-    return r"(?<![\w:.-])" + re.escape(name) + r"(?!" + trailing + r")"
+def token_pattern(name: str, trailing: str = TOKEN_CHARACTER) -> str:
+    return TOKEN.format(name=re.escape(name), trailing=trailing)
 
 
 def step_identity(command: str) -> frozenset[str]:
@@ -2193,7 +2261,7 @@ def step_identity(command: str) -> frozenset[str]:
         )
     script = RE_NPM_SCRIPT.search(command)
     if script:
-        return frozenset({token_pattern(script.group(1))})
+        return frozenset({token_pattern(script.group(SCRIPT_NAME_GROUP))})
     if RE_NPM_TEST.search(command):
         return frozenset({NPM_TEST_IDENTITY})
     for probe, wanted in TOOL_IDENTITIES:
@@ -2330,7 +2398,8 @@ def invoked_gate_target(code: str, python: bool = False) -> str | None:
             return direct
         held = target_assignment(line, target)
         if held:
-            holders[held[0]] = held[1]
+            holder, value = held
+            holders[holder] = value
             continue
         found = held_target_run(line, holders) if runs else None
         if found:
@@ -2340,7 +2409,7 @@ def invoked_gate_target(code: str, python: bool = False) -> str | None:
 
 def launched_target(line: str, target: re.Match[str] | None, runs: bool, file_launches: bool) -> str | None:
     if target and (runs or (file_launches and RE_PY_ARGV_RUNNER.search(line))):
-        return target.group(0).strip(" \"'\\/=(,")
+        return target.group().strip(" \"'\\/=(,")
     return None
 
 
@@ -2348,7 +2417,7 @@ def target_assignment(line: str, target: re.Match[str] | None) -> tuple[str, str
     assigned = RE_ASSIGNED_NAME.match(line) if target else None
     if assigned is None or target is None:
         return None
-    return assigned.group("name").lower(), target.group(0).strip(" \"'\\/=(,")
+    return assigned.group(NAME_GROUP).lower(), target.group().strip(" \"'\\/=(,")
 
 
 def held_target_run(line: str, holders: dict[str, str]) -> str | None:
@@ -2412,14 +2481,13 @@ PATH_ONLY_MODULES = frozenset({claude_temp.__name__, session_home.__name__})
 
 def library_load_pattern(folder: str) -> re.Pattern[str]:
     return re.compile(
-        LINE_START_GROUP
-        + re.escape(DOT_SOURCE)
-        + r"\s*[('\"$]|"
-        + re.escape(IMPORT_MODULE)
-        + r"\b)[^\r\n]*?(?<![\w-])"
-        + re.escape(folder)
-        + r"[\\/](?P<module>[\w-]+)"
-        + plain_words.either((POWERSHELL_MODULE_SUFFIX, workspace_names.POWERSHELL_SUFFIX)),
+        LIBRARY_LOAD.format(
+            line_start=LINE_START_GROUP,
+            dot_source=re.escape(DOT_SOURCE),
+            import_module=re.escape(IMPORT_MODULE),
+            folder=re.escape(folder),
+            suffixes=plain_words.either((POWERSHELL_MODULE_SUFFIX, workspace_names.POWERSHELL_SUFFIX)),
+        ),
         re.IGNORECASE | re.MULTILINE,
     )
 
@@ -2451,26 +2519,27 @@ def framework_run(code: str, python: bool) -> str | None:
     launches_process = python and any(launches(line, True) for line in code.splitlines())
     found = [match for pattern in TEST_FRAMEWORK_PATTERNS for match in pattern.finditer(code)]
     for framework in sorted(found, key=lambda match: match.start()):
-        if not (python and RE_ARGV_FRAMEWORK.fullmatch(framework.group(0).strip()) and not launches_process):
-            return framework.group(0).strip()
+        if not (python and RE_ARGV_FRAMEWORK.fullmatch(framework.group().strip()) and not launches_process):
+            return framework.group().strip()
     return None
 
 
 def import_names(listed: str) -> list[str]:
-    return [part.split()[0] for part in listed.split(LIST_COMMA) if part.strip()]
+    return [next(iter(part.split())) for part in listed.split(LIST_COMMA) if part.strip()]
 
 
 def imported_modules(imported: re.Match[str]) -> list[str]:
-    package = imported.group("package")
+    package = imported.group(PACKAGE_GROUP)
     if package:
-        return [package + MODULE_SEPARATOR + name for name in import_names(imported.group("names"))]
-    return import_names(imported.group("modules"))
+        return [package + MODULE_SEPARATOR + name for name in import_names(imported.group(NAMES_GROUP))]
+    return import_names(imported.group(MODULES_GROUP))
 
 
 def package_module(name: str, program: bool | str) -> bool:
-    parts = name.split(MODULE_SEPARATOR)
+    package, *_ = name.split(MODULE_SEPARATOR)
     path_only = any(name == owner or name.startswith(owner + MODULE_SEPARATOR) for owner in PATH_ONLY_MODULES)
-    return parts[0] == PACKAGE_NAME and not path_only and (not program or bool(RE_TEST_MODULE.match(parts[-1])))
+    leaf = plain_words.after_last(name, MODULE_SEPARATOR)
+    return package == PACKAGE_NAME and not path_only and (not program or bool(RE_TEST_MODULE.match(leaf)))
 
 
 def package_load(code: str, program: bool | str) -> str | None:
@@ -2478,12 +2547,12 @@ def package_load(code: str, program: bool | str) -> str | None:
     for line in code.splitlines():
         loader = RE_PY_FILE_LOAD.search(line)
         if loader and named and (not program or RE_TEST_MODULE.search(line)):
-            return loader.group(0).strip()
+            return loader.group().strip()
     if not RE_PY_PATH_MUTATION.search(code):
         return None
     return next(
         (
-            imported.group(0).strip()
+            imported.group().strip()
             for imported in RE_PY_IMPORTED.finditer(code)
             if any(package_module(name, program) for name in imported_modules(imported))
         ),
@@ -2496,9 +2565,9 @@ def library_load(code: str, program: bool | str, library: str | None) -> str | N
         return None
     return next(
         (
-            load.group(0).strip()
+            load.group().strip()
             for load in library_load_pattern(library).finditer(code)
-            if not sibling_load(program, library) or RE_TEST_MODULE.search(load.group(0))
+            if not sibling_load(program, library) or RE_TEST_MODULE.search(load.group())
         ),
         None,
     )
@@ -2517,7 +2586,7 @@ def script_abuse(command: str | None, workspace: str, *, cadence: Cadence) -> me
         return protocol_reason(DECLARATION_COMMAND_REASON)
     blocking = RE_CLI_WAIT_COMMAND.match(command)
     if blocking:
-        return messages.text(COMMAND_WAIT_REASON, call=blocking.group(0).strip())
+        return messages.text(COMMAND_WAIT_REASON, call=blocking.group().strip())
     path = called_script(command)
     if not path or not cadence.files.is_file(path) or is_harness(path):
         return None
@@ -2563,7 +2632,7 @@ def script_body_abuse(
         return messages.text(
             WAIT_REASON,
             script=os.path.basename(path),
-            call=wait.group(0).strip(),
+            call=wait.group().strip(),
             settle_seconds=SETTLE_PAUSE_SECONDS,
         )
     if writes_a_declaration(code, folder_from_arguments):
@@ -2625,7 +2694,7 @@ def recent_activity(transcript_path: str, *, cadence: Cadence) -> list[dict[str,
 
 
 def poll_key(command: str) -> str:
-    return re.sub(r"\s+", " ", command).strip().lower()
+    return re.sub(plain_words.WHITESPACE_RUN, WORD_SPACE, command).strip().lower()
 
 
 def repeated_poll(
@@ -2649,7 +2718,7 @@ def took_input(record: dict[str, Any]) -> bool:
     if kind == QUEUE_OPERATION:
         return True
     if kind == claude_code_protocol.ATTACHMENT:
-        return (record.get(claude_code_protocol.ATTACHMENT) or {}).get("type") in INPUT_ATTACHMENTS
+        return (record.get(claude_code_protocol.ATTACHMENT) or {}).get(claude_code_protocol.TYPE) in INPUT_ATTACHMENTS
     if kind != claude_code_protocol.USER:
         return False
     origin = json_fields.mapping(record, claude_code_protocol.ORIGIN)
@@ -2661,25 +2730,26 @@ def took_input(record: dict[str, Any]) -> bool:
     content = (record.get(claude_code_protocol.MESSAGE) or {}).get(claude_code_protocol.CONTENT)
     blocks = content if isinstance(content, list) else [content]
     return any(
-        not (isinstance(block, dict) and block.get("type") == claude_code_protocol.TOOL_RESULT) for block in blocks
+        not (isinstance(block, dict) and block.get(claude_code_protocol.TYPE) == claude_code_protocol.TOOL_RESULT)
+        for block in blocks
     )
 
 
 def other_tool_uses(record: dict[str, Any], tool_use_id: str | None) -> list[dict[str, Any]]:
-    if record.get("type") != claude_code_protocol.ASSISTANT:
+    if record.get(claude_code_protocol.TYPE) != claude_code_protocol.ASSISTANT:
         return []
     content = (record.get(claude_code_protocol.MESSAGE) or {}).get(claude_code_protocol.CONTENT)
     return [
         block
         for block in reversed(content if isinstance(content, list) else [])
         if isinstance(block, dict)
-        and block.get("type") == claude_code_protocol.TOOL_USE
-        and block.get("id") != tool_use_id
+        and block.get(claude_code_protocol.TYPE) == claude_code_protocol.TOOL_USE
+        and block.get(claude_code_protocol.BLOCK_ID) != tool_use_id
     ]
 
 
 def poll_verdict(block: dict[str, Any], wanted: str) -> bool | None:
-    name = block.get("name")
+    name = block.get(claude_code_protocol.TOOL_NAME_FIELD)
     if name in EDIT_TOOLS:
         return False
     if name != claude_code_protocol.POWERSHELL:
@@ -2752,14 +2822,14 @@ def poll_streak(
     *,
     cadence: Cadence,
 ) -> int:
-    count = 0
+    count = NO_CALLS
     for record in records:
         if took_input(record):
             return count
         for block in other_tool_uses(record, tool_use_id):
             if not measuring_call(block.get(BLOCK_NAME), block.get(BLOCK_INPUT), outputs, workspace, cadence=cadence):
                 return count
-            count += 1
+            count += ONE_CALL
     return count
 
 
@@ -2785,7 +2855,10 @@ def next_open_item(transcript_path: str, *, cadence: Cadence) -> str | None:
         parsed = read_work_product(work_product_path(transcript_path, cadence=cadence), cadence=cadence)
     except cadence.declarations.error:
         return None
-    for entries in parsed[0].values() if parsed else []:
+    if parsed is None:
+        return None
+    repos, _ = parsed
+    for entries in repos.values():
         for item, done, _ in entries:
             if not done:
                 return one_line_item(str(item))
@@ -2810,11 +2883,11 @@ def in_turn_poll(
     if tool_name in SHELL_TOOLS and not measuring_call(tool_name, tool_input, [], workspace, cadence=cadence):
         return None
     if outputs is None:
-        with timed("in_turn_poll.running_outputs"):
+        with timed(SPAN_IN_TURN_POLL_RUNNING_OUTPUTS):
             outputs = running_outputs(transcript_path, temp_root, cadence=cadence)
     if not outputs or not measuring_call(tool_name, tool_input, outputs, workspace, cadence=cadence):
         return None
-    with timed("in_turn_poll.streak"):
+    with timed(SPAN_IN_TURN_POLL_STREAK):
         count = poll_streak(
             recent_activity(transcript_path, cadence=cadence), outputs, tool_use_id, workspace, cadence=cadence
         )
@@ -2836,8 +2909,8 @@ def asked_resource_sample(
 
 
 def looked_up_process_wait(code: str) -> re.Match[str] | None:
-    for name in {match.group("name") for match in RE_PROCESS_LOOKUP.finditer(code)}:
-        wait = re.search(r"(?<![\w$])\$?" + re.escape(name) + RE_EXIT_WAIT, code, re.IGNORECASE)
+    for name in {match.group(NAME_GROUP) for match in RE_PROCESS_LOOKUP.finditer(code)}:
+        wait = re.search(PROCESS_EXIT_WAIT.format(name=re.escape(name), wait=RE_EXIT_WAIT), code, re.IGNORECASE)
         if wait:
             return wait
     return None
@@ -2850,20 +2923,25 @@ def wait_call(code: str) -> re.Match[str] | None:
     sleeps = list(RE_SLEEP_CALL.finditer(code))
     if not sleeps:
         return None
-    if len(sleeps) > 1 or RE_WATCHED_STATE.search(code) or any(pattern.search(code) for pattern in LOOP_PATTERNS):
-        return sleeps[0]
-    return None if is_settle_pause(code, sleeps[0]) else sleeps[0]
+    first = next(iter(sleeps))
+    if (
+        len(sleeps) > ONE_SLEEP
+        or RE_WATCHED_STATE.search(code)
+        or any(pattern.search(code) for pattern in LOOP_PATTERNS)
+    ):
+        return first
+    return None if is_settle_pause(code, first) else first
 
 
 def is_settle_pause(code: str, sleep: re.Match[str]) -> bool:
-    start = code.rfind("\n", 0, sleep.start()) + 1
-    end = code.find("\n", sleep.end())
-    line_end = len(code) if end < 0 else end
+    start = code.rfind(text_lines.LINE_END, text_lines.FILE_START, sleep.start()) + len(text_lines.LINE_END)
+    end = code.find(text_lines.LINE_END, sleep.end())
+    line_end = len(code) if end == NOT_FOUND else end
     pause = RE_LITERAL_PAUSE.match(code[sleep.end() : line_end])
     if not pause or code[start : sleep.start()].strip():
         return False
-    seconds = float(pause.group("amount"))
-    written = pause.group("unit")
+    seconds = float(pause.group(AMOUNT_GROUP))
+    written = pause.group(UNIT_GROUP)
     if written and written.lower() in (unit.lower() for unit in MILLISECOND_UNITS):
         seconds /= utc_marks.MILLISECONDS_PER_SECOND
     work = [
@@ -2905,19 +2983,19 @@ RE_COPY_DESTINATION = re.compile(re.escape(DESTINATION_OPTION) + r"\s+(\"[^\"]*\
 
 def last_argument(command: str) -> str | None:
     text = command.rstrip()
-    if text[-1:] in ("'", '"'):
-        opening = text.rfind(text[-1], 0, len(text) - 1)
-        if opening >= 0:
+    closing = text[LAST_CHARACTER:]
+    if closing in ARGUMENT_QUOTES:
+        opening = text.rfind(closing, text_lines.FILE_START, len(text) - len(closing))
+        if opening != NOT_FOUND:
             return text[opening:]
-    words = text.rsplit(None, 1)
-    return words[-1] if words else None
+    return next(reversed(text.split()), None)
 
 
 def copy_destination(command: str) -> str | None:
     if not RE_COPY_ITEM.match(command):
         return None
     found = RE_COPY_DESTINATION.search(command)
-    return found.group(1) if found else last_argument(command)
+    return found.group(DESTINATION_GROUP) if found else last_argument(command)
 
 
 def writes_declaration(command: str) -> bool:
@@ -2956,27 +3034,27 @@ CALL_OPEN = "("
 
 
 def after_first_argument(rest: str) -> str | None:
-    return rest.split(ARGUMENT_SEPARATOR, 1)[1] if ARGUMENT_SEPARATOR in rest else None
+    return plain_words.after(rest, ARGUMENT_SEPARATOR) if ARGUMENT_SEPARATOR in rest else None
 
 
 def write_target_text(line: str, write: re.Match[str]) -> str | None:
-    called = write.group(0).lower()
+    called = write.group().lower()
     rest = line[write.end() :]
     if called.startswith(OPEN_CALL):
-        return write.group(0)
+        return write.group()
     if called in PATH_WRITES:
         return line[: write.start()]
     if called == JSON_DUMP:
         return after_first_argument(rest)
-    if not RE_COPY_CALL.match(write.group(0)):
+    if not RE_COPY_CALL.match(write.group()):
         return line
     destination = RE_DESTINATION_PARAMETER.search(rest)
     if destination:
-        return destination.group("rest")
-    if write.group(0).endswith(CALL_OPEN):
+        return destination.group(REST_GROUP)
+    if write.group().endswith(CALL_OPEN):
         return after_first_argument(rest)
     tokens = rest.split()
-    return tokens[-1] if len(tokens) > 1 else None
+    return next(reversed(tokens)) if len(tokens) > ONE_TOKEN else None
 
 
 def declaration_tainted_names(lines: list[str], folder_from_arguments: bool) -> set[str]:
@@ -2985,13 +3063,13 @@ def declaration_tainted_names(lines: list[str], folder_from_arguments: bool) -> 
         assigned = RE_ASSIGNED_NAME.match(line)
         if not assigned:
             continue
-        value = assigned.group("value")
+        value = assigned.group(VALUE_GROUP)
         if (
             RE_DECLARATION_NAME.search(value)
             or (folder_from_arguments and RE_ARGUMENT_READ.search(value))
             or tainted & set(RE_NAME_TOKEN.findall(value))
         ):
-            tainted.add(assigned.group("name"))
+            tainted.add(assigned.group(NAME_GROUP))
     return tainted
 
 
@@ -3016,15 +3094,13 @@ def worktree_main(gitfile_text: str) -> str | None:
         return None
     rest = gitfile_text[len(git_args.GITDIR_PREFIX) :].lstrip()
     parts = RE_PATH_SEPARATOR.split(rest)
-    if (
-        len(parts) < 4
-        or not parts[-1]
-        or parts[-2].lower() != session_home.WORKTREES
-        or parts[-3].lower() != session_home.DOT_GIT
-    ):
+    if len(parts) < WORKTREE_GITDIR_PARTS:
         return None
-    main = rest[: len(rest) - len(parts[-1]) - len(parts[-2]) - len(parts[-3]) - 3]
-    return main if main and "\n" not in main else None
+    *_, dot_git, worktrees, name = parts
+    if not name or worktrees.lower() != session_home.WORKTREES or dot_git.lower() != session_home.DOT_GIT:
+        return None
+    main = rest[: len(rest) - len(name) - len(worktrees) - len(dot_git) - SEPARATORS_AFTER_MAIN]
+    return main if main and text_lines.LINE_END not in main else None
 
 
 def resolved(path: str, *, cadence: Cadence) -> str:
@@ -3051,6 +3127,14 @@ def gate_checkout(command: str | None, workspace: str, *, cadence: Cadence) -> t
     if main is None or not same_path(os.path.dirname(main), workspace, cadence=cadence):
         return None
     return os.path.basename(main), checkout
+
+
+def gated_checkout(command: str | None, workspace: str, *, cadence: Cadence) -> str | None:
+    found = gate_checkout(command, workspace, cadence=cadence)
+    if found is None:
+        return None
+    _, checkout = found
+    return checkout
 
 
 STARTED_AT = "startedAt"
@@ -3097,7 +3181,10 @@ def gate_never_finished(command: str | None, *, cadence: Cadence) -> bool:
 
 def checked_in_gate_repo(command: str | None, workspace: str, *, cadence: Cadence) -> str | None:
     found = gate_checkout(command, workspace, cadence=cadence)
-    return found[0] if found else None
+    if found is None:
+        return None
+    repo, _ = found
+    return repo
 
 
 def session_stem(transcript_path: str) -> str:
@@ -3105,7 +3192,7 @@ def session_stem(transcript_path: str) -> str:
     parent = os.path.dirname(absolute)
     if os.path.basename(parent).lower() == claude_code_protocol.SUBAGENTS:
         return os.path.basename(os.path.dirname(parent))
-    return os.path.splitext(os.path.basename(absolute))[0]
+    return path_parts.stem(absolute)
 
 
 def work_products_directories(adapters: Adapters) -> list[str]:
@@ -3295,7 +3382,7 @@ def until_held(entries: list[DeclaredItem], links: dict[str, Any]) -> set[str]:
 
 
 def declaration_key(path: str) -> str:
-    return os.sep.join(os.path.normcase(os.path.normpath(path)).split(os.sep)[-2:])
+    return os.sep.join(os.path.normcase(os.path.normpath(path)).split(os.sep)[KEY_PARTS:])
 
 
 def declaration_baseline(path: str, *, cadence: Cadence) -> dict[str, set[str]] | None:
@@ -3411,9 +3498,9 @@ def end_decision(*, cadence: Cadence) -> None:
 
 
 def git_subcommand(arguments: list[str]) -> str | None:
-    index = 0
+    index = FIRST_INDEX
     while index < len(arguments) and arguments[index] == git_args.CONFIG_OPTION:
-        index += 2
+        index += OPTION_AND_VALUE
     return arguments[index] if index < len(arguments) else None
 
 
@@ -3565,7 +3652,7 @@ def operator_sentences(message: str | None) -> list[str]:
     if not message:
         return []
     pieces: list[str] = []
-    start = 0
+    start = text_lines.FILE_START
     for match in RE_SENTENCE_END.finditer(message):
         pieces.append(message[start : match.end()])
         start = match.end()
@@ -3655,7 +3742,7 @@ def parked_entry(doc_id: object, data: object) -> tuple[str, str] | None:
     options = data.get(parking_lot_fields.OPTIONS)
     listed = options if isinstance(options, list) else []
     parts = [data.get(part) for part in PARKED_PARTS]
-    return match.group(1).lower(), WORD_PAD.join(str(part) for part in [*parts, *listed] if part)
+    return match.group(PARKED_NUMBER_GROUP).lower(), WORD_PAD.join(str(part) for part in [*parts, *listed] if part)
 
 
 def shares_four_words(first: str, second: str) -> bool:
@@ -3663,7 +3750,7 @@ def shares_four_words(first: str, second: str) -> bool:
     other = WORD_PAD + normalised_words(second) + WORD_PAD
     return any(
         WORD_PAD + WORD_PAD.join(words[at : at + SHARED_RUN]) + WORD_PAD in other
-        for at in range(len(words) - SHARED_RUN + 1)
+        for at in range(len(words) - SHARED_RUN + INCLUSIVE_END)
     )
 
 
@@ -3684,7 +3771,7 @@ def directive_problem(item: str, approval: str, said: list[str], questions: dict
 
 def question_id_problem(wanted: str, item: str, questions: dict[str, str]) -> messages.Text | None:
     number = RE_QUESTION_ID.search(wanted)
-    question = parking_lot_fields.QUESTION_LETTER + number.group(1) if number else None
+    question = parking_lot_fields.QUESTION_LETTER + number.group(QUESTION_NUMBER_GROUP) if number else None
     parked = questions.get(question) if question else None
     if not question or not parked:
         return messages.text(NEVER_PARKED)
@@ -3787,7 +3874,7 @@ def fold_call_block[T](
 FAILED_RESULT_NEEDLES = (
     (TOOL_USE_ID_KEY, b'"is_error":true'),
     (TOOL_USE_ID_KEY, b'"is_error": true'),
-    (TOOL_USE_ID_KEY, TOOL_USE_REJECTED.encode("utf-8")),
+    (TOOL_USE_ID_KEY, TOOL_USE_REJECTED.encode(text_lines.UTF8)),
 )
 
 
@@ -3949,12 +4036,17 @@ RE_GIT_DIFF = re.compile(
     re.IGNORECASE,
 )
 UNTRACKED_ARGUMENTS = (LS_FILES, "--others", "--exclude-standard", NUL_TERMINATED)
+LOGGED_TREE = gate_status.FIELD_TREE
+LS_TREE = "ls-tree"
+RECURSIVE = "-r"
+TREE_ENTRY_SEPARATOR = "\t"
+TREE_META_SEPARATOR = " "
 BRAKE_REASON = messages.Message(
     "gate_cadence_check.BRAKE_REASON",
     " (PRETOOLUSE-HOOK.md): this session's last {reds} gates of {checkout} each ended FAILED, the newest at {at}. "
-    "Before another launch, read every change there since then: a git -C diff of the checkout whose output was shown "
-    "whole, not saved to a file (name paths after -- to read it in parts), for each tracked file, and a Read of each "
-    "untracked one. Not read since: {files}.",
+    "Before another launch, read each file the gate covers that changed since that red's tree: a git -C diff of the "
+    "checkout whose output was shown whole, not saved to a file (name paths after -- to read it in parts), for each "
+    "tracked file, and a Read of each untracked one. Not read since: {files}.",
 )
 
 
@@ -4014,16 +4106,19 @@ def unruffed_files(checkout: str, transcript_path: str, *, cadence: Cadence) -> 
 
 def ruff_refusal(command: str, transcript_path: str, workspace: str, *, cadence: Cadence) -> Decision | None:
     found = gate_checkout(command, workspace, cadence=cadence)
-    if found is None or not manifest_runs_ruff(found[1], cadence=cadence):
+    if found is None:
         return None
-    unruffed = unruffed_files(found[1], transcript_path, cadence=cadence)
+    _, checkout = found
+    if not manifest_runs_ruff(checkout, cadence=cadence):
+        return None
+    unruffed = unruffed_files(checkout, transcript_path, cadence=cadence)
     if not unruffed:
         return None
-    return DENY, protocol_reason(UNRUFFED_REASON, checkout=found[1], files=listed_files(unruffed, found[1]))
+    return DENY, protocol_reason(UNRUFFED_REASON, checkout=checkout, files=listed_files(unruffed, checkout))
 
 
 def verdict_log(transcript_path: str, *, cadence: Cadence) -> str:
-    session = os.path.splitext(os.path.basename(transcript_path))[0]
+    session = path_parts.stem(transcript_path)
     return os.path.join(cadence.state_root, VERDICT_LOG_FOLDER, safe_names.safe_name(session) + VERDICT_LOG_SUFFIX)
 
 
@@ -4051,7 +4146,13 @@ def observed_entry(record: object, key: str, session: str, entries: Sequence[dic
     started = record.get(STARTED_AT)
     if any(entry.get(STARTED_AT) == started for entry in entries):
         return None
-    return {LOGGED_CHECKOUT: key, STARTED_AT: started, COMPLETED_AT: record.get(COMPLETED_AT), VERDICT: record[VERDICT]}
+    return {
+        LOGGED_CHECKOUT: key,
+        STARTED_AT: started,
+        COMPLETED_AT: record.get(COMPLETED_AT),
+        VERDICT: record[VERDICT],
+        LOGGED_TREE: record.get(LOGGED_TREE),
+    }
 
 
 def log_verdict(log: str, entry: dict[str, Any], *, cadence: Cadence) -> None:
@@ -4066,7 +4167,7 @@ def observed_reds(repo: str, checkout: str, transcript_path: str, *, cadence: Ca
     log = verdict_log(transcript_path, cadence=cadence)
     key = checkout_key(checkout)
     entries = [entry for entry in logged_verdicts(log, cadence=cadence) if entry.get(LOGGED_CHECKOUT) == key]
-    session = os.path.splitext(os.path.basename(transcript_path))[0]
+    session = path_parts.stem(transcript_path)
     fresh = observed_entry(cadence.records.read(repo, checkout), key, session, entries)
     if fresh is not None:
         log_verdict(log, fresh, cadence=cadence)
@@ -4096,9 +4197,9 @@ def diff_read(block: dict[str, Any], record: dict[str, Any]) -> tuple[str, list[
     if match is None or at is None:
         return None
     tokens = [token.strip(PATH_QUOTE) for token in RE_DIFF_TOKEN.findall(match.group(REST_GROUP))]
-    if any(token.split(OPTION_VALUE_MARK)[0] in DIFF_SUMMARY_OPTIONS for token in tokens):
+    if any(plain_words.before(token, OPTION_VALUE_MARK) in DIFF_SUMMARY_OPTIONS for token in tokens):
         return None
-    paths = tokens[tokens.index(PATHSPEC_SEPARATOR) + 1 :] if PATHSPEC_SEPARATOR in tokens else []
+    paths = tokens[tokens.index(PATHSPEC_SEPARATOR) + ONE_TOKEN :] if PATHSPEC_SEPARATOR in tokens else []
     return match.group(QUOTED_GROUP) or match.group(BARE_GROUP), paths, at
 
 
@@ -4146,12 +4247,58 @@ def diffed(path: str, checkout: str, diffs: Sequence[Sequence[Any]], *, cadence:
     )
 
 
-def unread_changes(checkout: str, transcript_path: str, since: float, *, cadence: Cadence) -> list[str]:
+def gate_covered(relative: str, *, cadence: Cadence) -> bool:
+    try:
+        return cadence.records.covered(relative)
+    except (OSError, ValueError) as hook_error:
+        cadence.record(hook_error)
+        return True
+
+
+def red_tree_blobs(checkout: str, tree: str, *, cadence: Cadence) -> dict[str, str] | None:
+    listed = run_git(checkout, [LS_TREE, RECURSIVE, NUL_TERMINATED, tree], cadence=cadence)
+    printed = run_output.succeeded_output(listed)
+    if printed is None:
+        return None
+    blobs: dict[str, str] = {}
+    for entry in printed.split(READING_SEPARATOR):
+        meta, separated, name = entry.partition(TREE_ENTRY_SEPARATOR)
+        if separated:
+            _, _, blob = meta.rpartition(TREE_META_SEPARATOR)
+            blobs[name] = blob
+    return blobs
+
+
+def working_blobs(checkout: str, names: Sequence[str], *, cadence: Cadence) -> dict[str, str] | None:
+    present = [name for name in names if cadence.files.is_file(checkout_file(checkout, name))]
+    if not present:
+        return {}
+    hashed = run_git(checkout, [git_args.HASH_OBJECT, PATHSPEC_SEPARATOR, *present], cadence=cadence)
+    printed = run_output.output_lines(hashed) if hashed.returncode == exit_codes.SUCCEEDED else []
+    return dict(zip(present, printed, strict=True)) if len(printed) == len(present) else None
+
+
+def changed_since_red(checkout: str, names: Sequence[str], tree: str | None, *, cadence: Cadence) -> list[str]:
+    blobs = red_tree_blobs(checkout, tree, cadence=cadence) if tree else None
+    hashes = working_blobs(checkout, names, cadence=cadence) if blobs is not None else None
+    if blobs is None or hashes is None:
+        return list(names)
+    return [name for name in names if hashes.get(name) != blobs.get(name)]
+
+
+def unread_changes(
+    checkout: str, transcript_path: str, since: float, tree: str | None, *, cadence: Cadence
+) -> list[str]:
     untracked = untracked_files(checkout, cadence=cadence)
-    changed = {checkout_file(checkout, relative) for relative in uncommitted_paths(checkout, cadence=cadence)}
+    covered = sorted(
+        relative for relative in uncommitted_paths(checkout, cadence=cadence) if gate_covered(relative, cadence=cadence)
+    )
+    changed = {
+        checkout_file(checkout, relative) for relative in changed_since_red(checkout, covered, tree, cadence=cadence)
+    }
     read_calls = landed_tool_calls(transcript_path, READ_NEEDLES, timed_read, cadence=cadence).values()
     reads = {path for path, at in read_calls if at > since}
-    diffs = [read for read in diff_reads(transcript_path, cadence=cadence) if read[-1] > since]
+    diffs = [(target, paths, at) for target, paths, at in diff_reads(transcript_path, cadence=cadence) if at > since]
     return sorted(
         path
         for path in changed
@@ -4165,11 +4312,12 @@ def brake_refusal(command: str, transcript_path: str, workspace: str, *, cadence
         return None
     repo, checkout = found
     reds = observed_reds(repo, checkout, transcript_path, cadence=cadence)
-    newest = reds[0] if len(reds) >= REDS_BEFORE_BRAKE else None
+    newest = next(iter(reds)) if len(reds) >= REDS_BEFORE_BRAKE else None
     since = parse_timestamp(newest.get(COMPLETED_AT)) if newest is not None else None
     if newest is None or since is None:
         return None
-    unread = unread_changes(checkout, transcript_path, since, cadence=cadence)
+    tree = newest.get(LOGGED_TREE)
+    unread = unread_changes(checkout, transcript_path, since, tree if isinstance(tree, str) else None, cadence=cadence)
     if not unread:
         return None
     return DENY, protocol_reason(
@@ -4194,9 +4342,10 @@ def work_product_problem(
     cadence: Cadence,
 ) -> tuple[str, messages.Text] | None:
     path = work_product_path(transcript_path, cadence=cadence)
-    named = repos[0] if repos else messages.text(EACH_REPO)
+    first_repo = next(iter(repos), None) if repos else None
+    named = first_repo if first_repo is not None else messages.text(EACH_REPO)
     missing = protocol_reason(WORK_PRODUCT_MISSING_REASON, repo=named, path=path)
-    whose = (repos or [THIS_SESSION])[0]
+    whose = first_repo if first_repo is not None else THIS_SESSION
     try:
         parsed = read_work_product(path, cadence=cadence)
     except cadence.declarations.error as error:
@@ -4239,8 +4388,8 @@ def empty_declaration_problem(
     ]
     if not edited:
         return None
-    repo, file_path = edited[0]
-    more = len(edited) - 1
+    (repo, file_path), *rest = edited
+    more = len(rest)
     return repo, protocol_reason(
         EMPTY_DECLARATION_EDITED_REASON,
         path=path,
@@ -4295,7 +4444,7 @@ def completion_problem(
     if not entries:
         return protocol_reason(WORK_PRODUCT_MISSING_REASON, repo=repo, path=path)
     links = item_links(path, cadence=cadence).get(repo, {})
-    items = [entry[0] for entry in entries]
+    items = [item for item, *_ in entries]
     unresolved = [item for item, until in links.items() if item in items and not until_targets(until, item, items)]
     if unresolved:
         return protocol_reason(UNTIL_UNRESOLVED_REASON, repo=repo, items=item_summary(unresolved, path))
@@ -4383,7 +4532,7 @@ def live_peer_gate(
             and not slot_released(gate.get(claude_code_protocol.COMMAND), cadence=cadence)
         ]
         if live:
-            return live[-1][claude_code_protocol.COMMAND], path
+            return next(reversed(live))[claude_code_protocol.COMMAND], path
     return None
 
 
@@ -4413,10 +4562,10 @@ def declared_gate_parameters(code: str) -> set[str]:
     start = RE_PARAM_KEYWORD.search(code)
     if not start:
         return set()
-    depth, index = 1, start.end()
+    depth, index = ONE_LEVEL, start.end()
     while index < len(code) and depth:
-        depth += PAREN_DEPTH.get(code[index], 0)
-        index += 1
+        depth += PAREN_DEPTH.get(code[index], OUTSIDE)
+        index += ONE_CHARACTER
     return {match.group(NAME_GROUP).lower() for match in RE_PARAMETER_VARIABLE.finditer(code[start.end() : index])}
 
 
@@ -4427,7 +4576,8 @@ def undeclared_gate_parameters(command: str | None, workspace: str, *, cadence: 
     call = script_call(command)
     if call is None:
         return []
-    code = read_code(os.path.join(found[1], workspace_names.GATE_PS1), cadence=cadence)
+    _, checkout = found
+    code = read_code(os.path.join(checkout, workspace_names.GATE_PS1), cadence=cadence)
     declared = declared_gate_parameters(code) if code else set()
     arguments = RE_QUOTED_ARGUMENT.sub(SPACE, command[call.end() :])
     return [
@@ -4572,12 +4722,12 @@ def evaluate_probe(
 ) -> Decision:
     if not isinstance(transcript_path, str) or not cadence.files.is_file(transcript_path):
         return ASK, protocol_reason(ONLY_PROBE_REASON, problem=TRANSCRIPT_UNREADABLE)
-    with timed("probe_clean_checkout"):
+    with timed(SPAN_PROBE_CLEAN_CHECKOUT):
         clean = clean_checkout(command, workspace, cadence=cadence)
     if clean:
         return DENY, protocol_reason(CLEAN_PROBE_REASON, checkout=clean, cli=cadence.records.cli())
     cache_root = os.path.join(temp_root, SCAN_CACHE_DIRECTORY)
-    with timed("probe_collect"):
+    with timed(SPAN_PROBE_COLLECT):
         own_gates, own_edits = collect(
             session_files(transcript_path, cadence=cadence),
             classifier,
@@ -4585,20 +4735,20 @@ def evaluate_probe(
             cache_root=cache_root,
             cadence=cadence,
         )
-    found = gate_checkout(command, workspace, cadence=cadence)
-    if found is None:
+    checkout = gated_checkout(command, workspace, cadence=cadence)
+    if checkout is None:
         return DENY, protocol_reason(ONLY_PROBE_REASON, problem=NO_CHECKED_IN_GATE)
-    with timed("probe_file"):
-        problem = unverified_file_probe(test, found[1], own_edits, cadence=cadence)
+    with timed(SPAN_PROBE_FILE):
+        problem = unverified_file_probe(test, checkout, own_edits, cadence=cadence)
     if problem:
         return DENY, protocol_reason(ONLY_PROBE_REASON, problem=problem)
-    with timed("probe_call_id"):
+    with timed(SPAN_PROBE_CALL_ID):
         current = current_call_id(own_gates, command, tool_use_id)
-    with timed("probe_machine_busy"):
+    with timed(SPAN_PROBE_MACHINE_BUSY):
         busy = machine_busy(
             gates_freezing_checkout(
                 [gate for gate in own_gates if gate[claude_code_protocol.BLOCK_ID] != current],
-                found[1],
+                checkout,
                 workspace,
                 cadence=cadence,
             ),
@@ -4619,8 +4769,8 @@ def gates_freezing_checkout(
     return [
         gate
         for gate in gates
-        for found in [gate_checkout(gate.get(claude_code_protocol.COMMAND), workspace, cadence=cadence)]
-        if found is None or same_path(found[1], checkout, cadence=cadence)
+        for gated in [gated_checkout(gate.get(claude_code_protocol.COMMAND), workspace, cadence=cadence)]
+        if gated is None or same_path(gated, checkout, cadence=cadence)
     ]
 
 
@@ -4637,6 +4787,7 @@ class RecordReads:
     read: Callable[[str, str], object]
     green: Callable[[str, str, str], dict[str, Any] | None]
     cli: Callable[[], str]
+    covered: Callable[[str], bool]
 
 
 def live_record_reads(adapters: Adapters) -> RecordReads:
@@ -4660,6 +4811,7 @@ def live_record_reads(adapters: Adapters) -> RecordReads:
         read=read,
         green=green,
         cli=lambda: str(gate_status_module().CLI),
+        covered=lambda name: bool(gate_status_module().fingerprinted(name, statuses=adapters)),
     )
 
 
@@ -4669,10 +4821,10 @@ RECORD_COMPLETED_AT = "completed_at"
 
 
 def clean_checkout(command: str | None, workspace: str, *, cadence: Cadence) -> str | None:
-    found = gate_checkout(command, workspace, cadence=cadence)
-    if found is None:
+    checkout = gated_checkout(command, workspace, cadence=cadence)
+    if checkout is None:
         return None
-    listed = run_git(found[1], CHANGED_FILE_ARGUMENTS, cadence=cadence)
+    listed = run_git(checkout, CHANGED_FILE_ARGUMENTS, cadence=cadence)
     if listed.returncode != exit_codes.SUCCEEDED:
         return None
     pending = [
@@ -4680,7 +4832,7 @@ def clean_checkout(command: str | None, workspace: str, *, cadence: Cadence) -> 
         for line in run_output.output_lines(listed)
         if not cadence.records.leftover(line[git_args.STATUS_PATH_START :].strip(PATH_QUOTE))
     ]
-    return None if pending else found[1]
+    return None if pending else checkout
 
 
 def unpushed_clean_checkout(command: str | None, workspace: str, *, cadence: Cadence) -> str | None:
@@ -4709,7 +4861,7 @@ def origin_head(checkout: str, *, cadence: Cadence) -> tuple[str, float | None, 
         done = run_git(checkout, [LOG, LAST_COMMIT, FORMAT_H_CI, ref], cadence=cadence)
         line = run_output.succeeded_stripped(done)
         if line is not None and SPACE in line:
-            sha, committed = line.split(SPACE, 1)
+            sha, _, committed = line.partition(SPACE)
             return sha, parse_timestamp(committed), committed
     return None
 
@@ -4744,11 +4896,14 @@ def peer_green_unlanded(
     if not peers:
         return None
     head = origin_head(checkout, cadence=cadence)
-    if head is None or head[1] is None:
+    if head is None:
+        return None
+    head_sha, head_time, _ = head
+    if head_time is None:
         return None
     for peer in peers:
-        record = green_after(repo, workspace, peer, head[1], cadence=cadence)
-        if record is not None and not landed(peer, head[0], cadence=cadence):
+        record = green_after(repo, workspace, peer, head_time, cadence=cadence)
+        if record is not None and not landed(peer, head_sha, cadence=cadence):
             return peer, record, head
     return None
 
@@ -4808,7 +4963,7 @@ def gates_doc_unread(transcript_path: str | None, docs: list[str], *, cadence: C
         return None
     if any(cadence.full_read(transcript_path, doc) for doc in docs):
         return None
-    return protocol_reason(GATES_DOC_UNREAD_REASON, doc=docs[0])
+    return protocol_reason(GATES_DOC_UNREAD_REASON, doc=next(iter(docs)))
 
 
 def live_full_read(transcript_path: str, doc: str, *, adapters: Adapters) -> bool:
@@ -4937,7 +5092,7 @@ def collect(
     advanced: set[str] = set()
     kept = ClassifiedCalls(scans, history_judge(cadence), cadence)
     for path in paths:
-        with timed("collect.read"):
+        with timed(SPAN_COLLECT_READ):
             scan, read_new = pruned_scan(path, cache_root, kept.by, cadence)
         scans[path] = scan
         if read_new:
@@ -4950,10 +5105,10 @@ def collect(
         edits.extend((timestamp, target) for timestamp, target in scan[transcript_scan.EDITS])
 
     mark_gate_states(gates, results, finished_tasks, stopped_tasks)
-    with timed("collect.prune"):
+    with timed(SPAN_COLLECT_PRUNE):
         dropped = kept.drop_finished(gates)
     judged = ClassifiedCalls(scans, classifier, cadence)
-    with timed("collect.classify"):
+    with timed(SPAN_COLLECT_CLASSIFY):
         gates = {
             gate_id: gate
             for gate_id, gate in gates.items()
@@ -4961,7 +5116,7 @@ def collect(
             and not (unfinished_only and gate[STATE] == FINISHED)
             and judged.verdict(gate_id, gate)
         }
-    with timed("collect.save"):
+    with timed(SPAN_COLLECT_SAVE):
         judged.save(cache_root, advanced | kept.changed)
     stamped_edits = [
         (stamp, path) for stamp, path in ((parse_timestamp(value), path) for value, path in edits) if stamp is not None
@@ -4975,7 +5130,7 @@ def session_temp_dir(transcript_path: str, temp_root: str) -> str:
     if os.path.basename(parent).lower() == claude_code_protocol.SUBAGENTS:
         session_dir = os.path.dirname(parent)
         return os.path.join(temp_root, os.path.basename(os.path.dirname(session_dir)), os.path.basename(session_dir))
-    return os.path.join(temp_root, os.path.basename(parent), os.path.splitext(os.path.basename(absolute))[0])
+    return os.path.join(temp_root, os.path.basename(parent), path_parts.stem(absolute))
 
 
 def is_live(gate: dict[str, Any], now: float, local_session_dir: str | None = None, *, cadence: Cadence) -> bool:
@@ -5011,13 +5166,13 @@ def subfolders(folder: str, *, cadence: Cadence) -> list[str]:
 
 
 def session_files(transcript_path: str, *, cadence: Cadence) -> list[str]:
-    stem = os.path.splitext(transcript_path)[0]
+    stem = path_parts.without_extension(transcript_path)
     return [transcript_path, *transcripts_in(os.path.join(stem, claude_code_protocol.SUBAGENTS), cadence=cadence)]
 
 
 def peer_files(transcript_path: str, now: float, *, cadence: Cadence) -> Iterator[str]:
     projects_root = os.path.dirname(os.path.dirname(os.path.abspath(transcript_path)))
-    own_stems = (os.path.normcase(os.path.splitext(os.path.abspath(transcript_path))[0]),)
+    own_stems = (os.path.normcase(path_parts.without_extension(os.path.abspath(transcript_path))),)
     projects = subfolders(projects_root, cadence=cadence)
     candidates = [path for project in projects for path in transcripts_in(project, cadence=cadence)]
     candidates += [
@@ -5066,7 +5221,7 @@ def evaluate(
     temp_root = cadence.state_root if temp_root is None else temp_root
     workspace = cadence.workspace if workspace is None else workspace
     classifier = caching_classifier(cadence=cadence)
-    with timed("command_refusal"):
+    with timed(SPAN_COMMAND_REFUSAL):
         refusal = command_refusal(command, transcript_path, tool_use_id, workspace, cadence=cadence)
     if refusal:
         return refusal
@@ -5096,7 +5251,7 @@ def evaluate(
                 cadence=cadence,
             )
     shape = GateShape(command, cadence)
-    with timed("script_and_checkout_refusal"):
+    with timed(SPAN_SCRIPT_AND_CHECKOUT_REFUSAL):
         refusal = gate_script_refusal(command, workspace, transcript_path, shape) or checkout_state_refusal(
             command, workspace, cadence=cadence
         )
@@ -5163,20 +5318,20 @@ class GateShape:
 
 
 def gate_script_refusal(command: str, workspace: str, transcript_path: str | None, shape: GateShape) -> Decision | None:
-    with timed("script.unparked_message"):
+    with timed(SPAN_SCRIPT_UNPARKED_MESSAGE):
         unparked = unparked_commit_message(command, workspace, transcript_path, cadence=shape.cadence)
     if unparked:
         return DENY, unparked
     if shape.narrowed and shape.delta is None and shape.selection is None:
         return DENY, protocol_reason(NARROWED_REASON, match=shape.narrowed)
-    with timed("script.bypassed"):
+    with timed(SPAN_SCRIPT_BYPASSED):
         bypassed = [] if shape.targeted else bypassed_gates(command, workspace, cadence=shape.cadence)
     if bypassed:
         return DENY, protocol_reason(
             CHECKED_IN_REASON,
             commands=PROBLEM_SEPARATOR.join(pwsh_args.FILE_COMMAND.format(gate) for gate in bypassed),
         )
-    with timed("script.missing_steps"):
+    with timed(SPAN_SCRIPT_MISSING_STEPS):
         missing = [] if shape.targeted else missing_steps(command, workspace, cadence=shape.cadence)
     if missing:
         return DENY, missing_reason(messages.joined(PROBLEM_SEPARATOR, missing))
@@ -5184,11 +5339,11 @@ def gate_script_refusal(command: str, workspace: str, transcript_path: str | Non
 
 
 def checkout_state_refusal(command: str, workspace: str, *, cadence: Cadence) -> Decision | None:
-    with timed("checkout.clean"):
+    with timed(SPAN_CHECKOUT_CLEAN):
         clean = unpushed_clean_checkout(command, workspace, cadence=cadence)
     if clean:
         return DENY, protocol_reason(CLEAN_REASON, checkout=clean, cli=cadence.records.cli())
-    with timed("checkout.green"):
+    with timed(SPAN_CHECKOUT_GREEN):
         green = green_record(command, workspace, cadence=cadence)
     if green:
         return DENY, protocol_reason(
@@ -5213,17 +5368,17 @@ def session_history_decision(
     shape: GateShape,
 ) -> Decision:
     cache_root = os.path.join(temp_root, SCAN_CACHE_DIRECTORY)
-    with timed("history.declaration"):
+    with timed(SPAN_HISTORY_DECLARATION):
         refusal = declaration_refusal(command, transcript_path, workspace, cadence=shape.cadence)
     if refusal:
         return refusal
-    with timed("history.readiness"):
+    with timed(SPAN_HISTORY_READINESS):
         refusal = ruff_refusal(command, transcript_path, workspace, cadence=shape.cadence) or brake_refusal(
             command, transcript_path, workspace, cadence=shape.cadence
         )
     if refusal:
         return refusal
-    with timed("history.collect"):
+    with timed(SPAN_HISTORY_COLLECT):
         own_gates, own_edits = collect(
             session_files(transcript_path, cadence=shape.cadence),
             classifier,
@@ -5238,24 +5393,33 @@ def session_history_decision(
         for stamp in (parse_timestamp(gate[claude_code_protocol.TIMESTAMP]) for gate in prior)
         if stamp is not None
     ]
-    with timed("history.narrowing"):
+    with timed(SPAN_HISTORY_NARROWING):
         refusal = narrowing_refusal(command, shape, own_edits, launched, cadence=shape.cadence)
     if refusal:
         return refusal
-    with timed("history.machine_busy"):
+    with timed(SPAN_HISTORY_MACHINE_BUSY):
         busy = machine_busy(
             running_anything, transcript_path, now, temp_root, classifier, slot_directory, cadence=shape.cadence
         )
     if busy:
         return busy
-    with timed("history.rerun"):
-        times = operator_message_times(transcript_path, cadence=shape.cadence)
+    with timed(SPAN_HISTORY_RERUN):
+        times = functools.cache(functools.partial(timed_operator_times, transcript_path, shape.cadence))
         return rerun_decision(command, workspace, prior, own_edits, times, cadence=shape.cadence)
 
 
-def operator_wrote_after(gate: dict[str, Any], operator_times: list[float] | None) -> bool:
+def timed_operator_times(transcript_path: str, cadence: Cadence) -> list[float]:
+    with timed(SPAN_HISTORY_RERUN_OPERATOR_TIMES):
+        return operator_message_times(transcript_path, cadence=cadence)
+
+
+def no_operator_times() -> list[float]:
+    return []
+
+
+def operator_wrote_after(gate: dict[str, Any], operator_times: Callable[[], list[float]]) -> bool:
     launched = parse_timestamp(gate[claude_code_protocol.TIMESTAMP])
-    return launched is not None and any(at > launched for at in operator_times or [])
+    return launched is not None and any(at > launched for at in operator_times())
 
 
 def declaration_refusal(command: str, transcript_path: str, workspace: str, *, cadence: Cadence) -> Decision | None:
@@ -5263,7 +5427,7 @@ def declaration_refusal(command: str, transcript_path: str, workspace: str, *, c
     if not found:
         return None
     gated_repo, _ = found
-    with timed("history.declaration.work_product"):
+    with timed(SPAN_HISTORY_DECLARATION_WORK_PRODUCT):
         unfinished = work_product_problem(
             transcript_path,
             workspace,
@@ -5274,7 +5438,8 @@ def declaration_refusal(command: str, transcript_path: str, workspace: str, *, c
             cadence=cadence,
         )
     if unfinished:
-        return DENY, unfinished[1]
+        _, reason = unfinished
+        return DENY, reason
     return None
 
 
@@ -5295,6 +5460,11 @@ def narrowing_refusal(
     return (DENY, protocol_reason(BLAST_RADIUS_REASON, match=whole_tier)) if whole_tier else None
 
 
+def launch_stamp(pair: tuple[float, dict[str, Any]]) -> float:
+    stamp, _ = pair
+    return stamp
+
+
 def launch_moment(stamp: float) -> str:
     return datetime.fromtimestamp(stamp).isoformat(timespec=utc_marks.SECONDS)
 
@@ -5304,14 +5474,14 @@ def rerun_decision(
     workspace: str,
     prior: list[dict[str, Any]],
     own_edits: list[Edit],
-    operator_times: list[float] | None = None,
+    operator_times: Callable[[], list[float]] = no_operator_times,
     *,
     cadence: Cadence,
 ) -> Decision:
     timed = [
         (stamp, gate) for gate in prior if (stamp := parse_timestamp(gate[claude_code_protocol.TIMESTAMP])) is not None
     ]
-    ordered = [gate for _, gate in sorted(timed, key=lambda pair: pair[0])]
+    ordered = [gate for _, gate in sorted(timed, key=launch_stamp)]
     relaunched = newest_gate_relaunched(command, workspace, ordered, cadence=cadence)
     if (
         relaunched is not None
@@ -5330,7 +5500,7 @@ def rerun_decision(
         command, last_gate, cadence=cadence
     ):
         return DEFER, None
-    if any(at > last_gate for at in operator_times or []):
+    if any(at > last_gate for at in operator_times()):
         return DEFER, None
     return ASK, asked_reason(UNCHANGED_REASON, timestamp=launch_moment(last_gate))
 
@@ -5338,16 +5508,16 @@ def rerun_decision(
 def newest_gate_relaunched(
     command: str, workspace: str, ordered: list[dict[str, Any]], *, cadence: Cadence
 ) -> dict[str, Any] | None:
-    gated = gate_checkout(command, workspace, cadence=cadence)
-    if not gated:
-        return ordered[-1] if ordered else None
+    checkout = gated_checkout(command, workspace, cadence=cadence)
+    if checkout is None:
+        return next(reversed(ordered), None)
     same = [
         gate
         for gate in ordered
-        if (found := gate_checkout(gate.get(claude_code_protocol.COMMAND), workspace, cadence=cadence))
-        and same_path(found[1], gated[1], cadence=cadence)
+        if (found := gated_checkout(gate.get(claude_code_protocol.COMMAND), workspace, cadence=cadence))
+        and same_path(found, checkout, cadence=cadence)
     ]
-    return same[-1] if same else None
+    return next(reversed(same), None)
 
 
 def same_checkout_history(
@@ -5362,14 +5532,13 @@ def same_checkout_history(
     def stamps(gates: Iterable[dict[str, Any]]) -> list[float]:
         return [s for s in (parse_timestamp(gate[claude_code_protocol.TIMESTAMP]) for gate in gates) if s is not None]
 
-    gated = gate_checkout(command, workspace, cadence=cadence)
-    if not gated:
+    checkout = gated_checkout(command, workspace, cadence=cadence)
+    if checkout is None:
         return stamps(prior), own_edits
-    checkout = gated[1]
     earlier = [
-        (gate, gate_checkout(gate.get(claude_code_protocol.COMMAND), workspace, cadence=cadence)) for gate in prior
+        (gate, gated_checkout(gate.get(claude_code_protocol.COMMAND), workspace, cadence=cadence)) for gate in prior
     ]
-    same = [gate for gate, found in earlier if found and same_path(found[1], checkout, cadence=cadence)]
+    same = [gate for gate, found in earlier if found and same_path(found, checkout, cadence=cadence)]
     inside = [
         (stamp, target)
         for stamp, target in own_edits
@@ -5444,7 +5613,7 @@ def unparked_commit_message(
     mine = [
         problem
         for problem in found_problems
-        if problem.split(PROBLEM_KEY_END, 1)[0].split(WORKTREE_KEY_MARK, 1)[0] == repo
+        if plain_words.before(plain_words.before(problem, PROBLEM_KEY_END), WORKTREE_KEY_MARK) == repo
     ]
     if not mine:
         return None
@@ -5465,7 +5634,10 @@ CHANGED_FILE_ARGUMENTS = (git_args.STATUS, git_args.PORCELAIN, ALL_UNTRACKED)
 
 def status_names(status: str | None) -> list[str]:
     lines = status.splitlines() if status is not None else []
-    return [line[git_args.STATUS_PATH_START :].split(RENAME_ARROW)[-1].strip().strip(PATH_QUOTE) for line in lines]
+    return [
+        plain_words.after_last(line[git_args.STATUS_PATH_START :], RENAME_ARROW).strip().strip(PATH_QUOTE)
+        for line in lines
+    ]
 
 
 def checkout_changed_since(command: str | None, since: float, *, cadence: Cadence) -> bool:
@@ -5547,7 +5719,7 @@ def machine_busy(
         if is_live(gate, now, cadence=cadence) and not (probe and is_probe_command(gate[claude_code_protocol.COMMAND]))
     ]
     if in_flight:
-        return DENY, protocol_reason(IN_FLIGHT_REASON, command=in_flight[-1][claude_code_protocol.COMMAND])
+        return DENY, protocol_reason(IN_FLIGHT_REASON, command=next(reversed(in_flight))[claude_code_protocol.COMMAND])
     if probe:
         return None
     holder = gate_slot_holder(slot_directory, cadence=cadence)
@@ -5560,7 +5732,8 @@ def machine_busy(
         )
     peer = live_peer_gate(transcript_path, now, temp_root, classifier, cadence=cadence)
     if peer:
-        return DENY, protocol_reason(PEER_REASON, command=peer[0], transcript=peer[1])
+        peer_command, peer_transcript = peer
+        return DENY, protocol_reason(PEER_REASON, command=peer_command, transcript=peer_transcript)
     return None
 
 
@@ -5619,7 +5792,7 @@ def timed_decide(
         hook_timings.write(
             TIMING_HOOK,
             clock,
-            [(TIMING_TOOL, tool_name), (TIMING_DECISION, decision[0])],
+            [(TIMING_TOOL, tool_name), (TIMING_DECISION, decision_verdict(decision))],
             root=cadence.state_root,
             files=cadence.files,
             record=cadence.record,
@@ -5631,6 +5804,13 @@ TIMING_HOOK = "cadence"
 TIMING_TOOL = "tool"
 TIMING_DECISION = "decision"
 TIMING = threading.local()
+FAILURE_TEXT = "{kind}: {error}"
+FAILURE_AT = "{said} at {file}:{line} in {function}"
+
+
+def decision_verdict(decision: Decision) -> str:
+    verdict, _ = decision
+    return verdict
 
 
 def timed(name: str) -> contextlib.AbstractContextManager[object]:
@@ -5670,7 +5850,7 @@ def timed_decision(
         kind = classify(command, cadence=cadence)
     if kind is None or command is None:
         return DEFER, None
-    with timed("docs_read"):
+    with timed(SPAN_DOCS_READ):
         unread = (
             None
             if kind == INLINE
@@ -5678,16 +5858,17 @@ def timed_decision(
         )
     if unread:
         return DENY, unread
-    with timed("evaluate"):
+    with timed(SPAN_EVALUATE):
         return evaluator(command, transcript_path, tool_use_id)
 
 
 def failure_text(error: BaseException) -> str:
     frames = traceback.extract_tb(error.__traceback__)
-    said = f"{type(error).__name__}: {error}"
+    said = FAILURE_TEXT.format(kind=type(error).__name__, error=error)
     if not frames:
         return said
-    return f"{said} at {os.path.basename(frames[-1].filename)}:{frames[-1].lineno} in {frames[-1].name}"
+    frame = next(reversed(frames))
+    return FAILURE_AT.format(said=said, file=os.path.basename(frame.filename), line=frame.lineno, function=frame.name)
 
 
 UNATTENDED_ASK_REASON = messages.Message(
@@ -5722,7 +5903,7 @@ def master_gate_stop_decision(
     )
     running = [gate for gate in gates if gate.get(GATE_TASK_ID) == task_id and still_running(gate)]
     if running:
-        return DENY, protocol_reason(MASTER_GATE_STOP_REASON, command=running[0][claude_code_protocol.COMMAND])
+        return DENY, protocol_reason(MASTER_GATE_STOP_REASON, command=next(iter(running))[claude_code_protocol.COMMAND])
     return DEFER, None
 
 

@@ -5,7 +5,16 @@ from collections import defaultdict
 from typing import Any, Protocol
 
 from harness.ports import FolderChecks, ListedTextFiles, PathChecks
-from harness.shared import exit_codes, plain_words, session_home, text_lines
+from harness.shared import argparse_words, exit_codes, plain_words, session_home, text_lines
+
+MEMBERS_PART = 1
+READERS_HELP = "directory of <app>.json reader models"
+MAP_METAVAR = "APP=FILE"
+MAP_HELP = "map an app name to a readers file stem (repeatable)"
+APP_PREFIX_HELP = "a prefix the app names carry and the readers file stems do not"
+FILE_METAVAR = "FILE"
+REFERENCE_FILE_HELP = 'a JSON file whose {"KeyVault": "<secret>"} values are live secret references (repeatable)'
+OUT_HELP = "write the report here instead of stdout"
 
 type Rows = list[dict[str, Any]]
 
@@ -151,10 +160,10 @@ def consumed_keys(readers_doc: dict[str, Any] | None) -> set[str]:
 def consumes(setting_name: str, keys: set[str]) -> bool:
     if setting_name in keys:
         return True
-    if SECTION_SEPARATOR in setting_name and setting_name.split(SECTION_SEPARATOR, 1)[0] in keys:
+    if SECTION_SEPARATOR in setting_name and plain_words.before(setting_name, SECTION_SEPARATOR) in keys:
         return True
-    tail = setting_name.rsplit(SECTION_SEPARATOR, 1)
-    return len(tail) == 2 and tail[1].isdigit() and tail[0] in keys
+    head, separator, index = setting_name.rpartition(SECTION_SEPARATOR)
+    return bool(separator) and index.isdigit() and head in keys
 
 
 def reader_keys(
@@ -270,7 +279,7 @@ def duplicate_section(settings: Rows, secrets: Rows, github_vars: Rows, local: R
         groups[entry[HASH]].append((entry[FILE], entry[KEY]))
     secret_hashes = {entry[HASH] for entry in secrets}
     rows: list[str] = []
-    for value_hash, members in sorted(groups.items(), key=lambda group: -len(group[1])):
+    for value_hash, members in sorted(groups.items(), key=lambda group: len(group[MEMBERS_PART]), reverse=True):
         if len(members) >= DUPLICATE_SOURCES and len({source for source, _ in members}) >= DUPLICATE_SOURCES:
             shown = LIST_SEPARATOR.join(MEMBER.format(source=source, name=name) for source, name in sorted(members))
             tag = duplicate_tag(value_hash, members, secret_hashes)
@@ -282,7 +291,7 @@ def repo_models(readers_dir: str, repos: set[str], files: ConfigFiles) -> dict[s
     names = {name.lower(): name for name in files.list_dir(readers_dir)} if files.is_dir(readers_dir) else {}
     models: dict[str, dict[str, Any] | None] = {}
     for repo in repos:
-        found = names.get(repo.rsplit(OWNER_SEPARATOR, 1)[-1].lower() + session_home.JSON_SUFFIX)
+        found = names.get(plain_words.after_last(repo, OWNER_SEPARATOR).lower() + session_home.JSON_SUFFIX)
         models[repo] = load(os.path.join(readers_dir, found), {}, files) if found else None
     return models
 
@@ -315,19 +324,23 @@ def github_section(github_secrets: Rows, github_vars: Rows, models: dict[str, di
 def parser() -> argparse.ArgumentParser:
     found = argparse.ArgumentParser()
     found.add_argument(DUMP_DIR)
-    found.add_argument(READERS, required=True, help="directory of <app>.json reader models")
+    found.add_argument(READERS, required=True, help=READERS_HELP)
     found.add_argument(
-        MAP, action="append", default=[], metavar="APP=FILE", help="map an app name to a readers file stem (repeatable)"
+        MAP,
+        action=argparse_words.APPEND,
+        default=[],
+        metavar=MAP_METAVAR,
+        help=MAP_HELP,
     )
-    found.add_argument(APP_PREFIX, help="a prefix the app names carry and the readers file stems do not")
+    found.add_argument(APP_PREFIX, help=APP_PREFIX_HELP)
     found.add_argument(
         REFERENCE_FILE,
-        action="append",
+        action=argparse_words.APPEND,
         default=[],
-        metavar="FILE",
-        help='a JSON file whose {"KeyVault": "<secret>"} values are live secret references (repeatable)',
+        metavar=FILE_METAVAR,
+        help=REFERENCE_FILE_HELP,
     )
-    found.add_argument(OUT, help="write the report here instead of stdout")
+    found.add_argument(OUT, help=OUT_HELP)
     return found
 
 

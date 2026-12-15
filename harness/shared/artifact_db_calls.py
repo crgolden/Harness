@@ -6,6 +6,9 @@ from typing import Any, Final
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import text_lines
 
+ONE_WRITE = 1
+DOCUMENTS_BODY_GROUP = 2
+
 UUID_DASH = "-"
 RE_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
 BYTE_ORDER: Final = "big"
@@ -64,7 +67,7 @@ def short_id(segment: str) -> str:
         number, remainder = divmod(number, len(BASE58_ALPHABET))
         digits.append(BASE58_ALPHABET[remainder])
     leading = len(raw) - len(raw.lstrip(NUL_BYTE))
-    return BASE58_ALPHABET[0] * leading + "".join(reversed(digits))
+    return next(iter(BASE58_ALPHABET)) * leading + "".join(reversed(digits))
 
 
 def page_url(slug: object) -> str | None:
@@ -105,9 +108,9 @@ def write_entry(op: dict[str, Any]) -> dict[str, Any]:
 def write_input(url: str | None, tool_input: dict[str, Any]) -> dict[str, Any]:
     ops = tool_input.get(protocol.DB_OPS)
     entries = [write_entry(op) for op in ops if isinstance(op, dict)] if isinstance(ops, list) else []
-    if len(entries) != 1:
+    if len(entries) != ONE_WRITE:
         return present({protocol.ACTION: protocol.ARTIFACT_BATCH, protocol.ARTIFACT_URL: url, protocol.WRITES: entries})
-    entry = dict(entries[0])
+    entry = dict(next(iter(entries)))
     return present({protocol.ACTION: entry.pop(protocol.WRITE_OP, None), protocol.ARTIFACT_URL: url, **entry})
 
 
@@ -226,7 +229,10 @@ def artifact_form(tool_name: object, tool_input: object) -> tuple[str, dict[str,
 
 def translated(call: dict[str, Any], name_key: str, input_key: str) -> dict[str, Any]:
     form = artifact_form(call.get(name_key), call.get(input_key))
-    return call if form is None else {**call, name_key: form[0], input_key: form[1]}
+    if form is None:
+        return call
+    name, tool_input = form
+    return {**call, name_key: name, input_key: tool_input}
 
 
 def translated_part(part: dict[str, Any]) -> dict[str, Any]:
@@ -305,7 +311,7 @@ def documents(content: object, doc_id: object = None) -> dict[str, dict[str, Any
 
 def document_lines(text: str) -> Iterator[dict[str, Any]]:
     for block in RE_DOCUMENTS.finditer(text):
-        for line in block.group(2).splitlines():
+        for line in block.group(DOCUMENTS_BODY_GROUP).splitlines():
             try:
                 document = json.loads(line)
             except ValueError:

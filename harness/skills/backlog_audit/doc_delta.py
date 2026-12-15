@@ -6,7 +6,13 @@ from collections import Counter
 from typing import Protocol
 
 from harness.ports import ListedTextFiles
-from harness.shared import exit_codes, text_lines
+from harness.shared import argparse_words, exit_codes, text_lines
+
+INCLUSIVE_END = 1
+TITLE_GROUP = 2
+ONE_BASED = 1
+FIRST_INDEX = 0
+NO_LINES = 0
 
 HEADING = re.compile(r"^(#{1,6})[^\S\n]+(\S.*)?$")
 COMPLETION_TOKENS = (
@@ -69,10 +75,10 @@ class DeltaFiles(ListedTextFiles, Protocol):
 
 
 def owning_section(lines: list[str], index: int) -> str:
-    for line in reversed(lines[: index + 1]):
+    for line in reversed(lines[: index + INCLUSIVE_END]):
         heading = HEADING.match(line)
         if heading:
-            title = heading.group(2)
+            title = heading.group(TITLE_GROUP)
             return title.strip() if title else UNTITLED
     return PREAMBLE
 
@@ -86,8 +92,10 @@ def snapshot(doc: str, folder: str, check: bool, files: DeltaFiles) -> tuple[int
     if check:
         if not existing:
             return exit_codes.SUCCEEDED, [NO_SNAPSHOT]
-        same = files.read_text(os.path.join(folder, existing[-1])) == files.read_text(doc)
-        return (0 if same else 1), [(UNCHANGED if same else CHANGED).format(name=existing[-1])]
+        same = files.read_text(os.path.join(folder, next(reversed(existing)))) == files.read_text(doc)
+        return (exit_codes.SUCCEEDED if same else exit_codes.FAILED), [
+            (UNCHANGED if same else CHANGED).format(name=next(reversed(existing)))
+        ]
     target = os.path.join(folder, SNAPSHOT_NAME.format(base=base, number=len(existing)))
     files.copy_file(doc, target)
     return exit_codes.SUCCEEDED, [SNAPSHOT_WRITTEN.format(path=target)]
@@ -95,16 +103,18 @@ def snapshot(doc: str, folder: str, check: bool, files: DeltaFiles) -> tuple[int
 
 def hunk_lines(opcode: tuple[str, int, int, int, int], old: list[str], new: list[str], context: int) -> list[str]:
     tag, first, last, new_first, new_last = opcode
-    found = [HUNK.format(tag=tag, first=first + 1, last=last, new_first=new_first + 1, new_last=new_last)]
-    found += [REMOVED_LINE.format(line=line) for line in old[max(first - context, 0) : last]]
-    found += [ADDED_LINE.format(line=line) for line in new[max(new_first - context, 0) : new_last]]
+    found = [
+        HUNK.format(tag=tag, first=first + ONE_BASED, last=last, new_first=new_first + ONE_BASED, new_last=new_last)
+    ]
+    found += [REMOVED_LINE.format(line=line) for line in old[max(first - context, FIRST_INDEX) : last]]
+    found += [ADDED_LINE.format(line=line) for line in new[max(new_first - context, FIRST_INDEX) : new_last]]
     return found
 
 
 def growth_lines(growth: Counter[str], completion_growth: Counter[str]) -> list[str]:
     found = [GROWTH_HEADING]
     for section, added in growth.most_common(TOP_SECTIONS):
-        marked = completion_growth.get(section, 0)
+        marked = completion_growth[section]
         line = GROWTH_LINE.format(added=added, marked=marked, section=section[:SHOWN_SECTION])
         found.append(line + CANDIDATE if marked and added >= CANDIDATE_GROWTH else line)
     return found
@@ -118,7 +128,7 @@ def delta_paragraphs(previous: str, doc: str, old: list[str], new: list[str], co
             NET_LINE.format(net=len(new) - len(old)),
         ]
     )
-    added = removed = 0
+    added = removed = NO_LINES
     growth: Counter[str] = Counter()
     completion_growth: Counter[str] = Counter()
     for tag, first, last, new_first, new_last in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
@@ -128,9 +138,9 @@ def delta_paragraphs(previous: str, doc: str, old: list[str], new: list[str], co
             removed += last - first
         if tag in ADDING:
             added += new_last - new_first
-            section = owning_section(new, max(new_first - 1, 0))
+            section = owning_section(new, max(new_first - ONE_BASED, FIRST_INDEX))
             growth[section] += new_last - new_first
-            completion_growth[section] += sum(1 for line in new[new_first:new_last] if COMPLETION.search(line))
+            completion_growth[section] += len([line for line in new[new_first:new_last] if COMPLETION.search(line)])
         found += text_lines.paragraphs(hunk_lines((tag, first, last, new_first, new_last), old, new, context))
     totals = [TOTAL_REMOVED.format(count=removed), TOTAL_ADDED.format(count=added)]
     return found + text_lines.paragraphs(totals, growth_lines(growth, completion_growth))
@@ -142,7 +152,7 @@ def parser() -> argparse.ArgumentParser:
     found.add_argument(PREVIOUS, nargs="?")
     found.add_argument(OUT)
     found.add_argument(SNAPSHOT)
-    found.add_argument(CHECK, action="store_true")
+    found.add_argument(CHECK, action=argparse_words.STORE_TRUE)
     found.add_argument(CONTEXT, type=int, default=NO_CONTEXT)
     return found
 

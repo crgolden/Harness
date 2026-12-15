@@ -32,6 +32,15 @@ CURRENT_IDS = "request_ids"
 PREVIOUS_IDS = "prior_request_ids"
 WORK_KIND = "working calls and held calls"
 OPERATOR_KIND = "operator record and queued messages"
+OFFSET = "offset"
+BASE = "base"
+QUEUED = "queued"
+ORDER = "order"
+TAKEN = "taken"
+OPERATOR = "operator"
+TEXT = "text"
+ONE_CALL = 1
+UNORDERED = 0
 
 
 NO_WORK = 0
@@ -89,7 +98,7 @@ def count_work(state: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
     if kind != claude_code_protocol.ASSISTANT:
         return state
     calls = tool_uses(record.get(claude_code_protocol.MESSAGE))
-    work = state[tool_work.WORK_FLAG] + sum(1 for block in calls if tool_work.tool_use_is_work(block))
+    work = state[tool_work.WORK_FLAG] + sum(ONE_CALL for block in calls if tool_work.tool_use_is_work(block))
     if record.get(claude_code_protocol.IS_SIDECHAIN):
         return {**state, tool_work.WORK_FLAG: work}
     ids = [
@@ -116,7 +125,9 @@ def work_state(transcript_path: str | None, *, fold: Callable[..., Any] | Adapte
 
 def work_total(transcript_path: str | None, *, fold: Callable[..., Any] | Adapters) -> int:
     state = work_state(transcript_path, fold=fold)
-    return int(state[tool_work.WORK_FLAG]) + sum(1 for block in state[HELD].values() if block.get(tool_work.WORK_FLAG))
+    return int(state[tool_work.WORK_FLAG]) + sum(
+        ONE_CALL for block in state[HELD].values() if block.get(tool_work.WORK_FLAG)
+    )
 
 
 def held_calls(transcript_path: str | None, *, fold: Callable[..., Any] | Adapters) -> list[dict[str, Any]]:
@@ -134,11 +145,11 @@ def held_calls(transcript_path: str | None, *, fold: Callable[..., Any] | Adapte
 
 
 def fresh_operator() -> dict[str, Any]:
-    return {RECORD: None, "offset": None, MARKER: None, "base": None, "queued": []}
+    return {RECORD: None, OFFSET: None, MARKER: None, BASE: None, QUEUED: []}
 
 
 def entry_order(entry: dict[str, Any]) -> int:
-    return int(entry.get("order") or 0)
+    return int(entry.get(ORDER) or UNORDERED)
 
 
 def operator_content(record: dict[str, Any]) -> str | None:
@@ -152,62 +163,62 @@ def operator_content(record: dict[str, Any]) -> str | None:
 
 
 def newest(state: dict[str, Any]) -> dict[str, Any]:
-    candidates = [entry for entry in state["queued"] if entry["taken"] and entry["operator"]]
-    if state["base"] is not None:
-        candidates.append(state["base"])
+    candidates = [entry for entry in state[QUEUED] if entry[TAKEN] and entry[OPERATOR]]
+    if state[BASE] is not None:
+        candidates.append(state[BASE])
     if not candidates:
-        return {**state, RECORD: None, "offset": None, MARKER: None}
+        return {**state, RECORD: None, OFFSET: None, MARKER: None}
     latest = max(candidates, key=entry_order)
-    return {**state, RECORD: latest[RECORD], "offset": latest["offset"], MARKER: latest[MARKER]}
+    return {**state, RECORD: latest[RECORD], OFFSET: latest[OFFSET], MARKER: latest[MARKER]}
 
 
 def queue_step(state: dict[str, Any], record: dict[str, Any], offset: int) -> dict[str, Any]:
     operation, content = record.get(claude_code_protocol.OPERATION), record.get(claude_code_protocol.CONTENT)
-    queued = state["queued"]
+    queued = state[QUEUED]
     if operation == claude_code_protocol.ENQUEUE and isinstance(content, str):
         entry = {
-            "text": content,
+            TEXT: content,
             RECORD: record,
-            "offset": offset,
-            "order": None,
+            OFFSET: offset,
+            ORDER: None,
             MARKER: QUEUED_MARKER + str(offset),
-            "taken": False,
-            "operator": not content.lstrip().startswith(NOT_OPERATOR_INPUT),
+            TAKEN: False,
+            OPERATOR: not content.lstrip().startswith(NOT_OPERATOR_INPUT),
         }
-        return {**state, "queued": [*queued, entry]}
+        return {**state, QUEUED: [*queued, entry]}
     if operation in (claude_code_protocol.REMOVE, claude_code_protocol.DEQUEUE):
-        waiting = [index for index, entry in enumerate(queued) if not entry["taken"]]
-        chosen = next((index for index in waiting if queued[index]["text"] == content), None)
+        waiting = [index for index, entry in enumerate(queued) if not entry[TAKEN]]
+        chosen = next((index for index in waiting if queued[index][TEXT] == content), None)
         if chosen is None and waiting and not isinstance(content, str):
-            chosen = waiting[0]
+            chosen = next(iter(waiting))
         if chosen is None:
             return state
-        if not queued[chosen]["operator"]:
-            return {**state, "queued": [entry for index, entry in enumerate(queued) if index != chosen]}
-        delivered = dict(queued[chosen], taken=True, order=offset)
+        if not queued[chosen][OPERATOR]:
+            return {**state, QUEUED: [entry for index, entry in enumerate(queued) if index != chosen]}
+        delivered = {**queued[chosen], TAKEN: True, ORDER: offset}
         after = [delivered if index == chosen else entry for index, entry in enumerate(queued)]
-        return newest({**state, "queued": after})
+        return newest({**state, QUEUED: after})
     if operation == claude_code_protocol.POP_ALL:
-        return newest({**state, "queued": [entry for entry in queued if entry["taken"]]})
+        return newest({**state, QUEUED: [entry for entry in queued if entry[TAKEN]]})
     return state
 
 
 def human_step(state: dict[str, Any], record: dict[str, Any], offset: int) -> dict[str, Any]:
-    queued = state["queued"]
+    queued = state[QUEUED]
     text = operator_content(record)
     match = next(
-        (index for index, entry in enumerate(queued) if entry["operator"] and entry["text"] == text),
+        (index for index, entry in enumerate(queued) if entry[OPERATOR] and entry[TEXT] == text),
         None,
     )
     if match is None:
-        base = {RECORD: record, "offset": offset, "order": offset, MARKER: None}
-        return newest({**state, "base": base, "queued": [entry for entry in queued if not entry["taken"]]})
+        base = {RECORD: record, OFFSET: offset, ORDER: offset, MARKER: None}
+        return newest({**state, BASE: base, QUEUED: [entry for entry in queued if not entry[TAKEN]]})
     entry = queued[match]
-    order = entry_order(entry) if entry["taken"] else offset
-    base = {RECORD: record, "offset": offset, "order": order, MARKER: entry[MARKER]}
-    rest = [other for index, other in enumerate(queued) if index > match or not other["taken"]]
+    order = entry_order(entry) if entry[TAKEN] else offset
+    base = {RECORD: record, OFFSET: offset, ORDER: order, MARKER: entry[MARKER]}
+    rest = [other for index, other in enumerate(queued) if index > match or not other[TAKEN]]
     rest = [other for other in rest if other is not entry]
-    return newest({**state, "base": base, "queued": rest})
+    return newest({**state, BASE: base, QUEUED: rest})
 
 
 def operator_step(state: dict[str, Any], raw: bytes, offset: int) -> dict[str, Any]:
@@ -233,4 +244,4 @@ def operator_state(transcript_path: str | None, *, fold_lines: Callable[..., Any
         transcript_fold.reader_digest(fresh_operator, operator_step),
         groups=OPERATOR_NEEDLES,
     )
-    return state if isinstance(state, dict) and "queued" in state else fresh_operator()
+    return state if isinstance(state, dict) and QUEUED in state else fresh_operator()

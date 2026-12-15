@@ -12,6 +12,9 @@ from cosmic_ray.work_item import TestOutcome, WorkerOutcome, WorkItem, WorkResul
 from harness.ports import Ran
 from harness.shared import equivalent_mutants, exit_codes, git_args, python_args, run_output, text_lines
 
+LINE_PART = 0
+ONLY_HELP = "run the one target whose module has this file name"
+
 CHECKOUT_OPTION = "-C"
 SHOW = "show"
 INIT = "init"
@@ -368,7 +371,7 @@ def located(item: WorkItem) -> str:
     return LOCATED_SEPARATOR.join(
         LOCATED.format(
             module=mutation.module_path.as_posix(),
-            line=mutation.start_pos[0],
+            line=mutation.start_pos[LINE_PART],
             operator=mutation.operator_name,
             occurrence=mutation.occurrence,
         )
@@ -426,7 +429,7 @@ def run_target(bench: Bench, name: str, module: str, suite: str) -> tuple[bool, 
         if refusal is not None:
             return False, [refusal]
         code, seconds, output = baseline(bench, folder, command)
-        last = output[-1] if output else NO_OUTPUT
+        last = next(reversed(output), NO_OUTPUT)
         lines = [BASELINE_LINE.format(name=name, code=code, seconds=seconds, last=last)]
         if code != exit_codes.SUCCEEDED:
             return False, [*lines, *output, INVALID.format(name=name)]
@@ -450,7 +453,7 @@ def run_target(bench: Bench, name: str, module: str, suite: str) -> tuple[bool, 
 
 def parser() -> argparse.ArgumentParser:
     found = argparse.ArgumentParser()
-    found.add_argument(ONLY, help="run the one target whose module has this file name")
+    found.add_argument(ONLY, help=ONLY_HELP)
     return found
 
 
@@ -468,4 +471,4 @@ def run(arguments: Sequence[str], bench: Bench) -> tuple[int, list[str]]:
         passed.append(verdict)
         lines += printed
     lines.append(VERDICT_LINE.format(PASSED if all(passed) else FAILED))
-    return (0 if all(passed) else 1), lines
+    return (exit_codes.SUCCEEDED if all(passed) else exit_codes.FAILED), lines

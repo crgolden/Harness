@@ -294,6 +294,7 @@ def test_control_a_record_read_again_is_logged_once() -> None:
             gate.STARTED_AT: record[gate.STARTED_AT],
             gate.COMPLETED_AT: record[gate.COMPLETED_AT],
             gate.VERDICT: gate_status.VERDICT_FAILED,
+            gate.LOGGED_TREE: None,
         }
     ]
 
@@ -349,7 +350,7 @@ def test_must_hold_the_brake_for_a_new_file_the_diff_cannot_show() -> None:
     dirty(bench, checkout, new)
     untracked(bench, checkout, new)
     ran(bench, transcript, diffed(checkout), later(second))
-    assert gate.unread_changes(checkout, transcript, second.timestamp(), cadence=bench.cadence) == [
+    assert gate.unread_changes(checkout, transcript, second.timestamp(), None, cadence=bench.cadence) == [
         os.path.normcase(new)
     ]
 
@@ -360,7 +361,7 @@ def test_must_hold_the_brake_when_the_diff_was_saved_to_a_file() -> None:
     path = python_file(checkout)
     dirty(bench, checkout, path)
     said(bench, transcript, diffed(checkout), later(second), claude_code_protocol.PERSISTED_OPEN + word())
-    assert gate.unread_changes(checkout, transcript, second.timestamp(), cadence=bench.cadence) == [
+    assert gate.unread_changes(checkout, transcript, second.timestamp(), None, cadence=bench.cadence) == [
         os.path.normcase(path)
     ]
 
@@ -371,7 +372,7 @@ def test_must_hold_the_brake_for_a_diff_read_before_the_newest_red() -> None:
     path = python_file(checkout)
     dirty(bench, checkout, path)
     ran(bench, transcript, diffed(checkout), earlier(second))
-    assert gate.unread_changes(checkout, transcript, second.timestamp(), cadence=bench.cadence) == [
+    assert gate.unread_changes(checkout, transcript, second.timestamp(), None, cadence=bench.cadence) == [
         os.path.normcase(path)
     ]
 
@@ -382,9 +383,90 @@ def test_must_hold_the_brake_for_a_file_a_narrowed_diff_left_out() -> None:
     shown, left = python_file(checkout), python_file(checkout)
     dirty(bench, checkout, shown, left)
     ran(bench, transcript, diffed(checkout, os.path.relpath(shown, checkout)), later(second))
-    assert gate.unread_changes(checkout, transcript, second.timestamp(), cadence=bench.cadence) == [
+    assert gate.unread_changes(checkout, transcript, second.timestamp(), None, cadence=bench.cadence) == [
         os.path.normcase(left)
     ]
+
+
+def kept_file(bench: Bench, checkout: str) -> str:
+    path = python_file(checkout)
+    bench.files.write_text(path, word())
+    return path
+
+
+def red_tree(bench: Bench, checkout: str, blobs: dict[str, str]) -> None:
+    entries = [
+        gate.TREE_ENTRY_SEPARATOR.join(
+            (gate.TREE_META_SEPARATOR.join((word(), word(), blob)), os.path.relpath(path, checkout))
+        )
+        for path, blob in blobs.items()
+    ]
+    bench.replies[gate.LS_TREE] = (exit_codes.SUCCEEDED, gate.READING_SEPARATOR.join(entries))
+
+
+def hashed(bench: Bench, blob: str) -> None:
+    bench.replies[git_args.HASH_OBJECT] = (exit_codes.SUCCEEDED, blob)
+
+
+def unread_since_red(bench: Bench, transcript: str, checkout: str, tree: str | None) -> list[str]:
+    return gate.unread_changes(checkout, transcript, moment().timestamp(), tree, cadence=bench.cadence)
+
+
+def test_must_hold_the_brake_for_a_covered_file_whose_content_differs_from_the_red_tree() -> None:
+    bench, transcript, _, _, checkout = brake_world()
+    path = kept_file(bench, checkout)
+    dirty(bench, checkout, path)
+    red_tree(bench, checkout, {path: word()})
+    hashed(bench, word())
+    assert unread_since_red(bench, transcript, checkout, word()) == [os.path.normcase(path)]
+
+
+def test_control_a_file_unchanged_since_the_red_tree_holds_no_brake() -> None:
+    bench, transcript, command, repo, checkout = brake_world()
+    first = gate_record(bench, transcript, gate_status.VERDICT_FAILED, moment())
+    second = gate_record(
+        bench, transcript, gate_status.VERDICT_FAILED, later(datetime.fromisoformat(first[gate.COMPLETED_AT]))
+    )
+    observe(bench, transcript, repo, checkout, first)
+    observe(bench, transcript, repo, checkout, {**second, gate.LOGGED_TREE: word()})
+    path, blob = kept_file(bench, checkout), word()
+    dirty(bench, checkout, path)
+    red_tree(bench, checkout, {path: blob})
+    hashed(bench, blob)
+    assert gate.brake_refusal(command, transcript, bench.workspace, cadence=bench.cadence) is None
+
+
+def test_must_hold_the_brake_for_a_file_deleted_since_the_red_tree() -> None:
+    bench, transcript, _, _, checkout = brake_world()
+    path = python_file(checkout)
+    dirty(bench, checkout, path)
+    red_tree(bench, checkout, {path: word()})
+    assert unread_since_red(bench, transcript, checkout, word()) == [os.path.normcase(path)]
+
+
+def test_must_hold_the_brake_for_every_changed_file_when_the_red_tree_cannot_be_listed() -> None:
+    bench, transcript, _, _, checkout = brake_world()
+    path = kept_file(bench, checkout)
+    dirty(bench, checkout, path)
+    bench.replies[gate.LS_TREE] = (exit_codes.FAILED, word())
+    assert unread_since_red(bench, transcript, checkout, word()) == [os.path.normcase(path)]
+
+
+def test_control_a_file_the_gate_does_not_cover_holds_no_brake() -> None:
+    bench, transcript, _, _, checkout = brake_world()
+    path = kept_file(bench, checkout)
+    dirty(bench, checkout, path)
+    bench.uncovered.add(os.path.relpath(path, checkout))
+    assert unread_since_red(bench, transcript, checkout, None) == []
+
+
+def test_must_hold_the_brake_for_a_file_whose_coverage_cannot_be_read_and_record_the_error() -> None:
+    bench, transcript, _, _, checkout = brake_world()
+    path = kept_file(bench, checkout)
+    dirty(bench, checkout, path)
+    bench.coverage_error = OSError(word())
+    assert unread_since_red(bench, transcript, checkout, None) == [os.path.normcase(path)]
+    assert [type(error) for error in bench.errors] == [OSError]
 
 
 @pytest.mark.parametrize("summary_option", gate.DIFF_SUMMARY_OPTIONS)

@@ -7,6 +7,9 @@ from harness.hooks import master_session
 from harness.ports import PathProbes, RealPaths
 from harness.shared import claude_code_protocol, claude_temp, messages, session_home, workspace_names
 
+NEXT_PART = 1
+LAST_PART = -1
+
 PRE_COMMIT_CONFIG_YAML = ".pre-commit-config.yaml"
 BASHRC = ".bashrc"
 CLAUDE_JSON = ".claude.json"
@@ -120,10 +123,10 @@ def own_memory_folders(transcript_path: str | None, *, files: SpellingFiles) -> 
 
 
 def excepted(parts: list[str], index: int, memory_folders: Collection[list[str]]) -> bool:
-    if index + 1 < len(parts) - 1 and parts[index + 1] == session_home.WORKTREES:
+    if index + NEXT_PART < len(parts[:LAST_PART]) and parts[index + NEXT_PART] == session_home.WORKTREES:
         return True
-    if parts[-1].endswith(workspace_names.MARKDOWN_SUFFIX):
-        folder = parts[:-1]
+    if parts[LAST_PART].endswith(workspace_names.MARKDOWN_SUFFIX):
+        folder = parts[:LAST_PART]
         return any(folder == memory for memory in memory_folders)
     return False
 
@@ -132,7 +135,7 @@ def protected_name(form: str, memory_folders: Collection[list[str]]) -> str | No
     parts = parts_of(form)
     if not parts:
         return None
-    for index, part in enumerate(parts[:-1]):
+    for index, part in enumerate(parts[:LAST_PART]):
         if part in PROTECTED_FOLDERS:
             if part == claude_temp.CLAUDE_FOLDER and excepted(parts, index, memory_folders):
                 continue
@@ -140,8 +143,8 @@ def protected_name(form: str, memory_folders: Collection[list[str]]) -> str | No
         for pair in PROTECTED_FOLDER_PAIRS:
             if index + len(pair) < len(parts) and tuple(parts[index : index + len(pair)]) == pair:
                 return PAIR_JOIN.join(pair)
-    if parts[-1] in PROTECTED_FILES:
-        return parts[-1]
+    if parts[LAST_PART] in PROTECTED_FILES:
+        return parts[LAST_PART]
     return None
 
 

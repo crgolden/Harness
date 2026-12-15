@@ -1,13 +1,16 @@
 import difflib
 import hashlib
 import json
-import os
 import re
 from collections.abc import Iterable, Mapping
 from typing import Any, Protocol
 
 from harness.ports import RealPaths
-from harness.shared import allowed_paths, claude_code_protocol, exit_codes, session_home, text_lines
+from harness.shared import allowed_paths, claude_code_protocol, exit_codes, path_parts, session_home, text_lines
+
+NAME_GROUP = "name"
+ONE_OCCURRENCE = 1
+NO_OCCURRENCE = 0
 
 READY = "READY"
 STALE = "STALE"
@@ -54,13 +57,13 @@ class ProposalFiles(RealPaths, Protocol):
 
     def files_under(self, folder: str) -> list[str]: ...
 
-    def read_text(self, path: str, *, errors: str = "strict") -> str: ...
+    def read_text(self, path: str, *, errors: str = text_lines.STRICT) -> str: ...
 
     def read_bytes(self, path: str) -> bytes: ...
 
 
 def expand_variables(text: str, environ: Mapping[str, str]) -> str:
-    return RE_VARIABLE.sub(lambda found: environ.get(found["name"], found[0]), text)
+    return RE_VARIABLE.sub(lambda found: environ.get(found[NAME_GROUP], found.group()), text)
 
 
 def row_of(path: str, files: ProposalFiles) -> tuple[str, dict[str, Any]]:
@@ -70,11 +73,11 @@ def row_of(path: str, files: ProposalFiles) -> tuple[str, dict[str, Any]]:
         if isinstance(document.get(claude_code_protocol.DOCUMENT_DATA), dict)
         else document
     )
-    return os.path.splitext(os.path.basename(path))[0], row
+    return path_parts.stem(path), row
 
 
 def text_of(data: bytes) -> str:
-    return data.decode("utf-8", "replace").replace(CRLF, text_lines.LINE_END)
+    return data.decode(text_lines.UTF8, text_lines.REPLACE).replace(CRLF, text_lines.LINE_END)
 
 
 def verdict(
@@ -107,12 +110,12 @@ def edit_verdict(target: str, data: bytes, row: dict[str, Any]) -> tuple[str, st
     live = text_of(data)
     given = edit.get(OLD)
     old, new = given.replace(CRLF, text_lines.LINE_END) if given else None, edit[NEW].replace(CRLF, text_lines.LINE_END)
-    count = live.count(old) if old else 1
-    if count == 0:
+    count = live.count(old) if old else ONE_OCCURRENCE
+    if count == NO_OCCURRENCE:
         return NOT_FOUND, NOT_FOUND_DETAIL.format(target=target), []
-    if count > 1:
+    if count > ONE_OCCURRENCE:
         return AMBIGUOUS, AMBIGUOUS_DETAIL.format(target=target, count=count), []
-    proposed = live.replace(old, new, 1) if old else live + new
+    proposed = live.replace(old, new, ONE_OCCURRENCE) if old else live + new
     diff = list(difflib.unified_diff(live.splitlines(True), proposed.splitlines(True), fromfile=LIVE, tofile=PROPOSED))
     why = row.get(WHY)
     return READY, READY_DETAIL.format(target=target, why=why) if why else target, diff
@@ -121,9 +124,9 @@ def edit_verdict(target: str, data: bytes, row: dict[str, Any]) -> tuple[str, st
 def run(
     arguments: list[str], files: ProposalFiles, allowed: Iterable[str], environ: Mapping[str, str]
 ) -> tuple[int, list[str], str | None]:
-    if len(arguments) != ARGUMENTS or not files.is_dir(arguments[0]):
+    if len(arguments) != ARGUMENTS or not files.is_dir(next(iter(arguments))):
         return USAGE_EXIT, [], USAGE + text_lines.LINE_END
-    folder = arguments[0]
+    folder = next(iter(arguments))
     paths = sorted(path for path in files.files_under(folder) if path.endswith(session_home.JSON_SUFFIX))
     if not paths:
         return exit_codes.SUCCEEDED, [NO_ROWS.format(folder=folder) + text_lines.LINE_END], None

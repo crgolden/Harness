@@ -1,7 +1,9 @@
 from collections.abc import Mapping
 from typing import Any
 
-from harness.shared import claude_code_protocol, env_names, python_args
+from harness.shared import claude_code_protocol, env_names, exit_codes, python_args
+
+ONE_HOOK = 1
 
 HOOKS = "hooks"
 ARGS = "args"
@@ -35,9 +37,9 @@ def commands(settings: Mapping[str, Any], event: str) -> tuple[list[Any], list[A
 
 def isolated(hooks: list[Any], args: list[str]) -> bool:
     return (
-        len(hooks) == 1
-        and hooks[0].get(ARGS) == args
-        and isinstance(hooks[0].get(claude_code_protocol.HOOK_TIMEOUT), int)
+        len(hooks) == ONE_HOOK
+        and next(iter(hooks)).get(ARGS) == args
+        and isinstance(next(iter(hooks)).get(claude_code_protocol.HOOK_TIMEOUT), int)
     )
 
 
@@ -55,7 +57,8 @@ def template_problems(settings: Mapping[str, Any]) -> list[str]:
     matchers = [entry.get(claude_code_protocol.MATCHER) for entry in entries]
     if matchers != [EVERY_TOOL] or not isolated(pre_tool, GATE_ARGS):
         problems.append(PRE_TOOL_PROBLEM)
-    if not isolated(commands(settings, claude_code_protocol.STOP_EVENT)[1], STOP_GATE_ARGS):
+    _, stop_hooks = commands(settings, claude_code_protocol.STOP_EVENT)
+    if not isolated(stop_hooks, STOP_GATE_ARGS):
         problems.append(STOP_PROBLEM)
     environment = settings.get(claude_code_protocol.ENV, {})
     if environment.get(PARSE_BUDGET_VARIABLE) != PARSE_BUDGET_MS:
@@ -68,4 +71,8 @@ def template_problems(settings: Mapping[str, Any]) -> list[str]:
 
 
 def report(problems: list[str]) -> str:
-    return "".join(problem + "\n" for problem in problems) + VERDICT.format("FAILED" if problems else "PASSED") + "\n"
+    return (
+        "".join(problem + "\n" for problem in problems)
+        + VERDICT.format(exit_codes.FAILED_VERDICT if problems else exit_codes.PASSED_VERDICT)
+        + "\n"
+    )

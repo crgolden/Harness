@@ -4,7 +4,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
 
-from harness.shared import claude_code_protocol, text_lines
+from harness.shared import argparse_words, claude_code_protocol, exit_codes, text_lines
+
+PROGRAM = "artifact_usage.py"
+CHECK_HELP = "judge one saved tool input as the artifact gate would"
+INPUT_HELP = "the saved tool input, as JSON"
+TOOL_HELP = "the tool the input is for"
 
 CHECK = "check"
 INPUT_ARGUMENT = "input"
@@ -35,13 +40,13 @@ def run(check: Check, files: InputFiles, refusal: Refusal) -> tuple[int, list[st
     except (OSError, ValueError) as error:
         return USAGE_EXIT, [CANNOT_READ.format(path=check.input, error=error)]
     reason = refusal(check.tool, tool_input)
-    return (REFUSED_EXIT, [reason]) if reason is not None else (0, [OK])
+    return (REFUSED_EXIT, [reason]) if reason is not None else (exit_codes.SUCCEEDED, [OK])
 
 
 def parser() -> argparse.ArgumentParser:
-    command = argparse.ArgumentParser(prog="artifact_usage.py")
-    commands = command.add_subparsers(dest="command", required=True)
-    checking = commands.add_parser(CHECK, help="judge one saved tool input as the artifact gate would")
-    checking.add_argument(INPUT_ARGUMENT, help="the saved tool input, as JSON")
-    checking.add_argument(TOOL_OPTION, default=TOOLS[0], choices=TOOLS, help="the tool the input is for")
+    command = argparse.ArgumentParser(prog=PROGRAM)
+    commands = command.add_subparsers(dest=argparse_words.COMMAND_DEST, required=True)
+    checking = commands.add_parser(CHECK, help=CHECK_HELP)
+    checking.add_argument(INPUT_ARGUMENT, help=INPUT_HELP)
+    checking.add_argument(TOOL_OPTION, default=next(iter(TOOLS)), choices=TOOLS, help=TOOL_HELP)
     return command

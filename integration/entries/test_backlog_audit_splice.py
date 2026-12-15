@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from harness.entries import backlog_audit_splice
-from harness.shared import cli_paths, session_home, text_lines, workspace_names
+from harness.shared import claude_code_protocol, cli_paths, env_names, session_home, text_lines, workspace_names
 from harness.skills.backlog_audit.splice import DELETE, FIRST, LAST
 from harness.testing import generated
 
@@ -26,7 +26,9 @@ def test_a_confined_document_is_spliced_on_disk() -> None:
     assert doc.read_text(encoding=text_lines.UTF8) == text_of(kept)
 
 
-def test_must_refuse_a_document_outside_every_allowed_folder(tmp_path: Path) -> None:
+def test_must_refuse_a_document_outside_every_allowed_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(env_names.USERPROFILE, str(tmp_path / generated.lowercase_token()))
+    monkeypatch.delenv(claude_code_protocol.CONFIG_DIR_ENV, raising=False)
     doc, _, first, last = document(tmp_path)
     original = doc.read_text(encoding=text_lines.UTF8)
     with pytest.raises(SystemExit) as stop:

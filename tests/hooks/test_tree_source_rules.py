@@ -2,7 +2,15 @@ import os
 
 import pytest
 
-from harness.shared import claude_temp, env_names, plain_words, pytest_args, text_lines, workspace_names
+from harness.shared import (
+    claude_temp,
+    env_names,
+    markdown_read_lint,
+    plain_words,
+    pytest_args,
+    text_lines,
+    workspace_names,
+)
 from harness.shared import tree_source_lint as lint
 from tests import picks
 from tests.fakes import FakeFiles
@@ -61,6 +69,7 @@ class Tree:
         self.lead = [word()]
         self.text_line = len(self.lead) + text_lines.FIRST_LINE
         self.write(lint.RESOLVER, word())
+        self.write(markdown_read_lint.GATE_MANIFEST, markdown_read_lint.ENTRY_PACKAGE + MEMBER + word())
 
     def write(self, relative: str, text: str) -> str:
         self.files.write_text(os.path.join(self.root, relative), text)
@@ -160,6 +169,19 @@ def test_control_a_skipped_folder_is_not_walked(skipped_folder: str) -> None:
         tmpdir_read(),
     )
     assert tree.problems() == []
+
+
+def test_must_report_a_test_joining_the_repository_root_with_a_markdown_file() -> None:
+    tree = Tree()
+    for relative, text in markdown_read_lint.planted_texts().items():
+        tree.write(relative, text)
+    assert tree.problems() == markdown_read_lint.planted_reads()
+
+
+def test_must_report_a_tree_holding_no_gate_manifest() -> None:
+    tree = Tree()
+    tree.files.remove(os.path.join(tree.root, markdown_read_lint.GATE_MANIFEST))
+    assert tree.problems() == [markdown_read_lint.NO_MANIFEST.format(manifest=markdown_read_lint.GATE_MANIFEST)]
 
 
 def test_must_report_a_tree_holding_no_resolver() -> None:

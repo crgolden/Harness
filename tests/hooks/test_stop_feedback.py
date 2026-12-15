@@ -262,6 +262,11 @@ def test_must_fire_a_stop_earned_by_no_token_names_the_rule_that_allowed_it() ->
     assert out == {protocol.SYSTEM_MESSAGE: earned(signal_kind(gate.QUIET_WAKE_SIGNAL))}
 
 
+def test_control_a_signal_with_no_kind_separator_is_named_whole() -> None:
+    signal = generated.lowercase_token()
+    assert gate.earned_text(sentence(), signal) == earned(signal)
+
+
 def test_must_fire_an_end_over_the_goal_opens_with_earned() -> None:
     text = said(stop_tokens.NEEDED, word())
     out = written(gate.envelope(parked_questions.BLOCKER_SIGNAL, None, end_turn=True, text=text))

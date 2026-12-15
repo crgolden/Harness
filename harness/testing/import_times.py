@@ -3,6 +3,10 @@ from collections.abc import Mapping
 
 from harness.shared import python_args
 
+SELF_GROUP = 1
+CUMULATIVE_GROUP = 2
+MODULE_GROUP = 3
+
 IMPLEMENTATION_OPTION = "-X"
 IMPORT_TIME = "importtime"
 EMPTY_PROGRAM = "pass"
@@ -25,7 +29,10 @@ def parsed(report: str) -> Spent:
     for line in report.splitlines():
         match = REPORT_LINE.match(line)
         if match:
-            found[match.group(3).strip()] = (int(match.group(1)), int(match.group(2)))
+            found[match.group(MODULE_GROUP).strip()] = (
+                int(match.group(SELF_GROUP)),
+                int(match.group(CUMULATIVE_GROUP)),
+            )
     return found
 
 

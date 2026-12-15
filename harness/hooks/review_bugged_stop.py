@@ -11,7 +11,15 @@ from typing import Any, Protocol
 
 from harness.hooks import stop_bugged
 from harness.ports import Reported
-from harness.shared import claude_code_protocol, claude_temp, env_names, run_output, session_home, text_lines
+from harness.shared import (
+    claude_code_protocol,
+    claude_temp,
+    env_names,
+    plain_words,
+    run_output,
+    session_home,
+    text_lines,
+)
 from harness.shared.safe_names import safe_name
 
 CLAIM = "--claim"
@@ -128,7 +136,7 @@ THE STOP HOOK'S RULES:
 class ReviewFiles(Protocol):
     def is_file(self, path: str) -> bool: ...
 
-    def read_text(self, path: str, *, errors: str = "strict") -> str: ...
+    def read_text(self, path: str, *, errors: str = text_lines.STRICT) -> str: ...
 
     def read_bytes(self, path: str) -> bytes: ...
 
@@ -274,7 +282,7 @@ def collapsed(text: str) -> str:
 
 
 def verdict_of(result: str) -> str:
-    first = result.strip().split(text_lines.LINE_END, 1)[0].strip().upper()
+    first = plain_words.before(result.strip(), text_lines.LINE_END).strip().upper()
     return stop_bugged.BUGGED_AGREE if first.startswith(stop_bugged.BUGGED_AGREE) else stop_bugged.BUGGED_DISAGREE
 
 

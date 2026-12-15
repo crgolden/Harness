@@ -4,10 +4,9 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from harness.ports import FileChecks
-from harness.shared import claude_code_protocol, workspace_names
+from harness.shared import claude_code_protocol, plain_words, workspace_names
 from harness.skills.hook_status import hook_status
 
-SKILL_FILE = "SKILL.md"
 MODULE_SEPARATOR = "."
 MODULE_SUFFIXES = (workspace_names.PYTHON_SUFFIX, workspace_names.POWERSHELL_SUFFIX)
 HOOK_PREFIX = "invoke_"
@@ -21,20 +20,16 @@ HARNESS_FIELD = "harness"
 LIST_SEPARATOR = ","
 EVENT_FIELD = "event"
 REQUIRED_EVENTS = (claude_code_protocol.STOP_EVENT, claude_code_protocol.SESSION_START)
-SKILL_NAMES = ("scripts/hook_status.py", "tests/skills/hook_status/")
 PAGE_NEEDLES = ("<title>Hook Gate Watch</title>", "html[data-theme=dark]", "html[data-theme=light]")
 FLOWCHART = "flowchart TD\n"
-DIAGRAM_LINK = "[diagrams/{0}](diagrams/{0})"
 MISSING = "{what}: {needle}"
 NO_DISPATCHER_CHECK = "the hook table names no dispatcher check"
 NO_HOOK = "the hook table names no hook"
-SKILL_NEVER_NAMES = "SKILL.md never names"
 PAGE_NEVER_HOLDS = "page.html never holds"
 GONE_MODULE = "the hook table names a module that is gone: {part}"
 GONE_TEST = "the hook table names a test file no test file matches: {part}"
 NO_EVENT_ROW = "the hook table has no {event} row"
 NOT_TOP_DOWN = "the {title} diagram is no top-down flowchart"
-UNLINKED_DIAGRAM = "the doc does not link the {title} diagram: {link}"
 UNSIGNED_GATE = "the report names {label}, whose module holds no reason of at least {size} characters"
 
 
@@ -43,7 +38,7 @@ def missing(haystack: str, needles: Iterable[str], what: str) -> list[str]:
 
 
 def module_file(dotted: str) -> str:
-    return dotted.rsplit(MODULE_SEPARATOR, 1)[-1] + workspace_names.PYTHON_SUFFIX
+    return plain_words.after_last(dotted, MODULE_SEPARATOR) + workspace_names.PYTHON_SUFFIX
 
 
 def hook_modules(names: Iterable[str]) -> list[str]:
@@ -111,13 +106,5 @@ def signature_problems(labels: Iterable[str], signatures: hook_status.Signatures
     ]
 
 
-def doc_problems(doc: str, diagrams: Iterable[tuple[str, str]]) -> list[str]:
-    files = dict(hook_status.DIAGRAMS)
-    found = list(diagrams)
-    problems = [NOT_TOP_DOWN.format(title=title) for title, source in found if not source.startswith(FLOWCHART)]
-    problems += [
-        UNLINKED_DIAGRAM.format(title=title, link=DIAGRAM_LINK.format(files[title]))
-        for title, _ in found
-        if DIAGRAM_LINK.format(files[title]) not in doc
-    ]
-    return problems
+def diagram_problems(diagrams: Iterable[tuple[str, str]]) -> list[str]:
+    return [NOT_TOP_DOWN.format(title=title) for title, source in diagrams if not source.startswith(FLOWCHART)]

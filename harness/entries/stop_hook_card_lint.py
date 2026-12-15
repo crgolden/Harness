@@ -2,6 +2,7 @@ import sys
 
 from harness.adapters import console_io, file_io
 from harness.hooks import invoke_hook_dispatcher, stop_check, stop_hook_card_lint
+from harness.shared import exit_codes, python_args
 
 VERDICT = "STOP HOOK CARD: {}\n"
 
@@ -9,7 +10,6 @@ VERDICT = "STOP HOOK CARD: {}\n"
 def main() -> int:
     pointer, helps = stop_check.SLOT_MARK.format(stop_check.RULES_POINTER_SLOT), stop_check.said(stop_check.GATE_HELPS)
     shipped = stop_hook_card_lint.Shipped(
-        read_only=stop_check.read_only_skills(files=file_io),
         refuser=stop_check.refused.__name__,
         helps=(helps, pointer, stop_check.SLOT_MARK.format(stop_check.GATE_HELPS_SLOT)),
         bugged=(pointer, stop_check.SLOT_MARK.format(stop_check.BUGGED_OPTION_SLOT)),
@@ -17,9 +17,9 @@ def main() -> int:
     )
     problems = stop_hook_card_lint.problems(file_io, shipped)
     console_io.write_out("".join(problem + "\n" for problem in problems))
-    console_io.write_out(VERDICT.format("FAILED" if problems else "PASSED"))
-    return 1 if problems else 0
+    console_io.write_out(VERDICT.format(exit_codes.FAILED_VERDICT if problems else exit_codes.PASSED_VERDICT))
+    return exit_codes.FAILED if problems else exit_codes.SUCCEEDED
 
 
-if __name__ == "__main__":
+if __name__ == python_args.SCRIPT_RUN_NAME:
     sys.exit(main())

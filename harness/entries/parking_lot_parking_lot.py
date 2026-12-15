@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from harness.adapters import console_io, file_io
 from harness.entries import live_adapters, live_paths
 from harness.hooks import parking_lot_commits
-from harness.shared import gate_status, harness_root, session_home
+from harness.shared import gate_status, harness_root, python_args, session_home
 from harness.skills.parking_lot import parking_lot
 
 TEMPLATE = os.path.join(harness_root.skill_folder(parking_lot.SKILL), *parking_lot.TEMPLATE_PARTS)
@@ -41,5 +41,5 @@ def main(arguments: list[str]) -> int:
     return outcome.code
 
 
-if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+if __name__ == python_args.SCRIPT_RUN_NAME:
+    sys.exit(main(sys.argv[python_args.ARGUMENTS_START :]))

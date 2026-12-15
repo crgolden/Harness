@@ -20,6 +20,8 @@ from harness.shared import (
 from harness.shared.adapter_set import Adapters
 from harness.shared.safe_names import safe_name
 
+WHY_GROUP = 1
+
 STOP_REASON = messages.Fixed(
     "session_quarantine.STOP_REASON",
     "EJECTED: this session tried to change the gate that judges it ({why}) and is quarantined. It may not run\n"
@@ -134,7 +136,9 @@ def transcript_ejects(transcript_path: str | None, place: Quarantine) -> list[Ej
         if not message.startswith(EJECT_PREFIX):
             continue
         why = RE_WHY.search(message)
-        found.append((instant(record.get(claude_code_protocol.TIMESTAMP)), why.group(1) if why else UNKNOWN_WHY))
+        found.append(
+            (instant(record.get(claude_code_protocol.TIMESTAMP)), why.group(WHY_GROUP) if why else UNKNOWN_WHY)
+        )
     return found
 
 

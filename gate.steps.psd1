@@ -13,7 +13,6 @@
         @{ Name = 'Hook source lint'; Tier = 'Fast'; Run = @('python', '-m', 'harness.entries.hook_source_lint'); Inputs = @('harness/*') }
         @{ Name = 'Stop hook card lint'; Tier = 'Fast'; Volatile = $true; Run = @('python', '-m', 'harness.entries.stop_hook_card_lint'); Inputs = @('harness/*', 'skills/*') }
         @{ Name = 'Hook-status data lint'; Tier = 'Fast'; Volatile = $true; Run = @('python', '-m', 'harness.entries.hook_status_data_lint'); Inputs = @('harness/*', 'skills/*') }
-        @{ Name = 'Generated doc sections'; Tier = 'Fast'; Run = @('python', '-m', 'harness.entries.doc_sections', '--check'); Inputs = @('harness/*', 'skills/*') }
         @{ Name = 'Parking-lot page lint'; Tier = 'Fast'; Volatile = $true; Run = @('python', '-m', 'harness.entries.parking_lot_page_lint'); Inputs = @('harness/*', 'skills/*') }
         @{ Name = 'Skill script lint'; Tier = 'Fast'; Run = @('python', '-m', 'harness.entries.skill_script_lint'); Inputs = @('harness/*', 'skills/*') }
         @{ Name = 'Fixture teardown lint'; Tier = 'Fast'; Run = @('python', '-m', 'harness.entries.fixture_teardown_lint'); Inputs = @('harness/*', 'tests/*', 'integration/*') }

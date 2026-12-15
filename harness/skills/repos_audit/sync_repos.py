@@ -2,8 +2,10 @@ import argparse
 import os
 from typing import Any
 
-from harness.shared import exit_codes
+from harness.shared import argparse_words, exit_codes
 from harness.skills.repos_audit import common
+
+NONE_BEHIND = 0
 
 SYNCED = "SYNCED"
 UP_TO_DATE = "UP-TO-DATE"
@@ -78,7 +80,7 @@ def sync(audit: common.Audit, path: str) -> dict[str, Any]:
         BRANCH: None,
         DEFAULT: None,
         HEAD: head(audit, path),
-        BEHIND: 0,
+        BEHIND: NONE_BEHIND,
         DIRTY: [],
         AT: common.stamp(audit),
     }
@@ -137,7 +139,7 @@ def record(audit: common.Audit, run: str, name: str, path: str) -> tuple[dict[st
 def parser() -> argparse.ArgumentParser:
     found = argparse.ArgumentParser()
     found.add_argument(RUN, required=True)
-    found.add_argument(REPO, action="append", default=[])
+    found.add_argument(REPO, action=argparse_words.APPEND, default=[])
     return found
 
 
@@ -157,4 +159,4 @@ def run(options: argparse.Namespace, audit: common.Audit) -> tuple[int, list[str
             failed = failed or outcome[STATE] not in CURRENT
     except ValueError as refusal:
         return REFUSED_EXIT, [*lines, str(refusal)]
-    return (FAILED_EXIT if failed else 0), lines
+    return (FAILED_EXIT if failed else exit_codes.SUCCEEDED), lines

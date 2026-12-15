@@ -213,9 +213,22 @@ fold the projected records into a saved answer (`transcript_view.folded` over `t
 `parked_writes`, `operator_records_at_most`, `page_reads_this_turn`, `peer_page_questions`, `session_withdrawn_ids`
 and `operator_corpus` each fold only the lines appended since their last call, and a transcript's state carries into
 the one continuing it. A fold is keyed by a digest of the code its reader reaches, so a change elsewhere refolds
-nothing. The fold's state lives under the account root (`transcript-fold`), beside the transcript index, on the
-account's own disk, since both hold only what any machine rebuilds from the transcript in one scan. The `Hook source
-lint` step refuses a hook that reads a transcript raw outside these layers. `tests/hooks/test_transcript_view.py`
+nothing. A fold whose state a kind of record resets names that record as its restart (`transcript_fold.Restart`):
+`rejection_hold` and `answer_owed` an operator record, `deferral_check` the second-newest record making a tool call.
+With no usable checkpoint it reads backward from the end of the transcript to that record and folds forward only from
+there, so its cost is the turn, never the transcript. Any other cold fold starts from the
+lines the transcript index already lists for its needles; when that index is cold too, it reads the whole transcript
+once. The fold's state lives under the account root (`transcript-fold`), beside
+the transcript index, on the account's own disk, since both hold only what any machine rebuilds from the transcript.
+Every cache key (a transcript and kind, for the index, a fold or a scan) keeps its checkpoints in a folder of its own
+(`checkpoints.key_file`), so a load, a save or a prune lists only that key's files however many the root holds.
+Each save writes a new checkpoint named for the offset it reached (`harness/hooks/checkpoints.py`) and never replaces
+one a concurrent hook may be reading; a reader takes the newest checkpoint that loads and still matches the
+transcript, so a checkpoint it cannot read sends it to the one before, never to byte 0. Every resume is logged to
+`transcript-fold\fold.log` with its outcome (`resumed`, `restarted`, `seeded`, `fresh`), why each checkpoint it passed
+over was rejected (`unreadable-<error>`, `undecoded`, `other digest`, `no offset`, `no state`, `transcript changed`),
+the offset it loaded and the bytes it scanned. The `Hook source lint` step refuses a hook that reads a transcript raw outside these
+layers, and a fold handed no needles. `tests/hooks/test_transcript_view.py`
 holds the projection's cuts and the fold over projected records; `tests/hooks/test_parked_questions.py` holds that a
 fold resumed mid-transcript answers as one pass would, and that the call log and the fold give the same parked writes
 and page reads.
@@ -290,7 +303,7 @@ is needed, a question above the last six lines, a closing question that promises
 question under a promise. The card holds every rule behind the blocks, and the SessionStart
 hook injects it into context on startup, resume, clear and compact, so shortening a reason removes no rule from
 the agent's context. The `Stop hook card lint` step (`stop_hook_card_lint.py`) holds that every refusal carries the
-help line and that the card names each rule; `tests/hooks/test_stop_refusal_builders.py` and
+help line; `tests/hooks/test_stop_refusal_builders.py` and
 `tests/hooks/test_stop_hook_tokens.py` hold the reasons and the named misses.
 
 **Input waiting on the session earns no stop.** A reply that ends a turn the operator interrupted owes a
@@ -1264,7 +1277,7 @@ naming them. A refused `WAITING:` or `QUEUED:` line gets its own requirement as 
 `NEEDED:`, since a wait on a run the session started can still earn the stop. When the operator's
 newest message only asks, the remedy says to answer it in the reply first, then work the item with a tool call
 (`ASKED_ITEM_ACTION`), never to park a question asking leave for work the operator already directed. A message
-only asks when it invokes a skill whose SKILL.md frontmatter carries `read-only: true` (`read_only_skills`), or
+only asks when it invokes a skill `READ_ONLY_SKILLS` names (`read_only_skills`), or
 holds a sentence ending in `?` and no other sentence opening with a verb that directs work (`operator_asked_no_work`,
 `DIRECTIVE_VERBS`). Undeclared work stays unstarted: the declaration refuses an item without the operator's
 directing words. Rows: `tests/hooks/test_stop_operator_asks.py`, `tests/hooks/test_stop_item_remedy.py`.

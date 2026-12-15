@@ -15,6 +15,10 @@ from harness.shared import claude_temp, env_names, json_fields, messages, safe_n
 from harness.shared.adapter_set import Adapters, built
 from harness.shared.safe_names import safe_name
 
+NONE_SEEN = 0
+ONE_RECORD = 1
+SAVED_PATH_GROUP = 1
+
 BLOCKED = messages.Message("goal_check.BLOCKED", "Blocked: {reason}")
 DENY = "deny"
 DEFER = "defer"
@@ -270,7 +274,7 @@ def cleared_state_read(tool_name: object, tool_input: object, session_id: str | 
 
 
 def opening_initial() -> State:
-    return {SEEN: 0, DECIDED: False, LINE: None}
+    return {SEEN: NONE_SEEN, DECIDED: False, LINE: None}
 
 
 def opening_decided(state: State) -> bool:
@@ -286,13 +290,13 @@ def opening_goal_step(state: State, line: bytes, offset: int) -> State:
         return state
     if not isinstance(record, dict):
         return state
-    text = line.decode(errors="replace")
+    text = line.decode(errors=text_lines.REPLACE)
     if goal_pin.goal_command(record):
         return {SEEN: state[SEEN], DECIDED: True, LINE: text}
     said = goal_pin.operator_text(record)
     if said is None:
         return state
-    seen = state[SEEN] + 1
+    seen = state[SEEN] + ONE_RECORD
     if goal_pin.goal_pin(said):
         return {SEEN: seen, DECIDED: True, LINE: text}
     return {SEEN: seen, DECIDED: seen >= OPENING_MESSAGES, LINE: None}
@@ -352,13 +356,13 @@ def load_start_cache(
         reads = {str(use_id): True for use_id in cached[CACHE_READS]}
         if (
             same_path(cached[CACHE_TRANSCRIPT], transcript_path)
-            and 0 <= offset <= size
+            and text_lines.FILE_START <= offset <= size
             and (start is None or isinstance(start, dict))
         ):
             return offset, start, reads
     except OSError, ValueError, KeyError, TypeError, AttributeError:
         pass
-    return 0, None, {}
+    return text_lines.FILE_START, None, {}
 
 
 def save_start_cache(
@@ -381,7 +385,7 @@ def scanned_record(raw: bytes, pending_read: object) -> Record | None:
     if START_NEEDLE not in raw and not (pending_read and any(needle in raw for needle in READ_NEEDLES)):
         return None
     try:
-        record = json.loads(raw.decode(errors="replace"))
+        record = json.loads(raw.decode(errors=text_lines.REPLACE))
     except ValueError:
         return None
     return record if isinstance(record, dict) else None
@@ -402,7 +406,7 @@ def start_context(record: Record) -> Record | None:
     found = SAVED_OUTPUT.search(text)
     return {
         session_start_fields.START_AT: record.get(protocol.TIMESTAMP),
-        session_start_fields.START_SAVED: found.group(1).strip() if found else None,
+        session_start_fields.START_SAVED: found.group(SAVED_PATH_GROUP).strip() if found else None,
         session_start_fields.START_READ: False,
         session_start_fields.START_TEXT: text,
     }
@@ -441,7 +445,9 @@ def session_start(transcript_path: str | None, cache_path: str | None, goals: Go
     if not transcript_path or not files.is_file(transcript_path):
         return None
     size = files.size(transcript_path)
-    offset, start, reads = load_start_cache(cache_path, transcript_path, size, files) if cache_path else (0, None, {})
+    offset, start, reads = (
+        load_start_cache(cache_path, transcript_path, size, files) if cache_path else (text_lines.FILE_START, None, {})
+    )
     for raw in files.byte_lines_from(transcript_path, offset):
         if not raw.endswith(text_lines.LINE_END.encode()):
             break

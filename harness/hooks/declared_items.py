@@ -27,6 +27,8 @@ from harness.shared import (
 )
 from harness.shared.adapter_set import Adapters, built
 
+NO_CARRY = b""
+
 TS = "ts"
 AT = "at"
 FILES = "files"
@@ -187,12 +189,13 @@ def swept_unrecorded(session_id: str, audits: Audits) -> list[str]:
             transcript, marker.get(goal_clear.MARKER_OFFSET), marker.get(goal_clear.MARKER_CLEARED_AT), audits
         )
     )
-    newest = found[-1][1] if found else None
+    newest = next((message_id for _, message_id in reversed(found)), None)
     return [message_id for _, message_id in found if message_id != newest]
 
 
 def stamp_order(pair: tuple[str | None, str]) -> tuple[bool, str, str]:
-    return pair[0] is not None, str(pair[0]), pair[1]
+    stamp, message_id = pair
+    return stamp is not None, str(stamp), message_id
 
 
 def unrecorded_messages(session_id: str, *, audits: Audits | Adapters) -> list[str]:
@@ -212,7 +215,7 @@ def unrecorded_messages(session_id: str, *, audits: Audits | Adapters) -> list[s
         (ts, message_id) for ts, message_id in messages_after_sync(folder, audits) if message_id not in known_ids
     ]
     everything = sorted(known + later, key=stamp_order)
-    newest = everything[-1][1] if everything else None
+    newest = next((message_id for _, message_id in reversed(everything)), None)
     missing = [message_id for _, message_id in known if message_id not in verdicts and message_id != newest]
     missing += [message_id for _, message_id in later if message_id != newest]
     return missing
@@ -234,7 +237,10 @@ def records_since(path: str, since: datetime.datetime, files: AuditFiles) -> lis
         while end > text_lines.FILE_START:
             start = max(text_lines.FILE_START, end - TAIL_BLOCK)
             lines = (files.read_byte_range(path, start, end) + carry).split(LINE_BREAK)
-            carry, lines = (lines[0], lines[1:]) if start else (b"", lines)
+            if start:
+                carry, *lines = lines
+            else:
+                carry = NO_CARRY
             end = start
             block, covered = records_in_window(lines, since)
             records = block + records

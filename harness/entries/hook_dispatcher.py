@@ -7,7 +7,7 @@ from harness.adapters import console_io, file_io, module_io
 from harness.entries import live_adapters
 from harness.hooks import hook_timings
 from harness.hooks import invoke_hook_dispatcher as dispatcher
-from harness.shared import claude_temp, exit_codes, harness_root, json_fields, messages, session_home
+from harness.shared import claude_temp, exit_codes, harness_root, json_fields, messages, python_args, session_home
 from harness.shared.adapter_set import Adapters
 
 TIMINGS_HOOK = "dispatcher"
@@ -47,6 +47,6 @@ def main() -> int:
     return exit_codes.SUCCEEDED
 
 
-if __name__ == "__main__":
+if __name__ == python_args.SCRIPT_RUN_NAME:
     console_io.use_utf8_output()
     sys.exit(main())

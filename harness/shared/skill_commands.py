@@ -107,7 +107,8 @@ def mapped_command(path: str, arguments: Sequence[str], environ: Mapping[str, st
     skill = bootstrap_skill(path)
     if skill is None or not arguments:
         return None
-    resolved = resolve(skill, arguments[0], arguments[1:], environ, files)
+    action, *rest = arguments
+    resolved = resolve(skill, action, rest, environ, files)
     if not isinstance(resolved, Runnable):
         return None
     return WORD_JOIN.join(quoted(anchored(word, resolved.workspace)) for word in resolved.command)

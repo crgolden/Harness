@@ -4,6 +4,7 @@ import sys
 from harness.adapters import console_io
 from harness.entries import live_adapters
 from harness.hooks import stop_check
+from harness.shared import python_args
 from harness.shared.adapter_set import Adapters
 
 
@@ -18,7 +19,7 @@ def process_entry(adapters: Adapters) -> stop_check.StopEntry:
 
 
 def main() -> int:
-    code, out, err = stop_check.run(sys.argv[1:], process_entry(live_adapters.live()))
+    code, out, err = stop_check.run(sys.argv[python_args.ARGUMENTS_START :], process_entry(live_adapters.live()))
     if out is not None:
         console_io.write_out(out)
     if err is not None:
@@ -26,6 +27,6 @@ def main() -> int:
     return code
 
 
-if __name__ == "__main__":
+if __name__ == python_args.SCRIPT_RUN_NAME:
     console_io.use_utf8_output()
     sys.exit(main())

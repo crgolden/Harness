@@ -10,6 +10,10 @@ from harness.ports import FileChecks, FolderListing, RealPaths, ReplacedFiles, R
 from harness.shared import allowed_paths, exit_codes, plain_words, run_output, text_lines, workspace_names
 from harness.skills.repos_audit.findings_ledger import FindingFiles
 
+ALL_BUT_LAST = -1
+WORD_START = r"(?<![\w-])(?:"
+WORD_END = r")(?![\w-])"
+
 GIT_NEVER_STARTED = -1
 NUL = "\0"
 NUL_BYTE = b"\0"
@@ -97,7 +101,7 @@ def tracked_files(audit: Audit, path: str) -> list[str]:
 def vendored(rel: str) -> bool:
     parts = rel.split(SLASH)
     return (
-        any(part in VENDORED_PARTS for part in parts[:-1])
+        any(part in VENDORED_PARTS for part in parts[:ALL_BUT_LAST])
         or rel.startswith(VENDORED_PREFIXES)
         or any((SLASH + prefix) in (SLASH + rel) for prefix in VENDORED_PREFIXES)
     )
@@ -142,11 +146,7 @@ def repo_dir(run: str, repo: str, files: RepoFiles) -> str:
 
 def word_pattern(words: Collection[str]) -> re.Pattern[str] | None:
     return (
-        re.compile(
-            r"(?<![\w-])(?:"
-            + "|".join(re.escape(word) for word in sorted(words, key=len, reverse=True))
-            + r")(?![\w-])"
-        )
+        re.compile(WORD_START + "|".join(re.escape(word) for word in sorted(words, key=len, reverse=True)) + WORD_END)
         if words
         else None
     )

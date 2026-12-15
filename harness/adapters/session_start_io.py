@@ -8,7 +8,15 @@ from ctypes import wintypes
 from harness.adapters import file_io
 from harness.hooks import hook_timings, session_start
 from harness.hooks.session_start import GitRun, SkillAction, SkillEntry, SkillSource
-from harness.shared import claude_code_protocol, claude_temp, harness_root, messages, session_home, text_lines
+from harness.shared import (
+    claude_code_protocol,
+    claude_temp,
+    harness_root,
+    messages,
+    python_args,
+    session_home,
+    text_lines,
+)
 from harness.shared.adapter_set import Adapters
 
 RULES_CARD = os.path.normpath(os.path.join(harness_root.ROOT, session_start.RULES_CARD_LABEL))
@@ -31,11 +39,32 @@ TOKEN_USER = 1
 HWND_BROADCAST = 0xFFFF
 WM_SETTINGCHANGE = 0x001A
 SMTO_ABORTIFHUNG = 0x2
+UTF8_WITH_BOM = "utf-8-sig"
+REGISTRY_RESERVED = 0
+NO_WPARAM = 0
+SETTING_BROADCAST_TIMEOUT_MS = 5000
+INSTALLATION_TYPE_VALUE = "InstallationType"
+CURRENT_BUILD_VALUE = "CurrentBuild"
+ADVAPI_LIBRARY = "advapi32"
+KERNEL_LIBRARY = "kernel32"
+CALL_FAILED = "{call} failed"
+CALL_FAILED_FOR_PATH = "{call} failed for {path}"
+NO_BUFFER_LENGTH = 0
+GIT_PROMPT_VARIABLE = "GIT_TERMINAL_PROMPT"
+PROMPT_OFF = "0"
+GIT = "git"
+CHECKOUT_OPTION = "-C"
+REPLACING_DECODING = "replace"
+GH_CREDENTIAL_HELPER = ("-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential")
+WORD_JOIN = " "
+HASH_OBJECT = "hash-object"
+END_OF_OPTIONS = "--"
+SKILLS_FOLDER = "skills"
 
 
 def read_text(path: str) -> str | None:
     try:
-        with open(path, encoding="utf-8-sig") as handle:
+        with open(path, encoding=UTF8_WITH_BOM) as handle:
             return handle.read()
     except OSError:
         return None
@@ -55,9 +84,9 @@ def user_variable(name: str) -> str | None:
 def set_user_variable(name: str, value: str | None) -> None:
     import winreg
 
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, USER_ENVIRONMENT_KEY, 0, winreg.KEY_SET_VALUE) as key:
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, USER_ENVIRONMENT_KEY, REGISTRY_RESERVED, winreg.KEY_SET_VALUE) as key:
         if value is not None:
-            winreg.SetValueEx(key, name, 0, winreg.REG_SZ, value)
+            winreg.SetValueEx(key, name, REGISTRY_RESERVED, winreg.REG_SZ, value)
         else:
             try:
                 winreg.DeleteValue(key, name)
@@ -65,7 +94,13 @@ def set_user_variable(name: str, value: str | None) -> None:
                 return
     result = wintypes.DWORD()
     ctypes.windll.user32.SendMessageTimeoutW(
-        HWND_BROADCAST, WM_SETTINGCHANGE, 0, USER_ENVIRONMENT_KEY, SMTO_ABORTIFHUNG, 5000, ctypes.byref(result)
+        HWND_BROADCAST,
+        WM_SETTINGCHANGE,
+        NO_WPARAM,
+        USER_ENVIRONMENT_KEY,
+        SMTO_ABORTIFHUNG,
+        SETTING_BROADCAST_TIMEOUT_MS,
+        ctypes.byref(result),
     )
 
 
@@ -73,8 +108,8 @@ def windows_version() -> tuple[str, str]:
     import winreg
 
     with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, WINDOWS_VERSION_KEY) as key:
-        installation, _ = winreg.QueryValueEx(key, "InstallationType")
-        build, _ = winreg.QueryValueEx(key, "CurrentBuild")
+        installation, _ = winreg.QueryValueEx(key, INSTALLATION_TYPE_VALUE)
+        build, _ = winreg.QueryValueEx(key, CURRENT_BUILD_VALUE)
     return str(installation), str(build)
 
 
@@ -141,7 +176,7 @@ def legacy_skill_names(root: str) -> list[str] | None:
 
 
 def _advapi() -> ctypes.WinDLL:
-    advapi = ctypes.WinDLL("advapi32", use_last_error=True)
+    advapi = ctypes.WinDLL(ADVAPI_LIBRARY, use_last_error=True)
     advapi.GetNamedSecurityInfoW.restype = wintypes.DWORD
     advapi.SetNamedSecurityInfoW.restype = wintypes.DWORD
     advapi.OpenProcessToken.argtypes = (wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE))
@@ -150,26 +185,26 @@ def _advapi() -> ctypes.WinDLL:
 
 
 def _raise_last(call: str) -> None:
-    raise OSError(ctypes.get_last_error(), f"{call} failed")
+    raise OSError(ctypes.get_last_error(), CALL_FAILED.format(call=call))
 
 
 def user_sid() -> str:
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel = ctypes.WinDLL(KERNEL_LIBRARY, use_last_error=True)
     kernel.GetCurrentProcess.restype = wintypes.HANDLE
     advapi = _advapi()
     token = wintypes.HANDLE()
     if not advapi.OpenProcessToken(kernel.GetCurrentProcess(), TOKEN_QUERY, ctypes.byref(token)):
-        _raise_last("OpenProcessToken")
+        _raise_last(advapi.OpenProcessToken.__name__)
     try:
         size = wintypes.DWORD()
-        advapi.GetTokenInformation(token, TOKEN_USER, None, 0, ctypes.byref(size))
+        advapi.GetTokenInformation(token, TOKEN_USER, None, NO_BUFFER_LENGTH, ctypes.byref(size))
         buffer = ctypes.create_string_buffer(size.value)
         if not advapi.GetTokenInformation(token, TOKEN_USER, buffer, size, ctypes.byref(size)):
-            _raise_last("GetTokenInformation")
-        sid = ctypes.cast(buffer, ctypes.POINTER(ctypes.c_void_p))[0]
+            _raise_last(advapi.GetTokenInformation.__name__)
+        sid = ctypes.cast(buffer, ctypes.POINTER(ctypes.c_void_p)).contents.value
         text = wintypes.LPWSTR()
         if not advapi.ConvertSidToStringSidW(ctypes.c_void_p(sid), ctypes.byref(text)):
-            _raise_last("ConvertSidToStringSidW")
+            _raise_last(advapi.ConvertSidToStringSidW.__name__)
         value = str(text.value)
         kernel.LocalFree(text)
         return value
@@ -178,12 +213,13 @@ def user_sid() -> str:
 
 
 def _descriptor_text(descriptor: ctypes.c_void_p) -> str:
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel = ctypes.WinDLL(KERNEL_LIBRARY, use_last_error=True)
     text = wintypes.LPWSTR()
-    if not _advapi().ConvertSecurityDescriptorToStringSecurityDescriptorW(
+    advapi = _advapi()
+    if not advapi.ConvertSecurityDescriptorToStringSecurityDescriptorW(
         descriptor, SDDL_REVISION_1, DACL_SECURITY_INFORMATION, ctypes.byref(text), None
     ):
-        _raise_last("ConvertSecurityDescriptorToStringSecurityDescriptorW")
+        _raise_last(advapi.ConvertSecurityDescriptorToStringSecurityDescriptorW.__name__)
     value = str(text.value)
     kernel.LocalFree(text)
     return value
@@ -191,15 +227,16 @@ def _descriptor_text(descriptor: ctypes.c_void_p) -> str:
 
 def _descriptor(sddl: str) -> ctypes.c_void_p:
     descriptor = ctypes.c_void_p()
-    if not _advapi().ConvertStringSecurityDescriptorToSecurityDescriptorW(
+    advapi = _advapi()
+    if not advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW(
         sddl, SDDL_REVISION_1, ctypes.byref(descriptor), None
     ):
-        _raise_last("ConvertStringSecurityDescriptorToSecurityDescriptorW")
+        _raise_last(advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW.__name__)
     return descriptor
 
 
 def rendered_dacl(sddl: str) -> str:
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel = ctypes.WinDLL(KERNEL_LIBRARY, use_last_error=True)
     descriptor = _descriptor(sddl)
     try:
         return _descriptor_text(descriptor)
@@ -208,14 +245,15 @@ def rendered_dacl(sddl: str) -> str:
 
 
 def dacl_of(path: str) -> str:
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel = ctypes.WinDLL(KERNEL_LIBRARY, use_last_error=True)
     descriptor = ctypes.c_void_p()
     dacl = ctypes.c_void_p()
-    status = _advapi().GetNamedSecurityInfoW(
+    advapi = _advapi()
+    status = advapi.GetNamedSecurityInfoW(
         path, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, None, None, ctypes.byref(dacl), None, ctypes.byref(descriptor)
     )
     if status:
-        raise OSError(status, f"GetNamedSecurityInfoW failed for {path}")
+        raise OSError(status, CALL_FAILED_FOR_PATH.format(call=advapi.GetNamedSecurityInfoW.__name__, path=path))
     try:
         return _descriptor_text(descriptor)
     finally:
@@ -223,7 +261,7 @@ def dacl_of(path: str) -> str:
 
 
 def set_protected_dacl(path: str, sddl: str) -> None:
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel = ctypes.WinDLL(KERNEL_LIBRARY, use_last_error=True)
     advapi = _advapi()
     descriptor = _descriptor(sddl)
     try:
@@ -233,7 +271,7 @@ def set_protected_dacl(path: str, sddl: str) -> None:
         if not advapi.GetSecurityDescriptorDacl(
             descriptor, ctypes.byref(present), ctypes.byref(dacl), ctypes.byref(defaulted)
         ):
-            _raise_last("GetSecurityDescriptorDacl")
+            _raise_last(advapi.GetSecurityDescriptorDacl.__name__)
         status = advapi.SetNamedSecurityInfoW(
             path,
             SE_FILE_OBJECT,
@@ -244,7 +282,7 @@ def set_protected_dacl(path: str, sddl: str) -> None:
             None,
         )
         if status:
-            raise OSError(status, f"SetNamedSecurityInfoW failed for {path}")
+            raise OSError(status, CALL_FAILED_FOR_PATH.format(call=advapi.SetNamedSecurityInfoW.__name__, path=path))
     finally:
         kernel.LocalFree(descriptor)
 
@@ -263,18 +301,18 @@ def protect_temp_root(path: str) -> str:
 class CheckoutGit:
     def __init__(self, checkout: str) -> None:
         self.checkout = checkout
-        self.environ = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+        self.environ = {**os.environ, GIT_PROMPT_VARIABLE: PROMPT_OFF}
         token = os.environ.get(TOKEN_VARIABLE)
         if token:
             self.environ[GH_TOKEN] = token
 
     def _git(self, arguments: tuple[str, ...], merge_errors: bool) -> GitRun:
         done = subprocess.run(
-            ["git", "-C", self.checkout, *arguments],
+            [GIT, CHECKOUT_OPTION, self.checkout, *arguments],
             capture_output=True,
             text=True,
-            encoding="utf-8",
-            errors="replace",
+            encoding=text_lines.UTF8,
+            errors=REPLACING_DECODING,
             env=self.environ,
             stdin=subprocess.DEVNULL,
         )
@@ -286,18 +324,17 @@ class CheckoutGit:
         return self._git(arguments, merge_errors=False)
 
     def remote(self, *arguments: str) -> GitRun:
-        helper = ("-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential")
-        done = self._git(helper + arguments, merge_errors=True)
-        return GitRun(done.code, " ".join(done.output.split()))
+        done = self._git(GH_CREDENTIAL_HELPER + arguments, merge_errors=True)
+        return GitRun(done.code, WORD_JOIN.join(done.output.split()))
 
     def file_blob(self, path: str) -> str:
-        return self.run("hash-object", "--", path).output.strip()
+        return self.run(HASH_OBJECT, END_OF_OPTIONS, path).output.strip()
 
     def file_exists(self, path: str) -> bool:
         return os.path.isfile(os.path.join(self.checkout, path))
 
     def empty_skill_folders(self) -> list[str]:
-        root = os.path.join(self.checkout, "skills")
+        root = os.path.join(self.checkout, SKILLS_FOLDER)
         try:
             folders = [entry.path for entry in os.scandir(root) if entry.is_dir(follow_symlinks=False)]
         except OSError:
@@ -383,5 +420,5 @@ def main() -> None:
     sys.stdout.write(text)
 
 
-if __name__ == "__main__":
+if __name__ == python_args.SCRIPT_RUN_NAME:
     main()

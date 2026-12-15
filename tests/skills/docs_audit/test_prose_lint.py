@@ -1,11 +1,12 @@
 import os
 from argparse import Namespace
 
-from harness.shared import exit_codes, text_lines, workspace_names, workspace_repos
+from harness.shared import exit_codes, session_home, text_lines, workspace_names, workspace_repos
 from harness.skills.docs_audit import prose_lint as pl
 from harness.testing import generated
 from tests import picks
 from tests.fakes import FakeFiles
+from tests.fleet import fleet_manifest
 from tests.words import drive
 
 FENCE = "```"
@@ -28,13 +29,13 @@ class Doc:
         self.files = FakeFiles()
         self.workspace = drive_folder()
         self.repo = generated.repo_name()
-        index = f"| `{self.repo}/` | {filler()} |\n"
-        self.files.write_text(os.path.join(self.workspace, workspace_names.AGENTS_MD), index)
+        self.manifest = os.path.join(self.workspace, generated.file_name(session_home.JSON_SUFFIX))
+        self.files.write_text(self.manifest, fleet_manifest(self.repo))
         self.path = os.path.join(self.workspace, generated.file_name(workspace_names.MARKDOWN_SUFFIX))
         self.files.write_text(self.path, text_lines.LINE_END.join(lines))
 
     def run(self, fleet: bool = False, record: str | None = None) -> tuple[int, list[str]]:
-        return pl.run(Namespace(doc=self.path, fleet=fleet, record=record), self.workspace, self.files)
+        return pl.run(Namespace(doc=self.path, fleet=fleet, record=record), self.manifest, self.files)
 
 
 def test_control_a_plain_line_holds_no_definitive_hit() -> None:

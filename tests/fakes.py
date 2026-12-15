@@ -53,6 +53,7 @@ class FakeFiles:
         self.folders: set[str] = set()
         self.links: dict[str, bytes] = {}
         self.held: set[str] = set()
+        self.exclusive_paths: list[str] = []
         self.long_names: dict[str, str] = {}
         self.stamps: dict[str, float] = {}
         self.zips: dict[str, list[tuple[str, bytes]]] = {}
@@ -280,6 +281,14 @@ class FakeFiles:
     def handle(self, data: bytes) -> BinaryIO:
         return io.BytesIO(data)
 
+    @contextlib.contextmanager
+    def exclusive(self, path: str) -> Iterator[None]:
+        self.exclusive_paths.append(path)
+        try:
+            yield
+        finally:
+            self.exclusive_paths.remove(path)
+
     def write_bytes(self, path: str, data: bytes) -> None:
         self.keep_bytes(path, data)
 
@@ -355,6 +364,17 @@ class FakeFiles:
 class RefusingFolders(FakeFiles):
     def make_dirs(self, path: str) -> None:
         raise NotADirectoryError(path)
+
+
+class RefusedReads(FakeFiles):
+    def __init__(self) -> None:
+        super().__init__()
+        self.refused: set[str] = set()
+
+    def read_bytes(self, path: str) -> bytes:
+        if path in self.refused:
+            raise PermissionError(path)
+        return super().read_bytes(path)
 
 
 class RefusingAppends(FakeFiles):

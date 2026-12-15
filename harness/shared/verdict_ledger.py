@@ -5,7 +5,14 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 from harness.ports import LedgerFiles
-from harness.shared import text_lines
+from harness.shared import plain_words, text_lines
+
+ROUTED_ARGUMENTS = 2
+ADD_VALUES = 2
+FIRST_ROW = 1
+LAST_COLUMN = 1
+NONE_COUNTED = 0
+ONE_ROW = 1
 
 type Latest = dict[str, tuple[str, str, str | None]]
 type Row = tuple[str, str, str]
@@ -67,13 +74,15 @@ def located(where: str | None, refusal: str) -> str:
 
 
 def route(arguments: Sequence[str]) -> Request | None:
-    if len(arguments) < 2:
+    if len(arguments) < ROUTED_ARGUMENTS:
         return None
-    name, folder = arguments[0], arguments[1]
-    if name == ADD and len(arguments) >= 4:
-        return Request(ADD, folder, arguments[2], arguments[3], SPACE.join(arguments[4:]))
+    name, folder, *rest = arguments
+    if name == ADD and len(rest) >= ADD_VALUES:
+        row_id, verdict, *evidence = rest
+        return Request(ADD, folder, row_id, verdict, SPACE.join(evidence))
     if name == BULK and len(arguments) == BULK_COLUMNS:
-        return Request(BULK, folder, source=arguments[2])
+        (source,) = rest
+        return Request(BULK, folder, source=source)
     if name in (STATUS, CHECK):
         return Request(name, folder)
     return None
@@ -112,7 +121,7 @@ class Ledger:
             lines = self.files.read_lines(self.rows_path(folder))
         except OSError as error:
             raise Refused(NO_ROWS_FILE.format(rows_file=self.rows_file, folder=folder)) from error
-        return [line.rstrip(text_lines.LINE_END).split(TAB, 1)[0] for line in lines[1:] if line.strip()]
+        return [plain_words.before(line.rstrip(text_lines.LINE_END), TAB) for line in lines[FIRST_ROW:] if line.strip()]
 
     def history(self, folder: str) -> list[tuple[str, str, str, str, str | None]]:
         path = self.verdicts_path(folder)
@@ -122,8 +131,8 @@ class Ledger:
         for line in self.files.stream_lines(path):
             parts = line.rstrip(text_lines.LINE_END).split(TAB)
             if len(parts) >= VERDICT_COLUMNS:
-                extra = parts[4] or None if len(parts) >= EXTRA_COLUMNS else None
-                rows.append((parts[0], parts[1], parts[2], parts[3], extra))
+                stamp, row_id, verdict, evidence, *more = parts
+                rows.append((stamp, row_id, verdict, evidence, next(iter(more), None) or None))
         return rows
 
     def latest(self, folder: str) -> Latest:
@@ -155,7 +164,8 @@ class Ledger:
     def add(self, folder: str, row_id: str, verdict: str, evidence: str) -> list[str]:
         row = self.validated(set(self.ids(folder)), row_id, verdict, evidence)
         self.append(folder, [row])
-        return [ADDED.format(row_id=row[0], verdict=row[1])]
+        added_id, added_verdict, _ = row
+        return [ADDED.format(row_id=added_id, verdict=added_verdict)]
 
     def bulk(self, folder: str, path: str) -> list[str]:
         ids = set(self.ids(folder))
@@ -163,11 +173,12 @@ class Ledger:
         for number, line in enumerate(self.files.read_lines(path), text_lines.FIRST_LINE):
             if not line.strip() or line.startswith(COMMENT):
                 continue
-            parts = line.rstrip(text_lines.LINE_END).split(TAB, BULK_COLUMNS - 1)
+            parts = line.rstrip(text_lines.LINE_END).split(TAB, BULK_COLUMNS - LAST_COLUMN)
             if len(parts) != BULK_COLUMNS:
                 raise Refused(BULK_ROW.format(path=path, number=number))
             where = BULK_WHERE.format(path=path, number=number)
-            rows.append(self.validated(ids, parts[0].strip(), parts[1], parts[2].strip(), where))
+            row_id, verdict, evidence = parts
+            rows.append(self.validated(ids, row_id.strip(), verdict, evidence.strip(), where))
         if not rows:
             raise Refused(EMPTY_BULK.format(path=path))
         self.append(folder, rows)
@@ -178,8 +189,8 @@ class Ledger:
         verdicts = self.latest(folder)
         counts: dict[str, int] = {}
         for row_id in ids:
-            key = verdicts[row_id][0] if row_id in verdicts else OPEN
-            counts[key] = counts.get(key, 0) + 1
+            key, _, _ = verdicts.get(row_id, (OPEN, None, None))
+            counts[key] = counts.get(key, NONE_COUNTED) + ONE_ROW
         summary = COUNT_SEPARATOR.join(COUNT.format(key=key, value=value) for key, value in sorted(counts.items()))
         lines = [summary or NO_ROWS.format(noun=self.noun), *(self.notes(self, folder) if self.notes else [])]
         open_ids = [row_id for row_id in ids if row_id not in verdicts]
@@ -209,5 +220,6 @@ class Ledger:
         if request.command == BULK and request.source is not None:
             return self.bulk(request.folder, request.source)
         if request.command == STATUS:
-            return self.status(request.folder)[1]
+            _, lines = self.status(request.folder)
+            return lines
         return self.check(request.folder)

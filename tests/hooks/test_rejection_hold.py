@@ -1,3 +1,4 @@
+import json
 from functools import reduce
 from typing import Any
 
@@ -184,6 +185,31 @@ def test_must_name_the_reason_when_it_blocks() -> None:
 def test_must_skip_a_line_that_is_no_json_record() -> None:
     state = rejection_hold.initial()
     assert rejection_hold.fold_line(state, word().encode(), generated.number()) is state
+
+
+def raw(record: dict[str, Any]) -> bytes:
+    return json.dumps(record).encode()
+
+
+def test_must_restart_a_cold_hold_at_a_line_the_operator_wrote() -> None:
+    assert [rejection_hold.restarts(raw(typed(word()))), rejection_hold.restarts(raw(goal_set()))] == [True, True]
+
+
+def test_control_a_goal_reprompt_or_a_line_that_is_no_record_restarts_nothing() -> None:
+    assert [rejection_hold.restarts(raw(goal_reprompt())), rejection_hold.restarts(word().encode())] == [False, False]
+
+
+def test_must_refuse_the_same_calls_folding_from_the_newest_operator_line_as_from_the_first() -> None:
+    first, second = Call(), Call()
+    earlier = [typed(word()), called(first), rejected(first)]
+    turn = [typed(word()), called(second), rejected(second), goal_reprompt()]
+    whole = reduce(rejection_hold.fold_record, [*earlier, *turn], rejection_hold.initial())
+    tail = reduce(rejection_hold.fold_record, turn, rejection_hold.initial())
+    assert (
+        whole[rejection_hold.REFUSED]
+        == tail[rejection_hold.REFUSED]
+        == [rejection_hold.signature(second.name, second.input)]
+    )
 
 
 def test_must_keep_only_the_newest_open_calls() -> None:

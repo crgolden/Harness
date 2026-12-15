@@ -4,8 +4,10 @@ import os
 from collections.abc import Collection
 from typing import Any
 
-from harness.shared import exit_codes, run_manifest, run_output, session_home, verdict_ledger
+from harness.shared import argparse_words, exit_codes, run_manifest, run_output, session_home, verdict_ledger
 from harness.skills.repos_audit import common, findings_ledger, sync_repos
+
+NO_FILES = 0
 
 Refused = run_manifest.Refused
 
@@ -155,7 +157,7 @@ def repo_row(audit: common.Audit, name: str, path: str) -> dict[str, Any]:
     try:
         size = len(common.tracked_files(audit, path))
     except RuntimeError as error:
-        mode, why, size = common.EXCLUDED, cut(str(error)), 0
+        mode, why, size = common.EXCLUDED, cut(str(error)), NO_FILES
     return {
         common.NAME_KEY: name,
         common.PATH_KEY: path,
@@ -222,7 +224,7 @@ def parser() -> argparse.ArgumentParser:
     found.add_argument(RUN)
     found.add_argument(RUN_ID)
     found.add_argument(WORKSPACE)
-    found.add_argument(REPO, action="append", default=[])
+    found.add_argument(REPO, action=argparse_words.APPEND, default=[])
     return found
 
 

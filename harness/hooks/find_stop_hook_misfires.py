@@ -10,6 +10,8 @@ from typing import Any, NoReturn, Protocol
 from harness.ports import ErrorRecorder, RealPaths
 from harness.shared import allowed_paths, claude_code_protocol, claude_temp, json_fields, text_lines
 
+ONE_TRANSCRIPT = 1
+
 INVOKE_STOP_GATE_PY = "stop_check.py"
 GATE_MODULE = "stop_gate"
 WORK_PREFIX = "misfire-"
@@ -73,7 +75,7 @@ ALL_CLEAR = "  nothing to report -- every block still blocks, on the bytes the g
 class MisfireFiles(RealPaths, Protocol):
     def exists(self, path: str) -> bool: ...
 
-    def stream_lines(self, path: str, errors: str = "strict") -> Iterator[str]: ...
+    def stream_lines(self, path: str, errors: str = text_lines.STRICT) -> Iterator[str]: ...
 
     def size(self, path: str) -> int: ...
 
@@ -118,16 +120,17 @@ def read_rows(path: str, files: MisfireFiles) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     if not files.exists(path):
         return rows
-    for line in files.stream_lines(path, errors="replace"):
+    for line in files.stream_lines(path, errors=text_lines.REPLACE):
         parts = line.rstrip(text_lines.LINE_END).split(TAB)
         if len(parts) < MIN_FIELDS:
             continue
         fields: dict[str, str] = {}
         for field in parts[FIELD_START:]:
             if EQUALS in field:
-                key, value = field.split(EQUALS, 1)
+                key, _, value = field.partition(EQUALS)
                 fields[key] = value
-        rows.append({STAMP: parts[0], SESSION: parts[1], SIGNAL: parts[2], FIELDS: fields})
+        stamp, session, signal, *_ = parts
+        rows.append({STAMP: stamp, SESSION: session, SIGNAL: signal, FIELDS: fields})
     return rows
 
 
@@ -140,13 +143,13 @@ def newest_assistant_text_before(
     path: str, limit: int, files: MisfireFiles, record: ErrorRecorder
 ) -> dict[str, Any] | None:
     best = None
-    pos = 0
-    for raw in byte_lines(files.read_byte_range(path, 0, limit)):
+    pos = text_lines.FILE_START
+    for raw in byte_lines(files.read_byte_range(path, text_lines.FILE_START, limit)):
         pos += len(raw)
         if pos > limit:
             break
         try:
-            parsed = json.loads(raw.decode("utf-8", "replace"))
+            parsed = json.loads(raw.decode(text_lines.UTF8, text_lines.REPLACE))
         except ValueError as error:
             record(error)
             continue
@@ -196,7 +199,7 @@ class Replay:
 
 
 def replay(run: Replay, name: str, path: str, size: int) -> tuple[str, str | None]:
-    begin = max(0, size - TAIL)
+    begin = max(text_lines.FILE_START, size - TAIL)
     cut = os.path.join(run.work, os.path.basename(name))
     run.files.write_bytes(cut, run.files.read_byte_range(path, begin, size))
     state = os.path.join(run.work, STATE_FOLDER)
@@ -253,9 +256,9 @@ def replay_blocks(
     for row in blocks:
         source = replay_source(row, projects, run.files)
         if source is None:
-            skipped += 1
+            skipped += ONE_TRANSCRIPT
             continue
-        checked += 1
+        checked += ONE_TRANSCRIPT
         path, size = source
         signal, output = replay(run, row[FIELDS][FILE_FIELD], path, size)
         judged = row[FIELDS].get(AHEAD_FIELD)
@@ -263,9 +266,9 @@ def replay_blocks(
         latched_head = one_line(latched[claude_code_protocol.TEXT]) if latched else None
         drift = bool(judged and latched_head and not latched_head.startswith(judged[:JUDGED_PREFIX]))
         if not output:
-            misfires += 1
+            misfires += ONE_TRANSCRIPT
         if drift:
-            drifted += 1
+            drifted += ONE_TRANSCRIPT
         if not output or drift:
             found.append(misfire_lines(row, signal, output, judged, latched_head, drift, size))
     return (checked, skipped, misfires, drifted), found

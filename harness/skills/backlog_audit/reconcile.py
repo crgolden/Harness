@@ -6,7 +6,15 @@ from collections.abc import Iterator
 from typing import Protocol
 
 from harness.ports import ListedTextFiles, PathChecks
-from harness.shared import exit_codes, text_lines
+from harness.shared import exit_codes, plain_words, text_lines
+
+VERB_GROUP = 1
+NEXT_COMMIT = 1
+TITLE_GROUP = 2
+NONE_UNMATCHED = 0
+ONE_CLAIM = 1
+MIN_OVERLAP_HELP = "shared content words required to pair two inverse commits"
+CLAIM_OVERLAP_HELP = "shared words required to call a completion claim matched"
 
 type Row = dict[str, str]
 type ReversalPair = tuple[str, Row, Row, list[str]]
@@ -272,7 +280,7 @@ def words(text: str) -> set[str]:
 
 def lead_verb(subject: str) -> str | None:
     match = LEAD_VERB.match(subject)
-    return match.group(1).lower() if match else None
+    return match.group(VERB_GROUP).lower() if match else None
 
 
 def inverse_verbs(first: str | None, second: str | None) -> bool:
@@ -287,8 +295,9 @@ def inverse_verbs(first: str | None, second: str | None) -> bool:
 def tsv_rows(lines: list[str]) -> list[Row]:
     if not lines:
         return []
-    header = lines[0].rstrip(text_lines.LINE_END).split(TAB)
-    rows = [line.rstrip(text_lines.LINE_END).split(TAB) for line in lines[1:]]
+    first, *rest = lines
+    header = first.rstrip(text_lines.LINE_END).split(TAB)
+    rows = [line.rstrip(text_lines.LINE_END).split(TAB) for line in rest]
     return [dict(zip(header, parts, strict=True)) for parts in rows if len(parts) == len(header)]
 
 
@@ -319,7 +328,7 @@ def find_reversals(commits: list[Row], min_overlap: int) -> list[ReversalPair]:
         by_repo[commit[REPO]].append(commit)
     for repo, repo_commits in by_repo.items():
         for index, first in enumerate(repo_commits):
-            for second in repo_commits[index + 1 :]:
+            for second in repo_commits[index + NEXT_COMMIT :]:
                 shared = reversal_overlap(first[SUBJECT], second[SUBJECT])
                 if shared is not None and len(shared) >= min_overlap:
                     pairs.append((repo, first, second, sorted(shared)))
@@ -327,7 +336,7 @@ def find_reversals(commits: list[Row], min_overlap: int) -> list[ReversalPair]:
 
 
 def branch_verdict(name: str, probed: list[Row], dumps: dict[str, str]) -> tuple[bool, str]:
-    base = name.replace(BACKSLASH, SLASH).rstrip(SLASH).split(SLASH)[-1]
+    base = plain_words.after_last(name.replace(BACKSLASH, SLASH).rstrip(SLASH), SLASH)
     probe = [row for row in probed if row.get(BRANCH) == name]
     if any(row[STATE] == PRESENT_STATE for row in probe):
         return False, PROBED_PRESENT.format(name=name)
@@ -381,7 +390,7 @@ def completion_lines(lines: list[str]) -> Iterator[tuple[int, str, str]]:
     for number, line in enumerate(lines, text_lines.FIRST_LINE):
         heading = HEADING.match(line)
         if heading:
-            title = heading.group(2)
+            title = heading.group(TITLE_GROUP)
             section = title.strip() if title else UNTITLED
         elif COMPLETION.search(line):
             yield number, line, section
@@ -389,11 +398,11 @@ def completion_lines(lines: list[str]) -> Iterator[tuple[int, str, str]]:
 
 def unmatched_paragraphs(lines: list[str], corpus_words: set[str], claim_overlap: int) -> list[str]:
     claims: list[str] = []
-    unmatched = 0
+    unmatched = NONE_UNMATCHED
     for number, line, section in completion_lines(lines):
         overlap = words(line) & corpus_words
         if len(overlap) < claim_overlap:
-            unmatched += 1
+            unmatched += ONE_CLAIM
             claims += [
                 UNMATCHED_CLAIM.format(line=number, section=section[:SHOWN_SECTION], text=line.strip()[:SHOWN_CLAIM]),
                 UNMATCHED_OVERLAP.format(count=len(overlap)),
@@ -411,13 +420,13 @@ def parser() -> argparse.ArgumentParser:
         MIN_OVERLAP_OPTION,
         type=int,
         default=MIN_OVERLAP,
-        help="shared content words required to pair two inverse commits",
+        help=MIN_OVERLAP_HELP,
     )
     found.add_argument(
         CLAIM_OVERLAP_OPTION,
         type=int,
         default=CLAIM_OVERLAP,
-        help="shared words required to call a completion claim matched",
+        help=CLAIM_OVERLAP_HELP,
     )
     return found
 
@@ -440,7 +449,7 @@ def run(options: argparse.Namespace, files: DumpFiles) -> tuple[int, list[str]]:
         *unmatched_paragraphs(text.split(text_lines.LINE_END), corpus, options.claim_overlap),
         THRESHOLDS.format(pairs=options.min_overlap, claims=options.claim_overlap),
     ]
-    code = 1 if failed else 0
+    code = exit_codes.FAILED if failed else exit_codes.SUCCEEDED
     if options.out:
         files.write_text(options.out, text_lines.printed(report))
         return code, [*report, WROTE.format(path=options.out)]

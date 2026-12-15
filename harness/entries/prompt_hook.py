@@ -3,6 +3,7 @@ import sys
 from harness.adapters import console_io
 from harness.entries import live_adapters
 from harness.hooks import prompt_check
+from harness.shared import python_args
 
 
 def main() -> None:
@@ -13,5 +14,5 @@ def main() -> None:
         console_io.write_out(output)
 
 
-if __name__ == "__main__":
+if __name__ == python_args.SCRIPT_RUN_NAME:
     main()

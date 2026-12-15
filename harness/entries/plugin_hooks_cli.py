@@ -1,10 +1,11 @@
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+FIRST_SEARCH_PATH = 0
+sys.path.insert(FIRST_SEARCH_PATH, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from harness.adapters import console_io, file_io
-from harness.shared import exit_codes, harness_root, plugin_hooks, text_lines
+from harness.shared import exit_codes, harness_root, plugin_hooks, python_args, text_lines
 
 WRITE = "--write"
 CHECK = "--check"
@@ -21,10 +22,10 @@ def main(arguments: list[str]) -> int:
         found = plugin_hooks.problems(harness_root.ROOT, path, harness_root.PLUGIN_MANIFEST, file_io)
         lines = found or [plugin_hooks.CURRENT.format(path=path)]
         console_io.write_out(text_lines.LINE_END.join(lines) + text_lines.LINE_END)
-        return 1 if found else 0
+        return exit_codes.FAILED if found else exit_codes.SUCCEEDED
     console_io.write_error(USAGE)
     return USAGE_EXIT
 
 
-if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+if __name__ == python_args.SCRIPT_RUN_NAME:
+    sys.exit(main(sys.argv[python_args.ARGUMENTS_START :]))

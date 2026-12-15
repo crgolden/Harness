@@ -120,6 +120,9 @@ NOT_PUBLISHED = "not published yet"
 NOT_RENDERED = "not rendered: run render <session id>"
 NOT_AN_ARTIFACT = "not a claude.ai artifact url: {url}"
 URL_KEPT = "this session's page is already {url}; a session keeps one page, so the URL is never replaced"
+SUCCEEDED_EXIT = 0
+JSON_INDENT = 2
+UNPROVEN_PART = 2
 
 type Record = dict[str, Any]
 
@@ -209,7 +212,7 @@ class CommitRequest:
 
 @dataclass
 class Outcome:
-    code: int = 0
+    code: int = SUCCEEDED_EXIT
     lines: list[str] = field(default_factory=list)
     refusal: str | None = None
 
@@ -224,7 +227,7 @@ def session_id_in(environ: Mapping[str, str]) -> str | None:
 
 
 def session_folder(candidates: Sequence[str], files: LotFiles) -> str:
-    return next((candidate for candidate in candidates if files.is_dir(candidate)), candidates[0])
+    return next((candidate for candidate in candidates if files.is_dir(candidate)), next(iter(candidates)))
 
 
 def gate_covered(names: list[str], fingerprinted: Callable[[str], bool]) -> list[str]:
@@ -277,7 +280,7 @@ def read_state(lot: Lot) -> Record:
 
 
 def write_state(lot: Lot, state: Record) -> None:
-    lot.files.write_text(state_path(lot), json.dumps(state, indent=2))
+    lot.files.write_text(state_path(lot), json.dumps(state, indent=JSON_INDENT))
 
 
 def rendered(lot: Lot, name: str) -> str:
@@ -343,7 +346,7 @@ def card(lot: Lot, request: CommitRequest, path: str, message: str, files: list[
         GATE_STATE: state,
         GATE_COMPLETED: record.get(COMPLETED_AT),
         GATE_TREE: record.get(TREE),
-        GATE_UNPROVEN: rule.unproven(state, record)[2] if record else [],
+        GATE_UNPROVEN: rule.unproven(state, record)[UNPROVEN_PART] if record else [],
         READY: not reasons,
         NOT_READY_REASON: REASON_SEPARATOR.join(reasons) or None,
         WRITTEN_AT: stamp(lot),
@@ -381,11 +384,11 @@ def commit(lot: Lot, request: CommitRequest) -> Outcome:
     key = rule.commit_key(request.repo, path, lot.workspace)
     out = rule.commit_path(lot.session, request.repo, key)
     if same_card(out, entry, lot.files):
-        return Outcome(0, [*lines, UNCHANGED.format(key=key)])
+        return Outcome(SUCCEEDED_EXIT, [*lines, UNCHANGED.format(key=key)])
     lot.files.make_dirs(os.path.dirname(out))
-    lot.files.write_text(out, json.dumps(entry, indent=2))
+    lot.files.write_text(out, json.dumps(entry, indent=JSON_INDENT))
     rule.mark_pending(out, entry[WRITTEN_AT])
-    return Outcome(0, [*lines, COMMIT_LINE.format(path=out), PUBLISH.format(key=key), json.dumps(entry)])
+    return Outcome(SUCCEEDED_EXIT, [*lines, COMMIT_LINE.format(path=out), PUBLISH.format(key=key), json.dumps(entry)])
 
 
 def committed(lot: Lot, repo: str) -> Outcome:
@@ -416,15 +419,15 @@ def committed(lot: Lot, repo: str) -> Outcome:
             lines.append(NO_MESSAGE.format(repo=repo, key=key))
             continue
         landed = dict(entry, **{LANDED_AT: stamp(lot)})
-        lot.files.write_text(rule.landed_path(lot.session, repo, key), json.dumps(landed, indent=2))
+        lot.files.write_text(rule.landed_path(lot.session, repo, key), json.dumps(landed, indent=JSON_INDENT))
         lines += [FOLD.format(key=key), json.dumps(landed)]
-    return refused(text_lines.LINE_END.join(kept), lines) if kept else Outcome(0, lines)
+    return refused(text_lines.LINE_END.join(kept), lines) if kept else Outcome(SUCCEEDED_EXIT, lines)
 
 
 def check(lot: Lot) -> Outcome:
     found = [str(line) for line in lot.rule.problems(lot.workspace, lot.session)]
     if not found:
-        return Outcome(0, [CHECK_OK])
+        return Outcome(SUCCEEDED_EXIT, [CHECK_OK])
     return Outcome(REFUSED_EXIT, [MISSING_LINE.format(problem=line) for line in found])
 
 
@@ -438,7 +441,8 @@ def render(lot: Lot, name: str) -> Outcome:
     state[parking_lot_fields.STATE_PAGE] = out
     write_state(lot, state)
     return Outcome(
-        0, [PAGE_LINE.format(page=out), URL_LINE.format(url=state.get(parking_lot_fields.STATE_URL) or UNPUBLISHED)]
+        SUCCEEDED_EXIT,
+        [PAGE_LINE.format(page=out), URL_LINE.format(url=state.get(parking_lot_fields.STATE_URL) or UNPUBLISHED)],
     )
 
 
@@ -450,13 +454,15 @@ def record_url(lot: Lot, url: str) -> Outcome:
         return refused(URL_KEPT.format(url=state[parking_lot_fields.STATE_URL]))
     state[parking_lot_fields.STATE_URL] = url
     write_state(lot, state)
-    return Outcome(0, [URL_LINE.format(url=url)])
+    return Outcome(SUCCEEDED_EXIT, [URL_LINE.format(url=url)])
 
 
 def show(lot: Lot) -> Outcome:
     state = read_state(lot)
     page = PAGE_LINE.format(page=state.get(parking_lot_fields.STATE_PAGE) or NOT_RENDERED)
-    return Outcome(0, [page, URL_LINE.format(url=state.get(parking_lot_fields.STATE_URL) or NOT_PUBLISHED)])
+    return Outcome(
+        SUCCEEDED_EXIT, [page, URL_LINE.format(url=state.get(parking_lot_fields.STATE_URL) or NOT_PUBLISHED)]
+    )
 
 
 def run(options: argparse.Namespace, lot: Lot) -> Outcome:
@@ -483,35 +489,42 @@ def run(options: argparse.Namespace, lot: Lot) -> Outcome:
 CHECKOUT_OPTION = "--checkout"
 NOT_READY_OPTION = "--not-ready"
 GATE_STARTING_OPTION = "--gate-starting"
+PROGRAM_NAME = "parking_lot.py"
+COMMAND_DEST = "command"
+NAME_ARGUMENT = "name"
+URL_ARGUMENT = "url"
+MESSAGE_FILE_ARGUMENT = "message_file"
+STORE_TRUE = "store_true"
+RENDER_HELP = "render the session's page"
+RECORD_URL_HELP = "record the page's published URL"
+SHOW_HELP = "print the page and its URL"
+COMMIT_HELP = "write the repo's commit card"
+CHECKOUT_HELP = (
+    "the main checkout or a registered worktree of the repo the message covers; by default the checkout this"
+    " session gated, else the one the Stop hook recorded it writing in, else a worktree named for the session,"
+    " else the main checkout"
+)
+NOT_READY_HELP = (
+    "a further reason the operator should not commit this card yet; readiness is otherwise computed: never"
+    " while an item is being edited, a gate runs, or gate-covered files lack a pass on the current tree"
+)
+GATE_STARTING_HELP = "write the card as showing a gate running on the checkout, published before that gate is launched"
+COMMITTED_HELP = "retire the repo's committed cards"
+CHECK_HELP = "fail while a card is owed"
 
 
 def parser() -> argparse.ArgumentParser:
-    command = argparse.ArgumentParser(prog="parking_lot.py")
-    commands = command.add_subparsers(dest="command", required=True)
-    commands.add_parser(RENDER, help="render the session's page").add_argument("name")
-    commands.add_parser(RECORD_URL, help="record the page's published URL").add_argument("url")
-    commands.add_parser(SHOW, help="print the page and its URL")
-    add = commands.add_parser(COMMIT, help="write the repo's commit card")
+    command = argparse.ArgumentParser(prog=PROGRAM_NAME)
+    commands = command.add_subparsers(dest=COMMAND_DEST, required=True)
+    commands.add_parser(RENDER, help=RENDER_HELP).add_argument(NAME_ARGUMENT)
+    commands.add_parser(RECORD_URL, help=RECORD_URL_HELP).add_argument(URL_ARGUMENT)
+    commands.add_parser(SHOW, help=SHOW_HELP)
+    add = commands.add_parser(COMMIT, help=COMMIT_HELP)
     add.add_argument(REPO)
-    add.add_argument("message_file")
-    add.add_argument(
-        CHECKOUT_OPTION,
-        default=None,
-        help="the main checkout or a registered worktree of the repo the message covers; by default the checkout this"
-        " session gated, else the one the Stop hook recorded it writing in, else a worktree named for the session,"
-        " else the main checkout",
-    )
-    add.add_argument(
-        NOT_READY_OPTION,
-        default=None,
-        help="a further reason the operator should not commit this card yet; readiness is otherwise computed: never"
-        " while an item is being edited, a gate runs, or gate-covered files lack a pass on the current tree",
-    )
-    add.add_argument(
-        GATE_STARTING_OPTION,
-        action="store_true",
-        help="write the card as showing a gate running on the checkout, published before that gate is launched",
-    )
-    commands.add_parser(COMMITTED, help="retire the repo's committed cards").add_argument(REPO)
-    commands.add_parser(CHECK, help="fail while a card is owed")
+    add.add_argument(MESSAGE_FILE_ARGUMENT)
+    add.add_argument(CHECKOUT_OPTION, default=None, help=CHECKOUT_HELP)
+    add.add_argument(NOT_READY_OPTION, default=None, help=NOT_READY_HELP)
+    add.add_argument(GATE_STARTING_OPTION, action=STORE_TRUE, help=GATE_STARTING_HELP)
+    commands.add_parser(COMMITTED, help=COMMITTED_HELP).add_argument(REPO)
+    commands.add_parser(CHECK, help=CHECK_HELP)
     return command

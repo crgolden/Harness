@@ -25,6 +25,10 @@ from harness.shared import (
 )
 from harness.shared.adapter_set import Adapters, built
 
+BEST_ROOT = 2
+NEVER_WRITTEN = 0.0
+UNREACHED_START = 1
+
 WORKED_JSON = ".worked.json"
 TREE_ID = "tree_id"
 READ_RECORD = "read_record"
@@ -360,10 +364,14 @@ def session_checkout(
                 record = c.gates.read_record(repo, checkout)
             except OSError, ValueError:
                 continue
+            _, best_record = best
             if (
                 record
                 and record.get(SESSION) == session_id
-                and (best[1] is None or utc_marks.later(c.gates.record_moment(record), c.gates.record_moment(best[1])))
+                and (
+                    best_record is None
+                    or utc_marks.later(c.gates.record_moment(record), c.gates.record_moment(best_record))
+                )
             ):
                 best = (checkout, record)
         return best
@@ -466,11 +474,14 @@ def checkout_of(path: str, workspace: str, *, commits: Commits | Adapters) -> tu
         for repo in names:
             for checkout in c.gates.checkouts(repo, workspace):
                 root = canonical_path(checkout, commits=c) + os.sep
-                if full.startswith(root) and (best is None or len(root) > len(best[2])):
+                if full.startswith(root) and (best is None or len(root) > len(best[BEST_ROOT])):
                     best = (repo, checkout, root)
     except OSError, ValueError, RuntimeError:
         return None
-    return (best[0], best[1]) if best else None
+    if best is None:
+        return None
+    best_repo, best_checkout, _ = best
+    return best_repo, best_checkout
 
 
 def worked_checkouts(session_id: str, state_root: str | None = None, *, commits: Commits) -> Worked:
@@ -536,7 +547,7 @@ def resolve_checkout(
         if match is None:
             raise ValueError(NOT_A_CHECKOUT.format(explicit=explicit, repo=repo))
         return match
-    gated = session_checkout(repo, workspace, session_id, commits=c)[0]
+    gated, _ = session_checkout(repo, workspace, session_id, commits=c)
     if gated:
         return gated
     worked = [
@@ -573,7 +584,7 @@ def message_checkout(
     recorded = (entry or {}).get(CHECKOUT)
     if isinstance(recorded, str) and recorded:
         return recorded
-    gated = session_checkout(repo, workspace, session_id, commits=commits)[0]
+    gated, _ = session_checkout(repo, workspace, session_id, commits=commits)
     return gated or green_checkout or os.path.join(workspace, repo)
 
 
@@ -709,7 +720,7 @@ def ref_sha(git_dir: str, common: str, ref: str, *, commits: Commits) -> str | N
         if text is None:
             packed = read_git_text(os.path.join(common, PACKED_REFS), c.files)
             lines = packed.splitlines() if packed else []
-            return next((line.split()[0] for line in lines if line.endswith(PACKED_REF_SEPARATOR + ref)), None)
+            return next((next(iter(line.split())) for line in lines if line.endswith(PACKED_REF_SEPARATOR + ref)), None)
         if not text.startswith(git_args.SYMREF_PREFIX):
             return text
         ref = text.removeprefix(git_args.SYMREF_PREFIX).strip()
@@ -722,7 +733,7 @@ def head_committed_at(git_dir: str, *, commits: Commits) -> float | None:
     lines = reflog.splitlines() if reflog else []
     if not lines:
         return None
-    head, _, subject = lines[-1].partition(REFLOG_FIELD_SEPARATOR)
+    head, _, subject = next(reversed(lines)).partition(REFLOG_FIELD_SEPARATOR)
     fields = head.split()
     if not subject.startswith(REFLOG_COMMIT) or len(fields) < REFLOG_TIME_FROM_END:
         return None
@@ -738,11 +749,12 @@ def landed_since(checkout: str, written_at: object, *, commits: Commits) -> bool
     written = declaration.parse_at(written_at)
     if dirs is None or written is None:
         return False
-    head = ref_sha(dirs[0], dirs[1], git_args.HEAD, commits=c)
-    moved = head_committed_at(dirs[0], commits=c)
+    git_dir, common_dir = dirs
+    head = ref_sha(git_dir, common_dir, git_args.HEAD, commits=c)
+    moved = head_committed_at(git_dir, commits=c)
     return (
         head is not None
-        and head == ref_sha(dirs[0], dirs[1], git_args.ORIGIN_HEAD_REF, commits=c)
+        and head == ref_sha(git_dir, common_dir, git_args.ORIGIN_HEAD_REF, commits=c)
         and moved is not None
         and moved > written.timestamp()
     )
@@ -864,7 +876,7 @@ def reclaimed_files(
         committed = declaration.parse_at(landed)
         if committed is None:
             continue
-        if (written or {}).get(relative, 0.0) > committed.timestamp():
+        if (written or {}).get(relative, NEVER_WRITTEN) > committed.timestamp():
             reclaimed.add(relative)
         for named, at in approvals:
             approved = declaration.parse_at(at)
@@ -884,7 +896,7 @@ def commit_path(session_id: str, repo: str, key: str | None = None, *, commits: 
 
 def key_repo(key: str, entry: object) -> str:
     repo = entry.get(CARD_REPO) if isinstance(entry, dict) else None
-    return repo if isinstance(repo, str) and REPO_NAME.fullmatch(repo) else key.split(KEY_SEPARATOR, 1)[0]
+    return repo if isinstance(repo, str) and REPO_NAME.fullmatch(repo) else plain_words.before(key, KEY_SEPARATOR)
 
 
 def landed_path(session_id: str, repo: str, key: str | None = None, *, commits: Commits) -> str:
@@ -941,7 +953,8 @@ def other_checkout(repo: str, workspace: str, session_id: str, checkout: str | N
     if not checkout:
         return False
     c = commits
-    default = session_checkout(repo, workspace, session_id, commits=c)[0] or os.path.join(workspace, repo)
+    gated, _ = session_checkout(repo, workspace, session_id, commits=c)
+    default = gated or os.path.join(workspace, repo)
     return not same_path(checkout, default, commits=c)
 
 
@@ -954,7 +967,8 @@ def gate_state(
     state = session_gate_state(repo, workspace, session_id, commits=c)
     if state == UNKNOWN:
         return checkout_gate(repo, workspace, session_id, checkout or os.path.join(workspace, repo), commits=c)
-    return state, session_checkout(repo, workspace, session_id, commits=c)[1]
+    _, record = session_checkout(repo, workspace, session_id, commits=c)
+    return state, record
 
 
 def landing_state(
@@ -976,7 +990,7 @@ def landed_record(
         state, record = checkout_gate(repo, workspace, session_id, checkout, commits=c)
         return state, record, state == GREEN_CURRENT
     state = session_gate_state(repo, workspace, session_id, commits=c)
-    record = session_checkout(repo, workspace, session_id, commits=c)[1]
+    _, record = session_checkout(repo, workspace, session_id, commits=c)
     green = state == GREEN_CURRENT or (
         record is None and bool(green_owned_checkout(repo, workspace, session_id, commits=c))
     )
@@ -986,7 +1000,7 @@ def landed_record(
 def unproven(state: str, record: Record) -> tuple[str, str, list[str]]:
     steps = [step for step in record.get(STEPS) or [] if isinstance(step, dict) and step.get(STEP_NAME)]
     failed = [str(step[STEP_NAME]) for step in steps if step.get(VERDICT) == STEP_FAIL]
-    unreached = [str(step[STEP_NAME]) for step in steps if step.get(VERDICT) in UNPROVEN_VERDICTS[1:]]
+    unreached = [str(step[STEP_NAME]) for step in steps if step.get(VERDICT) in UNPROVEN_VERDICTS[UNREACHED_START:]]
     parts = [
         label + NAME_JOIN.join(names)
         for label, names in ((FAILED_LABEL, failed), (UNREACHED_LABEL, unreached))
@@ -1137,10 +1151,11 @@ def held_message_problems(
     c = scope.commits
     found: list[messages.Text] = []
     covered: set[str] = set()
+    _, _, green_checkout = scope.green
     for key, entry in entries:
         if judged_elsewhere(entry, commits=c):
             continue
-        judged = message_checkout(entry, scope.repo, scope.workspace, scope.session_id, scope.green[2], commits=c)
+        judged = message_checkout(entry, scope.repo, scope.workspace, scope.session_id, green_checkout, commits=c)
         covered.add(canonical_path(judged, commits=c))
         try:
             files = scope.answered_for(judged)

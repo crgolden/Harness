@@ -3,7 +3,7 @@ import sys
 
 from harness.adapters import console_io, file_io, process_io
 from harness.entries import live_paths
-from harness.shared import cli_paths
+from harness.shared import cli_paths, python_args
 from harness.skills.memory_audit import audit_own_edits
 
 REFUSED = "audit_own_edits refused: {refusal}\n"
@@ -26,5 +26,5 @@ def main(arguments: list[str]) -> int:
     return code
 
 
-if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+if __name__ == python_args.SCRIPT_RUN_NAME:
+    sys.exit(main(sys.argv[python_args.ARGUMENTS_START :]))

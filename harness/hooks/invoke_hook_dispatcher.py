@@ -18,6 +18,10 @@ from harness.shared import (
     utc_marks,
 )
 
+VERDICT_PARTS = 2
+DECISION_PART = 0
+NO_BUDGET = 0
+
 ENDED_WITHOUT_A_VERDICT = messages.Message("invoke_hook_dispatcher.ENDED_WITHOUT_A_VERDICT", "ended without a verdict")
 ENDED_WITHOUT_BEING_IMPORTED = messages.Message(
     "invoke_hook_dispatcher.ENDED_WITHOUT_BEING_IMPORTED", "ended without being imported"
@@ -382,6 +386,7 @@ def deferral_gate(module: Any, call: Call) -> Any:
         text_or_none(call.payload.get(claude_code_protocol.TRANSCRIPT_PATH)),
         text_or_none(call.payload.get(claude_code_protocol.SESSION_ID)),
         text_or_none(call.payload.get(claude_code_protocol.TOOL_USE_ID)),
+        text_or_none(call.payload.get(claude_code_protocol.AGENT_ID)),
         adapters=call.adapters,
         fold=call.adapters,
     )
@@ -501,7 +506,7 @@ def applicable(gates: Gates, tool_name: object) -> list[tuple[str, Adapter]]:
 
 
 def is_verdict(outcome: object) -> bool:
-    if not isinstance(outcome, tuple) or len(outcome) != 2 or outcome[0] not in DECISIONS:
+    if not isinstance(outcome, tuple) or len(outcome) != VERDICT_PARTS or outcome[DECISION_PART] not in DECISIONS:
         return False
     decision, reason = outcome
     if reason is None:
@@ -561,7 +566,7 @@ class GateRun:
         else:
             self.results[name] = (None, messages.text(NOT_A_VERDICT, outcome=repr(outcome)[:FAILURE_DETAIL_LIMIT]))
         if is_verdict(outcome):
-            self.timed(clock_name, began, outcome[0])
+            self.timed(clock_name, began, outcome[DECISION_PART])
         else:
             self.timed(clock_name, began, REMINDER if self.valid(outcome) else FAILED)
 
@@ -797,7 +802,7 @@ def budget_in(environ: Mapping[str, str]) -> float:
         value = float(environ.get(env_names.HARNESS_HOOK_BUDGET_MILLISECONDS, HOOK_BUDGET_MILLISECONDS))
     except ValueError:
         return HOOK_BUDGET_MILLISECONDS
-    return value if value > 0 else HOOK_BUDGET_MILLISECONDS
+    return value if value > NO_BUDGET else HOOK_BUDGET_MILLISECONDS
 
 
 def with_budget(payload: Payload, output: dict[str, Any] | None, dispatch: Dispatch) -> dict[str, Any] | None:
@@ -840,7 +845,7 @@ def record_artifact_calls(payload: Payload, dispatch: Dispatch) -> None:
 
 def parse_payload(raw: bytes) -> Payload | None:
     try:
-        payload = json.loads(raw.decode("utf-8", errors="replace"))
+        payload = json.loads(raw.decode(text_lines.UTF8, errors=text_lines.REPLACE))
     except ValueError:
         return None
     return payload if isinstance(payload, dict) else None

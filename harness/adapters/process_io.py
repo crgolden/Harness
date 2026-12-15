@@ -7,6 +7,10 @@ from dataclasses import dataclass
 
 from harness.shared import git_args, text_lines
 
+KERNEL32 = "kernel32"
+PROCESS_TIME_FIELDS = 4
+DWORD_BITS = 32
+
 NO_FSMONITOR = "core.fsmonitor=false"
 GIT_TERMINAL_PROMPT = "GIT_TERMINAL_PROMPT"
 PROMPT_OFF = "0"
@@ -45,7 +49,7 @@ def run(
             capture_output=True,
             text=True,
             encoding=text_lines.UTF8,
-            errors="replace",
+            errors=text_lines.REPLACE,
             creationflags=CREATE_NO_WINDOW,
             timeout=timeout,
             check=False,
@@ -76,20 +80,20 @@ def process_status(pid: int) -> ProcessStatus:
     import ctypes
     from ctypes import wintypes
 
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32 = ctypes.WinDLL(KERNEL32, use_last_error=True)
     kernel32.OpenProcess.restype = wintypes.HANDLE
     handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
     if not handle:
         return ProcessStatus(False, ctypes.get_last_error() == ERROR_ACCESS_DENIED, None, False)
     try:
-        created, exited, kernel, user = (wintypes.FILETIME() for _ in range(4))
+        created, exited, kernel, user = (wintypes.FILETIME() for _ in range(PROCESS_TIME_FIELDS))
         timed = kernel32.GetProcessTimes(
             handle, ctypes.byref(created), ctypes.byref(exited), ctypes.byref(kernel), ctypes.byref(user)
         )
         code = wintypes.DWORD()
         active = bool(kernel32.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value == STILL_ACTIVE
         return ProcessStatus(
-            True, False, (created.dwHighDateTime << 32) | created.dwLowDateTime if timed else None, active
+            True, False, (created.dwHighDateTime << DWORD_BITS) | created.dwLowDateTime if timed else None, active
         )
     finally:
         kernel32.CloseHandle(handle)
@@ -104,8 +108,8 @@ def resolve_host(host: str, port: None) -> list[tuple[object, ...]]:
 
 
 def git_command(checkout: str | None, arguments: Sequence[str]) -> list[str]:
-    located = ["-C", checkout] if checkout else []
-    return [git_args.GIT, *located, "-c", NO_FSMONITOR, *arguments]
+    located = [git_args.CHECKOUT_OPTION, checkout] if checkout else []
+    return [git_args.GIT, *located, git_args.CONFIG_OPTION, NO_FSMONITOR, *arguments]
 
 
 def git_environment() -> dict[str, str]:
@@ -128,4 +132,4 @@ def git_bytes(checkout: str, arguments: Sequence[str], input_bytes: bytes) -> By
         )
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         return ByteRun(None, None, str(error))
-    return ByteRun(done.returncode, done.stdout, done.stderr.decode(text_lines.UTF8, "replace"))
+    return ByteRun(done.returncode, done.stdout, done.stderr.decode(text_lines.UTF8, text_lines.REPLACE))

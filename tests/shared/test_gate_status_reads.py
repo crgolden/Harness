@@ -3,6 +3,7 @@ import dataclasses
 import json
 import os
 from collections.abc import Iterator
+from datetime import timedelta
 
 import pytest
 
@@ -16,6 +17,7 @@ from harness.shared import (
     os_names,
     plain_words,
     session_home,
+    utc_marks,
     workspace_names,
 )
 from harness.testing import generated
@@ -23,10 +25,10 @@ from tests import picks
 from tests.fakes import FakeFiles, RecordedFiles, dropped, exactly, fake_adapters, narrowed
 from tests.shared.gate_status_bench import (
     RUNNING_PROCESS,
-    TICKS_PER_SECOND,
     Bench,
     RecordingFiles,
     printed,
+    process_start_ticks,
     round_trip_moment,
     running_since,
 )
@@ -83,7 +85,7 @@ def test_control_a_running_record_whose_pid_runs_with_its_recorded_start_stays_r
     checkout = bench.checkout()
     repo = os.path.basename(checkout)
     pid = generated.number()
-    created = generated.number() * TICKS_PER_SECOND + generated.number()
+    created = process_start_ticks()
     bench.states[pid] = running_since(created)
     bench.record(
         repo, checkout, running_record(bench, pid) | {gate_status.PROCESS_STARTED_AT: round_trip_moment(created)}
@@ -96,7 +98,7 @@ def test_must_read_a_running_record_whose_pid_now_runs_with_another_start_as_sto
     checkout = bench.checkout()
     repo = os.path.basename(checkout)
     pid = generated.number()
-    created = generated.number() * TICKS_PER_SECOND + generated.number()
+    created = process_start_ticks()
     bench.states[pid] = running_since(created + gate_status.TICKS_PER_MICROSECOND)
     bench.record(
         repo, checkout, running_record(bench, pid) | {gate_status.PROCESS_STARTED_AT: round_trip_moment(created)}
@@ -115,8 +117,14 @@ def test_control_a_running_record_without_a_start_time_keeps_the_bare_pid_rule()
 
 
 def test_must_read_a_round_trip_moment_as_microseconds_since_the_filetime_epoch() -> None:
-    created = generated.number() * TICKS_PER_SECOND + generated.number()
+    created = process_start_ticks()
     assert gate_status.started_microseconds(round_trip_moment(created)) == created // gate_status.TICKS_PER_MICROSECOND
+
+
+def test_must_read_a_round_trip_moment_with_no_fraction_as_its_whole_seconds() -> None:
+    since = timedelta(days=generated.number())
+    moment = f"{gate_status.FILETIME_EPOCH + since:%Y-%m-%dT%H:%M:%S}" + utc_marks.ZULU
+    assert gate_status.started_microseconds(moment) == since // gate_status.ONE_MICROSECOND
 
 
 def test_control_a_moment_in_another_form_reads_as_no_start_time() -> None:

@@ -2,13 +2,14 @@ import json
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+FIRST_SEARCH_PATH = 0
+sys.path.insert(FIRST_SEARCH_PATH, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from harness.adapters import console_io
 from harness.entries import live_adapters, live_paths
 from harness.hooks import message_display_check
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import messages
+from harness.shared import messages, python_args
 
 
 def main() -> None:
@@ -25,5 +26,5 @@ def main() -> None:
         live_adapters.record(hook_error)
 
 
-if __name__ == "__main__":
+if __name__ == python_args.SCRIPT_RUN_NAME:
     main()

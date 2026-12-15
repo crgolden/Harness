@@ -170,7 +170,7 @@ def placeholders(text: str) -> frozenset[str]:
 
 
 def module_key(module: str, name: str) -> str:
-    return module.rsplit(KEY_JOIN, 1)[-1] + KEY_JOIN + name
+    return plain_words.after_last(module, KEY_JOIN) + KEY_JOIN + name
 
 
 def registered(modules: Iterable[ModuleType]) -> dict[str, Message]:

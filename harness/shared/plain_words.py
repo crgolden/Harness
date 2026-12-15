@@ -4,6 +4,7 @@ from collections.abc import Iterable
 
 WORD_GROUP = r"\b(?:"
 WORD_EDGE = r"\b"
+WHITESPACE_RUN = r"\s+"
 CURLY_APOSTROPHES = (chr(0x2019), chr(0x2018))
 APOSTROPHE = "'"
 DOUBLE_QUOTE = '"'
@@ -52,3 +53,23 @@ def folded_words(text: str | None) -> list[str]:
 
 def normalised_words(text: str | None) -> str:
     return SPACE.join(folded_words(text))
+
+
+def before(text: str, separator: str) -> str:
+    head, _, _ = text.partition(separator)
+    return head
+
+
+def after(text: str, separator: str) -> str:
+    _, _, tail = text.partition(separator)
+    return tail
+
+
+def before_last(text: str, separator: str) -> str:
+    head, found, _ = text.rpartition(separator)
+    return head if found else text
+
+
+def after_last(text: str, separator: str) -> str:
+    _, _, tail = text.rpartition(separator)
+    return tail

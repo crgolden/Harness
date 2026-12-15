@@ -10,6 +10,13 @@ from typing import Any
 from harness.shared import plain_words, verdict_ledger, workspace_names
 from harness.skills.repos_audit import common, findings_ledger, inventory
 
+MORE_GROUP = 1
+ANY_TARGET = r"[\w./#-]+"
+GUIDE_STEM = r"[\w.-]+"
+MAJORITY = 2
+UNNUMBERED = 0
+ONE_ROW = 1
+
 CONFIG_FILE = "remedies.json"
 TITLES = "titles"
 MISSING_DOC_HOW = "missingDocHow"
@@ -197,7 +204,8 @@ def title(key: str, config: dict[str, Any]) -> str:
     configured = config[TITLES].get(key)
     if isinstance(configured, str):
         return configured
-    rest = key.split(KEY_SEPARATOR, 1)[-1]
+    head, separator, tail = key.partition(KEY_SEPARATOR)
+    rest = tail if separator else head
     if key.startswith(PRIVATE_DOC_KEY):
         return PRIVATE_DOC_TITLE.format(doc=rest)
     if key.startswith(MISSING_KEY):
@@ -229,7 +237,7 @@ def lines_of(row: dict[str, str]) -> str:
     first = row.get(findings_ledger.LINE_COLUMN) or inventory.NO_LINE
     detail = row.get(findings_ledger.DETAIL_COLUMN)
     more = MORE_LINES.search(detail) if detail else None
-    numbers = [first] + (more.group(1).split(inventory.NUMBER_SEPARATOR) if more else [])
+    numbers = [first] + (more.group(MORE_GROUP).split(inventory.NUMBER_SEPARATOR) if more else [])
     place = row[findings_ledger.FILE_COLUMN]
     if first == inventory.NO_LINE:
         return place
@@ -287,9 +295,9 @@ def private_doc_entry(detail: str | None, private: inventory.PrivateDocs | None)
 
 
 def target_pattern(private: inventory.PrivateDocs | None) -> re.Pattern[str]:
-    named = [re.escape(private.folder + common.SLASH) + r"[\w./#-]+"] if private else []
+    named = [re.escape(private.folder + common.SLASH) + ANY_TARGET] if private else []
     if private and private.guides:
-        named.append(re.escape(private.guides + common.SLASH) + r"[\w.-]+" + re.escape(workspace_names.MARKDOWN_SUFFIX))
+        named.append(re.escape(private.guides + common.SLASH) + GUIDE_STEM + re.escape(workspace_names.MARKDOWN_SUFFIX))
     return re.compile(PARENT_STEPS + "(?:" + "|".join([*named, GENERIC_TARGETS]) + ")")
 
 
@@ -297,7 +305,7 @@ def doc_target(detail: str | None, private: inventory.PrivateDocs | None = None)
     if not detail:
         return None
     target = target_pattern(private).search(detail)
-    return target.group(0) if target else detail[:TARGET_LIMIT]
+    return target.group() if target else detail[:TARGET_LIMIT]
 
 
 def sources_of(receipt: dict[str, Any]) -> dict[str, list[str]]:
@@ -386,7 +394,9 @@ def consistency_items(run: str, data: dict[str, Any], files: common.RepoFiles) -
     out: list[WorkItem] = []
     for doc, by_repo in sorted(doc_sections(run, data, files).items()):
         counts = collections.Counter(name for names in by_repo.values() for name in names)
-        shared = sorted(name for name, count in counts.items() if count >= MIN_SHARING and count * 2 > len(by_repo))
+        shared = sorted(
+            name for name, count in counts.items() if count >= MIN_SHARING and count * MAJORITY > len(by_repo)
+        )
         rows = [
             WorkRow(
                 repo,
@@ -425,7 +435,7 @@ def doc_sections(run: str, data: dict[str, Any], files: common.RepoFiles) -> dic
 
 
 def number_order(number: str) -> int:
-    return int(number) if number.isdigit() else 0
+    return int(number) if number.isdigit() else UNNUMBERED
 
 
 def merged_rows(rows: Iterable[WorkRow]) -> list[WorkRow]:
@@ -451,9 +461,9 @@ def merged_rows(rows: Iterable[WorkRow]) -> list[WorkRow]:
         for (_, file), (row, numbers) in by_place.items()
     ]
     placeless = [row for row in out if row.where in PLACELESS]
-    if len(placeless) > 1 and len({(row.basis, row.verdict) for row in placeless}) == 1:
+    if len(placeless) > ONE_ROW and len({(row.basis, row.verdict) for row in placeless}) == ONE_ROW:
         joined = replace(
-            placeless[0], repo=REPO_SEPARATOR.join(sorted(row.repo for row in placeless)), where=EVERY_REPO
+            next(iter(placeless)), repo=REPO_SEPARATOR.join(sorted(row.repo for row in placeless)), where=EVERY_REPO
         )
         out = [row for row in out if row not in placeless] + [joined]
     return out

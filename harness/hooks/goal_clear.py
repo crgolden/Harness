@@ -8,7 +8,7 @@ from typing import Any, Protocol
 
 from harness import ports
 from harness.hooks import goal_pin
-from harness.shared import claude_code_protocol, claude_temp, session_home, text_lines, utc_marks
+from harness.shared import claude_code_protocol, claude_temp, path_parts, session_home, text_lines, utc_marks
 from harness.shared.adapter_set import Adapters, built
 from harness.shared.safe_names import safe_name
 
@@ -97,11 +97,11 @@ def is_goal_clear(record: object) -> bool:
 
 def newest_clear(transcript_path: str, place: Sweep) -> Record | None:
     clears = [record for record in place.records(transcript_path, (CLEAR_NEEDLE,)) if is_goal_clear(record)]
-    return clears[-1] if clears else None
+    return next(reversed(clears), None)
 
 
 def session_names(session_id: str | None, transcript_path: str) -> list[str]:
-    stem = os.path.splitext(os.path.basename(transcript_path))[0]
+    stem = path_parts.stem(transcript_path)
     names = [safe_name(name) for name in (session_id, stem) if name]
     return list(dict.fromkeys(names))
 
@@ -209,9 +209,9 @@ def log_error(place: Sweep, name: str, text: str) -> None:
 
 def audit_swept_marker(place: Sweep, name: str, transcript_path: str, clear: Record) -> tuple[str, Record]:
     try:
-        offset = max(0, place.files.size(transcript_path) - SWEEP_MARGIN_BYTES)
+        offset = max(text_lines.FILE_START, place.files.size(transcript_path) - SWEEP_MARGIN_BYTES)
     except OSError:
-        offset = 0
+        offset = text_lines.FILE_START
     return (
         audit_folder(place.root, name) + SWEPT_JSON,
         {
@@ -240,10 +240,10 @@ def sweep(session_id: str | None, transcript_path: str | None, place: Sweep | Ad
     if clear is None or not clear.get(claude_code_protocol.UUID):
         return []
     names = session_names(session_id, transcript_path)
-    if swept_marker(latch_path(place.local_root, names[0]), place.files) == clear[claude_code_protocol.UUID]:
+    if swept_marker(latch_path(place.local_root, next(iter(names))), place.files) == clear[claude_code_protocol.UUID]:
         return []
     removed, left = removed_paths(place, names, clear_seconds(clear))
-    record_sweep(place, names[0], transcript_path, clear, removed, all_removed=not left)
+    record_sweep(place, next(iter(names)), transcript_path, clear, removed, all_removed=not left)
     return removed
 
 

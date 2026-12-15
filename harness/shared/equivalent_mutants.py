@@ -5,6 +5,8 @@ from dataclasses import dataclass, field
 
 from harness.shared import workspace_names
 
+LAST_STATEMENT = -1
+
 COMPARISON_OPERATOR = "core/ReplaceComparisonOperator_"
 OPERATOR_SEPARATOR = "_"
 EQUAL = "Eq"
@@ -122,7 +124,7 @@ def comparison_at(tree: ast.Module, position: Position) -> ast.Compare | None:
             for node in ast.walk(tree)
             if isinstance(node, ast.Compare)
             and len(node.ops) == SINGLE_COMPARISON
-            and end_of(node.left) <= position < start_of(node.comparators[0])
+            and end_of(node.left) <= position < start_of(next(iter(node.comparators)))
         ),
         None,
     )
@@ -205,7 +207,7 @@ def returned_part(value: ast.expr | None, index: int | None) -> ast.expr | None:
 
 
 def returned_values(callee: Function, index: int | None, tree: ast.Module, sources: Sources) -> list[int] | None:
-    if not callee.body or not isinstance(callee.body[-1], (ast.Return, ast.Raise)):
+    if not callee.body or not isinstance(callee.body[LAST_STATEMENT], (ast.Return, ast.Raise)):
         return None
     values: list[int] = []
     for node in own_nodes(callee):
@@ -239,7 +241,9 @@ def equivalent(name: str, rel: str, position: Position, sources: Sources) -> boo
     pair = operator_pair(name)
     tree = sources.tree(rel) if pair is not None else None
     compare = comparison_at(tree, position) if tree is not None else None
-    constant = resolved(compare.comparators[0], tree, sources) if compare is not None and tree is not None else None
+    constant = (
+        resolved(next(iter(compare.comparators)), tree, sources) if compare is not None and tree is not None else None
+    )
     if pair is None or compare is None or tree is None or constant is None:
         return False
     original, replaced = pair

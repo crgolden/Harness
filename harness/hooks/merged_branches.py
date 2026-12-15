@@ -5,7 +5,16 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from harness.ports import ErrorRecorder, GitCalls, LatchFiles
-from harness.shared import atomic_write, claude_code_protocol, exit_codes, git_args, json_fields, messages, run_output
+from harness.shared import (
+    atomic_write,
+    claude_code_protocol,
+    exit_codes,
+    git_args,
+    json_fields,
+    messages,
+    run_output,
+    text_lines,
+)
 from harness.shared.safe_names import safe_name
 
 BRANCHES_JSON = ".branches.json"
@@ -30,6 +39,19 @@ WORKTREE_REMOVE = 'git -C "{repo}" worktree remove "{worktree}"'
 BRANCH_DELETE = 'git -C "{repo}" branch -d {branch}'
 OWED = "- {branch} in {repo}: {commands}"
 THEN = "; then "
+REPO_GROUPS = 3
+ARGUMENTS_GROUP = 4
+COMMAND_WORD = 0
+FLAG_WORD = 1
+NEW_BRANCH_WORD = 2
+FIRST_WORD = 0
+NEXT_WORD = 1
+FLAG_AND_VALUE = 2
+LF = b"\n"
+LF_LENGTH = len(LF)
+VERIFY_OPTION = "--verify"
+QUIET_OPTION = "--quiet"
+HASH_FORMAT = "--format=%H"
 MERGED_BRANCH_REASON = messages.Message(
     "merged_branches.MERGED_BRANCH_REASON",
     "a branch this session made is merged into origin/main and still present (the session that made the "
@@ -51,37 +73,37 @@ def branch_made(command: str | None) -> Branch | None:
     match = RE_GIT_IN_REPO.search(command) if command else None
     if not match:
         return None
-    repo = next(group for group in match.groups()[:3] if group is not None)
-    words = arguments(match.group(4))
-    if words[:2] == WORKTREE_ADD:
-        branch, worktree = worktree_add_target(words[2:])
+    repo = next(group for group in match.groups()[:REPO_GROUPS] if group is not None)
+    words = arguments(match.group(ARGUMENTS_GROUP))
+    if words[: len(WORKTREE_ADD)] == WORKTREE_ADD:
+        branch, worktree = worktree_add_target(words[len(WORKTREE_ADD) :])
         return (repo, branch, worktree) if branch and worktree else None
     if switches_to_new_branch(words):
-        return repo, words[2], None
+        return repo, words[NEW_BRANCH_WORD], None
     return None
 
 
 def worktree_add_target(rest: list[str]) -> tuple[str | None, str | None]:
-    branch, worktree, index = None, None, 0
+    branch, worktree, index = None, None, FIRST_WORD
     while index < len(rest):
-        word, has_value = rest[index], index + 1 < len(rest)
+        word, has_value = rest[index], index + NEXT_WORD < len(rest)
         if word in git_args.CHECKOUT_BRANCH_FLAGS and has_value:
-            branch, index = rest[index + 1], index + 2
+            branch, index = rest[index + NEXT_WORD], index + FLAG_AND_VALUE
             continue
         if word in VALUE_FLAGS and has_value:
-            index += 2
+            index += FLAG_AND_VALUE
             continue
         if not word.startswith("-"):
             worktree = worktree or word
-        index += 1
+        index += NEXT_WORD
     return branch, worktree
 
 
 def switches_to_new_branch(words: list[str]) -> bool:
-    if len(words) < 3:
+    if len(words) <= NEW_BRANCH_WORD:
         return False
-    return (words[0] == CHECKOUT and words[1] in git_args.CHECKOUT_BRANCH_FLAGS) or (
-        words[0] == SWITCH and words[1] in git_args.SWITCH_BRANCH_FLAGS
+    return (words[COMMAND_WORD] == CHECKOUT and words[FLAG_WORD] in git_args.CHECKOUT_BRANCH_FLAGS) or (
+        words[COMMAND_WORD] == SWITCH and words[FLAG_WORD] in git_args.SWITCH_BRANCH_FLAGS
     )
 
 
@@ -103,11 +125,11 @@ def branches_made(
     try:
         size = files.size(transcript_path)
         if state is None or state[OFFSET] > size:
-            state = {OFFSET: 0, MADE: []}
+            state = {OFFSET: text_lines.FILE_START, MADE: []}
         data = files.read_bytes_from(transcript_path, state[OFFSET])
     except OSError:
         return latched_branches(state)
-    end = data.rfind(b"\n") + 1
+    end = data.rfind(LF) + LF_LENGTH
     if end:
         state = {OFFSET: state[OFFSET] + end, MADE: folded_branches(data[:end], state[MADE])}
         write_latch(path, state, files, record)
@@ -125,11 +147,11 @@ def read_latch(path: str, files: LatchFiles) -> dict[str, Any] | None:
 
 def folded_branches(data: bytes, made: Iterable[list[str | None]]) -> list[list[str | None]]:
     made = list(made)
-    for raw in data.split(b"\n"):
+    for raw in data.split(LF):
         if not any(needle in raw for needle in LINE_NEEDLES):
             continue
         try:
-            record = json.loads(raw.decode("utf-8", errors="replace"))
+            record = json.loads(raw.decode(text_lines.UTF8, errors=text_lines.REPLACE))
         except ValueError:
             continue
         made += new_branches(commands_making_branches(record), made)
@@ -146,7 +168,9 @@ def new_branches(found: Iterable[Branch], made: list[list[str | None]]) -> list[
 
 def write_latch(path: str, state: dict[str, Any], files: LatchFiles, record: ErrorRecorder) -> None:
     try:
-        atomic_write.write(path, json.dumps(state, separators=(",", ":")).encode("utf-8"), files)
+        atomic_write.write(
+            path, json.dumps(state, separators=json_fields.COMPACT_SEPARATORS).encode(text_lines.UTF8), files
+        )
     except OSError as unwritten:
         record(unwritten)
 
@@ -196,18 +220,18 @@ def merged_and_present(
 
 
 def committed_span(repo: str, branch: str, runner: GitCalls) -> tuple[str, str] | None:
-    code, tip = git(runner, repo, [git_args.REV_PARSE, "--verify", "--quiet", git_args.HEADS_PREFIX + branch])
+    code, tip = git(runner, repo, [git_args.REV_PARSE, VERIFY_OPTION, QUIET_OPTION, git_args.HEADS_PREFIX + branch])
     if code != exit_codes.SUCCEEDED or not tip:
         return None
-    code, history = git(runner, repo, [REFLOG, "--format=%H", git_args.HEADS_PREFIX + branch])
-    made_at = history.splitlines()[-1] if code == exit_codes.SUCCEEDED and history else None
+    code, history = git(runner, repo, [REFLOG, HASH_FORMAT, git_args.HEADS_PREFIX + branch])
+    made_at = history.splitlines().pop() if code == exit_codes.SUCCEEDED and history else None
     if not made_at or made_at == tip:
         return None
     return tip, made_at
 
 
 def clean_worktree(worktree: str, runner: GitCalls) -> bool:
-    code, dirty = git(runner, worktree, [git_args.STATUS, "--porcelain"])
+    code, dirty = git(runner, worktree, [git_args.STATUS, git_args.PORCELAIN])
     return code == exit_codes.SUCCEEDED and not dirty
 
 

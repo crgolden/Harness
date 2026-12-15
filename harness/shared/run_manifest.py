@@ -1,3 +1,4 @@
+import collections
 import json
 import os
 import time
@@ -56,9 +57,7 @@ class RunManifest:
         atomic_write.write(self.path(run), (json.dumps(data, indent=INDENT) + "\n").encode(text_lines.UTF8), files)
 
     def counts(self, data: dict[str, Any]) -> str:
-        counts: dict[Any, Any] = {}
-        for row in data[self.rows]:
-            counts[row[STATE]] = counts.get(row[STATE], 0) + 1
+        counts = collections.Counter(row[STATE] for row in data[self.rows])
         return COUNTS.format(
             counts=", ".join(COUNT.format(state=key, count=value) for key, value in sorted(counts.items()))
         )

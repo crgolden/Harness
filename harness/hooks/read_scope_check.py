@@ -76,7 +76,7 @@ def relative_parts(form: str, root: str) -> list[str] | None:
     if form == root:
         return []
     if form.startswith(root + os.sep):
-        return form[len(root) + 1 :].split(os.sep)
+        return form.removeprefix(root + os.sep).split(os.sep)
     return None
 
 
@@ -131,7 +131,7 @@ def read_targets(tool_name: object, tool_input: dict[str, Any], cwd: str | None,
     targets = [target] if isinstance(target, str) and target.strip() else []
     pattern = tool_input.get(claude_code_protocol.PATTERN)
     if tool_name == claude_code_protocol.GLOB and isinstance(pattern, str) and pattern.strip():
-        targets.append(glob_base(pattern, targets[0] if targets else (cwd or files.cwd())))
+        targets.append(glob_base(pattern, next(iter(targets), None) or cwd or files.cwd()))
     return targets
 
 

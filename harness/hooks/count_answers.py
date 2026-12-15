@@ -113,6 +113,8 @@ RE_ESTIMATE = re.compile(
 )
 RANGE_PATTERNS = (RE_DIGIT_RANGE, RE_WORD_RANGE, RE_BETWEEN, RE_ESTIMATE)
 RE_SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+|\n+")
+FIRST_SENTENCE = 0
+LAST_FROM_END = 1
 
 
 def counted_words(question: str | None) -> set[str] | None:
@@ -133,7 +135,7 @@ def ranged(sentence: str) -> str | None:
     for pattern in RANGE_PATTERNS:
         found = pattern.search(sentence)
         if found:
-            return found.group(0)
+            return found.group()
     return None
 
 
@@ -143,7 +145,7 @@ def ranged_count(question: str | None, text: str | None) -> str | None:
         return None
     sentences = [sentence for sentence in RE_SENTENCE_BREAK.split(prose(text)) if sentence.strip()]
     for index, sentence in enumerate(sentences):
-        framing = index in (0, len(sentences) - 1)
+        framing = index in (FIRST_SENTENCE, len(sentences) - LAST_FROM_END)
         if framing or counted & set(plain_words.folded_words(sentence)):
             found = ranged(sentence)
             if found:

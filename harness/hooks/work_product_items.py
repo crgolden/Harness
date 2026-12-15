@@ -1,6 +1,10 @@
 import re
 from collections.abc import Collection, Iterable
 
+from harness.shared import plain_words
+
+QUOTED_GROUP = 1
+
 SLASH = "/"
 BACKSLASH = "\\"
 DOT = "."
@@ -19,7 +23,7 @@ def path_token(token: str) -> str | None:
     token = token.replace(BACKSLASH, SLASH).rstrip(DOT)
     if token.startswith(HERE):
         token = token[len(HERE) :]
-    return token if RE_FILE_NAME.match(token.rsplit(SLASH, 1)[-1]) else None
+    return token if RE_FILE_NAME.match(plain_words.after_last(token, SLASH)) else None
 
 
 def quoted_paths(item: str) -> list[str]:
@@ -27,7 +31,7 @@ def quoted_paths(item: str) -> list[str]:
 
 
 def unquoted(item: str) -> str:
-    return RE_QUOTED.sub(lambda match: SPACE if path_token(match.group(1).strip()) else match.group(0), item)
+    return RE_QUOTED.sub(lambda match: SPACE if path_token(match.group(QUOTED_GROUP).strip()) else match.group(), item)
 
 
 def item_paths(item: str | None) -> list[str]:

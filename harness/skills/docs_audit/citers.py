@@ -7,6 +7,11 @@ from typing import Protocol
 from harness.ports import FolderChecks, PathChecks
 from harness.shared import exit_codes, session_home, text_lines, workspace_names
 
+TITLE_GROUP = 1
+NOT_FOUND = -1
+QUOTED_SECTION_GROUP = 1
+BARE_SECTION_GROUP = 2
+
 HEADING = re.compile(r"^#{1,6}[^\S\n]+(\S.*)?$")
 LINK = re.compile(r"\[[^\[\]]*\]\(([^)\s][^)\s#]*(?:#(?=\)))?)(?:#([^)\s]+))?\)")
 LINK_SPAN = re.compile(r"\[[^\]]*\]\([^)]*\)")
@@ -68,7 +73,7 @@ class CiterFiles(FolderChecks, PathChecks, Protocol):
 
     def list_dir(self, path: str) -> list[str]: ...
 
-    def stream_lines(self, path: str, errors: str = "strict") -> Iterator[str]: ...
+    def stream_lines(self, path: str, errors: str = text_lines.STRICT) -> Iterator[str]: ...
 
     def make_dirs(self, path: str) -> None: ...
 
@@ -83,8 +88,8 @@ def headings(doc: str, files: CiterFiles) -> dict[str, str]:
     found: dict[str, str] = {}
     for line in files.stream_lines(doc, errors=text_lines.REPLACE):
         match = HEADING.match(line)
-        if match and match.group(1):
-            title = match.group(1).rstrip()
+        if match and match.group(TITLE_GROUP):
+            title = match.group(TITLE_GROUP).rstrip()
             found[slug(title)] = title
     return found
 
@@ -125,15 +130,15 @@ def cites_this_doc(line: str, doc: str, citing_dir: str, base: str) -> bool:
 
 
 def section_belongs_to_doc(line: str, position: int, base: str) -> bool:
-    nearest_doc = nearest_other = -1
+    nearest_doc = nearest_other = NOT_FOUND
     for match in MARKDOWN_MENTION.finditer(line):
         if match.start() >= position:
             break
-        if match.group(0).lower().endswith(base.lower()):
+        if match.group().lower().endswith(base.lower()):
             nearest_doc = match.start()
         else:
             nearest_other = match.start()
-    return nearest_doc >= 0 and nearest_doc > nearest_other
+    return nearest_doc > NOT_FOUND and nearest_doc > nearest_other
 
 
 def anchors_on_this_doc(line: str, doc: str, citing_dir: str, base: str, anchor_rx: re.Pattern[str]) -> list[str]:
@@ -182,7 +187,7 @@ class CitedDoc:
             if fragment.lower() not in self.known
         ]
         for match in SECTION_RX.finditer(line):
-            named = match.group(1) or match.group(2)
+            named = match.group(QUOTED_SECTION_GROUP) or match.group(BARE_SECTION_GROUP)
             text = named.strip() if named else None
             if text and section_belongs_to_doc(line, match.start(), self.base) and not self.heading_known(text):
                 problems.append(SECTION + text)
@@ -227,7 +232,7 @@ def parser() -> argparse.ArgumentParser:
 
 def run(options: argparse.Namespace, files: CiterFiles) -> tuple[int, list[str]]:
     rows = citations(options.doc, options.docs_root, options.workspace, files)
-    unresolved = sum(1 for _, _, problems, _ in rows if problems)
+    unresolved = len([problems for _, _, problems, _ in rows if problems])
     lines = [*row_lines(rows), SUMMARY.format(rows=len(rows), unresolved=unresolved)]
     if unresolved:
         return UNRESOLVED_EXIT, lines

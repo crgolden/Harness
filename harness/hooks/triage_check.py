@@ -345,13 +345,52 @@ def load_config(path: str, triage: Triage) -> Config:
 DOT = "."
 DOT_DOT = ".."
 DOT_PARTS = (DOT, DOT_DOT)
+DRIVE_PREFIX_LENGTH = 2
+HOSTILE_ENDINGS = (DOT, " ")
+OPTION_NAME_START = 1
+ONE_CHARACTER = 1
+DOUBLED_QUOTE_LENGTH = 2
+NOT_FOUND = -1
+WHOLE_MATCH = 0
+PROGRAM_INDEX = 0
+SUBCOMMAND_INDEX = 1
+VERB_INDEX = 2
+OPTION_AND_VALUE = 2
+SINGLE_SPLIT = 1
+SCRIPT_PATH_GROUP = "path"
+SCRIPT_REST_GROUP = "rest"
+FEWEST_RANGE_ENDS = 1
+MOST_RANGE_ENDS = 2
+RE_REVISION_RANGE = re.compile(r"\.{2,3}")
+GIT_C_FIRST_ARGUMENT = 3
+GIT_C_SHORTEST = 4
+QUOTED_PATH_GROUP = "quoted"
+BARE_PATH_GROUP = "bare"
+REPO_PART = 0
+UNREADABLE_GCX = ["gcx", "-"]
+DECISION_PART = 0
+SHORTEST_REPO_FILE = 2
+TOOL_RESULT_FILE_DEPTH = 4
+TOOL_RESULT_DEPTHS = (3, TOOL_RESULT_FILE_DEPTH)
+TOOL_RESULTS_PART = 2
+TOOL_RESULT_FILE_PART = 3
+RE_GLOB_WILDCARD = re.compile(r"[*?\[{]")
+ZONE_MARK = "%"
+ADDRESS_FIELD = 4
+HOST_PART = 0
+NO_DRAFT_REASON_START = 1
+ONE_CALL = 1
+CONFIG_PATH_ARGUMENT = 1
 
 
 def hostile_component(path: str) -> bool:
-    body = path[2:] if RE_DRIVE.match(path) else path
+    body = path[DRIVE_PREFIX_LENGTH:] if RE_DRIVE.match(path) else path
     if ":" in body:
         return True
-    return any(bool(part) and part not in DOT_PARTS and part[-1] in ". " for part in re.split(PATH_SEPARATOR, body))
+    return any(
+        bool(part) and part not in DOT_PARTS and part.endswith(HOSTILE_ENDINGS)
+        for part in re.split(PATH_SEPARATOR, body)
+    )
 
 
 def files_of(config: Config) -> ports.RealPaths:
@@ -473,7 +512,8 @@ def read_cmdlet_parameters_allowed(cmd: str) -> bool:
         return False
     for match in RE_PATH_TOKEN.finditer(arguments):
         token = next(group for group in match.groups() if group is not None)
-        if token.startswith("-") and token[1:].partition(":")[0].lower() not in allowed:
+        name, _, _ = token[OPTION_NAME_START:].partition(":")
+        if token.startswith("-") and name.lower() not in allowed:
             return False
     return True
 
@@ -495,7 +535,7 @@ def literal_tokens(arguments: str) -> list[str] | None:
             if current is not None:
                 tokens.append(current)
                 current = None
-            i += 1
+            i += ONE_CHARACTER
             continue
         piece = literal_piece(arguments, i)
         if piece is None:
@@ -511,26 +551,26 @@ def literal_piece(arguments: str, i: int) -> tuple[str, int] | None:
     if arguments[i] == "'":
         return single_quoted_piece(arguments, i)
     if arguments[i] == '"':
-        end = arguments.find('"', i + 1)
-        if end < 0 or any(c in arguments[i + 1 : end] for c in "$`"):
+        end = arguments.find('"', i + ONE_CHARACTER)
+        if end == NOT_FOUND or any(c in arguments[i + ONE_CHARACTER : end] for c in "$`"):
             return None
-        return arguments[i + 1 : end], end + 1
+        return arguments[i + ONE_CHARACTER : end], end + ONE_CHARACTER
     match = RE_LITERAL_ARGUMENT.match(arguments, i)
-    return (match.group(0), match.end()) if match else None
+    return (match.group(WHOLE_MATCH), match.end()) if match else None
 
 
 def single_quoted_piece(arguments: str, i: int) -> tuple[str, int] | None:
     piece: list[str] = []
-    i, n = i + 1, len(arguments)
+    i, n = i + ONE_CHARACTER, len(arguments)
     while i < n:
         if arguments[i] != "'":
             piece.append(arguments[i])
-            i += 1
-        elif i + 1 < n and arguments[i + 1] == "'":
+            i += ONE_CHARACTER
+        elif i + ONE_CHARACTER < n and arguments[i + ONE_CHARACTER] == "'":
             piece.append("'")
-            i += 2
+            i += DOUBLED_QUOTE_LENGTH
         else:
-            return "".join(piece), i + 1
+            return "".join(piece), i + ONE_CHARACTER
     return None
 
 
@@ -540,20 +580,20 @@ def literal_arguments(arguments: str) -> bool:
 
 def get_date_allowed(cmd: str) -> bool:
     tokens = literal_tokens(cmd)
-    if not tokens or tokens[0].lower() != GET_DATE.lower():
+    if not tokens or tokens[PROGRAM_INDEX].lower() != GET_DATE.lower():
         return False
-    index = 1
+    index = SUBCOMMAND_INDEX
     while index < len(tokens):
         token = tokens[index].lower()
         if token == AS_UTC.lower():
-            index += 1
+            index += ONE_CHARACTER
         elif (
             token == FORMAT.lower()
-            and index + 1 < len(tokens)
-            and not tokens[index + 1].startswith("-")
-            and RE_GET_DATE_FORMAT_VALUE.match(tokens[index + 1])
+            and index + ONE_CHARACTER < len(tokens)
+            and not tokens[index + ONE_CHARACTER].startswith("-")
+            and RE_GET_DATE_FORMAT_VALUE.match(tokens[index + ONE_CHARACTER])
         ):
-            index += 2
+            index += OPTION_AND_VALUE
         else:
             return False
     return True
@@ -653,7 +693,7 @@ GCX_FLAGS = {
 
 
 def gcx_flags_allowed(tokens: list[str]) -> bool:
-    arguments = tokens[1:]
+    arguments = tokens[SUBCOMMAND_INDEX:]
     for index, token in enumerate(arguments):
         if not token.startswith("-"):
             continue
@@ -661,19 +701,21 @@ def gcx_flags_allowed(tokens: list[str]) -> bool:
         if name not in GCX_FLAGS:
             return False
         if name in (OUTPUT_SHORT, OUTPUT):
-            format_value = value if joined else "".join(arguments[index + 1 : index + 2])
+            format_value = value if joined else "".join(arguments[index + ONE_CHARACTER : index + OPTION_AND_VALUE])
             if format_value.strip().lower() == GCX_PPROF:
                 return False
     return True
 
 
 def gh_flags_allowed(tokens: list[str]) -> bool:
-    if len(tokens) < 2 or tokens[0].lower() != GH:
+    if len(tokens) <= SUBCOMMAND_INDEX or tokens[PROGRAM_INDEX].lower() != GH:
         return False
-    allowed = GH_API_FLAGS if tokens[1].lower() == GH_API else GH_FLAGS
-    run_list = len(tokens) > 2 and tokens[1].lower() == GH_RUN and tokens[2].lower() == LIST
-    for token in tokens[2:]:
-        flag = token.partition("=")[0]
+    allowed = GH_API_FLAGS if tokens[SUBCOMMAND_INDEX].lower() == GH_API else GH_FLAGS
+    run_list = (
+        len(tokens) > VERB_INDEX and tokens[SUBCOMMAND_INDEX].lower() == GH_RUN and tokens[VERB_INDEX].lower() == LIST
+    )
+    for token in tokens[VERB_INDEX:]:
+        flag, _, _ = token.partition("=")
         if token.startswith("-") and (flag not in allowed or (flag == GH_WORKFLOW_SHORT and not run_list)):
             return False
     return True
@@ -685,9 +727,9 @@ def az_query_reads_secrets(tokens: list[str]) -> bool:
         if name.lower() != QUERY:
             continue
         if not separator:
-            if index + 1 >= len(tokens):
+            if index + ONE_CHARACTER >= len(tokens):
                 continue
-            value = tokens[index + 1]
+            value = tokens[index + ONE_CHARACTER]
         if RE_AZ_SECRET_QUERY.search(value):
             return True
     return False
@@ -697,10 +739,10 @@ def script_allowed(cmd: str, config: Config) -> bool:
     match = RE_SCRIPT_CALL.match(cmd)
     if not match:
         return False
-    script = match.group("path").strip("\"'")
+    script = match.group(SCRIPT_PATH_GROUP).strip("\"'")
     if not RE_ABSOLUTE.match(script):
         return False
-    if not literal_arguments(match.group("rest")):
+    if not literal_arguments(match.group(SCRIPT_REST_GROUP)):
         return False
     return (
         normalize(script) in config[ALLOWED_SCRIPTS] and resolved(script, files_of(config)) in config[ALLOWED_SCRIPTS]
@@ -825,15 +867,19 @@ def git_revision_allowed(token: str) -> bool:
     revision, separator, path = token.partition(":")
     if separator and not (path and git_path_allowed(path)):
         return False
-    revision = revision[1:] if revision.startswith("^") else revision
-    parts = re.split(r"\.{2,3}", revision)
-    return 1 <= len(parts) <= 2 and all(RE_GIT_REVISION_BASE.match(part) for part in parts)
+    revision = revision.removeprefix("^")
+    parts = RE_REVISION_RANGE.split(revision)
+    return FEWEST_RANGE_ENDS <= len(parts) <= MOST_RANGE_ENDS and all(
+        RE_GIT_REVISION_BASE.match(part) for part in parts
+    )
 
 
 def git_arguments_allowed(arguments: list[str]) -> bool:
-    if not arguments or arguments[0] not in GIT_REVISION_SUBCOMMANDS | GIT_PATH_SUBCOMMANDS:
+    if not arguments:
         return False
-    subcommand, rest = arguments[0], arguments[1:]
+    subcommand, *rest = arguments
+    if subcommand not in GIT_REVISION_SUBCOMMANDS | GIT_PATH_SUBCOMMANDS:
+        return False
     paths_only = subcommand in GIT_PATH_SUBCOMMANDS
     for token in rest:
         if token == GIT_PATHS_MARK:
@@ -855,19 +901,24 @@ def git_target_allowed(cmd: str, config: Config) -> bool:
         tokens = git_tokens(cmd)
     except ValueError:
         return False
-    if len(tokens) < 4 or tokens[0] != git_args.GIT or tokens[1] != LOCATED or not git_arguments_allowed(tokens[3:]):
+    if (
+        len(tokens) < GIT_C_SHORTEST
+        or tokens[PROGRAM_INDEX] != git_args.GIT
+        or tokens[SUBCOMMAND_INDEX] != LOCATED
+        or not git_arguments_allowed(tokens[GIT_C_FIRST_ARGUMENT:])
+    ):
         return False
     match = RE_GIT_C_PATH.match(cmd)
     if not match:
         return False
-    target = match.group("quoted") or match.group("bare")
+    target = match.group(QUOTED_PATH_GROUP) or match.group(BARE_PATH_GROUP)
     if not RE_ABSOLUTE.match(target) or hostile_component(target):
         return False
     if not path_allowed(target, config[WORKTREES_ROOTS], config[DENIED_ROOTS], files_of(config)):
         return False
     for candidate in (normalize(target), resolved(target, files_of(config))):
         parts = repo_relative_parts(candidate, config[WORKTREES_ROOTS])
-        if not parts or parts[0] not in config[GIT_REPOS]:
+        if not parts or parts[REPO_PART] not in config[GIT_REPOS]:
             return False
     return True
 
@@ -886,7 +937,7 @@ def cli_read_reason(t: str) -> messages.Message | None:
     if (
         RE_GCX_READ.search(t)
         and not RE_GCX_TARGET_FLAG.search(t)
-        and gcx_flags_allowed(literal_tokens(t) or ["gcx", "-"])
+        and gcx_flags_allowed(literal_tokens(t) or UNREADABLE_GCX)
     ):
         return GCX_REASON
     if (
@@ -946,8 +997,8 @@ def mask_quoted(cmd: str) -> str:
 
 
 def unlisted_cli(command: str, config: Config) -> str | None:
-    words = command.split(maxsplit=1)
-    program = words[0].lower() if words else None
+    words = command.split(maxsplit=SINGLE_SPLIT)
+    program = words[PROGRAM_INDEX].lower() if words else None
     return program if program in READ_CLIS and program not in config[ALLOWED_CLIS] else None
 
 
@@ -959,7 +1010,7 @@ def evaluate_shell(cmd: str | None, config: Config) -> Decision:
         return DENY, triaged(UNLISTED_CLI_REASON, cli=unlisted)
     quoted_query = query_family_allowed(cmd.strip())
     if quoted_query:
-        if quoted_query[0] == ALLOW:
+        if quoted_query[DECISION_PART] == ALLOW:
             decision, reason, _ = config[TRIAGE].judge_shell(mask_quoted(cmd), shell=config[TRIAGE].shell)
             if decision == shell_gate.DENY:
                 return DENY, reason
@@ -1004,9 +1055,9 @@ def evaluate_edit(file_path: object, config: Config) -> Decision:
         return DENY, triaged(EDIT_DENY_REASON)
     for candidate in (normalize(file_path), resolved(file_path, files_of(config))):
         parts = repo_relative_parts(candidate, config[WORKTREES_ROOTS])
-        if not parts or len(parts) < 2 or parts[0] not in config[EDITABLE_REPOS]:
+        if not parts or len(parts) < SHORTEST_REPO_FILE or parts[REPO_PART] not in config[EDITABLE_REPOS]:
             return DENY, triaged(EDIT_DENY_REASON)
-        if PROTECTED_SEGMENTS.intersection(parts) or parts[-1] in PROTECTED_NAMES:
+        if PROTECTED_SEGMENTS.intersection(parts) or os.path.basename(candidate) in PROTECTED_NAMES:
             return DENY, triaged(EDIT_DENY_REASON)
     return ALLOW, triaged(EDIT_REASON)
 
@@ -1029,16 +1080,17 @@ def tool_result_path_allowed(path: object, config: Config, file_only: bool) -> b
         if under_any(candidate, config[DENIED_ROOTS]):
             return False
         parts = repo_relative_parts(candidate, config[TOOL_RESULTS_ROOTS])
-        if not parts or len(parts) not in ((4,) if file_only else (3, 4)) or parts[2] != TOOL_RESULTS:
+        depths = (TOOL_RESULT_FILE_DEPTH,) if file_only else TOOL_RESULT_DEPTHS
+        if not parts or len(parts) not in depths or parts[TOOL_RESULTS_PART] != TOOL_RESULTS:
             return False
-        if len(parts) == 4 and not parts[3].endswith(TOOL_RESULT_SUFFIX):
+        if len(parts) == TOOL_RESULT_FILE_DEPTH and not parts[TOOL_RESULT_FILE_PART].endswith(TOOL_RESULT_SUFFIX):
             return False
     return True
 
 
 def evaluate_read(tool_name: str, tool_input: dict[str, Any], config: Config) -> Decision:
     if tool_name == claude_code_protocol.READ:
-        file_path = tool_input.get("file_path")
+        file_path = tool_input.get(claude_code_protocol.FILE_PATH)
         ok = read_path_allowed(file_path, config) or tool_result_path_allowed(file_path, config, True)
     else:
         path = tool_input.get(claude_code_protocol.SEARCH_PATH)
@@ -1057,7 +1109,7 @@ def search_scope_allowed(tool_name: str, tool_input: dict[str, Any], path: objec
     pattern = tool_input.get(claude_code_protocol.PATTERN)
     if not isinstance(pattern, str) or ".." in re.split(PATH_SEPARATOR, pattern):
         return False
-    prefix = re.split(r"[*?\[{]", pattern, maxsplit=1)[0]
+    prefix, *_ = RE_GLOB_WILDCARD.split(pattern, maxsplit=SINGLE_SPLIT)
     base = path if isinstance(path, str) and path else str(config[CWD])
     return not prefix or read_path_allowed(os.path.join(base, prefix), config)
 
@@ -1116,7 +1168,8 @@ LOCAL_SUFFIXES = (".local", ".lan", ".internal", ".home.arpa", ".localhost", ".l
 
 def public_address(text: str) -> bool:
     try:
-        address = ipaddress.ip_address(text.split("%", 1)[0])
+        host, _, _ = text.partition(ZONE_MARK)
+        address = ipaddress.ip_address(host)
     except ValueError:
         return False
     return address.is_global and not address.is_multicast
@@ -1160,7 +1213,7 @@ def resolves_public(host: str, resolve: Resolve) -> bool:
         infos = resolve(host, None)
     except OSError, UnicodeError:
         return False
-    addresses = {str(info[4][0]) for info in infos}
+    addresses = {str(info[ADDRESS_FIELD][HOST_PART]) for info in infos}
     return bool(addresses) and all(public_address(address) for address in addresses)
 
 
@@ -1174,7 +1227,8 @@ NO_DRAFT_REASON_WORDS = 5
 
 def says_why_no_draft(report: str) -> bool:
     return any(
-        len(report[found.end() + 1 :].split()) >= NO_DRAFT_REASON_WORDS for found in NO_DRAFT_PHRASE.finditer(report)
+        len(report[found.end() + NO_DRAFT_REASON_START :].split()) >= NO_DRAFT_REASON_WORDS
+        for found in NO_DRAFT_PHRASE.finditer(report)
     )
 
 
@@ -1300,7 +1354,7 @@ def earlier_report_calls(transcript_path: object, tool_use_id: object, triage: T
         report_call_ids,
         transcript_fold.reader_digest(report_call_ids),
     )
-    return sum(1 for found in ids if found != tool_use_id)
+    return sum(ONE_CALL for found in ids if found != tool_use_id)
 
 
 def report_call_ids(ids: list[Any], record: dict[str, Any]) -> list[Any]:
@@ -1378,7 +1432,8 @@ def catalog_of(triage: Triage | Adapters) -> Mapping[str, object]:
 
 
 def respond(raw: str, argv: list[str], triage: Triage | Adapters) -> str:
-    decision, reason = decide(raw, argv[1] if len(argv) > 1 else None, triage=triage)
+    config_path = argv[CONFIG_PATH_ARGUMENT] if len(argv) > CONFIG_PATH_ARGUMENT else None
+    decision, reason = decide(raw, config_path, triage=triage)
     output = {
         claude_code_protocol.HOOK_EVENT_NAME_OUTPUT: claude_code_protocol.PRE_TOOL_USE,
         PERMISSIONDECISION: decision,

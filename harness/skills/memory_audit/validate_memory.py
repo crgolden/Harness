@@ -3,7 +3,18 @@ import os
 import re
 from typing import Protocol
 
-from harness.shared import text_lines, workspace_names
+from harness.shared import exit_codes, text_lines, workspace_names
+
+UNESCAPED = r"(?<!\\)"
+TRAILING_SPACE = r"\s*$"
+
+VALUE_GROUP = 1
+QUOTE_WIDTH = 1
+NEXT_LINE = 1
+FRONTMATTER_GROUP = 1
+MEMORY_NAME_GROUP = 1
+NO_INDEX_BYTES = 0
+MEMORY_HELP = "the memory folder holding MEMORY.md and its topic files"
 
 MEMORY_ARGUMENT = "memory_dir"
 INDEX_NAME = "MEMORY.md"
@@ -81,12 +92,13 @@ def description_is_one_line(fm_lines: list[str]) -> bool:
         found = DESCRIPTION_LINE.match(line)
         if not found:
             continue
-        value = found.group(1).strip() if found.group(1) else None
+        value = found.group(VALUE_GROUP).strip() if found.group(VALUE_GROUP) else None
         if not value or value in BLOCK_SCALARS:
             return False
-        if value[0] in QUOTES:
-            return re.search(r"(?<!\\)" + value[0] + r"\s*$", value[1:]) is not None
-        following = next((later for later in fm_lines[number + 1 :] if later.strip()), None)
+        opening, closing = value[:QUOTE_WIDTH], value[QUOTE_WIDTH:]
+        if opening in QUOTES:
+            return re.search(UNESCAPED + opening + TRAILING_SPACE, closing) is not None
+        following = next((later for later in fm_lines[number + NEXT_LINE :] if later.strip()), None)
         return following is None or bool(KEY_LINE.match(following))
     return False
 
@@ -113,13 +125,13 @@ def frontmatter_problems(topic: str, raw: str) -> list[str]:
     found = FRONTMATTER.match(raw)
     if not found:
         return [NO_FRONTMATTER.format(file=topic)]
-    frontmatter = found.group(1)
+    frontmatter = found.group(FRONTMATTER_GROUP)
     problems: list[str] = []
     name = NAME.search(frontmatter)
     if not name:
         problems.append(NO_NAME.format(file=topic))
-    elif name.group(1) != topic.removesuffix(workspace_names.MARKDOWN_SUFFIX):
-        problems.append(NAME_MISMATCH.format(file=topic, name=name.group(1)))
+    elif name.group(MEMORY_NAME_GROUP) != topic.removesuffix(workspace_names.MARKDOWN_SUFFIX):
+        problems.append(NAME_MISMATCH.format(file=topic, name=name.group(MEMORY_NAME_GROUP)))
     if not DESCRIPTION.search(frontmatter):
         problems.append(NO_DESCRIPTION.format(file=topic))
     elif not description_is_one_line(frontmatter.splitlines()):
@@ -156,15 +168,15 @@ def run(memory_dir: str, files: MemoryFiles) -> tuple[int, list[str]]:
         raw = files.read_text(os.path.join(memory_dir, topic), errors=text_lines.REPLACE)
         problems += frontmatter_problems(topic, raw) + body_problems(topic, raw, names)
     total = sum(files.size(os.path.join(memory_dir, topic)) for topic in topics)
-    index_size = files.size(index_path) if files.exists(index_path) else 0
+    index_size = files.size(index_path) if files.exists(index_path) else NO_INDEX_BYTES
     lines = [
         TOTALS.format(files=len(topics), size=total),
         INDEX_SIZE.format(size=index_size, budget=BYTE_BUDGET, share=index_size / BYTE_BUDGET),
     ]
-    return (1, [*lines, *problems]) if problems else (0, [*lines, OK])
+    return (exit_codes.FAILED, [*lines, *problems]) if problems else (exit_codes.SUCCEEDED, [*lines, OK])
 
 
 def parser() -> argparse.ArgumentParser:
     command = argparse.ArgumentParser()
-    command.add_argument(MEMORY_ARGUMENT, help="the memory folder holding MEMORY.md and its topic files")
+    command.add_argument(MEMORY_ARGUMENT, help=MEMORY_HELP)
     return command

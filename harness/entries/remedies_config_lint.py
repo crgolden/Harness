@@ -2,6 +2,7 @@ import os
 import sys
 
 from harness.adapters import console_io, file_io
+from harness.shared import python_args
 from harness.skills.repos_audit import remedies, remedies_config_lint
 
 
@@ -16,5 +17,5 @@ def main() -> int:
     return code
 
 
-if __name__ == "__main__":
+if __name__ == python_args.SCRIPT_RUN_NAME:
     sys.exit(main())

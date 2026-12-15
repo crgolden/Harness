@@ -4,7 +4,7 @@ from datetime import datetime
 
 from harness.adapters import console_io, file_io
 from harness.entries import live_paths
-from harness.shared import env_names, session_home, text_lines
+from harness.shared import env_names, python_args, session_home, text_lines
 from harness.shared import recover_claude_files as recovery
 
 
@@ -16,5 +16,5 @@ def main(arguments: list[str]) -> int:
     return code
 
 
-if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+if __name__ == python_args.SCRIPT_RUN_NAME:
+    sys.exit(main(sys.argv[python_args.ARGUMENTS_START :]))

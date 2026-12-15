@@ -7,6 +7,10 @@ from collections.abc import Mapping, Sequence
 from harness.ports import TextFiles
 from harness.shared import claude_code_protocol, claude_temp, os_names
 
+FIRST_PART = 0
+DRIVE_LETTER_LENGTH = 1
+INCLUSIVE_END = 1
+
 SETTINGS_JSON = "settings.json"
 PERMISSIONS = "permissions"
 ALLOW = "allow"
@@ -63,8 +67,13 @@ def rule_segments(body: str, home: str) -> list[str] | None:
         return path_segments(home) + [part for part in body[len(HOME_ANCHOR) :].split(RULE_SEPARATOR) if part]
     if body.startswith(ROOT_ANCHOR):
         parts = [part for part in body[len(ROOT_ANCHOR) :].split(RULE_SEPARATOR) if part]
-        if os.name == os_names.WINDOWS and parts and len(parts[0]) == 1 and parts[0].isalpha():
-            parts[0] = parts[0] + DRIVE_MARK
+        if (
+            os.name == os_names.WINDOWS
+            and parts
+            and len(parts[FIRST_PART]) == DRIVE_LETTER_LENGTH
+            and parts[FIRST_PART].isalpha()
+        ):
+            parts[FIRST_PART] = parts[FIRST_PART] + DRIVE_MARK
         return parts
     return None
 
@@ -77,10 +86,13 @@ def path_segments(path: str) -> list[str]:
 def segments_match(pattern: Sequence[str], path: Sequence[str]) -> bool:
     if not pattern:
         return not path
-    head, rest = pattern[0], pattern[1:]
+    head, *rest = pattern
     if head == ANY_DEPTH:
-        return any(segments_match(rest, path[skip:]) for skip in range(len(path) + 1))
-    return bool(path) and fnmatch.fnmatchcase(path[0], os.path.normcase(head)) and segments_match(rest, path[1:])
+        return any(segments_match(rest, path[skip:]) for skip in range(len(path) + INCLUSIVE_END))
+    if not path:
+        return False
+    first, *remaining = path
+    return fnmatch.fnmatchcase(first, os.path.normcase(head)) and segments_match(rest, remaining)
 
 
 def rule_reaches(body: str, path: str, home: str) -> bool:
@@ -90,4 +102,7 @@ def rule_reaches(body: str, path: str, home: str) -> bool:
     target = path_segments(path)
     if segments_match(pattern, target):
         return True
-    return bool(pattern) and pattern[-1] == ANY_DEPTH and segments_match(pattern[:-1], target)
+    if not pattern:
+        return False
+    *leading, last = pattern
+    return last == ANY_DEPTH and segments_match(leading, target)

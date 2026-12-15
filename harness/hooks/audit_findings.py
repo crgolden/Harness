@@ -5,7 +5,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
-from harness.shared import json_fields, messages, plain_words, session_home, text_lines
+from harness.shared import json_fields, messages, plain_words, session_home, text_lines, utc_marks
 
 REASON = "reason"
 KEY = "key"
@@ -36,7 +36,7 @@ NO_RUN_FINDING = messages.Message("audit_findings.NO_RUN_FINDING", "{skill} has 
 
 
 class FindingsFiles(Protocol):
-    def read_text(self, path: str, *, errors: str = "strict") -> str: ...
+    def read_text(self, path: str, *, errors: str = text_lines.STRICT) -> str: ...
 
 
 def findings_directory(audits_root: str) -> str:
@@ -54,7 +54,7 @@ def read_findings(skill: str, audits_root: str, files: FindingsFiles) -> dict[st
 
 def run_at(record: dict[str, Any]) -> datetime | None:
     try:
-        at = datetime.fromisoformat(str(record.get(AT)).replace("Z", "+00:00"))
+        at = datetime.fromisoformat(str(record.get(AT)).replace(utc_marks.ZULU, utc_marks.UTC_OFFSET))
     except TypeError, ValueError:
         return None
     return at if at.tzinfo else at.replace(tzinfo=UTC)
@@ -106,7 +106,11 @@ def row_host(row: dict[str, Any]) -> str | None:
 
 
 def unreachable_hosts(fleet_record: dict[str, Any] | None) -> set[str | None]:
-    return {row_host(row) for row in rows(fleet_record) if str(row[KEY]).rsplit(KEY_SEPARATOR, 1)[-1] == REACH_CHECK}
+    return {
+        row_host(row)
+        for row in rows(fleet_record)
+        if plain_words.after_last(str(row[KEY]), KEY_SEPARATOR) == REACH_CHECK
+    }
 
 
 def owed(row: dict[str, Any]) -> str:

@@ -1,7 +1,9 @@
+import collections
 import contextlib
 import dataclasses
 import functools
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -19,6 +21,7 @@ from harness.hooks import (
     declaration_fields,
     gate_handover,
     gate_turn,
+    goal_clear,
     goal_pin,
     landing_claims,
     parking_lot_fields,
@@ -87,10 +90,12 @@ from harness.hooks.parked_questions import (
     without_goal_text,
 )
 from harness.hooks.question_mentions import (
+    CURLY_QUOTED_GROUP,
     RE_FENCE,
     RE_PARKED_SHORT_ID,
     RE_QUOTED_SPAN,
     RE_SHORT_ID_MENTION,
+    STRAIGHT_QUOTED_GROUP,
     page_documents,
 )
 from harness.hooks.session_obligations import (
@@ -116,10 +121,10 @@ from harness.shared import (
     claude_temp,
     env_names,
     exit_codes,
-    harness_root,
     hook_errors,
     json_fields,
     messages,
+    path_parts,
     plain_words,
     process_liveness,
     pwsh_args,
@@ -132,6 +137,82 @@ from harness.shared import (
 from harness.shared.adapter_set import Adapters, built
 from harness.shared.plain_words import phrase_alternation
 from harness.shared.safe_names import safe_name
+
+ACTION_KEY = "action"
+NONE_COUNTED = 0
+ONE_COUNTED = 1
+ONE_CHARACTER = 1
+ONE_REPLACEMENT = 1
+INCLUSIVE_END = 1
+TOKEN_GROUP = 1
+COMMAND_NAME_GROUP = 1
+SLOT_SESSION_GROUP = 1
+AGENT_ID_NUMBER = 1
+AGENT_STATUS_NUMBER = 2
+START_DECISION_WIDTH = 400
+TOOL_USE_NEEDLE = '"type":"tool_use"'
+SINCE_OPERATOR_KIND = "since operator"
+CROSS_SESSION_BYTES = b"cross-session-message"
+NAMED_PATH = r"(?<![\w-]){path}(?![\w\\-])"
+APPROVAL_MIN_WORDS_KEY = "approval_min_words"
+ASKED = "asked"
+CARVED_OUT = "carved_out"
+CLAIM_PROBLEM = "claim_problem"
+COMMIT_ASK = "commit_ask"
+DECLARATION_PLACE_KEY = "declaration_place"
+DEFERRAL = "deferral"
+FALSE_WRITE_BLOCK = "false_write_block"
+GATE_WAIT = "gate_wait"
+GOAL = "goal"
+GOAL_ASK = "goal_ask"
+HEAD_KEY = "head"
+LANDING_LEFT = "landing_left"
+MISSTATED = "misstated"
+NEXT_ITEM_LEAD_KEY = "next_item_lead"
+NO_PAGE = "no_page"
+OFFSET_FIELD = "offset"
+OPEN_CLAIMS = "open_claims"
+OPEN_ITEMS = "open_items"
+OPERATOR_MARKER = "operator_marker"
+OWED_EJECT = "owed_eject"
+PAGE_ANSWERED = "page_answered"
+PAGE_URL = "page_url"
+PATH_GROUP = "path"
+PEER_LANDING = "peer_landing"
+PENDING = "pending"
+PROSE_ASK = "prose_ask"
+QUEUED_OPEN = "queued_open"
+REASKED_WAIT = "reasked_wait"
+RECORD_FIELD = "record"
+REFUSAL_PROBLEM = "refusal_problem"
+REFUSED_PENDING = "refused_pending"
+REFUSED_TURN = "refused_turn"
+RELAYED = "relayed"
+REPEATED = "repeated"
+REPEATED_ON_WAKE = "repeated_on_wake"
+REPOS_FACT = "repos"
+REST_GROUP = "rest"
+RULES_CARD_KEY = "rules_card"
+SHOWN = "shown"
+SINCE_BLOCK = "since_block"
+STALE_LANDING = "stale_landing"
+STAMP_GROUP = "stamp"
+START_DECISION = "start_decision"
+SWITCHED = "switched"
+TOKEN_MENU_KEY = "token_menu"
+TS_FIELD = "ts"
+UNCONSENTED = "unconsented"
+UNDECLARED = "undeclared"
+UNKNOWN_SESSION = "unknown"
+UNREGISTERED = "unregistered"
+WAIT_FACT = "wait"
+WOKEN = "woken"
+WOKEN_LOUD = "woken_loud"
+WOKEN_QUIETLY = "woken_quietly"
+WORKSPACE_VARIABLE_KEY = "workspace_variable"
+WORK_PRODUCT_PROBLEM = "work_product_problem"
+WORK_SINCE = "work_since"
+WORK_TOTAL_KEY = "work_total"
 
 SINCE_OPERATOR = ":since-operator:"
 PROMPT_2 = "prompt:"
@@ -726,7 +807,7 @@ def same_refusal_reason(kind: str | None, open_items: list[tuple[str, str]], rea
     body = (
         reason[len(stop_tokens.STOP_HOOK_MARK) :].lstrip() if reason.startswith(stop_tokens.STOP_HOOK_MARK) else reason
     )
-    return refused(SAME_REFUSAL_OPENING, kind=kind, file=item_file(*open_items[0])) + body
+    return refused(SAME_REFUSAL_OPENING, kind=kind, file=item_file(*next(iter(open_items)))) + body
 
 
 def work_since_block(facts: dict[str, Any]) -> tuple[int | None, int]:
@@ -785,14 +866,14 @@ def standing_slots(message: messages.Message) -> dict[str, object]:
         RULES_POINTER_SLOT: lambda: said(STOP_RULES_POINTER),
         GATE_HELPS_SLOT: lambda: said(GATE_HELPS),
         BUGGED_OPTION_SLOT: lambda: said(BUGGED_OPTION),
-        "rules_card": lambda: said(RULES_CARD),
-        "token_menu": lambda: said(TOKEN_MENU),
-        "declaration_place": lambda: said(DECLARATION_PLACE),
-        "next_item_lead": lambda: said(NEXT_ITEM_LEAD),
-        "workspace_variable": lambda: session_home.WORKSPACE_VARIABLE,
-        "approval_min_words": lambda: declaration_fields.ACCEPTANCE_APPROVAL_MIN_WORDS,
-        "head": lambda: GATE_REASON_HEAD,
-        "action": lambda: said(GATE_REASON_ACTION),
+        RULES_CARD_KEY: lambda: said(RULES_CARD),
+        TOKEN_MENU_KEY: lambda: said(TOKEN_MENU),
+        DECLARATION_PLACE_KEY: lambda: said(DECLARATION_PLACE),
+        NEXT_ITEM_LEAD_KEY: lambda: said(NEXT_ITEM_LEAD),
+        WORKSPACE_VARIABLE_KEY: lambda: session_home.WORKSPACE_VARIABLE,
+        APPROVAL_MIN_WORDS_KEY: lambda: declaration_fields.ACCEPTANCE_APPROVAL_MIN_WORDS,
+        HEAD_KEY: lambda: GATE_REASON_HEAD,
+        ACTION_KEY: lambda: said(GATE_REASON_ACTION),
     }
     wanted = messages.placeholders(message)
     return {slot: build() for slot, build in builders.items() if slot in wanted}
@@ -815,7 +896,7 @@ def rendered_problem(text: str | None) -> str | None:
 
 
 def opening(message: messages.Message) -> str:
-    return messages.template_text(message, catalog()).split(TEMPLATE_SLOT_OPEN, 1)[0]
+    return plain_words.before(messages.template_text(message, catalog()), TEMPLATE_SLOT_OPEN)
 
 
 REPEATED_QUESTION_REASON = messages.Message(
@@ -948,10 +1029,10 @@ def negated_needed_note(stripped: str) -> str | None:
 def misplaced_token_note(stripped: str) -> str | None:
     marked = RE_TOKEN_MARKED.search(stripped)
     if marked:
-        return said(MARKED_TOKEN_NOTE, token=marked.group(1))
+        return said(MARKED_TOKEN_NOTE, token=marked.group(TOKEN_GROUP))
     blank = RE_TOKEN_BLANK.search(stripped)
     if blank:
-        return said(BLANK_TOKEN_NOTE, token=blank.group(1))
+        return said(BLANK_TOKEN_NOTE, token=blank.group(TOKEN_GROUP))
     return None
 
 
@@ -965,9 +1046,9 @@ def question_note(stripped: str, lines: list[str]) -> str | None:
         return said(EARLY_QUESTION_NOTE, window=CLOSING_WINDOW)
     question = closing_question(stripped)
     if question and (promise := RE_ANNOUNCE.search(question)):
-        return said(PROMISING_QUESTION_NOTE, promise=promise.group(0))
+        return said(PROMISING_QUESTION_NOTE, promise=promise.group())
     if question and len(question.split()) <= TAG_QUESTION_MAX_WORDS and (promise := RE_ANNOUNCE.search(stripped)):
-        return said(BARE_TAG_NOTE, promise=promise.group(0))
+        return said(BARE_TAG_NOTE, promise=promise.group())
     return None
 
 
@@ -975,10 +1056,11 @@ def token_spelling_note(lines: list[str]) -> str | None:
     for line in lines:
         mid = RE_TOKEN_MID_LINE.match(line)
         if mid:
-            return said(MID_LINE_NOTE, token=mid.group(1))
+            return said(MID_LINE_NOTE, token=mid.group(TOKEN_GROUP))
         wrong = RE_TOKEN_WRONG_CASE.match(line)
-        if wrong and wrong.group(1) not in STOP_TOKENS:
-            return said(WRONG_CASE_NOTE, token=wrong.group(1), capitals=wrong.group(1).upper())
+        if wrong and wrong.group(TOKEN_GROUP) not in STOP_TOKENS:
+            token = wrong.group(TOKEN_GROUP)
+            return said(WRONG_CASE_NOTE, token=token, capitals=token.upper())
     return None
 
 
@@ -1011,7 +1093,7 @@ def named_sessions(text: str | None, pattern: Callable[[], re.Pattern[str]]) -> 
     if text is None:
         return []
     unquoted = RE_DOUBLE_QUOTED.sub("", text)
-    return sorted({match.group(0).lower() for match in pattern().finditer(unquoted)})
+    return sorted({match.group().lower() for match in pattern().finditer(unquoted)})
 
 
 TRAILER_REASON = messages.Message(
@@ -1055,7 +1137,7 @@ MORE_LINES = messages.Message("stop_check.MORE_LINES", "; and {count} more")
 
 
 def session_of(transcript_path: str | None) -> str | None:
-    return os.path.splitext(os.path.basename(transcript_path))[0] if transcript_path else None
+    return path_parts.stem(transcript_path) if transcript_path else None
 
 
 def parked_subjects(
@@ -1081,7 +1163,7 @@ def parked_subjects(
         text = json_fields.text(entry, claude_code_protocol.MESSAGE)
         lines = [line.strip() for line in text.splitlines() if line.strip()] if text is not None else []
         if lines:
-            subjects.setdefault(parking_lot_commits.key_repo(key, entry), []).append(lines[0])
+            subjects.setdefault(parking_lot_commits.key_repo(key, entry), []).append(next(iter(lines)))
     return subjects
 
 
@@ -1117,7 +1199,7 @@ GOAL_REASON_TEMPLATE = messages.Message(
 
 
 def goal_reason(goal: str) -> str:
-    return refused(GOAL_REASON_TEMPLATE, goal=re.sub(r"\s+", " ", goal).strip())
+    return refused(GOAL_REASON_TEMPLATE, goal=re.sub(plain_words.WHITESPACE_RUN, plain_words.SPACE, goal).strip())
 
 
 def latch_refusal(facts: dict[str, Any], text: str | None) -> bool:
@@ -1150,19 +1232,19 @@ def update_fact(facts: dict[str, Any], line: str, *, record: ErrorRecorder) -> b
 
 
 def record_ends_scan(facts: dict[str, Any], record: dict[str, Any], line: str) -> bool:
-    if record.get("type") == claude_code_protocol.ATTACHMENT:
+    if record.get(claude_code_protocol.TYPE) == claude_code_protocol.ATTACHMENT:
         latch_refusal(facts, stop_feedback.feedback_text(record))
         return False
-    if "type" not in record or claude_code_protocol.MESSAGE not in record:
+    if claude_code_protocol.TYPE not in record or claude_code_protocol.MESSAGE not in record:
         return False
     note_newest(facts, record)
     message = record.get(claude_code_protocol.MESSAGE)
     content = message.get(claude_code_protocol.CONTENT) if isinstance(message, dict) else None
-    if record.get("type") == "user":
+    if record.get(claude_code_protocol.TYPE) == claude_code_protocol.USER:
         return user_record_ends_scan(facts, record, content)
-    if record.get("type") != claude_code_protocol.ASSISTANT:
+    if record.get(claude_code_protocol.TYPE) != claude_code_protocol.ASSISTANT:
         return False
-    if '"type":"tool_use"' in line:
+    if TOOL_USE_NEEDLE in line:
         count_tool_uses(facts, content)
     if not isinstance(content, list):
         return False
@@ -1181,7 +1263,7 @@ def parsed_line(facts: dict[str, Any], line: str, *, record: ErrorRecorder) -> d
         parsed = json.loads(line)
     except Exception as hook_error:
         record(hook_error)
-        facts[BAD_JSON] = facts.get(BAD_JSON, 0) + 1
+        facts[BAD_JSON] = facts.get(BAD_JSON, NONE_COUNTED) + ONE_COUNTED
         return None
     return parsed if isinstance(parsed, dict) else None
 
@@ -1191,8 +1273,8 @@ def note_newest(facts: dict[str, Any], record: dict[str, Any]) -> None:
         return
     message = record.get(claude_code_protocol.MESSAGE)
     facts[NEWEST] = {
-        "type": record.get("type"),
-        "ts": record.get(claude_code_protocol.TIMESTAMP),
+        claude_code_protocol.TYPE: record.get(claude_code_protocol.TYPE),
+        TS_FIELD: record.get(claude_code_protocol.TIMESTAMP),
         BLOCKS: block_types(message.get(claude_code_protocol.CONTENT) if isinstance(message, dict) else None),
     }
 
@@ -1200,10 +1282,11 @@ def note_newest(facts: dict[str, Any], record: dict[str, Any]) -> None:
 def prose_shape(content: object) -> tuple[bool, bool]:
     blocks: list[dict[str, Any]] = []
     if isinstance(content, list):
-        blocks = [block for block in content if isinstance(block, dict) and "type" in block]
+        blocks = [block for block in content if isinstance(block, dict) and claude_code_protocol.TYPE in block]
     return (
-        isinstance(content, str) or any(block["type"] == "text" for block in blocks),
-        any(block["type"] == claude_code_protocol.TOOL_RESULT for block in blocks),
+        isinstance(content, str)
+        or any(block[claude_code_protocol.TYPE] == claude_code_protocol.TEXT for block in blocks),
+        any(block[claude_code_protocol.TYPE] == claude_code_protocol.TOOL_RESULT for block in blocks),
     )
 
 
@@ -1225,27 +1308,32 @@ def user_record_ends_scan(facts: dict[str, Any], record: dict[str, Any], content
 
 def count_tool_uses(facts: dict[str, Any], content: object) -> None:
     if facts[TOOL_CALLS] < TOOL_CALLS_COUNTED:
-        facts[TOOL_CALLS] += 1
+        facts[TOOL_CALLS] += ONE_COUNTED
     if not isinstance(content, list):
         return
     uses = [
-        block for block in content if isinstance(block, dict) and block.get("type") == claude_code_protocol.TOOL_USE
+        block
+        for block in content
+        if isinstance(block, dict) and block.get(claude_code_protocol.TYPE) == claude_code_protocol.TOOL_USE
     ]
     facts[TOOL_USES] += len(uses)
-    facts[WORK_USES] += sum(1 for block in uses if tool_use_is_work(block))
+    facts[WORK_USES] += len([block for block in uses if tool_use_is_work(block)])
     for block in uses:
         note_tool_use(facts, block)
 
 
 def note_tool_use(facts: dict[str, Any], block: dict[str, Any]) -> None:
-    arguments = json_fields.mapping(block, "input")
-    if block.get("name") == claude_code_protocol.SEND_MESSAGE:
+    arguments = json_fields.mapping(block, claude_code_protocol.TOOL_INPUT_FIELD)
+    if block.get(claude_code_protocol.TOOL_NAME_FIELD) == claude_code_protocol.SEND_MESSAGE:
         note_message(facts, arguments)
-    elif block.get("name") in (claude_code_protocol.POWERSHELL, claude_code_protocol.BASH):
+    elif block.get(claude_code_protocol.TOOL_NAME_FIELD) in (
+        claude_code_protocol.POWERSHELL,
+        claude_code_protocol.BASH,
+    ):
         command = json_fields.text(arguments, claude_code_protocol.COMMAND)
         if command:
             facts[COMMANDS].append(command)
-    elif block.get("name") in WRITE_TOOLS:
+    elif block.get(claude_code_protocol.TOOL_NAME_FIELD) in WRITE_TOOLS:
         target = arguments.get(claude_code_protocol.FILE_PATH) or arguments.get(claude_code_protocol.NOTEBOOK_PATH)
         if isinstance(target, str) and target:
             facts[EDITED].add(target)
@@ -1272,7 +1360,7 @@ LINE_FEED = b"\n"
 
 
 def ends_on_a_line(path: str, size: int, files: FactFiles) -> bool | None:
-    return files.read_byte_range(path, size - 1, size) == LINE_FEED if size else None
+    return files.read_byte_range(path, size - len(LINE_FEED), size) == LINE_FEED if size else None
 
 
 FACT_SCAN_BYTES = 8388608
@@ -1363,17 +1451,17 @@ def note_held_calls(facts: dict[str, Any], held: list[dict[str, Any]]) -> None:
     facts[HELD_CALLS] = len(held)
     for block in held:
         if facts[TOOL_CALLS] < TOOL_CALLS_COUNTED:
-            facts[TOOL_CALLS] += 1
-        facts[TOOL_USES] += 1
-        facts[WORK_USES] += 1 if block[WORK_FLAG] else 0
+            facts[TOOL_CALLS] += ONE_COUNTED
+        facts[TOOL_USES] += ONE_COUNTED
+        facts[WORK_USES] += ONE_COUNTED if block[WORK_FLAG] else NONE_COUNTED
         note_tool_use(facts, block)
 
 
 def ends_the_operator_turn(record: dict[str, Any]) -> bool:
-    if record.get("type") != "user" or "message" not in record:
+    if record.get(claude_code_protocol.TYPE) != claude_code_protocol.USER or claude_code_protocol.MESSAGE not in record:
         return False
-    message = record.get("message")
-    content = message.get("content") if isinstance(message, dict) else None
+    message = record.get(claude_code_protocol.MESSAGE)
+    content = message.get(claude_code_protocol.CONTENT) if isinstance(message, dict) else None
     return user_record_ends_scan(fresh_facts(), record, content)
 
 
@@ -1438,8 +1526,10 @@ def own_work_left(
 ) -> bool:
     reads = built(waits, process_waits)
     state = reads.pending_items(transcript_path)
-    if state and state[0]:
-        return True
+    if state:
+        unpended, _ = state
+        if unpended:
+            return True
     cadence = reads.cadence_module()
     if cadence is None or not transcript_path:
         return False
@@ -1483,7 +1573,7 @@ def loud_wake_problem(text: str | None, pending: list[str]) -> str | None:
         return said(ASKS_AGAIN_PROBLEM, ids=ASKED_IDS_JOIN.join(named))
     promise = RE_ANNOUNCE.search(text)
     if promise:
-        return said(PROMISES_WORK_PROBLEM, promise=promise.group(0))
+        return said(PROMISES_WORK_PROBLEM, promise=promise.group())
     return None
 
 
@@ -1671,7 +1761,7 @@ def asking_line(line: str, closing: str | None) -> bool:
 
 
 def short_question_id(doc_id: str) -> str:
-    return doc_id.split(parking_lot_fields.ID_JOIN, 1)[0]
+    return plain_words.before(doc_id, parking_lot_fields.ID_JOIN)
 
 
 def names_peer_question(lowered: str, doc_id: str, own: set[str]) -> bool:
@@ -1947,11 +2037,14 @@ def declared_wait(
     if signal != BLOCKER_SIGNAL or checks.audit_work_left(transcript_path):
         return [], set()
     state = checks.pending_items(transcript_path)
-    if not state or state[0] or not state[1]:
+    if not state:
+        return [], set()
+    unpended, pending_ids = state
+    if unpended or not pending_ids:
         return [], set()
     holding = checks.blocking_pending_ids(transcript_path)
-    holding = state[1] if holding is None else holding
-    if not holding or not checks.parked_before_marked(transcript_path, state[1], page_url):
+    holding = pending_ids if holding is None else holding
+    if not holding or not checks.parked_before_marked(transcript_path, pending_ids, page_url):
         return [], set()
     shorts = {short_question_id(question).lower() for question in holding}
     lines = needed_payloads(text)
@@ -1968,7 +2061,8 @@ def declared_wait_lines(
     *,
     pending: PendingWait | Adapters,
 ) -> list[str]:
-    return declared_wait(text, signal, transcript_path, page_url, pending=pending)[0]
+    lines, _ = declared_wait(text, signal, transcript_path, page_url, pending=pending)
+    return lines
 
 
 def waits_on_parked_answers(
@@ -2022,7 +2116,7 @@ PENDING_REASK_REASON = messages.Message(
 
 def without_spans(text: str, pattern: re.Pattern[str], dropped: Callable[[re.Match[str]], bool]) -> str:
     kept: list[str] = []
-    at = 0
+    at = text_lines.FILE_START
     for span in pattern.finditer(text):
         if dropped(span):
             kept.append(text[at : span.start()])
@@ -2035,15 +2129,15 @@ def without_quoted_goal(line: str, goal: str | None) -> str:
     wanted = normalised_words(goal) if goal is not None else None
     if wanted is None or not wanted.strip():
         return line
-    return without_spans(line, RE_QUOTED_SPAN, lambda span: normalised_words(span.group(0)) == wanted)
+    return without_spans(line, RE_QUOTED_SPAN, lambda span: normalised_words(span.group()) == wanted)
 
 
 def last_operator_marker(transcript_path: str | None, *, adapters: Adapters) -> str | None:
     from harness.hooks import held_records
 
     state = held_records.operator_state(transcript_path, fold_lines=adapters)
-    if state["marker"]:
-        return str(state["marker"])
+    if state[MARKER]:
+        return str(state[MARKER])
     found = last_operator_record(transcript_path, adapters=adapters)
     return None if found is None else record_marker(*found)
 
@@ -2062,7 +2156,10 @@ def record_marker(record: dict[str, Any], offset: int) -> str:
 
 def last_operator_text(transcript_path: str | None, *, adapters: Adapters) -> str | None:
     found = last_operator_record(transcript_path, adapters=adapters)
-    return None if found is None else record_text(found[0])
+    if found is None:
+        return None
+    record, _ = found
+    return record_text(record)
 
 
 def record_text(record: dict[str, Any]) -> str | None:
@@ -2078,48 +2175,11 @@ def record_text(record: dict[str, Any]) -> str | None:
     return text if isinstance(text, str) else None
 
 
-READ_ONLY_HEAD_CHARACTERS = 2000
-FRONTMATTER_MARK = "---"
-FRONTMATTER_MARKS = 2
-READ_ONLY_KEY = "read-only"
-READ_ONLY_VALUE = "true"
-RE_READ_ONLY = re.compile(r"(?m)^" + re.escape(READ_ONLY_KEY) + r":\s*" + READ_ONLY_VALUE + r"\s*$")
+READ_ONLY_SKILLS = frozenset({goal_clear.SESSION_AUDIT})
 
 
-class SkillFiles(Protocol):
-    def list_dir(self, path: str) -> list[str]: ...
-
-    def read_text_head(self, path: str, limit: int, encoding: str, errors: str) -> str: ...
-
-
-def frontmatter_of(head: str) -> str | None:
-    if head.startswith(FRONTMATTER_MARK) and head.count(FRONTMATTER_MARK) >= FRONTMATTER_MARKS:
-        return head.split(FRONTMATTER_MARK, FRONTMATTER_MARKS)[1]
-    return None
-
-
-def read_only_skills(root: str | None = None, *, files: SkillFiles | Adapters) -> set[str]:
-    folder = root or harness_root.SKILLS
-    reader = files.files if isinstance(files, Adapters) else files
-    names: set[str] = set()
-    try:
-        skills = reader.list_dir(folder)
-    except OSError:
-        return names
-    for name in skills:
-        try:
-            head = reader.read_text_head(
-                os.path.join(folder, name, workspace_names.SKILL_MD),
-                READ_ONLY_HEAD_CHARACTERS,
-                text_lines.UTF8,
-                text_lines.REPLACE,
-            )
-        except OSError:
-            continue
-        frontmatter = frontmatter_of(head)
-        if frontmatter is not None and RE_READ_ONLY.search(frontmatter):
-            names.add(name.lower())
-    return names
+def read_only_skills() -> set[str]:
+    return set(READ_ONLY_SKILLS)
 
 
 DIRECTIVE_VERBS = frozenset(
@@ -2193,14 +2253,20 @@ def directs_work(sentence: str) -> bool:
     if sentence.rstrip().endswith(stop_tokens.QUESTION_MARK):
         return False
     words = RE_NOT_DIRECTIVE_CHARACTER.sub(plain_words.SPACE, sentence.lower()).split()
-    while words and (words[0] in DIRECTIVE_FILLERS or words[0].isdigit()):
-        words = words[1:]
+    words = list(itertools.dropwhile(filler_or_number, words))
     framed = RE_DIRECTIVE_FRAME.match(plain_words.SPACE.join(words) + plain_words.SPACE)
     if framed:
         words = (plain_words.SPACE.join(words) + plain_words.SPACE)[framed.end() :].split()
-        while words and words[0] in DIRECTIVE_FILLERS:
-            words = words[1:]
-    return bool(words) and words[0] in DIRECTIVE_VERBS
+        words = list(itertools.dropwhile(is_filler, words))
+    return next(iter(words), None) in DIRECTIVE_VERBS
+
+
+def is_filler(word: str) -> bool:
+    return word in DIRECTIVE_FILLERS
+
+
+def filler_or_number(word: str) -> bool:
+    return is_filler(word) or word.isdigit()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -2222,7 +2288,8 @@ def operator_asked_no_work(text: str | None, *, asks: Asks | Adapters) -> bool:
     reads = built(asks, process_asks)
     command = RE_COMMAND_NAME.search(text)
     if command:
-        return command.group(1).split(claude_code_protocol.SKILL_NAMESPACE_MARK)[-1].lower() in reads.read_only_skills()
+        skill = plain_words.after_last(command.group(COMMAND_NAME_GROUP), claude_code_protocol.SKILL_NAMESPACE_MARK)
+        return skill.lower() in reads.read_only_skills()
     cadence = reads.cadence_module()
     sentences = cadence.operator_sentences(text) if cadence is not None else [text]
     asked = any(sentence.rstrip().endswith(stop_tokens.QUESTION_MARK) for sentence in sentences)
@@ -2238,7 +2305,7 @@ def last_operator_record(transcript_path: str | None, *, adapters: Adapters) -> 
         state = held_records.operator_state(transcript_path, fold_lines=adapters)
     except OSError, TypeError:
         return None
-    return (state["record"], state["offset"]) if state["record"] is not None else None
+    return (state[RECORD_FIELD], state[OFFSET_FIELD]) if state[RECORD_FIELD] is not None else None
 
 
 def pending_record(state_root: str, safe_id: str, *, refused: Refused) -> dict[str, Any]:
@@ -2284,7 +2351,7 @@ REFUSED_OPENING = messages.Message(
 
 
 def turn_reason(reason: str, refused_turn: bool) -> str:
-    return reason.replace(said(WAKE_OPENING), said(REFUSED_OPENING), 1) if refused_turn else reason
+    return reason.replace(said(WAKE_OPENING), said(REFUSED_OPENING), ONE_REPLACEMENT) if refused_turn else reason
 
 
 PENDING_UNSAVED_TAG = "pending-unsaved:"
@@ -2459,7 +2526,7 @@ QUEUED_OPEN_ITEM_REASON = messages.Message(
 
 
 def queued_open_refusal(v: types.SimpleNamespace) -> tuple[str, str]:
-    repo, item = v.queued_open[0]
+    repo, item = next(iter(v.queued_open))
     return refused(
         QUEUED_OPEN_ITEM_REASON, file=item_file(repo, item), item=item, count=len(v.queued_open)
     ), QUEUED_OPEN_ITEM
@@ -2782,7 +2849,7 @@ def trimmed_lower(text: str | None) -> str | None:
 def slot_owner_session(holder: object) -> str | None:
     owner = json_fields.text(holder, claude_temp.GATE_SLOT_OWNER)
     found = RE_SLOT_OWNER_SESSION.search(owner) if owner is not None else None
-    return found.group(1).lower() if found else None
+    return found.group(SLOT_SESSION_GROUP).lower() if found else None
 
 
 def queued_on_peer_waits(
@@ -2799,20 +2866,22 @@ def queued_on_peer_waits(
 
         waits = built(peer_waits, process_peer_waits)
         found = declared_peer_waits(transcript_path, peer_waits=waits)
+        if not found:
+            return False
+        peer_waits_found, unwaited = found
         if (
-            not found
-            or found[1]
-            or not found[0]
-            or any(state != work_product_closure.WAITING for _, _, state, _, _ in found[0])
+            unwaited
+            or not peer_waits_found
+            or any(state != work_product_closure.WAITING for _, _, state, _, _ in peer_waits_found)
         ):
             return False
         payloads = plain_words.SPACE.join(queued_claims(text))
-        if not all(names_session_id(payloads, peer) for _, _, _, _, peer in found[0]):
+        if not all(names_session_id(payloads, peer) for _, _, _, _, peer in peer_waits_found):
             return False
         cadence = waits.cadence_module()
         if cadence is None:
             return False
-        waited = {repo.lower() for repo, _, _, _, _ in found[0]}
+        waited = {repo.lower() for repo, _, _, _, _ in peer_waits_found}
         return (
             waits.closure_problem(
                 cadence,
@@ -2872,7 +2941,7 @@ def closure_problem(
             functools.partial(work_product_closure.read_declaration, closure=reads.closure),
         )
 
-    session_id = os.path.splitext(os.path.basename(transcript_path))[0]
+    session_id = path_parts.stem(transcript_path)
     judges = work_product_closure.ClosureJudges(
         approved=approved,
         failed_here=reads.failed_on_this_tree,
@@ -3032,7 +3101,7 @@ def gate_blocked(
     reads = built(handoffs, process_handoffs)
     held = reads.repos_waiting_on_answers(transcript_path, settled)
     landing = landing_asked(text)
-    session_id = os.path.splitext(os.path.basename(transcript_path))[0]
+    session_id = path_parts.stem(transcript_path)
 
     def blocked(repo: str, checkout: str) -> bool:
         if repo in held:
@@ -3052,7 +3121,10 @@ def gate_blocked(
         except Exception as hook_error:
             reads.record(hook_error)
             return False
-        return bool(found) and names_path(text, str(found[0]))
+        if not found:
+            return False
+        peer, *_ = found
+        return names_path(text, str(peer))
 
     return blocked
 
@@ -3128,7 +3200,7 @@ def entry_sessions(entries: Iterable[Any]) -> set[str]:
 
 
 def own_session(transcript_path: str) -> str:
-    return os.path.splitext(os.path.basename(transcript_path))[0].lower()
+    return path_parts.stem(transcript_path).lower()
 
 
 def peer_ahead_in_queue(
@@ -3202,7 +3274,7 @@ def names_path(text: str | None, path: str) -> bool:
 
     if text is None:
         return False
-    return re.search(rf"(?<![\w-]){re.escape(spelled(path))}(?![\w\\-])", spelled(text)) is not None
+    return re.search(NAMED_PATH.format(path=re.escape(spelled(path))), spelled(text)) is not None
 
 
 def peer_green_record(repo: str, checkout: str, *, adapters: Adapters) -> object:
@@ -3244,16 +3316,19 @@ def unlanded_peer_green(cadence: Any, checkout: str, session_id: str, record: ob
         return False
     head = cadence.origin_head(checkout)
     completed = cadence.parse_timestamp(record.get(COMPLETEDAT))
-    if head is None or head[1] is None or completed is None or completed <= head[1]:
+    if head is None or completed is None:
         return False
-    return not cadence.landed(checkout, head[0])
+    head_sha, head_time, *_ = head
+    if head_time is None or completed <= head_time:
+        return False
+    return not cadence.landed(checkout, head_sha)
 
 
 def unpended_counts(repos: Mapping[str, Any], waits: Callable[[dict[str, Any]], bool]) -> dict[str, int]:
     counts: dict[str, int] = {}
     for repo, entry in declared_entries(repos):
         if is_open(entry) and not waits(entry):
-            counts[repo] = counts.get(repo, 0) + 1
+            counts[repo] = counts.get(repo, NONE_COUNTED) + ONE_COUNTED
     return counts
 
 
@@ -3277,7 +3352,7 @@ def unblocked_open_items(
     if repos is None:
         return NO_COUNT
     workspace = reads.workspace_root() if workspace is None else workspace
-    session_id = os.path.splitext(os.path.basename(transcript_path))[0]
+    session_id = path_parts.stem(transcript_path)
     counts = unpended_counts(repos, question_wait(transcript_path, settled, reads))
     return sum(
         count
@@ -3411,7 +3486,7 @@ def queued_on_a_messaged_peer(
 
 def queued_on_operator_landing(text: str | None) -> bool:
     return any(
-        asks_to_land(found.group("rest"))
+        asks_to_land(found.group(REST_GROUP))
         for line in queued_claims(text)
         for found in RE_LANDING_CONDITION.finditer(line)
     )
@@ -3723,7 +3798,8 @@ def own_gate_covers_open_items(
         return False
     if not parsed:
         return False
-    open_repos = [repo for repo, entries in parsed[0].items() if any(not done for _, done, _ in entries)]
+    declared, _ = parsed
+    open_repos = [repo for repo, entries in declared.items() if any(not done for _, done, _ in entries)]
     for repo in open_repos:
         checkouts = cadence.gate_checkouts(repo, workspace) or [os.path.join(workspace, repo)]
         if not running & {folder(checkout) for checkout in checkouts}:
@@ -3840,10 +3916,10 @@ def fresh_agents() -> dict[str, Any]:
 
 def fold_agent_line(state: dict[str, Any], line: bytes, _offset: int) -> dict[str, Any]:
     for found in (*RE_AGENT_LAUNCH.finditer(line), *RE_AGENT_RESUME.finditer(line)):
-        state[RUNNING_AGENTS][found.group(1).decode(AGENT_ID_ENCODING)] = True
+        state[RUNNING_AGENTS][found.group(AGENT_ID_NUMBER).decode(AGENT_ID_ENCODING)] = True
     for found in RE_AGENT_FINISHED.finditer(line):
-        if found.group(2) != claude_code_protocol.TASK_RUNNING.encode():
-            state[RUNNING_AGENTS].pop(found.group(1).decode(AGENT_ID_ENCODING), None)
+        if found.group(AGENT_STATUS_NUMBER) != claude_code_protocol.TASK_RUNNING.encode():
+            state[RUNNING_AGENTS].pop(found.group(AGENT_ID_NUMBER).decode(AGENT_ID_ENCODING), None)
     return state
 
 
@@ -3888,7 +3964,7 @@ def newest_matrix_request(
         except OSError:
             continue
         requests += [
-            (match.group("stamp"), match.group("path").strip())
+            (match.group(STAMP_GROUP), match.group(PATH_GROUP).strip())
             for record in found
             for match in RE_MATRIX_REQUEST.finditer(
                 json.dumps(record, ensure_ascii=False).replace(MATRIX_REQUEST_ESCAPE, MATRIX_REQUEST_SEPARATOR)
@@ -3896,8 +3972,13 @@ def newest_matrix_request(
         ]
     if not requests:
         return None
-    stamp, request = max(requests, key=lambda found: found[0])
+    stamp, request = max(requests, key=request_stamp)
     return request, stamp
+
+
+def request_stamp(found: tuple[str, str]) -> str:
+    stamp, _ = found
+    return stamp
 
 
 SLOT_OWNER_SESSION = "session "
@@ -3960,7 +4041,8 @@ def wake_task_scheduled(
     rows = [row for row in csv.reader(run_output.output_lines(done)) if len(row) > STATUS_COLUMN]
     if not rows:
         return False
-    next_run, status = rows[0][NEXT_RUN_COLUMN].strip(), rows[0][STATUS_COLUMN].strip()
+    first_row = next(iter(rows))
+    next_run, status = first_row[NEXT_RUN_COLUMN].strip(), first_row[STATUS_COLUMN].strip()
     return status.lower() != DISABLED and bool(next_run) and next_run != NO_NEXT_RUN
 
 
@@ -4020,7 +4102,7 @@ def deferral_holder_check(
     handoff_rows: Mapping[str, Any], question_statuses: Mapping[str, Any], unsettled_parked: Iterable[str] = ()
 ) -> Callable[[str], bool]:
     open_questions = {
-        str(doc_id).split(parking_lot_fields.ID_JOIN, 1)[0].lower()
+        plain_words.before(str(doc_id), parking_lot_fields.ID_JOIN).lower()
         for doc_id, status in question_statuses.items()
         if status == parking_lot_fields.OPEN
     } | {str(short).lower() for short in unsettled_parked}
@@ -4092,7 +4174,7 @@ def idle_audit_problems(
         if cadence is None:
             return [said(AUDITS_UNLOADED)]
         data = reads.read_view(cadence.work_product_path(transcript_path)) or {}
-        session_id = os.path.splitext(os.path.basename(transcript_path))[0] if transcript_path else None
+        session_id = path_parts.stem(transcript_path) if transcript_path else None
         _, statuses = reads.page_reads_this_turn(transcript_path, page_url)
         parked = reads.parked_questions(transcript_path, page_url)
         withdrawn = reads.session_withdrawn_ids(transcript_path, page_url)
@@ -4111,7 +4193,7 @@ def idle_audit_problems(
 def unsettled_of(parked: Iterable[tuple[str, str]], withdrawn: Iterable[str], statuses: Mapping[str, Any]) -> set[str]:
     gone = {doc_id.lower() for doc_id in withdrawn}
     return {
-        doc_id.split(parking_lot_fields.ID_JOIN, 1)[0].lower()
+        plain_words.before(doc_id, parking_lot_fields.ID_JOIN).lower()
         for _, doc_id in parked
         if doc_id.lower() not in gone and (statuses.get(doc_id) or statuses.get(doc_id.lower())) not in SETTLED_STATUSES
     }
@@ -4417,7 +4499,7 @@ def names_item(spoken: str, item: str) -> bool:
     size = min(OPEN_ITEM_NAMING_WORDS, len(tokens))
     return any(
         plain_words.SPACE + plain_words.SPACE.join(tokens[at : at + size]) + plain_words.SPACE in spoken
-        for at in range(len(tokens) - size + 1)
+        for at in range(len(tokens) - size + INCLUSIVE_END)
     )
 
 
@@ -4443,7 +4525,8 @@ def unworked_open_items(text: str | None, transcript_path: str | None, *, items:
         parsed = cadence.read_work_product(path)
         if not parsed:
             return []
-        return unworked_of(text, parsed[0], pending_item_texts(declaration_at(path, reads)))
+        declared, _ = parsed
+        return unworked_of(text, declared, pending_item_texts(declaration_at(path, reads)))
     except Exception as hook_error:
         reads.record(hook_error)
         return []
@@ -4528,13 +4611,15 @@ def approval_sentence(approval: object) -> str | None:
 def first_open_item(
     transcript_path: str | None, temp_root: str | None = None, *, items: Items | Adapters
 ) -> str | None:
-    return first_workable_item(transcript_path, temp_root, items=items)[0]
+    item, _ = first_workable_item(transcript_path, temp_root, items=items)
+    return item
 
 
 def first_workable_item(
     transcript_path: str | None, temp_root: str | None = None, *, items: Items | Adapters
 ) -> tuple[str | None, str | None]:
-    return workable_item_or_holds(transcript_path, items=items, temp_root=temp_root)[:2]
+    item, detail, _ = workable_item_or_holds(transcript_path, items=items, temp_root=temp_root)
+    return item, detail
 
 
 def question_waits_of(repos: Mapping[str, Any], waits: Callable[[dict[str, Any]], bool]) -> dict[str, str]:
@@ -4571,14 +4656,16 @@ def workable_item_or_holds(
             return None, None, []
         lookup = ItemWaits(transcript_path, reads)
         gating = reads.own_gating_repos(transcript_path, cadence, temp_root, reads.workspace_root, reads.record)
-        for item in undone_items(parsed[0], gating):
+        declared, _ = parsed
+        for item in undone_items(declared, gating):
             pending = lookup.pending.get(item)
             if pending:
                 held += [] if pending in held else [pending]
                 continue
             workable = workable_detail(lookup, item)
             if workable is not None:
-                return quotable_line(item), workable[0], held
+                (detail,) = workable
+                return quotable_line(item), detail, held
         return None, None, held
     except Exception as hook_error:
         reads.record(hook_error)
@@ -4624,7 +4711,8 @@ def own_gating_repos(
             else None
         )
         if found:
-            repos.add(found[0])
+            repo, _ = found
+            repos.add(repo)
     return repos
 
 
@@ -4640,7 +4728,8 @@ class ItemWaits:
     @functools.cached_property
     def waits(self) -> dict[str, tuple[str, str]]:
         found = self.items.declared_peer_waits(self.transcript_path)
-        return {waited: (state, detail) for _, waited, state, detail, _ in (found[0] if found else [])}
+        peer_waits, _ = found if found else ([], [])
+        return {waited: (state, detail) for _, waited, state, detail, _ in peer_waits}
 
 
 CLIPPED_MARK = "..."
@@ -4723,10 +4812,10 @@ def since_operator_records(transcript_path: str, *, adapters: Adapters) -> list[
 
     return transcript_fold.records_after(
         transcript_path,
-        "since operator",
+        SINCE_OPERATOR_KIND,
         (HUMAN_ORIGIN_BYTES,),
         is_human_record,
-        (TOOL_RESULT_BYTES, b"cross-session-message", HUMAN_ORIGIN_BYTES),
+        (TOOL_RESULT_BYTES, CROSS_SESSION_BYTES, HUMAN_ORIGIN_BYTES),
         transcript_fold.reader_digest(since_operator_records, is_human_record),
         folds=adapters,
     )
@@ -4765,7 +4854,7 @@ def without_quoted_sources(
         return bool(words) and any(words in message for message in corpus())
 
     def dropped(match: re.Match[str]) -> bool:
-        quoted = match.group(1) or match.group(2)
+        quoted = match.group(STRAIGHT_QUOTED_GROUP) or match.group(CURLY_QUOTED_GROUP)
         return any(quoted in source for source in sources) or operator_repeats(quoted)
 
     if not sources and operator_words is None:
@@ -4775,7 +4864,7 @@ def without_quoted_sources(
 
 def skip_space(text: str, at: int) -> int:
     while at < len(text) and text[at].isspace():
-        at += 1
+        at += ONE_CHARACTER
     return at
 
 
@@ -4784,13 +4873,14 @@ CLAUSE_WORD = "and"
 
 
 def split_clauses(sentence: str) -> list[str]:
-    parts, start, at = [], 0, 0
+    parts: list[str] = []
+    start = at = text_lines.FILE_START
     while at < len(sentence):
         char = sentence[at]
         if char in CLAUSE_MARKS:
             parts.append(sentence[start:at])
-            start = at = skip_space(sentence, at + 1)
-        elif char.isspace() and (at == 0 or not sentence[at - 1].isspace()):
+            start = at = skip_space(sentence, at + ONE_CHARACTER)
+        elif char.isspace() and (at == text_lines.FILE_START or not sentence[at - ONE_CHARACTER].isspace()):
             word = skip_space(sentence, at)
             after = word + len(CLAUSE_WORD)
             if sentence[word:after].lower() == CLAUSE_WORD and after < len(sentence) and sentence[after].isspace():
@@ -4799,7 +4889,7 @@ def split_clauses(sentence: str) -> list[str]:
             else:
                 at = word
         else:
-            at += 1
+            at += ONE_CHARACTER
     parts.append(sentence[start:])
     return parts
 
@@ -4892,10 +4982,15 @@ def open_claims_about_answered(
         answered = reads.answered_times(transcript_path)
         earlier = earlier_open_claims(facts.get(TURN_TEXTS, ()), answered, sources, goal, corpus, parked)
         corrected = corrected_ids(own)
-        return found + [claim for claim in earlier if claim[0] not in corrected]
+        return found + [claim for claim in earlier if claimed_id(claim) not in corrected]
     except Exception as hook_error:
         reads.record(hook_error)
         return []
+
+
+def claimed_id(claim: tuple[str, str, str]) -> str:
+    short, _, _ = claim
+    return short
 
 
 def corrected_ids(text: str | None) -> set[str]:
@@ -5198,7 +5293,7 @@ def command_written_files(
             return set()
         checkouts = cadence.workspace_checkouts(workspace)
         hit = {checkout for checkout, _ in checkouts if any(inside_checkout(target, checkout) for target in targets)}
-        session_id = os.path.splitext(os.path.basename(transcript_path))[0]
+        session_id = path_parts.stem(transcript_path)
         found = reads.changed_files(
             CommandTargets(frozenset(hit)),
             transcript_path,
@@ -5239,9 +5334,10 @@ def worked_repos(
     for edited in facts.get(EDITED, ()):
         located = parked.checkout_of(edited, workspace)
         if located:
-            this_turn.setdefault(located[0], [])
-            if located[1] not in this_turn[located[0]]:
-                this_turn[located[0]].append(located[1])
+            repo, checkout, *_ = located
+            checkouts = this_turn.setdefault(repo, [])
+            if checkout not in checkouts:
+                checkouts.append(checkout)
     return parked.remember_worked(safe_id, this_turn, state_root)
 
 
@@ -5483,7 +5579,10 @@ def slot_reading(slot_directory: str | None, cadence: Any, reads: Readings) -> s
 def peer_reading(transcript_path: str, root: str, cadence: Any, reads: Readings) -> str:
     try:
         live = cadence.live_peer_gate(transcript_path, temp_root=root)
-        return reading(PEER_READING, os.path.basename(str(live[1])) if live else READING_NONE)
+        if not live:
+            return reading(PEER_READING, READING_NONE)
+        _, peer_checkout = live
+        return reading(PEER_READING, os.path.basename(str(peer_checkout)))
     except Exception as hook_error:
         reads.record(hook_error)
         return reading(PEER_READING, READING_ERROR)
@@ -5593,7 +5692,8 @@ class WaitClaim:
             allow_pending_approval=self.token == QUEUED_TOKEN,
         )
         if problem is not None:
-            return self.token, said(OPEN_DECLARATION_REASON, file=problem[0], problem=problem[1])
+            problem_file, problem_text = problem
+            return self.token, said(OPEN_DECLARATION_REASON, file=problem_file, problem=problem_text)
         reason = self.waits.closure_problem(
             self.cadence, self.transcript_path, self.workspace, self.text, waits_on_gate
         )
@@ -5720,32 +5820,56 @@ FACT_UNKNOWN_AGE = "?"
 FACT_NONE = "-"
 FACT_GOAL_SET = "set"
 FACT_HEAD_FIELD = "ahead="
+FACT_AGE = "{age:.1f}s"
+FACT_LINE = (
+    FACT_JOIN.join(
+        (
+            "{moment}",
+            "{session}",
+            "{signal}",
+            "size={size}",
+            "endsnl={endsnl}",
+            "badjson={badjson}",
+            "tc={tc}",
+            "newest={newest_type}/{newest_blocks}",
+            "newest_ts={newest_ts}",
+            "age={age}",
+            "file={file}",
+            "src={src}",
+            "goal={goal}",
+            "repos={repos}",
+            FACT_HEAD_FIELD + "{head}",
+            "wait={wait}",
+        )
+    )
+    + text_lines.LINE_END
+)
 
 
 def facts_line(moment: datetime, session_id: str, signal: str, facts: Mapping[str, Any], path: str | None) -> str:
     said = facts.get(ASSISTANT_TEXT)
     head = RE_FACT_HEAD_BREAK.sub(plain_words.SPACE, said[:FACT_HEAD_WIDTH]) if said else FACT_NONE
     newest = facts.get(NEWEST) or {}
-    age = record_age_seconds(newest.get("ts"), moment)
-    fields = [
-        moment.isoformat(),
-        str(session_id),
-        str(signal),
-        "size=" + str(facts.get(FACT_SIZE)),
-        "endsnl=" + str(facts.get(ENDS_ON_LINE)),
-        "badjson=" + str(facts.get(BAD_JSON)),
-        "tc=" + str(facts.get(TOOL_CALLS)),
-        "newest=" + str(newest.get("type")) + "/" + str(newest.get(BLOCKS)),
-        "newest_ts=" + str(newest.get("ts")),
-        "age=" + (FACT_UNKNOWN_AGE if age is None else f"{age:.1f}s"),
-        "file=" + (os.path.basename(path) if path else FACT_NONE),
-        "src=" + str(facts.get(TEXT_SOURCE)),
-        "goal=" + (FACT_GOAL_SET if facts.get(GOAL_IN_FORCE) else FACT_NONE),
-        "repos=" + str(facts.get("repos")),
-        FACT_HEAD_FIELD + head,
-        "wait=" + str(facts.get("wait") or FACT_NONE),
-    ]
-    return FACT_JOIN.join(fields) + text_lines.LINE_END
+    age = record_age_seconds(newest.get(TS_FIELD), moment)
+    return FACT_LINE.format(
+        moment=moment.isoformat(),
+        session=session_id,
+        signal=signal,
+        size=facts.get(FACT_SIZE),
+        endsnl=facts.get(ENDS_ON_LINE),
+        badjson=facts.get(BAD_JSON),
+        tc=facts.get(TOOL_CALLS),
+        newest_type=newest.get(claude_code_protocol.TYPE),
+        newest_blocks=newest.get(BLOCKS),
+        newest_ts=newest.get(TS_FIELD),
+        age=FACT_UNKNOWN_AGE if age is None else FACT_AGE.format(age=age),
+        file=os.path.basename(path) if path else FACT_NONE,
+        src=facts.get(TEXT_SOURCE),
+        goal=FACT_GOAL_SET if facts.get(GOAL_IN_FORCE) else FACT_NONE,
+        repos=facts.get(REPOS_FACT),
+        head=head,
+        wait=facts.get(WAIT_FACT) or FACT_NONE,
+    )
 
 
 def write_facts(
@@ -5803,7 +5927,7 @@ def loaded_cadence(adapters: Adapters) -> types.ModuleType | None:
             module = sibling_module(adapters, CADENCE_MODULE, CADENCE_FILE)
             stop_timings.wrap(
                 vars(module),
-                stop_timings.two_levels([module.work_product_problem], vars(module), skip=("work_product_problem",))
+                stop_timings.two_levels([module.work_product_problem], vars(module), skip=(WORK_PRODUCT_PROBLEM,))
                 + list(CADENCE_PROCESSES),
                 CADENCE_TIMING_PREFIX,
             )
@@ -5865,7 +5989,7 @@ def registered_sessions(transcript_path: str, files: session_name_check.Registry
 
 def reachable_peers(transcript_path: str, *, reachable: Reachable | Adapters) -> list[dict[str, Any]]:
     reach = built(reachable, process_reachable)
-    own_id = os.path.splitext(os.path.basename(transcript_path))[0]
+    own_id = path_parts.stem(transcript_path)
     entries = list(registered_sessions(transcript_path, reach.files))
     domain = next(
         (
@@ -5891,10 +6015,14 @@ def reachable_peers(transcript_path: str, *, reachable: Reachable | Adapters) ->
 
 
 RE_EXCESS_FRACTION = re.compile(r"(\.\d{6})\d+")
+KEPT_FRACTION = r"\1"
+NEVER_SENT = 0.0
+SENT_MESSAGES_KIND = "sent messages"
+SEND_MESSAGE_NEEDLE = ('"' + claude_code_protocol.SEND_MESSAGE + '"').encode()
 
 
 def iso_seconds(text: object) -> float:
-    return datetime.fromisoformat(RE_EXCESS_FRACTION.sub(r"\1", str(text))).timestamp()
+    return datetime.fromisoformat(RE_EXCESS_FRACTION.sub(KEPT_FRACTION, str(text))).timestamp()
 
 
 def fold_sent_message(state: dict[str, float], record: dict[str, Any]) -> dict[str, float]:
@@ -5908,7 +6036,7 @@ def fold_sent_message(state: dict[str, float], record: dict[str, Any]) -> dict[s
     except ValueError:
         return state
     for to in filter(None, map(message_recipient, content)):
-        if moment > state.get(to, 0.0):
+        if moment > state.get(to, NEVER_SENT):
             state[to] = moment
     return state
 
@@ -5931,8 +6059,8 @@ def sent_messages(transcript_path: str, *, adapters: Adapters) -> dict[str, floa
 
     sent: dict[str, float] = transcript_fold.fold(
         transcript_path,
-        "sent messages",
-        (b'"SendMessage"',),
+        SENT_MESSAGES_KIND,
+        (SEND_MESSAGE_NEEDLE,),
         dict,
         fold_sent_message,
         transcript_fold.reader_digest(sent_messages, fold_sent_message, message_recipient),
@@ -6034,14 +6162,15 @@ def expired_head_handover(
     peers = handovers.reachable_peers(transcript_path)
     own_id, live = session_id.lower(), entry_sessions(peers)
     waiting = [entry for entry in queue if entry_session(entry) in live | {own_id}]
-    next_id = entry_session(waiting[1]) if len(waiting) > 1 else None
-    if next_id is None or entry_session(waiting[0]) != own_id:
+    first, second, *_ = [*waiting, None, None]
+    next_id = entry_session(second) if second is not None else None
+    if first is None or next_id is None or entry_session(first) != own_id:
         return None
-    if not head_expired(waiting[0], handovers.expiry, handovers.clock()):
+    if not head_expired(first, handovers.expiry, handovers.clock()):
         return None
     head = head_entry(next_id, peers)
     try:
-        since = iso_seconds(waiting[0][HEAD_SINCE])
+        since = iso_seconds(first[HEAD_SINCE])
     except ValueError:
         return None
     if messaged_since(handovers.sent_messages(transcript_path), since, head):
@@ -6178,7 +6307,7 @@ def stop_kind(text: str | None) -> str | None:
     stripped = RE_FENCE.sub("", text)
     found: list[str] = RE_TOKEN_AT_START.findall(stripped)
     if found:
-        return found[0]
+        return next(iter(found))
     return parking_lot_fields.QUESTION if closing_question(stripped) else None
 
 
@@ -6254,7 +6383,7 @@ def eject_owed(state_file: str, tool_calls_since: int, operator_marker: str | No
         return None
     if not state.get(EJECTED):
         return None
-    if tool_calls_since == 0 and state.get(EJECTMARKER) == operator_marker:
+    if tool_calls_since == NONE_COUNTED and state.get(EJECTMARKER) == operator_marker:
         return (state.get(STATE_TAG) or NO_STOP_TAG).rstrip(":")
     state.pop(EJECTED, None)
     try:
@@ -6534,7 +6663,7 @@ def work_product_vetoes(
     reads = built(vetoes, process_closure_vetoes)
     found = types.SimpleNamespace(
         undone=[],
-        landing_left=0,
+        landing_left=NONE_COUNTED,
         handoff_left=None,
         refusal_problem=None,
         claim_problem=None,
@@ -6581,7 +6710,7 @@ def hand_off_left(
     landing = (
         vetoes.unblocked_open_items(transcript_path, gate_workspace or workspace, text, settled)
         if landing_asked(text)
-        else 0
+        else NONE_COUNTED
     )
     return landing, None if landing else vetoes.handoff_problem(text, transcript_path, gate_workspace, settled)
 
@@ -6603,8 +6732,15 @@ def refusal_veto(
     worked = (lambda: reads.worked_newest_request(transcript_path)) if reads.files.is_dir(workspace) else None
     return rendered_problem(
         reads.refusal_basis_problem(text, transcript_path, workspace, home, worked)
-        or refusal_with_work_left(reads.first_workable_item(transcript_path, temp_root, items=items)[0])
+        or refusal_with_work_left(workable_item_of(reads, transcript_path, temp_root, items))
     )
+
+
+def workable_item_of(
+    reads: ClosureVetoes, transcript_path: str, temp_root: str | None, items: Items | Adapters
+) -> str | None:
+    item, _ = reads.first_workable_item(transcript_path, temp_root, items=items)
+    return item
 
 
 def completion_problems(
@@ -6839,7 +6975,7 @@ def relayed_refusal(v: types.SimpleNamespace) -> tuple[str, str]:
     return refused(
         PEER_QUESTION_REASON,
         ids=LIST_JOIN.join(v.relayed),
-        pronoun=ONE_RELAYED if len(v.relayed) == 1 else MANY_RELAYED,
+        pronoun=ONE_RELAYED if len(v.relayed) == ONE_COUNTED else MANY_RELAYED,
         urls=LIST_JOIN.join(v.relayed_pages),
     ), PEER_QUESTION_TAG
 
@@ -6864,79 +7000,94 @@ def unpushed_refusal(v: types.SimpleNamespace) -> tuple[str, str]:
     return refused(MASTER_PUSH_REASON, ids=LIST_JOIN.join(v.unpushed)), MASTER_PUSH
 
 
+def switched_refusal(v: types.SimpleNamespace) -> tuple[str, str]:
+    tag, kind, *_ = v.switched
+    return refused(TOKEN_SWITCH_REASON, tag=tag, kind=kind), TOKEN_SWITCH
+
+
+def undone_refusal(v: types.SimpleNamespace) -> tuple[str, str]:
+    return refused(OPEN_ITEM_REASON, count=len(v.undone), first=next(iter(v.undone))), OPEN_ITEM
+
+
+def stale_landing_refusal(v: types.SimpleNamespace) -> tuple[str, str]:
+    token, claim, *_ = v.stale_landing
+    return refused(STALE_LANDING_REASON, token=token, claim=claim), STALE_LANDING_TAG
+
+
+def open_claims_refusal(v: types.SimpleNamespace) -> tuple[str, str]:
+    return (
+        refused(
+            ANSWERED_CLAIM_REASON,
+            ids=LIST_JOIN.join(sorted({claimed_id(claim) for claim in v.open_claims})),
+            quoted=quoted_open_claims(v.open_claims),
+        ),
+        ANSWERED_CLAIM,
+    )
+
+
+def start_decision_refusal(v: types.SimpleNamespace) -> tuple[str, str]:
+    line = v.start_decision[:START_DECISION_WIDTH]
+    return refused(UNPARKED_START_DECISION_REASON, line=line), UNPARKED_START_DECISION_TAG
+
+
+def idle_audits_refusal(v: types.SimpleNamespace) -> tuple[str, str]:
+    return refused(IDLE_AUDITS_REASON, rows=text_lines.LINE_END.join(v.idle_audits)), IDLE_AUDITS
+
+
 REFUSALS = (
     (WORKSPACE_MISSING, lambda v: (refused(WORKSPACE_MISSING_REASON, path=v.workspace), WORKSPACE_MISSING_TAG)),
     (MASTER_DONE, lambda v: (refused(MASTER_DONE_REASON), MASTER_DONE_TAG)),
     (
-        "false_write_block",
+        FALSE_WRITE_BLOCK,
         lambda v: (refused(FALSE_WRITE_BLOCK_REASON, line=v.false_write_block), FALSE_WRITE_BLOCK_TAG),
     ),
     (PEER_OWED, peer_owed_refusal),
-    ("owed_eject", lambda v: (refused(EJECT_OWED_REASON, tag=v.owed_eject), REPEAT_REFUSED_TAG)),
-    ("switched", lambda v: (refused(TOKEN_SWITCH_REASON, tag=v.switched[0], kind=v.switched[1]), TOKEN_SWITCH)),
-    ("repeated", repeated_refusal),
+    (OWED_EJECT, lambda v: (refused(EJECT_OWED_REASON, tag=v.owed_eject), REPEAT_REFUSED_TAG)),
+    (SWITCHED, switched_refusal),
+    (REPEATED, repeated_refusal),
     (
-        "woken_loud",
+        WOKEN_LOUD,
         lambda v: (turn_reason(refused(LOUD_WAKE_REASON, problem=v.woken_loud), v.refused_turn), WAKE_LOUD),
     ),
-    ("reasked_wait", lambda v: (refused(PENDING_REASK_REASON), PENDING_REASK_TAG)),
-    ("queued_open", queued_open_refusal),
-    (UNDONE, lambda v: (refused(OPEN_ITEM_REASON, count=len(v.undone), first=v.undone[0]), OPEN_ITEM)),
-    ("landing_left", landing_work_refusal),
+    (REASKED_WAIT, lambda v: (refused(PENDING_REASK_REASON), PENDING_REASK_TAG)),
+    (QUEUED_OPEN, queued_open_refusal),
+    (UNDONE, undone_refusal),
+    (LANDING_LEFT, landing_work_refusal),
     (HANDOFF_LEFT, lambda v: (refused(HANDOFF_CLOSURE_REASON, reason=v.handoff_left), HANDOFF_CLOSURE_TAG)),
-    ("refusal_problem", lambda v: (refused(REFUSAL_BASIS_REASON, problem=v.refusal_problem), REFUSAL_UNQUOTED_TAG)),
-    ("claim_problem", lambda v: (refused(OPERATOR_CLAIM_REASON, problem=v.claim_problem), OPERATOR_CLAIM)),
+    (REFUSAL_PROBLEM, lambda v: (refused(REFUSAL_BASIS_REASON, problem=v.refusal_problem), REFUSAL_UNQUOTED_TAG)),
+    (CLAIM_PROBLEM, lambda v: (refused(OPERATOR_CLAIM_REASON, problem=v.claim_problem), OPERATOR_CLAIM)),
     (DONE_OPEN, lambda v: (refused(DONE_OPEN_REASON, problem=v.done_open), DONE_OPEN_TAG)),
     (UNACCEPTED, lambda v: (refused(DONE_UNACCEPTED_REASON, problem=v.unaccepted), DONE_UNACCEPTED_TAG)),
-    ("peer_landing", lambda v: (refused(PEER_LANDING_REASON, peer=v.peer_landing), PEER_LANDING_TAG)),
-    (
-        "stale_landing",
-        lambda v: (
-            refused(STALE_LANDING_REASON, token=v.stale_landing[0], claim=v.stale_landing[1]),
-            STALE_LANDING_TAG,
-        ),
-    ),
-    ("commit_ask", lambda v: (refused(COMMIT_ASK_REASON), COMMIT_ASK_TAG)),
+    (PEER_LANDING, lambda v: (refused(PEER_LANDING_REASON, peer=v.peer_landing), PEER_LANDING_TAG)),
+    (STALE_LANDING, stale_landing_refusal),
+    (COMMIT_ASK, lambda v: (refused(COMMIT_ASK_REASON), COMMIT_ASK_TAG)),
     (UNPARKED_COMMITS, landing_refusal),
     (MERGED_LEFT, merged_branch_refusal),
     (UNREPORTED, unreported_refusal),
     (GATE_TURN_OPEN, gate_turn_refusal),
     (TRAILER, lambda v: (refused(TRAILER_REASON), TRAILER_TAG)),
     (SESSION_NAMES, lambda v: (refused(SESSION_NAME_REASON, names=LIST_JOIN.join(v.session_names)), SESSION_NAME_TAG)),
+    (OPEN_CLAIMS, open_claims_refusal),
+    (MISSTATED, lambda v: (goal_reason(v.goal), GOAL_TAG)),
+    (DEFERRAL, lambda v: (v.deferral, DEFERRAL_TAG)),
     (
-        "open_claims",
-        lambda v: (
-            refused(
-                ANSWERED_CLAIM_REASON,
-                ids=LIST_JOIN.join(sorted({claim[0] for claim in v.open_claims})),
-                quoted=quoted_open_claims(v.open_claims),
-            ),
-            ANSWERED_CLAIM,
-        ),
-    ),
-    ("misstated", lambda v: (goal_reason(v.goal), GOAL_TAG)),
-    ("deferral", lambda v: (v.deferral, DEFERRAL_TAG)),
-    (
-        "missing_block",
+        MISSING_BLOCK,
         lambda v: (
             commit_state_reason(v.owed, v.stale, v.missing, v.ambiguous),
             STALE_TAG if v.stale else COMMIT_BLOCK_TAG,
         ),
     ),
-    ("relayed", relayed_refusal),
+    (RELAYED, relayed_refusal),
     (UNPARKED, lambda v: (refused(UNPARKED_QUESTION_REASON), UNPARKED_QUESTION_TAG)),
     (UNPARKED_ASK, lambda v: (refused(UNPARKED_NEEDED_REASON, ask=v.unparked_ask.strip()), UNPARKED_NEEDED_TAG)),
-    ("prose_ask", lambda v: (refused(PROSE_ASK_REASON, line=v.prose_ask), PROSE_ASK_TAG)),
-    ("gate_wait", lambda v: (refused(GATE_WAIT_CLAIM_REASON, problem=v.gate_wait), GATE_WAIT_CLAIM_TAG)),
-    ("no_page", lambda v: (refused(NO_PAGE_STOP_REASON), NO_PAGE_TAG)),
-    (
-        "start_decision",
-        lambda v: (refused(UNPARKED_START_DECISION_REASON, line=v.start_decision[:400]), UNPARKED_START_DECISION_TAG),
-    ),
-    ("unregistered", unregistered_refusal),
-    ("undeclared", lambda v: (refused(UNDECLARED_REASON), UNDECLARED_TAG)),
-    ("unconsented", unconsented_refusal),
-    (IDLE_AUDITS_2, lambda v: (refused(IDLE_AUDITS_REASON, rows="\n".join(v.idle_audits)), IDLE_AUDITS)),
+    (PROSE_ASK, lambda v: (refused(PROSE_ASK_REASON, line=v.prose_ask), PROSE_ASK_TAG)),
+    (GATE_WAIT, lambda v: (refused(GATE_WAIT_CLAIM_REASON, problem=v.gate_wait), GATE_WAIT_CLAIM_TAG)),
+    (NO_PAGE, lambda v: (refused(NO_PAGE_STOP_REASON), NO_PAGE_TAG)),
+    (START_DECISION, start_decision_refusal),
+    (UNREGISTERED, unregistered_refusal),
+    (UNDECLARED, lambda v: (refused(UNDECLARED_REASON), UNDECLARED_TAG)),
+    (UNCONSENTED, unconsented_refusal),
+    (IDLE_AUDITS_2, idle_audits_refusal),
     (UNPUSHED, unpushed_refusal),
 )
 
@@ -6956,13 +7107,15 @@ FIRST_LISTED = 1
 def listed_refusals(refusals: list[tuple[str, str]]) -> tuple[str, str] | None:
     if not refusals:
         return None
-    if len(refusals) == 1:
-        return refusals[0]
+    first = next(iter(refusals))
+    if len(refusals) == ONE_COUNTED:
+        return first
     items = [
         LISTED_ITEM.format(number=index, item=reason.removeprefix(stop_tokens.STOP_HOOK_MARK).strip())
         for index, (reason, _) in enumerate(refusals, FIRST_LISTED)
     ]
-    return said(EVERY_REFUSAL_REASON, count=len(refusals), items=text_lines.LINE_END.join(items)), refusals[0][1]
+    _, first_tag = first
+    return said(EVERY_REFUSAL_REASON, count=len(refusals), items=text_lines.LINE_END.join(items)), first_tag
 
 
 @dataclasses.dataclass(frozen=True)
@@ -7135,7 +7288,7 @@ def decision_inputs(
     if supplied:
         facts[ASSISTANT_TEXT] = supplied
     session_id = payload.get(claude_code_protocol.SESSION_ID) or (
-        os.path.splitext(os.path.basename(transcript_path))[0] if transcript_path else "unknown"
+        path_parts.stem(transcript_path) if transcript_path else UNKNOWN_SESSION
     )
     inputs = {field: getattr(machine, field) for field in MACHINE_FIELDS}
     inputs.update(
@@ -7218,7 +7371,8 @@ def early_verdict(v: types.SimpleNamespace) -> Verdict | None:
         v.session_id, v.quarantine_root, v.transcript_path, adapters=v.adapters, place=v.decision.quarantine
     )
     if halted:
-        logged(halted[0])
+        halt_signal, *_ = halted
+        logged(halt_signal)
         return halted
     bare = v.decision.auto_react or functools.partial(
         bare_auto_react_turn, files=v.decision.files or v.adapters.files, fold=v.adapters
@@ -7243,7 +7397,7 @@ def stop_shape(v: types.SimpleNamespace) -> dict[str, Any]:
         if stop_made in SAME_REFUSAL_KINDS or queued
         else []
     )
-    return {STOP_MADE: stop_made, "open_items": open_items, "queued_open": open_items if queued else []}
+    return {STOP_MADE: stop_made, OPEN_ITEMS: open_items, QUEUED_OPEN: open_items if queued else []}
 
 
 def wait_state(v: types.SimpleNamespace) -> dict[str, Any]:
@@ -7263,16 +7417,16 @@ def wait_state(v: types.SimpleNamespace) -> dict[str, Any]:
         v.state_root, v.safe_id, operator_marker, refused=refused
     )
     return {
-        "page_url": page_url,
-        "goal": goal,
+        PAGE_URL: page_url,
+        GOAL: goal,
         WAITING: waiting,
-        "reasked_wait": reasked_wait,
-        "operator_marker": operator_marker,
-        "pending": pending,
-        "page_answered": page_answered,
-        "refused_pending": refused_pending,
-        "refused_turn": refused_pending and not v.facts[MACHINE_WOKE],
-        "goal_ask": asks_for_a_goal(text, signal, goal),
+        REASKED_WAIT: reasked_wait,
+        OPERATOR_MARKER: operator_marker,
+        PENDING: pending,
+        PAGE_ANSWERED: page_answered,
+        REFUSED_PENDING: refused_pending,
+        REFUSED_TURN: refused_pending and not v.facts[MACHINE_WOKE],
+        GOAL_ASK: asks_for_a_goal(text, signal, goal),
         SETTLED: settled_reader(v.transcript_path, items=v.decision.items or v.adapters),
     }
 
@@ -7308,13 +7462,13 @@ def ask_state(v: types.SimpleNamespace) -> dict[str, Any]:
         and not own_work_left(v.transcript_path, v.temp_root, v.slot_directory, waits=v.decision.waits or v.adapters)
     )
     return {
-        "woken": woken,
-        "woken_loud": woken_loud,
-        "woken_quietly": woken_quietly,
-        "shown": shown,
-        "asked": asked,
-        "repeated": repeated,
-        "repeated_on_wake": repeated_on_wake,
+        WOKEN: woken,
+        WOKEN_LOUD: woken_loud,
+        WOKEN_QUIETLY: woken_quietly,
+        SHOWN: shown,
+        ASKED: asked,
+        REPEATED: repeated,
+        REPEATED_ON_WAKE: repeated_on_wake,
         SIGNAL: signal,
     }
 
@@ -7342,7 +7496,7 @@ def ask_outcome(v: types.SimpleNamespace, asks: list[str]) -> tuple[list[str] | 
         return v.pending + [ask for ask in asks if not any(same_question(ask, earlier) for earlier in v.pending)], None
     parked_ids = (
         {
-            doc_id.split("-", 1)[0].lower()
+            plain_words.before(doc_id, parking_lot_fields.ID_JOIN).lower()
             for _, doc_id in parked_questions(v.transcript_path, v.page_url, parked=v.adapters)
         }
         if v.pending
@@ -7384,7 +7538,7 @@ def closure_state(v: types.SimpleNamespace) -> dict[str, Any]:
 
 
 def remembered_writes(v: types.SimpleNamespace) -> dict[str, Any]:
-    v.facts["repos"] = "-"
+    v.facts[REPOS_FACT] = "-"
     v.facts[EDITED] |= command_written_files(
         v.facts.get(COMMANDS, ()), v.transcript_path, v.gate_workspace or v.workspace, writes=v.adapters
     )
@@ -7394,7 +7548,7 @@ def remembered_writes(v: types.SimpleNamespace) -> dict[str, Any]:
     touched, digests = edited_digests(v.facts.get(EDITED, ()), v.workspace, files, record)
     session_paths = remember_edited_paths(v.state_root, v.safe_id, touched, files=files, record=record)
     written = remember_written_digests(v.state_root, v.safe_id, digests, files=files, record=record)
-    v.facts["repos"] = ",".join(sorted(session_paths)) or "-"
+    v.facts[REPOS_FACT] = ",".join(sorted(session_paths)) or "-"
     return {SESSION_PATHS: session_paths, WRITTEN: written}
 
 
@@ -7406,8 +7560,9 @@ def edited_digests(
     for path in edited:
         located = repo_relative(path, workspace, files=files, record=record)
         if located:
-            touched.setdefault(located[0], set()).add(located[1])
-            digests.setdefault(located[0], {})[located[1]] = file_digest(path, files, record)
+            repo, relative, *_ = located
+            touched.setdefault(repo, set()).add(relative)
+            digests.setdefault(repo, {})[relative] = file_digest(path, files, record)
     return touched, digests
 
 
@@ -7612,17 +7767,15 @@ def message_state(v: types.SimpleNamespace) -> dict[str, Any]:
     v.facts[GOAL_IN_FORCE] = v.goal
     misstated = not carved_out and not trailer and stop_misstates_the_goal(text, signal, v.goal)
     return {
-        "carved_out": carved_out,
+        CARVED_OUT: carved_out,
         WORKSPACE_MISSING: workspace_missing(v, carved_out),
         TRAILER: trailer,
         SESSION_NAMES: session_names,
-        "open_claims": open_claims,
+        OPEN_CLAIMS: open_claims,
         PEER_OWED: peer_owed,
-        "misstated": misstated,
-        "false_write_block": None if carved_out else false_write_block(text, v.transcript_path, turn=v.adapters),
-        "deferral": None
-        if carved_out
-        else deferral_refusal(text, v.transcript_path, v.session_id, adapters=v.adapters),
+        MISSTATED: misstated,
+        FALSE_WRITE_BLOCK: None if carved_out else false_write_block(text, v.transcript_path, turn=v.adapters),
+        DEFERRAL: None if carved_out else deferral_refusal(text, v.transcript_path, v.session_id, adapters=v.adapters),
     }
 
 
@@ -7672,7 +7825,7 @@ def commit_block_state(v: types.SimpleNamespace) -> dict[str, Any]:
         text, v.session_paths, dirty, landed, parked_subjects(v.transcript_path, commits=v.adapters)
     )
     if described:
-        v.facts["repos"] = " ".join(described)
+        v.facts[REPOS_FACT] = " ".join(described)
     return dict(found, **verdict)
 
 
@@ -7763,11 +7916,11 @@ def streak_state(v: types.SimpleNamespace, stop_hook_active: bool) -> dict[str, 
         work_since_block(v.facts), read_stop_state(state_path, refused=refused).get(WORK_TOTAL), work_total
     )
     return {
-        "work_total": work_total,
-        "since_block": since_block,
-        "work_since": work_since,
-        "owed_eject": eject_owed(state_path, work_since, v.operator_marker, refused=refused),
-        "switched": token_switch(
+        WORK_TOTAL_KEY: work_total,
+        SINCE_BLOCK: since_block,
+        WORK_SINCE: work_since,
+        OWED_EJECT: eject_owed(state_path, work_since, v.operator_marker, refused=refused),
+        SWITCHED: token_switch(
             refused_stop_state(state_path, stop_hook_active, refused=refused),
             v.facts[ASSISTANT_TEXT],
             since_block,
@@ -7846,7 +7999,7 @@ def refused_verdict(
         logged(ending.signal + SINCE_OPERATOR + str(ending.since))
         write_facts(v.state_root, v.safe_id, ending.signal, v.facts, v.transcript_path, refused=refused)
         return ending.signal, ending.reason
-    signal = block_signal(tag, blocks + 1)
+    signal = block_signal(tag, blocks + ONE_COUNTED)
     logged(signal)
     write_facts(v.state_root, v.safe_id, signal, v.facts, v.transcript_path, refused=refused)
     return signal, reason
@@ -8009,11 +8162,12 @@ def generic_refusal(v: types.SimpleNamespace) -> tuple[str, str | None]:
         waits=v.decision.waits or v.adapters,
     )
     if rejected:
-        v.facts["wait"] = wait_readings(
+        rejected_token, _ = rejected
+        v.facts[WAIT_FACT] = wait_readings(
             v.transcript_path,
             v.temp_root,
             v.slot_directory,
-            peer_gate=rejected[0] == QUEUED_TOKEN,
+            peer_gate=rejected_token == QUEUED_TOKEN,
             readings=v.decision.readings or v.adapters,
         )
     return generic_reason(text, action, rejected, held)
@@ -8024,15 +8178,17 @@ def generic_reason(
 ) -> tuple[str, str | None]:
     reason = refused(GATE_REASON) if action is None else refused(GATE_REASON, action=action)
     if rejected:
-        note = said(WAIT_CLAIM_NOTE, token=rejected[0], why=rejected[1]).rstrip(plain_words.FULL_STOP)
-        return reason.replace(GATE_REASON_HEAD.rstrip(plain_words.FULL_STOP), note, 1), wait_claim_tag(rejected[1])
+        token, why = rejected
+        note = said(WAIT_CLAIM_NOTE, token=token, why=why).rstrip(plain_words.FULL_STOP)
+        head = GATE_REASON_HEAD.rstrip(plain_words.FULL_STOP)
+        return reason.replace(head, note, ONE_REPLACEMENT), wait_claim_tag(why)
     if held and action is None:
         reason = refused(GATE_REASON, action=said(PENDING_WAIT_ACTION, ids=LIST_JOIN.join(held)))
     missed = near_miss_note(text)
     if not missed:
         return reason, None
     head = GATE_REASON_HEAD.rstrip(plain_words.FULL_STOP) + NOTE_LEAD + missed + plain_words.FULL_STOP
-    return reason.replace(GATE_REASON_HEAD, head, 1), None
+    return reason.replace(GATE_REASON_HEAD, head, ONE_REPLACEMENT), None
 
 
 DECIDE_PHASES = (
@@ -8115,15 +8271,17 @@ ELLIPSIS = "..."
 def claimed_stop(text: str | None) -> str:
     found = RE_TOKEN_AT_START.search(text) if text is not None else None
     if found:
-        return found.group(1)
+        return found.group(TOKEN_GROUP)
     lines = [line.strip().rstrip(CLAIMED_TRAILING_MARKS) for line in text.splitlines() if line.strip()] if text else []
-    return parking_lot_fields.QUESTION if lines and lines[-1].endswith(stop_tokens.QUESTION_MARK) else NO_STOP_TOKEN
+    last = next(reversed(lines), None)
+    return parking_lot_fields.QUESTION if last and last.endswith(stop_tokens.QUESTION_MARK) else NO_STOP_TOKEN
 
 
 def earned_text(text: str | None, signal: str | None) -> str:
     claimed = claimed_stop(text)
     if claimed == NO_STOP_TOKEN and signal:
-        claimed = signal.split(SIGNAL_KIND_SEPARATOR, 1)[-1] or claimed
+        _, found, kind = signal.partition(SIGNAL_KIND_SEPARATOR)
+        claimed = (kind if found else signal) or claimed
     return EARNED_LINE.format(mark=EARNED_MARK, claimed=claimed)
 
 
@@ -8153,14 +8311,14 @@ def next_step_text(body: str, shown: str) -> str | None:
         work_product_closure.WRITE_THIS_LINE,
     )
     found = re.search("(?:" + "|".join(re.escape(lead) for lead in leads) + r")[^\n]*", body)
-    if not found or found.group(0).strip() in shown:
+    if not found or found.group().strip() in shown:
         return None
-    return found.group(0).strip()
+    return found.group().strip()
 
 
 def listed_first_sentences(body: str) -> str:
     items = RE_LISTED_REFUSAL.findall(body) if RE_LISTED_HEADER.match(body) else []
-    if len(items) < 2:
+    if len(items) <= ONE_COUNTED:
         return first_sentence(body)
     lines = [first_sentence(body)]
     lines += [LISTED_ITEM.format(number=number, item=first_sentence(item)) for number, item in items]
@@ -8168,10 +8326,10 @@ def listed_first_sentences(body: str) -> str:
 
 
 def first_sentence(body: str) -> str:
-    line = body.split(text_lines.LINE_END, 1)[0].strip()
+    line = plain_words.before(body, text_lines.LINE_END).strip()
     end = RE_SENTENCE_END.search(line)
     if end:
-        line = line[: end.start() + 1]
+        line = line[: end.start() + ONE_CHARACTER]
     line = line.rstrip(HEADING_COLON).rstrip()
     if len(line) > REASON_LINE_CHARS:
         line = line[: REASON_LINE_CHARS - len(ELLIPSIS)].rstrip() + ELLIPSIS
@@ -8316,7 +8474,7 @@ def retiring_quote(quote: str, goal_words: str) -> bool:
         or plain_words.SPACE + plain_words.SPACE.join(words) + plain_words.SPACE in goal_words
     ):
         return False
-    stems = {word.partition(plain_words.APOSTROPHE)[0] for word in words}
+    stems = {plain_words.before(word, plain_words.APOSTROPHE) for word in words}
     return GOAL_WORD in stems and bool(GOAL_RETIRE_WORDS & stems) and not GOAL_RETIRE_NEGATIONS & set(words)
 
 
@@ -8329,8 +8487,6 @@ def sweep_cleared_goal(
 ) -> None:
     try:
         if sweep is None:
-            from harness.hooks import goal_clear
-
             sweep = goal_clear.sweep
         sweep(session_id, transcript_path, adapters)
     except Exception as hook_error:
@@ -8365,15 +8521,15 @@ def stop_arguments(argv: Sequence[str]) -> types.SimpleNamespace:
         load_started=None,
         skip_stdin=False,
     )
-    remaining = list(argv)
+    remaining = collections.deque(argv)
     while remaining:
-        flag, _, inline = remaining.pop(0).partition(INLINE_VALUE)
+        flag, _, inline = remaining.popleft().partition(INLINE_VALUE)
         if flag == SKIP_STDIN and not inline:
             args.skip_stdin = True
             continue
         if flag not in STOP_ARGUMENT_VALUES or not (inline or remaining):
             raise StopUsageError(flag)
-        value = inline or remaining.pop(0)
+        value = inline or remaining.popleft()
         if flag in STOP_ARGUMENT_TYPES:
             try:
                 value = STOP_ARGUMENT_TYPES[flag](value)
@@ -8495,7 +8651,7 @@ def judged_stop(
                 token_answer=token_answer,
             )
     finally:
-        stop.facts_row(state_root, stopping_id, final[0], payload, path)
+        stop.facts_row(state_root, stopping_id, next(iter(final)), payload, path)
 
 
 class DecisionStatuses(Protocol):
@@ -8621,10 +8777,10 @@ def stop_envelope(
         ),
         asked=functools.partial(newest_operator_text, path, adapters=adapters),
     )
-    final[0] = signal
+    final[:] = [signal]
     session_id = safe_session_id(payload.get(claude_code_protocol.SESSION_ID), path)
-    setup_ms = None if load_started is None else (started - load_started) * 1000.0
-    total_ms = (time.perf_counter() - started) * 1000.0
+    setup_ms = None if load_started is None else (started - load_started) * utc_marks.MILLISECONDS_PER_SECOND
+    total_ms = (time.perf_counter() - started) * utc_marks.MILLISECONDS_PER_SECOND
     stop_timings.write(state_root, session_id, signal, total_ms, setup_ms, files=adapters.files, record=adapters.record)
     output = stop_output(payload, path, state_root, signal, reason, session_id, answered, final, output=adapters)
     return stop_timings.alarmed(
@@ -8651,13 +8807,13 @@ def stop_output(
     if checkpoint_owed(answered, routine, deferred):
         checkpoint = answer_checkpoint(out.workable(path, session_id))
         if checkpoint:
-            final[0] = ANSWER_CHECKPOINT_SIGNAL
+            final[:] = [ANSWER_CHECKPOINT_SIGNAL]
             return checkpoint
     ended, listing = refusal_listing(
         path, state_root, session_id, routine and not deferred, answered and routine, output=out
     )
     if ended is not None:
-        final[0] = WORKABLE_REPEAT_SIGNAL
+        final[:] = [WORKABLE_REPEAT_SIGNAL]
         return ended
     if listing is not None and reason is not None:
         reason = text_lines.LINE_END.join((reason, listing))
@@ -8755,7 +8911,7 @@ def promise_beside_wait(text: str | None) -> str | None:
     for sentence in RE_PROSE_SENTENCE.split(text):
         found = RE_ANNOUNCE.search(sentence) or RE_FUTURE_WORK.search(sentence)
         if found and not RE_WAITS_FIRST.search(sentence):
-            return found.group(0)
+            return found.group()
     return None
 
 

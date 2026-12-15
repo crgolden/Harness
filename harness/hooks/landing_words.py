@@ -1,5 +1,10 @@
 import re
 
+GROUP_OPEN = "(?:"
+OPTIONAL_CLOSE = ")?"
+ALTERNATION = "|"
+LAST_LETTER = -1
+
 WORD_SEPARATOR = " "
 COMMIT = "commit"
 PUSH = "push"
@@ -36,18 +41,25 @@ def phrase(head: str, rest: list[str]) -> str:
 
 
 def base(verb: str) -> str:
-    words = verb.split(WORD_SEPARATOR)
-    return phrase(re.escape(words[0]), words[1:])
+    head, *rest = verb.split(WORD_SEPARATOR)
+    return phrase(re.escape(head), rest)
 
 
 def inflected(verb: str) -> str:
-    words = verb.split(WORD_SEPARATOR)
-    head = words[0]
+    head, *rest = verb.split(WORD_SEPARATOR)
     if head.endswith(SILENT_E):
         head = re.escape(head.removesuffix(SILENT_E)) + "(?:" + "|".join(SILENT_E_ENDINGS) + ")"
     else:
-        head = re.escape(head) + "(?:" + re.escape(head[-1]) + ")?(?:" + "|".join(ENDINGS) + ")?"
-    return phrase(head, words[1:])
+        head = (
+            re.escape(head)
+            + GROUP_OPEN
+            + re.escape(head[LAST_LETTER])
+            + OPTIONAL_CLOSE
+            + GROUP_OPEN
+            + ALTERNATION.join(ENDINGS)
+            + OPTIONAL_CLOSE
+        )
+    return phrase(head, rest)
 
 
 LANDING_ALTERNATION = "|".join(base(verb) for verb in LANDING_VERBS)

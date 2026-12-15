@@ -3,6 +3,11 @@ import string
 import uuid
 from datetime import date
 
+SPACE = " "
+FIRST_MONTH = 1
+FIRST_DAY = 1
+TEXT_TOKENS = 3
+
 SMALLEST_NUMBER = 2
 LARGEST_NUMBER = 100000
 ONE_CHARACTER = 1
@@ -43,7 +48,7 @@ RANDOM = random.SystemRandom()
 
 
 def blank() -> str:
-    return " " * RANDOM.randrange(SMALLEST_BLANK, LARGEST_BLANK + 1)
+    return SPACE * RANDOM.randint(SMALLEST_BLANK, LARGEST_BLANK)
 
 
 def drawn(alphabet: str, length: int) -> str:
@@ -64,7 +69,9 @@ def short_word() -> str:
 
 def calendar_day() -> date:
     return date(
-        RANDOM.randrange(FIRST_YEAR, FIRST_YEAR + YEARS), RANDOM.randint(1, MONTHS), RANDOM.randint(1, SHARED_DAYS)
+        RANDOM.randrange(FIRST_YEAR, FIRST_YEAR + YEARS),
+        RANDOM.randint(FIRST_MONTH, MONTHS),
+        RANDOM.randint(FIRST_DAY, SHARED_DAYS),
     )
 
 
@@ -149,7 +156,7 @@ def extension() -> str:
 
 
 def count() -> int:
-    return RANDOM.randrange(SMALLEST_COUNT, LARGEST_COUNT + 1)
+    return RANDOM.randint(SMALLEST_COUNT, LARGEST_COUNT)
 
 
 def commit_sha() -> str:
@@ -165,7 +172,7 @@ def ipv4_address(first_octet: int) -> str:
 
 
 def public_address() -> str:
-    return ipv4_address(RANDOM.randrange(PUBLIC_SMALLEST_FIRST_OCTET, PUBLIC_LARGEST_FIRST_OCTET + 1))
+    return ipv4_address(RANDOM.randint(PUBLIC_SMALLEST_FIRST_OCTET, PUBLIC_LARGEST_FIRST_OCTET))
 
 
 def private_address() -> str:
@@ -181,4 +188,4 @@ def link_local_address() -> str:
 
 
 def text() -> str:
-    return " ".join(lowercase_token() for _ in range(3))
+    return SPACE.join(lowercase_token() for _ in range(TEXT_TOKENS))

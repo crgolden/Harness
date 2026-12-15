@@ -8,6 +8,7 @@ from harness.skills.docs_audit import claim_inventory as ci
 from harness.testing import generated
 from tests import picks
 from tests.fakes import FakeFiles
+from tests.fleet import fleet_manifest
 from tests.words import drive
 
 FENCE = "```"
@@ -57,13 +58,14 @@ class Workspace:
         self.docs = os.path.join(self.root, generated.uppercase_token())
         self.doc = os.path.join(self.docs, generated.file_name(workspace_names.MARKDOWN_SUFFIX))
         self.repo = generated.repo_name()
-        index = f"| `{self.repo}/` | {filler()} |\n"
-        self.files.write_text(os.path.join(self.root, workspace_names.AGENTS_MD), index)
+        self.manifest = os.path.join(self.root, generated.file_name(session_home.JSON_SUFFIX))
+        self.files.write_text(self.manifest, fleet_manifest(self.repo))
 
     def rows(self, *lines: str, doc: str | None = None) -> dict[str, str]:
         path = doc or self.doc
         self.files.write_text(path, text_lines.LINE_END.join(lines))
-        return {claim: mech for claim, _, _, mech, _ in ci.inventory(path, self.root, self.docs, self.files)}
+        found = ci.inventory(path, self.root, self.docs, self.files, manifest=self.manifest)
+        return {claim: mech for claim, _, _, mech, _ in found}
 
     def beside(self, *parts: str, text: str) -> str:
         path = os.path.join(self.docs, *parts)
@@ -74,7 +76,9 @@ class Workspace:
         return os.path.join(self.root, generated.file_name(ci.DOT + word()))
 
     def run(self, out: str) -> tuple[int, list[str]]:
-        options = Namespace(doc=self.doc, workspace=self.root, docs_root=self.docs, out=out, guides=None)
+        options = Namespace(
+            doc=self.doc, workspace=self.root, docs_root=self.docs, out=out, guides=None, manifest=self.manifest
+        )
         return ci.run(options, self.files)
 
 
@@ -138,7 +142,8 @@ def guide_folder(space: Workspace) -> tuple[str, str]:
 
 def guide_rows(space: Workspace, doc: str, guides: str | None) -> dict[str, str]:
     space.files.write_text(doc, f"- {space.repo} {filler()}.")
-    return {claim: mech for claim, _, _, mech, _ in ci.inventory(doc, space.root, space.docs, space.files, guides)}
+    found = ci.inventory(doc, space.root, space.docs, space.files, guides, space.manifest)
+    return {claim: mech for claim, _, _, mech, _ in found}
 
 
 def test_control_a_doc_in_the_configured_guide_folder_names_no_repo_as_misplaced() -> None:
@@ -278,7 +283,7 @@ def test_must_join_a_wrapped_continuation_line_to_its_bullet() -> None:
     space = Workspace()
     lines = (f"- {filler()}", f"{filler()} {generated.hex_token()}")
     space.files.write_text(space.doc, text_lines.LINE_END.join(lines))
-    rows = ci.inventory(space.doc, space.root, space.docs, space.files)
+    rows = ci.inventory(space.doc, space.root, space.docs, space.files, manifest=space.manifest)
     assert rows == [(first_claim(), text_lines.FIRST_LINE, ci.BULLET, ci.SHA_MECH, ci.SPACE.join(lines))]
 
 
@@ -354,7 +359,7 @@ def test_must_refuse_a_run_naming_no_docs_root() -> None:
     doc = os.path.join(workspace, generated.file_name(workspace_names.MARKDOWN_SUFFIX))
     files.write_text(doc, filler())
     out = os.path.join(workspace, word())
-    options = Namespace(doc=doc, workspace=workspace, docs_root=None, out=out, guides=None)
+    options = Namespace(doc=doc, workspace=workspace, docs_root=None, out=out, guides=None, manifest=None)
     assert ci.run(options, files) == (ci.REFUSED_EXIT, [ci.NO_DOCS_ROOT])
 
 
@@ -366,5 +371,5 @@ def test_must_refuse_a_docs_root_that_does_not_exist() -> None:
     )
     files.write_text(doc, filler())
     out = os.path.join(workspace, word())
-    options = Namespace(doc=doc, workspace=workspace, docs_root=root, out=out, guides=None)
+    options = Namespace(doc=doc, workspace=workspace, docs_root=root, out=out, guides=None, manifest=None)
     assert ci.run(options, files) == (ci.REFUSED_EXIT, [ci.MISSING_DOCS_ROOT.format(root=root)])

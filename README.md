@@ -79,6 +79,7 @@ a scheduled task never reads a settings file.
 | `HARNESS_STOP_BUDGET_MILLISECONDS` | no latency alarm | the Stop hook's budget; a slower judgment is reported |
 | `HARNESS_HOOK_BUDGET_MILLISECONDS` | 2000 | every dispatched hook call's budget; a slower call shows a system message naming its slowest check |
 | `HARNESS_SKILL_COMMANDS` | a fleet stub refuses, naming this variable | a JSON file mapping each stub skill and action to its command line ([sample](skills/skill-commands.sample.json), [schema](skills/skill-commands.schema.json)) |
+| `HARNESS_FLEET_MANIFEST` | the docs-audit repository checks refuse, naming this variable | a workspace-relative JSON file whose `repos` rows each carry a repository `name` |
 | `HARNESS_MASTER_WAKE_TASK` | a master session's `IDLE:` is refused, since no wake task is known | the scheduled task that wakes a master session |
 | `HARNESS_QUICK_EDIT_COMMAND` | nothing restores the console's quick-edit mode after the classic renderer is set on Windows Server 2019 | a JSON list of words, run detached in the workspace at session start on that platform, that restores quick-edit mode |
 | `HARNESS_TRIAGE_ROOT` | the triage hooks refuse everything | the triage account's state folder ([TRIAGE.md](TRIAGE.md)) |

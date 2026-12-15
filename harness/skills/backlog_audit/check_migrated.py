@@ -4,7 +4,10 @@ import re
 from typing import Protocol
 
 from harness.ports import PathChecks
-from harness.shared import text_lines
+from harness.shared import exit_codes, text_lines
+
+TAB_FIELDS = 2
+NO_HITS = 0
 
 MIN_LEN = 12
 MAX_HITS = 25
@@ -51,14 +54,14 @@ def judge_row(
     if not raw.strip() or raw.lstrip().startswith(COMMENT):
         return SKIP, None
     parts = raw.split(TAB)
-    if len(parts) < 2:
+    if len(parts) < TAB_FIELDS:
         return MISSING, BAD_LINE.format(raw=raw[:SHOWN_LINE])
-    phrase, target = parts[0].strip(), parts[1].strip()
+    phrase, target, *_ = (part.strip() for part in parts)
     text = target_text(os.path.join(root, target), cache, files)
     if text is None:
         return MISSING, MISSING_FILE.format(target=target, phrase=phrase[:SHOWN_PHRASE])
     hits = len(re.findall(re.escape(phrase), text, re.IGNORECASE))
-    if hits == 0:
+    if hits == NO_HITS:
         return MISSING, MISSING_PHRASE.format(target=target, phrase=phrase[:SHOWN_PHRASE])
     if not specific(phrase, hits, *limits):
         return WEAK, UNFALSIFIABLE.format(target=target, hits=hits, phrase=phrase[:SHOWN_WEAK])
@@ -97,4 +100,4 @@ def run(options: argparse.Namespace, files: MigratedFiles) -> tuple[int, list[st
         summary += MISSING_ADVICE
     if weak:
         summary.append(WEAK_ADVICE)
-    return (1 if (missing or weak) else 0), text_lines.paragraphs(rows, summary)
+    return (exit_codes.FAILED if (missing or weak) else exit_codes.SUCCEEDED), text_lines.paragraphs(rows, summary)

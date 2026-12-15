@@ -9,7 +9,7 @@ from harness.hooks import (
     settings_sample_lint,
     stop_check,
 )
-from harness.shared import claude_code_protocol, env_names, harness_root, text_lines
+from harness.shared import claude_code_protocol, env_names, exit_codes, harness_root, python_args, text_lines
 
 COMMITTED_LAUNCHERS = {
     claude_code_protocol.PRE_TOOL_USE: invoke_hook_dispatcher.LAUNCHER,
@@ -34,8 +34,8 @@ def main() -> int:
     found = settings_sample_lint.problems(path, sample, COMMITTED_LAUNCHERS)
     lines = found or [settings_sample_lint.CURRENT.format(path=path, name=env_names.HARNESS_ROOT)]
     console_io.write_out(text_lines.LINE_END.join(lines) + text_lines.LINE_END)
-    return 1 if found else 0
+    return exit_codes.FAILED if found else exit_codes.SUCCEEDED
 
 
-if __name__ == "__main__":
+if __name__ == python_args.SCRIPT_RUN_NAME:
     sys.exit(main())

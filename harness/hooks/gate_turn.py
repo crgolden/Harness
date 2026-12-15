@@ -87,9 +87,11 @@ def handover_owed(session_id: object, transcript_path: object, turns: Turns) -> 
         turns.record(hook_error)
         return []
     if killed is not None:
-        return [messages.text(HANDOVER_LINE, session=killed[0], address=killed[1])]
+        killed_session, killed_address = killed
+        return [messages.text(HANDOVER_LINE, session=killed_session, address=killed_address)]
     if expired is not None:
-        return [messages.text(EXPIRED_LINE, session=expired[0], address=expired[1])]
+        expired_session, expired_address = expired
+        return [messages.text(EXPIRED_LINE, session=expired_session, address=expired_address)]
     return []
 
 

@@ -9,7 +9,18 @@ from typing import Protocol
 
 from harness.hooks import hook_timings, stop_timings
 from harness.ports import Ran
-from harness.shared import exit_codes, run_output
+from harness.shared import exit_codes, run_output, text_lines
+
+NAME_GROUP = "name"
+MS_GROUP = "ms"
+FIRST_INDEX = 0
+P95_FRACTION = 0.95
+ONE_BASED = 1
+LOG = "log"
+ADDED_ONLY = "--diff-filter=A"
+COMMIT_FORMAT = "--format={mark}%cI"
+NAME_ONLY = "--name-only"
+SLOW_LINE = "SLOW {name} p95 {tail:.0f} ms, median {median:.0f} ms, max {peak:.0f} ms over {calls} call(s)"
 
 PROGRAM = "span_report.py"
 SINCE = "--since"
@@ -28,16 +39,16 @@ COMMIT_MARK = "COMMIT "
 
 
 def line_spans(line: str) -> tuple[datetime | None, dict[str, float]]:
-    fields = line.rstrip("\n").split("\t")
+    stamp_text, *fields = line.rstrip("\n").split("\t")
     try:
-        stamp = datetime.fromisoformat(fields[0])
+        stamp = datetime.fromisoformat(stamp_text)
     except ValueError:
         return None, {}
     spans = {}
-    for field in fields[1:]:
+    for field in fields:
         match = RE_SPAN.match(field)
-        if match and match["name"] not in HEAD_KEYS:
-            spans[match["name"]] = float(match["ms"])
+        if match and match[NAME_GROUP] not in HEAD_KEYS:
+            spans[match[NAME_GROUP]] = float(match[MS_GROUP])
     return stamp, spans
 
 
@@ -46,7 +57,12 @@ type SpanStat = tuple[str, float, float, float, int]
 
 def p95(values: Sequence[float]) -> float:
     ordered = sorted(values)
-    return ordered[max(0, math.ceil(len(ordered) * 0.95) - 1)]
+    return ordered[max(FIRST_INDEX, math.ceil(len(ordered) * P95_FRACTION) - ONE_BASED)]
+
+
+def tail_of(entry: SpanStat) -> float:
+    _, _, tail, _, _ = entry
+    return tail
 
 
 def slow_spans(logs: Iterable[tuple[str, Iterable[str]]], since: datetime, threshold_ms: float) -> list[SpanStat]:
@@ -59,7 +75,7 @@ def slow_spans(logs: Iterable[tuple[str, Iterable[str]]], since: datetime, thres
             for name, spent in spans.items():
                 seen.setdefault(f"{hook}:{name}", []).append(spent)
     found = [(name, statistics.median(values), p95(values), max(values), len(values)) for name, values in seen.items()]
-    return sorted((entry for entry in found if entry[2] > threshold_ms), key=lambda entry: -entry[2])
+    return sorted((entry for entry in found if tail_of(entry) > threshold_ms), key=tail_of, reverse=True)
 
 
 class TimingLogs(Protocol):
@@ -67,26 +83,28 @@ class TimingLogs(Protocol):
 
     def list_dir(self, path: str) -> list[str]: ...
 
-    def read_text(self, path: str, *, errors: str = "strict") -> str: ...
+    def read_text(self, path: str, *, errors: str = text_lines.STRICT) -> str: ...
 
 
 def hook_logs(account_root: str, stop_root: str, files: TimingLogs) -> list[tuple[str, list[str]]]:
     folder = os.path.join(account_root, hook_timings.FOLDER)
     names = sorted(name for name in files.list_dir(folder) if name.endswith(LOG_SUFFIX)) if files.is_dir(folder) else []
-    found = [(name.rsplit("-", DATE_PARTS)[0], read_lines(os.path.join(folder, name), files)) for name in names]
+    found = [
+        (next(iter(name.rsplit("-", DATE_PARTS))), read_lines(os.path.join(folder, name), files)) for name in names
+    ]
     found.append((STOP_HOOK, read_lines(os.path.join(stop_root, stop_timings.TIMINGS_FILE), files)))
     return found
 
 
 def read_lines(path: str, files: TimingLogs) -> list[str]:
     try:
-        return files.read_text(path, errors="replace").splitlines(keepends=True)
+        return files.read_text(path, errors=text_lines.REPLACE).splitlines(keepends=True)
     except OSError:
         return []
 
 
 def landed_at(relative: str, checkout: str, git: Callable[..., Ran]) -> datetime | None:
-    done = git(checkout, "log", "--diff-filter=A", f"--format={COMMIT_MARK}%cI", "--name-only")
+    done = git(checkout, LOG, ADDED_ONLY, COMMIT_FORMAT.format(mark=COMMIT_MARK), NAME_ONLY)
     if done.returncode != exit_codes.SUCCEEDED:
         return None
     wanted = relative.replace(os.sep, "/")
@@ -101,7 +119,7 @@ def landed_at(relative: str, checkout: str, git: Callable[..., Ran]) -> datetime
 
 def report_lines(slow: Sequence[SpanStat]) -> list[str]:
     lines = [
-        f"SLOW {name} p95 {tail:.0f} ms, median {median:.0f} ms, max {peak:.0f} ms over {calls} call(s)"
+        SLOW_LINE.format(name=name, tail=tail, median=median, peak=peak, calls=calls)
         for name, median, tail, peak, calls in slow
     ]
     return [*lines, SLOW_SPANS_LINE.format(len(slow))]

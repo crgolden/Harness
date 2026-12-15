@@ -6,8 +6,11 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from harness import ports
-from harness.shared import run_output, session_home, text_lines, workspace_names
+from harness.shared import argparse_words, run_output, session_home, text_lines, workspace_names
 from harness.skills.backlog_audit import reconcile
+
+STATUS_CODE_GROUP = 1
+STATUS_PATH_GROUP = 2
 
 ROOT_OPTION = "--root"
 SINCE_OPTION = "--since"
@@ -92,7 +95,7 @@ def parser() -> argparse.ArgumentParser:
     command.add_argument(ROOT_OPTION, required=True)
     command.add_argument(SINCE_OPTION, required=True)
     command.add_argument(OUT_OPTION, required=True)
-    command.add_argument(BRANCHES_OPTION, action="append", default=[])
+    command.add_argument(BRANCHES_OPTION, action=argparse_words.APPEND, default=[])
     command.add_argument(DEPTH_OPTION, type=int, default=DEFAULT_DEPTH)
     return command
 
@@ -143,7 +146,7 @@ def status_part(name: str, repo: str, git: ports.GitCalls, dump: Dump) -> None:
         dump.lines.append(INDENT + entry)
         match = RE_STATUS.match(entry)
         if match:
-            dump.dirty.append((name, match.group(1), match.group(2).strip(PATH_QUOTE)))
+            dump.dirty.append((name, match.group(STATUS_CODE_GROUP), match.group(STATUS_PATH_GROUP).strip(PATH_QUOTE)))
     stat = output(git, repo, DIFF_STAT)
     if stat:
         dump.lines.append(DIFF_STAT_LINE)

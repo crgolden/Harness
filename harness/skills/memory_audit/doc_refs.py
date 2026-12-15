@@ -5,7 +5,16 @@ from collections.abc import Iterator
 from typing import Protocol
 from urllib.parse import unquote
 
-from harness.shared import claude_temp, exit_codes, session_home, text_lines, workspace_names
+from harness.shared import claude_temp, exit_codes, plain_words, session_home, text_lines, workspace_names
+
+TEXT_START = 0
+NEXT_CHARACTER = 1
+NOT_FOUND = -1
+HREF_GROUP = 1
+FRAGMENT_GROUP = 2
+PATH_GROUP = 1
+DOCS_HELP = "the docs folder; its parent is the workspace"
+EXTRA_HELP = "index files outside the docs folder to check too"
 
 DOCS_ARGUMENT = "docs_dir"
 EXTRA_ARGUMENT = "extra"
@@ -100,13 +109,13 @@ def repo_roots(workspace: str, files: DocRefFiles) -> set[str]:
 
 
 def describes_absence(text: str, start: int) -> bool:
-    earliest = max(0, start - ABSENCE_WINDOW)
+    earliest = max(TEXT_START, start - ABSENCE_WINDOW)
     left = text.rfind(SENTENCE_END, earliest, start)
-    return NEGATION.search(text[left + 1 if left != -1 else earliest : start]) is not None
+    return NEGATION.search(text[left + NEXT_CHARACTER if left != NOT_FOUND else earliest : start]) is not None
 
 
 def resolve(path: str, workspace: str, doc_repo: str | None, repos: set[str]) -> list[str]:
-    head = path.split(SLASH)[0]
+    head = plain_words.before(path, SLASH)
     candidates = [os.path.join(workspace, path)]
     if head in repos:
         candidates.append(os.path.join(workspace, head, path))
@@ -163,7 +172,7 @@ class RefCheck:
             self.check_path(relative, text, named if guide else None, found)
 
     def check_link(self, doc: str, relative: str, text: str, found: re.Match[str]) -> None:
-        href, fragment = unquote(found.group(1)), found.group(2)
+        href, fragment = unquote(found.group(HREF_GROUP)), found.group(FRAGMENT_GROUP)
         if href.startswith(WEB_PREFIXES):
             return
         line = text[: found.start()].count(text_lines.LINE_END) + text_lines.FIRST_LINE
@@ -187,9 +196,9 @@ class RefCheck:
             self.bad_anchor.append(ref)
 
     def check_path(self, relative: str, text: str, doc_repo: str | None, found: re.Match[str]) -> None:
-        path = found.group(1).replace(BACKSLASH, SLASH)
+        path = found.group(PATH_GROUP).replace(BACKSLASH, SLASH)
         unpath = path.startswith(UNPATH_PREFIXES) or SPACE in path or SLASH not in path
-        if unpath or path.split(SLASH)[0] not in self.rooted:
+        if unpath or plain_words.before(path, SLASH) not in self.rooted:
             return
         candidates = resolve(path, self.workspace, doc_repo, self.repos)
         ref = (relative, text[: found.start()].count(text_lines.LINE_END) + text_lines.FIRST_LINE, path)
@@ -234,6 +243,6 @@ def run(docs_dir: str, extra: list[str], files: DocRefFiles, guides: str | None 
 
 def parser() -> argparse.ArgumentParser:
     command = argparse.ArgumentParser()
-    command.add_argument(DOCS_ARGUMENT, help="the docs folder; its parent is the workspace")
-    command.add_argument(EXTRA_ARGUMENT, nargs="*", help="index files outside the docs folder to check too")
+    command.add_argument(DOCS_ARGUMENT, help=DOCS_HELP)
+    command.add_argument(EXTRA_ARGUMENT, nargs="*", help=EXTRA_HELP)
     return command

@@ -29,6 +29,13 @@ from harness.shared import (
 )
 from harness.shared.adapter_set import Adapters, built
 
+SECONDS_GROUP = "seconds"
+FRACTION_GROUP = "fraction"
+GLOB_START = 0
+ONE_CHARACTER = 1
+ONE_SPLIT = 1
+NEWEST_ROW = -1
+
 ALL_CHECKOUTS = "--all-checkouts"
 NO_PID = 0
 JSON = "--json"
@@ -71,8 +78,9 @@ ONE_MICROSECOND = timedelta(microseconds=1)
 TICKS_PER_MICROSECOND = 10
 MICROSECOND_DIGITS = 6
 FRACTION_PAD = "0"
+FRACTION_POINT = "."
 RE_ROUND_TRIP_MOMENT = re.compile(
-    r"^(?P<seconds>\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(?P<fraction>\d+))?" + re.escape(utc_marks.ZULU) + "$"
+    r"^(?P<seconds>\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?P<fraction>(?:\.\d+)?)" + re.escape(utc_marks.ZULU) + "$"
 )
 PROGRESS = "progress"
 CURRENTSTEPSTARTEDAT = "currentStepStartedAt"
@@ -229,8 +237,9 @@ def holds(statuses: Statuses, adapters: Adapters) -> bool:
 
 
 def process_statuses(adapters: Adapters) -> Statuses:
-    if MEMO and holds(MEMO[0], adapters):
-        return MEMO[0]
+    held = next(iter(MEMO), None)
+    if held is not None and holds(held, adapters):
+        return held
     made = Statuses(
         files=adapters.files,
         run=adapters.run,
@@ -252,8 +261,10 @@ def started_microseconds(moment: object) -> int | None:
     found = RE_ROUND_TRIP_MOMENT.match(moment) if isinstance(moment, str) else None
     if found is None:
         return None
-    whole = datetime.fromisoformat(found["seconds"]).replace(tzinfo=UTC)
-    fraction = (found["fraction"] or "")[:MICROSECOND_DIGITS].ljust(MICROSECOND_DIGITS, FRACTION_PAD)
+    whole = datetime.fromisoformat(found[SECONDS_GROUP]).replace(tzinfo=UTC)
+    fraction = (
+        found[FRACTION_GROUP].removeprefix(FRACTION_POINT)[:MICROSECOND_DIGITS].ljust(MICROSECOND_DIGITS, FRACTION_PAD)
+    )
     return (whole - FILETIME_EPOCH) // ONE_MICROSECOND + int(fraction)
 
 
@@ -288,7 +299,7 @@ def run_is_gone(record: dict[str, Any], *, statuses: Statuses | Adapters) -> boo
 
 def glob_pattern(glob: str) -> str:
     parts = []
-    index = 0
+    index = GLOB_START
     while index < len(glob):
         if glob.startswith(LEADING_DIRECTORIES, index):
             parts.append(LEADING_DIRECTORIES_PATTERN)
@@ -298,21 +309,21 @@ def glob_pattern(glob: str) -> str:
             index += len(TRAILING_CONTENTS)
         elif glob[index] == ANY_IN_SEGMENT:
             parts.append(ANY_IN_SEGMENT_PATTERN)
-            index += 1
+            index += ONE_CHARACTER
         elif glob[index] == ONE_IN_SEGMENT:
             parts.append(ONE_IN_SEGMENT_PATTERN)
-            index += 1
+            index += ONE_CHARACTER
         else:
             parts.append(re.escape(glob[index]))
-            index += 1
+            index += ONE_CHARACTER
     return "".join(parts)
 
 
 def pathspec_matcher(spec: str) -> re.Pattern[str]:
-    magic, glob = spec[len(MAGIC_OPEN) :].split(MAGIC_CLOSE, 1)
+    magic, glob = spec[len(MAGIC_OPEN) :].split(MAGIC_CLOSE, ONE_SPLIT)
     words = magic.split(MAGIC_SEPARATOR)
     pattern = glob_pattern(glob) if GLOB_MAGIC in words else re.escape(glob)
-    return re.compile(pattern, re.IGNORECASE if ICASE_MAGIC in words else 0)
+    return re.compile(pattern, re.IGNORECASE if ICASE_MAGIC in words else re.NOFLAG)
 
 
 def fingerprinted_by(name: str, specs: Iterable[str]) -> bool:
@@ -335,8 +346,10 @@ def parsed_json(path: str, statuses: Statuses) -> Any:
     if stamp is None:
         raise FileNotFoundError(path)
     held = statuses.parsed.get(path)
-    if held is not None and held[0] == stamp:
-        return held[1]
+    if held is not None:
+        held_stamp, held_value = held
+        if held_stamp == stamp:
+            return held_value
     found = json.loads(statuses.files.read_text(path).removeprefix(plain_words.BYTE_ORDER_MARK))
     statuses.parsed[path] = (stamp, found)
     return found
@@ -485,7 +498,8 @@ def latest_checkout(
             record = read_record(repo, checkout_state_dir(checkout, statuses=found), statuses=found)
         except OSError, ValueError:
             continue
-        if record and (best[1] is None or utc_marks.later(record_moment(record), record_moment(best[1]))):
+        _, best_record = best
+        if record and (best_record is None or utc_marks.later(record_moment(record), record_moment(best_record))):
             best = (checkout, record)
     return best
 
@@ -636,7 +650,7 @@ def progress(record: dict[str, Any]) -> dict[str, Any]:
     rows = [row for row in record.get(FIELD_STEPS) or [] if isinstance(row, dict)]
     return {
         FINISHED: len(rows),
-        LAST: LAST_ROW.format(rows[-1].get(STEP_NAME), rows[-1].get(FIELD_VERDICT)) if rows else None,
+        LAST: LAST_ROW.format(rows[NEWEST_ROW].get(STEP_NAME), rows[NEWEST_ROW].get(FIELD_VERDICT)) if rows else None,
         CURRENT: record.get(CURRENTSTEP),
         CURRENT_SINCE: record.get(CURRENTSTEPSTARTEDAT),
         PID: record.get(PID),

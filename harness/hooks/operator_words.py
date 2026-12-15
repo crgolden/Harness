@@ -6,8 +6,10 @@ from typing import Any
 
 from harness.hooks.mid_turn import ABSORBED_NEEDLES, MID_TURN_NEEDLES, absorbed_text, surfaced_texts
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import json_fields
+from harness.shared import json_fields, plain_words, text_lines
 from harness.shared.adapter_set import Adapters, built
+
+NEVER_SAID = 0.0
 
 OPERATOR_NEEDLES = (json.dumps(protocol.HUMAN).encode(),)
 GOAL_NEEDLES = (json.dumps(protocol.GOAL_STATUS).encode(),)
@@ -117,7 +119,7 @@ def operator_texts(
     words: Words | Adapters,
 ) -> list[str]:
     def within(at: float | None) -> bool:
-        if since is not None and (at or 0) <= since:
+        if since is not None and (at or NEVER_SAID) <= since:
             return False
         return until is None or (at is not None and at <= until)
 
@@ -166,7 +168,11 @@ def empty_fold() -> Folded:
 
 
 def fold_step(state: Folded, line: bytes, _offset: int) -> Folded:
-    matched = [reader for reader in READERS if any(needle in line for needle in reader[1])]
+    matched = [
+        (name, needles, read, timed)
+        for name, needles, read, timed in READERS
+        if any(needle in line for needle in needles)
+    ]
     record = line_record(line) if matched else None
     if record is not None:
         for name, _needles, read, timed in matched:
@@ -181,7 +187,7 @@ def operator_fold(transcript: str, *, words: Words | Adapters) -> Folded:
 
 def line_record(line: bytes) -> dict[str, Any] | None:
     try:
-        record = json.loads(line.decode(errors="replace"))
+        record = json.loads(line.decode(errors=text_lines.REPLACE))
     except ValueError:
         return None
     return record if isinstance(record, dict) else None
@@ -222,7 +228,7 @@ def rejection_text(record: dict[str, Any]) -> str | None:
     result = record.get(protocol.TOOL_USE_RESULT) if record.get(protocol.TYPE) == protocol.USER else None
     if not isinstance(result, str) or not result.startswith(REJECTION_PREFIX) or protocol.REJECTION_SAID not in result:
         return None
-    text = result.split(protocol.REJECTION_SAID, 1)[1].split(REJECTION_NOTE, 1)[0].strip()
+    text = plain_words.before(plain_words.after(result, protocol.REJECTION_SAID), REJECTION_NOTE).strip()
     return text or None
 
 

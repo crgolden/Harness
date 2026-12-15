@@ -4,6 +4,7 @@ import glob as globbing
 import os
 import shutil
 import stat
+import sys
 import tempfile
 import zipfile
 from collections.abc import Callable, Iterator, Sequence
@@ -18,13 +19,40 @@ FILE_SHARE_WRITE = 2
 FILE_SHARE_DELETE = 4
 SHARE_EVERY_ACCESS = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
 FIRST_BYTE_LENGTH = 1
+NO_SECURITY_ATTRIBUTES = 0
+NO_FLAGS = 0
+NO_TEMPLATE = 0
+NO_ACCESS = 0
+NO_LENGTH = 0
+NO_BYTES_RETURNED = 0
+NO_INPUT_BYTES = 0
+NO_REPLACE_FLAGS = 0
+LONG_PATH_CHARACTERS = 32768
+INVALID_HANDLE = -1
+WRITE_TEXT = "w"
+APPEND_TEXT = "a"
+ZIP_WRITE = "w"
+WINDOWS_PLATFORM = "win32"
+INTERNAL_FIELD = "internal"
+INTERNAL_HIGH_FIELD = "internal_high"
+OFFSET_FIELD = "offset"
+OFFSET_HIGH_FIELD = "offset_high"
+EVENT_FIELD = "event"
 
 
 def delete_sharing_reader(path: str, flags: int) -> int:
     import _winapi
     import msvcrt
 
-    handle = _winapi.CreateFile(path, _winapi.GENERIC_READ, SHARE_EVERY_ACCESS, 0, _winapi.OPEN_EXISTING, 0, 0)
+    handle = _winapi.CreateFile(
+        path,
+        _winapi.GENERIC_READ,
+        SHARE_EVERY_ACCESS,
+        NO_SECURITY_ATTRIBUTES,
+        _winapi.OPEN_EXISTING,
+        NO_FLAGS,
+        NO_TEMPLATE,
+    )
     return msvcrt.open_osfhandle(handle, flags)
 
 
@@ -88,11 +116,11 @@ def subfolders_and_files(path: str) -> list[tuple[str, bool]]:
 
 def long_name(path: str) -> str:
     try:
-        buffer = ctypes.create_unicode_buffer(32768)
+        buffer = ctypes.create_unicode_buffer(LONG_PATH_CHARACTERS)
         length = ctypes.windll.kernel32.GetLongPathNameW(path, buffer, len(buffer))
     except AttributeError, OSError:
         return path
-    return buffer.value if 0 < length < len(buffer) else path
+    return buffer.value if NO_LENGTH < length < len(buffer) else path
 
 
 DELETE_ACCESS = 0x00010000
@@ -116,7 +144,7 @@ def unlink_posix(path: str) -> None:
         BACKUP_SEMANTICS | OPEN_REPARSE_POINT,
         None,
     )
-    if handle in (None, ctypes.c_void_p(-1).value):
+    if handle in (None, ctypes.c_void_p(INVALID_HANDLE).value):
         raise ctypes.WinError(ctypes.get_last_error())
     try:
         flags = ctypes.c_uint32(DISPOSITION_DELETE_POSIX_IGNORE_READONLY)
@@ -142,18 +170,24 @@ def reparse_data(path: str) -> bytes | None:
     kernel32 = ctypes.WinDLL(KERNEL32, use_last_error=True)
     kernel32.CreateFileW.restype = ctypes.c_void_p
     handle = kernel32.CreateFileW(
-        ctypes.c_wchar_p(path), 0, SHARE_EVERY_ACCESS, None, OPEN_EXISTING, BACKUP_SEMANTICS | OPEN_REPARSE_POINT, None
+        ctypes.c_wchar_p(path),
+        NO_ACCESS,
+        SHARE_EVERY_ACCESS,
+        None,
+        OPEN_EXISTING,
+        BACKUP_SEMANTICS | OPEN_REPARSE_POINT,
+        None,
     )
-    if handle in (None, ctypes.c_void_p(-1).value):
+    if handle in (None, ctypes.c_void_p(INVALID_HANDLE).value):
         return None
     try:
         buffer = ctypes.create_string_buffer(REPARSE_BUFFER_BYTES)
-        returned = ctypes.c_ulong(0)
+        returned = ctypes.c_ulong(NO_BYTES_RETURNED)
         if not kernel32.DeviceIoControl(
             ctypes.c_void_p(handle),
             FSCTL_GET_REPARSE_POINT,
             None,
-            0,
+            NO_INPUT_BYTES,
             buffer,
             len(buffer),
             ctypes.byref(returned),
@@ -213,7 +247,7 @@ def remove_tree(path: str) -> None:
 
 def write_temp_text(folder: str, suffix: str, text: str) -> str:
     descriptor, path = tempfile.mkstemp(dir=folder, suffix=suffix)
-    with os.fdopen(descriptor, "w", encoding=text_lines.UTF8) as handle:
+    with os.fdopen(descriptor, WRITE_TEXT, encoding=text_lines.UTF8) as handle:
         handle.write(text)
     return path
 
@@ -238,7 +272,9 @@ def temp_dir() -> str:
     return tempfile.gettempdir()
 
 
-def read_text(path: str, encoding: str = text_lines.UTF8, errors: str = "strict", newline: str | None = None) -> str:
+def read_text(
+    path: str, encoding: str = text_lines.UTF8, errors: str = text_lines.STRICT, newline: str | None = None
+) -> str:
     with open(path, encoding=encoding, errors=errors, newline=newline, opener=READER) as handle:
         return handle.read()
 
@@ -253,7 +289,7 @@ def read_first_byte(path: str) -> bytes:
         return handle.read(FIRST_BYTE_LENGTH)
 
 
-def read_text_head(path: str, characters: int, encoding: str = text_lines.UTF8, errors: str = "strict") -> str:
+def read_text_head(path: str, characters: int, encoding: str = text_lines.UTF8, errors: str = text_lines.STRICT) -> str:
     with open(path, encoding=encoding, errors=errors, opener=READER) as handle:
         return handle.read(characters)
 
@@ -287,22 +323,22 @@ def write_bytes(path: str, data: bytes) -> None:
 
 
 def write_text(path: str, text: str, newline: str | None = None) -> None:
-    with open(path, "w", encoding=text_lines.UTF8, newline=newline) as handle:
+    with open(path, WRITE_TEXT, encoding=text_lines.UTF8, newline=newline) as handle:
         handle.write(text)
 
 
-def read_lines(path: str, errors: str = "strict", encoding: str = text_lines.UTF8) -> list[str]:
+def read_lines(path: str, errors: str = text_lines.STRICT, encoding: str = text_lines.UTF8) -> list[str]:
     with open(path, encoding=encoding, errors=errors, opener=READER) as handle:
         return list(handle)
 
 
-def stream_lines(path: str, errors: str = "strict") -> Iterator[str]:
+def stream_lines(path: str, errors: str = text_lines.STRICT) -> Iterator[str]:
     with open(path, encoding=text_lines.UTF8, errors=errors, opener=READER) as handle:
         yield from handle
 
 
 def append_text(path: str, text: str, newline: str | None = None) -> None:
-    with open(path, "a", encoding=text_lines.UTF8, newline=newline) as handle:
+    with open(path, APPEND_TEXT, encoding=text_lines.UTF8, newline=newline) as handle:
         handle.write(text)
 
 
@@ -313,12 +349,63 @@ def replace(source: str, target: str) -> None:
 def replace_file(source: str, target: str) -> None:
     import ctypes
 
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    if not kernel.ReplaceFileW(target, source, None, 0, None, None):
+    kernel = ctypes.WinDLL(KERNEL32, use_last_error=True)
+    if not kernel.ReplaceFileW(target, source, None, NO_REPLACE_FLAGS, None, None):
         raise ctypes.WinError(ctypes.get_last_error())
 
 
 replace_existing = replace_file if os.name == os_names.WINDOWS else replace
+
+LOCK_SUFFIX: Final = ".lock"
+APPEND_BYTES: Final = "ab"
+LOCKFILE_EXCLUSIVE_LOCK = 2
+LOCKED_RANGE_LOW = 1
+LOCKED_RANGE_HIGH = 0
+
+
+class Overlapped(ctypes.Structure):
+    _fields_ = (
+        (INTERNAL_FIELD, ctypes.c_void_p),
+        (INTERNAL_HIGH_FIELD, ctypes.c_void_p),
+        (OFFSET_FIELD, ctypes.c_ulong),
+        (OFFSET_HIGH_FIELD, ctypes.c_ulong),
+        (EVENT_FIELD, ctypes.c_void_p),
+    )
+
+
+if sys.platform == WINDOWS_PLATFORM:
+
+    def lock_exclusive(handle: BinaryIO) -> None:
+        import msvcrt
+
+        kernel = ctypes.WinDLL(KERNEL32, use_last_error=True)
+        native = msvcrt.get_osfhandle(handle.fileno())
+        region = Overlapped()
+        locked = kernel.LockFileEx(
+            ctypes.c_void_p(native),
+            LOCKFILE_EXCLUSIVE_LOCK,
+            LOCKED_RANGE_HIGH,
+            LOCKED_RANGE_LOW,
+            LOCKED_RANGE_HIGH,
+            ctypes.byref(region),
+        )
+        if not locked:
+            raise ctypes.WinError(ctypes.get_last_error())
+
+else:
+
+    def lock_exclusive(handle: BinaryIO) -> None:
+        import fcntl
+
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+
+
+@contextlib.contextmanager
+def exclusive(path: str) -> Iterator[None]:
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path + LOCK_SUFFIX, APPEND_BYTES) as handle:
+        lock_exclusive(handle)
+        yield
 
 
 def zip_names(path: str) -> list[str]:
@@ -332,7 +419,7 @@ def zip_sizes(path: str) -> list[tuple[str, int]]:
 
 
 def write_zip(path: str, members: Sequence[tuple[str, str]]) -> None:
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+    with zipfile.ZipFile(path, ZIP_WRITE, zipfile.ZIP_DEFLATED) as archive:
         for source, name in members:
             archive.write(source, name)
 

@@ -8,6 +8,13 @@ from typing import Protocol
 from harness.ports import ErrorRecorder, FolderChecks, GitCalls, PathChecks, Ran
 from harness.shared import exit_codes, git_args, plain_words, session_home, text_lines
 
+HEADER_LINE_END = 1
+HEADER_FIELDS = 3
+TYPE_FIELD = 1
+SIZE_FIELD = 2
+ONE_PART = 1
+ONE_OWNER = 1
+
 RE_FENCE_BODY = re.compile(
     r"^\s*" + re.escape(plain_words.FENCE) + r"[^\n]*\n(.*?)^\s*" + re.escape(plain_words.FENCE),
     re.MULTILINE | re.DOTALL,
@@ -96,12 +103,12 @@ def repo_relative(path: str, workspace: str, *, files: FolderChecks, record: Err
         prefix = base + os.sep
         if not full.lower().startswith(prefix.lower()):
             return None
-        parts = full[len(prefix) :].split(os.sep)
-        if len(parts) < 2 or not parts[0]:
+        repo, *rest = full[len(prefix) :].split(os.sep)
+        if not rest or not repo:
             return None
-        if not files.is_dir(os.path.join(base, parts[0], session_home.DOT_GIT)):
+        if not files.is_dir(os.path.join(base, repo, session_home.DOT_GIT)):
             return None
-        return parts[0], SLASH.join(parts[1:])
+        return repo, SLASH.join(rest)
     except Exception as hook_error:
         record(hook_error)
         return None
@@ -114,7 +121,7 @@ def porcelain_paths(output: str | None) -> list[str]:
             continue
         entry = line[git_args.STATUS_PATH_START :].strip()
         if RENAME_ARROW in entry:
-            entry = entry.split(RENAME_ARROW, 1)[1]
+            entry = plain_words.after(entry, RENAME_ARROW)
         if len(entry) > len(PATH_QUOTE) and entry.startswith(PATH_QUOTE) and entry.endswith(PATH_QUOTE):
             entry = entry[len(PATH_QUOTE) : -len(PATH_QUOTE)]
         entry = entry.replace(BACKSLASH, SLASH).rstrip(SLASH)
@@ -345,18 +352,18 @@ def batch_contents(repo_path: str, objects: list[str], git: CommitGit) -> list[b
         raise BatchFailed(
             BATCH_FAILED.format(code=out.returncode, stderr=out.stderr.strip() if out.stderr is not None else None)
         )
-    data, position = out.stdout, 0
+    data, position = out.stdout, text_lines.FILE_START
     contents: list[bytes | None] = []
     for _ in objects:
         end = data.index(b"\n", position)
         header = data[position:end].split()
-        position = end + 1
-        if len(header) != 3 or header[1] != BLOB:
+        position = end + HEADER_LINE_END
+        if len(header) != HEADER_FIELDS or header[TYPE_FIELD] != BLOB:
             contents.append(None)
             continue
-        size = int(header[2])
+        size = int(header[SIZE_FIELD])
         contents.append(data[position : position + size])
-        position += size + 1
+        position += size + HEADER_LINE_END
     return contents
 
 
@@ -404,10 +411,10 @@ def block_subjects(text: str) -> list[str]:
     subjects = []
     for body in RE_FENCE_BODY.findall(text):
         lines = [line.strip() for line in body.split(text_lines.LINE_END) if line.strip()]
-        if lines and lines[0].startswith(UNGATED_MARK):
-            lines = lines[1:]
+        if lines and next(iter(lines)).startswith(UNGATED_MARK):
+            _, *lines = lines
         if lines:
-            subjects.append(lines[0])
+            subjects.append(next(iter(lines)))
     return subjects
 
 
@@ -421,12 +428,12 @@ def resolve_named(named: Iterable[str], known: dict[str, set[str]]) -> tuple[Rep
     ambiguous: dict[str, list[str]] = {}
     for token in named:
         parts = [p for p in token.replace(BACKSLASH, SLASH).split(SLASH) if p]
-        if len(parts) > 1 and parts[0].lower() in by_lower:
-            claimed[by_lower[parts[0].lower()]].append(token)
+        if len(parts) > ONE_PART and next(iter(parts)).lower() in by_lower:
+            claimed[by_lower[next(iter(parts)).lower()]].append(token)
             continue
         owners = sorted(repo for repo, paths in known.items() if any(same_file(p, token) for p in paths))
-        if len(owners) == 1:
-            claimed[owners[0]].append(token)
+        if len(owners) == ONE_OWNER:
+            claimed[next(iter(owners))].append(token)
         elif owners:
             ambiguous[token] = owners
     return claimed, ambiguous

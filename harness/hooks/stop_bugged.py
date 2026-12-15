@@ -7,7 +7,18 @@ from datetime import UTC, datetime
 from typing import Any
 
 from harness.ports import ReadFiles
-from harness.shared import claude_code_protocol, json_fields, messages, text_lines
+from harness.shared import (
+    claude_code_protocol,
+    json_fields,
+    messages,
+    path_parts,
+    plain_words,
+    session_home,
+    text_lines,
+)
+
+NO_TOOL_USES = 0
+NEVER_REVIEWED = 0
 
 VERDICTS = "verdicts"
 VERDICT = "verdict"
@@ -91,11 +102,11 @@ NO_AGREE_END = messages.Message("stop_bugged.NO_AGREE_END", "the reviewer transc
 
 
 def claim_digest(payloads: list[str]) -> str:
-    return hashlib.sha256(" ".join(" ".join(payloads).split()).encode("utf-8")).hexdigest()
+    return hashlib.sha256(" ".join(" ".join(payloads).split()).encode(text_lines.UTF8)).hexdigest()
 
 
 def verdict_path(state_root: str, safe_id: str) -> str:
-    return os.path.join(state_root, BUGGED_DIRECTORY, safe_id + ".json")
+    return os.path.join(state_root, BUGGED_DIRECTORY, safe_id + session_home.JSON_SUFFIX)
 
 
 def reviewer_transcript_path(transcript_path: str, reviewer_id: str) -> str:
@@ -146,7 +157,9 @@ def reviewer_transcript_problem(
         return messages.text(NO_FENCE)
     if tool_uses:
         return messages.text(USED_TOOLS, count=tool_uses)
-    if not last_assistant or not last_assistant.strip().split("\n", 1)[0].strip().upper().startswith(BUGGED_AGREE):
+    if not last_assistant or not plain_words.before(
+        last_assistant.strip(), text_lines.LINE_END
+    ).strip().upper().startswith(BUGGED_AGREE):
         return messages.text(NO_AGREE_END, agree=BUGGED_AGREE)
     return None
 
@@ -169,22 +182,24 @@ def reviewer_records(path: str, files: ReadFiles) -> list[dict[str, Any]]:
 
 def tool_use_count(record: object) -> int:
     message = json_fields.mapping(record, claude_code_protocol.MESSAGE)
-    return sum(
-        1
-        for block in message.get(claude_code_protocol.CONTENT) or []
-        if isinstance(block, dict) and block.get(claude_code_protocol.TYPE) == claude_code_protocol.TOOL_USE
+    return len(
+        [
+            block
+            for block in message.get(claude_code_protocol.CONTENT) or []
+            if isinstance(block, dict) and block.get(claude_code_protocol.TYPE) == claude_code_protocol.TOOL_USE
+        ]
     )
 
 
 def reviewer_session(path: str, files: ReadFiles) -> tuple[str | None, str | None, int]:
-    first_user, last_assistant, tool_uses = None, None, 0
+    first_user, last_assistant, tool_uses = None, None, NO_TOOL_USES
     for record in reviewer_records(path, files):
         texts = record_texts(record)
         if record.get(claude_code_protocol.TYPE) == USER and first_user is None:
             first_user = "\n".join(texts) if texts else None
         elif record.get(claude_code_protocol.TYPE) == claude_code_protocol.ASSISTANT:
             tool_uses += tool_use_count(record)
-            last_assistant = texts[-1] if texts else last_assistant
+            last_assistant = next(reversed(texts), last_assistant)
     return first_user, last_assistant, tool_uses
 
 
@@ -222,8 +237,8 @@ def bugged_problem(
     operator_at = operator_time()
     return (
         disagreement_since(verdicts, operator_at)
-        or newest_verdict_problem(verdicts[-1], payloads, path, state_root, declaration_sha, files)
-        or reviewer_problem(verdicts[-1], payloads, transcript_path, session_id, operator_at, files)
+        or newest_verdict_problem(next(reversed(verdicts)), payloads, path, state_root, declaration_sha, files)
+        or reviewer_problem(next(reversed(verdicts)), payloads, transcript_path, session_id, operator_at, files)
     )
 
 
@@ -245,13 +260,15 @@ def recorded_verdicts(path: str, files: ReadFiles) -> tuple[list[dict[str, Any]]
 
 def disagreement_since(verdicts: list[dict[str, Any]], operator_at: float | None) -> str | None:
     since_operator = [
-        entry for entry in verdicts if operator_at is None or (iso_seconds(entry.get(REVIEWEDAT)) or 0) > operator_at
+        entry
+        for entry in verdicts
+        if operator_at is None or (iso_seconds(entry.get(REVIEWEDAT)) or NEVER_REVIEWED) > operator_at
     ]
     disagreed = [entry for entry in since_operator if not says_agree(entry)]
     if not disagreed:
         return None
-    recorded = disagreed[-1].get(REASONS)
-    reasons = re.sub(r"\s+", " ", str(recorded))[:REASONS_SHOWN] if recorded else None
+    recorded = next(reversed(disagreed)).get(REASONS)
+    reasons = re.sub(plain_words.WHITESPACE_RUN, " ", str(recorded))[:REASONS_SHOWN] if recorded else None
     return messages.text(DISAGREED, reasons=reasons or messages.text(NO_REASONS))
 
 
@@ -286,7 +303,7 @@ def reviewer_problem(
 ) -> str | None:
     named = json_fields.text(verdict, REVIEWERSESSIONID)
     reviewer = named.strip() if named is not None else None
-    own = {session_id, os.path.splitext(os.path.basename(transcript_path))[0]}
+    own = {session_id, path_parts.stem(transcript_path)}
     if not reviewer or reviewer in own:
         return messages.text(NO_OTHER_REVIEWER)
     problem = reviewer_transcript_problem(transcript_path, reviewer, payloads, files)

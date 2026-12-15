@@ -8,7 +8,7 @@ from typing import Any
 from harness.hooks import landing_words, parked_questions, transcript_index
 from harness.ports import ErrorRecorder
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import json_fields, messages
+from harness.shared import json_fields, messages, plain_words
 from harness.shared.adapter_set import Adapters, built
 
 DENY = "deny"
@@ -104,7 +104,9 @@ def parked_numbers(transcript_path: str | None, pushes: Pushes) -> set[str] | No
     except Exception as hook_error:
         pushes.record(hook_error)
         return None
-    return {match.lower() for _, doc_id in writes for match in RE_QUESTION_ID.findall(doc_id.split(ID_JOIN, 1)[0])}
+    return {
+        match.lower() for _, doc_id in writes for match in RE_QUESTION_ID.findall(plain_words.before(doc_id, ID_JOIN))
+    }
 
 
 def question_list(numbers: set[str]) -> str:

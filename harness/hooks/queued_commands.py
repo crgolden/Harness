@@ -6,6 +6,7 @@ from harness.shared import claude_code_protocol as protocol
 from harness.shared import text_lines
 
 PENDING = "pending"
+OLDEST = 0
 FOLD_KIND = "queued input"
 QUEUE_RECORD = ('"' + protocol.QUEUE_OPERATION + '"').encode()
 GROUPS = ((QUEUE_RECORD,),)
@@ -23,7 +24,7 @@ def step(state: dict[str, list[str]], line: bytes, _offset: int) -> dict[str, li
     if QUEUE_RECORD not in line:
         return state
     try:
-        record = json.loads(line.decode(text_lines.UTF8, errors="replace"))
+        record = json.loads(line.decode(text_lines.UTF8, errors=text_lines.REPLACE))
     except ValueError:
         return state
     if not isinstance(record, dict) or record.get(protocol.TYPE) != protocol.QUEUE_OPERATION:
@@ -37,7 +38,7 @@ def step(state: dict[str, list[str]], line: bytes, _offset: int) -> dict[str, li
     elif operation == protocol.POP_ALL:
         pending = []
     elif operation in REMOVALS and pending:
-        pending.remove(content) if content in pending else pending.pop(0)
+        pending.remove(content) if content in pending else pending.pop(OLDEST)
     else:
         return state
     return {PENDING: pending}

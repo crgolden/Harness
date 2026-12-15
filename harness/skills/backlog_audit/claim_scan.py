@@ -4,7 +4,9 @@ from collections import Counter
 from collections.abc import Iterator
 
 from harness.ports import TextFiles
-from harness.shared import text_lines, utc_marks
+from harness.shared import argparse_words, text_lines, utc_marks
+
+TITLE_GROUP = 2
 
 DEEPEST_HEADING = 6
 HEADING = re.compile(r"^(#{1," + str(DEEPEST_HEADING) + r"})[^\S\n]+(\S.*)?$")
@@ -141,7 +143,7 @@ def sections(lines: list[str]) -> Iterator[tuple[int, str, str]]:
     for number, line in enumerate(lines, text_lines.FIRST_LINE):
         heading = HEADING.match(line)
         if heading:
-            title = heading.group(2)
+            title = heading.group(TITLE_GROUP)
             current = title.strip() if title else UNTITLED
         yield number, line, current
 
@@ -173,10 +175,10 @@ def claims(lines: list[str]) -> list[Claim]:
 
 
 def summary_paragraphs(doc: str, lines: list[str], rows: list[Claim]) -> list[str]:
-    per_class = Counter(row[0] for row in rows)
-    per_section = Counter(row[2] for row in rows if row[0] in ACTIONABLE)
-    headings = sum(1 for line in lines if HEADING.match(line))
-    counted = [CLASS_COUNT.format(cls=cls, count=per_class.get(cls, 0)) for cls in CLASSES]
+    per_class = Counter(kind for kind, _, _, _ in rows)
+    per_section = Counter(section for kind, _, section, _ in rows if kind in ACTIONABLE)
+    headings = len([line for line in lines if HEADING.match(line)])
+    counted = [CLASS_COUNT.format(cls=cls, count=per_class[cls]) for cls in CLASSES]
     top = [
         SECTION_COUNT.format(count=count, section=section[:SHOWN_SECTION])
         for section, count in per_section.most_common(TOP_SECTIONS)
@@ -189,7 +191,7 @@ def summary_paragraphs(doc: str, lines: list[str], rows: list[Claim]) -> list[st
 def actionable_paragraphs(rows: list[Claim]) -> list[str]:
     found: list[str] = []
     for cls in SHOWN:
-        hits = [row for row in rows if row[0] == cls]
+        hits = [(kind, number, section, text) for kind, number, section, text in rows if kind == cls]
         if hits:
             listed = [CLAIM_LINE.format(no=number, text=text[:SHOWN_CLAIM]) for _, number, _, text in hits]
             found += text_lines.paragraphs([CLASS_HEADING.format(cls=cls.upper(), count=len(hits)), *listed])
@@ -208,7 +210,7 @@ def parser() -> argparse.ArgumentParser:
     found = argparse.ArgumentParser()
     found.add_argument(DOC)
     found.add_argument(OUT)
-    found.add_argument(QUIET, action="store_true")
+    found.add_argument(QUIET, action=argparse_words.STORE_TRUE)
     return found
 
 

@@ -2,6 +2,9 @@ import re
 
 from harness.shared import text_lines
 
+TOKEN_LEAD = r"^[ \t]*(?:\*\*)?"
+TOKEN_PAYLOAD = r"(?:\*\*)?[ \t]*(\S[^\r\n]*?)[ \t]*\r?$"
+
 TOKEN_COLON = ":"
 NEEDED = "NEEDED"
 REFUSING = "REFUSING"
@@ -14,9 +17,7 @@ IDLE = "IDLE"
 
 
 def token_line(token: str) -> re.Pattern[str]:
-    return re.compile(
-        r"^[ \t]*(?:\*\*)?" + token + TOKEN_COLON + r"(?:\*\*)?[ \t]*(\S[^\r\n]*?)[ \t]*\r?$", re.MULTILINE
-    )
+    return re.compile(TOKEN_LEAD + token + TOKEN_COLON + TOKEN_PAYLOAD, re.MULTILINE)
 
 
 QUESTION_MARK = "?"

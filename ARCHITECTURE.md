@@ -123,25 +123,24 @@ entry judges the shipped files:
   `fold_lines` call names its needle groups and every latch call passes its cache; no hook handler catches
   `Exception` and discards it; and no module the dispatcher reaches in process exits (`sys.exit`, `raise SystemExit`,
   a parser's `error`) outside its `__main__` block.
-- **`Stop hook card lint`** (`stop_hook_card_lint`): the rules card (`stop-hook-rules.txt`) teaches every rule a
-  refusal enforces, holds no phrase of a dropped rule, says the gate is there to help and never reads as hindering;
-  no line of the card or of the artifact-usage skill opens with the marker that hands the operator a decision; every
-  refusal and help line says the gate helps and names `BUGGED:`; and the session-audit skill declares itself
-  read-only in its frontmatter.
+- **`Stop hook card lint`** (`stop_hook_card_lint`): judges the Stop hook's code, never a document: every refusal
+  and help line `stop_check.py` defines says the gate helps and names `BUGGED:`, no refusal runs past its line
+  limit, and the consent reason assumes no turn.
 - **`Hook-status data lint`** (`hook_status_data_lint`): `hooks.json` names every dispatcher check and hook module,
   only modules that exist and only test files some test file matches, with a Stop and a SessionStart row; every gate
-  the report names a denial by carries a reason long enough to find it by; each flowchart is a top-down `.mmd` that
-  `HOOKS-AND-GATES.md` links; `SKILL.md` names the command and its unit suite; `page.html` carries its title and its
-  dark tokens both ways.
+  the report names a denial by carries a reason long enough to find it by; each flowchart is a top-down `.mmd`;
+  `page.html` carries its title and its dark tokens both ways.
 - **`Parking-lot page lint`** (`parking_lot_page_lint`): the page template carries the session's name in its title and
   its id in the header as slots, the commit cards with their readiness (never ready beside a running gate) and written
   time, the withdrawn and answered questions, the ledger and the asks each with its fold, the Committed button and
   section, and no folded section that starts open.
-- **`Generated doc sections`** (`doc_sections`): every fact a doc restates from code sits between a start and an end
-  marker and is written from the code that owns it (the hook table from `hooks.json`, the artifact-usage statuses,
-  answer fields and collections from the artifact check);
-  `python -m harness.entries.doc_sections --check` fails naming each section out of date or missing its markers, and
-  `--write` regenerates them.
+
+A doc never restates a fact the code owns: it names the constant or file that holds it, so no step compares a
+document with code. The `Tree source lint` step (`markdown_read_lint`) enforces that: no file under `tests/` or
+`integration/`, no step entry `gate.steps.psd1` names and no module such an entry imports joins the repository's own
+root (`harness_root`, `__file__`) with a markdown file name, following module constants and imports to find either;
+its planted readers prove each run that the rule still finds both shapes and passes a JSON file and a fixture root.
+A hook that shows a doc to the session (the SessionStart hook's artifact-usage skill) is no test and no step.
 
 ## Verdict ledgers
 

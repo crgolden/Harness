@@ -1,5 +1,6 @@
 import argparse
 import base64
+import collections
 import hashlib
 import itertools
 import json
@@ -12,7 +13,16 @@ from typing import Any, Protocol
 from urllib.parse import urlparse
 
 from harness.ports import Reported
-from harness.shared import exit_codes, plain_words, pytest_args, run_output, session_home, text_lines, workspace_names
+from harness.shared import (
+    argparse_words,
+    exit_codes,
+    plain_words,
+    pytest_args,
+    run_output,
+    session_home,
+    text_lines,
+    workspace_names,
+)
 from harness.skills.repos_audit import common, findings_ledger, repos_manifest, sync_repos
 
 ARCHITECTURE_DOC = "ARCHITECTURE.md"
@@ -53,6 +63,13 @@ COMMIT_LIMIT = 12
 ID_LIMIT = 8
 CONTENT_LIMIT = 16
 MORE_LINES_LIMIT = 12
+ONE_LINE = 1
+HEADING_TEXT_GROUP = 1
+REMOTE_OWNER_GROUP = 1
+REMOTE_NAME_GROUP = 2
+LINE_START = 0
+LINK_TARGET_GROUP = 1
+SECTION_TITLE_GROUP = 1
 UI_EVIDENCE_LIMIT = 5
 UI_SHOWN = 3
 SOURCES_LIMIT = 8
@@ -567,7 +584,9 @@ class Findings:
             if body is not None:
                 lines = body.splitlines()
                 text = text_lines.LINE_END.join(
-                    lines[number - 1].strip() for number in row[LINES_KEY] if 0 < number <= len(lines)
+                    lines[number - text_lines.FIRST_LINE].strip()
+                    for number in row[LINES_KEY]
+                    if text_lines.FIRST_LINE <= number <= len(lines)
                 )
         chosen = text if text is not None else row[findings_ledger.DETAIL_COLUMN]
         digest = hashlib.sha256()
@@ -613,14 +632,13 @@ class Findings:
                 row[findings_ledger.KIND_COLUMN], row[findings_ledger.FILE_COLUMN]
             )
             row[findings_ledger.CONTENT_KEY] = self.content(row)
-            numbers = row[LINES_KEY]
-            first = numbers[0] if numbers else 0
+            first, *more = row[LINES_KEY] or [NO_LINE_NUMBER]
             extra = (
                 MORE_LINES.format(
-                    count=len(numbers) - 1,
-                    numbers=NUMBER_SEPARATOR.join(str(number) for number in numbers[1:MORE_LINES_LIMIT]),
+                    count=len(more),
+                    numbers=NUMBER_SEPARATOR.join(str(number) for number in more[: MORE_LINES_LIMIT - ONE_LINE]),
                 )
-                if len(numbers) > 1
+                if more
                 else None
             )
             detail = (
@@ -676,7 +694,9 @@ def numbered(text: str) -> Iterator[tuple[int, str]]:
 
 
 def readme_missing_topics(readme: str) -> list[str]:
-    headings = HEADING_SEPARATOR.join(match.group(1) for match in HEADING.finditer(readme) if match.group(1)).lower()
+    headings = HEADING_SEPARATOR.join(
+        match.group(HEADING_TEXT_GROUP) for match in HEADING.finditer(readme) if match.group(HEADING_TEXT_GROUP)
+    ).lower()
     text = readme.lower()
     return [
         topic
@@ -693,25 +713,28 @@ def ui_evidence(tracked: Iterable[str]) -> list[str]:
 def github_repo(audit: common.Audit, path: str) -> tuple[str, str] | None:
     _, url, _ = common.git(audit, path, *repos_manifest.REMOTE_URL)
     match = GITHUB_REMOTE.search(url.strip()) if url is not None else None
-    return (match.group(1).lower(), match.group(2).lower()) if match else None
+    if match is None:
+        return None
+    owner, name = match.group(REMOTE_OWNER_GROUP, REMOTE_NAME_GROUP)
+    return owner.lower(), name.lower()
 
 
 def prose_only(text: str) -> str:
     def blank(match: re.Match[str]) -> str:
-        return text_lines.LINE_END * match.group(0).count(text_lines.LINE_END)
+        return text_lines.LINE_END * match.group().count(text_lines.LINE_END)
 
     return INLINE_CODE.sub(blank, FENCED.sub(blank, text))
 
 
 def link_targets(text: str) -> Iterator[tuple[int, str]]:
     for number, line in numbered(prose_only(text)):
-        start = 0
+        start = LINE_START
         reference = REFERENCE_LINK.match(line)
         if reference:
-            yield number, reference.group(1)
+            yield number, reference.group(LINK_TARGET_GROUP)
             start = reference.end()
         for match in INLINE_LINK.finditer(line, start):
-            yield number, match.group(1)
+            yield number, match.group(LINK_TARGET_GROUP)
 
 
 def root_markdown(tracked: Iterable[str]) -> list[str]:
@@ -728,12 +751,15 @@ PRIVATE_DOCS_KEY = "privateDocs"
 PRIVATE_FOLDER_KEY = "folder"
 PRIVATE_GUIDES_KEY = "guides"
 PRIVATE_DOCS_UNJUDGED = "{name}: no workspace docs folder is configured, so no reference to it was judged"
+PRIVATE_FOLDER_REFERENCE = r"(?<![\w.-]){folder}"
+PRIVATE_GUIDE_REFERENCE = r"(?<![\w-]){guides}[\w.-]+{suffix}"
+SIBLING_REPO = r"\b(?:{names})\s+(?:{words})\b"
 
 
 def private_docs_of(folder: str | None, guides: str | None) -> PrivateDocs | None:
     if not folder:
         return None
-    return PrivateDocs(folder, guides.rsplit(common.SLASH, 1)[-1] if guides else None)
+    return PrivateDocs(folder, plain_words.after_last(guides, common.SLASH) if guides else None)
 
 
 def private_docs_in(receipt: dict[str, Any]) -> PrivateDocs | None:
@@ -749,11 +775,14 @@ def private_docs_record(private: PrivateDocs) -> dict[str, str | None]:
 
 
 def private_reference(private: PrivateDocs) -> re.Pattern[str]:
-    named = [r"(?<![\w.-])" + re.escape(private.folder + common.SLASH)]
+    named = [PRIVATE_FOLDER_REFERENCE.format(folder=re.escape(private.folder + common.SLASH))]
     if private.guides:
-        guide = re.escape(private.guides + common.SLASH) + r"[\w.-]+" + re.escape(workspace_names.MARKDOWN_SUFFIX)
-        named.append(r"(?<![\w-])" + guide)
-    return re.compile("|".join(named))
+        named.append(
+            PRIVATE_GUIDE_REFERENCE.format(
+                guides=re.escape(private.guides + common.SLASH), suffix=re.escape(workspace_names.MARKDOWN_SUFFIX)
+            )
+        )
+    return re.compile(WORKSPACE_ALTERNATION.join(named))
 
 
 @dataclass(frozen=True)
@@ -768,7 +797,10 @@ class Context:
 def context_of(siblings: list[str], origin: tuple[str, str] | None, private: PrivateDocs | None = None) -> Context:
     named = (
         re.compile(
-            r"\b(?:" + "|".join(re.escape(name) for name in siblings) + r")\s+(?:" + "|".join(REPO_WORDS) + r")\b"
+            SIBLING_REPO.format(
+                names=WORKSPACE_ALTERNATION.join(re.escape(name) for name in siblings),
+                words=WORKSPACE_ALTERNATION.join(REPO_WORDS),
+            )
         )
         if siblings
         else None
@@ -823,7 +855,7 @@ def readme_findings(tree: Tree, root_docs: list[str], findings: Findings) -> set
     if missing:
         detail = TOPICS_UNCOVERED.format(topics=LIST_SEPARATOR.join(missing))
         findings.add(README_TOPIC, common.ADVISORY, workspace_names.README_MD, NO_LINE_NUMBER, detail)
-    return {posixpath.normpath(target.split(ANCHOR, 1)[0]) for _, target in link_targets(readme)}
+    return {posixpath.normpath(plain_words.before(target, ANCHOR)) for _, target in link_targets(readme)}
 
 
 def disclosure_findings(tracked: list[str], root_docs: list[str], linked: set[str], findings: Findings) -> None:
@@ -857,13 +889,14 @@ def line_findings(rel: str, number: int, line: str, context: Context, findings: 
 
 def url_kind(url: str, context: Context) -> str | None:
     parsed = urlparse(url)
-    parts = [part for part in parsed.path.split(common.SLASH) if part]
+    owner, repo, *_ = [*(part for part in parsed.path.split(common.SLASH) if part), None, None]
     if (
         parsed.netloc.lower() == GITHUB_HOST
-        and len(parts) >= 2
+        and owner is not None
+        and repo is not None
         and context.owner
-        and parts[0].lower() == context.owner
-        and parts[1].lower().removesuffix(GIT_SUFFIX) != context.own_name
+        and owner.lower() == context.owner
+        and repo.lower().removesuffix(GIT_SUFFIX) != context.own_name
     ):
         return CROSS_APP_LINK
     if any(name in HOST_PARTS.split(parsed.netloc.lower()) for name in context.siblings):
@@ -874,7 +907,7 @@ def url_kind(url: str, context: Context) -> str | None:
 def link_finding(tree: Tree, rel: str, number: int, target: str, findings: Findings) -> None:
     if URL_SCHEME.match(target) or target.startswith(ANCHOR):
         return
-    bare = target.split(ANCHOR, 1)[0]
+    bare = plain_words.before(target, ANCHOR)
     resolved = posixpath.normpath(posixpath.join(posixpath.dirname(rel), bare.replace(BACKSLASH, common.SLASH)))
     if resolved.startswith(PARENT):
         findings.add(OUTSIDE_LINK, common.DEFINITIVE, rel, number, target)
@@ -896,9 +929,10 @@ def sources(tracked: Iterable[str]) -> dict[str, list[str]]:
 def section_names(text: str) -> list[str]:
     names: list[str] = []
     for match in SECTION.finditer(prose_only(text)):
-        if not match.group(1):
+        title = match.group(SECTION_TITLE_GROUP)
+        if not title:
             continue
-        name = SECTION_NUMBER.sub("", match.group(1).lower())
+        name = SECTION_NUMBER.sub("", title.lower())
         name = SPACES.sub(common.SPACE, SECTION_PUNCTUATION.sub(common.SPACE, name)).strip()
         if name and name not in names:
             names.append(name)
@@ -934,7 +968,7 @@ def test_data_generators(tree: Tree) -> list[str]:
 def top_folders(tracked: Iterable[str]) -> list[str]:
     return sorted(
         {
-            rel.split(common.SLASH, 1)[0]
+            plain_words.before(rel, common.SLASH)
             for rel in tracked
             if common.SLASH in rel and not rel.startswith(HIDDEN) and not common.vendored(rel)
         }
@@ -955,7 +989,7 @@ def coverage(tree: Tree, findings: Findings) -> None:
             findings.add(UNCOVERED_PART, common.ADVISORY, part + common.SLASH, NO_LINE_NUMBER, FOLDER_UNNAMED)
     for rel in tree.tracked:
         if PROJECT_FILES.search(rel) and not common.vendored(rel) and common.SLASH in rel:
-            stem = posixpath.splitext(posixpath.basename(rel))[0]
+            stem, _ = posixpath.splitext(posixpath.basename(rel))
             named = {stem.lower(), posixpath.basename(posixpath.dirname(rel)).lower()}
             names = {name for name in named if name and name not in PROJECT_STEMS_IGNORED}
             if names and not any(name in corpus for name in names):
@@ -964,9 +998,9 @@ def coverage(tree: Tree, findings: Findings) -> None:
 
 def sample_jwt(text: str) -> bool:
     try:
-        payload = text.split(JWT_PART_SEPARATOR)[1]
+        _, payload, *_ = text.split(JWT_PART_SEPARATOR)
         claims = json.loads(base64.urlsafe_b64decode(payload + BASE64_PAD * (-len(payload) % BASE64_BLOCK)))
-    except IndexError, ValueError:
+    except ValueError:
         return False
     return (
         isinstance(claims, dict)
@@ -987,7 +1021,7 @@ def stub_private_key(name: str, match: re.Match[str], line: str) -> bool:
 
 def password_name(name: str, match: re.Match[str], rel: str) -> bool:
     if name == JWT:
-        return sample_jwt(match.group(0))
+        return sample_jwt(match.group())
     if name != PASSWORD_LITERAL:
         return False
     value = match.group(QUOTED_GROUP) or match.group(BARE_GROUP)
@@ -1018,29 +1052,63 @@ def line_criteria(
         findings.add(PRIVATE_TERM, common.DEFINITIVE, rel, number)
 
 
+WORKSPACE_ALTERNATION = "|"
+PRIVATE_FOLDER_PATH = r"{folder}(?:[\\/][^'\"]*)?"
+QUOTED_NAMES = r"{quote}(?:{names}){quote}"
+PATH_HOLDER = r"(?:\w*_|\w*(?-i:[a-z0-9])(?-i:(?=[A-Z])))?(?:{words})(?:(?:_|(?-i:[A-Z0-9]))\w*)?(?!\w)"
+JOINED_PATHS = r"|{join_command}\s+\${holder}\s+{literal}|{python_join}\s*{holder}\s*,\s*{literal}"
+WORKSPACE_PATH = (
+    r"source[\\/]+repos[\\/]+{word}|[\"']repos[\"']\s*,\s*[\"']{word}{quote}"
+    r"|(?<![\w/-]){word}[\\/]+\.(?:claude|codex|stversions|stfolder)\b"
+)
+SIBLING_PATH = r"|(?:[\\/'\"]|\.\.[\\/])(?-i:{names})[\\/]"
+OWNER_USE_PATTERNS = (
+    r"{word}\\?\.(?:com|vault\.azure\.net)\b",
+    r"{word}@",
+    r"/home/{word}\b",
+    r"(?:--repo\s+|github\.com/|repos/){word}/",
+    r"\bOWNER\s*=\s*[\"']{word}{quote}",
+    r"(?:\$\w*(?:ResourceGroup|Vault|StorageAccount|AppInsights)\w*\s*=\s*|(?:-g|--resource-group|--app|"
+    r"-ResourceGroup|-Vault)\s+)[\"']?{word}\b",
+    r"LOCALAPPDATA|AppData[\\/]+Local",
+    r"getSiblingDB\(\s*[\"']{word}[\"']|\bdb:\s*[\"']{word}{quote}",
+    r"{word}\.(?:get|create|grant|update)\w*\(",
+    r"\b(?:role|user|created|updated|defined) in {word}\b|\btouches {word}\b|\bread {word} or\b",
+    r"{word}:{word}\b|{word}`?-owned|{word}'s password",
+    r"{word}`?\*?\*?\s+(?:uid|user\b|home directory|is in the docker group|can manage|database)",
+    r"(?:user=|passwd\s+(?:-S\s+)?|VmUser\s*=\s*[\"']|Guest user\W+){word}",
+    r"\bdefault:?\s*[\"'`]?{word}\b",
+    r"/(?:components|resourceGroups|vaults)/{word}\b|--vault-name\s+{word}\b",
+    r"[\"']?(?:resourceGroup|owner|organization)[\"']?\s*:\s*[\"']?{word}\b",
+    r"^\s*[\"']{word}[\"'],?\s*$|tags[\"']?\s*:\s*\[\s*[\"']{word}[\"']|^\s*- name: {word}\s*$",
+    r"{word}:[a-z_]+|{word}\.rules\.yml|file provider `{word}`",
+    r"\[{word}\]|\bcom\.{word}\.|@{word}:registry",
+    r"run_check\(\s*[\"']{word}[\"']|f[\"']{word}/\{{|audit {word}</title>",
+    r"name\s*=\s*'{word}'\s*\}}",
+    r"DefaultWorkspace in {word}\b|[\"']{word}: \$\{{|[A-Z0-9-]{{6,}} \({word}\)",
+    r"\bdefault is `?{word}\b|'{word}' \(exit \d+\)",
+    r"{python_join}\s*local\w*\s*,\s*[\"']{word}{quote}",
+)
+WORKSPACE_PROSE = r"\bworkspace\b|<{word} root>|{word}[\\/]"
+OWNER_LABEL = (
+    r"`?{word}`?(?:'s)?\s+(?:Azure|App Insights|Application Insights|apps?\b|applications"
+    r"|alert|credential store|dashboards|fleet|GitHub|homelab|hooks|Identity|Key Vault"
+    r"|properties|repos\b|repositor|resource group|rule|service|SonarCloud|subscription"
+    r"|unattended|Web App)"
+)
+WHOLE_WORD = r"(?<![\w-]){word}(?![\w-])"
+
+
 def workspace_literal(private: PrivateDocs | None) -> str:
-    named = [re.escape(name) for name in WORKSPACE_AGENT_FILES]
-    if private:
-        named.insert(0, re.escape(private.folder) + r"(?:[\\/][^'\"]*)?")
-    literal = QUOTE_CLASS + r"(?:" + "|".join(named) + r")" + QUOTE_CLASS
-    holder = (
-        r"(?:\w*_|\w*(?-i:[a-z0-9])(?-i:(?=[A-Z])))?(?:"
-        + "|".join(WORKSPACE_VARIABLE_WORDS)
-        + r")(?:(?:_|(?-i:[A-Z0-9]))\w*)?(?!\w)"
-    )
-    return (
-        "|"
-        + re.escape(JOIN_PATH_COMMAND)
-        + r"\s+\$"
-        + holder
-        + r"\s+"
-        + literal
-        + "|"
-        + re.escape(PYTHON_PATH_JOIN)
-        + r"\s*"
-        + holder
-        + r"\s*,\s*"
-        + literal
+    folder = [PRIVATE_FOLDER_PATH.format(folder=re.escape(private.folder))] if private else []
+    named = [*folder, *(re.escape(name) for name in WORKSPACE_AGENT_FILES)]
+    literal = QUOTED_NAMES.format(quote=QUOTE_CLASS, names=WORKSPACE_ALTERNATION.join(named))
+    holder = PATH_HOLDER.format(words=WORKSPACE_ALTERNATION.join(WORKSPACE_VARIABLE_WORDS))
+    return JOINED_PATHS.format(
+        join_command=re.escape(JOIN_PATH_COMMAND),
+        python_join=re.escape(PYTHON_PATH_JOIN),
+        holder=holder,
+        literal=literal,
     )
 
 
@@ -1048,70 +1116,18 @@ def workspace_patterns(
     workspace_name: str, names: list[str], private: PrivateDocs | None = None
 ) -> tuple[re.Pattern[str], re.Pattern[str], LineMatcher]:
     word = re.escape(workspace_name)
-    workspace_path = (
-        r"source[\\/]+repos[\\/]+"
-        + word
-        + r"|[\"']repos[\"']\s*,\s*[\"']"
-        + word
-        + QUOTE_CLASS
-        + r"|(?<![\w/-])"
-        + word
-        + r"[\\/]+\.(?:claude|codex|stversions|stfolder)\b"
-    )
+    workspace_path = WORKSPACE_PATH.format(word=word, quote=QUOTE_CLASS)
     if names:
-        workspace_path += r"|(?:[\\/'\"]|\.\.[\\/])(?-i:" + "|".join(re.escape(name) for name in names) + r")[\\/]"
+        workspace_path += SIBLING_PATH.format(names=WORKSPACE_ALTERNATION.join(re.escape(name) for name in names))
     owner_uses = re.compile(
-        "|".join(
-            [
-                word + r"\\?\.(?:com|vault\.azure\.net)\b",
-                word + r"@",
-                r"/home/" + word + r"\b",
-                r"(?:--repo\s+|github\.com/|repos/)" + word + r"/",
-                r"\bOWNER\s*=\s*[\"']" + word + QUOTE_CLASS,
-                r"(?:\$\w*(?:ResourceGroup|Vault|StorageAccount|AppInsights)\w*\s*=\s*|(?:-g|--resource-group|--app|"
-                r"-ResourceGroup|-Vault)\s+)[\"']?" + word + r"\b",
-                r"LOCALAPPDATA|AppData[\\/]+Local",
-                r"getSiblingDB\(\s*[\"']" + word + r"[\"']|\bdb:\s*[\"']" + word + QUOTE_CLASS,
-                word + r"\.(?:get|create|grant|update)\w*\(",
-                r"\b(?:role|user|created|updated|defined) in "
-                + word
-                + r"\b|\btouches "
-                + word
-                + r"\b|\bread "
-                + word
-                + r" or\b",
-                word + r":" + word + r"\b|" + word + r"`?-owned|" + word + r"'s password",
-                word + r"`?\*?\*?\s+(?:uid|user\b|home directory|is in the docker group|can manage|database)",
-                r"(?:user=|passwd\s+(?:-S\s+)?|VmUser\s*=\s*[\"']|Guest user\W+)" + word,
-                r"\bdefault:?\s*[\"'`]?" + word + r"\b",
-                r"/(?:components|resourceGroups|vaults)/" + word + r"\b|--vault-name\s+" + word + r"\b",
-                r"[\"']?(?:resourceGroup|owner|organization)[\"']?\s*:\s*[\"']?" + word + r"\b",
-                r"^\s*[\"']"
-                + word
-                + r"[\"'],?\s*$|tags[\"']?\s*:\s*\[\s*[\"']"
-                + word
-                + r"[\"']|^\s*- name: "
-                + word
-                + r"\s*$",
-                word + r":[a-z_]+|" + word + r"\.rules\.yml|file provider `" + word + r"`",
-                r"\[" + word + r"\]|\bcom\." + word + r"\.|@" + word + r":registry",
-                r"run_check\(\s*[\"']" + word + r"[\"']|f[\"']" + word + r"/\{|audit " + word + r"</title>",
-                r"name\s*=\s*'" + word + r"'\s*\}",
-                r"DefaultWorkspace in " + word + r"\b|[\"']" + word + r": \$\{|[A-Z0-9-]{6,} \(" + word + r"\)",
-                r"\bdefault is `?" + word + r"\b|'" + word + r"' \(exit \d+\)",
-                re.escape(PYTHON_PATH_JOIN) + r"\s*local\w*\s*,\s*[\"']" + word + QUOTE_CLASS,
-            ]
+        WORKSPACE_ALTERNATION.join(
+            pattern.format(word=word, quote=QUOTE_CLASS, python_join=re.escape(PYTHON_PATH_JOIN))
+            for pattern in OWNER_USE_PATTERNS
         ),
         re.IGNORECASE | re.MULTILINE,
     )
-    workspace_prose = re.compile(r"\bworkspace\b|<" + word + r" root>|" + word + r"[\\/]", re.IGNORECASE)
-    owner_label = re.compile(
-        r"`?" + word + r"`?(?:'s)?\s+(?:Azure|App Insights|Application Insights|apps?\b|applications"
-        r"|alert|credential store|dashboards|fleet|GitHub|homelab|hooks|Identity|Key Vault"
-        r"|properties|repos\b|repositor|resource group|rule|service|SonarCloud|subscription"
-        r"|unattended|Web App)",
-        re.IGNORECASE,
-    )
+    workspace_prose = re.compile(WORKSPACE_PROSE.format(word=word), re.IGNORECASE)
+    owner_label = re.compile(OWNER_LABEL.format(word=word), re.IGNORECASE)
 
     class OwnerUses:
         @staticmethod
@@ -1122,7 +1138,7 @@ def workspace_patterns(
 
     return (
         re.compile(workspace_path + workspace_literal(private), re.IGNORECASE),
-        re.compile(r"(?<![\w-])" + word + r"(?![\w-])", re.IGNORECASE),
+        re.compile(WHOLE_WORD.format(word=word), re.IGNORECASE),
         OwnerUses,
     )
 
@@ -1130,7 +1146,7 @@ def workspace_patterns(
 def isolation(
     tree: Tree, workspace_name: str, siblings: list[str], findings: Findings, private: PrivateDocs | None = None
 ) -> list[str]:
-    own_dirs = {rel.split(common.SLASH, 1)[0].lower() for rel in tree.tracked if common.SLASH in rel}
+    own_dirs = {plain_words.before(rel, common.SLASH).lower() for rel in tree.tracked if common.SLASH in rel}
     names = [name for name in siblings if name.lower() not in own_dirs]
     path_pattern, word_pattern, owner_uses = workspace_patterns(workspace_name, names, private)
     for rel in tree.tracked:
@@ -1172,7 +1188,8 @@ def github_alerts(audit: common.Audit, path: str, findings: Findings) -> None:
     if origin is None:
         findings.add(SECRET_SCAN_UNAVAILABLE, common.ADVISORY, REPO_ROOT, NO_LINE_NUMBER, NOT_GITHUB)
         return
-    repo = GITHUB_REPO.format(owner=origin[0], name=origin[1])
+    owner, name = origin
+    repo = GITHUB_REPO.format(owner=owner, name=name)
     listed = audit.runs.run([*GH_API, PAGINATE, ALERTS_PATH.format(repo=repo), JQ, ALERTS_JQ])
     if listed.returncode != exit_codes.SUCCEEDED:
         text = said(listed, SAID_LIMIT)
@@ -1296,15 +1313,13 @@ def inventory(request: Request, name: str, audit: common.Audit) -> list[str]:
     audit.files.make_dirs(folder)
     findings_path = os.path.join(folder, findings_ledger.FINDINGS_TSV)
     audit.files.write_bytes(findings_path, table.encode(text_lines.UTF8))
-    counts: dict[str, int] = {}
-    for item in ordered:
-        counts[item[findings_ledger.KIND_COLUMN]] = counts.get(item[findings_ledger.KIND_COLUMN], 0) + 1
+    counts = dict(collections.Counter(item[findings_ledger.KIND_COLUMN] for item in ordered))
     receipt[COUNTS_KEY] = counts
     receipt[findings_ledger.CONTENT_KEY] = {
         item[findings_ledger.ID_COLUMN]: item[findings_ledger.CONTENT_KEY] for item in ordered
     }
     common.save_json(os.path.join(folder, findings_ledger.INVENTORY_JSON), receipt, audit.files)
-    definitive = sum(1 for item in ordered if item[findings_ledger.SEVERITY_COLUMN] == common.DEFINITIVE)
+    definitive = len([item for item in ordered if item[findings_ledger.SEVERITY_COLUMN] == common.DEFINITIVE])
     lines = [SUMMARY.format(name=name, count=len(ordered), definitive=definitive, path=findings_path)]
     lines += [COUNT_LINE.format(kind=kind, count=count) for kind, count in sorted(counts.items())]
     return lines + ([PRIVATE_DOCS_UNJUDGED.format(name=name)] if public and not request.private_docs else [])
@@ -1316,17 +1331,24 @@ NO_TERMS_OPTION = "--no-private-terms"
 UNSYNCED_OPTION = "--unsynced"
 GITLEAKS_OPTION = "--gitleaks"
 REPO_ARGUMENT = "repo"
+PROGRAM = "inventory.py"
+RUN_HELP = "the run folder repos_manifest init wrote"
+REPO_HELP = "each repo to inventory, by its manifest name"
+TERMS_HELP = "the workspace's private literals, one per line, redacted from every output"
+NO_TERMS_HELP = "run with no private literals"
+UNSYNCED_HELP = "inventory a stale checkout and stamp the receipt"
+GITLEAKS_HELP = "the gitleaks to run, when it is not on this process's PATH"
 
 
 def parser() -> argparse.ArgumentParser:
-    built = argparse.ArgumentParser(prog="inventory.py")
-    built.add_argument(RUN_OPTION, required=True, help="the run folder repos_manifest init wrote")
-    built.add_argument(REPO_ARGUMENT, nargs="+", help="each repo to inventory, by its manifest name")
+    built = argparse.ArgumentParser(prog=PROGRAM)
+    built.add_argument(RUN_OPTION, required=True, help=RUN_HELP)
+    built.add_argument(REPO_ARGUMENT, nargs=argparse_words.ONE_OR_MORE, help=REPO_HELP)
     terms = built.add_mutually_exclusive_group(required=True)
-    terms.add_argument(TERMS_OPTION, help="the workspace's private literals, one per line, redacted from every output")
-    terms.add_argument(NO_TERMS_OPTION, action="store_true", help="run with no private literals")
-    built.add_argument(UNSYNCED_OPTION, action="store_true", help="inventory a stale checkout and stamp the receipt")
-    built.add_argument(GITLEAKS_OPTION, help="the gitleaks to run, when it is not on this process's PATH")
+    terms.add_argument(TERMS_OPTION, help=TERMS_HELP)
+    terms.add_argument(NO_TERMS_OPTION, action=argparse_words.STORE_TRUE, help=NO_TERMS_HELP)
+    built.add_argument(UNSYNCED_OPTION, action=argparse_words.STORE_TRUE, help=UNSYNCED_HELP)
+    built.add_argument(GITLEAKS_OPTION, help=GITLEAKS_HELP)
     built.set_defaults(private_docs=None)
     return built
 

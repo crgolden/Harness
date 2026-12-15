@@ -43,6 +43,29 @@ def test_must_open_a_file_with_the_size_and_time_its_stamp_reads(directory: str)
         assert (handle.read(), (size, modified)) == (file_io.read_bytes(path), file_io.stamp(path))
 
 
+def lock_refused(path: str) -> bool:
+    with open(path + file_io.LOCK_SUFFIX, file_io.READ_BYTES) as other:
+        try:
+            msvcrt.locking(other.fileno(), msvcrt.LK_NBLCK, file_io.LOCKED_RANGE_LOW)
+        except OSError:
+            return True
+        msvcrt.locking(other.fileno(), msvcrt.LK_UNLCK, file_io.LOCKED_RANGE_LOW)
+        return False
+
+
+def test_must_refuse_a_second_lock_while_a_path_is_held_exclusive(directory: str) -> None:
+    path = os.path.join(directory, generated.lowercase_token())
+    with file_io.exclusive(path):
+        assert lock_refused(path)
+
+
+def test_control_a_released_path_takes_a_second_lock(directory: str) -> None:
+    path = os.path.join(directory, generated.lowercase_token())
+    with file_io.exclusive(path):
+        pass
+    assert not lock_refused(path)
+
+
 def test_must_stamp_a_missing_path_as_none(directory: str) -> None:
     assert file_io.stamp(os.path.join(directory, generated.lowercase_token())) is None
 

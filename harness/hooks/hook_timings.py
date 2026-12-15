@@ -9,6 +9,9 @@ from typing import Literal
 from harness.ports import ErrorRecorder, LogAppends
 from harness.shared import hook_errors, text_lines, utc_marks
 
+NO_TIME = 0.0
+SPENT_PART = 1
+
 FOLDER = "hook-timings"
 HOOK_DAY_JOIN = "-"
 LOG_NAME = "{hook}" + HOOK_DAY_JOIN + "{day}.log"
@@ -31,7 +34,7 @@ class Clock:
 
     def add(self, name: str, milliseconds: float, note: str | None = None) -> None:
         with self.lock:
-            self.spans[name] = self.spans.get(name, 0.0) + milliseconds
+            self.spans[name] = self.spans.get(name, NO_TIME) + milliseconds
             if note is not None:
                 self.notes[name] = note
 
@@ -54,7 +57,7 @@ class Clock:
 
     def slowest(self) -> tuple[str, float] | None:
         with self.lock:
-            return max(self.spans.items(), key=lambda entry: entry[1], default=None)
+            return max(self.spans.items(), key=lambda entry: entry[SPENT_PART], default=None)
 
 
 def log_path(hook: str, now: datetime | None, root: str) -> str:
@@ -71,7 +74,7 @@ def line(clock: Clock, fields: Iterable[tuple[str, object]], now: datetime | Non
     stamp = (now or datetime.now(UTC)).isoformat()
     head = [stamp] + [FIELD.format(key=key, value=value) for key, value in fields]
     head.append(TOTAL_FIELD.format(total=clock.total()))
-    ordered = sorted(clock.spans.items(), key=lambda entry: -entry[1])
+    ordered = sorted(clock.spans.items(), key=lambda entry: entry[SPENT_PART], reverse=True)
     spans = [span_field(name, spent, clock.notes.get(name)) for name, spent in ordered]
     return FIELD_JOIN.join(head + spans) + text_lines.LINE_END
 

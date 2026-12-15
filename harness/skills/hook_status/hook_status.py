@@ -21,6 +21,7 @@ from harness.hooks import (
 from harness.hooks.stop_tokens import STOP_HOOK_MARK
 from harness.ports import ErrorRecorder
 from harness.shared import (
+    argparse_words,
     claude_code_protocol,
     claude_temp,
     env_names,
@@ -37,6 +38,13 @@ from harness.shared import (
 )
 from harness.shared.safe_names import safe_name
 
+ONE_EVENT = 1
+NO_SECONDS = 0
+LOCAL_FIRST = 0
+REMOTE_AFTER = 1
+TABLE_HEADING = "<th>{}</th>"
+SLOT_GROUP = 1
+
 type Record = dict[str, Any]
 type Signatures = list[tuple[str, str]]
 type Verdict = tuple[str, str, str | None]
@@ -45,9 +53,7 @@ type Session = dict[str, Any]
 SKILL = "hook-status"
 HOOK_TABLE_FILE = "hooks.json"
 PAGE_FILE = "page.html"
-MAP_DOC_FILE = "HOOKS-AND-GATES.md"
 DIAGRAM_FOLDER = "diagrams"
-HOOK_TABLE_SOURCE = "/".join(("harness", "skills", "hook_status", HOOK_TABLE_FILE))
 
 GOAL_LINE = "GOAL: line"
 UNREADABLE = "unreadable"
@@ -823,9 +829,9 @@ class TailScan:
         kind = attachment.get(claude_code_protocol.TYPE)
         feedback = stop_feedback.feedback_text(record)
         if kind == HOOK_CANCELLED:
-            self.state[HOOK_CANCELS] += 1
+            self.state[HOOK_CANCELS] += ONE_EVENT
             if attachment.get(TIMED_OUT):
-                self.state[HOOK_TIMEOUTS] += 1
+                self.state[HOOK_TIMEOUTS] += ONE_EVENT
                 self.event(HOOK_TIMED_OUT.format(hook=attachment.get(claude_code_protocol.HOOK_NAME)), at)
         elif feedback is not None:
             self.stop_feedback(feedback, at)
@@ -854,7 +860,7 @@ class TailScan:
             errors = record.get(HOOK_ERRORS) or []
             self.state[STOP_SUMMARY] = {
                 AT: at,
-                REASON: first_line(errors[0]) if errors else None,
+                REASON: first_line(next(iter(errors))) if errors else None,
                 HOOKS: record.get(HOOK_COUNT),
             }
         elif record.get(claude_code_protocol.SUBTYPE) == TURN_END_SUBTYPE:
@@ -1173,7 +1179,7 @@ def peer_verdict(session: Session, tail: Record, status: Status, quiet_label: st
 def refusal_verdict(session: Session, tail: Record) -> Verdict | None:
     last_event, feedback = tail.get(LAST_EVENT), tail.get(STOP_FEEDBACK) or {}
     if last_event == DENIED and tail.get(DENIES):
-        deny = tail[DENIES][-1]
+        deny = next(reversed(tail[DENIES]))
         return (
             SERIOUS,
             DENIED_LABEL.format(gate=deny.get(GATE) or A_PRETOOLUSE_HOOK),
@@ -1195,7 +1201,7 @@ def open_call_verdict(session: Session, tail: Record, now: datetime) -> Verdict 
     if gate and gate.get(VERDICT) == RUNNING:
         step = (gate.get(PROGRESS) or {}).get(CURRENT) or BETWEEN_STEPS
         return INFO, GATING_LABEL.format(repo=gate[REPO]), GATING_DETAIL.format(step=step, age=gate.get(AGE))
-    seconds = (now - in_flight[SINCE]).total_seconds() if in_flight[SINCE] else 0
+    seconds = (now - in_flight[SINCE]).total_seconds() if in_flight[SINCE] else NO_SECONDS
     if seconds > HOOK_TIMEOUT_SECONDS:
         return WARNING, SLOW_CALL_LABEL.format(tool=in_flight[TOOL], age=in_flight[AGE]), SLOW_CALL_DETAIL
     return INFO, CALL_LABEL.format(tool=in_flight[TOOL]), CALL_DETAIL.format(age=in_flight[AGE])
@@ -1213,7 +1219,11 @@ def newest_message_verdict(session: Session, tail: Record, status: Status) -> Ve
 
 
 def session_order(session: Session) -> tuple[int, int, str]:
-    return (0 if session[LOCAL] else 1, SEVERITY_ORDER.index(session[STUCK][SEVERITY]), str(session[NAME]))
+    return (
+        LOCAL_FIRST if session[LOCAL] else REMOTE_AFTER,
+        SEVERITY_ORDER.index(session[STUCK][SEVERITY]),
+        str(session[NAME]),
+    )
 
 
 def collect(status: Status) -> Record:
@@ -1250,6 +1260,10 @@ class SessionContext:
         transcript = transcript_for(session_id, status)
         tail = scan_tail(tail_records(transcript, status), status.signatures, status.now) if transcript else {}
         decided = self.decisions.get(session_id)
+        last_stop: dict[str, object] = {}
+        if decided:
+            decided_at, signal = decided
+            last_stop = {AT: decided_at, SIGNAL: signal}
         blocks, asks = stop_state_files(session_id, status)
         session: Session = {
             NAME: entry.get(claude_code_protocol.REGISTRY_NAME) or session_id[: safe_names.SHORT_ID_LENGTH],
@@ -1264,7 +1278,9 @@ class SessionContext:
             )
             if local
             else None,
-            MACHINE: (entry.get(claude_code_protocol.PID_DOMAIN) or UNKNOWN_DOMAIN).split(PID_DOMAIN_SEPARATOR)[-1],
+            MACHINE: plain_words.after_last(
+                entry.get(claude_code_protocol.PID_DOMAIN) or UNKNOWN_DOMAIN, PID_DOMAIN_SEPARATOR
+            ),
             STATUS: entry.get(REGISTRY_STATUS),
             WAITING_FOR: entry.get(REGISTRY_WAITING_FOR),
             CWD: entry.get(REGISTRY_CWD),
@@ -1275,7 +1291,7 @@ class SessionContext:
             ),
             TRANSCRIPT: transcript,
             TAIL: tail,
-            LAST_STOP: {AT: decided[0], SIGNAL: decided[1]} if decided else {},
+            LAST_STOP: last_stop,
             BLOCKS_THIS_TURN: blocks,
             PENDING_ASKS: asks,
             WORK_PRODUCT: work_product(session_id, status),
@@ -1444,7 +1460,7 @@ def card_state_rows(session: Session, now: datetime) -> list[tuple[str, str]]:
     if tail.get(IN_FLIGHT):
         rows.append((CARD_OPEN_CALL, CARD_OPEN_CALL_VALUE.format(tool=tail[IN_FLIGHT][TOOL], age=tail[IN_FLIGHT][AGE])))
     if tail.get(DENIES):
-        deny = tail[DENIES][-1]
+        deny = next(reversed(tail[DENIES]))
         rows.append(
             (
                 CARD_DENIAL,
@@ -1472,7 +1488,7 @@ def card_work_rows(session: Session) -> list[tuple[str, str]]:
         )
         rows.append((CARD_WORK, CARD_WORK_VALUE.format(open=product[OPEN], done=product[DONE], items=items)))
     if session.get(PENDING_ASKS):
-        rows.append((CARD_PENDING_ASK, str(session[PENDING_ASKS][-1])))
+        rows.append((CARD_PENDING_ASK, str(next(reversed(session[PENDING_ASKS])))))
     if session.get(GATE_RUNNING):
         gate = session[GATE_RUNNING]
         step = (gate.get(PROGRESS) or {}).get(CURRENT) or BETWEEN_STEPS_WORDS
@@ -1484,7 +1500,7 @@ def card_work_rows(session: Session) -> list[tuple[str, str]]:
 
 def hooks_table(table: Iterable[Record]) -> str:
     rows = "".join(HOOK_ROW.format(*(code_spans(row[field]) for field in HOOK_TABLE_FIELDS)) for row in table)
-    headings = "".join(f"<th>{esc(heading)}</th>" for heading in HOOK_TABLE_HEADINGS)
+    headings = "".join(TABLE_HEADING.format(esc(heading)) for heading in HOOK_TABLE_HEADINGS)
     return SCROLLING_TABLE.format(headings=headings, rows=rows)
 
 
@@ -1572,7 +1588,7 @@ def render_html(report: Record, data: PageData, for_artifact: bool = False) -> s
     }
     values = {**fields, **WRAPPER_FIELDS}
     template = RE_WRAPPER_SLOT.sub("", data.template) if for_artifact else data.template
-    return RE_PAGE_SLOT.sub(lambda found: values[found.group(1)], template)
+    return RE_PAGE_SLOT.sub(lambda found: values[found.group(SLOT_GROUP)], template)
 
 
 def diagram_lines(charts: Iterable[tuple[str, str]]) -> list[str]:
@@ -1585,10 +1601,10 @@ def diagram_lines(charts: Iterable[tuple[str, str]]) -> list[str]:
 
 def parser() -> argparse.ArgumentParser:
     command = argparse.ArgumentParser(description=DESCRIPTION)
-    command.add_argument(JSON_OPTION, action="store_true")
+    command.add_argument(JSON_OPTION, action=argparse_words.STORE_TRUE)
     command.add_argument(OUT_OPTION, help=OUT_HELP)
-    command.add_argument(ARTIFACT_OPTION, action="store_true", help=ARTIFACT_HELP)
-    command.add_argument(DIAGRAMS_OPTION, action="store_true", help=DIAGRAMS_HELP)
+    command.add_argument(ARTIFACT_OPTION, action=argparse_words.STORE_TRUE, help=ARTIFACT_HELP)
+    command.add_argument(DIAGRAMS_OPTION, action=argparse_words.STORE_TRUE, help=DIAGRAMS_HELP)
     return command
 
 

@@ -168,6 +168,8 @@ class Bench:
         self.problem_asks: list[tuple[str, str, str, str]] = []
         self.leftovers: set[str] = set()
         self.pushed: set[str] = set()
+        self.uncovered: set[str] = set()
+        self.coverage_error: Exception | None = None
         self.gate_records: dict[tuple[str, str], object] = {}
         self.unreadable_records: set[str] = set()
         self.unreadable_greens: set[str] = set()
@@ -210,6 +212,7 @@ class Bench:
                 read=self.gate_record,
                 green=self.green,
                 cli=self.reader_cli,
+                covered=self.is_covered,
             ),
             state_root=self.state_root,
             environ=self.environ,
@@ -224,6 +227,11 @@ class Bench:
 
     def is_pushed(self, checkout: str) -> bool:
         return checkout in self.pushed
+
+    def is_covered(self, relative: str) -> bool:
+        if self.coverage_error is not None:
+            raise self.coverage_error
+        return relative not in self.uncovered
 
     def gate_record(self, repo: str, checkout: str) -> object:
         if checkout in self.unreadable_records:

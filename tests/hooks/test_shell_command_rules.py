@@ -2,7 +2,7 @@ import pytest
 
 from harness.hooks import shell_command_rules as rules
 from harness.hooks import user_settings
-from harness.shared import claude_code_protocol, git_args, python_args, text_lines
+from harness.shared import claude_code_protocol, claude_temp, git_args, python_args, text_lines
 from harness.testing import generated
 from tests import picks
 from tests.hooks.shell_bench import Bench, option, prefix_of, single_quoted
@@ -27,6 +27,7 @@ BACKSLASH = "\\"
 OPEN_LIST = "["
 CLOSE_LIST = "]"
 COMMA = ","
+HYPHEN = "-"
 
 
 def approved(command: str) -> tuple[str, str, int]:
@@ -90,22 +91,32 @@ def test_control_a_git_log_searching_for_the_word_commit_is_approved_read_only()
 
 
 def test_must_refuse_a_command_naming_the_stop_gate_state_in_any_case() -> None:
-    command = line(word(), folder(word(), rules.STOP_GATE_STATE.upper()))
+    command = line(word(), folder(word(), claude_temp.CLAUDE_STOPGATE.upper()))
     assert Bench().decide(command) == refused(rules.STOP_GATE_STATE_REASON)
 
 
 def test_control_a_folder_sharing_only_a_word_with_the_stop_gate_state_is_not_refused() -> None:
-    kept = rules.STOP_GATE_STATE.removesuffix(picks.last(rules.STOP_GATE_STATE))
+    kept = claude_temp.CLAUDE_STOPGATE.removesuffix(picks.last(claude_temp.CLAUDE_STOPGATE))
     assert Bench().decide(line(word(), folder(word(), kept))) == handed_back()
 
 
 def test_must_refuse_a_command_naming_the_transcript_index_in_any_case() -> None:
-    command = line(word(), folder(word(), rules.TRANSCRIPT_INDEX.upper()))
+    command = line(word(), folder(word(), claude_temp.TRANSCRIPT_INDEX.upper()))
     assert Bench().decide(command) == refused(rules.TRANSCRIPT_INDEX_REASON)
 
 
+def test_must_refuse_the_transcript_index_named_as_a_quoted_path_part() -> None:
+    command = line(word(), folder(word()), single_quoted(claude_temp.TRANSCRIPT_INDEX))
+    assert Bench().decide(command) == refused(rules.TRANSCRIPT_INDEX_REASON)
+
+
+def test_control_an_argument_holding_the_transcript_index_name_inside_a_longer_hyphenated_word_is_not_refused() -> None:
+    command = line(word(), HYPHEN.join([word(), claude_temp.TRANSCRIPT_INDEX, word()]))
+    assert Bench().decide(command) == handed_back()
+
+
 def test_control_a_folder_sharing_only_a_word_with_the_transcript_index_is_not_refused() -> None:
-    kept = rules.TRANSCRIPT_INDEX.removesuffix(picks.last(rules.TRANSCRIPT_INDEX))
+    kept = claude_temp.TRANSCRIPT_INDEX.removesuffix(picks.last(claude_temp.TRANSCRIPT_INDEX))
     assert Bench().decide(line(word(), folder(word(), kept))) == handed_back()
 
 

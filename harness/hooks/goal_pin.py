@@ -10,9 +10,15 @@ from typing import Any, Protocol, overload
 
 from harness import ports
 from harness.hooks import mid_turn, stop_tokens, transcript_index
-from harness.shared import atomic_write, claude_code_protocol, json_fields, plain_words, text_lines
+from harness.shared import atomic_write, claude_code_protocol, json_fields, path_parts, plain_words, text_lines
 from harness.shared.adapter_set import Adapters
 from harness.shared.safe_names import safe_name
+
+TEXT_START = 0
+QUOTE_PAIR = 2
+UNPAIRED_QUOTE = 1
+GOAL_GROUP = 1
+DIGEST_CHARS = 16
 
 GOAL_JSON = ".goal.json"
 
@@ -142,9 +148,9 @@ def goal_pin(text: str | None) -> str | None:
     if text is None:
         return None
     for match in stop_tokens.RE_GOAL_LINE.finditer(text):
-        opened = len(RE_QUOTE_MARK.findall(text, 0, match.start())) % 2 == 1
-        if not (opened and RE_QUOTE_MARK.search(text, match.start(1))):
-            return match.group(1)
+        opened = len(RE_QUOTE_MARK.findall(text, TEXT_START, match.start())) % QUOTE_PAIR == UNPAIRED_QUOTE
+        if not (opened and RE_QUOTE_MARK.search(text, match.start(GOAL_GROUP))):
+            return match.group(GOAL_GROUP)
     return None
 
 
@@ -230,7 +236,7 @@ def pin_reader_digest() -> str:
     for pattern in (stop_tokens.RE_GOAL_LINE, RE_GOAL_RETIRED, RE_QUOTE_MARK):
         digest.update(pattern.pattern.encode(text_lines.UTF8))
     digest.update(repr(LINE_NEEDLES).encode(text_lines.UTF8))
-    return digest.hexdigest()[:16]
+    return digest.hexdigest()[:DIGEST_CHARS]
 
 
 def code_digest(digest: hashlib._Hash, code: types.CodeType) -> None:
@@ -241,7 +247,7 @@ def code_digest(digest: hashlib._Hash, code: types.CodeType) -> None:
 def latch_path(state_root: str | None, session_id: str | None, transcript_path: str | None) -> str | None:
     if not state_root:
         return None
-    stem = os.path.splitext(os.path.basename(transcript_path))[0] if transcript_path else None
+    stem = path_parts.stem(transcript_path) if transcript_path else None
     return os.path.join(state_root, safe_name(session_id or stem) + GOAL_JSON)
 
 
@@ -310,7 +316,7 @@ def active_goal_command(
 
 def read_from_latch(transcript_path: str, state: Record | None, files: PinFiles) -> tuple[Record, bytes]:
     if state is None or state[OFFSET] > files.size(transcript_path):
-        state = {READER: pin_reader_digest(), OFFSET: 0, **unpinned()}
+        state = {READER: pin_reader_digest(), OFFSET: text_lines.FILE_START, **unpinned()}
     return state, files.read_bytes_from(transcript_path, state[OFFSET])
 
 
@@ -327,7 +333,7 @@ def goal_state(
     if read is None:
         return latched
     state, data = read
-    end = data.rfind(LINE_BREAK) + 1
+    end = data.rfind(LINE_BREAK) + len(LINE_BREAK)
     if end:
         absorb_lines(state, data[:end])
         state[OFFSET] += end

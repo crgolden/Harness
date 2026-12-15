@@ -3,6 +3,7 @@ from typing import Any, cast
 
 import pytest
 
+from harness.hooks import checkpoints
 from harness.hooks import transcript_scan as scan
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import text_lines
@@ -10,6 +11,17 @@ from harness.testing import generated
 from tests import picks
 from tests.fakes import FakeFiles, RecordedFiles, RefusingFolders, fake_adapters
 from tests.words import folder, word
+
+
+class RefusedTexts(FakeFiles):
+    def __init__(self) -> None:
+        super().__init__()
+        self.refused: set[str] = set()
+
+    def read_text(self, path: str, errors: str = text_lines.STRICT) -> str:
+        if path in self.refused:
+            raise PermissionError(path)
+        return super().read_text(path, errors)
 
 
 def recorded() -> list[BaseException]:
@@ -66,34 +78,56 @@ def test_must_demand_a_cache_root_of_every_read_scan_caller() -> None:
         read_scan(path, scans=given)
 
 
+def loaded(root: str, path: str, head: str, size: int, given: scan.Scans) -> dict[str, Any] | None:
+    return scan.load_scan(root, path, head, size, scans=given)
+
+
 def test_control_a_transcript_never_scanned_has_no_cache_and_records_no_error() -> None:
     errors: list[BaseException] = []
-    assert scan.load_scan(folder(word()), transcript(), scans=scans(FakeFiles(), errors)) is None
+    given = scans(FakeFiles(), errors)
+    assert loaded(folder(word()), transcript(), generated.hex_token(), generated.number(), given) is None
     assert errors == []
 
 
 def test_must_record_a_cache_that_cannot_be_parsed() -> None:
     files, errors, root, path = FakeFiles(), recorded(), folder(word()), transcript()
-    files.write_text(scan.scan_cache_file(root, path), word())
-    assert scan.load_scan(root, path, scans=scans(files, errors)) is None
+    files.write_text(checkpoints.checkpoint_name(scan.scan_cache_file(root, path), generated.number()), word())
+    assert loaded(root, path, generated.hex_token(), generated.number(), scans(files, errors)) is None
     assert isinstance(errors.pop(), ValueError)
     assert errors == []
 
 
+def saved_record(producer: str, head: str, offset: int) -> dict[str, Any]:
+    return {scan.PRODUCER: producer, scan.HEAD: head, scan.OFFSET: offset}
+
+
 def test_must_read_a_saved_scan_back() -> None:
-    files, errors, root, path = FakeFiles(), recorded(), folder(word()), transcript()
+    files, errors, root, path, head = FakeFiles(), recorded(), folder(word()), transcript(), generated.hex_token()
     given = scans(files, errors)
-    saved = {scan.PRODUCER: given.producer, scan.OFFSET: generated.number()}
+    saved = saved_record(given.producer, head, generated.number())
     scan.save_scan(root, path, saved, scans=given)
-    assert scan.load_scan(root, path, scans=given) == saved
+    assert loaded(root, path, head, saved[scan.OFFSET], given) == saved
     assert errors == []
 
 
 def test_must_read_a_scan_another_producer_wrote_as_no_cache() -> None:
-    files, errors, root, path = FakeFiles(), recorded(), folder(word()), transcript()
-    scan.save_scan(root, path, {scan.PRODUCER: generated.hex_token()}, scans=scans(files, errors))
-    assert scan.load_scan(root, path, scans=scans(files, errors)) is None
+    files, errors, root, path, head = FakeFiles(), recorded(), folder(word()), transcript(), generated.hex_token()
+    offset = generated.number()
+    scan.save_scan(root, path, saved_record(generated.hex_token(), head, offset), scans=scans(files, errors))
+    assert loaded(root, path, head, offset, scans(files, errors)) is None
     assert errors == []
+
+
+def test_must_resume_from_an_older_scan_when_the_newest_cannot_be_read() -> None:
+    files, errors, root, path, head = RefusedTexts(), recorded(), folder(word()), transcript(), generated.hex_token()
+    given = scans(files, errors)
+    older = saved_record(given.producer, head, generated.count())
+    newer = saved_record(given.producer, head, older[scan.OFFSET] + generated.count())
+    scan.save_scan(root, path, older, scans=given)
+    scan.save_scan(root, path, newer, scans=given)
+    files.refused.add(checkpoints.checkpoint_name(scan.scan_cache_file(root, path), newer[scan.OFFSET]))
+    assert loaded(root, path, head, newer[scan.OFFSET], given) == older
+    assert isinstance(errors.pop(), PermissionError)
 
 
 def test_must_record_a_scan_that_cannot_be_saved() -> None:

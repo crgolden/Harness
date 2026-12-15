@@ -2,8 +2,7 @@ import os
 import sys
 
 from harness.adapters import process_io
-from harness.entries import doc_sections, hook_status_data_lint, messages_cli
-from harness.shared import doc_sections as sections
+from harness.entries import hook_status_data_lint, messages_cli
 from harness.shared import env_names, exit_codes, harness_root, python_args, session_home
 
 WORKSPACE_VARIABLES = (session_home.WORKSPACE_VARIABLE, env_names.CLAUDE_PROJECT_DIR)
@@ -25,11 +24,6 @@ def error_lines(done: process_io.ProcessRun) -> list[str] | None:
 
 def test_must_judge_the_hook_status_data_with_no_workspace_set() -> None:
     done = run_entry(hook_status_data_lint.__name__)
-    assert (done.returncode, error_lines(done)) == (exit_codes.SUCCEEDED, [])
-
-
-def test_must_check_the_generated_doc_sections_with_no_workspace_set() -> None:
-    done = run_entry(doc_sections.__name__, sections.CHECK)
     assert (done.returncode, error_lines(done)) == (exit_codes.SUCCEEDED, [])
 
 

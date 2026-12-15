@@ -15,9 +15,23 @@ from harness.hooks import (
     question_authority,
 )
 from harness.ports import ErrorRecorder
-from harness.shared import artifact_db_calls, claude_code_protocol, json_fields, messages, text_lines, utc_marks
+from harness.shared import (
+    artifact_db_calls,
+    claude_code_protocol,
+    json_fields,
+    messages,
+    plain_words,
+    text_lines,
+    utc_marks,
+)
 from harness.shared.adapter_set import Adapters, built
 from harness.shared.plain_words import alternation
+
+ARTIFACT_ID_GROUP = 1
+ONE_SPLIT = 1
+INCLUSIVE_END = 1
+SEGMENT_KINDS = 2
+TEXT_SEGMENT = 0
 
 AN_OPTION = messages.Message("artifact_check.AN_OPTION", "an option")
 REPLIEDAT = "repliedAt"
@@ -461,7 +475,7 @@ def page_key(url: object) -> str | None:
         return None
     stripped = url.strip().rstrip(artifact_db_calls.URL_SLASH)
     match = RE_ARTIFACT_ID.match(stripped)
-    return artifact_db_calls.short_id(match.group(1)) if match else stripped
+    return artifact_db_calls.short_id(match.group(ARTIFACT_ID_GROUP)) if match else stripped
 
 
 def read_json_file(path: str, files: PageFiles) -> Any:
@@ -516,10 +530,10 @@ def landing_word_in(value: object) -> tuple[str, str] | None:
     found = landing_words.RE_LANDING_WORD.search(value)
     if found is None:
         return None
-    before = RE_SPACE.split(value[: found.start()])[-1]
-    after = RE_SPACE.split(value[found.end() :], maxsplit=1)[0]
-    word = before + found.group(0) + after
-    verb = next((verb for verb, form in LANDING_VERB_FORMS if form.match(found.group(0))), found.group(0))
+    before = next(reversed(RE_SPACE.split(value[: found.start()])))
+    after = next(iter(RE_SPACE.split(value[found.end() :], maxsplit=ONE_SPLIT)))
+    word = before + found.group() + after
+    verb = next((verb for verb, form in LANDING_VERB_FORMS if form.match(found.group())), found.group())
     return verb, word
 
 
@@ -588,11 +602,13 @@ def padded(words: Iterable[str]) -> str:
 def shares_run(first: object, second: object, length: int = REPEAT_RUN_WORDS) -> bool:
     words = plain_words(first)
     haystack = padded(plain_words(second))
-    return any(padded(words[start : start + length]) in haystack for start in range(len(words) - length + 1))
+    return any(
+        padded(words[start : start + length]) in haystack for start in range(len(words) - length + INCLUSIVE_END)
+    )
 
 
 def short_id(doc_id: str) -> str:
-    return doc_id.split(ID_SEPARATOR, 1)[0]
+    return plain_words.before(doc_id, ID_SEPARATOR)
 
 
 def answered_repeat(data: dict[str, Any], answered: AnsweredRows | None) -> tuple[str, Any] | None:
@@ -644,7 +660,7 @@ def quoted_item(data: dict[str, Any], items: Iterable[str]) -> str | None:
     for item in items:
         words = item.lower().split()
         size = min(MADE_WORK_WORDS, len(words))
-        if any(padded(words[at : at + size]) in asked for at in range(len(words) - size + 1)):
+        if any(padded(words[at : at + size]) in asked for at in range(len(words) - size + INCLUSIVE_END)):
             return item
     return None
 
@@ -714,12 +730,13 @@ def new_question_problem(
         return messages.text(NEW_STATUS, status=data.get(parking_lot_fields.STATUS))
     repeat = answered_repeat(data, answered)
     if repeat:
+        doc_id, answer = repeat
         return messages.text(
             ALREADY_ANSWERED,
-            doc_id=repeat[0],
-            answer=repeat[1],
+            doc_id=doc_id,
+            answer=answer,
             not_settled=messages.text(NOT_SETTLED),
-            short=short_id(repeat[0]),
+            short=short_id(doc_id),
         )
     made = quoted_item(data, made_work)
     return messages.text(MADE_WORK_QUESTION_PROBLEM, item=made[:MADE_WORK_ITEM_WIDTH]) if made else None
@@ -872,7 +889,7 @@ def write_entries(tool_input: dict[str, Any]) -> list[dict[str, Any]]:
 
 def rendered_template(content: str, template: str) -> bool:
     pattern = "".join(
-        re.escape(part) if index % 2 == 0 else FILLS[part]
+        re.escape(part) if index % SEGMENT_KINDS == TEXT_SEGMENT else FILLS[part]
         for index, part in enumerate(RE_PLACEHOLDER.split(template.replace(CRLF, text_lines.LINE_END)))
     )
     return re.fullmatch(pattern, content.replace(CRLF, text_lines.LINE_END)) is not None
@@ -1071,7 +1088,7 @@ def pending_artifact_call(tool_input: dict[str, Any]) -> list[Any] | None:
 def cleared_documents(refused: list[str], kind: str, keys: list[str]) -> set[str]:
     if kind == WRITE_KIND:
         return set(keys)
-    return {key for key in refused if key.rsplit(KEY_SEPARATOR, 1)[0] in keys}
+    return {key for key in refused if plain_words.before_last(key, KEY_SEPARATOR) in keys}
 
 
 def fold_refusal_part(state: dict[str, Any], part: dict[str, Any]) -> None:
@@ -1432,7 +1449,7 @@ def process_page(adapters: Adapters) -> Page:
         return work_product_closure.made_work_item(item, edit_times, since)
 
     def session_dir(session_id: str) -> str:
-        return session_home.parking_dirs(session_id, adapters=adapters)[0]
+        return next(iter(session_home.parking_dirs(session_id, adapters=adapters)))
 
     return Page(
         files=adapters.files,

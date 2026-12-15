@@ -6,10 +6,18 @@ from harness.ports import FixtureRemoval, PathProbes, RecordListing, TreeRemoval
 from harness.shared import env_names, os_names
 from harness.shared.adapter_set import Adapters
 
+NOT_KEY_CHARACTER = r"[^a-z0-9]"
+KEY_FILL = "-"
+PATH_ENDS = "\\/"
+PERCENT_GROUP = "percent"
+BRACED_GROUP = "braced"
+BARE_GROUP = "bare"
+
 AUDITS = "audits"
 SCRATCH = "scratch"
 CLAUDE_STOPGATE = "claude-stopgate"
 TRANSCRIPT_INDEX = "transcript-index"
+SHELL_UNTOUCHED_FOLDERS = (CLAUDE_STOPGATE, TRANSCRIPT_INDEX)
 GATE_STATE_FOLDER = "gate-state"
 GATE_SLOT_RECORD = "gate-slot.json"
 GATE_SLOT_LOCK = "gate-slot.lock"
@@ -106,7 +114,7 @@ def gate_records_under_root(gates: str) -> str:
 
 
 def key_of(full: str) -> str:
-    return re.sub(r"[^a-z0-9]", "-", full.rstrip("\\/").lower())
+    return re.sub(NOT_KEY_CHARACTER, KEY_FILL, full.rstrip(PATH_ENDS).lower())
 
 
 def checkout_key_with(checkout: str, files: PathProbes, platform: str = os.name) -> str:
@@ -172,7 +180,7 @@ def expand_in(path: str, environ: Mapping[str, str]) -> str:
     if path == HOME_MARK or path.startswith(HOME_PREFIXES):
         path = home_in(environ) + path[len(HOME_MARK) :]
     return RE_VARIABLE.sub(
-        lambda found: environ.get(found["percent"] or found["braced"] or found["bare"], found[0]), path
+        lambda found: environ.get(found[PERCENT_GROUP] or found[BRACED_GROUP] or found[BARE_GROUP], found.group()), path
     )
 
 

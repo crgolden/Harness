@@ -10,6 +10,19 @@ from typing import Any, Protocol
 from harness.ports import FolderChecks, RealPaths
 from harness.shared import allowed_paths, claude_code_protocol, claude_temp, exit_codes, text_lines, workspace_names
 
+HALF = 2
+TOP_DEPTH = 0
+ONE_LEVEL = 1
+NO_TRANSCRIPTS = 0
+ONE_TRANSCRIPT = 1
+PROJECTS_HELP = "transcript root (default ~/.claude/projects)"
+SOURCES_HELP = "report recovery surfaces and exit"
+LIST_HELP = "list every recoverable file path"
+FILTER_HELP = "substring filter for --list"
+RECOVER_HELP = "recover paths containing this substring"
+OUT_HELP = "output directory for --recover"
+DRY_RUN_HELP = "with --recover, report without writing"
+
 LINE_NUMBER_PREFIX = re.compile(r"^\s*\d+\t")
 SEGMENT_SEPARATORS = re.compile(r"[\\/]+")
 CONTENT_KEYS = (claude_code_protocol.CONTENT, claude_code_protocol.NEW_STRING)
@@ -111,8 +124,8 @@ def transcript_files(root: str, files: RecoveryFiles) -> Iterator[str]:
 def strip_line_numbers(text: str) -> str:
     lines = text.splitlines()
     sample = lines[:SAMPLE_LINES]
-    hits = sum(1 for line in sample if LINE_NUMBER_PREFIX.match(line))
-    if hits >= max(MIN_NUMBERED, len(sample) // 2):
+    hits = len([line for line in sample if LINE_NUMBER_PREFIX.match(line)])
+    if hits >= max(MIN_NUMBERED, len(sample) // HALF):
         return "\n".join(LINE_NUMBER_PREFIX.sub("", line) for line in lines)
     return text
 
@@ -127,12 +140,12 @@ def result_text(node: dict[str, Any]) -> str | None:
     return None
 
 
-def harvest(node: object, ids: dict[str, str], found: dict[str, str], depth: int = 0) -> None:
+def harvest(node: object, ids: dict[str, str], found: dict[str, str], depth: int = TOP_DEPTH) -> None:
     if depth > MAX_DEPTH:
         return
     if isinstance(node, list):
         for item in node:
-            harvest(item, ids, found, depth + 1)
+            harvest(item, ids, found, depth + ONE_LEVEL)
         return
     if not isinstance(node, dict):
         return
@@ -142,7 +155,7 @@ def harvest(node: object, ids: dict[str, str], found: dict[str, str], depth: int
     elif kind == claude_code_protocol.TOOL_RESULT:
         harvest_tool_result(node, ids, found)
     for value in node.values():
-        harvest(value, ids, found, depth + 1)
+        harvest(value, ids, found, depth + ONE_LEVEL)
 
 
 def harvest_tool_use(node: dict[str, Any], ids: dict[str, str], found: dict[str, str]) -> None:
@@ -184,9 +197,9 @@ def keep(found: dict[str, str], path: str, text: str) -> None:
 def build_index(root: str, files: RecoveryFiles) -> tuple[dict[str, str], int]:
     ids: dict[str, str] = {}
     found: dict[str, str] = {}
-    count = 0
+    count = NO_TRANSCRIPTS
     for path in transcript_files(root, files):
-        count += 1
+        count += ONE_TRANSCRIPT
         try:
             raw = files.read_bytes(path).decode(text_lines.UTF8, text_lines.REPLACE)
         except OSError:
@@ -269,13 +282,13 @@ def write_recovered(out: str, flat: str, text: str, files: RecoveryFiles) -> str
 
 def parser() -> argparse.ArgumentParser:
     found = argparse.ArgumentParser()
-    found.add_argument(PROJECTS_OPTION, default=None, help="transcript root (default ~/.claude/projects)")
-    found.add_argument(SOURCES_OPTION, action=STORE_TRUE, help="report recovery surfaces and exit")
-    found.add_argument(LIST_OPTION, action=STORE_TRUE, help="list every recoverable file path")
-    found.add_argument(FILTER_OPTION, default=None, help="substring filter for --list")
-    found.add_argument(RECOVER_OPTION, default=None, help="recover paths containing this substring")
-    found.add_argument(OUT_OPTION, default=None, help="output directory for --recover")
-    found.add_argument(DRY_RUN_OPTION, action=STORE_TRUE, help="with --recover, report without writing")
+    found.add_argument(PROJECTS_OPTION, default=None, help=PROJECTS_HELP)
+    found.add_argument(SOURCES_OPTION, action=STORE_TRUE, help=SOURCES_HELP)
+    found.add_argument(LIST_OPTION, action=STORE_TRUE, help=LIST_HELP)
+    found.add_argument(FILTER_OPTION, default=None, help=FILTER_HELP)
+    found.add_argument(RECOVER_OPTION, default=None, help=RECOVER_HELP)
+    found.add_argument(OUT_OPTION, default=None, help=OUT_HELP)
+    found.add_argument(DRY_RUN_OPTION, action=STORE_TRUE, help=DRY_RUN_HELP)
     return found
 
 

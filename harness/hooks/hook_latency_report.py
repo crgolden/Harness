@@ -73,7 +73,37 @@ MILLISECONDS_SHOWN = "{:.0f}ms"
 HOOK_NAME_SEPARATOR = ":"
 HOOK_LABEL = "{event} / {hook}"
 SECONDS_PER_MINUTE = 60
+SECONDS_PER_HOUR = 3600
 MILLISECONDS_PER_MINUTE = utc_marks.MILLISECONDS_PER_SECOND * SECONDS_PER_MINUTE
+STRICT_DECODING = "strict"
+REPLACING_DECODING = "replace"
+ONE_RUN = 1
+NO_DURATION = 0
+SPLIT_AT_FIRST = 1
+WHOLE_PERCENT = 100.0
+NO_TIMEOUT_RATE = 0.0
+P90_SHARE = 0.9
+LAST_RANK_OFFSET = 1
+RATE_SHOWN = "{:.1f}%"
+BLOCKED_MINUTES_SHOWN = "{:.1f}min"
+DATE_GROUP = "date"
+SPAN_NAME_GROUP = "name"
+SPAN_MS_GROUP = "ms"
+SPAN_CALLS_GROUP = "calls"
+LINE_END = "\n"
+FIELD_SEPARATOR = "\t"
+LEADING_JOIN = "  "
+LEADING_WIDTH = 60
+P95_PERCENT = 95
+WHOLE_PERCENT_COUNT = 100
+FIRST_INDEX = 0
+NO_CHECKS = 0
+NO_BLOCKED_SECONDS = 0.0
+STORE_TRUE = "store_true"
+PROJECT_HELP = "project slug under ~/.claude/projects (default: all)"
+BY_DAY_HELP = "also print each day's recorded runs, timeouts and blocked minutes per hook"
+CHECKS_HELP = "print the N slowest hook runs from the hooks' own timing logs, each with its slowest checks"
+BUDGETS_HELP = "print each budgeted event's p95 against hook-budgets.json and exit 1 when any is over"
 
 
 class LatencyFiles(Protocol):
@@ -81,7 +111,7 @@ class LatencyFiles(Protocol):
 
     def modified(self, path: str) -> float: ...
 
-    def stream_lines(self, path: str, errors: str = "strict") -> Iterator[str]: ...
+    def stream_lines(self, path: str, errors: str = STRICT_DECODING) -> Iterator[str]: ...
 
     def is_dir(self, path: str) -> bool: ...
 
@@ -89,7 +119,7 @@ class LatencyFiles(Protocol):
 
     def list_dir(self, path: str) -> list[str]: ...
 
-    def read_text(self, path: str, *, errors: str = "strict") -> str: ...
+    def read_text(self, path: str, *, errors: str = STRICT_DECODING) -> str: ...
 
 
 class HookStats(TypedDict):
@@ -150,15 +180,15 @@ def hook_record(line: str) -> dict[str, Any] | None:
 
 
 def add_hook_run(entry: HookStats, attachment: dict[str, Any]) -> None:
-    entry[RUNS] += 1
+    entry[RUNS] += ONE_RUN
     if attachment.get(claude_code_protocol.TYPE) == HOOK_CANCELLED and bool(attachment.get(TIMEDOUT)):
-        entry[TIMEOUTS] += 1
+        entry[TIMEOUTS] += ONE_RUN
         budget = attachment.get(TIMEOUTMS)
         if isinstance(budget, (int, float)):
             entry[BUDGET] = budget
         return
     duration = attachment.get(DURATION_MS)
-    if isinstance(duration, (int, float)) and duration > 0:
+    if isinstance(duration, (int, float)) and duration > NO_DURATION:
         entry[DURATIONS].append(duration)
 
 
@@ -168,7 +198,8 @@ def credit_unrecorded_successes(stats: dict[tuple[str, ...], HookStats], tool_ca
             claude_code_protocol.PRE_TOOL_USE + HOOK_NAME_SEPARATOR
         ):
             continue
-        calls = tool_calls.get(name.split(HOOK_NAME_SEPARATOR, 1)[1], NO_RUNS)
+        _, tool = name.split(HOOK_NAME_SEPARATOR, SPLIT_AT_FIRST)
+        calls = tool_calls.get(tool, NO_RUNS)
         if calls > entry[RUNS]:
             entry[RUNS] = calls
             entry[UNRECORDED_SUCCESSES] = calls - entry[TIMEOUTS] - len(entry[DURATIONS])
@@ -184,7 +215,7 @@ def collect(
         names = tool_use_names(line)
         if names is not None:
             for name in names:
-                tool_calls[name] += 1
+                tool_calls[name] += ONE_RUN
             continue
         record = hook_record(line)
         if record is None or record.get(claude_code_protocol.UUID) in seen:
@@ -204,7 +235,7 @@ def collect(
 def transcript_lines(paths: Iterable[str], files: LatencyFiles) -> Iterator[str]:
     for path in paths:
         try:
-            yield from files.stream_lines(path, errors="replace")
+            yield from files.stream_lines(path, errors=REPLACING_DECODING)
         except OSError:
             continue
 
@@ -218,20 +249,25 @@ def hook_row(header: str, key: tuple[str, ...], entry: HookStats) -> tuple[str, 
     durations = sorted(entry[DURATIONS])
     runs = entry[RUNS]
     blocked = blocked_ms(entry, durations) / utc_marks.MILLISECONDS_PER_SECOND
-    rate = (entry[TIMEOUTS] / runs * 100.0) if runs else 0.0
-    label = HOOK_LABEL.format(event=key[0], hook=key[1])
+    rate = (entry[TIMEOUTS] / runs * WHOLE_PERCENT) if runs else NO_TIMEOUT_RATE
+    event, hook = key
+    label = HOOK_LABEL.format(event=event, hook=hook)
     unrecorded = entry.get(UNRECORDED_SUCCESSES)
     if unrecorded:
         label += UNRECORDED_LABEL.format(count=unrecorded)
     if durations:
-        p90 = durations[min(len(durations) - 1, int(len(durations) * 0.9))]
+        p90 = durations[min(len(durations) - LAST_RANK_OFFSET, int(len(durations) * P90_SHARE))]
         timings = tuple(
-            MILLISECONDS_SHOWN.format(value) for value in (statistics.median(durations), p90, durations[-1])
+            MILLISECONDS_SHOWN.format(value) for value in (statistics.median(durations), p90, max(durations))
         )
     else:
         timings = (NO_TIMING, NO_TIMING, NO_TIMING)
     return header.format(
-        label[:TABLE_LABEL_WIDTH], runs, *timings, f"{rate:.1f}%", f"{blocked / SECONDS_PER_MINUTE:.1f}min"
+        label[:TABLE_LABEL_WIDTH],
+        runs,
+        *timings,
+        RATE_SHOWN.format(rate),
+        BLOCKED_MINUTES_SHOWN.format(blocked / SECONDS_PER_MINUTE),
     ), blocked
 
 
@@ -241,9 +277,10 @@ def daily_lines(daily: dict[tuple[str, ...], HookStats]) -> list[str]:
         entry = daily[key]
         durations = sorted(entry[DURATIONS])
         median = MILLISECONDS_SHOWN.format(statistics.median(durations)) if durations else NO_TIMING
-        label = HOOK_LABEL.format(event=key[1], hook=key[2])[:DAILY_LABEL_WIDTH]
+        day, event, hook = key
+        label = HOOK_LABEL.format(event=event, hook=hook)[:DAILY_LABEL_WIDTH]
         blocked = MINUTES_SHOWN.format(blocked_ms(entry, durations) / MILLISECONDS_PER_MINUTE)
-        lines.append(DAILY_HEADER.format(key[0], label, entry[RUNS], median, entry[TIMEOUTS], blocked))
+        lines.append(DAILY_HEADER.format(day, label, entry[RUNS], median, entry[TIMEOUTS], blocked))
     return lines
 
 
@@ -257,7 +294,7 @@ def timing_logs(since: str, roots: tuple[str, str], files: LatencyFiles) -> list
     daily = [
         os.path.join(folder, name)
         for name in sorted(files.list_dir(folder) if files.is_dir(folder) else [])
-        if (match := RE_DAILY_LOG.fullmatch(name)) and match.group("date") >= since
+        if (match := RE_DAILY_LOG.fullmatch(name)) and match.group(DATE_GROUP) >= since
     ]
     stop = os.path.join(stop_root, TIMINGS_LOG)
     return [*daily, *([stop] if files.is_file(stop) else [])]
@@ -268,20 +305,21 @@ def span_label(name: str, calls: str | None) -> str:
 
 
 def run_spans(line: str) -> tuple[str, int, list[tuple[int, str]]] | None:
-    fields = line.rstrip("\n").split("\t")
+    fields = line.rstrip(LINE_END).split(FIELD_SEPARATOR)
     spans: list[tuple[int, str]] = []
     total = None
     for field in fields:
         found = RE_SPAN.match(field)
         if not found:
             continue
-        if found.group("name") == hook_timings.TOTAL:
-            total = int(found.group("ms"))
+        if found.group(SPAN_NAME_GROUP) == hook_timings.TOTAL:
+            total = int(found.group(SPAN_MS_GROUP))
         else:
-            spans.append((int(found.group("ms")), span_label(found.group("name"), found.group("calls"))))
+            label = span_label(found.group(SPAN_NAME_GROUP), found.group(SPAN_CALLS_GROUP))
+            spans.append((int(found.group(SPAN_MS_GROUP)), label))
     if total is None:
         return None
-    leading = "  ".join(field for field in fields if not RE_SPAN.match(field))
+    leading = LEADING_JOIN.join(field for field in fields if not RE_SPAN.match(field))
     return leading, total, sorted(spans, reverse=True)
 
 
@@ -290,12 +328,13 @@ def slowest_runs(
 ) -> list[tuple[int, str, str, list[tuple[int, str]]]]:
     found: list[tuple[int, str, str, list[tuple[int, str]]]] = []
     for path in paths:
-        for line in files.stream_lines(path, errors="replace"):
+        for line in files.stream_lines(path, errors=REPLACING_DECODING):
             if line[:DAY_LENGTH] < since:
                 continue
             parsed = run_spans(line)
             if parsed:
-                found.append((parsed[1], os.path.basename(path), parsed[0], parsed[2]))
+                leading, total, spans = parsed
+                found.append((total, os.path.basename(path), leading, spans))
     return sorted(found, reverse=True)[:limit]
 
 
@@ -303,7 +342,7 @@ def check_lines(since: str, limit: int, roots: tuple[str, str], files: LatencyFi
     lines = [CHECKS_TITLE.format(since=since)]
     for total, log, leading, spans in slowest_runs(timing_logs(since, roots, files), since, limit, files):
         checks = CHECKS_JOIN.join(CHECK_ENTRY.format(name=name, ms=ms) for ms, name in spans[:CHECKS_SHOWN])
-        lines.append(CHECK_ROW.format(total=total, log=log, leading=leading[:60], checks=checks))
+        lines.append(CHECK_ROW.format(total=total, log=log, leading=leading[:LEADING_WIDTH], checks=checks))
     return lines
 
 
@@ -316,15 +355,16 @@ def load_budgets(path: str, files: LatencyFiles) -> dict[str, float]:
 
 def p95(values: list[float]) -> float:
     ordered = sorted(values)
-    return ordered[max(0, -(-len(ordered) * 95 // 100) - 1)]
+    rank = -(-len(ordered) * P95_PERCENT // WHOLE_PERCENT_COUNT)
+    return ordered[max(FIRST_INDEX, rank - LAST_RANK_OFFSET)]
 
 
 def over_budget(
     stats: dict[tuple[str, ...], HookStats], budgets: dict[str, float]
 ) -> list[tuple[str, float, float, int]]:
     by_event: dict[str, list[float]] = {}
-    for key, entry in stats.items():
-        by_event.setdefault(key[0], []).extend(entry[DURATIONS])
+    for (event, *_), entry in stats.items():
+        by_event.setdefault(event, []).extend(entry[DURATIONS])
     return [
         (event, p95(by_event[event]), budget, len(by_event[event]))
         for event, budget in sorted(budgets.items())
@@ -335,34 +375,21 @@ def over_budget(
 def parser() -> argparse.ArgumentParser:
     top = argparse.ArgumentParser()
     top.add_argument(DAYS, type=int, default=DEFAULT_DAYS)
-    top.add_argument(PROJECT, default=None, help="project slug under ~/.claude/projects (default: all)")
-    top.add_argument(
-        BY_DAY,
-        action="store_true",
-        help="also print each day's recorded runs, timeouts and blocked minutes per hook",
-    )
-    top.add_argument(
-        CHECKS,
-        type=int,
-        default=0,
-        help="print the N slowest hook runs from the hooks' own timing logs, each with its slowest checks",
-    )
-    top.add_argument(
-        BUDGETS,
-        action="store_true",
-        help="print each budgeted event's p95 against hook-budgets.json and exit 1 when any is over",
-    )
+    top.add_argument(PROJECT, default=None, help=PROJECT_HELP)
+    top.add_argument(BY_DAY, action=STORE_TRUE, help=BY_DAY_HELP)
+    top.add_argument(CHECKS, type=int, default=NO_CHECKS, help=CHECKS_HELP)
+    top.add_argument(BUDGETS, action=STORE_TRUE, help=BUDGETS_HELP)
     return top
 
 
 def table_lines(stats: dict[tuple[str, ...], HookStats]) -> list[list[str]]:
     lines = [TABLE_HEADER.format(*TABLE_TITLES), TABLE_RULE]
-    total_blocked = 0.0
+    total_blocked = NO_BLOCKED_SECONDS
     for key in sorted(stats, key=lambda k: -stats[k][RUNS]):
         line, blocked = hook_row(TABLE_HEADER, key, stats[key])
         total_blocked += blocked
         lines.append(line)
-    return [[TABLE_NOTE], [*lines, TABLE_RULE, TOTAL_BLOCKED_LINE.format(hours=total_blocked / 3600)]]
+    return [[TABLE_NOTE], [*lines, TABLE_RULE, TOTAL_BLOCKED_LINE.format(hours=total_blocked / SECONDS_PER_HOUR)]]
 
 
 def run(
@@ -379,7 +406,9 @@ def run(
     if args.budgets:
         over = over_budget(stats, load_budgets(budgets_path, files))
         lines = [OVER_BUDGET_LINE.format(event=e, tail=t, runs=r, budget=b) for e, t, b, r in over]
-        return (OVER if over else 0), text_lines.paragraphs([*lines, EVENTS_OVER_LINE.format(count=len(over))])
+        return (OVER if over else exit_codes.SUCCEEDED), text_lines.paragraphs(
+            [*lines, EVENTS_OVER_LINE.format(count=len(over))]
+        )
     scanned = [SCANNED_LINE.format(count=len(paths), days=args.days)]
     if not stats:
         return exit_codes.SUCCEEDED, text_lines.paragraphs([*scanned, NO_HOOK_RECORDS_FOUND])

@@ -2,6 +2,7 @@ import functools
 from collections.abc import Callable
 from typing import Any
 
+from harness.shared import exit_codes
 from harness.skills.repos_audit import findings_ledger, inventory, remedies
 
 UNSUPPLIED = "the {name} {part} names a field remedies.py never supplies: {field}"
@@ -22,7 +23,7 @@ def formatted(name: str, part: str, render: Callable[[], str]) -> list[str]:
     try:
         text = render()
     except KeyError as missing:
-        return [UNSUPPLIED.format(name=name, part=part, field=missing.args[0])]
+        return [UNSUPPLIED.format(name=name, part=part, field=next(iter(missing.args)))]
     return [] if text else [EMPTY.format(name=name, part=part)]
 
 
@@ -64,4 +65,7 @@ def run(text: str, source: str) -> tuple[int, list[str]]:
         problems = config_problems(remedies.load_config(text, source), SAMPLE_FILE)
     except ValueError as error:
         problems = [NOT_LOADED.format(error=error)]
-    return (FAILURE if problems else 0), [*problems, VERDICT.format(verdict=FAILED if problems else PASSED)]
+    return (FAILURE if problems else exit_codes.SUCCEEDED), [
+        *problems,
+        VERDICT.format(verdict=FAILED if problems else PASSED),
+    ]

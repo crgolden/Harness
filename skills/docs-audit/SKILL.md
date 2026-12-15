@@ -26,7 +26,7 @@ own top-level markdown is not audited as a whole here (repos-audit does that); i
 | 1 | Correct: every claim verified empirically | `claim_inventory.py` resolves links, anchors, paths; `claim_ledger.py` refuses a file with an unverdicted claim | the claim itself, against code, vendor source, live config |
 | 2 | Complete and coherent: nothing key missing, reads as one document | none | a per-endpoint or per-repo sweep of what the doc generalizes from one example |
 | 3 | No narrative, anecdote, history, dates, SHAs, or tells such as "load-bearing" | `prose_lint.py` definitive classes | a story told without any tell word |
-| 4 | Nothing repo-specific in a global doc | `prose_lint.py --fleet` and `claim_inventory.py` flag repo names | whether the line is a fleet principle stated through one repo, or one repo's fact |
+| 4 | Nothing repo-specific in a global doc | `prose_lint.py --fleet` and `claim_inventory.py` flag the repo names the fleet manifest `HARNESS_FLEET_MANIFEST` lists | whether the line is a fleet principle stated through one repo, or one repo's fact |
 | 5 | Terse, factual, no prose | `prose_lint.py` advisory: long sentences, reasoning connectives, figures | the rewrite |
 | 6 | Actionable: a past edge case stays only if it changes what to do next | none | for each surviving line, the action it changes |
 

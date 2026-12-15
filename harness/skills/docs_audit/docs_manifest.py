@@ -6,8 +6,18 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from harness.ports import FileChecks, FolderListing, ReplacedFiles
-from harness.shared import allowed_paths, exit_codes, run_manifest, session_home, verdict_ledger, workspace_names
+from harness.shared import (
+    allowed_paths,
+    argparse_words,
+    exit_codes,
+    run_manifest,
+    session_home,
+    verdict_ledger,
+    workspace_names,
+)
 from harness.skills.docs_audit import claim_ledger
+
+TOP_LEVEL_PARTS = 1
 
 INIT = "init"
 STATUS = "status"
@@ -134,9 +144,9 @@ def group_of(rel: str) -> int:
     parts = rel.replace(BACKSLASH, SLASH).split(SLASH)
     if rel.startswith(ALSO_PREFIX):
         return ALSO_GROUP
-    if len(parts) == 1:
+    if len(parts) == TOP_LEVEL_PARTS:
         return TOP_GROUP
-    if parts[0].lower() == REPOS_GROUP:
+    if next(iter(parts)).lower() == REPOS_GROUP:
         return REPOS_GROUP_RANK
     return OTHER_GROUP
 
@@ -190,7 +200,7 @@ def newest_snapshot_names(run: str, files: ManifestFiles) -> set[str]:
     )
     if not archives:
         raise run_manifest.Refused(NO_SNAPSHOT.format(run=run))
-    return set(files.zip_names(os.path.join(run, archives[-1])))
+    return set(files.zip_names(os.path.join(run, next(reversed(archives)))))
 
 
 def ledger_dir(run: str, rel: str) -> str:
@@ -215,8 +225,8 @@ def start_guard(run: str, data: dict[str, Any], row: dict[str, Any], docs: Docs)
 
 
 def verdict_counts(line: str) -> dict[str, int]:
-    pairs = (pair.split(PAIR, 1) for pair in line.split(PAIR_SEPARATOR) if PAIR in pair)
-    return {key: int(value) for key, value in pairs}
+    pairs = (pair.partition(PAIR) for pair in line.split(PAIR_SEPARATOR) if PAIR in pair)
+    return {key: int(value) for key, _, value in pairs}
 
 
 def ledger_check(folder: str, docs: Docs) -> tuple[bool, list[str]]:
@@ -237,7 +247,7 @@ def done_guard(run: str, data: dict[str, Any], row: dict[str, Any], docs: Docs) 
         raise run_manifest.Refused(INCOMPLETE_LEDGER.format(rel=row[PATH_KEY]))
     path = doc_path(data, row)
     if not docs.files.exists(path):
-        if verdict_counts(checked[0]).keys() != DELETE_ONLY:
+        if verdict_counts(next(iter(checked))).keys() != DELETE_ONLY:
             raise run_manifest.Refused(GONE_WITH_CLAIMS.format(rel=row[PATH_KEY]))
         return
     doc_mtime = docs.files.modified(path)
@@ -324,8 +334,8 @@ def parser() -> argparse.ArgumentParser:
     found.add_argument(DOC, nargs="?")
     found.add_argument(RUN, required=True)
     found.add_argument(DOCS_ROOT)
-    found.add_argument(EXCLUDE, action="append", default=[])
-    found.add_argument(ALSO, action="append", default=[])
+    found.add_argument(EXCLUDE, action=argparse_words.APPEND, default=[])
+    found.add_argument(ALSO, action=argparse_words.APPEND, default=[])
     return found
 
 

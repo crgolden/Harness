@@ -2,9 +2,9 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from harness.hooks import declaration, declaration_fields, parking_lot_fields
+from harness.hooks import declaration, declaration_fields, parking_lot_fields, shell_command_rules
 from harness.hooks.stop_tokens import GOAL_TOKEN, TOKEN_COLON
-from harness.shared import claude_code_protocol, plain_words, text_lines, utc_marks
+from harness.shared import claude_code_protocol, claude_temp, plain_words, text_lines, utc_marks
 from harness.testing import generated
 from tests import picks
 from tests.hooks.declaration_bench import moment, question_id, quote_of, sentence, words
@@ -277,6 +277,15 @@ def test_control_text_holding_no_words_takes_the_item_slug() -> None:
     repo = generated.lowercase_token()
     expected = repo + declaration.ID_JOIN + declaration.ITEM_SLUG + declaration.ID_JOIN + str(declaration.FIRST_NUMBER)
     assert declaration.new_id(declaration.empty(), repo, no_words()) == expected
+
+
+@pytest.mark.parametrize("refused_name", claude_temp.SHELL_UNTOUCHED_FOLDERS)
+def test_must_give_an_id_no_shell_rule_refuses(refused_name: str) -> None:
+    text = refused_name.replace(declaration.ID_JOIN, declaration.SPACE)
+    found = declaration.new_id(declaration.empty(), generated.repo_name(), text)
+    assert [pattern.search(found) for pattern, _ in shell_command_rules.INTENT_RULES] == [None] * len(
+        shell_command_rules.INTENT_RULES
+    )
 
 
 def test_must_give_an_id_a_shell_passes_back_unquoted() -> None:

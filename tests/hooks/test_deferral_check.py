@@ -1,3 +1,4 @@
+import json
 from collections.abc import Callable, Sequence
 from typing import Any
 
@@ -5,6 +6,7 @@ from harness.hooks import answer_owed, deferral_check
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import text_lines
 from harness.testing import generated
+from tests import picks
 from tests.hooks.test_answer_owed import signed
 from tests.hooks.test_deferral import FakeSession, defers, item, view
 
@@ -60,6 +62,21 @@ def test_must_deny_the_tool_call_that_follows_a_deferral() -> None:
     assert fake.made == [(transcript, session, fake.path)]
 
 
+def test_control_a_subagent_call_after_the_parents_deferral_defers_unfolded() -> None:
+    current = generated.lowercase_token()
+    fold = ReplayFold([assistant(said(defers()), called(current))])
+    fake = FakeSession(view(item()))
+    found = deferral_check.evaluate(
+        generated.lowercase_token(),
+        generated.session_id(),
+        current,
+        generated.lowercase_token(),
+        adapters=fake.session(),
+        fold=fold,
+    )
+    assert (found, fold.asked, fake.made) == ((deferral_check.DEFER, None), [], [])
+
+
 def test_control_a_tool_call_after_no_deferral_defers() -> None:
     current = generated.lowercase_token()
     fold = ReplayFold([assistant(said(generated.text()), called(current))])
@@ -80,6 +97,30 @@ def test_control_no_session_folds_nothing() -> None:
     fold = ReplayFold()
     found = deferral_check.evaluate(generated.lowercase_token(), None, adapters=FakeSession(None).session(), fold=fold)
     assert (found, fold.asked) == ((deferral_check.DEFER, None), [])
+
+
+def raw(record: Record) -> bytes:
+    return json.dumps(record).encode()
+
+
+def test_must_restart_a_cold_fold_at_a_record_that_makes_a_call() -> None:
+    assert deferral_check.makes_a_call(raw(assistant(said(generated.text()), called(generated.lowercase_token()))))
+
+
+def test_control_a_record_with_no_call_or_no_json_restarts_nothing() -> None:
+    no_call, no_json = raw(assistant(said(generated.text()))), generated.lowercase_token().encode()
+    assert [deferral_check.makes_a_call(no_call), deferral_check.makes_a_call(no_json)] == [False, False]
+
+
+def test_must_give_the_same_text_folding_from_the_second_newest_call_as_from_the_first_record() -> None:
+    current, words = generated.lowercase_token(), [generated.lowercase_token(), generated.lowercase_token()]
+    earlier = [assistant(said(generated.text()), called(generated.lowercase_token()))]
+    turn = [
+        assistant(said(generated.text()), called(generated.lowercase_token())),
+        assistant(said(picks.first(words))),
+        assistant(called(current), said(picks.last(words))),
+    ]
+    assert since([*earlier, *turn], current) == since(turn, current) == text_lines.LINE_END.join(words)
 
 
 def test_must_fold_the_transcript_for_assistant_records() -> None:

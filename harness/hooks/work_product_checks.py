@@ -23,6 +23,8 @@ from harness.shared import (
 )
 from harness.shared.adapter_set import Adapters, built
 
+NEWEST_SOURCE = -1
+
 type Record = dict[str, Any]
 type LineStep = Callable[[Any, bytes, int], Any]
 type Readers = tuple[Callable[..., Any], ...]
@@ -285,7 +287,7 @@ def unquoted_claim(line: str, corpus: Collection[str]) -> str | None:
         return messages.text(UNQUOTED_CLAIM, line=line.strip()[:CLAIM_WIDTH])
     if any(normalised_words(quote) in source for quote in quotes for source in corpus):
         return None
-    return messages.text(NOT_THEIR_WORDS, quote=quotes[0][:QUOTE_WIDTH])
+    return messages.text(NOT_THEIR_WORDS, quote=next(iter(quotes))[:QUOTE_WIDTH])
 
 
 def operator_claim_problem(text: str | None, transcript_path: str | None, *, checks: Checks | Adapters) -> str | None:
@@ -326,12 +328,12 @@ def refusal_basis_problem(
         lines = RE_REFUSING_LINE.findall(RE_FENCE.sub("", text)) if text else []
         spans = [normalised_words(quote) for line in lines for quote in RE_ANY_QUOTE_SPAN.findall(line)]
         sources = operator_corpus(transcript_path, checks=checks)
-        if any(quotes_the_request(span, source) for span in spans for source in sources[-1:]):
+        if any(quotes_the_request(span, source) for span in spans for source in sources[NEWEST_SOURCE:]):
             return messages.text(REQUEST_WORKED_PROBLEM) if worked is not None and worked() else None
         quotes = long_quotes([quote for line in lines for quote in RE_QUOTE_SPAN.findall(line)])
         if not quotes:
             return messages.text(QUOTES_NOTHING_IT_RESTS_ON)
-        shown = quotes[0][:QUOTE_WIDTH]
+        shown = next(iter(quotes))[:QUOTE_WIDTH]
         if any(normalised_words(quote) in source for quote in quotes for source in sources):
             return messages.text(EARLIER_MESSAGE, quote=shown)
         rules = rule_corpus(workspace, home, gates, checks=checks)

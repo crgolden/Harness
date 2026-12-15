@@ -647,8 +647,12 @@ when it is this session's and `PASSED` or `FAILED`, is appended once to
 `REDS_BEFORE_BRAKE` `FAILED` records in a row, the launch is denied (`brake_refusal`) until, after the newest red
 completed, every changed tracked file was shown by a `git -C <checkout> diff` whose result was not saved to a file
 (`diff_reads`; a summary option shows no change, and paths after `--` narrow what a diff covers) and every untracked
-file was opened with `Read` (`unread_changes`). The log holds only records a launch saw, and a run killed before
-its verdict leaves no record to count.
+file was opened with `Read` (`unread_changes`). Only files the gate covers count, by the gate library's own
+`treeExcludedPathspecs` (`gate_status.fingerprinted`), so a markdown edit owes no read; and only files whose content
+differs from the tree the newest red recorded (`changed_since_red`: one `git ls-tree` of that tree, one
+`git hash-object` over the dirty files), so a file untouched since the red owes none. A red whose tree is unknown,
+or a tree git cannot list, counts every covered dirty file. The log holds only records a launch saw, and a run
+killed before its verdict leaves no record to count.
 
 The rows for both are `tests/hooks/test_cadence_readiness.py`.
 
@@ -875,7 +879,8 @@ own `main()` calls, so every gate keeps its harness.
   alone, and a `pull` or `merge` with `--ff-only` passes, since it moves the checkout only to origin's commit.
   Running a gate's harness, reading or diffing the checkout passes. A path a command holds only in a variable, or
   reaches through a relative path or a pipeline, is not seen in its text and passes. The shell rules on that state are `shell_command_rules.py`'s:
-  a command or script body naming `claude-stopgate` or `transcript-index` is denied.
+  a command or script body naming `claude-stopgate`, or `transcript-index` as a name of its own (not inside a longer
+  hyphenated word such as an item id), is denied.
   The operator's review of the change, not this gate, is the protection. Rows:
   `tests/hooks/test_main_checkout_gate.py`.
 - **No tool runs without a goal.** `goal_check.py` denies every call but the reply tools and
@@ -1047,7 +1052,9 @@ name sharing the prefix that is no session's (an app such as `<workspace>-curato
 refused at the next call.** `deferral.py` holds the rule for this check and the Stop hook alike, and
 `deferral_check.py` judges the text written since the previous call: an item counts as blocked only when its block is
 verified (a pending question the page has not shown answered, a measured peer wait the session messaged the peer
-about, an after or until link to a done item). Each phrase is a named tuple the pattern is built from, and a live
+about, an after or until link to a done item). Only the main session's own calls are judged: a call whose payload
+carries an `agent_id` is a subagent's, made under the parent's transcript path but never after the parent's text,
+so it defers without a fold. Each phrase is a named tuple the pattern is built from, and a live
 session's declaration and block checks are read through a `Session` of ports (`process_session()`). Rows:
 `tests/hooks/test_deferral.py` on a fake `BlockChecks` and `FakeFiles`, and `tests/hooks/test_deferral_check.py` for
 the call-time text.
@@ -1056,8 +1063,9 @@ the call-time text.
 
 **When the operator asks something, the answer is the turn's text, and no call runs before it.** `answer_owed.py`
 arms on the operator's newest words (a turn, a mid-turn message, or feedback typed with a rejection) when a sentence
-outside quotes, code and pasted text ends in a question mark or opens with a verb that asks for an answer, and no
-sentence directs work (the Stop hook's `directs_work`). While armed, every call is refused, a read included, until a
+outside quotes, code and pasted text ends in a question mark, and no sentence directs work (the Stop hook's
+`directs_work`). An instruction with no question mark ("tell me how long X took") asks nothing: it is work, and the
+calls that measure X run before the reply that reports it. While armed, every call is refused, a read included, until a
 reply with no tool call has answered it: only the Stop that ends such a reply lifts it, for which the Stop hook writes
 the transcript's size to `<session>.stopped-at.json` in its state folder at every stop. Words written in a reply that
 also calls a tool never count, however long: Claude Code shows them only as a short narration, so an answer is never

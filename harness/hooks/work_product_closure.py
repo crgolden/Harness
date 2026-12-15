@@ -24,6 +24,7 @@ from harness.shared import (
     git_args,
     json_fields,
     messages,
+    path_parts,
     run_output,
     safe_names,
     session_home,
@@ -91,7 +92,16 @@ RE_SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-
 ROW_FROM = "from"
 ROW_TO = "to"
 ROW_AT = "at"
-WAITING, EXPIRED, INVALID = "waiting", "expired", "invalid"
+ONE_MATCH = 1
+NO_COMMIT_TIME = 0
+SEPARATOR_LENGTH = len(os.sep)
+CHECKOUT_PART = 1
+RELATIVE_PART = 2
+ITEM_PART = 0
+PAYLOAD_GROUP = 1
+WAITING = "waiting"
+EXPIRED = "expired"
+INVALID = "invalid"
 
 WORK_PRODUCTS = "work-products"
 STANDING_SUFFIX = ".standing.json"
@@ -276,7 +286,7 @@ HANDOFF_OWED = messages.Message("work_product_closure.HANDOFF_OWED", "peer {peer
 class ClosureFiles(
     ports.FolderListing, ports.FileChecks, ports.PathChecks, ports.FirstLines, ports.StreamedLines, Protocol
 ):
-    def read_text(self, path: str, *, errors: str = "strict") -> str: ...
+    def read_text(self, path: str, *, errors: str = text_lines.STRICT) -> str: ...
 
     def modified(self, path: str) -> float: ...
 
@@ -380,7 +390,7 @@ def read_declaration(path: str, *, closure: Closure | Adapters) -> Record | None
 
 
 def session_of(transcript_path: str) -> str:
-    return os.path.splitext(os.path.basename(transcript_path))[0]
+    return path_parts.stem(transcript_path)
 
 
 def declared_items_by_repo(data: Record) -> dict[str, list[str | None]]:
@@ -469,7 +479,7 @@ def needed_names_pending(text: str | None, entry: Record) -> bool:
     pending = held_text(entry, declaration_fields.PENDING)
     if not text or pending is None:
         return False
-    short = pending.split(SLUG_SEPARATOR, 1)[0]
+    short, _, _ = pending.partition(SLUG_SEPARATOR)
     if not RE_QUESTION_ID.fullmatch(short):
         return False
     named = re.compile(r"\b" + re.escape(short) + r"\b", re.IGNORECASE)
@@ -493,7 +503,7 @@ def after_target(quote: str | None, data: Record) -> tuple[str, Record] | None:
         and isinstance(entry.get(declaration_fields.ITEM), str)
         and needle in " ".join(entry[declaration_fields.ITEM].lower().split())
     ]
-    return found[0] if len(found) == 1 else None
+    return next(iter(found)) if len(found) == ONE_MATCH else None
 
 
 def after_held_standing(data: Record, edits: list[Edit]) -> set[str]:
@@ -502,9 +512,12 @@ def after_held_standing(data: Record, edits: list[Edit]) -> set[str]:
         if entry.get(declaration_fields.DONE) is True or declaration_fields.AFTER not in entry:
             continue
         target = after_target(entry.get(declaration_fields.AFTER), data)
-        if target is None or target[1].get(declaration_fields.DONE) is not True:
+        if target is None:
             continue
-        if any(edit_repo == target[0] for edit_repo, _, _ in edits):
+        target_repo, target_entry = target
+        if target_entry.get(declaration_fields.DONE) is not True:
+            continue
+        if any(edit_repo == target_repo for edit_repo, _, _ in edits):
             held.add(entry[declaration_fields.ITEM].strip())
     return held
 
@@ -566,13 +579,13 @@ def newest_commit_times(checkout: str, since: float, *, closure: Closure) -> dic
     if done.returncode != exit_codes.SUCCEEDED:
         return None
     newest: dict[str, int] = {}
-    stamp = 0
+    stamp = NO_COMMIT_TIME
     for line in run_output.output_lines(done):
         if line.startswith(COMMIT_MARK):
-            stamp = int(line[len(COMMIT_MARK) :] or 0)
+            stamp = int(line[len(COMMIT_MARK) :] or NO_COMMIT_TIME)
         elif line:
             key = os.path.normcase(line)
-            newest[key] = max(newest.get(key, 0), stamp)
+            newest[key] = max(newest.get(key, NO_COMMIT_TIME), stamp)
     return newest
 
 
@@ -582,7 +595,9 @@ def landed_since_edits(checkout: str, edited: dict[str, float], *, closure: Clos
     times = newest_commit_times(checkout, min(edited.values()), closure=closure)
     if times is None:
         return set()
-    return {relative for relative, since in edited.items() if times.get(os.path.normcase(relative), 0) > since}
+    return {
+        relative for relative, since in edited.items() if times.get(os.path.normcase(relative), NO_COMMIT_TIME) > since
+    }
 
 
 def git_directory(checkout: str, *, closure: Closure) -> str | None:
@@ -615,7 +630,7 @@ def edit_checkout(checkouts: Iterable[tuple[str, str]], repo: str, file_path: st
     if not matched:
         return None
     checkout = max(matched, key=len)
-    return checkout, os.path.abspath(file_path)[len(checkout) + 1 :].replace(BACKSLASH, SLASH)
+    return checkout, os.path.abspath(file_path)[len(checkout) + SEPARATOR_LENGTH :].replace(BACKSLASH, SLASH)
 
 
 def is_dirty(dirty: Iterable[str] | None, relative: str) -> bool:
@@ -668,7 +683,7 @@ def dirty_session_edits(
 
     edits = list(dict.fromkeys(cadence.session_repo_edits(transcript_path, workspace)))
     dirty = dirty_edits(cadence, edits, checkouts, cache, edit_times, seen, closure=closure)
-    landed = landed_by_checkout([entry for entry in dirty if not own(entry[1])], closure=closure)
+    landed = landed_by_checkout([entry for entry in dirty if not own(entry[CHECKOUT_PART])], closure=closure)
     for repo, checkout, relative, _ in dirty:
         if relative not in landed.get(checkout, set()) and not from_the_merge(checkout, relative):
             found.append((repo, checkout, relative))
@@ -677,7 +692,7 @@ def dirty_session_edits(
         for entry in command_changed_files(
             cadence, transcript_path, workspace, cache, session_id, checkouts, seen, closure=closure
         )
-        if not from_the_merge(entry[1], entry[2])
+        if not from_the_merge(entry[CHECKOUT_PART], entry[RELATIVE_PART])
     ]
     return found
 
@@ -768,7 +783,7 @@ def ungated_problem(
     cancelled_by: Sequence[tuple[str, str | None]] = (),
 ) -> str | None:
     for (repo, checkout), files in sorted(gated_edits_by_checkout(edits, done_repos(data), covered).items()):
-        state = landing_state(repo, workspace, session_id, checkout)[0]
+        state, *_ = landing_state(repo, workspace, session_id, checkout)
         if state == GREEN_CURRENT:
             continue
         if failed_here is not None and failed_here(repo, workspace, session_id, checkout):
@@ -882,7 +897,7 @@ def open_standing(data: Record, ledger_path: str, *, closure: Closure) -> list[t
         (json_fields.text(held, declaration_fields.ITEM), json_fields.text(held, declaration_fields.PEER))
         for held in open_items
     ]
-    return sorted(((item, peer) for item, peer in named if item is not None), key=lambda pair: pair[0])
+    return sorted(((item, peer) for item, peer in named if item is not None), key=operator.itemgetter(ITEM_PART))
 
 
 def peer_names(peer: str | None) -> set[str]:
@@ -960,7 +975,7 @@ def peer_changed_files(checkout: str, files: list[str], *, closure: Closure) -> 
     if status.returncode != exit_codes.SUCCEEDED or ahead.returncode != exit_codes.SUCCEEDED:
         return None
     changed = {
-        path_key(line[git_args.STATUS_PATH_START :].split(RENAME_ARROW)[-1].strip(QUOTE))
+        path_key(renamed_target(line[git_args.STATUS_PATH_START :]).strip(QUOTE))
         for line in run_output.output_lines(status)
     }
     changed |= {path_key(line) for line in run_output.output_lines(ahead)}
@@ -1167,13 +1182,21 @@ def leftover_problem(
     return messages.text(LEFTOVER_REASON, items=listed(left, FILES_SHOWN), session=session_id, folder=folder)
 
 
+def renamed_target(path_text: str) -> str:
+    _, _, target = path_text.rpartition(RENAME_ARROW)
+    return target
+
+
 def handoff_line(text: str | None) -> str | None:
     found = [
-        (match.start(), HANDOFF_LINE.format(token=token, payload=match.group(1)))
+        (match.start(), HANDOFF_LINE.format(token=token, payload=match.group(PAYLOAD_GROUP)))
         for token, pattern in HANDOFF_LINES
         if text and (match := pattern.search(text))
     ]
-    return min(found)[1] if found else None
+    if not found:
+        return None
+    _, line = min(found)
+    return line
 
 
 def standing_reason(
@@ -1194,7 +1217,10 @@ def standing_reason(
     peers = LIST_SEPARATOR.join(sorted({peer for _, peer in sessions if peer})) or NONE_NAMED
     if not handoff:
         return messages.text(STANDING_REASON, items=items, peers=peers)
-    token = line.split(TOKEN_END, 1)[0] + TOKEN_END if line else HANDOFF_WORD
+    token = HANDOFF_WORD
+    if line:
+        head, _, _ = line.partition(TOKEN_END)
+        token = head + TOKEN_END
     reason = messages.text(STANDING_UNNAMED_REASON, token=token, items=items, peers=peers)
     if not line or peers == NONE_NAMED:
         return reason

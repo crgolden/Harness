@@ -5,7 +5,11 @@ from collections.abc import Iterator
 from typing import Protocol
 from urllib.parse import unquote
 
-from harness.shared import claude_temp, plain_words, session_home, text_lines, workspace_names
+from harness.shared import claude_temp, exit_codes, plain_words, session_home, text_lines, workspace_names
+
+DOC_TEXT_PART = 1
+DOCS_HELP = "the docs tree to sweep"
+INDEX_HELP = "each file a cold agent starts at"
 
 DOCS_ARGUMENT = "docs_dir"
 INDEX_ARGUMENT = "index_files"
@@ -173,7 +177,7 @@ def reachable_docs(
 def signal_lines(docs: Docs) -> list[str]:
     lines = []
     for rel in sorted(docs):
-        for number, line in enumerate(docs[rel][1].splitlines(), text_lines.FIRST_LINE):
+        for number, line in enumerate(docs[rel][DOC_TEXT_PART].splitlines(), text_lines.FIRST_LINE):
             label = next((label for label, pattern in SIGNALS if pattern.search(line)), None)
             if label is not None:
                 lines.append(SIGNAL.format(label=label, rel=rel, number=number, line=line.strip()[:SIGNAL_WIDTH]))
@@ -194,11 +198,11 @@ def run(docs_dir: str, index_files: list[str], files: DocTree) -> tuple[int, lis
         if refs:
             gap += REFERRED_BY.format(referrers=NAME_SEPARATOR.join(refs))
         lines.append(gap)
-    return (1 if gaps else 0), [*lines, SIGNALS_HEADING, *signal_lines(docs)]
+    return (exit_codes.FAILED if gaps else exit_codes.SUCCEEDED), [*lines, SIGNALS_HEADING, *signal_lines(docs)]
 
 
 def parser() -> argparse.ArgumentParser:
     command = argparse.ArgumentParser()
-    command.add_argument(DOCS_ARGUMENT, help="the docs tree to sweep")
-    command.add_argument(INDEX_ARGUMENT, nargs="+", help="each file a cold agent starts at")
+    command.add_argument(DOCS_ARGUMENT, help=DOCS_HELP)
+    command.add_argument(INDEX_ARGUMENT, nargs="+", help=INDEX_HELP)
     return command

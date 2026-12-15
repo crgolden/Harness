@@ -3,7 +3,9 @@ import re
 from collections.abc import Iterable
 
 from harness import ports
-from harness.shared import pytest_args, text_lines, workspace_names
+from harness.shared import path_parts, pytest_args, text_lines, workspace_names
+
+NO_HARNESSES = 0
 
 JUDGED_SUFFIXES = (workspace_names.PYTHON_SUFFIX, workspace_names.POWERSHELL_SUFFIX)
 POWERSHELL_HARNESS_PREFIX = "Test-"
@@ -54,13 +56,13 @@ def judged(roots: list[str], files: ports.TreeLines) -> list[str]:
         for root in roots
         for folder, _, names in files.walk(root)
         for name in names
-        if os.path.splitext(name)[1].lower() in JUDGED_SUFFIXES
+        if path_parts.extension(name).lower() in JUDGED_SUFFIXES
     )
 
 
 def problems(roots: list[str], files: ports.TreeLines) -> list[str]:
     found = []
-    harnesses = 0
+    harnesses = NO_HARNESSES
     for path in judged(roots, files):
         lines = list(files.stream_lines(path))
         harnesses += is_harness(path, lines[:MARKER_LINES])

@@ -2,6 +2,7 @@ import os
 
 from harness.adapters import console_io, file_io
 from harness.entries import live_paths
+from harness.shared import python_args
 from harness.skills.backlog_audit import splice
 
 
@@ -17,5 +18,5 @@ def main(argv: list[str] | None = None) -> int:
     return outcome.code
 
 
-if __name__ == "__main__":
+if __name__ == python_args.SCRIPT_RUN_NAME:
     raise SystemExit(main())

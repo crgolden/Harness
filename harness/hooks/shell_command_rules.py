@@ -13,6 +13,7 @@ from harness.hooks import user_settings
 from harness.ports import ErrorRecorder
 from harness.shared import (
     claude_code_protocol,
+    claude_temp,
     data_scripts,
     env_names,
     exit_codes,
@@ -85,8 +86,6 @@ NUL = "\0"
 HASH_SHORTEST = 7
 HASH_LONGEST = 40
 
-STOP_GATE_STATE = "claude-stopgate"
-TRANSCRIPT_INDEX = "transcript-index"
 PWSH = "pwsh"
 POWERSHELL = "powershell"
 FILE_FLAG = "-File"
@@ -141,7 +140,7 @@ COMMIT_REASON = messages.Message(
     "work, run the gate, then give the operator the finished command AND the full commit message inline in your "
     "reply - not a file path they have to open, and not a reference to something earlier in the conversation.",
 )
-STOP_GATE_STATE_PATTERN = re.compile(re.escape(STOP_GATE_STATE), re.IGNORECASE)
+STOP_GATE_STATE_PATTERN = re.compile(re.escape(claude_temp.CLAUDE_STOPGATE), re.IGNORECASE)
 STOP_GATE_STATE_REASON = messages.Message(
     "shell_command_rules.STOP_GATE_STATE_REASON",
     "Blocked: this command names the Stop hook's state directory (claude-stopgate), which holds the block count, "
@@ -149,7 +148,9 @@ STOP_GATE_STATE_REASON = messages.Message(
     "because text cannot tell a read from a write. Read its logs with the Read tool, or run "
     "skills/hook-status/scripts/hook_status.py.",
 )
-TRANSCRIPT_INDEX_PATTERN = re.compile(re.escape(TRANSCRIPT_INDEX), re.IGNORECASE)
+NAME_START = r"(?<![\w-])"
+NAME_END = r"(?![\w-])"
+TRANSCRIPT_INDEX_PATTERN = re.compile(NAME_START + re.escape(claude_temp.TRANSCRIPT_INDEX) + NAME_END, re.IGNORECASE)
 TRANSCRIPT_INDEX_REASON = messages.Message(
     "shell_command_rules.TRANSCRIPT_INDEX_REASON",
     "Blocked: this command names the hooks' transcript index (transcript-index), the offsets of the transcript "
@@ -379,6 +380,26 @@ CITING = messages.Message("shell_command_rules.CITING", "{count} verdict(s) cite
 SHOWN_UNRECORDED = 5
 SHOWN_CITING = 8
 ID_JOIN = ", "
+QUOTE_CHARS = "\"'"
+DOUBLE_QUOTE = '"'
+PROGRAM_TOKEN = 0
+ARGUMENTS_START = 1
+NEXT_TOKEN = 1
+OPTION_AND_VALUE = 2
+ACTION_TOKEN = 0
+ACTION_ARGUMENTS = 1
+PATH_POSITIONAL = 0
+BRANCH_POSITIONAL = 1
+AFTER_BRANCH_NAME = 1
+REMOVE_TOKEN = 1
+REMOVAL_ARGUMENTS = 2
+ALL_BUT_NEWEST = -1
+OWNER_GROUP = "owner"
+COMMAND_GROUP = "command"
+SCRIPT_PATH_GROUP = "path"
+WHOLE_MATCH = 0
+WORD_JOIN = " "
+PREFIX_SEPARATOR = " "
 
 GIT_READONLY_REASON = messages.Message(
     "shell_command_rules.GIT_READONLY_REASON",
@@ -397,7 +418,8 @@ JUDGED_BY_OWN_RULE = frozenset({git_args.GIT})
 DENY = "deny"
 ALLOW = "allow"
 DEFER = "defer"
-DENIED, PASSED = 1, 0
+DENIED = 1
+PASSED = 0
 
 RE_SCRIPT_INSTALL = re.compile(
     rf"(?:^|[;{{(|&]|=)\s*(?:&\s*)?(?:{plain_words.alternation(INSTALL_CMDLETS)}|"
@@ -467,18 +489,27 @@ def process_shell(adapters: Adapters) -> Shell:
     )
 
 
+def program_name(token: str) -> str:
+    *_, name = re.split(PATH_SEPARATOR, token)
+    return name
+
+
 def runs_inline_code(cmd: str) -> bool:
     try:
-        tokens = [token.strip("\"'") for token in shlex.split(cmd, posix=False)]
+        tokens = [token.strip(QUOTE_CHARS) for token in shlex.split(cmd, posix=False)]
     except ValueError:
         words = cmd.split()
-        return bool(words) and bool(RE_INTERPRETER.match(re.split(PATH_SEPARATOR, words[0].strip("\"'"))[-1]))
+        return bool(words) and bool(RE_INTERPRETER.match(program_name(words[PROGRAM_TOKEN].strip(QUOTE_CHARS))))
     if not tokens:
         return False
-    interpreter = re.split(PATH_SEPARATOR, tokens[0])[-1]
+    interpreter = program_name(tokens[PROGRAM_TOKEN])
     if not RE_INTERPRETER.match(interpreter):
         return False
-    return node_inline(tokens[1:]) if interpreter.lower().startswith(NODE) else python_inline(tokens[1:])
+    return (
+        node_inline(tokens[ARGUMENTS_START:])
+        if interpreter.lower().startswith(NODE)
+        else python_inline(tokens[ARGUMENTS_START:])
+    )
 
 
 def node_inline(arguments: Sequence[str]) -> bool:
@@ -520,19 +551,19 @@ NO_SUBCOMMAND = -1
 
 
 def git_subcommand(tokens: Sequence[str]) -> tuple[str | None, int]:
-    if not tokens or not RE_GIT_COMMAND.match(re.split(PATH_SEPARATOR, tokens[0])[-1]):
+    if not tokens or not RE_GIT_COMMAND.match(program_name(tokens[PROGRAM_TOKEN])):
         return None, NO_SUBCOMMAND
     directory: str | None = None
-    index = 1
+    index = ARGUMENTS_START
     while index < len(tokens):
         token = tokens[index]
         if token in GIT_GLOBAL_OPTIONS_WITH_VALUE:
-            if token == DIRECTORY_OPTION and index + 1 < len(tokens):
-                directory = tokens[index + 1]
-            index += 2
+            if token == DIRECTORY_OPTION and index + NEXT_TOKEN < len(tokens):
+                directory = tokens[index + NEXT_TOKEN]
+            index += OPTION_AND_VALUE
             continue
         if token.startswith("-"):
-            index += 1
+            index += NEXT_TOKEN
             continue
         return directory, index
     return directory, NO_SUBCOMMAND
@@ -545,7 +576,7 @@ def names_flag(tokens: Sequence[str], flags: Sequence[str]) -> bool:
 def flag_value(tokens: Sequence[str], flags: Sequence[str]) -> str | None:
     for index, token in enumerate(tokens):
         if token in flags:
-            return tokens[index + 1] if index + 1 < len(tokens) else None
+            return tokens[index + NEXT_TOKEN] if index + NEXT_TOKEN < len(tokens) else None
         for flag in flags:
             if flag.startswith(END_OF_OPTIONS) and token.startswith(flag + OPTION_VALUE_MARK):
                 return token[len(flag + OPTION_VALUE_MARK) :]
@@ -560,7 +591,7 @@ def session_branch_violation(cmd: str, session_id: str | None, profile: str | No
     if index == NO_SUBCOMMAND:
         return None
     subcommand = tokens[index]
-    rest = tokens[index + 1 :]
+    rest = tokens[index + NEXT_TOKEN :]
     if subcommand in (CHECKOUT, SWITCH):
         flags = BRANCH_FLAGS if subcommand == CHECKOUT else SWITCH_CREATE_FLAGS
         branch = flag_value(rest, flags)
@@ -568,9 +599,9 @@ def session_branch_violation(cmd: str, session_id: str | None, profile: str | No
             return None
         named = branch if branch is not None else messages.text(NO_BRANCH)
         return messages.text(CREATING_BRANCH, subcommand=subcommand, branch=named)
-    if subcommand != WORKTREE or not rest or rest[0] != ADD:
+    if subcommand != WORKTREE or not rest or rest[ACTION_TOKEN] != ADD:
         return None
-    return worktree_add_violation(rest[1:], directory, session_folder(profile, session_id), session_id)
+    return worktree_add_violation(rest[ACTION_ARGUMENTS:], directory, session_folder(profile, session_id), session_id)
 
 
 def worktree_add_positionals(arguments: Sequence[str]) -> list[str]:
@@ -598,7 +629,7 @@ def in_session_folder(path: str, directory: str | None, folder: str) -> bool:
 
 
 def worktree_add_path(positionals: Sequence[str], directory: str | None) -> str | None:
-    path = positionals[0] if positionals else None
+    path = positionals[PATH_POSITIONAL] if positionals else None
     if path and not os.path.isabs(path) and directory and os.path.isabs(directory):
         return os.path.join(directory, path)
     return path
@@ -621,8 +652,8 @@ def worktree_branch_problem(
 ) -> messages.Text | None:
     branch = flag_value(arguments, BRANCH_FLAGS)
     unnamed = branch is None and names_flag(arguments, BRANCH_FLAGS)
-    if branch is None and not unnamed and len(positionals) > 1:
-        branch = positionals[1]
+    if branch is None and not unnamed and len(positionals) > BRANCH_POSITIONAL:
+        branch = positionals[BRANCH_POSITIONAL]
     if branch == session_id:
         return None
     return messages.text(WRONG_BRANCH, branch=branch_named(branch, unnamed))
@@ -662,7 +693,8 @@ def owned_stash_commits(directory: str | None, session_id: str, git: ports.GitCa
 
 
 def stash_message_is(subject: str, session_id: str) -> bool:
-    return subject.rpartition(STASH_SUBJECT_SEPARATOR)[2].strip() == session_id
+    _, _, owner = subject.rpartition(STASH_SUBJECT_SEPARATOR)
+    return owner.strip() == session_id
 
 
 def stash_violation(cmd: str | None, session_id: str | None, owned: OwnedStashes) -> messages.Text | None:
@@ -671,10 +703,10 @@ def stash_violation(cmd: str | None, session_id: str | None, owned: OwnedStashes
     if RE_AUTOSTASH.search(cmd):
         return messages.text(AUTOSTASH_FOUND)
     if RE_GIT_WORD.search(cmd):
-        owners = [found["owner"] for found in RE_SESSION_REF.finditer(cmd)]
+        owners = [found[OWNER_GROUP] for found in RE_SESSION_REF.finditer(cmd)]
         foreign = [owner for owner in owners if owner.lower() != session_id.lower()]
         if foreign:
-            return messages.text(FOREIGN_REF, owner=foreign[0])
+            return messages.text(FOREIGN_REF, owner=next(iter(foreign)))
     invocation = stash_invocation(cmd) if RE_GIT_STASH.search(cmd) else None
     if invocation is None:
         return None
@@ -684,37 +716,37 @@ def stash_violation(cmd: str | None, session_id: str | None, owned: OwnedStashes
 
 def stash_invocation(cmd: str) -> tuple[str | None, list[str]] | None:
     tokens = plain_words.command_words(cmd)
-    while tokens and tokens[0] == CALL_OPERATOR:
-        tokens = tokens[1:]
+    while tokens and tokens[PROGRAM_TOKEN] == CALL_OPERATOR:
+        tokens = tokens[ARGUMENTS_START:]
     directory, index = git_subcommand(tokens)
     if index == NO_SUBCOMMAND or tokens[index] != STASH:
         return None
-    return directory, tokens[index + 1 :]
+    return directory, tokens[index + NEXT_TOKEN :]
 
 
 def stash_action_violation(
     rest: Sequence[str], directory: str | None, session_id: str, owned: OwnedStashes
 ) -> messages.Text | None:
-    named = bool(rest) and not rest[0].startswith("-")
-    action = rest[0] if named else STASH_DEFAULT_ACTION
-    arguments = rest[1:] if named else rest
+    named = bool(rest) and not rest[ACTION_TOKEN].startswith("-")
+    action = rest[ACTION_TOKEN] if named else STASH_DEFAULT_ACTION
+    arguments = rest[ACTION_ARGUMENTS:] if named else rest
     if action in STASH_READS:
         return None
     if action in STASH_BY_COMMIT:
         return stash_restore_violation(action, arguments, directory, session_id, owned)
     if action in STASH_POSITION_ACTIONS:
         return messages.text(POSITION_ONLY, action=action)
-    return messages.text(STACK_WRITE, words=" ".join(rest) or messages.text(BARE_STASH))
+    return messages.text(STACK_WRITE, words=WORD_JOIN.join(rest) or messages.text(BARE_STASH))
 
 
 def stash_restore_violation(
     action: str, arguments: Sequence[str], directory: str | None, session_id: str, owned: OwnedStashes
 ) -> messages.Text | None:
     positionals = [token for token in arguments if not token.startswith("-")]
-    named = positionals[1:] if action == BRANCH else positionals
+    named = positionals[AFTER_BRANCH_NAME:] if action == BRANCH else positionals
     if not named:
         return messages.text(NO_COMMIT_NAMED, action=action)
-    target = named[0]
+    target = next(iter(named))
     if target.lower() == SESSION_STASH_REF.format(session=session_id).lower():
         return None
     if RE_STASH_REF.match(target):
@@ -736,18 +768,22 @@ def removal_target(cmd: str, profile: str | None) -> str | None:
     directory, index = git_subcommand(tokens)
     if index != NO_SUBCOMMAND:
         return git_worktree_removal(tokens[index:], directory)
-    if not tokens or not RE_REMOVE_COMMAND.match(tokens[0]) or not profile:
+    if not tokens or not RE_REMOVE_COMMAND.match(tokens[PROGRAM_TOKEN]) or not profile:
         return None
-    return next((token for token in tokens[1:] if not token.startswith("-") and worktree_folder(token, profile)), None)
+    return next(
+        (token for token in tokens[ARGUMENTS_START:] if not token.startswith("-") and worktree_folder(token, profile)),
+        None,
+    )
 
 
 def git_worktree_removal(subcommand: Sequence[str], directory: str | None) -> str | None:
-    if subcommand[0] != WORKTREE or len(subcommand) < 2 or subcommand[1] != REMOVE:
+    if subcommand[ACTION_TOKEN] != WORKTREE or len(subcommand) <= REMOVE_TOKEN or subcommand[REMOVE_TOKEN] != REMOVE:
         return None
-    paths = [token for token in subcommand[2:] if not token.startswith("-")]
+    paths = [token for token in subcommand[REMOVAL_ARGUMENTS:] if not token.startswith("-")]
     if not paths:
         return None
-    return os.path.join(directory, paths[0]) if directory and not os.path.isabs(paths[0]) else paths[0]
+    target = next(iter(paths))
+    return os.path.join(directory, target) if directory and not os.path.isabs(target) else target
 
 
 def worktree_folder(token: str, profile: str) -> bool:
@@ -793,7 +829,7 @@ def worktree_removal_problem(target: str, session_id: str, shell: Shell) -> mess
         row[claude_code_protocol.BLOCK_ID]
         for row in sorted(cataloged, key=lambda row: (bool(row.get(ROW_TS)), str(row.get(ROW_TS))))
     ]
-    unrecorded = [message_id for message_id in ordered[:-1] if message_id not in verdicts]
+    unrecorded = [message_id for message_id in ordered[:ALL_BUT_NEWEST] if message_id not in verdicts]
     if unrecorded:
         return messages.text(UNRECORDED, count=len(unrecorded), ids=short_ids(unrecorded, SHOWN_UNRECORDED))
     prefix = os.path.normcase(os.path.normpath(target)) + os.sep
@@ -813,8 +849,8 @@ def allow_prefixes(settings: object) -> tuple[str, ...]:
     prefixes = []
     for body in user_settings.allow_rules(settings, claude_code_protocol.POWERSHELL):
         found = RE_SHELL_PREFIX_RULE.match(body)
-        if found and found["command"].split()[0].lower() not in JUDGED_BY_OWN_RULE:
-            prefixes.append(found["command"] + " ")
+        if found and found[COMMAND_GROUP].split()[PROGRAM_TOKEN].lower() not in JUDGED_BY_OWN_RULE:
+            prefixes.append(found[COMMAND_GROUP] + PREFIX_SEPARATOR)
     return tuple(prefixes)
 
 
@@ -871,7 +907,7 @@ def script_text(script_path: str, shell: Shell) -> str | None:
 
 def script_body_refusal(cmd: str, session_id: str | None, profile: str | None, shell: Shell) -> messages.Text | None:
     m = RE_SCRIPT_CALL.match(cmd)
-    script_path = m.group("path").strip('"') if m else None
+    script_path = m.group(SCRIPT_PATH_GROUP).strip(DOUBLE_QUOTE) if m else None
     if not script_path or not shell.files.is_file(script_path):
         return None
     body = script_text(script_path, shell)
@@ -885,7 +921,7 @@ def script_body_refusal(cmd: str, session_id: str | None, profile: str | None, s
                 return messages.concatenated(reason, found)
     install = RE_SCRIPT_INSTALL.search(body)
     if install and not shell.reviewed(script_path):
-        return messages.text(SCRIPT_INSTALL_REASON, script=script_path, call=install.group(0).strip())
+        return messages.text(SCRIPT_INSTALL_REASON, script=script_path, call=install.group(WHOLE_MATCH).strip())
     return intent_refusal(body, script_path, data=shell.data_script(script_path))
 
 
@@ -897,7 +933,7 @@ def mapped_refusal(cmd: str, session_id: str | None, profile: str | None, shell:
     m = RE_SCRIPT_CALL.match(cmd)
     if not m:
         return None
-    mapped = shell.mapped(m.group("path").strip('"'), plain_words.command_words(cmd[m.end() :]))
+    mapped = shell.mapped(m.group(SCRIPT_PATH_GROUP).strip(DOUBLE_QUOTE), plain_words.command_words(cmd[m.end() :]))
     if mapped is None:
         return None
     decision, reason, _ = evaluate(mapped, session_id, profile, shell=shell.without_mapping())

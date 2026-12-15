@@ -3,7 +3,7 @@ import json
 import os
 
 from harness.ports import TextFiles
-from harness.shared import exit_codes, gates_checkout, json_fields
+from harness.shared import argparse_words, exit_codes, gates_checkout, json_fields
 
 CONFIG_OPTION = "--config"
 NO_GATES_CHECKOUT = f"{gates_checkout.GATE_LIBRARY} names no Gates checkout, so no rule doc can be read"
@@ -19,7 +19,7 @@ SUMMARY = "{present} of {total} required phrase(s) present in {docs} doc(s)"
 
 def parser() -> argparse.ArgumentParser:
     command = argparse.ArgumentParser()
-    commands = command.add_subparsers(dest="command", required=True)
+    commands = command.add_subparsers(dest=argparse_words.COMMAND_DEST, required=True)
     commands.add_parser(CHECK).add_argument(CONFIG_OPTION, required=True)
     return command
 
@@ -59,4 +59,7 @@ def run(config: str, files: TextFiles, gates: str | None) -> tuple[int, list[str
     missing = missing_phrases(gates, required, files)
     total = sum(len(phrases) for phrases in required.values())
     summary = SUMMARY.format(present=total - len(missing), total=total, docs=len(required))
-    return (1 if missing else 0), [*(MISSING_LINE.format(line=line) for line in missing), summary]
+    return (exit_codes.FAILED if missing else exit_codes.SUCCEEDED), [
+        *(MISSING_LINE.format(line=line) for line in missing),
+        summary,
+    ]

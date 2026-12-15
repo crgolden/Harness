@@ -1,19 +1,14 @@
-import os
 from typing import Any
 
 import pytest
 
+from harness.hooks import goal_clear, stop_tokens
 from harness.hooks import stop_check as gate
-from harness.hooks import stop_tokens
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import text_lines, workspace_names
 from harness.testing import generated
-from tests.fakes import FakeFiles
 from tests.hooks.items_bench import Bench as ItemsBench
 from tests.hooks.stop_bench import Recorder
-from tests.words import SPACE, folder, line, word
-
-KEY_GAP = ": "
+from tests.words import line, word
 
 
 class Sentences:
@@ -24,22 +19,6 @@ class Sentences:
     def operator_sentences(self, text: str | None) -> list[str]:
         self.asked.append(text)
         return self.sentences
-
-
-class Skills:
-    def __init__(self) -> None:
-        self.files = FakeFiles()
-        self.root = folder(word())
-
-    def write(self, name: str, *lines: str) -> None:
-        self.files.write_text(os.path.join(self.root, name, workspace_names.SKILL_MD), text_lines.LINE_END.join(lines))
-
-    def read_only(self) -> set[str]:
-        return gate.read_only_skills(self.root, files=self.files)
-
-
-def read_only_line() -> str:
-    return gate.READ_ONLY_KEY + KEY_GAP + gate.READ_ONLY_VALUE
 
 
 def asks(cadence: Any = None, read_only: set[str] | None = None) -> gate.Asks:
@@ -67,70 +46,9 @@ def directive(*words: str) -> str:
     return line(gate.COMMIT, *words)
 
 
-def test_must_find_a_skill_whose_frontmatter_marks_it_read_only() -> None:
-    skills, name = Skills(), word()
-    skills.write(name, gate.FRONTMATTER_MARK, read_only_line(), gate.FRONTMATTER_MARK)
-    assert skills.read_only() == {name}
-
-
-def test_must_find_a_read_only_mark_with_space_around_its_value() -> None:
-    skills, name = Skills(), word()
-    skills.write(name, gate.FRONTMATTER_MARK, read_only_line() + SPACE, gate.FRONTMATTER_MARK)
-    assert skills.read_only() == {name}
-
-
-def test_must_name_a_read_only_skill_in_lowercase() -> None:
-    skills, name = Skills(), word()
-    skills.write(name.upper(), gate.FRONTMATTER_MARK, read_only_line(), gate.FRONTMATTER_MARK)
-    assert skills.read_only() == {name}
-
-
-def test_control_a_skill_with_no_read_only_mark_is_not_read_only() -> None:
-    skills = Skills()
-    skills.write(word(), gate.FRONTMATTER_MARK, word() + KEY_GAP + word(), gate.FRONTMATTER_MARK)
-    assert skills.read_only() == set()
-
-
-def test_control_a_read_only_mark_in_the_body_counts_for_nothing() -> None:
-    skills = Skills()
-    skills.write(word(), gate.FRONTMATTER_MARK, word() + KEY_GAP + word(), gate.FRONTMATTER_MARK, read_only_line())
-    assert skills.read_only() == set()
-
-
-def test_control_a_read_only_mark_mid_line_counts_for_nothing() -> None:
-    skills = Skills()
-    skills.write(word(), gate.FRONTMATTER_MARK, line(word(), read_only_line()), gate.FRONTMATTER_MARK)
-    assert skills.read_only() == set()
-
-
-def test_control_a_head_with_one_frontmatter_mark_holds_no_frontmatter() -> None:
-    skills = Skills()
-    skills.write(word(), gate.FRONTMATTER_MARK, read_only_line())
-    assert skills.read_only() == set()
-
-
-def test_control_a_head_not_opening_on_the_mark_holds_no_frontmatter() -> None:
-    skills = Skills()
-    skills.write(word(), word(), gate.FRONTMATTER_MARK, read_only_line(), gate.FRONTMATTER_MARK)
-    assert skills.read_only() == set()
-
-
-def test_control_frontmatter_past_the_head_counts_for_nothing() -> None:
-    skills = Skills()
-    padding = gate.FRONTMATTER_MARK + text_lines.LINE_END * gate.READ_ONLY_HEAD_CHARACTERS
-    skills.write(word(), padding, read_only_line(), gate.FRONTMATTER_MARK)
-    assert skills.read_only() == set()
-
-
-def test_must_find_a_read_only_skill_past_one_with_no_skill_file() -> None:
-    skills, name = Skills(), word()
-    skills.files.make_dirs(os.path.join(skills.root, word()))
-    skills.write(name, gate.FRONTMATTER_MARK, read_only_line(), gate.FRONTMATTER_MARK)
-    assert skills.read_only() == {name}
-
-
-def test_must_find_no_read_only_skill_in_a_missing_folder() -> None:
-    assert gate.read_only_skills(folder(word()), files=FakeFiles()) == set()
+def test_must_read_the_session_audit_command_as_asking_no_work() -> None:
+    text = command(goal_clear.SESSION_AUDIT)
+    assert gate.operator_asked_no_work(text, asks=gate.Asks(lambda: None, gate.read_only_skills)) is True
 
 
 def test_must_read_work_into_a_sentence_opening_on_a_directive_verb() -> None:

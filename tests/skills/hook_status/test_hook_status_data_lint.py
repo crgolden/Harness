@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from harness.shared import text_lines, workspace_names
+from harness.shared import workspace_names
 from harness.skills.hook_status import hook_status
 from harness.skills.hook_status import hook_status_data_lint as lint
 from harness.testing import generated
@@ -39,10 +39,6 @@ def chart(title: str) -> tuple[str, str]:
 
 def charts() -> list[tuple[str, str]]:
     return [chart(title) for title in hook_status.DIAGRAM_TITLES]
-
-
-def linking_doc() -> str:
-    return text_lines.LINE_END.join(lint.DIAGRAM_LINK.format(name) for _, name in hook_status.DIAGRAMS)
 
 
 def test_must_name_each_needle_the_haystack_lacks_with_what_lacks_it() -> None:
@@ -166,21 +162,12 @@ def test_control_a_signed_gate_label_is_no_problem() -> None:
     assert lint.signature_problems([label], [(label, generated.text())]) == []
 
 
-def test_control_every_flowchart_top_down_and_linked_is_no_problem() -> None:
-    assert lint.doc_problems(linking_doc(), charts()) == []
+def test_control_every_flowchart_top_down_is_no_problem() -> None:
+    assert lint.diagram_problems(charts()) == []
 
 
 @pytest.mark.parametrize("diagram_title", hook_status.DIAGRAM_TITLES)
 def test_must_name_a_flowchart_that_is_not_top_down(diagram_title: str) -> None:
     title = diagram_title
     found = [*charts(), (title, generated.text())]
-    assert lint.doc_problems(linking_doc(), found) == [lint.NOT_TOP_DOWN.format(title=title)]
-
-
-@pytest.mark.parametrize("diagram", hook_status.DIAGRAMS)
-def test_must_name_a_flowchart_the_doc_does_not_link(diagram: tuple[str, ...]) -> None:
-    title, name = diagram
-    link = lint.DIAGRAM_LINK.format(name)
-    assert lint.doc_problems(linking_doc().replace(link, ""), charts()) == [
-        lint.UNLINKED_DIAGRAM.format(title=title, link=link)
-    ]
+    assert lint.diagram_problems(found) == [lint.NOT_TOP_DOWN.format(title=title)]

@@ -205,7 +205,7 @@ def session_ids_by_address(registry: str, files: PeerFiles) -> dict[str, str]:
 
 
 def fresh_state(head: str | None) -> dict[str, Any]:
-    return {OFFSET: 0, HEAD: head, declaration_fields.PENDING: {}}
+    return {OFFSET: text_lines.FILE_START, HEAD: head, declaration_fields.PENDING: {}}
 
 
 def apply(state: dict[str, Any], record: dict[str, Any]) -> None:
@@ -244,7 +244,7 @@ def scan(transcript_path: str, peers: Peers) -> dict[str, Any]:
     cached_file = cache_path(transcript_path, peers.cache)
     state = cached_state(cached_file, files)
     size = files.size(transcript_path)
-    head = hashlib.sha256(files.read_byte_range(transcript_path, 0, HEAD_BYTES)).hexdigest()
+    head = hashlib.sha256(files.read_byte_range(transcript_path, text_lines.FILE_START, HEAD_BYTES)).hexdigest()
     if state.get(HEAD) != head or state[OFFSET] > size:
         state = fresh_state(head)
     for raw in files.byte_lines_from(transcript_path, state[OFFSET]):

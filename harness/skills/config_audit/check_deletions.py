@@ -7,6 +7,9 @@ from typing import Any, Protocol
 from harness.ports import FolderChecks, GitCalls, PathChecks, RealPaths
 from harness.shared import exit_codes, plain_words, session_home, text_lines
 
+SCOPE_FIELD = 0
+KEY_FIELD = 2
+
 GITHUB_SECRET = "github-secret"
 GITHUB_VAR = "github-var"
 APPSETTING = "appsetting"
@@ -29,7 +32,9 @@ FIELDS = 3
 CHECK_IGNORE = ("check-ignore", "-q")
 LS_FILES = ("ls-files", "--error-unmatch")
 
-BLOCK, ALLOW, UNRESOLVED = "BLOCK", "ALLOW", "UNRESOLVED"
+BLOCK = "BLOCK"
+ALLOW = "ALLOW"
+UNRESOLVED = "UNRESOLVED"
 NO_RULE = "-"
 RULE_NULL_PLACEHOLDER = "1"
 RULE_LOCAL_SECRET = "2"
@@ -128,18 +133,18 @@ def tracked_verdict(row: Row, path: str, git_root: str, git: GitCalls) -> Verdic
     ignored = git.git(git_root, *CHECK_IGNORE, relative).returncode
     if ignored is None:
         return Verdict(row, UNRESOLVED, NO_RULE, CHECK_IGNORE_FAILED)
-    if ignored == 0:
+    if ignored == exit_codes.SUCCEEDED:
         return Verdict(row, BLOCK, RULE_LOCAL_SECRET, GITIGNORED)
     tracked = git.git(git_root, *LS_FILES, relative).returncode
     if tracked is None:
         return Verdict(row, UNRESOLVED, NO_RULE, LS_FILES_FAILED)
-    if tracked != 0:
+    if tracked != exit_codes.SUCCEEDED:
         return Verdict(row, UNRESOLVED, NO_RULE, UNTRACKED)
     return None
 
 
 def value_verdict(row: Row, path: str, files: DeletionFiles) -> Verdict:
-    key = row[2]
+    key = row[KEY_FIELD]
     try:
         document = json.loads(files.read_text(path).removeprefix(plain_words.BYTE_ORDER_MARK))
     except (OSError, ValueError) as error:
@@ -187,7 +192,7 @@ def read_plan(text: str) -> tuple[list[Row], list[tuple[int, str]]]:
 
 
 def report_lines(verdicts: list[Verdict], malformed: list[tuple[int, str]]) -> list[str]:
-    width = max((len(verdict.row[0]) for verdict in verdicts), default=SCOPE_WIDTH)
+    width = max((len(verdict.row[SCOPE_FIELD]) for verdict in verdicts), default=SCOPE_WIDTH)
     found: list[str] = []
     for verdict in verdicts:
         scope, target, key = verdict.row

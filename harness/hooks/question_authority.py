@@ -47,4 +47,4 @@ def defect_wording(value: object) -> str | None:
     if not isinstance(value, str):
         return None
     found = RE_DEFECT_WORDING.search(value)
-    return found.group(0) if found else None
+    return found.group() if found else None

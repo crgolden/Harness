@@ -6,6 +6,11 @@ from harness.hooks import parking_lot_fields, stop_tokens
 from harness.shared import artifact_db_calls, claude_code_protocol, json_fields, plain_words
 from harness.shared.plain_words import phrase_alternation
 
+FIRST_WORD = 0
+INCLUSIVE_END = 1
+WHERE_CLAUSES = 2
+CLAUSE_PARTS = 3
+
 FULL_AT = "full_at"
 STATUSES = "statuses"
 CALLS = "calls"
@@ -39,6 +44,8 @@ RE_QUOTED_SPAN = re.compile(
     + "|"
     + quoted_span(plain_words.CURLY_OPEN, plain_words.CURLY_CLOSE)
 )
+STRAIGHT_QUOTED_GROUP = 1
+CURLY_QUOTED_GROUP = 2
 RE_WITHDRAWING = re.compile(r"\bwithdr(?:aw|awing|ew|awn)\b", re.IGNORECASE)
 RE_TABLE_ROW = re.compile(r"^\s*\|")
 YOU = "you"
@@ -220,7 +227,11 @@ def claim_window(text: str, short: str) -> str:
         words = [token for token in clause.split() if RE_WORD.search(token)]
         for index, word in enumerate(words):
             if pattern.search(word):
-                windows.append(" ".join(words[max(0, index - CLAIM_WINDOW_WORDS) : index + CLAIM_WINDOW_WORDS + 1]))
+                windows.append(
+                    " ".join(
+                        words[max(FIRST_WORD, index - CLAIM_WINDOW_WORDS) : index + CLAIM_WINDOW_WORDS + INCLUSIVE_END]
+                    )
+                )
     return " ".join(windows)
 
 
@@ -264,7 +275,7 @@ def incremental_boundary(action: object, query: dict[str, Any]) -> datetime.date
     if (
         action != claude_code_protocol.ARTIFACT_QUERY
         or not isinstance(where, list)
-        or len(where) != 2
+        or len(where) != WHERE_CLAUSES
         or query.get(claude_code_protocol.ARTIFACT_ORDER_BY)
     ):
         return None
@@ -274,14 +285,15 @@ def incremental_boundary(action: object, query: dict[str, Any]) -> datetime.date
     limit = query.get(claude_code_protocol.ARTIFACT_LIMIT)
     if not (limit is None or (isinstance(limit, int) and limit >= FULL_PAGE_LIMIT)):
         return None
-    if not (
-        isinstance(since, list)
-        and len(since) == 3
-        and since[0] == parking_lot_fields.ANSWERED_AT
-        and since[1] in (artifact_db_calls.AFTER, artifact_db_calls.AT_OR_AFTER)
+    if not isinstance(since, list) or len(since) != CLAUSE_PARTS:
+        return None
+    field, comparison, value = since
+    if field != parking_lot_fields.ANSWERED_AT or comparison not in (
+        artifact_db_calls.AFTER,
+        artifact_db_calls.AT_OR_AFTER,
     ):
         return None
-    return parse_time(since[2])
+    return parse_time(value)
 
 
 def reads_every_question(action: object, query: dict[str, Any]) -> bool:
@@ -419,9 +431,10 @@ class PageReads:
             return
         written = question_write(self.calls[tool_id])
         if written is not None:
-            self.statuses[written[0]] = written[1]
-            if self.history is not None and written[1] in SETTLED_STATUSES:
-                self.history.statuses[written[0].lower()] = written[1]
+            question_id, status = written
+            self.statuses[question_id] = status
+            if self.history is not None and status in SETTLED_STATUSES:
+                self.history.statuses[question_id.lower()] = status
             return
         read = question_read(self.calls[tool_id], part)
         if read is None:

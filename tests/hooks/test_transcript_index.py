@@ -1,7 +1,10 @@
 import dataclasses
+import io
 import json
+import operator
 from typing import Any
 
+from harness.hooks import checkpoints
 from harness.hooks import transcript_index as index
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import json_fields, text_lines
@@ -42,13 +45,19 @@ def result_line(*ids: str) -> str:
     return json.dumps({protocol.MESSAGE: {protocol.CONTENT: blocks}})
 
 
+def saved_checkpoints(files: FakeFiles, root: str, path: str, kind: str) -> list[str]:
+    return checkpoints.newest_first(index.index_file(root, path, kind), files)
+
+
 def saved_index(files: FakeFiles, root: str, path: str, kind: str) -> dict[str, Any]:
-    loaded: dict[str, Any] = json.loads(files.stored(index.index_file(root, path, kind)))
+    newest, *_ = saved_checkpoints(files, root, path, kind)
+    loaded: dict[str, Any] = json.loads(files.stored(newest))
     return loaded
 
 
 def rewrite_index(files: FakeFiles, root: str, path: str, kind: str, saved: dict[str, Any]) -> None:
-    files.write_text(index.index_file(root, path, kind), json.dumps(saved))
+    newest, *_ = saved_checkpoints(files, root, path, kind)
+    files.write_text(newest, json.dumps(saved))
 
 
 def test_must_find_every_line_holding_a_needle_in_file_order() -> None:
@@ -206,11 +215,12 @@ def test_must_load_again_once_the_transcript_grows() -> None:
     files.write_text(path, ended(first))
     given = indexes(files)
     index.candidate_lines(path, [needle.encode()], root, indexes=given)
+    kind = index.needles_kind(index.as_groups([needle.encode()]))
+    held = saved_checkpoints(files, root, path, kind)
     files.append_text(path, ended(appended))
     files.loads.clear()
     found = index.candidate_lines(path, [needle.encode()], root, indexes=given)
-    kind = index.needles_kind(index.as_groups([needle.encode()]))
-    assert [found, files.loads] == [[raw(first), raw(appended)], [index.index_file(root, path, kind)]]
+    assert [found, files.loads] == [[raw(first), raw(appended)], held]
 
 
 def test_must_read_an_index_changed_on_disk_in_a_new_process() -> None:
@@ -248,7 +258,7 @@ def test_control_another_kind_is_its_own_index() -> None:
     files.loads.clear()
     index.candidate_lines(path, [other.encode()], root, indexes=given)
     other_kind = index.needles_kind(index.as_groups([other.encode()]))
-    assert files.loads == [index.index_file(root, path, other_kind)]
+    assert (files.loads, bool(saved_checkpoints(files, root, path, other_kind))) == ([], True)
 
 
 def test_control_an_unchanged_index_is_never_saved_again() -> None:
@@ -311,3 +321,52 @@ def test_must_read_result_records_as_parsed_objects() -> None:
     line = result_line(wanted)
     files.write_text(path, ended(line))
     assert index.result_records(path, [wanted], None, indexes=indexes(files)) == [json.loads(line)]
+
+
+@dataclasses.dataclass(frozen=True)
+class Backward:
+    data: bytes
+    groups: index.Groups
+    older: int
+    newest: int
+
+
+def backward() -> Backward:
+    needle, fillers = word(), [json_line(word()) for _ in range(generated.count())]
+    older, newest = json_line(needle), json_line(needle)
+    head = ended(*fillers, older, *fillers).encode()
+    data = head + ended(newest, *fillers).encode()
+    return Backward(data, index.as_groups([needle.encode()]), len(ended(*fillers).encode()), len(head))
+
+
+def last(found: Backward, accept: Any) -> int | None:
+    return index.last_line(io.BytesIO(found.data), len(found.data), found.groups, accept, generated.count())
+
+
+def test_must_find_the_newest_qualifying_line_reading_back_across_chunks_shorter_than_a_line() -> None:
+    found = backward()
+    assert last(found, bool) == found.newest
+
+
+def test_must_pass_over_a_newest_line_its_caller_rejects_to_the_one_before() -> None:
+    found = backward()
+    newest_line = found.data[found.newest :].split(index.LF)[0]
+    assert last(found, lambda line: not line.startswith(newest_line)) == found.older
+
+
+def test_must_find_the_qualifying_line_one_back_from_the_newest_when_asked_for_the_second() -> None:
+    found = backward()
+    data = io.BytesIO(found.data)
+    second = index.NEWEST + index.NEWEST
+    assert index.last_line(data, len(found.data), found.groups, bool, generated.count(), second) == found.older
+
+
+def test_control_no_qualifying_line_finds_nothing() -> None:
+    assert last(backward(), operator.not_) is None
+
+
+def test_control_a_last_line_with_no_end_is_never_found() -> None:
+    found = backward()
+    newest_line = found.data[found.newest :].split(index.LF)[0]
+    partial = dataclasses.replace(found, data=found.data[: found.newest] + newest_line)
+    assert last(partial, bool) == found.older

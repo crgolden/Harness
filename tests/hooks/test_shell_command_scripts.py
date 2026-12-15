@@ -1,7 +1,7 @@
 import pytest
 
 from harness.hooks import shell_command_rules as rules
-from harness.shared import env_names, git_args, python_args, text_lines
+from harness.shared import claude_temp, env_names, git_args, python_args, text_lines
 from harness.testing import generated
 from tests import picks
 from tests.hooks.shell_bench import Bench, UnreadableFiles, option, prefix_of, single_quoted
@@ -94,7 +94,7 @@ def test_must_refuse_a_py_behind_two_flags() -> None:
 
 def test_must_refuse_a_script_naming_the_stop_gate_state() -> None:
     bench = Bench()
-    path = bench.script(generated.file_name(rules.EXE), [line(word(), folder(rules.STOP_GATE_STATE))])
+    path = bench.script(generated.file_name(rules.EXE), [line(word(), folder(claude_temp.CLAUDE_STOPGATE))])
     assert picks.second(bench.decide(run_ps1(path))) == body_refusal(rules.STOP_GATE_STATE_REASON, path)
 
 

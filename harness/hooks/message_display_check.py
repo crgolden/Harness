@@ -6,7 +6,7 @@ from typing import Any
 from harness.hooks import question_mentions
 from harness.hooks.parked_questions import is_human_record
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import messages, text_lines
+from harness.shared import messages, plain_words, text_lines
 from harness.shared.adapter_set import Adapters, built
 
 DISPLAYCONTENT = "displayContent"
@@ -73,7 +73,8 @@ def unshown(line: str, covers_all: bool, statuses: Mapping[str, Any]) -> list[st
     named = []
     for short in sorted(set(mentions.RE_SHORT_ID_MENTION.findall(unquoted.lower()))):
         shown = next(
-            (status for doc_id, status in statuses.items() if doc_id.split(ID_JOIN, 1)[0].lower() == short), None
+            (status for doc_id, status in statuses.items() if plain_words.before(doc_id, ID_JOIN).lower() == short),
+            None,
         )
         if shown == OPEN or (shown is None and covers_all):
             continue

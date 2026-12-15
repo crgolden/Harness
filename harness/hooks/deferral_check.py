@@ -1,4 +1,5 @@
 import functools
+import json
 from collections.abc import Callable
 from typing import Any
 
@@ -12,6 +13,9 @@ DEFER = "defer"
 
 FOLD_KIND = "text since last call"
 NEEDLES = (('"' + protocol.ASSISTANT + '"').encode(),)
+CALL_NEEDLE = json.dumps(protocol.TOOL_USE).encode()
+RESTART_GROUPS = ((*NEEDLES, CALL_NEEDLE),)
+CALLS_BACK = 2
 LAST_CALL = "last_call"
 AFTER_LAST = "after_last"
 BEFORE_LAST = "before_last"
@@ -41,6 +45,22 @@ def fold_text_block(state: State, record: dict[str, Any]) -> State:
     return state
 
 
+def makes_a_call(raw: bytes) -> bool:
+    try:
+        record = json.loads(raw)
+    except ValueError:
+        return False
+    if not isinstance(record, dict) or record.get(protocol.TYPE) != protocol.ASSISTANT:
+        return False
+    content = (record.get(protocol.MESSAGE) or {}).get(protocol.CONTENT)
+    return any(
+        isinstance(block, dict)
+        and block.get(protocol.TYPE) == protocol.TOOL_USE
+        and isinstance(block.get(protocol.BLOCK_ID), str)
+        for block in (content if isinstance(content, list) else [])
+    )
+
+
 def live_fold(
     path: str,
     kind: str,
@@ -53,9 +73,15 @@ def live_fold(
     from harness.hooks import transcript_fold
 
     digest = transcript_fold.reader_digest(
-        text_since_last_call, fold_text_block, fresh_state, answer_owed.shown_words, answer_owed.signature_label
+        text_since_last_call,
+        fold_text_block,
+        fresh_state,
+        answer_owed.shown_words,
+        answer_owed.signature_label,
+        makes_a_call,
     )
-    folded: State = transcript_fold.fold(path, kind, needles, initial, step, digest, folds=adapters)
+    restart = transcript_fold.Restart(RESTART_GROUPS, makes_a_call, CALLS_BACK)
+    folded: State = transcript_fold.fold(path, kind, needles, initial, step, digest, folds=adapters, restart=restart)
     return folded
 
 
@@ -75,11 +101,12 @@ def evaluate(
     transcript_path: str | None,
     session_id: str | None,
     tool_use_id: str | None = None,
+    agent_id: str | None = None,
     *,
     adapters: deferral.Session | Adapters,
     fold: Fold | Adapters,
 ) -> tuple[str, messages.Text | None]:
-    if not transcript_path or not session_id:
+    if not transcript_path or not session_id or (agent_id is not None and agent_id.strip()):
         return DEFER, None
     text = text_since_last_call(transcript_path, tool_use_id, built(fold, process_fold))
     problem = deferral.session_problem(text, transcript_path, session_id, adapters)

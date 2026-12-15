@@ -6,7 +6,19 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from harness.shared import claude_code_protocol, env_names, exit_codes, gates_checkout, git_args, messages, text_lines
+from harness.shared import (
+    claude_code_protocol,
+    env_names,
+    exit_codes,
+    gates_checkout,
+    git_args,
+    messages,
+    plain_words,
+    text_lines,
+)
+
+DEFAULT_BRANCH_GROUP = 1
+NO_REVISIONS = 0
 
 OPERATOR_ACTION = messages.Fixed("session_start.OPERATOR_ACTION", "OPERATOR ACTION:")
 START_AT = "at"
@@ -289,7 +301,7 @@ def rules_card_report(text: str | None, label: str) -> Report:
 
 def artifact_skill_report(text: str | None, label: str) -> Report:
     if text is not None:
-        return Report((messages.text(ARTIFACT_SKILL_LINE, label=label, text=FRONTMATTER.sub("", text, count=1)),))
+        return Report((messages.text(ARTIFACT_SKILL_LINE, label=label, text=without_frontmatter(text)),))
     return Report(
         (messages.text(ARTIFACT_SKILL_MISSING, label=label),),
         (messages.text(ARTIFACT_SKILL_MISSING_MESSAGE, label=label),),
@@ -394,13 +406,14 @@ def wanted_dacl(user_sid: str) -> str:
 def dacl_parts(sddl: str) -> tuple[str | None, frozenset[str]]:
     if DACL_MARK not in sddl:
         return None, frozenset()
-    body = sddl.split(DACL_MARK, 1)[1]
-    return body.split(ACE_OPEN, 1)[0], frozenset(SDDL_ACE.findall(body))
+    body = plain_words.after(sddl, DACL_MARK)
+    return plain_words.before(body, ACE_OPEN), frozenset(SDDL_ACE.findall(body))
 
 
 def dacl_secured(current: str, wanted: str) -> bool:
     flags, entries = dacl_parts(current)
-    return flags is not None and SDDL_PROTECTED in flags and entries == dacl_parts(wanted)[1]
+    _, wanted_entries = dacl_parts(wanted)
+    return flags is not None and SDDL_PROTECTED in flags and entries == wanted_entries
 
 
 def temp_root_report(
@@ -538,11 +551,16 @@ def dirty_paths(git: SyncGit) -> list[str]:
     return [path for path in named if path]
 
 
+def without_frontmatter(text: str) -> str:
+    found = FRONTMATTER.match(text)
+    return text[found.end() :] if found else text
+
+
 def origin_default(git: SyncGit) -> tuple[str | None, str | None, messages.Text | None]:
     remote = git.remote(*LS_REMOTE_HEAD)
     found = ORIGIN_DEFAULT.search(remote.output)
     if remote.code == exit_codes.SUCCEEDED and found:
-        return found.group(1), None, None
+        return found.group(DEFAULT_BRANCH_GROUP), None, None
     if remote.code == exit_codes.SUCCEEDED:
         return None, EMPTY_ORIGIN, messages.text(NO_ORIGIN_DEFAULT)
     return None, FETCH_FAILED, messages.text(LS_REMOTE_FAILED, code=remote.code, output=remote.output)
@@ -550,7 +568,7 @@ def origin_default(git: SyncGit) -> tuple[str | None, str | None, messages.Text 
 
 def count(git: SyncGit, revisions: str) -> int:
     text = git.run(*REVISION_COUNT, revisions).output.strip()
-    return int(text) if text.isdigit() else 0
+    return int(text) if text.isdigit() else NO_REVISIONS
 
 
 def blob_at(git: SyncGit, target: str, path: str) -> str | None:

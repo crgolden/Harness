@@ -13,11 +13,14 @@ DENY = "deny"
 DEFER = "defer"
 ERROR_LEAD = "Error: "
 REJECTION_SENTENCE = operator_words.REJECTION_PREFIX.removeprefix(ERROR_LEAD)
+HUMAN_NEEDLE = json.dumps(protocol.HUMAN).encode()
+GOAL_NEEDLE = protocol.GOAL_STATUS.encode()
+RESTART_NEEDLES = (HUMAN_NEEDLE, GOAL_NEEDLE)
 NEEDLES = (
-    json.dumps(protocol.HUMAN).encode(),
+    HUMAN_NEEDLE,
     json.dumps(protocol.TOOL_RESULT).encode(),
     json.dumps(protocol.TOOL_USE).encode(),
-    protocol.GOAL_STATUS.encode(),
+    GOAL_NEEDLE,
 )
 FOLD_KIND = "rejection hold"
 REASON = messages.Message(
@@ -113,7 +116,7 @@ def fold_record(state: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]
         silent = made and is_rejection(block) and call not in spoken
         if silent and said_nothing(block) and made not in refused:
             refused.append(made)
-        open_calls = [each for each in open_calls if each[0] != call]
+        open_calls = [[each, sig] for each, sig in open_calls if each != call]
         spoken = [each for each in spoken if each != call]
     return {OPEN: open_calls, SPOKEN: spoken, REFUSED: refused}
 
@@ -124,6 +127,14 @@ def fold_line(state: dict[str, Any], raw: bytes, offset: int) -> dict[str, Any]:
     except ValueError:
         return state
     return fold_record(state, record) if isinstance(record, dict) else state
+
+
+def restarts(raw: bytes) -> bool:
+    try:
+        record = json.loads(raw)
+    except ValueError:
+        return False
+    return isinstance(record, dict) and operator_wrote(record)
 
 
 def hold_state(transcript_path: str, *, adapters: Adapters) -> dict[str, Any]:
@@ -140,6 +151,7 @@ def hold_state(transcript_path: str, *, adapters: Adapters) -> dict[str, Any]:
                 fold_line,
                 fold_record,
                 operator_wrote,
+                restarts,
                 is_rejection,
                 said_nothing,
                 calls,
@@ -147,6 +159,7 @@ def hold_state(transcript_path: str, *, adapters: Adapters) -> dict[str, Any]:
             ),
             folds=adapters,
             groups=tuple((needle,) for needle in NEEDLES),
+            restart=transcript_fold.Restart(tuple((needle,) for needle in RESTART_NEEDLES), restarts),
         )
     )
 

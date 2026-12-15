@@ -1,10 +1,17 @@
 import argparse
+import itertools
 import os
 import re
 from typing import Protocol
 
 from harness.ports import PathChecks
 from harness.shared import exit_codes, text_lines
+
+ONE_ROW = 1
+LINK_TARGET_GROUP = 1
+NEXT_HEADING = 1
+ONE_LINE = 1
+SECTION_GROUP = 1
 
 HEADING = re.compile(r"^(#{1,6})[^\S\n]+(\S.*)?$")
 NUMBERED = re.compile(r"^#{1,6}\s+(\d+[a-z]*(?:-[a-z]+)?)\.")
@@ -86,8 +93,9 @@ def slug(heading: str) -> str:
 
 
 def ragged_block(block: list[tuple[int, int]]) -> list[str]:
-    if len(block) > 1 and len({width for _, width in block}) > 1:
-        return [RAGGED.format(line=block[-1][0])]
+    if len(block) > ONE_ROW and len({width for _, width in block}) > ONE_ROW:
+        last_line, _ = next(reversed(block))
+        return [RAGGED.format(line=last_line)]
     return []
 
 
@@ -106,9 +114,9 @@ def ragged_tables(lines: list[str]) -> list[str]:
 def broken_links(text: str, path: str, headings: list[Heading], files: PathChecks) -> list[str]:
     folder = os.path.dirname(path)
     problems = [
-        BROKEN_LINK.format(target=link.group(1))
+        BROKEN_LINK.format(target=link.group(LINK_TARGET_GROUP))
         for link in RELLINK.finditer(text)
-        if not files.exists(os.path.normpath(os.path.join(folder, link.group(1))))
+        if not files.exists(os.path.normpath(os.path.join(folder, link.group(LINK_TARGET_GROUP))))
     ]
     slugs = {slug(heading) for _, heading in headings}
     return problems + [BROKEN_ANCHOR.format(anchor=anchor) for anchor in ANCHOR.findall(text) if anchor not in slugs]
@@ -131,19 +139,20 @@ def dead_index_rows(lines: list[str], defined: set[str]) -> list[str]:
 def continuation_orphans(lines: list[str], headings: list[Heading]) -> list[str]:
     notes = []
     for index, (start, heading) in enumerate(headings):
-        end = headings[index + 1][0] - 1 if index + 1 < len(headings) else len(lines)
+        next_start = next((line for line, _ in headings[index + NEXT_HEADING :]), None)
+        end = next_start - ONE_LINE if next_start is not None else len(lines)
         body = [line for line in lines[start:end] if line.strip()]
-        if body and CONTINUATION.match(body[0]) and len(body[0]) > CONTINUATION_LENGTH:
+        if body and CONTINUATION.match(next(iter(body))) and len(next(iter(body))) > CONTINUATION_LENGTH:
             title = heading.strip(HEADING_MARK + " ")[:SHOWN_TITLE]
-            notes.append(CONTINUATION_NOTE.format(line=start + 1, title=title))
+            notes.append(CONTINUATION_NOTE.format(line=start + ONE_LINE, title=title))
     return notes
 
 
 def bold_lead_in_orphans(lines: list[str]) -> list[str]:
     return [
-        BOLD_NOTE.format(line=index + 1)
-        for index in range(len(lines) - 1)
-        if lines[index].startswith(BOLD) and HEADING.match(lines[index + 1])
+        BOLD_NOTE.format(line=number)
+        for number, (line, following) in enumerate(itertools.pairwise(lines), text_lines.FIRST_LINE)
+        if line.startswith(BOLD) and HEADING.match(following)
     ]
 
 
@@ -158,10 +167,10 @@ def completion_markers(lines: list[str]) -> list[str]:
 def assertion_problem(raw: str, text: str) -> str | None:
     if not raw.strip() or raw.lstrip().startswith(COMMENT):
         return None
-    parts = raw.split(TAB, 1)
-    if len(parts) != 2:
+    kind, separator, phrase = raw.partition(TAB)
+    if not separator:
         return BAD_LINE.format(raw=raw[:SHOWN_RAW])
-    kind, phrase = parts[0].strip().upper(), parts[1]
+    kind = kind.strip().upper()
     if SECTION_NUMBER.fullmatch(phrase.strip()):
         return NUMBER_PHRASE.format(phrase=phrase.strip())
     present = phrase in text
@@ -189,7 +198,7 @@ def run(options: argparse.Namespace, files: ValidatedFiles) -> tuple[int, list[s
     text = files.read_text(options.doc)
     lines = text.split(text_lines.LINE_END)
     headings = [(number, line) for number, line in enumerate(lines, text_lines.FIRST_LINE) if HEADING.match(line)]
-    defined = {match.group(1) for match in (NUMBERED.match(heading) for _, heading in headings) if match}
+    defined = {match.group(SECTION_GROUP) for match in (NUMBERED.match(heading) for _, heading in headings) if match}
     assertions = files.read_lines(options.assertions) if options.assertions else []
     problems = (
         ragged_tables(lines)

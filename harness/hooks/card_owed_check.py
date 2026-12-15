@@ -15,6 +15,7 @@ from harness.shared import (
     hook_errors,
     json_fields,
     messages,
+    plain_words,
     text_lines,
 )
 from harness.shared.adapter_set import Adapters, built
@@ -59,7 +60,7 @@ SESSION_REFS = "refs/sessions/"
 
 
 def spaced(phrase: str) -> str:
-    return r"\s+".join(re.escape(part) for part in phrase.split())
+    return plain_words.WHITESPACE_RUN.join(re.escape(part) for part in phrase.split())
 
 
 GIT_LEAD = (

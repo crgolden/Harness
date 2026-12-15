@@ -4,12 +4,11 @@ import sys
 from harness.adapters import console_io, file_io, module_io
 from harness.entries import hook_status_cli
 from harness.hooks import invoke_hook_dispatcher
-from harness.shared import harness_root
+from harness.shared import exit_codes, harness_root, python_args
 from harness.skills.hook_status import hook_status
 from harness.skills.hook_status import hook_status_data_lint as lint
 
 VERDICT = "HOOK-STATUS DATA: {}\n"
-SKILL_FOLDER = harness_root.skill_folder(hook_status.SKILL)
 HOOKS = os.path.join(harness_root.PACKAGE, "hooks")
 HOOK_FOLDERS = (
     harness_root.PACKAGE,
@@ -32,15 +31,12 @@ def main() -> int:
     problems = lint.table_problems(page.rows, gates, hooks, HOOK_FOLDERS, file_io)
     problems += lint.harness_problems(page.rows, suite_file_names())
     problems += lint.signature_problems(hook_status.GATE_MODULES.values(), hook_status.load_signatures(modules, {}))
-    problems += lint.doc_problems(file_io.read_text(os.path.join(SKILL_FOLDER, hook_status.MAP_DOC_FILE)), page.charts)
-    problems += lint.missing(
-        file_io.read_text(os.path.join(SKILL_FOLDER, lint.SKILL_FILE)), lint.SKILL_NAMES, lint.SKILL_NEVER_NAMES
-    )
+    problems += lint.diagram_problems(page.charts)
     problems += lint.missing(page.template, lint.PAGE_NEEDLES, lint.PAGE_NEVER_HOLDS)
     console_io.write_out("".join(problem + "\n" for problem in problems))
-    console_io.write_out(VERDICT.format("FAILED" if problems else "PASSED"))
-    return 1 if problems else 0
+    console_io.write_out(VERDICT.format(exit_codes.FAILED_VERDICT if problems else exit_codes.PASSED_VERDICT))
+    return exit_codes.FAILED if problems else exit_codes.SUCCEEDED
 
 
-if __name__ == "__main__":
+if __name__ == python_args.SCRIPT_RUN_NAME:
     sys.exit(main())

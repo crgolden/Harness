@@ -51,17 +51,20 @@ class Process:
 RUNNING_PROCESS = Process(opened=True, access_denied=False, created=None, active=True)
 ENDED_PROCESS = Process(opened=False, access_denied=False, created=None, active=False)
 
-TICKS_PER_SECOND = int(timedelta(seconds=1) / gate_status.ONE_MICROSECOND) * gate_status.TICKS_PER_MICROSECOND
-TICK_DIGITS = len(str(TICKS_PER_SECOND - 1))
-
 
 def running_since(created: int) -> Process:
     return Process(opened=True, access_denied=False, created=created, active=True)
 
 
+def process_start_ticks() -> int:
+    since = timedelta(days=generated.number(), microseconds=generated.number())
+    tick = generated.natural_below(gate_status.TICKS_PER_MICROSECOND)
+    return since // gate_status.ONE_MICROSECOND * gate_status.TICKS_PER_MICROSECOND + tick
+
+
 def round_trip_moment(created: int) -> str:
-    whole = gate_status.FILETIME_EPOCH + timedelta(seconds=created // TICKS_PER_SECOND)
-    return f"{whole:%Y-%m-%dT%H:%M:%S}.{created % TICKS_PER_SECOND:0{TICK_DIGITS}d}" + utc_marks.ZULU
+    whole = gate_status.FILETIME_EPOCH + created // gate_status.TICKS_PER_MICROSECOND * gate_status.ONE_MICROSECOND
+    return f"{whole:%Y-%m-%dT%H:%M:%S.%f}{created % gate_status.TICKS_PER_MICROSECOND}" + utc_marks.ZULU
 
 
 @dataclass

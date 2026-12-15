@@ -6,6 +6,16 @@ from harness.ports import FirstLines, FolderListing, PathChecks
 from harness.shared import claude_temp, env_names, workspace_names
 from harness.shared.adapter_set import Adapters
 
+WORKTREE_DEPTH = 3
+WORKTREES_PART = -3
+SESSION_PART = -2
+WORKSPACE_UNKNOWN = "set {variable} to the workspace folder"
+HEX_RUN = r"[0-9a-f]{{{count}}}"
+NAME_BEFORE = r"(?<![\w.-])"
+NAME_AFTER = r"(?!\w)"
+BEFORE_FILE_NAME = -1
+ONE_PART = 1
+
 WORKSPACE_VARIABLE = "HARNESS_WORKSPACE"
 JSON_SUFFIX = ".json"
 QUESTION_SUFFIX = ".question" + JSON_SUFFIX
@@ -23,7 +33,11 @@ def own_worktree(checkout: str, session_id: str | None) -> bool:
     if not session_id:
         return False
     parts = os.path.normcase(os.path.normpath(checkout)).split(os.sep)
-    return len(parts) >= 3 and parts[-3] == WORKTREES and parts[-2] == os.path.normcase(session_id)
+    return (
+        len(parts) >= WORKTREE_DEPTH
+        and parts[WORKTREES_PART] == WORKTREES
+        and parts[SESSION_PART] == os.path.normcase(session_id)
+    )
 
 
 def worktrees_in(environ: Mapping[str, str]) -> str:
@@ -82,7 +96,7 @@ class WorkspaceUnknown(LookupError): ...
 def workspace_root(environ: Mapping[str, str]) -> str:
     found = environ.get(WORKSPACE_VARIABLE) or environ.get(env_names.CLAUDE_PROJECT_DIR)
     if not found:
-        raise WorkspaceUnknown(f"set {WORKSPACE_VARIABLE} to the workspace folder")
+        raise WorkspaceUnknown(WORKSPACE_UNKNOWN.format(variable=WORKSPACE_VARIABLE))
     return found
 
 
@@ -96,8 +110,8 @@ NAME_SUFFIX_LENGTH = 2
 
 def session_name_pattern(workspace: str) -> re.Pattern[str]:
     prefix = re.escape(session_name_prefix(workspace))
-    suffix = r"[0-9a-f]{" + str(NAME_SUFFIX_LENGTH) + "}"
-    return re.compile(r"(?<![\w.-])" + prefix + re.escape(NAME_JOIN) + suffix + r"(?!\w)", re.IGNORECASE)
+    suffix = HEX_RUN.format(count=NAME_SUFFIX_LENGTH)
+    return re.compile(NAME_BEFORE + prefix + re.escape(NAME_JOIN) + suffix + NAME_AFTER, re.IGNORECASE)
 
 
 def session_name_pattern_in(environ: Mapping[str, str]) -> re.Pattern[str]:
@@ -132,7 +146,7 @@ def docs_folder_in(environ: Mapping[str, str]) -> str | None:
 
 def guide_folder_in(environ: Mapping[str, str]) -> str | None:
     template = environ.get(env_names.HARNESS_REPO_GUIDE)
-    return configured_folder(SLASH.join(relative_parts(template)[:-1])) if template else None
+    return configured_folder(SLASH.join(relative_parts(template)[:BEFORE_FILE_NAME])) if template else None
 
 
 NOT_A_WORKSPACE_DOC = "not a workspace doc: {relative!r}"
@@ -148,7 +162,7 @@ def workspace_doc(
     parts = relative_parts(relative)
     folder = relative_parts(docs_folder) if docs_folder else []
     in_folder = bool(folder) and parts[: len(folder)] == folder
-    top_doc = len(parts) == 1 and parts[0] in WORKSPACE_DOCS
+    top_doc = len(parts) == ONE_PART and next(iter(parts)) in WORKSPACE_DOCS
     if not (in_folder or top_doc) or unsafe(parts):
         raise ValueError(NOT_A_WORKSPACE_DOC.format(relative=relative))
     path = os.path.join(workspace, *parts)

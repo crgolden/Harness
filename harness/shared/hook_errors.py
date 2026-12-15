@@ -45,7 +45,7 @@ def caught_at(error: BaseException, depth: int = HANDLER_DEPTH) -> str:
 
     frames = traceback.extract_tb(error.__traceback__) if error.__traceback__ else []
     if frames:
-        frame = frames[0]
+        frame = next(iter(frames))
     else:
         caller = sys._getframe(depth)
         frame = traceback.FrameSummary(caller.f_code.co_filename, caller.f_lineno, caller.f_code.co_name)

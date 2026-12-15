@@ -8,7 +8,7 @@ from collections import defaultdict
 from collections.abc import Iterator
 
 from harness.ports import ConfigTree
-from harness.shared import exit_codes, plain_words, session_home, text_lines, workspace_names
+from harness.shared import exit_codes, path_parts, plain_words, session_home, text_lines, workspace_names
 
 CSHARP = ".cs"
 TYPESCRIPT = ".ts"
@@ -186,6 +186,19 @@ UNBOUND = (
     "dead. Treat their placeholders as load-bearing documentation:"
 )
 UNBOUND_KEY = "  {key}"
+FIRST_ROW = 0
+KEY_GROUP = 1
+NAME_GROUP = 1
+VALUE_GROUP = 2
+INDENT_GROUP = 1
+ASSIGNED_KEY_GROUP = 2
+INDENT_SPACE = " "
+DEEPER = 1
+ROOT_ARGUMENT = "root"
+STORE_TRUE = "store_true"
+JSON_HELP = "emit JSON"
+KEYS_ONLY_HELP = "emit one key per line"
+MECHANISM_JOIN = ", "
 
 type Hits = dict[str, set[tuple[str, str]]]
 type ConstKeys = dict[str, set[str]]
@@ -201,15 +214,15 @@ def iter_files(root: str, files: ConfigTree) -> Iterator[str]:
         for name in filenames:
             if name.endswith(SKIP_FILE_SUFFIXES):
                 continue
-            if os.path.splitext(name)[1].lower() not in TEXT_EXT:
+            if path_parts.extension(name).lower() not in TEXT_EXT:
                 continue
             yield os.path.join(dirpath, name)
 
 
 def file_lines(path: str, files: ConfigTree) -> list[str]:
     lines = list(files.stream_lines(path, errors=text_lines.REPLACE))
-    if lines and lines[0].startswith(plain_words.BYTE_ORDER_MARK):
-        lines[0] = lines[0][len(plain_words.BYTE_ORDER_MARK) :]
+    if lines and lines[FIRST_ROW].startswith(plain_words.BYTE_ORDER_MARK):
+        lines[FIRST_ROW] = lines[FIRST_ROW].removeprefix(plain_words.BYTE_ORDER_MARK)
     return lines
 
 
@@ -230,7 +243,7 @@ def scan(root: str, files: ConfigTree) -> Hits:
 def scan_file(path: str, rel: str, lines: list[str], hits: Hits, const_keys: ConstKeys) -> None:
     is_workflow = (
         os.sep + workspace_names.GITHUB_FOLDER + os.sep in path
-        or workspace_names.WORKFLOWS_FOLDER in rel.replace("/", os.sep)
+        or workspace_names.WORKFLOWS_FOLDER in rel.replace(session_home.SLASH, os.sep)
     )
     keys_file = bool(KEYS_FILE.search(os.path.basename(path)))
     patterns = [(mechanism, pattern, group) for mechanism, pattern, group in PATTERNS if applies(mechanism, path)]
@@ -242,7 +255,7 @@ def scan_file(path: str, rel: str, lines: list[str], hits: Hits, const_keys: Con
         where = WHERE.format(path=rel, line=n)
         add_pattern_hits(line, patterns, where, hits)
         if is_workflow:
-            env_indent = workflow_env_step(line.rstrip("\n"), env_indent, where, hits)
+            env_indent = workflow_env_step(line.rstrip(text_lines.LINE_END), env_indent, where, hits)
         add_const_keys(line, keys_file, where, const_keys)
         if script:
             in_keys_object = keys_object_step(line, in_keys_object, where, const_keys)
@@ -260,8 +273,8 @@ def add_pattern_hits(line: str, patterns: list[tuple[str, re.Pattern[str], int]]
 
 def add_const_keys(line: str, keys_file: bool, where: str, const_keys: ConstKeys) -> None:
     for m in CONST_KEY.finditer(line):
-        if keys_file or KEYISH_IDENT.search(m.group(1)):
-            const_keys[m.group(2)].add(where)
+        if keys_file or KEYISH_IDENT.search(m.group(NAME_GROUP)):
+            const_keys[m.group(VALUE_GROUP)].add(where)
 
 
 def keys_object_step(line: str, inside: bool, where: str, const_keys: ConstKeys) -> bool:
@@ -269,20 +282,21 @@ def keys_object_step(line: str, inside: bool, where: str, const_keys: ConstKeys)
     if not inside and not opened:
         return False
     body = line[opened.end() :] if opened else line
-    for m in KEYS_OBJECT_ENTRY.finditer(body.split(OBJECT_CLOSE, 1)[0]):
-        const_keys[m.group(1)].add(where)
+    entries, _, _ = body.partition(OBJECT_CLOSE)
+    for m in KEYS_OBJECT_ENTRY.finditer(entries):
+        const_keys[m.group(KEY_GROUP)].add(where)
     return OBJECT_CLOSE not in body
 
 
 def add_python_setting_keys(line: str, where: str, const_keys: ConstKeys) -> None:
     names = PY_ENV_NAMES.match(line)
     if names:
-        for m in QUOTED.finditer(names.group(1)):
-            const_keys[m.group(1)].add(where)
+        for m in QUOTED.finditer(names.group(KEY_GROUP)):
+            const_keys[m.group(KEY_GROUP)].add(where)
         return
     constant = PY_CONST_KEY.match(line)
     if constant:
-        const_keys[constant.group(1)].add(where)
+        const_keys[constant.group(KEY_GROUP)].add(where)
 
 
 def applies(mechanism: str, path: str) -> bool:
@@ -298,15 +312,15 @@ def applies(mechanism: str, path: str) -> bool:
 def workflow_env_step(stripped_line: str, env_indent: int | None, where: str, hits: Hits) -> int | None:
     block = WORKFLOW_ENV_BLOCK.match(stripped_line)
     if block:
-        return len(block.group(1))
+        return len(block.group(INDENT_GROUP))
     if env_indent is None:
         return None
     assign = WORKFLOW_ENV_ASSIGN.match(stripped_line)
-    if assign and len(assign.group(1)) > env_indent:
-        if not is_noise(assign.group(2)):
-            hits[assign.group(2)].add((WORKFLOW_ENV_INJECTED, where))
+    if assign and len(assign.group(INDENT_GROUP)) > env_indent:
+        if not is_noise(assign.group(ASSIGNED_KEY_GROUP)):
+            hits[assign.group(ASSIGNED_KEY_GROUP)].add((WORKFLOW_ENV_INJECTED, where))
         return env_indent
-    if stripped_line.strip() and not stripped_line.startswith(" " * (env_indent + 1)):
+    if stripped_line.strip() and not stripped_line.startswith(INDENT_SPACE * (env_indent + DEEPER)):
         return None
     return env_indent
 
@@ -321,7 +335,7 @@ def add_const_indirection(hits: Hits, const_keys: ConstKeys) -> None:
 
 def report(hits: Hits, as_json: bool, keys_only: bool) -> str:
     if keys_only:
-        return "\n".join(sorted(hits))
+        return text_lines.LINE_END.join(sorted(hits))
     if as_json:
         payload = {
             key: {
@@ -334,7 +348,7 @@ def report(hits: Hits, as_json: bool, keys_only: bool) -> str:
     lines, unbound = [], []
     for key in sorted(hits):
         mechanisms = sorted({mechanism for mechanism, _ in hits[key]})
-        lines += [key, MECHANISMS_LINE.format(mechanisms=", ".join(mechanisms))]
+        lines += [key, MECHANISMS_LINE.format(mechanisms=MECHANISM_JOIN.join(mechanisms))]
         lines += [LOCATION_LINE.format(mechanism=mechanism, where=where) for mechanism, where in sorted(hits[key])]
         if DOTNET_CONFIG not in mechanisms:
             unbound.append(key)
@@ -344,9 +358,9 @@ def report(hits: Hits, as_json: bool, keys_only: bool) -> str:
 
 def parser() -> argparse.ArgumentParser:
     found = argparse.ArgumentParser()
-    found.add_argument("root")
-    found.add_argument(JSON_FLAG, action="store_true", help="emit JSON")
-    found.add_argument(KEYS_ONLY_FLAG, action="store_true", help="emit one key per line")
+    found.add_argument(ROOT_ARGUMENT)
+    found.add_argument(JSON_FLAG, action=STORE_TRUE, help=JSON_HELP)
+    found.add_argument(KEYS_ONLY_FLAG, action=STORE_TRUE, help=KEYS_ONLY_HELP)
     return found
 
 

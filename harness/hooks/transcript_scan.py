@@ -8,18 +8,22 @@ from collections.abc import Iterable
 from typing import Any, Protocol
 
 from harness import ports
-from harness.hooks import transcript_index
+from harness.hooks import checkpoints, transcript_index
 from harness.ports import ErrorRecorder
 from harness.shared import (
-    atomic_write,
     claude_code_protocol,
     json_fields,
     plain_words,
-    session_home,
     text_lines,
     workspace_names,
 )
 from harness.shared.adapter_set import Adapters
+
+DOTNET_GROUP = "dotnet"
+BEFORE_GROUP = "before"
+AFTER_GROUP = "after"
+OUTPUT_FILE_GROUP = 1
+RECORD_BREAK = b"\n"
 
 SCAN_HEAD_BYTES = 4096
 DIGEST_WIDTH = 16
@@ -67,7 +71,7 @@ RULE_SEPARATOR = ","
 
 
 def words(*parts: str) -> str:
-    return r"\s+".join(re.escape(part) for part in parts)
+    return plain_words.WHITESPACE_RUN.join(re.escape(part) for part in parts)
 
 
 DOTNET_PATH = r'"[^"]+"|[^\s"-][^\s"]*'
@@ -176,7 +180,7 @@ LINE_NEEDLES = (
 )
 
 
-class ScanFiles(ports.ReplacedFiles, ports.GrowingFiles, Protocol):
+class ScanFiles(ports.ReplacedFiles, ports.GrowingFiles, checkpoints.CheckpointFiles, Protocol):
     def read_byte_range(self, path: str, begin: int, end: int) -> bytes: ...
 
 
@@ -198,7 +202,7 @@ def own_digest() -> str:
         RE_HOOK_REFUSAL,
         RE_ABSOLUTE_ARGUMENT,
     ):
-        digest.update(pattern.pattern.encode("utf-8"))
+        digest.update(pattern.pattern.encode(text_lines.UTF8))
     for function in SCAN_CODE:
         for part in transcript_index.code_parts(function.__code__):
             digest.update(part)
@@ -213,8 +217,8 @@ def plain_build_target(command: str | None) -> str | None:
     match = RE_PLAIN_BUILD.match(command) if isinstance(command, str) else None
     if match is None:
         return None
-    path = match.group("dotnet") or match.group("before") or match.group("after")
-    return os.path.abspath(path.strip('"')) if path else None
+    path = match.group(DOTNET_GROUP) or match.group(BEFORE_GROUP) or match.group(AFTER_GROUP)
+    return os.path.abspath(path.strip(plain_words.DOUBLE_QUOTE)) if path else None
 
 
 def is_editing_command(command: str) -> bool:
@@ -256,7 +260,7 @@ def hook_refused(block: dict[str, Any]) -> bool:
 def output_file(block: dict[str, Any]) -> str | None:
     text = result_text(block)
     found = RE_OUTPUT_FILE.search(text) if text is not None else None
-    return found.group(1) if found else None
+    return found.group(OUTPUT_FILE_GROUP) if found else None
 
 
 def empty_scan(producer: str | None = None, head: str | None = None) -> dict[str, Any]:
@@ -397,45 +401,51 @@ def result_task(block: dict[str, Any], tool_use_result: object) -> tuple[Any, st
 
 
 def scan_cache_file(cache_root: str, path: str) -> str:
-    digest = hashlib.sha256(os.path.normcase(os.path.abspath(path)).encode("utf-8")).hexdigest()
-    return os.path.join(cache_root, digest + session_home.JSON_SUFFIX)
+    digest = hashlib.sha256(os.path.normcase(os.path.abspath(path)).encode(text_lines.UTF8)).hexdigest()
+    return checkpoints.key_file(cache_root, digest)
 
 
-def load_scan(cache_root: str, path: str, *, scans: Scans) -> dict[str, Any] | None:
-    try:
-        scan = json.loads(scans.files.read_text(scan_cache_file(cache_root, path)))
-    except FileNotFoundError:
-        return None
-    except (OSError, ValueError) as error:
-        scans.record(error)
-        return None
-    return scan if isinstance(scan, dict) and scan.get(PRODUCER) == scans.producer else None
+def load_scan(cache_root: str, path: str, head: str, size: int, *, scans: Scans) -> dict[str, Any] | None:
+    def accept(text: str) -> dict[str, Any] | None:
+        try:
+            scan = json.loads(text)
+        except ValueError as error:
+            scans.record(error)
+            return None
+        if (
+            not isinstance(scan, dict)
+            or scan.get(PRODUCER) != scans.producer
+            or scan.get(HEAD) != head
+            or not isinstance(scan.get(OFFSET), int)
+            or scan[OFFSET] > size
+        ):
+            return None
+        return scan
+
+    base = scan_cache_file(cache_root, path)
+    return checkpoints.newest(base, scans.files, scans.files.read_text, accept, scans.record)
 
 
 def save_scan(cache_root: str, path: str, scan: dict[str, Any], *, scans: Scans) -> None:
-    try:
-        atomic_write.write(
-            scan_cache_file(cache_root, path), json.dumps(scan, separators=(",", ":")).encode("utf-8"), scans.files
-        )
-    except OSError as error:
-        scans.record(error)
+    data = json.dumps(scan, separators=json_fields.COMPACT_SEPARATORS).encode(text_lines.UTF8)
+    checkpoints.put(scan_cache_file(cache_root, path), scan[OFFSET], data, scans.files, scans.record)
 
 
 def read_scan(path: str, cache_root: str, *, scans: Scans, fresh: bool = False) -> tuple[dict[str, Any], bool]:
     try:
         head = hashlib.sha256(scans.files.read_byte_range(path, text_lines.FILE_START, SCAN_HEAD_BYTES)).hexdigest()
         size = scans.files.size(path)
-        scan = None if fresh else load_scan(cache_root, path, scans=scans)
-        if not scan or scan.get(HEAD) != head or scan.get(OFFSET, text_lines.FILE_START) > size:
+        scan = None if fresh else load_scan(cache_root, path, head, size, scans=scans)
+        if not scan:
             scan = empty_scan(scans.producer, head)
         data = scans.files.read_bytes_from(path, scan[OFFSET])
     except OSError as error:
         scans.record(error)
         return empty_scan(scans.producer), False
-    end = data.rfind(b"\n") + 1
-    for raw in data[:end].split(b"\n") if end else []:
+    end = data.rfind(RECORD_BREAK) + len(RECORD_BREAK)
+    for raw in data[:end].split(RECORD_BREAK) if end else []:
         if raw:
-            absorb(scan, raw.decode("utf-8", errors="replace"), scans.record)
+            absorb(scan, raw.decode(text_lines.UTF8, errors=text_lines.REPLACE), scans.record)
     scan[OFFSET] += end
     return scan, bool(end)
 

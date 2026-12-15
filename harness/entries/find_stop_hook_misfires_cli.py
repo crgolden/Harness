@@ -4,7 +4,7 @@ import sys
 from harness.adapters import console_io, file_io, module_io
 from harness.entries import live_adapters, live_paths
 from harness.hooks import find_stop_hook_misfires as finder
-from harness.shared import claude_temp, env_names, exit_codes, session_home, text_lines
+from harness.shared import claude_temp, env_names, exit_codes, python_args, session_home, text_lines
 
 
 def main(arguments: list[str]) -> int:
@@ -32,5 +32,5 @@ def main(arguments: list[str]) -> int:
     return exit_codes.SUCCEEDED
 
 
-if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+if __name__ == python_args.SCRIPT_RUN_NAME:
+    sys.exit(main(sys.argv[python_args.ARGUMENTS_START :]))

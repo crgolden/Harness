@@ -4,7 +4,15 @@ import re
 from collections.abc import Callable, Iterator, Mapping
 from typing import Any, Protocol
 
-from harness.shared import claude_code_protocol, claude_temp, json_fields, messages, session_home, text_lines
+from harness.shared import (
+    claude_code_protocol,
+    claude_temp,
+    json_fields,
+    messages,
+    plain_words,
+    session_home,
+    text_lines,
+)
 
 OLD_STR = "old_str"
 SUMMARY = "summary"
@@ -74,7 +82,7 @@ def registry_entries(directory: str, files: RegistryFiles) -> Iterator[dict[str,
 
 def described(entry: Mapping[str, Any]) -> messages.Text:
     domain = json_fields.text(entry, claude_code_protocol.PID_DOMAIN)
-    machine = (domain.split(PID_DOMAIN_SEPARATOR)[-1] if domain else None) or UNKNOWN_MACHINE
+    machine = (plain_words.after_last(domain, PID_DOMAIN_SEPARATOR) if domain else None) or UNKNOWN_MACHINE
     session = entry[claude_code_protocol.REGISTRY_SESSION_ID]
     socket = json_fields.text(entry, claude_code_protocol.REGISTRY_SOCKET)
     if socket:
@@ -133,7 +141,7 @@ def evaluate(
     text = inspected_text(tool_name, tool_input)
     if text is None:
         return DEFER, None
-    names = sorted({match.group(0).lower() for match in session_name().finditer(text)})
+    names = sorted({match.group().lower() for match in session_name().finditer(text)})
     if not names:
         return DEFER, None
     registry = registry_names(registry_directory, files=files)

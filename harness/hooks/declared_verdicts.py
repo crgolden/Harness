@@ -15,6 +15,7 @@ RECORDED_STATUSES = frozenset(
     {ADDRESSED, parking_lot_fields.ANSWERED, SUPERSEDED, NO_ACTION, OUTSTANDING, NEEDS_OPERATOR, STALE_EVIDENCE}
 )
 DECLARED_ITEM_WORDS = 4
+LAST_WINDOW_START = 1
 ITEM_WORD_PUNCTUATION = "\"'`.,;:!?()[]{}<>"
 ITEM_STOPWORDS = frozenset(
     {
@@ -82,7 +83,7 @@ def names_declared_item(evidence: str | None, items: Iterable[str]) -> bool:
     for item in items:
         tokens = item_words(item)
         size = min(DECLARED_ITEM_WORDS, len(tokens))
-        for i in range(len(tokens) - size + 1 if size else 0):
+        for i in range(len(tokens) - size + LAST_WINDOW_START):
             window = tokens[i : i + size]
             if any(word not in ITEM_STOPWORDS for word in window) and " {} ".format(" ".join(window)) in spoken:
                 return True

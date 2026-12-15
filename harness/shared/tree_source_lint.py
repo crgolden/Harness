@@ -3,7 +3,23 @@ import re
 from collections.abc import Iterator
 
 from harness import ports
-from harness.shared import claude_temp, env_names, plain_words, pytest_args, session_home, text_lines, workspace_names
+from harness.shared import (
+    claude_temp,
+    env_names,
+    markdown_read_lint,
+    plain_words,
+    pytest_args,
+    session_home,
+    text_lines,
+    workspace_names,
+)
+
+BALANCED = 0
+DEEPER = 1
+SHALLOWER = -1
+NO_STEP = 0
+INCLUSIVE_END = 1
+MATCH_LAST_CHARACTER = 1
 
 COMMENT_MARK = "#"
 SKIPPED_FOLDERS = frozenset(
@@ -103,11 +119,11 @@ def temp_reads(relative: str, lines: list[str]) -> list[str]:
 
 
 def call_text(text: str, start: int) -> str:
-    depth = 0
+    depth = BALANCED
     for index in range(start, min(len(text), start + CALL_REACH)):
-        depth += {OPEN_PAREN: 1, CLOSE_PAREN: -1}.get(text[index], 0)
-        if depth == 0 and text[index] == CLOSE_PAREN:
-            return text[start : index + 1]
+        depth += {OPEN_PAREN: DEEPER, CLOSE_PAREN: SHALLOWER}.get(text[index], NO_STEP)
+        if depth == BALANCED and text[index] == CLOSE_PAREN:
+            return text[start : index + INCLUSIVE_END]
     return text[start : start + CALL_REACH]
 
 
@@ -115,14 +131,15 @@ def bare_creators(relative: str, lines: list[str]) -> list[str]:
     if same(relative, RESOLVER, THIS_LINT):
         return []
     text = "\n".join(lines)
-    offsets = [0]
+    offsets = [text_lines.FILE_START]
     for line in lines:
-        offsets.append(offsets[-1] + len(line) + 1)
+        offsets.append(next(reversed(offsets)) + len(line) + len(text_lines.LINE_END))
     return [
         BARE_CREATOR.format(path=relative, line=number)
         for number, line in code_lines(lines)
         for match in RE_PY_CREATOR.finditer(line)
-        if SCOPED_ARGUMENT not in call_text(text, offsets[number - 1] + match.end() - 1)
+        if SCOPED_ARGUMENT
+        not in call_text(text, offsets[number - text_lines.FIRST_LINE] + match.end() - MATCH_LAST_CHARACTER)
     ]
 
 
@@ -134,10 +151,18 @@ def workspace_literals(relative: str, lines: list[str]) -> list[str]:
     ]
 
 
+def root_file(root: str, name: str, files: ports.TreeLines) -> str | None:
+    _, _, names = next(files.walk(root), (root, [], []))
+    return "".join(files.stream_lines(os.path.join(root, name))) if name in names else None
+
+
 def problems(root: str, files: ports.TreeLines) -> list[str]:
     found: list[str] = []
-    resolver_seen = False
+    texts: dict[str, str] = {}
     for relative, lines in python_sources(root, files):
-        resolver_seen = resolver_seen or same(relative, RESOLVER)
+        texts[relative] = "".join(lines)
         found += temp_reads(relative, lines) + bare_creators(relative, lines) + workspace_literals(relative, lines)
-    return found if resolver_seen else [NO_SOURCE.format(resolver=RESOLVER, root=root)]
+    if not any(same(relative, RESOLVER) for relative in texts):
+        return [NO_SOURCE.format(resolver=RESOLVER, root=root)]
+    manifest = root_file(root, markdown_read_lint.GATE_MANIFEST, files)
+    return found + markdown_read_lint.markdown_reads(texts, manifest) + markdown_read_lint.control_problems()

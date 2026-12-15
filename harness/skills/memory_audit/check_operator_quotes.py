@@ -8,6 +8,15 @@ from typing import Any, Protocol
 from harness.shared import claude_code_protocol, exit_codes, plain_words, text_lines, utc_marks, workspace_names
 from harness.shared.plain_words import normalised_words
 
+KEY_GROUP = "key"
+VALUE_GROUP = "value"
+LINE_START = 0
+NOT_FOUND = -1
+QUOTE_MARK_WIDTH = 1
+SENTENCE_END_WIDTH = 1
+MEMORY_HELP = "the memory folder whose quotes to check"
+PROJECTS_HELP = "the folder whose transcripts hold the operator's words"
+
 MEMORY_ARGUMENT = "memory_dir"
 PROJECTS_ARGUMENT = "projects_dir"
 TYPE = "type"
@@ -53,7 +62,7 @@ type OperatorTexts = Callable[[str], list[str]]
 class QuoteFiles(Protocol):
     def walk(self, root: str) -> Iterator[tuple[str, list[str], list[str]]]: ...
 
-    def stream_lines(self, path: str, errors: str = "strict") -> Iterator[str]: ...
+    def stream_lines(self, path: str, errors: str = text_lines.STRICT) -> Iterator[str]: ...
 
     def list_dir(self, path: str) -> list[str]: ...
 
@@ -63,16 +72,18 @@ class QuoteFiles(Protocol):
 def readable(line: str) -> str:
     scalar = YAML_QUOTED.match(line)
     return (
-        scalar.group("key") + scalar.group("value").replace(ESCAPED_QUOTE, plain_words.DOUBLE_QUOTE) if scalar else line
+        scalar.group(KEY_GROUP) + scalar.group(VALUE_GROUP).replace(ESCAPED_QUOTE, plain_words.DOUBLE_QUOTE)
+        if scalar
+        else line
     )
 
 
 def dated_parenthetical(line: str, opening: int, closing: int) -> bool:
-    start = line.rfind(OPEN_PARENTHESIS, 0, opening)
-    if start < 0 or line.rfind(CLOSE_PARENTHESIS, start, opening) >= 0:
+    start = line.rfind(OPEN_PARENTHESIS, LINE_START, opening)
+    if start == NOT_FOUND or line.rfind(CLOSE_PARENTHESIS, start, opening) != NOT_FOUND:
         return False
     end = line.find(CLOSE_PARENTHESIS, closing)
-    return end >= 0 and bool(DATE_ANYWHERE.search(line[closing:end]))
+    return end != NOT_FOUND and bool(DATE_ANYWHERE.search(line[closing:end]))
 
 
 def attributed_quotes(text: str) -> list[tuple[int, str]]:
@@ -80,12 +91,15 @@ def attributed_quotes(text: str) -> list[tuple[int, str]]:
     for number, raw in enumerate(text.splitlines(), text_lines.FIRST_LINE):
         line = readable(raw)
         marks = [match.start() for match in QUOTE_MARK.finditer(line)]
-        for opening, closing in zip(marks[0::2], marks[1::2], strict=False):
-            quote = line[opening + 1 : closing]
+        paired = iter(marks)
+        for opening, closing in zip(paired, paired, strict=False):
+            quote = line[opening + QUOTE_MARK_WIDTH : closing]
             if len(quote) < MIN_QUOTE_LENGTH:
                 continue
-            after = line[closing + 1 : closing + 1 + ATTRIBUTION_WINDOW]
-            sentence = line[max(0, line.rfind(SENTENCE_END, 0, opening) + 1) : opening]
+            after = line[closing + QUOTE_MARK_WIDTH : closing + QUOTE_MARK_WIDTH + ATTRIBUTION_WINDOW]
+            sentence = line[
+                max(LINE_START, line.rfind(SENTENCE_END, LINE_START, opening) + SENTENCE_END_WIDTH) : opening
+            ]
             if DATED.match(after.lstrip()) or dated_parenthetical(line, opening, closing) or OPERATOR.search(sentence):
                 found.append((number, quote))
     return found
@@ -142,7 +156,7 @@ def block_operator_text(block: dict[str, Any], record: dict[str, Any]) -> str | 
             and text.startswith(REJECTION_LEADS)
             and claude_code_protocol.REJECTION_SAID in text
         ):
-            return text.split(claude_code_protocol.REJECTION_SAID, 1)[1].split(REJECTION_TRAILER, 1)[0]
+            return plain_words.before(plain_words.after(text, claude_code_protocol.REJECTION_SAID), REJECTION_TRAILER)
         if not block.get(claude_code_protocol.IS_ERROR) and text.startswith(ANSWER_LEADS):
             return text
         return None
@@ -187,6 +201,6 @@ def run(memory_dir: str, projects_dir: str, files: QuoteFiles, operator_texts: O
 
 def parser() -> argparse.ArgumentParser:
     command = argparse.ArgumentParser()
-    command.add_argument(MEMORY_ARGUMENT, help="the memory folder whose quotes to check")
-    command.add_argument(PROJECTS_ARGUMENT, help="the folder whose transcripts hold the operator's words")
+    command.add_argument(MEMORY_ARGUMENT, help=MEMORY_HELP)
+    command.add_argument(PROJECTS_ARGUMENT, help=PROJECTS_HELP)
     return command

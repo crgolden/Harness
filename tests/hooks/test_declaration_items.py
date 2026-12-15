@@ -146,7 +146,7 @@ def test_control_a_rewording_naming_no_gate_keeps_the_new_text() -> None:
 
 
 def test_control_the_gate_word_run_into_another_word_is_added() -> None:
-    text = generated.word() + picks.first(declaration.GATE_WORD_FORMS)
+    text = generated.lowercase_token() + picks.first(declaration.GATE_WORD_FORMS)
     doc = declaration.empty()
     item_id = declaration.add(doc, generated.repo_name(), text, None, baseline=True)
     assert doc[declaration_fields.ITEMS][item_id][declaration_fields.TEXT] == text

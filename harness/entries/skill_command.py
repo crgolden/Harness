@@ -4,14 +4,18 @@ import sys
 from collections.abc import Sequence
 
 from harness.adapters import console_io, file_io, process_io
-from harness.shared import skill_commands, text_lines
+from harness.shared import python_args, skill_commands, text_lines
+
+SKILL_ARGUMENT = "skill"
+ACTION_ARGUMENT = "action"
+REST_ARGUMENT = "arguments"
 
 
 def parser() -> argparse.ArgumentParser:
     found = argparse.ArgumentParser()
-    found.add_argument("skill")
-    found.add_argument("action")
-    found.add_argument("arguments", nargs=argparse.REMAINDER)
+    found.add_argument(SKILL_ARGUMENT)
+    found.add_argument(ACTION_ARGUMENT)
+    found.add_argument(REST_ARGUMENT, nargs=argparse.REMAINDER)
     return found
 
 
@@ -24,5 +28,5 @@ def main(argv: Sequence[str]) -> int:
     return process_io.run_attached(resolved.command, cwd=resolved.workspace)
 
 
-if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+if __name__ == python_args.SCRIPT_RUN_NAME:
+    sys.exit(main(sys.argv[python_args.ARGUMENTS_START :]))

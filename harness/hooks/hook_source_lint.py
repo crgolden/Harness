@@ -16,7 +16,7 @@ from harness.hooks import (
     triage_check,
 )
 from harness.ports import ListedTextFiles, SourceFiles
-from harness.shared import adapter_set, harness_root, hook_errors, messages, text_lines, workspace_names
+from harness.shared import adapter_set, harness_root, hook_errors, messages, plain_words, text_lines, workspace_names
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -28,6 +28,38 @@ UNREACHED_EXIT_RULE = "the in-process exit rule reached no module past " + DISPA
 IN_PROCESS_EXIT = "a module the hook dispatcher reaches ends the hook's process outside its main: {}"
 GATE_INDEPENDENT = ("parked_questions.py", "session_obligations.py", "work_product_checks.py")
 TRANSCRIPT_RECORDS = "transcript_records"
+ONE_BINDING = 1
+ATTRIBUTE_FIELD = "attr"
+NAME_FIELD = "id"
+SIMPLE_NAMESPACE = "SimpleNamespace"
+DICT_BUILDER = "dict"
+NEEDLES_ARGUMENT = 1
+PATH_ARGUMENT = 0
+DISPATCHER_AND_A_HOOK = 2
+NEXT_STATEMENT = 1
+MESSAGE_ARGUMENTS = 2
+IMPORTS_THE_GATE = "{name} imports {module}, so loading it loads the gate"
+BOUND_TWICE = "stop_check.py binds {name} twice at module level"
+UNASSIGNED_ROW = "the refusal row {name} names a value no decide phase assigns"
+NO_NEEDLE_CALL = "no transcript_records call was found, so the needle rule judged nothing"
+NOT_BYTES_NEEDLE = "a transcript_records needle is not bytes: {needle!r}"
+IMPORT_CONTROL = "control: the import rule no longer sees a planted import of the gate"
+REBINDING_CONTROL = "control: the rebinding rule no longer sees a planted second binding"
+UNASSIGNED_CONTROL = "control: the refusal-row rule names a value nothing assigns as assigned"
+KEYED_CONTROL = "control: the refusal-row rule no longer reads a key spelled through its module constant"
+LOOSE_CONTROL = "control: the refusal-row rule reads a constant no key uses as assigned"
+NEEDLE_CONTROL = "control: the needle rule no longer follows a str needle passed through a parameter"
+PLANTED_REBINDING = "A = 1\nA = 2\n"
+PLANTED_REBOUND = "A"
+PLANTED_UNASSIGNED = "never_assigned_name"
+PLANTED_KEYED = "keyed_name"
+PLANTED_LOOSE = "loose_name"
+PLANTED_KEYED_SOURCE = 'KEY = "keyed_name"\nUNUSED = "loose_name"\nfacts = {KEY: 1}\n'
+PLANTED_NEEDLE = "-Only"
+PLANTED_NEEDLE_READER = (
+    "def reader(path, needles):\n    return transcript_records(path, needles)\n\nreader(transcript, ('-Only',))\n"
+)
+PLANTED_STOP_GATE = "values = dict(fired=True)\nholder.seen = 1\n"
 
 TRANSCRIPT = "transcript"
 TRANSCRIPT_LAYERS = ("transcript_fold.py", "transcript_view.py", "transcript_index.py")
@@ -59,6 +91,10 @@ OFFSET_LATCHES = frozenset(
     }
 )
 NEEDLE_GROUPS = list(inspect.signature(transcript_fold.fold_lines).parameters)[-1]
+FOLD_NEEDLES = "needles"
+FOLD_NEEDLES_INDEX = list(inspect.signature(transcript_fold.fold).parameters).index(FOLD_NEEDLES)
+PLANTED_EMPTY_FOLD = f"transcript_fold.{transcript_fold.fold.__name__}(path, kind, (), list, step, digest)\n"
+EMPTY_FOLD_CONTROL = "control: the needleless-fold rule no longer sees a planted fold handed an empty needle tuple"
 LATCH_CACHES = {"session_start": (1, "cache_path")}
 READER = "{module}:{function}"
 AT = "{module}:{line}"
@@ -214,17 +250,21 @@ def module_level_names(tree: ast.Module) -> list[str]:
 
 def bound_twice(tree: ast.Module) -> list[str]:
     names = module_level_names(tree)
-    return sorted({name for name in names if names.count(name) > 1})
+    return sorted({name for name in names if names.count(name) > ONE_BINDING})
+
+
+def single_target(statement: ast.Assign) -> str | None:
+    only, *more = statement.targets
+    return only.id if not more and isinstance(only, ast.Name) else None
 
 
 def string_constants(tree: ast.AST) -> dict[str, str]:
     body = tree.body if isinstance(tree, ast.Module) else []
     return {
-        node.targets[0].id: node.value.value
+        name: node.value.value
         for node in body
         if isinstance(node, ast.Assign)
-        and len(node.targets) == 1
-        and isinstance(node.targets[0], ast.Name)
+        and (name := single_target(node)) is not None
         and isinstance(node.value, ast.Constant)
         and isinstance(node.value.value, str)
     }
@@ -236,7 +276,10 @@ def phase_assigned_names(tree: ast.AST) -> set[str | None]:
         keyword.arg
         for node in ast.walk(tree)
         if isinstance(node, ast.Call)
-        and (getattr(node.func, "attr", None) == "SimpleNamespace" or getattr(node.func, "id", None) == "dict")
+        and (
+            getattr(node.func, ATTRIBUTE_FIELD, None) == SIMPLE_NAMESPACE
+            or getattr(node.func, NAME_FIELD, None) == DICT_BUILDER
+        )
         for keyword in node.keywords
     }
     attributes = {
@@ -325,22 +368,22 @@ def transcript_record_needles(calls: Calls) -> list[object]:
     return [
         value
         for function, call in calls
-        if called_name(call) == TRANSCRIPT_RECORDS and len(call.args) > 1
-        for value in needle_values(call.args[1], function, calls)
+        if called_name(call) == TRANSCRIPT_RECORDS and len(call.args) > NEEDLES_ARGUMENT
+        for value in needle_values(call.args[NEEDLES_ARGUMENT], function, calls)
     ]
 
 
 def hook_calls(files: ListedTextFiles) -> Calls:
     calls: Calls = []
     for name in sorted(files.list_dir(HERE)):
-        if name.endswith(".py"):
+        if name.endswith(workspace_names.PYTHON_SUFFIX):
             calls += module_calls(parse(files, os.path.join(HERE, name)))
     return calls
 
 
 def names_a_transcript(argument: ast.expr) -> bool:
     if isinstance(argument, ast.Call) and called_name(argument) in PATH_WRAPPERS and argument.args:
-        return names_a_transcript(argument.args[0])
+        return names_a_transcript(argument.args[PATH_ARGUMENT])
     return isinstance(argument, (ast.Name, ast.Attribute)) and TRANSCRIPT in ast.unparse(argument).lower()
 
 
@@ -350,7 +393,7 @@ def raw_read(node: ast.Call) -> bool:
         return True
     if name == SEEK:
         return GETSIZE in ast.unparse(node)
-    return name in FILE_READS and bool(node.args) and names_a_transcript(node.args[0])
+    return name in FILE_READS and bool(node.args) and names_a_transcript(node.args[PATH_ARGUMENT])
 
 
 def raw_readers(tree: ast.AST, module: str) -> set[str]:
@@ -378,13 +421,24 @@ def line_fold_call(node: ast.Call) -> bool:
     )
 
 
+def empty_needle_fold(node: ast.Call) -> bool:
+    if called_name(node) != transcript_fold.fold.__name__:
+        return False
+    handed = [keyword.value for keyword in node.keywords if keyword.arg == FOLD_NEEDLES]
+    if len(node.args) > FOLD_NEEDLES_INDEX:
+        handed.append(node.args[FOLD_NEEDLES_INDEX])
+    return any(isinstance(value, (ast.Tuple, ast.List)) and not value.elts for value in handed)
+
+
 def needleless_folds(tree: ast.AST, module: str) -> set[str]:
     return {
         AT.format(module=module, line=node.lineno)
         for node in ast.walk(tree)
         if isinstance(node, ast.Call)
-        and line_fold_call(node)
-        and not any(keyword.arg == NEEDLE_GROUPS for keyword in node.keywords)
+        and (
+            (line_fold_call(node) and not any(keyword.arg == NEEDLE_GROUPS for keyword in node.keywords))
+            or empty_needle_fold(node)
+        )
     }
 
 
@@ -421,7 +475,7 @@ def transcript_read_problems(sources: list[tuple[str, ast.Module]]) -> list[str]
 
 def exit_problems(files: SourceFiles, root: str) -> list[str]:
     reached = hook_exit_reach.reached_modules(DISPATCHER_MODULE, root, files)
-    if len(reached) < 2:
+    if len(reached) < DISPATCHER_AND_A_HOOK:
         return [UNREACHED_EXIT_RULE]
     return [IN_PROCESS_EXIT.format(found) for found in hook_exit_reach.in_process_exits(reached, root, files)]
 
@@ -482,7 +536,7 @@ def top_level_imports(tree: ast.Module) -> set[str]:
 
 def can_fail(module: str) -> bool:
     adapter = module == ADAPTER_PACKAGE or module.startswith(ADAPTER_PACKAGE + DOT)
-    return module.split(DOT, 1)[0] not in sys.stdlib_module_names and not adapter
+    return plain_words.before(module, DOT) not in sys.stdlib_module_names and not adapter
 
 
 def builder_imports(function: ast.FunctionDef) -> set[str]:
@@ -529,7 +583,7 @@ def unscoped_bundles(tree: ast.Module, module: str) -> list[str]:
             continue
         for index, statement in enumerate(function.body):
             built = builder_called(statement.value) if isinstance(statement, ast.Assign) else None
-            if built in importing and any(broad_try(later) for later in function.body[index + 1 :]):
+            if built in importing and any(broad_try(later) for later in function.body[index + NEXT_STATEMENT :]):
                 found.append(UNSCOPED_BUNDLE.format(at=AT.format(module=module, line=statement.lineno), builder=built))
     return found
 
@@ -548,11 +602,10 @@ def expression_name(function: ast.expr) -> str | None:
 
 def registered_messages(tree: ast.Module) -> list[tuple[str, ast.Assign]]:
     return [
-        (statement.targets[0].id, statement)
+        (name, statement)
         for statement in tree.body
         if isinstance(statement, ast.Assign)
-        and len(statement.targets) == 1
-        and isinstance(statement.targets[0], ast.Name)
+        and (name := single_target(statement)) is not None
         and isinstance(statement.value, ast.Call)
         and expression_name(statement.value.func) in MESSAGE_KINDS
     ]
@@ -568,11 +621,10 @@ def read_back_in(text: str) -> list[str]:
 
 def prose_constants(tree: ast.Module) -> set[str]:
     return {
-        statement.targets[0].id
+        name
         for statement in tree.body
         if isinstance(statement, ast.Assign)
-        and len(statement.targets) == 1
-        and isinstance(statement.targets[0], ast.Name)
+        and (name := single_target(statement)) is not None
         and isinstance(statement.value, ast.Constant)
         and isinstance(statement.value.value, str)
         and any(character.isalpha() for character in statement.value.value)
@@ -587,7 +639,7 @@ def messages_spellings(tree: ast.Module) -> tuple[set[str], set[str]]:
     functions = {
         alias.asname or alias.name
         for node in imports
-        if node.module is not None and node.module.rsplit(".", 1)[-1] == MESSAGES_MODULE
+        if node.module is not None and plain_words.after_last(node.module, DOT) == MESSAGES_MODULE
         for alias in node.names
         if alias.name == messages.text.__name__
     }
@@ -633,11 +685,14 @@ def unregistered_slots(sources: list[tuple[str, ast.Module]], registered: dict[s
         name = module.removesuffix(workspace_names.PYTHON_SUFFIX)
         aliases = module_aliases(tree)
         for call in text_calls(tree):
-            values = [*call.args[1:], *(keyword.value for keyword in call.keywords)]
-            for value in values:
+            _, *slots = call.args
+            for value in [*slots, *(keyword.value for keyword in call.keywords)]:
                 owned = slot_owner(value, name, aliases, prose)
-                if owned is not None and owned[1] not in registered.get(owned[0], set()):
-                    found.append(UNREGISTERED_SLOT.format(at=AT.format(module=module, line=call.lineno), name=owned[1]))
+                if owned is None:
+                    continue
+                owner, slot = owned
+                if slot not in registered.get(owner, set()):
+                    found.append(UNREGISTERED_SLOT.format(at=AT.format(module=module, line=call.lineno), name=slot))
     return found
 
 
@@ -647,9 +702,10 @@ def literal_text(argument: ast.expr) -> str | None:
 
 def message_arguments(statement: ast.Assign) -> tuple[str | None, str | None]:
     call = statement.value
-    if not isinstance(call, ast.Call) or len(call.args) != 2:
+    if not isinstance(call, ast.Call) or len(call.args) != MESSAGE_ARGUMENTS:
         return None, None
-    return literal_text(call.args[0]), literal_text(call.args[1])
+    key, text = call.args
+    return literal_text(key), literal_text(text)
 
 
 def loaded_names(tree: ast.Module) -> set[str]:
@@ -730,24 +786,18 @@ def formatted_messages(module: str, tree: ast.Module, registered: dict[str, set[
 
 def problems(files: SourceFiles) -> list[str]:
     found = [
-        f"{name} imports {STOP_GATE_MODULE}, so loading it loads the gate"
+        IMPORTS_THE_GATE.format(name=name, module=STOP_GATE_MODULE)
         for name in GATE_INDEPENDENT
         if STOP_GATE_MODULE in imported_modules(parse(files, os.path.join(HERE, name)))
     ]
     stop_gate = parse(files, stop_check.__file__)
-    found += [f"stop_check.py binds {name} twice at module level" for name in bound_twice(stop_gate)]
+    found += [BOUND_TWICE.format(name=name) for name in bound_twice(stop_gate)]
     assigned = phase_assigned_names(stop_gate)
-    found += [
-        f"the refusal row {name} names a value no decide phase assigns"
-        for name, _ in stop_check.REFUSALS
-        if name not in assigned
-    ]
+    found += [UNASSIGNED_ROW.format(name=name) for name, _ in stop_check.REFUSALS if name not in assigned]
     needles = transcript_record_needles(hook_calls(files))
     if not needles:
-        found.append("no transcript_records call was found, so the needle rule judged nothing")
-    found += [
-        f"a transcript_records needle is not bytes: {needle!r}" for needle in needles if not isinstance(needle, bytes)
-    ]
+        found.append(NO_NEEDLE_CALL)
+    found += [NOT_BYTES_NEEDLE.format(needle=needle) for needle in needles if not isinstance(needle, bytes)]
     sources = hook_sources(files)
     found += transcript_read_problems(sources)
     found += exit_problems(files, harness_root.ROOT)
@@ -767,24 +817,19 @@ def rule_controls() -> list[str]:
     found = []
     planted_import = ast.Module(body=[ast.Import(names=[ast.alias(name=STOP_GATE_MODULE)])], type_ignores=[])
     if STOP_GATE_MODULE not in imported_modules(planted_import):
-        found.append("control: the import rule no longer sees a planted import of the gate")
-    if bound_twice(ast.parse("A = 1\nA = 2\n")) != ["A"]:
-        found.append("control: the rebinding rule no longer sees a planted second binding")
-    if "never_assigned_name" in phase_assigned_names(stop_gate_tree_stub()):
-        found.append("control: the refusal-row rule names a value nothing assigns as assigned")
-    through_constant = phase_assigned_names(ast.parse('KEY = "keyed_name"\nUNUSED = "loose_name"\nfacts = {KEY: 1}\n'))
-    if "keyed_name" not in through_constant:
-        found.append("control: the refusal-row rule no longer reads a key spelled through its module constant")
-    if "loose_name" in through_constant:
-        found.append("control: the refusal-row rule reads a constant no key uses as assigned")
-    planted = module_calls(
-        ast.parse(
-            "def reader(path, needles):\n    return transcript_records(path, needles)\n\n"
-            "reader(transcript, ('-Only',))\n"
-        )
-    )
-    if transcript_record_needles(planted) != ["-Only"]:
-        found.append("control: the needle rule no longer follows a str needle passed through a parameter")
+        found.append(IMPORT_CONTROL)
+    if bound_twice(ast.parse(PLANTED_REBINDING)) != [PLANTED_REBOUND]:
+        found.append(REBINDING_CONTROL)
+    if PLANTED_UNASSIGNED in phase_assigned_names(stop_gate_tree_stub()):
+        found.append(UNASSIGNED_CONTROL)
+    through_constant = phase_assigned_names(ast.parse(PLANTED_KEYED_SOURCE))
+    if PLANTED_KEYED not in through_constant:
+        found.append(KEYED_CONTROL)
+    if PLANTED_LOOSE in through_constant:
+        found.append(LOOSE_CONTROL)
+    planted = module_calls(ast.parse(PLANTED_NEEDLE_READER))
+    if transcript_record_needles(planted) != [PLANTED_NEEDLE]:
+        found.append(NEEDLE_CONTROL)
     return found
 
 
@@ -792,19 +837,24 @@ def source_controls() -> list[str]:
     found = []
     if hook_errors.unrecorded_handlers(PLANTED_SWALLOW) != [PLANTED_SWALLOW_LINE]:
         found.append(SWALLOW_CONTROL)
-    if hand_rolled_tokens(PLANTED_TOKEN_PATTERN, PLANTED_MODULE) != [AT.format(module=PLANTED_MODULE, line=1)]:
+    if hand_rolled_tokens(PLANTED_TOKEN_PATTERN, PLANTED_MODULE) != [
+        AT.format(module=PLANTED_MODULE, line=text_lines.FIRST_LINE)
+    ]:
         found.append(TOKEN_CONTROL)
     planted_at = AT.format(module=PLANTED_MODULE, line=PLANTED_UNSCOPED_LINE)
     if unscoped_bundles(ast.parse(PLANTED_UNSCOPED), PLANTED_MODULE) != [
         UNSCOPED_BUNDLE.format(at=planted_at, builder=PLANTED_BUILDER)
     ]:
         found.append(UNSCOPED_CONTROL)
+    planted_fold = AT.format(module=PLANTED_MODULE, line=text_lines.FIRST_LINE)
+    if needleless_folds(ast.parse(PLANTED_EMPTY_FOLD), PLANTED_MODULE) != {planted_fold}:
+        found.append(EMPTY_FOLD_CONTROL)
     return found
 
 
 def message_controls() -> list[str]:
     found = []
-    planted_message = AT.format(module=PLANTED_MODULE, line=1)
+    planted_message = AT.format(module=PLANTED_MODULE, line=text_lines.FIRST_LINE)
     expected_message = messages.module_key(
         PLANTED_MODULE.removesuffix(workspace_names.PYTHON_SUFFIX), PLANTED_MESSAGE_NAME
     )
@@ -824,7 +874,7 @@ def message_controls() -> list[str]:
         UNREGISTERED_SLOT.format(at=slot_at, name=PLANTED_FRAGMENT)
     ]:
         found.append(SLOT_CONTROL)
-    head = READ_BACK[0]
+    head = next(iter(READ_BACK))
     plain, fixed = (
         ast.parse(PLANTED_READ_BACK.format(name=PLANTED_MESSAGE_NAME, kind=kind, text=head)) for kind in MESSAGE_KINDS
     )
@@ -836,4 +886,4 @@ def message_controls() -> list[str]:
 
 
 def stop_gate_tree_stub() -> ast.Module:
-    return ast.parse("values = dict(fired=True)\nholder.seen = 1\n")
+    return ast.parse(PLANTED_STOP_GATE)

@@ -13,6 +13,8 @@ from harness.hooks import stop_tokens
 from harness.shared import claude_code_protocol, claude_temp, json_fields, messages, plain_words
 from harness.shared.adapter_set import Adapters, built
 
+WAITING_STATE = "waiting"
+
 BACKTICK = "`"
 DEFERRAL_PHRASES = ("until then", "meanwhile", "in the meantime")
 WAITS_BEHIND = ("wait behind", "waits behind")
@@ -95,10 +97,11 @@ def deferral_phrase(text: str | None) -> tuple[messages.Message, str] | None:
     plain = RE_QUOTED.sub(" ", text)
     found = RE_DEFERRAL.search(plain)
     if found:
-        return HOW_DEFERS, found.group(0)
+        return HOW_DEFERS, found.group()
     lines = [line.strip() for line in plain.splitlines() if line.strip()]
-    if lines and lines[-1].endswith(stop_tokens.QUESTION_MARK):
-        return HOW_ASKS, lines[-1][-QUESTION_TAIL:]
+    last = next(reversed(lines), None)
+    if last is not None and last.endswith(stop_tokens.QUESTION_MARK):
+        return HOW_ASKS, last[-QUESTION_TAIL:]
     return None
 
 
@@ -128,7 +131,9 @@ class Blocks:
         from harness.hooks import stop_check
 
         found = stop_check.declared_peer_waits(self.transcript_path, peer_waits=self.adapters)
-        return found is not None and any(text == item and state == "waiting" for _, text, state, _, _ in found[0])
+        return found is not None and any(
+            text == item and state == WAITING_STATE for _, text, state, _, _ in next(iter(found))
+        )
 
     def messaged_since(self, peer: str, item_id: str | None) -> bool:
         from harness.hooks import declaration, stop_check

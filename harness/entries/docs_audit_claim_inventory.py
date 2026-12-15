@@ -3,7 +3,7 @@ import sys
 
 from harness.adapters import console_io, file_io
 from harness.entries import live_paths
-from harness.shared import session_home
+from harness.shared import python_args, session_home, workspace_repos
 from harness.skills.docs_audit import claim_inventory
 
 
@@ -18,6 +18,7 @@ def main(arguments: list[str]) -> int:
     )
     options.docs_root = live_paths.argument(command, options.docs_root or configured)
     options.guides = options.guides or session_home.guide_folder_in(os.environ)
+    options.manifest = workspace_repos.manifest_path(os.environ, options.workspace)
     options.out = live_paths.argument(command, options.out)
     code, lines = claim_inventory.run(options, file_io)
     write = console_io.write_error if code else console_io.write_out
@@ -25,5 +26,5 @@ def main(arguments: list[str]) -> int:
     return code
 
 
-if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+if __name__ == python_args.SCRIPT_RUN_NAME:
+    sys.exit(main(sys.argv[python_args.ARGUMENTS_START :]))

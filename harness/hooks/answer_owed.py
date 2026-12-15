@@ -14,6 +14,9 @@ from harness.shared import json_fields, messages, plain_words
 from harness.shared.adapter_set import Adapters, built
 from harness.shared.safe_names import safe_name
 
+VERB_GROUP = "verb"
+BEFORE_LAST_BYTE = -1
+
 DENY = "deny"
 DEFER = "defer"
 RECENT_CALLS = 64
@@ -63,11 +66,7 @@ STOP_TOKENS = (
     stop_tokens.BUGGED,
     stop_tokens.IDLE,
 )
-ASK_VERBS = frozenset({"explain", "tell", "account", "answer", "describe", "justify", "clarify"})
 FILLERS = frozenset({"please", "also", "now", "then", "and", "so", "just", "ok", "okay", "yes", "but"})
-GIVE = "give"
-RECIPIENTS = ("me", "us")
-RE_GIVE_AN_ANSWER = re.compile(r"^" + GIVE + r" (?:" + "|".join(RECIPIENTS) + r")\b")
 POLITE_OPENERS = ("can", "could", "will", "would")
 YOU = "you"
 PLEASE = "please"
@@ -109,14 +108,17 @@ def typed_needle(kind: str) -> bytes:
     return (json.dumps(protocol.TYPE) + protocol.RECORD_KEY_SEPARATOR + json.dumps(kind)).encode()
 
 
+HUMAN_NEEDLE = json.dumps(protocol.HUMAN).encode()
+REJECTION_NEEDLE = protocol.REJECTION_SAID.encode()
 NEEDLES = (
-    json.dumps(protocol.HUMAN).encode(),
-    protocol.REJECTION_SAID.encode(),
+    HUMAN_NEEDLE,
+    REJECTION_NEEDLE,
     typed_needle(protocol.TEXT),
     json.dumps(protocol.TOOL_USE).encode(),
     typed_needle(THINKING),
 )
 GROUPS = tuple((needle,) for needle in NEEDLES)
+RESTART_GROUPS = ((HUMAN_NEEDLE,), (REJECTION_NEEDLE,))
 
 type State = dict[str, Any]
 type LineStep = Callable[[State, bytes, int], State]
@@ -156,7 +158,12 @@ def process_owed(adapters: Adapters) -> Owed:
 
     def fold(path: str, kind: str, initial: Callable[[], State], step: LineStep, groups: Groups) -> State:
         digest = transcript_fold.reader_digest(*FOLD_CODE)
-        return dict(transcript_fold.fold_lines(path, kind, initial, step, digest, folds=adapters, groups=groups))
+        restart = transcript_fold.Restart(RESTART_GROUPS, restarts)
+        return dict(
+            transcript_fold.fold_lines(
+                path, kind, initial, step, digest, folds=adapters, groups=groups, restart=restart
+            )
+        )
 
     return Owed(
         files=adapters.files,
@@ -176,16 +183,13 @@ def sentences(text: str | None) -> list[str]:
 
 def opening_words(sentence: str) -> list[str]:
     words = RE_NOT_A_WORD.sub(BLANK, sentence.lower()).split()
-    while words and words[0] in FILLERS:
-        words = words[1:]
+    while words and next(iter(words)) in FILLERS:
+        _, *words = words
     return words
 
 
 def sentence_asks(sentence: str) -> bool:
-    if sentence.rstrip().endswith(stop_tokens.QUESTION_MARK):
-        return True
-    words = opening_words(sentence)
-    return bool(words) and (words[0] in ASK_VERBS or bool(RE_GIVE_AN_ANSWER.match(BLANK.join(words))))
+    return sentence.rstrip().endswith(stop_tokens.QUESTION_MARK)
 
 
 def directs_work(sentence: str, judge: Callable[[], WorkJudge]) -> bool:
@@ -193,7 +197,7 @@ def directs_work(sentence: str, judge: Callable[[], WorkJudge]) -> bool:
     if judged(sentence):
         return True
     polite = RE_POLITE_REQUEST.match(BLANK.join(opening_words(sentence)))
-    return polite is not None and polite.group("verb") in verbs
+    return polite is not None and polite.group(VERB_GROUP) in verbs
 
 
 def operator_asks(text: str | None, judge: Callable[[], WorkJudge]) -> bool:
@@ -209,6 +213,14 @@ def operator_words_of(record: dict[str, Any]) -> str | None:
 
 def initial() -> State:
     return {ASK: None, OFFSET: None, MID_TURN: None, SPOKEN: False, CALLS: []}
+
+
+def restarts(raw: bytes) -> bool:
+    try:
+        record = json.loads(raw)
+    except ValueError:
+        return False
+    return isinstance(record, dict) and operator_words_of(record) is not None
 
 
 def mid_turn_words(record: dict[str, Any]) -> str | None:
@@ -254,7 +266,7 @@ def signature_label(signature: object) -> str | None:
         raw = base64.b64decode(head[: len(head) - len(head) % BASE64_QUANTUM])
     except ValueError:
         return None
-    for position, byte in enumerate(raw[:-1]):
+    for position, byte in enumerate(raw[:BEFORE_LAST_BYTE]):
         if byte != SIGNATURE_LABEL_TAG:
             continue
         size = raw[position + LABEL_SIZE_AT]
@@ -301,6 +313,7 @@ FOLD_CODE = (
     directs_work,
     operator_words_of,
     mid_turn_words,
+    restarts,
 )
 
 

@@ -248,9 +248,9 @@ def calls(session_id: str, *, log: CallLog | Adapters) -> list[Record]:
         key = (log.files.modified(folder), len(names))
     except OSError:
         return []
-    held = LOADED.get(folder)
-    if held is not None and held[0] == key:
-        return list(held[1])
+    held_key, held_calls = LOADED.get(folder, (None, ()))
+    if held_key == key:
+        return list(held_calls)
     found = read_calls(folder, names, log.files)
     LOADED[folder] = (key, found)
     return list(found)

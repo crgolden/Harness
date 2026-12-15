@@ -21,9 +21,14 @@ from harness.hooks.question_mentions import (
     page_artifact_call,
 )
 from harness.hooks.stop_tokens import STOP_HOOK_MARK, closing_question, token_line
-from harness.shared import artifact_db_calls, json_fields
+from harness.shared import artifact_db_calls, json_fields, plain_words
 from harness.shared import claude_code_protocol as protocol
 from harness.shared.adapter_set import Adapters, built
+
+ONE_RECORD = 1
+NOT_WORD_BEFORE = r"(?<![a-z0-9])"
+NON_WORD_RUN = r"[^a-z0-9]+"
+NOT_WORD_AFTER = r"(?![a-z0-9])"
 
 QUEUED = "QUEUED:"
 LANDED = "landed"
@@ -121,7 +126,7 @@ def is_typed_turn(record: Record) -> bool:
 
 
 def counted_operator_record(count: int, record: Record) -> int:
-    return count + 1 if is_human_record(record) else count
+    return count + ONE_RECORD if is_human_record(record) else count
 
 
 def operator_records_at_most(transcript_path: str | None, limit: int, *, parked: Parked | Adapters) -> bool:
@@ -234,7 +239,7 @@ def question_writes(call: Record) -> list[tuple[Record, str]]:
 
 
 def short_id(doc_id: str) -> str:
-    return doc_id.split(ID_SEPARATOR, 1)[0].lower()
+    return plain_words.before(doc_id, ID_SEPARATOR).lower()
 
 
 def is_parked(
@@ -305,7 +310,7 @@ def fold_newest_result(state: dict[str, bool], record: Record) -> dict[str, bool
     ]
     if not parts:
         return state
-    last = parts[-1]
+    *_, last = parts
     told = block_text(last.get(protocol.CONTENT))
     return {TOLD: bool(last.get(protocol.IS_ERROR) and told is not None and TOLD_TO_END_ON_NEEDED in told.lower())}
 
@@ -438,7 +443,7 @@ def without_goal_text(line: str, goal: str | None) -> str:
     words = normalised_words(goal).split() if goal else []
     if not words:
         return line
-    pattern = r"(?<![a-z0-9])" + r"[^a-z0-9]+".join(re.escape(word) for word in words) + r"(?![a-z0-9])"
+    pattern = NOT_WORD_BEFORE + NON_WORD_RUN.join(re.escape(word) for word in words) + NOT_WORD_AFTER
     return re.sub(pattern, " ", line, flags=re.IGNORECASE)
 
 

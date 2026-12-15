@@ -9,6 +9,12 @@ from typing import Protocol
 from harness.ports import FolderChecks, PathChecks
 from harness.shared import exit_codes, plain_words, session_home, text_lines, workspace_names, workspace_repos
 
+TITLE_GROUP = 1
+LAST_ROW = -1
+CITE_PATH_GROUP = 1
+CITE_LINE_GROUP = 2
+CLAIM_NUMBER_START = 1
+
 LOAD_BEARING = "load-bearing"
 TELLS = (
     re.escape(LOAD_BEARING),
@@ -185,7 +191,7 @@ type ClaimRow = tuple[str, int, str, str, str]
 class InventoryFiles(FolderChecks, PathChecks, Protocol):
     def read_text(self, path: str) -> str: ...
 
-    def stream_lines(self, path: str, errors: str = "strict") -> Iterator[str]: ...
+    def stream_lines(self, path: str, errors: str = text_lines.STRICT) -> Iterator[str]: ...
 
     def list_dir(self, path: str) -> list[str]: ...
 
@@ -215,8 +221,8 @@ def headings_of(path: str, files: InventoryFiles) -> set[str]:
     try:
         for line in files.stream_lines(path, errors=text_lines.REPLACE):
             match = HEADING.match(line)
-            if match and match.group(1):
-                found.add(slug(match.group(1).rstrip()))
+            if match and match.group(TITLE_GROUP):
+                found.add(slug(match.group(TITLE_GROUP).rstrip()))
     except OSError:
         return set()
     return found
@@ -292,7 +298,7 @@ def prose_mechanisms(prose: str, repos: re.Pattern[str] | None) -> list[str]:
         )
         if hit
     ]
-    found += [TELL + match.group(0).lower() for match in (re.search(tell, prose, re.I) for tell in TELLS) if match]
+    found += [TELL + match.group().lower() for match in (re.search(tell, prose, re.I) for tell in TELLS) if match]
     found += [BRITISH_MECH + word for word in british_hits(prose)]
     if repos:
         found += [REPO + name for name in dict.fromkeys(repos.findall(prose))]
@@ -301,22 +307,33 @@ def prose_mechanisms(prose: str, repos: re.Pattern[str] | None) -> list[str]:
 
 def add_row(rows: list[ClaimRow], number: int, raw: str, found: list[str]) -> None:
     kind = line_kind(raw)
-    indented_code = raw.startswith(INDENTED_CODE) and (not rows or rows[-1][2] != BULLET)
-    if kind == PROSE and rows and rows[-1][2] != TABLE_ROW and rows[-1][1] == number - 1 and not indented_code:
-        claim, _, previous_kind, previous, text = rows[-1]
-        merged = MECH_SEPARATOR.join(part for part in (previous, MECH_SEPARATOR.join(found)) if part)
-        rows[-1] = (claim, number, previous_kind, merged, text + SPACE + raw.strip())
-        return
+    if rows:
+        claim, last_number, previous_kind, previous, text = rows[LAST_ROW]
+        indented_code = raw.startswith(INDENTED_CODE) and previous_kind != BULLET
+        if (
+            kind == PROSE
+            and previous_kind != TABLE_ROW
+            and last_number == number - text_lines.ONE_LINE
+            and not indented_code
+        ):
+            merged = MECH_SEPARATOR.join(part for part in (previous, MECH_SEPARATOR.join(found)) if part)
+            rows[LAST_ROW] = (claim, number, previous_kind, merged, text + SPACE + raw.strip())
+            return
     rows.append((CLAIM_ID.format(number=number), number, kind, MECH_SEPARATOR.join(found), raw.strip()))
 
 
 def inventory(
-    doc: str, workspace: str, docs_root: str, files: InventoryFiles, guides: str | None = None
+    doc: str,
+    workspace: str,
+    docs_root: str,
+    files: InventoryFiles,
+    guides: str | None = None,
+    manifest: str | None = None,
 ) -> list[ClaimRow]:
     doc_dir = os.path.dirname(doc)
     guide_dir = os.path.join(workspace, *session_home.relative_parts(guides)) if guides else None
     under_repos = guide_dir is not None and os.path.normcase(doc_dir) == os.path.normcase(guide_dir)
-    repos = None if under_repos else workspace_repos.pattern(workspace_repos.names_in(workspace, files))
+    repos = None if under_repos else workspace_repos.pattern(workspace_repos.names_in(manifest, files))
     lines = files.read_text(doc).split(text_lines.LINE_END)
     rows: list[ClaimRow] = []
     in_fence = False
@@ -326,12 +343,15 @@ def inventory(
         elif not in_fence and not skipped(raw, number, lines):
             found = (
                 link_mechanisms(raw, doc, files)
-                + [CITE_MECH.format(path=match.group(1), line=match.group(2)) for match in CITE.finditer(raw)]
+                + [
+                    CITE_MECH.format(path=match.group(CITE_PATH_GROUP), line=match.group(CITE_LINE_GROUP))
+                    for match in CITE.finditer(raw)
+                ]
                 + path_mechanisms(raw, doc_dir, workspace, docs_root, files)
                 + prose_mechanisms(strip_quotes(strip_code(raw)), repos)
             )
             add_row(rows, number, raw, found)
-    return [(claim, int(claim[1:]), kind, found, text) for claim, _, kind, found, text in rows]
+    return [(claim, int(claim[CLAIM_NUMBER_START:]), kind, found, text) for claim, _, kind, found, text in rows]
 
 
 def write_tsv(rows: list[ClaimRow], out: str, files: InventoryFiles) -> None:
@@ -361,10 +381,10 @@ def run(options: argparse.Namespace, files: InventoryFiles) -> tuple[int, list[s
         return REFUSED_EXIT, [NO_DOCS_ROOT]
     if not files.exists(options.docs_root):
         return REFUSED_EXIT, [MISSING_DOCS_ROOT.format(root=options.docs_root)]
-    rows = inventory(options.doc, options.workspace, options.docs_root, files, options.guides)
+    rows = inventory(options.doc, options.workspace, options.docs_root, files, options.guides, options.manifest)
     write_tsv(rows, options.out, files)
-    flagged = sum(1 for row in rows if row[3])
-    definitive = sum(1 for row in rows if any(mark in row[3] for mark in DEFINITIVE))
+    flagged = len([found for _, _, _, found, _ in rows if found])
+    definitive = len([found for _, _, _, found, _ in rows if any(mark in found for mark in DEFINITIVE)])
     return exit_codes.SUCCEEDED, [
         SUMMARY.format(rows=len(rows), out=options.out, flagged=flagged, definitive=definitive)
     ]

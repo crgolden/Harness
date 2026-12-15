@@ -4,7 +4,7 @@ import re
 from typing import Protocol
 
 from harness.ports import PathChecks
-from harness.shared import exit_codes, plain_words, text_lines, workspace_repos
+from harness.shared import argparse_words, exit_codes, plain_words, text_lines, workspace_repos
 
 
 def alternatives(words: tuple[str, ...]) -> str:
@@ -170,12 +170,12 @@ def british_hit(text: str) -> str | None:
     found = [match for pattern in BRITISH_PATTERNS for match in pattern.finditer(text)]
     if not found:
         return None
-    return min(found, key=lambda match: match.start()).group(0).lower()
+    return min(found, key=lambda match: match.start()).group().lower()
 
 
 def scan_line(text: str) -> list[Hit]:
     probe = strip(text)
-    hits = [(label, match.group(0)) for label, pattern in DEFINITIVE if (match := pattern.search(probe))]
+    hits = [(label, match.group()) for label, pattern in DEFINITIVE if (match := pattern.search(probe))]
     word = british_hit(probe)
     return [*hits, (BRITISH, word)] if word else hits
 
@@ -187,7 +187,7 @@ def advisory_line(text: str, repos: re.Pattern[str] | None) -> list[Hit]:
         for sentence in SENTENCE_END.split(probe)
         if len(sentence.split()) > LONG_SENTENCE_WORDS
     ]
-    hits += [(label, match.group(0)) for label, pattern in ADVISORY if (match := pattern.search(probe))]
+    hits += [(label, match.group()) for label, pattern in ADVISORY if (match := pattern.search(probe))]
     if repos:
         hits += [(REPO_NAME, name) for name in sorted(set(repos.findall(probe)))]
     return hits
@@ -197,7 +197,7 @@ def lint(doc: str, repos: re.Pattern[str] | None, files: LintFiles) -> tuple[lis
     definitive: list[DefinitiveRow] = []
     advisory: list[AdvisoryRow] = []
     in_fence = False
-    for number, raw in enumerate(files.read_text(doc).split(text_lines.LINE_END), start=1):
+    for number, raw in enumerate(files.read_text(doc).split(text_lines.LINE_END), start=text_lines.FIRST_LINE):
         if FENCE.match(raw):
             in_fence = not in_fence
         elif not in_fence and raw.strip():
@@ -209,13 +209,13 @@ def lint(doc: str, repos: re.Pattern[str] | None, files: LintFiles) -> tuple[lis
 def parser() -> argparse.ArgumentParser:
     found = argparse.ArgumentParser()
     found.add_argument(DOC)
-    found.add_argument(FLEET, action="store_true")
+    found.add_argument(FLEET, action=argparse_words.STORE_TRUE)
     found.add_argument(RECORD)
     return found
 
 
-def run(options: argparse.Namespace, workspace: str, files: LintFiles) -> tuple[int, list[str]]:
-    repos = workspace_repos.pattern(workspace_repos.names_in(workspace, files)) if options.fleet else None
+def run(options: argparse.Namespace, manifest: str | None, files: LintFiles) -> tuple[int, list[str]]:
+    repos = workspace_repos.pattern(workspace_repos.names_in(manifest, files)) if options.fleet else None
     definitive, advisory = lint(options.doc, repos, files)
     lines = [
         *(

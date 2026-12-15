@@ -9,6 +9,10 @@ from harness.ports import ErrorRecorder
 from harness.shared import claude_temp, env_names, messages, plain_words, text_lines, workspace_names
 from harness.shared.adapter_set import Adapters, built
 
+FENCE_PAIR = 2
+UNPAIRED_FENCE = 1
+NOT_FOUND_INDEX = -1
+
 DENY = "deny"
 DEFER = "defer"
 BACKSLASH = "\\"
@@ -59,7 +63,7 @@ def either(alternatives: Iterable[str]) -> str:
 
 
 def spaced(phrase: str) -> str:
-    return r"\s+".join(map(re.escape, phrase.split()))
+    return plain_words.WHITESPACE_RUN.join(map(re.escape, phrase.split()))
 
 
 SHOUTED_STATUS_WORDS = ("DONE", "SHIPPED", "NOT SHIPPED", "STILL OPEN", "HAS OPENED", "NOT YET SHIPPED")
@@ -232,7 +236,7 @@ def is_exempt(file_path: str, state_roots: Iterable[str], status_docs: frozenset
 
 
 def opens_unclosed_fence(text: str) -> bool:
-    return sum(1 for line in text.splitlines() if FENCE.match(line)) % 2 == 1
+    return len([line for line in text.splitlines() if FENCE.match(line)]) % FENCE_PAIR == UNPAIRED_FENCE
 
 
 def starts_inside_fence(file_path: str, old_string: str | None, docs: Docs) -> bool:
@@ -244,7 +248,7 @@ def starts_inside_fence(file_path: str, old_string: str | None, docs: Docs) -> b
         docs.record(error)
         return False
     index = body.find(old_string)
-    if index == -1:
+    if index == NOT_FOUND_INDEX:
         return False
     return opens_unclosed_fence(body[:index])
 

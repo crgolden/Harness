@@ -3,11 +3,15 @@ import os
 import sys
 import types
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+FIRST_SEARCH_PATH = 0
+sys.path.insert(FIRST_SEARCH_PATH, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from harness.adapters import console_io, file_io, module_io
 from harness.entries import live_paths
-from harness.shared import harness_root, messages, session_home, text_lines
+from harness.shared import exit_codes, harness_root, messages, python_args, session_home, text_lines
+
+FIRST_VALUE = 1
+ONE_VALUE = 1
 
 EXPORT = "export"
 CHECK = "check"
@@ -34,7 +38,7 @@ def in_clone(path: str) -> str:
 
 def export(path: str) -> int:
     file_io.write_text(in_clone(path), exported())
-    return 0
+    return exit_codes.SUCCEEDED
 
 
 def current(path: str) -> int:
@@ -43,7 +47,7 @@ def current(path: str) -> int:
     found = messages.export_problems(shipped, exported(), path)
     console_io.write_out("".join(problem + text_lines.LINE_END for problem in found))
     console_io.write_out(VERDICT.format(FAILED if found else PASSED))
-    return 1 if found else 0
+    return exit_codes.FAILED if found else exit_codes.SUCCEEDED
 
 
 def check(named: str | None) -> int:
@@ -52,17 +56,19 @@ def check(named: str | None) -> int:
     found = messages.check(text, hook_modules())
     console_io.write_out("".join(problem + text_lines.LINE_END for problem in found))
     console_io.write_out(VERDICT.format(FAILED if found else PASSED))
-    return 1 if found else 0
+    return exit_codes.FAILED if found else exit_codes.SUCCEEDED
 
 
 def main(arguments: list[str]) -> int:
     try:
-        if len(arguments) == 2 and arguments[0] == EXPORT:
-            return export(arguments[1])
-        if len(arguments) == 2 and arguments[0] == CURRENT:
-            return current(arguments[1])
-        if arguments[:1] == [CHECK] and len(arguments) <= 2:
-            return check(arguments[1] if len(arguments) == 2 else None)
+        command = next(iter(arguments), None)
+        values = arguments[FIRST_VALUE:]
+        if command == EXPORT and len(values) == ONE_VALUE:
+            return export(*values)
+        if command == CURRENT and len(values) == ONE_VALUE:
+            return current(*values)
+        if command == CHECK and len(values) <= ONE_VALUE:
+            return check(next(iter(values), None))
     except ValueError as refusal:
         console_io.write_error(str(refusal) + text_lines.LINE_END)
         return USAGE_EXIT
@@ -70,5 +76,5 @@ def main(arguments: list[str]) -> int:
     return USAGE_EXIT
 
 
-if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+if __name__ == python_args.SCRIPT_RUN_NAME:
+    sys.exit(main(sys.argv[python_args.ARGUMENTS_START :]))

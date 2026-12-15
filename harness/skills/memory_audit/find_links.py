@@ -5,6 +5,8 @@ import struct
 from harness.ports import LinkTree
 from harness.shared import session_home, workspace_names
 
+TAG_FIELD = 0
+
 TAG_FORMAT = "<I"
 LENGTH_FORMAT = "<H"
 NAME_SPAN_FORMAT = "<HH"
@@ -37,7 +39,7 @@ USAGE = "Usage: python find_links.py <root>"
 
 
 def decode_reparse(raw: bytes) -> tuple[str, str | None]:
-    tag = struct.unpack_from(TAG_FORMAT, raw, TAG_AT)[0]
+    (tag,) = struct.unpack_from(TAG_FORMAT, raw, TAG_AT)
     headers = {
         stat.IO_REPARSE_TAG_MOUNT_POINT: (JUNCTION, JUNCTION_HEADER_BYTES),
         stat.IO_REPARSE_TAG_SYMLINK: (SYMLINK, SYMLINK_HEADER_BYTES),
@@ -46,7 +48,8 @@ def decode_reparse(raw: bytes) -> tuple[str, str | None]:
         return OTHER_TAG.format(tag=tag), None
     kind, header = headers[tag]
     sub_off, sub_len = struct.unpack_from(NAME_SPAN_FORMAT, raw, NAME_SPAN_AT)
-    data = raw[header : header + struct.unpack_from(LENGTH_FORMAT, raw, LENGTH_AT)[0]]
+    (length,) = struct.unpack_from(LENGTH_FORMAT, raw, LENGTH_AT)
+    data = raw[header : header + length]
     return kind, data[sub_off : sub_off + sub_len].decode(NAME_ENCODING)
 
 
@@ -70,7 +73,7 @@ def link_line(p: str, files: LinkTree) -> tuple[str, str] | None:
     if attrs is None or not attrs & stat.FILE_ATTRIBUTE_REPARSE_POINT:
         return None
     raw = files.reparse_data(p)
-    if raw is None or CLOUD_TAG_FIRST <= struct.unpack_from(TAG_FORMAT, raw, TAG_AT)[0] <= CLOUD_TAG_LAST:
+    if raw is None or CLOUD_TAG_FIRST <= struct.unpack_from(TAG_FORMAT, raw, TAG_AT)[TAG_FIELD] <= CLOUD_TAG_LAST:
         return None
     kind, target = decode_reparse(raw)
     line = LINK_LINE if kind in LINK_KINDS else OTHER_LINE

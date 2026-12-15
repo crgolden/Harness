@@ -6,6 +6,7 @@ FIRST_LINE = 1
 ONE_LINE = 1
 FILE_START = 0
 UTF8 = "utf-8"
+UTF8_SIG = "utf-8-sig"
 STRICT = "strict"
 REPLACE = "replace"
 SURROGATE_ESCAPE = "surrogateescape"

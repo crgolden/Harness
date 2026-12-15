@@ -6,6 +6,10 @@ from typing import Any
 from harness.shared import exit_codes, run_manifest, text_lines, verdict_ledger
 from harness.skills.repos_audit import common, findings_ledger, remedies, repos_manifest, sync_repos
 
+SEGMENT_KINDS = 2
+PROSE_SEGMENT = 0
+FIRST_ITEM = 1
+
 RUN_ARGUMENT = "run"
 OUT_OPTION = "--out"
 REPORTED = "REPORT: {path}"
@@ -116,7 +120,9 @@ def pill(text: str, tone: str) -> str:
 
 def inline_code(text: str | None) -> str:
     parts = esc(text).split(CODE_MARK)
-    return "".join(part if index % 2 == 0 else CODE.format(text=part) for index, part in enumerate(parts))
+    return "".join(
+        part if index % SEGMENT_KINDS == PROSE_SEGMENT else CODE.format(text=part) for index, part in enumerate(parts)
+    )
 
 
 def is_operator(item: remedies.WorkItem) -> bool:
@@ -179,7 +185,7 @@ def sync_note(run: str, row: dict[str, Any], files: common.RepoFiles) -> str:
 def render(run: str, config: dict[str, Any], files: common.RepoFiles, ledger: verdict_ledger.Ledger) -> str:
     data = remedies.manifest_of(run, files)
     open_items = [item for item in remedies.work_items(run, config, files, ledger) if item.open]
-    operator = sum(1 for item in open_items if is_operator(item))
+    operator = len([item for item in open_items if is_operator(item)])
     fleet = "".join(
         FLEET_ROW.format(
             name=esc(row[common.NAME_KEY]),
@@ -197,7 +203,8 @@ def render(run: str, config: dict[str, Any], files: common.RepoFiles, ledger: ve
         agent_pill=pill(AGENT_PILL.format(count=len(open_items) - operator), AGENT_TONE),
         operator_pill=pill(OPERATOR_PILL.format(count=operator), OPERATOR_TONE),
         work_list=WORK_LIST,
-        items="".join(item_html(number, item) for number, item in enumerate(open_items, start=1)) or NOTHING_OPEN,
+        items="".join(item_html(number, item) for number, item in enumerate(open_items, start=FIRST_ITEM))
+        or NOTHING_OPEN,
         evidence_title=EVIDENCE,
         evidence=evidence_html(run, data, files, ledger),
         workspace=esc(workspace),

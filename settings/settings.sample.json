@@ -15,6 +15,7 @@
     "HARNESS_STOP_BUDGET_MILLISECONDS": "30000",
     "HARNESS_HOOK_BUDGET_MILLISECONDS": "2000",
     "HARNESS_SKILL_COMMANDS": "config/skill-commands.json",
+    "HARNESS_FLEET_MANIFEST": "config/fleet.json",
     "HARNESS_MASTER_WAKE_TASK": "Master Wake",
     "HARNESS_QUICK_EDIT_COMMAND": "[\"pwsh\", \"-File\", \"scripts/Restore-QuickEdit.ps1\"]"
   },

@@ -1,4 +1,5 @@
 import argparse
+import contextlib
 import copy
 import functools
 import json
@@ -26,6 +27,11 @@ from harness.shared import (
     workspace_names,
 )
 from harness.shared.adapter_set import Adapters, built
+
+HELD_STAMP = 0
+INCLUSIVE_END = 1
+RECORD_AT = 1
+ONE_WORD = 1
 
 CLEAR = "clear_"
 OPTION_PREFIX = "--"
@@ -276,10 +282,11 @@ def empty() -> Doc:
 
 def parsed_once(store: Store, path: str, stamp: Stamp, parse: Callable[[], Any]) -> Any:
     held = store.parsed.get(path)
-    if held is None or held[0] != stamp:
+    if held is None or held[HELD_STAMP] != stamp:
         held = (stamp, parse())
         store.parsed[path] = held
-    return copy.deepcopy(held[1])
+    _, value = held
+    return copy.deepcopy(value)
 
 
 def load(path: str, store: Store | Adapters) -> Doc | None:
@@ -328,7 +335,7 @@ def without_goal(text: str | None) -> str | None:
 
 
 def runs_in(wanted: list[str], said: list[str]) -> bool:
-    return any(said[start : start + len(wanted)] == wanted for start in range(len(said) - len(wanted) + 1))
+    return any(said[start : start + len(wanted)] == wanted for start in range(len(said) - len(wanted) + INCLUSIVE_END))
 
 
 def quotes(approval: str | None, message: str | None) -> bool:
@@ -366,7 +373,9 @@ def quoted(approval: str | None, message: str | None) -> bool:
 def bind_approval(
     approval: str, records: Iterable[OperatorRecord], directs: Callable[[str], str | None] | None = None
 ) -> Approval:
-    timed = sorted(records, key=lambda record: parse_at(record[1]) or datetime.min.replace(tzinfo=UTC), reverse=True)
+    timed = sorted(
+        records, key=lambda record: parse_at(record[RECORD_AT]) or datetime.min.replace(tzinfo=UTC), reverse=True
+    )
     refusal = None
     for message_id, at, text in timed:
         if not quoted(approval, text):
@@ -394,8 +403,14 @@ def slug(text: str) -> str:
     return ID_JOIN.join(word.replace(plain_words.APOSTROPHE, "") for word in words(text)[:SLUG_WORDS]) or ITEM_SLUG
 
 
+def passable(stem: str) -> str:
+    for name in claude_temp.SHELL_UNTOUCHED_FOLDERS:
+        stem = re.sub(re.escape(name), name.replace(ID_JOIN, ""), stem, flags=re.IGNORECASE)
+    return stem
+
+
 def new_id(doc: Doc, repo: str, text: str) -> str:
-    stem = repo.lower() + ID_JOIN + slug(text)
+    stem = passable(repo.lower() + ID_JOIN + slug(text))
     number = FIRST_NUMBER
     while (
         stem + ID_JOIN + str(number) in doc[declaration_fields.ITEMS]
@@ -801,13 +816,14 @@ def read_view(path: str, store: Store | Adapters) -> dict[str, Any] | None:
     if stamp is None:
         return None
     held = store.views.get(path)
-    if held is None or held[0] != stamp:
+    if held is None or held[HELD_STAMP] != stamp:
         doc = load(path, store)
         if doc is None:
             return None
         held = (stamp, view(doc))
         store.views[path] = held
-    return copy.deepcopy(held[1])
+    _, value = held
+    return copy.deepcopy(value)
 
 
 @dataclass(frozen=True)
@@ -1013,6 +1029,10 @@ def register_wait(waiter: str, peer: str, files: list[str], *, adapters: Adapter
     card_owed.register_wait(waiter, peer, files, adapters)
 
 
+def unheld(_path: str) -> contextlib.AbstractContextManager[None]:
+    return contextlib.nullcontext()
+
+
 @dataclass(frozen=True)
 class Cli:
     store: Store
@@ -1030,6 +1050,7 @@ class Cli:
     landed_for: Callable[[], Callable[[str], bool]]
     clear_wait: Callable[[str], None]
     register_wait: Callable[[str, str, list[str]], None]
+    exclusive: Callable[[str], contextlib.AbstractContextManager[None]] = field(default=unheld)
 
 
 def process_cli(adapters: Adapters) -> Cli:
@@ -1050,6 +1071,7 @@ def process_cli(adapters: Adapters) -> Cli:
         landed_for=lambda: landed_judge(session_home.workspace_root(adapters.environ), store.files, adapters.git),
         clear_wait=functools.partial(clear_wait, adapters=adapters),
         register_wait=functools.partial(register_wait, adapters=adapters),
+        exclusive=adapters.files.exclusive,
     )
 
 
@@ -1141,10 +1163,10 @@ def item_text(options: argparse.Namespace, cli: Cli) -> None:
         raise DeclarationError(ADD_SHAPE)
     if options.text_file is not None and len(given) == MOST_ADD_WORDS:
         raise DeclarationError(ADD_TEXT_ONCE)
-    with_text = len(given) == MOST_ADD_WORDS or (len(given) == 1 and options.text_file is None)
-    options.text = given[-1] if with_text else None
-    named_repo = len(given) == MOST_ADD_WORDS or (len(given) == 1 and options.text_file is not None)
-    options.repo = given[0] if named_repo else None
+    with_text = len(given) == MOST_ADD_WORDS or (len(given) == ONE_WORD and options.text_file is None)
+    options.text = next(reversed(given)) if with_text else None
+    named_repo = len(given) == MOST_ADD_WORDS or (len(given) == ONE_WORD and options.text_file is not None)
+    options.repo = next(iter(given)) if named_repo else None
     if (options.text is None) == (options.text_file is None):
         raise DeclarationError(ADD_TEXT_ONCE)
     if options.text_file is None:
@@ -1174,8 +1196,8 @@ def open_items(doc: Doc) -> str:
         for item_id, found in doc[declaration_fields.ITEMS].items()
         if not found.get(declaration_fields.DONE)
     ]
-    ordered = [entry for entry in unfinished if entry[1].get(declaration_fields.PEER) is None] + [
-        entry for entry in unfinished if entry[1].get(declaration_fields.PEER) is not None
+    ordered = [(item_id, found) for item_id, found in unfinished if found.get(declaration_fields.PEER) is None] + [
+        (item_id, found) for item_id, found in unfinished if found.get(declaration_fields.PEER) is not None
     ]
     lines = [
         OPEN_LINE.format(
@@ -1356,7 +1378,7 @@ def self_peer_check(options: argparse.Namespace) -> None:
     peer = given.strip().lower() if isinstance(given, str) else None
     if options.command != declaration_fields.ADD or not peer:
         return
-    own = os.path.basename(str(options.path)).split(os.extsep, 1)[0].lower()
+    own = plain_words.before(os.path.basename(str(options.path)), os.extsep).lower()
     if own and (own.startswith(peer) or peer.startswith(own)):
         raise DeclarationError(OWN_PEER.format(peer))
 
@@ -1373,10 +1395,18 @@ def session_defaults(options: argparse.Namespace, cli: Cli) -> None:
 
 def run(arguments: list[str], cli: Cli | Adapters) -> tuple[int, str]:
     cli = built(cli, process_cli)
-    store = cli.store
     options = parser().parse_args(arguments)
     try:
         session_defaults(options, cli)
+    except DeclarationError as refusal:
+        return exit_codes.FAILED, REFUSED.format(refusal)
+    with cli.exclusive(options.path):
+        return run_held(options, cli)
+
+
+def run_held(options: argparse.Namespace, cli: Cli) -> tuple[int, str]:
+    store = cli.store
+    try:
         doc = load(options.path, store)
         if options.command == DECLARE:
             if doc is not None:

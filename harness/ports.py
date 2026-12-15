@@ -2,6 +2,8 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
 from typing import BinaryIO, Protocol
 
+from harness.shared import text_lines
+
 type ErrorRecorder = Callable[[BaseException], object]
 
 
@@ -111,7 +113,7 @@ class ReplacedFiles(AtomicWrites, Protocol):
 
 
 class StreamedLines(Protocol):
-    def stream_lines(self, path: str, errors: str = "strict") -> Iterator[str]: ...
+    def stream_lines(self, path: str, errors: str = text_lines.STRICT) -> Iterator[str]: ...
 
 
 class ReadFiles(FileChecks, StreamedLines, Protocol):

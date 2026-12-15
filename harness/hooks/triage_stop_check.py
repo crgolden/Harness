@@ -6,8 +6,10 @@ from typing import Any, Protocol
 
 from harness import ports
 from harness.hooks import triage_root
-from harness.shared import claude_code_protocol, messages
+from harness.shared import claude_code_protocol, messages, text_lines
 from harness.shared.adapter_set import Adapters, built
+
+NO_BLOCKS = 0
 
 MARKER = "TRIAGE STOP HOOK:"
 MAX_BLOCKS = 3
@@ -71,7 +73,7 @@ def record_output(record: dict[str, Any]) -> dict[str, Any] | None:
 
 def record_blocks(record: dict[str, Any]) -> int:
     if record.get(claude_code_protocol.TYPE) != claude_code_protocol.USER:
-        return 0
+        return NO_BLOCKS
     message = record.get(claude_code_protocol.MESSAGE)
     content = message.get(claude_code_protocol.CONTENT) if isinstance(message, dict) else None
     texts = (
@@ -79,11 +81,11 @@ def record_blocks(record: dict[str, Any]) -> int:
         if isinstance(content, str)
         else [block.get(claude_code_protocol.TEXT) for block in message_blocks(record) if isinstance(block, dict)]
     )
-    return sum(1 for text in texts if isinstance(text, str) and MARKER in text)
+    return len([text for text in texts if isinstance(text, str) and MARKER in text])
 
 
 def fresh() -> dict[str, Any]:
-    return {OUTPUT: None, BLOCKS: 0}
+    return {OUTPUT: None, BLOCKS: NO_BLOCKS}
 
 
 def stop_step(state: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
@@ -117,7 +119,7 @@ def decide(payload: dict[str, Any], *, stops: Stops | Adapters) -> messages.Text
 def respond(raw: bytes, stops: Stops | Adapters) -> tuple[str | None, str | None]:
     try:
         place = built(stops, process_stops)
-        payload = json.loads(raw.decode("utf-8", errors="replace") or json.dumps({}))
+        payload = json.loads(raw.decode(text_lines.UTF8, errors=text_lines.REPLACE) or json.dumps({}))
         reason = decide(payload, stops=place)
         catalog = place.catalog()
     except Exception as error:

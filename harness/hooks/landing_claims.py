@@ -1,4 +1,3 @@
-import os
 import re
 from collections.abc import Callable, Iterable
 from typing import Any
@@ -8,8 +7,13 @@ from harness.hooks.commit_blocks import has_commit_block
 from harness.hooks.question_mentions import RE_FENCE, RE_QUOTED_SPAN
 from harness.hooks.stop_tokens import closing_question, token_line
 from harness.ports import ErrorRecorder
-from harness.shared import claude_code_protocol, git_args, json_fields, plain_words, safe_names
+from harness.shared import claude_code_protocol, git_args, json_fields, path_parts, plain_words, safe_names
 from harness.shared.plain_words import alternation
+
+TEXT_START = 0
+REST_GROUP = "rest"
+ID_BEFORE = r"(?<![\w-])"
+ID_AFTER = r"(?![\w])"
 
 NEEDED = stop_tokens.NEEDED + stop_tokens.TOKEN_COLON
 QUEUED = stop_tokens.QUEUED + stop_tokens.TOKEN_COLON
@@ -177,7 +181,9 @@ def closing_asks(text: str) -> list[str]:
 
 def asks_to_land(text: str) -> bool:
     for match in landing_words.RE_LANDING_VERB.finditer(text):
-        if RE_COMMIT_NOUN_BEFORE.search(text, 0, match.start()) or RE_COMMIT_NOUN_AFTER.match(text, match.end()):
+        if RE_COMMIT_NOUN_BEFORE.search(text, TEXT_START, match.start()) or RE_COMMIT_NOUN_AFTER.match(
+            text, match.end()
+        ):
             continue
         return True
     return False
@@ -201,7 +207,7 @@ def landing_asked(text: str | None) -> bool:
         RE_REFUSING_LINE.findall(stripped) + RE_QUEUED_LINE.findall(stripped) + RE_WAITING_LINE.findall(stripped)
     )
     return any(asks_to_land(ask) for ask in asks) or any(
-        asks_to_land(found.group("rest")) for line in conditions for found in RE_LANDING_CONDITION.finditer(line)
+        asks_to_land(found.group(REST_GROUP)) for line in conditions for found in RE_LANDING_CONDITION.finditer(line)
     )
 
 
@@ -224,7 +230,7 @@ def names_session_id(text: str, session_id: str | None) -> bool:
         return False
     lowered = session_id.lower()
     forms = (lowered, lowered[: safe_names.SHORT_ID_LENGTH])
-    return any(re.search(r"(?<![\w-])" + re.escape(form) + r"(?![\w])", text.lower()) for form in forms)
+    return any(re.search(ID_BEFORE + re.escape(form) + ID_AFTER, text.lower()) for form in forms)
 
 
 def peer_landing_asked(
@@ -237,7 +243,7 @@ def peer_landing_asked(
     asks = landing_asks(text)
     if not asks:
         return None
-    own_id = os.path.splitext(os.path.basename(transcript_path))[0] if transcript_path else None
+    own_id = path_parts.stem(transcript_path) if transcript_path else None
     others, own_names = split_registry(sessions, own_id, record)
     pattern = name_pattern()
     return next((peer for peer in (peer_named(ask, others, own_names, pattern) for ask in asks) if peer), None)
@@ -265,9 +271,7 @@ def peer_named(ask: str, others: Iterable[str], own_names: set[str], name_patter
     session = next((session_id for session_id in others if names_session_id(ask, session_id)), None)
     if session:
         return session
-    return next(
-        (found.group(0) for found in name_pattern.finditer(ask) if found.group(0).lower() not in own_names), None
-    )
+    return next((found.group() for found in name_pattern.finditer(ask) if found.group().lower() not in own_names), None)
 
 
 def unlanded_claim_without_fetch(text: str | None, commands: Iterable[str] | None) -> tuple[str, str] | None:
@@ -280,5 +284,5 @@ def unlanded_claim_without_fetch(text: str | None, commands: Iterable[str] | Non
         for line in pattern.findall(stripped):
             found = RE_UNLANDED_CLAIM.search(line)
             if found:
-                return token, found.group(0)
+                return token, found.group()
     return None

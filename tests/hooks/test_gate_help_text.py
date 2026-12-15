@@ -37,10 +37,6 @@ def hindering_word(hindering_word_member: str = picks.first(lint.HINDERING_WORDS
     return hindering_word_member
 
 
-def card(*paragraphs: str) -> str:
-    return lint.PARAGRAPH_BREAK.join(paragraphs)
-
-
 def test_control_a_refusal_holding_the_help_line_and_bugged_has_no_problem() -> None:
     helps = generated.text()
     assert lint.refusal_problems({reason_name(): refusal(helps, lint.BUGGED_MARK)}, (helps,), ()) == []
@@ -120,22 +116,3 @@ def test_must_name_a_help_line_reading_as_hindering(hindering_word_member: str) 
 def test_must_point_a_stop_refusal_at_the_bugged_review() -> None:
     pointer = gate.said(gate.STOP_RULES_POINTER)
     assert (stop_bugged.REVIEW_SCRIPT in pointer, lint.BUGGED_MARK in pointer) == (True, True)
-
-
-def test_control_an_opening_that_says_the_gate_helps_has_no_problem() -> None:
-    assert lint.opening_problems(card(word(), line(word(), lint.OPENING_HELP), word())) == []
-
-
-def test_must_block_an_opening_that_never_says_the_gate_helps() -> None:
-    found = lint.opening_problems(card(word(), word(), line(word(), lint.OPENING_HELP)))
-    assert found == [lint.OPENING_LACKS_HELP_PROBLEM.format(lint.OPENING_HELP)]
-
-
-def test_must_block_a_card_with_no_opening() -> None:
-    assert lint.opening_problems(word()) == [lint.OPENING_LACKS_HELP_PROBLEM.format(lint.OPENING_HELP)]
-
-
-def test_must_block_an_opening_that_reads_as_hindering() -> None:
-    hinders = hindering_word()
-    found = lint.opening_problems(card(word(), line(lint.OPENING_HELP, hinders, word())))
-    assert found == [lint.OPENING_HINDERS_PROBLEM.format(hinders)]

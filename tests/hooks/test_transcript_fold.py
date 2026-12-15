@@ -1,17 +1,23 @@
+import contextlib
 import dataclasses
 import functools
+import io
 import json
+import operator
 import os
 import re
 import types
 import zlib
-from typing import Any
+from collections.abc import Iterator
+from typing import Any, BinaryIO
 
-from harness.hooks import transcript_fold, transcript_index
+import pytest
+
+from harness.hooks import checkpoints, transcript_fold, transcript_index
 from harness.shared import claude_code_protocol, session_home, text_lines
 from harness.testing import generated
 from tests import picks
-from tests.fakes import FakeFiles, RefusingFolders
+from tests.fakes import FakeFiles, RecordedFiles, RefusedReads, RefusingFolders
 from tests.words import folder, word
 
 NEEDLE = json.dumps(claude_code_protocol.TOOL_USE).encode()
@@ -93,6 +99,32 @@ def version_names(stem: str, count: int) -> list[str]:
     return [stem + word() + session_home.JSON_SUFFIX for _ in range(count)]
 
 
+def saved_states(files: FakeFiles, root: str, path: str, kind: str, digest: str) -> list[str]:
+    return checkpoints.newest_first(transcript_fold.state_file(root, path, kind, digest), files)
+
+
+def forget_states(files: FakeFiles, root: str, path: str, kind: str, digest: str) -> None:
+    for saved in saved_states(files, root, path, kind, digest):
+        files.remove(saved)
+
+
+def planted_state(root: str, path: str, kind: str, digest: str) -> str:
+    return checkpoints.checkpoint_name(transcript_fold.state_file(root, path, kind, digest), generated.count())
+
+
+class RefusedOpens(FakeFiles):
+    def __init__(self, refusals: int) -> None:
+        super().__init__()
+        self.refusals = [PermissionError] * refusals
+
+    @contextlib.contextmanager
+    def opened(self, path: str) -> Iterator[tuple[BinaryIO, int, int]]:
+        if self.refusals:
+            raise self.refusals.pop()(path)
+        with super().opened(path) as found:
+            yield found
+
+
 def counted(held: transcript_fold.Folds, path: str, root: str, digest: str, kind: str) -> Steps:
     steps = Steps()
     transcript_fold.fold_lines(path, kind, list, steps.step, digest, root, folds=held)
@@ -170,7 +202,7 @@ def test_must_return_the_held_state_while_the_transcript_is_unchanged() -> None:
     path = written(files, mixed(words(FILLER)))
     held = folds(files)
     first = transcript_fold.fold_lines(path, kind, list, Steps().step, digest, root, folds=held)
-    files.remove(transcript_fold.state_file(root, path, kind, digest))
+    forget_states(files, root, path, kind, digest)
     assert transcript_fold.fold_lines(path, kind, list, Steps().step, digest, root, folds=held) == first
 
 
@@ -178,14 +210,14 @@ def test_control_a_new_process_with_no_saved_state_folds_from_the_first_line() -
     files, root, digest, kind, records = FakeFiles(), folder(word()), word(), word(), mixed(words(FILLER))
     path = written(files, records)
     counted(folds(files), path, root, digest, kind)
-    files.remove(transcript_fold.state_file(root, path, kind, digest))
+    forget_states(files, root, path, kind, digest)
     assert len(counted(folds(files), path, root, digest, kind).lines) == len(records)
 
 
 def test_control_an_unreadable_saved_state_is_folded_again_from_the_first_line() -> None:
     files, root, digest, kind, records = FakeFiles(), folder(word()), word(), word(), mixed(words(FILLER))
     path = written(files, records)
-    files.write_text(transcript_fold.state_file(root, path, kind, digest), word())
+    files.write_text(planted_state(root, path, kind, digest), word())
     assert len(counted(folds(files), path, root, digest, kind).lines) == len(records)
 
 
@@ -193,7 +225,7 @@ def test_control_a_saved_state_of_another_reader_is_folded_again_from_the_first_
     files, root, digest, kind, records = FakeFiles(), folder(word()), word(), word(), mixed(words(FILLER))
     path = written(files, records)
     saved = {transcript_fold.DIGEST: word(), transcript_fold.OFFSET: text_lines.FILE_START, transcript_fold.STATE: []}
-    files.write_bytes(transcript_fold.state_file(root, path, kind, digest), zlib.compress(json.dumps(saved).encode()))
+    files.write_bytes(planted_state(root, path, kind, digest), zlib.compress(json.dumps(saved).encode()))
     assert len(counted(folds(files), path, root, digest, kind).lines) == len(records)
 
 
@@ -226,12 +258,256 @@ def states_kept(files: StampedFiles, digests: list[str]) -> list[bool]:
     path = written(files, mixed([word()]))
     for digest in digests:
         counted(folds(files), path, root, digest, kind)
-    return [files.exists(transcript_fold.state_file(root, path, kind, digest)) for digest in digests]
+    return [bool(saved_states(files, root, path, kind, digest)) for digest in digests]
 
 
 def test_must_keep_only_the_newest_reader_versions_states() -> None:
     kept = states_kept(StampedFiles(), words(transcript_fold.KEPT_READER_VERSIONS + FILLER))
     assert kept == [False] * FILLER + [True] * transcript_fold.KEPT_READER_VERSIONS
+
+
+def test_must_prune_every_checkpoint_of_a_stale_version_and_keep_every_one_of_a_kept_version() -> None:
+    stem = word() + transcript_fold.VERSION_JOIN
+    versions = [stem + word() for _ in range(transcript_fold.KEPT_READER_VERSIONS + FILLER)]
+    names = [
+        version + checkpoints.OFFSET_MARK + str(offset) + session_home.JSON_SUFFIX
+        for version in versions
+        for offset in range(FILLER)
+    ]
+    stale = set(transcript_fold.stale_versions(stamped(names), stem))
+    expected = {name for name in names if transcript_fold.version_of(name) in versions[:FILLER]}
+    assert stale == expected
+
+
+@dataclasses.dataclass(frozen=True)
+class Grown:
+    path: str
+    every: list[dict[str, Any]]
+    since_older: list[dict[str, Any]]
+
+
+def appended_twice(files: FakeFiles, root: str, kind: str, digest: str) -> Grown:
+    records = mixed(words(FILLER))
+    path = written(files, records)
+    counted(folds(files), path, root, digest, kind)
+    first = [filler()]
+    appended(files, path, first)
+    counted(folds(files), path, root, digest, kind)
+    second = [filler()]
+    appended(files, path, second)
+    return Grown(path=path, every=[*records, *first, *second], since_older=[*first, *second])
+
+
+def test_must_resume_from_an_older_checkpoint_when_the_newest_cannot_be_read() -> None:
+    files, root, digest, kind = RefusedReads(), folder(word()), word(), word()
+    grown = appended_twice(files, root, kind, digest)
+    newest, *_ = saved_states(files, root, grown.path, kind, digest)
+    files.refused.add(newest)
+    assert len(counted(folds(files), grown.path, root, digest, kind).lines) == len(grown.since_older)
+
+
+def test_control_with_every_checkpoint_unreadable_the_fold_starts_from_the_first_line() -> None:
+    files, root, digest, kind = RefusedReads(), folder(word()), word(), word()
+    grown = appended_twice(files, root, kind, digest)
+    files.refused.update(saved_states(files, root, grown.path, kind, digest))
+    assert len(counted(folds(files), grown.path, root, digest, kind).lines) == len(grown.every)
+
+
+def test_must_fold_only_appended_lines_after_a_rewrite_left_checkpoints_past_its_end() -> None:
+    files, root, digest, kind = FakeFiles(), folder(word()), word(), word()
+    path = written(files, mixed(words(FILLER)))
+    counted(folds(files), path, root, digest, kind)
+    files.write_text(path, text_of([filler()]))
+    counted(folds(files), path, root, digest, kind)
+    added = [filler()]
+    appended(files, path, added)
+    assert len(counted(folds(files), path, root, digest, kind).lines) == len(added)
+
+
+def test_must_fold_a_changed_reader_from_the_needle_index_without_reading_the_transcript() -> None:
+    chunk = transcript_index.CHECK_BYTES + generated.count()
+    files, root, kind, values = RecordedFiles(chunk), folder(word()), word(), words(FILLER)
+    path = written(files, mixed(values))
+    held = dataclasses.replace(folds(files, chunk), index_root=folder(word()))
+    transcript_fold.fold(path, kind, (NEEDLE,), list, collect, word(), root, folds=held)
+    files.chunks.clear()
+    found = transcript_fold.fold(path, kind, (NEEDLE,), list, collect, word(), root, folds=held)
+    assert (found, any(files.chunks)) == (values, False)
+
+
+def logged_fields(files: FakeFiles, path: str, root: str, digest: str, kind: str) -> list[str]:
+    lines: list[str] = []
+    held = dataclasses.replace(folds(files), log=lines.append)
+    transcript_fold.fold_lines(path, kind, list, Steps().step, digest, root, folds=held)
+    (line,) = lines
+    return line.split(transcript_fold.LOG_JOIN)
+
+
+def test_must_log_a_resumed_fold_with_the_bytes_it_scanned() -> None:
+    files, root, digest, kind = FakeFiles(), folder(word()), word(), word()
+    path = written(files, mixed(words(FILLER)))
+    counted(folds(files), path, root, digest, kind)
+    before = len(files.read_bytes(path))
+    appended(files, path, [filler()])
+    *_, outcome, _, loaded, _, scanned = logged_fields(files, path, root, digest, kind)
+    added = len(files.read_bytes(path)) - before
+    assert [outcome, loaded, scanned] == [transcript_fold.RESUMED, str(before), str(added)]
+
+
+def test_control_a_fold_with_no_checkpoint_logs_a_fresh_start_over_the_whole_transcript() -> None:
+    files, root, digest, kind = FakeFiles(), folder(word()), word(), word()
+    path = written(files, mixed(words(FILLER)))
+    *_, outcome, _, loaded, _, scanned = logged_fields(files, path, root, digest, kind)
+    whole = str(len(files.read_bytes(path)))
+    assert [outcome, loaded, scanned] == [transcript_fold.FRESH, str(text_lines.FILE_START), whole]
+
+
+def test_must_log_a_checkpoint_rejected_because_the_transcript_under_it_changed() -> None:
+    files, root, digest, kind = FakeFiles(), folder(word()), word(), word()
+    path = written(files, mixed(words(FILLER)))
+    counted(folds(files), path, root, digest, kind)
+    files.write_text(path, text_of(mixed(words(FILLER))))
+    _, outcome, reasons, *_ = logged_fields(files, path, root, digest, kind)
+    assert [outcome, reasons] == [transcript_fold.FRESH, transcript_fold.TRANSCRIPT_CHANGED]
+
+
+def test_must_log_an_unreadable_checkpoint_and_resume_from_the_one_before_it() -> None:
+    files, root, digest, kind = RefusedReads(), folder(word()), word(), word()
+    grown = appended_twice(files, root, kind, digest)
+    newest, *_ = saved_states(files, root, grown.path, kind, digest)
+    files.refused.add(newest)
+    _, outcome, reasons, *_ = logged_fields(files, grown.path, root, digest, kind)
+    unreadable = transcript_fold.UNREADABLE + transcript_fold.VERSION_JOIN + PermissionError.__name__
+    assert [outcome, reasons] == [transcript_fold.RESUMED, unreadable]
+
+
+def rejected_for(saved: object, digest: str) -> str | None:
+    data = word().encode()
+    return transcript_fold.rejection(saved, digest, io.BytesIO(data), len(data))
+
+
+def test_must_reject_a_checkpoint_that_decodes_to_no_object() -> None:
+    assert rejected_for(None, word()) == transcript_fold.UNDECODED
+
+
+def test_must_reject_a_checkpoint_another_reader_wrote() -> None:
+    assert rejected_for({transcript_fold.DIGEST: word()}, word()) == transcript_fold.OTHER_DIGEST
+
+
+def test_must_reject_a_checkpoint_with_no_offset() -> None:
+    digest = word()
+    assert rejected_for({transcript_fold.DIGEST: digest}, digest) == transcript_fold.NO_OFFSET
+
+
+def test_must_reject_a_checkpoint_with_no_state() -> None:
+    digest = word()
+    saved = {transcript_fold.DIGEST: digest, transcript_fold.OFFSET: text_lines.FILE_START}
+    assert rejected_for(saved, digest) == transcript_fold.NO_STATE
+
+
+def test_control_a_whole_checkpoint_at_the_first_byte_is_accepted() -> None:
+    digest = word()
+    saved = {transcript_fold.DIGEST: digest, transcript_fold.OFFSET: text_lines.FILE_START, transcript_fold.STATE: []}
+    assert rejected_for(saved, digest) is None
+
+
+RESTART_KEY = word()
+RESTART_NEEDLE = json.dumps(RESTART_KEY).encode()
+
+
+def restart_record(value: str) -> dict[str, Any]:
+    return {**marked(value), RESTART_KEY: True}
+
+
+def keyed(state: list[str], line: bytes, _offset: int) -> list[str]:
+    return [*state, json.loads(line)[KEY]]
+
+
+class CountingHandle(io.BytesIO):
+    def __init__(self, data: bytes, counts: list[int]) -> None:
+        super().__init__(data)
+        self.counts = counts
+
+    def read(self, size: int | None = -1) -> bytes:
+        data = super().read(size)
+        self.counts.append(len(data))
+        return data
+
+
+class CountedReads(FakeFiles):
+    def __init__(self) -> None:
+        super().__init__()
+        self.counts: list[int] = []
+
+    def handle(self, data: bytes) -> BinaryIO:
+        return CountingHandle(data, self.counts)
+
+
+@dataclasses.dataclass(frozen=True)
+class LongTurn:
+    files: CountedReads
+    path: str
+    before: int
+    earlier: list[str]
+    turn: list[str]
+
+
+def long_turn() -> LongTurn:
+    files, earlier, turn = CountedReads(), words(FILLER), words(FILLER)
+    earlier_records = mixed(earlier, fillers=transcript_index.CHECK_BYTES)
+    path = written(files, [*earlier_records, restart_record(picks.first(turn)), *mixed(turn[1:])])
+    return LongTurn(files, path, len(text_of(earlier_records)), earlier, turn)
+
+
+def restart_fold(turn: LongTurn, restart: transcript_fold.Restart | None) -> list[str]:
+    turn.files.counts.clear()
+    found: list[str] = transcript_fold.fold_lines(
+        turn.path,
+        word(),
+        list,
+        keyed,
+        word(),
+        folder(word()),
+        folds=folds(turn.files, transcript_index.CHECK_BYTES + generated.count()),
+        groups=transcript_index.as_groups((NEEDLE,)),
+        restart=restart,
+    )
+    return found
+
+
+def test_must_start_a_cold_restartable_fold_at_the_newest_restart_line_reading_only_the_tail() -> None:
+    turn = long_turn()
+    found = restart_fold(turn, transcript_fold.Restart(transcript_index.as_groups((RESTART_NEEDLE,)), bool))
+    assert (found, sum(turn.files.counts) < turn.before) == (turn.turn, True)
+
+
+def test_control_a_cold_fold_without_a_restart_reads_every_earlier_byte() -> None:
+    turn = long_turn()
+    found = restart_fold(turn, None)
+    assert (found, sum(turn.files.counts) >= turn.before) == ([*turn.earlier, *turn.turn], True)
+
+
+def test_control_a_restart_whose_lines_never_qualify_folds_from_the_first_line() -> None:
+    turn = long_turn()
+    never = transcript_fold.Restart(transcript_index.as_groups((RESTART_NEEDLE,)), operator.not_)
+    assert restart_fold(turn, never) == [*turn.earlier, *turn.turn]
+
+
+def test_must_fold_through_a_transcript_open_refused_fewer_times_than_its_attempts() -> None:
+    files, values = RefusedOpens(refusals=generated.positive_below(transcript_fold.OPEN_ATTEMPTS)), words(FILLER)
+    path = written(files, mixed(values))
+    assert (
+        transcript_fold.fold(path, word(), (NEEDLE,), list, collect, word(), folder(word()), folds=folds(files))
+        == values
+    )
+
+
+def test_control_a_transcript_open_refused_every_time_is_an_error_never_an_empty_fold() -> None:
+    files = RefusedOpens(refusals=transcript_fold.OPEN_ATTEMPTS)
+    path = written(files, mixed(words(FILLER)))
+    digest, kind, root, held = word(), word(), folder(word()), folds(files)
+    with pytest.raises(OSError, match=re.escape(path)):
+        transcript_fold.fold(path, digest, (NEEDLE,), list, collect, kind, root, folds=held)
 
 
 def test_must_name_the_stale_versions_past_the_newest_kept() -> None:
@@ -245,6 +521,63 @@ def test_control_another_kind_or_suffix_is_never_a_stale_version() -> None:
     stem = word() + transcript_fold.VERSION_JOIN
     others = [word() + transcript_fold.VERSION_JOIN + word() + session_home.JSON_SUFFIX, stem + word()]
     assert transcript_fold.stale_versions(stamped(others * transcript_fold.KEPT_READER_VERSIONS), stem) == []
+
+
+CROWD_GROWTH = 10
+
+
+class ListedFiles(StampedFiles):
+    def __init__(self) -> None:
+        super().__init__()
+        self.listed = 0
+        self.stats = 0
+
+    def list_dir(self, path: str) -> list[str]:
+        found = super().list_dir(path)
+        self.listed += len(found)
+        return found
+
+    def modified(self, path: str) -> float:
+        self.stats += 1
+        return super().modified(path)
+
+
+def crowded(files: FakeFiles, root: str, others: int) -> None:
+    for _ in range(others):
+        files.write_text(checkpoints.key_file(root, word()), word())
+        files.write_text(os.path.join(root, word() + session_home.JSON_SUFFIX), word())
+
+
+def fold_cost(others: int) -> tuple[int, int]:
+    files, root, digest, kind = ListedFiles(), folder(word()), word(), word()
+    crowded(files, root, others)
+    path = written(files, mixed(words(FILLER)))
+    counted(folds(files), path, root, digest, kind)
+    appended(files, path, mixed(words(FILLER)))
+    counted(folds(files), path, root, digest, kind)
+    return files.listed, files.stats
+
+
+def indexes(files: FakeFiles) -> transcript_index.Indexes:
+    return transcript_index.Indexes(files=files, source=transcript_index.code_source(), memo={}, root=folder(word()))
+
+
+def index_cost(others: int) -> tuple[int, int]:
+    files, root = ListedFiles(), folder(word())
+    crowded(files, root, others)
+    path = written(files, mixed(words(FILLER)))
+    transcript_index.candidate_entries(path, (NEEDLE,), root, indexes=indexes(files))
+    appended(files, path, mixed(words(FILLER)))
+    transcript_index.candidate_entries(path, (NEEDLE,), root, indexes=indexes(files))
+    return files.listed, files.stats
+
+
+def test_must_cost_a_fold_the_same_however_many_other_cache_files_its_root_holds() -> None:
+    assert fold_cost(FILLER) == fold_cost(FILLER * CROWD_GROWTH)
+
+
+def test_must_cost_an_index_the_same_however_many_other_cache_files_its_root_holds() -> None:
+    assert index_cost(FILLER) == index_cost(FILLER * CROWD_GROWTH)
 
 
 def test_must_read_the_first_matching_record_from_the_head() -> None:

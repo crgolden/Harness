@@ -55,9 +55,6 @@ jobs:
       - name: Hook-status data lint
         run: python -m harness.entries.hook_status_data_lint
 
-      - name: Generated doc sections
-        run: python -m harness.entries.doc_sections --check
-
       - name: Parking-lot page lint
         run: python -m harness.entries.parking_lot_page_lint
 

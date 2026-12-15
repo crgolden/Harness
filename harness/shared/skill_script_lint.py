@@ -2,7 +2,7 @@ import os
 from collections.abc import Iterator
 
 from harness import ports
-from harness.shared import text_lines, workspace_names
+from harness.shared import path_parts, text_lines, workspace_names
 
 PYTHON_ANCHOR = "__file__"
 PYTHON_RESOLVED = "os.path.realpath(" + PYTHON_ANCHOR + ")"
@@ -20,7 +20,7 @@ NO_SCRIPTS = "no skill script under {root} was judged, so the lint proved nothin
 
 
 def anchor_problems(path: str, lines: Iterator[str]) -> list[str]:
-    anchor, resolved = ANCHORS[os.path.splitext(path)[1].lower()]
+    anchor, resolved = ANCHORS[path_parts.extension(path).lower()]
     return [
         UNRESOLVED_ANCHOR.format(path=path, line=number, anchor=anchor, resolved=resolved)
         for number, line in enumerate(lines, text_lines.FIRST_LINE)
@@ -33,7 +33,7 @@ def scripts(root: str, files: ports.TreeLines) -> list[str]:
         os.path.join(folder, name)
         for folder, _, names in files.walk(root)
         for name in names
-        if os.path.splitext(name)[1].lower() in ANCHORS
+        if path_parts.extension(name).lower() in ANCHORS
     )
 
 

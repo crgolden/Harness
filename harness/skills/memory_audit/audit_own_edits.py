@@ -5,7 +5,11 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from harness.ports import ReportedGit
-from harness.shared import allowed_paths, exit_codes, plain_words, run_output, text_lines, utc_marks
+from harness.shared import allowed_paths, argparse_words, exit_codes, plain_words, run_output, text_lines, utc_marks
+
+REPO_HELP = "the checkout whose edits to audit"
+STAGED_HELP = "audit the staged diff in place of the working tree"
+PATHS_HELP = "each path in the repo to audit"
 
 REPO_ARGUMENT = "repo"
 PATHS_ARGUMENT = "paths"
@@ -164,7 +168,11 @@ def scan(line: str) -> str | None:
 
 
 def added_lines(diff: str) -> list[str]:
-    return [line[1:] for line in diff.splitlines() if line.startswith(DIFF_ADDED) and not line.startswith(DIFF_HEADER)]
+    return [
+        line.removeprefix(DIFF_ADDED)
+        for line in diff.splitlines()
+        if line.startswith(DIFF_ADDED) and not line.startswith(DIFF_HEADER)
+    ]
 
 
 def diff_command(paths: list[str], staged: bool) -> list[str]:
@@ -203,7 +211,7 @@ def run(options: Options, files: EditFiles, git: ReportedGit) -> tuple[int, list
 
 def parser() -> argparse.ArgumentParser:
     command = argparse.ArgumentParser()
-    command.add_argument(REPO_ARGUMENT, help="the checkout whose edits to audit")
-    command.add_argument(STAGED_OPTION, action="store_true", help="audit the staged diff in place of the working tree")
-    command.add_argument(PATHS_ARGUMENT, nargs="+", help="each path in the repo to audit")
+    command.add_argument(REPO_ARGUMENT, help=REPO_HELP)
+    command.add_argument(STAGED_OPTION, action=argparse_words.STORE_TRUE, help=STAGED_HELP)
+    command.add_argument(PATHS_ARGUMENT, nargs=argparse_words.ONE_OR_MORE, help=PATHS_HELP)
     return command

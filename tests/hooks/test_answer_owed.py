@@ -1,4 +1,5 @@
 import base64
+import functools
 import json
 import os
 from collections.abc import Callable
@@ -126,6 +127,34 @@ def call(call_id: str) -> dict[str, Any]:
     return {protocol.TYPE: protocol.TOOL_USE, protocol.BLOCK_ID: call_id}
 
 
+def test_must_restart_a_cold_ask_fold_at_any_record_carrying_the_operator_words() -> None:
+    records = [typed(generated.text()), rejection(generated.text()), queued(generated.text())]
+    assert [owed_module.restarts(json.dumps(record).encode()) for record in records] == [True, True, True]
+
+
+def test_control_assistant_text_or_a_line_that_is_no_record_restarts_no_ask_fold() -> None:
+    spoken = json.dumps(assistant(text(generated.text()))).encode()
+    assert [owed_module.restarts(spoken), owed_module.restarts(generated.lowercase_token().encode())] == [False, False]
+
+
+def folded_asks(lines: list[tuple[int, dict[str, Any]]]) -> owed_module.State:
+    judge = Judge()
+    return functools.reduce(
+        lambda state, line: owed_module.fold_ask(state, json.dumps(line[1]).encode(), line[0], judge),
+        lines,
+        owed_module.initial(),
+    )
+
+
+def test_must_owe_the_same_answer_folding_from_the_newest_operator_record_as_from_the_first() -> None:
+    directed = DIRECTIVE + owed_module.BLANK + generated.text()
+    earlier = [typed(directed), assistant(call(generated.lowercase_token()))]
+    turn = [typed(directed), assistant(text(generated.text()), call(generated.lowercase_token()))]
+    lines = list(enumerate([*earlier, *turn]))
+    whole, tail = folded_asks(lines), folded_asks(lines[len(earlier) :])
+    assert (whole, tail[owed_module.ASK]) == (tail, directed[: owed_module.SAID_WIDTH])
+
+
 def signed(label: str) -> str:
     head = generated.lowercase_token(generated.count()).encode() + bytes([owed_module.SIGNATURE_LABEL_TAG, len(label)])
     return base64.b64encode(head + label.encode() + generated.lowercase_token().encode()).decode()
@@ -151,30 +180,27 @@ def test_must_arm_on_a_question() -> None:
     assert asks(question())
 
 
-@pytest.mark.parametrize("ask_verb", sorted(owed_module.ASK_VERBS))
-def test_must_arm_on_a_verb_that_asks_for_an_answer(ask_verb: str) -> None:
-    assert asks(ask_verb + owed_module.BLANK + generated.text())
+def test_control_an_instruction_without_a_question_mark_asks_nothing() -> None:
+    assert not asks(generated.lowercase_token() + owed_module.BLANK + generated.text())
 
 
 @pytest.mark.parametrize("filler_member", sorted(owed_module.FILLERS))
-@pytest.mark.parametrize("ask_verb", sorted(owed_module.ASK_VERBS))
-def test_must_arm_on_an_asking_verb_past_a_filler(filler_member: str, ask_verb: str) -> None:
-    filler, verb = filler_member, ask_verb
-    assert asks(filler + owed_module.BLANK + verb + owed_module.BLANK + generated.text())
-
-
-@pytest.mark.parametrize("recipient_member", owed_module.RECIPIENTS)
-def test_must_arm_on_a_request_to_give_an_answer(recipient_member: str) -> None:
-    recipient = recipient_member
-    assert asks(owed_module.GIVE + owed_module.BLANK + recipient + owed_module.BLANK + generated.text())
+def test_control_an_instruction_past_a_filler_asks_nothing(filler_member: str) -> None:
+    filler = filler_member
+    assert not asks(filler + owed_module.BLANK + generated.lowercase_token() + owed_module.BLANK + generated.text())
 
 
 @pytest.mark.parametrize("polite_opener", owed_module.POLITE_OPENERS)
-@pytest.mark.parametrize("ask_verb", sorted(owed_module.ASK_VERBS))
-def test_must_arm_on_a_polite_request_for_an_answer(polite_opener: str, ask_verb: str) -> None:
-    opener, verb = polite_opener, ask_verb
+def test_must_arm_on_a_polite_request_for_an_answer(polite_opener: str) -> None:
+    opener = polite_opener
     assert asks(
-        opener + owed_module.BLANK + owed_module.YOU + owed_module.BLANK + verb + owed_module.BLANK + question()
+        opener
+        + owed_module.BLANK
+        + owed_module.YOU
+        + owed_module.BLANK
+        + generated.lowercase_token()
+        + owed_module.BLANK
+        + question()
     )
 
 

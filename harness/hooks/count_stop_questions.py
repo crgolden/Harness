@@ -6,7 +6,20 @@ import re
 from collections.abc import Iterator, Sequence
 from typing import Any, Protocol
 
-from harness.shared import claude_code_protocol, claude_temp, exit_codes, json_fields, plain_words
+from harness.shared import (
+    claude_code_protocol,
+    claude_temp,
+    exit_codes,
+    json_fields,
+    path_parts,
+    plain_words,
+    text_lines,
+)
+
+EXCERPT_CUT = "..."
+FIRST_MESSAGE = 1
+NONE_FOUND = 0
+ONE_MATCH = 1
 
 SUMMARY = "--summary"
 OPTION = "--"
@@ -29,7 +42,7 @@ class TranscriptFolder(Protocol):
 
     def modified(self, path: str) -> float: ...
 
-    def read_text(self, path: str, *, errors: str = "strict") -> str: ...
+    def read_text(self, path: str, *, errors: str = text_lines.STRICT) -> str: ...
 
 
 def project_transcripts(home: str, workspace: str) -> str:
@@ -107,7 +120,7 @@ def authored(chunk: str) -> bool:
 
 def user_texts(path: str, files: TranscriptFolder) -> list[str]:
     texts: list[str] = []
-    for line in files.read_text(path, errors="replace").splitlines():
+    for line in files.read_text(path, errors=text_lines.REPLACE).splitlines():
         try:
             record = json.loads(line)
         except json.JSONDecodeError:
@@ -119,14 +132,14 @@ def user_texts(path: str, files: TranscriptFolder) -> list[str]:
 
 def excerpt_of(text: str) -> str:
     excerpt = " ".join(text.split())
-    return excerpt[: EXCERPT_LENGTH - 3] + "..." if len(excerpt) > EXCERPT_LENGTH else excerpt
+    return excerpt[: EXCERPT_LENGTH - len(EXCERPT_CUT)] + EXCERPT_CUT if len(excerpt) > EXCERPT_LENGTH else excerpt
 
 
 def distinct_matches(
     paths: list[str], seen: set[str], files: TranscriptFolder
 ) -> Iterator[tuple[str, int, str, list[str]]]:
     for path in paths:
-        for position, text in enumerate(user_texts(path, files), start=1):
+        for position, text in enumerate(user_texts(path, files), start=FIRST_MESSAGE):
             labels = [label for label, pattern in PATTERNS.items() if pattern.search(text)]
             if labels and text[:PREFIX_LENGTH] not in seen:
                 seen.add(text[:PREFIX_LENGTH])
@@ -145,18 +158,18 @@ def transcript_paths(root: str, files: TranscriptFolder) -> list[str]:
 def run(arguments: Sequence[str], default_root: str, files: TranscriptFolder) -> tuple[int, str]:
     named = [argument for argument in arguments if not argument.startswith(OPTION)]
     summary_only = SUMMARY in arguments
-    root = named[0] if named else default_root
+    root = next(iter(named), default_root)
     if not files.is_dir(root):
         return FAILED, NO_FOLDER.format(root)
     paths = transcript_paths(root, files)
-    totals = dict.fromkeys(PATTERNS, 0)
+    totals = dict.fromkeys(PATTERNS, NONE_FOUND)
     seen: set[str] = set()
     lines: list[str] = []
     for path, position, text, labels in distinct_matches(paths, seen, files):
         for label in labels:
-            totals[label] += 1
+            totals[label] += ONE_MATCH
         if not summary_only:
-            stem = os.path.splitext(os.path.basename(path))[0][:STEM_LENGTH]
+            stem = path_parts.stem(path)[:STEM_LENGTH]
             lines.append(
                 MATCH_LINE.format(stem=stem, position=position, labels=", ".join(labels), excerpt=excerpt_of(text))
             )

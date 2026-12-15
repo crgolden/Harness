@@ -10,7 +10,7 @@ from harness.hooks import artifact_call_log, parked_questions, parking_lot_field
 from harness.hooks.question_mentions import content_parts, page_artifact_call
 from harness.ports import ErrorRecorder
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import hook_errors, json_fields, plain_words, text_lines
+from harness.shared import hook_errors, json_fields, path_parts, plain_words, text_lines
 from harness.shared.adapter_set import Adapters, built
 from harness.shared.plain_words import normalised_words
 
@@ -213,7 +213,7 @@ def unpushed_ids(
     for _, doc_id in parked:
         if statuses.get(doc_id) in SETTLED_STATUSES or doc_id in withdrawn:
             continue
-        short = doc_id.split(parked_questions.ID_SEPARATOR, 1)[0].lower()
+        short = plain_words.before(doc_id, parked_questions.ID_SEPARATOR).lower()
         if short and short not in missing and not names_short_id(pushed, short):
             missing.append(short)
     return missing
@@ -232,7 +232,7 @@ def process_obligations(adapters: Adapters) -> Obligations:
 
     def start_of(transcript_path: str | None) -> Record | None:
         goals = goal_check.process_goals(adapters)
-        session_id = os.path.splitext(os.path.basename(transcript_path))[0] if transcript_path else None
+        session_id = path_parts.stem(transcript_path) if transcript_path else None
         cache = goal_check.start_cache_path(goals.state_root, session_id) if session_id else None
         start = goal_check.session_start(transcript_path, cache, goals)
         return start if start is not None and goal_check.started_under_the_rule(start, goals) else None

@@ -1,3 +1,4 @@
+import itertools
 import os
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
@@ -78,12 +79,13 @@ class Verify:
 
 
 def route(arguments: Sequence[str]) -> Snapshot | Verify | None:
-    if len(arguments) == VERIFY_ARGUMENTS and arguments[0] == VERIFY:
-        return Verify(arguments[1], arguments[2], arguments[3])
-    if len(arguments) >= SNAPSHOT_ARGUMENTS and not arguments[0].startswith(OPTION_PREFIX):
-        indexes = range(FIRST_OPTION, len(arguments) - 1)
-        also = tuple(arguments[index + 1] for index in indexes if arguments[index] == ALSO)
-        return Snapshot(arguments[0], arguments[1], also)
+    if len(arguments) == VERIFY_ARGUMENTS and next(iter(arguments)) == VERIFY:
+        _, archive, root, rel = arguments
+        return Verify(archive, root, rel)
+    if len(arguments) >= SNAPSHOT_ARGUMENTS and not next(iter(arguments)).startswith(OPTION_PREFIX):
+        docs_root, run, *options = arguments
+        also = tuple(value for option, value in itertools.pairwise(options) if option == ALSO)
+        return Snapshot(docs_root, run, also)
     return None
 
 

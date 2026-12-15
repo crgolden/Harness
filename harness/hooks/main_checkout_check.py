@@ -14,8 +14,19 @@ from harness.shared import (
     messages,
     plain_words,
     session_home,
+    text_lines,
     workspace_names,
 )
+
+NOT_FOUND = -1
+NEXT_CHARACTER = 1
+PY_NAME_BEFORE = r"(?<![\w$])"
+PY_NAME_AFTER = r"(?!\w)"
+PS_NAME_BEFORE = r"\$\{?"
+PS_NAME_AFTER = r"(?![\w:])"
+VALUE_GROUP = "value"
+NAME_GROUP = "name"
+ONE_OCCURRENCE = 1
 
 CHANGED_THE_HOOKS_BLOCK_OF_SETTINGS_JSON = messages.Message(
     "main_checkout_check.CHANGED_THE_HOOKS_BLOCK_OF_SETTINGS_JSON", "changed the hooks block of settings.json"
@@ -284,17 +295,21 @@ def names_checkout(text: str, spellings: Iterable[str]) -> bool:
     lowered = text.lower()
     for spelling in spellings:
         start = lowered.find(spelling)
-        while start >= 0:
-            after = lowered[start + len(spelling) : start + len(spelling) + 1]
+        while start != NOT_FOUND:
+            after = lowered[start + len(spelling) : start + len(spelling) + NEXT_CHARACTER]
             if not after or after in CHECKOUT_ENDINGS:
                 return True
-            start = lowered.find(spelling, start + 1)
+            start = lowered.find(spelling, start + NEXT_CHARACTER)
     return False
 
 
 def held_names(statement: str, held: Iterable[str], python: bool) -> bool:
     for name in held:
-        pattern = r"(?<![\w$])" + re.escape(name) + r"(?!\w)" if python else r"\$\{?" + re.escape(name) + r"(?![\w:])"
+        pattern = (
+            PY_NAME_BEFORE + re.escape(name) + PY_NAME_AFTER
+            if python
+            else PS_NAME_BEFORE + re.escape(name) + PS_NAME_AFTER
+        )
         if re.search(pattern, statement, re.IGNORECASE):
             return True
     return False
@@ -306,8 +321,8 @@ def writing_statement(text: str, spellings: list[str], python: bool = False) -> 
     for statement in RE_STATEMENT_BREAK.split(text):
         names = names_checkout(statement, spellings)
         assignment = (RE_PY_ASSIGN if python else RE_PS_ASSIGN).match(statement)
-        if assignment and names and RE_PATH_VALUE.match(assignment.group("value")):
-            held.add(assignment.group("name"))
+        if assignment and names and RE_PATH_VALUE.match(assignment.group(VALUE_GROUP)):
+            held.add(assignment.group(NAME_GROUP))
         if RE_CHANGE_DIRECTORY.search(statement):
             inside = names or held_names(statement, held, python)
         elif (names or inside or held_names(statement, held, python)) and statement_writes(
@@ -334,7 +349,7 @@ def copy_target(tail: str) -> str | None:
     if destination:
         return tail[destination.end() :]
     words = tail.split()
-    return words[-1] if words else None
+    return next(reversed(words), None)
 
 
 def script_paths(command: str) -> Iterator[tuple[str, bool]]:
@@ -352,7 +367,9 @@ def shell_write(
         return found[:WRITE_SHOWN]
     for path, python in script_paths(command):
         try:
-            body = files.read_text_head(claude_temp.expand_in(path, environ), SCRIPT_BYTES_READ, "utf-8-sig", "replace")
+            body = files.read_text_head(
+                claude_temp.expand_in(path, environ), SCRIPT_BYTES_READ, text_lines.UTF8_SIG, text_lines.REPLACE
+            )
         except OSError:
             continue
         found = writing_statement(body, spellings, python)
@@ -389,7 +406,7 @@ def settings_after(tool_name: object, tool_input: dict[str, Any], settings: str,
     old, new = tool_input.get(claude_code_protocol.OLD_STRING), tool_input.get(claude_code_protocol.NEW_STRING)
     if not isinstance(old, str) or not isinstance(new, str) or old not in current:
         return None
-    return current.replace(old, new) if tool_input.get(REPLACE_ALL) else current.replace(old, new, 1)
+    return current.replace(old, new) if tool_input.get(REPLACE_ALL) else current.replace(old, new, ONE_OCCURRENCE)
 
 
 def gate_change(

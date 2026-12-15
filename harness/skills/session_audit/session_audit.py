@@ -29,17 +29,56 @@ from harness.hooks.declared_verdicts import (
 )
 from harness.ports import AtomicWrites, ByteLines, FileChecks, FolderListing, GitCalls, PathChecks, RealPaths
 from harness.shared import (
+    argparse_words,
     atomic_write,
     claude_code_protocol,
     cli_paths,
     env_names,
     exit_codes,
     json_fields,
+    path_parts,
+    plain_words,
     safe_names,
     session_home,
     text_lines,
     utc_marks,
 )
+
+ONE_REPLACEMENT = 1
+SHORT_HASH = 12
+JSON_INDENT = 1
+NO_LINES = 0
+ONE_LINE = 1
+ONE_ASK = 1
+ONE_LINK = 1
+ONE_MESSAGE = 1
+ONE_MATCH = 1
+ONE_VARIANT = 1
+FIRST_POSITION = 0
+INTERRUPT_BLOCKS = 2
+NOT_FOUND = -1
+SHAPE_PADDING = 5
+RESIDUE_LABEL_WIDTH = 40
+UNMATCHED_TEXT = 160
+UNMATCHED_SHOWN = 10
+STREAK_TEXT = 160
+PENDING_TEXT_WIDTH = 400
+LAST_EVIDENCE_WIDTH = 300
+COMMAND_ARGS_GROUP = 1
+SHELL_GROUP = 1
+TIMESTAMP_GROUP = 1
+COMMAND_NAME_GROUP = "name"
+BLOB_ID_PREFIX = "blob-"
+PROMPT_ID_PREFIX = "prompt-"
+BLOB_KEY_PREFIX = "blob:"
+QUEUED_KEY_PREFIX = "queued:"
+IMAGE_LABEL = "(image)"
+UUID_NEEDLE = '"uuid":"{uuid}"'
+LINE_ID = "line-{number}"
+JSON_SUFFIX = ".json"
+ASCII = "ascii"
+LINK_TEXT = r"\1"
+LAST_PROMPT_NEEDLE = b'"last-prompt"'
 
 FINDING_TEXT = 120
 LOST_TEXT = 80
@@ -57,7 +96,9 @@ MESSAGES_JSONL = "messages.jsonl"
 VERDICTS_JSONL = "verdicts.jsonl"
 RESIDUE_JSONL = "residue.jsonl"
 STATE_JSON = "state.json"
-RECORD_COMMAND, STATUS_FLAG, EVIDENCE_FLAG = "record", "--status", "--evidence"
+RECORD_COMMAND = "record"
+STATUS_FLAG = "--status"
+EVIDENCE_FLAG = "--evidence"
 CONFIG_FOLDER = ".claude"
 
 ASKS_FIELD = "asks"
@@ -130,13 +171,19 @@ VARIANTS_FIELD = "variants"
 VERBATIM_FIELD = "verbatim"
 
 UNEXAMINED = "unexamined"
-CLOSED_GROUP, WAITING_GROUP = "closed", "waiting"
-MID_TURN_CHANNEL, SLASH_CHANNEL, RIDER_CHANNEL = "mid-turn", "slash", "with-tool-result"
-REJECTION_CHANNEL, ANSWER_CHANNEL = "rejection-feedback", "question-answer"
+CLOSED_GROUP = "closed"
+WAITING_GROUP = "waiting"
+MID_TURN_CHANNEL = "mid-turn"
+SLASH_CHANNEL = "slash"
+RIDER_CHANNEL = "with-tool-result"
+REJECTION_CHANNEL = "rejection-feedback"
+ANSWER_CHANNEL = "question-answer"
 ID_SUFFIX_MARK = ":"
 REJECTION_SUFFIX = "rejection"
-AFTER_INTERRUPT_CHANNEL, LAST_PROMPT_CHANNEL = "after-interrupt", "last-prompt"
-HUMAN_ORIGIN, RIDER_RESIDUE = "human", "tool-result rider"
+AFTER_INTERRUPT_CHANNEL = "after-interrupt"
+LAST_PROMPT_CHANNEL = "last-prompt"
+HUMAN_ORIGIN = "human"
+RIDER_RESIDUE = "tool-result rider"
 CLOSED = {ADDRESSED, parking_lot_fields.ANSWERED, SUPERSEDED, NO_ACTION}
 OPEN = {OUTSTANDING, NEEDS_OPERATOR, STALE_EVIDENCE}
 UNDECLARED_PROBLEM = (
@@ -250,7 +297,9 @@ QUESTION_LEAD = re.compile(r"^(?:[-+]\s+|\d+[.)]\s+|[A-Z]+:\s*)")
 QUESTION_PUNCTUATION = re.compile(r"[^\w\s./:-]")
 NEEDED_TOKEN = "NEEDED:"
 NEEDED_LINE = re.compile(re.escape(NEEDED_TOKEN) + r"\s*\S")
-CLOSING_KIND, INLINE_KIND, ASK_TOOL_KIND = "closing", "inline", "ask-tool"
+CLOSING_KIND = "closing"
+INLINE_KIND = "inline"
+ASK_TOOL_KIND = "ask-tool"
 QUESTION_KINDS = (CLOSING_KIND, INLINE_KIND, ASK_TOOL_KIND)
 STOP_HOOK_FEEDBACK = "Stop hook feedback:"
 STATUS_GROUPS = {
@@ -263,7 +312,9 @@ STATUS_GROUPS = {
     STALE_EVIDENCE: OUTSTANDING,
     UNEXAMINED: UNEXAMINED,
 }
-CAT_FILE, EXISTS_FLAG, COMMIT_OBJECT = "cat-file", "-e", "{sha}^{{commit}}"
+CAT_FILE = "cat-file"
+EXISTS_FLAG = "-e"
+COMMIT_OBJECT = "{sha}^{{commit}}"
 OPEN_FINDINGS_FOLDER = "open-findings"
 OPEN_FINDINGS_FILE = "session-audit-{session}.json"
 PAGE_FILE = "session-audit.html"
@@ -314,7 +365,7 @@ class Audit:
         return portable(text)
 
     def resolve(self, path: object) -> str:
-        return os.path.normpath(self.portable(path).replace(PROFILE_TOKEN, self.profile(), 1))
+        return os.path.normpath(self.portable(path).replace(PROFILE_TOKEN, self.profile(), ONE_REPLACEMENT))
 
     def config_dir(self) -> str:
         return self.environ.get(claude_code_protocol.CONFIG_DIR_ENV) or os.path.join(self.home, CONFIG_FOLDER)
@@ -398,20 +449,18 @@ def record_texts(record: Record) -> set[str]:
 def interrupted_blob_text(record: Record) -> str | None:
     if record.get(claude_code_protocol.TYPE) != claude_code_protocol.API_REQUEST_BLOB:
         return None
-    message = json_fields.mapping(record, "message")
+    message = json_fields.mapping(record, claude_code_protocol.MESSAGE)
     blocks = [flat(t) for t in text_blocks(message.get(claude_code_protocol.CONTENT)) if t.strip()]
-    if (
-        message.get(claude_code_protocol.ROLE) != claude_code_protocol.USER
-        or len(blocks) < 2
-        or blocks[0] not in INTERRUPT_MARKERS
-    ):
+    if message.get(claude_code_protocol.ROLE) != claude_code_protocol.USER or len(blocks) < INTERRUPT_BLOCKS:
         return None
-    typed = blocks[1]
+    marker, typed, *_ = blocks
+    if marker not in INTERRUPT_MARKERS:
+        return None
     return None if typed.startswith(BLOB_HARNESS_PREFIXES) or typed in INTERRUPT_MARKERS else typed
 
 
 def blob_message_id(typed: str) -> str:
-    return "blob-" + hashlib.sha256(typed.encode("utf-8")).hexdigest()[:12]
+    return BLOB_ID_PREFIX + hashlib.sha256(typed.encode(text_lines.UTF8)).hexdigest()[:SHORT_HASH]
 
 
 def carries_tool_result(content: object) -> TypeGuard[list[Any]]:
@@ -439,11 +488,11 @@ def tool_result_messages(content: list[Any]) -> list[Row]:
             and inner.startswith(REJECTION_PREFIX)
             and REJECTION_FEEDBACK in inner
         ):
-            feedback = inner.split(REJECTION_FEEDBACK, 1)[1].rsplit(REJECTION_NOTE, 1)[0].strip()
+            feedback = plain_words.before_last(plain_words.after(inner, REJECTION_FEEDBACK), REJECTION_NOTE).strip()
             if feedback:
-                found.append(("message", REJECTION_CHANNEL, feedback, False, suffix))
+                found.append((claude_code_protocol.MESSAGE, REJECTION_CHANNEL, feedback, False, suffix))
         elif not block.get(claude_code_protocol.IS_ERROR) and inner.startswith(ANSWER_PREFIXES):
-            found.append(("message", ANSWER_CHANNEL, inner, False, suffix))
+            found.append((claude_code_protocol.MESSAGE, ANSWER_CHANNEL, inner, False, suffix))
     return found
 
 
@@ -467,11 +516,19 @@ def classify(record: Record) -> list[Row]:
     if not text.strip() and not has_image:
         return []
     if origin == HUMAN_ORIGIN:
-        return [("message", str(record.get(claude_code_protocol.PROMPT_SOURCE) or HUMAN_ORIGIN), text, has_image, None)]
+        return [
+            (
+                claude_code_protocol.MESSAGE,
+                str(record.get(claude_code_protocol.PROMPT_SOURCE) or HUMAN_ORIGIN),
+                text,
+                has_image,
+                None,
+            )
+        ]
     if origin is not None:
         return []
     if record.get(claude_code_protocol.PROMPT_SOURCE) == claude_code_protocol.SDK_SOURCE:
-        return [("message", claude_code_protocol.SDK_SOURCE, text, has_image, None)]
+        return [(claude_code_protocol.MESSAGE, claude_code_protocol.SDK_SOURCE, text, has_image, None)]
     return prose_rows(text, has_image)
 
 
@@ -484,32 +541,40 @@ def queued_messages(attachment: dict[str, Any]) -> list[Row]:
     text, has_image = text_of(attachment.get(claude_code_protocol.PROMPT))
     if text is None:
         return []
-    return [("message", MID_TURN_CHANNEL, text, has_image, None)] if text.strip() or has_image else []
+    return (
+        [(claude_code_protocol.MESSAGE, MID_TURN_CHANNEL, text, has_image, None)] if text.strip() or has_image else []
+    )
 
 
 def rider_rows(text: str, has_image: bool, origin: str | None) -> list[Row]:
     if not (text.strip() or has_image) or origin not in (None, HUMAN_ORIGIN):
         return []
     if text.lstrip().startswith("<"):
-        return [("residue", RIDER_RESIDUE, text, has_image, None)]
-    return [("message", RIDER_CHANNEL, text, has_image, None)]
+        return [(RESIDUE_FIELD, RIDER_RESIDUE, text, has_image, None)]
+    return [(claude_code_protocol.MESSAGE, RIDER_CHANNEL, text, has_image, None)]
 
 
 def prose_rows(text: str, has_image: bool) -> list[Row]:
     name = COMMAND_NAME.search(text)
     if name:
-        command = name.group("name").strip().lstrip("/")
+        command = name.group(COMMAND_NAME_GROUP).strip().lstrip("/")
         args = COMMAND_ARGS.search(text)
-        has_args = bool(args and args.group(1).strip())
-        return [("message", SLASH_CHANNEL, text, has_image, None)] if has_args or command not in LOCAL_COMMANDS else []
-    label = text.strip().splitlines()[0][:40] if text.strip() else "(image)"
-    return [("residue", label, text, has_image, None)]
+        has_args = bool(args and args.group(COMMAND_ARGS_GROUP).strip())
+        return (
+            [(claude_code_protocol.MESSAGE, SLASH_CHANNEL, text, has_image, None)]
+            if has_args or command not in LOCAL_COMMANDS
+            else []
+        )
+    label = next(iter(text.strip().splitlines()))[:RESIDUE_LABEL_WIDTH] if text.strip() else IMAGE_LABEL
+    return [(RESIDUE_FIELD, label, text, has_image, None)]
 
 
 def ancestors(directory: str) -> list[str]:
     chain = [directory]
-    while os.path.dirname(chain[-1]) != chain[-1]:
-        chain.append(os.path.dirname(chain[-1]))
+    current = directory
+    while os.path.dirname(current) != current:
+        current = os.path.dirname(current)
+        chain.append(current)
     return chain
 
 
@@ -552,7 +617,7 @@ PROFILE_PREFIX = re.compile(r"^[A-Za-z]:[\\/]" + PROFILES_FOLDER + r"[\\/][^\\/]
 
 def portable(path: object) -> str:
     text = str(path)
-    return text if text.startswith(PROFILE_TOKEN) else PROFILE_PREFIX.sub(PROFILE_TOKEN, text, count=1)
+    return text if text.startswith(PROFILE_TOKEN) else PROFILE_PREFIX.sub(PROFILE_TOKEN, text, count=ONE_REPLACEMENT)
 
 
 def same_file_key(path: str, files: RealPaths) -> str:
@@ -571,7 +636,7 @@ def find_transcript(audit: Audit, session_id: str) -> str | None:
 
 
 def head_parent(path: str, files: ByteLines) -> str | None:
-    for raw in files.byte_lines_from(path, 0):
+    for raw in files.byte_lines_from(path, text_lines.FILE_START):
         record = json_object(raw)
         if record is None:
             continue
@@ -583,7 +648,7 @@ def head_parent(path: str, files: ByteLines) -> str | None:
                 else None
             )
             return parent if isinstance(parent, str) else None
-        if kind in ("user", "assistant", "attachment"):
+        if kind in (claude_code_protocol.USER, claude_code_protocol.ASSISTANT, claude_code_protocol.ATTACHMENT):
             return None
     return None
 
@@ -599,12 +664,12 @@ def transcripts_in(folder: str, files: AuditFiles) -> list[str]:
 
 
 def locate_uuid(project_dir: str, uuid: str, exclude: set[str], files: AuditFiles) -> tuple[str, int] | None:
-    needle = f'"uuid":"{uuid}"'.encode()
+    needle = UUID_NEEDLE.format(uuid=uuid).encode()
     for path in transcripts_in(project_dir, files):
         if same_file_key(path, files) in exclude:
             continue
-        offset = 0
-        for raw in files.byte_lines_from(path, 0):
+        offset = text_lines.FILE_START
+        for raw in files.byte_lines_from(path, text_lines.FILE_START):
             offset += len(raw)
             if needle in raw:
                 return path, offset
@@ -622,10 +687,10 @@ def build_chain(transcript: str, audit: Audit) -> list[dict[str, Any]]:
             break
         found = locate_uuid(parent_of(current), parent_uuid, seen, files)
         if not found:
-            chain[0][UNRESOLVED_PARENT_FIELD] = parent_uuid
+            next(iter(chain))[UNRESOLVED_PARENT_FIELD] = parent_uuid
             break
         path, limit = found
-        chain.insert(0, {PATH_FIELD: audit.portable(path), LIMIT_FIELD: limit})
+        chain = [{PATH_FIELD: audit.portable(path), LIMIT_FIELD: limit}, *chain]
         seen.add(same_file_key(path, files))
         current = path
     return chain
@@ -656,7 +721,7 @@ class Cache:
         return state
 
     def write_state(self, state: dict[str, Any]) -> None:
-        atomic_write.write(self.state_path, json.dumps(state, indent=1).encode(text_lines.UTF8), self.files)
+        atomic_write.write(self.state_path, json.dumps(state, indent=JSON_INDENT).encode(text_lines.UTF8), self.files)
 
     def read_jsonl(self, path: str) -> list[dict[str, Any]]:
         if not self.files.exists(path):
@@ -700,7 +765,7 @@ def chain_index(path: str, paths: list[str]) -> int:
     named = [
         index for index, candidate in enumerate(paths) if os.path.basename(candidate.replace("\\", "/")).lower() == name
     ]
-    return named[0] if len(named) == 1 else len(paths)
+    return next(iter(named)) if len(named) == ONE_MATCH else len(paths)
 
 
 def position_key(state: dict[str, Any]) -> Callable[[dict[str, Any]], tuple[int, int]]:
@@ -715,7 +780,9 @@ def position_key(state: dict[str, Any]) -> Callable[[dict[str, Any]], tuple[int,
 
 
 def tail_hash(path: str, offset: int, files: AuditFiles) -> str:
-    return hashlib.sha256(files.read_byte_range(path, max(0, offset - TAIL_HASH_BYTES), offset)).hexdigest()
+    return hashlib.sha256(
+        files.read_byte_range(path, max(text_lines.FILE_START, offset - TAIL_HASH_BYTES), offset)
+    ).hexdigest()
 
 
 RESCAN_REQUESTED = "rescan requested"
@@ -724,7 +791,7 @@ BYTES_CHANGED = "bytes before the cached offset changed"
 
 
 def rewind_reason(path: str, fstate: dict[str, Any], size: int, rescan: bool, files: AuditFiles) -> str | None:
-    offset = fstate.get(OFFSET_FIELD, 0)
+    offset = fstate.get(OFFSET_FIELD, text_lines.FILE_START)
     if not offset:
         return None
     if rescan:
@@ -758,7 +825,15 @@ class CatalogSync:
     def sync_file(self, path: str, name: str, limit: int | None, fstate: dict[str, Any]) -> dict[str, Any]:
         size = self.files.size(path)
         rewind = rewind_reason(path, fstate, size, self.rescan, self.files)
-        scan = FileScan(self, name, *((0, 0) if rewind else (fstate.get(OFFSET_FIELD, 0), fstate.get(LINE_FIELD, 0))))
+        scan = FileScan(
+            self,
+            name,
+            *(
+                (text_lines.FILE_START, NO_LINES)
+                if rewind
+                else (fstate.get(OFFSET_FIELD, text_lines.FILE_START), fstate.get(LINE_FIELD, NO_LINES))
+            ),
+        )
         start_offset = scan.offset
         scan.read(path, limit)
         fstate.update(
@@ -787,7 +862,7 @@ class FileScan:
         self.catalog, self.name, self.offset, self.line_no = catalog, name, offset, line_no
         self.new_messages: list[dict[str, Any]] = []
         self.new_residue: list[dict[str, Any]] = []
-        self.bad_json = 0
+        self.bad_json = NO_LINES
         self.pending: list[tuple[dict[str, Any], str]] = []
         self.absorbed: dict[str, dict[str, Any]] = {}
 
@@ -799,14 +874,15 @@ class FileScan:
         if self.pending and limit is not None and self.offset >= limit:
             self.settle_blobs()
         elif self.pending:
-            self.offset, self.line_no = self.pending[0][0][RESUME_FIELD]
+            first_pending, _ = next(iter(self.pending))
+            self.offset, self.line_no = first_pending[RESUME_FIELD]
         for row in self.new_messages + list(self.catalog.refreshed.values()):
             row.pop(RESUME_FIELD, None)
 
     def fold_line(self, raw: bytes) -> None:
         line_start = self.offset
         self.offset += len(raw)
-        self.line_no += 1
+        self.line_no += ONE_LINE
         if self.pending and ASSISTANT_TOKEN in raw:
             self.settle_blobs()
         if not any(token in raw for token in (*LINE_PREFILTER, BLOB_TOKEN)):
@@ -814,7 +890,7 @@ class FileScan:
         try:
             record = json.loads(raw)
         except ValueError:
-            self.bad_json += 1
+            self.bad_json += ONE_LINE
             return
         if isinstance(record, dict):
             self.fold_record(record, line_start)
@@ -838,14 +914,14 @@ class FileScan:
                         LINE_FIELD: self.line_no,
                         START_FIELD: line_start,
                         END_FIELD: self.offset,
-                        RESUME_FIELD: (line_start, self.line_no - 1),
+                        RESUME_FIELD: (line_start, self.line_no - ONE_LINE),
                     },
                     typed,
                 )
             )
             return
         self.catalog.seen_texts.update(record_texts(record))
-        base_id = str(record.get(claude_code_protocol.UUID) or f"line-{self.line_no}")
+        base_id = str(record.get(claude_code_protocol.UUID) or LINE_ID.format(number=self.line_no))
         for kind, channel, text, has_image, suffix in classify(record):
             row = {
                 claude_code_protocol.BLOCK_ID: base_id if suffix is None else base_id + suffix,
@@ -868,7 +944,7 @@ class FileScan:
         if text is not None:
             self.absorbed[text] = {
                 claude_code_protocol.BLOCK_ID: QUEUED_ID_PREFIX
-                + str(record.get(claude_code_protocol.COMMAND_UUID) or f"line-{self.line_no}"),
+                + str(record.get(claude_code_protocol.COMMAND_UUID) or LINE_ID.format(number=self.line_no)),
                 TS_FIELD: record.get(claude_code_protocol.TIMESTAMP),
                 CHANNEL_FIELD: MID_TURN_CHANNEL,
                 claude_code_protocol.TEXT: text,
@@ -888,13 +964,13 @@ class FileScan:
             self.add_message(row)
 
     def attachment_cataloged_mid_turn(self, record: Record) -> bool:
-        attachment = json_fields.mapping(record, "attachment")
+        attachment = json_fields.mapping(record, claude_code_protocol.ATTACHMENT)
         return QUEUED_ID_PREFIX + str(attachment.get(claude_code_protocol.SOURCE_UUID)) in self.catalog.known
 
     def add_message(self, row: dict[str, Any]) -> None:
         catalog = self.catalog
         if row[claude_code_protocol.BLOCK_ID] not in catalog.known:
-            catalog.seq += 1
+            catalog.seq += ONE_LINE
             row[SEQ_FIELD] = catalog.seq
             self.new_messages.append(row)
             catalog.known.add(row[claude_code_protocol.BLOCK_ID])
@@ -927,9 +1003,9 @@ def sync(transcript: str, cache: Cache, rescan: bool = False) -> dict[str, Any]:
         {
             flat(m[claude_code_protocol.TEXT])
             for m in cache.messages()
-            if not m[claude_code_protocol.BLOCK_ID].startswith("blob-")
+            if not m[claude_code_protocol.BLOCK_ID].startswith(BLOB_ID_PREFIX)
         },
-        state.get(SEQ_FIELD, 0),
+        state.get(SEQ_FIELD, NO_LINES),
         rescan,
     )
     scanned: list[dict[str, Any]] = []
@@ -939,14 +1015,14 @@ def sync(transcript: str, cache: Cache, rescan: bool = False) -> dict[str, Any]:
         path = cache.audit.resolve(link[PATH_FIELD])
         if cache.files.is_file(path):
             fstate = files.setdefault(link[PATH_FIELD], {})
-            line_before = fstate.get(LINE_FIELD, 0)
+            line_before = fstate.get(LINE_FIELD, NO_LINES)
             result = catalog.sync_file(path, link[PATH_FIELD], link[LIMIT_FIELD], fstate)
             scanned.append(result)
             spans.append(
                 (
                     path,
                     link[PATH_FIELD],
-                    (result[FROM_FIELD], result[TO_FIELD], line_before if result[FROM_FIELD] else 0),
+                    (result[FROM_FIELD], result[TO_FIELD], line_before if result[FROM_FIELD] else NO_LINES),
                 )
             )
         else:
@@ -957,15 +1033,15 @@ def sync(transcript: str, cache: Cache, rescan: bool = False) -> dict[str, Any]:
         cache.messages_path,
         cache,
         catalog.refreshed,
-        ("text", "channel", "file", "start", "end"),
-        ("text", "channel", "has_image", "file", "line", "start", "end"),
+        (claude_code_protocol.TEXT, CHANNEL_FIELD, FILE_FIELD, START_FIELD, END_FIELD),
+        (claude_code_protocol.TEXT, CHANNEL_FIELD, HAS_IMAGE_FIELD, FILE_FIELD, LINE_FIELD, START_FIELD, END_FIELD),
     )
     refresh_rows(
         cache.residue_path,
         cache,
         catalog.refreshed_residue,
-        ("text", "file", "line", "start", "end"),
-        ("text", "file", "line", "start", "end"),
+        (claude_code_protocol.TEXT, FILE_FIELD, LINE_FIELD, START_FIELD, END_FIELD),
+        (claude_code_protocol.TEXT, FILE_FIELD, LINE_FIELD, START_FIELD, END_FIELD),
     )
     cache.append_jsonl(cache.messages_path, new_messages)
     cache.append_jsonl(cache.residue_path, new_residue)
@@ -973,9 +1049,13 @@ def sync(transcript: str, cache: Cache, rescan: bool = False) -> dict[str, Any]:
     cache.append_jsonl(cache.messages_path, prompt_rows)
     new_messages += prompt_rows
     state.update(
-        {SEQ_FIELD: catalog.seq, SYNCED_AT_FIELD: cache.audit.now(), SYNCS_FIELD: state.get(SYNCS_FIELD, 0) + 1}
+        {
+            SEQ_FIELD: catalog.seq,
+            SYNCED_AT_FIELD: cache.audit.now(),
+            SYNCS_FIELD: state.get(SYNCS_FIELD, NO_LINES) + ONE_LINE,
+        }
     )
-    for key in ("offset", "line", "tail_hash", "size_at_sync"):
+    for key in (OFFSET_FIELD, LINE_FIELD, TAIL_HASH_FIELD, SIZE_AT_SYNC_FIELD):
         state.pop(key, None)
     cache.write_state(state)
     return {
@@ -986,7 +1066,7 @@ def sync(transcript: str, cache: Cache, rescan: bool = False) -> dict[str, Any]:
         REFRESHED_FIELD: changed,
         MISSING_FIELD: missing,
         CHAIN_FIELD: state[CHAIN_FIELD],
-        UNRESOLVED_PARENT_FIELD: state[CHAIN_FIELD][0].get(UNRESOLVED_PARENT_FIELD),
+        UNRESOLVED_PARENT_FIELD: next(iter(state[CHAIN_FIELD])).get(UNRESOLVED_PARENT_FIELD),
         REWIND_FIELD: next((s[REWIND_FIELD] for s in scanned if s[REWIND_FIELD]), None),
     }
 
@@ -999,7 +1079,7 @@ def prompt_only_messages(
     for path, name, span in spans:
         for row in prompt_only_rows(path, name, span, keys, cache.files):
             if row[claude_code_protocol.BLOCK_ID] not in catalog.known:
-                catalog.seq += 1
+                catalog.seq += ONE_LINE
                 catalog.known.add(row[claude_code_protocol.BLOCK_ID])
                 keys.append(match_key(row[claude_code_protocol.TEXT]))
                 rows.append({**row, SEQ_FIELD: catalog.seq})
@@ -1011,7 +1091,7 @@ def portable_state(state: dict[str, Any], transcript: str, rescan: bool, audit: 
         rescan
         or CHAIN_FIELD not in state
         or state.get(TRANSCRIPT_FIELD) != audit.portable(transcript)
-        or state[CHAIN_FIELD][0].get(UNRESOLVED_PARENT_FIELD)
+        or next(iter(state[CHAIN_FIELD])).get(UNRESOLVED_PARENT_FIELD)
     ):
         state[CHAIN_FIELD] = build_chain(transcript, audit)
     state[TRANSCRIPT_FIELD] = audit.portable(transcript)
@@ -1067,19 +1147,20 @@ def resolve_message(cache: Cache, prefix: str) -> dict[str, Any]:
     matches = [
         m
         for m in cache.messages()
-        if m[claude_code_protocol.BLOCK_ID].partition(":")[0].startswith(head)
-        and (not sep or m[claude_code_protocol.BLOCK_ID].partition(":")[2].startswith(tail))
+        if plain_words.before(m[claude_code_protocol.BLOCK_ID], ID_SUFFIX_MARK).startswith(head)
+        and (not sep or plain_words.after(m[claude_code_protocol.BLOCK_ID], ID_SUFFIX_MARK).startswith(tail))
     ]
-    if len(matches) > 1 and not sep:
+    if len(matches) > ONE_MATCH and not sep:
         unsuffixed = [m for m in matches if ID_SUFFIX_MARK not in m[claude_code_protocol.BLOCK_ID]]
-        matches = unsuffixed if len(unsuffixed) == 1 else matches
-    if len(matches) != 1:
+        matches = unsuffixed if len(unsuffixed) == ONE_MATCH else matches
+    if len(matches) != ONE_MATCH:
         raise Refused(AMBIGUOUS_ID.format(prefix=prefix, count=len(matches)))
-    return matches[0]
+    (match,) = matches
+    return match
 
 
 def line_count(path: str, files: ByteLines) -> int:
-    return sum(1 for _ in files.byte_lines_from(path, 0))
+    return sum(ONE_LINE for _ in files.byte_lines_from(path, text_lines.FILE_START))
 
 
 def holds_line(candidate: str, line: int, files: AuditFiles) -> bool:
@@ -1098,7 +1179,7 @@ def resolve_file_line(path_text: str, line: int, bases: list[str], files: AuditF
 def cited_line_text(path: str, line: int, files: ByteLines) -> str | None:
     for number, raw in enumerate(files.byte_lines_from(path, text_lines.FILE_START), text_lines.FIRST_LINE):
         if number == line:
-            return " ".join(raw.decode(text_lines.UTF8, errors="replace").split())
+            return " ".join(raw.decode(text_lines.UTF8, errors=text_lines.REPLACE).split())
     return None
 
 
@@ -1121,8 +1202,8 @@ def proof_findings(evidence: str, bases: list[str], audit: Audit, check_commits:
     cited = [f"{m.group('path')}:{m.group('line')}" for m in FILE_LINE.finditer(evidence)]
     texts: dict[str, str] = {}
     for cite in cited:
-        path_text, number = cite.rsplit(":", 1)
-        resolved = resolve_file_line(path_text, int(number), bases, audit.files) if int(number) > 0 else None
+        path_text, _, number = cite.rpartition(ID_SUFFIX_MARK)
+        resolved = resolve_file_line(path_text, int(number), bases, audit.files) if int(number) > NO_LINES else None
         text = cited_line_text(resolved, int(number), audit.files) if resolved is not None else None
         if text is not None:
             texts[cite] = text
@@ -1147,13 +1228,13 @@ def has_proof(findings: dict[str, Any]) -> bool:
 
 
 def find_record(state: dict[str, Any], uuid: str, audit: Audit) -> dict[str, Any] | None:
-    needle = f'"uuid":"{uuid}"'.encode()
+    needle = UUID_NEEDLE.format(uuid=uuid).encode()
     for path in chain_paths(state):
         resolved = audit.resolve(path)
         if not audit.files.is_file(resolved):
             continue
-        offset = 0
-        for raw in audit.files.byte_lines_from(resolved, 0):
+        offset = text_lines.FILE_START
+        for raw in audit.files.byte_lines_from(resolved, text_lines.FILE_START):
             start = offset
             offset += len(raw)
             if needle in raw:
@@ -1162,7 +1243,7 @@ def find_record(state: dict[str, Any], uuid: str, audit: Audit) -> dict[str, Any
 
 
 def declaration_file(audit: Audit, session_id: str) -> str:
-    return os.path.join(audit.work_products, session_id + ".json")
+    return os.path.join(audit.work_products, session_id + JSON_SUFFIX)
 
 
 def declared_open_items(audit: Audit, session_id: str) -> list[str] | None:
@@ -1341,7 +1422,7 @@ SUMMARY_TEXT = 160
 
 
 def tool_summary(block: dict[str, Any]) -> str:
-    arguments = json_fields.mapping(block, "input")
+    arguments = json_fields.mapping(block, claude_code_protocol.TOOL_INPUT_FIELD)
     for key in SUMMARY_KEYS:
         value = arguments.get(key)
         if isinstance(value, str) and value.strip():
@@ -1352,7 +1433,7 @@ def tool_summary(block: dict[str, Any]) -> str:
 
 
 def peer_said(origin: dict[str, Any], content: object) -> tuple[str, str]:
-    text = text_of(content)[0]
+    text, _ = text_of(content)
     return str(origin.get(claude_code_protocol.TOOL_NAME_FIELD) or NO_FIELD), NO_FIELD if text is None else text
 
 
@@ -1386,8 +1467,11 @@ NO_WINDOW_ID = "?"
 ASSISTANT_LINE = "ASSISTANT {uuid}: {text}"
 TOOL_LINE = "  TOOL {summary}"
 FOUND_LINE = "FOUND {uuid}: ... {passage}"
-WINDOW_TEXT, ERROR_TEXT, ASSISTANT_WINDOW_TEXT = 400, 200, 700
-FOUND_MARGIN, FOUND_TEXT = 150, 420
+WINDOW_TEXT = 400
+ERROR_TEXT = 200
+ASSISTANT_WINDOW_TEXT = 700
+FOUND_MARGIN = 150
+FOUND_TEXT = 420
 
 
 def window_lines(record: Record, tool_names: dict[str, str], own_id: str) -> list[str]:
@@ -1401,7 +1485,8 @@ def window_lines(record: Record, tool_names: dict[str, str], own_id: str) -> lis
         return assistant_window_lines(record, content, tool_names)
     peer = peer_message(record)
     if peer:
-        return [PEER_LINE.format(name=peer[0], text=excerpt(peer[1], WINDOW_TEXT))]
+        peer_name, peer_text = peer
+        return [PEER_LINE.format(name=peer_name, text=excerpt(peer_text, WINDOW_TEXT))]
     base_id = json_fields.text(record, claude_code_protocol.UUID)
     lines = [
         OPERATOR_LINE.format(id=window_id(row_id(base_id, suffix)), channel=channel, text=excerpt(text, WINDOW_TEXT))
@@ -1461,8 +1546,8 @@ def find_lines(record: Record, needle: str) -> list[str]:
         if full_text is None:
             continue
         at = full_text.lower().find(needle.lower())
-        if at >= 0:
-            passage = full_text[max(0, at - FOUND_MARGIN) : at + len(needle) + FOUND_MARGIN]
+        if at != NOT_FOUND:
+            passage = full_text[max(text_lines.FILE_START, at - FOUND_MARGIN) : at + len(needle) + FOUND_MARGIN]
             lines.append(
                 FOUND_LINE.format(uuid=record.get(claude_code_protocol.UUID), passage=excerpt(passage, FOUND_TEXT))
             )
@@ -1495,7 +1580,7 @@ def context(
     prefix: str,
     max_chars: int,
     through: str | None = None,
-    count: int = 1,
+    count: int = ONE_MESSAGE,
     find: str | None = None,
 ) -> list[str]:
     state = cache.state()
@@ -1517,13 +1602,13 @@ def context(
     if not cache.files.is_file(cache.audit.resolve(own)):
         return [*lines, CONTEXT_MISSING.format(path=cache.audit.resolve(own))]
     window = ContextWindow(cache.files, key, stop, message[claude_code_protocol.BLOCK_ID], max_chars, find)
-    first = paths.index(own) if own in paths else 0
+    first = paths.index(own) if own in paths else FIRST_POSITION
     for position in range(first, len(chain)):
         if window.read(
             cache.audit.resolve(paths[position]),
             paths[position],
             chain[position][LIMIT_FIELD],
-            message[END_FIELD] if position == first else 0,
+            message[END_FIELD] if position == first else text_lines.FILE_START,
         ):
             return lines + window.lines
     return [*lines, *window.lines, END_OF_TRANSCRIPT, *found_lines(find, window.found)]
@@ -1537,7 +1622,7 @@ def window_bounds(
     index = next(
         i for i, m in enumerate(ordered) if m[claude_code_protocol.BLOCK_ID] == message[claude_code_protocol.BLOCK_ID]
     )
-    last = index + max(count, 1) - 1
+    last = index + max(count, ONE_MESSAGE) - ONE_MESSAGE
     if through:
         target = resolve_message(cache, through)
         last = next(
@@ -1547,7 +1632,7 @@ def window_bounds(
         )
         if last < index:
             raise Refused(THROUGH_BEFORE)
-    return message, ordered[last + 1] if last + 1 < len(ordered) else None
+    return message, next(iter(ordered[last + ONE_MESSAGE :]), None)
 
 
 class ContextWindow:
@@ -1568,10 +1653,10 @@ class ContextWindow:
             max_chars,
             find,
         )
-        self.used = 0
+        self.used = NO_LINES
         self.printed: set[str] = set()
         self.tool_names: dict[str, str] = {}
-        self.found = 0
+        self.found = NO_LINES
         self.lines: list[str] = []
 
     def boundary(self, path: str, name: str, limit: int | None, offset: int) -> bool | None:
@@ -1626,7 +1711,7 @@ class ContextWindow:
 
 def reconciled_now(state: dict[str, Any]) -> bool:
     files = {portable(path): fstate for path, fstate in state.get(FILES_FIELD, {}).items()}
-    current = {path: files.get(path, {}).get(OFFSET_FIELD, 0) for path in chain_paths(state)}
+    current = {path: files.get(path, {}).get(OFFSET_FIELD, text_lines.FILE_START) for path in chain_paths(state)}
     stamped = {portable(path): offset for path, offset in (state.get(RECONCILED_FIELD) or {}).items()}
     return bool(current) and all(stamped.get(path) == offset for path, offset in current.items())
 
@@ -1652,7 +1737,7 @@ def recheck_evidence(cache: Cache, bases: list[str]) -> list[str]:
             for cite, stored in verdict.get(CITES_FIELD, {}).items()
             if cite in findings[TEXTS_FIELD] and line_hash(findings[TEXTS_FIELD][cite]) != stored
         ]
-        unhashed = bool(findings[CITED_FIELD]) and "cites" not in verdict
+        unhashed = bool(findings[CITED_FIELD]) and CITES_FIELD not in verdict
         if findings[FAILED_FIELD] or changed or unhashed:
             problems: list[str] = (
                 [NO_LONGER_RESOLVES.format(cites=LIST_SEPARATOR.join(findings[FAILED_FIELD]))]
@@ -1700,9 +1785,9 @@ def report(
     lines += question_summary_lines(cache, state)
     rows = open_messages(cache)
     if not messages:
-        return (0 if reconciled else 1), [*lines, NOTHING_CATALOGED]
+        return (exit_codes.SUCCEEDED if reconciled else exit_codes.FAILED), [*lines, NOTHING_CATALOGED]
     if not rows:
-        return (0 if reconciled else 1), [*lines, NOTHING_OUTSTANDING]
+        return (exit_codes.SUCCEEDED if reconciled else exit_codes.FAILED), [*lines, NOTHING_OUTSTANDING]
     lines.append(OPEN_VERDICT.format(count=len(rows)))
     for m, status in rows:
         lines += open_row_lines(
@@ -1785,7 +1870,7 @@ STREAK_SUMMARY = "Asking stops with no operator reply between: {repeats} repeat 
 
 def question_summary_lines(cache: Cache, state: dict[str, Any]) -> list[str]:
     questions = agent_questions(state, cache.audit)
-    repeated = [c for c in question_clusters(cache, questions) if c[COUNT_FIELD] > 1]
+    repeated = [c for c in question_clusters(cache, questions) if c[COUNT_FIELD] > ONE_ASK]
     lines = [trailed(REPEATED_SUMMARY.format(count=len(repeated)), QUESTIONS_HINT if repeated else None)]
     lines += [
         ASKED_SUMMARY.format(
@@ -1796,14 +1881,15 @@ def question_summary_lines(cache: Cache, state: dict[str, Any]) -> list[str]:
         for c in repeated[:REPEATED_SHOWN]
     ]
     streaks = ask_streaks(cache, questions)
-    lines.append(STREAK_SUMMARY.format(repeats=sum(len(s) - 1 for s in streaks), streaks=len(streaks)))
+    lines.append(STREAK_SUMMARY.format(repeats=sum(len(s) - ONE_ASK for s in streaks), streaks=len(streaks)))
     return lines
 
 
 OPEN_ROW = "  [{status}] {id} seq {seq} {ts}: {text}"
 EVIDENCE_ROW = "      evidence: {evidence}"
 UNDECLARED_ROW = "      UNDECLARED: {reason}"
-OPEN_TEXT, EVIDENCE_TEXT = 200, 300
+OPEN_TEXT = 200
+EVIDENCE_TEXT = 300
 NO_DECLARATION_HERE = (
     "this machine holds no declaration for the session, so no declared item can be shown to hold this work"
 )
@@ -1842,15 +1928,16 @@ def undeclared_reason(status: str, evidence: str | None, declared: Declared) -> 
 
 
 def question_key(text: str) -> str:
-    plain = QUESTION_LEAD.sub("", QUESTION_MARKUP.sub("", QUESTION_LINK.sub(r"\1", text)).strip())
+    plain = QUESTION_LEAD.sub("", QUESTION_MARKUP.sub("", QUESTION_LINK.sub(LINK_TEXT, text)).strip())
     return " ".join(QUESTION_PUNCTUATION.sub(" ", plain.lower()).split()).rstrip(" .")
 
 
 def operator_asks(text: str) -> list[str]:
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     asks = [ln for ln in lines if NEEDED_LINE.match(QUESTION_MARKUP.sub("", ln).lstrip())]
-    if lines and QUESTION_MARKUP.sub("", lines[-1]).rstrip().endswith("?") and lines[-1] not in asks:
-        asks.append(lines[-1])
+    last = next(reversed(lines), None)
+    if last is not None and QUESTION_MARKUP.sub("", last).rstrip().endswith("?") and last not in asks:
+        asks.append(last)
     return asks
 
 
@@ -1866,7 +1953,7 @@ def agent_questions(state: dict[str, Any], audit: Audit) -> list[dict[str, Any]]
     scan = QuestionScan(audit)
     for path in chain_paths(state):
         if audit.files.is_file(audit.resolve(path)):
-            scan.read(path, state.get(FILES_FIELD, {}).get(path, {}).get(OFFSET_FIELD, 0))
+            scan.read(path, state.get(FILES_FIELD, {}).get(path, {}).get(OFFSET_FIELD, text_lines.FILE_START))
     scan.settle(CLOSING_KIND)
     return scan.found
 
@@ -1906,7 +1993,7 @@ class QuestionScan:
         self.pending.clear()
 
     def read(self, path: str, limit: int) -> None:
-        position = 0
+        position = text_lines.FILE_START
         for raw in lines_before(self.audit.resolve(path), limit, self.audit.files):
             start = position
             position += len(raw)
@@ -1983,17 +2070,30 @@ def ask_streaks(cache: Cache, questions: list[dict[str, Any]] | None = None) -> 
     operator_positions = sorted(key(m) for m in cache.messages())
     streaks: list[list[list[dict[str, Any]]]] = []
     current: list[list[dict[str, Any]]] = []
-    for asks in sorted(stops.values(), key=lambda stop: key(stop[0])):
+    for asks in sorted(stops.values(), key=lambda stop: key(first_ask(stop))):
         replied = bool(current) and (
-            bisect.bisect_left(operator_positions, key(asks[0]))
-            > bisect.bisect_right(operator_positions, key(current[-1][0]))
+            bisect.bisect_left(operator_positions, key(first_ask(asks)))
+            > bisect.bisect_right(operator_positions, key(first_ask(last_stop(current))))
         )
         if replied:
             streaks.append(current)
             current = []
         current.append(asks)
     streaks.append(current)
-    return [streak for streak in streaks if len(streak) > 1]
+    return [streak for streak in streaks if len(streak) > ONE_ASK]
+
+
+def first_ask[T](asks: list[T]) -> T:
+    return next(iter(asks))
+
+
+def last_stop[T](stops: list[T]) -> T:
+    return next(reversed(stops))
+
+
+def by_count_descending(item: tuple[Any, int]) -> int:
+    _, count = item
+    return -count
 
 
 def question_clusters(cache: Cache, questions: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
@@ -2014,7 +2114,7 @@ def question_clusters(cache: Cache, questions: list[dict[str, Any]] | None = Non
     for cluster in clusters:
         members = cluster[MEMBERS_FIELD]
         variants = collections.Counter(asked[KEY_FIELD] for asked in members)
-        top = variants.most_common(1)[0][0]
+        ((top, _),) = variants.most_common(ONE_VARIANT)
         between = [
             bisect.bisect_left(operator_positions, key(later)) - bisect.bisect_right(operator_positions, key(earlier))
             for earlier, later in itertools.pairwise(members)
@@ -2023,38 +2123,43 @@ def question_clusters(cache: Cache, questions: list[dict[str, Any]] | None = Non
             {
                 COUNT_FIELD: len(members),
                 KINDS_FIELD: {
-                    kind: sum(1 for m in members if m[claude_code_protocol.ORIGIN_KIND] == kind)
+                    kind: len([m for m in members if m[claude_code_protocol.ORIGIN_KIND] == kind])
                     for kind in QUESTION_KINDS
                 },
-                REFUSED_FIELD: sum(1 for m in members if m.get(REFUSED_FIELD)),
+                REFUSED_FIELD: len([m for m in members if m.get(REFUSED_FIELD)]),
                 VERBATIM_FIELD: variants[top],
                 REWORDED_FIELD: len(members) - variants[top],
-                UNANSWERED_FIELD: sum(1 for n in between if n <= 0),
+                UNANSWERED_FIELD: len([n for n in between if n <= NO_LINES]),
                 claude_code_protocol.TEXT: next(
                     m[claude_code_protocol.TEXT] for m in reversed(members) if m[KEY_FIELD] == top
                 ),
                 VARIANTS_FIELD: [
                     (n, next(m[claude_code_protocol.TEXT] for m in members if m[KEY_FIELD] == k))
-                    for k, n in sorted(variants.items(), key=lambda item: -item[1])
+                    for k, n in sorted(variants.items(), key=by_count_descending)
                     if k != top
                 ],
-                FIRST_FIELD: members[0][TS_FIELD],
-                LAST_FIELD: members[-1][TS_FIELD],
+                FIRST_FIELD: first_ask(members)[TS_FIELD],
+                LAST_FIELD: next(reversed(members))[TS_FIELD],
             }
         )
-    return sorted(clusters, key=lambda c: (-c[COUNT_FIELD], -c[KINDS_FIELD][CLOSING_FIELD], key(c[MEMBERS_FIELD][0])))
+    return sorted(
+        clusters, key=lambda c: (-c[COUNT_FIELD], -c[KINDS_FIELD][CLOSING_FIELD], key(first_ask(c[MEMBERS_FIELD])))
+    )
 
 
 def lines_before(transcript: str, limit: int, files: ByteLines) -> Iterator[bytes]:
-    position = 0
-    for raw in files.byte_lines_from(transcript, 0):
+    position = text_lines.FILE_START
+    for raw in files.byte_lines_from(transcript, text_lines.FILE_START):
         position += len(raw)
         if position > limit:
             return
         yield raw
 
 
-NO_FIELD, TEXT_SHAPE, META_SHAPE, COMPACT_SHAPE = "-", "text", "meta", "compact"
+NO_FIELD = "-"
+TEXT_SHAPE = "text"
+META_SHAPE = "meta"
+COMPACT_SHAPE = "compact"
 
 
 def shape_of(record: Record) -> tuple[str, ...]:
@@ -2062,7 +2167,7 @@ def shape_of(record: Record) -> tuple[str, ...]:
     if kind == claude_code_protocol.ATTACHMENT:
         attachment = record.get(claude_code_protocol.ATTACHMENT) or {}
         origin = origin_kind(attachment.get(claude_code_protocol.ORIGIN)) or NO_FIELD
-        return (claude_code_protocol.QUEUED_COMMAND, origin, *(NO_FIELD,) * 5)
+        return (claude_code_protocol.QUEUED_COMMAND, origin, *(NO_FIELD,) * SHAPE_PADDING)
     content = (record.get(claude_code_protocol.MESSAGE) or {}).get(claude_code_protocol.CONTENT)
     text, _ = text_of(content)
     return (
@@ -2103,11 +2208,11 @@ class ChannelCounter:
     def bump(self, channel: str, key: str | None) -> None:
         if key not in self.seen:
             self.seen.add(key)
-            self.counts[channel] = self.counts.get(channel, 0) + 1
+            self.counts[channel] = self.counts.get(channel, NO_LINES) + ONE_LINE
 
     def tally(self, record: Record) -> None:
         shape = shape_of(record)
-        self.shapes[shape] = self.shapes.get(shape, 0) + 1
+        self.shapes[shape] = self.shapes.get(shape, NO_LINES) + ONE_LINE
 
     def fold(self, record: Record) -> None:
         typed = interrupted_blob_text(record)
@@ -2184,10 +2289,10 @@ class ChannelCounter:
 
     def totals(self) -> tuple[dict[str, int], dict[tuple[str, ...], int]]:
         for typed in self.blob_texts - self.carried:
-            self.bump(AFTER_INTERRUPT_CHANNEL, "blob:" + typed)
+            self.bump(AFTER_INTERRUPT_CHANNEL, BLOB_KEY_PREFIX + typed)
         for command, text in self.queued.items():
             if text in self.surfaced and command not in self.attached and flat(text) not in self.carried:
-                self.bump(MID_TURN_CHANNEL, "queued:" + command)
+                self.bump(MID_TURN_CHANNEL, QUEUED_KEY_PREFIX + command)
         return self.counts, self.shapes
 
 
@@ -2196,7 +2301,7 @@ def rejection_feedback(result: object) -> bool:
         isinstance(result, str)
         and result.startswith(REJECTION_RESULT_PREFIX)
         and REJECTION_FEEDBACK in result
-        and bool(result.split(REJECTION_FEEDBACK, 1)[1].strip())
+        and bool(plain_words.after(result, REJECTION_FEEDBACK).strip())
     )
 
 
@@ -2204,12 +2309,12 @@ def chain_record_ids(limits: list[tuple[str, int]], files: ByteLines) -> set[str
     ids: set[str] = set()
     for path, limit in limits:
         for raw in lines_before(path, limit, files):
-            ids.update(match.decode("ascii") for match in RECORD_UUID.findall(raw))
+            ids.update(match.decode(ASCII) for match in RECORD_UUID.findall(raw))
     return ids
 
 
 def lost_from_chain(message: Message, record_ids: set[str]) -> bool:
-    base = message[claude_code_protocol.BLOCK_ID].split(":", 1)[0]
+    base = plain_words.before(message[claude_code_protocol.BLOCK_ID], ID_SUFFIX_MARK)
     return bool(UUID.fullmatch(base)) and base not in record_ids
 
 
@@ -2217,7 +2322,7 @@ def last_prompts(limits: list[tuple[str, int]], files: ByteLines) -> set[str]:
     prompts: set[str] = set()
     for path, limit in limits:
         for raw in lines_before(path, limit, files):
-            record = json_object(raw) if b'"last-prompt"' in raw else None
+            record = json_object(raw) if LAST_PROMPT_NEEDLE in raw else None
             prompt = last_prompt_text(record) if record is not None else None
             if prompt is not None:
                 prompts.add(prompt)
@@ -2256,15 +2361,15 @@ def match_key(text: str) -> str:
 def slash_form(text: str) -> str:
     name = COMMAND_NAME.search(text)
     args = COMMAND_ARGS.search(text)
-    words = ("/" + name.group("name").strip().lstrip("/")).split() if name else []
+    words = ("/" + name.group(COMMAND_NAME_GROUP).strip().lstrip("/")).split() if name else []
     if args:
-        words += args.group(1).split()
+        words += args.group(COMMAND_ARGS_GROUP).split()
     return " ".join(words)
 
 
 def is_local_command(prompt: str) -> bool:
-    words = prompt.split()
-    return bool(words) and words[0].startswith("/") and words[0][1:] in LOCAL_COMMANDS
+    first = next(iter(prompt.split()), None)
+    return first is not None and first.startswith("/") and first.removeprefix("/") in LOCAL_COMMANDS
 
 
 RECONCILE_MISSING = "TRANSCRIPT MISSING: {paths}. Nothing to reconcile against."
@@ -2282,7 +2387,8 @@ RECONCILE_MISMATCH = "RECONCILE: MISMATCH - the prefilter or classify() is dropp
 def reconcile(cache: Cache) -> tuple[int, list[str]]:
     state = cache.state()
     limits = [
-        (cache.audit.resolve(p), state.get(FILES_FIELD, {}).get(p, {}).get(OFFSET_FIELD, 0)) for p in chain_paths(state)
+        (cache.audit.resolve(p), state.get(FILES_FIELD, {}).get(p, {}).get(OFFSET_FIELD, text_lines.FILE_START))
+        for p in chain_paths(state)
     ]
     missing = [p for p, _ in limits if not cache.files.is_file(p)]
     if not limits or missing:
@@ -2297,13 +2403,13 @@ def reconcile(cache: Cache) -> tuple[int, list[str]]:
     lines = uncounted_lines(elsewhere, lost)
     lines.append(SHAPES_HEAD)
     lines += [
-        SHAPE_ROW.format(count=count, shape=shape) for shape, count in sorted(shapes.items(), key=lambda item: -item[1])
+        SHAPE_ROW.format(count=count, shape=shape) for shape, count in sorted(shapes.items(), key=by_count_descending)
     ]
     lines.append(SECOND_COUNT.format(counts=dict(sorted(expected.items()))))
     lines.append(CATALOGED_COUNT.format(counts=dict(sorted(cataloged.items()))))
     prompts, unmatched = uncataloged_prompts(cache, limits)
     lines.append(PROMPT_COUNT.format(count=len(prompts), unmatched=len(unmatched)))
-    lines += [UNMATCHED_PROMPT.format(prompt=excerpt(prompt, 160)) for prompt in unmatched[:10]]
+    lines += [UNMATCHED_PROMPT.format(prompt=excerpt(prompt, UNMATCHED_TEXT)) for prompt in unmatched[:UNMATCHED_SHOWN]]
     if expected == cataloged and not unmatched:
         state[RECONCILED_FIELD] = {p: offset for p, (_, offset) in zip(chain_paths(state), limits, strict=True)}
         cache.write_state(state)
@@ -2323,7 +2429,7 @@ def cataloged_counts(
         elif lost_from_chain(m, record_ids):
             lost.append(m)
         elif m[CHANNEL_FIELD] not in (SLASH_CHANNEL, LAST_PROMPT_CHANNEL):
-            cataloged[m[CHANNEL_FIELD]] = cataloged.get(m[CHANNEL_FIELD], 0) + 1
+            cataloged[m[CHANNEL_FIELD]] = cataloged.get(m[CHANNEL_FIELD], NO_LINES) + ONE_LINE
     return cataloged, elsewhere, lost
 
 
@@ -2377,7 +2483,7 @@ def cataloged_keys(cache: Cache) -> list[str]:
         if m[CHANNEL_FIELD] == SLASH_CHANNEL
     ]
     return keys + [
-        "!" + match_key(shell.group(1))
+        "!" + match_key(shell.group(SHELL_GROUP))
         for r in cache.read_jsonl(cache.residue_path)
         for shell in [BASH_INPUT.search(r[claude_code_protocol.TEXT])]
         if shell
@@ -2395,7 +2501,7 @@ def prompt_only_rows(
     start, end, base_line = span
     for raw, line_start, line_end, line_no in lines_between(path, start, end, files):
         found = RE_RAW_TIMESTAMP.search(raw)
-        stamp = found.group(1).decode("ascii", errors="replace") if found else stamp
+        stamp = found.group(TIMESTAMP_GROUP).decode(ASCII, errors=text_lines.REPLACE) if found else stamp
         record = json_object(raw) if any(token in raw for token in PROMPT_RECORD_TOKENS) else None
         if record is None:
             continue
@@ -2413,8 +2519,8 @@ def prompt_only_rows(
         seen.add(match_key(text))
         rows.append(
             {
-                claude_code_protocol.BLOCK_ID: "prompt-"
-                + hashlib.sha256(text.encode(text_lines.UTF8)).hexdigest()[:12],
+                claude_code_protocol.BLOCK_ID: PROMPT_ID_PREFIX
+                + hashlib.sha256(text.encode(text_lines.UTF8)).hexdigest()[:SHORT_HASH],
                 TS_FIELD: stamp,
                 CHANNEL_FIELD: LAST_PROMPT_CHANNEL,
                 claude_code_protocol.TEXT: text,
@@ -2441,7 +2547,7 @@ def last_prompt_text(record: Record) -> str | None:
 
 
 def user_blob_blocks(record: Record) -> list[str]:
-    message = json_fields.mapping(record, "message")
+    message = json_fields.mapping(record, claude_code_protocol.MESSAGE)
     if (
         record.get(claude_code_protocol.TYPE) != claude_code_protocol.API_REQUEST_BLOB
         or message.get(claude_code_protocol.ROLE) != claude_code_protocol.USER
@@ -2459,13 +2565,18 @@ def lines_between(path: str, start: int, end: int, files: ByteLines) -> Iterator
         offset += len(raw)
 
 
-TITLE_SLOT, DATA_SLOT = "__TITLE__", "__DATA__"
-DATA_OPEN, DATA_CLOSE = '<script type="application/json" id="audit-data">', "</script>"
+TITLE_SLOT = "__TITLE__"
+DATA_SLOT = "__DATA__"
+DATA_OPEN = '<script type="application/json" id="audit-data">'
+DATA_CLOSE = "</script>"
 PAGE_TITLE = "Session audit {session}"
-TITLE_OPEN, TITLE_CLOSE = "<title>", "</title>"
+TITLE_OPEN = "<title>"
+TITLE_CLOSE = "</title>"
 TITLE_ID_WIDTH = 8
 PAYLOAD_ESCAPES = (("<", "\\u003c"), (">", "\\u003e"), ("&", "\\u0026"))
-MESSAGE_TEXT, VERDICT_TEXT, VARIANT_TEXT = 600, 400, 300
+MESSAGE_TEXT = 600
+VERDICT_TEXT = 400
+VARIANT_TEXT = 300
 PAGE_TEMPLATE = (
     TITLE_OPEN
     + TITLE_SLOT
@@ -2713,7 +2824,7 @@ def page_data(cache: Cache) -> dict[str, Any]:
         verdict = verdicts.get(m[claude_code_protocol.BLOCK_ID], {})
         status = verdict.get(STATUS_FIELD, UNEXAMINED)
         group = STATUS_GROUPS[status]
-        counts[group] = counts.get(group, 0) + 1
+        counts[group] = counts.get(group, NO_LINES) + ONE_LINE
         if group == CLOSED_GROUP:
             continue
         messages.append(
@@ -2761,13 +2872,13 @@ def page_data(cache: Cache) -> dict[str, Any]:
                 ],
             }
             for c in clusters
-            if c[COUNT_FIELD] > 1
+            if c[COUNT_FIELD] > ONE_ASK
         ],
         STREAKS_FIELD: [
             [
                 {
-                    TS_FIELD: asks[0][TS_FIELD],
-                    claude_code_protocol.UUID: asks[0][claude_code_protocol.UUID],
+                    TS_FIELD: first_ask(asks)[TS_FIELD],
+                    claude_code_protocol.UUID: first_ask(asks)[claude_code_protocol.UUID],
                     ASKS_FIELD: [excerpt(a[claude_code_protocol.TEXT], VARIANT_TEXT) for a in asks],
                 }
                 for asks in streak
@@ -2778,11 +2889,11 @@ def page_data(cache: Cache) -> dict[str, Any]:
 
 
 def render_page(data: dict[str, Any]) -> str:
-    payload = json.dumps(data, ensure_ascii=False, indent=1)
+    payload = json.dumps(data, ensure_ascii=False, indent=JSON_INDENT)
     for character, escaped in PAYLOAD_ESCAPES:
         payload = payload.replace(character, escaped)
     title = html.escape(PAGE_TITLE.format(session=data[SESSION_FIELD][:TITLE_ID_WIDTH]))
-    return PAGE_TEMPLATE.replace(TITLE_SLOT, title, 1).replace(DATA_SLOT, payload, 1)
+    return PAGE_TEMPLATE.replace(TITLE_SLOT, title, ONE_REPLACEMENT).replace(DATA_SLOT, payload, ONE_REPLACEMENT)
 
 
 NO_SESSION = "no session id: pass --session or run inside Claude Code ($CLAUDE_CODE_SESSION_ID)"
@@ -2845,7 +2956,8 @@ def cmd_sync(options: argparse.Namespace, audit: Audit) -> tuple[int, list[str]]
 
 
 CHAIN_HEAD = "Chain ({count} {noun}):"
-ONE_TRANSCRIPT, TRANSCRIPTS = "transcript", "transcripts"
+ONE_TRANSCRIPT = "transcript"
+TRANSCRIPTS = "transcripts"
 SCAN_ROW = "  {path}: bytes {begin} -> {end} of {size}"
 CUT_AT = ", cut at the fork point {limit}"
 REWOUND = "   REWIND: {reason}, rescanned from 0 (existing ids kept)"
@@ -2858,7 +2970,7 @@ CHAIN_BROKEN = (
 
 def chain_scan_lines(result: dict[str, Any]) -> list[str]:
     count = len(result[CHAIN_FIELD])
-    lines = [CHAIN_HEAD.format(count=count, noun=TRANSCRIPTS if count > 1 else ONE_TRANSCRIPT)]
+    lines = [CHAIN_HEAD.format(count=count, noun=TRANSCRIPTS if count > ONE_LINK else ONE_TRANSCRIPT)]
     lines += [
         trailed(
             SCAN_ROW.format(path=scan[PATH_FIELD], begin=scan[FROM_FIELD], end=scan[TO_FIELD], size=scan[SIZE_FIELD]),
@@ -2935,12 +3047,17 @@ PENDING_TEXT = "    {text}"
 LAST_EVIDENCE = "    last evidence: {evidence}"
 
 
+def examined(row: tuple[Any, str]) -> bool:
+    _, status = row
+    return status != UNEXAMINED
+
+
 def cmd_pending(options: argparse.Namespace, audit: Audit) -> tuple[int, list[str]]:
     _, _, cache = resolve(options, audit)
     rows = open_messages(cache)
     verdicts = cache.verdicts()
     lines = [PENDING_HEAD.format(count=len(rows))]
-    rows.sort(key=lambda r: r[1] != UNEXAMINED)
+    rows.sort(key=examined)
     for m, status in rows:
         row = PENDING_ROW.format(
             status=status,
@@ -2952,12 +3069,16 @@ def cmd_pending(options: argparse.Namespace, audit: Audit) -> tuple[int, list[st
         lines.append(trailed(row, WITH_IMAGE if m[HAS_IMAGE_FIELD] else None))
         lines.append(
             PENDING_TEXT.format(
-                text=m[claude_code_protocol.TEXT] if options.full else excerpt(m[claude_code_protocol.TEXT], 400)
+                text=m[claude_code_protocol.TEXT]
+                if options.full
+                else excerpt(m[claude_code_protocol.TEXT], PENDING_TEXT_WIDTH)
             )
         )
         if m[claude_code_protocol.BLOCK_ID] in verdicts:
             lines.append(
-                LAST_EVIDENCE.format(evidence=excerpt(verdicts[m[claude_code_protocol.BLOCK_ID]][EVIDENCE_FIELD], 300))
+                LAST_EVIDENCE.format(
+                    evidence=excerpt(verdicts[m[claude_code_protocol.BLOCK_ID]][EVIDENCE_FIELD], LAST_EVIDENCE_WIDTH)
+                )
             )
     return exit_codes.SUCCEEDED, lines
 
@@ -2972,7 +3093,7 @@ def first_replies(cache: Cache, messages: list[Message]) -> dict[str, tuple[Any,
         recorded = m.get(FILE_FIELD)
         path = cache.audit.resolve(recorded) if recorded else None
         later = sorted(s for s in starts.get(portable(recorded), []) if s > m[START_FIELD]) if recorded else []
-        next_start = later[0] if later else None
+        next_start = next(iter(later), None)
         found[m[claude_code_protocol.BLOCK_ID]] = (
             first_reply(path, m[END_FIELD], next_start, cache.files)
             if path is not None and cache.files.is_file(path)
@@ -3119,7 +3240,7 @@ def cmd_questions(options: argparse.Namespace, audit: Audit) -> tuple[int, list[
     _, _, cache = resolve(options, audit)
     questions = agent_questions(cache.state(), audit)
     clusters = question_clusters(cache, questions)
-    repeated = [c for c in clusters if c[COUNT_FIELD] > 1]
+    repeated = [c for c in clusters if c[COUNT_FIELD] > ONE_ASK]
     refused = sum(c[REFUSED_FIELD] for c in clusters)
     kinds = {kind: sum(c[KINDS_FIELD][kind] for c in clusters) for kind in QUESTION_KINDS}
     head = QUESTIONS_HEAD.format(
@@ -3127,7 +3248,7 @@ def cmd_questions(options: argparse.Namespace, audit: Audit) -> tuple[int, list[
         kinds=LIST_SEPARATOR.join(KIND_COUNT.format(kind=kind, count=n) for kind, n in kinds.items()),
         distinct=len(clusters),
         repeated=len(repeated),
-        repeats=sum(c[COUNT_FIELD] - 1 for c in repeated),
+        repeats=sum(c[COUNT_FIELD] - ONE_ASK for c in repeated),
     )
     lines = [trailed(head, REFUSED_ASKS.format(count=refused) if refused else None)]
     for c in clusters if options.all else repeated:
@@ -3152,14 +3273,20 @@ def cmd_questions(options: argparse.Namespace, audit: Audit) -> tuple[int, list[
             )
         )
     streaks = ask_streaks(cache, questions)
-    lines.append(STREAKS_HEAD.format(repeats=sum(len(s) - 1 for s in streaks), streaks=len(streaks)))
+    lines.append(STREAKS_HEAD.format(repeats=sum(len(s) - ONE_ASK for s in streaks), streaks=len(streaks)))
     for streak in streaks:
-        lines.append(STREAK_HEAD.format(count=len(streak), first=streak[0][0][TS_FIELD], last=streak[-1][0][TS_FIELD]))
+        lines.append(
+            STREAK_HEAD.format(
+                count=len(streak),
+                first=first_ask(first_ask(streak))[TS_FIELD],
+                last=first_ask(last_stop(streak))[TS_FIELD],
+            )
+        )
         lines += [
             STREAK_ROW.format(
-                ts=asks[0][TS_FIELD],
-                uuid=(asks[0][claude_code_protocol.UUID] or UNKNOWN_UUID)[: safe_names.SHORT_ID_LENGTH],
-                texts=ASK_SEPARATOR.join(excerpt(a[claude_code_protocol.TEXT], 160) for a in asks),
+                ts=first_ask(asks)[TS_FIELD],
+                uuid=(first_ask(asks)[claude_code_protocol.UUID] or UNKNOWN_UUID)[: safe_names.SHORT_ID_LENGTH],
+                texts=ASK_SEPARATOR.join(excerpt(a[claude_code_protocol.TEXT], STREAK_TEXT) for a in asks),
             )
             for asks in streak
         ]
@@ -3212,14 +3339,14 @@ def sweep(project_dir: str, audit: Audit) -> tuple[int, list[str]]:
     lines.append(
         SWEEP_LINE.format(matched=len(transcripts) - len(mismatched), count=len(transcripts), messages=messages)
     )
-    return (1 if mismatched or not transcripts else 0), lines
+    return (exit_codes.FAILED if mismatched or not transcripts else exit_codes.SUCCEEDED), lines
 
 
 def sweep_into(scratch: str, transcripts: list[str], audit: Audit) -> tuple[list[tuple[str, list[str]]], int]:
     mismatched: list[tuple[str, list[str]]] = []
-    messages = 0
+    messages = NO_LINES
     for path in transcripts:
-        cache = Cache(os.path.join(scratch, os.path.splitext(os.path.basename(path))[0]), audit)
+        cache = Cache(os.path.join(scratch, path_parts.stem(path)), audit)
         sync(path, cache)
         code, lines = reconcile(cache)
         messages += len(cache.messages())
@@ -3240,13 +3367,28 @@ def cmd_sweep(options: argparse.Namespace, audit: Audit) -> tuple[int, list[str]
     return sweep(parent_of(transcript), audit)
 
 
-SYNC_COMMAND, PENDING_COMMAND, REPLIES_COMMAND, CONTEXT_COMMAND = "sync", "pending", "replies", "context"
-RESIDUE_COMMAND, REPORT_COMMAND, RECONCILE_COMMAND = "residue", "report", "reconcile"
-QUESTIONS_COMMAND, PAGE_COMMAND, SWEEP_COMMAND = "questions", "page", "sweep"
-RESCAN_FLAG, FULL_FLAG, ALL_FLAG = "--rescan", "--full", "--all"
-ID_ARGUMENT, MAX_CHARS_FLAG, FIND_FLAG = "id", "--max-chars", "--find"
-THROUGH_FLAG, MESSAGES_FLAG, EVIDENCE_FILE_FLAG = "--through", "--messages", "--evidence-file"
-OUT_FLAG, RECORD_URL_FLAG, PROJECT_DIR_FLAG = "--out", "--record-url", "--project-dir"
+SYNC_COMMAND = "sync"
+PENDING_COMMAND = "pending"
+REPLIES_COMMAND = "replies"
+CONTEXT_COMMAND = "context"
+RESIDUE_COMMAND = "residue"
+REPORT_COMMAND = "report"
+RECONCILE_COMMAND = "reconcile"
+QUESTIONS_COMMAND = "questions"
+PAGE_COMMAND = "page"
+SWEEP_COMMAND = "sweep"
+RESCAN_FLAG = "--rescan"
+FULL_FLAG = "--full"
+ALL_FLAG = "--all"
+ID_ARGUMENT = "id"
+MAX_CHARS_FLAG = "--max-chars"
+FIND_FLAG = "--find"
+THROUGH_FLAG = "--through"
+MESSAGES_FLAG = "--messages"
+EVIDENCE_FILE_FLAG = "--evidence-file"
+OUT_FLAG = "--out"
+RECORD_URL_FLAG = "--record-url"
+PROJECT_DIR_FLAG = "--project-dir"
 DEFAULT_MAX_CHARS = 8000
 
 type Command = Callable[[argparse.Namespace, Audit], tuple[int, list[str]]]
@@ -3268,7 +3410,7 @@ COMMANDS: dict[str, Command] = {
 
 def parser() -> argparse.ArgumentParser:
     top = argparse.ArgumentParser()
-    sub = top.add_subparsers(dest="command", required=True)
+    sub = top.add_subparsers(dest=argparse_words.COMMAND_DEST, required=True)
 
     def common(p: argparse.ArgumentParser, transcript: bool = False) -> None:
         p.add_argument(SESSION)
@@ -3278,13 +3420,13 @@ def parser() -> argparse.ArgumentParser:
 
     sync_parser = sub.add_parser(SYNC_COMMAND)
     common(sync_parser, transcript=True)
-    sync_parser.add_argument(RESCAN_FLAG, action="store_true")
+    sync_parser.add_argument(RESCAN_FLAG, action=argparse_words.STORE_TRUE)
     pending = sub.add_parser(PENDING_COMMAND)
     common(pending)
-    pending.add_argument(FULL_FLAG, action="store_true")
+    pending.add_argument(FULL_FLAG, action=argparse_words.STORE_TRUE)
     replies_parser = sub.add_parser(REPLIES_COMMAND)
     common(replies_parser)
-    replies_parser.add_argument(ALL_FLAG, action="store_true")
+    replies_parser.add_argument(ALL_FLAG, action=argparse_words.STORE_TRUE)
     ctx = sub.add_parser(CONTEXT_COMMAND)
     common(ctx)
     ctx.add_argument(ID_ARGUMENT)
@@ -3292,7 +3434,7 @@ def parser() -> argparse.ArgumentParser:
     ctx.add_argument(FIND_FLAG)
     window = ctx.add_mutually_exclusive_group()
     window.add_argument(THROUGH_FLAG)
-    window.add_argument(MESSAGES_FLAG, type=int, default=1)
+    window.add_argument(MESSAGES_FLAG, type=int, default=ONE_MESSAGE)
     rec = sub.add_parser(RECORD_COMMAND)
     common(rec)
     rec.add_argument(ID_ARGUMENT)
@@ -3305,7 +3447,7 @@ def parser() -> argparse.ArgumentParser:
     common(sub.add_parser(RECONCILE_COMMAND))
     questions_parser = sub.add_parser(QUESTIONS_COMMAND)
     common(questions_parser)
-    questions_parser.add_argument(ALL_FLAG, action="store_true")
+    questions_parser.add_argument(ALL_FLAG, action=argparse_words.STORE_TRUE)
     page_parser = sub.add_parser(PAGE_COMMAND)
     common(page_parser)
     page_parser.add_argument(OUT_FLAG)
@@ -3320,5 +3462,5 @@ def run(options: argparse.Namespace, audit: Audit) -> Outcome:
     try:
         code, lines = COMMANDS[options.command](options, audit)
     except Refused as refusal:
-        return Outcome(1, [], str(refusal))
+        return Outcome(exit_codes.FAILED, [], str(refusal))
     return Outcome(code, lines)

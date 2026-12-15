@@ -118,6 +118,7 @@ class Bench:
             landed_for=lambda: self.landed.__contains__,
             clear_wait=self.cleared.append,
             register_wait=lambda waiter, peer, named: self.registered.append((waiter, peer, named)),
+            exclusive=self.files.exclusive,
         )
 
     def run(self, *arguments: str) -> tuple[int, str]:

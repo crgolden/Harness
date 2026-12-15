@@ -5,7 +5,10 @@ import os
 import re
 from typing import Protocol
 
-from harness.shared import git_args, plain_words, text_lines, workspace_names
+from harness.shared import argparse_words, git_args, plain_words, text_lines, workspace_names
+
+THEME_PAIR = 2
+DIRS_HELP = "each folder whose markdown files to read"
 
 DIRS_ARGUMENT = "dirs"
 FRONTMATTER_MARK = "---"
@@ -333,7 +336,7 @@ def report(dirs: list[str], files: CorpusFiles) -> list[str]:
         ROW.format(size=size, dates=dates, quotes=quotes, narrative=narrative, name=os.path.basename(path))
         for _, size, dates, quotes, narrative, path in sorted(rows, reverse=True)
     ]
-    lines.append(TOTALS.format(files=len(docs), size=sum(row[1] for row in rows)))
+    lines.append(TOTALS.format(files=len(docs), size=sum(size for _, size, *_ in rows)))
     shown = terms.most_common(TERMS_SHOWN)
     lines.append(
         TOP_TERMS.format(terms=TERM_SEPARATOR.join(TERM.format(word=word, count=count) for word, count in shown))
@@ -347,13 +350,13 @@ def report(dirs: list[str], files: CorpusFiles) -> list[str]:
             )
         )
     )
-    sizes = sorted(((name, len(paths)) for name, paths in theme_docs.items()), key=lambda size: -size[1])
+    sizes = sorted(((name, len(paths)) for name, paths in theme_docs.items()), key=theme_size, reverse=True)
     lines.append(THEME_SIZES.format(sizes=sizes))
     lines.append(CO_OCCURRENCE)
     pairs = sorted(
         (
             (len(theme_docs[first] & theme_docs[second]), first, second)
-            for (first, _), (second, _) in itertools.combinations(THEMES, 2)
+            for (first, _), (second, _) in itertools.combinations(THEMES, THEME_PAIR)
         ),
         reverse=True,
     )
@@ -365,7 +368,12 @@ def report(dirs: list[str], files: CorpusFiles) -> list[str]:
     return lines
 
 
+def theme_size(entry: tuple[str, int]) -> int:
+    _, size = entry
+    return size
+
+
 def parser() -> argparse.ArgumentParser:
     command = argparse.ArgumentParser()
-    command.add_argument(DIRS_ARGUMENT, nargs="+", help="each folder whose markdown files to read")
+    command.add_argument(DIRS_ARGUMENT, nargs=argparse_words.ONE_OR_MORE, help=DIRS_HELP)
     return command

@@ -367,15 +367,31 @@ def test_must_hand_the_session_name_gate_the_tool_input_files_and_the_environmen
     )
 
 
-def test_must_hand_the_deferral_gate_the_transcript_session_use_id_and_adapters() -> None:
+def test_must_hand_the_deferral_gate_the_transcript_session_use_id_agent_and_adapters() -> None:
     gate = mock.Mock()
-    payload = call_payload(tool())
+    payload = {**call_payload(tool()), protocol.AGENT_ID: generated.hex_token()}
     call = call_of(payload)
     assert dispatcher.deferral_gate(gate, call) is gate.evaluate.return_value
     gate.evaluate.assert_called_once_with(
         payload[protocol.TRANSCRIPT_PATH],
         payload[protocol.SESSION_ID],
         payload[protocol.TOOL_USE_ID],
+        payload[protocol.AGENT_ID],
+        adapters=call.adapters,
+        fold=call.adapters,
+    )
+
+
+def test_control_a_main_session_call_hands_the_deferral_gate_no_agent() -> None:
+    gate = mock.Mock()
+    payload = call_payload(tool())
+    call = call_of(payload)
+    dispatcher.deferral_gate(gate, call)
+    gate.evaluate.assert_called_once_with(
+        payload[protocol.TRANSCRIPT_PATH],
+        payload[protocol.SESSION_ID],
+        payload[protocol.TOOL_USE_ID],
+        None,
         adapters=call.adapters,
         fold=call.adapters,
     )

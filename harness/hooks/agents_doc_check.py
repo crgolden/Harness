@@ -1,3 +1,4 @@
+import math
 import os
 import re
 from collections.abc import Callable, Iterator, Sequence
@@ -6,8 +7,12 @@ from typing import Any, Protocol
 
 from harness import ports
 from harness.ports import ErrorRecorder
-from harness.shared import claude_code_protocol, env_names, messages, session_home, text_lines
+from harness.shared import claude_code_protocol, env_names, messages, plain_words, session_home, text_lines
 from harness.shared.adapter_set import Adapters, built
+
+NO_LINES = 0
+SHOWN_FROM_GROUP = 1
+SHOWN_TO_GROUP = 2
 
 DENY = "deny"
 DEFER = "defer"
@@ -80,7 +85,7 @@ def split_repo(file_path: str | None, workspace_root: str | None) -> str | None:
         return None
     if relative.startswith(os.pardir):
         return None
-    head = relative.split(os.sep)[0]
+    head = plain_words.before(relative, os.sep)
     if not head or head == os.curdir:
         return None
     return head
@@ -124,7 +129,10 @@ def truncated_results(record: Record) -> Iterator[tuple[Any, tuple[int, int]]]:
         text = result_text(block.get(claude_code_protocol.CONTENT))
         match = RE_TRUNCATED.search(text) if text else None
         if match:
-            yield block.get(claude_code_protocol.TOOL_USE_ID), (int(match.group(1)), int(match.group(2)))
+            yield (
+                block.get(claude_code_protocol.TOOL_USE_ID),
+                (int(match.group(SHOWN_FROM_GROUP)), int(match.group(SHOWN_TO_GROUP))),
+            )
 
 
 def count_lines(path: str, reads: Reads) -> int:
@@ -132,7 +140,7 @@ def count_lines(path: str, reads: Reads) -> int:
         return len(reads.files.read_lines(path, text_lines.REPLACE))
     except OSError as hook_error:
         reads.record_error(hook_error)
-        return 0
+        return NO_LINES
 
 
 def as_int(value: object) -> int | None:
@@ -195,11 +203,12 @@ def read_range(tool_input: dict[str, Any]) -> Range:
 
 
 def range_order(span: Range) -> tuple[int, float]:
-    return span[0], float("inf") if span[1] is None else span[1]
+    start, end = span
+    return start, math.inf if end is None else end
 
 
 def covers(ranges: list[Range], total: int) -> bool:
-    reached = 0
+    reached = NO_LINES
     for start, end in sorted(ranges, key=range_order):
         if start > reached + text_lines.ONE_LINE:
             return False
@@ -218,7 +227,7 @@ def has_full_read(transcript_path: str, agents_doc: str, reads: Reads) -> bool:
     if any(end is None and start <= text_lines.FIRST_LINE for start, end in ranges):
         return True
     total = count_lines(agents_doc, reads)
-    return total > 0 and covers(ranges, total)
+    return total > NO_LINES and covers(ranges, total)
 
 
 def guide_path(template: str, repo: str) -> str:

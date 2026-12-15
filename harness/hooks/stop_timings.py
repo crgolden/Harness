@@ -12,6 +12,9 @@ from harness.hooks import hook_timings
 from harness.ports import ErrorRecorder, LogAppends
 from harness.shared import claude_code_protocol, env_names, json_fields, messages, text_lines, utc_marks
 
+INNERMOST = -1
+NO_BUDGET = 0
+
 TIMINGS_FILE = "timings.log"
 LATENCY_ALARM = messages.Message(
     "stop_timings.LATENCY_ALARM", "The Stop hook took {total:.0f}ms, over its {budget:.0f}ms budget; {check}."
@@ -50,7 +53,7 @@ def timed(
             elapsed = clock() - started
             inside = CHILD_TIME.pop()
             if CHILD_TIME:
-                CHILD_TIME[-1] += elapsed
+                CHILD_TIME[INNERMOST] += elapsed
             spent, calls = TIMINGS.get(name, (NO_TIME, NO_CALLS))
             TIMINGS[name] = (spent + (elapsed - inside) * utc_marks.MILLISECONDS_PER_SECOND, calls + ONE_CALL)
 
@@ -110,7 +113,7 @@ def timings_line(
     checked = sum(spent for spent, _ in held.values())
     checks = [
         CHECK_FIELD.format(name=name, spent=spent, calls=calls)
-        for name, (spent, calls) in sorted(held.items(), key=lambda entry: -entry[1][0])
+        for name, (spent, calls) in sorted(held.items(), key=spent_of, reverse=True)
     ]
     head = [stamp, str(session_id), str(signal)]
     head += [UNKNOWN_SETUP if setup_ms is None else SETUP_FIELD.format(setup=setup_ms)]
@@ -126,13 +129,18 @@ def budget_in(environ: Mapping[str, str]) -> float | None:
         value = float(setting)
     except ValueError:
         return None
-    return value if value > 0 else None
+    return value if value > NO_BUDGET else None
+
+
+def spent_of(entry: tuple[Any, tuple[float, int]]) -> float:
+    _, (spent, _) = entry
+    return spent
 
 
 def slowest(timings: Mapping[Any, tuple[float, int]]) -> tuple[str, float] | None:
     if not timings:
         return None
-    name, (spent, _) = max(timings.items(), key=lambda entry: entry[1][0])
+    name, (spent, _) = max(timings.items(), key=spent_of)
     return str(name), spent
 
 
@@ -142,7 +150,11 @@ def latency_alarm(
     if budget_ms is None or total_ms <= budget_ms:
         return None
     found = slowest(timings)
-    check = messages.text(NO_CHECK) if found is None else messages.text(SLOWEST_CHECK, name=found[0], spent=found[1])
+    if found is None:
+        check = messages.text(NO_CHECK)
+    else:
+        name, spent = found
+        check = messages.text(SLOWEST_CHECK, name=name, spent=spent)
     return messages.text(LATENCY_ALARM, total=total_ms, budget=budget_ms, check=check)
 
 

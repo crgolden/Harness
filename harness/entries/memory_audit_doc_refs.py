@@ -3,7 +3,7 @@ import sys
 
 from harness.adapters import console_io, file_io
 from harness.entries import live_paths
-from harness.shared import session_home, text_lines
+from harness.shared import python_args, session_home, text_lines
 from harness.skills.memory_audit import doc_refs
 
 
@@ -17,5 +17,5 @@ def main(arguments: list[str]) -> int:
     return code
 
 
-if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+if __name__ == python_args.SCRIPT_RUN_NAME:
+    sys.exit(main(sys.argv[python_args.ARGUMENTS_START :]))

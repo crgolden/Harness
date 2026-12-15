@@ -59,7 +59,7 @@ STATUS_SCRIPTS = ("gate_status_cli", "gate_status", "hook_status")
 
 
 def phrase(words: Iterable[str]) -> str:
-    return r"\s+".join(re.escape(word) for word in words)
+    return plain_words.WHITESPACE_RUN.join(re.escape(word) for word in words)
 
 
 CALLED = r"^\s*(?:" + re.escape(CALL_OPERATOR) + r"\s*)?"

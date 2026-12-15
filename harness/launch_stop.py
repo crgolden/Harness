@@ -10,8 +10,23 @@ from typing import Any
 RUN_NAME = "__main__"
 LOAD_STARTED = "--load-started"
 ERROR_WIDTH = 200
+FIRST_SEARCH_PATH = 0
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(FIRST_SEARCH_PATH, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+UTF8 = "utf-8"
+CLEAN_EXITS = (0, None)
+EXITED_WITH = "the stop hook exited with code "
+ENTRIES_FOLDER = "entries"
+STOP_HOOK_FILE = "stop_hook.py"
+DECISION = "decision"
+BLOCK = "block"
+REASON = "reason"
+LOAD_FAILED_REASON = (
+    "STOP HOOK: the stop hook in the Harness checkout could not load ({error}: {detail}), so no stop can be judged "
+    "and every stop is blocked until the operator puts the checkout back on main and pulls it. Tell the operator in "
+    "plain prose; Claude Code ends the turn after its block limit."
+)
 
 
 def run(
@@ -23,12 +38,12 @@ def run(
 ) -> BaseException | None:
     streams = sys if streams is None else streams
     try:
-        streams.stdin = io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8")
+        streams.stdin = io.TextIOWrapper(io.BytesIO(raw), encoding=UTF8)
         streams.argv = [path, LOAD_STARTED, repr(clock())]
         load(path, run_name=RUN_NAME)
     except SystemExit as stop:
-        if stop.code not in (0, None):
-            return RuntimeError("the stop hook exited with code " + str(stop.code))
+        if stop.code not in CLEAN_EXITS:
+            return RuntimeError(EXITED_WITH + str(stop.code))
         raise
     except BaseException as error:
         return error
@@ -36,24 +51,16 @@ def run(
 
 
 def failure_response(failure: BaseException) -> str:
-    reason = (
-        "STOP HOOK: the stop hook in the Harness checkout could not load ("
-        + type(failure).__name__
-        + ": "
-        + str(failure)[:ERROR_WIDTH]
-        + "), so no stop can be judged and every stop is blocked until the operator puts the "
-        "checkout back on main and pulls it. Tell the operator in plain prose; Claude Code ends the turn after its "
-        "block limit."
-    )
-    return json.dumps({"decision": "block", "reason": reason})
+    reason = LOAD_FAILED_REASON.format(error=type(failure).__name__, detail=str(failure)[:ERROR_WIDTH])
+    return json.dumps({DECISION: BLOCK, REASON: reason})
 
 
 def main() -> None:
     raw = sys.stdin.buffer.read()
-    failure = run(raw, os.path.join(os.path.dirname(os.path.abspath(__file__)), "entries", "stop_hook.py"))
+    failure = run(raw, os.path.join(os.path.dirname(os.path.abspath(__file__)), ENTRIES_FOLDER, STOP_HOOK_FILE))
     if failure is not None:
         sys.stdout.write(failure_response(failure))
 
 
-if __name__ == "__main__":
+if __name__ == RUN_NAME:
     main()

@@ -5,7 +5,15 @@ from collections.abc import Mapping
 from typing import Any, Protocol
 
 from harness.ports import ErrorRecorder
-from harness.shared import claude_code_protocol, gates_checkout, json_fields, messages, session_home, text_lines
+from harness.shared import (
+    claude_code_protocol,
+    gates_checkout,
+    json_fields,
+    messages,
+    path_parts,
+    session_home,
+    text_lines,
+)
 
 UPDATE = "update"
 STRUCTUREDPATCH = "structuredPatch"
@@ -106,7 +114,7 @@ def shortened(line: str) -> str:
 
 
 class ScopeFiles(Protocol):
-    def read_text(self, path: str, *, errors: str = "strict") -> str: ...
+    def read_text(self, path: str, *, errors: str = text_lines.STRICT) -> str: ...
 
 
 def read_text(path: str, *, files: ScopeFiles, record: ErrorRecorder) -> str | None:
@@ -135,7 +143,8 @@ def parse_scope(text: str | None) -> tuple[dict[str, str], list[re.Pattern[str]]
             return None
         compiled.append(re.compile(pattern, re.IGNORECASE))
     mapped = {str(extension).lower(): str(language) for extension, language in extensions.items()}
-    return mapped, compiled[:-1], compiled[-1]
+    *allowed, suppression = compiled
+    return mapped, allowed, suppression
 
 
 def load_scope(
@@ -152,9 +161,10 @@ def repo_of(file_path: str, workspace: str) -> str | None:
     except ValueError:
         return None
     parts = relative.replace("\\", "/").split("/")
-    if len(parts) < 2 or not parts[0] or parts[0] in (os.pardir, os.curdir):
+    head, *rest = parts
+    if not rest or not head or head in (os.pardir, os.curdir):
         return None
-    return parts[0]
+    return head
 
 
 def added_lines(payload: dict[str, Any]) -> list[str]:
@@ -223,20 +233,20 @@ def reminder(
     if scope is None:
         return None
     extensions, allowed, suppression = scope
-    language = extensions.get(os.path.splitext(file_path)[1].lower())
+    language = extensions.get(path_parts.extension(file_path).lower())
     if language is None:
         return None
     lines = added_lines(payload)
     suppressed = [line.strip() for line in lines if suppression.search(without_strings(line))]
     if suppressed:
         return messages.text(
-            SUPPRESSION_REMINDER, count=len(suppressed), file=file_path, first=shortened(suppressed[0])
+            SUPPRESSION_REMINDER, count=len(suppressed), file=file_path, first=shortened(next(iter(suppressed)))
         )
     helped = [
         line.strip() for line in lines if language == claude_code_protocol.POWERSHELL and RE_POWERSHELL_HELP.match(line)
     ]
     if helped:
-        return messages.text(HELP_REMINDER, count=len(helped), file=file_path, first=shortened(helped[0]))
+        return messages.text(HELP_REMINDER, count=len(helped), file=file_path, first=shortened(next(iter(helped))))
     if language == SQL and RE_NUMBERED_MIGRATION.search(file_path):
         return None
     found = [
@@ -246,4 +256,4 @@ def reminder(
     ]
     if not found:
         return None
-    return messages.text(REMINDER, count=len(found), file=file_path, first=shortened(found[0]))
+    return messages.text(REMINDER, count=len(found), file=file_path, first=shortened(next(iter(found))))
