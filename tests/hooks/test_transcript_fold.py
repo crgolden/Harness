@@ -100,7 +100,7 @@ def version_names(stem: str, count: int) -> list[str]:
 
 
 def saved_states(files: FakeFiles, root: str, path: str, kind: str, digest: str) -> list[str]:
-    return checkpoints.newest_first(transcript_fold.state_file(root, path, kind, digest), files)
+    return checkpoints.newest_first(transcript_fold.state_file(root, path, kind, digest, files), files)
 
 
 def forget_states(files: FakeFiles, root: str, path: str, kind: str, digest: str) -> None:
@@ -108,8 +108,8 @@ def forget_states(files: FakeFiles, root: str, path: str, kind: str, digest: str
         files.remove(saved)
 
 
-def planted_state(root: str, path: str, kind: str, digest: str) -> str:
-    return checkpoints.checkpoint_name(transcript_fold.state_file(root, path, kind, digest), generated.count())
+def planted_state(files: FakeFiles, root: str, path: str, kind: str, digest: str) -> str:
+    return checkpoints.checkpoint_name(transcript_fold.state_file(root, path, kind, digest, files), generated.count())
 
 
 class RefusedOpens(FakeFiles):
@@ -217,7 +217,7 @@ def test_control_a_new_process_with_no_saved_state_folds_from_the_first_line() -
 def test_control_an_unreadable_saved_state_is_folded_again_from_the_first_line() -> None:
     files, root, digest, kind, records = FakeFiles(), folder(word()), word(), word(), mixed(words(FILLER))
     path = written(files, records)
-    files.write_text(planted_state(root, path, kind, digest), word())
+    files.write_text(planted_state(files, root, path, kind, digest), word())
     assert len(counted(folds(files), path, root, digest, kind).lines) == len(records)
 
 
@@ -225,7 +225,7 @@ def test_control_a_saved_state_of_another_reader_is_folded_again_from_the_first_
     files, root, digest, kind, records = FakeFiles(), folder(word()), word(), word(), mixed(words(FILLER))
     path = written(files, records)
     saved = {transcript_fold.DIGEST: word(), transcript_fold.OFFSET: text_lines.FILE_START, transcript_fold.STATE: []}
-    files.write_bytes(planted_state(root, path, kind, digest), zlib.compress(json.dumps(saved).encode()))
+    files.write_bytes(planted_state(files, root, path, kind, digest), zlib.compress(json.dumps(saved).encode()))
     assert len(counted(folds(files), path, root, digest, kind).lines) == len(records)
 
 
@@ -333,6 +333,57 @@ def test_must_fold_a_changed_reader_from_the_needle_index_without_reading_the_tr
     files.chunks.clear()
     found = transcript_fold.fold(path, kind, (NEEDLE,), list, collect, word(), root, folds=held)
     assert (found, any(files.chunks)) == (values, False)
+
+
+class LinkedFiles(FakeFiles):
+    def __init__(self, linked: str, resolved: str) -> None:
+        super().__init__()
+        self.targets = {linked: resolved}
+
+    def real_path(self, path: str) -> str:
+        return os.path.normpath(self.targets.get(path, path))
+
+
+def test_must_resume_a_transcript_reached_through_a_link_from_the_checkpoint_its_target_saved() -> None:
+    root, digest, kind, name = folder(word()), word(), word(), word() + claude_code_protocol.TRANSCRIPT_SUFFIX
+    linked, resolved = os.path.join(folder(word()), name), os.path.join(folder(word()), name)
+    files, text = LinkedFiles(linked, resolved), text_of(mixed(words(FILLER)))
+    files.write_text(linked, text)
+    files.write_text(resolved, text)
+    counted(folds(files), linked, root, digest, kind)
+    assert counted(folds(files), resolved, root, digest, kind).lines == []
+
+
+class Interrupted(Exception):
+    pass
+
+
+class InterruptedCollect:
+    def __init__(self, after: int | None = None) -> None:
+        self.after = after
+        self.taken: list[str] = []
+
+    def step(self, state: list[str], record: dict[str, Any]) -> list[str]:
+        if len(self.taken) == self.after:
+            raise Interrupted
+        self.taken.append(record[KEY])
+        return collect(state, record)
+
+
+def test_must_resume_a_seed_killed_partway_from_its_last_checkpoint() -> None:
+    every, seeded_before_kill = generated.count(), generated.count()
+    interrupt_at = every * seeded_before_kill
+    files, root, kind, values = FakeFiles(), folder(word()), word(), words(interrupt_at + generated.count())
+    path = written(files, mixed(values))
+    held = dataclasses.replace(folds(files), index_root=folder(word()), seed_checkpoint_lines=every)
+    transcript_fold.fold(path, kind, (NEEDLE,), list, collect, word(), root, folds=held)
+    digest, killed, resumed = word(), InterruptedCollect(interrupt_at), InterruptedCollect()
+    with pytest.raises(Interrupted):
+        transcript_fold.fold(path, kind, (NEEDLE,), list, killed.step, digest, root, folds=held)
+    found = transcript_fold.fold(
+        path, kind, (NEEDLE,), list, resumed.step, digest, root, folds=dataclasses.replace(held, memo={})
+    )
+    assert (found, resumed.taken) == (values, values[interrupt_at:])
 
 
 def logged_fields(files: FakeFiles, path: str, root: str, digest: str, kind: str) -> list[str]:

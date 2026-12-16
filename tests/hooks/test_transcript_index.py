@@ -46,7 +46,7 @@ def result_line(*ids: str) -> str:
 
 
 def saved_checkpoints(files: FakeFiles, root: str, path: str, kind: str) -> list[str]:
-    return checkpoints.newest_first(index.index_file(root, path, kind), files)
+    return checkpoints.newest_first(index.index_file(root, path, kind, files), files)
 
 
 def saved_index(files: FakeFiles, root: str, path: str, kind: str) -> dict[str, Any]:

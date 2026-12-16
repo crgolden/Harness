@@ -91,7 +91,7 @@ def test_control_a_transcript_never_scanned_has_no_cache_and_records_no_error() 
 
 def test_must_record_a_cache_that_cannot_be_parsed() -> None:
     files, errors, root, path = FakeFiles(), recorded(), folder(word()), transcript()
-    files.write_text(checkpoints.checkpoint_name(scan.scan_cache_file(root, path), generated.number()), word())
+    files.write_text(checkpoints.checkpoint_name(scan.scan_cache_file(root, path, files), generated.number()), word())
     assert loaded(root, path, generated.hex_token(), generated.number(), scans(files, errors)) is None
     assert isinstance(errors.pop(), ValueError)
     assert errors == []
@@ -125,7 +125,7 @@ def test_must_resume_from_an_older_scan_when_the_newest_cannot_be_read() -> None
     newer = saved_record(given.producer, head, older[scan.OFFSET] + generated.count())
     scan.save_scan(root, path, older, scans=given)
     scan.save_scan(root, path, newer, scans=given)
-    files.refused.add(checkpoints.checkpoint_name(scan.scan_cache_file(root, path), newer[scan.OFFSET]))
+    files.refused.add(checkpoints.checkpoint_name(scan.scan_cache_file(root, path, files), newer[scan.OFFSET]))
     assert loaded(root, path, head, newer[scan.OFFSET], given) == older
     assert isinstance(errors.pop(), PermissionError)
 

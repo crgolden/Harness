@@ -45,7 +45,7 @@ CODE_ATTRIBUTE = "__code__"
 RE_RESULT_ID = re.compile(re.escape(json.dumps(claude_code_protocol.TOOL_USE_ID).encode()) + rb': ?"([^"\\]+)"')
 
 
-class IndexFiles(ports.ReplacedFiles, ports.OpenedFiles, checkpoints.CheckpointFiles, Protocol): ...
+class IndexFiles(ports.ReplacedFiles, ports.OpenedFiles, ports.RealPaths, checkpoints.CheckpointFiles, Protocol): ...
 
 
 @dataclasses.dataclass(frozen=True)
@@ -96,8 +96,12 @@ def process_indexes(adapters: Adapters) -> Indexes:
     return Indexes(files=adapters.files, source=code_source(), memo=files_memo(adapters.files), root=root_of(adapters))
 
 
-def index_file(cache_root: str, path: str, kind: str) -> str:
-    key = os.path.normcase(os.path.abspath(path)) + KIND_SEPARATOR + kind
+def transcript_identity(path: str, files: ports.RealPaths) -> str:
+    return os.path.normcase(os.path.abspath(files.real_path(path)))
+
+
+def index_file(cache_root: str, path: str, kind: str, files: ports.RealPaths) -> str:
+    key = transcript_identity(path, files) + KIND_SEPARATOR + kind
     return checkpoints.key_file(cache_root, hashlib.sha256(key.encode(text_lines.UTF8)).hexdigest())
 
 
@@ -328,7 +332,7 @@ def index_of(
     groups: Groups | None,
     indexes: Indexes,
 ) -> tuple[list[Any], int]:
-    file_name = index_file(cache_root, path, kind) if cache_root else None
+    file_name = index_file(cache_root, path, kind, indexes.files) if cache_root else None
     saved = held_index(handle, file_name, stamp, select, indexes)
     extend_index(handle, saved, groups, select, file_name, indexes)
     if file_name:

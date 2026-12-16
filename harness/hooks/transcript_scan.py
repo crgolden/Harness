@@ -180,7 +180,7 @@ LINE_NEEDLES = (
 )
 
 
-class ScanFiles(ports.ReplacedFiles, ports.GrowingFiles, checkpoints.CheckpointFiles, Protocol):
+class ScanFiles(ports.ReplacedFiles, ports.GrowingFiles, ports.RealPaths, checkpoints.CheckpointFiles, Protocol):
     def read_byte_range(self, path: str, begin: int, end: int) -> bytes: ...
 
 
@@ -400,8 +400,8 @@ def result_task(block: dict[str, Any], tool_use_result: object) -> tuple[Any, st
     return agent_id, recorded if isinstance(recorded, str) and recorded.strip() else None
 
 
-def scan_cache_file(cache_root: str, path: str) -> str:
-    digest = hashlib.sha256(os.path.normcase(os.path.abspath(path)).encode(text_lines.UTF8)).hexdigest()
+def scan_cache_file(cache_root: str, path: str, files: ports.RealPaths) -> str:
+    digest = hashlib.sha256(transcript_index.transcript_identity(path, files).encode(text_lines.UTF8)).hexdigest()
     return checkpoints.key_file(cache_root, digest)
 
 
@@ -422,13 +422,13 @@ def load_scan(cache_root: str, path: str, head: str, size: int, *, scans: Scans)
             return None
         return scan
 
-    base = scan_cache_file(cache_root, path)
+    base = scan_cache_file(cache_root, path, scans.files)
     return checkpoints.newest(base, scans.files, scans.files.read_text, accept, scans.record)
 
 
 def save_scan(cache_root: str, path: str, scan: dict[str, Any], *, scans: Scans) -> None:
     data = json.dumps(scan, separators=json_fields.COMPACT_SEPARATORS).encode(text_lines.UTF8)
-    checkpoints.put(scan_cache_file(cache_root, path), scan[OFFSET], data, scans.files, scans.record)
+    checkpoints.put(scan_cache_file(cache_root, path, scans.files), scan[OFFSET], data, scans.files, scans.record)
 
 
 def read_scan(path: str, cache_root: str, *, scans: Scans, fresh: bool = False) -> tuple[dict[str, Any], bool]:

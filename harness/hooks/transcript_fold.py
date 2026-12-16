@@ -10,6 +10,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any, BinaryIO, Protocol, TypeGuard
 
+from harness import ports
 from harness.hooks import checkpoints, transcript_index
 from harness.shared import claude_code_protocol, claude_temp, json_fields, session_home, text_lines
 from harness.shared.adapter_set import Adapters, built
@@ -49,6 +50,10 @@ NO_STATE = "no state"
 TRANSCRIPT_CHANGED = "transcript changed"
 DATA_TYPES = (str, bytes, int, float, tuple, frozenset)
 FIRST_STAMPED_KIND = "stamped record"
+SEEDING = "seeding"
+SEED_CHECKPOINT_LINES = 4096
+FIRST_SEEDED_LINE = 1
+CHECKPOINT_DUE = 0
 
 
 class FoldFiles(transcript_index.IndexFiles, Protocol):
@@ -69,6 +74,7 @@ class Folds:
     chunk_bytes: int = transcript_index.CHUNK_BYTES
     index_root: str | None = None
     log: Callable[[str], None] | None = None
+    seed_checkpoint_lines: int = SEED_CHECKPOINT_LINES
 
 
 @dataclasses.dataclass(frozen=True)
@@ -204,8 +210,8 @@ def stable_repr(value: object) -> str:
     return repr(value)
 
 
-def state_file(root: str, path: str, kind: str, digest: str) -> str:
-    base = transcript_index.index_file(root, path, FOLD_KIND + transcript_index.KIND_SEPARATOR + kind)
+def state_file(root: str, path: str, kind: str, digest: str, files: ports.RealPaths) -> str:
+    base = transcript_index.index_file(root, path, FOLD_KIND + transcript_index.KIND_SEPARATOR + kind, files)
     return base[: -len(session_home.JSON_SUFFIX)] + VERSION_JOIN + digest + session_home.JSON_SUFFIX
 
 
@@ -454,7 +460,9 @@ def fold_head(
         return initial()
     folds = built(folds, process_folds)
     files = folds.files
-    file_name = state_file(cache_root or folds.root, path, HEAD_KIND + transcript_index.KIND_SEPARATOR + kind, digest)
+    file_name = state_file(
+        cache_root or folds.root, path, HEAD_KIND + transcript_index.KIND_SEPARATOR + kind, digest, files
+    )
     try:
         with files.opened(path) as (handle, size, _):
             saved = load(file_name, digest, files, handle, size) or fresh(digest, initial)
@@ -497,13 +505,13 @@ def fold_lines(
     stamp = files.stamp(path)
     if stamp is None:
         return initial()
-    memo_key = (os.path.normcase(os.path.abspath(path)), kind, digest)
+    memo_key = (transcript_index.transcript_identity(path, files), kind, digest)
     held = folds.memo.get(memo_key)
     if held is not None:
         held_stamp, held_state = held
         if held_stamp == stamp:
             return held_state
-    file_name = state_file(cache_root or folds.root, path, kind, digest)
+    file_name = state_file(cache_root or folds.root, path, kind, digest, files)
     refused: PermissionError | None = None
     for _ in range(OPEN_ATTEMPTS):
         try:
@@ -521,9 +529,17 @@ def fold_lines(
     raise OSError(path) from refused
 
 
-def index_seed(
-    path: str, size: int, saved: dict[str, Any], step: LineStep, folds: Folds, groups: transcript_index.Groups
-) -> None:
+@dataclasses.dataclass(frozen=True)
+class Seed:
+    path: str
+    handle: BinaryIO
+    size: int
+    file_name: str
+    step: LineStep
+    groups: transcript_index.Groups
+
+
+def index_seed(seed: Seed, saved: dict[str, Any], folds: Folds) -> None:
     indexes = transcript_index.Indexes(
         files=folds.files,
         source=transcript_index.code_source(),
@@ -531,16 +547,28 @@ def index_seed(
         root=folds.index_root,
         chunk_bytes=folds.chunk_bytes,
     )
-    found = transcript_index.indexed_entries(path, groups, folds.index_root, indexes=indexes)
+    found = transcript_index.indexed_entries(seed.path, seed.groups, folds.index_root, indexes=indexes)
     if found is None:
         return
     entries, limit = found
-    if limit > size:
+    if limit > seed.size:
         return
-    state = saved[STATE]
-    for offset, line in entries:
-        state = step(state, line, offset)
-    saved[STATE], saved[OFFSET] = state, limit
+    begun = saved[OFFSET]
+    pending = [(offset, line) for offset, line in entries if offset >= begun]
+    for count, (offset, line) in enumerate(pending, start=FIRST_SEEDED_LINE):
+        saved[STATE] = seed.step(saved[STATE], line, offset)
+        if count % folds.seed_checkpoint_lines == CHECKPOINT_DUE:
+            saved[OFFSET], saved[SEEDING] = offset + len(line), True
+            mark_reached(saved, seed.handle, saved[OFFSET])
+            save(seed.file_name, saved, folds.files)
+    saved.pop(SEEDING, None)
+    saved[OFFSET] = limit
+
+
+def restart_offset(handle: BinaryIO, size: int, restart: Restart | None, folds: Folds) -> int | None:
+    if restart is None:
+        return None
+    return transcript_index.last_line(handle, size, restart.groups, restart.starts, folds.chunk_bytes, restart.nth)
 
 
 def advanced_lines(
@@ -563,19 +591,13 @@ def advanced_lines(
     outcome = RESUMED
     if loaded == text_lines.FILE_START:
         outcome = FRESH
-        restarted = (
-            None
-            if restart is None
-            else transcript_index.last_line(
-                handle, size, restart.groups, restart.starts, folds.chunk_bytes, restart.nth
-            )
-        )
+        restarted = restart_offset(handle, size, restart, folds)
         if restarted is not None:
             saved[OFFSET] = restarted
             outcome = RESTARTED
-        elif searchable(groups):
-            index_seed(path, size, saved, step, folds, groups)
-            outcome = SEEDED if saved[OFFSET] != loaded else outcome
+    if searchable(groups) and outcome != RESTARTED and (loaded == text_lines.FILE_START or saved.get(SEEDING)):
+        index_seed(Seed(path, handle, size, file_name, step, groups), saved, folds)
+        outcome = SEEDED if saved[OFFSET] != loaded else outcome
 
     def select(line: bytes, offset: int) -> None:
         saved[STATE] = step(saved[STATE], line, offset)
@@ -586,11 +608,12 @@ def advanced_lines(
         _, reached = transcript_index.scan_needles(handle, start, groups, select, folds.chunk_bytes)
     else:
         _, reached = transcript_index.scan(handle, start, select, folds.chunk_bytes)
+    saved.pop(SEEDING, None)
     if reached != loaded:
         saved[OFFSET] = reached
         mark_reached(saved, handle, reached)
         save(file_name, saved, files)
-        if loaded == text_lines.FILE_START:
+        if outcome != RESUMED:
             prune_versions(file_name, files)
     logged(folds, os.path.basename(file_name), outcome, REASON_JOIN.join(rejected), loaded, start, reached - start)
     return saved
