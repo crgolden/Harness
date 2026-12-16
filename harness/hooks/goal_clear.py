@@ -13,7 +13,6 @@ from harness.shared.adapter_set import Adapters, built
 from harness.shared.safe_names import safe_name
 
 SWEPT_JSON = ".swept.json"
-SESSION_AUDIT = "session-audit"
 LOCAL_COMMAND = "local_command"
 SUBTYPE = "subtype"
 EVENTS_SUFFIX = ".events.jsonl"
@@ -125,7 +124,7 @@ def goal_bound_paths(root: str, name: str, local_root: str) -> list[str]:
 
 
 def audit_folder(root: str, name: str) -> str:
-    return os.path.join(root, claude_temp.AUDITS, SESSION_AUDIT, name)
+    return os.path.join(root, claude_temp.AUDITS, claude_temp.SESSION_AUDIT, name)
 
 
 def latch_path(root: str, name: str) -> str:

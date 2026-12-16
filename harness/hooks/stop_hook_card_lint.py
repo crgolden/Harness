@@ -2,15 +2,16 @@ import ast
 import dataclasses
 import os
 from collections.abc import Iterable, Mapping
+from typing import Final
 
 from harness.hooks import coordination, stop_tokens
 from harness.ports import TextFiles
 
-FIRST_TARGET = 0
-TEXT_ARGUMENT = 1
+FIRST_TARGET: Final = 0
+TEXT_ARGUMENT: Final = 1
 ONE_TARGET = 1
 MESSAGE_ARGUMENTS = 2
-FIRST_ARGUMENT = 0
+FIRST_ARGUMENT: Final = 0
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 

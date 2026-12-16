@@ -21,7 +21,6 @@ from harness.hooks import (
     declaration_fields,
     gate_handover,
     gate_turn,
-    goal_clear,
     goal_pin,
     landing_claims,
     parking_lot_fields,
@@ -154,6 +153,7 @@ TOOL_USE_NEEDLE = '"type":"tool_use"'
 SINCE_OPERATOR_KIND = "since operator"
 CROSS_SESSION_BYTES = b"cross-session-message"
 NAMED_PATH = r"(?<![\w-]){path}(?![\w\\-])"
+AMBIGUOUS_FILES = "ambiguous"
 APPROVAL_MIN_WORDS_KEY = "approval_min_words"
 ASKED = "asked"
 CARVED_OUT = "carved_out"
@@ -167,6 +167,7 @@ GOAL = "goal"
 GOAL_ASK = "goal_ask"
 HEAD_KEY = "head"
 LANDING_LEFT = "landing_left"
+MISSING_BLOCK = "missing_block"
 MISSTATED = "misstated"
 NEXT_ITEM_LEAD_KEY = "next_item_lead"
 NO_PAGE = "no_page"
@@ -175,6 +176,7 @@ OPEN_CLAIMS = "open_claims"
 OPEN_ITEMS = "open_items"
 OPERATOR_MARKER = "operator_marker"
 OWED_EJECT = "owed_eject"
+OWED_FILES = "owed"
 PAGE_ANSWERED = "page_answered"
 PAGE_URL = "page_url"
 PATH_GROUP = "path"
@@ -195,6 +197,7 @@ REST_GROUP = "rest"
 RULES_CARD_KEY = "rules_card"
 SHOWN = "shown"
 SINCE_BLOCK = "since_block"
+STALE_FILES = "stale"
 STALE_LANDING = "stale_landing"
 STAMP_GROUP = "stamp"
 START_DECISION = "start_decision"
@@ -2175,7 +2178,7 @@ def record_text(record: dict[str, Any]) -> str | None:
     return text if isinstance(text, str) else None
 
 
-READ_ONLY_SKILLS = frozenset({goal_clear.SESSION_AUDIT})
+READ_ONLY_SKILLS = frozenset({claude_temp.SESSION_AUDIT})
 
 
 def read_only_skills() -> set[str]:
@@ -7848,12 +7851,6 @@ def commit_block_verdict(
     return verdict, described
 
 
-OWED_FILES = "owed"
-STALE_FILES = "stale"
-AMBIGUOUS_FILES = "ambiguous"
-MISSING_BLOCK = "missing_block"
-
-
 def landed_writes(
     dirty: dict[str, list[str]],
     written: dict[str, dict[str, str]],
@@ -8487,6 +8484,8 @@ def sweep_cleared_goal(
 ) -> None:
     try:
         if sweep is None:
+            from harness.hooks import goal_clear
+
             sweep = goal_clear.sweep
         sweep(session_id, transcript_path, adapters)
     except Exception as hook_error:

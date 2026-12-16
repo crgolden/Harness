@@ -4036,7 +4036,6 @@ RE_GIT_DIFF = re.compile(
     re.IGNORECASE,
 )
 UNTRACKED_ARGUMENTS = (LS_FILES, "--others", "--exclude-standard", NUL_TERMINATED)
-LOGGED_TREE = gate_status.FIELD_TREE
 LS_TREE = "ls-tree"
 RECURSIVE = "-r"
 TREE_ENTRY_SEPARATOR = "\t"
@@ -4151,7 +4150,7 @@ def observed_entry(record: object, key: str, session: str, entries: Sequence[dic
         STARTED_AT: started,
         COMPLETED_AT: record.get(COMPLETED_AT),
         VERDICT: record[VERDICT],
-        LOGGED_TREE: record.get(LOGGED_TREE),
+        gate_status.FIELD_TREE: record.get(gate_status.FIELD_TREE),
     }
 
 
@@ -4270,7 +4269,7 @@ def red_tree_blobs(checkout: str, tree: str, *, cadence: Cadence) -> dict[str, s
 
 
 def working_blobs(checkout: str, names: Sequence[str], *, cadence: Cadence) -> dict[str, str] | None:
-    present = [name for name in names if cadence.files.is_file(checkout_file(checkout, name))]
+    present = [name for name in names if cadence.files.is_file(os.path.join(checkout, name))]
     if not present:
         return {}
     hashed = run_git(checkout, [git_args.HASH_OBJECT, PATHSPEC_SEPARATOR, *present], cadence=cadence)
@@ -4316,7 +4315,7 @@ def brake_refusal(command: str, transcript_path: str, workspace: str, *, cadence
     since = parse_timestamp(newest.get(COMPLETED_AT)) if newest is not None else None
     if newest is None or since is None:
         return None
-    tree = newest.get(LOGGED_TREE)
+    tree = newest.get(gate_status.FIELD_TREE)
     unread = unread_changes(checkout, transcript_path, since, tree if isinstance(tree, str) else None, cadence=cadence)
     if not unread:
         return None

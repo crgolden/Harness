@@ -3,7 +3,7 @@ from collections.abc import Callable
 from typing import Protocol
 
 from harness import ports
-from harness.shared import atomic_write, session_home
+from harness.shared import atomic_write, claude_temp, session_home
 
 OFFSET_MARK = "@"
 OFFSET_WIDTH = 20
@@ -37,7 +37,7 @@ def offset_in(name: str, stem: str) -> int | None:
 def placed_newest_first(base: str, files: CheckpointFiles) -> list[tuple[int, str]]:
     folder, stem = os.path.dirname(base), stem_of(base)
     try:
-        names = files.list_dir(folder)
+        names = files.list_dir(claude_temp.long_path_form(folder))
     except OSError:
         return []
     placed = ((offset_in(name, stem), name) for name in names)
@@ -68,7 +68,7 @@ def newest[Raw, Taken](
 ) -> Taken | None:
     for path in newest_first(base, files):
         try:
-            raw = read(path)
+            raw = read(claude_temp.long_path_form(path))
         except FileNotFoundError:
             continue
         except OSError as error:
@@ -81,7 +81,7 @@ def newest[Raw, Taken](
 
 
 def put(base: str, offset: int, data: bytes, files: CheckpointFiles, record: ports.ErrorRecorder = ignored) -> None:
-    folder = os.path.dirname(base)
+    folder = claude_temp.long_path_form(os.path.dirname(base))
     try:
         files.make_dirs(folder)
         temporary = files.write_temp_bytes(folder, atomic_write.TEMPORARY_SUFFIX, data)
@@ -89,7 +89,7 @@ def put(base: str, offset: int, data: bytes, files: CheckpointFiles, record: por
         record(error)
         return
     try:
-        files.replace(temporary, checkpoint_name(base, offset))
+        files.replace(temporary, claude_temp.long_path_form(checkpoint_name(base, offset)))
     except OSError as error:
         record(error)
         discard(temporary, files)
@@ -100,6 +100,6 @@ def put(base: str, offset: int, data: bytes, files: CheckpointFiles, record: por
 
 def discard(path: str, files: CheckpointFiles) -> None:
     try:
-        files.remove(path)
+        files.remove(claude_temp.long_path_form(path))
     except OSError:
         return

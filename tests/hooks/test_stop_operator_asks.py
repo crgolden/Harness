@@ -2,9 +2,10 @@ from typing import Any
 
 import pytest
 
-from harness.hooks import goal_clear, stop_tokens
 from harness.hooks import stop_check as gate
+from harness.hooks import stop_tokens
 from harness.shared import claude_code_protocol as protocol
+from harness.shared import claude_temp
 from harness.testing import generated
 from tests.hooks.items_bench import Bench as ItemsBench
 from tests.hooks.stop_bench import Recorder
@@ -47,7 +48,7 @@ def directive(*words: str) -> str:
 
 
 def test_must_read_the_session_audit_command_as_asking_no_work() -> None:
-    text = command(goal_clear.SESSION_AUDIT)
+    text = command(claude_temp.SESSION_AUDIT)
     assert gate.operator_asked_no_work(text, asks=gate.Asks(lambda: None, gate.read_only_skills)) is True
 
 

@@ -24,7 +24,13 @@ def cadence(gates: list[dict[str, Any]], checkouts: dict[str, str]) -> Any:
     hook.session_files = lambda transcript: [transcript]
     hook.caching_classifier = lambda: str
     hook.collect = lambda files, classifier, **options: hook.collected.extend(options.values()) or (gates, None)
-    hook.gate_checkout = lambda command, workspace: hook.asked.append(workspace) or (checkouts[command],)
+    hook.gate_checkout = lambda command, workspace: (
+        hook.asked.append(workspace)
+        or (
+            checkouts[command],
+            os.path.join(workspace, checkouts[command]),
+        )
+    )
     return hook
 
 

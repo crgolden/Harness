@@ -428,7 +428,7 @@ class CountingHandle(io.BytesIO):
         super().__init__(data)
         self.counts = counts
 
-    def read(self, size: int | None = -1) -> bytes:
+    def read(self, size: int | None = None) -> bytes:
         data = super().read(size)
         self.counts.append(len(data))
         return data
@@ -455,7 +455,8 @@ class LongTurn:
 def long_turn() -> LongTurn:
     files, earlier, turn = CountedReads(), words(FILLER), words(FILLER)
     earlier_records = mixed(earlier, fillers=transcript_index.CHECK_BYTES)
-    path = written(files, [*earlier_records, restart_record(picks.first(turn)), *mixed(turn[1:])])
+    first, *rest = turn
+    path = written(files, [*earlier_records, restart_record(first), *mixed(rest)])
     return LongTurn(files, path, len(text_of(earlier_records)), earlier, turn)
 
 
@@ -523,22 +524,19 @@ def test_control_another_kind_or_suffix_is_never_a_stale_version() -> None:
     assert transcript_fold.stale_versions(stamped(others * transcript_fold.KEPT_READER_VERSIONS), stem) == []
 
 
-CROWD_GROWTH = 10
-
-
 class ListedFiles(StampedFiles):
     def __init__(self) -> None:
         super().__init__()
-        self.listed = 0
-        self.stats = 0
+        self.listed: list[str] = []
+        self.stats: list[str] = []
 
     def list_dir(self, path: str) -> list[str]:
         found = super().list_dir(path)
-        self.listed += len(found)
+        self.listed.extend(found)
         return found
 
     def modified(self, path: str) -> float:
-        self.stats += 1
+        self.stats.append(path)
         return super().modified(path)
 
 
@@ -555,7 +553,7 @@ def fold_cost(others: int) -> tuple[int, int]:
     counted(folds(files), path, root, digest, kind)
     appended(files, path, mixed(words(FILLER)))
     counted(folds(files), path, root, digest, kind)
-    return files.listed, files.stats
+    return len(files.listed), len(files.stats)
 
 
 def indexes(files: FakeFiles) -> transcript_index.Indexes:
@@ -569,15 +567,15 @@ def index_cost(others: int) -> tuple[int, int]:
     transcript_index.candidate_entries(path, (NEEDLE,), root, indexes=indexes(files))
     appended(files, path, mixed(words(FILLER)))
     transcript_index.candidate_entries(path, (NEEDLE,), root, indexes=indexes(files))
-    return files.listed, files.stats
+    return len(files.listed), len(files.stats)
 
 
 def test_must_cost_a_fold_the_same_however_many_other_cache_files_its_root_holds() -> None:
-    assert fold_cost(FILLER) == fold_cost(FILLER * CROWD_GROWTH)
+    assert fold_cost(FILLER) == fold_cost(FILLER * generated.count())
 
 
 def test_must_cost_an_index_the_same_however_many_other_cache_files_its_root_holds() -> None:
-    assert index_cost(FILLER) == index_cost(FILLER * CROWD_GROWTH)
+    assert index_cost(FILLER) == index_cost(FILLER * generated.count())
 
 
 def test_must_read_the_first_matching_record_from_the_head() -> None:

@@ -31,6 +31,7 @@ AUDIT_VERDICTS = "verdicts.jsonl"
 DECISIONS_LOG = "decisions.log"
 WORK_PRODUCTS = "work-products"
 PARKING_LOT = "parking-lot"
+SESSION_AUDIT = "session-audit"
 CLAUDE = "claude"
 RECORDS = "records"
 TEMP_FOLDER = "Temp"
@@ -42,6 +43,7 @@ CLAUDE_FOLDER = ".claude"
 EXTENDED_PREFIX = "\\\\?\\"
 EXTENDED_UNC_PREFIX = "\\\\?\\UNC\\"
 UNC_PREFIX = "\\\\"
+LONG_PATH_THRESHOLD = 240
 
 
 def long_path_with(path: str, files: PathProbes, platform: str = os.name) -> str:
@@ -134,6 +136,12 @@ def extended_length_path(path: str) -> str:
     if absolute.startswith(UNC_PREFIX):
         return EXTENDED_UNC_PREFIX + absolute[len(UNC_PREFIX) :]
     return EXTENDED_PREFIX + absolute
+
+
+def long_path_form(path: str, platform: str = os.name) -> str:
+    if platform != os_names.WINDOWS or len(path) < LONG_PATH_THRESHOLD:
+        return path
+    return extended_length_path(path)
 
 
 def remove_tree_with(path: str, files: TreeRemoval, platform: str = os.name) -> list[str]:

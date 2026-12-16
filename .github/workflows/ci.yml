@@ -88,7 +88,7 @@ jobs:
           python -m harness.entries.mutation_run_cli
 
       - name: Python integration tests
-        run: python -m pytest integration -q --basetemp=.state --cov=harness --cov-report=xml:coverage-reports/integration.xml
+        run: python -m pytest integration -v --basetemp=.state --cov=harness --cov-report=xml:coverage-reports/integration.xml
 
       - name: SonarCloud analysis
         if: github.actor != 'dependabot[bot]'

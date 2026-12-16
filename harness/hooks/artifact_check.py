@@ -591,7 +591,7 @@ def asks_to_run_a_gate(data: dict[str, Any]) -> bool:
     return any(isinstance(part, str) and RE_GATE_RUN_ASK.search(part) for _, part in asked_parts(data))
 
 
-def plain_words(value: object) -> list[str]:
+def lowered_words(value: object) -> list[str]:
     return RE_PLAIN_WORD.findall(value.lower()) if isinstance(value, str) else []
 
 
@@ -600,8 +600,8 @@ def padded(words: Iterable[str]) -> str:
 
 
 def shares_run(first: object, second: object, length: int = REPEAT_RUN_WORDS) -> bool:
-    words = plain_words(first)
-    haystack = padded(plain_words(second))
+    words = lowered_words(first)
+    haystack = padded(lowered_words(second))
     return any(
         padded(words[start : start + length]) in haystack for start in range(len(words) - length + INCLUSIVE_END)
     )

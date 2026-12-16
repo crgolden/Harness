@@ -131,9 +131,10 @@ class Blocks:
         from harness.hooks import stop_check
 
         found = stop_check.declared_peer_waits(self.transcript_path, peer_waits=self.adapters)
-        return found is not None and any(
-            text == item and state == WAITING_STATE for _, text, state, _, _ in next(iter(found))
-        )
+        if found is None:
+            return False
+        waits, _ = found
+        return any(text == item and state == WAITING_STATE for _, text, state, _, _ in waits)
 
     def messaged_since(self, peer: str, item_id: str | None) -> bool:
         from harness.hooks import declaration, stop_check

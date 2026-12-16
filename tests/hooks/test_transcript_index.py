@@ -350,7 +350,7 @@ def test_must_find_the_newest_qualifying_line_reading_back_across_chunks_shorter
 
 def test_must_pass_over_a_newest_line_its_caller_rejects_to_the_one_before() -> None:
     found = backward()
-    newest_line = found.data[found.newest :].split(index.LF)[0]
+    newest_line, _, _ = found.data[found.newest :].partition(index.LF)
     assert last(found, lambda line: not line.startswith(newest_line)) == found.older
 
 
@@ -367,6 +367,6 @@ def test_control_no_qualifying_line_finds_nothing() -> None:
 
 def test_control_a_last_line_with_no_end_is_never_found() -> None:
     found = backward()
-    newest_line = found.data[found.newest :].split(index.LF)[0]
+    newest_line, _, _ = found.data[found.newest :].partition(index.LF)
     partial = dataclasses.replace(found, data=found.data[: found.newest] + newest_line)
     assert last(partial, bool) == found.older

@@ -31,8 +31,9 @@ LONG_PATH_CHARACTERS = 32768
 INVALID_HANDLE = -1
 WRITE_TEXT = "w"
 APPEND_TEXT = "a"
-ZIP_WRITE = "w"
+ZIP_WRITE: Final = "w"
 WINDOWS_PLATFORM = "win32"
+ON_WINDOWS = sys.platform == WINDOWS_PLATFORM
 INTERNAL_FIELD = "internal"
 INTERNAL_HIGH_FIELD = "internal_high"
 OFFSET_FIELD = "offset"
@@ -373,7 +374,7 @@ class Overlapped(ctypes.Structure):
     )
 
 
-if sys.platform == WINDOWS_PLATFORM:
+if ON_WINDOWS:
 
     def lock_exclusive(handle: BinaryIO) -> None:
         import msvcrt

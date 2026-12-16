@@ -30,7 +30,6 @@ GOAL_HELD_BACK = (
     ", so no goal can be accepted until the checkout is put back on main and pulled. "
     "Other messages still reach the session."
 )
-NOTHING = ""
 DECISION = "decision"
 BLOCK = "block"
 REASON = "reason"
@@ -80,17 +79,16 @@ def main() -> None:
     prompt = given_prompt(raw)
     if failure is None or prompt is None:
         return
-    parts = [LOAD_FAILED.format(error=type(failure).__name__, detail=str(failure)[:ERROR_WIDTH])]
+    reason = LOAD_FAILED.format(error=type(failure).__name__, detail=str(failure)[:ERROR_WIDTH])
     try:
         from harness.hooks import stop_tokens
 
         pins = token_pins(prompt, stop_tokens.token_line)
     except Exception as error:
         pins = fallback_pins(prompt)
-        parts.append(TOKENS_FAILED.format(error=type(error).__name__, detail=str(error)[:ERROR_WIDTH]))
+        reason += TOKENS_FAILED.format(error=type(error).__name__, detail=str(error)[:ERROR_WIDTH])
     if holds_back(prompt, pins):
-        parts.append(GOAL_HELD_BACK)
-        sys.stdout.write(json.dumps({DECISION: BLOCK, REASON: NOTHING.join(parts)}))
+        sys.stdout.write(json.dumps({DECISION: BLOCK, REASON: reason + GOAL_HELD_BACK}))
 
 
 if __name__ == RUN_NAME:

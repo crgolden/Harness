@@ -214,8 +214,7 @@ def unrecorded_messages(session_id: str, *, audits: Audits | Adapters) -> list[s
     later: list[tuple[str | None, str]] = [
         (ts, message_id) for ts, message_id in messages_after_sync(folder, audits) if message_id not in known_ids
     ]
-    everything = sorted(known + later, key=stamp_order)
-    newest = next((message_id for _, message_id in reversed(everything)), None)
+    newest = next((message_id for _, message_id in sorted(known + later, key=stamp_order, reverse=True)), None)
     missing = [message_id for _, message_id in known if message_id not in verdicts and message_id != newest]
     missing += [message_id for _, message_id in later if message_id != newest]
     return missing
@@ -366,7 +365,7 @@ def process_audits(adapters: Adapters, root: str | None = None) -> Audits:
         return folded
 
     return Audits(
-        root=root or os.path.join(claude_temp.audits_root_of(adapters), goal_clear.SESSION_AUDIT),
+        root=root or os.path.join(claude_temp.audits_root_of(adapters), claude_temp.SESSION_AUDIT),
         files=adapters.files,
         local=functools.partial(claude_temp.expand_in, environ=adapters.environ),
         prefilter=tuple(session_audit.LINE_PREFILTER),

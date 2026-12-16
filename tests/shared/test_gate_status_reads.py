@@ -14,7 +14,6 @@ from harness.shared import (
     exit_codes,
     gate_status,
     gates_checkout,
-    os_names,
     plain_words,
     session_home,
     utc_marks,
@@ -266,25 +265,6 @@ def test_control_two_checkouts_of_one_repo_keep_different_folders() -> None:
     assert gate_status.checkout_state_dir(first, statuses=bench.statuses) != gate_status.checkout_state_dir(
         second, statuses=bench.statuses
     )
-
-
-def long_path() -> str:
-    return folder(generated.lowercase_token(gate_status.LONG_PATH_THRESHOLD))
-
-
-def test_must_spell_a_record_path_past_the_threshold_in_its_long_form() -> None:
-    path = long_path()
-    assert gate_status.long_path_form(path, os_names.WINDOWS) == claude_temp.extended_length_path(path)
-
-
-def test_control_a_record_path_short_of_the_threshold_keeps_its_spelling() -> None:
-    path = folder(word())
-    assert gate_status.long_path_form(path, os_names.WINDOWS) == path
-
-
-def test_control_a_long_path_off_windows_keeps_its_spelling() -> None:
-    path = long_path()
-    assert gate_status.long_path_form(path, word()) == path
 
 
 @contextlib.contextmanager

@@ -90,7 +90,8 @@ OFFSET_LATCHES = frozenset(
         "merged_branches.py:branches_made",
     }
 )
-NEEDLE_GROUPS = list(inspect.signature(transcript_fold.fold_lines).parameters)[-1]
+FOLD_LINES_GROUPS = "groups"
+NEEDLE_GROUPS = inspect.signature(transcript_fold.fold_lines).parameters[FOLD_LINES_GROUPS].name
 FOLD_NEEDLES = "needles"
 FOLD_NEEDLES_INDEX = list(inspect.signature(transcript_fold.fold).parameters).index(FOLD_NEEDLES)
 PLANTED_EMPTY_FOLD = f"transcript_fold.{transcript_fold.fold.__name__}(path, kind, (), list, step, digest)\n"

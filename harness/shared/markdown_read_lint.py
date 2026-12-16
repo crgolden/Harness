@@ -13,8 +13,7 @@ TEST_TREES = ("tests", "integration")
 FILE_VARIABLE = "__file__"
 PACKAGE_INIT = "__init__"
 MODULE_SEPARATOR = "."
-ROOT_MODULE = harness_root.__name__
-ROOT_PACKAGE, _, ROOT_NAME = ROOT_MODULE.rpartition(MODULE_SEPARATOR)
+ROOT_PACKAGE, _, ROOT_NAME = harness_root.__name__.rpartition(MODULE_SEPARATOR)
 LAST = -1
 MARKDOWN_READ = (
     "{path}:{line}: joins the repository's own root with a markdown file; a test or a gate step judges code and "
@@ -60,9 +59,7 @@ PLANTED_FIELDS = {
 }
 
 type Texts = Mapping[str, str]
-type Seen = frozenset[tuple[str, str]]
-
-NOTHING_SEEN: Seen = frozenset()
+type Seen = set[tuple[str, str]]
 
 
 @dataclass
@@ -94,32 +91,33 @@ class Tree:
         self.parsed: dict[str, ast.Module] = {}
         self.scopes: dict[str, Scope] = {}
 
-    def tree(self, module: str) -> ast.Module:
+    def syntax_tree(self, module: str) -> ast.Module:
         if module not in self.parsed:
             self.parsed[module] = ast.parse(self.texts[self.paths[module]])
         return self.parsed[module]
 
     def scope(self, module: str) -> Scope:
         if module not in self.scopes:
-            self.scopes[module] = self.scope_of(self.tree(module))
+            self.scopes[module] = self.scope_of(self.syntax_tree(module))
         return self.scopes[module]
 
     def scope_of(self, tree: ast.Module) -> Scope:
         found = Scope()
         for node in ast.walk(tree):
-            if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
-                found.bindings.setdefault(node.targets[0].id, []).append(node.value)
-            elif isinstance(node, ast.Import):
-                for alias in node.names:
-                    found.modules[alias.asname or alias.name] = alias.name
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                for alias in node.names:
-                    self.bind_import(found, node.module, alias)
+            match node:
+                case ast.Assign(targets=[ast.Name(id=name)], value=value):
+                    found.bindings.setdefault(name, []).append(value)
+                case ast.Import(names=aliases):
+                    for alias in aliases:
+                        found.modules[alias.asname or alias.name] = alias.name
+                case ast.ImportFrom(module=str(package), names=aliases) if package:
+                    for alias in aliases:
+                        self.bind_import(found, package, alias)
         return found
 
     def bind_import(self, found: Scope, package: str, alias: ast.alias) -> None:
         dotted = package + MODULE_SEPARATOR + alias.name
-        if dotted in self.paths or dotted == ROOT_MODULE:
+        if dotted in self.paths or dotted == harness_root.__name__:
             found.modules[alias.asname or alias.name] = dotted
         else:
             found.imported[alias.asname or alias.name] = (package, alias.name)
@@ -135,7 +133,7 @@ class Tree:
             return self.root_name(node.id, module, seen)
         if isinstance(node, ast.Attribute):
             named = self.attribute_module(node, module)
-            if named == ROOT_MODULE:
+            if named == harness_root.__name__:
                 return True
             source = self.tree_module(named)
             if source is not None:
@@ -147,11 +145,11 @@ class Tree:
             return True
         if (module, name) in seen:
             return False
-        seen = seen | {(module, name)}
+        seen.add((module, name))
         scope = self.scope(module)
         if name in scope.imported:
             source, imported = scope.imported[name]
-            if source == ROOT_MODULE:
+            if source == harness_root.__name__:
                 return True
             tree_source = self.tree_module(source)
             return tree_source is not None and self.root_name(imported, tree_source, seen)
@@ -178,7 +176,7 @@ class Tree:
     def markdown_name(self, name: str, module: str, seen: Seen) -> bool:
         if (module, name) in seen:
             return False
-        seen = seen | {(module, name)}
+        seen.add((module, name))
         scope = self.scope(module)
         if name in scope.imported:
             source, imported = scope.imported[name]
@@ -188,19 +186,23 @@ class Tree:
 
     def joins(self, node: ast.AST, module: str) -> bool:
         parts = path_parts(node)
-        roots = {index for index, part in enumerate(parts) if self.root_derived(part, module, NOTHING_SEEN)}
-        docs = {index for index, part in enumerate(parts) if self.markdown(part, module, NOTHING_SEEN)}
+        roots = {index for index, part in enumerate(parts) if self.root_derived(part, module, set())}
+        docs = {index for index, part in enumerate(parts) if self.markdown(part, module, set())}
         return any(root != doc for root in roots for doc in docs)
 
     def reads(self, module: str) -> list[int]:
-        return sorted({node.lineno for node in ast.walk(self.tree(module)) if self.joins(node, module)})
+        return sorted(
+            {
+                node.lineno
+                for node in ast.walk(self.syntax_tree(module))
+                if isinstance(node, (ast.Call, ast.BinOp)) and self.joins(node, module)
+            }
+        )
 
     def step_modules(self, entries: Iterable[str]) -> set[str]:
-        found = {entry for entry in entries if entry in self.paths}
-        for entry in list(found):
-            scope = self.scope(entry)
-            found |= {named for named in scope.modules.values() if named in self.paths}
-        return found
+        direct = {entry for entry in entries if entry in self.paths}
+        imported = {named for entry in direct for named in self.scope(entry).modules.values() if named in self.paths}
+        return direct | imported
 
 
 def expressions(node: ast.AST) -> list[ast.expr]:
@@ -217,7 +219,8 @@ def path_parts(node: ast.AST) -> list[ast.expr]:
 
 
 def in_test_tree(relative: str) -> bool:
-    return os.path.normpath(relative).split(os.sep)[0] in TEST_TREES
+    top, _, _ = os.path.normpath(relative).partition(os.sep)
+    return top in TEST_TREES
 
 
 def step_entries(manifest: str) -> list[str]:
@@ -242,9 +245,11 @@ def markdown_reads(texts: Texts, manifest: str | None) -> list[str]:
 def planted_texts() -> dict[str, str]:
     names = os.path.join(*ROOT_PACKAGE.split(MODULE_SEPARATOR), PLANTED_NAMES_MODULE + workspace_names.PYTHON_SUFFIX)
     reader = PLANTED_READER.format(package=ROOT_PACKAGE, root=ROOT_NAME, names=PLANTED_NAMES_MODULE, **PLANTED_FIELDS)
-    from_reader = PLANTED_FROM_READER.format(root_module=ROOT_MODULE, names_module=module_name(names), **PLANTED_FIELDS)
+    from_reader = PLANTED_FROM_READER.format(
+        root_module=harness_root.__name__, names_module=module_name(names), **PLANTED_FIELDS
+    )
     return {
-        module_path(ROOT_MODULE): PLANTED_ROOT.format(file=FILE_VARIABLE, **PLANTED_FIELDS),
+        module_path(harness_root.__name__): PLANTED_ROOT.format(file=FILE_VARIABLE, **PLANTED_FIELDS),
         names: PLANTED_NAMES.format(**PLANTED_FIELDS),
         PLANTED_READER_PATH: reader,
         PLANTED_FROM_PATH: from_reader,

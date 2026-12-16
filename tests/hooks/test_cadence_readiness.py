@@ -294,7 +294,7 @@ def test_control_a_record_read_again_is_logged_once() -> None:
             gate.STARTED_AT: record[gate.STARTED_AT],
             gate.COMPLETED_AT: record[gate.COMPLETED_AT],
             gate.VERDICT: gate_status.VERDICT_FAILED,
-            gate.LOGGED_TREE: None,
+            gate_status.FIELD_TREE: None,
         }
     ]
 
@@ -428,7 +428,7 @@ def test_control_a_file_unchanged_since_the_red_tree_holds_no_brake() -> None:
         bench, transcript, gate_status.VERDICT_FAILED, later(datetime.fromisoformat(first[gate.COMPLETED_AT]))
     )
     observe(bench, transcript, repo, checkout, first)
-    observe(bench, transcript, repo, checkout, {**second, gate.LOGGED_TREE: word()})
+    observe(bench, transcript, repo, checkout, {**second, gate_status.FIELD_TREE: word()})
     path, blob = kept_file(bench, checkout), word()
     dirty(bench, checkout, path)
     red_tree(bench, checkout, {path: blob})

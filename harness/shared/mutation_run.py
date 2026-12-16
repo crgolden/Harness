@@ -205,7 +205,11 @@ def build_copy(bench: Bench, folder: str, module: str, tree: list[str]) -> None:
         ORIGIN_MESSAGE,
     )
     for rel in tree:
-        write_data(bench.files, folder, rel, bench.files.read_bytes(os.path.join(bench.clone, rel)))
+        try:
+            data = bench.files.read_bytes(os.path.join(bench.clone, rel))
+        except FileNotFoundError:
+            continue
+        write_data(bench.files, folder, rel, data)
 
 
 def suite_command(python: str, suite: str, basetemp: str) -> str:

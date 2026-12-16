@@ -224,3 +224,22 @@ def test_must_spell_a_share_path_with_the_extended_unc_prefix() -> None:
 def test_control_an_extended_path_is_returned_unchanged() -> None:
     path = claude_temp.EXTENDED_PREFIX + drive_folder()
     assert claude_temp.extended_length_path(path) == path
+
+
+def long_path() -> str:
+    return os.path.join(drive(), generated.lowercase_token(claude_temp.LONG_PATH_THRESHOLD))
+
+
+def test_must_spell_a_path_past_the_threshold_in_its_long_form() -> None:
+    path = long_path()
+    assert claude_temp.long_path_form(path, os_names.WINDOWS) == claude_temp.extended_length_path(path)
+
+
+def test_control_a_path_short_of_the_threshold_keeps_its_spelling() -> None:
+    path = drive_folder()
+    assert claude_temp.long_path_form(path, os_names.WINDOWS) == path
+
+
+def test_control_a_long_path_off_windows_keeps_its_spelling() -> None:
+    path = long_path()
+    assert claude_temp.long_path_form(path, generated.lowercase_token()) == path

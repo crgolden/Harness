@@ -6,7 +6,8 @@ from typing import Any, NamedTuple
 
 import attrs
 import toml
-from cosmic_ray.work_item import MutationSpec, TestOutcome, WorkerOutcome, WorkItem, WorkResult
+from cosmic_ray import work_item
+from cosmic_ray.work_item import MutationSpec, WorkerOutcome, WorkItem, WorkResult
 
 from harness.shared import (
     equivalent_mutants,
@@ -72,7 +73,7 @@ def item(spec: MutationSpec | None = None) -> WorkItem:
     return WorkItem.single(generated.lowercase_token(), spec or mutation())
 
 
-def result(worker: WorkerOutcome, test: TestOutcome | None = None) -> WorkResult:
+def result(worker: WorkerOutcome, test: work_item.TestOutcome | None = None) -> WorkResult:
     return WorkResult(worker, test_outcome=test)
 
 
@@ -258,14 +259,14 @@ def constant(name: str, value: str) -> str:
 
 def test_must_count_a_failed_test_run_as_a_kill() -> None:
     work = item()
-    found = mutation_run.outcomes([(work, result(WorkerOutcome.NORMAL, TestOutcome.KILLED))], [])
+    found = mutation_run.outcomes([(work, result(WorkerOutcome.NORMAL, work_item.TestOutcome.KILLED))], [])
     expected = [mutation_run.located(work)]
     assert found == {mutation_run.KILLED: expected, mutation_run.SURVIVED: [], mutation_run.BROKEN: []}
 
 
 def test_must_count_a_passing_test_run_as_a_survivor_naming_its_file_line_and_operator() -> None:
     spec = mutation()
-    found = mutation_run.outcomes([(item(spec), result(WorkerOutcome.NORMAL, TestOutcome.SURVIVED))], [])
+    found = mutation_run.outcomes([(item(spec), result(WorkerOutcome.NORMAL, work_item.TestOutcome.SURVIVED))], [])
     named = mutation_run.LOCATED.format(
         module=spec.module_path.as_posix(),
         line=picks.first(spec.start_pos),
@@ -277,18 +278,22 @@ def test_must_count_a_passing_test_run_as_a_survivor_naming_its_file_line_and_op
 
 def test_must_count_a_suite_that_could_not_start_as_broken() -> None:
     work = item()
-    found = mutation_run.outcomes([(work, result(WorkerOutcome.NORMAL, TestOutcome.INCOMPETENT))], [])
+    found = mutation_run.outcomes([(work, result(WorkerOutcome.NORMAL, work_item.TestOutcome.INCOMPETENT))], [])
     note = mutation_run.BROKEN_NOTE.format(
-        located=mutation_run.located(work), worker=WorkerOutcome.NORMAL.value, test=TestOutcome.INCOMPETENT.value
+        located=mutation_run.located(work),
+        worker=WorkerOutcome.NORMAL.value,
+        test=work_item.TestOutcome.INCOMPETENT.value,
     )
     assert found[mutation_run.BROKEN] == [note]
 
 
 def test_must_count_a_worker_that_raised_as_broken() -> None:
     work = item()
-    found = mutation_run.outcomes([(work, result(WorkerOutcome.EXCEPTION, TestOutcome.INCOMPETENT))], [])
+    found = mutation_run.outcomes([(work, result(WorkerOutcome.EXCEPTION, work_item.TestOutcome.INCOMPETENT))], [])
     note = mutation_run.BROKEN_NOTE.format(
-        located=mutation_run.located(work), worker=WorkerOutcome.EXCEPTION.value, test=TestOutcome.INCOMPETENT.value
+        located=mutation_run.located(work),
+        worker=WorkerOutcome.EXCEPTION.value,
+        test=work_item.TestOutcome.INCOMPETENT.value,
     )
     assert found == {mutation_run.KILLED: [], mutation_run.SURVIVED: [], mutation_run.BROKEN: [note]}
 
@@ -511,7 +516,7 @@ def test_control_a_mutation_run_whose_commands_all_succeed_names_nothing_and_run
 
 def test_must_pass_a_target_whose_every_mutant_was_killed_and_remove_its_scratch() -> None:
     name = generated.file_name(workspace_names.PYTHON_SUFFIX)
-    kills = [(item(), result(WorkerOutcome.NORMAL, TestOutcome.KILLED))]
+    kills = [(item(), result(WorkerOutcome.NORMAL, work_item.TestOutcome.KILLED))]
     survivors: list[tuple[WorkItem, WorkResult]] = []
     broken: list[tuple[WorkItem, WorkResult]] = []
     bench = Bench(store=Store(finished=[*kills, *survivors, *broken]))
@@ -545,7 +550,7 @@ def test_must_fail_a_target_whose_cosmic_ray_run_fails() -> None:
 
 def test_must_fail_a_target_with_a_survivor_and_print_it() -> None:
     survivor = item()
-    bench = Bench(store=Store(finished=[(survivor, result(WorkerOutcome.NORMAL, TestOutcome.SURVIVED))]))
+    bench = Bench(store=Store(finished=[(survivor, result(WorkerOutcome.NORMAL, work_item.TestOutcome.SURVIVED))]))
     passed, lines = mutation_run.run_target(bench.bench(), generated.lowercase_token(), *bench.target())
     assert (passed, mutation_run.SURVIVED_LINE + mutation_run.located(survivor) in lines) == (False, True)
 
@@ -598,7 +603,7 @@ def test_must_refuse_a_run_when_origin_does_not_resolve() -> None:
 
 
 def test_must_run_every_target_and_print_a_green_verdict() -> None:
-    bench = Bench(store=Store(finished=[(item(), result(WorkerOutcome.NORMAL, TestOutcome.KILLED))]))
+    bench = Bench(store=Store(finished=[(item(), result(WorkerOutcome.NORMAL, work_item.TestOutcome.KILLED))]))
     code, lines = mutation_run.run([], bench.bench())
     count = mutation_run.CASES.format(count=len(mutation_run.TARGETS))
     assert (code, picks.first(lines), picks.last(lines)) == (
@@ -676,6 +681,15 @@ class CopyWorld:
 
     def build(self) -> None:
         mutation_run.build_copy(self.bench.bench(), self.folder, self.module, [self.module, self.other])
+
+
+def test_control_a_listed_file_the_clone_no_longer_holds_is_left_out_of_the_copy() -> None:
+    seen, gone = CopyWorld(), relative_module()
+    mutation_run.build_copy(seen.bench.bench(), seen.folder, seen.module, [seen.module, gone, seen.other])
+    assert (
+        seen.bench.files.exists(os.path.join(seen.folder, gone)),
+        seen.bench.files.stored(os.path.join(seen.folder, seen.other)),
+    ) == (False, seen.held)
 
 
 def test_must_ask_git_for_every_tracked_and_unignored_file_in_the_clone() -> None:

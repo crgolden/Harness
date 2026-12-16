@@ -68,6 +68,8 @@ forbidden_modules = ["harness.adapters", "harness.entries"]
 mutant-timeout-baseline-multiple = 10
 
 [tool.pytest.ini_options]
+addopts = ["-p", "tests.plugins.coverage_children"]
+filterwarnings = ["error"]
 pythonpath = ["."]
 testpaths = ["tests", "integration"]
 xfail_strict = true
@@ -83,3 +85,4 @@ source = ["harness"]
 strict = true
 files = ["harness", "tests"]
 mypy_path = "stubs"
+always_true = ["ON_WINDOWS"]

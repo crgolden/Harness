@@ -71,6 +71,10 @@ class Tree:
         self.write(lint.RESOLVER, word())
         self.write(markdown_read_lint.GATE_MANIFEST, markdown_read_lint.ENTRY_PACKAGE + MEMBER + word())
 
+    def write_all(self, texts: dict[str, str]) -> None:
+        for relative, text in texts.items():
+            self.write(relative, text)
+
     def write(self, relative: str, text: str) -> str:
         self.files.write_text(os.path.join(self.root, relative), text)
         return relative
@@ -173,8 +177,7 @@ def test_control_a_skipped_folder_is_not_walked(skipped_folder: str) -> None:
 
 def test_must_report_a_test_joining_the_repository_root_with_a_markdown_file() -> None:
     tree = Tree()
-    for relative, text in markdown_read_lint.planted_texts().items():
-        tree.write(relative, text)
+    tree.write_all(markdown_read_lint.planted_texts())
     assert tree.problems() == markdown_read_lint.planted_reads()
 
 

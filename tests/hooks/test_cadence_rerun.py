@@ -30,10 +30,10 @@ def later(seconds: float) -> float:
 class OperatorTimes:
     def __init__(self, *times: float) -> None:
         self.times = list(times)
-        self.reads = 0
+        self.reads: list[list[float]] = []
 
     def __call__(self) -> list[float]:
-        self.reads += 1
+        self.reads.append(self.times)
         return self.times
 
 
@@ -183,7 +183,7 @@ def test_must_not_read_the_operator_times_when_an_edit_after_the_last_launch_let
     decided = gate.rerun_decision(
         command, bench.workspace, [launch(command, launched)], edits, times, cadence=bench.cadence
     )
-    assert (picks.first(decided), times.reads) == (gate.DEFER, 0)
+    assert (picks.first(decided), times.reads) == (gate.DEFER, [])
 
 
 def test_control_an_unchanged_tree_reads_the_operator_times_once() -> None:
@@ -194,7 +194,7 @@ def test_control_an_unchanged_tree_reads_the_operator_times_once() -> None:
     decided = gate.rerun_decision(
         command, bench.workspace, [launch(command, launched)], [], times, cadence=bench.cadence
     )
-    assert (picks.first(decided), times.reads) == (gate.DEFER, 1)
+    assert (picks.first(decided), times.reads) == (gate.DEFER, [times.times])
 
 
 def test_control_a_first_gate_of_a_checkout_after_a_gate_of_another_is_no_rerun() -> None:

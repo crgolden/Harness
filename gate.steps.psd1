@@ -35,7 +35,7 @@
         @{
             Name   = 'Python integration tests'
             Inputs = @('*', '!tests/*')
-            Run    = @('python', '-m', 'pytest', 'integration', '-q', '--basetemp=.state', '--cov=harness', '--cov-report=xml:coverage-reports/integration.xml')
+            Run    = @('python', '-m', 'pytest', 'integration', '-v', '--basetemp=.state', '--cov=harness', '--cov-report=xml:coverage-reports/integration.xml')
         }
         @{
             Name   = 'SonarCloud analysis'

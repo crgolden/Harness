@@ -262,14 +262,24 @@ def last_line(
             carry, position = data, start
             continue
         body = data[head : data.rfind(LF) + LF_LENGTH]
-        for (line_start, line_end), hits in sorted(needle_lines(body, len(body), firsts).items(), reverse=True):
-            line = body[line_start:line_end]
-            if any(all(part in line for part in rest) for first in hits for rest in rests[first]) and accept(line):
-                remaining -= NEWEST
-                if remaining < NEWEST:
-                    return start + head + line_start
+        for line_start in accepted_newest_first(body, firsts, rests, accept):
+            remaining -= NEWEST
+            if remaining < NEWEST:
+                return start + head + line_start
         carry, position = data[:head], start
     return None
+
+
+def accepted_newest_first(
+    body: bytes,
+    firsts: tuple[bytes, ...],
+    rests: dict[bytes, tuple[tuple[bytes, ...], ...]],
+    accept: Callable[[bytes], bool],
+) -> Iterator[int]:
+    for (line_start, line_end), hits in sorted(needle_lines(body, len(body), firsts).items(), reverse=True):
+        line = body[line_start:line_end]
+        if any(all(part in line for part in rest) for first in hits for rest in rests[first]) and accept(line):
+            yield line_start
 
 
 def read_line(handle: BinaryIO, offset: object, limit: int) -> bytes | None:

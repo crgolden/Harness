@@ -184,8 +184,6 @@ LIST_JOIN = ", "
 STEP_ROW = "{}: {}"
 LAST_ROW = "{} {}"
 
-LONG_PATH_THRESHOLD = 240
-
 HEAD_RUN_STATES = (VERDICT_RUNNING, STOPPED, RED, VERDICT_DRIFTED)
 
 
@@ -597,16 +595,10 @@ def checkout_statuses(
     )
 
 
-def long_path_form(path: str, platform: str = os.name) -> str:
-    if platform != os_names.WINDOWS or len(path) < LONG_PATH_THRESHOLD:
-        return path
-    return claude_temp.extended_length_path(path)
-
-
 def record_path(repo: str, state_dir: str, machine: str | None = None, *, statuses: Statuses | Adapters) -> str:
     found = chosen(statuses)
     name = f"{repo}.{machine or this_machine(statuses=found)}{RECORD_SUFFIX}"
-    return long_path_form(os.path.join(state_dir, name), found.platform)
+    return claude_temp.long_path_form(os.path.join(state_dir, name), found.platform)
 
 
 def read_record(

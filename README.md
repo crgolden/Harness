@@ -30,7 +30,9 @@ its two pages are styled is [DESIGN.md](DESIGN.md).
 - Python 3.15 on `PATH` as `python`. The hooks use the standard library alone; the tests need
   `requirements-dev.txt`.
 - git.
-- Windows. CI runs on `windows-latest`; paths, the account's temp folder and process checks are written for it.
+- Windows is where CI runs (`windows-latest`) and the platform mypy checks against (`always_true = ["ON_WINDOWS"]`
+  in `pyproject.toml`). The code keeps non-Windows branches (the file lock, the reader and replace fallbacks, the
+  temp-folder paths), but no CI job runs them.
 - PowerShell 7 and a gate library, only to run the gate (see Gate).
 
 ## Install

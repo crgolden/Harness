@@ -3,7 +3,7 @@ import os
 import sys
 
 from harness.adapters import process_io
-from harness.entries import messages_cli
+from harness.entries import messages_cli, messages_commands
 from harness.shared import env_names, exit_codes, harness_root, messages, python_args, session_home, text_lines
 from integration import checked_in
 
@@ -42,22 +42,22 @@ def error_lines(done: process_io.ProcessRun) -> list[str] | None:
 
 def test_must_read_a_relative_override_the_setting_names_against_the_workspace() -> None:
     extra = {env_names.HARNESS_MESSAGES: NAMED, session_home.WORKSPACE_VARIABLE: harness_root.INTEGRATION_DATA}
-    done = run_entry(messages_cli.CHECK, extra=extra)
+    done = run_entry(messages_commands.CHECK, extra=extra)
     assert (done.returncode, done.stdout) == (
         exit_codes.FAILED,
-        PROBLEM + messages_cli.VERDICT.format(messages_cli.FAILED),
+        PROBLEM + messages_commands.VERDICT.format(messages_commands.FAILED),
     )
 
 
 def test_must_load_every_hook_module_and_find_every_message_keyed_by_its_module() -> None:
-    done = run_entry(messages_cli.CHECK)
-    expected = messages_cli.VERDICT.format(messages_cli.PASSED)
+    done = run_entry(messages_commands.CHECK)
+    expected = messages_commands.VERDICT.format(messages_commands.PASSED)
     assert (done.returncode, done.stdout, error_lines(done)) == (exit_codes.SUCCEEDED, expected, [])
 
 
 def test_must_name_an_override_key_no_hook_message_has() -> None:
-    done = run_entry(messages_cli.CHECK, UNKNOWN)
+    done = run_entry(messages_commands.CHECK, UNKNOWN)
     assert (done.returncode, done.stdout) == (
         exit_codes.FAILED,
-        PROBLEM + messages_cli.VERDICT.format(messages_cli.FAILED),
+        PROBLEM + messages_commands.VERDICT.format(messages_commands.FAILED),
     )

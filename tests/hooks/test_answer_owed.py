@@ -139,20 +139,21 @@ def test_control_assistant_text_or_a_line_that_is_no_record_restarts_no_ask_fold
 
 def folded_asks(lines: list[tuple[int, dict[str, Any]]]) -> owed_module.State:
     judge = Judge()
-    return functools.reduce(
-        lambda state, line: owed_module.fold_ask(state, json.dumps(line[1]).encode(), line[0], judge),
-        lines,
-        owed_module.initial(),
-    )
+
+    def fold(state: owed_module.State, line: tuple[int, dict[str, Any]]) -> owed_module.State:
+        number, record = line
+        return owed_module.fold_ask(state, json.dumps(record).encode(), number, judge)
+
+    return functools.reduce(fold, lines, owed_module.initial())
 
 
 def test_must_owe_the_same_answer_folding_from_the_newest_operator_record_as_from_the_first() -> None:
-    directed = DIRECTIVE + owed_module.BLANK + generated.text()
-    earlier = [typed(directed), assistant(call(generated.lowercase_token()))]
-    turn = [typed(directed), assistant(text(generated.text()), call(generated.lowercase_token()))]
+    asked = question()
+    earlier = [typed(question()), assistant(call(generated.lowercase_token()))]
+    turn = [typed(asked), assistant(text(generated.text()), call(generated.lowercase_token()))]
     lines = list(enumerate([*earlier, *turn]))
     whole, tail = folded_asks(lines), folded_asks(lines[len(earlier) :])
-    assert (whole, tail[owed_module.ASK]) == (tail, directed[: owed_module.SAID_WIDTH])
+    assert (whole, tail[owed_module.ASK]) == (tail, asked[: owed_module.SAID_WIDTH])
 
 
 def signed(label: str) -> str:

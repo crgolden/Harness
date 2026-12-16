@@ -2,7 +2,7 @@ import os
 import sys
 
 from harness.adapters import process_io
-from harness.entries import hook_status_data_lint, messages_cli
+from harness.entries import hook_status_data_lint, messages_cli, messages_commands
 from harness.shared import env_names, exit_codes, harness_root, python_args, session_home
 
 WORKSPACE_VARIABLES = (session_home.WORKSPACE_VARIABLE, env_names.CLAUDE_PROJECT_DIR)
@@ -28,5 +28,5 @@ def test_must_judge_the_hook_status_data_with_no_workspace_set() -> None:
 
 
 def test_must_judge_the_shipped_messages_export_with_no_workspace_set() -> None:
-    done = run_entry(messages_cli.__name__, messages_cli.CURRENT, harness_root.MESSAGES_DEFAULTS)
+    done = run_entry(messages_cli.__name__, messages_commands.CURRENT, harness_root.MESSAGES_DEFAULTS)
     assert (done.returncode, error_lines(done)) == (exit_codes.SUCCEEDED, [])

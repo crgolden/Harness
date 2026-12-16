@@ -7,7 +7,7 @@ import re
 import types
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from datetime import datetime
-from typing import Any, Protocol
+from typing import Any, Final, Protocol
 
 from harness import ports
 from harness.hooks import (
@@ -95,7 +95,7 @@ ROW_AT = "at"
 ONE_MATCH = 1
 NO_COMMIT_TIME = 0
 SEPARATOR_LENGTH = len(os.sep)
-CHECKOUT_PART = 1
+CHECKOUT_PART: Final = 1
 RELATIVE_PART = 2
 ITEM_PART = 0
 PAYLOAD_GROUP = 1

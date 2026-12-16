@@ -1,8 +1,9 @@
 import ast
+import inspect
 from typing import NamedTuple
 
 from harness.hooks import hook_source_lint as lint
-from harness.hooks import transcript_fold
+from harness.hooks import transcript_fold, transcript_index
 from harness.shared import text_lines, workspace_names
 from harness.testing import generated
 from tests import picks
@@ -117,6 +118,11 @@ def test_control_a_fold_lines_call_naming_its_needles_is_no_needleless_fold() ->
     assert (
         lint.needleless_folds(ast.parse(function_source(generated.lowercase_token(), parameter, body)), module) == set()
     )
+
+
+def test_must_judge_a_fold_lines_call_by_the_parameter_that_takes_its_needle_groups() -> None:
+    annotation = inspect.signature(transcript_fold.fold_lines).parameters[lint.NEEDLE_GROUPS].annotation
+    assert annotation == transcript_index.Groups | None
 
 
 def made_fold_source(maker: str, parameter: str, needles: str | None = None) -> str:

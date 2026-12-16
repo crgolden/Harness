@@ -1,6 +1,6 @@
+import concurrent.futures
 import functools
 import json
-import threading
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
@@ -533,8 +533,7 @@ class GateRun:
         self.results: dict[str, tuple[Any, messages.Text | str | None]] = {}
         self.modules: dict[str, Any] = {}
         self.attempted: list[str] = []
-        self.judges: dict[str, threading.Thread] = {}
-        self.loader = threading.Thread(target=self.load, daemon=True)
+        self.judges: dict[str, concurrent.futures.Future[None]] = {}
 
     def timed(self, name: str, began: float, note: str | None) -> None:
         clock = self.dispatch.clock
@@ -578,16 +577,12 @@ class GateRun:
         return ended(name, ENDED_WITHOUT_A_VERDICT, self.dispatch.record)
 
     def outcomes(self) -> list[Outcome]:
-        self.loader.start()
-        self.loader.join()
+        with concurrent.futures.ThreadPoolExecutor(max_workers=SERIAL_WORKERS) as pool:
+            pool.submit(self.load)
         loaded = [(name, adapter) for name, adapter in self.selected if name in self.modules]
-        self.judges = {
-            name: threading.Thread(target=self.judge, args=(name, adapter), daemon=True) for name, adapter in loaded
-        }
-        for thread in self.judges.values():
-            thread.start()
-        for thread in self.judges.values():
-            thread.join()
+        if loaded:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(loaded)) as pool:
+                self.judges = {name: pool.submit(self.judge, name, adapter) for name, adapter in loaded}
         return [
             (name, *(self.results[name] if name in self.results else (None, self.unfinished(name))))
             for name, _ in self.selected
@@ -609,9 +604,8 @@ def guarded(call: Callable[[], Any], record: ErrorRecorder) -> tuple[Any, messag
             record(hook_error)
             outcome[FAILURE] = failure_detail()
 
-    worker = threading.Thread(target=work, daemon=True)
-    worker.start()
-    worker.join()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=SERIAL_WORKERS) as pool:
+        pool.submit(work)
     if VALUE in outcome:
         return outcome[VALUE], None
     return None, outcome.get(FAILURE) or ended(call.__name__, ENDED_WITHOUT_RETURNING, record)
@@ -619,6 +613,7 @@ def guarded(call: Callable[[], Any], record: ErrorRecorder) -> tuple[Any, messag
 
 VALUE = "value"
 FAILURE = "failure"
+SERIAL_WORKERS = 1
 
 
 def describe(failures: Sequence[tuple[str, messages.Text | str | None]]) -> messages.Text:
