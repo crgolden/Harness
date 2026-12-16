@@ -60,10 +60,10 @@ the transcript index (`coordination.NEEDLES`), never the whole file, over a `coo
 candidate reader and the machine name) that `process_board()` builds for the live hooks; its rows are in
 `tests/hooks/test_coordination_registration.py`:
 
-- The `UserPromptSubmit` hook (`launch_prompt.py` -> `entries/prompt_hook.py` -> `prompt_check.py`) holds back a `/goal` or `GOAL:`
-  prompt until the session is registered. A held prompt is never written to the transcript, so it pins nothing and
-  counts toward no opening-message limit. A peer message or task notification quoting one is not a goal prompt.
-  When the gate cannot load, the launcher holds back goal prompts only, so the operator can always reach the session.
+- The `UserPromptSubmit` hook (`launch_prompt.py` -> `entries/prompt_hook.py` -> `prompt_check.py`) holds back no
+  prompt for registration: a session's first `/goal` or `GOAL:` is taken registered or not, and the goal gate and the
+  Stop hook below hold the session to registering. When the hook cannot load, the launcher holds back goal prompts
+  only, so the operator can always reach the session.
 - The goal gate lets the registration calls run before a goal: the `coordination` skill by its bare name, its files
   (in this checkout or through a skills junction that resolves into it), `db_get`, `db_list` and `db_query` reads of
   the board and `db_write` calls whose every op is a set or update of the session's own `sessions` row, and `Get-Date` with

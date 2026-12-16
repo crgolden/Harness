@@ -17,21 +17,15 @@ class Desk:
         self.files = FakeFiles()
         self.transcript = os.path.join(self.files.temp, generated.file_name(protocol.TRANSCRIPT_SUFFIX))
         self.session = generated.session_id()
-        self.in_force = True
-        self.answer = False
         self.notice: messages.Text | None = None
         self.catalog: dict[str, object] = {}
         self.failure: Exception | None = None
-        self.asked: list[tuple[list[str], str | None]] = []
         self.swept: list[tuple[object, object]] = []
         self.noticed: list[dict[str, Any]] = []
         self.errors: list[BaseException] = []
 
     def prompts(self) -> prompt_check.Prompts:
         return prompt_check.Prompts(
-            files=self.files,
-            registered=self.registered,
-            rule_in_force=self.in_force,
             sweep=self.sweep,
             reminder=self.reminder,
             record=self.errors.append,
@@ -40,10 +34,6 @@ class Desk:
 
     def catalog_read(self) -> dict[str, object]:
         return self.catalog
-
-    def registered(self, paths: list[str], session: str | None) -> bool:
-        self.asked.append((paths, session))
-        return self.answer
 
     def sweep(self, session: object, transcript: object) -> None:
         self.swept.append((session, transcript))
@@ -58,9 +48,6 @@ class Desk:
 
     def payload(self, prompt: str) -> dict[str, Any]:
         return {protocol.PROMPT: prompt, protocol.TRANSCRIPT_PATH: self.transcript, protocol.SESSION_ID: self.session}
-
-    def judge(self, prompt: str) -> messages.Text | None:
-        return prompt_check.evaluate(self.payload(prompt), prompts=self.prompts())
 
     def respond(self, prompt: str, confined: str | None) -> str | None:
         return prompt_check.respond(json.dumps(self.payload(prompt)), self.prompts(), lambda _path: confined)
@@ -91,45 +78,24 @@ def new_session(desk: Desk) -> Desk:
     return desk
 
 
-def test_must_hold_a_goal_command_from_a_session_not_registered() -> None:
-    assert new_session(Desk()).judge(goal_command()) == messages.text(prompt_check.REASON)
-
-
-def test_must_hold_a_goal_line_from_a_session_not_registered() -> None:
-    assert new_session(Desk()).judge(goal_line()) == messages.text(prompt_check.REASON)
-
-
-def test_must_let_a_goal_from_a_registered_session_through() -> None:
+def test_must_let_the_first_goal_command_of_a_session_not_yet_registered_through() -> None:
     desk = new_session(Desk())
-    desk.answer = True
-    assert desk.judge(goal_command()) is None
+    assert desk.respond(goal_command(), desk.transcript) is None
 
 
-def test_must_ask_registration_for_the_transcript_and_session() -> None:
+def test_must_let_the_first_goal_line_of_a_session_not_yet_registered_through() -> None:
     desk = new_session(Desk())
-    desk.judge(goal_command())
-    assert desk.asked == [([desk.transcript], desk.session)]
+    assert desk.respond(goal_line(), desk.transcript) is None
 
 
-def test_must_ask_registration_of_no_transcript_when_it_is_no_file() -> None:
-    desk = Desk()
-    assert (desk.judge(goal_command()), desk.asked) == (messages.text(prompt_check.REASON), [([], desk.session)])
-
-
-def test_control_a_plain_prompt_passes_and_reads_nothing() -> None:
+def test_must_hand_a_goal_prompt_the_page_read_notice_like_any_other_prompt() -> None:
     desk = new_session(Desk())
-    assert (desk.judge(generated.text()), desk.asked) == (None, [])
-
-
-def test_control_a_payload_that_is_no_mapping_passes() -> None:
-    desk = Desk()
-    assert prompt_check.evaluate([goal_command()], prompts=desk.prompts()) is None
-
-
-def test_control_no_board_configured_lets_every_goal_through_unasked() -> None:
-    desk = new_session(Desk())
-    desk.in_force = False
-    assert (desk.judge(goal_command()), desk.asked) == (None, [])
+    desk.notice = messages.Text(generated.text())
+    output = {
+        protocol.HOOK_EVENT_NAME_OUTPUT: protocol.USER_PROMPT_SUBMIT,
+        protocol.ADDITIONAL_CONTEXT: desk.notice,
+    }
+    assert desk.printed(goal_command(), desk.transcript) == {protocol.HOOK_SPECIFIC_OUTPUT: output}
 
 
 def test_must_sweep_the_sessions_cleared_goal() -> None:
@@ -162,8 +128,7 @@ def test_must_record_a_notice_that_raised_and_name_none() -> None:
 
 def test_must_build_the_live_prompts_over_the_handed_adapters() -> None:
     adapters = fake_adapters()
-    prompts = prompt_check.process_prompts(adapters)
-    assert (prompts.files, prompts.record) == (adapters.files, adapters.record)
+    assert prompt_check.process_prompts(adapters).record == adapters.record
 
 
 def handed_workspace(files: FakeFiles) -> tuple[str, Adapters]:
@@ -201,25 +166,6 @@ def test_control_no_text_reads_as_an_empty_payload() -> None:
     assert prompt_check.read_payload(None) == {}
 
 
-def test_must_block_a_held_goal_with_its_reason() -> None:
-    desk = new_session(Desk())
-    out = desk.printed(goal_command(), desk.transcript)
-    assert out == {protocol.DECISION: protocol.DECISION_BLOCK, protocol.DECISION_REASON: prompt_check.REASON}
-
-
-def test_must_block_a_held_goal_with_its_reason_rendered_under_the_catalog() -> None:
-    desk, override = new_session(Desk()), generated.text()
-    desk.catalog[prompt_check.REASON.key] = override
-    out = desk.printed(goal_command(), desk.transcript)
-    assert out[protocol.DECISION_REASON] == override
-
-
-def test_must_sweep_before_a_held_goal_is_blocked() -> None:
-    desk = new_session(Desk())
-    desk.respond(goal_command(), desk.transcript)
-    assert desk.swept == [(desk.session, desk.transcript)]
-
-
 def test_must_hand_the_notice_on_as_context_when_nothing_is_held() -> None:
     desk = Desk()
     desk.notice = messages.Text(generated.text())
@@ -230,20 +176,20 @@ def test_must_hand_the_notice_on_as_context_when_nothing_is_held() -> None:
     assert desk.printed(generated.text(), desk.transcript) == {protocol.HOOK_SPECIFIC_OUTPUT: output}
 
 
-def test_control_nothing_held_and_nothing_owed_writes_nothing() -> None:
+def test_control_nothing_owed_writes_nothing() -> None:
     desk = Desk()
     assert desk.respond(generated.text(), desk.transcript) is None
 
 
-def test_must_judge_the_transcript_the_confinement_resolves() -> None:
+def test_must_sweep_the_transcript_the_confinement_resolves() -> None:
     desk = new_session(Desk())
     resolved = desk.transcript
     desk.transcript = os.path.join(desk.files.temp, generated.file_name(protocol.TRANSCRIPT_SUFFIX))
     desk.respond(goal_command(), resolved)
-    assert desk.asked == [([resolved], desk.session)]
+    assert desk.swept == [(desk.session, resolved)]
 
 
 def test_control_a_transcript_outside_every_allowed_folder_reads_as_absent() -> None:
     desk = new_session(Desk())
     desk.respond(goal_command(), None)
-    assert [desk.asked, desk.swept] == [[([], desk.session)], [(desk.session, None)]]
+    assert desk.swept == [(desk.session, None)]

@@ -1,6 +1,6 @@
 ---
 name: coordination
-description: Register this session on the coordination board, the one permanent artifact every Claude Code session on every machine writes its cross-session and cross-machine state to (sessions, file claims, gate announcements, handoffs, audit runs, the master's inventory), never OneDrive. Use at session start, before any goal; when the prompt gate holds back /goal or GOAL: ("This session has not registered on the coordination board"); when the Stop hook refuses the ask for a goal ("not registered on the coordination board", block:unregistered); when claiming files, handing work to another session, or asking which sessions are running where or who holds a file; who is gating and who is queued on this machine is in the gate library's Join-GateQueue.ps1 -Show, never a message.
+description: Register this session on the coordination board, the one permanent artifact every Claude Code session on every machine writes its cross-session and cross-machine state to (sessions, file claims, gate announcements, handoffs, audit runs, the master's inventory), never OneDrive. Use at session start, right after the goal is set; when the goal gate denies a tool call because this session is not registered; when the Stop hook refuses the ask for a goal ("not registered on the coordination board", block:unregistered); when claiming files, handing work to another session, or asking which sessions are running where or who holds a file; who is gating and who is queued on this machine is in the gate library's Join-GateQueue.ps1 -Show, never a message.
 ---
 
 # Coordination board
@@ -11,10 +11,10 @@ One artifact holds all state sessions share across sessions and machines. Its UR
 registration is owed and no hook asks for one.
 Machine-local state stays in `%TEMP%\claude`; anything another session or machine must read goes here.
 
-## Register, before any goal
+## Register, first thing
 
-The prompt gate (`harness/hooks/prompt_check.py`) holds back `/goal` and every `GOAL:` line until this session
-has registered, and the goal gate lets only these calls run before a goal:
+A session takes its first `/goal` or `GOAL:` line at once, registered or not. Until it has registered, the goal gate
+lets only these calls and the reads (Read, Grep, Glob) run, and the Stop hook refuses every stop (`block:unregistered`):
 
 1. Read this file. The Stop hook's `block:unregistered` reason names the
    board URL, the session id and the machine, since no `$env:` read runs before a goal.
@@ -43,8 +43,8 @@ recording the operator's permission decision as accepted, in any turn. Update th
 is asked at session start rather than when an unattended turn first writes an artifact. When a registered session is
 resumed or compacted it stays registered and keeps its consent.
 
-Once registered, ask the operator for the goal. Update `goal`, `page` and `lastSeen` (`update`, pinned to the
-version last read with `ifVersion`) when they change.
+Once registered, carry on with the goal, or ask the operator for one when none is set. Update `goal`, `page` and
+`lastSeen` (`update`, pinned to the version last read with `ifVersion`) when they change.
 
 ## The other collections
 

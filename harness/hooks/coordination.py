@@ -1,11 +1,10 @@
 import os
-import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
 from harness import ports
-from harness.hooks import goal_pin, stop_feedback
+from harness.hooks import stop_feedback
 from harness.shared import artifact_db_calls, env_names, json_fields, messages
 from harness.shared import claude_code_protocol as protocol
 from harness.shared.adapter_set import Adapters
@@ -13,12 +12,6 @@ from harness.shared.safe_names import safe_name
 
 SESSIONID = "sessionId"
 
-PEER_MESSAGE_TAG = "<cross-session-message"
-TASK_NOTIFICATION_TAG = "<" + protocol.TASK_NOTIFICATION
-RE_GOAL_COMMAND = re.compile(r"\A\s*" + re.escape(protocol.GOAL_COMMAND) + r"\b")
-RE_PEER_OR_TASK = re.compile(
-    re.escape(PEER_MESSAGE_TAG) + r"\b|" + re.escape(TASK_NOTIFICATION_TAG) + r"\b", re.IGNORECASE
-)
 OWN_ROW_ACTIONS = (protocol.ARTIFACT_SET, protocol.ARTIFACT_UPDATE)
 READ_ACTIONS = (protocol.ARTIFACT_GET, protocol.ARTIFACT_LIST, protocol.ARTIFACT_QUERY)
 DATA_READ_ACTIONS = (*READ_ACTIONS, protocol.ARTIFACT_PROFILES)
@@ -100,12 +93,6 @@ def config(board: Board) -> tuple[str | None, str]:
 
 def in_force(board: Board) -> bool:
     return bool(board.url)
-
-
-def is_goal_prompt(prompt: object) -> bool:
-    if not isinstance(prompt, str) or RE_PEER_OR_TASK.search(prompt):
-        return False
-    return bool(RE_GOAL_COMMAND.match(prompt)) or goal_pin.goal_pin(prompt) is not None
 
 
 def starts_unprompted_turn(record: object) -> bool:

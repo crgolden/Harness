@@ -83,6 +83,7 @@ source = ["harness"]
 
 [tool.mypy]
 strict = true
-files = ["harness", "tests"]
+files = ["harness", "tests", "integration"]
+explicit_package_bases = true
 mypy_path = "stubs"
 always_true = ["ON_WINDOWS"]

@@ -1,6 +1,7 @@
 import builtins
 import contextlib
 import dataclasses
+import inspect
 import itertools
 import json
 import os
@@ -67,11 +68,11 @@ def frame_label(frame: traceback.FrameSummary) -> str:
     return os.path.basename(frame.filename) + LABEL_MARK + frame.name
 
 
-def function_label(module: Any, function: Callable[..., Any]) -> str:
-    return os.path.basename(module.__file__) + LABEL_MARK + function.__name__
+def function_label(function: Callable[..., Any]) -> str:
+    return os.path.basename(inspect.getfile(function)) + LABEL_MARK + function.__name__
 
 
-HISTORY_READ = function_label(commit_blocks, commit_blocks.history_records)
+HISTORY_READ = function_label(commit_blocks.history_records)
 
 
 def caller(stack: list[traceback.FrameSummary]) -> str:

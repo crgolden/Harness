@@ -4,7 +4,6 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 from harness.hooks import coordination
-from harness.hooks.stop_tokens import GOAL_TOKEN, TOKEN_COLON
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import env_names, safe_names, text_lines
 from harness.testing import generated
@@ -492,27 +491,6 @@ def test_must_name_the_rows_values_in_the_unconsented_reason() -> None:
     bench = Bench()
     expected = coordination.UNCONSENTED.format(url=bench.url, collection=bench.collection, session=bench.session)
     assert coordination.unconsented_reason(bench.session, bench.board()) == expected
-
-
-def test_must_read_a_goal_command_as_a_goal_prompt() -> None:
-    assert coordination.is_goal_prompt(protocol.GOAL_COMMAND + generated.blank() + generated.text())
-
-
-def test_must_read_a_goal_line_as_a_goal_prompt() -> None:
-    assert coordination.is_goal_prompt(GOAL_TOKEN + TOKEN_COLON + generated.blank() + generated.text())
-
-
-def test_control_a_peer_message_quoting_a_goal_command_is_no_goal_prompt() -> None:
-    prompt = protocol.GOAL_COMMAND + generated.blank() + coordination.PEER_MESSAGE_TAG + generated.blank()
-    assert not coordination.is_goal_prompt(prompt)
-
-
-def test_control_a_prompt_that_is_no_text_is_no_goal_prompt() -> None:
-    assert not coordination.is_goal_prompt(generated.number())
-
-
-def test_control_a_plain_prompt_is_no_goal_prompt() -> None:
-    assert not coordination.is_goal_prompt(generated.text())
 
 
 def test_must_count_a_publish_with_no_action_as_an_artifact_write() -> None:

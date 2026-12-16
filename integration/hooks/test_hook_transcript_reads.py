@@ -389,8 +389,8 @@ class Meter:
 
     def heaviest(self) -> list[tuple[str, int, list[int]]]:
         totals = {reader: sum(counts) for reader, counts in self.by_reader.items()}
-        ranked = sorted(totals.items(), key=lambda pair: -picks.second(pair))[: BUDGET.heaviest_shown]
-        return [(reader, count, sorted(self.starts.get(reader, set()))) for reader, count in ranked]
+        ranked = sorted(totals, key=totals.__getitem__, reverse=True)[: BUDGET.heaviest_shown]
+        return [(reader, totals[reader], sorted(self.starts.get(reader, set()))) for reader in ranked]
 
 
 class Counted:
@@ -505,9 +505,11 @@ def prompt_run(path: Path) -> Any:
         claude_code_protocol.HOOK_EVENT_NAME: claude_code_protocol.USER_PROMPT_SUBMIT,
         claude_code_protocol.PROMPT: claude_code_protocol.GOAL_COMMAND + plain_words.SPACE + GOAL,
     }
-    return prompt_check.respond(
-        json.dumps(payload), prompt_check.process_prompts(fresh_adapters()), lambda given: given
-    )
+    return prompt_check.respond(json.dumps(payload), prompt_check.process_prompts(fresh_adapters()), confined_as_given)
+
+
+def confined_as_given(given: object) -> str | None:
+    return given if isinstance(given, str) else None
 
 
 class Untimed:
@@ -736,9 +738,10 @@ def test_control_a_bare_transcript_stops_at_an_early_refusal(tmp_path: Path, mon
 
 def test_control_a_reader_that_reads_the_transcript_whole_is_caught(transcript: Path) -> None:
     read, appended, readers = second_run_reads(transcript, whole)
+    heaviest, *_ = picks.first(readers)
     assert (
         read > appended + BUDGET.allowance_bytes,
-        picks.first(picks.first(readers)).endswith(LABEL_MARK + whole.__name__),
+        heaviest.endswith(LABEL_MARK + whole.__name__),
     ) == (
         True,
         True,

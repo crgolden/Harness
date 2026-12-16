@@ -4,10 +4,8 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from harness import ports
-from harness.hooks import coordination
 from harness.ports import ErrorRecorder
-from harness.shared import allowed_paths, claude_temp, hook_errors, messages
+from harness.shared import allowed_paths, hook_errors, messages
 from harness.shared import claude_code_protocol as protocol
 from harness.shared.adapter_set import Adapters, built
 
@@ -25,20 +23,9 @@ except OSError:
 """
 )
 
-REASON = messages.Message(
-    "prompt_check.REASON",
-    "This session has not registered on the coordination board, so it takes no goal yet. Send it one plain message "
-    "first (any text, such as: register). The session registers while replying, and in the turn its Stop hook "
-    "starts next Claude Code asks you once to allow its artifact writes for the session; approve that. Then make "
-    "your very next message the /goal: the session takes its goal only from your first two messages.",
-)
-
 
 @dataclass(frozen=True)
 class Prompts:
-    files: ports.FileChecks
-    registered: Callable[[list[str], str | None], bool]
-    rule_in_force: bool
     sweep: Callable[[object, object], object]
     reminder: Callable[[dict[str, Any]], messages.Text | None]
     record: ErrorRecorder
@@ -60,32 +47,12 @@ def process_prompts(adapters: Adapters) -> Prompts:
 
         return invoke_page_read_reminder.reminder(payload, notices=adapters)
 
-    board = coordination.process_board(adapters)
-    latches = claude_temp.stop_gate_state_root_of(adapters)
     return Prompts(
-        files=adapters.files,
-        registered=lambda paths, session: coordination.registered_latched(
-            next(iter(paths), None), session if isinstance(session, str) else None, latches, board
-        ),
-        rule_in_force=coordination.in_force(board),
         sweep=sweep,
         reminder=reminder,
         record=adapters.record,
         catalog=functools.cache(functools.partial(messages.process_catalog, adapters)),
     )
-
-
-def evaluate(payload: object, *, prompts: Prompts | Adapters) -> messages.Text | None:
-    if not isinstance(payload, dict) or not coordination.is_goal_prompt(payload.get(protocol.PROMPT)):
-        return None
-    place = built(prompts, process_prompts)
-    if not place.rule_in_force:
-        return None
-    transcript_path = payload.get(protocol.TRANSCRIPT_PATH)
-    paths = [transcript_path] if isinstance(transcript_path, str) and place.files.is_file(transcript_path) else []
-    if place.registered(paths, payload.get(protocol.SESSION_ID)):
-        return None
-    return messages.text(REASON)
 
 
 def sweep_cleared_goal(payload: dict[str, Any], *, prompts: Prompts | Adapters) -> None:
@@ -117,10 +84,6 @@ def respond(text: str | None, prompts: Prompts, confine: Callable[[object], str 
     payload = read_payload(text)
     payload[protocol.TRANSCRIPT_PATH] = confine(payload.get(protocol.TRANSCRIPT_PATH))
     sweep_cleared_goal(payload, prompts=prompts)
-    reason = evaluate(payload, prompts=prompts)
-    if reason:
-        rendered = messages.render(reason, prompts.catalog())
-        return json.dumps({protocol.DECISION: protocol.DECISION_BLOCK, protocol.DECISION_REASON: rendered})
     notice = page_read_notice(payload, prompts=prompts)
     if not notice:
         return None

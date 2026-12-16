@@ -27,8 +27,8 @@
     "event": "UserPromptSubmit",
     "tools": "every prompt",
     "module": "`launch_prompt.py` -> `entries/prompt_hook.py` -> `prompt_check.py`",
-    "judges": "A `/goal` or `GOAL:` prompt from a session not registered on the coordination board (the coordination skill) is held back while `HARNESS_BOARD_URL` names a board; every other prompt passes",
-    "decisions": "block, pass",
+    "judges": "Nothing is held back: it sweeps a cleared goal's state and hands on the page reads the turn's stop will owe; registration is the goal gate's and the Stop hook's",
+    "decisions": "pass, context",
     "harness": "`test_prompt_check.py`"
   },
   {

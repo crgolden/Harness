@@ -239,9 +239,10 @@ reaches you only when you read it; an answer you have read is work you can do.
 
 ## Session start
 
-A session takes no goal and does no work until it has registered on the coordination board (the coordination
-skill): the prompt gate takes `/goal` and `GOAL:` once that row is written, and every stop but the operator's grant or a
-`REFUSING:` is refused until a write of your own row there succeeded, in any turn. The refusal names the row's
+A session does no work until it has registered on the coordination board (the coordination skill): its first `/goal`
+or `GOAL:` is taken at once, the goal gate runs only the registration calls and reads until that row is written, and
+every stop but the operator's grant or a `REFUSING:` is refused until a write of your own row there succeeded, in any
+turn. The refusal names the row's
 values. Then every such stop is refused until an artifact write succeeded and its result records the operator's
 permission decision as accepted, in any turn: update your row's `lastSeen`, and the operator is asked at session
 start, never later in an unattended turn. Reads (Read, Grep, Glob) run meanwhile.
