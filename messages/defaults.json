@@ -275,7 +275,7 @@
   "session_start.SKILL_COPIES": "Skills {names} under {destination} are real directories, not links, so they were left untouched: fleet-audit's skill-link fix turns a copy into a link once nothing in it is lost.",
   "session_start.SKILL_LINKED": "Linked the new skill {name}: {link} -> {target}",
   "session_start.SKILL_LINK_FAILED": "Skill link {path} was not changed: {error}",
-  "session_start.SKILL_MISLINKED": "Skill {name} at {path} links to {target}, not {wanted}. Left untouched.",
+  "session_start.SKILL_REPOINTED": "Repointed the link to the skill {name}: {path} -> {wanted}, was -> {target}",
   "session_start.SKILL_RETIRED": "Removed the link to the retired skill {name}: {path} -> {target}, a skill the source does not hold",
   "session_start.STALE_TAIL": "Hooks, skills and settings in this session may be older than origin's; a file this checkout lacks is a stale checkout, never proof that what it names does not exist.",
   "session_start.SYNC_ADVANCED": "Fast-forwarded the checkout at {checkout} from {head} to {target} (origin/{branch}) before reading the rules card and the skills.",

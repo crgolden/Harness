@@ -107,6 +107,27 @@ def test_must_make_a_junction_read_it_back_and_remove_it_keeping_its_target(dire
     assert os.path.isfile(os.path.join(target, session_start.SKILL_FILE))
 
 
+def skill_folder(directory: str) -> str:
+    folder = named(named(directory))
+    os.makedirs(folder)
+    file_io.write_text(os.path.join(folder, session_start.SKILL_FILE), generated.text())
+    return folder
+
+
+def test_must_repoint_a_junction_to_the_new_target_keeping_both_targets(directory: str) -> None:
+    old_target, new_target = skill_folder(directory), skill_folder(directory)
+    destination = named(directory)
+    link = named(destination)
+    os.makedirs(destination)
+    made = session_start.SkillAction(session_start.LINK, link, old_target, messages.Text(generated.text()))
+    moved = session_start.SkillAction(session_start.REPOINT, link, new_target, messages.Text(generated.text()))
+    assert (session_start_io.apply_skill_action(made), session_start_io.apply_skill_action(moved)) == (None, None)
+    (entry,) = session_start_io.skill_entries(destination)
+    assert entry.target is not None
+    kept = [os.path.isfile(os.path.join(target, session_start.SKILL_FILE)) for target in (old_target, new_target)]
+    assert (os.path.normcase(entry.target), kept) == (os.path.normcase(new_target), [True, True])
+
+
 def test_must_advance_a_checkout_one_commit_behind_its_origin(directory: str) -> None:
     checkout, pusher = clones(directory)
     commit(pusher)

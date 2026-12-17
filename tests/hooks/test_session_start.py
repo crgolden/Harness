@@ -209,13 +209,15 @@ def test_must_name_every_copy_in_one_line() -> None:
     assert report.context == (session_start.SKILL_COPIES.format(names=names, destination=destination),)
 
 
-def test_must_not_touch_a_junction_to_another_target_and_must_report_it() -> None:
-    source_root, destination, name, other = folder(word()), folder(word()), word(), folder(word())
+def test_must_repoint_a_junction_into_another_skill_source_to_this_one() -> None:
+    source_root, destination, name, old_root = folder(word()), folder(word()), word(), folder(word())
     source = SkillSource(name, ntpath.join(source_root, name), True)
-    entry = SkillEntry(name, ntpath.join(destination, name), other, True)
+    old_target = ntpath.join(old_root, name)
+    entry = SkillEntry(name, ntpath.join(destination, name), old_target, True)
     actions, report = session_start.plan_skill_links([source], [entry], source_root, destination)
-    mislinked = session_start.SKILL_MISLINKED.format(name=name, path=entry.path, target=other, wanted=source.path)
-    assert (actions, report.context) == ([], (mislinked,))
+    note = session_start.SKILL_REPOINTED.format(name=name, path=entry.path, target=old_target, wanted=source.path)
+    planned = [(action.kind, action.path, action.target, action.note) for action in actions]
+    assert (planned, report.context) == ([(session_start.REPOINT, entry.path, source.path, note)], ())
 
 
 def test_control_a_junction_to_its_own_source_plans_nothing() -> None:

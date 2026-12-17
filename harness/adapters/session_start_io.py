@@ -159,10 +159,10 @@ def apply_skill_action(action: SkillAction) -> str | None:
     import _winapi
 
     try:
-        if action.kind == session_start.LINK:
-            _winapi.CreateJunction(action.target, action.path)
-        else:
+        if action.kind != session_start.LINK:
             os.rmdir(action.path)
+        if action.kind != session_start.REMOVE:
+            _winapi.CreateJunction(action.target, action.path)
     except OSError as error:
         return str(error)
     return None

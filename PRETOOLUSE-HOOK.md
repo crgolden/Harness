@@ -855,7 +855,8 @@ own `main()` calls, so every gate keeps its harness.
   commits, no uncommitted file that differs from origin and no gate holding the account's slot; a checkout left
   behind is reported to both readers, and so is a missing board URL (`HARNESS_BOARD_URL`), whose value goes in
   context. Every skill under the checkout's `skills` gets a junction in `<workspace>\.claude\skills`, a junction into the
-  source whose skill is gone is removed, and a copy or a junction pointing elsewhere is reported and left. A
+  source whose skill is gone is removed, a junction pointing elsewhere is repointed into the checkout and reported,
+  and a copy is reported and left. A
   `CLAUDE_CODE_TMPDIR` whose DACL is already protected with exactly the wanted entries is left alone; any other is
   replaced and reported. On Windows Server 2019 the classic console renderer is set and QuickEdit restored, a
   platform difference read from the Windows version. A session whose working directory is the checkout gets a

@@ -71,9 +71,9 @@ ARTIFACT_SKILL_MISSING_MESSAGE = messages.Message(
     "The artifact-usage skill is missing at {label}, so this session started without it. Pull the checkout.",
 )
 SKILL_LINKED = messages.Message("session_start.SKILL_LINKED", "Linked the new skill {name}: {link} -> {target}")
-SKILL_MISLINKED = messages.Message(
-    "session_start.SKILL_MISLINKED",
-    "Skill {name} at {path} links to {target}, not {wanted}. Left untouched.",
+SKILL_REPOINTED = messages.Message(
+    "session_start.SKILL_REPOINTED",
+    "Repointed the link to the skill {name}: {path} -> {wanted}, was -> {target}",
 )
 SKILL_RETIRED = messages.Message(
     "session_start.SKILL_RETIRED",
@@ -332,6 +332,7 @@ class SkillAction:
 
 
 LINK = "link"
+REPOINT = "repoint"
 REMOVE = "remove"
 PATH_ENDS = "\\/"
 DACL_MARK = "D:"
@@ -364,9 +365,8 @@ def plan_skill_links(
         elif entry.target is None:
             copies.append(source.name)
         elif not same_path(entry.target, wanted):
-            context.append(
-                messages.text(SKILL_MISLINKED, name=source.name, path=entry.path, target=entry.target, wanted=wanted)
-            )
+            note = messages.text(SKILL_REPOINTED, name=source.name, path=entry.path, target=entry.target, wanted=wanted)
+            actions.append(SkillAction(REPOINT, entry.path, wanted, note))
     for entry in entries:
         if entry.target is None or entry.target_has_skill:
             continue
