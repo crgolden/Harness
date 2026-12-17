@@ -229,12 +229,59 @@ def test_control_a_drop_an_operator_message_holds_binds_to_the_message_over_the_
     assert drop_approval[declaration.MESSAGEID] == message_id
 
 
-def test_must_refuse_an_add_quoting_a_pinned_goal_s_removal_words() -> None:
+def test_must_bind_an_add_to_a_pinned_goal_whose_sentence_directs_it() -> None:
     place = bench().declared()
-    quote = removal() + declaration.SPACE + generated.text()
-    pinned(place, quote)
-    code, text = place.run(declaration_fields.ADD, generated.repo_name(), generated.text(), declaration.APPROVAL, quote)
-    actual = (code, text)
+    said = sentence()
+    pinned(place, said)
+    item_id = place.added(generated.repo_name(), generated.text(), declaration.APPROVAL, quote_of(said))
+    assert place.item(item_id)[declaration_fields.APPROVAL][declaration.MESSAGEID] == declaration.GOAL_MESSAGE_ID
+
+
+def test_must_bind_an_ask_to_a_pinned_goal_whose_sentence_directs_it() -> None:
+    place = bench().declared()
+    said = sentence()
+    pinned(place, said)
+    ask_id = place.ok(declaration.ASK, generated.text(), declaration.APPROVAL, quote_of(said))
+    assert place.item(ask_id)[declaration_fields.APPROVAL][declaration.MESSAGEID] == declaration.GOAL_MESSAGE_ID
+
+
+def test_must_refuse_an_add_quoting_a_pinned_goal_that_does_not_direct_it() -> None:
+    place = bench().declared()
+    said = sentence()
+    pinned(place, said)
+    place.refusal = generated.text()
+    quote = quote_of(said)
+    actual = place.run(declaration_fields.ADD, generated.repo_name(), generated.text(), declaration.APPROVAL, quote)
+    assert actual == refusal(declaration.NOT_DIRECTED.format(quote, place.refusal))
+
+
+def test_control_an_add_an_operator_message_holds_binds_to_the_message_over_the_goal() -> None:
+    place = bench().declared()
+    said = sentence()
+    pinned(place, said)
+    message_id = place.says(said)
+    place.refusal = generated.text()
+    item_id = place.added(generated.repo_name(), generated.text(), declaration.APPROVAL, quote_of(said))
+    assert place.item(item_id)[declaration_fields.APPROVAL][declaration.MESSAGEID] == message_id
+
+
+def test_must_refuse_a_reword_quoting_only_a_pinned_goal_naming_what_a_goal_approves() -> None:
+    place = bench().declared()
+    item_id = place.added(generated.repo_name(), generated.text())
+    said = sentence()
+    pinned(place, said)
+    quote = quote_of(said)
+    refused = declaration.GOAL_APPROVES_NO_OTHER.format(declaration.REWORD)
+    assert place.run(declaration.REWORD, item_id, generated.text(), declaration.APPROVAL, quote) == refusal(
+        declaration.NOT_DIRECTED.format(quote, refused)
+    )
+
+
+def test_control_words_in_no_message_and_no_goal_are_refused_as_not_verbatim() -> None:
+    place = bench().declared()
+    pinned(place, sentence())
+    quote = quote_of(sentence())
+    actual = place.run(declaration_fields.ADD, generated.repo_name(), generated.text(), declaration.APPROVAL, quote)
     assert actual == refusal(declaration.NOT_VERBATIM.format(quote))
 
 

@@ -157,6 +157,9 @@ RE_TASK_ID = re.compile(re.escape(TASK_ID_OPEN) + "([^<]+)" + re.escape(TASK_ID_
 RE_OUTPUT_FILE = re.compile(
     re.escape(claude_code_protocol.OUTPUT_WRITTEN) + "(.+?" + re.escape(claude_code_protocol.OUTPUT_SUFFIX) + ")"
 )
+LAUNCH_OPEN, LAUNCH_BETWEEN, *_ = claude_code_protocol.BACKGROUND_LAUNCH_TEXT.split("{}")
+RE_LAUNCHED_TASK = re.compile(re.escape(LAUNCH_OPEN) + "(.+?)" + re.escape(LAUNCH_BETWEEN))
+LAUNCHED_TASK_GROUP = 1
 RE_HOOK_REFUSAL = re.compile(
     r"\s*"
     + re.escape(claude_code_protocol.PRE_TOOL_USE + claude_code_protocol.EVENT_SEPARATOR)
@@ -173,10 +176,29 @@ EDIT_TOOLS = {
 }
 SHELL_TOOLS = {claude_code_protocol.POWERSHELL, claude_code_protocol.BASH}
 AGENT_TOOLS = {claude_code_protocol.AGENT, claude_code_protocol.TASK}
+COPIED_TOOLS = EDIT_TOOLS | SHELL_TOOLS
+REQUEST_NEEDLE = (
+    json.dumps(claude_code_protocol.TYPE)
+    + claude_code_protocol.RECORD_KEY_SEPARATOR
+    + json.dumps(claude_code_protocol.API_REQUEST)
+    + claude_code_protocol.RECORD_ITEM_SEPARATOR
+)
+SHAPE_NEEDLE = (
+    json.dumps(claude_code_protocol.TYPE)
+    + claude_code_protocol.RECORD_KEY_SEPARATOR
+    + json.dumps(claude_code_protocol.API_REQUEST_SHAPE)
+)
+REQUEST_AT = "requestAt"
+SEEN_CALLS = "seenCalls"
+PRIOR_CALLS = "priorCalls"
+RESENDING = "resending"
 LINE_NEEDLES = (
     json.dumps(claude_code_protocol.TOOL_USE),
     json.dumps(claude_code_protocol.TOOL_RESULT),
     claude_code_protocol.TASK_NOTIFICATION,
+    REQUEST_NEEDLE,
+    SHAPE_NEEDLE,
+    json.dumps(claude_code_protocol.COMPACT_BOUNDARY),
 )
 
 
@@ -199,6 +221,7 @@ def own_digest() -> str:
         RE_EDITING_COMMAND,
         RE_TASK_ID,
         RE_OUTPUT_FILE,
+        RE_LAUNCHED_TASK,
         RE_HOOK_REFUSAL,
         RE_ABSOLUTE_ARGUMENT,
     ):
@@ -263,6 +286,12 @@ def output_file(block: dict[str, Any]) -> str | None:
     return found.group(OUTPUT_FILE_GROUP) if found else None
 
 
+def launched_task(block: dict[str, Any]) -> str | None:
+    text = result_text(block)
+    found = RE_LAUNCHED_TASK.search(text) if text is not None else None
+    return found.group(LAUNCHED_TASK_GROUP) if found else None
+
+
 def empty_scan(producer: str | None = None, head: str | None = None) -> dict[str, Any]:
     return {
         PRODUCER: producer,
@@ -287,11 +316,33 @@ def absorb(scan: dict[str, Any], line: str, record_error: ErrorRecorder) -> None
     except ValueError as error:
         record_error(error)
         return
-    if not isinstance(record, dict):
-        return
-    if record.get(claude_code_protocol.TYPE) == claude_code_protocol.API_REQUEST_BLOB:
+    if isinstance(record, dict):
+        absorb_kind(scan, record)
+
+
+def absorb_kind(scan: dict[str, Any], record: dict[str, Any]) -> None:
+    kind = record.get(claude_code_protocol.TYPE)
+    if kind == claude_code_protocol.API_REQUEST:
+        absorb_request(scan, record)
+    elif kind == claude_code_protocol.API_REQUEST_BLOB:
         absorb_request_copy(scan, record)
-        return
+    elif kind == claude_code_protocol.API_REQUEST_SHAPE or (
+        record.get(claude_code_protocol.SUBTYPE) == claude_code_protocol.COMPACT_BOUNDARY
+    ):
+        scan[RESENDING] = True
+    else:
+        absorb_record(scan, record)
+
+
+def absorb_request(scan: dict[str, Any], record: dict[str, Any]) -> None:
+    if record.get(claude_code_protocol.QUERY_SOURCE) == claude_code_protocol.MAIN_THREAD_QUERY:
+        scan[REQUEST_AT] = record.get(claude_code_protocol.TIMESTAMP)
+        scan[PRIOR_CALLS] = seen_calls(scan)
+        scan[SEEN_CALLS] = []
+        scan[RESENDING] = False
+
+
+def absorb_record(scan: dict[str, Any], record: dict[str, Any]) -> None:
     timestamp = record.get(claude_code_protocol.TIMESTAMP)
     for block in message_blocks(record):
         if block.get(claude_code_protocol.TYPE) == claude_code_protocol.TOOL_USE:
@@ -303,7 +354,12 @@ def absorb(scan: dict[str, Any], line: str, record_error: ErrorRecorder) -> None
 
 
 def absorb_request_copy(scan: dict[str, Any], record: dict[str, Any]) -> None:
+    if scan.get(RESENDING):
+        return
     for block in message_blocks(record):
+        if block.get(claude_code_protocol.TYPE) == claude_code_protocol.TOOL_USE:
+            absorb_copied_call(scan, block)
+            continue
         call_id = block.get(claude_code_protocol.TOOL_USE_ID)
         if (
             block.get(claude_code_protocol.TYPE) != claude_code_protocol.TOOL_RESULT
@@ -312,10 +368,36 @@ def absorb_request_copy(scan: dict[str, Any], record: dict[str, Any]) -> None:
             or call_id in scan[RESULTS]
         ):
             continue
-        if hook_refused(block):
-            scan[GATES].pop(call_id, None)
-        elif output_file(block) is None:
-            scan[RESULTS][call_id] = [None, None]
+        absorb_copied_result(scan, call_id, block)
+
+
+def absorb_copied_result(scan: dict[str, Any], call_id: str, block: dict[str, Any]) -> None:
+    if hook_refused(block):
+        scan[GATES].pop(call_id, None)
+        return
+    written, task_id = output_file(block), launched_task(block)
+    if written is None:
+        scan[RESULTS][call_id] = [None, None]
+    elif task_id is not None:
+        scan[RESULTS][call_id] = [task_id, written]
+
+
+def absorb_copied_call(scan: dict[str, Any], block: dict[str, Any]) -> None:
+    name = block.get(claude_code_protocol.TOOL_NAME_FIELD)
+    call_id = block.get(claude_code_protocol.BLOCK_ID)
+    if name in COPIED_TOOLS and call_id not in seen_calls(scan) and call_id not in scan.get(PRIOR_CALLS, []):
+        absorb_tool_use(scan, block, scan.get(REQUEST_AT))
+
+
+def seen_calls(scan: dict[str, Any]) -> list[Any]:
+    seen: list[Any] = scan.setdefault(SEEN_CALLS, [])
+    return seen
+
+
+def note_call(scan: dict[str, Any], name: object, call_id: object) -> None:
+    seen = seen_calls(scan)
+    if name in COPIED_TOOLS and call_id not in seen:
+        seen.append(call_id)
 
 
 def record_edit(scan: dict[str, Any], timestamp: Any, target: str | None) -> None:
@@ -362,6 +444,7 @@ def absorb_tool_use(scan: dict[str, Any], block: dict[str, Any], timestamp: Any)
     task_id = tool_input.get(claude_code_protocol.TASK_ID)
     if name == claude_code_protocol.TASK_STOP and isinstance(task_id, str) and isinstance(call_id, str):
         scan.setdefault(STOP_CALLS, {})[call_id] = task_id
+    note_call(scan, name, call_id)
     if name in EDIT_TOOLS:
         absorb_edit(scan, tool_input, timestamp)
     elif name in SHELL_TOOLS:
@@ -457,9 +540,17 @@ SCAN_CODE = (
     result_text,
     hook_refused,
     output_file,
+    launched_task,
     empty_scan,
     absorb,
+    absorb_kind,
+    absorb_request,
+    absorb_record,
     absorb_request_copy,
+    absorb_copied_result,
+    absorb_copied_call,
+    seen_calls,
+    note_call,
     record_edit,
     drop_calls,
     absorb_edit,

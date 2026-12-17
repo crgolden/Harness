@@ -35,6 +35,13 @@ def test_control_a_held_slot_opens_no_turn() -> None:
     assert gate.open_gate_turn(judged(bench)) is None
 
 
+def test_control_this_sessions_own_launch_before_it_takes_the_slot_opens_no_turn() -> None:
+    bench = Bench()
+    bench.queue(bench.entry())
+    bench.own_launch_live = True
+    assert gate.open_gate_turn(judged(bench)) is None
+
+
 def test_control_a_session_not_in_the_queue_opens_no_turn() -> None:
     bench = Bench()
     bench.queue(bench.entry(generated.session_id()))

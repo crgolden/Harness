@@ -5,7 +5,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from harness.hooks import card_owed, gate_turn, master_session, stop_bugged, tool_work
+from harness.hooks import card_owed, gate_turn, master_session, stop_bugged, tool_work, transcript_scan
 from harness.ports import ErrorRecorder
 from harness.shared import (
     claude_code_protocol,
@@ -136,6 +136,7 @@ def discharges(tool_name: object, tool_input: dict[str, Any], scratch_root: str)
             or tool_work.read_only_command(command)
             or bool(RE_REVERT.match(command))
             or bool(RE_SET_ASIDE.match(command))
+            or transcript_scan.ruff_run_kind(command) is not None
         )
     )
 

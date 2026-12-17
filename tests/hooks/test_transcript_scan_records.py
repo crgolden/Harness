@@ -63,6 +63,102 @@ def request_copy(*blocks: dict[str, Any]) -> str:
     )
 
 
+def request_line(moment: int, source: str) -> str:
+    return json.dumps(
+        {protocol.TYPE: protocol.API_REQUEST, protocol.TIMESTAMP: moment, protocol.QUERY_SOURCE: source},
+        separators=protocol.RECORD_SEPARATORS,
+    )
+
+
+def copied_call(block: dict[str, Any]) -> str:
+    return json.dumps(
+        {
+            protocol.TYPE: protocol.API_REQUEST_BLOB,
+            protocol.MESSAGE: {protocol.ROLE: protocol.ASSISTANT, protocol.CONTENT: [block]},
+        }
+    )
+
+
+def test_must_record_an_edit_held_only_in_a_request_copy_at_the_main_request_before_it() -> None:
+    moment, target = generated.number(), folder(word(), word())
+    edit = call_block(protocol.EDIT, word(), {protocol.FILE_PATH: target})
+    found = scanned(request_line(moment, protocol.MAIN_THREAD_QUERY), copied_call(edit))
+    assert found[scan.EDITS] == [[moment, target]]
+
+
+def test_control_a_request_copy_of_an_edit_already_recorded_keeps_its_recorded_time() -> None:
+    first, target = generated.number(), folder(word(), word())
+    edit = call_block(protocol.EDIT, word(), {protocol.FILE_PATH: target})
+    found = scanned(
+        call_line(first, edit), request_line(first + generated.number(), protocol.MAIN_THREAD_QUERY), copied_call(edit)
+    )
+    assert found[scan.EDITS] == [[first, target]]
+
+
+def test_must_retime_a_file_whose_second_edit_is_held_only_in_a_request_copy() -> None:
+    first, second, target = generated.number(), generated.number(), folder(word(), word())
+    edit = call_block(protocol.EDIT, word(), {protocol.FILE_PATH: target})
+    again = call_block(protocol.EDIT, word(), {protocol.FILE_PATH: target})
+    found = scanned(call_line(first, edit), request_line(second, protocol.MAIN_THREAD_QUERY), copied_call(again))
+    assert found[scan.EDITS] == [[second, target]]
+
+
+def test_control_a_request_from_another_thread_times_no_copied_edit() -> None:
+    target = folder(word(), word())
+    edit = call_block(protocol.EDIT, word(), {protocol.FILE_PATH: target})
+    found = scanned(request_line(generated.number(), word()), copied_call(edit))
+    assert found[scan.EDITS] == [[None, target]]
+
+
+def test_control_a_request_copy_of_a_read_records_no_edit() -> None:
+    read = call_block(protocol.READ, word(), {protocol.FILE_PATH: folder(word(), word())})
+    found = scanned(request_line(generated.number(), protocol.MAIN_THREAD_QUERY), copied_call(read))
+    assert found[scan.EDITS] == []
+
+
+def shell_launch(call: str) -> dict[str, Any]:
+    return call_block(protocol.POWERSHELL, call, {protocol.COMMAND: word(), protocol.RUN_IN_BACKGROUND: True})
+
+
+def test_must_record_a_background_launch_held_only_in_request_copies_with_its_task_and_output() -> None:
+    call, task, output, moment = word(), word(), output_path(), generated.number()
+    found = scanned(
+        request_line(moment, protocol.MAIN_THREAD_QUERY),
+        copied_call(shell_launch(call)),
+        request_copy(result_block(call, background_text(task, output), False)),
+    )
+    assert (found[scan.GATES][call][protocol.TIMESTAMP], found[scan.RESULTS][call]) == (moment, [task, output])
+
+
+def test_control_a_request_copy_of_a_launch_already_recorded_keeps_its_recorded_time() -> None:
+    call, first = word(), generated.number()
+    found = scanned(
+        call_line(first, shell_launch(call)),
+        request_line(first + generated.number(), protocol.MAIN_THREAD_QUERY),
+        copied_call(shell_launch(call)),
+    )
+    assert found[scan.GATES][call][protocol.TIMESTAMP] == first
+
+
+def test_control_a_copied_result_naming_an_output_but_no_task_waits_for_its_record() -> None:
+    call = word()
+    found = scanned(
+        request_line(generated.number(), protocol.MAIN_THREAD_QUERY),
+        copied_call(shell_launch(call)),
+        request_copy(result_block(call, protocol.OUTPUT_WRITTEN + output_path(), False)),
+    )
+    assert call not in found[scan.RESULTS]
+
+
+def test_must_read_the_task_a_background_launch_text_names() -> None:
+    task = word()
+    assert scan.launched_task({protocol.CONTENT: background_text(task, output_path())}) == task
+
+
+def test_control_a_result_with_no_launch_text_names_no_task() -> None:
+    assert scan.launched_task({protocol.CONTENT: word()}) is None
+
+
 def agent_input(description: str, background: bool) -> dict[str, Any]:
     return {protocol.DESCRIPTION: description, protocol.PROMPT: word(), protocol.RUN_IN_BACKGROUND: background}
 
@@ -214,11 +310,11 @@ def test_control_a_call_with_no_result_anywhere_stays_unfinished() -> None:
     assert scanned(launch)[scan.RESULTS] == {}
 
 
-def test_control_a_request_copy_never_finishes_a_background_launch() -> None:
-    call = word()
+def test_must_run_a_recorded_launch_under_the_task_its_copied_result_names() -> None:
+    call, task, output = word(), word(), output_path()
     launch = call_line(generated.number(), call_block(protocol.POWERSHELL, call, {protocol.COMMAND: word()}))
-    copy = request_copy(result_block(call, background_text(word(), output_path()), False))
-    assert scanned(launch, copy)[scan.RESULTS] == {}
+    copy = request_copy(result_block(call, background_text(task, output), False))
+    assert scanned(launch, copy)[scan.RESULTS] == {call: [task, output]}
 
 
 def test_must_drop_a_launch_whose_refusal_only_a_request_copy_holds() -> None:
@@ -228,9 +324,49 @@ def test_must_drop_a_launch_whose_refusal_only_a_request_copy_holds() -> None:
     assert scanned(launch, copy)[scan.GATES] == {}
 
 
-def test_control_a_request_copy_adds_no_launch() -> None:
+def shape_line() -> str:
+    return json.dumps(
+        {protocol.TYPE: protocol.API_REQUEST_SHAPE, protocol.TIMESTAMP: generated.number()},
+        separators=protocol.RECORD_SEPARATORS,
+    )
+
+
+def boundary_line() -> str:
+    return json.dumps({protocol.TYPE: protocol.SYSTEM, protocol.SUBTYPE: protocol.COMPACT_BOUNDARY})
+
+
+@pytest.mark.parametrize("resend", [shape_line, boundary_line])
+def test_control_a_request_copy_resent_after_a_new_shape_or_a_compaction_adds_no_launch(resend: Any) -> None:
     copy = request_copy(call_block(protocol.POWERSHELL, word(), {protocol.COMMAND: word()}))
-    assert scanned(copy)[scan.GATES] == {}
+    assert scanned(request_line(generated.number(), protocol.MAIN_THREAD_QUERY), resend(), copy)[scan.GATES] == {}
+
+
+def test_must_absorb_request_copies_again_once_the_next_main_request_ends_a_resend() -> None:
+    call, moment = word(), generated.number()
+    copy = request_copy(call_block(protocol.POWERSHELL, call, {protocol.COMMAND: word()}))
+    found = scanned(shape_line(), request_line(moment, protocol.MAIN_THREAD_QUERY), copy)
+    assert found[scan.GATES][call][protocol.TIMESTAMP] == moment
+
+
+def test_must_forget_a_seen_call_once_two_main_requests_follow_it() -> None:
+    launch = call_line(generated.number(), call_block(protocol.POWERSHELL, word(), {protocol.COMMAND: word()}))
+    first = request_line(generated.number(), protocol.MAIN_THREAD_QUERY)
+    second = request_line(generated.number(), protocol.MAIN_THREAD_QUERY)
+    found = scanned(launch, first, second)
+    assert (found[scan.SEEN_CALLS], found[scan.PRIOR_CALLS]) == ([], [])
+
+
+def test_control_a_call_seen_before_the_last_main_request_is_still_remembered() -> None:
+    call = word()
+    launch = call_line(generated.number(), call_block(protocol.POWERSHELL, call, {protocol.COMMAND: word()}))
+    found = scanned(launch, request_line(generated.number(), protocol.MAIN_THREAD_QUERY))
+    assert found[scan.PRIOR_CALLS] == [call]
+
+
+def test_control_a_call_seen_since_the_last_main_request_is_remembered() -> None:
+    call = word()
+    launch = call_line(generated.number(), call_block(protocol.POWERSHELL, call, {protocol.COMMAND: word()}))
+    assert scanned(request_line(generated.number(), protocol.MAIN_THREAD_QUERY), launch)[scan.SEEN_CALLS] == [call]
 
 
 def test_must_keep_a_background_launch_and_its_task_when_a_request_copy_repeats_both() -> None:

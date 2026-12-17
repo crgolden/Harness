@@ -998,10 +998,14 @@ are about making sure that message comes, and about the work really being finish
    are in `tests/hooks/test_stop_queue_handovers.py`. That covers the window after a released slot's handover, before the
    head takes it, when a gate this session launched would be refused. `killed_gate_handover` names the same turn holder, with
    its registry socket, so a message sent to that `uds:` address settles it.
+   **A released slot's handover is owed at the next tool call, not only at the next stop.** A stop that only answers
+   the operator never reaches `owed_handover`, so `handover_owed` asks it first (`released`): while `gate-handover.json`
+   names this session as `from`, is not `delivered`, its `to` is still queued, the slot is free and nothing was sent
+   to that head since, `card_owed_check.py` refuses every tool but a SendMessage, naming the head and its address.
    **A gate stopped before it released the slot hands over through the hooks, never through Gates.** Only
    `Exit-GateSlot` writes a handover, and a killed process (TaskStop, the low-memory reaper, a crash) never reaches
    it, while the gate's own launch already took its session out of the queue. So `harness/hooks/gate_turn.py` covers
-   both ends of that gap. `handover_owed` reads `gate-slot.json` first and, while the record still names this
+   both ends of that gap. With no released handover owed, `handover_owed` reads `gate-slot.json` and, while the record still names this
    session and no live process holds the slot, asks `killed_gate_handover`; `card_owed_check.py` then refuses
    every tool but a SendMessage, naming the head and its address, so the tell lands at the next tool call rather
    than the next stop. Expiry is the same gap: nothing is written when a queue head's turn expires, and a reader
@@ -1009,7 +1013,8 @@ are about making sure that message comes, and about the work really being finish
    owed, `handover_owed` asks `expired_head_handover`, which owes the next live entry a message while this session
    is the first live entry, first past `HARNESS_QUEUE_HEAD_EXPIRY_SECONDS` by its `headSince`, the slot is free, and
    nothing was sent to that entry since. `turn_notice`, a PostToolUse reminder, tells a session in the queue that its turn is open
-   (the slot free and `queue_turn_holder` naming nobody ahead) once per slot transition, keyed by its queue entry's
+   (the slot free, no gate this session launched still live before it takes the slot, and `queue_turn_holder` naming
+   nobody ahead) once per slot transition, keyed by its queue entry's
    `joinedAt` and the slot record's `acquiredAt` and latched under the account root's `gate-turn` folder. While that
    turn is open the Stop hook refuses every hand-off but the grant and `REFUSING:` (`open_gate_turn`,
    `gate_turn_refusal`, block code `gate-turn:`), so a queued session cannot stop beside a free slot. A session asleep

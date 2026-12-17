@@ -647,7 +647,20 @@ when it is this session's and `PASSED` or `FAILED`, is appended once to
 `REDS_BEFORE_BRAKE` `FAILED` records in a row, the launch is denied (`brake_refusal`) until, after the newest red
 completed, every changed tracked file was shown by a `git -C <checkout> diff` whose result was not saved to a file
 (`diff_reads`; a summary option shows no change, and paths after `--` narrow what a diff covers) and every untracked
-file was opened with `Read` (`unread_changes`). Only files the gate covers count, by the gate library's own
+file was opened with `Read` (`unread_changes`). Claude Code can hold a turn's own records back and write them
+later in one batch; until then a call exists only as an `api-request-blob` copy, which carries no timestamp, so a
+call held only there takes the time of the newest main-thread `api-request` before it (`call_record`): the request whose answer made
+the call, never after it, so a read is never counted as later than it was; an edit or a shell call held only there
+reaches the transcript scan the same way (`transcript_scan.absorb_copied_call`, once per call id), so a probe of a
+test edited in the same turn is verified, and a background command launched in the turn counts as running from its
+copied result, whose launch text names its task (`absorb_copied_result`). The ruff format and import fix a refused
+launch names run while a card is owed (`card_owed_check.discharges`), since the card that shows the launch starting
+is owed back until the gate runs. A call is copied once, just before the
+request that carries it, so the scan remembers only the call ids seen since the main-thread request before the last one; a new
+request shape (`api-request-shape`) or a compaction resends the whole context as copies of calls already recorded,
+so copies are skipped from either until the next main-thread request. The refusal names the red's tree, since a
+diff against it (`git -C <checkout> diff <tree> -- <path>`) shows only what changed since the red and fits whole
+where a diff of the file's every uncommitted change is saved to a file. Only files the gate covers count, by the gate library's own
 `treeExcludedPathspecs` (`gate_status.fingerprinted`), so a markdown edit owes no read; and only files whose content
 differs from the tree the newest red recorded (`changed_since_red`: one `git ls-tree` of that tree, one
 `git hash-object` over the dirty files), so a file untouched since the red owes none. A red whose tree is unknown,

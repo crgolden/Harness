@@ -275,21 +275,3 @@ def test_must_refuse_a_short_answer_the_operator_negated() -> None:
 
 def test_must_refuse_a_short_answer_no_message_holds() -> None:
     assert not gate.operator_approved(line(gate.APPROVE, question_id()), [line(gate.APPROVE, question_id())])
-
-
-def test_must_refuse_an_added_item_approved_only_by_the_pinned_goal() -> None:
-    approval = words(gate.OPERATOR_QUOTE_MIN_WORDS)
-    goal = line(approval, word())
-    assert not gate.addition_approved(approval, [goal], goal)
-
-
-def test_must_read_the_goal_with_its_code_marks_removed() -> None:
-    first, second, third, fourth = word(), word(), word(), word()
-    approval = line(first, second + third, fourth)
-    goal = line(first, second + gate.CODE_MARK + third + gate.CODE_MARK, fourth)
-    assert not gate.addition_approved(approval, [approval], goal)
-
-
-def test_control_an_added_item_the_operator_asked_for_after_the_goal_is_approved() -> None:
-    approval = words(gate.OPERATOR_QUOTE_MIN_WORDS)
-    assert gate.addition_approved(approval, [line(word(), approval)], words(gate.UNTIL_MIN_WORDS))

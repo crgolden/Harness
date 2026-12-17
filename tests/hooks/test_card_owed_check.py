@@ -4,7 +4,15 @@ from typing import Any
 
 import pytest
 
-from harness.hooks import card_owed, card_owed_check, gate_turn, master_session, parking_lot_commits, tool_work
+from harness.hooks import (
+    card_owed,
+    card_owed_check,
+    gate_turn,
+    master_session,
+    parking_lot_commits,
+    tool_work,
+    transcript_scan,
+)
 from harness.shared import (
     claude_code_protocol,
     claude_temp,
@@ -114,10 +122,12 @@ class OwedHandover:
             files=self.files,
             slot_root=self.slot_root,
             latch_root=folder(word()),
+            released=lambda session, transcript, directory: None,
             killed=lambda session, transcript, directory: self.head,
             expired=lambda session, transcript, directory: None,
             ahead=lambda transcript, directory: None,
             held=lambda directory: False,
+            launched=lambda transcript: False,
             record=lambda error: None,
         )
 
@@ -192,6 +202,29 @@ def test_control_an_update_of_another_ref_discharges_nothing() -> None:
 def test_must_let_a_read_only_git_command_through_while_a_card_is_owed(read_only_git_verb: str) -> None:
     command = git(read_only_git_verb)
     assert card_owed_check.discharges(claude_code_protocol.POWERSHELL, command, folder(word()))
+
+
+def test_must_let_the_ruff_format_a_refused_launch_names_through() -> None:
+    command = shell(transcript_scan.RUFF, transcript_scan.FORMAT_WORD, folder(word(), word()))
+    assert card_owed_check.discharges(claude_code_protocol.POWERSHELL, command, folder(word()))
+
+
+def test_must_let_the_ruff_import_fix_a_refused_launch_names_through() -> None:
+    rules = transcript_scan.IMPORT_SORT_RULE + transcript_scan.RULE_SEPARATOR + transcript_scan.UNUSED_IMPORT_RULE
+    command = shell(
+        transcript_scan.RUFF,
+        transcript_scan.CHECK_WORD,
+        transcript_scan.FIX_OPTION,
+        transcript_scan.SELECT_OPTION,
+        rules,
+        folder(word(), word()),
+    )
+    assert card_owed_check.discharges(claude_code_protocol.POWERSHELL, command, folder(word()))
+
+
+def test_control_a_ruff_lint_run_discharges_nothing() -> None:
+    command = shell(transcript_scan.RUFF, transcript_scan.CHECK_WORD, folder(word(), word()))
+    assert not card_owed_check.discharges(claude_code_protocol.POWERSHELL, command, folder(word()))
 
 
 def test_control_a_changing_git_command_discharges_nothing() -> None:

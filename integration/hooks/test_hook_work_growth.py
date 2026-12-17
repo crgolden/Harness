@@ -400,11 +400,15 @@ def tool_turn(index: int, tool: str, tool_input: dict[str, Any]) -> str:
         claude_code_protocol.TOOL_INPUT_FIELD: tool_input,
     }
     result = {claude_code_protocol.TYPE: claude_code_protocol.TOOL_RESULT, claude_code_protocol.TOOL_USE_ID: call_id}
-    records = [
+    records: list[dict[str, Any]] = [
         {
             claude_code_protocol.TYPE: claude_code_protocol.USER,
             claude_code_protocol.ORIGIN: {claude_code_protocol.ORIGIN_KIND: claude_code_protocol.HUMAN},
             claude_code_protocol.MESSAGE: {claude_code_protocol.CONTENT: asked},
+        },
+        {
+            claude_code_protocol.TYPE: claude_code_protocol.API_REQUEST,
+            claude_code_protocol.QUERY_SOURCE: claude_code_protocol.MAIN_THREAD_QUERY,
         },
         {
             claude_code_protocol.TYPE: claude_code_protocol.ASSISTANT,

@@ -201,7 +201,11 @@ ANSWER_DECLINES = (
 NO_ANSWER = "no answer to {} was read back from this session's page"
 GOAL_DROP_REFUSAL = (
     "the operator's words are only in a pinned /goal, which approves a drop only when the quoted words direct the "
-    "removal (one of: {}) with no negation; a goal approves no other change"
+    "removal (one of: {}) with no negation"
+)
+GOAL_APPROVES_NO_OTHER = (
+    "the operator's words are only in a pinned /goal, which approves an added item its sentence directs or a drop, "
+    "never a {}"
 )
 NOT_PARKED_HERE = (
     "'{}' is not a question this session parked on its page (no questions write of it came back without an error):"
@@ -1227,16 +1231,21 @@ def bound_words(options: argparse.Namespace, cli: Cli) -> Approval:
 
         directs = ask_directs
     records = cli.records_for(options.transcript) if options.transcript else []
-    if options.command == declaration_fields.DROP and not any(quoted(options.approval, text) for _, _, text in records):
+    if not any(quoted(options.approval, text) for _, _, text in records):
         goals = cli.goals_for(options.transcript) if options.transcript else []
         if any(quoted(options.approval, text) for _, _, text in goals):
-            approval: str = options.approval
-
-            def goal_directs(_message: str) -> str | None:
-                return removal_refusal(approval)
-
-            return bind_approval(approval, goals, goal_directs)
+            return bind_approval(options.approval, goals, goal_directive(options, cli))
     return bind_approval(options.approval, records, directs)
+
+
+def goal_directive(options: argparse.Namespace, cli: Cli) -> Callable[[str], str | None]:
+    approval: str = options.approval
+    if options.command == declaration_fields.DROP:
+        return lambda _message: removal_refusal(approval)
+    if options.command in (declaration_fields.ADD, ASK):
+        judge = cli.judge_for(options.transcript)
+        return lambda message: judge(options.text, approval, message)
+    return lambda _message: GOAL_APPROVES_NO_OTHER.format(options.command)
 
 
 def bound(options: argparse.Namespace, cli: Cli) -> Approval | None:

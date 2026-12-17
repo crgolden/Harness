@@ -3613,7 +3613,6 @@ APPROVE_WORDS = frozenset({APPROVE, APPROVED})
 NOT = "not"
 NEGATION_WORDS = frozenset({NOT, "no", "never", "don't", "dont", "didn't", "didnt"})
 OPERATOR_QUOTE_MIN_WORDS = 3
-CODE_MARK = "`"
 
 
 def question_approval(words: Iterable[str]) -> bool:
@@ -3636,12 +3635,6 @@ def operator_approved(approval: str, said: list[str]) -> bool:
         and WORD_PAD + wanted + WORD_PAD in WORD_PAD + normalised_words(text) + WORD_PAD
         for text in said
     )
-
-
-def addition_approved(approval: str, said: list[str], goal: str | None) -> bool:
-    if goal and normalised_words(approval.replace(CODE_MARK, "")) in normalised_words(goal.replace(CODE_MARK, "")):
-        return False
-    return operator_approved(approval, said)
 
 
 RE_SENTENCE_END = re.compile(r"[.!?](?=\s|$)|\n")
@@ -3836,18 +3829,19 @@ def landed_tool_calls[T](
     kind = LANDED_KIND + KIND_SEPARATOR + pick.__qualname__ + KIND_SEPARATOR + repr(needles)
 
     def step(state: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
-        for block in message_blocks(record):
-            fold_call_block(state, block, record, pick)
+        timed = call_record(state, record)
+        for block in unlanded_blocks(state, timed):
+            fold_call_block(state, block, timed, pick)
         return state
 
     for transcript in session_files(transcript_path, cadence=cadence):
         state = cadence.fold(
             transcript,
             kind,
-            (*needles, *FAILED_RESULT_NEEDLES),
+            (*needles, *FAILED_RESULT_NEEDLES, *REQUEST_NEEDLES),
             lambda: {LANDED_CALLS: {}, FAILED_CALLS: {}},
             step,
-            (landed_tool_calls, pick),
+            (landed_tool_calls, pick, call_record, unlanded_blocks),
         )
         calls.update(state[LANDED_CALLS])
         failed.update(state[FAILED_CALLS])
@@ -3876,6 +3870,25 @@ FAILED_RESULT_NEEDLES = (
     (TOOL_USE_ID_KEY, b'"is_error": true'),
     (TOOL_USE_ID_KEY, TOOL_USE_REJECTED.encode(text_lines.UTF8)),
 )
+REQUEST_NEEDLES = ((transcript_scan.REQUEST_NEEDLE.encode(text_lines.UTF8),),)
+
+
+def call_record(state: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
+    kind = record.get(claude_code_protocol.TYPE)
+    if kind == claude_code_protocol.API_REQUEST:
+        if record.get(claude_code_protocol.QUERY_SOURCE) == claude_code_protocol.MAIN_THREAD_QUERY:
+            state[transcript_scan.REQUEST_AT] = record.get(claude_code_protocol.TIMESTAMP)
+        return record
+    if kind != claude_code_protocol.API_REQUEST_BLOB or claude_code_protocol.TIMESTAMP in record:
+        return record
+    return {**record, claude_code_protocol.TIMESTAMP: state.get(transcript_scan.REQUEST_AT)}
+
+
+def unlanded_blocks(state: dict[str, Any], record: dict[str, Any]) -> list[dict[str, Any]]:
+    blocks = message_blocks(record)
+    if record.get(claude_code_protocol.TYPE) != claude_code_protocol.API_REQUEST_BLOB:
+        return blocks
+    return [block for block in blocks if block.get(claude_code_protocol.BLOCK_ID) not in state[LANDED_CALLS]]
 
 
 def repo_write_target(block: dict[str, Any], record: dict[str, Any]) -> str | None:
@@ -4045,7 +4058,9 @@ BRAKE_REASON = messages.Message(
     " (PRETOOLUSE-HOOK.md): this session's last {reds} gates of {checkout} each ended FAILED, the newest at {at}. "
     "Before another launch, read each file the gate covers that changed since that red's tree: a git -C diff of the "
     "checkout whose output was shown whole, not saved to a file (name paths after -- to read it in parts), for each "
-    "tracked file, and a Read of each untracked one. Not read since: {files}.",
+    'tracked file, and a Read of each untracked one. A diff against that red\'s tree, git -C "{checkout}" diff '
+    "{tree} -- <path>, shows only what changed since it, so it fits whole where a diff of the file's every "
+    "uncommitted change would be saved to a file. Not read since: {files}.",
 )
 
 
@@ -4214,8 +4229,9 @@ def fold_diff_block(state: dict[str, Any], block: dict[str, Any], record: dict[s
 
 def diff_reads(transcript_path: str, *, cadence: Cadence) -> list[Sequence[Any]]:
     def step(state: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
-        for block in message_blocks(record):
-            fold_diff_block(state, block, record)
+        timed = call_record(state, record)
+        for block in unlanded_blocks(state, timed):
+            fold_diff_block(state, block, timed)
         return state
 
     found: list[Sequence[Any]] = []
@@ -4223,10 +4239,10 @@ def diff_reads(transcript_path: str, *, cadence: Cadence) -> list[Sequence[Any]]
         state = cadence.fold(
             transcript,
             DIFF_KIND,
-            (*DIFF_NEEDLES, *FAILED_RESULT_NEEDLES, *PERSISTED_NEEDLES),
+            (*DIFF_NEEDLES, *FAILED_RESULT_NEEDLES, *PERSISTED_NEEDLES, *REQUEST_NEEDLES),
             lambda: {LANDED_CALLS: {}, FAILED_CALLS: {}},
             step,
-            (diff_reads, diff_read, fold_diff_block),
+            (diff_reads, diff_read, fold_diff_block, call_record, unlanded_blocks),
         )
         found.extend(read for call, read in state[LANDED_CALLS].items() if call not in state[FAILED_CALLS])
     return found
@@ -4324,6 +4340,7 @@ def brake_refusal(command: str, transcript_path: str, workspace: str, *, cadence
         reds=len(reds),
         checkout=checkout,
         at=newest.get(COMPLETED_AT),
+        tree=tree if isinstance(tree, str) and tree else git_args.HEAD,
         files=listed_files(unread, checkout),
     )
 

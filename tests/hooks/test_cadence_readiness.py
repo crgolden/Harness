@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from harness.hooks import gate_cadence_check as gate
-from harness.hooks import transcript_scan
+from harness.hooks import transcript_index, transcript_scan
 from harness.shared import (
     claude_code_protocol,
     exit_codes,
@@ -149,6 +149,28 @@ def test_control_both_ruff_runs_after_the_edit_clear_the_file() -> None:
     ran(bench, transcript, formatted(path), later(at))
     ran(bench, transcript, imports_fixed(path), later(at))
     assert gate.unruffed_files(checkout, transcript, cadence=bench.cadence) == []
+
+
+def test_must_clear_a_file_whose_ruff_runs_are_held_only_in_request_copies_after_its_edit() -> None:
+    bench, transcript, _, checkout = ruff_world()
+    path, at = python_file(checkout), moment()
+    dirty(bench, checkout, path)
+    edited(bench, transcript, path, at)
+    requested(bench, transcript, later(at), claude_code_protocol.MAIN_THREAD_QUERY)
+    copied(bench, transcript, claude_code_protocol.POWERSHELL, {claude_code_protocol.COMMAND: formatted(path)})
+    copied(bench, transcript, claude_code_protocol.POWERSHELL, {claude_code_protocol.COMMAND: imports_fixed(path)})
+    assert gate.unruffed_files(checkout, transcript, cadence=bench.cadence) == []
+
+
+def test_control_ruff_runs_held_in_copies_timed_before_the_edit_leave_the_file_listed() -> None:
+    bench, transcript, _, checkout = ruff_world()
+    path, at = python_file(checkout), moment()
+    dirty(bench, checkout, path)
+    requested(bench, transcript, earlier(at), claude_code_protocol.MAIN_THREAD_QUERY)
+    copied(bench, transcript, claude_code_protocol.POWERSHELL, {claude_code_protocol.COMMAND: formatted(path)})
+    copied(bench, transcript, claude_code_protocol.POWERSHELL, {claude_code_protocol.COMMAND: imports_fixed(path)})
+    edited(bench, transcript, path, at)
+    assert gate.unruffed_files(checkout, transcript, cadence=bench.cadence) == [os.path.normcase(path)]
 
 
 def test_must_list_a_file_only_formatted_after_its_edit() -> None:
@@ -327,7 +349,61 @@ def test_must_refuse_a_third_launch_while_a_changed_file_is_unread() -> None:
     found = gate.brake_refusal(command, transcript, bench.workspace, cadence=bench.cadence)
     listed = gate.listed_files([os.path.normcase(path)], checkout)
     reason = gate.protocol_reason(
-        gate.BRAKE_REASON, reds=gate.REDS_BEFORE_BRAKE, checkout=checkout, at=second.isoformat(), files=listed
+        gate.BRAKE_REASON,
+        reds=gate.REDS_BEFORE_BRAKE,
+        checkout=checkout,
+        at=second.isoformat(),
+        tree=git_args.HEAD,
+        files=listed,
+    )
+    assert found == (gate.DENY, reason)
+
+
+def test_must_credit_a_diff_against_the_red_tree_naming_the_file() -> None:
+    bench, transcript, _, repo, checkout = brake_world()
+    second = two_reds(bench, transcript, repo, checkout)
+    path = python_file(checkout)
+    dirty(bench, checkout, path)
+    command = line(
+        git_args.GIT,
+        gate.GIT_DIRECTORY_OPTION,
+        quoted(checkout),
+        gate.DIFF,
+        generated.hex_token(),
+        gate.PATHSPEC_SEPARATOR,
+        os.path.relpath(path, checkout),
+    )
+    landed(
+        bench,
+        transcript,
+        claude_code_protocol.POWERSHELL,
+        {claude_code_protocol.COMMAND: command},
+        later(second),
+        word(),
+    )
+    assert gate.unread_changes(checkout, transcript, second.timestamp(), None, cadence=bench.cadence) == []
+
+
+def test_must_name_the_red_tree_a_small_diff_reads_against() -> None:
+    bench, transcript, command, repo, checkout = brake_world()
+    first = gate_record(bench, transcript, gate_status.VERDICT_FAILED, moment())
+    second = gate_record(
+        bench, transcript, gate_status.VERDICT_FAILED, later(datetime.fromisoformat(first[gate.COMPLETED_AT]))
+    )
+    tree = word()
+    observe(bench, transcript, repo, checkout, first)
+    observe(bench, transcript, repo, checkout, {**second, gate_status.FIELD_TREE: tree})
+    path = python_file(checkout)
+    dirty(bench, checkout, path)
+    bench.replies[gate.LS_TREE] = (exit_codes.FAILED, word())
+    found = gate.brake_refusal(command, transcript, bench.workspace, cadence=bench.cadence)
+    reason = gate.protocol_reason(
+        gate.BRAKE_REASON,
+        reds=gate.REDS_BEFORE_BRAKE,
+        checkout=checkout,
+        at=second[gate.COMPLETED_AT],
+        tree=tree,
+        files=gate.listed_files([os.path.normcase(path)], checkout),
     )
     assert found == (gate.DENY, reason)
 
@@ -386,6 +462,108 @@ def test_must_hold_the_brake_for_a_file_a_narrowed_diff_left_out() -> None:
     assert gate.unread_changes(checkout, transcript, second.timestamp(), None, cadence=bench.cadence) == [
         os.path.normcase(left)
     ]
+
+
+def requested(bench: Bench, transcript: str, at: datetime, source: str) -> None:
+    record = {
+        claude_code_protocol.TYPE: claude_code_protocol.API_REQUEST,
+        claude_code_protocol.TIMESTAMP: at.isoformat(),
+        claude_code_protocol.QUERY_SOURCE: source,
+    }
+    bench.lines.setdefault(transcript, []).append(record)
+
+
+def copied(bench: Bench, transcript: str, tool: str, tool_input: dict[str, str]) -> str:
+    return copied_call(bench, transcript, tool, tool_input, generated.hex_token())
+
+
+def copied_call(bench: Bench, transcript: str, tool: str, tool_input: dict[str, str], call: str) -> str:
+    block = {
+        claude_code_protocol.TYPE: claude_code_protocol.TOOL_USE,
+        claude_code_protocol.BLOCK_ID: call,
+        gate.BLOCK_NAME: tool,
+        gate.BLOCK_INPUT: tool_input,
+    }
+    message = {claude_code_protocol.ROLE: claude_code_protocol.ASSISTANT, claude_code_protocol.CONTENT: [block]}
+    record = {claude_code_protocol.TYPE: claude_code_protocol.API_REQUEST_BLOB, claude_code_protocol.MESSAGE: message}
+    bench.lines.setdefault(transcript, []).append(record)
+    return call
+
+
+def test_control_a_request_copy_repeating_a_recorded_call_keeps_its_recorded_time() -> None:
+    bench, transcript, _, repo, checkout = brake_world()
+    second = two_reds(bench, transcript, repo, checkout)
+    path = python_file(checkout)
+    dirty(bench, checkout, path)
+    tool_input = {claude_code_protocol.COMMAND: diffed(checkout)}
+    call = bench.called(transcript, claude_code_protocol.POWERSHELL, tool_input, earlier(second).isoformat())
+    requested(bench, transcript, later(second), claude_code_protocol.MAIN_THREAD_QUERY)
+    copied_call(bench, transcript, claude_code_protocol.POWERSHELL, tool_input, call)
+    assert gate.unread_changes(checkout, transcript, second.timestamp(), None, cadence=bench.cadence) == [
+        os.path.normcase(path)
+    ]
+
+
+def test_must_credit_a_diff_held_only_in_a_request_copy_after_a_main_request_since_the_red() -> None:
+    bench, transcript, _, repo, checkout = brake_world()
+    second = two_reds(bench, transcript, repo, checkout)
+    path = python_file(checkout)
+    dirty(bench, checkout, path)
+    requested(bench, transcript, later(second), claude_code_protocol.MAIN_THREAD_QUERY)
+    copied(bench, transcript, claude_code_protocol.POWERSHELL, {claude_code_protocol.COMMAND: diffed(checkout)})
+    assert gate.unread_changes(checkout, transcript, second.timestamp(), None, cadence=bench.cadence) == []
+
+
+def test_must_credit_a_read_held_only_in_a_request_copy_after_a_main_request_since_the_red() -> None:
+    bench, transcript, _, repo, checkout = brake_world()
+    second = two_reds(bench, transcript, repo, checkout)
+    new = python_file(checkout)
+    dirty(bench, checkout, new)
+    untracked(bench, checkout, new)
+    requested(bench, transcript, later(second), claude_code_protocol.MAIN_THREAD_QUERY)
+    copied(bench, transcript, claude_code_protocol.READ, {claude_code_protocol.FILE_PATH: new})
+    assert gate.unread_changes(checkout, transcript, second.timestamp(), None, cadence=bench.cadence) == []
+
+
+def test_control_a_request_copy_after_a_main_request_before_the_red_holds_the_brake() -> None:
+    bench, transcript, _, repo, checkout = brake_world()
+    second = two_reds(bench, transcript, repo, checkout)
+    path = python_file(checkout)
+    dirty(bench, checkout, path)
+    requested(bench, transcript, earlier(second), claude_code_protocol.MAIN_THREAD_QUERY)
+    copied(bench, transcript, claude_code_protocol.POWERSHELL, {claude_code_protocol.COMMAND: diffed(checkout)})
+    assert gate.unread_changes(checkout, transcript, second.timestamp(), None, cadence=bench.cadence) == [
+        os.path.normcase(path)
+    ]
+
+
+def test_control_a_request_from_another_thread_does_not_time_a_request_copy() -> None:
+    bench, transcript, _, repo, checkout = brake_world()
+    second = two_reds(bench, transcript, repo, checkout)
+    path = python_file(checkout)
+    dirty(bench, checkout, path)
+    requested(bench, transcript, earlier(second), claude_code_protocol.MAIN_THREAD_QUERY)
+    requested(bench, transcript, later(second), word())
+    copied(bench, transcript, claude_code_protocol.POWERSHELL, {claude_code_protocol.COMMAND: diffed(checkout)})
+    assert gate.unread_changes(checkout, transcript, second.timestamp(), None, cadence=bench.cadence) == [
+        os.path.normcase(path)
+    ]
+
+
+def test_must_select_a_request_line_as_claude_code_writes_it() -> None:
+    record = {
+        claude_code_protocol.TYPE: claude_code_protocol.API_REQUEST,
+        claude_code_protocol.TIMESTAMP: moment().isoformat(),
+        claude_code_protocol.QUERY_SOURCE: claude_code_protocol.MAIN_THREAD_QUERY,
+    }
+    written = json.dumps(record, separators=claude_code_protocol.RECORD_SEPARATORS).encode(text_lines.UTF8)
+    assert transcript_index.matches(written, gate.REQUEST_NEEDLES) is True
+
+
+def test_control_the_request_needle_skips_a_request_copy_line() -> None:
+    record = {claude_code_protocol.TYPE: claude_code_protocol.API_REQUEST_BLOB, claude_code_protocol.MESSAGE: {}}
+    written = json.dumps(record, separators=claude_code_protocol.RECORD_SEPARATORS).encode(text_lines.UTF8)
+    assert transcript_index.matches(written, gate.REQUEST_NEEDLES) is False
 
 
 def kept_file(bench: Bench, checkout: str) -> str:

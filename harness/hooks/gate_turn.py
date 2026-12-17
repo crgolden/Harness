@@ -15,6 +15,11 @@ HANDOVER_LINE = messages.Message(
     "your gate stopped before it released the gate slot, and session {session} is first in the gate queue: "
     "SendMessage it once at {address}, saying the slot is free",
 )
+RELEASED_LINE = messages.Message(
+    "gate_turn.RELEASED_LINE",
+    "your gate released the gate slot, and session {session} is first in the gate queue: "
+    "SendMessage it once at {address}, saying the slot is free",
+)
 EXPIRED_LINE = messages.Message(
     "gate_turn.EXPIRED_LINE",
     "your turn as first in the gate queue expired with the gate slot free, and session {session} is next: "
@@ -42,10 +47,12 @@ class Turns:
     files: TurnFiles
     slot_root: str
     latch_root: str
+    released: Callable[[str, str, str], tuple[str, str] | None]
     killed: Callable[[str, str, str], tuple[str, str] | None]
     expired: Callable[[str, str, str], tuple[str, str] | None]
     ahead: Callable[[str, str], str | None]
     held: Callable[[str], bool]
+    launched: Callable[[str], bool]
     record: ErrorRecorder
 
 
@@ -79,20 +86,25 @@ def handover_owed(session_id: object, transcript_path: object, turns: Turns) -> 
     if not isinstance(session_id, str) or not session_id or not isinstance(transcript_path, str):
         return []
     try:
-        killed = (
-            turns.killed(session_id, transcript_path, turns.slot_root) if owns_slot_record(session_id, turns) else None
-        )
-        expired = None if killed is not None else turns.expired(session_id, transcript_path, turns.slot_root)
+        owed = owed_head(session_id, transcript_path, turns)
     except Exception as hook_error:
         turns.record(hook_error)
         return []
+    if owed is None:
+        return []
+    line, (head_session, head_address) = owed
+    return [messages.text(line, session=head_session, address=head_address)]
+
+
+def owed_head(session_id: str, transcript_path: str, turns: Turns) -> tuple[messages.Message, tuple[str, str]] | None:
+    released = turns.released(session_id, transcript_path, turns.slot_root)
+    if released is not None:
+        return RELEASED_LINE, released
+    killed = turns.killed(session_id, transcript_path, turns.slot_root) if owns_slot_record(session_id, turns) else None
     if killed is not None:
-        killed_session, killed_address = killed
-        return [messages.text(HANDOVER_LINE, session=killed_session, address=killed_address)]
-    if expired is not None:
-        expired_session, expired_address = expired
-        return [messages.text(EXPIRED_LINE, session=expired_session, address=expired_address)]
-    return []
+        return HANDOVER_LINE, killed
+    expired = turns.expired(session_id, transcript_path, turns.slot_root)
+    return (EXPIRED_LINE, expired) if expired is not None else None
 
 
 def open_turn(session_id: str, transcript_path: str, turns: Turns) -> Record | None:
@@ -100,7 +112,11 @@ def open_turn(session_id: str, transcript_path: str, turns: Turns) -> Record | N
     if entry is None:
         return None
     try:
-        if turns.held(turns.slot_root) or turns.ahead(transcript_path, turns.slot_root) is not None:
+        if (
+            turns.held(turns.slot_root)
+            or turns.launched(transcript_path)
+            or turns.ahead(transcript_path, turns.slot_root) is not None
+        ):
             return None
     except Exception as hook_error:
         turns.record(hook_error)
@@ -157,6 +173,11 @@ def process_turns(adapters: Adapters) -> Turns:
         session = str(head.get(protocol.REGISTRY_SESSION_ID))
         return session, json_fields.text(head, protocol.REGISTRY_SOCKET) or session
 
+    def released(session_id: str, transcript_path: str, directory: str) -> tuple[str, str] | None:
+        from harness.hooks import stop_check
+
+        return next_head(stop_check.owed_handover(session_id, transcript_path, directory, handovers=handovers()))
+
     def killed(session_id: str, transcript_path: str, directory: str) -> tuple[str, str] | None:
         from harness.hooks import stop_check
 
@@ -180,13 +201,22 @@ def process_turns(adapters: Adapters) -> Turns:
     def held(directory: str) -> bool:
         return bool(handovers().slot_held(directory))
 
+    def launched(transcript_path: str) -> bool:
+        from harness.hooks import stop_check
+
+        reads = stop_check.process_waits(adapters)
+        cadence = reads.cadence_module()
+        return cadence is not None and bool(reads.own_gate_running(cadence, transcript_path, cadence.hook_state_root()))
+
     return Turns(
         files=adapters.files,
         slot_root=claude_temp.gate_slot_root_of(adapters),
         latch_root=claude_temp.account_root_of(adapters),
+        released=released,
         killed=killed,
         expired=expired,
         ahead=ahead,
         held=held,
+        launched=launched,
         record=adapters.record,
     )

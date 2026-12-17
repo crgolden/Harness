@@ -20,9 +20,13 @@ class Bench:
         self.next_head = (generated.session_id(), word())
         self.head: tuple[str, str] | None = self.next_head
         self.expired_head: tuple[str, str] | None = None
+        self.released_head: tuple[str, str] | None = None
         self.ahead_of: str | None = None
         self.slot_live = False
+        self.own_launch_live = False
+        self.launched_asks: list[str] = []
         self.error: Exception | None = None
+        self.released_asks: list[tuple[str, str, str]] = []
         self.killed_asks: list[tuple[str, str, str]] = []
         self.expired_asks: list[tuple[str, str, str]] = []
         self.ahead_asks: list[tuple[str, str]] = []
@@ -34,12 +38,24 @@ class Bench:
             files=self.files,
             slot_root=self.slot_root,
             latch_root=self.latch_root,
+            released=self.released,
             killed=self.killed,
             expired=self.expired,
             ahead=self.ahead,
             held=self.held,
+            launched=self.launched,
             record=self.errors.append,
         )
+
+    def launched(self, transcript: str) -> bool:
+        self.launched_asks.append(transcript)
+        return self.own_launch_live
+
+    def released(self, session: str, transcript: str, directory: str) -> tuple[str, str] | None:
+        self.released_asks.append((session, transcript, directory))
+        if self.error is not None:
+            raise self.error
+        return self.released_head
 
     def killed(self, session: str, transcript: str, directory: str) -> tuple[str, str] | None:
         self.killed_asks.append((session, transcript, directory))
@@ -163,6 +179,34 @@ def test_control_a_killed_gate_owed_first_never_asks_the_expired_turn() -> None:
     assert (bench.owed(), bench.expired_asks) == ([handover_line(bench.next_head)], [])
 
 
+def test_must_owe_the_queue_head_a_message_once_this_sessions_gate_released_the_slot() -> None:
+    bench = Bench()
+    bench.released_head = bench.next_head
+    assert bench.owed() == [
+        gate_turn.RELEASED_LINE.format(session=picks.first(bench.next_head), address=picks.second(bench.next_head))
+    ]
+
+
+def test_must_ask_the_released_slot_judgment_of_this_session_its_transcript_and_the_slot_root() -> None:
+    bench = Bench()
+    bench.owed()
+    assert bench.released_asks == [(bench.session, bench.transcript, bench.slot_root)]
+
+
+def test_control_a_released_handover_owed_first_never_asks_the_killed_or_expired_judgments() -> None:
+    bench = Bench()
+    bench.slot(owner_naming(bench.session))
+    bench.released_head = (generated.session_id(), word())
+    bench.owed()
+    assert (bench.killed_asks, bench.expired_asks) == ([], [])
+
+
+def test_must_record_a_released_slot_judgment_that_raised_and_owe_nothing() -> None:
+    bench = Bench()
+    bench.error = LookupError(word())
+    assert (bench.owed(), bench.errors) == ([], [bench.error])
+
+
 def test_control_no_transcript_owes_nothing() -> None:
     bench = Bench()
     bench.slot(owner_naming(bench.session))
@@ -251,6 +295,20 @@ def test_control_a_held_slot_tells_nothing() -> None:
     bench.queue_alone(bench.entry())
     bench.slot_live = True
     assert (bench.notice(), bench.ahead_asks) == (None, [])
+
+
+def test_control_a_launch_of_this_sessions_own_not_yet_holding_the_slot_tells_nothing() -> None:
+    bench = Bench()
+    bench.queue_alone(bench.entry())
+    bench.own_launch_live = True
+    assert (bench.notice(), bench.ahead_asks) == (None, [])
+
+
+def test_must_ask_whether_this_sessions_own_launch_is_live_by_its_transcript() -> None:
+    bench = Bench()
+    bench.queue_alone(bench.entry())
+    bench.notice()
+    assert bench.launched_asks == [bench.transcript]
 
 
 def test_control_a_live_session_ahead_tells_nothing() -> None:
