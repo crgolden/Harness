@@ -2,6 +2,7 @@ import json
 import os
 from typing import Any
 
+from harness.hooks import invoke_hook_dispatcher as dispatcher
 from harness.hooks import prompt_check, stop_tokens
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import messages, session_home, text_lines
@@ -193,3 +194,24 @@ def test_control_a_transcript_outside_every_allowed_folder_reads_as_absent() -> 
     desk = new_session(Desk())
     desk.respond(goal_command(), None)
     assert desk.swept == [(desk.session, None)]
+
+
+def timed(output: str | None) -> tuple[dict[str, object], str]:
+    session = generated.session_id()
+    return dict(prompt_check.timing_fields(json.dumps({protocol.SESSION_ID: session}), output)), session
+
+
+def test_must_time_a_held_prompt_with_its_event_session_and_block() -> None:
+    fields, session = timed(json.dumps({protocol.DECISION: protocol.DECISION_BLOCK}))
+    timing = (fields[dispatcher.EVENT_FIELD], fields[dispatcher.SESSION_FIELD], fields[protocol.DECISION])
+    assert timing == (protocol.USER_PROMPT_SUBMIT, session[: dispatcher.SHORT_SESSION], protocol.DECISION_BLOCK)
+
+
+def test_control_a_prompt_let_through_is_timed_as_deferred() -> None:
+    fields, _ = timed(None)
+    assert fields[protocol.DECISION] == dispatcher.DEFER
+
+
+def test_control_a_prompt_given_context_is_timed_as_hook_output() -> None:
+    fields, _ = timed(json.dumps({protocol.HOOK_SPECIFIC_OUTPUT: {}}))
+    assert fields[protocol.DECISION] == protocol.HOOK_SPECIFIC_OUTPUT

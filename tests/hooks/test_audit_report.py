@@ -1,4 +1,5 @@
-from collections.abc import Collection
+import functools
+from collections.abc import Callable, Collection
 from typing import Any
 
 import pytest
@@ -38,18 +39,16 @@ class Transcript:
         self.records_held, self.results_held = records, results
         self.asked: list[object] = []
 
-    def records(self, path: str, needles: object) -> list[Record]:
+    def fold(self, path: str, _kind: str, needles: object, initial: Callable[[], Record], step: Any) -> Record:
         self.asked.append(needles)
-        return self.records_held
+        return functools.reduce(step, self.records_held, initial())
 
     def results(self, path: str, ids: Collection[str]) -> list[Record]:
         self.asked.append(sorted(ids))
         return self.results_held
 
     def published(self, goal: str, parking_url: str | None = None) -> bool:
-        return audit_report.published_report(
-            folder(word()), goal, parking_url, records=self.records, results=self.results
-        )
+        return audit_report.published_report(folder(word()), goal, parking_url, fold=self.fold, results=self.results)
 
 
 @pytest.mark.parametrize("audit_stem", audit_report.AUDIT_STEMS)
@@ -74,6 +73,12 @@ def test_must_count_a_report_published_after_the_goal_was_pinned() -> None:
 def test_control_a_report_published_before_the_goal_was_pinned_counts_nothing() -> None:
     goal, call = phrase(), word()
     assert Transcript([publish(call), pin(goal)], [result(call)]).published(goal) is False
+
+
+def test_must_judge_each_goal_from_one_folded_transcript() -> None:
+    goal, later_goal, call = phrase(), phrase(), word()
+    transcript = Transcript([pin(goal), publish(call), pin(later_goal)], [result(call)])
+    assert (transcript.published(goal), transcript.published(later_goal)) == (True, False)
 
 
 def test_control_a_pin_of_another_goal_counts_nothing() -> None:

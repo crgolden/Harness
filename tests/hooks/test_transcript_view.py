@@ -2,7 +2,7 @@ import json
 from collections.abc import Callable
 from typing import Any
 
-from harness.hooks import parking_lot_fields, transcript_view
+from harness.hooks import parking_lot_fields, transcript_index, transcript_view
 from harness.hooks.declaration_fields import ASKS
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import text_lines
@@ -61,12 +61,10 @@ def line(record: object) -> bytes:
 class LineFold:
     def __init__(self, lines: list[bytes]) -> None:
         self.lines = lines
-        self.handed: list[tuple[str, str]] = []
+        self.handed: list[str] = []
 
-    def __call__(
-        self, path: str, kind: str, initial: Callable[[], Record], step: transcript_view.LineStep, digest: str
-    ) -> Record:
-        self.handed.append((kind, digest))
+    def __call__(self, path: str, kind: str, initial: Callable[[], Record], step: transcript_view.LineStep) -> Record:
+        self.handed.append(kind)
         state, offset = initial(), text_lines.FILE_START
         for raw in self.lines:
             state = step(state, raw, offset)
@@ -84,7 +82,6 @@ def collected(records: list[bytes]) -> list[Record]:
             generated.lowercase_token(),
             list,
             step,
-            generated.hex_token(),
             fold=LineFold(records),
         ),
         list,
@@ -253,20 +250,13 @@ def test_control_the_result_line_of_an_unseen_call_is_not_wanted() -> None:
 
 def test_must_fold_nothing_with_no_transcript() -> None:
     initial = data()
-    assert (
-        transcript_view.folded(
-            None, generated.text(), lambda: initial, dict.__or__, generated.hex_token(), fold=LineFold([])
-        )
-        == initial
-    )
+    assert transcript_view.folded(None, generated.text(), lambda: initial, dict.__or__, fold=LineFold([])) == initial
 
 
-def test_must_hand_the_fold_its_kind_and_digest() -> None:
-    kind, digest, fold = generated.text(), generated.hex_token(), LineFold([])
-    transcript_view.folded(
-        generated.lowercase_token(), kind, list, lambda state, record: [*state, record], digest, fold=fold
-    )
-    assert fold.handed == [(kind, digest)]
+def test_must_hand_the_fold_its_kind_under_the_view_kind() -> None:
+    kind, fold = generated.text(), LineFold([])
+    transcript_view.folded(generated.lowercase_token(), kind, list, lambda state, record: [*state, record], fold=fold)
+    assert fold.handed == [transcript_view.VIEW_KIND + transcript_index.KIND_SEPARATOR + kind]
 
 
 def test_must_fold_the_result_of_a_read_seen_on_an_earlier_line() -> None:

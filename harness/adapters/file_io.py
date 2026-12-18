@@ -1,6 +1,7 @@
 import contextlib
 import ctypes
 import glob as globbing
+import itertools
 import os
 import shutil
 import stat
@@ -211,6 +212,14 @@ def list_stamps(path: str) -> list[tuple[str, int, int]]:
             status = entry.stat()
             found.append((entry.name, status.st_size, status.st_mtime_ns))
     return found
+
+
+def dated_entries(path: str, start: int, limit: int) -> list[tuple[str, bool, float]]:
+    with os.scandir(path) as listing:
+        return [
+            (entry.name, entry.is_dir(follow_symlinks=False), entry.stat(follow_symlinks=False).st_mtime)
+            for entry in itertools.islice(listing, start, start + limit)
+        ]
 
 
 def glob(pattern: str) -> list[str]:

@@ -18,7 +18,7 @@ class Bench:
         self.slot_root, self.latch_root = folder(word()), folder(word())
         self.session, self.transcript, self.repo = generated.session_id(), folder(word(), word()), word()
         self.next_head = (generated.session_id(), word())
-        self.head: tuple[str, str] | None = self.next_head
+        self.killed_peers: list[tuple[str, str]] = [self.next_head]
         self.expired_head: tuple[str, str] | None = None
         self.released_head: tuple[str, str] | None = None
         self.ahead_of: str | None = None
@@ -57,11 +57,11 @@ class Bench:
             raise self.error
         return self.released_head
 
-    def killed(self, session: str, transcript: str, directory: str) -> tuple[str, str] | None:
+    def killed(self, session: str, transcript: str, directory: str) -> list[tuple[str, str]]:
         self.killed_asks.append((session, transcript, directory))
         if self.error is not None:
             raise self.error
-        return self.head
+        return self.killed_peers
 
     def expired(self, session: str, transcript: str, directory: str) -> tuple[str, str] | None:
         self.expired_asks.append((session, transcript, directory))
@@ -114,10 +114,17 @@ def handover_line(head: tuple[str, str]) -> str:
     return gate_turn.HANDOVER_LINE.format(session=picks.first(head), address=picks.second(head))
 
 
-def test_must_owe_the_queue_head_a_message_when_this_sessions_gate_stopped_holding_the_slot() -> None:
+def test_must_owe_a_running_session_a_message_when_this_sessions_gate_stopped_holding_the_slot() -> None:
     bench = Bench()
     bench.slot(owner_naming(bench.session))
     assert bench.owed() == [handover_line(bench.next_head)]
+
+
+def test_must_owe_every_running_session_its_own_message_when_this_sessions_gate_stopped() -> None:
+    bench, other = Bench(), (generated.session_id(), word())
+    bench.slot(owner_naming(bench.session))
+    bench.killed_peers = [bench.next_head, other]
+    assert bench.owed() == [handover_line(bench.next_head), handover_line(other)]
 
 
 def test_must_ask_the_killed_gate_judgment_of_this_session_its_transcript_and_the_slot_root() -> None:
@@ -144,10 +151,10 @@ def test_control_a_slot_record_that_is_no_json_owes_nothing() -> None:
     assert bench.owed() == []
 
 
-def test_control_no_head_owed_a_message_owes_nothing() -> None:
+def test_control_no_running_session_owed_a_message_owes_nothing() -> None:
     bench = Bench()
     bench.slot(owner_naming(bench.session))
-    bench.head = None
+    bench.killed_peers = []
     assert bench.owed() == []
 
 

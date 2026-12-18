@@ -95,10 +95,7 @@ def process_turns(adapters: Adapters) -> Turns:
     from harness.hooks import transcript_fold
 
     def fold(path: str, kind: str, needles: Sequence[bytes], initial: Callable[[], Record], step: Step) -> Record:
-        digest = transcript_fold.reader_digest(
-            turn_state, fold_turn_origin, starts_turn, origin_kind, queued_operator_message
-        )
-        folded: Record = transcript_fold.fold(path, kind, tuple(needles), initial, step, digest, folds=adapters)
+        folded: Record = transcript_fold.fold(path, kind, tuple(needles), initial, step, folds=adapters)
         return folded
 
     return Turns(files=adapters.files, fold=fold)

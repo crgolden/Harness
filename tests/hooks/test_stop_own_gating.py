@@ -4,7 +4,7 @@ from typing import Any
 
 from harness.hooks import gate_cadence_check as cadence_hook
 from harness.hooks import stop_check as gate
-from harness.shared import claude_code_protocol, session_home
+from harness.shared import claude_code_protocol, claude_temp, session_home
 from tests.words import folder, word
 
 FOREGROUND = cadence_hook.BACKGROUND + cadence_hook.BACKGROUND
@@ -13,7 +13,6 @@ FOREGROUND = cadence_hook.BACKGROUND + cadence_hook.BACKGROUND
 def cadence(gates: list[dict[str, Any]], checkouts: dict[str, str]) -> Any:
     hook = types.SimpleNamespace(
         state_root=folder(word()),
-        SCAN_CACHE_DIRECTORY=word(),
         STATE=cadence_hook.STATE,
         BACKGROUND=cadence_hook.BACKGROUND,
         COMMAND=claude_code_protocol.COMMAND,
@@ -51,13 +50,13 @@ def gating(hook: Any, temp_root: str | None, workspace: str, errors: list[BaseEx
 def test_must_read_the_scan_through_the_cache_under_the_temp_root_handed_in() -> None:
     hook, root = cadence([], {}), folder(word())
     gating(hook, root, folder(word()))
-    assert hook.collected == [os.path.join(root, hook.SCAN_CACHE_DIRECTORY)]
+    assert hook.collected == [os.path.join(root, claude_temp.GATE_CADENCE_CACHE)]
 
 
 def test_must_read_the_scan_under_the_cadence_hooks_root_with_none_handed_in() -> None:
     hook = cadence([], {})
     gating(hook, None, folder(word()))
-    assert hook.collected == [os.path.join(hook.state_root, hook.SCAN_CACHE_DIRECTORY)]
+    assert hook.collected == [os.path.join(hook.state_root, claude_temp.GATE_CADENCE_CACHE)]
 
 
 def test_must_name_the_repo_a_background_gate_checks_in_the_workspace_handed_in() -> None:

@@ -505,10 +505,13 @@ def test_control_a_withdrawal_with_no_reason_is_no_row() -> None:
     assert gate.withdrawn_rows(bench.transcript, bench.page()) == []
 
 
-def test_must_read_withdrawals_from_the_candidate_records() -> None:
+def test_must_fold_withdrawals_through_their_own_reader() -> None:
     bench = Bench()
     gate.withdrawn_rows(bench.transcript, bench.page())
-    assert bench.folded == [(bench.transcript, gate.ARTIFACT_NEEDLES)]
+    assert (bench.folded, bench.fold_steps) == (
+        [(gate.WITHDRAWN_ROWS_KIND, gate.ARTIFACT_NEEDLES)],
+        [(gate.WITHDRAWN_ROWS_KIND, gate.fresh_withdrawn_state, gate.withdrawn_step)],
+    )
 
 
 def test_control_no_transcript_reads_no_withdrawals() -> None:

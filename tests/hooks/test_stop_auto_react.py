@@ -55,9 +55,11 @@ class Folds:
     def __init__(self, bare: bool) -> None:
         self.bare = bare
         self.asked: list[tuple[Any, ...]] = []
+        self.restarts: list[Any] = []
 
-    def fold(self, path: str, kind: str, needles: Any, fresh: Any, step: Any, digest: Any) -> dict[str, bool]:
+    def fold(self, path: str, kind: str, needles: Any, fresh: Any, step: Any, *, restart: Any) -> dict[str, bool]:
         self.asked.append((path, kind, step))
+        self.restarts.append(restart)
         return {gate.BARE: self.bare}
 
 
@@ -66,6 +68,30 @@ def test_must_read_the_bare_state_the_transcript_fold_returns() -> None:
     files.write_text(path, generated.text())
     assert gate.bare_auto_react_turn(path, files=files, fold=folds.fold)
     assert folds.asked == [(path, gate.AUTO_REACT_KIND, gate.fold_auto_react)]
+
+
+def test_must_restart_a_fresh_fold_at_the_newest_turn_start() -> None:
+    files, path, folds = FakeFiles(), folder(word()), Folds(True)
+    files.write_text(path, generated.text())
+    gate.bare_auto_react_turn(path, files=files, fold=folds.fold)
+    (restart,) = folds.restarts
+    assert (restart.groups, restart.starts) == (gate.TURN_START_GROUPS, gate.starts_a_turn_line)
+
+
+def line_of(record: Record) -> bytes:
+    return json.dumps(record).encode()
+
+
+def test_must_read_a_notice_line_as_a_turn_start() -> None:
+    assert gate.starts_a_turn_line(line_of(auto_react_notice()))
+
+
+def test_control_an_assistant_line_starts_no_turn() -> None:
+    assert not gate.starts_a_turn_line(line_of(assistant(phrase())))
+
+
+def test_control_a_line_that_is_no_json_starts_no_turn() -> None:
+    assert not gate.starts_a_turn_line(phrase().encode())
 
 
 def test_control_a_missing_transcript_is_never_folded() -> None:

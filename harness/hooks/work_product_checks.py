@@ -27,9 +27,8 @@ NEWEST_SOURCE = -1
 
 type Record = dict[str, Any]
 type LineStep = Callable[[Any, bytes, int], Any]
-type Readers = tuple[Callable[..., Any], ...]
 type Groups = Sequence[Sequence[bytes]]
-type LineFold = Callable[[str, str, Groups, Callable[[], Any], LineStep, Readers], Any]
+type LineFold = Callable[[str, str, Groups, Callable[[], Any], LineStep], Any]
 
 TEXTS = "texts"
 CORPUS_KIND = "operator corpus"
@@ -188,13 +187,12 @@ class Checks:
 def process_checks(adapters: Adapters) -> Checks:
     from harness.hooks import transcript_fold, transcript_index
 
-    def fold(path: str, kind: str, groups: Groups, initial: Callable[[], Any], step: LineStep, readers: Readers) -> Any:
+    def fold(path: str, kind: str, groups: Groups, initial: Callable[[], Any], step: LineStep) -> Any:
         return transcript_fold.fold_lines(
             path,
             kind,
             initial,
             step,
-            transcript_fold.reader_digest(*readers),
             folds=adapters,
             groups=transcript_index.as_groups(tuple(tuple(group) for group in groups)),
         )
@@ -222,8 +220,7 @@ def operator_corpus(transcript_path: str | None, *, checks: Checks | Adapters) -
     checks = built(checks, process_checks)
     if not transcript_path or not checks.files.is_file(transcript_path):
         return []
-    readers = (operator_corpus, corpus_step, corpus_text, operator_text, normalised_words)
-    state = checks.fold(transcript_path, CORPUS_KIND, CORPUS_NEEDLES, empty_corpus, corpus_step, readers)
+    state = checks.fold(transcript_path, CORPUS_KIND, CORPUS_NEEDLES, empty_corpus, corpus_step)
     return list(state[TEXTS])
 
 

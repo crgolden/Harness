@@ -1,18 +1,18 @@
 import dataclasses
+import functools
 import json
 import os
-from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
-from typing import Any
 
 import pytest
 
 from harness.hooks import gate_cadence_check as gate
-from harness.hooks import transcript_fold, transcript_scan
+from harness.hooks import transcript_scan
 from harness.shared import claude_code_protocol, git_args, text_lines
+from harness.shared.adapter_set import Adapters
 from harness.testing import generated
 from tests import picks
-from tests.fakes import FakeFiles
+from tests.fakes import FakeFiles, fake_adapters
 from tests.hooks.cadence_bench import Bench, python_script
 from tests.words import folder, line, quoted, word
 
@@ -80,50 +80,30 @@ def test_control_an_edit_whose_result_is_an_error_is_not_listed() -> None:
     assert gate.session_file_edits(transcript, cadence=bench.cadence) == []
 
 
-def stored_edits(bench: Bench, transcript: str, files: FakeFiles, folds: transcript_fold.Folds, root: str) -> list[str]:
-    files.write_text(
+def stored_edits(bench: Bench, transcript: str, adapters: Adapters) -> list[str]:
+    adapters.files.write_text(
         transcript, "".join(json.dumps(record) + text_lines.LINE_END for record in bench.lines[transcript])
     )
-
-    def fold(
-        path: str,
-        kind: str,
-        needles: Sequence[Any],
-        initial: Callable[[], dict[str, Any]],
-        step: gate.FoldStep,
-        readers: Sequence[Callable[..., Any]],
-    ) -> dict[str, Any]:
-        digest = transcript_fold.reader_digest(*readers)
-        folded: dict[str, Any] = transcript_fold.fold(
-            path, kind, tuple(needles), initial, step, digest, root, folds=folds
-        )
-        return folded
-
-    return gate.session_file_edits(transcript, cadence=dataclasses.replace(bench.cadence, fold=fold))
+    live = dataclasses.replace(bench.cadence, fold=functools.partial(gate.live_fold, adapters=adapters))
+    return gate.session_file_edits(transcript, cadence=live)
 
 
 def test_must_drop_an_edit_whose_failed_result_lands_after_a_saved_fold() -> None:
-    bench, path, files, root = Bench(), target(), FakeFiles(), folder(word())
+    bench, path, adapters = Bench(), target(), fake_adapters(FakeFiles())
     transcript = bench.transcript()
     call = bench.wrote(transcript, path, word())
-    assert stored_edits(bench, transcript, files, transcript_fold.Folds(files=files, memo={}, root=root), root) == [
-        path
-    ]
+    assert stored_edits(bench, transcript, adapters) == [path]
     bench.refused(transcript, call, word())
-    assert stored_edits(bench, transcript, files, transcript_fold.Folds(files=files, memo={}, root=root), root) == []
+    assert stored_edits(bench, transcript, adapters) == []
 
 
 def test_control_an_edit_whose_result_succeeds_after_a_saved_fold_stays_listed() -> None:
-    bench, path, files, root = Bench(), target(), FakeFiles(), folder(word())
+    bench, path, adapters = Bench(), target(), fake_adapters(FakeFiles())
     transcript = bench.transcript()
     call = bench.wrote(transcript, path, word())
-    assert stored_edits(bench, transcript, files, transcript_fold.Folds(files=files, memo={}, root=root), root) == [
-        path
-    ]
+    assert stored_edits(bench, transcript, adapters) == [path]
     answer(bench, transcript, call, word())
-    assert stored_edits(bench, transcript, files, transcript_fold.Folds(files=files, memo={}, root=root), root) == [
-        path
-    ]
+    assert stored_edits(bench, transcript, adapters) == [path]
 
 
 def test_control_an_edit_the_operator_rejected_is_not_listed() -> None:

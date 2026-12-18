@@ -7,7 +7,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any, NoReturn, Protocol
 
-from harness.ports import ErrorRecorder, RealPaths
+from harness.hooks import transcript_index
+from harness.ports import ErrorRecorder, OpenedFiles, RealPaths
 from harness.shared import allowed_paths, claude_code_protocol, claude_temp, json_fields, text_lines
 
 ONE_TRANSCRIPT = 1
@@ -72,14 +73,12 @@ NOTHING_CHECKED = "  NOTHING CHECKED -- every blocked decision was skipped; is -
 ALL_CLEAR = "  nothing to report -- every block still blocks, on the bytes the gate actually read."
 
 
-class MisfireFiles(RealPaths, Protocol):
+class MisfireFiles(RealPaths, OpenedFiles, Protocol):
     def exists(self, path: str) -> bool: ...
 
     def stream_lines(self, path: str, errors: str = text_lines.STRICT) -> Iterator[str]: ...
 
     def size(self, path: str) -> int: ...
-
-    def read_byte_range(self, path: str, begin: int, end: int) -> bytes: ...
 
     def write_bytes(self, path: str, data: bytes) -> None: ...
 
@@ -144,7 +143,7 @@ def newest_assistant_text_before(
 ) -> dict[str, Any] | None:
     best = None
     pos = text_lines.FILE_START
-    for raw in byte_lines(files.read_byte_range(path, text_lines.FILE_START, limit)):
+    for raw in byte_lines(transcript_index.byte_range(path, text_lines.FILE_START, limit, files)):
         pos += len(raw)
         if pos > limit:
             break
@@ -201,7 +200,7 @@ class Replay:
 def replay(run: Replay, name: str, path: str, size: int) -> tuple[str, str | None]:
     begin = max(text_lines.FILE_START, size - TAIL)
     cut = os.path.join(run.work, os.path.basename(name))
-    run.files.write_bytes(cut, run.files.read_byte_range(path, begin, size))
+    run.files.write_bytes(cut, transcript_index.byte_range(path, begin, size, run.files))
     state = os.path.join(run.work, STATE_FOLDER)
     if run.files.exists(state):
         run.files.remove_tree(state)

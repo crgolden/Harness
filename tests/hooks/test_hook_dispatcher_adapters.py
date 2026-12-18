@@ -51,14 +51,18 @@ def test_control_a_main_session_call_hands_the_peer_gate_no_agent() -> None:
     )
 
 
-def test_must_hand_the_shell_gate_the_command_session_and_profile() -> None:
+def test_must_hand_the_shell_gate_the_command_session_profile_and_permission_mode() -> None:
     gate = mock.Mock()
     gate.evaluate.return_value = (generated.lowercase_token(), generated.text(), generated.number())
-    command, profile = generated.text(), generated.lowercase_token()
-    payload = call_payload(protocol.POWERSHELL, tool_input={protocol.COMMAND: command})
+    command, profile, mode = generated.text(), generated.lowercase_token(), generated.lowercase_token()
+    payload = {
+        **call_payload(protocol.POWERSHELL, tool_input={protocol.COMMAND: command}),
+        protocol.PERMISSION_MODE: mode,
+    }
     call = call_of(payload, {env_names.USERPROFILE: profile})
     dispatcher.shell_gate(gate, call)
-    gate.evaluate.assert_called_once_with(command, payload[protocol.SESSION_ID], profile, shell=call.adapters)
+    session = payload[protocol.SESSION_ID]
+    gate.evaluate.assert_called_once_with(command, session, profile, shell=call.adapters, mode=mode)
 
 
 def test_must_keep_the_shell_gates_decision_and_reason_without_its_exit_code() -> None:
@@ -74,7 +78,7 @@ def test_control_a_command_that_is_no_text_and_no_profile_reach_the_shell_gate_a
     payload = call_payload(protocol.POWERSHELL, tool_input={protocol.COMMAND: generated.number()})
     call = call_of(payload)
     dispatcher.shell_gate(gate, call)
-    gate.evaluate.assert_called_once_with(None, payload[protocol.SESSION_ID], None, shell=call.adapters)
+    gate.evaluate.assert_called_once_with(None, payload[protocol.SESSION_ID], None, shell=call.adapters, mode=None)
 
 
 def test_must_hand_the_cadence_gate_the_command_transcript_use_id_tool_and_input() -> None:

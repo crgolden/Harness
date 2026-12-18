@@ -94,6 +94,31 @@ def respond(text: str | None, prompts: Prompts, confine: Callable[[object], str 
     return json.dumps({protocol.HOOK_SPECIFIC_OUTPUT: output})
 
 
+TIMINGS_HOOK = "prompt"
+RESPOND_SPAN = "respond"
+
+
+def timing_fields(text: str | None, output: str | None) -> list[tuple[str, object]]:
+    from harness.hooks import invoke_hook_dispatcher as dispatcher
+
+    session = read_payload(text).get(protocol.SESSION_ID)
+    shown = session[: dispatcher.SHORT_SESSION] if isinstance(session, str) and session else None
+    return [
+        (dispatcher.EVENT_FIELD, protocol.USER_PROMPT_SUBMIT),
+        (dispatcher.SESSION_FIELD, shown),
+        (protocol.DECISION, prompt_decision(output)),
+    ]
+
+
+def prompt_decision(output: str | None) -> str:
+    from harness.hooks import invoke_hook_dispatcher as dispatcher
+
+    if output is None:
+        return dispatcher.DEFER
+    decided = read_payload(output).get(protocol.DECISION)
+    return decided if isinstance(decided, str) and decided else protocol.HOOK_SPECIFIC_OUTPUT
+
+
 def confiner(adapters: Adapters) -> Callable[[object], str | None]:
     allowed = allowed_paths.roots_of(adapters)
     return lambda value: allowed_paths.payload_path_in(value, allowed, adapters.files)

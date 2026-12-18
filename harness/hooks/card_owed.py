@@ -23,7 +23,6 @@ WAITERS_FILE = "gate-waiters.json"
 TOLD_FILE = "verdicts.told"
 GATE_QUEUE_FILE = "gate-queue.json"
 MEMO_FOLDER = "card-owed"
-KEY_SEPARATOR = ":"
 MEMO_SECONDS = 60
 
 FINISHED_FIELDS = (
@@ -43,6 +42,7 @@ WAIT_AT = "at"
 QUEUE_SESSION = "sessionId"
 QUEUE_REPO = "repo"
 NEWEST_REPO = "repo"
+CHECKOUT = "checkout"
 MEMO_AT = "at"
 MEMO_RECORDS = "records"
 MEMO_FINGERPRINT = "fingerprint"
@@ -271,6 +271,7 @@ def verdict_owed(session_id: str, newest: Record | None, cards: Cards) -> list[m
             waiter=waiter,
             verdict=newest.get(gate_status.FIELD_VERDICT),
             at=newest.get(gate_status.COMPLETEDAT),
+            checkout=newest.get(CHECKOUT),
         )
         for waiter in waiters_of(session_id, cards)
         if told.get(waiter) != newest.get(gate_status.COMPLETEDAT)
@@ -312,7 +313,7 @@ def newest_own_verdict(session_id: str, cards: Cards | Adapters) -> Record | Non
             and finish.get(gate_status.COMPLETEDAT)
             and (newest is None or str(finish[gate_status.COMPLETEDAT]) > str(newest.get(gate_status.COMPLETEDAT)))
         ):
-            newest = {**finish, NEWEST_REPO: repo}
+            newest = {**finish, NEWEST_REPO: repo, CHECKOUT: checkout}
     return newest
 
 
@@ -342,25 +343,46 @@ def queued_for(session_id: str, repo: str, cards: Cards) -> bool:
     )
 
 
-def red_owed(session_id: str, newest: Record | None, cards: Cards) -> list[messages.Text]:
+def card_shows_running(session_id: str, checkout: str, cards: Cards) -> bool:
+    for _, entry in cards.held_messages(session_id):
+        held = entry.get(parking_lot_commits.CHECKOUT)
+        if (
+            entry.get(parking_lot_commits.GATESTATE) == gate_status.VERDICT_RUNNING
+            and isinstance(held, str)
+            and same_checkout(held, checkout)
+        ):
+            return True
+    return False
+
+
+def rerun_started(session_id: str, repo: str, checkout: str | None, watched: list[str], cards: Cards) -> bool:
+    if queued_for(session_id, repo, cards):
+        return True
+    if checkout is None:
+        return False
+    if card_shows_running(session_id, checkout, cards):
+        return True
+    starting = cards.starting(session_id, checkout)
+    watched.extend(starting or cards.launch_watch(session_id))
+    return bool(starting)
+
+
+def red_owed(session_id: str, newest: Record | None, watched: list[str], cards: Cards) -> list[messages.Text]:
     if newest is None or newest.get(gate_status.FIELD_VERDICT) not in RED_VERDICTS:
         return []
     repo = json_fields.text(newest, NEWEST_REPO)
     if repo is None or repo in cards.repos_with_open_items(session_id):
         return []
+    checkout = json_fields.text(newest, CHECKOUT)
+    at = newest.get(gate_status.COMPLETEDAT)
     if newest.get(gate_status.FIELD_VERDICT) == gate_status.VERDICT_DRIFTED:
-        return (
-            []
-            if queued_for(session_id, repo, cards)
-            else [messages.text(DRIFTED_LINE, repo=repo, at=newest.get(gate_status.COMPLETEDAT))]
-        )
-    if fixed_since(session_id, repo, newest.get(gate_status.COMPLETEDAT), cards):
+        if rerun_started(session_id, repo, checkout, watched, cards):
+            return []
+        return [messages.text(DRIFTED_LINE, repo=repo, at=at, checkout=checkout)]
+    if fixed_since(session_id, repo, at, cards):
         return []
-    return [
-        messages.text(
-            RED_LINE, repo=repo, verdict=newest.get(gate_status.FIELD_VERDICT), at=newest.get(gate_status.COMPLETEDAT)
-        )
-    ]
+    verdict = newest.get(gate_status.FIELD_VERDICT)
+    return [messages.text(RED_LINE, repo=repo, verdict=verdict, at=at, checkout=checkout)]
 
 
 def running_unshown(entry: Record, finish: Record | None, session_id: str, cards: Cards) -> bool:
@@ -473,23 +495,23 @@ class Held:
 def card_line(
     held: Held, session_id: str, editing: dict[str, list[str]], watched: list[str], cards: Cards
 ) -> messages.Text | None:
-    entry, key, repo = held.entry, held.key, held.repo
-    finish = record_finish(repo, held.checkout, held.card + SEEN_SUFFIX, cards)
-    refresh = messages.text(REFRESH, repo=repo, checkout=held.checkout, key=key)
-    if not cards.uncommitted(held.checkout):
-        return messages.text(LANDED_LINE, key=key, repo=repo)
+    entry, key, repo, checkout = held.entry, held.key, held.repo, held.checkout
+    finish = record_finish(repo, checkout, held.card + SEEN_SUFFIX, cards)
+    refresh = messages.text(REFRESH, repo=repo, checkout=checkout, key=key)
+    if not cards.uncommitted(checkout):
+        return messages.text(LANDED_LINE, key=key, repo=repo, checkout=checkout)
     if stale(entry, finish, session_id):
-        return messages.text(STALE_LINE, key=key, refresh=refresh)
+        return messages.text(STALE_LINE, key=key, refresh=refresh, checkout=checkout)
     if running_unshown(entry, finish, session_id, cards):
-        return messages.text(RUNNING_UNSHOWN_LINE, key=key, refresh=refresh)
+        return messages.text(RUNNING_UNSHOWN_LINE, key=key, refresh=refresh, checkout=checkout)
     if running_not_there(entry, finish, session_id, watched, cards):
-        return messages.text(NOT_THERE_LINE, key=key, refresh=refresh)
+        return messages.text(NOT_THERE_LINE, key=key, refresh=refresh, checkout=checkout)
     if edited_after_ready(entry, held.card, cards):
-        return messages.text(EDITED_LINE, key=key, repo=repo)
+        return messages.text(EDITED_LINE, key=key, repo=repo, checkout=checkout)
     if editing.get(repo) and entry.get(parking_lot_commits.READY) is True:
-        return messages.text(EDITING_LINE, key=key, repo=repo, refresh=refresh)
+        return messages.text(EDITING_LINE, key=key, repo=repo, refresh=refresh, checkout=checkout)
     if read_text(held.card + PUBLISHED_SUFFIX, cards.files) != entry.get(parking_lot_commits.WRITTEN_AT):
-        return messages.text(UNPUBLISHED_LINE, key=key, card=held.card)
+        return messages.text(UNPUBLISHED_LINE, key=key, card=held.card, checkout=checkout)
     return None
 
 
@@ -497,7 +519,7 @@ def owed_now(session_id: str, watched: list[str], cards: Cards) -> list[messages
     folder = cards.commits_dir(session_id)
     editing = cards.items_in_flight(session_id)
     newest = newest_own_verdict(session_id, cards)
-    found = verdict_owed(session_id, newest, cards) + red_owed(session_id, newest, cards)
+    found = verdict_owed(session_id, newest, cards) + red_owed(session_id, newest, watched, cards)
     for key, entry in cards.held_messages(session_id):
         checkout = entry.get(parking_lot_commits.CHECKOUT)
         card = os.path.join(folder, key)
@@ -513,12 +535,10 @@ def owed_now(session_id: str, watched: list[str], cards: Cards) -> list[messages
     return found
 
 
-def owed_checkouts(session_id: str, lines: Sequence[str], cards: Cards | Adapters) -> list[str] | None:
-    cards = built(cards, process_cards)
-    held = {key: entry.get(parking_lot_commits.CHECKOUT) for key, entry in cards.held_messages(session_id)}
+def owed_checkouts(lines: Sequence[messages.Text]) -> list[str] | None:
     checkouts: list[str] = []
     for line in lines:
-        checkout = held.get(plain_words.before(line, KEY_SEPARATOR))
+        checkout = line.values.get(CHECKOUT)
         if not isinstance(checkout, str) or not checkout:
             return None
         checkouts.append(checkout)
@@ -582,6 +602,7 @@ def live_starting(session_id: str, checkout: str, *, adapters: Adapters) -> list
     import time
 
     from harness.hooks import gate_cadence_check
+    from harness.shared import claude_temp
 
     transcript = declaration.session_transcript(session_id, adapters.environ, adapters.files)
     if not checkout or transcript is None:
@@ -591,7 +612,7 @@ def live_starting(session_id: str, checkout: str, *, adapters: Adapters) -> list
         cadence.session_files(transcript),
         cadence.classify,
         unfinished_only=True,
-        cache_root=os.path.join(cadence.hook_state_root(), cadence.SCAN_CACHE_DIRECTORY),
+        cache_root=os.path.join(cadence.hook_state_root(), claude_temp.GATE_CADENCE_CACHE),
     )
     started = started_on(gates, checkout, time.time(), cadence)
     return [*started, transcript] if started else []

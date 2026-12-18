@@ -3,11 +3,12 @@ import hashlib
 import json
 import os
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from harness.hooks import declaration_fields, session_name_check
+from harness import ports
+from harness.hooks import declaration_fields, session_name_check, transcript_index
 from harness.shared import claude_code_protocol, claude_temp, json_fields, messages, session_home, text_lines
 from harness.shared.adapter_set import Adapters, built
 
@@ -86,14 +87,8 @@ SLOT_HELD_REASON = messages.Message(
 type Holder = Callable[[], dict[str, Any] | None]
 
 
-class PeerFiles(Protocol):
+class PeerFiles(ports.OpenedFiles, Protocol):
     def is_file(self, path: str) -> bool: ...
-
-    def size(self, path: str) -> int: ...
-
-    def read_byte_range(self, path: str, begin: int, end: int) -> bytes: ...
-
-    def byte_lines_from(self, path: str, offset: int) -> Iterator[bytes]: ...
 
     def list_dir(self, path: str) -> list[str]: ...
 
@@ -243,22 +238,25 @@ def scan(transcript_path: str, peers: Peers) -> dict[str, Any]:
     files = peers.files
     cached_file = cache_path(transcript_path, peers.cache)
     state = cached_state(cached_file, files)
-    size = files.size(transcript_path)
-    head = hashlib.sha256(files.read_byte_range(transcript_path, text_lines.FILE_START, HEAD_BYTES)).hexdigest()
-    if state.get(HEAD) != head or state[OFFSET] > size:
-        state = fresh_state(head)
-    for raw in files.byte_lines_from(transcript_path, state[OFFSET]):
-        if not raw.endswith(LINE_END):
-            break
-        state[OFFSET] += len(raw)
-        if not any(marker in raw for marker in MARKERS):
-            continue
-        try:
-            record = json.loads(raw.decode(text_lines.UTF8, errors=text_lines.REPLACE))
-        except ValueError:
-            continue
-        if isinstance(record, dict):
-            apply(state, record)
+    with transcript_index.opened_file(transcript_path, files) as (handle, size, _):
+        head = hashlib.sha256(handle.read(HEAD_BYTES)).hexdigest()
+        if state.get(HEAD) != head or state[OFFSET] > size:
+            state = fresh_state(head)
+        handle.seek(state[OFFSET])
+        for raw in handle:
+            if not raw.endswith(LINE_END):
+                break
+            state[OFFSET] += len(raw)
+            if raw.startswith(claude_code_protocol.BOOKKEEPING_LINE_STARTS) or not any(
+                marker in raw for marker in MARKERS
+            ):
+                continue
+            try:
+                record = json.loads(raw.decode(text_lines.UTF8, errors=text_lines.REPLACE))
+            except ValueError:
+                continue
+            if isinstance(record, dict):
+                apply(state, record)
     try:
         files.make_dirs(peers.cache)
         files.write_text(cached_file, json.dumps(state))

@@ -1,3 +1,4 @@
+import json
 import os
 from typing import Any
 
@@ -6,7 +7,7 @@ from harness.shared import claude_code_protocol as protocol
 from harness.shared import messages, text_lines
 from harness.testing import generated
 from tests import picks
-from tests.fakes import FakeFiles
+from tests.fakes import FakeFiles, fake_adapters
 
 type Record = dict[str, Any]
 
@@ -322,3 +323,67 @@ def test_control_a_result_of_no_text_or_list_reads_as_none() -> None:
 
 def test_control_a_result_whose_parts_hold_no_text_reads_as_none() -> None:
     assert check.result_text([{check.PART_TEXT: generated.number()}, generated.lowercase_token()]) is None
+
+
+def live(bench: Bench) -> check.Reads:
+    bench.files.write_text(
+        bench.transcript_path,
+        text_lines.LINE_END.join(json.dumps(record) for record in bench.transcript) + text_lines.LINE_END,
+    )
+    return check.process_reads(fake_adapters(bench.files))
+
+
+def live_check(bench: Bench) -> tuple[str, messages.Text | None]:
+    doc_check = check.DocCheck(bench.workspace, live(bench), bench.template)
+    return check.evaluate(bench.source(), None, bench.transcript_path, check=doc_check)
+
+
+def test_must_fold_only_the_records_from_the_newest_compaction_on() -> None:
+    bench = Bench()
+    before = bench.read()
+    bench.compact()
+    after = bench.read()
+    seen: list[str] = []
+
+    def step(state: dict[str, Any], record: Record) -> dict[str, Any]:
+        seen.extend(str(block.get(protocol.BLOCK_ID)) for block in check.iter_tool_uses(record))
+        return state
+
+    needles = (os.path.basename(bench.guide).encode(), check.COMPACT_NEEDLE)
+    live(bench).fold(bench.transcript_path, check.FOLD_KIND, needles, check.no_reads, step)
+    assert (seen, before in seen) == ([after], False)
+
+
+def test_must_credit_a_read_after_the_newest_compaction_through_the_live_fold() -> None:
+    bench = Bench()
+    bench.read()
+    bench.compact()
+    bench.read()
+    assert live_check(bench) == (check.DEFER, None)
+
+
+def test_must_refuse_a_read_the_newest_compaction_dropped_through_the_live_fold() -> None:
+    bench = Bench()
+    bench.read()
+    bench.compact()
+    assert picks.first(live_check(bench)) == check.DENY
+
+
+def test_control_a_read_with_no_compaction_is_credited_through_the_live_fold() -> None:
+    bench = Bench()
+    bench.read()
+    assert live_check(bench) == (check.DEFER, None)
+
+
+def test_must_start_the_fold_at_a_compaction_record() -> None:
+    record = {protocol.TYPE: protocol.USER, protocol.IS_COMPACT_SUMMARY: True}
+    assert check.starts_after_compaction(json.dumps(record).encode()) is True
+
+
+def test_control_a_line_quoting_the_compaction_field_starts_nothing() -> None:
+    record = assistant([{protocol.TYPE: protocol.TEXT, protocol.TEXT: protocol.IS_COMPACT_SUMMARY}])
+    assert check.starts_after_compaction(json.dumps(record).encode()) is False
+
+
+def test_control_an_unparsable_line_starts_nothing() -> None:
+    assert check.starts_after_compaction(check.COMPACT_NEEDLE + generated.lowercase_token().encode()) is False

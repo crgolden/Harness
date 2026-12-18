@@ -1,12 +1,16 @@
 import dataclasses
+import functools
+import json
 import os
 
 import pytest
 
+from harness.hooks import declaration
 from harness.hooks import gate_cadence_check as gate
-from harness.shared import claude_code_protocol, text_lines, workspace_names
+from harness.shared import claude_code_protocol, json_fields, text_lines, workspace_names
 from harness.testing import generated
 from tests import picks, words
+from tests.fakes import FakeFiles, fake_adapters
 from tests.hooks.cadence_bench import (
     SINGLE_QUOTE,
     Bench,
@@ -50,9 +54,7 @@ def polled_twice(bench: Bench) -> str:
 
 
 def judged(bench: Bench, transcript: str, tool: str, tool_input: dict[str, str], outputs: list[str] | None) -> object:
-    return gate.in_turn_poll(
-        tool, tool_input, transcript, word(), bench.workspace, word(), outputs, cadence=bench.cadence
-    )
+    return gate.in_turn_poll(tool, tool_input, transcript, word(), bench.workspace, outputs, cadence=bench.cadence)
 
 
 def refusal(item: str) -> str:
@@ -83,6 +85,33 @@ def test_control_a_working_call_between_ends_the_streak() -> None:
     bench = Bench()
     transcript = polled_twice(bench)
     bench.wrote(transcript, folder(word(), word()), word())
+    assert judged(bench, transcript, claude_code_protocol.POWERSHELL, shell_input(measuring()), [output_file()]) is None
+
+
+def test_must_keep_the_streak_past_a_declaration_cli_call_between() -> None:
+    bench = Bench()
+    transcript = polled_twice(bench)
+    bench.shell(transcript, python_command(folder(word(), declaration.PROG), word()))
+    item = word()
+    bench.open_item(transcript, item)
+    reason = judged(bench, transcript, claude_code_protocol.POWERSHELL, shell_input(measuring()), [output_file()])
+    assert reason == refusal(item)
+
+
+@pytest.mark.parametrize("reading", [declaration.SHOW, declaration.OPEN])
+def test_control_a_declaration_read_between_ends_the_streak(reading: str) -> None:
+    bench = Bench()
+    transcript = polled_twice(bench)
+    bench.shell(transcript, python_command(folder(word(), declaration.PROG), reading))
+    bench.open_item(transcript, word())
+    assert judged(bench, transcript, claude_code_protocol.POWERSHELL, shell_input(measuring()), [output_file()]) is None
+
+
+def test_control_another_script_call_between_ends_the_streak() -> None:
+    bench = Bench()
+    transcript = polled_twice(bench)
+    bench.shell(transcript, python_command(folder(word(), word() + workspace_names.PYTHON_SUFFIX), word()))
+    bench.open_item(transcript, word())
     assert judged(bench, transcript, claude_code_protocol.POWERSHELL, shell_input(measuring()), [output_file()]) is None
 
 
@@ -140,7 +169,7 @@ def test_must_find_its_own_running_task_when_none_is_handed() -> None:
     item = word()
     bench.open_item(transcript, item)
     output = output_file()
-    bench.background(transcript, bench.launch(transcript, word()), output)
+    bench.running_task(transcript, output)
     assert judged(bench, transcript, claude_code_protocol.READ, read_input(output), None) == refusal(item)
 
 
@@ -293,21 +322,6 @@ def test_control_another_measuring_call_is_still_refused_when_monitoring_was_ask
     reason = judged(bench, transcript, claude_code_protocol.POWERSHELL, shell_input(measuring()), [output_file()])
     assert reason == gate.IN_TURN_POLL_REASON.format(count=gate.IN_TURN_POLL_LIMIT, work=gate.IN_TURN_POLL_NO_WORK)
     assert bench.spoken_asks == []
-
-
-def test_must_list_the_output_of_each_of_its_own_background_tasks_still_running() -> None:
-    bench = Bench()
-    transcript = bench.transcript()
-    output = output_file()
-    bench.background(transcript, bench.launch(transcript, word()), output)
-    assert gate.running_outputs(transcript, word(), cadence=bench.cadence) == [output]
-
-
-def test_control_a_finished_background_task_is_no_running_output() -> None:
-    bench = Bench()
-    transcript = bench.transcript()
-    bench.finish(transcript, bench.background(transcript, bench.launch(transcript, word())))
-    assert gate.running_outputs(transcript, word(), cadence=bench.cadence) == []
 
 
 def test_must_name_the_first_undone_item() -> None:
@@ -492,6 +506,10 @@ def attachment(kind: str) -> dict[str, object]:
     }
 
 
+def typed(text: str) -> dict[str, object]:
+    return user_record(text, origin=claude_code_protocol.HUMAN)
+
+
 def text_block() -> dict[str, str]:
     return {claude_code_protocol.TYPE: claude_code_protocol.TEXT, claude_code_protocol.TEXT: word()}
 
@@ -506,6 +524,10 @@ def test_must_read_a_queue_operation_as_input() -> None:
 
 def test_must_read_a_queued_command_attachment_as_input() -> None:
     assert gate.took_input(attachment(claude_code_protocol.QUEUED_COMMAND))
+
+
+def test_must_read_a_prompt_the_operator_typed_as_input() -> None:
+    assert gate.took_input(typed(word()))
 
 
 def test_control_a_harness_attachment_is_no_input() -> None:
@@ -536,6 +558,50 @@ def test_must_read_a_meta_record_another_origin_sent_as_input() -> None:
 
 def test_must_read_a_record_not_marked_meta_as_input_whatever_its_origin() -> None:
     assert gate.took_input(user_record([text_block()], origin=claude_code_protocol.AUTO_CONTINUATION))
+
+
+def test_must_start_the_activity_fold_at_a_line_the_operator_typed() -> None:
+    assert gate.starts_at_input(json.dumps(typed(word())).encode()) is True
+
+
+def test_control_a_line_quoting_the_human_origin_starts_nothing() -> None:
+    quoted = {
+        claude_code_protocol.TYPE: claude_code_protocol.ASSISTANT,
+        claude_code_protocol.TEXT: claude_code_protocol.HUMAN,
+    }
+    assert gate.starts_at_input(json.dumps(quoted).encode()) is False
+
+
+def test_control_an_unparsable_line_starts_no_activity_fold() -> None:
+    assert gate.starts_at_input(json.dumps(claude_code_protocol.HUMAN).encode() + word().encode()) is False
+
+
+def test_must_ask_for_the_activity_fold_to_restart_at_the_newest_input() -> None:
+    bench = Bench()
+    gate.recent_activity(bench.transcript(), cadence=bench.cadence)
+    restart = picks.first(bench.restarts)
+    assert (restart.groups, restart.starts) == (gate.INPUT_START_GROUPS, gate.starts_at_input)
+
+
+def test_must_fold_no_activity_from_before_the_newest_input_through_the_live_fold() -> None:
+    bench, files = Bench(), FakeFiles()
+    transcript = bench.transcript()
+    before, after = folder(word(), word()), folder(word(), word())
+    bench.called(transcript, claude_code_protocol.READ, read_input(before))
+    bench.lines[transcript].append(typed(word()))
+    bench.called(transcript, claude_code_protocol.READ, read_input(after))
+    files.write_text(
+        transcript,
+        "".join(
+            json.dumps(record, separators=json_fields.COMPACT_SEPARATORS) + text_lines.LINE_END
+            for record in bench.lines[transcript]
+        ),
+    )
+    live = dataclasses.replace(bench.cadence, fold=functools.partial(gate.live_fold, adapters=fake_adapters(files)))
+    activity = list(gate.recent_activity(transcript, cadence=live))
+    newest, oldest = activity
+    read = picks.first(gate.other_tool_uses(newest, None))[gate.BLOCK_INPUT].get(claude_code_protocol.FILE_PATH)
+    assert (read, oldest.get(claude_code_protocol.TYPE)) == (after, gate.QUEUE_OPERATION)
 
 
 def test_control_an_assistant_record_is_no_input() -> None:

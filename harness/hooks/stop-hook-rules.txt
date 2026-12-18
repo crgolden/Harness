@@ -138,7 +138,9 @@ line except the question:
   Cleanup counts too: once your worktree's work has landed (clean, every commit on origin), every hand-off and DONE:
   is refused while that worktree, anything else in %USERPROFILE%\source\worktrees\<session id> (a scratch file, the
   empty folder) or a branch named for your session with no worktree left remains: git worktree remove, git worktree
-  prune, git branch -d <session id>, then delete the folder. Scratch files belong in your scratchpad, never there.
+  prune, git branch -d <session id>, then delete the folder with a python script in your scratchpad that removes
+  only that folder (no allowed form runs Remove-Item, and the shell hook judges the script's body). Scratch files
+  belong in your scratchpad, never there.
   The master session (MASTER_SESSION) is exempt: it keeps its worktree folder and branch between changes, so it
   never removes them and no stop of its is refused for them.
   A `DONE:` owes more: it is refused while that worktree still holds work that has not landed (uncommitted, or a
@@ -147,7 +149,9 @@ line except the question:
 - **Every gate verdict owes its actions before any other work.** Green or red, a verdict reaches its commit card on
   the page (the operator reads the card, not the chat), every session waiting on yours is told it, and a red one gets
   an item for its failing steps, unless an item of that repo was marked done after it. An edit after a card reads ready
-  makes that card owed again. While any of these is owed, every tool but the ones that discharge it (the git
+  makes that card owed again. A gate you cancel before it releases the slot (TaskStop) owes every running session on
+  this machine one message needing no reply, queued or not, saying it was cancelled and the slot is free. While any of
+  these is owed, every tool but the ones that discharge it (the git
   catch-up, a revert and the stash rule's set-aside under your own ref included) and work naming only paths
   outside each owed card's checkout is refused (`harness/hooks/card_owed_check.py`), and so is every
   stop but the grant and `REFUSING:`. A wait on a peer's files counts only while that peer's gate holds the slot:
@@ -219,7 +223,8 @@ check here: the goal gate refuses every tool from then on, so no refusal's remed
 
 `/goal` is a Stop hook of its own and blocks every stop until its condition is met. An earned `NEEDED:`, question,
 `REFUSING:`, `QUEUED:` or `WAITING:` stop ends the turn anyway, because what is left waits on an answer, a peer or a
-run you started, or the stop declines the request; its reason says which. A
+run you started, or the stop declines the request; its reason says which. The operator's grant ends it too when the
+reply opens a `QUEUED:` or `WAITING:` line; a grant alone leaves the goal check to continue the turn. A
 `DONE:` the goal check refuses continues the turn, because the work is not finished, unless the operator retired the
 goal: a `DONE:` line quoting, in double quotes, their own words since the goal was pinned that call the goal finished
 (a chat message, or a page answer you read back) ends the turn too. After an earned stop there is nothing more to

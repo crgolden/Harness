@@ -81,6 +81,37 @@ def test_must_list_each_entry_with_its_stamp(directory: str) -> None:
     assert file_io.list_stamps(directory) == [(name, *(file_io.stamp(path) or ()))]
 
 
+def test_must_date_each_entry_telling_a_folder_from_a_file(directory: str) -> None:
+    folder, name = generated.lowercase_token(), generated.lowercase_token()
+    file_io.make_dirs(os.path.join(directory, folder))
+    file_io.write_text(os.path.join(directory, name), generated.text())
+    assert sorted(file_io.dated_entries(directory, generated.SMALLEST_NATURAL, generated.count())) == sorted(
+        [
+            (folder, True, file_io.modified(os.path.join(directory, folder))),
+            (name, False, file_io.modified(os.path.join(directory, name))),
+        ]
+    )
+
+
+def filled(directory: str) -> None:
+    for name in generated.distinct_letters(generated.SMALLEST_COUNT):
+        file_io.write_text(os.path.join(directory, name), generated.text())
+
+
+def test_must_date_no_more_entries_than_its_limit(directory: str) -> None:
+    filled(directory)
+    listed = file_io.dated_entries(directory, generated.SMALLEST_NATURAL, generated.SMALLEST_POSITIVE)
+    assert len(listed) == generated.SMALLEST_POSITIVE
+
+
+def test_must_date_only_the_entries_after_its_start(directory: str) -> None:
+    filled(directory)
+    limit = generated.count()
+    whole = file_io.dated_entries(directory, generated.SMALLEST_NATURAL, limit)
+    after = file_io.dated_entries(directory, generated.SMALLEST_POSITIVE, limit)
+    assert after == whole[generated.SMALLEST_POSITIVE :]
+
+
 def test_must_remove_a_tree_holding_a_read_only_file(directory: str) -> None:
     tree = os.path.join(directory, generated.lowercase_token())
     path = os.path.join(tree, generated.lowercase_token())

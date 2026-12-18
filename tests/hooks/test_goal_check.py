@@ -11,7 +11,7 @@ from harness.shared import claude_code_protocol as protocol
 from harness.shared import claude_temp, messages, safe_names, text_lines, workspace_names
 from harness.shared.safe_names import safe_name
 from harness.testing import generated
-from tests import picks
+from tests import picks, transcript_records
 from tests.fakes import FakeFiles, RefusingFolders
 
 type Record = dict[str, Any]
@@ -187,6 +187,16 @@ def context(text: object, at: object = None) -> Record:
         protocol.CONTENT: text,
     }
     return {protocol.TYPE: protocol.ATTACHMENT, protocol.TIMESTAMP: at, protocol.ATTACHMENT: attachment}
+
+
+def test_must_pass_over_a_line_opening_as_bookkeeping_that_holds_a_session_start() -> None:
+    planted = transcript_records.bookkeeping_opened_where_json_loads_keeps_the_last_type(context(generated.text()))
+    assert goal_check.scanned_record(planted, generated.text()) is None
+
+
+def test_control_the_same_session_start_opening_as_itself_is_read() -> None:
+    record = context(generated.text())
+    assert goal_check.scanned_record(transcript_records.compact_line(record), generated.text()) == record
 
 
 def preview(saved: str) -> str:

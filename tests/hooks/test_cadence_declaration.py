@@ -1,7 +1,7 @@
 import os
 from typing import Any
 
-from harness.hooks import declaration_fields, parking_lot_fields
+from harness.hooks import declaration_fields, operator_approval, parking_lot_fields, stop_tokens
 from harness.hooks import gate_cadence_check as gate
 from harness.shared import claude_temp, session_home, workspace_names
 from harness.testing import generated
@@ -61,7 +61,7 @@ def test_control_a_path_that_is_no_string_is_never_refused() -> None:
 
 def test_must_map_each_item_to_its_approval() -> None:
     bench = Bench()
-    repo, item, approval = generated.repo_name(), words(gate.UNTIL_MIN_WORDS), words(gate.OPERATOR_QUOTE_MIN_WORDS)
+    repo, item, approval = generated.repo_name(), words(gate.UNTIL_MIN_WORDS), words(operator_approval.MIN_QUOTED_WORDS)
     entries = [
         {declaration_fields.ITEM: item, declaration_fields.APPROVAL: approval},
         {declaration_fields.ITEM: words(gate.UNTIL_MIN_WORDS)},
@@ -157,7 +157,7 @@ def test_must_refuse_triples_of_entries_that_are_no_list() -> None:
 
 
 def test_must_read_each_dropped_item_stripped_with_its_approval() -> None:
-    item, approval = words(gate.UNTIL_MIN_WORDS), words(gate.OPERATOR_QUOTE_MIN_WORDS)
+    item, approval = words(gate.UNTIL_MIN_WORDS), words(operator_approval.MIN_QUOTED_WORDS)
     entries = [{declaration_fields.ITEM: item + gate.WORD_PAD, declaration_fields.APPROVAL: approval}]
     assert gate.dropped_pairs(entries) == [(item, approval)]
 
@@ -167,7 +167,7 @@ def test_must_refuse_a_dropped_item_with_no_approval() -> None:
 
 
 def test_must_refuse_a_dropped_entry_with_no_item() -> None:
-    assert gate.dropped_pairs([{declaration_fields.APPROVAL: words(gate.OPERATOR_QUOTE_MIN_WORDS)}]) is None
+    assert gate.dropped_pairs([{declaration_fields.APPROVAL: words(operator_approval.MIN_QUOTED_WORDS)}]) is None
 
 
 def test_must_refuse_a_dropped_entry_that_is_no_mapping() -> None:
@@ -250,28 +250,49 @@ def test_control_a_link_of_an_undeclared_item_holds_nothing() -> None:
 
 
 def test_must_approve_the_operator_s_words_quoted_verbatim() -> None:
-    approval = words(gate.OPERATOR_QUOTE_MIN_WORDS)
+    approval = words(operator_approval.MIN_QUOTED_WORDS)
     assert gate.operator_approved(approval, [line(word(), approval, word())])
 
 
+def test_must_refuse_the_operator_s_words_quoted_from_a_sentence_that_asks() -> None:
+    approval = words(operator_approval.MIN_QUOTED_WORDS)
+    assert not gate.operator_approved(approval, [line(word(), approval, word()) + stop_tokens.QUESTION_MARK])
+
+
 def test_must_refuse_a_quote_too_short() -> None:
-    approval = words(generated.positive_below(gate.OPERATOR_QUOTE_MIN_WORDS))
+    approval = words(generated.positive_below(operator_approval.MIN_QUOTED_WORDS))
     assert not gate.operator_approved(approval, [line(word(), approval, word())])
 
 
 def test_must_refuse_words_the_operator_never_wrote() -> None:
-    assert not gate.operator_approved(words(gate.OPERATOR_QUOTE_MIN_WORDS), [words(gate.UNTIL_MIN_WORDS)])
+    assert not gate.operator_approved(words(operator_approval.MIN_QUOTED_WORDS), [words(gate.UNTIL_MIN_WORDS)])
 
 
 def test_must_approve_a_short_answer_naming_and_approving_its_question() -> None:
-    approval = line(gate.APPROVE, question_id())
+    approval = line(operator_approval.APPROVE, question_id())
     assert gate.operator_approved(approval, [line(word(), approval, word())])
 
 
 def test_must_refuse_a_short_answer_the_operator_negated() -> None:
-    approval = line(gate.APPROVE, question_id())
-    assert not gate.operator_approved(approval, [line(gate.NOT, approval)])
+    approval = line(operator_approval.APPROVE, question_id())
+    assert not gate.operator_approved(approval, [line(operator_approval.NOT, approval)])
+
+
+def long_question_approval() -> str:
+    return line(operator_approval.APPROVE, question_id(), words(gate.BARE_APPROVAL_WORDS))
+
+
+def test_must_refuse_a_long_quote_approving_a_question_taken_from_a_sentence_that_asks() -> None:
+    approval = long_question_approval()
+    assert not gate.operator_approved(approval, [line(word(), approval, word()) + stop_tokens.QUESTION_MARK])
+
+
+def test_control_a_long_quote_approving_a_question_from_a_statement_is_approved() -> None:
+    approval = long_question_approval()
+    assert gate.operator_approved(approval, [line(word(), approval, word())])
 
 
 def test_must_refuse_a_short_answer_no_message_holds() -> None:
-    assert not gate.operator_approved(line(gate.APPROVE, question_id()), [line(gate.APPROVE, question_id())])
+    assert not gate.operator_approved(
+        line(operator_approval.APPROVE, question_id()), [line(operator_approval.APPROVE, question_id())]
+    )

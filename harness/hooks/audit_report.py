@@ -9,8 +9,16 @@ from harness.shared import claude_code_protocol as protocol
 
 type Record = dict[str, Any]
 type Needles = Sequence[bytes | tuple[bytes, ...]]
-type RecordReader = Callable[[str, Needles], list[Record]]
+type Step = Callable[[Record, Record], Record]
+type RecordFold = Callable[[str, str, Needles, Callable[[], Record], Step], Record]
 type ResultReader = Callable[[str, Collection[str]], list[Record]]
+
+REPORTS_KIND = "audit report publishes"
+SEEN = "seen"
+FIRST_PINS = "pins"
+PUBLISHES = "publishes"
+NONE_SEEN = 0
+NEXT_RECORD = 1
 
 AUDIT_STEMS = ("audit", "review", "measure", "assess")
 RE_AUDIT_GOAL = re.compile(r"\b(?:" + "|".join(AUDIT_STEMS) + r")\w*", re.IGNORECASE)
@@ -26,16 +34,17 @@ def audit_goal(goal: str | None) -> bool:
     return bool(goal and RE_AUDIT_GOAL.search(goal))
 
 
-def goal_pinned(record: Record, goal: str) -> bool:
+def pinned_condition(record: Record) -> str | None:
     attachment = record.get(protocol.ATTACHMENT)
     condition = json_fields.text(attachment, protocol.GOAL_CONDITION)
-    return (
-        record.get(protocol.TYPE) == protocol.ATTACHMENT
-        and isinstance(attachment, dict)
-        and attachment.get(protocol.TYPE) == protocol.GOAL_STATUS
-        and condition is not None
-        and condition.strip() == goal.strip()
-    )
+    if (
+        record.get(protocol.TYPE) != protocol.ATTACHMENT
+        or not isinstance(attachment, dict)
+        or attachment.get(protocol.TYPE) != protocol.GOAL_STATUS
+        or condition is None
+    ):
+        return None
+    return condition.strip()
 
 
 def report_publish(block: Record, parking_url: str | None) -> bool:
@@ -61,16 +70,36 @@ def blocks(record: Record) -> list[Record]:
     return [artifact_db_calls.translated_part(block) for block in content if isinstance(block, dict)]
 
 
-def publishes_after_pin(records: list[Record], goal: str, parking_url: str | None) -> list[str]:
-    pinned, publishes = False, []
-    for record in records:
-        if not pinned:
-            pinned = goal_pinned(record, goal)
-            continue
-        publishes += [
-            str(block.get(protocol.BLOCK_ID)) for block in blocks(record) if report_publish(block, parking_url)
-        ]
-    return publishes
+def artifact_url(block: Record) -> Any:
+    given = block.get(protocol.TOOL_INPUT_FIELD)
+    return given.get(protocol.ARTIFACT_URL) if isinstance(given, dict) else None
+
+
+def no_reports() -> Record:
+    return {SEEN: NONE_SEEN, FIRST_PINS: {}, PUBLISHES: []}
+
+
+def kept_reports(state: Record, record: Record) -> Record:
+    seen = state[SEEN] + NEXT_RECORD
+    condition = pinned_condition(record)
+    pins = state[FIRST_PINS]
+    if condition is not None and condition not in pins:
+        pins = {**pins, condition: seen}
+    found = [
+        [seen, str(block.get(protocol.BLOCK_ID)), artifact_url(block)]
+        for block in blocks(record)
+        if report_publish(block, None)
+    ]
+    return {SEEN: seen, FIRST_PINS: pins, PUBLISHES: [*state[PUBLISHES], *found]}
+
+
+def publishes_after_pin(state: Record, goal: str, parking_url: str | None) -> list[str]:
+    pin = state[FIRST_PINS].get(goal.strip())
+    if pin is None:
+        return []
+    return [
+        block_id for seen, block_id, url in state[PUBLISHES] if seen > pin and not (parking_url and url == parking_url)
+    ]
 
 
 def landed(results: list[Record], publishes: Collection[str]) -> bool:
@@ -84,7 +113,8 @@ def landed(results: list[Record], publishes: Collection[str]) -> bool:
 
 
 def published_report(
-    transcript_path: str, goal: str, parking_url: str | None, *, records: RecordReader, results: ResultReader
+    transcript_path: str, goal: str, parking_url: str | None, *, fold: RecordFold, results: ResultReader
 ) -> bool:
-    publishes = publishes_after_pin(records(transcript_path, CANDIDATE_NEEDLES), goal, parking_url)
+    folded = fold(transcript_path, REPORTS_KIND, CANDIDATE_NEEDLES, no_reports, kept_reports)
+    publishes = publishes_after_pin(folded, goal, parking_url)
     return bool(publishes) and landed(results(transcript_path, publishes), publishes)

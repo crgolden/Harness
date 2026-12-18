@@ -67,10 +67,9 @@ def test_must_allow_the_operators_grant_read_from_their_own_words() -> None:
     assert narrowed(allows.operator_granted_stop, Recorder).asked == [(v.facts[gate.LAST_USER_TEXT],)]
 
 
-def test_must_allow_input_the_operator_queued_under_its_own_signal_never_the_grant() -> None:
+def test_must_never_allow_a_stop_because_the_operator_queued_input() -> None:
     v, (allows, _) = spoken(), checks(operator_input_queued=True)
-    assert gate.allow_signal(v, allows) == gate.QUEUED_INPUT_SIGNAL
-    assert narrowed(allows.operator_input_queued, Recorder).asked == [(v.transcript_path,)]
+    assert (gate.allow_signal(v, allows), narrowed(allows.operator_input_queued, Recorder).asked) == (None, [])
 
 
 def test_must_report_the_grant_when_the_operator_both_granted_and_queued_input() -> None:
@@ -191,7 +190,7 @@ def test_control_nothing_holding_earns_no_signal() -> None:
     allows, log = checks()
     assert gate.allow_signal(spoken(), allows) is None
     asked = {getattr(allows, field.name) for field in dataclasses.fields(gate.Allows)}
-    assert set(log) == asked - {allows.bugged_problem}
+    assert set(log) == asked - {allows.bugged_problem, allows.operator_input_queued}
 
 
 def test_must_ask_the_decisions_checks_when_none_are_handed_in() -> None:

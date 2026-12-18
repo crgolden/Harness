@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from harness.shared import text_lines, verdict_ledger
+from harness.shared import exit_codes, text_lines, verdict_ledger
 from harness.testing import generated
 from tests import picks
 from tests.fakes import FakeFiles
@@ -193,6 +193,42 @@ def test_must_run_a_routed_status_to_its_lines() -> None:
     case = Case()
     request = verdict_ledger.Request(verdict_ledger.STATUS, case.folder)
     assert case.ledger.run(request) == picks.second(case.ledger.status(case.folder))
+
+
+def as_given(path: str) -> str:
+    return path
+
+
+def refuse_every_path(path: str) -> str:
+    raise ValueError(path)
+
+
+def test_must_answer_a_command_line_it_cannot_route_with_the_usage() -> None:
+    usage = generated.text()
+    found = verdict_ledger.answer([], Case().ledger, usage, as_given)
+    assert found == verdict_ledger.Answer(verdict_ledger.REFUSED_EXIT, [], usage)
+
+
+def test_must_answer_a_folder_outside_the_allowed_roots_with_its_refusal() -> None:
+    case = Case()
+    found = verdict_ledger.answer([verdict_ledger.CHECK, case.folder], case.ledger, None, refuse_every_path)
+    assert found == verdict_ledger.Answer(verdict_ledger.OUTSIDE_EXIT, [], case.folder + text_lines.LINE_END)
+
+
+def test_must_answer_a_refused_check_with_its_lines_and_its_reason() -> None:
+    case = Case()
+    with pytest.raises(verdict_ledger.Refused) as refusal:
+        case.ledger.check(case.folder)
+    found = verdict_ledger.answer([verdict_ledger.CHECK, case.folder], case.ledger, None, as_given)
+    reason = str(refusal.value) + text_lines.LINE_END
+    assert found == verdict_ledger.Answer(refusal.value.code, refusal.value.lines, reason)
+
+
+def test_control_a_complete_check_answers_its_lines_with_no_error() -> None:
+    case = Case()
+    case.judge_every_row()
+    found = verdict_ledger.answer([verdict_ledger.CHECK, case.folder], case.ledger, None, as_given)
+    assert found == verdict_ledger.Answer(exit_codes.SUCCEEDED, case.ledger.check(case.folder))
 
 
 def test_must_run_a_routed_bulk_appending_its_rows() -> None:

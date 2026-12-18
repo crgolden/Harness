@@ -1,16 +1,24 @@
+import copy
 import hashlib
 import json
 import os
 import re
-import types
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Protocol, overload
+from typing import Any, BinaryIO, Protocol, overload
 
 from harness import ports
 from harness.hooks import mid_turn, stop_tokens, transcript_index
-from harness.shared import atomic_write, claude_code_protocol, json_fields, path_parts, plain_words, text_lines
+from harness.shared import (
+    atomic_write,
+    claude_code_protocol,
+    code_digest,
+    json_fields,
+    path_parts,
+    plain_words,
+    text_lines,
+)
 from harness.shared.adapter_set import Adapters
 from harness.shared.safe_names import safe_name
 
@@ -18,18 +26,22 @@ TEXT_START = 0
 QUOTE_PAIR = 2
 UNPAIRED_QUOTE = 1
 GOAL_GROUP = 1
-DIGEST_CHARS = 16
 
 GOAL_JSON = ".goal.json"
 
 OFFSET = "offset"
-READER = "reader"
+CODE_KEY = "code"
+HEAD = "head"
 COMMAND = "command"
 TEXT_PIN = "text"
 SEEN_ASSISTANT = "seen_assistant"
 LINE_BREAK = b"\n"
 WORD_GAP = " "
 STOP_VERDICT_KIND = "goal stop verdict"
+GOAL_PIN_KIND = "goal pin"
+GOAL_SINCE_KIND = "goal set time"
+CURRENT_GOAL = "current"
+GOAL_SINCE = "since"
 
 RE_STOP_GATE = re.compile(
     r"\A\s*(?:"
@@ -47,25 +59,34 @@ RE_GOAL_RETIRED = re.compile(r"^[\s*_`\-]*(" + "|".join(RETIRING_WORDS) + r")[\s
 RE_NOT_ALNUM = re.compile(r"[^a-z0-9]+")
 PIN_MARK = stop_tokens.GOAL_TOKEN + stop_tokens.TOKEN_COLON
 LINE_NEEDLES = (PIN_MARK.encode(), claude_code_protocol.GOAL_STATUS.encode())
+LATCH_GROUPS = tuple((needle,) for needle in LINE_NEEDLES)
 ABSORBED_PINS = "absorbed"
 TRANSCRIPT_READ_ATTEMPTS = 2
+LATCH_CHUNK_BYTES = 8 * 1024 * 1024
+LATCH_HEAD_BYTES = 4096
+NOT_FOUND = -1
 ASSISTANT_NEEDLE = b'"type":"assistant"'
 GOAL_STATUS_NEEDLE = b'"goal_status"'
 
 type Record = dict[str, Any]
 type Step = Callable[[Record, Record], Record]
-type Candidates = Callable[[str | None, Sequence[bytes]], list[Record]]
 type Fold = Callable[[str, str, Sequence[bytes], Callable[[], Record], Step], Record]
+type Seeded = tuple[Iterable[bytes], int, Callable[[], None]]
 
 
-class PinFiles(ports.LatchFiles, ports.FileChecks, Protocol): ...
+class PinFiles(ports.LatchFiles, ports.OpenedFiles, ports.FileChecks, Protocol): ...
+
+
+def no_seed(_transcript_path: str) -> Seeded | None:
+    return None
 
 
 @dataclass(frozen=True)
 class Pins:
     files: PinFiles
-    candidates: Candidates
     fold: Fold
+    code_key: str
+    seeded: Callable[[str], Seeded | None] = no_seed
 
 
 def normalised_words(text: str) -> str:
@@ -216,34 +237,6 @@ def unpinned() -> Record:
     return {COMMAND: None, TEXT_PIN: None}
 
 
-def pin_reader_digest() -> str:
-    digest = hashlib.sha256()
-    for function in (
-        goal_pin,
-        goal_attachment,
-        goal_cleared,
-        goal_command,
-        absorb,
-        pin_text,
-        in_force,
-        operator_text,
-        queued_operator_text,
-        user_operator_text,
-        mid_turn.absorbed_text,
-        mid_turn.surfaced_texts,
-    ):
-        code_digest(digest, function.__code__)
-    for pattern in (stop_tokens.RE_GOAL_LINE, RE_GOAL_RETIRED, RE_QUOTE_MARK):
-        digest.update(pattern.pattern.encode(text_lines.UTF8))
-    digest.update(repr(LINE_NEEDLES).encode(text_lines.UTF8))
-    return digest.hexdigest()[:DIGEST_CHARS]
-
-
-def code_digest(digest: hashlib._Hash, code: types.CodeType) -> None:
-    for part in transcript_index.code_parts(code):
-        digest.update(part)
-
-
 def latch_path(state_root: str | None, session_id: str | None, transcript_path: str | None) -> str | None:
     if not state_root:
         return None
@@ -251,16 +244,12 @@ def latch_path(state_root: str | None, session_id: str | None, transcript_path: 
     return os.path.join(state_root, safe_name(session_id or stem) + GOAL_JSON)
 
 
-def read_latch(path: str, files: PinFiles) -> Record | None:
+def read_latch(path: str, files: PinFiles, code_key: str) -> Record | None:
     try:
         state = json.loads(files.read_text(path))
     except OSError, ValueError, TypeError:
         return None
-    if (
-        not isinstance(state, dict)
-        or state.get(READER) != pin_reader_digest()
-        or not isinstance(state.get(OFFSET), int)
-    ):
+    if not isinstance(state, dict) or state.get(CODE_KEY) != code_key or not isinstance(state.get(OFFSET), int):
         return None
     return state
 
@@ -291,20 +280,24 @@ def record_seconds(record: object) -> float | None:
         return None
 
 
+def unset() -> Record:
+    return {**unpinned(), CURRENT_GOAL: None, GOAL_SINCE: None}
+
+
+def timed_goal(state: Record, record: Record) -> Record:
+    absorb(state, record)
+    goal = in_force(state)
+    if goal != state[CURRENT_GOAL]:
+        state[CURRENT_GOAL] = goal
+        state[GOAL_SINCE] = record_seconds(record)
+    return state
+
+
 def goal_set_time(transcript_path: str | None, pins: Pins) -> float | None:
-    state = unpinned()
-    current, since = None, None
-    for record in goal_records(transcript_path, pins):
-        absorb(state, record)
-        goal = in_force(state)
-        if goal != current:
-            current = goal
-            since = record_seconds(record)
-    return since if current else None
-
-
-def goal_records(transcript_path: str | None, pins: Pins) -> list[Record]:
-    return pins.candidates(transcript_path, LINE_NEEDLES)
+    if not transcript_path:
+        return None
+    state = pins.fold(transcript_path, GOAL_SINCE_KIND, LINE_NEEDLES, unset, timed_goal)
+    return state[GOAL_SINCE] if state[CURRENT_GOAL] else None
 
 
 def active_goal_command(
@@ -314,44 +307,98 @@ def active_goal_command(
     return state.get(COMMAND) if state else None
 
 
-def read_from_latch(transcript_path: str, state: Record | None, files: PinFiles) -> tuple[Record, bytes]:
-    if state is None or state[OFFSET] > files.size(transcript_path):
-        state = {READER: pin_reader_digest(), OFFSET: text_lines.FILE_START, **unpinned()}
-    return state, files.read_bytes_from(transcript_path, state[OFFSET])
+def head_digest(data: bytes) -> str:
+    return hashlib.sha256(data[:LATCH_HEAD_BYTES]).hexdigest()
+
+
+def read_head(handle: BinaryIO, offset: int) -> str:
+    handle.seek(text_lines.FILE_START)
+    return head_digest(handle.read(min(offset, LATCH_HEAD_BYTES)))
+
+
+def fresh_latch(code_key: str) -> Record:
+    return {CODE_KEY: code_key, OFFSET: text_lines.FILE_START, HEAD: head_digest(b""), **unpinned()}
+
+
+def seed_latch(state: Record, transcript_path: str, handle: BinaryIO, seeded: Callable[[str], Seeded | None]) -> None:
+    found = seeded(transcript_path)
+    if found is None:
+        return
+    lines, limit, close = found
+    try:
+        if limit > transcript_index.size_now(handle):
+            return
+        for line in lines:
+            absorb_lines(state, line)
+        state[OFFSET] = limit
+    finally:
+        close()
+
+
+def read_from_latch(
+    transcript_path: str,
+    latched: Record | None,
+    files: PinFiles,
+    chunk_bytes: int,
+    code_key: str,
+    seeded: Callable[[str], Seeded | None] = no_seed,
+) -> Record:
+    state = copy.deepcopy(latched) if latched is not None else fresh_latch(code_key)
+    with transcript_index.opened_file(transcript_path, files) as (handle, size, _):
+        if state[OFFSET] > size or state.get(HEAD) != read_head(handle, state[OFFSET]):
+            state = fresh_latch(code_key)
+        if state[OFFSET] == text_lines.FILE_START:
+            seed_latch(state, transcript_path, handle, seeded)
+        handle.seek(state[OFFSET])
+        carry = b""
+        while chunk := handle.read(chunk_bytes):
+            data = carry + chunk
+            end = data.rfind(LINE_BREAK) + len(LINE_BREAK)
+            absorb_lines(state, data[:end])
+            state[OFFSET] += end
+            carry = data[end:]
+        state[HEAD] = read_head(handle, state[OFFSET])
+    return state
 
 
 def goal_state(
     transcript_path: str | None, state_root: str | None = None, session_id: str | None = None, *, pins: Pins
 ) -> Record | None:
     path = latch_path(state_root, session_id, transcript_path)
-    latched = read_latch(path, pins.files) if path else None
+    latched = read_latch(path, pins.files, pins.code_key) if path else None
     if not transcript_path or not pins.files.is_file(transcript_path):
         return latched
     if not path:
         return folded_goal(transcript_path, pins)
-    read = read_with_retries(transcript_path, latched, pins.files)
-    if read is None:
+    state = read_with_retries(transcript_path, latched, pins.files, pins.code_key, seeded=pins.seeded)
+    if state is None:
         return latched
-    state, data = read
-    end = data.rfind(LINE_BREAK) + len(LINE_BREAK)
-    if end:
-        absorb_lines(state, data[:end])
-        state[OFFSET] += end
+    if state != latched:
         write_latch(path, state, pins.files)
     return state
 
 
-def folded_goal(transcript_path: str, pins: Pins) -> Record:
-    state = unpinned()
-    for record in goal_records(transcript_path, pins):
-        absorb(state, record)
+def absorbed(state: Record, record: Record) -> Record:
+    absorb(state, record)
     return state
 
 
-def read_with_retries(transcript_path: str, latched: Record | None, files: PinFiles) -> tuple[Record, bytes] | None:
+def folded_goal(transcript_path: str, pins: Pins) -> Record:
+    return pins.fold(transcript_path, GOAL_PIN_KIND, LINE_NEEDLES, unpinned, absorbed)
+
+
+def read_with_retries(
+    transcript_path: str,
+    latched: Record | None,
+    files: PinFiles,
+    code_key: str,
+    chunk_bytes: int = LATCH_CHUNK_BYTES,
+    *,
+    seeded: Callable[[str], Seeded | None] = no_seed,
+) -> Record | None:
     for _ in range(TRANSCRIPT_READ_ATTEMPTS):
         try:
-            return read_from_latch(transcript_path, latched, files)
+            return read_from_latch(transcript_path, latched, files, chunk_bytes, code_key, seeded)
         except OSError:
             continue
     return None
@@ -396,10 +443,22 @@ def fold_stop_verdict(state: Record, record: Record) -> Record:
     return state
 
 
+def needle_lines(data: bytes) -> list[bytes]:
+    spans: set[tuple[int, int]] = set()
+    for needle in LINE_NEEDLES:
+        hit = data.find(needle)
+        while hit != NOT_FOUND:
+            start = data.rfind(LINE_BREAK, TEXT_START, hit) + len(LINE_BREAK)
+            end = data.find(LINE_BREAK, hit)
+            end = len(data) if end == NOT_FOUND else end
+            if not data.startswith(claude_code_protocol.BOOKKEEPING_LINE_STARTS, start):
+                spans.add((start, end))
+            hit = data.find(needle, end)
+    return [data[start:end] for start, end in sorted(spans)]
+
+
 def absorb_lines(state: Record, data: bytes) -> None:
-    for raw in data.split(LINE_BREAK):
-        if not any(needle in raw for needle in LINE_NEEDLES):
-            continue
+    for raw in needle_lines(data):
         try:
             absorb(state, json.loads(raw.decode(text_lines.UTF8, errors=text_lines.REPLACE)))
         except ValueError:
@@ -407,14 +466,21 @@ def absorb_lines(state: Record, data: bytes) -> None:
 
 
 def process_pins(adapters: Adapters) -> Pins:
-    from harness.hooks import transcript_fold, transcript_index
-
-    def candidates(path: str | None, needles: Sequence[bytes]) -> list[Record]:
-        return transcript_index.candidate_records(path, tuple(needles), indexes=adapters)
+    from harness.hooks import transcript_fold
 
     def fold(path: str, kind: str, needles: Sequence[bytes], initial: Callable[[], Record], step: Step) -> Record:
-        digest = transcript_fold.reader_digest(stop_verdict, fold_stop_verdict)
-        folded: Record = transcript_fold.fold(path, kind, tuple(needles), initial, step, digest, folds=adapters)
+        folded: Record = transcript_fold.fold(path, kind, tuple(needles), initial, step, folds=adapters)
         return folded
 
-    return Pins(files=adapters.files, candidates=candidates, fold=fold)
+    def seeded(path: str) -> Seeded | None:
+        found = transcript_index.indexed_entries(path, LATCH_GROUPS, indexes=adapters)
+        if found is None:
+            return None
+        return (line.rstrip(LINE_BREAK) for _, line in found.entries()), found.limit, found.close
+
+    return Pins(
+        files=adapters.files,
+        fold=fold,
+        code_key=code_digest.code_key((read_from_latch, absorb_lines, fresh_latch), adapters.module_digest),
+        seeded=seeded,
+    )

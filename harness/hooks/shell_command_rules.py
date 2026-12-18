@@ -91,6 +91,11 @@ POWERSHELL = "powershell"
 FILE_FLAG = "-File"
 PWSH_FILE = PWSH + " " + FILE_FLAG
 PYTHON = "python"
+MESSAGE_PROGRAMS = (PYTHON, PWSH_FILE)
+RE_MESSAGE_COMMAND = re.compile(r"`((?:" + "|".join(re.escape(program) for program in MESSAGE_PROGRAMS) + r") [^`]*)`")
+MESSAGE_COMMAND_GROUP = 1
+RE_TEMPLATE_SLOT = re.compile(r"\{[^{}]*\}")
+FILLED_SLOT = "slot"
 PYTHONW = "pythonw"
 PY_LAUNCHER = "py"
 NODE = "node"
@@ -146,7 +151,7 @@ STOP_GATE_STATE_REASON = messages.Message(
     "Blocked: this command names the Stop hook's state directory (claude-stopgate), which holds the block count, "
     "the delivered asks and the decision log the gate judges every stop from. No session's shell touches it, "
     "because text cannot tell a read from a write. Read its logs with the Read tool, or run "
-    "skills/hook-status/scripts/hook_status.py.",
+    "`python skills/hook-status/scripts/hook_status.py`.",
 )
 NAME_START = r"(?<![\w-])"
 NAME_END = r"(?![\w-])"
@@ -414,6 +419,21 @@ PREFIX_REASON = messages.Message(
 
 RE_SHELL_PREFIX_RULE = re.compile(r"\A(?P<command>[^()*:]+?)(?: \*|:\*)\Z")
 JUDGED_BY_OWN_RULE = frozenset({git_args.GIT})
+WILDCARD = "*"
+PREFIX_WILDCARD = " *"
+LEGACY_PREFIX_WILDCARD = ":*"
+ANY_TEXT = ".*"
+OPTIONAL_ARGUMENTS = r"(?:\s.*)?"
+WHOLE_FORM = r"\A{body}\Z"
+FORM_JOIN = ", "
+DENYING_MODES = (claude_code_protocol.DEFAULT_PERMISSION_MODE, claude_code_protocol.DONT_ASK_PERMISSION_MODE)
+UNALLOWED_REASON = messages.Message(
+    "shell_command_rules.UNALLOWED_REASON",
+    "Blocked: no permissions.allow rule in the user settings matches this command, so it would stop on the "
+    "operator's approval prompt. Write it as one bare command that one of these allowed forms matches: {forms}. "
+    'Logic that needs more than one command goes in a script file, run as python "<abs path>" or '
+    'pwsh -File "<abs path>".',
+)
 
 DENY = "deny"
 ALLOW = "allow"
@@ -450,6 +470,7 @@ class Shell:
     git: ports.GitCalls
     reviewed: Callable[[str], bool]
     prefixes: Callable[[], Sequence[str]]
+    allowed: Callable[[], Sequence[str]]
     audits: Callable[[], str]
     record: ErrorRecorder
     data_script: Callable[[str], bool]
@@ -461,6 +482,7 @@ class Shell:
             git=self.git,
             reviewed=self.reviewed,
             prefixes=self.prefixes,
+            allowed=self.allowed,
             audits=self.audits,
             record=self.record,
             data_script=self.data_script,
@@ -473,7 +495,7 @@ def process_shell(adapters: Adapters) -> Shell:
     from harness.shared import claude_temp, session_home
 
     def settings() -> object:
-        return user_settings.read_settings(user_settings.user_settings_path(adapters.environ), adapters.files)
+        return user_settings.merged_allow(user_settings.settings_paths(adapters.environ), adapters.files)
 
     return Shell(
         files=adapters.files,
@@ -482,6 +504,7 @@ def process_shell(adapters: Adapters) -> Shell:
             path, session_home.workspace_root(adapters.environ), files=adapters.files, run=adapters.run
         ),
         prefixes=lambda: allow_prefixes(settings()),
+        allowed=lambda: allowed_forms(settings()),
         audits=lambda: os.path.join(claude_temp.audits_root_of(adapters), SESSION_AUDIT_FOLDER),
         record=adapters.record,
         data_script=functools.partial(data_scripts.holds, adapters.environ, env_names.HARNESS_GIT_WRITE_DATA),
@@ -854,6 +877,29 @@ def allow_prefixes(settings: object) -> tuple[str, ...]:
     return tuple(prefixes)
 
 
+def allowed_forms(settings: object) -> tuple[str, ...]:
+    forms = user_settings.allow_rules(settings, claude_code_protocol.POWERSHELL)
+    return (WILDCARD, *forms) if user_settings.allows_whole_tool(settings, claude_code_protocol.POWERSHELL) else forms
+
+
+def form_pattern(form: str) -> re.Pattern[str]:
+    if form.endswith(LEGACY_PREFIX_WILDCARD):
+        form = form[: -len(LEGACY_PREFIX_WILDCARD)] + PREFIX_WILDCARD
+    if form.endswith(PREFIX_WILDCARD):
+        body = wildcard_body(form[: -len(PREFIX_WILDCARD)]) + OPTIONAL_ARGUMENTS
+    else:
+        body = wildcard_body(form)
+    return re.compile(WHOLE_FORM.format(body=body), re.DOTALL | re.IGNORECASE)
+
+
+def wildcard_body(head: str) -> str:
+    return ANY_TEXT.join(re.escape(part) for part in head.split(WILDCARD))
+
+
+def form_allows(command: str, forms: Sequence[str]) -> bool:
+    return any(form_pattern(form).match(command) for form in forms)
+
+
 def test_intent(text: str | None, pattern: re.Pattern[str]) -> bool:
     if not text:
         return False
@@ -862,8 +908,17 @@ def test_intent(text: str | None, pattern: re.Pattern[str]) -> bool:
     return bool(pattern.search(RE_TOKEN_PUNCTUATION.sub(" ", text)))
 
 
+def denies_unlisted(mode: str | None) -> bool:
+    return mode is None or mode in DENYING_MODES
+
+
 def evaluate(
-    cmd: str | None, session_id: str | None = None, profile: str | None = None, *, shell: Shell | Adapters
+    cmd: str | None,
+    session_id: str | None = None,
+    profile: str | None = None,
+    *,
+    shell: Shell | Adapters,
+    mode: str | None = None,
 ) -> tuple[str, messages.Text | None, int]:
     for pattern, reason in INTENT_RULES:
         if test_intent(cmd, pattern):
@@ -879,7 +934,7 @@ def evaluate(
     )
     if refusal:
         return DENY, refusal, DENIED
-    return allow_tail(cmd.strip(), shell.prefixes())
+    return allow_tail(cmd.strip(), shell.prefixes(), shell.allowed() if denies_unlisted(mode) else ())
 
 
 def owned_by(shell: Shell) -> OwnedStashes:
@@ -977,7 +1032,7 @@ def shape_refusal(cmd: str) -> messages.Text | None:
     return messages.text(INLINE_CODE_REASON) if runs_inline_code(t) else None
 
 
-def allow_tail(t: str, prefixes: Sequence[str]) -> tuple[str, messages.Text | None, int]:
+def allow_tail(t: str, prefixes: Sequence[str], allowed: Sequence[str] = ()) -> tuple[str, messages.Text | None, int]:
     words = RE_QUOTED_ARGUMENT.sub("", t)
     if RE_REDIRECT.search(words) or RE_PIP_INSTALL.search(words):
         return DEFER, None, PASSED
@@ -986,4 +1041,26 @@ def allow_tail(t: str, prefixes: Sequence[str]) -> tuple[str, messages.Text | No
     for prefix in prefixes:
         if t.lower().startswith(prefix.lower()):
             return ALLOW, messages.text(PREFIX_REASON, prefix=prefix.strip()), PASSED
-    return DEFER, None, PASSED
+    if not allowed or form_allows(t, allowed):
+        return DEFER, None, PASSED
+    return DENY, messages.text(UNALLOWED_REASON, forms=FORM_JOIN.join(allowed)), DENIED
+
+
+def message_commands(texts: Sequence[str]) -> list[str]:
+    return [
+        RE_TEMPLATE_SLOT.sub(FILLED_SLOT, found.group(MESSAGE_COMMAND_GROUP))
+        for text in texts
+        for found in RE_MESSAGE_COMMAND.finditer(text)
+    ]
+
+
+def message_command_allowed(command: str) -> bool:
+    if any(test_intent(command, pattern) for pattern, _ in INTENT_RULES) or shape_refusal(command):
+        return False
+    program = next(program for program in MESSAGE_PROGRAMS if command.startswith(program))
+    decision, _, _ = allow_tail(command, [program + " "])
+    return decision == ALLOW
+
+
+def refused_message_commands(texts: Sequence[str]) -> list[str]:
+    return [command for command in message_commands(texts) if not message_command_allowed(command)]

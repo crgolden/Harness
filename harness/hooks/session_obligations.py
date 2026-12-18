@@ -2,7 +2,7 @@ import functools
 import json
 import os
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -16,6 +16,8 @@ from harness.shared.plain_words import normalised_words
 
 WORD_SPACE = " "
 WITHDRAWN_KIND = "withdrawn ids"
+PUSHES_KIND = "pushed question ids"
+PUSHED = "pushed"
 WITHDRAWN = "withdrawn"
 LANDED = "landed"
 SETTLED_STATUSES = (parking_lot_fields.ANSWERED, parking_lot_fields.WITHDRAWN)
@@ -26,7 +28,6 @@ SHORT_ID_OPEN = r"(?<![a-z0-9])"
 SHORT_ID_CLOSE = r"(?![0-9])"
 
 type Record = dict[str, Any]
-type Records = Callable[[str | None, Sequence[bytes]], list[Record]]
 
 
 class ObligationFiles(Protocol):
@@ -38,7 +39,6 @@ class Obligations:
     files: ObligationFiles
     parking_dirs: Callable[[str], list[str]]
     parked: parked_questions.Parked
-    records: Records
     newest_start: Callable[[str | None], Record | None]
     payload_path: Callable[[str], str | None]
     record: ErrorRecorder
@@ -145,7 +145,6 @@ def session_withdrawn_ids(
         WITHDRAWN_KIND + parked_questions.KIND_SEPARATOR + str(page_url),
         unwithdrawn,
         step,
-        (session_withdrawn_ids, withdrawal_ids, page_artifact_call, content_parts),
     )
     return {doc_id for use_id, ids in state[WITHDRAWN].items() if use_id in state[LANDED] for doc_id in ids}
 
@@ -171,23 +170,36 @@ def withdrawal_ids(call: Record) -> set[str]:
     return found
 
 
+def pushed_messages(record: Record) -> Iterator[str]:
+    content = (record.get(protocol.MESSAGE) or {}).get(protocol.CONTENT)
+    for part in content if isinstance(content, list) else []:
+        if (
+            isinstance(part, dict)
+            and part.get(protocol.TYPE) == protocol.TOOL_USE
+            and part.get(protocol.TOOL_NAME_FIELD) == protocol.PUSH_NOTIFICATION
+            and (message := json_fields.text(part.get(protocol.TOOL_INPUT_FIELD), protocol.MESSAGE)) is not None
+        ):
+            yield message
+
+
+def no_pushes() -> Record:
+    return {PUSHED: []}
+
+
+def kept_pushes(state: Record, record: Record) -> Record:
+    found = list(pushed_messages(record))
+    return {PUSHED: [*state[PUSHED], *found]} if found else state
+
+
 def pushed_text(transcript_path: str | None, obligations: Obligations | Adapters) -> str | None:
     obligations = built(obligations, process_obligations)
-    messages: list[str] = []
+    if not transcript_path:
+        return None
     try:
-        records = obligations.records(transcript_path, PUSH_NEEDLES)
+        folded = obligations.parked.fold(transcript_path, PUSHES_KIND, PUSH_NEEDLES, no_pushes, kept_pushes)
     except OSError, TypeError:
-        records = []
-    for record in records:
-        content = (record.get(protocol.MESSAGE) or {}).get(protocol.CONTENT)
-        for part in content if isinstance(content, list) else []:
-            if (
-                isinstance(part, dict)
-                and part.get(protocol.TYPE) == protocol.TOOL_USE
-                and part.get(protocol.TOOL_NAME_FIELD) == protocol.PUSH_NOTIFICATION
-                and (message := json_fields.text(part.get(protocol.TOOL_INPUT_FIELD), protocol.MESSAGE)) is not None
-            ):
-                messages.append(message)
+        return None
+    messages = folded[PUSHED]
     return text_lines.LINE_END.join(messages).lower() if messages else None
 
 
@@ -224,11 +236,8 @@ def names_short_id(pushed: str | None, short: str) -> bool:
 
 
 def process_obligations(adapters: Adapters) -> Obligations:
-    from harness.hooks import goal_check, transcript_index
+    from harness.hooks import goal_check
     from harness.shared import allowed_paths, session_home
-
-    def records(path: str | None, needles: Sequence[bytes]) -> list[Record]:
-        return transcript_index.candidate_records(path, tuple(needles), indexes=adapters)
 
     def start_of(transcript_path: str | None) -> Record | None:
         goals = goal_check.process_goals(adapters)
@@ -241,7 +250,6 @@ def process_obligations(adapters: Adapters) -> Obligations:
         files=adapters.files,
         parking_dirs=functools.partial(session_home.parking_dirs, adapters=adapters),
         parked=parked_questions.process_parked(adapters),
-        records=records,
         newest_start=start_of,
         payload_path=functools.partial(allowed_paths.payload_path_of, adapters=adapters),
         record=adapters.record,

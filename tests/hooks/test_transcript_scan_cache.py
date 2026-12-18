@@ -1,16 +1,26 @@
+import dataclasses
 import json
 from typing import Any, cast
 
 import pytest
 
-from harness.hooks import checkpoints
+from harness.hooks import checkpoints, transcript_index
 from harness.hooks import transcript_scan as scan
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import text_lines
+from harness.shared import code_digest, json_fields, text_lines
 from harness.testing import generated
 from tests import picks
-from tests.fakes import FakeFiles, RecordedFiles, RefusingFolders, fake_adapters
+from tests.fakes import (
+    FakeFiles,
+    GrowingFiles,
+    ModuleDigests,
+    RecordedFiles,
+    RefusingFolders,
+    fake_adapters,
+)
 from tests.words import folder, word
+
+GROWS_AT_INDEX_OPEN = (False, True)
 
 
 class RefusedTexts(FakeFiles):
@@ -68,6 +78,68 @@ def saved_scan(path: str, root: str, given: scan.Scans) -> dict[str, Any]:
 def walked(path: str, given: scan.Scans) -> dict[str, Any]:
     found, _ = scan.read_scan(path, folder(word()), scans=given)
     return found
+
+
+def bookkeeping_copy(line: str) -> str:
+    record = {**json.loads(line), protocol.TYPE: protocol.DATA_FLOW_RECORDS}
+    return json.dumps(record, separators=json_fields.COMPACT_SEPARATORS)
+
+
+def scan_parity_transcript(files: FakeFiles) -> str:
+    path, call = transcript(), word()
+    shell = call_line(protocol.POWERSHELL, call, word())
+    files.write_text(path, ended(shell, json.dumps({word(): word()}), bookkeeping_copy(shell), result_line(call)))
+    return path
+
+
+def seeded(given: scan.Scans, files: FakeFiles) -> scan.Scans:
+    indexes = transcript_index.Indexes(files=files, memo={}, root=folder(word()))
+    return dataclasses.replace(given, indexes=indexes)
+
+
+def test_must_seed_a_new_scan_from_the_index_to_the_same_state_as_a_whole_read() -> None:
+    files = FakeFiles()
+    path, whole = scan_parity_transcript(files), scans(files, recorded())
+    assert walked(path, seeded(whole, files)) == walked(path, whole)
+
+
+def test_must_report_a_scan_seeded_to_the_transcript_end_as_advanced_so_it_is_saved() -> None:
+    files = FakeFiles()
+    path = scan_parity_transcript(files)
+    found, advanced = scan.read_scan(path, folder(word()), scans=seeded(scans(files, recorded()), files))
+    assert (found[scan.OFFSET], advanced) == (files.size(path), True)
+
+
+def test_must_seed_a_scan_from_an_index_that_read_past_the_size_the_scan_measured() -> None:
+    files = GrowingFiles(ended(result_line(word())), GROWS_AT_INDEX_OPEN)
+    path = scan_parity_transcript(files)
+    walked(path, seeded(scans(files, recorded()), files))
+    assert files.offsets == [files.size(path)]
+
+
+def test_control_a_scan_reads_the_whole_transcript_when_the_index_ran_past_its_end() -> None:
+    files = GrowingFiles(ended(result_line(word())), GROWS_AT_INDEX_OPEN, grows_store=False)
+    path = scan_parity_transcript(files)
+    walked(path, seeded(scans(files, recorded()), files))
+    assert files.offsets == [text_lines.FILE_START]
+
+
+def test_must_fold_the_index_source_into_the_scan_key() -> None:
+    digests = ModuleDigests()
+    code_digest.code_key((scan.read_scan,), digests.digest)
+    assert transcript_index.__name__ in digests.digests
+
+
+def test_must_skip_a_bookkeeping_copy_of_a_call_in_a_whole_read() -> None:
+    files, errors, path, call = FakeFiles(), recorded(), transcript(), word()
+    files.write_text(path, ended(bookkeeping_copy(call_line(protocol.POWERSHELL, call, word()))))
+    assert call not in json.dumps(walked(path, scans(files, errors)))
+
+
+def test_control_the_call_itself_is_read_in_a_whole_read() -> None:
+    files, errors, path, call = FakeFiles(), recorded(), transcript(), word()
+    files.write_text(path, ended(call_line(protocol.POWERSHELL, call, word())))
+    assert call in json.dumps(walked(path, scans(files, errors)))
 
 
 def test_must_demand_a_cache_root_of_every_read_scan_caller() -> None:
@@ -232,7 +304,9 @@ def test_must_build_the_live_scans_over_the_handed_adapters() -> None:
     files = FakeFiles()
     adapters = fake_adapters(files)
     built = scan.process_scans(adapters)
-    assert (built.files, built.producer, built.record) == (files, scan.own_digest(), adapters.record)
+    producer = code_digest.code_key(scan.PRODUCER_CODE, adapters.module_digest)
+    indexes = transcript_index.process_indexes(adapters)
+    assert (built.files, built.producer, built.record, built.indexes) == (files, producer, adapters.record, indexes)
 
 
 def test_control_the_result_of_a_tracked_shell_call_is_kept() -> None:

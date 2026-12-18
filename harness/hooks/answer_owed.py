@@ -157,12 +157,9 @@ def process_owed(adapters: Adapters) -> Owed:
     from harness.shared import claude_temp
 
     def fold(path: str, kind: str, initial: Callable[[], State], step: LineStep, groups: Groups) -> State:
-        digest = transcript_fold.reader_digest(*FOLD_CODE)
         restart = transcript_fold.Restart(RESTART_GROUPS, restarts)
         return dict(
-            transcript_fold.fold_lines(
-                path, kind, initial, step, digest, folds=adapters, groups=groups, restart=restart
-            )
+            transcript_fold.fold_lines(path, kind, initial, step, folds=adapters, groups=groups, restart=restart)
         )
 
     return Owed(
@@ -299,22 +296,6 @@ def fold_block(state: State, block: object) -> State:
 
 def ask_state(transcript_path: str, owed: Owed) -> State:
     return owed.fold(transcript_path, FOLD_KIND, initial, functools.partial(fold_ask, judge=owed.judge), GROUPS)
-
-
-FOLD_CODE = (
-    ask_state,
-    fold_ask,
-    asked_state,
-    fold_block,
-    shown_words,
-    signature_label,
-    operator_asks,
-    sentence_asks,
-    directs_work,
-    operator_words_of,
-    mid_turn_words,
-    restarts,
-)
 
 
 def stopped_path(state_root: str, safe_id: str) -> str:

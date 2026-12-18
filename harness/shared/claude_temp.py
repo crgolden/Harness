@@ -17,6 +17,7 @@ AUDITS = "audits"
 SCRATCH = "scratch"
 CLAUDE_STOPGATE = "claude-stopgate"
 TRANSCRIPT_INDEX = "transcript-index"
+GATE_CADENCE_CACHE = "gate-cadence-cache"
 SHELL_UNTOUCHED_FOLDERS = (CLAUDE_STOPGATE, TRANSCRIPT_INDEX)
 GATE_STATE_FOLDER = "gate-state"
 GATE_SLOT_RECORD = "gate-slot.json"

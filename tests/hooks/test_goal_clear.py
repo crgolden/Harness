@@ -1,5 +1,7 @@
+import functools
 import json
 import os
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -54,13 +56,13 @@ class Bench:
         self.asked: list[tuple[str | None, tuple[bytes, ...]]] = []
         self.moment = datetime.fromtimestamp(generated.number(), UTC)
 
-    def records(self, path: str | None, needles: Any) -> list[Record]:
+    def fold(self, path: str | None, _kind: str, needles: Any, initial: Callable[[], Record], step: Any) -> Record:
         self.asked.append((path, tuple(needles)))
-        return self.transcript
+        return functools.reduce(step, self.transcript, initial())
 
     def place(self) -> goal_clear.Sweep:
         return goal_clear.Sweep(
-            self.root, self.local_root, self.files, self.records, lambda: self.moment, generated.lowercase_token()
+            self.root, self.local_root, self.files, self.fold, lambda: self.moment, generated.lowercase_token()
         )
 
     def sweep(self) -> list[str]:

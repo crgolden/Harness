@@ -22,9 +22,7 @@ class ReplayFold:
         self.records = list(records)
         self.asked: list[tuple[str, str, Any]] = []
 
-    def __call__(
-        self, path: str, kind: str, needles: Any, initial: Callable[[], Any], step: Callable[..., Any], digest: str
-    ) -> Any:
+    def __call__(self, path: str, kind: str, needles: Any, initial: Callable[[], Any], step: Callable[..., Any]) -> Any:
         self.asked.append((path, kind, needles))
         state = initial()
         for record in self.records:
@@ -43,7 +41,6 @@ class ReplayLines:
         kind: str,
         initial: Callable[[], Any],
         step: Callable[..., Any],
-        digest: str,
         groups: Any = None,
     ) -> Any:
         self.asked.append((path, kind, groups))

@@ -1,3 +1,5 @@
+from collections.abc import Sequence
+
 import pytest
 
 from harness.hooks import shell_command_rules as rules
@@ -495,6 +497,101 @@ def test_control_a_word_that_only_starts_with_a_prefix_is_handed_back() -> None:
 
 def test_must_hand_back_a_command_when_the_settings_name_no_prefix() -> None:
     assert rules.allow_tail(line(word(), word()), ()) == handed_back()
+
+
+def unallowed(forms: Sequence[str]) -> tuple[str, str, int]:
+    return refused(rules.UNALLOWED_REASON.format(forms=rules.FORM_JOIN.join(forms)))
+
+
+def test_must_refuse_a_command_no_allowed_form_matches_and_name_the_forms() -> None:
+    forms = [line(word(), rules.WILDCARD), line(word(), word())]
+    assert Bench(allowed=forms).decide(line(word(), word())) == unallowed(forms)
+
+
+def test_must_hand_back_a_command_no_form_matches_in_a_mode_that_prompts_for_nothing() -> None:
+    forms = [line(word(), rules.WILDCARD)]
+    assert Bench(allowed=forms).decide(line(word(), word()), mode=word()) == handed_back()
+
+
+def test_control_a_command_no_form_matches_in_the_default_mode_is_refused() -> None:
+    forms = [line(word(), rules.WILDCARD)]
+    decided = Bench(allowed=forms).decide(line(word(), word()), mode=claude_code_protocol.DEFAULT_PERMISSION_MODE)
+    assert decided == unallowed(forms)
+
+
+def test_control_a_command_no_form_matches_in_the_mode_that_never_asks_is_refused() -> None:
+    forms = [line(word(), rules.WILDCARD)]
+    decided = Bench(allowed=forms).decide(line(word(), word()), mode=claude_code_protocol.DONT_ASK_PERMISSION_MODE)
+    assert decided == unallowed(forms)
+
+
+def test_control_an_empty_allow_list_hands_every_command_back() -> None:
+    settings: dict[str, dict[str, list[str]]] = {user_settings.PERMISSIONS: {user_settings.ALLOW: []}}
+    assert Bench(allowed=rules.allowed_forms(settings)).decide(line(word(), word())) == handed_back()
+
+
+def test_control_a_command_an_exact_form_names_is_handed_back() -> None:
+    exact = line(word(), word())
+    assert Bench(allowed=[exact]).decide(exact) == handed_back()
+
+
+def test_must_hand_back_a_command_an_exact_form_names_in_another_letter_case() -> None:
+    exact = line(word(), word())
+    assert Bench(allowed=[exact]).decide(exact.upper()) == handed_back()
+
+
+def test_must_hand_back_a_command_a_prefix_form_names_in_another_letter_case() -> None:
+    head = word()
+    assert Bench(allowed=[line(head, rules.WILDCARD)]).decide(line(head.upper(), word())) == handed_back()
+
+
+def test_control_a_command_a_prefix_form_judged_by_its_own_rule_matches_is_handed_back() -> None:
+    form = line(git_args.GIT, rules.WILDCARD)
+    assert Bench(allowed=[form]).decide(line(git_args.GIT, word(), word())) == handed_back()
+
+
+def test_must_match_a_legacy_prefix_form_against_its_bare_head() -> None:
+    head = word()
+    assert Bench(allowed=[head + rules.LEGACY_PREFIX_WILDCARD]).decide(head) == handed_back()
+
+
+def test_control_a_word_that_only_starts_with_a_prefix_form_is_refused() -> None:
+    head = word()
+    forms = [line(head, rules.WILDCARD)]
+    assert Bench(allowed=forms).decide(head + word()) == unallowed(forms)
+
+
+def test_must_match_a_wildcard_inside_a_form() -> None:
+    head, tail = word(), word()
+    form = line(head, rules.WILDCARD, tail)
+    assert Bench(allowed=[form]).decide(line(head, word(), word(), tail)) == handed_back()
+
+
+def test_control_a_bare_wildcard_form_hands_back_every_command() -> None:
+    assert Bench(allowed=[rules.WILDCARD]).decide(line(word(), word())) == handed_back()
+
+
+def test_control_a_redirect_no_form_matches_is_handed_back() -> None:
+    command = line(word(), word(), REDIRECT, quoted(folder(word())))
+    assert Bench(allowed=[line(word(), rules.WILDCARD)]).decide(command) == handed_back()
+
+
+def test_must_read_every_shell_form_from_permissions_allow() -> None:
+    prefix, exact = line(word(), rules.WILDCARD), line(word(), word())
+    allowed = [
+        f"{claude_code_protocol.POWERSHELL}({prefix})",
+        f"{claude_code_protocol.POWERSHELL}({exact})",
+        f"{generated.repo_name()}({word()} *)",
+    ]
+    settings = {user_settings.PERMISSIONS: {user_settings.ALLOW: allowed}}
+    assert rules.allowed_forms(settings) == (prefix, exact)
+
+
+def test_must_read_the_bare_shell_tool_as_a_wildcard_form() -> None:
+    exact = line(word(), word())
+    allowed = [claude_code_protocol.POWERSHELL, f"{claude_code_protocol.POWERSHELL}({exact})"]
+    settings = {user_settings.PERMISSIONS: {user_settings.ALLOW: allowed}}
+    assert rules.allowed_forms(settings) == (rules.WILDCARD, exact)
 
 
 def test_must_hand_back_no_command() -> None:

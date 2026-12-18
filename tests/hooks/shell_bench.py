@@ -49,11 +49,13 @@ class Bench:
         reviewed: Sequence[str] = (),
         prefixes: Sequence[str] = (),
         audits: str | None = None,
+        allowed: Sequence[str] = (),
     ) -> None:
         self.files = files if files is not None else FakeFiles()
         self.git = git if git is not None else FakeGit(unread_git)
         self.reviewed_paths = set(reviewed)
         self.prefixes = tuple(prefixes)
+        self.allowed = tuple(allowed)
         self.audits = audits if audits is not None else folder(word())
         self.asked: list[str] = []
         self.errors: list[BaseException] = []
@@ -88,6 +90,7 @@ class Bench:
             git=self.git,
             reviewed=self.judge,
             prefixes=self.read_prefixes,
+            allowed=lambda: self.allowed,
             audits=self.read_audits,
             record=self.errors.append,
             data_script=self.holds_data,
@@ -95,9 +98,9 @@ class Bench:
         )
 
     def decide(
-        self, cmd: str | None, session: str | None = None, profile: str | None = None
+        self, cmd: str | None, session: str | None = None, profile: str | None = None, *, mode: str | None = None
     ) -> tuple[str, str | None, int]:
-        return rules.evaluate(cmd, session, profile, shell=self.shell())
+        return rules.evaluate(cmd, session, profile, shell=self.shell(), mode=mode)
 
     def script(self, name: str, body: Sequence[str]) -> str:
         path = folder(word(), name)

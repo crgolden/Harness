@@ -21,6 +21,7 @@ class Fold:
         fresh: Callable[[], dict[str, bool]],
         step: Callable[[dict[str, bool], dict[str, Any]], dict[str, bool]],
         *_: Any,
+        **__: Any,
     ) -> dict[str, bool]:
         self.asked.append((kind, needles))
         state = fresh()

@@ -1,12 +1,13 @@
 import json
 import os
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
 from harness.hooks import (
     artifact_call_log,
     declaration_fields,
+    hook_timings,
     landing_words,
     parking_lot_fields,
     question_authority,
@@ -240,7 +241,12 @@ class Bench:
         self.logged: list[Record] = []
         self.complete = False
         self.folded: list[tuple[str, tuple[bytes, ...]]] = []
+        self.fold_steps: list[tuple[str, Callable[[], Any], gate.Step]] = []
         self.errors: list[BaseException] = []
+        self.timed: list[tuple[str, dict[str, float], list[tuple[str, object]]]] = []
+
+    def timings(self, hook: str, clock: hook_timings.Clock, fields: Iterable[tuple[str, object]]) -> None:
+        self.timed.append((hook, dict(clock.spans), list(fields)))
 
     def page(self) -> gate.Page:
         return gate.Page(
@@ -256,11 +262,11 @@ class Bench:
             holds_writes=lambda path: self.holds and path == self.transcript,
             fold=self.fold,
             line_fold=self.line_fold,
-            candidate_records=self.candidate_records,
             log_complete=lambda session: self.complete and session == self.session,
             logged_calls=lambda session: self.logged if session == self.session else [],
             session_of=lambda path: self.session if path == self.transcript else None,
             record=self.errors.append,
+            timings=self.timings,
         )
 
     def session_dir(self, session: str) -> str:
@@ -317,9 +323,9 @@ class Bench:
         needles: Sequence[bytes],
         initial: Callable[[], Any],
         step: gate.Step,
-        readers: gate.Readers,
     ) -> Any:
         self.folded.append((kind, tuple(needles)))
+        self.fold_steps.append((kind, initial, step))
         state = initial()
         for _, raw in self.lines(needles) if path == self.transcript else []:
             state = step(state, json.loads(raw))
@@ -332,17 +338,12 @@ class Bench:
         needles: Sequence[bytes],
         initial: Callable[[], Any],
         step: gate.LineStep,
-        readers: gate.Readers,
     ) -> Any:
         self.folded.append((kind, tuple(needles)))
         state = initial()
         for offset, raw in self.lines(needles) if path == self.transcript else []:
             state = step(state, raw.encode(), offset)
         return state
-
-    def candidate_records(self, path: str, needles: Sequence[bytes]) -> list[Record]:
-        self.folded.append((path, tuple(needles)))
-        return [json.loads(raw) for _, raw in self.lines(needles)] if path == self.transcript else []
 
     def log(self, name: str, tool_input: Record, body: str, is_error: bool = False) -> None:
         self.logged.append(

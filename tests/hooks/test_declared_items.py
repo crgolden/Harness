@@ -9,7 +9,7 @@ from harness.hooks import declared_verdicts as verdicts
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import claude_temp, text_lines, utc_marks
 from harness.testing import generated
-from tests import picks
+from tests import picks, transcript_records
 from tests.fakes import FakeFiles, narrowed
 
 type Record = dict[str, Any]
@@ -225,6 +225,24 @@ def test_must_name_a_message_by_its_uuid_and_time() -> None:
     bench, message = Bench(), generated.lowercase_token()
     stamp = bench.later()
     line = json.dumps(bench.message(message, stamp)).encode()
+    assert items.classified_messages([line], bench.audits()) == [(stamp, message)]
+
+
+def test_must_leave_out_a_line_opening_as_bookkeeping_that_holds_a_message() -> None:
+    bench = Bench()
+    record = bench.message(generated.lowercase_token(), bench.later())
+    assert (
+        items.classified_messages(
+            [transcript_records.bookkeeping_opened_where_json_loads_keeps_the_last_type(record)], bench.audits()
+        )
+        == []
+    )
+
+
+def test_control_the_same_message_opening_as_itself_is_named() -> None:
+    bench, message = Bench(), generated.lowercase_token()
+    stamp = bench.later()
+    line = transcript_records.compact_line(bench.message(message, stamp))
     assert items.classified_messages([line], bench.audits()) == [(stamp, message)]
 
 

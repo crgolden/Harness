@@ -72,16 +72,8 @@ def live_fold(
 ) -> State:
     from harness.hooks import transcript_fold
 
-    digest = transcript_fold.reader_digest(
-        text_since_last_call,
-        fold_text_block,
-        fresh_state,
-        answer_owed.shown_words,
-        answer_owed.signature_label,
-        makes_a_call,
-    )
     restart = transcript_fold.Restart(RESTART_GROUPS, makes_a_call, CALLS_BACK)
-    folded: State = transcript_fold.fold(path, kind, needles, initial, step, digest, folds=adapters, restart=restart)
+    folded: State = transcript_fold.fold(path, kind, needles, initial, step, folds=adapters, restart=restart)
     return folded
 
 

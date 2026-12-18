@@ -55,10 +55,6 @@ def entry_environment(state: str, root: str = harness_root.ROOT) -> dict[str, st
     return {**kept, **dict.fromkeys(REDIRECTED, state), **handed}
 
 
-def unboarded(environment: dict[str, str]) -> dict[str, str]:
-    return {key: value for key, value in environment.items() if key != env_names.HARNESS_BOARD_URL}
-
-
 def legacy_encoding(environment: dict[str, str]) -> dict[str, str]:
     return {**environment, env_names.PYTHONUTF8: env_names.UTF8_MODE_OFF}
 

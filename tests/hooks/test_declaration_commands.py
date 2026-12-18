@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import pytest
 
-from harness.hooks import declaration, declaration_fields, parking_lot_fields
+from harness.hooks import declaration, declaration_fields, operator_approval, parking_lot_fields
 from harness.shared import allowed_paths, claude_code_protocol, exit_codes, text_lines, workspace_names
 from harness.testing import generated
 from tests import picks
@@ -25,7 +25,7 @@ def removal(removal_word: str = picks.first(sorted(declaration.REMOVAL_WORDS))) 
     return removal_word
 
 
-def negation(negation_word: str = picks.first(sorted(declaration.NEGATION_WORDS))) -> str:
+def negation(negation_word: str = picks.first(sorted(operator_approval.NEGATION_WORDS))) -> str:
     return negation_word
 
 
@@ -161,23 +161,88 @@ def test_control_an_ask_whose_message_asks_for_it_is_added() -> None:
     assert place.item(ask_id)[declaration_fields.REPO] == declaration.ASK_REPO
 
 
-def test_control_an_add_to_a_repo_binds_the_operator_s_words_without_a_directive_check() -> None:
+def test_must_refuse_an_add_to_a_repo_whose_message_does_not_direct_it() -> None:
     place = bench().declared()
-    place.refusal = generated.text()
+    said, why = sentence(), generated.text()
+    place.says(said)
+    place.refusal = why
+    actual = place.run(
+        declaration_fields.ADD, generated.repo_name(), generated.text(), declaration.APPROVAL, quote_of(said)
+    )
+    assert actual == refusal(declaration.NOT_DIRECTED.format(quote_of(said), why))
+
+
+def test_control_an_add_to_a_repo_whose_message_directs_it_binds_the_operator_s_words() -> None:
+    place = bench().declared()
     added = approved(place)
     assert place.item(added.item_id)[declaration_fields.APPROVAL][declaration_fields.WORDS] == added.quote
 
 
-def test_control_a_drop_quotes_the_operator_without_a_directive_check() -> None:
+def test_must_refuse_a_drop_whose_message_does_not_direct_it() -> None:
+    place = bench().declared()
+    item_id = place.added(generated.repo_name(), generated.text())
+    said, why = sentence(), generated.text()
+    place.says(said)
+    place.refusal = why
+    actual = place.run(declaration_fields.DROP, item_id, declaration.APPROVAL, quote_of(said))
+    assert actual == refusal(declaration.NOT_DIRECTED.format(quote_of(said), why))
+
+
+def test_control_a_drop_whose_message_directs_it_drops_the_item() -> None:
     place = bench().declared()
     item_id = place.added(generated.repo_name(), generated.text())
     said = sentence()
     place.says(said)
-    place.refusal = generated.text()
     assert place.run(declaration_fields.DROP, item_id, declaration.APPROVAL, quote_of(said)) == (
         exit_codes.SUCCEEDED,
         declaration.COMMAND_LINE.format(declaration_fields.DROP, item_id),
     )
+
+
+def test_must_refuse_a_reword_whose_message_does_not_direct_it() -> None:
+    place = bench().declared()
+    item_id = place.added(generated.repo_name(), generated.text())
+    said, why = sentence(), generated.text()
+    place.says(said)
+    place.refusal = why
+    actual = place.run(declaration.REWORD, item_id, generated.text(), declaration.APPROVAL, quote_of(said))
+    assert actual == refusal(declaration.NOT_DIRECTED.format(quote_of(said), why))
+
+
+def test_control_a_reword_whose_message_directs_it_rewords_the_item() -> None:
+    place = bench().declared()
+    item_id = place.added(generated.repo_name(), generated.text())
+    said, text = sentence(), generated.text()
+    place.says(said)
+    place.ok(declaration.REWORD, item_id, text, declaration.APPROVAL, quote_of(said))
+    assert place.item(item_id)[declaration_fields.TEXT] == text
+
+
+def test_must_judge_a_drop_by_the_dropped_item_s_text_not_its_id() -> None:
+    place = bench().declared()
+    text = generated.text()
+    item_id = place.added(generated.repo_name(), text)
+    said = sentence()
+    place.says(said)
+    place.ok(declaration_fields.DROP, item_id, declaration.APPROVAL, quote_of(said))
+    assert set(place.judged) == {text}
+
+
+def test_control_an_add_is_judged_by_its_own_text() -> None:
+    place = bench().declared()
+    said, text = sentence(), generated.text()
+    place.says(said)
+    place.ok(declaration_fields.ADD, generated.repo_name(), text, declaration.APPROVAL, quote_of(said))
+    assert set(place.judged) == {text}
+
+
+def test_control_a_reword_is_judged_by_its_new_text() -> None:
+    place = bench().declared()
+    item_id = place.added(generated.repo_name(), generated.text())
+    said, text = sentence(), generated.text()
+    place.says(said)
+    place.ok(declaration.REWORD, item_id, text, declaration.APPROVAL, quote_of(said))
+    assert set(place.judged) == {text}
 
 
 def pinned(place: Bench, goal: str) -> None:
@@ -206,7 +271,7 @@ def test_must_refuse_a_drop_quoting_a_pinned_goal_that_restates_the_work() -> No
     )
 
 
-@pytest.mark.parametrize("negation_word", sorted(declaration.NEGATION_WORDS))
+@pytest.mark.parametrize("negation_word", sorted(operator_approval.NEGATION_WORDS))
 def test_must_refuse_a_drop_quoting_a_pinned_goal_s_negated_removal(negation_word: str) -> None:
     place = bench().declared()
     item_id = place.added(generated.repo_name(), generated.text())
@@ -260,7 +325,6 @@ def test_control_an_add_an_operator_message_holds_binds_to_the_message_over_the_
     said = sentence()
     pinned(place, said)
     message_id = place.says(said)
-    place.refusal = generated.text()
     item_id = place.added(generated.repo_name(), generated.text(), declaration.APPROVAL, quote_of(said))
     assert place.item(item_id)[declaration_fields.APPROVAL][declaration.MESSAGEID] == message_id
 

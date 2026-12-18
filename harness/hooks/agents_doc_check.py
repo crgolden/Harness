@@ -1,3 +1,4 @@
+import json
 import math
 import os
 import re
@@ -102,6 +103,18 @@ def is_compaction_boundary(record: Record) -> bool:
     return record.get(claude_code_protocol.IS_COMPACT_SUMMARY) is True
 
 
+COMPACT_NEEDLE = claude_code_protocol.IS_COMPACT_SUMMARY.encode(text_lines.UTF8)
+RESTART_GROUPS = ((COMPACT_NEEDLE,),)
+
+
+def starts_after_compaction(line: bytes) -> bool:
+    try:
+        record = json.loads(line.decode(text_lines.UTF8, errors=text_lines.REPLACE))
+    except ValueError:
+        return False
+    return isinstance(record, dict) and is_compaction_boundary(record)
+
+
 def content_blocks(record: Record) -> list[Any]:
     message = record.get(claude_code_protocol.MESSAGE)
     content = message.get(claude_code_protocol.CONTENT) if isinstance(message, dict) else None
@@ -169,10 +182,7 @@ def read_step(agents_doc: str) -> Step:
 
 
 def read_ranges(transcript_path: str, agents_doc: str, reads: Reads) -> list[Range]:
-    needles = (
-        os.path.basename(agents_doc).encode(text_lines.UTF8),
-        claude_code_protocol.IS_COMPACT_SUMMARY.encode(text_lines.UTF8),
-    )
+    needles = (os.path.basename(agents_doc).encode(text_lines.UTF8), COMPACT_NEEDLE)
     kind = FOLD_KIND + os.path.normcase(os.path.abspath(agents_doc))
     folded = reads.fold(transcript_path, kind, needles, no_reads, read_step(agents_doc))
     return [(int(start), None if end is None else int(end)) for start, end in folded[RANGES]]
@@ -256,12 +266,14 @@ def evaluate(
 def process_reads(adapters: Adapters) -> Reads:
     from harness.hooks import transcript_fold
 
-    digest = transcript_fold.reader_digest(read_ranges, read_step)
+    restart = transcript_fold.Restart(RESTART_GROUPS, starts_after_compaction)
 
     def fold(
         path: str, kind: str, needles: Sequence[bytes], initial: Callable[[], dict[str, Any]], step: Step
     ) -> dict[str, Any]:
-        result: dict[str, Any] = transcript_fold.fold(path, kind, needles, initial, step, digest, folds=adapters)
+        result: dict[str, Any] = transcript_fold.fold(
+            path, kind, needles, initial, step, folds=adapters, restart=restart
+        )
         return result
 
     return Reads(files=adapters.files, fold=fold, record_error=adapters.record)

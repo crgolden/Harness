@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from harness.hooks import declaration, declaration_fields, parking_lot_fields, shell_command_rules
+from harness.hooks import declaration, declaration_fields, operator_approval, parking_lot_fields, shell_command_rules
 from harness.hooks.stop_tokens import GOAL_TOKEN, TOKEN_COLON
 from harness.shared import claude_code_protocol, claude_temp, plain_words, text_lines, utc_marks
 from harness.testing import generated
@@ -14,11 +14,11 @@ def instant() -> datetime:
     return datetime.fromtimestamp(generated.number(), UTC)
 
 
-def approve_word(approve_word_member: str = picks.first(sorted(declaration.APPROVE_WORDS))) -> str:
+def approve_word(approve_word_member: str = picks.first(sorted(operator_approval.APPROVE_WORDS))) -> str:
     return approve_word_member
 
 
-def negation(negation_word: str = picks.first(sorted(declaration.NEGATION_WORDS))) -> str:
+def negation(negation_word: str = picks.first(sorted(operator_approval.NEGATION_WORDS))) -> str:
     return negation_word
 
 
@@ -74,7 +74,7 @@ def test_control_the_same_words_out_of_order_are_no_quote() -> None:
     assert declaration.quotes(declaration.SPACE.join(reversed(quote_of(said).split(declaration.SPACE))), said) is False
 
 
-@pytest.mark.parametrize("approve_word_member", sorted(declaration.APPROVE_WORDS))
+@pytest.mark.parametrize("approve_word_member", sorted(operator_approval.APPROVE_WORDS))
 def test_must_accept_a_short_approval_naming_and_approving_its_question(approve_word_member: str) -> None:
     asked, approve = question_id(), approve_word(approve_word_member=approve_word_member)
     approval = approve + declaration.SPACE + asked
@@ -91,7 +91,7 @@ def test_must_accept_a_short_approval_naming_and_approving_its_question(approve_
     )
 
 
-@pytest.mark.parametrize("negation_word", sorted(declaration.NEGATION_WORDS))
+@pytest.mark.parametrize("negation_word", sorted(operator_approval.NEGATION_WORDS))
 def test_control_a_short_approval_the_message_negates_is_refused(negation_word: str) -> None:
     asked, approve = question_id(), approve_word()
     approval = approve + declaration.SPACE + asked
@@ -271,6 +271,20 @@ def test_must_number_a_new_id_past_one_a_dropped_item_holds() -> None:
     stem = repo + declaration.ID_JOIN + text + declaration.ID_JOIN
     doc[declaration_fields.DROPPED][stem + str(declaration.FIRST_NUMBER)] = {}
     assert declaration.new_id(doc, repo, text) == stem + str(declaration.FIRST_NUMBER + declaration.NUMBER_STEP)
+
+
+@pytest.mark.parametrize("name", claude_temp.SHELL_UNTOUCHED_FOLDERS)
+def test_must_refuse_an_id_holding_a_name_the_shell_rule_refuses(name: str) -> None:
+    with pytest.raises(declaration.DeclarationError) as refused:
+        declaration.refuse_unnameable_id(name)
+    assert str(refused.value) == declaration.UNNAMEABLE_ID.format(name)
+
+
+@pytest.mark.parametrize("name", claude_temp.SHELL_UNTOUCHED_FOLDERS)
+def test_control_a_new_id_from_text_naming_a_refused_name_is_nameable(name: str) -> None:
+    item_id = declaration.new_id(declaration.empty(), generated.lowercase_token(), name)
+    declaration.refuse_unnameable_id(item_id)
+    assert not any(pattern.search(item_id) for pattern, _ in shell_command_rules.INTENT_RULES)
 
 
 def test_control_text_holding_no_words_takes_the_item_slug() -> None:

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from harness import ports
-from harness.hooks import goal_clear, parking_lot_fields
+from harness.hooks import goal_clear, parking_lot_fields, transcript_index
 from harness.hooks.declared_verdicts import (
     DECLARED_OPEN,
     OUTSTANDING,
@@ -51,16 +51,12 @@ type LineStep = Callable[[Folded, bytes, int], Folded]
 type Fold = Callable[[str, Callable[[], Folded], LineStep], Folded]
 
 
-class AuditFiles(ports.RealPaths, Protocol):
+class AuditFiles(ports.RealPaths, ports.OpenedFiles, Protocol):
     def read_text(self, path: str) -> str: ...
 
     def read_lines(self, path: str) -> list[str]: ...
 
     def size(self, path: str) -> int: ...
-
-    def read_byte_range(self, path: str, begin: int, end: int) -> bytes: ...
-
-    def byte_lines_from(self, path: str, offset: int) -> Iterator[bytes]: ...
 
 
 @dataclass(frozen=True)
@@ -132,6 +128,8 @@ def prefiltered_record(raw: bytes, prefilter: tuple[bytes, ...]) -> Record | Non
 def classified_messages(lines: Iterable[bytes], audits: Audits, after: str | None = None) -> list[tuple[str, str]]:
     found: list[tuple[str, str]] = []
     for raw in lines:
+        if raw.startswith(claude_code_protocol.BOOKKEEPING_LINE_STARTS):
+            continue
         record = prefiltered_record(raw, audits.prefilter)
         stamp = json_fields.text(record, claude_code_protocol.TIMESTAMP)
         uuid = json_fields.text(record, claude_code_protocol.UUID)
@@ -174,7 +172,7 @@ def messages_since(
 ) -> list[tuple[str, str]]:
     try:
         start = max(text_lines.FILE_START, int(offset or text_lines.FILE_START))
-        return classified_messages(audits.files.byte_lines_from(transcript, start), audits, since)
+        return classified_messages(transcript_index.lines_from(transcript, start, audits.files), audits, since)
     except OSError, TypeError, ValueError:
         return []
 
@@ -235,7 +233,7 @@ def records_since(path: str, since: datetime.datetime, files: AuditFiles) -> lis
         carry = b""
         while end > text_lines.FILE_START:
             start = max(text_lines.FILE_START, end - TAIL_BLOCK)
-            lines = (files.read_byte_range(path, start, end) + carry).split(LINE_BREAK)
+            lines = (transcript_index.byte_range(path, start, end, files) + carry).split(LINE_BREAK)
             if start:
                 carry, *lines = lines
             else:
@@ -356,11 +354,8 @@ def process_audits(adapters: Adapters, root: str | None = None) -> Audits:
     groups = transcript_index.as_groups(tuple(session_audit.LINE_PREFILTER))
 
     def fold(path: str, initial: Callable[[], Folded], step: LineStep) -> Folded:
-        digest = transcript_fold.reader_digest(folded_messages, classified_messages) + transcript_fold.code_digest(
-            os.path.abspath(session_audit.__file__), folds=adapters
-        )
         folded: Folded = transcript_fold.fold_lines(
-            path, AUDIT_MESSAGES_KIND, initial, step, digest, folds=adapters, groups=groups
+            path, AUDIT_MESSAGES_KIND, initial, step, folds=adapters, groups=groups
         )
         return folded
 

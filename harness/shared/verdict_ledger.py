@@ -2,10 +2,10 @@ import os
 import re
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from harness.ports import LedgerFiles
-from harness.shared import plain_words, text_lines
+from harness.shared import exit_codes, plain_words, text_lines
 
 ROUTED_ARGUMENTS = 2
 ADD_VALUES = 2
@@ -32,6 +32,7 @@ BULK = "bulk"
 STATUS = "status"
 CHECK = "check"
 REFUSED_EXIT = 1
+OUTSIDE_EXIT = 2
 COMPLETE_LINE = "ledger complete"
 ADDED = "{row_id} {verdict}"
 APPENDED = "{count} verdicts appended from {path}"
@@ -223,3 +224,25 @@ class Ledger:
             _, lines = self.status(request.folder)
             return lines
         return self.check(request.folder)
+
+
+@dataclass(frozen=True)
+class Answer:
+    code: int
+    lines: list[str]
+    error: str | None = None
+
+
+def answer(arguments: Sequence[str], ledger: Ledger, usage: str | None, confined: Callable[[str], str]) -> Answer:
+    request = route(arguments)
+    if request is None:
+        return Answer(REFUSED_EXIT, [], usage or text_lines.LINE_END)
+    try:
+        source = None if request.source is None else confined(request.source)
+        request = replace(request, folder=confined(request.folder), source=source)
+    except ValueError as refusal:
+        return Answer(OUTSIDE_EXIT, [], str(refusal) + text_lines.LINE_END)
+    try:
+        return Answer(exit_codes.SUCCEEDED, ledger.run(request))
+    except Refused as refusal:
+        return Answer(refusal.code, refusal.lines, str(refusal) + text_lines.LINE_END)

@@ -84,7 +84,6 @@ class Bench:
         needles: Sequence[bytes],
         initial: Callable[[], Any],
         step: parked_questions.Step,
-        readers: parked_questions.Readers,
     ) -> Any:
         self.folded.append((kind, tuple(needles)))
         state = initial()
@@ -106,7 +105,6 @@ class Bench:
         kind: str,
         initial: Callable[[], Any],
         step: parked_questions.Step,
-        readers: parked_questions.Readers,
     ) -> Any:
         self.viewed.append(kind)
         lines = self.files.read_lines(path)

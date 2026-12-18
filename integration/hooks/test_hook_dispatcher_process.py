@@ -2,16 +2,14 @@ import json
 import os
 import subprocess
 import sys
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from harness.hooks import invoke_hook_dispatcher as dispatcher
-from harness.hooks import stop_tokens
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import env_names, exit_codes, harness_root, plain_words, python_args, text_lines
 from harness.testing import generated
-from integration.entry_runs import BOARD, ROOT, entry_environment, entry_run, legacy_encoding, unboarded
+from integration.entry_runs import ROOT, entry_environment, entry_run, legacy_encoding
 
 
 def payload(tool: str, event: str = protocol.PRE_TOOL_USE) -> dict[str, Any]:
@@ -43,38 +41,6 @@ def shell_call(command: str) -> dict[str, Any]:
 
 def decision_of(done: subprocess.CompletedProcess[bytes]) -> tuple[int, str]:
     return done.returncode, json.loads(done.stdout)[protocol.HOOK_SPECIFIC_OUTPUT][protocol.PERMISSION_DECISION]
-
-
-def names_board(done: subprocess.CompletedProcess[bytes]) -> bool:
-    output = json.loads(done.stdout or json.dumps({})).get(protocol.HOOK_SPECIFIC_OUTPUT, {})
-    reason = output.get(protocol.PERMISSION_DECISION_REASON)
-    return isinstance(reason, str) and BOARD in reason
-
-
-def goal_call(state: Path) -> dict[str, Any]:
-    session = generated.session_id()
-    path = state / protocol.PROJECTS_FOLDER / generated.lowercase_token() / (session + protocol.TRANSCRIPT_SUFFIX)
-    path.parent.mkdir(parents=True)
-    goal = stop_tokens.GOAL_TOKEN + stop_tokens.TOKEN_COLON + plain_words.SPACE + generated.text()
-    record = {
-        protocol.TYPE: protocol.USER,
-        protocol.TIMESTAMP: datetime.now(UTC).isoformat(),
-        protocol.ORIGIN: {protocol.ORIGIN_KIND: protocol.HUMAN},
-        protocol.MESSAGE: {protocol.ROLE: protocol.USER, protocol.CONTENT: goal},
-    }
-    path.write_text(json.dumps(record) + text_lines.LINE_END, encoding=text_lines.UTF8)
-    return {**shell_call(generated.text()), protocol.SESSION_ID: session, protocol.TRANSCRIPT_PATH: str(path)}
-
-
-def test_must_hold_a_goal_session_to_the_board_its_setting_names(tmp_path: Path) -> None:
-    done = entry_run(dispatcher.LAUNCHER, goal_call(tmp_path), entry_environment(str(tmp_path)))
-    assert (decision_of(done), names_board(done)) == ((exit_codes.SUCCEEDED, dispatcher.DENY), True)
-
-
-def test_control_no_board_setting_holds_no_goal_session_to_a_board(tmp_path: Path) -> None:
-    environment = unboarded(entry_environment(str(tmp_path)))
-    done = entry_run(dispatcher.LAUNCHER, goal_call(tmp_path), environment)
-    assert (done.returncode, names_board(done)) == (exit_codes.SUCCEEDED, False)
 
 
 def test_must_deny_a_call_from_a_session_with_no_goal_through_the_real_dispatcher_entry(tmp_path: Path) -> None:

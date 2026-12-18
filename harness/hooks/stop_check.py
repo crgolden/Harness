@@ -1,5 +1,6 @@
 import collections
 import contextlib
+import copy
 import dataclasses
 import functools
 import hashlib
@@ -69,7 +70,7 @@ from harness.hooks.landing_claims import (
     withholds_a_commit_block,
 )
 from harness.hooks.master_session import MASTER_SESSION_VARIABLE, MASTER_WAKE_VARIABLE, POKE_VARIABLE, runs_as
-from harness.hooks.operator_words import OPERATOR_NEEDLES, operator_texts, record_time, transcript_records
+from harness.hooks.operator_words import OPERATOR_NEEDLES, operator_texts, record_time
 from harness.hooks.parked_questions import (
     GOAL_WORD,
     RE_NEEDED_NEGATED,
@@ -118,6 +119,7 @@ from harness.shared import (
     artifact_db_calls,
     claude_code_protocol,
     claude_temp,
+    code_digest,
     env_names,
     exit_codes,
     hook_errors,
@@ -358,48 +360,66 @@ def quarantine_halt(
 
 
 GOAL_ACHIEVED_SIGNAL = "allow:goal-achieved"
+GOAL_ACHIEVED_KIND = "goal achieved"
+GOAL_MET = "met"
+GOAL_PINS = "pins"
+
+type RecordFold = Callable[
+    [str | None, str, transcript_index.Needles, Callable[[], Any], Callable[[Any, Any], Any]], Any
+]
 
 
-def goal_entries(adapters: Adapters) -> Callable[[str | None, Any], Iterable[tuple[int, bytes]]]:
-    return functools.partial(transcript_index.candidate_entries, indexes=adapters)
+def folded_records(
+    path: str | None,
+    kind: str,
+    needles: transcript_index.Needles,
+    initial: Callable[[], Any],
+    step: Callable[[Any, Any], Any],
+    *,
+    folds: Any,
+) -> Any:
+    from harness.hooks import transcript_fold
+
+    return transcript_fold.fold(path, kind, tuple(needles), initial, step, folds=folds)
+
+
+def record_fold(folds: Any) -> RecordFold:
+    return functools.partial(folded_records, folds=folds)
 
 
 def goal_reader(adapters: Adapters) -> Callable[[str | None], bool]:
-    return functools.partial(goal_achieved, entries=adapters, record=adapters.record)
+    return functools.partial(goal_achieved, fold=record_fold(adapters), record=adapters.record)
 
 
 def goal_achieved(
     transcript_path: str | None,
     *,
-    entries: Callable[[str | None, Any], Iterable[tuple[int, bytes]]] | Adapters,
+    fold: RecordFold,
     record: ErrorRecorder,
 ) -> bool:
-    from harness.hooks import goal_pin
-
     try:
-        found = built(entries, goal_entries)(transcript_path, goal_pin.LINE_NEEDLES)
-    except (OSError, TypeError) as hook_error:
+        state = fold(
+            transcript_path, GOAL_ACHIEVED_KIND, goal_pin.LINE_NEEDLES, fresh_goal_achieved, fold_goal_achieved
+        )
+    except (OSError, TypeError, ValueError) as hook_error:
         record(hook_error)
         return False
-    return achieved_in(found)
+    return bool(state[GOAL_MET]) and not goal_pin.in_force(state[GOAL_PINS])
 
 
-def achieved_in(entries: Iterable[tuple[int, bytes]]) -> bool:
-    from harness.hooks import goal_pin
+def fresh_goal_achieved() -> dict[str, Any]:
+    return {GOAL_MET: False, GOAL_PINS: goal_pin.unpinned()}
 
-    state: dict[str, Any] = {}
-    met = False
-    for _, raw in entries:
-        try:
-            record = json.loads(raw.decode(text_lines.UTF8, errors=text_lines.REPLACE))
-        except ValueError:
-            continue
-        if goal_pin.goal_cleared(record):
-            met = True
-        elif goal_pin.goal_command(record) is not None:
-            met = False
-        goal_pin.absorb(state, record)
-    return met and not goal_pin.in_force(state)
+
+def fold_goal_achieved(state: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
+    pins = copy.deepcopy(state[GOAL_PINS])
+    met = state[GOAL_MET]
+    if goal_pin.goal_cleared(record):
+        met = True
+    elif goal_pin.goal_command(record) is not None:
+        met = False
+    goal_pin.absorb(pins, record)
+    return {GOAL_MET: met, GOAL_PINS: pins}
 
 
 def achieved_despite_error(
@@ -477,8 +497,8 @@ BLOCKER_SIGNAL = "allow:blocker-token"
 QUESTION_SIGNAL = "allow:question-mark"
 NO_TEXT_SIGNAL = "allow:no-assistant-text"
 GRANT_SIGNAL = "allow:operator-grant"
-QUEUED_INPUT_SIGNAL = "allow:operator-input-queued"
-OPERATOR_ENDINGS = (GRANT_SIGNAL, QUEUED_INPUT_SIGNAL)
+QUEUED_INPUT_SIGNAL = "yield:operator-input-queued"
+OPERATOR_ENDINGS = (GRANT_SIGNAL,)
 WORK_COMPLETE_SIGNAL = "allow:work-complete"
 QUEUED_GATE_SIGNAL = "allow:queued-for-gate"
 QUEUED_PEER_SIGNAL = "allow:queued-on-peer-wait"
@@ -654,6 +674,8 @@ RE_GRANT_QUOTED = re.compile(
     re.DOTALL,
 )
 RE_GRANT_SENTENCE = re.compile(r"[^.!?\n]+[.!?]*")
+CLAUSE_BREAKS = (",", ";", ":", ".", "!", "?", ")")
+RE_GRANT_CLAUSE_END = re.compile(r"\s*(?:[" + re.escape("".join(CLAUSE_BREAKS)) + r"]|$)")
 RE_ANNOUNCE = phrase_pattern(ANNOUNCE_PHRASES)
 TAG_QUESTION_MAX_WORDS = 3
 CO_AUTHOR_TRAILER = "Co-Authored-By:"
@@ -721,7 +743,6 @@ def worked_newest_request(transcript_path: str, *, adapters: Adapters) -> bool:
         (TOOL_USE_BYTES, HUMAN_ORIGIN_BYTES),
         lambda: {WORKED_STATE: False},
         fold_worked_request,
-        transcript_fold.reader_digest(worked_newest_request, fold_worked_request),
         folds=adapters,
     )
     return bool(state[WORKED_STATE])
@@ -1297,6 +1318,8 @@ def user_record_ends_scan(facts: dict[str, Any], record: dict[str, Any], content
     is_prose, carries_tool_result = prose_shape(content)
     if not is_prose or not isinstance(content, (str, list)):
         return False
+    if record.get(claude_code_protocol.IS_COMPACT_SUMMARY) is True:
+        return False
     text = block_text(content)
     if latch_refusal(facts, text):
         return False
@@ -1351,19 +1374,17 @@ def note_message(facts: dict[str, Any], arguments: dict[str, Any]) -> None:
         facts[MESSAGES].append(body)
 
 
-class FactFiles(Protocol):
+class FactFiles(ports.OpenedFiles, Protocol):
     def exists(self, path: str) -> bool: ...
 
     def size(self, path: str) -> int: ...
-
-    def read_byte_range(self, path: str, begin: int, end: int) -> bytes: ...
 
 
 LINE_FEED = b"\n"
 
 
 def ends_on_a_line(path: str, size: int, files: FactFiles) -> bool | None:
-    return files.read_byte_range(path, size - len(LINE_FEED), size) == LINE_FEED if size else None
+    return transcript_index.byte_range(path, size - len(LINE_FEED), size, files) == LINE_FEED if size else None
 
 
 FACT_SCAN_BYTES = 8388608
@@ -1378,7 +1399,6 @@ def live_fact_lines(path: str, max_bytes: int, *, adapters: Adapters) -> list[by
         FACTS_KIND,
         (USER_RECORD_BYTES,),
         ends_the_operator_turn,
-        transcript_fold.reader_digest(ends_the_operator_turn, user_record_ends_scan),
         max_bytes=max_bytes,
         include_partial=True,
         folds=adapters,
@@ -1473,9 +1493,13 @@ def operator_granted_stop(text: str | None) -> bool:
         return False
     own_words = RE_GRANT_QUOTED.sub(" ", text)
     return any(
-        RE_GRANT.search(sentence) and not ends_in_question(sentence)
+        grants_in_clause(sentence) and not ends_in_question(sentence)
         for sentence in RE_GRANT_SENTENCE.findall(own_words)
     )
+
+
+def grants_in_clause(sentence: str) -> bool:
+    return any(RE_GRANT_CLAUSE_END.match(sentence, found.end()) for found in RE_GRANT.finditer(sentence))
 
 
 def operator_input_queued(transcript_path: str | None, *, adapters: Adapters) -> bool:
@@ -1663,20 +1687,19 @@ def unmeasured_gate_wait(
 
 
 def peer_page_questions(transcript_path: str | None, page_url: str | None, *, adapters: Adapters) -> dict[str, str]:
-    from harness.hooks import transcript_fold
-
-    digest = transcript_fold.reader_digest(
-        peer_page_questions, fold_peer_question_reads, peer_store_read, page_documents
-    )
     state = transcript_view.folded(
         transcript_path,
-        PEER_QUESTIONS_KIND + str(page_url),
+        PEER_QUESTIONS_KIND,
         fresh_peer_reads,
-        lambda state, record: fold_peer_question_reads(state, record, page_url),
-        digest,
+        fold_peer_question_reads,
         fold=adapters,
     )
-    return dict(state[PEER_FOUND])
+    return read_from_peers(state[PEER_FOUND], page_url)
+
+
+def read_from_peers(found: dict[str, list[str]], page_url: str | None) -> dict[str, str]:
+    peers = {doc_id: next((url for url in urls if url != page_url), None) for doc_id, urls in found.items()}
+    return {doc_id: url for doc_id, url in peers.items() if url is not None}
 
 
 PEER_QUESTIONS_KIND = "peer page questions\0"
@@ -1693,25 +1716,32 @@ def fresh_peer_reads() -> dict[str, Any]:
     return {PEER_CALLS: {}, PEER_FOUND: {}}
 
 
-def fold_peer_question_reads(state: dict[str, Any], record: dict[str, Any], page_url: str | None) -> dict[str, Any]:
+def fold_peer_question_reads(state: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
     calls, found = state[PEER_CALLS], state[PEER_FOUND]
     for part in question_mentions.content_parts(record):
-        url = peer_store_read(part, page_url)
+        url = questions_store_read(part)
         if url:
             asked = json_fields.mapping(part, claude_code_protocol.TOOL_INPUT_FIELD).get(claude_code_protocol.DOC_ID)
             calls[str(part.get(claude_code_protocol.BLOCK_ID))] = [url, asked]
         elif part.get(claude_code_protocol.TYPE) == claude_code_protocol.TOOL_RESULT and not part.get(
             claude_code_protocol.IS_ERROR
         ):
-            use_id = str(part.get(claude_code_protocol.TOOL_USE_ID))
-            if use_id in calls:
-                read_url, asked = calls[use_id]
-                for doc_id in page_documents(part.get(claude_code_protocol.CONTENT), asked):
-                    found.setdefault(doc_id, read_url)
+            fold_peer_read_result(part, calls, found)
     return state
 
 
-def peer_store_read(part: dict[str, Any], page_url: str | None) -> str | None:
+def fold_peer_read_result(part: dict[str, Any], calls: dict[str, Any], found: dict[str, list[str]]) -> None:
+    use_id = str(part.get(claude_code_protocol.TOOL_USE_ID))
+    if use_id not in calls:
+        return
+    read_url, asked = calls[use_id]
+    for doc_id in page_documents(part.get(claude_code_protocol.CONTENT), asked):
+        urls = found.setdefault(doc_id, [])
+        if read_url not in urls:
+            urls.append(read_url)
+
+
+def questions_store_read(part: dict[str, Any]) -> str | None:
     call = json_fields.mapping(part, claude_code_protocol.TOOL_INPUT_FIELD)
     url = call.get(claude_code_protocol.ARTIFACT_URL)
     if (
@@ -1720,7 +1750,6 @@ def peer_store_read(part: dict[str, Any], page_url: str | None) -> str | None:
         and call.get(claude_code_protocol.ACTION) in PEER_READ_ACTIONS
         and call.get(claude_code_protocol.COLLECTION) == parking_lot_fields.QUESTIONS
         and isinstance(url, str)
-        and url != page_url
     ):
         return url
     return None
@@ -1907,9 +1936,9 @@ def parked_before_marked(
     root = reads.cache_root()
     try:
         entries = reads.chained_entries(transcript_path, PARK_OR_MARK_NEEDLES, root)
+        parked_at, marked_at = park_and_mark_positions(entries, wanted, page_url)
     except OSError, TypeError:
         return False
-    parked_at, marked_at = park_and_mark_positions(entries, wanted, page_url)
     parks = {use_id for writes in parked_at.values() for _, use_id in writes if use_id}
     landed = landed_result_ids(reads.result_records(transcript_path, parks, root))
     return parked_in_order(wanted, parked_at, marked_at, landed)
@@ -2680,9 +2709,6 @@ def handoff_rows_read(
             HANDOFF_NEEDLES,
             lambda: fresh_handoff_reads(board),
             fold_handoff_rows,
-            transcript_fold.reader_digest(
-                handoff_rows_read, fold_handoff_rows, fresh_handoff_reads, handoffs_read, store_documents, board_of
-            ),
         )
     except OSError, TypeError:
         return {}
@@ -3568,7 +3594,7 @@ class BuggedFiles(ports.ReadFiles, Protocol):
 class Bugged:
     cadence_module: Callable[[], Any]
     own_work_left: Callable[[str], bool]
-    transcript_records: Callable[[str, Sequence[bytes]], Iterable[dict[str, Any]]]
+    fold: RecordFold
     read_declaration: Callable[[str], Any]
     dirty_session_edits: Callable[[Any, str, str, Any], list[Any]]
     files: BuggedFiles
@@ -3577,6 +3603,8 @@ class Bugged:
 
 
 BUGGED_CHECKS = ("cadence_module", "own_work_left")
+OPERATOR_TIME_KIND = "last operator time"
+LATEST_OPERATOR = "latest"
 
 
 def process_bugged(adapters: Adapters) -> Bugged:
@@ -3584,7 +3612,7 @@ def process_bugged(adapters: Adapters) -> Bugged:
 
     return Bugged(
         **live_checks(BUGGED_CHECKS, adapters),
-        transcript_records=functools.partial(transcript_records, words=adapters),
+        fold=record_fold(adapters),
         read_declaration=functools.partial(work_product_closure.read_declaration, closure=adapters),
         dirty_session_edits=functools.partial(work_product_closure.dirty_session_edits, closure=adapters),
         files=adapters.files,
@@ -3597,16 +3625,29 @@ def last_operator_time(transcript_path: str | None, *, bugged: Bugged | Adapters
     if not transcript_path:
         return None
     reads = built(bugged, process_bugged)
-    latest = None
-    for record in reads.transcript_records(transcript_path, OPERATOR_NEEDLES):
-        attachment = json_fields.mapping(record, claude_code_protocol.ATTACHMENT)
-        origin = record.get(claude_code_protocol.ORIGIN) or attachment.get(claude_code_protocol.ORIGIN)
-        if not isinstance(origin, dict) or origin.get(claude_code_protocol.ORIGIN_KIND) != claude_code_protocol.HUMAN:
-            continue
-        at = record_time(record)
-        if at is not None and (latest is None or at > latest):
-            latest = at
-    return latest
+    try:
+        latest = reads.fold(
+            transcript_path, OPERATOR_TIME_KIND, OPERATOR_NEEDLES, no_operator_time, later_operator_time
+        )
+    except OSError:
+        return None
+    at = latest[LATEST_OPERATOR]
+    return float(at) if isinstance(at, (int, float)) else None
+
+
+def no_operator_time() -> dict[str, Any]:
+    return {LATEST_OPERATOR: None}
+
+
+def later_operator_time(state: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
+    attachment = json_fields.mapping(record, claude_code_protocol.ATTACHMENT)
+    origin = record.get(claude_code_protocol.ORIGIN) or attachment.get(claude_code_protocol.ORIGIN)
+    if not isinstance(origin, dict) or origin.get(claude_code_protocol.ORIGIN_KIND) != claude_code_protocol.HUMAN:
+        return state
+    at = record_time(record)
+    if at is None or (state[LATEST_OPERATOR] is not None and at <= state[LATEST_OPERATOR]):
+        return state
+    return {LATEST_OPERATOR: at}
 
 
 def uncovered_edit_problem(transcript_path: str, workspace: str | None, *, bugged: Bugged | Adapters) -> str | None:
@@ -3744,7 +3785,7 @@ class WorkReads:
     files: WorkFiles
     clock: Callable[[], float]
     running_agents: Callable[[str | None], list[str]]
-    transcript_records: Callable[[str, tuple[bytes, ...]], Iterable[dict[str, Any]]]
+    fold: RecordFold
     readings: dict[tuple[Any, ...], bool]
 
 
@@ -3756,7 +3797,7 @@ def process_work_reads(adapters: Adapters) -> WorkReads:
         files=adapters.files,
         clock=time.time,
         running_agents=live_check(running_agents, adapters),
-        transcript_records=functools.partial(transcript_records, words=adapters),
+        fold=record_fold(adapters),
         readings=OWN_WORK_READINGS,
     )
 
@@ -3768,7 +3809,7 @@ def live_scripts(
         cadence.session_files(transcript_path),
         launches,
         unfinished_only=True,
-        cache_root=os.path.join(root, cadence.SCAN_CACHE_DIRECTORY),
+        cache_root=os.path.join(root, claude_temp.GATE_CADENCE_CACHE),
     )
     now = reads.clock()
     return [task for task in found if task[cadence.STATE] == cadence.BACKGROUND and cadence.is_live(task, now)]
@@ -3936,18 +3977,19 @@ def running_agents(transcript_path: str | None, *, fold_lines: Callable[..., Any
         AGENTS_KIND,
         fresh_agents,
         fold_agent_line,
-        transcript_fold.reader_digest(running_agents, fold_agent_line, fresh_agents),
         groups=AGENT_NEEDLES,
     )
     return sorted(state[RUNNING_AGENTS])
 
 
 MATRIX_REQUEST_NEEDLE = MATRIX_REQUEST_WORDS.encode()
+MATRIX_REQUEST_KIND = "newest matrix request"
+NEWEST_REQUEST = "newest"
 
 
 def own_matrix_open(paths: Iterable[str], *, reads: WorkReads | Adapters) -> bool:
     reads = built(reads, process_work_reads)
-    newest = newest_matrix_request(paths, reads.transcript_records)
+    newest = newest_matrix_request(paths, reads.fold)
     if newest is None:
         return False
     request, stamp = newest
@@ -3957,29 +3999,33 @@ def own_matrix_open(paths: Iterable[str], *, reads: WorkReads | Adapters) -> boo
     return matrix_run_started_since(run_file, stamp, reads.files)
 
 
-def newest_matrix_request(
-    paths: Iterable[str], records: Callable[[str, tuple[bytes, ...]], Iterable[dict[str, Any]]]
-) -> tuple[str, str] | None:
+def no_matrix_request() -> dict[str, Any]:
+    return {NEWEST_REQUEST: None}
+
+
+def newer_matrix_request(state: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
+    text = json.dumps(record, ensure_ascii=False).replace(MATRIX_REQUEST_ESCAPE, MATRIX_REQUEST_SEPARATOR)
+    found = [[match.group(STAMP_GROUP), match.group(PATH_GROUP).strip()] for match in RE_MATRIX_REQUEST.finditer(text)]
+    held = [state[NEWEST_REQUEST]] if state[NEWEST_REQUEST] is not None else []
+    return {NEWEST_REQUEST: max([*held, *found], key=request_stamp)} if found else state
+
+
+def newest_matrix_request(paths: Iterable[str], fold: RecordFold) -> tuple[str, str] | None:
     requests = []
     for path in paths:
         try:
-            found = records(path, (MATRIX_REQUEST_NEEDLE,))
+            newest = fold(path, MATRIX_REQUEST_KIND, (MATRIX_REQUEST_NEEDLE,), no_matrix_request, newer_matrix_request)
         except OSError:
             continue
-        requests += [
-            (match.group(STAMP_GROUP), match.group(PATH_GROUP).strip())
-            for record in found
-            for match in RE_MATRIX_REQUEST.finditer(
-                json.dumps(record, ensure_ascii=False).replace(MATRIX_REQUEST_ESCAPE, MATRIX_REQUEST_SEPARATOR)
-            )
-        ]
+        if newest[NEWEST_REQUEST] is not None:
+            requests.append(newest[NEWEST_REQUEST])
     if not requests:
         return None
     stamp, request = max(requests, key=request_stamp)
     return request, stamp
 
 
-def request_stamp(found: tuple[str, str]) -> str:
+def request_stamp(found: Sequence[str]) -> str:
     stamp, _ = found
     return stamp
 
@@ -4327,8 +4373,6 @@ def process_turn_writes(adapters: Adapters) -> TurnWrites:
 def landed_artifact_write_this_turn(transcript_path: str | None, *, turn: TurnWrites) -> bool:
     if not transcript_path or not turn.files.is_file(transcript_path):
         return False
-    from harness.hooks import transcript_fold
-
     writes: set[str] = set()
     landed = False
     for record in turn.records_after(
@@ -4337,7 +4381,6 @@ def landed_artifact_write_this_turn(transcript_path: str | None, *, turn: TurnWr
         (USER_RECORD_BYTES,),
         turn.starts_turn,
         (ARTIFACT_DATA_BYTES, claude_code_protocol.ARTIFACTS_SERVER_NEEDLE, TOOL_RESULT_BYTES),
-        transcript_fold.reader_digest(landed_artifact_write_this_turn, turn.starts_turn),
     ):
         for part in record_parts(record):
             write_id = artifact_write_id(part)
@@ -4701,7 +4744,7 @@ def own_gating_repos(
         gates, _ = cadence.collect(
             cadence.session_files(transcript_path),
             cadence.caching_classifier(),
-            cache_root=os.path.join(root, cadence.SCAN_CACHE_DIRECTORY),
+            cache_root=os.path.join(root, claude_temp.GATE_CADENCE_CACHE),
         )
     except Exception as hook_error:
         record(hook_error)
@@ -4819,7 +4862,6 @@ def since_operator_records(transcript_path: str, *, adapters: Adapters) -> list[
         (HUMAN_ORIGIN_BYTES,),
         is_human_record,
         (TOOL_RESULT_BYTES, CROSS_SESSION_BYTES, HUMAN_ORIGIN_BYTES),
-        transcript_fold.reader_digest(since_operator_records, is_human_record),
         folds=adapters,
     )
 
@@ -5894,8 +5936,9 @@ LOADED_CADENCE: dict[Loader, types.ModuleType | None] = {}
 LOADED_PEER_MESSAGE: dict[Loader, types.ModuleType] = {}
 PEER_MESSAGE_MODULE = "peer_message_for_stop"
 PEER_MESSAGE_FILE = "peer_message_check.py"
-CADENCE_MODULE = "gate_cadence_for_stop"
 CADENCE_FILE = "gate_cadence_check.py"
+HOOKS_PACKAGE, _, _ = declaration_fields.__name__.rpartition(code_digest.NAME_JOIN)
+CADENCE_MODULE = HOOKS_PACKAGE + code_digest.NAME_JOIN + path_parts.stem(CADENCE_FILE)
 
 
 def sibling_module(adapters: Adapters, module_name: str, file_name: str) -> types.ModuleType:
@@ -6066,7 +6109,6 @@ def sent_messages(transcript_path: str, *, adapters: Adapters) -> dict[str, floa
         (SEND_MESSAGE_NEEDLE,),
         dict,
         fold_sent_message,
-        transcript_fold.reader_digest(sent_messages, fold_sent_message, message_recipient),
         folds=adapters,
     )
     return sent
@@ -6113,7 +6155,10 @@ RELEASED_HANDOVER = messages.Message(
     "stop_check.RELEASED_HANDOVER",
     "a released gate slot or Join-GateQueue.ps1 -Leave",
 )
-KILLED_HANDOVER = messages.Message("stop_check.KILLED_HANDOVER", "a gate stopped before it released the slot")
+KILLED_HANDOVER = messages.Message(
+    "stop_check.KILLED_HANDOVER",
+    "a gate stopped before it released the slot, which owes every running session on this machine a message",
+)
 EXPIRED_HANDOVER = messages.Message(
     "stop_check.EXPIRED_HANDOVER",
     "a queue head whose turn expired with the slot free",
@@ -6126,31 +6171,41 @@ def slot_folder(slot_directory: str | None, *, adapters: Adapters) -> str:
     return claude_temp.gate_slot_root_of(adapters) if slot_directory is None else slot_directory
 
 
-def killed_gate_handover(
+def killed_gate_broadcast(
     session_id: str | None, transcript_path: str, directory: str, *, handovers: Handovers | Adapters
-) -> dict[str, Any] | None:
+) -> list[dict[str, Any]]:
     if not session_id:
-        return None
+        return []
     reads = built(handovers, process_handovers)
     try:
         holder = slot_record(directory, GATE_SLOT_FILE, reads.files)
     except OSError, ValueError:
-        return None
+        return []
     owner = json_fields.text(holder, claude_temp.GATE_SLOT_OWNER)
     if owner is None or session_id.lower() not in owner.lower() or reads.slot_held(directory):
-        return None
-    peers = reads.reachable_peers(transcript_path)
-    head_id = queue_turn_holder(transcript_path, peers, directory, handovers=reads)
-    if not head_id:
-        return None
-    head = head_entry(head_id, peers)
+        return []
     try:
         since = iso_seconds(holder.get(claude_temp.GATE_SLOT_ACQUIRED_AT))
     except ValueError:
+        return []
+    peers = reads.reachable_peers(transcript_path)
+    sent = reads.sent_messages(transcript_path)
+    running = [head_entry(peer_id, peers) for peer_id in filter(None, map(peer_session_id, peers))]
+    return [peer for peer in running if not messaged_since(sent, since, peer)]
+
+
+def peer_session_id(peer: dict[str, Any]) -> str | None:
+    return json_fields.text(peer, claude_code_protocol.REGISTRY_SESSION_ID)
+
+
+def killed_gate_handover(
+    session_id: str | None, transcript_path: str, directory: str, *, handovers: Handovers | Adapters
+) -> dict[str, Any] | None:
+    owed = killed_gate_broadcast(session_id, transcript_path, directory, handovers=handovers)
+    if not owed:
         return None
-    if messaged_since(reads.sent_messages(transcript_path), since, head):
-        return None
-    return {claude_code_protocol.COMMAND: said(KILLED_HANDOVER), NEXT_HEAD: head}
+    first, *_ = owed
+    return {claude_code_protocol.COMMAND: said(KILLED_HANDOVER), NEXT_HEAD: first}
 
 
 def expired_head_handover(
@@ -6624,6 +6679,7 @@ class ClosureVetoes:
     refusal_basis_problem: Callable[..., str | None]
     operator_claim_problem: Callable[..., str | None]
     files: ports.FolderChecks
+    told_to_end_on_needed: Callable[[str], bool]
 
 
 CLOSURE_VETO_CHECKS = (
@@ -6635,6 +6691,7 @@ CLOSURE_VETO_CHECKS = (
     "worked_newest_request",
     "completion_work_product_problem",
     "acceptance_problem",
+    "told_to_end_on_needed",
 )
 
 
@@ -6645,6 +6702,10 @@ def process_closure_vetoes(adapters: Adapters) -> ClosureVetoes:
         operator_claim_problem=functools.partial(operator_claim_problem, checks=adapters),
         files=adapters.files,
     )
+
+
+def ordered_needed(signal: str | None, transcript_path: str, reads: ClosureVetoes) -> bool:
+    return signal == BLOCKER_SIGNAL and reads.told_to_end_on_needed(transcript_path)
 
 
 def work_product_vetoes(
@@ -6673,9 +6734,10 @@ def work_product_vetoes(
         done_open=None,
         unaccepted=None,
     )
-    if signal in HAND_OFF_SIGNALS and not waiting and not goal_ask:
+    ordered = ordered_needed(signal, transcript_path, reads)
+    if signal in HAND_OFF_SIGNALS and not waiting and not goal_ask and not ordered:
         found.undone = reads.unworked_open_items(text, transcript_path)
-    if signal in HAND_OFF_SIGNALS and not goal_ask:
+    if signal in HAND_OFF_SIGNALS and not goal_ask and not ordered:
         found.landing_left, found.handoff_left = hand_off_left(
             text, transcript_path, workspace, gate_workspace, settled, reads
         )
@@ -6867,7 +6929,6 @@ class Decision:
 ALLOW_SIGNALS: tuple[tuple[str | None, Callable[[Any, Allows], Any]], ...] = (
     (NO_TEXT_SIGNAL, lambda v, a: not v.facts[ASSISTANT_TEXT]),
     (GRANT_SIGNAL, lambda v, a: a.operator_granted_stop(v.facts[LAST_USER_TEXT])),
-    (QUEUED_INPUT_SIGNAL, lambda v, a: a.operator_input_queued(v.transcript_path)),
     (None, lambda v, a: a.continuing_is_impossible(v.facts[ASSISTANT_TEXT])),
     (WORK_COMPLETE_SIGNAL, lambda v, a: a.work_is_complete(v.facts[ASSISTANT_TEXT], v.facts[TOOL_CALLS])),
     (
@@ -7218,15 +7279,38 @@ def decided(
     run_phases(v)
     vars(v).update(streak_state(v, bool(payload.get(claude_code_protocol.STOP_HOOK_ACTIVE, False))))
     unsaved = None
-    if v.signal and not fired_refusals(v):
+    earned = bool(v.signal) and not fired_refusals(v)
+    if earned:
         allowed, unsaved = allowed_verdict(v)
         if allowed is not None:
             return allowed
-    else:
-        save_refused_asks(v)
+    yielded = saved_then_yielded(v, unsaved, earned)
+    if yielded is not None:
+        return yielded
     return refused_verdict(
         v, bool(payload.get(claude_code_protocol.STOP_HOOK_ACTIVE, False)), max_blocks, unsaved, answer_stop
     )
+
+
+def saved_then_yielded(
+    v: Any, unsaved: str | None, earned: bool, save: Callable[[Any], None] | None = None
+) -> Verdict | None:
+    if not earned:
+        (save or save_refused_asks)(v)
+    return queued_input_yield(v, unsaved)
+
+
+def queued_input_yield(v: Any, unsaved: str | None) -> Verdict | None:
+    checks = v.decision.allows or process_allows(v.adapters)
+    if not checks.operator_input_queued(v.transcript_path):
+        return None
+    reason, _ = refusal_reason(v, unsaved)
+    refused = refused_store(v)
+    write_decision(
+        v.state_root, v.safe_id, QUEUED_INPUT_SIGNAL, files=refused.files, now=refused.clock(), record=refused.record
+    )
+    write_facts(v.state_root, v.safe_id, QUEUED_INPUT_SIGNAL, v.facts, v.transcript_path, refused=refused)
+    return QUEUED_INPUT_SIGNAL, reason
 
 
 def run_phases(v: Any) -> None:
@@ -7333,6 +7417,19 @@ def fold_auto_react(state: dict[str, bool], record: dict[str, Any]) -> dict[str,
     return state
 
 
+TURN_START_GROUPS = ((USER_RECORD_BYTES,),)
+
+
+def starts_a_turn_line(line: bytes) -> bool:
+    from harness.hooks import turn_origin
+
+    try:
+        record = json.loads(line.decode(text_lines.UTF8, errors=text_lines.REPLACE))
+    except ValueError:
+        return False
+    return turn_origin.starts_turn(record)
+
+
 def bare_auto_react_turn(
     transcript_path: str | None,
     *,
@@ -7349,7 +7446,7 @@ def bare_auto_react_turn(
         (USER_RECORD_BYTES, ASSISTANT_RECORD_BYTES),
         fresh_auto_react,
         fold_auto_react,
-        transcript_fold.reader_digest(bare_auto_react_turn, fold_auto_react),
+        restart=transcript_fold.Restart(TURN_START_GROUPS, starts_a_turn_line),
     )
     return state[BARE]
 
@@ -8219,6 +8316,9 @@ def envelope(
 ) -> str | None:
     if signal and signal.startswith(EJECT_PREFIX):
         return json.dumps({CONTINUE: False, claude_code_protocol.STOP_REASON: reason}, separators=(",", ":"))
+    if signal == QUEUED_INPUT_SIGNAL and reason:
+        notice = said(YIELDED_TO_QUEUED_INPUT, unearned=unearned_text(reason, text, reason_file))
+        return json.dumps({claude_code_protocol.SYSTEM_MESSAGE: notice}, separators=(",", ":"))
     if reason and deferred and routine_refusal(signal, reason):
         notice = unearned_text(reason, text, reason_file) + " " + said(DEFERRED_TO_GOAL)
         return json.dumps({claude_code_protocol.SYSTEM_MESSAGE: notice}, separators=(",", ":"))
@@ -8335,6 +8435,11 @@ def first_sentence(body: str) -> str:
 
 EARNED_MARK = "\U0001f7e2 EARNED"
 UNEARNED_MARK = "\U0001f534 UNEARNED"
+YIELDED_TO_QUEUED_INPUT = messages.Message(
+    "stop_check.YIELDED_TO_QUEUED_INPUT",
+    "\U0001f7e1 YIELDED to queued operator input: this stop earned nothing, and the turn ends only so the "
+    "operator's queued message is delivered. {unearned}",
+)
 REFUSAL_FILE_SUFFIX = ".refusal.txt"
 REFUSAL_HISTORY_SUFFIX = ".refusal-history.txt"
 REASON_LINE_CHARS = 160
@@ -8383,6 +8488,7 @@ GOAL_HELD_CLAUSES = {
     MASTER_IDLE_SIGNAL: "the master's next cycle starts from its wake task",
     BUGGED_SIGNAL: "a reviewing session agreed this gate refused every honest stop",
     WORK_COMPLETE_SIGNAL: "the operator said the goal is finished",
+    GRANT_SIGNAL: "the operator granted the stop and the reply names the wait it ends on",
 }
 REFUSAL_CLAUSE = messages.Message(
     "stop_check.REFUSAL_CLAUSE",
@@ -8417,6 +8523,12 @@ def process_goal_ends(adapters: Adapters) -> GoalEnds:
     )
 
 
+def names_a_wait(text: str | None) -> bool:
+    if not text:
+        return False
+    return any(pattern.search(text) for pattern in (RE_QUEUED_LINE, RE_WAITING_LINE))
+
+
 def ends_over_goal(
     signal: str | None,
     transcript_path: str | None,
@@ -8428,6 +8540,8 @@ def ends_over_goal(
 ) -> bool:
     retired = signal == WORK_COMPLETE_SIGNAL
     if signal not in GOAL_HELD_CLAUSES and not refused_signal(signal):
+        return False
+    if signal == GRANT_SIGNAL and not names_a_wait(text):
         return False
     try:
         reads = built(ends, process_goal_ends)
@@ -8966,7 +9080,7 @@ def report_owed(
             transcript_path,
             goal,
             recorded_parking_url(session_id, adapters),
-            records=lambda path, needles: transcript_index.candidate_records(path, needles, indexes=adapters),
+            fold=record_fold(adapters),
             results=lambda path, ids: transcript_index.result_records(path, ids, indexes=adapters),
         )
         return None if published else goal

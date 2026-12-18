@@ -41,7 +41,6 @@ CLEAN: Answer = (exit_codes.SUCCEEDED, status_output())
 @dataclasses.dataclass
 class FakeCadence:
     state_root: str = dataclasses.field(default_factory=folder)
-    SCAN_CACHE_DIRECTORY: str = dataclasses.field(default_factory=generated.lowercase_token)
     declaration: str = dataclasses.field(default_factory=folder)
     checkouts: list[tuple[str, str]] = dataclasses.field(default_factory=list)
     edit_times: dict[str, float] = dataclasses.field(default_factory=dict)
@@ -88,7 +87,7 @@ class FakeAudits:
 class ReplayFold:
     def __init__(self, records: Mapping[str, Sequence[Record]] | None = None) -> None:
         self.records = dict(records or {})
-        self.calls: list[tuple[str, str, tuple[bytes, ...], str]] = []
+        self.calls: list[tuple[str, str, tuple[bytes, ...]]] = []
 
     def __call__(
         self,
@@ -97,9 +96,8 @@ class ReplayFold:
         needles: tuple[bytes, ...],
         fresh: Callable[[], Record],
         step: Callable[[Record, Record], Record],
-        digest: str,
     ) -> Record:
-        self.calls.append((transcript, kind, needles, digest))
+        self.calls.append((transcript, kind, needles))
         state = fresh()
         for record in self.records.get(transcript, ()):
             state = step(state, record)

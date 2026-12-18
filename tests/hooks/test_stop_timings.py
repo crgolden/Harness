@@ -10,7 +10,7 @@ import pytest
 
 from harness.hooks import hook_timings, stop_timings, work_product_closure
 from harness.hooks import stop_check as gate
-from harness.shared import claude_code_protocol, env_names, text_lines, utc_marks
+from harness.shared import claude_code_protocol, code_digest, env_names, text_lines, utc_marks
 from harness.testing import generated
 from tests import picks
 from tests.fakes import FakeFiles, RefusingAppends, dropped
@@ -42,6 +42,13 @@ def own_and_inner(moments: tuple[float, float, float, float]) -> tuple[float, fl
     start, inner_start, inner_end, end = moments
     inner = inner_end - inner_start
     return (end - start - inner) * utc_marks.MILLISECONDS_PER_SECOND, inner * utc_marks.MILLISECONDS_PER_SECOND
+
+
+def test_must_digest_a_timed_check_as_the_check_it_times() -> None:
+    def check() -> None:
+        return None
+
+    assert code_digest.measured_function(stop_timings.timed(word(), check)) is check
 
 
 def test_must_record_a_spanned_step_under_its_name_and_return_its_result() -> None:

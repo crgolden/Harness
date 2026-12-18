@@ -22,7 +22,7 @@ are one gate each:
 | the claude-artifacts db and publish tools, `Edit`, `Write` | `artifact_check.py`: the parking-lot page's shape; an agent never answers a question | `test_artifact_*.py` |
 | file tools | `short_path_check.py`: no 8.3 short spelling | `test_short_path_check.py` |
 | `Edit`, `Write`, `NotebookEdit` | `protected_path_check.py`: the master's writes to paths Claude Code protects | `test_protected_path_gate.py` |
-| every tool | `card_owed_check.py`: while a gate verdict's actions are owed (`card_owed.py`, which reads and writes only through the `Cards` its caller hands in, `process_cards()` the live one: a commit card the verdict or the page left behind, a card not showing this session's running gate, a card showing a gate running when none is (its process gone, or its launch refused; a launch whose background task is still live is a gate starting, not a refused one), a card reading ready while an item of its repo is edited, an edit after a card read ready, a waiting session not told the verdict, a red gate with no item to fix it, a drifted gate not run again), every tool is refused but reads, the page, messages, a write in a session scratchpad, a probe, a full gate run once its starting card is published, the card, declaration, queue and status CLIs, the git catch-up, the revert of a file (`git restore`, `git checkout --`) and the steps that set uncommitted work aside under the session's own ref and restore it, as the stash rule names them (`git add -A`, `git stash create`, `git update-ref refs/sessions/...`, `git reset --hard`, `git stash apply --index refs/sessions/...`): every remedy an owed line names. While every owed line is a card's, an Edit, Write or shell command naming only absolute paths outside each owed card's checkout runs too, so a card owes only its own checkout's work. A card is judged only when `parking_lot.py commit` wrote it (its `.pending` marker holds the card's `writtenAt`), so a card an earlier version left behind owes nothing. The page is the operator's only view, so two changes wait for it first, owed or not: a full `gate.ps1` launch (not a `-Only` probe) of a checkout with a card is refused until that card is published showing the gate starting (`parking_lot.py commit --gate-starting`), and a Write or Edit into a checkout whose card reads ready to commit is refused until a not-ready card is published | `tests/hooks/test_card_owed.py` (the judgment, on a `card_bench.Bench`), `tests/hooks/test_card_owed_check.py` (the check) |
+| every tool | `card_owed_check.py`: while a gate verdict's actions are owed (`card_owed.py`, which reads and writes only through the `Cards` its caller hands in, `process_cards()` the live one: a commit card the verdict or the page left behind, a card not showing this session's running gate, a card showing a gate running when none is (its process gone, or its launch refused; a launch whose background task is still live is a gate starting, not a refused one), a card reading ready while an item of its repo is edited, an edit after a card read ready, a waiting session not told the verdict, a running session on this machine not told this session's gate was cancelled before it released the slot (`gate_turn.handover_owed`, one line per session, queued or not), a red gate with no item to fix it, a drifted gate not run again), every tool is refused but reads, the page, messages, a write in a session scratchpad, a probe, a full gate run once its starting card is published, the card, declaration, queue and status CLIs, the git catch-up, the revert of a file (`git restore`, `git checkout --`) and the steps that set uncommitted work aside under the session's own ref and restore it, as the stash rule names them (`git add -A`, `git stash create`, `git update-ref refs/sessions/...`, `git reset --hard`, `git stash apply --index refs/sessions/...`): every remedy an owed line names. While every owed line is a card's, an Edit, Write or shell command naming only absolute paths outside each owed card's checkout runs too, so a card owes only its own checkout's work. A card is judged only when `parking_lot.py commit` wrote it (its `.pending` marker holds the card's `writtenAt`), so a card an earlier version left behind owes nothing. The page is the operator's only view, so two changes wait for it first, owed or not: a full `gate.ps1` launch (not a `-Only` probe) of a checkout with a card is refused until that card is published showing the gate starting (`parking_lot.py commit --gate-starting`), and a Write or Edit into a checkout whose card reads ready to commit is refused until a not-ready card is published | `tests/hooks/test_card_owed.py` (the judgment, on a `card_bench.Bench`), `tests/hooks/test_card_owed_check.py` (the check) |
 | claude-artifacts `db_write`, `SendMessage` (`PostToolUse`) | `invoke_card_publish_record.py`: a commits write whose result says it committed stamps the card published; a delivered message to a waiting session stamps it told, and one to the gate queue's head marks the slot's handover delivered | `tests/hooks/test_card_publish_record.py` |
 | `Edit`, `Write`, `NotebookEdit` (`PostToolUse`) | `invoke_write_record.py`: adds the written file and its digest to the session's write record (`<session>.repos.json`, `<session>.written.json`) as it lands, so `parking_lot.py commit` never reads the transcript and an interrupted turn loses no edit | `test_write_record.py` |
 | `Edit`, `Write` (`PostToolUse`) | `invoke_comment_reminder.py`: the comment-policy reminder when an edit adds a comment line; context only | `test_comment_reminder.py` |
@@ -101,11 +101,26 @@ This applies only while auto mode is active; with `defaultMode: acceptEdits` it 
 2. A read-only git command (`status`, `log`, `diff`, `show` and the other read subcommands, case-sensitive, with no
    `-c`, `--exec-path`, `--upload-pack` or `--output`) is approved.
 3. A command starting with an allow prefix is approved. **The prefixes are settings.json's own**: `allow_prefixes`
-   reads every `PowerShell(<command> *)` and legacy `PowerShell(<command>:*)` rule in the user settings'
-   `permissions.allow` (`$CLAUDE_CONFIG_DIR/settings.json`, else `~/.claude/settings.json`), so an allow rule added
-   there needs no edit here. `git` is left out, since step 2 is its rule; an exact rule (`PowerShell($env:PATH)`) is
-   no prefix. A missing or unreadable settings file names no prefix, so every such command goes to Claude Code.
-4. Anything else goes to Claude Code.
+   reads every `PowerShell(<command> *)` and legacy `PowerShell(<command>:*)` rule in the `permissions.allow` of each
+   settings file Claude Code merges (`user_settings.settings_paths`, `merged_allow`): the user's
+   (`$CLAUDE_CONFIG_DIR/settings.json`, else `~/.claude/settings.json`), then the project's
+   `$CLAUDE_PROJECT_DIR/.claude/settings.json` and `settings.local.json`. An allow rule added in any of them needs no
+   edit here. Managed settings and a `--settings` file are not read, so a rule that lives only there is denied by
+   step 5. `git` is left out, since step 2 is its rule; an exact rule (`PowerShell($env:PATH)`) is no prefix. A
+   missing or unreadable settings file adds no prefix, so with none read every such command goes to Claude Code.
+4. A command some other `PowerShell(...)` rule in those `permissions.allow` lists matches goes to Claude Code, whose own
+   rule approves it: the `git *` rule, an exact rule, a rule with a wildcard inside it, `PowerShell(*)` or a bare
+   `PowerShell` entry (`allowed_forms`, `form_allows`). This match keeps case, unlike step 3's prefixes: a command
+   that differs from its rule only in letter case reaches step 5.
+5. Anything else is **denied**, naming every allowed form (`UNALLOWED_REASON`). No rule matches it, so handing it on
+   would only stop the session on the operator's approval prompt; the denial is an error the agent sees and rewrites
+   into an allowed form. A missing or unreadable settings file adds no form, and with none read the command goes to
+   Claude Code. An empty `permissions.allow` (an unattended account's fence) names no form either, so its
+   commands go to Claude Code and its own fence: the empty list never turns into a deny of everything. The deny
+   holds only in the permission modes where an unmatched command would prompt or be refused anyway: `default`,
+   `dontAsk`, or a payload naming no `permission_mode` (`DENYING_MODES`). In any other mode (`bypassPermissions`,
+   `acceptEdits`, `plan`, `auto`) Claude Code may run a command no rule names, so the hook hands it on rather than
+   denying what the operator's chosen mode allows.
 
 The four `PreToolUse` decisions, per the hooks reference:
 
@@ -169,7 +184,7 @@ or borrowed from the module's constants. The rows are split by rule:
 
 | File | Rules |
 |---|---|
-| `tests/hooks/test_shell_command_rules.py` | the intent rules, the shape rules, inline code, the allow tail, `allow_prefixes` |
+| `tests/hooks/test_shell_command_rules.py` | the intent rules, the shape rules, inline code, the allow tail, `allow_prefixes`, `allowed_forms` and the unallowed-command deny |
 | `tests/hooks/test_shell_command_scripts.py` | a script body: the intent rules, the data listing, a skill call's mapped command, installs, the stash and removal rules per line |
 | `tests/hooks/test_shell_command_worktrees.py` | the session branch and worktree path, and a worktree removal against the session audit |
 | `tests/hooks/test_stash_rule.py` | the shared stash stack, the session's own ref, and the stash list read through git |
@@ -193,7 +208,7 @@ behavior below). A hook's cost comes from two tools, which answer different ques
 - **The latency report** aggregates what the hooks cost in production, from the `hook_success`/`hook_cancelled`
   attachment records in session transcripts, keyed on `timedOut` to separate a blown budget from a user Esc:
   `python -m harness.entries.hook_latency_report_cli --days 8`. With `--checks N` it reads the hooks' own timing logs
-  (`hook-timings\dispatcher-<date>.log`, `cadence-<date>.log` and the Stop hook's `timings.log`) and lists the N
+  (every `hook-timings\<hook>-<date>.log` and the Stop hook's `timings.log`) and lists the N
   slowest runs with each one's slowest checks, the time inside a hook that the transcript's records cannot show.
 
 **`durationMs` on a timed-out record is not execution time.** It logs wall-clock until the cancellation was recorded,
@@ -255,6 +270,10 @@ name; with the setting unset the check defers.
 - **The transcript is the record**, read from the hook payload's `transcript_path`, so no second hook tracks
   reads, and only the **agent's own** `Read` tool_use blocks count: a read the operator issues on the agent's
   behalf does not.
+- **Only the reads since the newest compaction are folded.** A compaction drops every earlier read, so the fold
+  restarts at the newest record whose parsed `isCompactSummary` is true (`starts_after_compaction`), found through
+  the transcript index, and never steps through the history before it. A line that merely quotes the field starts
+  nothing.
 - **Scope is narrow by construction.** Only `<workspace>/<Repo>/...` whose guide exists is judged, so a repo with
   no guide, the scratchpad and everything outside the workspace defer.
 - **An unreadable transcript fails open.** A missing or unopenable transcript defers, since failing closed there
@@ -262,7 +281,8 @@ name; with the setting unset the check defers.
 - **It cannot tell reading from skimming.** It checks that the line ranges were requested, not that anything
   was understood.
 
-`tests/hooks/test_agents_doc_gate.py` holds the rows, both directions, on `FakeFiles` and an in-memory fold.
+`tests/hooks/test_agents_doc_gate.py` holds the rows, both directions, on `FakeFiles`, an in-memory fold and the
+live fold.
 They encode the record shape the check reads, which is Claude Code's: `Read` blocks carry `limit` and `offset`
 as integers, a cut-short result says so in its text, and a compaction is a top-level `isCompactSummary` flag.
 
@@ -327,8 +347,16 @@ what belongs here is the wiring, the state model and the gaps.
   answer a prompt and would wait on it for good.
 - **The operator and page readers read only what the transcript gained.** `operator_texts`, `goal_pin`'s goal readers and
   `artifact_check.page_answers` read through `transcript_index.py`, which keeps, per transcript, the byte
-  offsets of the lines each reader's needles match and of every tool-result line keyed by its `tool_use_id`s,
-  with the offset scanned to. A reader finds a call by its needles and the call's result by id, never by what
+  offsets of the lines each needle group matches and of every tool-result line keyed by its `tool_use_id`s,
+  with the offset scanned to. Each needle group is its own index, so a reader that adds a group builds only that
+  one, and one pass extends every group a call names; the reader gets the union of their offsets. A manifest per
+  transcript names the index code it was written under and lists every group a reader asked for under it, plus the
+  groups asked under the code before it (`transcript_index.Manifest`). A pass more than `INDEX_CHECKPOINT_BYTES`
+  behind extends every listed group too, so a code change reads the transcript once to rebuild them all, and a group
+  no reader asked for across two code changes leaves the list instead of being rebuilt for good. A pass saves every
+  group's index each `INDEX_CHECKPOINT_BYTES`, so a hook call its timeout cuts off keeps what it scanned. Each index
+  names the code that built it (`transcript_index.INDEX_CODE` through `code_digest.code_key`), and one built by
+  other code is built again. A reader finds a call by its needles and the call's result by id, never by what
   the result text happens to say. The index holds offsets, never content, and every line is read back from the
   transcript from an offset that must start a line and must still match, so a tampered index can hide a line
   but never invent one. A transcript whose first bytes or the bytes before the scanned offset
@@ -341,19 +369,26 @@ what belongs here is the wiring, the state model and the gaps.
   hash differs, or that is shorter than the offset, is walked from the start. The cache is written to a
   temporary file and renamed, so two hooks racing on it each leave a consistent scan. `stop_check.py` reads through
   the same cache: each of its `collect()` calls names the cache under the temp root it was handed.
-- **Only an edit to the walk itself rescans.** A saved scan names its producer, the digest of `transcript_scan.py`
-  that `process_scans()` computes, never the hook's: keyed to the whole hook, every edit to it would re-walk every
-  session's whole transcript on its next gate or probe, which costs minutes on a long session.
+- **A scan is keyed by the code that scans.** A saved scan names its producer, the code digest of the scan's own
+  functions and of `read_scan`, which drives them (`code_digest.code_key`), so a scan written by other code is
+  rebuilt: from the needle index of its line
+  needles when one exists, from the start otherwise (STOP-HOOK.md, "A cache is keyed by the code that wrote it").
 - **A scan stays the size of what is still worth judging, never the size of the session.** Every hook call loads
   and saves the whole scan, so a scan holding every shell call would grow with the session and make each call cost
   more than the last. `collect()` drops a finished call that `classify` (the `Cadence`'s `history_judge`) judges no gate
   launch, with its result and every classifier's verdict on it; a call still running and every gate launch stay.
-  The scan records the judge it pruned under (`PRUNED_UNDER`), and a scan pruned under another judge's digest (the
-  classifier's code changed) is walked again from the start once, so a new judge sees every call. Edits keep each
+  The scan counts every history judge that reads it (`DROPPED_BY`, keyed by the history classifier's name joined to
+  its code key) with the calls each dropped, and a call leaves the scan only once every counted judge dropped it.
+  A judge the scan does not count, once anything has left (`PRUNED`), walks the transcript again from the start
+  once, keeping the counted judges and their verdicts, and is counted from then on, so judges that alternate share
+  one scan. A judge stops being counted when it has not read for `JUDGE_ADVANCES_KEPT` of the scan's advances, or
+  when the `CLASSIFIERS_KEPT` judges that read most recently are all others, so a key that code changed away from
+  never holds pruning back. The Stop hook loads its own copy of the module under the module's own name, so its
+  judges key as the PreToolUse hooks' do and follow a change to their code. Edits keep each
   file's newest edit only, which is all a reader asks: whether a file was edited at all, or after a launch. A task
   id the scan saw finish or stop is still kept for every background task.
-  `integration/hooks/test_hook_work_growth.py` holds every hook to this as the session doubles; the rows are in
-  `tests/hooks/test_cadence_collect.py`. The files are read through the `Scans` handed in, and
+  The rows are in `tests/hooks/test_cadence_collect.py`, and `tests/hooks/test_cadence_replay.py` replays the
+  transcript on a fresh read, so a judge keyed apart that judges a restored call again fails there. The files are read through the `Scans` handed in, and
   `tests/hooks/test_transcript_scan_cache.py` holds the producer, the resume and both bounds on `FakeFiles`;
   `test_transcript_scan_records.py` holds what one line adds to a scan and `test_transcript_scan_commands.py` which
   shell commands edit and which name a plain build.
@@ -466,14 +501,18 @@ what belongs here is the wiring, the state model and the gaps.
 - **A repeated status poll** (`repeated_poll`, `REPEATED_POLL_REASON`) passes time the same way: a status command
   (`RE_STATUS_POLL`: `gate_status.py`, `hook_status.py`, `GateSlot.ps1 -Status`, `Get-ScheduledTaskInfo`) is refused
   when the same command, spaces aside, already ran since the last thing that could change its answer. That is an
-  `Edit`, `Write` or `NotebookEdit`, any command that is not itself a status poll, or any input the session took in:
-  a user record carrying more than tool results, a `queue-operation` record, or a `queued_command` attachment (a
-  mid-turn operator message). Stop-hook feedback and an auto-continuation are `isMeta` records with no input origin,
-  and every other attachment (token reminders, hook results) is harness noise, so neither breaks the loop. It reads
-  the recent activity through the transcript fold (`recent_activity`), and the reason names `WAITING:` as the stop.
+  `Edit`, `Write` or `NotebookEdit`, any command that is not itself a status poll, or any input the session took in
+  (`took_input`): a user record carrying more than tool results, a `queue-operation` record, or a `queued_command`
+  attachment (a mid-turn operator message). Stop-hook feedback and an auto-continuation are `isMeta` records with no
+  input origin, and every other attachment (token reminders, hook results) is harness noise, so neither breaks the
+  loop. It reads the recent activity through the transcript fold (`recent_activity`), which restarts at the newest
+  input record of human origin or `queue-operation` record (`INPUT_START_GROUPS`, confirmed by `starts_at_input`, found through
+  the transcript index), so it never steps through the history before it; any later input is still folded. The
+  reason names `WAITING:` as the stop.
 - **In-turn polling of the session's own run** (`in_turn_poll`, `IN_TURN_POLL_REASON`) is refused whatever the
   commands' wording: while one of the session's own background tasks runs (`running_outputs`, a background shell call
-  or Agent with no task-notification and no `TaskStop`), a measuring call made after `IN_TURN_POLL_LIMIT` (2) of them
+  or Agent with no task-notification and no `TaskStop`, whose output file changed within `BACKGROUND_STALE_SECONDS`,
+  so a task that died without a notice stops counting), a measuring call made after `IN_TURN_POLL_LIMIT` (2) of them
   in a row is denied and the reason names the declaration's first open item, or `WAITING:` when none is open. A
   measuring call (`measuring_call`) is a shell command opening with a `Get-` cmdlet (`Get-Date`, the timestamp a
   write owes, aside), `Measure-`, `Test-Path`, `tasklist`, `Join-GateQueue.ps1 -Show`, `GateSlot.ps1 -Status` or a
@@ -599,7 +638,9 @@ what belongs here is the wiring, the state model and the gaps.
   whitespace or the end, or at a line break, so a path stays whole), or a bare `qN approved` names a question this
   session parked (its own `db_write` to `questions`) that shares four consecutive words with the item.
   Quoting a question, or an approval of other work, authorizes nothing; the refusal says to park the question.
-  Judged only when an item is added or reworded, never at gate time.
+  `declaration_cli.py` holds every add, reword and drop to the same rule (`bound_words`), and a change that names an
+  item by its id is judged by that item's stored text, never the id (`changed_text`), so a bare `qN approved` drop
+  matches the question that quoted the item. Judged only when an item is changed, never at gate time.
 - **The declaration itself.** `work_product_edit_problem` denies every Edit or Write of a declaration or its
   event log, naming `harness/entries/declaration_cli.py` as their only writer. An item is the deliverable in the operator's
   words and names no file: an edit is covered while its repo has an item, or while any item tied to no repo is
@@ -619,6 +660,12 @@ the request's `tool_use` and `tool_result` blocks again, with no `timestamp` and
 keys launches and results by tool-use id, so a copy read as a record replaces the real launch's timestamp and the
 real result's `backgroundTaskId`, and a running background gate reads as finished: its own `WAITING:` is refused
 and peers do not see it in flight. `absorb()` skips the type (`claude_code_protocol.API_REQUEST_BLOB`).
+
+The running-task fold (`fold_running_task`, behind `running_outputs`) does read copies. Its state is keyed by task
+id, never by tool-use id, and holds no timestamp, so a copy can only add the task its launch text names
+(`copied_task_id`, from `BACKGROUND_LAUNCH_TEXT`). A session's ordinary records can reach the transcript minutes
+after the copies, even after the task's own notice, so a launch held only in a copy still counts as running. Every task a notice or a `TaskStop` ended stays in the fold's ended list, so a copy
+or a late record read after the notice never brings it back.
 
 **The gate slot is the one state this hook reads that no transcript carries.** `machine_busy` also
 denies while the gate library's `GateSlot.ps1` lock file (the account's own
@@ -641,33 +688,20 @@ above it, after its newest Edit or Write: the gate's ruff steps would fail its f
 Edit times come from `session_file_edit_times`; ruff runs from `transcript_scan.ruff_run_kind` over each landed shell
 call (`ruff_run`); a run naming no absolute path covers nothing.
 
-**Two red gates in a row hold the next launch until the change is read.** At each launch the checkout's gate record,
-when it is this session's and `PASSED` or `FAILED`, is appended once to
-`<state root>\gate-verdicts\<session>.jsonl` (`observed_reds`), since a record keeps only its newest run. After
-`REDS_BEFORE_BRAKE` `FAILED` records in a row, the launch is denied (`brake_refusal`) until, after the newest red
-completed, every changed tracked file was shown by a `git -C <checkout> diff` whose result was not saved to a file
-(`diff_reads`; a summary option shows no change, and paths after `--` narrow what a diff covers) and every untracked
-file was opened with `Read` (`unread_changes`). Claude Code can hold a turn's own records back and write them
-later in one batch; until then a call exists only as an `api-request-blob` copy, which carries no timestamp, so a
-call held only there takes the time of the newest main-thread `api-request` before it (`call_record`): the request whose answer made
-the call, never after it, so a read is never counted as later than it was; an edit or a shell call held only there
-reaches the transcript scan the same way (`transcript_scan.absorb_copied_call`, once per call id), so a probe of a
+Claude Code can hold a turn's own records back and write them later in one batch; until then a call exists only as
+an `api-request-blob` copy, which carries no timestamp, so a call held only there takes the time of the newest
+main-thread `api-request` before it (`call_record`): the request whose answer made the call, never after it, so a
+ruff run is never counted as later than it was; an edit or a shell call held only there reaches the transcript scan
+the same way (`transcript_scan.absorb_copied_call`, once per call id), so a probe of a
 test edited in the same turn is verified, and a background command launched in the turn counts as running from its
 copied result, whose launch text names its task (`absorb_copied_result`). The ruff format and import fix a refused
 launch names run while a card is owed (`card_owed_check.discharges`), since the card that shows the launch starting
 is owed back until the gate runs. A call is copied once, just before the
 request that carries it, so the scan remembers only the call ids seen since the main-thread request before the last one; a new
 request shape (`api-request-shape`) or a compaction resends the whole context as copies of calls already recorded,
-so copies are skipped from either until the next main-thread request. The refusal names the red's tree, since a
-diff against it (`git -C <checkout> diff <tree> -- <path>`) shows only what changed since the red and fits whole
-where a diff of the file's every uncommitted change is saved to a file. Only files the gate covers count, by the gate library's own
-`treeExcludedPathspecs` (`gate_status.fingerprinted`), so a markdown edit owes no read; and only files whose content
-differs from the tree the newest red recorded (`changed_since_red`: one `git ls-tree` of that tree, one
-`git hash-object` over the dirty files), so a file untouched since the red owes none. A red whose tree is unknown,
-or a tree git cannot list, counts every covered dirty file. The log holds only records a launch saw, and a run
-killed before its verdict leaves no record to count.
+so copies are skipped from either until the next main-thread request.
 
-The rows for both are `tests/hooks/test_cadence_readiness.py`.
+The rows are `tests/hooks/test_cadence_readiness.py`.
 
 **`live_peer_gate` answers "should I hold off launching", not "is a gate running".** A foreground call whose own
 PreToolUse hooks are still being evaluated and one that is executing are the same transcript record, a `tool_use`
@@ -759,7 +793,8 @@ natural break, and the peers sit idle with the machine free.
   and can never lock a session out. An operator turn answers nothing.
 - **The Stop hook's `block:peer-owed` veto is the other half**: a turn cannot end while a reply is owed,
   so ending it is not a way around answering.
-- **The scan is an offset latch**: it resumes from the byte offset its cache saved under
+- **The scan is an offset latch** over one handle from `transcript_index.opened_file`, the hooks' one transcript
+  open: it resumes from the byte offset its cache saved under
   `<account root>\peer-message-cache` (`claude_temp.account_root_of`), keyed by the transcript's path in either case,
   starts over when the file shrinks, its first 4 KB change or the cache is unreadable, stops before a half-written
   line, and parses only lines naming `cross-session-message` or `SendMessage`.
@@ -821,7 +856,10 @@ own `main()` calls, so every gate keeps its harness.
   `cadence-<UTC date>.log` beside it: one span per check it ran
   (`script_abuse`, `in_turn_poll`, `classify`, `docs_read`, `command_refusal`, `evaluate_probe`,
   `script_and_checkout_refusal`, `session_history`), so a slow `gate:harness.hooks.gate_cadence_check`
-  span on the dispatcher's line is read down to the check that took it.
+  span on the dispatcher's line is read down to the check that took it. The artifact gate does the same in
+  `artifact-<UTC date>.log` (`state_file`, `publish`, `master_turn`, `refused_resend`, `foreign_page`,
+  `landed_writes`, `answered`, `made_work`, `entries`), and the page-read reminder in `page-read-<UTC date>.log`
+  (`marker`, `page_url`, `pending`); each line is written even when a check raises.
 - **`PostToolUse` cannot undo an edit**, so a failing reminder is surfaced as a `systemMessage` to the
   operator and as context to the agent rather than vanishing.
 - **The launcher is the only part a stale checkout cannot lose.** A hook that cannot start is a non-blocking

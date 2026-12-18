@@ -254,8 +254,7 @@ def test_must_find_a_read_made_after_a_new_turn_started() -> None:
 def test_must_hand_the_fold_the_kind_naming_the_board_and_the_type_needle() -> None:
     reads = Reads()
     reads.rows()
-    transcript, kind, needles, _ = picks.last(reads.fold.calls)
-    assert (transcript, kind, needles) == (
+    assert picks.last(reads.fold.calls) == (
         reads.transcript,
         gate.HANDOFF_ROWS_KIND + gate.HANDOFF_KIND_SEPARATOR + reads.board,
         gate.HANDOFF_NEEDLES,

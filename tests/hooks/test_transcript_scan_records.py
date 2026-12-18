@@ -272,6 +272,12 @@ def test_must_name_the_task_a_notification_finishes() -> None:
     assert scanned(line)[scan.FINISHED] == [task]
 
 
+def test_must_finish_no_task_for_a_tool_result_quoting_its_notification() -> None:
+    task = word()
+    notice = protocol.NOTIFICATION_OPEN + protocol.NOTIFICATION_TASK_ID.format(task) + protocol.NOTIFICATION_CLOSE
+    assert scanned(result_line(result_block(word(), notice, False), word()))[scan.FINISHED] == []
+
+
 def task_stop(call: str, tool_input: dict[str, Any]) -> str:
     return call_line(generated.number(), call_block(protocol.TASK_STOP, call, tool_input))
 
@@ -407,13 +413,91 @@ def test_control_edits_of_two_files_are_both_kept() -> None:
     assert scanned(first, second)[scan.EDITS] == [[moment, path], [moment, other]]
 
 
-def test_must_drop_a_call_and_its_result_naming_the_judge_that_dropped_it() -> None:
-    call, task, output, judge = word(), word(), output_path(), generated.hex_token()
+def launched_and_answered(call: str) -> dict[str, Any]:
+    task, output = word(), output_path()
     launch = call_line(generated.number(), call_block(protocol.POWERSHELL, call, {protocol.COMMAND: word()}))
     own = result_line(result_block(call, background_text(task, output), False), {protocol.BACKGROUND_TASK_ID: task})
-    found = scanned(launch, own)
-    scan.drop_calls(found, [call], judge)
-    assert (call in found[scan.GATES], call in found[scan.RESULTS], found[scan.PRUNED_UNDER]) == (False, False, judge)
+    return scanned(launch, own)
+
+
+def test_must_drop_a_call_and_its_result_once_its_only_judge_dropped_it() -> None:
+    call, judge = word(), generated.hex_token()
+    found = launched_and_answered(call)
+    removed = scan.drop_calls(found, [call], judge)
+    assert (call in found[scan.GATES], call in found[scan.RESULTS], removed, found[scan.PRUNED]) == (
+        False,
+        False,
+        [call],
+        True,
+    )
+
+
+def test_must_keep_a_call_until_every_counted_judge_dropped_it() -> None:
+    call, first, second = word(), generated.hex_token(), generated.hex_token()
+    found = launched_and_answered(call)
+    scan.joined(found, first, len((first, second)), False)
+    scan.joined(found, second, len((first, second)), False)
+    removed = scan.drop_calls(found, [call], first)
+    assert (call in found[scan.GATES], removed, found[scan.PRUNED]) == (True, [], False)
+
+
+def test_control_a_call_both_counted_judges_dropped_leaves() -> None:
+    call, first, second = word(), generated.hex_token(), generated.hex_token()
+    found = launched_and_answered(call)
+    scan.joined(found, first, len((first, second)), False)
+    scan.joined(found, second, len((first, second)), False)
+    scan.drop_calls(found, [call], first)
+    removed = scan.drop_calls(found, [call], second)
+    assert (call in found[scan.GATES], removed, scan.judges(found)[first]) == (False, [call], [])
+
+
+def test_must_forget_the_least_recent_judge_past_the_kept_count() -> None:
+    first, second, third = generated.hex_token(), generated.hex_token(), generated.hex_token()
+    found = launched_and_answered(word())
+    scan.joined(found, first, len((first, second)), False)
+    scan.joined(found, second, len((first, second)), False)
+    scan.joined(found, first, len((first, second)), False)
+    scan.joined(found, third, len((first, second)), False)
+    assert list(scan.judges(found)) == [first, third]
+
+
+def test_must_forget_a_judge_idle_past_the_kept_advances() -> None:
+    first, second = generated.hex_token(), generated.hex_token()
+    found = launched_and_answered(word())
+    scan.joined(found, first, len((first, second)), False)
+    found[scan.ADVANCES] = scan.JUDGE_ADVANCES_KEPT
+    scan.joined(found, second, len((first, second)), True)
+    assert list(scan.judges(found)) == [second]
+
+
+def test_control_a_judge_idle_for_exactly_the_kept_advances_stays_counted() -> None:
+    first, second = generated.hex_token(), generated.hex_token()
+    found = launched_and_answered(word())
+    scan.joined(found, first, len((first, second)), False)
+    found[scan.ADVANCES] = scan.JUDGE_ADVANCES_KEPT
+    scan.joined(found, second, len((first, second)), False)
+    assert list(scan.judges(found)) == [first, second]
+
+
+def test_must_report_a_judge_read_changed_only_when_its_mark_moved() -> None:
+    judge = generated.hex_token()
+    found = launched_and_answered(word())
+    first = scan.joined(found, judge, len((judge,)), False)
+    again = scan.joined(found, judge, len((judge,)), False)
+    moved = scan.joined(found, judge, len((judge,)), True)
+    assert (first, again, moved) == (True, False, True)
+
+
+def test_must_ask_for_a_fresh_read_only_for_a_judge_a_pruned_scan_never_counted() -> None:
+    call, counted, stranger = word(), generated.hex_token(), generated.hex_token()
+    found = launched_and_answered(call)
+    scan.drop_calls(found, [call], counted)
+    assert (scan.needs_fresh_read(found, stranger), scan.needs_fresh_read(found, counted)) == (True, False)
+
+
+def test_control_an_unpruned_scan_needs_no_fresh_read() -> None:
+    found = launched_and_answered(word())
+    assert scan.needs_fresh_read(found, generated.hex_token()) is False
 
 
 def test_must_count_a_notebook_edit_by_its_notebook_path() -> None:

@@ -5,7 +5,16 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from harness.hooks import card_owed, gate_turn, master_session, stop_bugged, tool_work, transcript_scan
+from harness.hooks import (
+    card_owed,
+    gate_turn,
+    master_session,
+    parking_lot_commits,
+    parking_lot_fields,
+    stop_bugged,
+    tool_work,
+    transcript_scan,
+)
 from harness.ports import ErrorRecorder
 from harness.shared import (
     claude_code_protocol,
@@ -16,7 +25,10 @@ from harness.shared import (
     json_fields,
     messages,
     plain_words,
+    pwsh_args,
+    session_home,
     text_lines,
+    workspace_names,
 )
 from harness.shared.adapter_set import Adapters, built
 
@@ -51,12 +63,15 @@ REFUSAL = messages.Message(
 
 CATCH_UP_VERBS = ("fetch", "merge", "pull", "rebase", git_args.STATUS)
 RESTORE = "restore"
-CHECKOUT_PATHS = "checkout --"
-SET_ASIDE_WHOLE = ("add -A", "stash create", "reset --hard")
+CHECKOUT = "checkout"
+HEAD_REVISION = "HEAD"
+PATHS_SEPARATOR = "--"
+SET_ASIDE_WHOLE = ("add -A", "stash create", "reset --hard", "reset --hard " + HEAD_REVISION)
 UPDATE_REF = "update-ref"
 DELETE_OPTION = "-d"
 STASH_APPLY = "stash apply --index"
 SESSION_REFS = "refs/sessions/"
+SPACED_GROUP = r"\s+(?:"
 
 
 def spaced(phrase: str) -> str:
@@ -66,19 +81,30 @@ def spaced(phrase: str) -> str:
 GIT_LEAD = (
     r"^\s*"
     + re.escape(git_args.GIT)
-    + r"\s+(?:"
+    + SPACED_GROUP
     + re.escape(tool_work.GIT_DIRECTORY_OPTION)
     + r"\s+(?:\"[^\"]*\"|\S+)\s+)?"
 )
 RE_CATCH_UP = re.compile(GIT_LEAD + r"(?:" + "|".join(spaced(verb) for verb in CATCH_UP_VERBS) + r")\b")
-RE_REVERT = re.compile(GIT_LEAD + r"(?:" + spaced(RESTORE) + r"\b|" + spaced(CHECKOUT_PATHS) + r"\s)")
+RE_REVERT = re.compile(
+    GIT_LEAD
+    + r"(?:"
+    + spaced(RESTORE)
+    + r"\b|"
+    + re.escape(CHECKOUT)
+    + SPACED_GROUP
+    + re.escape(HEAD_REVISION)
+    + r"\s+)?"
+    + re.escape(PATHS_SEPARATOR)
+    + r"\s)"
+)
 RE_SET_ASIDE = re.compile(
     GIT_LEAD
     + r"(?:"
     + "|".join(spaced(command) + r"\s*$" for command in SET_ASIDE_WHOLE)
     + r"|"
     + spaced(UPDATE_REF)
-    + r"\s+(?:"
+    + SPACED_GROUP
     + re.escape(DELETE_OPTION)
     + r"\s+)?"
     + re.escape(SESSION_REFS)
@@ -98,6 +124,7 @@ class Owing:
     own_page: Callable[[str], str | None]
     scratch_root: str
     record: ErrorRecorder
+    launch_refused: Callable[[str, str], messages.Text | None]
 
 
 def process_owing(adapters: Adapters) -> Owing:
@@ -109,6 +136,7 @@ def process_owing(adapters: Adapters) -> Owing:
         own_page=functools.partial(session_obligations.recorded_parking_url, obligations=adapters),
         scratch_root=claude_temp.scratch_root_in(adapters.environ, adapters.files),
         record=adapters.record,
+        launch_refused=functools.partial(launch_refusal_for_card, adapters=adapters),
     )
 
 
@@ -184,6 +212,63 @@ def unshown_change(tool_name: object, arguments: dict[str, Any], session_id: str
     return card_owed.edit_unshown(session_id, written, owing.cards)
 
 
+STARTING_CARD_REFUSED = messages.Message(
+    "card_owed_check.STARTING_CARD_REFUSED",
+    "Blocked: this card shows a gate starting on {checkout}, but the launch check would refuse that launch now. Take "
+    "the step it names first, then publish the card and launch, so the page never shows a gate the launch check "
+    "will refuse. The launch check says: {reason}",
+)
+
+
+def starting_checkouts(tool_name: object, arguments: dict[str, Any]) -> list[str]:
+    if tool_name != claude_code_protocol.ARTIFACT_DATA:
+        return []
+    from harness.hooks import invoke_card_publish_record
+
+    found = []
+    for entry in invoke_card_publish_record.writes(arguments):
+        data = entry.get(claude_code_protocol.DOCUMENT_DATA)
+        if (
+            entry.get(claude_code_protocol.COLLECTION) == parking_lot_fields.COMMITS
+            and isinstance(data, dict)
+            and data.get(parking_lot_commits.GATESTATE) == parking_lot_commits.RUNNING
+        ):
+            checkout = json_fields.text(data, parking_lot_commits.CHECKOUT)
+            found.extend([checkout] if checkout else [])
+    return found
+
+
+def launch_command(checkout: str) -> str:
+    return pwsh_args.FILE_COMMAND.format(os.path.join(checkout, workspace_names.GATE_PS1))
+
+
+def launch_refusal_for_card(checkout: str, transcript_path: str, *, adapters: Adapters) -> messages.Text | None:
+    from harness.hooks import gate_cadence_check
+
+    refusal = gate_cadence_check.ruff_refusal(
+        launch_command(checkout),
+        transcript_path,
+        session_home.workspace_root(adapters.environ),
+        cadence=gate_cadence_check.process_cadence(adapters),
+    )
+    if refusal is None:
+        return None
+    _, reason = refusal
+    return reason
+
+
+def starting_card_refusal(
+    tool_name: object, arguments: dict[str, Any], transcript_path: object, owing: Owing
+) -> tuple[str, messages.Text] | None:
+    if not isinstance(transcript_path, str) or not transcript_path:
+        return None
+    for checkout in starting_checkouts(tool_name, arguments):
+        reason = owing.launch_refused(checkout, transcript_path)
+        if reason is not None:
+            return DENY, messages.text(STARTING_CARD_REFUSED, checkout=checkout, reason=reason)
+    return None
+
+
 def refusal(lines: Sequence[messages.Text]) -> tuple[str, messages.Text]:
     listed = messages.joined(text_lines.LINE_END, [messages.text(OWED_LINE, line=line) for line in lines])
     return DENY, messages.text(REFUSAL, lines=listed)
@@ -206,9 +291,12 @@ def evaluate(
         if owing.master:
             return None
         unshown = unshown_change(tool_name, arguments, session_id, owing)
+        premature = starting_card_refusal(tool_name, arguments, transcript_path, owing)
     except Exception as hook_error:
         hook_errors.record_through(owing, hook_error)
         return None
+    if premature:
+        return premature
     if unshown:
         return DENY, unshown
     if discharges(tool_name, arguments, owing.scratch_root):
@@ -216,7 +304,7 @@ def evaluate(
     found = owed_cards(tool_name, arguments, session_id, owing)
     if found is None:
         return None
-    return owed_refusal(tool_name, arguments, session_id, transcript_path, found, turns=turns, owing=owing)
+    return owed_refusal(tool_name, arguments, session_id, transcript_path, found, turns=turns)
 
 
 def owed_cards(
@@ -241,14 +329,13 @@ def owed_refusal(
     found: list[messages.Text],
     *,
     turns: gate_turn.Turns | None,
-    owing: Owing,
 ) -> tuple[str, messages.Text] | None:
     handover = gate_turn.handover_owed(session_id, transcript_path, turns) if turns is not None else []
     if handover:
         return refusal([*found, *handover])
     if not found:
         return None
-    checkouts = card_owed.owed_checkouts(session_id, found, owing.cards)
+    checkouts = card_owed.owed_checkouts(found)
     if checkouts is not None and elsewhere(tool_name, arguments, checkouts):
         return None
     return refusal(found)

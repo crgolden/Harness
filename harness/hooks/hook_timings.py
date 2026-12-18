@@ -22,6 +22,7 @@ FIELD = "{key}" + FIELD_MARK + "{value}"
 TOTAL = "total"
 TOTAL_FIELD = TOTAL + FIELD_MARK + "{total:.0f}ms"
 FIELD_JOIN = "\t"
+ADAPTERS_SPAN = "adapters"
 
 
 class Clock:
@@ -54,6 +55,10 @@ class Clock:
 
     def total(self) -> float:
         return (self.now() - self.started) * utc_marks.MILLISECONDS_PER_SECOND
+
+    def timed_adapters[T](self, build: Callable[[], T]) -> T:
+        with self.span(ADAPTERS_SPAN):
+            return build()
 
     def slowest(self) -> tuple[str, float] | None:
         with self.lock:

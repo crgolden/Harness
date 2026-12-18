@@ -54,9 +54,7 @@ class RecordFold:
         self.files = files
         self.asked: list[tuple[str, str]] = []
 
-    def __call__(
-        self, path: str, kind: str, needles: Any, initial: Callable[[], Any], step: Callable[..., Any], digest: str
-    ) -> Any:
+    def __call__(self, path: str, kind: str, needles: Any, initial: Callable[[], Any], step: Callable[..., Any]) -> Any:
         self.asked.append((path, kind))
         state = initial()
         for line in self.files.read_text(path).splitlines():

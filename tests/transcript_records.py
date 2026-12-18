@@ -1,9 +1,11 @@
+import json
 import os
 from typing import Any
 
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import text_lines
 from harness.testing import generated
+from tests import picks
 
 type Record = dict[str, Any]
 
@@ -55,6 +57,15 @@ def background_launch(tasks: str, command: str, tool_id: str = BACKGROUND_ID) ->
     text = protocol.BACKGROUND_LAUNCH_TEXT.format(task_id, output_file)
     launched = tool_result(text, tool_id, **{protocol.TOOL_USE_RESULT: {protocol.BACKGROUND_TASK_ID: task_id}})
     return [tool_use(protocol.POWERSHELL, arguments, tool_id), launched], task_id, output_file
+
+
+def compact_line(record: Record) -> bytes:
+    return json.dumps(record, separators=protocol.RECORD_SEPARATORS).encode() + text_lines.LINE_END.encode()
+
+
+def bookkeeping_opened_where_json_loads_keeps_the_last_type(record: Record) -> bytes:
+    body = compact_line(record).removeprefix(protocol.RECORD_OPEN.encode())
+    return picks.first(protocol.BOOKKEEPING_LINE_STARTS) + protocol.RECORD_ITEM_SEPARATOR.encode() + body
 
 
 def task_notification(task_id: str) -> Record:

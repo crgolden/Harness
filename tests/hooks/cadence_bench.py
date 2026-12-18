@@ -1,5 +1,6 @@
 import json
 import os
+import time
 from collections.abc import Callable, Collection, Sequence
 from typing import Any, NamedTuple
 
@@ -137,7 +138,6 @@ class Bench:
         self.checkout = folder(word(), generated.repo_name())
         self.slot = folder(word())
         self.records = folder(word())
-        self.own = generated.text().encode()
         self.errors: list[BaseException] = []
         self.asked: list[tuple[str, str]] = []
         self.replies: dict[str, tuple[int, str]] = {}
@@ -162,14 +162,13 @@ class Bench:
         self.sessions: dict[str, str] = {}
         self.lines: dict[str, list[dict[str, Any]]] = {}
         self.folds: list[tuple[str, str]] = []
+        self.restarts: list[Any] = []
         self.answers: dict[str, list[dict[str, Any]]] = {}
         self.problems: list[str] = []
         self.problem_error: Exception | None = None
         self.problem_asks: list[tuple[str, str, str, str]] = []
         self.leftovers: set[str] = set()
         self.pushed: set[str] = set()
-        self.uncovered: set[str] = set()
-        self.coverage_error: Exception | None = None
         self.gate_records: dict[tuple[str, str], object] = {}
         self.unreadable_records: set[str] = set()
         self.unreadable_greens: set[str] = set()
@@ -190,7 +189,6 @@ class Bench:
             slot_root=self.slot_root,
             record_file=self.record_file,
             checkouts=self.listed_checkouts,
-            own_code=self.own_code,
             read_scan=self.read_scan,
             save_scan=self.save_scan,
             full_read=self.full_read,
@@ -212,7 +210,6 @@ class Bench:
                 read=self.gate_record,
                 green=self.green,
                 cli=self.reader_cli,
-                covered=self.is_covered,
             ),
             state_root=self.state_root,
             environ=self.environ,
@@ -227,11 +224,6 @@ class Bench:
 
     def is_pushed(self, checkout: str) -> bool:
         return checkout in self.pushed
-
-    def is_covered(self, relative: str) -> bool:
-        if self.coverage_error is not None:
-            raise self.coverage_error
-        return relative not in self.uncovered
 
     def gate_record(self, repo: str, checkout: str) -> object:
         if checkout in self.unreadable_records:
@@ -254,9 +246,12 @@ class Bench:
         needles: Sequence[Any],
         initial: Callable[[], dict[str, Any]],
         step: gate.FoldStep,
-        readers: Sequence[Callable[..., Any]],
+        /,
+        *,
+        restart: Any = None,
     ) -> dict[str, Any]:
         self.folds.append((path, kind))
+        self.restarts.append(restart)
         state = initial()
         for record in self.lines.get(path, []):
             state = step(state, record)
@@ -423,6 +418,23 @@ class Bench:
         self.scans[transcript][transcript_scan.RESULTS][call] = [task, output or folder(word(), word())]
         return task
 
+    def running_task(self, transcript: str, output: str, written_at: float | None = None) -> str:
+        self.files.write_text(output, generated.text())
+        self.files.stamps[os.path.normpath(output)] = time.time() if written_at is None else written_at
+        task = generated.hex_token()
+        block = {
+            claude_code_protocol.TYPE: claude_code_protocol.TOOL_RESULT,
+            claude_code_protocol.TOOL_USE_ID: generated.hex_token(),
+            claude_code_protocol.CONTENT: claude_code_protocol.OUTPUT_WRITTEN + output,
+        }
+        record = {
+            claude_code_protocol.TYPE: claude_code_protocol.USER,
+            claude_code_protocol.MESSAGE: {claude_code_protocol.CONTENT: [block]},
+            claude_code_protocol.TOOL_USE_RESULT: {claude_code_protocol.BACKGROUND_TASK_ID: task},
+        }
+        self.lines.setdefault(transcript, []).append(record)
+        return task
+
     def finish(self, transcript: str, task: str) -> None:
         self.scans[transcript][transcript_scan.FINISHED].append(task)
 
@@ -474,9 +486,6 @@ class Bench:
 
     def head_text(self, path: str, workspace: str) -> str | None:
         return self.committed.get(path)
-
-    def own_code(self) -> bytes:
-        return self.own
 
     def script(self, name: str, *lines: str) -> str:
         path = folder(word(), name)

@@ -1,10 +1,11 @@
+import functools
 import json
 import os
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from harness.hooks import gate_cadence_check as cadence_words
-from harness.hooks import operator_words
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol, claude_temp, plain_words, session_home, utc_marks
 from harness.testing import generated
@@ -72,10 +73,11 @@ class ScanCadence(FakeCadence):
 
 
 def records_naming(*requests: str) -> Any:
-    def records(path: str, needles: tuple[bytes, ...]) -> list[dict[str, str]]:
-        return [{word(): line(gate.MATRIX_REQUEST_WORDS, request)} for request in requests]
+    def fold(path: str, kind: str, needles: tuple[bytes, ...], initial: Callable[[], Any], step: Any) -> Any:
+        records = [{word(): line(gate.MATRIX_REQUEST_WORDS, request)} for request in requests]
+        return functools.reduce(step, records, initial())
 
-    return records
+    return fold
 
 
 class Bench:
@@ -97,7 +99,7 @@ class Bench:
             files=self.files,
             clock=self.clock,
             running_agents=self.agents,
-            transcript_records=self.records,
+            fold=self.records,
             readings=self.readings,
         )
 
@@ -170,10 +172,10 @@ def slot_holder(session: str) -> dict[str, str]:
     return {claude_temp.GATE_SLOT_OWNER: line(word(), gate.SLOT_OWNER_SESSION + session)}
 
 
-def test_must_build_the_live_reads_from_the_operator_records_reader() -> None:
+def test_must_build_the_live_reads_from_the_record_fold() -> None:
     adapters = fake_adapters()
-    records = gate.process_work_reads(adapters).transcript_records
-    assert bound(records) == (operator_words.transcript_records, dict(words=adapters))
+    fold = gate.process_work_reads(adapters).fold
+    assert bound(fold) == (gate.folded_records, dict(folds=adapters))
 
 
 def test_must_count_a_live_background_gate_as_its_own_gate_running() -> None:
@@ -210,7 +212,7 @@ def test_must_judge_a_launch_live_at_the_clock_it_is_handed() -> None:
 def test_must_scan_only_unfinished_launches_through_the_cache_under_the_root() -> None:
     bench = Bench()
     bench.running()
-    assert bench.cadence.scans == [(True, os.path.join(bench.root, cadence_words.SCAN_CACHE_DIRECTORY))]
+    assert bench.cadence.scans == [(True, os.path.join(bench.root, claude_temp.GATE_CADENCE_CACHE))]
 
 
 def test_must_count_any_live_background_task_as_its_own_work() -> None:

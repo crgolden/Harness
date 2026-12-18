@@ -1,5 +1,5 @@
 import json
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -36,7 +36,11 @@ GOAL = "goal"
 HARNESS = "harness"
 ABSORBED = "absorbed"
 SURFACED = "surfaced"
+SAID_TYPED = "said typed"
+SAID_REJECTED = "said rejected"
+SAID_ANSWERED = "said answered"
 
+type SaidRecord = tuple[str | None, str | None, str]
 type Timed = list[tuple[float | None, str]]
 type Scan = tuple[Timed, Timed, Timed]
 type Folded = dict[str, list[Any]]
@@ -50,7 +54,6 @@ class Words:
     stamp: Callable[[str], tuple[int, int] | None]
     chain: Callable[[str | None], list[str]]
     fold: Callable[[str, str, Callable[[], Folded], Step, list[bytes]], Folded]
-    candidates: Callable[[str | None, Iterable[bytes | tuple[bytes, ...]]], list[dict[str, Any]]]
     answers: Callable[[str | None], list[tuple[str, Any]]]
     scans: dict[tuple[str, int, int], Scan] = field(default_factory=dict)
 
@@ -64,17 +67,9 @@ def process_words(adapters: Adapters) -> Words:
     def fold(transcript: str, kind: str, initial: Callable[[], Folded], step: Step, needles: list[bytes]) -> Folded:
         from harness.hooks import transcript_fold, transcript_index
 
-        digest = transcript_fold.reader_digest(*FOLD_CODE)
         groups = transcript_index.as_groups(needles)
-        folded: Folded = transcript_fold.fold_lines(
-            transcript, kind, initial, step, digest, folds=adapters, groups=groups
-        )
+        folded: Folded = transcript_fold.fold_lines(transcript, kind, initial, step, folds=adapters, groups=groups)
         return folded
-
-    def candidates(transcript: str | None, needles: Iterable[bytes | tuple[bytes, ...]]) -> list[dict[str, Any]]:
-        from harness.hooks import transcript_index
-
-        return transcript_index.candidate_records(transcript, needles, indexes=adapters)
 
     def answers(transcript: str | None) -> list[tuple[str, Any]]:
         from harness.hooks import artifact_check
@@ -85,16 +80,23 @@ def process_words(adapters: Adapters) -> Words:
         stamp=adapters.files.stamp,
         chain=chain,
         fold=fold,
-        candidates=candidates,
         answers=answers,
         scans=OPERATOR_TEXT_SCANS,
     )
 
 
-def transcript_records(
-    transcript: str | None, needles: Iterable[bytes | tuple[bytes, ...]], *, words: Words | Adapters
-) -> list[dict[str, Any]]:
-    return built(words, process_words).candidates(transcript, needles)
+def said_records(transcript: str | None, names: Sequence[str], *, words: Words | Adapters) -> list[SaidRecord]:
+    words = built(words, process_words)
+    folds = [operator_fold(found, words=words) for found in words.chain(transcript)]
+    return [(uuid, at, text) for name in names for folded in folds for uuid, at, text in folded[name]]
+
+
+def typed_records(transcript: str | None, *, words: Words | Adapters) -> list[SaidRecord]:
+    return said_records(transcript, (SAID_TYPED, SAID_REJECTED), words=words)
+
+
+def answered_records(transcript: str | None, *, words: Words | Adapters) -> list[SaidRecord]:
+    return said_records(transcript, (SAID_ANSWERED,), words=words)
 
 
 def parse_timestamp(value: object) -> float | None:
@@ -181,7 +183,7 @@ def fold_step(state: Folded, line: bytes, _offset: int) -> Folded:
 
 
 def operator_fold(transcript: str, *, words: Words | Adapters) -> Folded:
-    needles = [needle for _name, needles, *_ in READERS for needle in needles]
+    needles = list(dict.fromkeys(needle for _name, needles, *_ in READERS for needle in needles))
     return built(words, process_words).fold(transcript, FOLD_KIND, empty_fold, fold_step, needles)
 
 
@@ -279,22 +281,33 @@ def pinned_condition(record: dict[str, Any]) -> str | None:
     return condition if isinstance(condition, str) and condition.strip() else None
 
 
+def said_entries(record: dict[str, Any], texts: Iterable[str | None]) -> list[list[Any]]:
+    return [[record.get(protocol.UUID), record.get(protocol.TIMESTAMP), text] for text in texts if text is not None]
+
+
+def typed_entries(record: dict[str, Any]) -> list[list[Any]]:
+    return said_entries(record, [human_text(record)])
+
+
+def rejected_entries(record: dict[str, Any]) -> list[list[Any]]:
+    return said_entries(record, [rejection_text(record)])
+
+
+def answered_entries(record: dict[str, Any]) -> list[list[Any]]:
+    return said_entries(record, answer_texts(record))
+
+
 type Reader = tuple[str, tuple[bytes, ...], Callable[[dict[str, Any]], Any], bool]
 
 READERS: tuple[Reader, ...] = (
     (HUMAN, OPERATOR_NEEDLES, human_text, True),
     (REJECTION, REJECTION_NEEDLES, rejection_text, True),
+    (SAID_TYPED, OPERATOR_NEEDLES, typed_entries, False),
+    (SAID_REJECTED, REJECTION_NEEDLES, rejected_entries, False),
+    (SAID_ANSWERED, ANSWER_NEEDLES, answered_entries, False),
     (GOAL, GOAL_NEEDLES, pinned_condition, True),
     (HARNESS, AUTO_CONTINUATION_NEEDLES, auto_continuation_text, False),
     (protocol.PROMPT, LAST_PROMPT_NEEDLES, last_prompt_text, False),
     (ABSORBED, ABSORBED_NEEDLES, absorbed_text, True),
     (SURFACED, MID_TURN_NEEDLES, surfaced_texts, False),
-)
-FOLD_CODE: tuple[Callable[..., Any], ...] = (
-    fold_step,
-    fold_read,
-    line_record,
-    record_time,
-    origin_kind,
-    *(read for _, _, read, _ in READERS),
 )

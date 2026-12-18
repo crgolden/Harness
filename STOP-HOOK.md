@@ -121,7 +121,9 @@ control it holds against a careless session, not a determined one.
 
 **Right after the eject check, a stop is allowed with `allow:goal-achieved` when the newest goal record in the
 transcript is Claude Code's `goal_status` with `met: true` and no goal is in force after it** (`goal_achieved()`
-in `stop_check.py`, over `goal_pin.goal_command` and `goal_pin.absorb`), before any other check.
+in `stop_check.py`, over `goal_pin.goal_command` and `goal_pin.absorb`), before any other check. It reads the goal
+records through an incremental fold (`goal_fold()`, kind `GOAL_ACHIEVED_KIND`), so each stop reads only the bytes
+appended since the last one instead of every goal record in the transcript.
 
 **Before that, a turn opened by an artifact auto-react notice that has made no tool call ends quietly with
 `allow:auto-react-notice` while the session's last stop was earned** (`bare_auto_react_turn()` and `streak_clear()`
@@ -212,8 +214,8 @@ assistant text naming a question id), each cut to the fields those checks use. T
 fold the projected records into a saved answer (`transcript_view.folded` over `transcript_fold.fold_lines`):
 `parked_writes`, `operator_records_at_most`, `page_reads_this_turn`, `peer_page_questions`, `session_withdrawn_ids`
 and `operator_corpus` each fold only the lines appended since their last call, and a transcript's state carries into
-the one continuing it. A fold is keyed by a digest of the code its reader reaches, so a change elsewhere refolds
-nothing. A fold whose state a kind of record resets names that record as its restart (`transcript_fold.Restart`):
+the one continuing it. A fold is keyed by its kind and the package's code key ("A cache is keyed by the code that
+wrote it", below). A fold whose state a kind of record resets names that record as its restart (`transcript_fold.Restart`):
 `rejection_hold` and `answer_owed` an operator record, `deferral_check` the second-newest record making a tool call.
 With no usable checkpoint it reads backward from the end of the transcript to that record and folds forward only from
 there, so its cost is the turn, never the transcript. Any other cold fold starts from the
@@ -222,12 +224,36 @@ once. The fold's state lives under the account root (`transcript-fold`), beside
 the transcript index, on the account's own disk, since both hold only what any machine rebuilds from the transcript.
 Every cache key (a transcript and kind, for the index, a fold or a scan) keeps its checkpoints in a folder of its own
 (`checkpoints.key_file`), so a load, a save or a prune lists only that key's files however many the root holds.
+A dispatched hook call sweeps both roots and the cadence scan cache (`claude_temp.GATE_CADENCE_CACHE`) once
+`cache_sweep.SWEEP_INTERVAL_SECONDS` have passed since the account's last sweep (the time of
+`cache_sweep.STAMP_FILE` in the account root, one stat a call), removing each cache entry no save has touched for
+`cache_sweep.STALE_AFTER_SECONDS` (a folder's time moves with each checkpoint written into it): a key folder, a key
+file at the root, or the temporary of a write the hook timeout killed. An entry is cache by its name alone
+(`cache_sweep.cache_entry`: a key digest, or the temporary suffix in any case), so the scan cache's `work-products`
+ledger and `fold.log` are never touched. A sweep dates at most `cache_sweep.EXAMINED_PER_ROOT` entries of a root in
+directory order, with each one's time from the listing itself, and removes at most `cache_sweep.SWEEP_BATCH` of
+them, so no call stats a whole root. A full batch ends the window at the first stale entry it had to leave, so the
+next sweep takes that one first. Each root's window starts where the last one stopped, less the entries it
+removed (the position per root is kept in the stamp file, `cache_sweep.starts`), and a window that reaches the end
+sends the next sweep back to the top, so fresh entries never hide a stale one behind them. The drain rate is
+`cache_sweep.SWEEP_BATCH` entries a root each `cache_sweep.SWEEP_INTERVAL_SECONDS` of hook activity
+(`tests/hooks/test_cache_sweep.py`).
 Each save writes a new checkpoint named for the offset it reached (`harness/hooks/checkpoints.py`) and never replaces
 one a concurrent hook may be reading; a reader takes the newest checkpoint that loads and still matches the
 transcript, so a checkpoint it cannot read sends it to the one before, never to byte 0. Every resume is logged to
 `transcript-fold\fold.log` with its outcome (`resumed`, `restarted`, `seeded`, `fresh`), why each checkpoint it passed
 over was rejected (`unreadable-<error>`, `undecoded`, `other digest`, `no offset`, `no state`, `transcript changed`),
-the offset it loaded and the bytes it scanned. The `Hook source lint` step refuses a hook that reads a transcript raw outside these
+the offset it loaded, the bytes it scanned, the seconds seeding from the transcript index took (`seed=`, zero
+when nothing was seeded) and how it stood with the key's lock (`locked`, `shared`, `unlocked`). A fold whose unread
+tail is at least `transcript_fold.SCAN_CHECKPOINT_BYTES` (`long_scan`) takes its key's lock (`<checkpoint>.lock`,
+created only when absent) before it reads: holding it, it writes checkpoints (`locked`); finding it held, it answers
+from its own read and saves nothing, never waiting (`shared`). A shorter tail takes no lock and saves as usual
+(`unlocked`). A held lock is taken over when the holder it names has exited, at any age, or, while it names no
+holder yet, once it is older than `transcript_fold.LOCK_STALE_SECONDS` (`lock_is_stale`). Two calls that take over
+one stale lock at once can both hold it; each removes only a lock carrying its own token (`released`), so the worst
+case is two scans of the same bytes, never a lost lock. The holder also writes a
+checkpoint every `transcript_fold.SCAN_CHECKPOINT_BYTES` of a long scan, so a call the timeout kills mid-scan leaves
+the next call a resume point instead of byte 0. The `Hook source lint` step refuses a hook that reads a transcript raw outside these
 layers, and a fold handed no needles. `tests/hooks/test_transcript_view.py`
 holds the projection's cuts and the fold over projected records; `tests/hooks/test_parked_questions.py` holds that a
 fold resumed mid-transcript answers as one pass would, and that the call log and the fold give the same parked writes
@@ -282,7 +308,6 @@ Stopping is the exception and takes one of these signals:
 | Signal | Meaning | Forgeable by the agent? |
 |---|---|---|
 | An operator grant | The user's own last message released the agent | **No**: read from a record the agent does not write, and never from a peer's message or a task notification |
-| Queued operator input (`allow:operator-input-queued`) | The operator queued input the running turn has not taken, so ending the turn delivers it; it claims no grant | **No**: read from Claude Code's queue records, never from a peer's message or a task notification |
 | A question to the user | A closing line ends in `?`, and that line does not announce the agent's next step (nor is a bare tag under an announcement) | Yes |
 | A blocker or refusal | A line beginning `NEEDED:` naming a thing, or a line beginning `REFUSING:` | Yes, but only on purpose |
 | The work is finished | The original ask is complete, with proof stated and tool calls in the turn | Yes; the tool-call floor raises the price of the forgery, it does not remove it |
@@ -292,6 +317,13 @@ Stopping is the exception and takes one of these signals:
 | The master's wake process | A turn that called `SendMessage`, in a process the wake task started (`MASTER_WAKE=1`, set only by that task) | Only by the wake process. It has no operator, goal, page or board row, so the no-page, peer-owed and registration vetoes skip it |
 | A poke process | A turn that called `SendMessage`, in a process a poke utility started (`HARNESS_SESSION_POKE=1`, on any machine) | Only by a poke process. It has no operator, goal, page or board row, so the no-page, peer-owed and registration vetoes skip it |
 | The gate itself is defective | A line beginning `BUGGED:` naming the check that refuses every other token, while the newest review in the verdict file under the gate's state (`bugged/<session>.json`, written by `review_bugged_stop.py`, every review kept in order) carries the digest of exactly that payload and of the declaration as it is on disk, quotes only refusals this gate logged, says `AGREE`, names a reviewer session other than this one whose transcript beside this session's opens with the review prompt (the instruction sentence and the fenced claim), holds no tool use and ends in `AGREE`, and was reviewed after the operator's newest message; no `DISAGREE` since that message; no open declared item waiting on nothing | Only with a fresh headless session's agreement, and only once per claim per operator turn. The reviewer gets the claim fenced as data, the declaration, this gate's recent refusals and the rules, no tools and none of the claimant's context, through an executable the script resolves itself. A forged transcript would have to carry the gate's own prompt around this claim and this declaration and still agree, which is the review itself; the reviewer's judgment is the forgeable part, so the token is the last resort and the rules tell the session to be sure first |
+
+**Queued operator input earns nothing; a refused stop yields to it.** The reply is judged on its own terms first. An
+earned stop ends as earned, whatever is queued. A refused stop reads Claude Code's queue records once more after every
+check has run (`queued_input_yield()`), so a message the operator pulled back while the stop was judged does not
+count. When input is still queued, the stop ends so that input is delivered, logged as `yield:operator-input-queued`
+and shown as `YIELDED`, with the refusal it would have carried; the refusal streak is untouched. It never shows as
+`EARNED`. Rows: `tests/hooks/test_stop_queued_input.py`, `tests/hooks/test_stop_allow_signal.py`.
 
 **A block names what failed and what clears it, in five lines or fewer; the rules live in the card.** Every
 block reason states the failed check, the facts the agent needs to fix it (the first open item, the dirty files,
@@ -351,7 +383,9 @@ parked question.
 reads only the session's own page, so without this one a session that read another session's page can put that
 session's open question to the operator as its own wait ("once you answer q18 on its page"). That asks the operator
 twice, once from a page whose answers never reach the relaying session's hooks. `peer_page_questions` collects the doc ids
-of every question the session read, without an error, from a `questions` store other than its recorded page. A
+of every question the session read, without an error, from a `questions` store other than its recorded page. Its fold
+records every `questions` read with the page it came from and is keyed by no page, so it is one fold for the session
+whatever page it holds; the recorded page is filtered out when the result is read (`read_from_peers`). A
 `NEEDED:`, `QUEUED:` or `WAITING:` line or the closing question naming one by its short id or its whole doc id is
 refused, and so is any other line that names one with an asking cue (`RE_PROSE_ASK_CUE`) and reports no answer
 (`RE_PROSE_REPORT`). A short id the session parked on its own page is its own question, so a collision is told apart
@@ -610,7 +644,7 @@ marks the record delivered (`gate_handover.mark_delivered`), and so does the hea
 - **A session no handover names reads nothing.** The record is read first, and a record from another session, or a
   delivered one, ends the check.
 - **Only a `SendMessage` to the head satisfies it**; a message to any other session reports nothing to the head.
-- **`allow:operator-grant` and `allow:operator-input-queued` are carved out**, like the other vetoes.
+- **`allow:operator-grant` is carved out**, like the other vetoes.
 - **A missing handover file is no handover**; an unreadable one is recorded and the stop proceeds, since a backstop
   that crashed a stop would cost more than the blocked peer it protects.
 
@@ -637,8 +671,12 @@ reads it for this gate, the goal gate and the gate-cadence hook alike:
   is still the operator typing.
 
 **How it is read.** The fold is latched into `<session>.goal.json` with the byte offset it reached, so each call
-reads only what the transcript gained since. A latch from another version of the reader is folded again from
-the start. It cannot ride this gate's tail read: `/goal` writes its record just before an auto-continuation
+reads only what the transcript gained since. The read streams the transcript in bounded chunks
+(`LATCH_CHUNK_BYTES`) and parses only the lines holding a goal needle (`needle_lines`), so a fold from the start
+never holds the whole transcript in memory. A latch from another version of the reader is folded again from the
+start, and so is one whose offset is past the end or whose recorded digest of the bytes before its offset (the
+first `LATCH_HEAD_BYTES`, `head_digest`) differs from those bytes now: an append never changes them, a rewritten
+transcript does. It cannot ride this gate's tail read: `/goal` writes its record just before an auto-continuation
 "Goal set:" prose record, and the tail read halts at that record.
 
 **What it checks** (`misstates_the_goal`). When a goal is pinned and the message carries a `DONE:` line, some
@@ -922,29 +960,52 @@ one transcript scan per file state, `uncommitted_paths` reads one status per che
 read once. `wait_readings` writes only to facts.log, so it never reads a peer's
 gate for a `WAITING:` (`peer=skipped`).
 
-**No stop re-reads the whole transcript.** A reader goes through an offset-resumed layer: the fold
-(`transcript_fold.fold`, `fold_lines`), which saves each reader's state with the offset it reached; the shared
-resumable index (`transcript_index.py`); or a latch that keeps its own offset beside the session's state. A reader
-that needs only the turn folds the newest boundary's offset and reads forward from it
-(`transcript_fold.lines_from_boundary`, `records_after`): back to the operator's newest message for the fact scan
-and `since_operator_records`. The `Hook source lint` step (`hook_source_lint.transcript_read_problems`) fails on any
-other read of a transcript, so a new reader takes one of those forms, never a tail seek, a backward reader or a full
-`for line in handle` pass.
+**No stop re-reads the whole transcript.** Every transcript open in the hooks is one function,
+`transcript_index.opened_file`. A reader goes through the fold (`transcript_fold.fold`, `fold_lines`), which saves
+each reader's state with the offset it reached; the shared resumable index (`transcript_index.py`); or keeps its own
+offset beside the session's state and reads forward from it through `transcript_index.bytes_from`, `lines_from`,
+`byte_range` or a handle `opened_file` gave it (the scan, the goal latch, the peer-message, session-start and
+branch latches, the declared-items reads). A reader that needs only the turn folds the newest boundary's offset and
+reads forward from it (`transcript_fold.lines_from_boundary`, `records_after`): back to the operator's newest message
+for the fact scan and `since_operator_records`. The `Hook source lint` step fails on any other read of a transcript
+in `harness/hooks` or `harness/shared` (`hook_source_lint.transcript_read_problems`, a direct `files.opened`
+included), on any function reading through `opened_file` or its helpers that `LAYER_READERS` does not name, and on a
+named one that reads nothing through them (`layer_reader_problems`), and on any open in the layer but `opened_file`'s
+(`layer_open_problems`). A function joins `LAYER_READERS` only once its review shows it reads just the bytes past an
+offset it saved, or a bounded range, so a new reader takes one of those forms, never a tail seek, a backward reader
+or a whole-transcript pass.
 
-**Every hook's reads are measured, not only their shape.** `integration/hooks/test_hook_transcript_reads.py` runs
-every registered hook (each PreToolUse check and PostToolUse reminder, Stop, UserPromptSubmit, SessionStart,
-MessageDisplay) and the readers they reach only past an early refusal over a real transcript twice, the second time
-after one turn is appended, counting the bytes each run reads through `open`. A run passes only when its second read
-stays within the appended turn plus a fixed allowance and does not grow when the transcript doubles, so a reader that
-skips its cache, or reads a share of the file on every call, fails. `READERS` names every run that reads a transcript
-at all, and its row fails when a hook starts or stops reading one, so a new reader is measured the day it is added.
-A launcher with no run, or an event no run covers, fails its own row.
+**Every reader's growth is held by its own unit rows.** The lint above keeps every transcript read in a hook
+process on `opened_file` and the `LAYER_READERS`, so a reader's cost is what that reader reads, and each one's rows
+on fakes hold it to the bytes past its saved offset: `tests/hooks/test_transcript_fold.py` (only the lines appended
+since the saved state, each code key resumed from its own), `test_transcript_index.py` (an appended line found
+once), `test_transcript_scan_cache.py` (a scan seeded to the transcript end is saved) and `test_cadence_replay.py`
+(judges that alternate judge no restored call again, and a judge keyed apart does).
 
-**A latch's reader digest is the same in every process.** `goal_pin.pin_reader_digest` hashes each function's
-bytecode and constants through `code_digest`, which hashes a nested code object (a generator expression) by its own
-bytecode and constants. A code object's repr names its memory address, so a digest built from it would differ in
-every process, no latch would be reused, and every hook call would fold the whole transcript again. Row:
-`integration/hooks/test_goal_pin_digest.py`, which computes the digest in a second process.
+**A cache is keyed by the code that wrote it, and only that code.** Every fold, line fold, latch, transcript scan and
+classifier verdict is keyed by its kind and the code digest of the functions that build it (`code_digest.code_key`),
+the function that drives the read included (`fold_lines`, `fold_head`, `read_scan`, `read_from_latch`) and, for a
+line fold, its needle groups. A landing refolds the readers whose reached functions it changed, and the readers whose
+reached data lives in a module it changed. The digest walks each function's bytecode, its defaults, the
+functions its closure holds and every module global it names, following package functions into their own globals;
+an attribute it reads from a module held in a closure counts as a global of that module, and a package module it
+imports inside its body folds in by that module's source digest, located through the import path finder with no
+import (`package_io.module_file`). Fields are
+joined by a NUL byte, which no name or value carries. A scalar, tuple, frozenset, pattern or enum is digested by
+value (a frozenset's elements in the order of their own digests), never by `repr` of a
+function, whose memory address would give each process its own key. Any other value (a dict, a list, an instance)
+folds in the source digest of the module that holds it and of its type's module (`package_io.module_digest`), so the
+key fails closed: an edit to any module holding such a value changes the key of every reader reaching it. The read
+code builds package classes in `transcript_fold.py` and `transcript_index.py`, so an edit to either rebuilds every
+fold, the transcript scan and the needle index. A value a closure holds is keyed like a named global, so a reader
+built around other data never answers from another's cache; a closure must therefore hold only data fixed for its
+kind (a page URL, a doc path), never a per-call value such as a time, or every call refolds. Each digest is computed once per
+process and reader shape: the memo is keyed by each function's code, its globals dict and the identity of every
+global value it names, so a global rebound in the process gets a new key. A key change rebuilds the cache from the needle index where its reader has one (the fold
+seed, the transcript scan, the goal latch), never from byte 0 when an index exists. A fold file keeps the four newest
+code keys (`transcript_fold.KEPT_CODE_KEYS`), so switching between two or three trees (main and a worktree, a
+rebase and back) refolds nothing. Two folds of one kind would read and write one cache, so the hook source lint
+(`hook_source_lint.shared_kinds`) refuses a `_KIND` value two constants share.
 
 ### The operator's `/goal clear` sweeps the cleared goal's local state
 
@@ -996,8 +1057,7 @@ are about making sure that message comes, and about the work really being finish
    expires. A head waiting on the operator (a plan approval or a permission prompt) keeps its turn until that expiry,
    as it does in Gates. Every read goes through a `Handovers` bundle (`process_handovers()` the live one), whose rows
    are in `tests/hooks/test_stop_queue_handovers.py`. That covers the window after a released slot's handover, before the
-   head takes it, when a gate this session launched would be refused. `killed_gate_handover` names the same turn holder, with
-   its registry socket, so a message sent to that `uds:` address settles it.
+   head takes it, when a gate this session launched would be refused.
    **A released slot's handover is owed at the next tool call, not only at the next stop.** A stop that only answers
    the operator never reaches `owed_handover`, so `handover_owed` asks it first (`released`): while `gate-handover.json`
    names this session as `from`, is not `delivered`, its `to` is still queued, the slot is free and nothing was sent
@@ -1006,9 +1066,12 @@ are about making sure that message comes, and about the work really being finish
    `Exit-GateSlot` writes a handover, and a killed process (TaskStop, the low-memory reaper, a crash) never reaches
    it, while the gate's own launch already took its session out of the queue. So `harness/hooks/gate_turn.py` covers
    both ends of that gap. With no released handover owed, `handover_owed` reads `gate-slot.json` and, while the record still names this
-   session and no live process holds the slot, asks `killed_gate_handover`; `card_owed_check.py` then refuses
-   every tool but a SendMessage, naming the head and its address, so the tell lands at the next tool call rather
-   than the next stop. Expiry is the same gap: nothing is written when a queue head's turn expires, and a reader
+   session and no live process holds the slot, asks `killed_gate_broadcast`. A cancelled gate owes every running
+   session on this machine (`reachable_peers`: registered, same pid domain, process alive) one message needing no
+   reply, queued or not, since a peer can hold its own edits for the run without ever joining the queue. Each peer is owed until a SendMessage named it, by its
+   `uds:` socket or its session id, after the slot record's `acquiredAt`. `card_owed_check.py` refuses every tool but a
+   SendMessage, one line per owed peer with its address, so the tell lands at the next tool call rather than the next
+   stop, and the Stop hook's `killed_gate_handover` names the first peer still owed. Expiry is the same gap: nothing is written when a queue head's turn expires, and a reader
    judges expiry only when it reads the queue, so the party awake is the expired head itself. With no killed gate
    owed, `handover_owed` asks `expired_head_handover`, which owes the next live entry a message while this session
    is the first live entry, first past `HARNESS_QUEUE_HEAD_EXPIRY_SECONDS` by its `headSince`, the slot is free, and
@@ -1405,8 +1468,8 @@ the `STOP_LAUNCHER` constant, a `python -c` bootstrap that finds the clone throu
 latency report (`python -m harness.entries.hook_latency_report_cli`), which takes timings over successful runs only
 and charges a timed-out run its budget, since a timed-out record logs wall-clock until the cancellation was
 recorded. A timed-out Stop hook emits nothing, so the stop proceeds: a read path that grows with the session fails
-open on exactly the longest sessions, which is why every transcript read is offset-resumed and measured by
-`integration/hooks/test_hook_transcript_reads.py`.
+open on exactly the longest sessions, which is why every transcript read goes through `opened_file` and resumes
+from an offset it saved.
 
 ## It must not suppress reporting
 
