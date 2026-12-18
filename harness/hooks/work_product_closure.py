@@ -19,6 +19,7 @@ from harness.hooks import (
     stop_tokens,
 )
 from harness.shared import (
+    claude_temp,
     env_names,
     exit_codes,
     git_args,
@@ -197,7 +198,8 @@ LEFTOVER_REASON = messages.Message(
     "work_product_closure.LEFTOVER_REASON",
     "your work product is not closed: this session's worktree work has landed but its leftovers remain: {items}. "
     "Remove them before handing off: git worktree remove <worktree> and git worktree prune from the repo's main "
-    "checkout, git branch -d {session} there, then delete {folder}; git worktree list and git branch --list "
+    "checkout, git branch -d {session} there, then delete {folder} with a python script in your scratchpad that "
+    "removes only that folder (no allowed form runs Remove-Item); git worktree list and git branch --list "
     "{session} confirm it. A branch git branch -d refuses holds commits origin lacks: report that to the operator "
     "instead.",
 )
@@ -308,8 +310,6 @@ class CommandReads(Protocol):
 
 
 class CadenceReads(CommandReads, Protocol):
-    SCAN_CACHE_DIRECTORY: str
-
     def hook_state_root(self) -> str: ...
 
     def workspace_checkouts(self, workspace: str) -> list[tuple[str, str]]: ...
@@ -1231,7 +1231,7 @@ def standing_reason(
 def ledger_root_of(cadence: CadenceReads, *, closure: Closure) -> str:
     if closure.ledger_root is not None:
         return closure.ledger_root
-    return os.path.join(cadence.hook_state_root(), cadence.SCAN_CACHE_DIRECTORY)
+    return os.path.join(cadence.hook_state_root(), claude_temp.GATE_CADENCE_CACHE)
 
 
 def done_problem(

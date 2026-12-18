@@ -2,9 +2,10 @@ import json
 import os
 import re
 from collections.abc import Callable, Iterable
-from typing import Any
+from typing import Any, Protocol
 
-from harness.ports import ErrorRecorder, GitCalls, LatchFiles
+from harness.hooks import transcript_index
+from harness.ports import ErrorRecorder, GitCalls, LatchFiles, OpenedFiles
 from harness.shared import (
     atomic_write,
     claude_code_protocol,
@@ -65,6 +66,9 @@ type Branch = tuple[str, str, str | None]
 type Landing = Callable[[str], str]
 
 
+class BranchFiles(LatchFiles, OpenedFiles, Protocol): ...
+
+
 def arguments(text: str) -> list[str]:
     return [next(group for group in match.groups() if group is not None) for match in RE_ARGUMENT.finditer(text)]
 
@@ -116,7 +120,7 @@ def latched_branches(state: dict[str, Any] | None) -> list[Branch]:
 
 
 def branches_made(
-    transcript_path: str | None, state_root: str, session_id: str | None, files: LatchFiles, *, record: ErrorRecorder
+    transcript_path: str | None, state_root: str, session_id: str | None, files: BranchFiles, *, record: ErrorRecorder
 ) -> list[Branch]:
     path = latch_path(state_root, session_id)
     state = read_latch(path, files)
@@ -126,7 +130,7 @@ def branches_made(
         size = files.size(transcript_path)
         if state is None or state[OFFSET] > size:
             state = {OFFSET: text_lines.FILE_START, MADE: []}
-        data = files.read_bytes_from(transcript_path, state[OFFSET])
+        data = transcript_index.bytes_from(transcript_path, state[OFFSET], files)
     except OSError:
         return latched_branches(state)
     end = data.rfind(LF) + LF_LENGTH
@@ -148,7 +152,9 @@ def read_latch(path: str, files: LatchFiles) -> dict[str, Any] | None:
 def folded_branches(data: bytes, made: Iterable[list[str | None]]) -> list[list[str | None]]:
     made = list(made)
     for raw in data.split(LF):
-        if not any(needle in raw for needle in LINE_NEEDLES):
+        if raw.startswith(claude_code_protocol.BOOKKEEPING_LINE_STARTS) or not any(
+            needle in raw for needle in LINE_NEEDLES
+        ):
             continue
         try:
             record = json.loads(raw.decode(text_lines.UTF8, errors=text_lines.REPLACE))
@@ -254,7 +260,7 @@ def problems(
     transcript_path: str | None,
     state_root: str,
     session_id: str | None,
-    files: LatchFiles,
+    files: BranchFiles,
     runner: GitCalls,
     landing: Landing,
     finishing: bool = True,

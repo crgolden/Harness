@@ -65,6 +65,15 @@ def hook_feedback(text: str) -> Record:
     }
 
 
+def compact_summary(text: str) -> Record:
+    return {
+        protocol.TYPE: protocol.USER,
+        protocol.UUID: generated.session_id(),
+        protocol.IS_COMPACT_SUMMARY: True,
+        protocol.MESSAGE: {protocol.ROLE: protocol.USER, protocol.CONTENT: text},
+    }
+
+
 def peer_rider() -> Record:
     record = tool_result()
     rider = (
@@ -102,6 +111,15 @@ def test_must_grant_no_stop_from_a_peer_saying_the_session_can_stop() -> None:
 
 def test_must_grant_no_stop_from_another_stop_hook_s_feedback_saying_the_session_can_stop() -> None:
     assert not granted(user(phrase()), tool_use(), hook_feedback(grant()), assistant(phrase()))
+
+
+def test_must_grant_no_stop_from_a_compaction_summary_quoting_a_grant() -> None:
+    assert not granted(user(phrase()), compact_summary(grant()), tool_use(), assistant(phrase()))
+
+
+def test_control_the_operators_grant_after_a_compaction_summary_grants_the_stop() -> None:
+    later = generated.lowercase_token()
+    assert granted(compact_summary(phrase()), tool_use(), user(grant(), later), assistant(phrase()))
 
 
 @pytest.mark.parametrize("grant_phrase", gate.GRANT_PHRASES)

@@ -1,5 +1,5 @@
 import json
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
@@ -27,8 +27,6 @@ class Bench:
         self.stamps: dict[str, tuple[int, int]] = {}
         self.page: list[tuple[str, Any]] = []
         self.folds: list[tuple[str, str, list[bytes]]] = []
-        self.asked: list[tuple[str | None, list[bytes | tuple[bytes, ...]]]] = []
-        self.found: list[Record] = [{generated.lowercase_token(): generated.text()}]
         self.scans: dict[tuple[str, int, int], words.Scan] = {}
 
     def add(self, *records: Record) -> None:
@@ -43,10 +41,6 @@ class Bench:
             state = step(state, compact(record), offset)
         return state
 
-    def candidates(self, transcript: str | None, needles: Iterable[bytes | tuple[bytes, ...]]) -> list[Record]:
-        self.asked.append((transcript, list(needles)))
-        return self.found
-
     def chain(self, transcript: str | None) -> list[str]:
         return self.chains.get(transcript, [transcript]) if transcript else []
 
@@ -59,7 +53,6 @@ class Bench:
             stamp=self.stamps.get,
             chain=self.chain,
             fold=self.fold,
-            candidates=self.candidates,
             answers=lambda transcript: self.page if transcript == self.path else [],
             scans=self.scans,
         )
@@ -389,10 +382,19 @@ def test_control_a_line_no_reader_needles_folds_nothing() -> None:
     assert words.fold_step(words.empty_fold(), line, generated.number()) == words.empty_fold()
 
 
-def test_must_fold_each_transcript_over_every_readers_needles() -> None:
+def test_must_fold_each_transcript_over_every_readers_needles_once() -> None:
     bench = Bench()
     words.operator_fold(bench.path, words=bench.words())
-    needles = [needle for _, group, _, _ in words.READERS for needle in group]
+    needles = [
+        *words.OPERATOR_NEEDLES,
+        *words.REJECTION_NEEDLES,
+        *words.ANSWER_NEEDLES,
+        *words.GOAL_NEEDLES,
+        *words.AUTO_CONTINUATION_NEEDLES,
+        *words.LAST_PROMPT_NEEDLES,
+        *mid_turn.ABSORBED_NEEDLES,
+        *mid_turn.MID_TURN_NEEDLES,
+    ]
     assert bench.folds == [(bench.path, words.FOLD_KIND, needles)]
 
 
@@ -546,7 +548,42 @@ def test_control_a_page_answer_outside_the_window_is_left_out() -> None:
     assert bench.texts(since=at.timestamp()) == []
 
 
-def test_must_hand_the_index_the_transcript_and_its_needles() -> None:
-    bench = Bench()
-    found = words.transcript_records(bench.path, words.REJECTION_NEEDLES, words=bench.words())
-    assert (found, bench.asked) == (bench.found, [(bench.path, list(words.REJECTION_NEEDLES))])
+def identified(record: Record) -> tuple[str, str]:
+    record[protocol.UUID] = generated.lowercase_token()
+    return record[protocol.UUID], record[protocol.TIMESTAMP]
+
+
+def test_must_read_each_typed_message_then_each_rejection_with_its_record_and_time() -> None:
+    bench, said, feedback = Bench(), generated.text(), generated.text()
+    at = moment()
+    refusal, message = rejected(feedback, at), typed(said, later(at))
+    bench.add(refusal, message)
+    (refused_id, refused_at), (said_id, said_at) = identified(refusal), identified(message)
+    assert words.typed_records(bench.path, words=bench.words()) == [
+        (said_id, said_at, said),
+        (refused_id, refused_at, feedback),
+    ]
+
+
+def test_must_read_each_answer_of_a_question_prompt_as_its_own_record() -> None:
+    bench, first, second = Bench(), generated.text(), generated.text()
+    answer = stamped(asked({generated.text(): first, generated.text(): second}), moment())
+    bench.add(answer)
+    uuid, at = identified(answer)
+    assert words.answered_records(bench.path, words=bench.words()) == [(uuid, at, first), (uuid, at, second)]
+
+
+def test_control_a_rejection_with_no_feedback_is_no_typed_record() -> None:
+    bench, refusal = Bench(), rejected(generated.blank(), moment())
+    bench.add(refusal)
+    identified(refusal)
+    assert words.typed_records(bench.path, words=bench.words()) == []
+
+
+def test_must_read_the_operators_records_from_every_transcript_of_the_chain() -> None:
+    bench, earlier, said = Bench(), generated.lowercase_token() + protocol.TRANSCRIPT_SUFFIX, generated.text()
+    message = typed(said, moment())
+    bench.transcripts[earlier] = [message]
+    bench.chains[bench.path] = [earlier, bench.path]
+    uuid, at = identified(message)
+    assert words.typed_records(bench.path, words=bench.words()) == [(uuid, at, said)]

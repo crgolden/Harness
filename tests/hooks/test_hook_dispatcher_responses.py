@@ -158,6 +158,31 @@ def test_must_deny_a_call_a_gate_could_not_judge_naming_that_gate() -> None:
     assert bench.checkout in said
 
 
+def test_must_name_the_command_no_check_could_judge() -> None:
+    name, command = tool(), generated.text()
+    modules = modules_for(dispatcher.PRE_GATES, name, verdict(dispatcher.DEFER))
+    del modules[dispatcher.INVOKE_GOAL_GATE]
+    payload = call_payload(name, tool_input={protocol.COMMAND: command})
+    _, reason = dispatcher.pre_tool_use(payload, Bench(modules).dispatch())
+    assert dispatcher.UNJUDGED_CALL.format(tool=name, target=command) in narrowed(reason, str)
+
+
+def test_control_a_call_with_no_command_or_path_is_named_by_its_whole_input() -> None:
+    name, given = tool(), {generated.lowercase_token(): generated.text()}
+    modules = modules_for(dispatcher.PRE_GATES, name, verdict(dispatcher.DEFER))
+    del modules[dispatcher.INVOKE_GOAL_GATE]
+    _, reason = dispatcher.pre_tool_use(call_payload(name, tool_input=given), Bench(modules).dispatch())
+    assert dispatcher.UNJUDGED_CALL.format(tool=name, target=json.dumps(given)) in narrowed(reason, str)
+
+
+def test_control_every_check_judging_names_no_unjudged_call() -> None:
+    name = tool()
+    modules = modules_for(dispatcher.PRE_GATES, name, verdict(dispatcher.DEFER))
+    modules[dispatcher.INVOKE_GOAL_GATE] = answering(verdict(dispatcher.DENY))
+    _, reason = dispatcher.pre_tool_use(call_payload(name), Bench(modules).dispatch())
+    assert not messages.holds(narrowed(reason, messages.Text), dispatcher.UNJUDGED_CALL)
+
+
 def test_must_keep_every_gates_denial_beside_a_gate_that_could_not_judge() -> None:
     name = tool()
     modules = modules_for(dispatcher.PRE_GATES, name, verdict(dispatcher.DEFER))
@@ -269,6 +294,26 @@ def test_must_halt_a_session_whose_quarantine_record_cannot_be_judged() -> None:
     assert dispatcher.SESSION_QUARANTINE in halt[protocol.STOP_REASON]
 
 
+def test_must_name_the_call_a_crashed_quarantine_check_could_not_judge() -> None:
+    name, command = tool(), generated.text()
+    stages = quiet_stages()
+    stages[dispatcher.SESSION_QUARANTINE].halt_envelope.side_effect = LookupError()
+    payload = call_payload(name, tool_input={protocol.COMMAND: command})
+    halt = dispatcher.quarantine_halt(payload, Bench(stages).dispatch())
+    assert halt is not None
+    assert dispatcher.UNJUDGED_CALL.format(tool=name, target=command) in halt[protocol.STOP_REASON]
+
+
+def test_control_a_crashed_quarantine_check_outside_a_tool_call_names_no_call() -> None:
+    command = generated.text()
+    stages = quiet_stages()
+    stages[dispatcher.SESSION_QUARANTINE].halt_envelope.side_effect = LookupError()
+    payload = call_payload(tool(), event=protocol.POST_TOOL_USE, tool_input={protocol.COMMAND: command})
+    halt = dispatcher.quarantine_halt(payload, Bench(stages).dispatch())
+    assert halt is not None
+    assert command not in halt[protocol.STOP_REASON]
+
+
 def test_must_quarantine_and_halt_a_call_that_changes_a_gate_judging_the_session() -> None:
     why, reason = generated.text(), said()
     stages = quiet_stages()
@@ -328,6 +373,28 @@ def test_must_record_a_sweep_that_fails_and_never_decide_the_call() -> None:
     assert bench.error_types() == [LookupError]
 
 
+def test_must_sweep_stale_caches_with_the_dispatchs_adapters() -> None:
+    stages = quiet_stages()
+    dispatch = Bench(stages).dispatch()
+    dispatcher.sweep_stale_caches(dispatch)
+    stages[dispatcher.CACHE_SWEEP].swept.assert_called_once_with(dispatch.adapters)
+
+
+def test_must_record_a_cache_sweep_that_fails_and_never_decide_the_call() -> None:
+    stages = quiet_stages()
+    stages[dispatcher.CACHE_SWEEP].swept.side_effect = LookupError()
+    bench = Bench(stages)
+    dispatcher.sweep_stale_caches(bench.dispatch())
+    assert bench.error_types() == [LookupError]
+
+
+def test_control_a_quarantined_session_sweeps_no_cache() -> None:
+    stages = quiet_stages()
+    stages[dispatcher.SESSION_QUARANTINE].halt_envelope.return_value = {protocol.STOP_REASON: said()}
+    dispatcher.respond(call_payload(tool()), Bench(stages).dispatch())
+    stages[dispatcher.CACHE_SWEEP].swept.assert_not_called()
+
+
 def test_must_log_a_tool_batch_and_print_nothing() -> None:
     log = mock.Mock()
     bench = Bench({dispatcher.ARTIFACT_CALL_LOG: log})
@@ -367,7 +434,12 @@ def test_must_print_nothing_when_every_gate_defers_after_timing_each_stage() -> 
     name = tool()
     bench = Bench({**modules_for(dispatcher.PRE_GATES, name, verdict(dispatcher.DEFER)), **quiet_stages()})
     assert dispatcher.respond(call_payload(name), bench.dispatch()) is None
-    assert bench.clock.spans == [dispatcher.QUARANTINE_SPAN, dispatcher.EJECT_SPAN, dispatcher.SWEEP_SPAN]
+    assert bench.clock.spans == [
+        dispatcher.QUARANTINE_SPAN,
+        dispatcher.EJECT_SPAN,
+        dispatcher.SWEEP_SPAN,
+        dispatcher.CACHE_SWEEP_SPAN,
+    ]
 
 
 def test_must_print_a_denial_with_the_help_line() -> None:

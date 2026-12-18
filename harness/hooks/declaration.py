@@ -10,7 +10,13 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
-from harness.hooks import declaration_fields, parking_lot_fields, work_product_items
+from harness.hooks import (
+    declaration_fields,
+    operator_approval,
+    parking_lot_fields,
+    shell_command_rules,
+    work_product_items,
+)
 from harness.hooks.stop_tokens import RE_GOAL_LINE
 from harness.ports import GitCalls
 from harness.shared import (
@@ -106,17 +112,13 @@ type Record = dict[str, Any]
 EVENTS_SUFFIX = ".events.jsonl"
 ARCHIVE_SUFFIX = ".archive.json"
 JSON_INDENT = 1
-MIN_QUOTED_WORDS = 3
 SLUG_WORDS = 4
 MOST_ADD_WORDS = 2
 CURLY_APOSTROPHES = (chr(0x2019), chr(0x2018))
 RE_WORD = re.compile(r"[a-z0-9']+")
 RE_GOAL_COMMAND = re.compile(r"^\s*" + re.escape(claude_code_protocol.GOAL_COMMAND) + r"\b")
-RE_QUESTION_ID = re.compile("^" + parking_lot_fields.QUESTION_LETTER + r"\d+$")
 RE_PARKED_ID = re.compile("^" + parking_lot_fields.QUESTION_LETTER + r"\d+(-[a-z0-9-]+)?$")
 RE_SPACES = re.compile(r"\s+")
-APPROVE_WORDS = frozenset({"approve", "approved"})
-NEGATION_WORDS = frozenset({"not", "no", "never", "don't", "dont", "didn't", "didnt"})
 REMOVAL_WORDS = frozenset({"forget", "drop", "skip", "abandon", "cancel", "scrap", "stop"})
 LINK_FIELDS = (declaration_fields.AFTER, declaration_fields.UNTIL, declaration_fields.PLANT)
 VIEW_FIELDS = (
@@ -195,6 +197,10 @@ NO_ITEMS_OBJECT = (
 )
 NOT_DIRECTED = "'{}' does not ask for this change: {}"
 NOT_VERBATIM = "no operator message holds '{}' verbatim"
+UNNAMEABLE_ID = (
+    "the new item's id '{}' holds a name the shell rule refuses in any command, so no later done, drop, pending or "
+    "reword could name it: reword the item so its first words avoid that name"
+)
 ANSWER_DECLINES = (
     "the answer to {} was read back from this session's page and declines its proposal: '{}'; it approves no change"
 )
@@ -346,18 +352,13 @@ def quotes(approval: str | None, message: str | None) -> bool:
     wanted, said = words(approval), words(message)
     if not wanted:
         return False
-    if len(wanted) < MIN_QUOTED_WORDS:
-        return question_approval(wanted) and question_approval(said) and set(wanted) <= set(said)
+    if len(wanted) < operator_approval.MIN_QUOTED_WORDS:
+        return (
+            operator_approval.question_approval(wanted)
+            and operator_approval.question_approval(said)
+            and set(wanted) <= set(said)
+        )
     return runs_in(wanted, said)
-
-
-def question_approval(tokens: Iterable[str]) -> bool:
-    unique = set(tokens)
-    return (
-        any(RE_QUESTION_ID.match(token) for token in unique)
-        and bool(unique & APPROVE_WORDS)
-        and not unique & NEGATION_WORDS
-    )
 
 
 def after(at: str | None, since: str | None) -> bool:
@@ -369,7 +370,7 @@ def after(at: str | None, since: str | None) -> bool:
 
 def quoted(approval: str | None, message: str | None) -> bool:
     wanted, said = words(approval), words(message)
-    if len(wanted) >= MIN_QUOTED_WORDS:
+    if len(wanted) >= operator_approval.MIN_QUOTED_WORDS:
         return runs_in(wanted, said)
     return quotes(approval, message)
 
@@ -424,6 +425,11 @@ def new_id(doc: Doc, repo: str, text: str) -> str:
     return stem + ID_JOIN + str(number)
 
 
+def refuse_unnameable_id(item_id: str) -> None:
+    if any(pattern.search(item_id) for pattern, _ in shell_command_rules.INTENT_RULES):
+        raise DeclarationError(UNNAMEABLE_ID.format(item_id))
+
+
 def item(doc: Doc, item_id: str) -> dict[str, Any]:
     found = doc[declaration_fields.ITEMS].get(item_id)
     if not isinstance(found, dict):
@@ -459,6 +465,7 @@ def add(
     if approval is None and not baseline:
         raise DeclarationError(NEEDS_WORDS)
     item_id = new_id(doc, repo, text)
+    refuse_unnameable_id(item_id)
     doc[declaration_fields.ITEMS][item_id] = {
         declaration_fields.REPO: repo,
         declaration_fields.TEXT: text.strip(),
@@ -832,13 +839,8 @@ def read_view(path: str, store: Store | Adapters) -> dict[str, Any] | None:
 
 @dataclass(frozen=True)
 class Spoken:
-    records: Callable[[str, tuple[bytes, ...]], list[Record]]
-    operator_needles: tuple[bytes, ...]
-    rejection_needles: tuple[bytes, ...]
-    answer_needles: tuple[bytes, ...]
-    human_text: Callable[[Record], str | None]
-    rejection_text: Callable[[Record], str | None]
-    answer_texts: Callable[[Record], list[str]]
+    typed: Callable[[str], list[OperatorRecord]]
+    answered: Callable[[str], list[OperatorRecord]]
     timed: Callable[[str], tuple[Timed, Timed, Timed]]
 
 
@@ -846,13 +848,8 @@ def process_spoken(adapters: Adapters) -> Spoken:
     from harness.hooks import operator_words
 
     return Spoken(
-        functools.partial(operator_words.transcript_records, words=adapters),
-        operator_words.OPERATOR_NEEDLES,
-        operator_words.REJECTION_NEEDLES,
-        operator_words.ANSWER_NEEDLES,
-        operator_words.human_text,
-        operator_words.rejection_text,
-        operator_words.answer_texts,
+        functools.partial(operator_words.typed_records, words=adapters),
+        functools.partial(operator_words.answered_records, words=adapters),
         functools.partial(operator_words.timed_operator_texts, words=adapters),
     )
 
@@ -862,22 +859,13 @@ def moment_of(at: float) -> str:
 
 
 def records_of(transcript_path: str, spoken: Spoken, answers: Iterable[Answer]) -> list[OperatorRecord]:
-    records: list[OperatorRecord] = []
-    for needles, read in (
-        (spoken.operator_needles, spoken.human_text),
-        (spoken.rejection_needles, spoken.rejection_text),
-    ):
-        for record in spoken.records(transcript_path, needles):
-            text = without_goal(read(record))
-            if text is not None:
-                records.append(
-                    (record.get(claude_code_protocol.UUID), record.get(claude_code_protocol.TIMESTAMP), text)
-                )
-    for record in spoken.records(transcript_path, spoken.answer_needles):
-        records += [
-            (record.get(claude_code_protocol.UUID), record.get(claude_code_protocol.TIMESTAMP), text)
-            for text in spoken.answer_texts(record)
-        ]
+    records: list[OperatorRecord] = [
+        (uuid, at, kept)
+        for uuid, at, text in spoken.typed(transcript_path)
+        for kept in [without_goal(text)]
+        if kept is not None
+    ]
+    records += spoken.answered(transcript_path)
     said, _, _ = spoken.timed(transcript_path)
     timed = {text for at, text in said if at is not None}
     carried = {text for _, _, text in records}
@@ -922,7 +910,7 @@ def goal_records(transcript_path: str, *, adapters: Adapters) -> list[OperatorRe
 
 def removal_refusal(approval: str) -> str | None:
     quoted_words = set(words(approval))
-    if quoted_words & REMOVAL_WORDS and not quoted_words & NEGATION_WORDS:
+    if quoted_words & REMOVAL_WORDS and not quoted_words & operator_approval.NEGATION_WORDS:
         return None
     return GOAL_DROP_REFUSAL.format(LIST_JOIN.join(sorted(REMOVAL_WORDS)))
 
@@ -1005,10 +993,13 @@ def shape_judge(gate: CadenceGate, files: DeclarationFiles) -> ShapeProblem:
 
 
 def directive_judge(transcript_path: str | None, gate: CadenceGate) -> DirectiveProblem:
-    questions = gate.parked_question_texts(transcript_path) if transcript_path else {}
+    @functools.cache
+    def questions() -> dict[str, str]:
+        return gate.parked_question_texts(transcript_path) if transcript_path else {}
 
     def problem(text: str, approval: str, message: str) -> str | None:
-        found = gate.directive_problem(text, approval, [message], questions)
+        parked = questions() if operator_approval.question_approval(words(approval)) else {}
+        found = gate.directive_problem(text, approval, [message], parked)
         return None if found is None else str(found)
 
     return problem
@@ -1221,40 +1212,45 @@ def unbound_ask(options: argparse.Namespace) -> bool:
     )
 
 
-def bound_words(options: argparse.Namespace, cli: Cli) -> Approval:
-    directs: Callable[[str], str | None] | None = None
-    if unbound_ask(options):
-        judge = cli.judge_for(options.transcript)
+def changed_text(options: argparse.Namespace, doc: Doc) -> str:
+    named = vars(options).get(declaration_fields.ID)
+    found = doc[declaration_fields.ITEMS].get(named) if named else None
+    stored = found.get(declaration_fields.TEXT) if isinstance(found, dict) else None
+    return str(vars(options).get(TEXT_ARG) or stored or named or options.approval)
 
-        def ask_directs(message: str) -> str | None:
-            return judge(options.text, options.approval, message)
 
-        directs = ask_directs
+def bound_words(options: argparse.Namespace, cli: Cli, doc: Doc) -> Approval:
+    judge = cli.judge_for(options.transcript)
+    changed = changed_text(options, doc)
+
+    def directs(message: str) -> str | None:
+        return judge(changed, options.approval, message)
+
     records = cli.records_for(options.transcript) if options.transcript else []
     if not any(quoted(options.approval, text) for _, _, text in records):
         goals = cli.goals_for(options.transcript) if options.transcript else []
         if any(quoted(options.approval, text) for _, _, text in goals):
-            return bind_approval(options.approval, goals, goal_directive(options, cli))
+            return bind_approval(options.approval, goals, goal_directive(options, cli, changed))
     return bind_approval(options.approval, records, directs)
 
 
-def goal_directive(options: argparse.Namespace, cli: Cli) -> Callable[[str], str | None]:
+def goal_directive(options: argparse.Namespace, cli: Cli, changed: str) -> Callable[[str], str | None]:
     approval: str = options.approval
     if options.command == declaration_fields.DROP:
         return lambda _message: removal_refusal(approval)
     if options.command in (declaration_fields.ADD, ASK):
         judge = cli.judge_for(options.transcript)
-        return lambda message: judge(options.text, approval, message)
+        return lambda message: judge(changed, approval, message)
     return lambda _message: GOAL_APPROVES_NO_OTHER.format(options.command)
 
 
-def bound(options: argparse.Namespace, cli: Cli) -> Approval | None:
+def bound(options: argparse.Namespace, cli: Cli, doc: Doc) -> Approval | None:
     worded = getattr(options, declaration_fields.APPROVAL, None) is not None
     answered = getattr(options, APPROVED_BY_DEST, None) is not None
     if (worded or answered) and not options.transcript:
         raise DeclarationError(NO_TRANSCRIPT.format(claude_code_protocol.SESSION_ENV))
     if worded:
-        return bound_words(options, cli)
+        return bound_words(options, cli, doc)
     if not answered:
         return None
     answers = cli.answers_for(options.transcript)
@@ -1432,7 +1428,7 @@ def run_held(options: argparse.Namespace, cli: Cli) -> tuple[int, str]:
         self_peer_check(options)
         pending_check(options, cli.parked_for)
         shape_check(doc, options, cli.shape_for)
-        approval = bound(options, cli)
+        approval = bound(options, cli, doc)
         baseline = (
             options.command in (declaration_fields.ADD, ASK)
             and approval is None

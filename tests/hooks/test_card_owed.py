@@ -610,6 +610,33 @@ def test_control_a_drifted_gate_queued_by_another_session_still_owes_its_rerun()
     assert bench.owed_now() == [card_owed.DRIFTED_LINE.format(repo=bench.repo, at=completed)]
 
 
+def test_must_owe_nothing_for_a_drifted_gate_whose_rerun_has_left_the_queue_and_is_starting() -> None:
+    bench, completed = Bench(), generated.lowercase_token()
+    bench.record(gate_status.VERDICT_DRIFTED, completed)
+    bench.card(gate_status.VERDICT_DRIFTED, completed)
+    bench.launch = [generated.lowercase_token()]
+    assert bench.owed_now() == []
+
+
+def test_must_owe_no_rerun_for_a_drifted_gate_whose_card_shows_the_rerun_running() -> None:
+    bench, completed = Bench(), generated.lowercase_token()
+    bench.record(gate_status.VERDICT_DRIFTED, completed)
+    bench.card(
+        gate_status.VERDICT_DRIFTED, completed, extra={parking_lot_commits.GATESTATE: gate_status.VERDICT_RUNNING}
+    )
+    assert card_owed.DRIFTED_LINE.format(repo=bench.repo, at=completed) not in bench.owed_now()
+
+
+def test_must_watch_the_launch_transcript_while_a_drifted_gate_owes_its_rerun() -> None:
+    bench, completed = Bench(), generated.lowercase_token()
+    watched: list[str] = []
+    bench.record(gate_status.VERDICT_DRIFTED, completed)
+    bench.card(gate_status.VERDICT_DRIFTED, completed)
+    bench.watch = [generated.lowercase_token()]
+    card_owed.owed_now(bench.session, watched, bench.cards())
+    assert watched == bench.watch
+
+
 def test_must_name_this_sessions_newest_verdict_with_its_repo() -> None:
     bench, completed = Bench(), generated.lowercase_token()
     bench.record(gate_status.VERDICT_PASSED, completed)
@@ -621,6 +648,7 @@ def test_must_name_this_sessions_newest_verdict_with_its_repo() -> None:
         gate_status.PID: None,
         gate_status.MACHINE: None,
         card_owed.NEWEST_REPO: bench.repo,
+        card_owed.CHECKOUT: bench.checkout,
     }
     assert card_owed.newest_own_verdict(bench.session, bench.cards()) == expected
 
@@ -674,17 +702,26 @@ def test_must_name_the_checkout_of_each_card_the_owed_lines_name() -> None:
     bench = Bench()
     bench.record(gate_status.VERDICT_PASSED, generated.lowercase_token())
     bench.card(gate_status.VERDICT_PASSED, generated.lowercase_token())
-    lines = bench.owed_now()
-    assert card_owed.owed_checkouts(bench.session, lines, bench.cards()) == [bench.checkout]
+    assert card_owed.owed_checkouts(bench.owed_now()) == [bench.checkout]
 
 
-def test_must_name_no_checkout_for_a_debt_of_no_card() -> None:
+def test_must_name_the_gated_checkout_for_a_waiters_verdict_debt() -> None:
     bench, completed = Bench(), generated.lowercase_token()
     bench.record(gate_status.VERDICT_PASSED, completed)
     bench.card(gate_status.VERDICT_PASSED, completed)
     bench.waiter()
-    lines = bench.owed_now()
-    assert card_owed.owed_checkouts(bench.session, lines, bench.cards()) is None
+    assert card_owed.owed_checkouts(bench.owed_now()) == [bench.checkout]
+
+
+def test_must_name_the_gated_checkout_for_a_drifted_gates_rerun() -> None:
+    bench, completed = Bench(), generated.lowercase_token()
+    bench.record(gate_status.VERDICT_DRIFTED, completed)
+    bench.card(gate_status.VERDICT_DRIFTED, completed)
+    assert card_owed.owed_checkouts(bench.owed_now()) == [bench.checkout]
+
+
+def test_control_a_line_naming_no_checkout_names_no_checkouts() -> None:
+    assert card_owed.owed_checkouts([messages.Text(generated.lowercase_token())]) is None
 
 
 def test_must_refuse_a_gate_launch_until_the_published_card_shows_it_starting() -> None:

@@ -1,5 +1,7 @@
 import dataclasses
+import functools
 import hashlib
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -13,6 +15,20 @@ from tests.hooks.stop_bench import FakeCadence, Raising, Recorder
 from tests.words import folder, line, word
 
 
+class RecordsFold:
+    def __init__(self) -> None:
+        self.answer: list[dict[str, Any]] = []
+        self.args: tuple[Any, ...] = ()
+        self.asked = False
+        self.unreadable = False
+
+    def __call__(self, path: str | None, _kind: str, needles: Any, initial: Callable[[], Any], step: Any) -> Any:
+        self.args, self.asked = (path, needles), True
+        if self.unreadable:
+            raise OSError(path)
+        return functools.reduce(step, self.answer, initial())
+
+
 class Bench:
     def __init__(self) -> None:
         self.session = generated.session_id()
@@ -20,7 +36,7 @@ class Bench:
         self.state = folder(word())
         self.cadence: Any = FakeCadence()
         self.work_left = Recorder(False)
-        self.records = Recorder([])
+        self.records = RecordsFold()
         self.declaration: Any = Recorder(None)
         self.edits = Recorder([])
         self.files = FakeFiles()
@@ -32,7 +48,7 @@ class Bench:
         return gate.Bugged(
             cadence_module=lambda: self.cadence,
             own_work_left=self.work_left,
-            transcript_records=self.records,
+            fold=self.records,
             read_declaration=self.declaration,
             dirty_session_edits=self.edits,
             files=self.files,
@@ -76,10 +92,10 @@ def uncovered_reason(repo: str, relative: str, path: str) -> str:
     return work_product_closure.UNCOVERED_REASON.format(count=len([files]), files=files, path=path)
 
 
-def test_must_build_the_live_bundle_from_the_operator_records_reader() -> None:
+def test_must_build_the_live_bundle_from_the_record_fold() -> None:
     adapters = fake_adapters()
-    records = gate.process_bugged(adapters).transcript_records
-    assert bound(records) == (operator_words.transcript_records, dict(words=adapters))
+    fold = gate.process_bugged(adapters).fold
+    assert bound(fold) == (gate.folded_records, dict(folds=adapters))
 
 
 def test_must_read_no_operator_time_with_no_transcript() -> None:
@@ -91,6 +107,13 @@ def test_must_ask_the_transcript_for_the_operator_records() -> None:
     bench = Bench()
     bench.operator_time()
     assert bench.records.args == (bench.transcript, operator_words.OPERATOR_NEEDLES)
+
+
+def test_must_read_no_operator_time_from_an_unreadable_transcript() -> None:
+    bench = Bench()
+    bench.records.answer = [operator_record(generated.number())]
+    bench.records.unreadable = True
+    assert bench.operator_time() is None
 
 
 def test_must_take_the_newest_operator_record_time() -> None:

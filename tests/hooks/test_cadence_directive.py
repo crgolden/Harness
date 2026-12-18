@@ -1,5 +1,5 @@
 from harness.hooks import gate_cadence_check as gate
-from harness.hooks import parking_lot_fields, stop_tokens
+from harness.hooks import operator_approval, parking_lot_fields, stop_tokens
 from harness.shared import claude_code_protocol, messages, text_lines
 from harness.testing import generated
 from tests.hooks.cadence_bench import Bench, python_script
@@ -25,7 +25,7 @@ def doc_id(question: str) -> str:
 
 
 def approved(question: str) -> str:
-    return line(question, gate.APPROVED)
+    return line(question, operator_approval.APPROVED)
 
 
 def question_data(text: str, **fields: object) -> dict[str, object]:
@@ -119,7 +119,7 @@ def test_must_refuse_a_bare_approval_of_a_question_never_parked() -> None:
 
 
 def test_control_an_approval_naming_a_question_past_the_bare_length_is_judged_as_a_quote() -> None:
-    quote = line(question_id(), gate.APPROVED, *words(gate.BARE_APPROVAL_WORDS))
+    quote = line(question_id(), operator_approval.APPROVED, *words(gate.BARE_APPROVAL_WORDS))
     assert gate.directive_problem(phrase(), quote, [quote + DOT], {}) is None
 
 

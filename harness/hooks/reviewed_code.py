@@ -1,9 +1,12 @@
+import contextlib
+import hashlib
+import json
 import os
 from collections.abc import Callable
-from typing import Protocol
+from typing import Any, Protocol
 
-from harness.ports import FirstLines, FolderChecks, PathChecks, Ran, RealPaths
-from harness.shared import git_args, run_output, session_home
+from harness.ports import AtomicWrites, FirstLines, FolderChecks, PathChecks, Ran, RealPaths
+from harness.shared import atomic_write, git_args, run_output, session_home, text_lines
 
 VERIFY = "--verify"
 QUIET = "--quiet"
@@ -16,11 +19,39 @@ GITDIR = "gitdir"
 GITDIR_LINE = "gitdir:"
 NO_FSMONITOR = "core.fsmonitor=false"
 HEAD_PREFIX = "HEAD:"
+HEAD_FILE = "HEAD"
+REF_PREFIX = "ref:"
+COMMON_DIR_FILE = "commondir"
+PACKED_REFS = "packed-refs"
+REF_SEPARATOR = "/"
+PACKED_MARK = "@"
+VERDICTS_FOLDER = "reviewed-scripts"
+VERDICTS_FILE = "verdicts" + session_home.JSON_SUFFIX
+KEPT_VERDICTS = 64
+PATH_FIELD = "path"
+CONTENT_FIELD = "content"
+HEAD_FIELD = "head"
+VERDICT_FIELD = "reviewed"
 
 type GitRunner = Callable[[list[str]], Ran]
 
 
 class ReviewFiles(RealPaths, FolderChecks, PathChecks, FirstLines, Protocol): ...
+
+
+class VerdictFiles(ReviewFiles, AtomicWrites, Protocol):
+    def read_text(self, path: str) -> str: ...
+
+    def stamp(self, path: str) -> tuple[int, int] | None: ...
+
+    def read_bytes(self, path: str) -> bytes: ...
+
+
+def content_digest(path: str, files: VerdictFiles) -> str | None:
+    try:
+        return hashlib.sha256(files.read_bytes(path)).hexdigest()
+    except OSError:
+        return None
 
 
 def git_in(checkout: str, *arguments: str) -> list[str]:
@@ -93,6 +124,86 @@ def reviewed_checkout(path: str, workspace: str | None, files: ReviewFiles) -> s
 def reviewed(path: str, workspace: str | None, files: ReviewFiles, run: GitRunner) -> bool:
     checkout = reviewed_checkout(path, workspace, files)
     return checkout is not None and tracked_unmodified(checkout, files.real_path(path), run=run)
+
+
+def git_dir(checkout: str, files: ReviewFiles) -> str | None:
+    dot_git = os.path.join(checkout, session_home.DOT_GIT)
+    if files.is_dir(dot_git):
+        return dot_git
+    try:
+        line = files.read_first_line(dot_git).strip()
+    except OSError:
+        return None
+    if not line.startswith(GITDIR_LINE):
+        return None
+    return files.real_path(os.path.join(checkout, line[len(GITDIR_LINE) :].strip()))
+
+
+def common_dir(admin: str, files: ReviewFiles) -> str:
+    try:
+        back = files.read_first_line(os.path.join(admin, COMMON_DIR_FILE)).strip()
+    except OSError:
+        return admin
+    return files.real_path(os.path.join(admin, back)) if back else admin
+
+
+def head_commit(checkout: str, files: VerdictFiles) -> str | None:
+    admin = git_dir(checkout, files)
+    if admin is None:
+        return None
+    try:
+        head = files.read_first_line(os.path.join(admin, HEAD_FILE)).strip()
+    except OSError:
+        return None
+    if not head.startswith(REF_PREFIX):
+        return head or None
+    ref = head[len(REF_PREFIX) :].strip()
+    common = common_dir(admin, files)
+    for folder in (admin, common):
+        try:
+            value = files.read_first_line(os.path.join(folder, *ref.split(REF_SEPARATOR))).strip()
+        except OSError:
+            continue
+        if value:
+            return value
+    packed = files.stamp(os.path.join(common, PACKED_REFS))
+    return None if packed is None else ref + PACKED_MARK + json.dumps(packed)
+
+
+def held_verdicts(store: str, files: VerdictFiles) -> list[dict[str, Any]]:
+    try:
+        held = json.loads(files.read_text(store))
+    except OSError, ValueError:
+        return []
+    return [entry for entry in held if isinstance(entry, dict)] if isinstance(held, list) else []
+
+
+def kept_verdicts(held: list[dict[str, Any]], entry: dict[str, Any]) -> list[dict[str, Any]]:
+    others = [kept for kept in held if kept.get(PATH_FIELD) != entry[PATH_FIELD]]
+    return [*others, entry][-KEPT_VERDICTS:]
+
+
+def remembered(path: str, workspace: str | None, store: str, files: VerdictFiles, run: GitRunner) -> bool:
+    checkout = reviewed_checkout(path, workspace, files)
+    if checkout is None:
+        return False
+    real = files.real_path(path)
+    content = content_digest(real, files)
+    head = head_commit(checkout, files)
+    if content is None or head is None:
+        return tracked_unmodified(checkout, real, run=run)
+    entry: dict[str, Any] = {PATH_FIELD: os.path.normcase(real), CONTENT_FIELD: content, HEAD_FIELD: head}
+    held = held_verdicts(store, files)
+    for kept in held:
+        if {name: kept.get(name) for name in entry} == entry and isinstance(kept.get(VERDICT_FIELD), bool):
+            return bool(kept[VERDICT_FIELD])
+    verdict = tracked_unmodified(checkout, real, run=run)
+    if content_digest(real, files) != content:
+        return verdict
+    entry[VERDICT_FIELD] = verdict
+    with contextlib.suppress(OSError):
+        atomic_write.write(store, json.dumps(kept_verdicts(held, entry)).encode(text_lines.UTF8), files)
+    return verdict
 
 
 def repo_root(path: str, files: ReviewFiles) -> str | None:

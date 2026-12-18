@@ -51,6 +51,15 @@ def test_a_span_times_its_block_in_milliseconds() -> None:
     assert clock.spans == {name: milliseconds(left)}
 
 
+def test_must_time_building_the_adapters_as_their_own_span() -> None:
+    started, entered, left, built = spent(), spent(), spent(), word()
+    clock = hook_timings.Clock(now=ticking(started, entered, entered + left))
+    assert (clock.timed_adapters(lambda: built), clock.spans) == (
+        built,
+        {hook_timings.ADAPTERS_SPAN: milliseconds(left)},
+    )
+
+
 def test_the_total_is_from_the_clock_start() -> None:
     started, elapsed = spent(), spent()
     assert hook_timings.Clock(now=ticking(started, started + elapsed)).total() == milliseconds(elapsed)

@@ -21,7 +21,6 @@ def layout() -> file_reads.Layout:
 
 
 LAYOUT = layout()
-MISSING = os.path.join(ROOT, LAYOUT.missing)
 
 
 def module_data(module_file: str) -> dict[str, Any]:

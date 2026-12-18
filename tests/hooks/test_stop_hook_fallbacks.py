@@ -5,7 +5,7 @@ import types
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from harness.hooks import commit_blocks, parking_lot_commits, stop_tokens
+from harness.hooks import commit_blocks, gate_cadence_check, parking_lot_commits, stop_tokens
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol, gate_status, messages, text_lines, utc_marks
 from harness.testing import generated
@@ -392,6 +392,13 @@ def test_control_a_loaded_cadence_hook_is_reused() -> None:
     adapters = dataclasses.replace(fake_adapters(), load=loader.load)
     gate.loaded_cadence(adapters)
     assert (gate.loaded_cadence(adapters), loader.asked) == (loaded, [picks.first(loader.asked)])
+
+
+def test_must_load_the_cadence_copy_under_the_cadence_modules_own_name() -> None:
+    loader = LoadedModules(peer_module(work_product_problem=no_work_product_problem))
+    gate.loaded_cadence(dataclasses.replace(fake_adapters(), load=loader.load))
+    (name, path), *_ = loader.asked
+    assert (name, os.path.basename(path)) == (gate_cadence_check.__name__, gate.CADENCE_FILE)
 
 
 def send_record(to: str, stamp: str) -> dict[str, Any]:

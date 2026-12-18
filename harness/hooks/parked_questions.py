@@ -75,9 +75,8 @@ TYPED_TURN_KIND = "newest typed turn"
 
 type Record = dict[str, Any]
 type Step = Callable[[Any, Record], Any]
-type Readers = tuple[Callable[..., Any], ...]
-type Fold = Callable[[str, str, Sequence[bytes], Callable[[], Any], Step, Readers], Any]
-type ViewFold = Callable[[str, str, Callable[[], Any], Step, Readers], Any]
+type Fold = Callable[[str, str, Sequence[bytes], Callable[[], Any], Step], Any]
+type ViewFold = Callable[[str, str, Callable[[], Any], Step], Any]
 
 
 @dataclass(frozen=True)
@@ -133,9 +132,14 @@ def operator_records_at_most(transcript_path: str | None, limit: int, *, parked:
     parked = built(parked, process_parked)
     if not transcript_path or not parked.files.is_file(transcript_path):
         return False
-    readers = (operator_records_at_most, counted_operator_record, is_human_record)
     total = int(
-        parked.fold(transcript_path, OPERATOR_RECORDS_KIND, (HUMAN_NEEDLE,), int, counted_operator_record, readers)
+        parked.fold(
+            transcript_path,
+            OPERATOR_RECORDS_KIND,
+            (HUMAN_NEEDLE,),
+            int,
+            counted_operator_record,
+        )
     )
     return total <= limit
 
@@ -212,7 +216,6 @@ def folded_parked_writes(transcript_path: str, page_url: str | None, parked: Par
         (ARTIFACT_NEEDLE, protocol.ARTIFACTS_SERVER_NEEDLE, RESULT_NEEDLE),
         unwritten,
         step,
-        (folded_parked_writes, page_artifact_call, question_writes, content_parts),
     )
     return [
         (data, doc_id)
@@ -294,7 +297,6 @@ def told_to_end_on_needed(transcript_path: str, *, parked: Parked | Adapters) ->
             (RESULT_NEEDLE,),
             untold,
             fold_newest_result,
-            (told_to_end_on_needed, fold_newest_result),
         )
     except OSError, TypeError:
         return False
@@ -360,7 +362,6 @@ def page_reads_this_turn(
         PAGE_READS_KIND + KIND_SEPARATOR + str(page_url),
         unread,
         step,
-        (page_reads_this_turn, is_typed_turn, PageReads.take, ReadHistory.record, question_mentions.question_write),
     )
     return bool(state[READS][COVERS_ALL]), dict(state[READS][STATUSES])
 
@@ -381,7 +382,6 @@ def newest_typed_turn_at(transcript_path: str, parked: Parked) -> str | None:
         (HUMAN_NEEDLE,),
         no_turn,
         newer_typed_turn,
-        (newest_typed_turn_at, newer_typed_turn, is_typed_turn),
     )
     return newest if isinstance(newest, str) else None
 
@@ -462,15 +462,11 @@ def earning_asks(text: str, signal: str) -> list[str]:
 def process_parked(adapters: Adapters) -> Parked:
     from harness.hooks import transcript_fold, transcript_view
 
-    def fold(
-        path: str, kind: str, needles: Sequence[bytes], initial: Callable[[], Any], step: Step, readers: Readers
-    ) -> Any:
-        return transcript_fold.fold(
-            path, kind, tuple(needles), initial, step, transcript_fold.reader_digest(*readers), folds=adapters
-        )
+    def fold(path: str, kind: str, needles: Sequence[bytes], initial: Callable[[], Any], step: Step) -> Any:
+        return transcript_fold.fold(path, kind, tuple(needles), initial, step, folds=adapters)
 
-    def view(path: str, kind: str, initial: Callable[[], Any], step: Step, readers: Readers) -> Any:
-        return transcript_view.folded(path, kind, initial, step, transcript_fold.reader_digest(*readers), fold=adapters)
+    def view(path: str, kind: str, initial: Callable[[], Any], step: Step) -> Any:
+        return transcript_view.folded(path, kind, initial, step, fold=adapters)
 
     return Parked(
         files=adapters.files,

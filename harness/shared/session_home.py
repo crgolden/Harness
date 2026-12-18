@@ -97,7 +97,7 @@ def workspace_root(environ: Mapping[str, str]) -> str:
     found = environ.get(WORKSPACE_VARIABLE) or environ.get(env_names.CLAUDE_PROJECT_DIR)
     if not found:
         raise WorkspaceUnknown(WORKSPACE_UNKNOWN.format(variable=WORKSPACE_VARIABLE))
-    return found
+    return os.path.abspath(found)
 
 
 def session_name_prefix(workspace: str) -> str:

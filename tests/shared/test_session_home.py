@@ -45,6 +45,12 @@ def test_control_with_no_workspace_variable_the_project_directory_names_it() -> 
     assert session_home.workspace_root({env_names.CLAUDE_PROJECT_DIR: project}) == project
 
 
+def test_must_resolve_a_relative_workspace_variable_to_an_absolute_folder() -> None:
+    relative = generated.lowercase_token()
+    found = session_home.workspace_root({session_home.WORKSPACE_VARIABLE: relative})
+    assert (found, os.path.isabs(found)) == (os.path.abspath(relative), True)
+
+
 def test_must_refuse_a_workspace_neither_variable_names() -> None:
     with pytest.raises(session_home.WorkspaceUnknown):
         session_home.workspace_root({})

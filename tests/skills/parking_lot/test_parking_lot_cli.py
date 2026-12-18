@@ -604,6 +604,30 @@ def test_control_no_session_id_when_the_environment_holds_none() -> None:
     assert lot_cli.session_id_in({}) is None
 
 
+def test_must_refuse_a_run_with_no_session_id_before_building_a_lot() -> None:
+    asked: list[str] = []
+
+    def lot_for(session: str) -> lot_cli.Lot:
+        asked.append(session)
+        return Store().lot()
+
+    outcome = lot_cli.run_in(lot_cli.parser().parse_args([lot_cli.SHOW]), {}, lot_for)
+    assert (outcome, asked) == (lot_cli.refused(lot_cli.NO_SESSION), [])
+
+
+def test_control_a_run_with_a_session_id_builds_its_lot() -> None:
+    store = Store()
+    asked: list[str] = []
+
+    def lot_for(session: str) -> lot_cli.Lot:
+        asked.append(session)
+        return store.lot()
+
+    environ = {claude_code_protocol.SESSION_ENV: store.session}
+    outcome = lot_cli.run_in(lot_cli.parser().parse_args([lot_cli.SHOW]), environ, lot_for)
+    assert (outcome.code, asked) == (lot_cli.SUCCEEDED_EXIT, [store.session])
+
+
 def test_must_take_the_first_session_folder_that_exists() -> None:
     files, first, second = FakeFiles(), generated.lowercase_token(), generated.lowercase_token()
     files.make_dirs(second)

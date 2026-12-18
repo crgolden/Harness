@@ -10,6 +10,7 @@ from harness.hooks import (
     gate_turn,
     master_session,
     parking_lot_commits,
+    parking_lot_fields,
     tool_work,
     transcript_scan,
 )
@@ -24,8 +25,7 @@ from harness.shared import (
     workspace_names,
 )
 from harness.testing import generated
-from tests import picks
-from tests.fakes import FakeFiles, fake_adapters, generated_environ
+from tests.fakes import FakeFiles, bound, fake_adapters, generated_environ
 from tests.hooks.card_bench import Bench
 from tests.words import QUOTE, folder, line, word
 
@@ -38,10 +38,16 @@ class Owner:
         self.scratch_root = folder(word())
         self.pages_asked: list[str] = []
         self.errors: list[BaseException] = []
+        self.launch_reason: messages.Text | None = None
+        self.launches_asked: list[tuple[str, str]] = []
 
     def own_page(self, session: str) -> str | None:
         self.pages_asked.append(session)
         return self.page
+
+    def launch_refused(self, checkout: str, transcript_path: str) -> messages.Text | None:
+        self.launches_asked.append((checkout, transcript_path))
+        return self.launch_reason
 
     def owing(self) -> card_owed_check.Owing:
         return card_owed_check.Owing(
@@ -50,6 +56,7 @@ class Owner:
             own_page=self.own_page,
             scratch_root=self.scratch_root,
             record=self.errors.append,
+            launch_refused=self.launch_refused,
         )
 
     def scratch_file(self) -> str:
@@ -113,7 +120,7 @@ class OwedHandover:
     def __init__(self, session: str) -> None:
         self.files = FakeFiles()
         self.slot_root = folder(word())
-        self.head = (generated.session_id(), word())
+        self.peers = [(generated.session_id(), word()), (generated.session_id(), word())]
         owner = {claude_temp.GATE_SLOT_OWNER: session, claude_temp.GATE_SLOT_ACQUIRED_AT: word()}
         self.files.write_text(os.path.join(self.slot_root, claude_temp.GATE_SLOT_RECORD), json.dumps(owner))
 
@@ -123,7 +130,7 @@ class OwedHandover:
             slot_root=self.slot_root,
             latch_root=folder(word()),
             released=lambda session, transcript, directory: None,
-            killed=lambda session, transcript, directory: self.head,
+            killed=lambda session, transcript, directory: self.peers,
             expired=lambda session, transcript, directory: None,
             ahead=lambda transcript, directory: None,
             held=lambda directory: False,
@@ -162,8 +169,72 @@ def test_must_let_a_restore_through() -> None:
 
 
 def test_must_let_a_checkout_of_paths_through() -> None:
-    command = git(card_owed_check.CHECKOUT_PATHS, word())
+    command = git(card_owed_check.CHECKOUT, card_owed_check.PATHS_SEPARATOR, word())
     assert card_owed_check.discharges(claude_code_protocol.POWERSHELL, command, folder(word()))
+
+
+def test_must_let_a_checkout_of_paths_from_head_through() -> None:
+    command = git(card_owed_check.CHECKOUT, card_owed_check.HEAD_REVISION, card_owed_check.PATHS_SEPARATOR, word())
+    assert card_owed_check.discharges(claude_code_protocol.POWERSHELL, command, folder(word()))
+
+
+def card_write(checkout: str, state: str) -> dict[str, Any]:
+    return {
+        claude_code_protocol.ACTION: claude_code_protocol.ARTIFACT_SET,
+        claude_code_protocol.COLLECTION: parking_lot_fields.COMMITS,
+        claude_code_protocol.DOC_ID: word(),
+        claude_code_protocol.DOCUMENT_DATA: {
+            parking_lot_commits.CHECKOUT: checkout,
+            parking_lot_commits.GATESTATE: state,
+        },
+    }
+
+
+def starting(owner: Owner, tool_input: dict[str, Any], transcript: str | None) -> object:
+    return card_owed_check.starting_card_refusal(
+        claude_code_protocol.ARTIFACT_DATA, tool_input, transcript, owner.owing()
+    )
+
+
+def test_must_refuse_a_starting_card_while_the_launch_check_refuses_its_launch() -> None:
+    owner, checkout, transcript, reason = Owner(Bench()), folder(word()), folder(word()), messages.Text(word())
+    owner.launch_reason = reason
+    expected = (
+        card_owed_check.DENY,
+        messages.text(card_owed_check.STARTING_CARD_REFUSED, checkout=checkout, reason=reason),
+    )
+    actual = starting(owner, card_write(checkout, parking_lot_commits.RUNNING), transcript)
+    assert (actual, owner.launches_asked) == (expected, [(checkout, transcript)])
+
+
+def test_control_a_starting_card_whose_launch_is_allowed_passes() -> None:
+    owner = Owner(Bench())
+    assert starting(owner, card_write(folder(word()), parking_lot_commits.RUNNING), folder(word())) is None
+
+
+def test_control_a_card_showing_no_gate_starting_asks_no_launch_check() -> None:
+    owner = Owner(Bench())
+    owner.launch_reason = messages.Text(word())
+    result = starting(owner, card_write(folder(word()), parking_lot_commits.STOPPED), folder(word()))
+    assert (result, owner.launches_asked) == (None, [])
+
+
+def test_control_a_starting_card_with_no_transcript_asks_no_launch_check() -> None:
+    owner = Owner(Bench())
+    owner.launch_reason = messages.Text(word())
+    result = starting(owner, card_write(folder(word()), parking_lot_commits.RUNNING), None)
+    assert (result, owner.launches_asked) == (None, [])
+
+
+def test_must_ask_the_launch_check_about_the_checkouts_own_gate_script() -> None:
+    checkout = folder(word())
+    command = card_owed_check.launch_command(checkout)
+    assert command == pwsh_args.FILE_COMMAND.format(os.path.join(checkout, workspace_names.GATE_PS1))
+
+
+def test_control_a_checkout_of_a_branch_discharges_nothing() -> None:
+    command = git(card_owed_check.CHECKOUT, word())
+    assert not card_owed_check.discharges(claude_code_protocol.POWERSHELL, command, folder(word()))
 
 
 @pytest.mark.parametrize("set_aside_whole", card_owed_check.SET_ASIDE_WHOLE)
@@ -416,24 +487,55 @@ def test_must_let_an_edit_outside_every_owed_cards_checkout_through() -> None:
     assert judged(owner, claude_code_protocol.EDIT, edit(folder(word(), word()))) is None
 
 
-def test_control_an_owed_line_naming_no_card_refuses_an_edit_elsewhere_too() -> None:
-    owner = Owner(absolute_bench())
+def told_owed(owner: Owner) -> messages.Text:
     bench, completed = owner.bench, generated.lowercase_token()
     bench.record(gate_status.VERDICT_PASSED, completed)
     bench.card(gate_status.VERDICT_PASSED, completed)
     waiter = bench.waiter()
-    owed = messages.text(card_owed.VERDICT_OWED, waiter=waiter, verdict=gate_status.VERDICT_PASSED, at=completed)
-    assert judged(owner, claude_code_protocol.EDIT, edit(folder(word(), word()))) == refused(owed)
+    return messages.text(card_owed.VERDICT_OWED, waiter=waiter, verdict=gate_status.VERDICT_PASSED, at=completed)
 
 
-def test_must_refuse_every_tool_while_a_stopped_gate_owes_the_queue_head_a_message() -> None:
+def test_must_let_an_edit_outside_the_gated_checkout_through_while_a_waiter_is_owed_its_verdict() -> None:
+    owner = Owner(absolute_bench())
+    told_owed(owner)
+    assert judged(owner, claude_code_protocol.EDIT, edit(folder(word(), word()))) is None
+
+
+def test_control_a_waiter_owed_its_verdict_refuses_an_edit_inside_the_gated_checkout() -> None:
+    owner = Owner(absolute_bench())
+    owed = told_owed(owner)
+    target = edit(os.path.join(owner.bench.checkout, word()))
+    assert judged(owner, claude_code_protocol.EDIT, target) == refused(owed)
+
+
+def drifted(owner: Owner) -> messages.Text:
+    bench, completed = owner.bench, generated.lowercase_token()
+    bench.record(gate_status.VERDICT_DRIFTED, completed)
+    bench.card(gate_status.VERDICT_DRIFTED, completed)
+    return messages.text(card_owed.DRIFTED_LINE, repo=bench.repo, at=completed)
+
+
+def test_must_let_an_edit_outside_a_drifted_gates_checkout_through() -> None:
+    owner = Owner(absolute_bench())
+    drifted(owner)
+    assert judged(owner, claude_code_protocol.EDIT, edit(folder(word(), word()))) is None
+
+
+def test_control_a_drifted_gate_refuses_an_edit_inside_its_checkout() -> None:
+    owner = Owner(absolute_bench())
+    owed = drifted(owner)
+    target = edit(os.path.join(owner.bench.checkout, word()))
+    assert judged(owner, claude_code_protocol.EDIT, target) == refused(owed)
+
+
+def test_must_refuse_every_tool_while_a_stopped_gate_owes_every_running_session_a_message() -> None:
     owner = Owner(absolute_bench())
     handover = OwedHandover(owner.bench.session)
-    line = messages.text(
-        gate_turn.HANDOVER_LINE, session=picks.first(handover.head), address=picks.second(handover.head)
-    )
+    (first_session, first_address), (second_session, second_address) = handover.peers
+    first = messages.text(gate_turn.HANDOVER_LINE, session=first_session, address=first_address)
+    second = messages.text(gate_turn.HANDOVER_LINE, session=second_session, address=second_address)
     found = judged(owner, claude_code_protocol.EDIT, edit(folder(word())), turns=handover.turns())
-    assert found == refused(line)
+    assert found == refused(first, second)
 
 
 def test_control_a_send_message_discharges_the_owed_handover() -> None:
@@ -468,6 +570,13 @@ def live_owing(master_value: str) -> card_owed_check.Owing:
     files = FakeFiles()
     environ = {**generated_environ(files), master_session.MASTER_SESSION_VARIABLE: master_value}
     return card_owed_check.process_owing(fake_adapters(files, environ=environ))
+
+
+def test_must_bind_the_launch_check_to_the_live_adapters() -> None:
+    files = FakeFiles()
+    adapters = fake_adapters(files, environ=generated_environ(files))
+    owing = card_owed_check.process_owing(adapters)
+    assert bound(owing.launch_refused) == (card_owed_check.launch_refusal_for_card, dict(adapters=adapters))
 
 
 def test_must_read_the_master_role_from_the_master_variable_set() -> None:

@@ -10,7 +10,7 @@ from typing import Any
 
 from harness.hooks import hook_timings
 from harness.ports import ErrorRecorder, LogAppends
-from harness.shared import claude_code_protocol, env_names, json_fields, messages, text_lines, utc_marks
+from harness.shared import claude_code_protocol, code_digest, env_names, json_fields, messages, text_lines, utc_marks
 
 INNERMOST = -1
 NO_BUDGET = 0
@@ -57,6 +57,7 @@ def timed(
             spent, calls = TIMINGS.get(name, (NO_TIME, NO_CALLS))
             TIMINGS[name] = (spent + (elapsed - inside) * utc_marks.MILLISECONDS_PER_SECOND, calls + ONE_CALL)
 
+    setattr(run, code_digest.INSTRUMENTED, True)
     return run
 
 

@@ -7,7 +7,7 @@ from typing import Any
 from harness.hooks import merged_branches as merged
 from harness.shared import claude_code_protocol, exit_codes, git_args, text_lines
 from harness.testing import generated
-from tests import picks
+from tests import picks, transcript_records
 from tests.fakes import FakeFiles, FakeGit, RefusingFolders, dropped
 
 CHERRY_LANDED = "-"
@@ -101,6 +101,23 @@ def shell(command: str, name: str = claude_code_protocol.POWERSHELL) -> dict[str
 def append(files: FakeFiles, path: str, *records: dict[str, Any]) -> None:
     held = [files.texts[path]] if path in files.texts else []
     files.write_text(path, "".join([*held, printed(*(json.dumps(record) for record in records))]))
+
+
+def checkout_call(repo: str, branch: str) -> dict[str, Any]:
+    return shell(git_in(repo, merged.CHECKOUT, git_args.NEW_BRANCH, branch))
+
+
+def test_must_pass_over_a_line_opening_as_bookkeeping_that_makes_a_branch() -> None:
+    planted = transcript_records.bookkeeping_opened_where_json_loads_keeps_the_last_type(
+        checkout_call(generated.lowercase_token(), generated.lowercase_token())
+    )
+    assert merged.folded_branches(planted, []) == []
+
+
+def test_control_the_same_call_opening_as_itself_makes_its_branch() -> None:
+    repo, branch = generated.lowercase_token(), generated.lowercase_token()
+    line = transcript_records.compact_line(checkout_call(repo, branch))
+    assert merged.folded_branches(line, []) == [[repo, branch, None]]
 
 
 def test_branches_made_reads_the_sessions_shell_calls_and_latches_the_offset() -> None:

@@ -19,6 +19,7 @@ from harness.hooks import (
     declaration_fields,
     hook_timings,
     master_session,
+    operator_approval,
     parking_lot_fields,
     reviewed_code,
     stop_tokens,
@@ -45,10 +46,10 @@ from harness.shared import (
     artifact_db_calls,
     claude_code_protocol,
     claude_temp,
+    code_digest,
     data_scripts,
     env_names,
     exit_codes,
-    gate_status,
     gates_checkout,
     git_args,
     harness_root,
@@ -60,7 +61,6 @@ from harness.shared import (
     pytest_args,
     python_args,
     run_output,
-    safe_names,
     session_home,
     skill_commands,
     text_lines,
@@ -110,11 +110,9 @@ VALUE_GROUP = "value"
 SESSION_HISTORY = "session_history"
 
 OPTIONS = "options"
-APPROVED = "approved"
 REPOPATH = "repoPath"
 MACHINE = "machine"
 COMPLETEDAT = "completedAt"
-GIT_PATH = "--git-path"
 FORMAT_H_CI = "--format=%H %cI"
 FORMAT_CT = "--format=%ct"
 NAME_ONLY = "--name-only"
@@ -127,7 +125,6 @@ CLASSIFY = "classify"
 SCRIPT_ABUSE = "script_abuse"
 OUTPUT_FILE = "output_file"
 PASSED = "PASSED"
-HAS_NO_GATE_RECORD = "has no gate record"
 TRANSCRIPT = "transcript"
 VERDICT = "verdict"
 RUNNING = "RUNNING"
@@ -604,8 +601,6 @@ RE_STATUS_POLL = re.compile(
     + r"\b)",
     re.IGNORECASE,
 )
-INPUT_ATTACHMENTS = (claude_code_protocol.QUEUED_COMMAND,)
-NO_INPUT_ORIGINS = (None, claude_code_protocol.AUTO_CONTINUATION)
 PYTHON_SLEEPS = ("time.sleep", "asyncio.sleep", "Event().wait")
 POWERSHELL_SLEEPS = ("Start-Sleep", "Wait-Job", "Wait-Event")
 STATIC_SLEEPS = (("Thread", "Sleep"), ("Task", "Delay"))
@@ -1029,11 +1024,31 @@ class ScanRead(Protocol):
     def __call__(self, path: str, cache_root: str, *, fresh: bool = False) -> tuple[dict[str, Any], bool]: ...
 
 
+UNSTAMPED_CODE = "unstamped"
+
+
+def unstamped_module(_name: str) -> str:
+    return UNSTAMPED_CODE
+
+
 type ScanSave = Callable[[str, str, dict[str, Any]], None]
 type FoldStep = Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]]
-type TranscriptFold = Callable[
-    [str, str, Sequence[Any], Callable[[], dict[str, Any]], FoldStep, Sequence[Callable[..., Any]]], dict[str, Any]
-]
+
+
+class TranscriptFold(Protocol):
+    def __call__(
+        self,
+        path: str,
+        kind: str,
+        needles: Sequence[Any],
+        initial: Callable[[], dict[str, Any]],
+        step: FoldStep,
+        /,
+        *,
+        restart: Any = None,
+    ) -> dict[str, Any]: ...
+
+
 type ResultRecords = Callable[[str, Collection[str]], list[dict[str, Any]]]
 
 
@@ -1043,14 +1058,20 @@ def live_fold(
     needles: Sequence[Any],
     initial: Callable[[], dict[str, Any]],
     step: FoldStep,
-    readers: Sequence[Callable[..., Any]],
     *,
+    restart: Any = None,
     adapters: Adapters,
 ) -> dict[str, Any]:
     from harness.hooks import transcript_fold
 
     folded: dict[str, Any] = transcript_fold.fold(
-        path, kind, tuple(needles), initial, step, transcript_fold.reader_digest(*readers), folds=adapters
+        path,
+        kind,
+        tuple(needles),
+        initial,
+        step,
+        folds=adapters,
+        restart=restart,
     )
     return folded
 
@@ -1124,7 +1145,6 @@ class Cadence:
     slot_root: Callable[[], str]
     record_file: Callable[[str], str]
     checkouts: Callable[[str, str], list[str]]
-    own_code: Callable[[], bytes]
     read_scan: ScanRead
     save_scan: ScanSave
     full_read: Callable[[str, str], bool]
@@ -1137,13 +1157,10 @@ class Cadence:
     state_root: str
     environ: Mapping[str, str]
     history_judge: Classifier | None = None
+    module_digest: code_digest.SourceDigest = unstamped_module
     readings: DecisionReadings = dataclasses.field(default_factory=DecisionReadings)
     scripts: dict[str, tuple[bool, str, bool]] = dataclasses.field(default_factory=dict)
     real_paths: dict[str, str] = dataclasses.field(default_factory=dict)
-
-    @functools.cached_property
-    def own_digest(self) -> str:
-        return hashlib.sha256(self.own_code()).hexdigest()
 
     def resolved(self, path: str) -> str:
         if path not in self.real_paths:
@@ -1160,15 +1177,19 @@ def process_cadence(adapters: Adapters) -> Cadence:
         held_adapters, held_cadence = held
         if held_adapters is adapters:
             return held_cadence
-    scans = transcript_scan.Scans(
-        files=adapters.files,
-        producer=transcript_scan.own_digest(),
-        record=adapters.record,
-    )
+    scans = transcript_scan.process_scans(adapters)
     cadence = Cadence(
         files=adapters.files,
         git=lambda checkout, arguments: adapters.git.git(checkout, *arguments),
-        reviewed=lambda path, workspace: reviewed_code.reviewed(path, workspace, adapters.files, adapters.run),
+        reviewed=lambda path, workspace: reviewed_code.remembered(
+            path,
+            workspace,
+            os.path.join(
+                claude_temp.account_root_of(adapters), reviewed_code.VERDICTS_FOLDER, reviewed_code.VERDICTS_FILE
+            ),
+            adapters.files,
+            adapters.run,
+        ),
         committed_text=lambda path, workspace: reviewed_code.committed_text(
             path, workspace, adapters.files, adapters.run
         ),
@@ -1183,7 +1204,6 @@ def process_cadence(adapters: Adapters) -> Cadence:
             statuses=adapters,
         ),
         checkouts=lambda repo, workspace: gate_status_module().checkouts(repo, workspace, statuses=adapters),
-        own_code=lambda: adapters.files.read_bytes(__file__),
         read_scan=functools.partial(read_scan, scans=scans),
         save_scan=functools.partial(save_scan, scans=scans),
         full_read=functools.partial(live_full_read, adapters=adapters),
@@ -1194,6 +1214,7 @@ def process_cadence(adapters: Adapters) -> Cadence:
         commit_problems=functools.partial(live_commit_problems, adapters=adapters),
         records=live_record_reads(adapters),
         environ=adapters.environ,
+        module_digest=adapters.module_digest,
     )
     CADENCES[id(adapters)] = (adapters, cadence)
     return cadence
@@ -1230,7 +1251,6 @@ FOREGROUND_LIMIT_SECONDS = 660
 BACKGROUND_STALE_SECONDS = 3600
 PEER_WINDOW_SECONDS = 6 * 3600
 
-SCAN_CACHE_DIRECTORY = "gate-cadence-cache"
 
 DATA_LISTING = messages.Message(
     "gate_cadence_check.DATA_LISTING", "its workspace-relative path in the {variable} setting"
@@ -2652,8 +2672,22 @@ RECENT_INPUT_KEYS = (
 )
 QUEUE_OPERATION = "queue-operation"
 RECENT_RECORDS = "records"
+RUNNING_KIND = "running tasks"
+RUNNING_NEEDLES = tuple(needle.encode() for needle in transcript_scan.LINE_NEEDLES)
+RUNNING_TASKS = "running"
+PENDING_STOPS = "stops"
+ENDED_TASKS = "ended"
 RECENT_KIND = "recent activity"
-RECENT_NEEDLES = (b'"' + claude_code_protocol.TYPE.encode("ascii") + b'"',)
+RECENT_NEEDLES = (
+    json.dumps(claude_code_protocol.TOOL_USE).encode(),
+    (
+        json.dumps(claude_code_protocol.TYPE)
+        + claude_code_protocol.RECORD_KEY_SEPARATOR
+        + json.dumps(claude_code_protocol.USER)
+    ).encode(),
+    json.dumps(claude_code_protocol.QUEUED_COMMAND).encode(),
+    json.dumps(QUEUE_OPERATION).encode(),
+)
 
 
 def fold_recent_activity(state: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
@@ -2682,13 +2716,15 @@ def fold_recent_activity(state: dict[str, Any], record: dict[str, Any]) -> dict[
 
 
 def recent_activity(transcript_path: str, *, cadence: Cadence) -> list[dict[str, Any]]:
+    from harness.hooks import transcript_fold
+
     state = cadence.fold(
         transcript_path,
         RECENT_KIND,
         RECENT_NEEDLES,
         lambda: {RECENT_RECORDS: []},
         fold_recent_activity,
-        (recent_activity, fold_recent_activity),
+        restart=transcript_fold.Restart(INPUT_START_GROUPS, starts_at_input),
     )
     return list(reversed(state[RECENT_RECORDS]))
 
@@ -2713,6 +2749,10 @@ def repeated_poll(
     return False
 
 
+INPUT_ATTACHMENTS = (claude_code_protocol.QUEUED_COMMAND,)
+NO_INPUT_ORIGINS = (None, claude_code_protocol.AUTO_CONTINUATION)
+
+
 def took_input(record: dict[str, Any]) -> bool:
     kind = record.get(claude_code_protocol.TYPE)
     if kind == QUEUE_OPERATION:
@@ -2733,6 +2773,20 @@ def took_input(record: dict[str, Any]) -> bool:
         not (isinstance(block, dict) and block.get(claude_code_protocol.TYPE) == claude_code_protocol.TOOL_RESULT)
         for block in blocks
     )
+
+
+INPUT_START_GROUPS = (
+    (json.dumps(claude_code_protocol.HUMAN).encode(),),
+    (json.dumps(QUEUE_OPERATION).encode(),),
+)
+
+
+def starts_at_input(line: bytes) -> bool:
+    try:
+        record = json.loads(line.decode(text_lines.UTF8, errors=text_lines.REPLACE))
+    except ValueError:
+        return False
+    return isinstance(record, dict) and took_input(record)
 
 
 def other_tool_uses(record: dict[str, Any], tool_use_id: str | None) -> list[dict[str, Any]]:
@@ -2814,6 +2868,18 @@ def measuring_call(
     return False
 
 
+def declaration_call(tool_name: str | None, tool_input: object) -> bool:
+    from harness.hooks import declaration
+
+    if tool_name not in SHELL_TOOLS or not isinstance(tool_input, dict):
+        return False
+    command = json_fields.text(tool_input, claude_code_protocol.COMMAND)
+    path = called_script(command)
+    if path is None or command is None or os.path.basename(path) != declaration.PROG:
+        return False
+    return not set(command.split()) & {declaration.SHOW, declaration.OPEN}
+
+
 def poll_streak(
     records: Iterable[dict[str, Any]],
     outputs: list[str],
@@ -2827,22 +2893,76 @@ def poll_streak(
         if took_input(record):
             return count
         for block in other_tool_uses(record, tool_use_id):
+            if declaration_call(block.get(BLOCK_NAME), block.get(BLOCK_INPUT)):
+                continue
             if not measuring_call(block.get(BLOCK_NAME), block.get(BLOCK_INPUT), outputs, workspace, cadence=cadence):
                 return count
             count += ONE_CALL
     return count
 
 
-def running_outputs(transcript_path: str, temp_root: str | None = None, *, cadence: Cadence) -> list[str]:
-    cache_root = os.path.join(cadence.state_root if temp_root is None else temp_root, SCAN_CACHE_DIRECTORY)
-    gates, _ = collect(
-        session_files(transcript_path, cadence=cadence),
-        lambda command: True,
-        unfinished_only=True,
-        cache_root=cache_root,
-        cadence=cadence,
-    )
-    return [gate[OUTPUT_FILE] for gate in gates if gate.get(STATE) == BACKGROUND and gate.get(OUTPUT_FILE)]
+def no_running_tasks() -> dict[str, Any]:
+    return {RUNNING_TASKS: {}, PENDING_STOPS: {}, ENDED_TASKS: []}
+
+
+def ended_task(state: dict[str, Any], task_id: str) -> None:
+    state[RUNNING_TASKS].pop(task_id, None)
+    if task_id not in state[ENDED_TASKS]:
+        state[ENDED_TASKS].append(task_id)
+
+
+def fold_task_result(state: dict[str, Any], call_id: str, block: dict[str, Any], tool_use_result: object) -> None:
+    stopped = state[PENDING_STOPS].pop(call_id, None)
+    if stopped is not None:
+        if not block.get(claude_code_protocol.IS_ERROR):
+            ended_task(state, stopped)
+        return
+    if transcript_scan.hook_refused(block):
+        return
+    task_id, written = transcript_scan.result_task(block, tool_use_result)
+    task_id = task_id or transcript_scan.launched_task(block)
+    if isinstance(task_id, str) and task_id and written and task_id not in state[ENDED_TASKS]:
+        state[RUNNING_TASKS][task_id] = written
+
+
+def fold_running_task(state: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
+    for notified in transcript_scan.notified_tasks(record):
+        ended_task(state, notified)
+    for block in transcript_scan.message_blocks(record):
+        kind, call_id = block.get(claude_code_protocol.TYPE), block.get(claude_code_protocol.BLOCK_ID)
+        task_id = json_fields.mapping(block, claude_code_protocol.TOOL_INPUT_FIELD).get(claude_code_protocol.TASK_ID)
+        if (
+            kind == claude_code_protocol.TOOL_USE
+            and block.get(claude_code_protocol.TOOL_NAME_FIELD) == claude_code_protocol.TASK_STOP
+            and isinstance(call_id, str)
+            and isinstance(task_id, str)
+        ):
+            state[PENDING_STOPS][call_id] = task_id
+        result_id = block.get(claude_code_protocol.TOOL_USE_ID)
+        if kind == claude_code_protocol.TOOL_RESULT and isinstance(result_id, str):
+            fold_task_result(state, result_id, block, record.get(claude_code_protocol.TOOL_USE_RESULT))
+    return state
+
+
+def running_tasks(path: str, *, cadence: Cadence) -> dict[str, Any]:
+    return cadence.fold(path, RUNNING_KIND, RUNNING_NEEDLES, no_running_tasks, fold_running_task)
+
+
+def output_live(written: str, now: float, *, cadence: Cadence) -> bool:
+    age = file_age(written, now, cadence=cadence)
+    return age is not None and age <= BACKGROUND_STALE_SECONDS
+
+
+def running_outputs(transcript_path: str, now: float | None = None, *, cadence: Cadence) -> list[str]:
+    now = time.time() if now is None else now
+    states = [running_tasks(path, cadence=cadence) for path in session_files(transcript_path, cadence=cadence)]
+    ended = {task_id for state in states for task_id in state[ENDED_TASKS]}
+    return [
+        written
+        for state in states
+        for task_id, written in state[RUNNING_TASKS].items()
+        if task_id not in ended and output_live(written, now, cadence=cadence)
+    ]
 
 
 def one_line_item(item: str) -> str:
@@ -2871,7 +2991,6 @@ def in_turn_poll(
     transcript_path: str | None,
     tool_use_id: str | None = None,
     workspace: str | None = None,
-    temp_root: str | None = None,
     outputs: list[str] | None = None,
     *,
     cadence: Cadence,
@@ -2884,7 +3003,7 @@ def in_turn_poll(
         return None
     if outputs is None:
         with timed(SPAN_IN_TURN_POLL_RUNNING_OUTPUTS):
-            outputs = running_outputs(transcript_path, temp_root, cadence=cadence)
+            outputs = running_outputs(transcript_path, cadence=cadence)
     if not outputs or not measuring_call(tool_name, tool_input, outputs, workspace, cadence=cadence):
         return None
     with timed(SPAN_IN_TURN_POLL_STREAK):
@@ -3607,31 +3726,20 @@ def declaration_view(path: str, *, cadence: Cadence) -> dict[str, Any]:
     return cadence.declarations.view(path) or {}
 
 
-RE_QUESTION_ID_WORD = re.compile("^" + parking_lot_fields.QUESTION_LETTER + r"\d+$")
-APPROVE = "approve"
-APPROVE_WORDS = frozenset({APPROVE, APPROVED})
-NOT = "not"
-NEGATION_WORDS = frozenset({NOT, "no", "never", "don't", "dont", "didn't", "didnt"})
-OPERATOR_QUOTE_MIN_WORDS = 3
-
-
-def question_approval(words: Iterable[str]) -> bool:
-    tokens = set(words)
-    return (
-        any(RE_QUESTION_ID_WORD.match(token) for token in tokens)
-        and bool(tokens & APPROVE_WORDS)
-        and not tokens & NEGATION_WORDS
-    )
+def bare_question_approval(wanted: str) -> bool:
+    tokens = wanted.split()
+    return operator_approval.question_approval(tokens) and len(tokens) <= BARE_APPROVAL_WORDS
 
 
 def operator_approved(approval: str, said: list[str]) -> bool:
     wanted = normalised_words(approval)
-    if len(wanted.split()) >= OPERATOR_QUOTE_MIN_WORDS and any(wanted in normalised_words(text) for text in said):
-        return True
-    if not question_approval(wanted.split()):
-        return False
+    if not bare_question_approval(wanted):
+        return (
+            len(wanted.split()) >= operator_approval.MIN_QUOTED_WORDS
+            and directive_problem(approval, approval, said, {}) is None
+        )
     return any(
-        question_approval(normalised_words(text).split())
+        operator_approval.question_approval(normalised_words(text).split())
         and WORD_PAD + wanted + WORD_PAD in WORD_PAD + normalised_words(text) + WORD_PAD
         for text in said
     )
@@ -3681,14 +3789,7 @@ ASKS_ELSE = messages.Message(
 def parked_question_texts(transcript_path: str | None, *, cadence: Cadence) -> dict[str, str]:
     if not isinstance(transcript_path, str) or not cadence.files.is_file(transcript_path):
         return {}
-    return cadence.fold(
-        transcript_path,
-        PARKED_KIND,
-        PARKED_QUESTION_NEEDLES,
-        dict,
-        parked_step,
-        (parked_question_texts, parked_step, block_question_entries),
-    )
+    return cadence.fold(transcript_path, PARKED_KIND, PARKED_QUESTION_NEEDLES, dict, parked_step)
 
 
 def block_question_entries(block: dict[str, Any]) -> list[tuple[str, str]]:
@@ -3749,7 +3850,7 @@ def shares_four_words(first: str, second: str) -> bool:
 
 def directive_problem(item: str, approval: str, said: list[str], questions: dict[str, str]) -> messages.Text | None:
     wanted = normalised_words(approval)
-    if question_approval(wanted.split()) and len(wanted.split()) <= BARE_APPROVAL_WORDS:
+    if bare_question_approval(wanted):
         return question_id_problem(wanted, item, questions)
     sentences = [
         sentence
@@ -3813,6 +3914,10 @@ TOOL_USE_NEEDLE = f'"{claude_code_protocol.TOOL_USE}"'.encode("ascii")
 REPO_WRITE_NEEDLES = tuple((TOOL_USE_NEEDLE, f'"{name}"'.encode("ascii")) for name in REPO_WRITE_TOOLS)
 LANDED_KIND = "landed calls"
 KIND_SEPARATOR = "\0"
+REPO_WRITE_KIND = LANDED_KIND + KIND_SEPARATOR + "repo writes"
+TIMED_WRITE_KIND = LANDED_KIND + KIND_SEPARATOR + "timed repo writes"
+CHANGED_CHECKOUT_KIND = LANDED_KIND + KIND_SEPARATOR + "changed checkouts"
+RUFF_KIND = LANDED_KIND + KIND_SEPARATOR + "ruff runs"
 LANDED_CALLS = "calls"
 FAILED_CALLS = "failed"
 
@@ -3821,12 +3926,12 @@ def landed_tool_calls[T](
     transcript_path: str,
     needles: tuple[tuple[bytes, bytes], ...],
     pick: Callable[[dict[str, Any], dict[str, Any]], T | None],
+    kind: str,
     *,
     cadence: Cadence,
 ) -> dict[str, T]:
     calls: dict[str, Any] = {}
     failed: set[str] = set()
-    kind = LANDED_KIND + KIND_SEPARATOR + pick.__qualname__ + KIND_SEPARATOR + repr(needles)
 
     def step(state: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
         timed = call_record(state, record)
@@ -3841,7 +3946,6 @@ def landed_tool_calls[T](
             (*needles, *FAILED_RESULT_NEEDLES, *REQUEST_NEEDLES),
             lambda: {LANDED_CALLS: {}, FAILED_CALLS: {}},
             step,
-            (landed_tool_calls, pick, call_record, unlanded_blocks),
         )
         calls.update(state[LANDED_CALLS])
         failed.update(state[FAILED_CALLS])
@@ -3900,7 +4004,11 @@ def repo_write_target(block: dict[str, Any], record: dict[str, Any]) -> str | No
 
 
 def session_file_edits(transcript_path: str, *, cadence: Cadence) -> list[str]:
-    return list(landed_tool_calls(transcript_path, REPO_WRITE_NEEDLES, repo_write_target, cadence=cadence).values())
+    return list(
+        landed_tool_calls(
+            transcript_path, REPO_WRITE_NEEDLES, repo_write_target, REPO_WRITE_KIND, cadence=cadence
+        ).values()
+    )
 
 
 def session_file_edit_times(transcript_path: str, *, cadence: Cadence) -> dict[str, float]:
@@ -3910,7 +4018,9 @@ def session_file_edit_times(transcript_path: str, *, cadence: Cadence) -> dict[s
         return (file_path, at) if file_path is not None and at is not None else None
 
     latest: dict[str, float] = {}
-    for file_path, at in landed_tool_calls(transcript_path, REPO_WRITE_NEEDLES, timed, cadence=cadence).values():
+    for file_path, at in landed_tool_calls(
+        transcript_path, REPO_WRITE_NEEDLES, timed, TIMED_WRITE_KIND, cadence=cadence
+    ).values():
         key = os.path.normcase(os.path.abspath(file_path))
         latest[key] = max(at, latest.get(key, at))
     return latest
@@ -3980,7 +4090,9 @@ def session_command_checkouts(transcript_path: str, workspace: str, *, cadence: 
         return command_changed_checkout(json_fields.text(tool_input, claude_code_protocol.COMMAND))
 
     found = set()
-    for target in landed_tool_calls(transcript_path, COMMAND_NEEDLES, changed_checkout, cadence=cadence).values():
+    for target in landed_tool_calls(
+        transcript_path, COMMAND_NEEDLES, changed_checkout, CHANGED_CHECKOUT_KIND, cadence=cadence
+    ).values():
         absolute = os.path.normcase(os.path.abspath(target))
         for checkout, _ in checkouts:
             if absolute == checkout or absolute.startswith(checkout + os.sep):
@@ -4009,58 +4121,6 @@ UNRUFFED_REASON = messages.Message(
     " (PRETOOLUSE-HOOK.md): {checkout}'s manifest runs ruff, and ruff format and ruff check --fix --select "
     "I,F401 have not both run over each Python file this session changed there since its last edit: {files}. Run "
     "both over them, then launch: the gate's ruff steps would otherwise fail its fast tier.",
-)
-VERDICT_LOG_FOLDER = "gate-verdicts"
-VERDICT_LOG_SUFFIX = ".jsonl"
-LOGGED_CHECKOUT = "checkout"
-OBSERVED_VERDICTS = (PASSED, gate_status.VERDICT_FAILED)
-REDS_BEFORE_BRAKE = 2
-READ_NEEDLES = ((TOOL_USE_NEEDLE, f'"{claude_code_protocol.READ}"'.encode("ascii")),)
-DIFF_NEEDLES = ((TOOL_USE_NEEDLE, DIFF.encode("ascii")),)
-PERSISTED_NEEDLES = ((TOOL_USE_ID_KEY, claude_code_protocol.PERSISTED_OPEN.encode("ascii")),)
-DIFF_KIND = "diff reads"
-PATHSPEC_SEPARATOR = "--"
-OPTION_VALUE_MARK = "="
-DIFF_SUMMARY_OPTIONS = (
-    "--stat",
-    "--numstat",
-    "--shortstat",
-    "--dirstat",
-    "--name-only",
-    "--name-status",
-    "--summary",
-    "--quiet",
-    "--exit-code",
-)
-RE_DIFF_TOKEN = re.compile(r'"[^"]*"|\S+')
-RE_GIT_DIFF = re.compile(
-    r"\b"
-    + re.escape(git_args.GIT)
-    + OPTIONAL_EXE
-    + r"\s+"
-    + re.escape(GIT_DIRECTORY_OPTION)
-    + r"\s+"
-    + CHANGED_PATH
-    + r"\s+"
-    + re.escape(DIFF)
-    + r"(?![\w-])(?P<"
-    + REST_GROUP
-    + r">[^\r\n]*)",
-    re.IGNORECASE,
-)
-UNTRACKED_ARGUMENTS = (LS_FILES, "--others", "--exclude-standard", NUL_TERMINATED)
-LS_TREE = "ls-tree"
-RECURSIVE = "-r"
-TREE_ENTRY_SEPARATOR = "\t"
-TREE_META_SEPARATOR = " "
-BRAKE_REASON = messages.Message(
-    "gate_cadence_check.BRAKE_REASON",
-    " (PRETOOLUSE-HOOK.md): this session's last {reds} gates of {checkout} each ended FAILED, the newest at {at}. "
-    "Before another launch, read each file the gate covers that changed since that red's tree: a git -C diff of the "
-    "checkout whose output was shown whole, not saved to a file (name paths after -- to read it in parts), for each "
-    'tracked file, and a Read of each untracked one. A diff against that red\'s tree, git -C "{checkout}" diff '
-    "{tree} -- <path>, shows only what changed since it, so it fits whole where a diff of the file's every "
-    "uncommitted change would be saved to a file. Not read since: {files}.",
 )
 
 
@@ -4110,7 +4170,7 @@ def unruffed_files(checkout: str, transcript_path: str, *, cadence: Cadence) -> 
     }
     if not edited:
         return []
-    runs = list(landed_tool_calls(transcript_path, RUFF_NEEDLES, ruff_run, cadence=cadence).values())
+    runs = list(landed_tool_calls(transcript_path, RUFF_NEEDLES, ruff_run, RUFF_KIND, cadence=cadence).values())
     return sorted(
         path
         for path, at in edited.items()
@@ -4129,220 +4189,6 @@ def ruff_refusal(command: str, transcript_path: str, workspace: str, *, cadence:
     if not unruffed:
         return None
     return DENY, protocol_reason(UNRUFFED_REASON, checkout=checkout, files=listed_files(unruffed, checkout))
-
-
-def verdict_log(transcript_path: str, *, cadence: Cadence) -> str:
-    session = path_parts.stem(transcript_path)
-    return os.path.join(cadence.state_root, VERDICT_LOG_FOLDER, safe_names.safe_name(session) + VERDICT_LOG_SUFFIX)
-
-
-def logged_entry(line: str) -> dict[str, Any] | None:
-    try:
-        entry = json.loads(line)
-    except ValueError:
-        return None
-    return entry if isinstance(entry, dict) else None
-
-
-def logged_verdicts(log: str, *, cadence: Cadence) -> list[dict[str, Any]]:
-    text = read_text(log, cadence=cadence) if cadence.files.is_file(log) else None
-    lines = text.splitlines() if text is not None else []
-    return [entry for entry in map(logged_entry, lines) if entry is not None]
-
-
-def observed_entry(record: object, key: str, session: str, entries: Sequence[dict[str, Any]]) -> dict[str, Any] | None:
-    if (
-        not isinstance(record, dict)
-        or record.get(gate_status.SESSION) != session
-        or record.get(VERDICT) not in OBSERVED_VERDICTS
-    ):
-        return None
-    started = record.get(STARTED_AT)
-    if any(entry.get(STARTED_AT) == started for entry in entries):
-        return None
-    return {
-        LOGGED_CHECKOUT: key,
-        STARTED_AT: started,
-        COMPLETED_AT: record.get(COMPLETED_AT),
-        VERDICT: record[VERDICT],
-        gate_status.FIELD_TREE: record.get(gate_status.FIELD_TREE),
-    }
-
-
-def log_verdict(log: str, entry: dict[str, Any], *, cadence: Cadence) -> None:
-    try:
-        cadence.files.make_dirs(os.path.dirname(log))
-        cadence.files.append_text(log, json.dumps(entry) + text_lines.LINE_END)
-    except OSError as hook_error:
-        cadence.record(hook_error)
-
-
-def observed_reds(repo: str, checkout: str, transcript_path: str, *, cadence: Cadence) -> list[dict[str, Any]]:
-    log = verdict_log(transcript_path, cadence=cadence)
-    key = checkout_key(checkout)
-    entries = [entry for entry in logged_verdicts(log, cadence=cadence) if entry.get(LOGGED_CHECKOUT) == key]
-    session = path_parts.stem(transcript_path)
-    fresh = observed_entry(cadence.records.read(repo, checkout), key, session, entries)
-    if fresh is not None:
-        log_verdict(log, fresh, cadence=cadence)
-        entries.append(fresh)
-    reds: list[dict[str, Any]] = []
-    for entry in sorted(entries, key=lambda logged: str(logged.get(STARTED_AT)), reverse=True):
-        if entry.get(VERDICT) != gate_status.VERDICT_FAILED:
-            break
-        reds.append(entry)
-    return reds
-
-
-def timed_read(block: dict[str, Any], record: dict[str, Any]) -> tuple[str, float] | None:
-    if block.get(BLOCK_NAME) != claude_code_protocol.READ:
-        return None
-    file_path = json_fields.text(json_fields.mapping(block, BLOCK_INPUT), claude_code_protocol.FILE_PATH)
-    at = record_time(record)
-    return (os.path.normcase(os.path.abspath(file_path)), at) if file_path and at is not None else None
-
-
-def diff_read(block: dict[str, Any], record: dict[str, Any]) -> tuple[str, list[str], float] | None:
-    if block.get(BLOCK_NAME) not in COMMAND_TOOLS:
-        return None
-    command = json_fields.text(json_fields.mapping(block, BLOCK_INPUT), claude_code_protocol.COMMAND)
-    match = RE_GIT_DIFF.search(command) if command else None
-    at = record_time(record)
-    if match is None or at is None:
-        return None
-    tokens = [token.strip(PATH_QUOTE) for token in RE_DIFF_TOKEN.findall(match.group(REST_GROUP))]
-    if any(plain_words.before(token, OPTION_VALUE_MARK) in DIFF_SUMMARY_OPTIONS for token in tokens):
-        return None
-    paths = tokens[tokens.index(PATHSPEC_SEPARATOR) + ONE_TOKEN :] if PATHSPEC_SEPARATOR in tokens else []
-    return match.group(QUOTED_GROUP) or match.group(BARE_GROUP), paths, at
-
-
-def fold_diff_block(state: dict[str, Any], block: dict[str, Any], record: dict[str, Any]) -> None:
-    fold_call_block(state, block, record, diff_read)
-    call = block.get(claude_code_protocol.TOOL_USE_ID)
-    if block.get(claude_code_protocol.TYPE) != claude_code_protocol.TOOL_RESULT or not isinstance(call, str):
-        return
-    said = result_text(block)
-    if said is not None and claude_code_protocol.PERSISTED_OPEN in said:
-        state[FAILED_CALLS][call] = True
-
-
-def diff_reads(transcript_path: str, *, cadence: Cadence) -> list[Sequence[Any]]:
-    def step(state: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
-        timed = call_record(state, record)
-        for block in unlanded_blocks(state, timed):
-            fold_diff_block(state, block, timed)
-        return state
-
-    found: list[Sequence[Any]] = []
-    for transcript in session_files(transcript_path, cadence=cadence):
-        state = cadence.fold(
-            transcript,
-            DIFF_KIND,
-            (*DIFF_NEEDLES, *FAILED_RESULT_NEEDLES, *PERSISTED_NEEDLES, *REQUEST_NEEDLES),
-            lambda: {LANDED_CALLS: {}, FAILED_CALLS: {}},
-            step,
-            (diff_reads, diff_read, fold_diff_block, call_record, unlanded_blocks),
-        )
-        found.extend(read for call, read in state[LANDED_CALLS].items() if call not in state[FAILED_CALLS])
-    return found
-
-
-def untracked_files(checkout: str, *, cadence: Cadence) -> set[str]:
-    printed = run_output.succeeded_output(run_git(checkout, UNTRACKED_ARGUMENTS, cadence=cadence))
-    listed = printed.split(READING_SEPARATOR) if printed is not None else []
-    return {checkout_file(checkout, relative) for relative in listed if relative}
-
-
-def diffed(path: str, checkout: str, diffs: Sequence[Sequence[Any]], *, cadence: Cadence) -> bool:
-    return any(
-        same_path(target, checkout, cadence=cadence)
-        and (not paths or any(is_under(path, checkout_file(checkout, named), cadence=cadence) for named in paths))
-        for target, paths, _ in diffs
-    )
-
-
-def gate_covered(relative: str, *, cadence: Cadence) -> bool:
-    try:
-        return cadence.records.covered(relative)
-    except (OSError, ValueError) as hook_error:
-        cadence.record(hook_error)
-        return True
-
-
-def red_tree_blobs(checkout: str, tree: str, *, cadence: Cadence) -> dict[str, str] | None:
-    listed = run_git(checkout, [LS_TREE, RECURSIVE, NUL_TERMINATED, tree], cadence=cadence)
-    printed = run_output.succeeded_output(listed)
-    if printed is None:
-        return None
-    blobs: dict[str, str] = {}
-    for entry in printed.split(READING_SEPARATOR):
-        meta, separated, name = entry.partition(TREE_ENTRY_SEPARATOR)
-        if separated:
-            _, _, blob = meta.rpartition(TREE_META_SEPARATOR)
-            blobs[name] = blob
-    return blobs
-
-
-def working_blobs(checkout: str, names: Sequence[str], *, cadence: Cadence) -> dict[str, str] | None:
-    present = [name for name in names if cadence.files.is_file(os.path.join(checkout, name))]
-    if not present:
-        return {}
-    hashed = run_git(checkout, [git_args.HASH_OBJECT, PATHSPEC_SEPARATOR, *present], cadence=cadence)
-    printed = run_output.output_lines(hashed) if hashed.returncode == exit_codes.SUCCEEDED else []
-    return dict(zip(present, printed, strict=True)) if len(printed) == len(present) else None
-
-
-def changed_since_red(checkout: str, names: Sequence[str], tree: str | None, *, cadence: Cadence) -> list[str]:
-    blobs = red_tree_blobs(checkout, tree, cadence=cadence) if tree else None
-    hashes = working_blobs(checkout, names, cadence=cadence) if blobs is not None else None
-    if blobs is None or hashes is None:
-        return list(names)
-    return [name for name in names if hashes.get(name) != blobs.get(name)]
-
-
-def unread_changes(
-    checkout: str, transcript_path: str, since: float, tree: str | None, *, cadence: Cadence
-) -> list[str]:
-    untracked = untracked_files(checkout, cadence=cadence)
-    covered = sorted(
-        relative for relative in uncommitted_paths(checkout, cadence=cadence) if gate_covered(relative, cadence=cadence)
-    )
-    changed = {
-        checkout_file(checkout, relative) for relative in changed_since_red(checkout, covered, tree, cadence=cadence)
-    }
-    read_calls = landed_tool_calls(transcript_path, READ_NEEDLES, timed_read, cadence=cadence).values()
-    reads = {path for path, at in read_calls if at > since}
-    diffs = [(target, paths, at) for target, paths, at in diff_reads(transcript_path, cadence=cadence) if at > since]
-    return sorted(
-        path
-        for path in changed
-        if not (path in reads if path in untracked else diffed(path, checkout, diffs, cadence=cadence))
-    )
-
-
-def brake_refusal(command: str, transcript_path: str, workspace: str, *, cadence: Cadence) -> Decision | None:
-    found = gate_checkout(command, workspace, cadence=cadence)
-    if found is None:
-        return None
-    repo, checkout = found
-    reds = observed_reds(repo, checkout, transcript_path, cadence=cadence)
-    newest = next(iter(reds)) if len(reds) >= REDS_BEFORE_BRAKE else None
-    since = parse_timestamp(newest.get(COMPLETED_AT)) if newest is not None else None
-    if newest is None or since is None:
-        return None
-    tree = newest.get(gate_status.FIELD_TREE)
-    unread = unread_changes(checkout, transcript_path, since, tree if isinstance(tree, str) else None, cadence=cadence)
-    if not unread:
-        return None
-    return DENY, protocol_reason(
-        BRAKE_REASON,
-        reds=len(reds),
-        checkout=checkout,
-        at=newest.get(COMPLETED_AT),
-        tree=tree if isinstance(tree, str) and tree else git_args.HEAD,
-        files=listed_files(unread, checkout),
-    )
 
 
 def work_product_problem(
@@ -4532,7 +4378,7 @@ def live_peer_gate(
     now = time.time() if now is None else now
     temp_root = cadence.state_root if temp_root is None else temp_root
     classifier = functools.partial(classify, cadence=cadence) if classifier is None else classifier
-    cache_root = os.path.join(temp_root, SCAN_CACHE_DIRECTORY)
+    cache_root = os.path.join(temp_root, claude_temp.GATE_CADENCE_CACHE)
     own_ids = set()
     if isinstance(transcript_path, str) and cadence.files.is_file(transcript_path):
         for path in session_files(transcript_path, cadence=cadence):
@@ -4742,7 +4588,7 @@ def evaluate_probe(
         clean = clean_checkout(command, workspace, cadence=cadence)
     if clean:
         return DENY, protocol_reason(CLEAN_PROBE_REASON, checkout=clean, cli=cadence.records.cli())
-    cache_root = os.path.join(temp_root, SCAN_CACHE_DIRECTORY)
+    cache_root = os.path.join(temp_root, claude_temp.GATE_CADENCE_CACHE)
     with timed(SPAN_PROBE_COLLECT):
         own_gates, own_edits = collect(
             session_files(transcript_path, cadence=cadence),
@@ -4803,7 +4649,6 @@ class RecordReads:
     read: Callable[[str, str], object]
     green: Callable[[str, str, str], dict[str, Any] | None]
     cli: Callable[[], str]
-    covered: Callable[[str], bool]
 
 
 def live_record_reads(adapters: Adapters) -> RecordReads:
@@ -4827,7 +4672,6 @@ def live_record_reads(adapters: Adapters) -> RecordReads:
         read=read,
         green=green,
         cli=lambda: str(gate_status_module().CLI),
-        covered=lambda name: bool(gate_status_module().fingerprinted(name, statuses=adapters)),
     )
 
 
@@ -4996,39 +4840,69 @@ def file_age(path: str, now: float, *, cadence: Cadence) -> float | None:
 
 CLASSIFIED_KEY = "classified"
 CLASSIFIERS_KEPT = 8
+HISTORY_CLASSIFIER = "history"
+CLASSIFIER_JOIN = "-"
+QUALIFIED_JOIN = "."
+BOUND_FUNCTION = "__func__"
+MODULE_NAME = "__module__"
+QUALIFIED_NAME = "__qualname__"
 
 
-CODE_ATTRIBUTE = "__code__"
+def classifier_target(classifier: Classifier) -> Any:
+    target: Any = classifier
+    while isinstance(target, functools.partial):
+        target = target.func
+    return getattr(target, BOUND_FUNCTION, target)
 
 
-def classifier_digest(classifier: Classifier, own_digest: str) -> str:
-    from harness.hooks import transcript_fold
+CLASSIFIER_SETTINGS = (env_names.HARNESS_GATE_STEP_DATA, env_names.HARNESS_SKILL_COMMANDS)
 
-    code = getattr(transcript_fold.unwrapped(classifier), CODE_ATTRIBUTE, None)
-    body = (
-        code.co_code + repr(code.co_consts).encode(text_lines.UTF8)
-        if code is not None
-        else repr(classifier).encode(text_lines.UTF8)
-    )
-    return hashlib.sha256(own_digest.encode(text_lines.UTF8) + body).hexdigest()
+
+def skill_map_text(workspace: str | None, *, cadence: Cadence) -> str | None:
+    path = None if workspace is None else skill_commands.map_path(cadence.environ, workspace)
+    if path is None:
+        return None
+    try:
+        return cadence.files.read_text(path)
+    except OSError:
+        return None
+
+
+def classifier_inputs(cadence: Cadence) -> tuple[str | None, tuple[str | None, ...], str | None]:
+    try:
+        workspace: str | None = session_home.workspace_root(cadence.environ)
+    except session_home.WorkspaceUnknown:
+        workspace = None
+    settings = tuple(cadence.environ.get(name) for name in CLASSIFIER_SETTINGS)
+    return workspace, settings, skill_map_text(workspace, cadence=cadence)
+
+
+def classifier_name(classifier: Classifier) -> str:
+    target = classifier_target(classifier)
+    module = getattr(target, MODULE_NAME, None) or type(target).__module__
+    qualified = getattr(target, QUALIFIED_NAME, None) or type(target).__qualname__
+    return module + QUALIFIED_JOIN + qualified
 
 
 class ClassifiedCalls:
-    def __init__(self, scans: dict[str, dict[str, Any]], classifier: Classifier, cadence: Cadence) -> None:
+    def __init__(self, scans: dict[str, dict[str, Any]], classifier: Classifier, name: str, cadence: Cadence) -> None:
         self.scans, self.classifier = scans, classifier
         self.cadence = cadence
-        self.by = classifier_digest(classifier, self.cadence.own_digest)
+        target = classifier_target(classifier)
+        inputs = classifier_inputs(cadence)
+        self.by = name + CLASSIFIER_JOIN + code_digest.code_key((target, inputs), cadence.module_digest)
         self.changed: set[str] = set()
 
     def verdicts(self, path: str) -> dict[str, bool]:
         held = self.scans[path].get(CLASSIFIED_KEY)
         if not isinstance(held, dict):
             held = self.scans[path][CLASSIFIED_KEY] = {}
-        mine = held.get(self.by)
+        mine = held.pop(self.by, None)
         if not isinstance(mine, dict):
-            mine = held[self.by] = {}
-            while len(held) > CLASSIFIERS_KEPT:
-                del held[next(iter(held))]
+            mine = {}
+        held[self.by] = mine
+        while len(held) > CLASSIFIERS_KEPT:
+            del held[next(iter(held))]
         verdicts: dict[str, bool] = mine
         return verdicts
 
@@ -5044,13 +4918,16 @@ class ClassifiedCalls:
         dropped = {
             gate_id for gate_id, gate in gates.items() if gate[STATE] == FINISHED and not self.verdict(gate_id, gate)
         }
-        for gate_id in dropped:
-            path = gates[gate_id][TRANSCRIPT]
+        for path in sorted({gates[gate_id][TRANSCRIPT] for gate_id in dropped}):
             scan = self.scans[path]
-            transcript_scan.drop_calls(scan, [gate_id], self.by)
+            named = set(transcript_scan.judges(scan).get(self.by, ()))
+            mine = sorted(gate_id for gate_id in dropped if gates[gate_id][TRANSCRIPT] == path)
+            removed = transcript_scan.drop_calls(scan, mine, self.by)
             for verdicts in scan.get(CLASSIFIED_KEY, {}).values():
-                verdicts.pop(gate_id, None)
-            self.changed.add(path)
+                for gate_id in removed:
+                    verdicts.pop(gate_id, None)
+            if removed or not named.issuperset(mine):
+                self.changed.add(path)
         return dropped
 
     def save(self, cache_root: str, advanced: Iterable[str] = ()) -> None:
@@ -5069,11 +4946,14 @@ def scanned(path: str, cache_root: str, *, cadence: Cadence) -> dict[str, Any]:
     return scan
 
 
-def pruned_scan(path: str, cache_root: str, pruned_by: str, cadence: Cadence) -> tuple[dict[str, Any], bool]:
+def pruned_scan(path: str, cache_root: str, judge: str, cadence: Cadence) -> tuple[dict[str, Any], bool]:
     scan, read_new = cadence.read_scan(path, cache_root)
-    if scan.get(transcript_scan.PRUNED_UNDER) in (None, pruned_by):
-        return scan, read_new
-    return cadence.read_scan(path, cache_root, fresh=True)
+    if transcript_scan.needs_fresh_read(scan, judge):
+        fresh, _ = cadence.read_scan(path, cache_root, fresh=True)
+        transcript_scan.carry_judges(scan, fresh)
+        fresh[CLASSIFIED_KEY] = scan.get(CLASSIFIED_KEY, {})
+        scan, read_new = fresh, True
+    return scan, transcript_scan.joined(scan, judge, CLASSIFIERS_KEPT, read_new) or read_new
 
 
 def mark_gate_states(
@@ -5106,7 +4986,7 @@ def collect(
     stopped_tasks: set[str] = set()
     scans: dict[str, dict[str, Any]] = {}
     advanced: set[str] = set()
-    kept = ClassifiedCalls(scans, history_judge(cadence), cadence)
+    kept = ClassifiedCalls(scans, history_judge(cadence), HISTORY_CLASSIFIER, cadence)
     for path in paths:
         with timed(SPAN_COLLECT_READ):
             scan, read_new = pruned_scan(path, cache_root, kept.by, cadence)
@@ -5123,7 +5003,7 @@ def collect(
     mark_gate_states(gates, results, finished_tasks, stopped_tasks)
     with timed(SPAN_COLLECT_PRUNE):
         dropped = kept.drop_finished(gates)
-    judged = ClassifiedCalls(scans, classifier, cadence)
+    judged = ClassifiedCalls(scans, classifier, classifier_name(classifier), cadence)
     with timed(SPAN_COLLECT_CLASSIFY):
         gates = {
             gate_id: gate
@@ -5156,9 +5036,8 @@ def is_live(gate: dict[str, Any], now: float, local_session_dir: str | None = No
             return False
         return local_session_dir is None or cadence.files.is_dir(local_session_dir)
     if gate[STATE] == BACKGROUND:
-        output_file = gate.get(OUTPUT_FILE)
-        age = file_age(output_file, now, cadence=cadence) if output_file else None
-        return age is not None and age <= BACKGROUND_STALE_SECONDS
+        output_file = json_fields.text(gate, OUTPUT_FILE)
+        return output_file is not None and output_live(output_file, now, cadence=cadence)
     return False
 
 
@@ -5281,17 +5160,16 @@ def evaluate(
         )
 
 
+def cached_classification(cache: dict[str, str | None], text: object, *, cadence: Cadence) -> str | None:
+    if not isinstance(text, str):
+        return None
+    if text not in cache:
+        cache[text] = classify(text, cadence=cadence)
+    return cache[text]
+
+
 def caching_classifier(*, cadence: Cadence) -> Callable[[object], str | None]:
-    cache: dict[str, str | None] = {}
-
-    def classifier(text: object) -> str | None:
-        if not isinstance(text, str):
-            return None
-        if text not in cache:
-            cache[text] = classify(text, cadence=cadence)
-        return cache[text]
-
-    return classifier
+    return functools.partial(cached_classification, {}, cadence=cadence)
 
 
 def command_refusal(
@@ -5383,15 +5261,13 @@ def session_history_decision(
     classifier: Classifier,
     shape: GateShape,
 ) -> Decision:
-    cache_root = os.path.join(temp_root, SCAN_CACHE_DIRECTORY)
+    cache_root = os.path.join(temp_root, claude_temp.GATE_CADENCE_CACHE)
     with timed(SPAN_HISTORY_DECLARATION):
         refusal = declaration_refusal(command, transcript_path, workspace, cadence=shape.cadence)
     if refusal:
         return refusal
     with timed(SPAN_HISTORY_READINESS):
-        refusal = ruff_refusal(command, transcript_path, workspace, cadence=shape.cadence) or brake_refusal(
-            command, transcript_path, workspace, cadence=shape.cadence
-        )
+        refusal = ruff_refusal(command, transcript_path, workspace, cadence=shape.cadence)
     if refusal:
         return refusal
     with timed(SPAN_HISTORY_COLLECT):
@@ -5914,7 +5790,7 @@ def master_gate_stop_decision(
     gates, _ = collect(
         session_files(transcript_path, cadence=cadence),
         caching_classifier(cadence=cadence),
-        cache_root=os.path.join(cadence.state_root, SCAN_CACHE_DIRECTORY),
+        cache_root=os.path.join(cadence.state_root, claude_temp.GATE_CADENCE_CACHE),
         cadence=cadence,
     )
     running = [gate for gate in gates if gate.get(GATE_TASK_ID) == task_id and still_running(gate)]

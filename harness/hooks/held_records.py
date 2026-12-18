@@ -118,7 +118,6 @@ def work_state(transcript_path: str | None, *, fold: Callable[..., Any] | Adapte
         WORK_NEEDLES,
         fresh_work,
         count_work,
-        transcript_fold.reader_digest(fresh_work, count_work, held_block),
     )
     return state if isinstance(state, dict) and isinstance(state.get(HELD), dict) else fresh_work()
 
@@ -241,7 +240,6 @@ def operator_state(transcript_path: str | None, *, fold_lines: Callable[..., Any
         OPERATOR_KIND,
         fresh_operator,
         operator_step,
-        transcript_fold.reader_digest(fresh_operator, operator_step),
         groups=OPERATOR_NEEDLES,
     )
     return state if isinstance(state, dict) and QUEUED in state else fresh_operator()

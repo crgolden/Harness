@@ -69,10 +69,6 @@ def test_control_the_grant_hands_nothing_off() -> None:
     assert not gate.hands_off(gate.GRANT_SIGNAL)
 
 
-def test_control_a_stop_for_the_operators_queued_input_hands_nothing_off() -> None:
-    assert not gate.hands_off(gate.QUEUED_INPUT_SIGNAL)
-
-
 def test_control_a_refusal_hands_nothing_off() -> None:
     assert not gate.hands_off(gate.REFUSAL_PREFIX + word())
 

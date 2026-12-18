@@ -1,5 +1,4 @@
 import dataclasses
-import functools
 import hashlib
 import json
 import os
@@ -12,6 +11,7 @@ from harness.hooks import checkpoints, transcript_index
 from harness.ports import ErrorRecorder
 from harness.shared import (
     claude_code_protocol,
+    code_digest,
     json_fields,
     plain_words,
     text_lines,
@@ -26,7 +26,6 @@ OUTPUT_FILE_GROUP = 1
 RECORD_BREAK = b"\n"
 
 SCAN_HEAD_BYTES = 4096
-DIGEST_WIDTH = 16
 
 PRODUCER = "producer"
 OFFSET = "offset"
@@ -37,7 +36,13 @@ FINISHED = "finished"
 STOPPED = "stopped"
 STOP_CALLS = "stop_calls"
 EDITS = "edits"
-PRUNED_UNDER = "pruned_under"
+DROPPED_BY = "dropped_by"
+PRUNED = "pruned"
+ADVANCES = "advances"
+READ_AT = "read_at"
+NO_ADVANCES = 0
+ONE_ADVANCE = 1
+JUDGE_ADVANCES_KEPT = 1000
 AGENT_COMMAND = "{tool}: {description}"
 RESULT_PART_JOIN = " "
 
@@ -202,8 +207,12 @@ LINE_NEEDLES = (
 )
 
 
-class ScanFiles(ports.ReplacedFiles, ports.GrowingFiles, ports.RealPaths, checkpoints.CheckpointFiles, Protocol):
-    def read_byte_range(self, path: str, begin: int, end: int) -> bytes: ...
+class ScanFiles(
+    ports.ReplacedFiles, ports.GrowingFiles, ports.OpenedFiles, ports.RealPaths, checkpoints.CheckpointFiles, Protocol
+): ...
+
+
+SCAN_GROUPS = tuple((needle.encode(text_lines.UTF8),) for needle in LINE_NEEDLES)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -211,29 +220,16 @@ class Scans:
     files: ScanFiles
     producer: str
     record: ErrorRecorder
-
-
-@functools.cache
-def own_digest() -> str:
-    digest = hashlib.sha256()
-    for pattern in (
-        RE_PLAIN_BUILD,
-        RE_EDITING_COMMAND,
-        RE_TASK_ID,
-        RE_OUTPUT_FILE,
-        RE_LAUNCHED_TASK,
-        RE_HOOK_REFUSAL,
-        RE_ABSOLUTE_ARGUMENT,
-    ):
-        digest.update(pattern.pattern.encode(text_lines.UTF8))
-    for function in SCAN_CODE:
-        for part in transcript_index.code_parts(function.__code__):
-            digest.update(part)
-    return digest.hexdigest()[:DIGEST_WIDTH]
+    indexes: transcript_index.Indexes | None = None
 
 
 def process_scans(adapters: Adapters) -> Scans:
-    return Scans(files=adapters.files, producer=own_digest(), record=adapters.record)
+    return Scans(
+        files=adapters.files,
+        producer=code_digest.code_key(PRODUCER_CODE, adapters.module_digest),
+        record=adapters.record,
+        indexes=transcript_index.process_indexes(adapters),
+    )
 
 
 def plain_build_target(command: str | None) -> str | None:
@@ -309,15 +305,38 @@ def empty_scan(producer: str | None = None, head: str | None = None) -> dict[str
 def absorb(scan: dict[str, Any], line: str, record_error: ErrorRecorder) -> None:
     if not any(needle in line for needle in LINE_NEEDLES):
         return
-    if claude_code_protocol.TASK_NOTIFICATION in line:
-        scan[FINISHED].extend(task.strip() for task in RE_TASK_ID.findall(line))
     try:
         record = json.loads(line)
     except ValueError as error:
         record_error(error)
         return
     if isinstance(record, dict):
+        scan[FINISHED].extend(notified_tasks(record))
         absorb_kind(scan, record)
+
+
+def notification_record(record: dict[str, Any]) -> bool:
+    attachment = json_fields.mapping(record, claude_code_protocol.ATTACHMENT)
+    origin = record.get(claude_code_protocol.ORIGIN) or attachment.get(claude_code_protocol.ORIGIN)
+    if (
+        isinstance(origin, dict)
+        and origin.get(claude_code_protocol.ORIGIN_KIND) == claude_code_protocol.TASK_NOTIFICATION
+    ):
+        return True
+    texts = (
+        record.get(claude_code_protocol.CONTENT),
+        attachment.get(claude_code_protocol.PROMPT),
+        json_fields.mapping(record, claude_code_protocol.MESSAGE).get(claude_code_protocol.CONTENT),
+    )
+    return any(
+        isinstance(text, str) and text.lstrip().startswith(claude_code_protocol.NOTIFICATION_OPEN) for text in texts
+    )
+
+
+def notified_tasks(record: dict[str, Any]) -> list[str]:
+    if not notification_record(record):
+        return []
+    return [task.strip() for task in RE_TASK_ID.findall(json.dumps(record))]
 
 
 def absorb_kind(scan: dict[str, Any], record: dict[str, Any]) -> None:
@@ -404,11 +423,62 @@ def record_edit(scan: dict[str, Any], timestamp: Any, target: str | None) -> Non
     scan[EDITS] = [[at, edited] for at, edited in scan[EDITS] if edited != target] + [[timestamp, target]]
 
 
-def drop_calls(scan: dict[str, Any], calls: Iterable[str], judge: str) -> None:
-    for call in calls:
+def judges(scan: dict[str, Any]) -> dict[str, list[str]]:
+    held = scan.get(DROPPED_BY)
+    if not isinstance(held, dict):
+        held = scan[DROPPED_BY] = {}
+    return held
+
+
+def read_marks(scan: dict[str, Any]) -> dict[str, int]:
+    marks = scan.get(READ_AT)
+    if not isinstance(marks, dict):
+        marks = scan[READ_AT] = {}
+    return marks
+
+
+def forget(scan: dict[str, Any], judge: str) -> None:
+    judges(scan).pop(judge, None)
+    read_marks(scan).pop(judge, None)
+
+
+def joined(scan: dict[str, Any], judge: str, kept: int, advanced: bool) -> bool:
+    held, marks = judges(scan), read_marks(scan)
+    advances = int(scan.get(ADVANCES) or NO_ADVANCES) + (ONE_ADVANCE if advanced else NO_ADVANCES)
+    scan[ADVANCES] = advances
+    changed = marks.get(judge) != advances or judge not in held
+    held[judge] = held.pop(judge, [])
+    marks[judge] = advances
+    for idle in [name for name in held if advances - marks.get(name, NO_ADVANCES) > JUDGE_ADVANCES_KEPT]:
+        forget(scan, idle)
+    while len(held) > kept:
+        forget(scan, next(iter(held)))
+    return changed
+
+
+def needs_fresh_read(scan: dict[str, Any], judge: str) -> bool:
+    return bool(scan.get(PRUNED)) and judge not in judges(scan)
+
+
+def carry_judges(held: dict[str, Any], fresh: dict[str, Any]) -> None:
+    fresh[DROPPED_BY] = judges(held)
+    fresh[READ_AT] = read_marks(held)
+    fresh[ADVANCES] = int(held.get(ADVANCES) or NO_ADVANCES)
+
+
+def drop_calls(scan: dict[str, Any], calls: Iterable[str], judge: str) -> list[str]:
+    held = judges(scan)
+    mine = held.setdefault(judge, [])
+    named = set(mine)
+    mine.extend(call for call in dict.fromkeys(calls) if call not in named)
+    agreed = set(mine).intersection(*(set(others) for others in held.values()))
+    for call in agreed:
         scan[GATES].pop(call, None)
         scan[RESULTS].pop(call, None)
-    scan[PRUNED_UNDER] = judge
+    for name, others in held.items():
+        held[name] = [call for call in others if call not in agreed]
+    scan[PRUNED] = bool(scan.get(PRUNED)) or bool(agreed)
+    return sorted(agreed)
 
 
 def absorb_edit(scan: dict[str, Any], tool_input: dict[str, Any], timestamp: Any) -> None:
@@ -514,50 +584,40 @@ def save_scan(cache_root: str, path: str, scan: dict[str, Any], *, scans: Scans)
     checkpoints.put(scan_cache_file(cache_root, path, scans.files), scan[OFFSET], data, scans.files, scans.record)
 
 
+def seeded_from_index(scan: dict[str, Any], path: str, *, scans: Scans) -> None:
+    if scans.indexes is None:
+        return
+    found = transcript_index.indexed_entries(path, SCAN_GROUPS, indexes=scans.indexes)
+    if found is None:
+        return
+    if found.limit > scans.files.size(path):
+        found.close()
+        return
+    for _offset, line in found.entries():
+        absorb(scan, line.removesuffix(RECORD_BREAK).decode(text_lines.UTF8, errors=text_lines.REPLACE), scans.record)
+    scan[OFFSET] = found.limit
+
+
 def read_scan(path: str, cache_root: str, *, scans: Scans, fresh: bool = False) -> tuple[dict[str, Any], bool]:
     try:
-        head = hashlib.sha256(scans.files.read_byte_range(path, text_lines.FILE_START, SCAN_HEAD_BYTES)).hexdigest()
-        size = scans.files.size(path)
-        scan = None if fresh else load_scan(cache_root, path, head, size, scans=scans)
-        if not scan:
-            scan = empty_scan(scans.producer, head)
-        data = scans.files.read_bytes_from(path, scan[OFFSET])
+        with transcript_index.opened_file(path, scans.files) as (handle, size, _):
+            head = hashlib.sha256(handle.read(SCAN_HEAD_BYTES)).hexdigest()
+            scan = None if fresh else load_scan(cache_root, path, head, size, scans=scans)
+            built = not scan
+            if not scan:
+                scan = empty_scan(scans.producer, head)
+                seeded_from_index(scan, path, scans=scans)
+            handle.seek(scan[OFFSET])
+            data = handle.read()
     except OSError as error:
         scans.record(error)
         return empty_scan(scans.producer), False
     end = data.rfind(RECORD_BREAK) + len(RECORD_BREAK)
     for raw in data[:end].split(RECORD_BREAK) if end else []:
-        if raw:
+        if raw and not raw.startswith(claude_code_protocol.BOOKKEEPING_LINE_STARTS):
             absorb(scan, raw.decode(text_lines.UTF8, errors=text_lines.REPLACE), scans.record)
     scan[OFFSET] += end
-    return scan, bool(end)
+    return scan, built or bool(end)
 
 
-SCAN_CODE = (
-    plain_build_target,
-    is_editing_command,
-    message_blocks,
-    result_text,
-    hook_refused,
-    output_file,
-    launched_task,
-    empty_scan,
-    absorb,
-    absorb_kind,
-    absorb_request,
-    absorb_record,
-    absorb_request_copy,
-    absorb_copied_result,
-    absorb_copied_call,
-    seen_calls,
-    note_call,
-    record_edit,
-    drop_calls,
-    absorb_edit,
-    editing_targets,
-    absorb_shell,
-    absorb_tool_use,
-    absorb_tool_result,
-    result_task,
-    read_scan,
-)
+PRODUCER_CODE = (read_scan, absorb, empty_scan, joined, needs_fresh_read, drop_calls)

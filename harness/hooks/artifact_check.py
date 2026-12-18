@@ -9,6 +9,7 @@ from typing import Any, Protocol, cast
 from harness.hooks import (
     artifact_call_log,
     declaration_fields,
+    hook_timings,
     landing_words,
     master_session,
     parking_lot_fields,
@@ -54,6 +55,17 @@ ASKEDBY = "askedBy"
 OPTIONS = "options"
 RECOMMENDATION = "recommendation"
 FILE_TOOLS = (claude_code_protocol.EDIT, claude_code_protocol.WRITE)
+TIMING_HOOK = "artifact"
+TOOL_FIELD = "tool"
+STATE_FILE_SPAN = "state_file"
+PUBLISH_SPAN = "publish"
+MASTER_TURN_SPAN = "master_turn"
+REFUSED_RESEND_SPAN = "refused_resend"
+FOREIGN_PAGE_SPAN = "foreign_page"
+LANDED_WRITES_SPAN = "landed_writes"
+ANSWERED_SPAN = "answered"
+MADE_WORK_SPAN = "made_work"
+ENTRIES_SPAN = "entries"
 
 ASSETS_FOLDER = "assets"
 TEMPLATE_PARTS = (ASSETS_FOLDER, parking_lot_fields.PAGE_FILE)
@@ -404,6 +416,9 @@ ROWS = "rows"
 LANDED_KIND = "landed artifact writes"
 REFUSED_KIND = "refused artifact writes"
 ANSWERED_ROWS_KIND = "answered rows"
+WITHDRAWN_ROWS_KIND = "withdrawn rows"
+PARKED = "parked"
+REASONS = "reasons"
 CALL_FIELDS = (
     claude_code_protocol.FILE_PATH,
     claude_code_protocol.ACTION,
@@ -419,9 +434,8 @@ type Record = dict[str, Any]
 type AnsweredRows = Iterable[tuple[str, dict[str, Any]]]
 type Step = Callable[[Any, Record], Any]
 type LineStep = Callable[[Any, bytes, int], Any]
-type Readers = tuple[Callable[..., Any], ...]
-type Fold = Callable[[str, str, Sequence[bytes], Callable[[], Any], Step, Readers], Any]
-type LineFold = Callable[[str, str, Sequence[bytes], Callable[[], Any], LineStep, Readers], Any]
+type Fold = Callable[[str, str, Sequence[bytes], Callable[[], Any], Step], Any]
+type LineFold = Callable[[str, str, Sequence[bytes], Callable[[], Any], LineStep], Any]
 
 
 class PageFiles(Protocol):
@@ -458,11 +472,11 @@ class Page:
     holds_writes: Callable[[str | None], bool]
     fold: Fold
     line_fold: LineFold
-    candidate_records: Callable[[str, Sequence[bytes]], list[Record]]
     log_complete: Callable[[str | None], bool]
     logged_calls: Callable[[str], list[Record]]
     session_of: Callable[[str | None], str | None]
     record: ErrorRecorder
+    timings: Callable[[str, hook_timings.Clock, Iterable[tuple[str, object]]], object]
 
 
 def url_of(tool_input: Mapping[str, Any]) -> str | None:
@@ -951,20 +965,40 @@ def evaluate(
     if not isinstance(tool_input, dict):
         return DEFER, None
     page = built(page, process_page)
-    problem = None
-    if tool_name in FILE_TOOLS:
-        problem = state_file_problem(tool_input, page.parking_root)
-    elif tool_name == claude_code_protocol.ARTIFACT:
-        problem = publish_problem(tool_input, parking_pages(page), page)
-    elif (
-        tool_name == claude_code_protocol.ARTIFACT_DATA and tool_input.get(claude_code_protocol.ACTION) in WRITE_ACTIONS
-    ):
-        problem = (
-            master_turn_problem(tool_input, transcript_path, page)
-            or refused_resend_problem(tool_input, transcript_path, page)
-            or page_write_problem(tool_input, session_id, transcript_path, page)
-        )
+    clock = hook_timings.Clock()
+    try:
+        problem = first_problem(tool_name, tool_input, session_id, transcript_path, page, clock)
+    finally:
+        page.timings(TIMING_HOOK, clock, [(TOOL_FIELD, tool_name)])
     return (DENY, messages.text(REASON, problem=problem)) if problem else (DEFER, None)
+
+
+def first_problem(
+    tool_name: object,
+    tool_input: dict[str, Any],
+    session_id: str | None,
+    transcript_path: str | None,
+    page: Page,
+    clock: hook_timings.Clock,
+) -> messages.Text | None:
+    if tool_name in FILE_TOOLS:
+        with clock.span(STATE_FILE_SPAN):
+            return state_file_problem(tool_input, page.parking_root)
+    if tool_name == claude_code_protocol.ARTIFACT:
+        with clock.span(PUBLISH_SPAN):
+            return publish_problem(tool_input, parking_pages(page), page)
+    if (
+        tool_name != claude_code_protocol.ARTIFACT_DATA
+        or tool_input.get(claude_code_protocol.ACTION) not in WRITE_ACTIONS
+    ):
+        return None
+    with clock.span(MASTER_TURN_SPAN):
+        problem = master_turn_problem(tool_input, transcript_path, page)
+    if problem:
+        return problem
+    with clock.span(REFUSED_RESEND_SPAN):
+        problem = refused_resend_problem(tool_input, transcript_path, page)
+    return problem or page_write_problem(tool_input, session_id, transcript_path, page, clock)
 
 
 def write_key(tool_input: dict[str, Any]) -> str | None:
@@ -1028,8 +1062,7 @@ def landed_step(state: dict[str, Any], record: Record) -> dict[str, Any]:
 def landed_write_fingerprints(transcript_path: str, page: Page) -> dict[str, str]:
     if not page.files.is_file(transcript_path):
         return {}
-    readers = (landed_step, write_key, write_fingerprint)
-    state = page.fold(transcript_path, LANDED_KIND, WRITE_RESULT_NEEDLES, fresh_landed_state, landed_step, readers)
+    state = page.fold(transcript_path, LANDED_KIND, WRITE_RESULT_NEEDLES, fresh_landed_state, landed_step)
     return dict(state[LANDED])
 
 
@@ -1124,8 +1157,7 @@ def refusal_step(state: dict[str, Any], record: Record) -> dict[str, Any]:
 def refused_documents(transcript_path: str, page: Page) -> set[str]:
     if not page.files.is_file(transcript_path):
         return set()
-    readers = (refusal_step, document_keys)
-    state = page.fold(transcript_path, REFUSED_KIND, WRITE_RESULT_NEEDLES, fresh_refused_state, refusal_step, readers)
+    state = page.fold(transcript_path, REFUSED_KIND, WRITE_RESULT_NEEDLES, fresh_refused_state, refusal_step)
     return set(state[REFUSED_STATE])
 
 
@@ -1141,16 +1173,22 @@ def refused_resend_problem(tool_input: dict[str, Any], transcript_path: str | No
 
 
 def page_write_problem(
-    tool_input: dict[str, Any], session_id: str | None, transcript_path: str | None, page: Page
+    tool_input: dict[str, Any],
+    session_id: str | None,
+    transcript_path: str | None,
+    page: Page,
+    clock: hook_timings.Clock,
 ) -> messages.Text | None:
     url = url_of(tool_input)
     if url is None or page_key(url) not in parking_pages(page):
         return None
-    problem = foreign_page_problem(url, session_id, page) if session_id else None
+    with clock.span(FOREIGN_PAGE_SPAN):
+        problem = foreign_page_problem(url, session_id, page) if session_id else None
     if problem:
         return problem
     if transcript_path:
-        problem = unchanged_write_problem(tool_input, landed_write_fingerprints(transcript_path, page))
+        with clock.span(LANDED_WRITES_SPAN):
+            problem = unchanged_write_problem(tool_input, landed_write_fingerprints(transcript_path, page))
         if problem:
             return problem
     entries = write_entries(tool_input)
@@ -1159,13 +1197,18 @@ def page_write_problem(
         and entry.get(claude_code_protocol.WRITE_OP) == claude_code_protocol.ARTIFACT_SET
         for entry in entries
     )
-    answered = (
-        answered_rows(transcript_path, page) + withdrawn_rows(transcript_path, page) if asks and transcript_path else []
-    )
-    made_work = made_work_items(transcript_path, page) if asks else []
-    return next(
-        (found for found in (entry_problem(entry, page, answered, made_work) for entry in entries) if found), None
-    )
+    with clock.span(ANSWERED_SPAN):
+        answered = (
+            answered_rows(transcript_path, page) + withdrawn_rows(transcript_path, page)
+            if asks and transcript_path
+            else []
+        )
+    with clock.span(MADE_WORK_SPAN):
+        made_work = made_work_items(transcript_path, page) if asks else []
+    with clock.span(ENTRIES_SPAN):
+        return next(
+            (found for found in (entry_problem(entry, page, answered, made_work) for entry in entries) if found), None
+        )
 
 
 def tool_blocks(record: object) -> list[dict[str, Any]]:
@@ -1229,9 +1272,8 @@ def answered_rows(transcript_path: str | None, page: Page | Adapters) -> list[tu
     if session and page.log_complete(session):
         state = logged_answered_state(session, page)
     else:
-        readers = (fold_answered_line,)
         state = page.line_fold(
-            transcript_path, ANSWERED_ROWS_KIND, ANSWERED_NEEDLES, fresh_answered_state, fold_answered_line, readers
+            transcript_path, ANSWERED_ROWS_KIND, ANSWERED_NEEDLES, fresh_answered_state, fold_answered_line
         )
     written, own = set(state[WRITTEN]), set(state[OWN_PAGES])
     recorded = page_key(own_page(session, page))
@@ -1316,21 +1358,29 @@ def answer_version(key: str, doc_id: str, data: dict[str, Any]) -> tuple[str, st
 def withdrawn_rows(transcript_path: str | None, page: Page) -> list[tuple[str, dict[str, Any]]]:
     if not transcript_path:
         return []
-    parked: dict[str, dict[str, Any]] = {}
-    reasons: dict[str, str] = {}
-    for record in page.candidate_records(transcript_path, ARTIFACT_NEEDLES):
-        for doc_id, data, op in question_writes(record):
-            if op == claude_code_protocol.ARTIFACT_SET and text(data.get(parking_lot_fields.QUESTION)):
-                parked[doc_id] = data
-            if data.get(parking_lot_fields.STATUS) == parking_lot_fields.WITHDRAWN and text(
-                data.get(parking_lot_fields.WITHDRAWN_REASON)
-            ):
-                reasons[doc_id] = str(data[parking_lot_fields.WITHDRAWN_REASON])
+    state = page.fold(transcript_path, WITHDRAWN_ROWS_KIND, ARTIFACT_NEEDLES, fresh_withdrawn_state, withdrawn_step)
+    parked: dict[str, dict[str, Any]] = state[PARKED]
+    reasons: dict[str, str] = state[REASONS]
     return [
         (doc_id, {**parked[doc_id], parking_lot_fields.ANSWER: reason})
         for doc_id, reason in reasons.items()
         if doc_id in parked
     ]
+
+
+def fresh_withdrawn_state() -> dict[str, Any]:
+    return {PARKED: {}, REASONS: {}}
+
+
+def withdrawn_step(state: dict[str, Any], record: Record) -> dict[str, Any]:
+    for doc_id, data, op in question_writes(record):
+        if op == claude_code_protocol.ARTIFACT_SET and text(data.get(parking_lot_fields.QUESTION)):
+            state[PARKED][doc_id] = data
+        if data.get(parking_lot_fields.STATUS) == parking_lot_fields.WITHDRAWN and text(
+            data.get(parking_lot_fields.WITHDRAWN_REASON)
+        ):
+            state[REASONS][doc_id] = str(data[parking_lot_fields.WITHDRAWN_REASON])
+    return state
 
 
 def question_writes(record: dict[str, Any]) -> Iterator[tuple[str, dict[str, Any], object]]:
@@ -1416,22 +1466,12 @@ def process_page(adapters: Adapters) -> Page:
     from harness.hooks import transcript_fold, transcript_index, turn_origin
     from harness.shared import claude_temp, harness_root, session_home
 
-    def fold(
-        path: str, kind: str, needles: Sequence[bytes], initial: Callable[[], Any], step: Step, readers: Readers
-    ) -> Any:
-        return transcript_fold.fold(
-            path, kind, tuple(needles), initial, step, transcript_fold.reader_digest(*readers), folds=adapters
-        )
+    def fold(path: str, kind: str, needles: Sequence[bytes], initial: Callable[[], Any], step: Step) -> Any:
+        return transcript_fold.fold(path, kind, tuple(needles), initial, step, folds=adapters)
 
-    def line_fold(
-        path: str, kind: str, needles: Sequence[bytes], initial: Callable[[], Any], step: LineStep, readers: Readers
-    ) -> Any:
-        digest = transcript_fold.reader_digest(*readers)
+    def line_fold(path: str, kind: str, needles: Sequence[bytes], initial: Callable[[], Any], step: LineStep) -> Any:
         groups = transcript_index.as_groups(tuple(needles))
-        return transcript_fold.fold_lines(path, kind, initial, step, digest, folds=adapters, groups=groups)
-
-    def candidate_records(path: str, needles: Sequence[bytes]) -> list[Record]:
-        return transcript_index.candidate_records(path, tuple(needles), indexes=adapters)
+        return transcript_fold.fold_lines(path, kind, initial, step, folds=adapters, groups=groups)
 
     def written_messages(key: str) -> list[str]:
         from harness.hooks import parking_lot_commits
@@ -1464,9 +1504,16 @@ def process_page(adapters: Adapters) -> Page:
         holds_writes=functools.partial(turn_origin.holds_writes, turns=adapters),
         fold=fold,
         line_fold=line_fold,
-        candidate_records=candidate_records,
         log_complete=functools.partial(artifact_call_log.is_complete, log=adapters),
         logged_calls=functools.partial(artifact_call_log.calls, log=adapters),
         session_of=artifact_call_log.session_of,
         record=adapters.record,
+        timings=lambda hook, clock, fields: hook_timings.write(
+            hook,
+            clock,
+            fields,
+            root=claude_temp.account_root_of(adapters),
+            files=adapters.files,
+            record=adapters.record,
+        ),
     )

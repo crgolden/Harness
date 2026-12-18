@@ -442,6 +442,45 @@ def test_must_owe_the_head_a_handover_when_this_session_s_gate_was_killed_holdin
     }
 
 
+def killed_unqueued(bench: Bench, first: str, second: str) -> float:
+    moment = killed(bench, first)
+    bench.queue()
+    bench.peers.answer = [peer(first), peer(second)]
+    return moment
+
+
+def killed_broadcast(bench: Bench) -> list[dict[str, Any]]:
+    return gate.killed_gate_broadcast(bench.session, bench.transcript, bench.slot, handovers=bench.handovers)
+
+
+def test_must_owe_every_running_session_a_message_when_a_killed_gate_left_nobody_queued() -> None:
+    bench, first, second = Bench(), generated.session_id(), generated.session_id()
+    killed_unqueued(bench, first, second)
+    first_peer, second_peer = bench.peers.answer
+    expected = [
+        head(first, first_peer[claude_code_protocol.REGISTRY_SOCKET]),
+        head(second, second_peer[claude_code_protocol.REGISTRY_SOCKET]),
+    ]
+    assert killed_broadcast(bench) == expected
+
+
+def test_control_a_running_session_messaged_since_the_kill_is_owed_nothing_more() -> None:
+    bench, first, second = Bench(), generated.session_id(), generated.session_id()
+    bench.sent.answer = {first: killed_unqueued(bench, first, second)}
+    _, second_peer = bench.peers.answer
+    assert killed_broadcast(bench) == [head(second, second_peer[claude_code_protocol.REGISTRY_SOCKET])]
+
+
+def test_must_name_a_running_session_the_handover_owes_when_nobody_is_queued() -> None:
+    bench, first, second = Bench(), generated.session_id(), generated.session_id()
+    killed_unqueued(bench, first, second)
+    first_peer, _ = bench.peers.answer
+    assert killed_owed(bench) == {
+        claude_code_protocol.COMMAND: gate.said(gate.KILLED_HANDOVER),
+        gate.NEXT_HEAD: head(first, first_peer[claude_code_protocol.REGISTRY_SOCKET]),
+    }
+
+
 def test_control_a_killed_gate_whose_head_was_messaged_since_owes_nothing() -> None:
     bench, ahead = Bench(), generated.session_id()
     bench.sent.answer = {ahead: killed(bench, ahead)}
@@ -602,7 +641,7 @@ def test_control_no_slot_record_owes_nothing() -> None:
     assert killed_owed(bench) is None
 
 
-def test_control_a_killed_gate_with_nobody_ahead_owes_nothing() -> None:
+def test_control_a_killed_gate_with_no_running_session_owes_nothing() -> None:
     bench = Bench()
     killed(bench, generated.session_id())
     bench.peers.answer = []

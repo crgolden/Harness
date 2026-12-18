@@ -33,6 +33,7 @@ class Bench:
         self.acceptance: Any = Recorder()
         self.basis: Any = Recorder()
         self.claim: Any = Recorder()
+        self.told: Any = Recorder(False)
 
     @property
     def vetoes(self) -> gate.ClosureVetoes:
@@ -48,6 +49,7 @@ class Bench:
             refusal_basis_problem=self.basis,
             operator_claim_problem=self.claim,
             files=self.files,
+            told_to_end_on_needed=self.told,
         )
 
     def judged(self, signal: str, waiting: bool = False, goal_ask: bool = False) -> tuple[Any, Any]:
@@ -89,6 +91,33 @@ def test_control_a_recorded_wait_asks_for_no_open_items() -> None:
     bench = Bench()
     bench.judged(gate.BLOCKER_SIGNAL, waiting=True)
     assert (bench.unworked.asked, bench.handoff.asked) == (False, True)
+
+
+def test_must_ask_no_open_items_of_a_needed_a_crashed_check_ordered() -> None:
+    bench = Bench()
+    bench.told.answer = True
+    bench.judged(gate.BLOCKER_SIGNAL)
+    assert (bench.unworked.asked, bench.told.args) == (False, (bench.transcript,))
+
+
+def test_must_judge_no_hand_off_of_a_needed_a_crashed_check_ordered() -> None:
+    bench = Bench()
+    bench.told.answer = True
+    bench.judged(gate.BLOCKER_SIGNAL)
+    assert bench.handoff.asked is False
+
+
+def test_control_a_needed_no_check_ordered_asks_the_open_items() -> None:
+    bench = Bench()
+    bench.judged(gate.BLOCKER_SIGNAL)
+    assert (bench.unworked.asked, bench.handoff.asked, bench.told.args) == (True, True, (bench.transcript,))
+
+
+def test_control_a_closing_question_after_a_crashed_check_asks_the_open_items() -> None:
+    bench = Bench()
+    bench.told.answer = True
+    bench.judged(gate.QUESTION_SIGNAL)
+    assert (bench.unworked.asked, bench.told.asked) == (True, False)
 
 
 def test_control_an_ask_for_the_goal_judges_no_hand_off() -> None:

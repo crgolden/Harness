@@ -169,6 +169,20 @@ def test_control_a_persisted_key_no_message_has_rebuilds_nothing() -> None:
     assert messages.from_data(messages.as_data(messages.text(message())), {}) is None
 
 
+def test_must_rebuild_a_persisted_text_with_the_data_it_carries_beside_its_placeholders() -> None:
+    name, carried, value, data = (
+        generated.lowercase_token(),
+        generated.uppercase_token(),
+        generated.text(),
+        generated.text(),
+    )
+    default = message(name)
+    held = messages.text(default, **{name: value, carried: data})
+    rebuilt = messages.from_data(json.loads(json.dumps(messages.as_data(held))), registry_of(default))
+    assert rebuilt is not None
+    assert (str(rebuilt), rebuilt.values) == (str(held), {name: value, carried: data})
+
+
 def test_control_persisted_values_naming_other_placeholders_rebuild_nothing() -> None:
     name, other = generated.lowercase_token(), generated.uppercase_token()
     default = message(name)

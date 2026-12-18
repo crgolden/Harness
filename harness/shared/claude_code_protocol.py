@@ -1,3 +1,5 @@
+import re
+
 ASSISTANT = "assistant"
 USER = "user"
 PERMISSIONS = "permissions"
@@ -75,6 +77,9 @@ OLD_STRING = "old_string"
 
 ADDITIONAL_CONTEXT = "additionalContext"
 PERMISSION_DECISION = "permissionDecision"
+PERMISSION_MODE = "permission_mode"
+DEFAULT_PERMISSION_MODE = "default"
+DONT_ASK_PERMISSION_MODE = "dontAsk"
 SOURCE = "source"
 CWD = "cwd"
 CONFIG_SOURCE = "config"
@@ -83,6 +88,8 @@ PERMISSION_DECISION_REASON = "permissionDecisionReason"
 API_REQUEST = "api-request"
 API_REQUEST_BLOB = "api-request-blob"
 API_REQUEST_SHAPE = "api-request-shape"
+DATA_FLOW_RECORDS = "data-flow-records"
+BOOKKEEPING_LINE_STARTS = (b'{"type":"' + DATA_FLOW_RECORDS.encode() + b'"',)
 QUERY_SOURCE = "querySource"
 MAIN_THREAD_QUERY = "repl_main_thread"
 IS_SIDECHAIN = "isSidechain"
@@ -120,6 +127,10 @@ PEER_MESSAGE_OPEN = "<cross-session-message"
 SYSTEM_REMINDER_OPEN = "<system-reminder>"
 PERSISTED_OPEN = "<persisted-output>"
 SAVED_TO = "Full output saved to: "
+SAVED_PATH_GROUP = 1
+SAVED_OUTPUT = re.compile(
+    r"\A\s*" + re.escape(PERSISTED_OPEN) + r"\s*\r?\n[^\r\n]*" + re.escape(SAVED_TO) + r"([^\r\n]+)"
+)
 PASTED_CONTENT = "pasted_content"
 TAG_OPEN = "<"
 CLOSING_TAG_OPEN = "</"
@@ -181,6 +192,7 @@ TRANSCRIPT_SUFFIX = ".jsonl"
 RECORD_ITEM_SEPARATOR = ","
 RECORD_KEY_SEPARATOR = ":"
 RECORD_SEPARATORS = (RECORD_ITEM_SEPARATOR, RECORD_KEY_SEPARATOR)
+RECORD_OPEN = "{"
 SESSIONS_FOLDER = "sessions"
 PROGRAM = "claude"
 LOCAL_PROGRAM = (".local", "bin", "claude.exe")

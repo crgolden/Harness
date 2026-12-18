@@ -1,3 +1,4 @@
+import collections
 import contextlib
 import functools
 import inspect
@@ -9,7 +10,7 @@ import stat
 import types
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from typing import BinaryIO
+from typing import BinaryIO, NoReturn
 
 from harness.shared import claude_temp, env_names, text_lines
 from harness.shared.adapter_set import Adapters
@@ -154,6 +155,7 @@ class FakeFiles:
         if self.exists(path):
             raise FileExistsError(path)
         self.created.add(os.path.normpath(path))
+        self.keep_bytes(path, b"")
         self.touch(path)
 
     def read_first_line(self, path: str) -> str:
@@ -189,9 +191,12 @@ class FakeFiles:
         self.texts[target] = self.stored(source)
 
     def remove(self, path: str) -> None:
-        if path not in self.texts:
+        entry = os.path.normpath(path)
+        if path not in self.texts and entry not in self.created:
             raise FileNotFoundError(path)
-        del self.texts[path]
+        self.texts.pop(path, None)
+        self.created.discard(entry)
+        self.stamps.pop(entry, None)
 
     def is_file(self, path: str) -> bool:
         return os.path.normpath(path) in self.file_paths()
@@ -338,6 +343,11 @@ class FakeFiles:
         folder = os.path.normpath(path)
         return [(name, *self.entry_stamp(os.path.join(folder, name))) for name in self.list_dir(folder)]
 
+    def dated_entries(self, path: str, start: int, limit: int) -> list[tuple[str, bool, float]]:
+        folder = os.path.normpath(path)
+        named = [(name, os.path.join(folder, name)) for name in self.list_dir(folder)[start : start + limit]]
+        return [(name, self.is_dir(entry), self.modified(entry)) for name, entry in named]
+
     def entry_stamp(self, path: str) -> tuple[int, int]:
         return self.stamp(path) or (len(self.list_dir(path)), hash(os.path.normpath(path)))
 
@@ -389,14 +399,28 @@ class RefusingByteReads(FakeFiles):
         self.reads: list[str] = []
 
     def read_bytes_from(self, path: str, offset: int) -> bytes:
+        self.refuse(path)
+        return super().read_bytes_from(path, offset)
+
+    @contextlib.contextmanager
+    def opened(self, path: str) -> Iterator[tuple[BinaryIO, int, int]]:
+        self.refuse(path)
+        with super().opened(path) as found:
+            yield found
+
+    def refuse(self, path: str) -> None:
         self.reads.append(path)
         if len(self.reads) <= self.refusals:
             raise OSError(path)
-        return super().read_bytes_from(path, offset)
 
 
 class RefusingLines(FakeFiles):
     def byte_lines_from(self, path: str, offset: int) -> Iterator[bytes]:
+        raise OSError(path)
+
+
+class RefusingOpens(FakeFiles):
+    def opened(self, path: str) -> NoReturn:
         raise OSError(path)
 
 
@@ -406,12 +430,15 @@ class RefusingListings(FakeFiles):
 
 
 class ChunkHandle(io.BytesIO):
-    def __init__(self, data: bytes, chunk_bytes: int | None, chunks: list[bytes]) -> None:
+    def __init__(self, data: bytes, chunk_bytes: int | None, chunks: list[bytes], offsets: list[int]) -> None:
         super().__init__(data)
         self.chunk_bytes = chunk_bytes
         self.chunks = chunks
+        self.offsets = offsets
 
     def read(self, size: int | None = None) -> bytes:
+        if size is None:
+            self.offsets.append(self.tell())
         data = super().read(size)
         if size == self.chunk_bytes:
             self.chunks.append(data)
@@ -435,12 +462,38 @@ class RecordedFiles(FakeFiles):
         self.saves.append(folder)
         return super().write_temp_bytes(folder, suffix, data)
 
-    def read_bytes_from(self, path: str, offset: int) -> bytes:
-        self.offsets.append(offset)
-        return super().read_bytes_from(path, offset)
-
     def handle(self, data: bytes) -> BinaryIO:
-        return ChunkHandle(data, self.chunk_bytes, self.chunks)
+        return ChunkHandle(data, self.chunk_bytes, self.chunks, self.offsets)
+
+
+class GrowingFiles(RecordedFiles):
+    def __init__(self, growth: str, plan: Sequence[bool] = (), *, grows_store: bool = True) -> None:
+        super().__init__()
+        self.growth, self.plan, self.grows_store = growth, collections.deque(plan), grows_store
+        self.live: list[BinaryIO] = []
+
+    @contextlib.contextmanager
+    def opened(self, path: str) -> Iterator[tuple[BinaryIO, int, int]]:
+        grows_here = bool(self.plan) and self.plan.popleft()
+        if grows_here and self.grows_store:
+            self.grow(path)
+        with super().opened(path) as (handle, size, modified):
+            if grows_here and not self.grows_store:
+                appended(handle, self.growth.encode())
+            self.live.append(handle)
+            yield handle, size, modified
+
+    def grow(self, path: str) -> None:
+        self.append_text(path, self.growth)
+        for handle in self.live:
+            appended(handle, self.growth.encode())
+
+
+def appended(handle: BinaryIO, data: bytes) -> None:
+    resume = handle.tell()
+    handle.seek(text_lines.FILE_START, os.SEEK_END)
+    handle.write(data)
+    handle.seek(resume)
 
 
 @dataclass(frozen=True)
@@ -542,7 +595,17 @@ def fake_adapters(
         record=recorded.append,
         environ=generated_environ(held) if environ is None else environ,
         resolve=unresolvable,
+        pid=generated.count(),
+        module_digest=ModuleDigests().digest,
     )
+
+
+class ModuleDigests:
+    def __init__(self) -> None:
+        self.digests: dict[str, str] = {}
+
+    def digest(self, name: str) -> str:
+        return self.digests.setdefault(name, generated.lowercase_token())
 
 
 def unresolvable(host: str, port: None) -> list[object]:

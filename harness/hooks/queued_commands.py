@@ -44,18 +44,7 @@ def step(state: dict[str, list[str]], line: bytes, _offset: int) -> dict[str, li
     return {PENDING: pending}
 
 
-def live_digest() -> str:
-    from harness.hooks import transcript_fold
-
-    return transcript_fold.reader_digest(step)
-
-
-def pending_input(
-    transcript_path: str | None,
-    cache_root: str | None,
-    fold: Fold,
-    digest: Callable[[], str] = live_digest,
-) -> list[str]:
-    folded = fold(transcript_path, FOLD_KIND, fresh, step, digest(), cache_root, groups=GROUPS)
+def pending_input(transcript_path: str | None, cache_root: str | None, fold: Fold) -> list[str]:
+    folded = fold(transcript_path, FOLD_KIND, fresh, step, cache_root, groups=GROUPS)
     pending = folded.get(PENDING) if isinstance(folded, dict) else None
     return [entry for entry in pending if isinstance(entry, str)] if isinstance(pending, list) else []

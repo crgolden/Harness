@@ -2,6 +2,8 @@ import os
 from collections.abc import Iterator
 from typing import NamedTuple
 
+import pytest
+
 from harness.hooks import reviewed_code
 from harness.shared import exit_codes, session_home, text_lines, workspace_names
 from harness.testing import generated
@@ -248,3 +250,165 @@ def test_must_find_the_nearest_folder_holding_git() -> None:
     nested = os.path.join(workspace.repo, workspace.folder)
     workspace.files.make_dirs(os.path.join(nested, session_home.DOT_GIT))
     assert reviewed_code.repo_root(workspace.script, workspace.files) == nested
+
+
+def ref_name() -> str:
+    return reviewed_code.REF_SEPARATOR.join([token(), token()])
+
+
+def pointed_head(admin: str, files: FakeFiles, ref: str) -> None:
+    head = reviewed_code.REF_PREFIX + " " + ref + text_lines.LINE_END
+    files.write_text(os.path.join(admin, reviewed_code.HEAD_FILE), head)
+
+
+def moved(files: FakeFiles, folder: str, ref: str) -> str:
+    commit = token()
+    files.write_text(os.path.join(folder, *ref.split(reviewed_code.REF_SEPARATOR)), commit + text_lines.LINE_END)
+    return commit
+
+
+class Remembered:
+    def __init__(self) -> None:
+        self.workspace = Workspace()
+        self.ref = ref_name()
+        self.git = os.path.join(self.workspace.repo, session_home.DOT_GIT)
+        pointed_head(self.git, self.workspace.files, self.ref)
+        moved(self.workspace.files, self.git, self.ref)
+        self.store = os.path.join(drive_folder(), reviewed_code.VERDICTS_FILE)
+
+    def judged(self, runner: Runner) -> bool:
+        workspace = self.workspace
+        return reviewed_code.remembered(workspace.script, workspace.root, self.store, workspace.files, runner)
+
+
+def clean_answers(blob: str) -> tuple[tuple[int, str], tuple[int, str]]:
+    return (exit_codes.SUCCEEDED, blob), (exit_codes.SUCCEEDED, blob)
+
+
+def test_must_judge_an_unchanged_tracked_script_again_without_asking_git() -> None:
+    held, blob = Remembered(), token()
+    runner = Runner(*clean_answers(blob))
+    assert (held.judged(runner), held.judged(runner), len(runner.calls)) == (True, True, len(clean_answers(blob)))
+
+
+class SwappingRunner(Runner):
+    def __init__(self, workspace: Workspace, *answers: tuple[int | None, str | None]) -> None:
+        super().__init__(*answers)
+        self.workspace = workspace
+        self.swaps = True
+
+    def __call__(self, arguments: list[str]) -> FakeRun:
+        if self.swaps:
+            self.workspace.write(self.workspace.script)
+        return super().__call__(arguments)
+
+
+def judged_after_a_swap(swaps: bool) -> int:
+    held, blob = Remembered(), token()
+    script = held.workspace.script
+    unreviewed = held.workspace.files.read_text(script)
+    runner = SwappingRunner(held.workspace, *clean_answers(blob), *clean_answers(blob))
+    runner.swaps = swaps
+    held.judged(runner)
+    held.workspace.files.write_text(script, unreviewed)
+    runner.swaps = False
+    held.judged(runner)
+    return len(runner.calls)
+
+
+def test_must_store_no_verdict_for_a_script_that_changed_while_git_judged_it() -> None:
+    assert judged_after_a_swap(True) == len(clean_answers(token())) + len(clean_answers(token()))
+
+
+def test_control_a_script_unchanged_while_git_judged_it_keeps_its_verdict() -> None:
+    assert judged_after_a_swap(False) == len(clean_answers(token()))
+
+
+def test_control_a_script_changed_since_its_verdict_is_judged_by_git_again() -> None:
+    held, blob = Remembered(), token()
+    runner = Runner(*clean_answers(blob), (exit_codes.SUCCEEDED, blob), (exit_codes.SUCCEEDED, token()))
+    first = held.judged(runner)
+    held.workspace.write(held.workspace.script)
+    assert (first, held.judged(runner)) == (True, False)
+
+
+def test_must_judge_an_edit_that_kept_the_scripts_size_and_modified_time_by_git_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    held, blob = Remembered(), token()
+    kept_stamp = (generated.count(), generated.count())
+    monkeypatch.setattr(held.workspace.files, FakeFiles.stamp.__name__, lambda _path: kept_stamp)
+    runner = Runner(*clean_answers(blob), (exit_codes.SUCCEEDED, blob), (exit_codes.SUCCEEDED, token()))
+    first = held.judged(runner)
+    held.workspace.write(held.workspace.script)
+    assert (first, held.judged(runner)) == (True, False)
+
+
+def test_control_a_checkout_whose_head_moved_since_the_verdict_is_judged_by_git_again() -> None:
+    held, blob = Remembered(), token()
+    runner = Runner(*clean_answers(blob), (exit_codes.SUCCEEDED, token()), (exit_codes.SUCCEEDED, blob))
+    first = held.judged(runner)
+    moved(held.workspace.files, held.git, held.ref)
+    assert (first, held.judged(runner)) == (True, False)
+
+
+def test_must_ask_git_every_time_when_head_cannot_be_read() -> None:
+    held, blob = Remembered(), token()
+    held.workspace.files.remove(os.path.join(held.git, reviewed_code.HEAD_FILE))
+    answers = (*clean_answers(blob), *clean_answers(blob))
+    runner = Runner(*answers)
+    held.judged(runner)
+    held.judged(runner)
+    assert len(runner.calls) == len(answers)
+
+
+def test_must_judge_by_git_when_the_stored_verdicts_cannot_be_parsed() -> None:
+    held, blob = Remembered(), token()
+    held.workspace.files.write_text(held.store, generated.text())
+    runner = Runner(*clean_answers(blob))
+    assert (held.judged(runner), len(runner.calls)) == (True, len(clean_answers(blob)))
+
+
+def test_must_keep_only_the_newest_verdicts() -> None:
+    oldest, *newer = [{reviewed_code.PATH_FIELD: token()} for _ in range(reviewed_code.KEPT_VERDICTS)]
+    entry = {reviewed_code.PATH_FIELD: token()}
+    assert reviewed_code.kept_verdicts([oldest, *newer], entry) == [*newer, entry]
+
+
+def test_must_replace_a_paths_older_verdict() -> None:
+    path = token()
+    older, entry = {reviewed_code.PATH_FIELD: path, token(): token()}, {reviewed_code.PATH_FIELD: path}
+    assert reviewed_code.kept_verdicts([older], entry) == [entry]
+
+
+def test_must_read_a_detached_head_as_its_commit() -> None:
+    workspace, commit = Workspace(), token()
+    git = os.path.join(workspace.repo, session_home.DOT_GIT)
+    workspace.files.write_text(os.path.join(git, reviewed_code.HEAD_FILE), commit + text_lines.LINE_END)
+    assert reviewed_code.head_commit(workspace.repo, workspace.files) == commit
+
+
+def test_must_read_a_worktrees_branch_from_the_common_folder() -> None:
+    workspace, ref = Workspace(), ref_name()
+    tree, admin, _ = workspace.worktree()
+    pointed_head(admin, workspace.files, ref)
+    common = os.path.join(workspace.repo, session_home.DOT_GIT)
+    workspace.files.write_text(os.path.join(admin, reviewed_code.COMMON_DIR_FILE), os.path.relpath(common, admin))
+    commit = moved(workspace.files, common, ref)
+    assert reviewed_code.head_commit(tree, workspace.files) == commit
+
+
+def test_must_mark_a_packed_branch_by_its_packed_refs_file() -> None:
+    workspace, ref = Workspace(), ref_name()
+    git = os.path.join(workspace.repo, session_home.DOT_GIT)
+    pointed_head(git, workspace.files, ref)
+    packed = workspace.write(os.path.join(git, reviewed_code.PACKED_REFS))
+    first = reviewed_code.head_commit(workspace.repo, workspace.files)
+    workspace.write(packed)
+    assert (first is not None, first != reviewed_code.head_commit(workspace.repo, workspace.files)) == (True, True)
+
+
+def test_control_a_branch_neither_loose_nor_packed_has_no_head() -> None:
+    workspace = Workspace()
+    pointed_head(os.path.join(workspace.repo, session_home.DOT_GIT), workspace.files, ref_name())
+    assert reviewed_code.head_commit(workspace.repo, workspace.files) is None

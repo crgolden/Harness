@@ -32,6 +32,7 @@ COUNTS_ACCEPTED = "accepted"
 PENDING = "pending"
 UNPROMPTED = "unprompted"
 FOUND = "found"
+BOARD_KIND = "coordination"
 REGISTERED_KIND = "coordination registered"
 CONSENTED_KIND = "coordination consented"
 KIND_JOIN = " "
@@ -325,21 +326,7 @@ def process_board(adapters: Adapters) -> Board:
     from harness.hooks import transcript_fold
 
     def fold(path: str, kind: str, needles: Sequence[bytes], initial: Callable[[], Record], step: Step) -> Record:
-        digest = transcript_fold.reader_digest(
-            registered,
-            consented,
-            successful_calls,
-            call_step,
-            call_kind,
-            counts_as_success,
-            record_parts,
-            starts_typed_turn,
-            starts_unprompted_turn,
-            own_row_writes,
-            is_artifact_write,
-            recorded_decision,
-        )
-        folded: Record = transcript_fold.fold(path, kind, tuple(needles), initial, step, digest, folds=adapters)
+        folded: Record = transcript_fold.fold(path, kind, tuple(needles), initial, step, folds=adapters)
         return folded
 
     return Board(

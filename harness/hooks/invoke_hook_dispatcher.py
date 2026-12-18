@@ -33,6 +33,11 @@ NOT_ATTEMPTED = messages.Message(
 NOT_A_VERDICT = messages.Message("invoke_hook_dispatcher.NOT_A_VERDICT", "returned {outcome}, which is not a verdict")
 STDIN_NOT_JSON = messages.Message("invoke_hook_dispatcher.STDIN_NOT_JSON", "stdin was not a JSON object")
 FAILURE_LINE = messages.Message("invoke_hook_dispatcher.FAILURE_LINE", "{name}: {failure}")
+UNJUDGED_CALL = messages.Message(
+    "invoke_hook_dispatcher.UNJUDGED_CALL",
+    "The call no check could judge, which the NEEDED: line names: {tool} {target}",
+)
+CALL_TARGET_KEYS = (claude_code_protocol.COMMAND, claude_code_protocol.FILE_PATH)
 
 IMPORT = "import:"
 GATE = "gate:"
@@ -43,6 +48,7 @@ SHORT_SESSION = 8
 QUARANTINE_SPAN = "quarantine"
 EJECT_SPAN = "eject"
 SWEEP_SPAN = "sweep"
+CACHE_SWEEP_SPAN = "cache sweep"
 CALL_LOG_SPAN = "artifact call log"
 CALL_STAMP_SPAN = "artifact call stamp"
 
@@ -52,6 +58,7 @@ SESSION_FIELD = "session"
 HALT = "halt"
 
 GOAL_CLEAR = "harness.hooks.goal_clear"
+CACHE_SWEEP = "harness.hooks.cache_sweep"
 ARTIFACT_CALL_LOG = "harness.hooks.artifact_call_log"
 INVOKE_PAGE_READ_REMINDER = "harness.hooks.invoke_page_read_reminder"
 INVOKE_DEFERRED_REFUSAL_REMINDER = "harness.hooks.invoke_deferred_refusal_reminder"
@@ -221,6 +228,7 @@ def shell_gate(module: Any, call: Call) -> tuple[Any, Any]:
         text_or_none(call.payload.get(claude_code_protocol.SESSION_ID)),
         call.environ.get(env_names.USERPROFILE),
         shell=call.adapters,
+        mode=text_or_none(call.payload.get(claude_code_protocol.PERMISSION_MODE)),
     )
     return decision, reason
 
@@ -622,6 +630,19 @@ def describe(failures: Sequence[tuple[str, messages.Text | str | None]]) -> mess
     )
 
 
+def call_target(given: Mapping[str, Any]) -> str:
+    for key in CALL_TARGET_KEYS:
+        value = given.get(key)
+        if isinstance(value, str):
+            return value[:FAILURE_DETAIL_LIMIT]
+    return json.dumps(given)[:FAILURE_DETAIL_LIMIT]
+
+
+def unjudged_call(payload: Payload) -> messages.Text:
+    tool = payload.get(claude_code_protocol.TOOL_NAME)
+    return messages.text(UNJUDGED_CALL, tool=tool, target=call_target(tool_input(payload)))
+
+
 def failure_reason(failures: messages.Text, dispatch: Dispatch) -> messages.Text:
     body = messages.text(FAILURE_REASON, failures=failures, here=dispatch.root, checkout=dispatch.checkout)
     return messages.concatenated(body, messages.text(FAILURE_TAIL))
@@ -656,7 +677,8 @@ def pre_tool_use(payload: Payload, dispatch: Dispatch) -> Verdict:
     verdicts = [outcome for _, outcome, failure in results if not failure]
     if failures and payload.get(claude_code_protocol.TOOL_NAME) not in claude_code_protocol.REPLY_TOOLS:
         denials = [reason for decision, reason in verdicts if decision == DENY and reason]
-        return DENY, messages.joined(REASON_JOIN, [failure_reason(describe(failures), dispatch), *denials])
+        unjudged = messages.joined(REASON_JOIN, [describe(failures), unjudged_call(payload)])
+        return DENY, messages.joined(REASON_JOIN, [failure_reason(unjudged, dispatch), *denials])
     return merge(verdicts)
 
 
@@ -706,7 +728,10 @@ def quarantine_halt(payload: Payload, dispatch: Dispatch) -> dict[str, Any] | No
 
     halt, failure = guarded(session_quarantine, dispatch.record)
     if failure:
-        reason = failure_reason(describe([(SESSION_QUARANTINE, failure)]), dispatch)
+        crashed = [describe([(SESSION_QUARANTINE, failure)])]
+        if payload.get(claude_code_protocol.HOOK_EVENT_NAME) == claude_code_protocol.PRE_TOOL_USE:
+            crashed.append(unjudged_call(payload))
+        reason = failure_reason(messages.joined(REASON_JOIN, crashed), dispatch)
         return halt_output(payload, reason, dispatch.catalog())
     return halt_output(payload, halt[claude_code_protocol.STOP_REASON], dispatch.catalog()) if halt else None
 
@@ -750,6 +775,10 @@ def sweep_cleared_goal(payload: Payload, dispatch: Dispatch) -> None:
     guarded(goal_clear_sweep, dispatch.record)
 
 
+def sweep_stale_caches(dispatch: Dispatch) -> None:
+    guarded(lambda: dispatch.importer(CACHE_SWEEP).swept(dispatch.adapters), dispatch.record)
+
+
 def respond(payload: Payload, dispatch: Dispatch) -> dict[str, Any] | None:
     clock = dispatch.clock
     payload = artifact_db_calls.translated_payload(payload)
@@ -766,6 +795,8 @@ def respond(payload: Payload, dispatch: Dispatch) -> dict[str, Any] | None:
         return halted
     with clock.span(SWEEP_SPAN):
         sweep_cleared_goal(payload, dispatch)
+    with clock.span(CACHE_SWEEP_SPAN):
+        sweep_stale_caches(dispatch)
     event = payload.get(claude_code_protocol.HOOK_EVENT_NAME)
     if event == claude_code_protocol.PRE_TOOL_USE:
         decision, reason = pre_tool_use(payload, dispatch)

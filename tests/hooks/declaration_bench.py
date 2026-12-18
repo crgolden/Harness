@@ -74,6 +74,7 @@ class Bench:
     allowed: list[str] = field(default_factory=list)
     session_paths: dict[str, str] = field(default_factory=dict)
     consulted: list[str] = field(default_factory=list)
+    judged: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.folder = os.path.join(self.files.temp, generated.lowercase_token())
@@ -97,6 +98,10 @@ class Bench:
         self.consulted.append(transcript)
         return list(self.said)
 
+    def judge(self, text: str, approval: str, message: str) -> str | None:
+        self.judged.append(text)
+        return self.refusal
+
     def shape_problem(self, repo: str, named: list[str], new_files: set[str]) -> str | None:
         self.shapes.append((repo, named, new_files))
         return self.shape
@@ -112,7 +117,7 @@ class Bench:
             answers_for=lambda transcript: list(self.answers),
             goals_for=lambda transcript: list(self.goals),
             parked_for=lambda transcript: set(self.parked),
-            judge_for=lambda transcript: lambda text, approval, message: self.refusal,
+            judge_for=lambda transcript: self.judge,
             declines_for=lambda: lambda answer, options: answer in self.refused,
             shape_for=lambda: self.shape_problem,
             landed_for=lambda: self.landed.__contains__,

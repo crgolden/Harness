@@ -486,6 +486,11 @@ def run(options: argparse.Namespace, lot: Lot) -> Outcome:
         return refused(str(error))
 
 
+def run_in(options: argparse.Namespace, environ: Mapping[str, str], lot_for: Callable[[str], Lot]) -> Outcome:
+    session = session_id_in(environ)
+    return refused(NO_SESSION) if session is None else run(options, lot_for(session))
+
+
 CHECKOUT_OPTION = "--checkout"
 NOT_READY_OPTION = "--not-ready"
 GATE_STARTING_OPTION = "--gate-starting"

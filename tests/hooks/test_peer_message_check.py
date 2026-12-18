@@ -7,8 +7,8 @@ from harness.hooks import peer_message_check as gate
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import claude_temp, env_names, messages, session_home, text_lines
 from harness.testing import generated
-from tests import picks
-from tests.fakes import FakeFiles, RefusingFolders, RefusingLines, fake_adapters, generated_environ, narrowed
+from tests import picks, transcript_records
+from tests.fakes import FakeFiles, RefusingFolders, RefusingOpens, fake_adapters, generated_environ, narrowed
 
 type Record = dict[str, Any]
 
@@ -159,6 +159,20 @@ class Bench:
 def test_must_owe_a_reply_to_a_peers_question() -> None:
     sender = address()
     assert sender in replay(asked(sender))
+
+
+def test_must_skip_a_line_opening_as_bookkeeping_whatever_it_holds() -> None:
+    bench, sender = Bench(), address()
+    bench.files.texts[bench.transcript] = transcript_records.bookkeeping_opened_where_json_loads_keeps_the_last_type(
+        asked(sender)
+    ).decode()
+    assert bench.scan()[declaration_fields.PENDING] == {}
+
+
+def test_control_the_same_record_opening_as_itself_is_owed() -> None:
+    bench, sender = Bench(), address()
+    bench.files.texts[bench.transcript] = transcript_records.compact_line(asked(sender)).decode()
+    assert sender in bench.scan()[declaration_fields.PENDING]
 
 
 def test_must_keep_the_senders_name_and_the_question() -> None:
@@ -557,7 +571,7 @@ def test_must_scan_through_live_peers_built_from_handed_adapters() -> None:
 
 
 def test_control_an_unreadable_transcript_defers() -> None:
-    bench = Bench(RefusingLines())
+    bench = Bench(RefusingOpens())
     bench.write(asked(address()))
     assert picks.first(bench.decide(any_tool())) == gate.DEFER
 

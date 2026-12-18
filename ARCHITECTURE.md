@@ -117,10 +117,12 @@ Each is a fast manifest step of its own, in no test tier. Its matchers are unit-
 entry judges the shipped files:
 
 - **`Hook source lint`** (`hook_source_lint`): the modules the Stop hook loads first import no part of it; the Stop
-  hook binds no module-level name twice; every row of its refusal table names a value a decide phase assigns; every
-  `transcript_records` caller passes bytes needles; a session transcript is read only through the offset-resumed
-  layers (`transcript_fold`, `transcript_view`, `transcript_index`) or an offset latch (`OFFSET_LATCHES`), every
-  `fold_lines` call names its needle groups and every latch call passes its cache; no hook handler catches
+  hook binds no module-level name twice; every row of its refusal table names a value a decide phase assigns; no module under `harness/hooks` or `harness/shared` reads a
+  session transcript but through the layers (`transcript_fold`, `transcript_view`, `transcript_index`), whose every
+  open goes through `transcript_index.opened_file`, the one open of a transcript; every fold call site names searchable needle groups (none empty, none led by an empty needle) or its `restart` point,
+  and every latch call passes its cache; no two `_KIND` constants share a value; every `python` or `pwsh -File`
+  command a hook message backticks for the agent to run passes the shell rule where its program is allowed
+  (`shell_command_rules.refused_message_commands`, each template slot filled first); no hook handler catches
   `Exception` and discards it; and no module the dispatcher reaches in process exits (`sys.exit`, `raise SystemExit`,
   a parser's `error`) outside its `__main__` block.
 - **`Stop hook card lint`** (`stop_hook_card_lint`): judges the Stop hook's code, never a document: every refusal

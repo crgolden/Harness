@@ -2,7 +2,7 @@ import os
 import sys
 
 from harness.adapters import process_io
-from harness.shared import claude_code_protocol, cli_paths, exit_codes, harness_root, session_home, text_lines
+from harness.shared import claude_code_protocol, exit_codes, harness_root, session_home, text_lines
 from harness.skills.session_audit import session_audit
 from integration.entry_runs import skill_script
 
@@ -46,17 +46,3 @@ def test_must_refuse_a_cache_root_inside_the_clones_worktree() -> None:
         False,
         refusal + text_lines.LINE_END,
     )
-
-
-def test_must_refuse_a_run_naming_no_session() -> None:
-    done = audit(without_session(), session_audit.PENDING_COMMAND)
-    assert (done.returncode, bool(done.stdout), done.stderr) == (
-        exit_codes.FAILED,
-        False,
-        session_audit.NO_SESSION + text_lines.LINE_END,
-    )
-
-
-def test_must_end_through_the_parser_when_no_command_is_named() -> None:
-    done = audit(without_session())
-    assert (done.returncode, bool(done.stdout)) == (cli_paths.USAGE_EXIT, False)

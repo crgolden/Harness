@@ -1,4 +1,5 @@
-from collections.abc import Iterable, Iterator
+import functools
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
 import pytest
@@ -32,6 +33,9 @@ class Bench:
             }
             yield {protocol.TYPE: protocol.ASSISTANT, protocol.MESSAGE: {protocol.CONTENT: [block]}}
 
+    def fold(self, path: str, _kind: str, needles: Iterable[bytes], initial: Callable[[], Any], step: Any) -> Any:
+        return functools.reduce(step, self.records(path, needles), initial())
+
     def parked(self, path: str) -> list[tuple[Any, str]]:
         if self.parked_ids is None:
             raise OSError(path)
@@ -40,7 +44,7 @@ class Bench:
     def judge(
         self, message: str, tool: str = protocol.PUSH_NOTIFICATION, call: str | None = None
     ) -> tuple[str, messages.Text | None]:
-        pushes = gate.Pushes(records=self.records, parked=self.parked, record=self.errors.append)
+        pushes = gate.Pushes(fold=self.fold, parked=self.parked, record=self.errors.append)
         return gate.evaluate(tool, {protocol.MESSAGE: message}, self.transcript, call, pushes=pushes)
 
 
@@ -75,7 +79,7 @@ def test_must_record_a_parked_read_that_failed_and_let_the_push_through() -> Non
 
 
 def test_control_a_push_carrying_no_message_text_defers() -> None:
-    pushes = gate.Pushes(records=Bench([]).records, parked=Bench([]).parked, record=Bench([]).errors.append)
+    pushes = gate.Pushes(fold=Bench([]).fold, parked=Bench([]).parked, record=Bench([]).errors.append)
     assert gate.evaluate(protocol.PUSH_NOTIFICATION, {}, folder(word()), None, pushes=pushes) == (gate.DEFER, None)
 
 
@@ -158,6 +162,6 @@ def test_must_ask_for_the_pushes_in_this_transcript() -> None:
 
 def test_must_read_no_earlier_push_with_no_transcript() -> None:
     bench = Bench([])
-    pushes = gate.Pushes(records=bench.records, parked=bench.parked, record=bench.errors.append)
+    pushes = gate.Pushes(fold=bench.fold, parked=bench.parked, record=bench.errors.append)
     found = gate.evaluate(protocol.PUSH_NOTIFICATION, {protocol.MESSAGE: asking(word())}, None, None, pushes=pushes)
     assert (found, bench.asked) == ((gate.DEFER, None), [])

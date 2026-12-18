@@ -101,15 +101,13 @@ def problem(output: dict[str, Any] | None) -> messages.Text | None:
 
 
 def decide(payload: dict[str, Any], *, stops: Stops | Adapters) -> messages.Text | None:
-    from harness.hooks import transcript_fold
-
     place = built(stops, process_stops)
     path = triage_root.confined(
         payload.get(claude_code_protocol.TRANSCRIPT_PATH) or None, triage_root.root_in(place.environ), place.files
     )
     if path is None or not place.files.is_file(path):
         return None
-    state = place.fold(path, STOP_KIND, NEEDLES, fresh, stop_step, transcript_fold.reader_digest(stop_step))
+    state = place.fold(path, STOP_KIND, NEEDLES, fresh, stop_step)
     if state[BLOCKS] >= MAX_BLOCKS:
         return None
     reason = problem(state[OUTPUT])

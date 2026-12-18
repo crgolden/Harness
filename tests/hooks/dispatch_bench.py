@@ -148,4 +148,5 @@ def quiet_stages() -> dict[str, Any]:
         dispatcher.SESSION_QUARANTINE: quarantine,
         dispatcher.INVOKE_MAIN_CHECKOUT_GATE: checkout,
         dispatcher.GOAL_CLEAR: mock.Mock(),
+        dispatcher.CACHE_SWEEP: mock.Mock(),
     }

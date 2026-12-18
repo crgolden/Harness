@@ -61,13 +61,14 @@ Nothing beyond `HARNESS_ROOT` (settings form) is required. Every other value is 
 one does nothing when it is unset. Put the `HARNESS_*` values in the settings file's `env`;
 [settings/settings.sample.json](settings/settings.sample.json) shows each with an example value. Claude Code copies an
 `env` value as written, so a value naming a folder is relative or spelled out in full, never `~` or `%VAR%`.
-`GATE_LIBRARY` and `GATE_STATE_ROOT` are account environment variables instead, since a gate run from a terminal or
-a scheduled task never reads a settings file.
+`GATE_LIBRARY` and `GATE_STATE_ROOT` go in the same `env`: a gate a session runs inherits them. A gate run from a
+terminal or a scheduled task reads no settings file, so that process sets `GATE_LIBRARY` itself; leave
+`GATE_STATE_ROOT` unset everywhere so every reader shares the gate library's default folder.
 
 | Variable | Unset | Set |
 |---|---|---|
 | `HARNESS_ROOT` | the settings launchers fail closed | the clone, relative to the project folder or absolute |
-| `HARNESS_WORKSPACE` | a skill script run from a tool call refuses (`set HARNESS_WORKSPACE`); hooks use `CLAUDE_PROJECT_DIR` | the workspace folder, for skill scripts (Claude Code gives `CLAUDE_PROJECT_DIR` to hooks only) |
+| `HARNESS_WORKSPACE` | a skill script run from a tool call refuses (`set HARNESS_WORKSPACE`); hooks use `CLAUDE_PROJECT_DIR` | the workspace folder, for skill scripts (Claude Code gives `CLAUDE_PROJECT_DIR` to hooks only): `.` when sessions start in the workspace, since a relative value resolves against the tool call's working folder, or absolute |
 | `HARNESS_BOARD_URL` | no registration rule | an artifact used as a coordination board; every session registers a row on it before taking a goal |
 | `HARNESS_MESSAGES` | the built-in messages | a message override file, relative to the workspace or absolute |
 | `HARNESS_GATE_PROTOCOL_DOC` | no read owed before a gate | a workspace-relative doc a session reads in full before running a gate |

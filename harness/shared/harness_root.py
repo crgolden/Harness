@@ -3,6 +3,7 @@ import os
 PACKAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROOT = os.path.dirname(PACKAGE)
 HOOKS = os.path.join(PACKAGE, "hooks")
+SHARED = os.path.join(PACKAGE, "shared")
 SKILLS = os.path.join(ROOT, "skills")
 SETTINGS = os.path.join(ROOT, "settings")
 SETTINGS_SAMPLE = os.path.join(SETTINGS, "settings.sample.json")

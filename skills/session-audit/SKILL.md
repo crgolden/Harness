@@ -162,7 +162,7 @@ message newer than the declaration's last change.
    to the url `page` names when it was published before, otherwise as a new artifact followed by
    `page --record-url <url>`. Give the operator the link. Regenerate and republish after any later
    `record`, so the page never shows verdicts older than the report: once a url is recorded, `record` and a
-   `report` that demotes a row print `PAGE STALE`, and the Stop hook (`Hooks/work_product_closure.py`) refuses every
+   `report` that demotes a row print `PAGE STALE`, and the Stop hook (`harness/hooks/work_product_closure.py`) refuses every
    hand-off and `DONE:` while the newest verdict is newer than the last successful publish of the page.
 10. **Before removing a worktree**, run the audit and re-record every verdict whose evidence cites a file under it,
    citing the same line where the work landed (the main checkout, or the commit). A removed file stops resolving and

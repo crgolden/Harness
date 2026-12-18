@@ -16,14 +16,9 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-def main(arguments: list[str]) -> int:
-    options = parking_lot.parser().parse_args(arguments)
-    session = parking_lot.session_id_in(os.environ)
-    if session is None:
-        console_io.write_error(parking_lot.NO_SESSION + "\n")
-        return parking_lot.REFUSED_EXIT
+def live_lot(session: str) -> parking_lot.Lot:
     adapters = live_adapters.live()
-    lot = parking_lot.Lot(
+    return parking_lot.Lot(
         session=session,
         workspace=session_home.workspace_root(adapters.environ),
         folder=parking_lot.session_folder(session_home.parking_dirs(session, adapters=adapters), file_io),
@@ -34,7 +29,11 @@ def main(arguments: list[str]) -> int:
         allowed=live_paths.roots(),
         now=utc_now,
     )
-    outcome = parking_lot.run(options, lot)
+
+
+def main(arguments: list[str]) -> int:
+    options = parking_lot.parser().parse_args(arguments)
+    outcome = parking_lot.run_in(options, os.environ, live_lot)
     console_io.write_out("".join(line + "\n" for line in outcome.lines))
     if outcome.refusal is not None:
         console_io.write_error(outcome.refusal + "\n")

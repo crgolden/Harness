@@ -38,7 +38,6 @@ SPACE = r"\s*"
 RE_GOAL_CLEAR = re.compile(
     "^" + SPACE + SPACE.join(re.escape(part) for part in (COMMAND_NAME, COMMAND_MESSAGE, COMMAND_ARGS)) + SPACE + "$"
 )
-CADENCE_DIRECTORY = "gate-cadence-cache"
 LATCH_SUFFIX = ".goal-cleared.json"
 LATCH_AT = "at"
 MARKER_TRANSCRIPT = "transcript"
@@ -52,8 +51,12 @@ MARKER_NOT_WRITTEN = "swept marker not written: "
 LATCH_NOT_WRITTEN = "latch not written: "
 WRITE_FAILED = "{path}: {error}"
 
+CLEAR_KIND = "goal clear"
+NEWEST_CLEAR = "newest"
+
 type Record = dict[str, Any]
-type Records = Callable[[str | None, Sequence[bytes]], list[Record]]
+type Step = Callable[[Record, Record], Record]
+type Fold = Callable[[str | None, str, Sequence[bytes], Callable[[], Record], Step], Record]
 
 
 class SweepFiles(ports.TreeRemoval, Protocol):
@@ -79,7 +82,7 @@ class Sweep:
     root: str
     local_root: str
     files: SweepFiles
-    records: Records
+    fold: Fold
     now: Callable[[], datetime]
     platform: str = os.name
 
@@ -94,9 +97,17 @@ def is_goal_clear(record: object) -> bool:
     )
 
 
+def no_clear() -> Record:
+    return {NEWEST_CLEAR: None}
+
+
+def kept_clear(state: Record, record: Record) -> Record:
+    return {NEWEST_CLEAR: record} if is_goal_clear(record) else state
+
+
 def newest_clear(transcript_path: str, place: Sweep) -> Record | None:
-    clears = [record for record in place.records(transcript_path, (CLEAR_NEEDLE,)) if is_goal_clear(record)]
-    return next(reversed(clears), None)
+    newest = place.fold(transcript_path, CLEAR_KIND, (CLEAR_NEEDLE,), no_clear, kept_clear).get(NEWEST_CLEAR)
+    return newest if isinstance(newest, dict) else None
 
 
 def session_names(session_id: str | None, transcript_path: str) -> list[str]:
@@ -107,7 +118,7 @@ def session_names(session_id: str | None, transcript_path: str) -> list[str]:
 
 def goal_bound_paths(root: str, name: str, local_root: str) -> list[str]:
     stop_gate = os.path.join(local_root, claude_temp.CLAUDE_STOPGATE)
-    cadence = os.path.join(local_root, CADENCE_DIRECTORY)
+    cadence = os.path.join(local_root, claude_temp.GATE_CADENCE_CACHE)
     return [
         os.path.join(root, claude_temp.WORK_PRODUCTS, name + session_home.JSON_SUFFIX),
         os.path.join(root, claude_temp.WORK_PRODUCTS, name + session_home.JSON_SUFFIX + EVENTS_SUFFIX),
@@ -260,10 +271,13 @@ def record_sweep(
 
 
 def process_sweep(adapters: Adapters) -> Sweep:
-    from harness.hooks import transcript_index
+    from harness.hooks import transcript_fold
 
-    def records(transcript_path: str | None, needles: Sequence[bytes]) -> list[Record]:
-        return transcript_index.candidate_records(transcript_path, needles, indexes=adapters)
+    def fold(
+        transcript_path: str | None, kind: str, needles: Sequence[bytes], initial: Callable[[], Record], step: Step
+    ) -> Record:
+        folded: Record = transcript_fold.fold(transcript_path, kind, tuple(needles), initial, step, folds=adapters)
+        return folded
 
     root = claude_temp.account_root_of(adapters)
-    return Sweep(root=root, local_root=root, files=adapters.files, records=records, now=lambda: datetime.now(UTC))
+    return Sweep(root=root, local_root=root, files=adapters.files, fold=fold, now=lambda: datetime.now(UTC))

@@ -1,5 +1,7 @@
+import dataclasses
 import json
 import os
+from collections.abc import Callable
 from typing import Any
 
 from harness.hooks import parked_questions, parking_lot_fields, session_obligations, session_start
@@ -32,15 +34,13 @@ class Duties:
         self.start: Record | None = None
         self.allowed: set[str] = set()
         self.errors: list[BaseException] = []
-        self.asked: list[tuple[str | None, tuple[bytes, ...]]] = []
         self.unreadable = False
 
     def obligations(self) -> session_obligations.Obligations:
         return session_obligations.Obligations(
             files=self.bench.files,
             parking_dirs=self.parking_dirs,
-            parked=self.bench.parked(),
-            records=self.records,
+            parked=dataclasses.replace(self.bench.parked(), fold=self.fold),
             newest_start=self.newest_start,
             payload_path=self.payload_path,
             record=self.errors.append,
@@ -49,15 +49,13 @@ class Duties:
     def parking_dirs(self, session_id: str) -> list[str]:
         return self.folders if session_id == self.bench.session else []
 
-    def records(self, path: str | None, needles: Any) -> list[Record]:
-        self.asked.append((path, tuple(needles)))
+    def fold(self, path: str, kind: str, needles: Any, initial: Callable[[], Any], step: Any) -> Any:
         if self.unreadable:
             raise OSError(path)
-        return [
-            json.loads(raw)
-            for raw in self.bench.files.read_lines(str(path))
-            if any(needle.decode() in raw for needle in needles)
-        ]
+        return self.bench.fold(path, kind, needles, initial, step)
+
+    def push_read(self) -> tuple[str, tuple[bytes, ...]]:
+        return session_obligations.PUSHES_KIND, session_obligations.PUSH_NEEDLES
 
     def newest_start(self, path: str | None) -> Record | None:
         return self.start if path == self.bench.transcript else None
@@ -394,7 +392,7 @@ def test_must_ask_for_the_pushes_by_their_needle() -> None:
     duties = Duties()
     duties.bench.write([typed()])
     duties.pushed()
-    assert duties.asked == [(duties.bench.transcript, session_obligations.PUSH_NEEDLES)]
+    assert duties.bench.folded == [duties.push_read()]
 
 
 def test_control_a_transcript_with_no_push_has_no_pushed_text() -> None:
@@ -469,7 +467,7 @@ def test_control_no_parked_question_owes_nothing_and_reads_nothing() -> None:
     duties = Duties()
     duties.bench.write([typed()])
     assert duties.unpushed() == []
-    assert duties.asked == []
+    assert duties.push_read() not in duties.bench.folded
 
 
 def test_must_owe_no_read_once_every_open_parked_question_was_pushed() -> None:

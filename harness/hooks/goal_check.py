@@ -2,14 +2,14 @@ import functools
 import json
 import os
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
-from harness.hooks import coordination, goal_clear, goal_pin
+from harness.hooks import coordination, goal_clear, goal_pin, transcript_index
 from harness.hooks import session_start as session_start_fields
-from harness.ports import FileChecks, PathProbes, RealPaths
+from harness.ports import FileChecks, OpenedFiles, PathProbes, RealPaths
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import claude_temp, env_names, json_fields, messages, safe_names, text_lines, workspace_names
 from harness.shared.adapter_set import Adapters, built
@@ -17,7 +17,6 @@ from harness.shared.safe_names import safe_name
 
 NONE_SEEN = 0
 ONE_RECORD = 1
-SAVED_PATH_GROUP = 1
 
 BLOCKED = messages.Message("goal_check.BLOCKED", "Blocked: {reason}")
 DENY = "deny"
@@ -67,9 +66,6 @@ SEEN = "seen"
 DECIDED = "decided"
 LINE = "line"
 
-SAVED_OUTPUT = re.compile(
-    r"\A\s*" + re.escape(protocol.PERSISTED_OPEN) + r"\s*\r?\n[^\r\n]*" + re.escape(protocol.SAVED_TO) + r"([^\r\n]+)"
-)
 START_NEEDLE = protocol.HOOK_ADDITIONAL_CONTEXT.encode()
 READ_NEEDLES = (json.dumps(protocol.READ).encode(), json.dumps(protocol.TOOL_RESULT).encode())
 
@@ -125,12 +121,10 @@ type LineStep = Callable[[State, bytes, int], State]
 type HeadFold = Callable[[str, str, Callable[[], State], LineStep, Callable[[State], bool]], State]
 
 
-class GoalFiles(PathProbes, RealPaths, FileChecks, Protocol):
+class GoalFiles(PathProbes, RealPaths, FileChecks, OpenedFiles, Protocol):
     def size(self, path: str) -> int: ...
 
     def modified(self, path: str) -> float: ...
-
-    def byte_lines_from(self, path: str, offset: int) -> Iterable[bytes]: ...
 
     def read_text(self, path: str) -> str: ...
 
@@ -178,9 +172,7 @@ def process_goals(adapters: Adapters) -> Goals:
     def head(
         path: str, kind: str, initial: Callable[[], State], step: LineStep, finished: Callable[[State], bool]
     ) -> State:
-        folded: State = transcript_fold.fold_head(
-            path, kind, initial, step, finished, transcript_fold.reader_digest(opening_goal_step), folds=adapters
-        )
+        folded: State = transcript_fold.fold_head(path, kind, initial, step, finished, folds=adapters)
         return folded
 
     def in_force(transcript_path: str | None, state_root: str, session_id: str) -> str | None:
@@ -382,6 +374,8 @@ def save_start_cache(
 
 
 def scanned_record(raw: bytes, pending_read: object) -> Record | None:
+    if raw.startswith(protocol.BOOKKEEPING_LINE_STARTS):
+        return None
     if START_NEEDLE not in raw and not (pending_read and any(needle in raw for needle in READ_NEEDLES)):
         return None
     try:
@@ -403,10 +397,10 @@ def start_context(record: Record) -> Record | None:
         text = text_lines.LINE_END.join(part for part in content if isinstance(part, str))
     else:
         text = str(content)
-    found = SAVED_OUTPUT.search(text)
+    found = protocol.SAVED_OUTPUT.search(text)
     return {
         session_start_fields.START_AT: record.get(protocol.TIMESTAMP),
-        session_start_fields.START_SAVED: found.group(SAVED_PATH_GROUP).strip() if found else None,
+        session_start_fields.START_SAVED: found.group(protocol.SAVED_PATH_GROUP).strip() if found else None,
         session_start_fields.START_READ: False,
         session_start_fields.START_TEXT: text,
     }
@@ -448,7 +442,7 @@ def session_start(transcript_path: str | None, cache_path: str | None, goals: Go
     offset, start, reads = (
         load_start_cache(cache_path, transcript_path, size, files) if cache_path else (text_lines.FILE_START, None, {})
     )
-    for raw in files.byte_lines_from(transcript_path, offset):
+    for raw in transcript_index.lines_from(transcript_path, offset, files):
         if not raw.endswith(text_lines.LINE_END.encode()):
             break
         offset += len(raw)

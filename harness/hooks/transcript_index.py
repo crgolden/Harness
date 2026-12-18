@@ -1,17 +1,15 @@
 import contextlib
 import dataclasses
-import functools
 import hashlib
 import json
 import os
 import re
-import types
 from collections.abc import Callable, Iterable, Iterator
 from typing import Any, BinaryIO, Protocol
 
 from harness import ports
 from harness.hooks import checkpoints
-from harness.shared import claude_code_protocol, claude_temp, json_fields, text_lines
+from harness.shared import claude_code_protocol, claude_temp, code_digest, json_fields, text_lines
 from harness.shared.adapter_set import Adapters, built
 
 type Needles = Iterable[bytes | tuple[bytes, ...]]
@@ -21,7 +19,6 @@ type Stamp = tuple[int, int]
 
 CHECK_BYTES = 4096
 CHUNK_BYTES = 8 * 1024 * 1024
-PRODUCER_WIDTH = 16
 RESULTS_KIND = "tool results"
 NEEDLES_KIND = "needles"
 KIND_SEPARATOR = "\0"
@@ -30,18 +27,21 @@ NEEDLE_ENCODING = "latin-1"
 LF = b"\n"
 RESULT_PAIR = 2
 NEWEST = 1
-PRODUCER = "producer"
 OFFSET = "offset"
 LINES = "lines"
 HEAD = "head"
 TAIL = "tail"
+PRODUCER = "producer"
+UNKEYED_INDEX = "unkeyed"
+GROUPS = "groups"
+CARRIED = "carried"
+GROUPS_KIND = "needle groups"
+INDEX_CHECKPOINT_BYTES = 256 * 1024 * 1024
 LF_LENGTH = len(LF)
 DATA_START = 0
 NOT_FOUND = -1
 NO_BYTES = 0
 REPLACING_DECODE = "replace"
-SOURCE_ENCODING = "ascii"
-CODE_ATTRIBUTE = "__code__"
 RE_RESULT_ID = re.compile(re.escape(json.dumps(claude_code_protocol.TOOL_USE_ID).encode()) + rb': ?"([^"\\]+)"')
 
 
@@ -51,10 +51,11 @@ class IndexFiles(ports.ReplacedFiles, ports.OpenedFiles, ports.RealPaths, checkp
 @dataclasses.dataclass(frozen=True)
 class Indexes:
     files: IndexFiles
-    source: str
     memo: dict[str, tuple[Stamp, dict[str, Any]]]
     root: str | None
     chunk_bytes: int = CHUNK_BYTES
+    producer: str = UNKEYED_INDEX
+    checkpoint_bytes: int = INDEX_CHECKPOINT_BYTES
 
 
 INDEX_MEMOS: dict[int, tuple[IndexFiles, dict[str, tuple[Stamp, dict[str, Any]]]]] = {}
@@ -69,31 +70,21 @@ def files_memo(files: IndexFiles) -> dict[str, tuple[Stamp, dict[str, Any]]]:
     return memo
 
 
-def code_parts(code: types.CodeType) -> Iterator[bytes]:
-    yield code.co_code
-    yield KIND_SEPARATOR.join(code.co_names).encode(NEEDLE_ENCODING)
-    for constant in code.co_consts:
-        if isinstance(constant, types.CodeType):
-            yield from code_parts(constant)
-        else:
-            yield repr(constant).encode(NEEDLE_ENCODING)
-
-
-@functools.cache
-def code_source() -> str:
-    digest = hashlib.sha256(RE_RESULT_ID.pattern)
-    for function in (scan, scan_needles, offset_of_match, offset_and_ids, result_ids, matches, fingerprint):
-        for part in code_parts(function.__code__):
-            digest.update(part)
-    return digest.hexdigest()
-
-
 def root_of(adapters: Adapters) -> str:
     return claude_temp.transcript_index_root_of(adapters)
 
 
 def process_indexes(adapters: Adapters) -> Indexes:
-    return Indexes(files=adapters.files, source=code_source(), memo=files_memo(adapters.files), root=root_of(adapters))
+    return Indexes(
+        files=adapters.files,
+        memo=files_memo(adapters.files),
+        root=root_of(adapters),
+        producer=index_producer(adapters.module_digest),
+    )
+
+
+def index_producer(module_digest: code_digest.SourceDigest) -> str:
+    return code_digest.code_key(INDEX_CODE, module_digest)
 
 
 def transcript_identity(path: str, files: ports.RealPaths) -> str:
@@ -126,6 +117,13 @@ def result_ids(line: bytes) -> list[str]:
     return sorted({found.decode(text_lines.UTF8, errors=REPLACING_DECODE) for found in RE_RESULT_ID.findall(line)})
 
 
+def size_now(handle: BinaryIO) -> int:
+    resume = handle.tell()
+    end = handle.seek(text_lines.FILE_START, os.SEEK_END)
+    handle.seek(resume)
+    return end
+
+
 def fingerprint(handle: BinaryIO, start: int, length: int) -> str | None:
     if start < text_lines.FILE_START or length <= NO_BYTES:
         return None
@@ -133,16 +131,7 @@ def fingerprint(handle: BinaryIO, start: int, length: int) -> str | None:
     return hashlib.sha256(handle.read(length)).hexdigest()
 
 
-def producer_digest(select: Select, source: str) -> str:
-    digest = hashlib.sha256(source.encode(SOURCE_ENCODING))
-    code = getattr(select, CODE_ATTRIBUTE, None)
-    if code is not None:
-        digest.update(code.co_code)
-        digest.update(KIND_SEPARATOR.join(code.co_names).encode(text_lines.UTF8))
-    return digest.hexdigest()[:PRODUCER_WIDTH]
-
-
-def load_index(file_name: str, producer: str, files: IndexFiles, handle: BinaryIO, size: int) -> dict[str, Any] | None:
+def load_index(file_name: str, handle: BinaryIO, size: int, indexes: Indexes) -> dict[str, Any] | None:
     def accept(text: str) -> dict[str, Any] | None:
         try:
             saved = json.loads(text)
@@ -150,7 +139,7 @@ def load_index(file_name: str, producer: str, files: IndexFiles, handle: BinaryI
             return None
         if (
             not isinstance(saved, dict)
-            or saved.get(PRODUCER) != producer
+            or saved.get(PRODUCER) != indexes.producer
             or not isinstance(saved.get(OFFSET), int)
             or not isinstance(saved.get(LINES), list)
             or not still_valid(saved, handle, size)
@@ -158,7 +147,7 @@ def load_index(file_name: str, producer: str, files: IndexFiles, handle: BinaryI
             return None
         return saved
 
-    return checkpoints.newest(file_name, files, files.read_text, accept)
+    return checkpoints.newest(file_name, indexes.files, indexes.files.read_text, accept)
 
 
 def save_index(file_name: str, saved: dict[str, Any], files: IndexFiles) -> None:
@@ -176,7 +165,17 @@ def still_valid(saved: dict[str, Any], handle: BinaryIO, size: int) -> bool:
     return saved.get(TAIL) == fingerprint(handle, tail_start, offset - tail_start)
 
 
-def scan(handle: BinaryIO, start: int, select: Select, chunk_bytes: int = CHUNK_BYTES) -> tuple[list[Any], int]:
+def no_progress(_position: int) -> None:
+    return None
+
+
+def scan(
+    handle: BinaryIO,
+    start: int,
+    select: Select,
+    chunk_bytes: int = CHUNK_BYTES,
+    progress: Callable[[int], None] = no_progress,
+) -> tuple[list[Any], int]:
     handle.seek(start)
     entries: list[Any] = []
     position = start
@@ -196,6 +195,7 @@ def scan(handle: BinaryIO, start: int, select: Select, chunk_bytes: int = CHUNK_
             cursor = line_end
         position += end
         carry = data[end:]
+        progress(position)
 
 
 def needle_lines(data: bytes, end: int, firsts: tuple[bytes, ...]) -> dict[tuple[int, int], set[bytes]]:
@@ -219,8 +219,33 @@ def rest_by_first(groups: Groups) -> dict[bytes, tuple[tuple[bytes, ...], ...]]:
     return {first: tuple(rests) for first, rests in found.items()}
 
 
+def chunk_entries(
+    data: bytes,
+    end: int,
+    base: int,
+    split: tuple[tuple[bytes, ...], dict[bytes, tuple[tuple[bytes, ...], ...]]],
+    select: Select,
+) -> list[Any]:
+    firsts, rests = split
+    found: list[Any] = []
+    for (line_start, line_end), hits in sorted(needle_lines(data, end, firsts).items()):
+        line = data[line_start:line_end]
+        if line.startswith(claude_code_protocol.BOOKKEEPING_LINE_STARTS):
+            continue
+        if any(all(part in line for part in rest) for first in hits for rest in rests[first]):
+            entry = select(line, base + line_start)
+            if entry is not None:
+                found.append(entry)
+    return found
+
+
 def scan_needles(
-    handle: BinaryIO, start: int, groups: Groups, select: Select, chunk_bytes: int = CHUNK_BYTES
+    handle: BinaryIO,
+    start: int,
+    groups: Groups,
+    select: Select,
+    chunk_bytes: int = CHUNK_BYTES,
+    progress: Callable[[int], None] = no_progress,
 ) -> tuple[list[Any], int]:
     rests = rest_by_first(groups)
     firsts = tuple(sorted(rests))
@@ -234,14 +259,10 @@ def scan_needles(
             return entries, position
         data = chunk if carry is None else carry + chunk
         end = data.rfind(LF) + LF_LENGTH
-        for (line_start, line_end), hits in sorted(needle_lines(data, end, firsts).items()):
-            line = data[line_start:line_end]
-            if any(all(part in line for part in rest) for first in hits for rest in rests[first]):
-                entry = select(line, position + line_start)
-                if entry is not None:
-                    entries.append(entry)
+        entries.extend(chunk_entries(data, end, position, (firsts, rests), select))
         position += end
         carry = data[end:]
+        progress(position)
 
 
 def last_line(
@@ -298,93 +319,241 @@ def read_line(handle: BinaryIO, offset: object, limit: int) -> bytes | None:
     return line if line.endswith(LF) else None
 
 
+@dataclasses.dataclass(frozen=True)
+class Opened:
+    handle: BinaryIO
+    stamp: Stamp
+    path: str
+    cache_root: str | None
+    indexes: Indexes
+
+    def file_name(self, kind: str) -> str | None:
+        return index_file(self.cache_root, self.path, kind, self.indexes.files) if self.cache_root else None
+
+
 @contextlib.contextmanager
-def indexed(
-    path: str | None,
-    cache_root: str | None,
-    kind: str,
-    select: Select,
-    groups: Groups | None = None,
-    *,
-    indexes: Indexes | Adapters,
-) -> Iterator[tuple[BinaryIO, list[Any], int] | None]:
+def opened_file(path: str, files: ports.OpenedFiles) -> Iterator[tuple[BinaryIO, int, int]]:
+    with files.opened(path) as opened:
+        yield opened
+
+
+def bytes_from(path: str, offset: int, files: ports.OpenedFiles) -> bytes:
+    with opened_file(path, files) as (handle, _, _):
+        handle.seek(offset)
+        return handle.read()
+
+
+def byte_range(path: str, begin: int, end: int, files: ports.OpenedFiles) -> bytes:
+    with opened_file(path, files) as (handle, _, _):
+        handle.seek(begin)
+        return handle.read(end - begin)
+
+
+def lines_from(path: str, offset: int, files: ports.OpenedFiles) -> Iterator[bytes]:
+    with opened_file(path, files) as (handle, _, _):
+        handle.seek(offset)
+        yield from handle
+
+
+@contextlib.contextmanager
+def opened_transcript(path: str | None, cache_root: str | None, indexes: Indexes | Adapters) -> Iterator[Opened | None]:
     if path is None:
         yield None
         return
     indexes = built(indexes, process_indexes)
-    cache_root = cache_root or indexes.root
     with contextlib.ExitStack() as stack:
         try:
-            handle, size, modified = stack.enter_context(indexes.files.opened(path))
+            handle, size, modified = stack.enter_context(opened_file(path, indexes.files))
         except OSError, TypeError:
             yield None
             return
-        yield handle, *index_of(handle, (size, modified), path, cache_root, kind, select, groups, indexes)
+        yield Opened(handle, (size, modified), path, cache_root or indexes.root, indexes)
 
 
-def index_of(
-    handle: BinaryIO,
-    stamp: Stamp,
-    path: str,
-    cache_root: str | None,
-    kind: str,
-    select: Select,
-    groups: Groups | None,
-    indexes: Indexes,
-) -> tuple[list[Any], int]:
-    file_name = index_file(cache_root, path, kind, indexes.files) if cache_root else None
-    saved = held_index(handle, file_name, stamp, select, indexes)
-    extend_index(handle, saved, groups, select, file_name, indexes)
-    if file_name:
-        indexes.memo[file_name] = (stamp, saved)
-    return saved[LINES], saved[OFFSET]
-
-
-def held_index(
-    handle: BinaryIO, file_name: str | None, stamp: Stamp, select: Select, indexes: Indexes
-) -> dict[str, Any]:
+def held_index(opened: Opened, file_name: str | None) -> dict[str, Any]:
+    indexes = opened.indexes
     remembered = indexes.memo.get(file_name) if file_name else None
     if remembered is not None:
         remembered_stamp, remembered_index = remembered
-        if remembered_stamp == stamp:
+        if remembered_stamp == opened.stamp and remembered_index.get(PRODUCER) == indexes.producer:
             return remembered_index
-    producer = producer_digest(select, indexes.source)
-    size, _ = stamp
-    saved = load_index(file_name, producer, indexes.files, handle, size) if file_name else None
+    size, _ = opened.stamp
+    saved = load_index(file_name, opened.handle, size, indexes) if file_name else None
     if saved is None:
-        return {PRODUCER: producer, OFFSET: text_lines.FILE_START, LINES: []}
+        return {PRODUCER: indexes.producer, OFFSET: text_lines.FILE_START, LINES: []}
     return saved
 
 
-def extend_index(
-    handle: BinaryIO,
-    saved: dict[str, Any],
-    groups: Groups | None,
-    select: Select,
-    file_name: str | None,
-    indexes: Indexes,
-) -> None:
-    start = saved[OFFSET]
-    if groups and all(leads(group) for group in groups):
-        found, reached = scan_needles(handle, start, groups, select, indexes.chunk_bytes)
-    else:
-        found, reached = scan(handle, start, select, indexes.chunk_bytes)
-    if reached == start:
-        return
-    saved[LINES] = saved[LINES] + found
+def reached_at(saved: dict[str, Any], opened: Opened, reached: int) -> None:
+    resume = opened.handle.tell()
+    saved[PRODUCER] = opened.indexes.producer
     saved[OFFSET] = reached
-    saved[HEAD] = fingerprint(handle, text_lines.FILE_START, min(CHECK_BYTES, reached))
+    saved[HEAD] = fingerprint(opened.handle, text_lines.FILE_START, min(CHECK_BYTES, reached))
     tail_start = max(text_lines.FILE_START, reached - CHECK_BYTES)
-    saved[TAIL] = fingerprint(handle, tail_start, reached - tail_start)
-    if file_name:
-        save_index(file_name, saved, indexes.files)
+    saved[TAIL] = fingerprint(opened.handle, tail_start, reached - tail_start)
+    opened.handle.seek(resume)
 
 
-def offset_of_match(groups: Groups) -> Select:
-    def select(line: bytes, offset: int) -> int | None:
-        return offset if matches(line, groups) else None
+def kept(opened: Opened, file_name: str | None, saved: dict[str, Any], changed: bool) -> None:
+    if not file_name:
+        return
+    if changed:
+        save_index(file_name, saved, opened.indexes.files)
+    opened.indexes.memo[file_name] = (opened.stamp, saved)
 
-    return select
+
+def results_index(opened: Opened) -> tuple[list[Any], int]:
+    file_name = opened.file_name(RESULTS_KIND)
+    saved = held_index(opened, file_name)
+    found: list[Any] = []
+
+    def select(line: bytes, offset: int) -> None:
+        entry = offset_and_ids(line, offset)
+        if entry is not None:
+            found.append(entry)
+
+    def settle(reached: int) -> None:
+        changed = saved[OFFSET] < reached
+        if changed:
+            saved[LINES] = saved[LINES] + found
+            found.clear()
+            reached_at(saved, opened, reached)
+        kept(opened, file_name, saved, changed)
+
+    def progress(position: int) -> None:
+        if position - saved[OFFSET] >= opened.indexes.checkpoint_bytes:
+            settle(position)
+
+    _, reached = scan(opened.handle, saved[OFFSET], select, opened.indexes.chunk_bytes, progress)
+    settle(reached)
+    return saved[LINES], saved[OFFSET]
+
+
+@dataclasses.dataclass(frozen=True)
+class Manifest:
+    producer: str
+    asked: Groups
+    carried: Groups
+
+
+def decoded_groups(listed: object) -> Groups | None:
+    if not isinstance(listed, list) or not all(
+        isinstance(group, list) and all(isinstance(part, str) for part in group) for group in listed
+    ):
+        return None
+    return tuple(tuple(part.encode(NEEDLE_ENCODING) for part in group) for group in listed)
+
+
+def encoded_groups(groups: Groups) -> list[list[str]]:
+    return [[part.decode(NEEDLE_ENCODING) for part in group] for group in groups]
+
+
+def known_manifest(opened: Opened, file_name: str) -> Manifest | None:
+    def accept(text: str) -> Manifest | None:
+        try:
+            saved = json.loads(text)
+        except ValueError:
+            return None
+        if not isinstance(saved, dict) or not isinstance(saved.get(PRODUCER), str):
+            return None
+        asked, carried = decoded_groups(saved.get(GROUPS)), decoded_groups(saved.get(CARRIED))
+        if asked is None or carried is None:
+            return None
+        return Manifest(saved[PRODUCER], asked, carried)
+
+    files = opened.indexes.files
+    return checkpoints.newest(file_name, files, files.read_text, accept)
+
+
+def current_manifest(opened: Opened, known: Manifest | None) -> Manifest:
+    producer = opened.indexes.producer
+    if known is None:
+        return Manifest(producer, (), ())
+    if known.producer != producer:
+        return Manifest(producer, (), known.asked)
+    return known
+
+
+def remembered_groups(opened: Opened, groups: Groups) -> Groups:
+    file_name = opened.file_name(GROUPS_KIND)
+    if not file_name:
+        return groups
+    known = known_manifest(opened, file_name)
+    current = current_manifest(opened, known)
+    asked = tuple(dict.fromkeys((*current.asked, *groups)))
+    updated = Manifest(current.producer, asked, current.carried)
+    if updated != known:
+        saved = {PRODUCER: updated.producer, GROUPS: encoded_groups(asked), CARRIED: encoded_groups(updated.carried)}
+        data = json.dumps(saved, separators=json_fields.COMPACT_SEPARATORS).encode(text_lines.UTF8)
+        checkpoints.put(file_name, len(asked) + len(updated.carried), data, opened.indexes.files)
+    return tuple(dict.fromkeys((*asked, *updated.carried)))
+
+
+@dataclasses.dataclass
+class Pass:
+    opened: Opened
+    names: dict[tuple[bytes, ...], str | None]
+    held: dict[tuple[bytes, ...], dict[str, Any]]
+    pending: dict[tuple[bytes, ...], list[int]] = dataclasses.field(default_factory=dict)
+    checkpointed: int = text_lines.FILE_START
+
+    def hold(self, group: tuple[bytes, ...]) -> dict[str, Any]:
+        self.names[group] = self.opened.file_name(needles_kind((group,)))
+        saved = self.held[group] = held_index(self.opened, self.names[group])
+        return saved
+
+    def start(self) -> int:
+        offsets: list[int] = [saved[OFFSET] for saved in self.held.values()]
+        return min(offsets)
+
+    def select(self, line: bytes, offset: int) -> None:
+        for group, saved in self.held.items():
+            if saved[OFFSET] <= offset and matches(line, (group,)):
+                self.pending.setdefault(group, []).append(offset)
+
+    def progress(self, position: int) -> None:
+        if position - self.checkpointed >= self.opened.indexes.checkpoint_bytes:
+            self.settle(position)
+
+    def settle(self, reached: int) -> None:
+        self.checkpointed = reached
+        for group, saved in self.held.items():
+            changed = saved[OFFSET] < reached
+            if changed:
+                saved[LINES] = saved[LINES] + self.pending.pop(group, [])
+                reached_at(saved, self.opened, reached)
+            kept(self.opened, self.names[group], saved, changed)
+
+
+def joined_pass(opened: Opened, requested: Groups) -> Pass:
+    built_pass = Pass(opened, {}, {})
+    for group in requested:
+        built_pass.hold(group)
+    size, _ = opened.stamp
+    if size - built_pass.start() <= opened.indexes.checkpoint_bytes:
+        return built_pass
+    for group in remembered_groups(opened, requested):
+        if group not in built_pass.held and built_pass.hold(group)[OFFSET] >= size:
+            del built_pass.held[group]
+    return built_pass
+
+
+def group_offsets(opened: Opened, groups: Groups) -> tuple[list[int], int]:
+    requested = tuple(dict.fromkeys(groups))
+    joined = joined_pass(opened, requested)
+    start = joined.checkpointed = joined.start()
+    tracked, chunk = tuple(joined.held), opened.indexes.chunk_bytes
+    if all(leads(group) for group in tracked):
+        _, reached = scan_needles(opened.handle, start, tracked, joined.select, chunk, joined.progress)
+    else:
+        _, reached = scan(opened.handle, start, joined.select, chunk, joined.progress)
+    joined.settle(reached)
+    every = {offset for group in requested for offset in joined.held[group][LINES] if is_offset(offset)}
+    return sorted(every), min(joined.held[group][OFFSET] for group in requested)
+
+
+def is_offset(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def offset_and_ids(line: bytes, offset: int) -> list[object] | None:
@@ -392,35 +561,56 @@ def offset_and_ids(line: bytes, offset: int) -> list[object] | None:
     return [offset, found] if found else None
 
 
+class Indexed:
+    def __init__(
+        self, held: contextlib.ExitStack, handle: BinaryIO, groups: Groups, offsets: list[int], limit: int
+    ) -> None:
+        self.held = held
+        self.handle = handle
+        self.groups = groups
+        self.offsets = offsets
+        self.limit = limit
+
+    def entries(self, since: int = text_lines.FILE_START) -> Iterator[tuple[int, bytes]]:
+        try:
+            for offset in self.offsets:
+                if offset < since:
+                    continue
+                line = read_line(self.handle, offset, self.limit)
+                if line is not None and selected(line, self.groups):
+                    yield offset, line
+        finally:
+            self.close()
+
+    def close(self) -> None:
+        self.held.close()
+
+    def __del__(self) -> None:
+        self.close()
+
+
 def indexed_entries(
     path: str | None, groups: Groups, cache_root: str | None = None, *, indexes: Indexes | Adapters
-) -> tuple[list[tuple[int, bytes]], int] | None:
-    with indexed(path, cache_root, needles_kind(groups), offset_of_match(groups), groups, indexes=indexes) as opened:
+) -> Indexed | None:
+    if not groups:
+        return None
+    with contextlib.ExitStack() as stack:
+        opened = stack.enter_context(opened_transcript(path, cache_root, indexes))
         if opened is None:
             return None
-        handle, entries, limit = opened
-        found = []
-        for offset in entries:
-            line = read_line(handle, offset, limit)
-            if line is not None and matches(line, groups):
-                found.append((offset, line))
-        return found, limit
+        offsets, limit = group_offsets(opened, groups)
+        return Indexed(stack.pop_all(), opened.handle, groups, offsets, limit)
+
+
+def selected(line: bytes, groups: Groups) -> bool:
+    return not line.startswith(claude_code_protocol.BOOKKEEPING_LINE_STARTS) and matches(line, groups)
 
 
 def candidate_entries(
     path: str | None, needles: Needles, cache_root: str | None = None, *, indexes: Indexes | Adapters
-) -> list[tuple[int, bytes]]:
+) -> Iterator[tuple[int, bytes]]:
     found = indexed_entries(path, as_groups(needles), cache_root, indexes=indexes)
-    if found is None:
-        return []
-    entries, _ = found
-    return entries
-
-
-def candidate_lines(
-    path: str | None, needles: Needles, cache_root: str | None = None, *, indexes: Indexes | Adapters
-) -> list[bytes]:
-    return [line for _, line in candidate_entries(path, needles, cache_root, indexes=indexes)]
+    return found.entries() if found is not None else iter(())
 
 
 def result_entries(
@@ -429,10 +619,11 @@ def result_entries(
     wanted = {tool_id for tool_id in ids if isinstance(tool_id, str) and tool_id.strip()}
     if not wanted:
         return []
-    with indexed(path, cache_root, RESULTS_KIND, offset_and_ids, None, indexes=indexes) as opened:
+    with opened_transcript(path, cache_root, indexes) as opened:
         if opened is None:
             return []
-        handle, entries, limit = opened
+        entries, limit = results_index(opened)
+        handle = opened.handle
         found = []
         for entry in entries:
             if not isinstance(entry, list) or len(entry) != RESULT_PAIR:
@@ -452,16 +643,14 @@ def result_lines(
     return [line for _, line in result_entries(path, ids, cache_root, indexes=indexes)]
 
 
-def parsed(lines: Iterable[bytes]) -> list[dict[str, Any]]:
-    records: list[dict[str, Any]] = []
+def parsed(lines: Iterable[bytes]) -> Iterator[dict[str, Any]]:
     for raw in lines:
         try:
             record = json.loads(raw.decode(text_lines.UTF8, errors=REPLACING_DECODE))
         except ValueError:
             continue
         if isinstance(record, dict):
-            records.append(record)
-    return records
+            yield record
 
 
 FIRST_IN_CHAIN = 0
@@ -473,22 +662,12 @@ def chain(path: str | None) -> list[str]:
 
 def chained_entries(
     path: str | None, needles: Needles, cache_root: str | None = None, *, indexes: Indexes | Adapters
-) -> list[tuple[tuple[int, int], bytes]]:
-    return [
-        ((place, offset), raw)
+) -> Iterator[tuple[tuple[int, int], bytes]]:
+    read = [
+        (place, candidate_entries(transcript, needles, cache_root, indexes=indexes))
         for place, transcript in enumerate(chain(path), FIRST_IN_CHAIN)
-        for offset, raw in candidate_entries(transcript, needles, cache_root, indexes=indexes)
     ]
-
-
-def candidate_records(
-    path: str | None, needles: Needles, cache_root: str | None = None, *, indexes: Indexes | Adapters
-) -> list[dict[str, Any]]:
-    return [
-        record
-        for transcript in chain(path)
-        for record in parsed(candidate_lines(transcript, needles, cache_root, indexes=indexes))
-    ]
+    return (((place, offset), raw) for place, entries in read for offset, raw in entries)
 
 
 def result_records(
@@ -499,3 +678,6 @@ def result_records(
         for transcript in chain(path)
         for record in parsed(result_lines(transcript, ids, cache_root, indexes=indexes))
     ]
+
+
+INDEX_CODE = (group_offsets, results_index, selected, read_line)

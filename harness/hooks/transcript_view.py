@@ -43,12 +43,13 @@ RECORD_KEYS = (protocol.TYPE, protocol.ORIGIN, protocol.IS_META, protocol.IS_COM
 ATTACHMENT_KEYS = (protocol.TYPE, protocol.HOOK_EVENT, protocol.CONTENT, protocol.ORIGIN, protocol.PROMPT)
 MARK_KEYS = (protocol.ORIGIN, protocol.ATTACHMENT, protocol.IS_META, protocol.IS_COMPACT_SUMMARY)
 VIEW_CALLS = "view calls"
+VIEW_KIND = "transcript view"
 INNER = "inner"
 
 type Record = dict[str, Any]
 type Calls = dict[str, bool]
 type LineStep = Callable[[Record, bytes, int], Record]
-type LineFold = Callable[[str, str, Callable[[], Record], LineStep, str], Record]
+type LineFold = Callable[[str, str, Callable[[], Record], LineStep], Record]
 
 
 def call_needs_content(call: Record) -> bool:
@@ -148,7 +149,6 @@ def folded(
     kind: str,
     initial: Callable[[], Any],
     step: Callable[[Any, Record], Any],
-    digest: str,
     *,
     fold: LineFold | Adapters,
 ) -> Any:
@@ -173,18 +173,17 @@ def folded(
     def fresh() -> Record:
         return {VIEW_CALLS: {}, INNER: initial()}
 
-    state = built(fold, process_fold)(transcript_path, kind, fresh, line_step, digest)
+    state = built(fold, process_fold)(
+        transcript_path, VIEW_KIND + transcript_index.KIND_SEPARATOR + kind, fresh, line_step
+    )
     return state[INNER]
 
 
 def process_fold(adapters: Adapters) -> LineFold:
     from harness.hooks import transcript_fold
 
-    def fold(path: str, kind: str, initial: Callable[[], Record], step: LineStep, digest: str) -> Record:
-        full_digest = transcript_fold.reader_digest(folded, wanted, project) + digest
-        result: Record = transcript_fold.fold_lines(
-            path, kind, initial, step, full_digest, folds=adapters, groups=CANDIDATE_GROUPS
-        )
+    def fold(path: str, kind: str, initial: Callable[[], Record], step: LineStep) -> Record:
+        result: Record = transcript_fold.fold_lines(path, kind, initial, step, folds=adapters, groups=CANDIDATE_GROUPS)
         return result
 
     return fold

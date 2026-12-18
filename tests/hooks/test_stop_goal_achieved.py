@@ -1,3 +1,4 @@
+import dataclasses
 import functools
 import json
 import os
@@ -5,15 +6,16 @@ import types
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from harness.hooks import goal_pin, stop_tokens
+from harness.hooks import goal_pin, stop_tokens, transcript_fold, transcript_index
 from harness.hooks import invoke_deferred_refusal_reminder as reminder
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import claude_temp
+from harness.shared import claude_temp, text_lines
 from harness.testing import generated
-from tests.fakes import FakeFiles, dropped, fake_adapters
+from tests.fakes import FakeFiles, dropped, fake_adapters, narrowed
 from tests.hooks.stop_bench import written
 from tests.hooks.test_session_quarantine import Bench
+from tests.hooks.test_transcript_fold import keyed_as
 from tests.words import folder, phrase, word
 
 type Record = dict[str, Any]
@@ -32,22 +34,40 @@ def status(goal: str, met: bool = False, sentinel: bool = False) -> Record:
     return {protocol.TYPE: protocol.ATTACHMENT, protocol.ATTACHMENT: attachment}
 
 
-class Entries:
-    def __init__(self, *records: Record | bytes) -> None:
-        self.lines = [record if isinstance(record, bytes) else raw(record) for record in records]
+class ReplayFold:
+    def __init__(self, *records: Record) -> None:
+        self.records = records
         self.asked: list[tuple[Any, ...]] = []
 
-    def __call__(self, path: str | None, needles: Any) -> list[tuple[int, bytes]]:
-        self.asked.append((path, needles))
-        return list(enumerate(self.lines))
+    def __call__(
+        self, path: str | None, kind: str, needles: Any, initial: Callable[[], Any], step: Callable[..., Any]
+    ) -> Any:
+        self.asked.append((path, kind, needles))
+        return functools.reduce(step, self.records, initial())
 
 
-def achieved(*records: Record | bytes) -> bool:
-    return gate.goal_achieved(folder(word()), entries=Entries(*records), record=dropped)
+def achieved(*records: Record) -> bool:
+    return gate.goal_achieved(folder(word()), fold=ReplayFold(*records), record=dropped)
 
 
-def refusing_entries(path: str | None, needles: Any) -> list[tuple[int, bytes]]:
+def refusing_fold(path: str | None, *_: Any) -> Any:
     raise OSError(path)
+
+
+def transcript_lines(files: FakeFiles, lines: Sequence[str]) -> str:
+    path = folder(word(), word() + protocol.TRANSCRIPT_SUFFIX)
+    files.write_text(path, text_lines.LINE_END.join(lines) + text_lines.LINE_END)
+    return path
+
+
+def transcript_of(files: FakeFiles, records: Sequence[Record]) -> str:
+    return transcript_lines(files, [json.dumps(record) for record in records])
+
+
+def live_folds(files: FakeFiles) -> transcript_fold.Folds:
+    return transcript_fold.Folds(
+        files=files, memo={}, root=folder(word()), keyed=keyed_as(word()), chunk_bytes=transcript_index.CHUNK_BYTES
+    )
 
 
 def test_must_read_a_goal_recorded_met_as_achieved() -> None:
@@ -69,21 +89,84 @@ def test_control_a_goal_never_recorded_met_is_not_achieved() -> None:
     assert achieved(status(phrase(), sentinel=True)) is False
 
 
-def test_must_take_a_met_goal_past_a_line_that_does_not_parse() -> None:
-    *cut, _ = raw(status(phrase()))
-    assert achieved(bytes(cut), status(phrase(), met=True)) is True
+def test_must_ask_the_incremental_fold_for_the_goal_lines_of_the_transcript() -> None:
+    fold, path = ReplayFold(), folder(word())
+    gate.goal_achieved(path, fold=fold, record=dropped)
+    assert fold.asked == [(path, gate.GOAL_ACHIEVED_KIND, goal_pin.LINE_NEEDLES)]
 
 
-def test_must_ask_the_index_for_the_goal_lines_of_the_transcript() -> None:
-    entries, path = Entries(), folder(word())
-    gate.goal_achieved(path, entries=entries, record=dropped)
-    assert entries.asked == [(path, goal_pin.LINE_NEEDLES)]
-
-
-def test_must_read_an_index_that_cannot_be_read_as_unmet_and_record_why() -> None:
+def test_must_read_a_fold_that_cannot_be_read_as_unmet_and_record_why() -> None:
     errors: list[BaseException] = []
-    found = gate.goal_achieved(folder(word()), entries=refusing_entries, record=errors.append)
+    found = gate.goal_achieved(folder(word()), fold=refusing_fold, record=errors.append)
     assert (found, [type(error) for error in errors]) == (False, [OSError])
+
+
+def test_must_read_a_met_goal_through_the_live_fold_over_a_transcript() -> None:
+    files, goal = FakeFiles(), phrase()
+    path = transcript_of(files, [status(goal, sentinel=True), status(goal, met=True)])
+    assert gate.goal_achieved(path, fold=gate.record_fold(live_folds(files)), record=dropped) is True
+
+
+def test_must_take_a_met_goal_past_a_cut_line_between_the_pin_and_the_met_record() -> None:
+    files, goal = FakeFiles(), phrase()
+    cut = json.dumps(status(phrase(), sentinel=True)) + json.dumps(status(phrase(), sentinel=True))
+    path = transcript_lines(files, [json.dumps(status(goal, sentinel=True)), cut, json.dumps(status(goal, met=True))])
+    assert gate.goal_achieved(path, fold=gate.record_fold(live_folds(files)), record=dropped) is True
+
+
+def test_must_read_a_goal_pinned_after_the_saved_state_through_the_live_fold() -> None:
+    files, goal = FakeFiles(), phrase()
+    path = transcript_of(files, [status(goal, sentinel=True), status(goal, met=True)])
+    held = gate.record_fold(live_folds(files))
+    gate.goal_achieved(path, fold=held, record=dropped)
+    files.write_text(path, files.read_text(path) + json.dumps(status(phrase(), sentinel=True)) + text_lines.LINE_END)
+    assert gate.goal_achieved(path, fold=held, record=dropped) is False
+
+
+def appended(files: FakeFiles, path: str, record: Record) -> int:
+    line = json.dumps(record) + text_lines.LINE_END
+    files.write_text(path, files.read_text(path) + line)
+    return len(line.encode())
+
+
+def test_must_keep_a_later_pin_through_the_saved_checkpoint() -> None:
+    files, goal = FakeFiles(), phrase()
+    path = transcript_of(files, [status(goal, sentinel=True), status(goal, met=True), status(phrase(), sentinel=True)])
+    first = live_folds(files)
+    gate.goal_achieved(path, fold=gate.record_fold(first), record=dropped)
+    appended(files, path, status(phrase()))
+    reloaded = dataclasses.replace(first, memo={})
+    assert gate.goal_achieved(path, fold=gate.record_fold(reloaded), record=dropped) is False
+
+
+def test_must_scan_only_the_bytes_appended_since_the_last_goal_read() -> None:
+    files, goal = FakeFiles(), phrase()
+    lines: list[str] = []
+    path = transcript_of(files, [status(goal, sentinel=True), status(goal, met=True)])
+    held = dataclasses.replace(live_folds(files), log=lines.append)
+    gate.goal_achieved(path, fold=gate.record_fold(held), record=dropped)
+    added = appended(files, path, status(goal, met=True))
+    gate.goal_achieved(path, fold=gate.record_fold(dataclasses.replace(held, memo={})), record=dropped)
+    *_, newest = lines
+    logged = transcript_fold.fold_log_line(newest)
+    assert (logged.outcome, logged.scanned) == (transcript_fold.RESUMED, str(added))
+
+
+def handed(*, fold: object, record: object) -> tuple[object, object]:
+    return fold, record
+
+
+def test_must_build_the_live_goal_reader_on_the_incremental_fold() -> None:
+    adapters = fake_adapters()
+    reader = narrowed(gate.goal_reader(adapters), functools.partial)
+    built_fold, record = handed(**reader.keywords)
+    fold = narrowed(built_fold, functools.partial)
+    assert (reader.func, fold.func, fold.keywords, record) == (
+        gate.goal_achieved,
+        gate.folded_records,
+        dict(folds=adapters),
+        adapters.record,
+    )
 
 
 def stopping(achieved_goal: bool) -> tuple[types.SimpleNamespace, FakeFiles]:
@@ -144,9 +227,7 @@ class ReplayLines:
         self.lines = [raw(record) for record in records]
         self.asked: list[tuple[Any, ...]] = []
 
-    def __call__(
-        self, path: str, kind: str, initial: Callable[[], Any], step: Callable[..., Any], digest: str, groups: Any
-    ) -> Any:
+    def __call__(self, path: str, kind: str, initial: Callable[[], Any], step: Callable[..., Any], groups: Any) -> Any:
         self.asked.append((path, kind, groups))
         state = initial()
         for offset, line in enumerate(self.lines):

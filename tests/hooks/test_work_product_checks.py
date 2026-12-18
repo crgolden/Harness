@@ -45,7 +45,6 @@ class Workbench:
         groups: work_product_checks.Groups,
         initial: Callable[[], Any],
         step: work_product_checks.LineStep,
-        readers: work_product_checks.Readers,
     ) -> Any:
         self.folded.append((kind, groups))
         if self.refusal is not None:

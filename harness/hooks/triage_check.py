@@ -1344,15 +1344,12 @@ def draft_problem(
 def earlier_report_calls(transcript_path: object, tool_use_id: object, triage: Triage) -> int | None:
     if not isinstance(transcript_path, str) or not transcript_path or not triage.files.is_file(transcript_path):
         return None
-    from harness.hooks import transcript_fold
-
     ids = triage.fold(
         transcript_path,
         REPORT_CALLS_KIND,
         REPORT_NEEDLES,
         list,
         report_call_ids,
-        transcript_fold.reader_digest(report_call_ids),
     )
     return sum(ONE_CALL for found in ids if found != tool_use_id)
 

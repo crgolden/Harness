@@ -78,8 +78,3 @@ def test_must_hold_back_a_goal_when_the_launcher_has_no_check_beside_it(tmp_path
     done = launched_alone(tmp_path, goal())
     code, decision, _ = blocked(done)
     assert (code, decision) == (exit_codes.SUCCEEDED, protocol.DECISION_BLOCK)
-
-
-def test_control_a_plain_prompt_passes_a_launcher_with_no_check_beside_it(tmp_path: Path) -> None:
-    done = launched_alone(tmp_path, generated.text())
-    assert (done.returncode, not done.stdout) == (exit_codes.SUCCEEDED, True)

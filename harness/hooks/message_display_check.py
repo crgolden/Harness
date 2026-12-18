@@ -38,7 +38,6 @@ def live_turn_records(transcript_path: str, *, adapters: Adapters) -> list[Recor
         NEEDLES,
         is_human_record,
         NEEDLES,
-        transcript_fold.reader_digest(live_turn_records, is_human_record),
         folds=adapters,
     )
 

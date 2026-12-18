@@ -279,12 +279,10 @@ def read_calls(folder: str, names: list[str], files: CallFiles) -> list[Record]:
 def process_log(adapters: Adapters) -> CallLog:
     from harness.hooks import transcript_fold
 
-    digest = transcript_fold.reader_digest(backfill, fold_backfill)
-
     def fold(
         path: str, kind: str, needles: Sequence[bytes], initial: Callable[[], dict[str, Any]], step: Step
     ) -> dict[str, Any]:
-        result: dict[str, Any] = transcript_fold.fold(path, kind, needles, initial, step, digest, folds=adapters)
+        result: dict[str, Any] = transcript_fold.fold(path, kind, needles, initial, step, folds=adapters)
         return result
 
     return CallLog(

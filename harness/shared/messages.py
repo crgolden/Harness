@@ -122,7 +122,7 @@ def from_data(data: object, registry: Mapping[str, Message]) -> Text | None:
 
 def message_from_data(data: dict[Any, Any], registry: Mapping[str, Message]) -> Text | None:
     message, values = registry.get(str(data[DATA_KEY])), data.get(DATA_VALUES)
-    if message is None or not isinstance(values, dict) or set(values) != placeholders(message):
+    if message is None or not isinstance(values, dict) or not placeholders(message) <= set(values):
         return None
     plain = {str(name): item[DATA_DEFAULT] for name, item in values.items() if is_plain_data(item)}
     nested = {str(name): from_data(item, registry) for name, item in values.items() if not is_plain_data(item)}

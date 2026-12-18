@@ -45,8 +45,13 @@ EVIDENCE_SPACE = " "
 EVIDENCE_LIMIT = 400
 CONTINUE = "continue"
 
+EJECTS_KIND = "session ejects"
+EJECTS = "ejects"
+
 type Eject = tuple[datetime | None, str]
-type Records = Callable[[str | None, Sequence[tuple[bytes, ...]]], list[dict[str, Any]]]
+type State = dict[str, Any]
+type Step = Callable[[State, dict[str, Any]], State]
+type Fold = Callable[[str, str, Sequence[tuple[bytes, ...]], Callable[[], State], Step], State]
 
 
 class QuarantineFiles(ports.AtomicWrites, ports.PathChecks, Protocol):
@@ -57,7 +62,7 @@ class QuarantineFiles(ports.AtomicWrites, ports.PathChecks, Protocol):
 class Quarantine:
     root: str
     files: QuarantineFiles
-    records: Records
+    fold: Fold
     record_error: ErrorRecorder
     now: Callable[[], datetime]
 
@@ -124,22 +129,33 @@ def record_eject(session_id: object, place: Quarantine) -> list[Eject]:
     return [(instant(entry.get(AT)), str(entry.get(WHY, UNKNOWN_WHY)))]
 
 
+def eject_of(record: dict[str, Any]) -> list[Any] | None:
+    attachment = record.get(claude_code_protocol.ATTACHMENT)
+    if record.get(claude_code_protocol.TYPE) != claude_code_protocol.ATTACHMENT or not isinstance(attachment, dict):
+        return None
+    message = attachment.get(claude_code_protocol.MESSAGE)
+    if attachment.get(claude_code_protocol.TYPE) != HALT_ATTACHMENT or not isinstance(message, str):
+        return None
+    if not message.startswith(EJECT_PREFIX):
+        return None
+    why = RE_WHY.search(message)
+    return [record.get(claude_code_protocol.TIMESTAMP), why.group(WHY_GROUP) if why else UNKNOWN_WHY]
+
+
+def no_ejects() -> dict[str, Any]:
+    return {EJECTS: []}
+
+
+def kept_ejects(state: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
+    eject = eject_of(record)
+    return state if eject is None else {EJECTS: [*state[EJECTS], eject]}
+
+
 def transcript_ejects(transcript_path: str | None, place: Quarantine) -> list[Eject]:
-    found = []
-    for record in place.records(transcript_path, EJECT_NEEDLES):
-        attachment = record.get(claude_code_protocol.ATTACHMENT)
-        if record.get(claude_code_protocol.TYPE) != claude_code_protocol.ATTACHMENT or not isinstance(attachment, dict):
-            continue
-        message = attachment.get(claude_code_protocol.MESSAGE)
-        if attachment.get(claude_code_protocol.TYPE) != HALT_ATTACHMENT or not isinstance(message, str):
-            continue
-        if not message.startswith(EJECT_PREFIX):
-            continue
-        why = RE_WHY.search(message)
-        found.append(
-            (instant(record.get(claude_code_protocol.TIMESTAMP)), why.group(WHY_GROUP) if why else UNKNOWN_WHY)
-        )
-    return found
+    if not transcript_path:
+        return []
+    folded = place.fold(transcript_path, EJECTS_KIND, EJECT_NEEDLES, no_ejects, kept_ejects)
+    return [(instant(at), str(why)) for at, why in folded[EJECTS]]
 
 
 def released_at(session_id: object, place: Quarantine) -> datetime | None:
@@ -164,16 +180,23 @@ def halt_envelope(session_id: object, transcript_path: str | None, place: Quaran
 
 
 def process_quarantine(adapters: Adapters, root: str | None = None) -> Quarantine:
-    from harness.hooks import transcript_index
+    from harness.hooks import transcript_fold
     from harness.shared import claude_temp
 
-    def records(transcript_path: str | None, needles: Sequence[tuple[bytes, ...]]) -> list[dict[str, Any]]:
-        return transcript_index.candidate_records(transcript_path, needles, indexes=adapters)
+    def fold(
+        transcript_path: str,
+        kind: str,
+        needles: Sequence[tuple[bytes, ...]],
+        initial: Callable[[], State],
+        step: Step,
+    ) -> State:
+        folded: State = transcript_fold.fold(transcript_path, kind, tuple(needles), initial, step, folds=adapters)
+        return folded
 
     return Quarantine(
         root=root or claude_temp.quarantine_root_of(adapters),
         files=adapters.files,
-        records=records,
+        fold=fold,
         record_error=adapters.record,
         now=lambda: datetime.now(UTC),
     )

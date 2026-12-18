@@ -1,3 +1,4 @@
+import json
 from typing import Any
 
 import pytest
@@ -97,6 +98,35 @@ def test_control_a_signal_with_no_clause_ends_nothing_and_reads_no_goal() -> Non
 
 def test_must_end_a_held_stop_over_an_active_goal() -> None:
     assert Bench().ended(gate.BLOCKER_SIGNAL) is True
+
+
+def wait_line(token: str) -> str:
+    return token + stop_tokens.TOKEN_COLON + SPACE + phrase()
+
+
+@pytest.mark.parametrize("wait_token", [stop_tokens.QUEUED, stop_tokens.WAITING])
+def test_must_end_the_operators_grant_beside_a_wait_line_over_an_active_goal(wait_token: str) -> None:
+    text = line(phrase()) + text_lines.LINE_END + wait_line(wait_token)
+    assert Bench().ended(gate.GRANT_SIGNAL, text) is True
+
+
+def test_must_carry_the_grants_clause_into_the_ended_turns_reason() -> None:
+    text = wait_line(stop_tokens.QUEUED)
+    output = json.loads(gate.envelope(gate.GRANT_SIGNAL, None, True, text) or "{}")
+    expected_clause = gate.GOAL_HELD_CLAUSES[gate.GRANT_SIGNAL]
+    actual = (output[gate.CONTINUE], expected_clause in output[claude_code_protocol.STOP_REASON])
+    assert actual == (False, True)
+
+
+def test_control_the_grant_beside_a_wait_word_mid_line_ends_nothing() -> None:
+    text = line(word(), wait_line(stop_tokens.QUEUED))
+    assert Bench().ended(gate.GRANT_SIGNAL, text) is False
+
+
+def test_control_the_grant_beside_a_wait_line_ends_nothing_without_a_goal() -> None:
+    bench = Bench()
+    bench.goal.answer = None
+    assert bench.ended(gate.GRANT_SIGNAL, wait_line(stop_tokens.QUEUED)) is False
 
 
 def test_must_end_a_refusal_over_an_active_goal() -> None:

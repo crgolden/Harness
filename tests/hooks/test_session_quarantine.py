@@ -1,5 +1,7 @@
+import functools
 import json
 import os
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -24,12 +26,12 @@ class Bench:
         self.transcript_path = os.path.join(self.files.temp, generated.file_name(session_home.JSON_SUFFIX))
         self.session = generated.session_id()
 
-    def records(self, path: str | None, needles: Any) -> list[Record]:
+    def fold(self, path: str | None, _kind: str, needles: Any, initial: Callable[[], Record], step: Any) -> Record:
         self.asked.append((path, tuple(needles)))
-        return self.transcript
+        return functools.reduce(step, self.transcript, initial())
 
     def place(self) -> quarantine.Quarantine:
-        return quarantine.Quarantine(self.root, self.files, self.records, self.errors.append, lambda: self.moment)
+        return quarantine.Quarantine(self.root, self.files, self.fold, self.errors.append, lambda: self.moment)
 
     def release(self, at: object) -> None:
         released = at.isoformat() if isinstance(at, datetime) else at

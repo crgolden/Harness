@@ -86,7 +86,7 @@ def test_must_refuse_a_third_poll_of_a_running_task_before_classifying_the_comma
     transcript = polled_twice(bench)
     item = word()
     bench.open_item(transcript, item)
-    bench.background(transcript, bench.launch(transcript, word()), output_file())
+    bench.running_task(transcript, output_file())
     command = measuring()
     evaluations = Evaluations((gate.ASK, messages.Text(word())))
     decision = gate.decide(

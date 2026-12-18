@@ -216,6 +216,16 @@ def test_control_a_grant_running_on_from_a_word_grants_nothing() -> None:
     assert gate.operator_granted_stop(sentence(word() + grant())) is False
 
 
+@pytest.mark.parametrize("grant_phrase", gate.GRANT_PHRASES)
+def test_control_a_grant_phrase_a_word_carries_on_from_grants_nothing(grant_phrase: str) -> None:
+    assert gate.operator_granted_stop(sentence(grant(grant_phrase=grant_phrase), word(), word())) is False
+
+
+def test_must_read_a_grant_ending_its_clause_before_more_words() -> None:
+    clause_break = picks.first(gate.CLAUSE_BREAKS)
+    assert gate.operator_granted_stop(sentence(grant() + clause_break, word(), word())) is True
+
+
 def test_control_a_sentence_holding_no_grant_grants_nothing() -> None:
     assert gate.operator_granted_stop(sentence(word(), word())) is False
 
