@@ -3,6 +3,8 @@ import os
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import pytest
+
 from harness.hooks import artifact_call_log as log
 from harness.shared import artifact_db_calls, exit_codes, safe_names, session_home
 from harness.shared import claude_code_protocol as protocol
@@ -24,6 +26,8 @@ class Bench:
         self.files.write_text(self.transcript_path, generated.text())
         self.transcript: list[Record] = []
         self.asked: list[tuple[str, str, tuple[bytes, ...]]] = []
+        self.held: dict[str, str] = {}
+        self.released: list[tuple[str, str]] = []
 
     def fold(self, path: str, kind: str, needles: Any, initial: Any, step: Any) -> dict[str, Any]:
         self.asked.append((path, kind, tuple(needles)))
@@ -32,8 +36,27 @@ class Bench:
             state = step(state, record)
         return dict(state)
 
+    def claim(self, name: str) -> str | None:
+        if name in self.held:
+            return None
+        token = self.held[name] = generated.lowercase_token()
+        return token
+
+    def release(self, name: str, token: str) -> None:
+        self.released.append((name, token))
+        self.held.pop(name)
+
     def log(self) -> log.CallLog:
-        return log.CallLog(self.root, self.files, lambda: self.moment, self.fold)
+        return log.CallLog(self.root, self.files, lambda: self.moment, self.fold, self.claim, self.release)
+
+    def claim_name(self) -> str:
+        return os.path.join(log.log_directory(self.session, self.root), log.BACKFILL_CLAIM)
+
+    def batch_payload(self) -> Record:
+        return {protocol.SESSION_ID: self.session, protocol.TRANSCRIPT_PATH: self.transcript_path}
+
+    def fill(self) -> int | None:
+        return log.filled(self.batch_payload(), log=self.log())
 
     def later(self) -> datetime:
         self.moment += timedelta(seconds=generated.number())
@@ -87,6 +110,10 @@ def call(tool_name: str = protocol.ARTIFACT_DATA, response: object = None) -> Re
 
 def committed() -> str:
     return as_text(written())
+
+
+def failed_fold(path: str, kind: str, needles: Any, initial: Any, step: Any) -> dict[str, Any]:
+    raise LookupError(path)
 
 
 def test_must_keep_an_artifact_call_with_the_result_the_model_received() -> None:
@@ -363,6 +390,62 @@ def test_control_a_log_no_backfill_ran_for_is_not_complete() -> None:
 
 def test_control_no_session_is_never_complete() -> None:
     assert log.is_complete(None, log=Bench().log()) is False
+
+
+def test_must_fill_an_incomplete_log_from_the_transcript_and_mark_it_complete() -> None:
+    bench, copied = Bench(), generated.lowercase_token()
+    bench.exchange(copied, committed(), bench.moment.isoformat())
+    bench.fill()
+    assert ([record[log.ID] for record in bench.calls()], log.is_complete(bench.session, log=bench.log())) == (
+        [copied],
+        True,
+    )
+
+
+def test_must_count_the_calls_a_fill_wrote() -> None:
+    bench = Bench()
+    bench.exchange(generated.lowercase_token(), committed(), bench.moment.isoformat())
+    assert bench.fill() == len(bench.calls())
+
+
+def test_must_release_the_claim_a_fill_took() -> None:
+    bench = Bench()
+    bench.fill()
+    assert ([name for name, _ in bench.released], bench.held) == ([bench.claim_name()], {})
+
+
+def test_must_release_the_claim_when_a_fill_fails() -> None:
+    bench = Bench()
+    failing = log.CallLog(bench.root, bench.files, lambda: bench.moment, failed_fold, bench.claim, bench.release)
+    payload = bench.batch_payload()
+    with pytest.raises(LookupError):
+        log.filled(payload, log=failing)
+    assert bench.held == {}
+
+
+def test_control_a_complete_log_is_not_filled_again() -> None:
+    bench = Bench()
+    bench.fill()
+    bench.asked.clear()
+    assert (bench.fill(), bench.asked) == (None, [])
+
+
+def test_control_a_log_another_process_is_filling_is_left_to_it() -> None:
+    bench = Bench()
+    bench.held[bench.claim_name()] = generated.lowercase_token()
+    assert (bench.fill(), bench.asked, log.is_complete(bench.session, log=bench.log())) == (None, [], False)
+
+
+def test_control_a_batch_with_no_transcript_fills_nothing() -> None:
+    bench = Bench()
+    payload = {protocol.SESSION_ID: bench.session}
+    assert (log.filled(payload, log=bench.log()), bench.asked) == (None, [])
+
+
+def test_control_a_batch_whose_transcript_names_no_session_fills_nothing() -> None:
+    bench = Bench()
+    payload = {protocol.TRANSCRIPT_PATH: os.path.join(bench.files.temp, generated.file_name(session_home.JSON_SUFFIX))}
+    assert (log.filled(payload, log=bench.log()), bench.asked) == (None, [])
 
 
 def test_must_print_one_line_per_transcript_backfilled() -> None:

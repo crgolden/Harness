@@ -7,12 +7,17 @@ from harness.testing import generated
 from tests import picks
 from tests.words import folder, word
 
-
-def launchers() -> dict[str, str]:
-    return {generated.uppercase_token(): generated.text(), generated.uppercase_token(): generated.text()}
+type Held = dict[str, tuple[str, bool]]
 
 
-def sample(held: dict[str, str], env: object) -> dict[str, Any]:
+def launchers() -> Held:
+    return {
+        generated.uppercase_token(): (generated.text(), False),
+        generated.uppercase_token(): (generated.text(), True),
+    }
+
+
+def sample(held: Held, env: object) -> dict[str, Any]:
     return {**settings_sample_lint.launcher_settings(held), settings_sample_lint.ENV: env}
 
 
@@ -20,11 +25,15 @@ def rooted() -> dict[str, str]:
     return {env_names.HARNESS_ROOT: word()}
 
 
-def shifted(held: dict[str, str]) -> dict[str, str]:
-    return {event: launcher + generated.letter() for event, launcher in held.items()}
+def shifted(held: Held) -> Held:
+    return {event: (launcher + generated.letter(), background) for event, (launcher, background) in held.items()}
 
 
-def lacked_entry(held: dict[str, str]) -> str:
+def foreground(held: Held) -> Held:
+    return {event: (launcher, False) for event, (launcher, _) in held.items()}
+
+
+def lacked_entry(held: Held) -> str:
     return picks.first(settings_sample_lint.lacked_entries(settings_sample_lint.launcher_settings(held), set()))
 
 
@@ -39,8 +48,20 @@ def test_must_name_a_launcher_one_character_off_the_sample() -> None:
     assert len(found) == len(held)
 
 
+def test_must_name_a_background_launcher_the_sample_runs_in_the_foreground() -> None:
+    event, launcher, path = generated.uppercase_token(), generated.text(), folder(word())
+    held = {event: (launcher, True)}
+    found = settings_sample_lint.problems(path, sample(foreground(held), rooted()), held)
+    assert found == [settings_sample_lint.LACKS_LAUNCHER.format(path=path, entry=lacked_entry(held))]
+
+
+def test_control_a_background_launcher_the_sample_runs_in_the_background_is_no_problem() -> None:
+    held = {generated.uppercase_token(): (generated.text(), True)}
+    assert settings_sample_lint.problems(folder(word()), sample(held, rooted()), held) == []
+
+
 def test_must_name_the_entry_the_sample_lacks() -> None:
-    held, path = {generated.uppercase_token(): generated.text()}, folder(word())
+    held, path = {generated.uppercase_token(): (generated.text(), False)}, folder(word())
     found = settings_sample_lint.problems(path, sample({}, rooted()), held)
     assert found == [settings_sample_lint.LACKS_LAUNCHER.format(path=path, entry=lacked_entry(held))]
 

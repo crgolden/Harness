@@ -846,7 +846,7 @@ own `main()` calls, so every gate keeps its harness.
   thread of its own, where a `SystemExit` ends only that thread: the gate reads `ended without being imported` or
   `ended without a verdict`, every gate after an import that exited reads as not attempted, and the call is denied.
 - **Every call records where its time went.** The entry (`harness/entries/hook_dispatcher.py`) writes one line per
-  call through `harness/shared/hook_timings.py` to
+  call through `harness/hooks/hook_timings.py` to
   `<account root>\hook-timings\dispatcher-<UTC date>.log`: the event, tool, session and the decision
   printed, the total, then every span slowest first: the stages before the gates (`quarantine`, `eject`,
   `sweep`), each gate's import (`import:<gate>`) and judgment (`gate:<gate>`, noted with its decision, or `failed`).

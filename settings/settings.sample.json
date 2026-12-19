@@ -50,6 +50,21 @@
         ]
       }
     ],
+    "PostToolBatch": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-c",
+              "import os,runpy,sys\np=os.path.join(os.environ.get('CLAUDE_PROJECT_DIR',''),os.environ.get('HARNESS_ROOT') or '?','harness','launch_dispatcher.py')\ntry:runpy.run_path(p,run_name='__main__')\nexcept OSError:\n import json\n try:j=json.loads(sys.stdin.read())\n except ValueError:j={}\n j=j if isinstance(j,dict) else {}\n if j.get('hook_event_name')=='PreToolUse' and j.get('tool_name') not in('SendMessage','ListAgents','ToolSearch'):sys.stdout.write('{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"Blocked: no Harness hook launcher under HARNESS_ROOT. End the turn with a NEEDED: line asking the operator to set it or pull the Harness checkout on main.\"}}')\n"
+            ],
+            "async": true
+          }
+        ]
+      }
+    ],
     "SessionStart": [
       {
         "hooks": [

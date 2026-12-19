@@ -398,16 +398,27 @@ def test_control_a_quarantined_session_sweeps_no_cache() -> None:
 def test_must_log_a_tool_batch_and_print_nothing() -> None:
     log = mock.Mock()
     bench = Bench({dispatcher.ARTIFACT_CALL_LOG: log})
-    payload = call_payload(tool(), event=dispatcher.POST_TOOL_BATCH)
+    payload = call_payload(tool(), event=protocol.POST_TOOL_BATCH)
     assert dispatcher.respond(payload, bench.dispatch()) is None
     log.record_batch.assert_called_once_with(payload, log=bench.adapters)
-    assert bench.clock.spans == [dispatcher.CALL_LOG_SPAN]
+    assert bench.clock.spans == [dispatcher.CALL_LOG_SPAN, dispatcher.CALL_LOG_FILL_SPAN]
 
 
-def test_must_record_a_tool_batch_that_cannot_be_logged() -> None:
+def test_must_fill_the_log_after_recording_a_tool_batch() -> None:
+    log = mock.Mock()
+    bench = Bench({dispatcher.ARTIFACT_CALL_LOG: log})
+    payload = call_payload(tool(), event=protocol.POST_TOOL_BATCH)
+    dispatcher.respond(payload, bench.dispatch())
+    assert log.method_calls == [
+        mock.call.record_batch(payload, log=bench.adapters),
+        mock.call.filled(payload, log=bench.adapters),
+    ]
+
+
+def test_must_record_a_tool_batch_that_cannot_be_logged_or_filled() -> None:
     bench = Bench()
-    assert dispatcher.respond(call_payload(tool(), event=dispatcher.POST_TOOL_BATCH), bench.dispatch()) is None
-    assert bench.error_types() == [KeyError]
+    assert dispatcher.respond(call_payload(tool(), event=protocol.POST_TOOL_BATCH), bench.dispatch()) is None
+    assert bench.error_types() == [KeyError, KeyError]
 
 
 def test_must_answer_a_quarantined_session_before_any_other_stage() -> None:

@@ -179,6 +179,10 @@ def test_control_a_line_with_no_total_is_no_run() -> None:
     assert report.run_spans(line + text_lines.LINE_END) is None
 
 
+def test_must_count_a_hook_s_started_line_as_no_run() -> None:
+    assert report.run_spans(hook_timings.started_line([(word(), word())])) is None
+
+
 def test_must_list_the_slowest_runs_first_from_a_given_day_on() -> None:
     files, log, span = FakeFiles(), folder(word(), word()), word()
     faster = generated.number()

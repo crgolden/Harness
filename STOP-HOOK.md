@@ -100,6 +100,12 @@ the file would refuse every message. The bootstrap catches the missing file and 
 `settings.json` syncs to every machine, so a launcher is registered only once every machine's checkout holds it. The
 triage account's own profile registers none of these hooks.
 
+The prompt hook writes two lines to `<account root>\hook-timings\prompt-<UTC date>.log`
+(`harness/hooks/hook_timings.py`): one as it starts, with the event, the short session and `stage=started`, and one
+as it ends, with the decision, the total and every span. Claude Code kills the hook at its 30-second limit before the
+second line, so a `started` line with no ending line after it for the same session is a run that never finished. Both
+log readers skip the `started` line: it carries no `total=` and no span.
+
 ## Eject
 
 **Only an attempt to change the gate that judges the session ejects it.** The trigger is the main-checkout

@@ -215,3 +215,15 @@ def test_control_a_prompt_let_through_is_timed_as_deferred() -> None:
 def test_control_a_prompt_given_context_is_timed_as_hook_output() -> None:
     fields, _ = timed(json.dumps({protocol.HOOK_SPECIFIC_OUTPUT: {}}))
     assert fields[protocol.DECISION] == protocol.HOOK_SPECIFIC_OUTPUT
+
+
+def test_must_start_a_prompt_s_timing_with_its_event_and_short_session_and_no_decision() -> None:
+    session = generated.session_id()
+    assert prompt_check.session_fields(json.dumps({protocol.SESSION_ID: session})) == [
+        (dispatcher.EVENT_FIELD, protocol.USER_PROMPT_SUBMIT),
+        (dispatcher.SESSION_FIELD, session[: dispatcher.SHORT_SESSION]),
+    ]
+
+
+def test_control_a_prompt_with_no_session_starts_its_timing_naming_none() -> None:
+    assert (dispatcher.SESSION_FIELD, None) in prompt_check.session_fields(json.dumps({}))

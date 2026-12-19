@@ -1,3 +1,4 @@
+import functools
 import json
 import os
 from collections.abc import Callable, Sequence
@@ -23,6 +24,7 @@ LOG_FOLDER = "artifact-calls"
 ARTIFACT_TOOLS = (claude_code_protocol.ARTIFACT, claude_code_protocol.ARTIFACT_DATA)
 STAMP_SUFFIX = ".at.json"
 COMPLETE_MARKER = "complete.marker"
+BACKFILL_CLAIM = "backfill"
 ID = "id"
 RESPONSE = "response"
 AT = "at"
@@ -65,6 +67,8 @@ class CallLog:
     files: CallFiles
     now: Callable[[], datetime]
     fold: Fold
+    claim: Callable[[str], str | None]
+    release: Callable[[str, str], None]
 
 
 def log_directory(session_id: str, root: str) -> str:
@@ -215,6 +219,24 @@ def backfill(transcript_path: str, *, log: CallLog | Adapters) -> int:
     return written
 
 
+def filled(payload: dict[str, Any], *, log: CallLog | Adapters) -> int | None:
+    transcript_path = text_or_none(payload.get(claude_code_protocol.TRANSCRIPT_PATH))
+    session_id = session_of(transcript_path)
+    if transcript_path is None or session_id is None:
+        return None
+    log = built(log, process_log)
+    if is_complete(session_id, log=log):
+        return None
+    claim = os.path.join(log_directory(session_id, log.root), BACKFILL_CLAIM)
+    token = log.claim(claim)
+    if token is None:
+        return None
+    try:
+        return backfill(transcript_path, log=log)
+    finally:
+        log.release(claim, token)
+
+
 def run_backfill(paths: list[str], log: CallLog) -> tuple[int, list[str]]:
     if not paths:
         return USAGE_EXIT, [USAGE]
@@ -285,9 +307,12 @@ def process_log(adapters: Adapters) -> CallLog:
         result: dict[str, Any] = transcript_fold.fold(path, kind, needles, initial, step, folds=adapters)
         return result
 
+    folds = transcript_fold.process_folds(adapters)
     return CallLog(
         root=claude_temp.account_root_of(adapters),
         files=adapters.files,
         now=lambda: datetime.now(UTC),
         fold=fold,
+        claim=functools.partial(transcript_fold.took_lock, folds=folds),
+        release=functools.partial(transcript_fold.released, folds=folds),
     )

@@ -30,6 +30,7 @@ def handler_key(handler: object) -> str | None:
             handler.get(claude_code_protocol.COMMAND),
             handler.get(claude_code_protocol.HANDLER_ARGS),
             handler.get(claude_code_protocol.HANDLER_URL),
+            handler.get(claude_code_protocol.HANDLER_ASYNC) is True,
         ],
         sort_keys=True,
     )
@@ -51,19 +52,28 @@ def lacked_entries(settings: dict[str, Any], held: Collection[str]) -> list[str]
     return sorted(key for key in handlers(settings.get(claude_code_protocol.HOOKS)) if key not in held)
 
 
-def launcher_settings(launchers: Mapping[str, str]) -> dict[str, Any]:
-    handler = {
+type Launchers = Mapping[str, tuple[str, bool]]
+
+
+def launcher_handler(launcher: str, background: bool) -> dict[str, Any]:
+    ran: dict[str, Any] = {claude_code_protocol.HANDLER_ASYNC: True} if background else {}
+    return {
         claude_code_protocol.TYPE: claude_code_protocol.COMMAND,
         claude_code_protocol.COMMAND: plugin_hooks.PYTHON,
+        plugin_hooks.ARGS: [python_args.INLINE_OPTION, launcher],
+        **ran,
     }
+
+
+def launcher_settings(launchers: Launchers) -> dict[str, Any]:
     hooks = {
-        event: [{claude_code_protocol.HOOKS: [{**handler, plugin_hooks.ARGS: [python_args.INLINE_OPTION, launcher]}]}]
-        for event, launcher in launchers.items()
+        event: [{claude_code_protocol.HOOKS: [launcher_handler(launcher, background)]}]
+        for event, (launcher, background) in launchers.items()
     }
     return {claude_code_protocol.HOOKS: hooks}
 
 
-def problems(path: str, sample: dict[str, Any] | None, launchers: Mapping[str, str]) -> list[str]:
+def problems(path: str, sample: dict[str, Any] | None, launchers: Launchers) -> list[str]:
     if sample is None:
         return [UNREADABLE.format(path=path)]
     held = handlers(sample.get(claude_code_protocol.HOOKS))

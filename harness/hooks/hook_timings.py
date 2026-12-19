@@ -23,6 +23,8 @@ TOTAL = "total"
 TOTAL_FIELD = TOTAL + FIELD_MARK + "{total:.0f}ms"
 FIELD_JOIN = "\t"
 ADAPTERS_SPAN = "adapters"
+STAGE = "stage"
+STARTED = "started"
 
 
 class Clock:
@@ -84,6 +86,22 @@ def line(clock: Clock, fields: Iterable[tuple[str, object]], now: datetime | Non
     return FIELD_JOIN.join(head + spans) + text_lines.LINE_END
 
 
+def started_line(fields: Iterable[tuple[str, object]], now: datetime | None = None) -> str:
+    stamp = (now or datetime.now(UTC)).isoformat()
+    head = [stamp] + [FIELD.format(key=key, value=value) for key, value in [*fields, (STAGE, STARTED)]]
+    return FIELD_JOIN.join(head) + text_lines.LINE_END
+
+
+def appended(path: str, text: str, *, files: LogAppends, record: ErrorRecorder) -> bool:
+    try:
+        files.make_dirs(os.path.dirname(path))
+        files.append_text(path, text)
+    except OSError as hook_error:
+        record(hook_error)
+        return False
+    return True
+
+
 def write(
     hook: str,
     clock: Clock,
@@ -94,11 +112,16 @@ def write(
     files: LogAppends,
     record: ErrorRecorder,
 ) -> bool:
-    path = log_path(hook, now, root)
-    try:
-        files.make_dirs(os.path.dirname(path))
-        files.append_text(path, line(clock, fields, now))
-    except OSError as hook_error:
-        record(hook_error)
-        return False
-    return True
+    return appended(log_path(hook, now, root), line(clock, fields, now), files=files, record=record)
+
+
+def write_started(
+    hook: str,
+    fields: Iterable[tuple[str, object]],
+    now: datetime | None = None,
+    *,
+    root: str,
+    files: LogAppends,
+    record: ErrorRecorder,
+) -> bool:
+    return appended(log_path(hook, now, root), started_line(fields, now), files=files, record=record)

@@ -98,16 +98,16 @@ TIMINGS_HOOK = "prompt"
 RESPOND_SPAN = "respond"
 
 
-def timing_fields(text: str | None, output: str | None) -> list[tuple[str, object]]:
+def session_fields(text: str | None) -> list[tuple[str, object]]:
     from harness.hooks import invoke_hook_dispatcher as dispatcher
 
     session = read_payload(text).get(protocol.SESSION_ID)
     shown = session[: dispatcher.SHORT_SESSION] if isinstance(session, str) and session else None
-    return [
-        (dispatcher.EVENT_FIELD, protocol.USER_PROMPT_SUBMIT),
-        (dispatcher.SESSION_FIELD, shown),
-        (protocol.DECISION, prompt_decision(output)),
-    ]
+    return [(dispatcher.EVENT_FIELD, protocol.USER_PROMPT_SUBMIT), (dispatcher.SESSION_FIELD, shown)]
+
+
+def timing_fields(text: str | None, output: str | None) -> list[tuple[str, object]]:
+    return [*session_fields(text), (protocol.DECISION, prompt_decision(output))]
 
 
 def prompt_decision(output: str | None) -> str:

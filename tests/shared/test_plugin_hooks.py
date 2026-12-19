@@ -13,7 +13,7 @@ def handlers(event: str) -> list[dict[str, object]]:
 
 
 def launcher_files(root: str) -> dict[str, str]:
-    return {os.path.join(root, *parts): generated.text() for _, parts, _ in plugin_hooks.LAUNCHERS}
+    return {os.path.join(root, *parts): generated.text() for _, parts, _, _ in plugin_hooks.LAUNCHERS}
 
 
 def manifest_text(options: object) -> str:
@@ -99,7 +99,7 @@ def test_must_report_every_kind_of_problem_in_order() -> None:
 
 
 def test_must_register_one_entry_for_every_launcher_event() -> None:
-    events = [event for event, _, _ in plugin_hooks.LAUNCHERS]
+    events = [event for event, _, _, _ in plugin_hooks.LAUNCHERS]
     assert list(plugin_hooks.document()[claude_code_protocol.HOOKS]) == events
 
 
@@ -115,6 +115,24 @@ def test_must_run_the_dispatcher_by_path_under_the_plugin_root_for_every_tool() 
         ],
     }
     assert handlers(claude_code_protocol.PRE_TOOL_USE) == [expected]
+
+
+def test_must_run_the_dispatcher_in_the_background_after_every_batch_of_tool_calls() -> None:
+    expected = {
+        claude_code_protocol.HOOKS: [
+            {
+                claude_code_protocol.TYPE: plugin_hooks.COMMAND_TYPE,
+                claude_code_protocol.COMMAND: plugin_hooks.PYTHON,
+                plugin_hooks.ARGS: [plugin_hooks.launcher_path(plugin_hooks.DISPATCHER)],
+                claude_code_protocol.HANDLER_ASYNC: True,
+            }
+        ],
+    }
+    assert handlers(claude_code_protocol.POST_TOOL_BATCH) == [expected]
+
+
+def test_control_a_foreground_handler_carries_no_async_flag() -> None:
+    assert claude_code_protocol.HANDLER_ASYNC not in plugin_hooks.handler(plugin_hooks.DISPATCHER, False)
 
 
 def test_control_an_event_with_no_tool_takes_no_matcher() -> None:

@@ -408,6 +408,13 @@ def test_must_fold_answered_rows_by_their_kind_and_needles() -> None:
     assert bench.folded == [(gate.ANSWERED_ROWS_KIND, gate.ANSWERED_NEEDLES)]
 
 
+def test_must_fold_no_transcript_for_answers_while_the_call_log_is_complete() -> None:
+    bench = Bench()
+    bench.complete = True
+    gate.answered_rows(bench.transcript, bench.page())
+    assert bench.folded == []
+
+
 def test_control_no_transcript_reads_no_answered_rows() -> None:
     assert gate.answered_rows(None, Bench().page()) == []
 

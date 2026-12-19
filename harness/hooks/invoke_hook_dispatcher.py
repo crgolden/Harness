@@ -50,6 +50,7 @@ EJECT_SPAN = "eject"
 SWEEP_SPAN = "sweep"
 CACHE_SWEEP_SPAN = "cache sweep"
 CALL_LOG_SPAN = "artifact call log"
+CALL_LOG_FILL_SPAN = "artifact call log fill"
 CALL_STAMP_SPAN = "artifact call stamp"
 
 EVENT_FIELD = "event"
@@ -143,8 +144,6 @@ PRECEDENCE = (DENY, ASK, ALLOW)
 DECISIONS = (*PRECEDENCE, DEFER)
 REASONLESS = (ALLOW, DEFER)
 NOT_IN_SCOPE: Verdict = (DEFER, None)
-
-POST_TOOL_BATCH = "PostToolBatch"
 
 FAILURE_DETAIL_LIMIT = 1200
 
@@ -782,9 +781,11 @@ def sweep_stale_caches(dispatch: Dispatch) -> None:
 def respond(payload: Payload, dispatch: Dispatch) -> dict[str, Any] | None:
     clock = dispatch.clock
     payload = artifact_db_calls.translated_payload(payload)
-    if payload.get(claude_code_protocol.HOOK_EVENT_NAME) == POST_TOOL_BATCH:
+    if payload.get(claude_code_protocol.HOOK_EVENT_NAME) == claude_code_protocol.POST_TOOL_BATCH:
         with clock.span(CALL_LOG_SPAN):
             record_artifact_calls(payload, dispatch)
+        with clock.span(CALL_LOG_FILL_SPAN):
+            fill_artifact_log(payload, dispatch)
         return None
     with clock.span(QUARANTINE_SPAN):
         halted = quarantine_halt(payload, dispatch)
@@ -865,6 +866,13 @@ def stamp_artifact_call(payload: Payload, dispatch: Dispatch) -> None:
 def record_artifact_calls(payload: Payload, dispatch: Dispatch) -> None:
     try:
         dispatch.importer(ARTIFACT_CALL_LOG).record_batch(payload, log=dispatch.adapters)
+    except Exception as hook_error:
+        dispatch.record(hook_error)
+
+
+def fill_artifact_log(payload: Payload, dispatch: Dispatch) -> None:
+    try:
+        dispatch.importer(ARTIFACT_CALL_LOG).filled(payload, log=dispatch.adapters)
     except Exception as hook_error:
         dispatch.record(hook_error)
 

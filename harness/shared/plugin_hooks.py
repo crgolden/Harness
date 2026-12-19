@@ -20,13 +20,14 @@ CURRENT = "{path} matches the launchers table"
 ENTRIES_FOLDER = "entries"
 INDENT = 2
 DISPATCHER = (PACKAGE_FOLDER, "launch_dispatcher.py")
-LAUNCHERS: tuple[tuple[str, tuple[str, ...], bool], ...] = (
-    (claude_code_protocol.PRE_TOOL_USE, DISPATCHER, True),
-    (claude_code_protocol.POST_TOOL_USE, DISPATCHER, True),
-    (claude_code_protocol.SESSION_START, (PACKAGE_FOLDER, "launch_session_start.py"), False),
-    (claude_code_protocol.STOP_EVENT, (PACKAGE_FOLDER, "launch_stop.py"), False),
-    (claude_code_protocol.USER_PROMPT_SUBMIT, (PACKAGE_FOLDER, "launch_prompt.py"), False),
-    (claude_code_protocol.MESSAGE_DISPLAY, (PACKAGE_FOLDER, ENTRIES_FOLDER, "message_display_hook.py"), False),
+LAUNCHERS: tuple[tuple[str, tuple[str, ...], bool, bool], ...] = (
+    (claude_code_protocol.PRE_TOOL_USE, DISPATCHER, True, False),
+    (claude_code_protocol.POST_TOOL_USE, DISPATCHER, True, False),
+    (claude_code_protocol.POST_TOOL_BATCH, DISPATCHER, False, True),
+    (claude_code_protocol.SESSION_START, (PACKAGE_FOLDER, "launch_session_start.py"), False, False),
+    (claude_code_protocol.STOP_EVENT, (PACKAGE_FOLDER, "launch_stop.py"), False, False),
+    (claude_code_protocol.USER_PROMPT_SUBMIT, (PACKAGE_FOLDER, "launch_prompt.py"), False, False),
+    (claude_code_protocol.MESSAGE_DISPLAY, (PACKAGE_FOLDER, ENTRIES_FOLDER, "message_display_hook.py"), False, False),
 )
 
 
@@ -34,21 +35,27 @@ def launcher_path(parts: tuple[str, ...]) -> str:
     return PATH_JOIN.join((PLUGIN_ROOT, *parts))
 
 
-def handler(parts: tuple[str, ...]) -> dict[str, object]:
+def handler(parts: tuple[str, ...], background: bool) -> dict[str, object]:
+    ran: dict[str, object] = {claude_code_protocol.HANDLER_ASYNC: True} if background else {}
     return {
         claude_code_protocol.TYPE: COMMAND_TYPE,
         claude_code_protocol.COMMAND: PYTHON,
         ARGS: [launcher_path(parts)],
+        **ran,
     }
 
 
-def entry(parts: tuple[str, ...], every_tool: bool) -> dict[str, object]:
+def entry(parts: tuple[str, ...], every_tool: bool, background: bool) -> dict[str, object]:
     matched: dict[str, object] = {claude_code_protocol.MATCHER: EVERY_TOOL} if every_tool else {}
-    return {**matched, claude_code_protocol.HOOKS: [handler(parts)]}
+    return {**matched, claude_code_protocol.HOOKS: [handler(parts, background)]}
 
 
 def document() -> dict[str, dict[str, list[dict[str, object]]]]:
-    return {claude_code_protocol.HOOKS: {event: [entry(parts, every_tool)] for event, parts, every_tool in LAUNCHERS}}
+    return {
+        claude_code_protocol.HOOKS: {
+            event: [entry(parts, every_tool, background)] for event, parts, every_tool, background in LAUNCHERS
+        }
+    }
 
 
 def text() -> str:
@@ -66,7 +73,7 @@ def hooks_problems(path: str, files: PluginFiles) -> list[str]:
 
 
 def launcher_problems(root: str, files: PluginFiles) -> list[str]:
-    paths = [os.path.join(root, *parts) for _, parts, _ in LAUNCHERS]
+    paths = [os.path.join(root, *parts) for _, parts, _, _ in LAUNCHERS]
     return [MISSING_LAUNCHER.format(path=path) for path in dict.fromkeys(paths) if not files.is_file(path)]
 
 

@@ -150,6 +150,28 @@ def test_must_record_a_log_it_cannot_write() -> None:
     assert (refused, [type(error) for error in errors]) == (False, [NotADirectoryError])
 
 
+def test_the_started_line_holds_the_fields_then_the_started_stage_and_no_total() -> None:
+    event, now = (word(), word()), moment()
+    expected = hook_timings.FIELD_JOIN.join(
+        [now.isoformat(), field(*event), field(hook_timings.STAGE, hook_timings.STARTED)]
+    )
+    assert hook_timings.started_line([event], now) == expected + text_lines.LINE_END
+
+
+def test_must_append_the_started_line_to_the_hook_s_own_daily_log() -> None:
+    files, root, hook, now, event = FakeFiles(), folder(word()), word(), moment(), (word(), word())
+    errors = list[BaseException]()
+    written = hook_timings.write_started(hook, [event], now, root=root, files=files, record=errors.append)
+    logged = files.read_text(hook_timings.log_path(hook, now, root))
+    assert (written, logged) == (True, hook_timings.started_line([event], now))
+
+
+def test_must_record_a_started_line_it_cannot_write() -> None:
+    errors, root, refusing = list[BaseException](), folder(word()), RefusingFolders()
+    refused = hook_timings.write_started(word(), [], moment(), root=root, files=refusing, record=errors.append)
+    assert (refused, [type(error) for error in errors]) == (False, [NotADirectoryError])
+
+
 def bound(bench: Bench) -> gate_cadence_check.BoundCadence:
     return gate_cadence_check.BoundCadence(gate_cadence_check, bench.cadence)
 

@@ -107,9 +107,16 @@ the slug forms compare equal. The same module parses a result: its JSON summary,
 inside the `untrusted-document-*` tag (a `db_get` result holds the bare document, keyed by the path it asked for).
 
 `artifact_call_log` keeps each artifact call as it lands, one file per call id, in that internal form, so the hooks
-judging page reads and writes read small files rather than fold the transcript. PostToolBatch carries no error flag
-and a hook's denial fires no failure event, so a call counts as landed only when its result has a success shape
-(`landed`).
+judging page reads and writes read small files rather than fold the transcript. The PostToolBatch hook writes it: that
+event's `tool_response` is the serialized result the model saw, the same text a transcript holds, where PostToolUse
+receives the tool's structured output. The hook runs in the background (`async`), so it never holds the next model call
+and no hook timeout cuts it short. A log counts as complete only once a backfill from the transcript marks it so, and
+only that hook runs one: whenever a log is marked complete, the hook that keeps it going is already registered for the
+session. One run at a time holds the backfill claim (the transcript fold's lock), and a complete log is never refilled.
+The page-read notice (on a prompt, whose hook Claude Code cancels after 30 seconds, and after every tool call) reads
+answers only from a complete log and otherwise skips; the Stop hook folds the transcript while the log is incomplete.
+PostToolBatch carries no error flag and a hook's denial fires no failure event, so a call counts as landed only when
+its result has a success shape (`landed`).
 
 ## Docs checks
 

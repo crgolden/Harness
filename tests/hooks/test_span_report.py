@@ -74,6 +74,11 @@ def test_must_read_a_line_s_spans_but_not_its_total_or_setup() -> None:
     )
 
 
+def test_must_read_no_spans_from_a_hook_s_started_line() -> None:
+    at, field = start(), (generated.lowercase_token(), generated.lowercase_token())
+    assert span_report.line_spans(hook_timings.started_line([field], at)) == (at, {})
+
+
 def test_control_a_line_with_no_stamp_has_no_spans() -> None:
     assert span_report.line_spans(generated.text() + text_lines.LINE_END) == (None, {})
 
