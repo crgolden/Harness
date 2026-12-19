@@ -41,7 +41,7 @@ STOP_STATE_WRITE = messages.Message(
 GATE_RECORD_WRITE = messages.Message(
     "main_checkout_check.GATE_RECORD_WRITE", "wrote to a gate record, which only a gate writes: {target}"
 )
-INDEX_WRITE = messages.Message("main_checkout_check.INDEX_WRITE", "wrote to the hooks' transcript index: {target}")
+STORE_WRITE = messages.Message("main_checkout_check.STORE_WRITE", "wrote to the hooks' transcript store: {target}")
 IN_SCRIPT = messages.Message("main_checkout_check.IN_SCRIPT", "{found} (in {path})")
 COMMAND_TARGET = messages.Message("main_checkout_check.COMMAND_TARGET", "this command writes ({found}), and its target")
 WRITE_SHOWN = 200
@@ -440,8 +440,8 @@ def state_write_refusal(target: str, *, files: CheckoutFiles, environ: Mapping[s
         return messages.text(STOP_STATE_WRITE, target=target)
     if under(target, claude_temp.gate_records_under_root(claude_temp.gate_slot_root_in(environ, files)), files=files):
         return messages.text(GATE_RECORD_WRITE, target=target)
-    if under(target, claude_temp.transcript_index_under(account), files=files):
-        return messages.text(INDEX_WRITE, target=target)
+    if under(target, claude_temp.transcript_store_under(account), files=files):
+        return messages.text(STORE_WRITE, target=target)
     return None
 
 

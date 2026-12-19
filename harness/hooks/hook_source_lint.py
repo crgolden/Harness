@@ -1,10 +1,10 @@
 import ast
-import inspect
 import os
 import re
 import sys
 import types
 from collections.abc import Callable, Iterable
+from typing import Protocol
 
 from harness.hooks import (
     gate_cadence_check,
@@ -14,11 +14,10 @@ from harness.hooks import (
     shell_command_rules,
     stop_check,
     stop_tokens,
-    transcript_fold,
-    transcript_index,
+    transcript_read_lint,
     triage_check,
 )
-from harness.ports import ListedTextFiles, OpenedFiles, SourceFiles
+from harness.ports import ListedTextFiles, SourceFiles
 from harness.shared import adapter_set, harness_root, hook_errors, messages, plain_words, text_lines, workspace_names
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -33,7 +32,6 @@ ATTRIBUTE_FIELD = "attr"
 NAME_FIELD = "id"
 SIMPLE_NAMESPACE = "SimpleNamespace"
 DICT_BUILDER = "dict"
-PATH_ARGUMENT = 0
 DISPATCHER_AND_A_HOOK = 2
 NEXT_STATEMENT = 1
 MESSAGE_ARGUMENTS = 2
@@ -53,61 +51,6 @@ PLANTED_LOOSE = "loose_name"
 PLANTED_KEYED_SOURCE = 'KEY = "keyed_name"\nUNUSED = "loose_name"\nfacts = {KEY: 1}\n'
 PLANTED_STOP_GATE = "values = dict(fired=True)\nholder.seen = 1\n"
 
-TRANSCRIPT = "transcript"
-TRANSCRIPT_LAYERS = ("transcript_fold.py", "transcript_view.py", "transcript_index.py")
-BYTE_READS = ("read_bytes_from", "read_byte_range", "byte_lines_from")
-RAW_CALLS = ("reverse_lines", "lines_newest_first", "transcript_tail", OpenedFiles.opened.__name__, *BYTE_READS)
-LAYER_READS = (
-    transcript_index.opened_file.__name__,
-    transcript_index.bytes_from.__name__,
-    transcript_index.byte_range.__name__,
-    transcript_index.lines_from.__name__,
-)
-LAYER_READERS = frozenset(
-    {
-        "declared_items.py:records_since",
-        "find_stop_hook_misfires.py:newest_assistant_text_before",
-        "find_stop_hook_misfires.py:replay",
-        "goal_check.py:session_start",
-        "goal_pin.py:read_from_latch",
-        "merged_branches.py:branches_made",
-        "peer_message_check.py:scan",
-        "stop_check.py:ends_on_a_line",
-        "transcript_scan.py:read_scan",
-    }
-)
-FILE_READS = (
-    "open",
-    "opened",
-    "read_text",
-    "read_first_line",
-    "read_text_head",
-    "read_bytes",
-    "read_bytes_from",
-    "byte_lines_from",
-    "read_byte_range",
-    "read_json",
-    "read_lines",
-    "stream_lines",
-)
-PATH_WRAPPERS = ("str", "fspath")
-SEEK = "seek"
-GETSIZE = "getsize"
-ONE_OPEN_MODULE = os.path.basename(transcript_index.__file__)
-FOLD_LINES_GROUPS = "groups"
-NEEDLE_GROUPS = inspect.signature(transcript_fold.fold_lines).parameters[FOLD_LINES_GROUPS].name
-FOLD_NEEDLES = "needles"
-FOLD_NEEDLES_INDEX = list(inspect.signature(transcript_fold.fold).parameters).index(FOLD_NEEDLES)
-FOLD_RESTART = "restart"
-RESTART_ARGUMENT = inspect.signature(transcript_fold.fold_lines).parameters[FOLD_RESTART].name
-PLANTED_EMPTY_FOLD = f"transcript_fold.{transcript_fold.fold.__name__}(path, kind, (), list, step)\n"
-EMPTY_FOLD_CONTROL = "control: the needleless-fold rule no longer sees a planted fold handed an empty needle tuple"
-PLANTED_BLANK_NEEDLE_FOLD = f"transcript_fold.{transcript_fold.fold.__name__}(path, kind, (b'',), list, step)\n"
-BLANK_NEEDLE_CONTROL = "control: the needleless-fold rule no longer sees a planted fold handed an empty needle"
-PLANTED_RESTARTED_FOLD = (
-    f"transcript_fold.{transcript_fold.fold.__name__}(path, kind, (), list, step, {RESTART_ARGUMENT}=start)\n"
-)
-RESTARTED_FOLD_CONTROL = "control: the needleless-fold rule refuses a planted fold that names its restart point"
 HOOKS_PACKAGE = "harness.hooks"
 PACKAGE_INIT = "__init__.py"
 KIND_SUFFIX = "_KIND"
@@ -130,56 +73,7 @@ PLANTED_REFUSED_COMMAND = "`" + shell_command_rules.PYTHON + ' "{cli}"; {repo}`'
 PLANTED_ALLOWED_COMMAND = "`" + shell_command_rules.PYTHON + ' "{cli}" {repo}`'
 REFUSED_COMMAND_CONTROL = "control: the message-command rule no longer refuses a planted chained command"
 ALLOWED_COMMAND_CONTROL = "control: the message-command rule refuses a planted bare command"
-LATCH_CACHES = {"session_start": (1, "cache_path")}
-READER = "{module}:{function}"
 AT = "{module}:{line}"
-RAW_READ = (
-    "{reader} reads a session transcript raw: read it through transcript_fold, transcript_view or transcript_index, "
-    "whose opened_file is the one open of a transcript"
-)
-SECOND_OPEN = "{opener} opens a file itself: every open in the transcript layer goes through {one}"
-ONE_OPEN_GONE = "{one} opens no file now, so the one-open rule has no open to hold the transcript layer to"
-PLANTED_OPENER = "second_opener"
-PLANTED_OPENS = (
-    f"def {transcript_index.opened_file.__name__}(files, path):\n"
-    f"    return files.{OpenedFiles.opened.__name__}(path)\n\n\n"
-    f"def {PLANTED_OPENER}(files, path):\n"
-    f"    return files.{OpenedFiles.opened.__name__}(path)\n"
-)
-SECOND_OPEN_CONTROL = "control: the one-open rule no longer sees a planted second open in the transcript layer"
-UNLISTED_READER = (
-    "{reader} reads a session transcript through the transcript layer but is not in LAYER_READERS: list it only "
-    "once it reads just the bytes past an offset it saved, or a bounded range, never the whole transcript"
-)
-LISTED_READER_GONE = "{reader} is in LAYER_READERS but reads nothing through the transcript layer: remove it"
-PLANTED_LAYER_READER = "planted_reader"
-PLANTED_LAYER_READ = (
-    f"def {PLANTED_LAYER_READER}(files, path):\n"
-    f"    return transcript_index.{transcript_index.bytes_from.__name__}(path, 0, files)\n"
-)
-LAYER_READER_CONTROL = "control: the layer-reader rule no longer sees a planted unlisted reader of the transcript layer"
-UNCLAIMED_READER = (
-    "{reader} reads a session transcript through the transcript layer without reserving its bytes: call "
-    f"transcript_index.{transcript_index.claim.__name__} before the read, read no further than its grant, and "
-    f"transcript_index.{transcript_index.settle_claim.__name__} after it"
-)
-PLANTED_CLAIMED_READ = (
-    f"def {PLANTED_LAYER_READER}(files, path, size):\n"
-    f"    stop = transcript_index.{transcript_index.claim.__name__}(0, size)\n"
-    f"    return transcript_index.{transcript_index.bytes_from.__name__}(path, stop, files)\n"
-)
-CLAIMED_READER_CONTROL = (
-    "control: the claim rule refuses a planted reader of the transcript layer that claims its bytes"
-)
-NEEDLELESS_FOLD = (
-    "{at} folds a transcript with no searchable "
-    + NEEDLE_GROUPS
-    + " and no "
-    + RESTART_ARGUMENT
-    + ", so it hands Python every line of the whole history: name needles that lead with a non-empty part, "
-    + "or a restart point"
-)
-UNCACHED_LATCH = "{at} calls an offset latch with no cache, so it reads the whole transcript from byte 0"
 SWALLOWED = "{at} catches Exception broadly and neither records nor raises it again (hand it to the recorder)"
 NO_HOOK_MODULES = "no hook module was found in {folder}, so the swallowed-exception rule judged nothing"
 BROAD_EXCEPTION = "Exception"
@@ -371,114 +265,6 @@ def phase_assigned_names(tree: ast.AST) -> set[str | None]:
     return keywords | attributes | keys
 
 
-def called_name(call: ast.Call) -> str | None:
-    return expression_name(call.func)
-
-
-def names_a_transcript(argument: ast.expr) -> bool:
-    if isinstance(argument, ast.Call) and called_name(argument) in PATH_WRAPPERS and argument.args:
-        return names_a_transcript(argument.args[PATH_ARGUMENT])
-    return isinstance(argument, (ast.Name, ast.Attribute)) and TRANSCRIPT in ast.unparse(argument).lower()
-
-
-def raw_read(node: ast.Call) -> bool:
-    name = called_name(node)
-    if name in RAW_CALLS:
-        return True
-    if name == SEEK:
-        return GETSIZE in ast.unparse(node)
-    return name in FILE_READS and bool(node.args) and names_a_transcript(node.args[PATH_ARGUMENT])
-
-
-def raw_readers(tree: ast.AST, module: str) -> set[str]:
-    found = set()
-    for function in ast.walk(tree):
-        if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        nested = {
-            id(node)
-            for inner in ast.walk(function)
-            if isinstance(inner, (ast.FunctionDef, ast.AsyncFunctionDef)) and inner is not function
-            for node in ast.walk(inner)
-        }
-        if any(isinstance(node, ast.Call) and id(node) not in nested and raw_read(node) for node in ast.walk(function)):
-            found.add(READER.format(module=module, function=function.name))
-    return found
-
-
-def line_fold_call(node: ast.Call) -> bool:
-    if called_name(node) == transcript_fold.fold_lines.__name__:
-        return True
-    maker = node.func
-    return isinstance(maker, ast.Call) and any(
-        expression_name(part) == transcript_fold.fold_lines_with.__name__ for part in (maker.func, *maker.args)
-    )
-
-
-def blank_needle(value: ast.expr) -> bool:
-    return isinstance(value, ast.Constant) and (
-        value.value is None or (isinstance(value.value, bytes) and not value.value)
-    )
-
-
-def unsearchable_group(value: ast.expr) -> bool:
-    if isinstance(value, (ast.Tuple, ast.List)):
-        return not value.elts or blank_needle(next(iter(value.elts)))
-    return blank_needle(value)
-
-
-def unsearchable_needles(value: ast.expr) -> bool:
-    if isinstance(value, (ast.Tuple, ast.List)):
-        return not value.elts or any(unsearchable_group(group) for group in value.elts)
-    return isinstance(value, ast.Constant) and value.value is None
-
-
-def keyword_values(node: ast.Call, name: str) -> list[ast.expr]:
-    return [keyword.value for keyword in node.keywords if keyword.arg == name]
-
-
-def restarted(node: ast.Call) -> bool:
-    return bool(keyword_values(node, RESTART_ARGUMENT))
-
-
-def empty_needle_fold(node: ast.Call) -> bool:
-    if called_name(node) != transcript_fold.fold.__name__:
-        return False
-    handed = keyword_values(node, FOLD_NEEDLES)
-    if len(node.args) > FOLD_NEEDLES_INDEX:
-        handed.append(node.args[FOLD_NEEDLES_INDEX])
-    return any(unsearchable_needles(value) for value in handed)
-
-
-def groupless_line_fold(node: ast.Call) -> bool:
-    if not line_fold_call(node):
-        return False
-    handed = keyword_values(node, NEEDLE_GROUPS)
-    return not handed or any(unsearchable_needles(value) for value in handed)
-
-
-def needleless_folds(tree: ast.AST, module: str) -> set[str]:
-    return {
-        AT.format(module=module, line=node.lineno)
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call) and not restarted(node) and (groupless_line_fold(node) or empty_needle_fold(node))
-    }
-
-
-def uncached_latch_calls(tree: ast.AST, module: str) -> set[str]:
-    found = set()
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        name = called_name(node)
-        if name is None or name not in LATCH_CACHES:
-            continue
-        position, keyword = LATCH_CACHES[name]
-        if len(node.args) <= position and not any(given.arg == keyword for given in node.keywords):
-            found.add(AT.format(module=module, line=node.lineno))
-    return found
-
-
 def own_kind_names(tree: ast.Module) -> list[str]:
     targets = [
         target
@@ -547,75 +333,7 @@ def folder_sources(files: ListedTextFiles, folder: str) -> list[tuple[str, ast.M
 
 
 def hook_sources(files: ListedTextFiles) -> list[tuple[str, ast.Module]]:
-    return [(name, tree) for name, tree in folder_sources(files, HERE) if name not in TRANSCRIPT_LAYERS]
-
-
-def layer_sources(files: ListedTextFiles) -> list[tuple[str, ast.Module]]:
-    return [(name, tree) for name, tree in folder_sources(files, HERE) if name in TRANSCRIPT_LAYERS]
-
-
-def opens(node: ast.AST) -> bool:
-    return isinstance(node, ast.Call) and called_name(node) == OpenedFiles.opened.__name__
-
-
-def layer_openers(layers: list[tuple[str, ast.Module]]) -> set[str]:
-    return {
-        READER.format(module=name, function=function.name)
-        for name, tree in layers
-        for function in ast.walk(tree)
-        if isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef))
-        and any(opens(node) for node in ast.walk(function))
-    }
-
-
-def layer_open_problems(layers: list[tuple[str, ast.Module]]) -> list[str]:
-    one = READER.format(module=ONE_OPEN_MODULE, function=transcript_index.opened_file.__name__)
-    openers = layer_openers(layers)
-    found = [SECOND_OPEN.format(opener=opener, one=one) for opener in sorted(openers - {one})]
-    return found if one in openers else [*found, ONE_OPEN_GONE.format(one=one)]
-
-
-def layer_readers(sources: list[tuple[str, ast.Module]]) -> set[str]:
-    return {
-        READER.format(module=name, function=function.name)
-        for name, tree in sources
-        for function in ast.walk(tree)
-        if isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef))
-        and any(isinstance(node, ast.Call) and called_name(node) in LAYER_READS for node in ast.walk(function))
-    }
-
-
-def claims(function: ast.AST) -> bool:
-    return any(
-        isinstance(node, ast.Call) and called_name(node) == transcript_index.claim.__name__
-        for node in ast.walk(function)
-    )
-
-
-def unclaimed_readers(sources: list[tuple[str, ast.Module]]) -> set[str]:
-    return {
-        READER.format(module=name, function=function.name)
-        for name, tree in sources
-        for function in ast.walk(tree)
-        if isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef))
-        and any(isinstance(node, ast.Call) and called_name(node) in LAYER_READS for node in ast.walk(function))
-        and not claims(function)
-    }
-
-
-def layer_reader_problems(sources: list[tuple[str, ast.Module]], listed: frozenset[str] = LAYER_READERS) -> list[str]:
-    readers = layer_readers(sources)
-    found = [UNLISTED_READER.format(reader=reader) for reader in sorted(readers - listed)]
-    found += [UNCLAIMED_READER.format(reader=reader) for reader in sorted(unclaimed_readers(sources))]
-    return found + [LISTED_READER_GONE.format(reader=reader) for reader in sorted(listed - readers)]
-
-
-def transcript_read_problems(sources: list[tuple[str, ast.Module]]) -> list[str]:
-    readers = {reader for name, tree in sources for reader in raw_readers(tree, name)}
-    found = [RAW_READ.format(reader=reader) for reader in sorted(readers)]
-    found += [NEEDLELESS_FOLD.format(at=at) for name, tree in sources for at in sorted(needleless_folds(tree, name))]
-    found += [UNCACHED_LATCH.format(at=at) for name, tree in sources for at in sorted(uncached_latch_calls(tree, name))]
-    return found
+    return folder_sources(files, HERE)
 
 
 def exit_problems(files: SourceFiles, root: str) -> list[str]:
@@ -929,7 +647,10 @@ def formatted_messages(module: str, tree: ast.Module, registered: dict[str, set[
     return found
 
 
-def problems(files: SourceFiles, imported: Callable[[str], types.ModuleType]) -> list[str]:
+class LintedFiles(SourceFiles, transcript_read_lint.LintFiles, Protocol): ...
+
+
+def problems(files: LintedFiles, imported: Callable[[str], types.ModuleType]) -> list[str]:
     found = [
         IMPORTS_THE_GATE.format(name=name, module=STOP_GATE_MODULE)
         for name in GATE_INDEPENDENT
@@ -940,10 +661,7 @@ def problems(files: SourceFiles, imported: Callable[[str], types.ModuleType]) ->
     assigned = phase_assigned_names(stop_gate)
     found += [UNASSIGNED_ROW.format(name=name) for name, _ in stop_check.REFUSALS if name not in assigned]
     sources = hook_sources(files)
-    readers = sources + folder_sources(files, harness_root.SHARED)
-    found += transcript_read_problems(readers)
-    found += layer_reader_problems(readers)
-    found += layer_open_problems(layer_sources(files))
+    found += transcript_read_lint.problems(files)
     found += kind_problems(files, imported)
     found += message_command_problems(files, imported)
     found += exit_problems(files, harness_root.ROOT)
@@ -956,7 +674,7 @@ def problems(files: SourceFiles, imported: Callable[[str], types.ModuleType]) ->
 
 
 def control_problems() -> list[str]:
-    return rule_controls() + source_controls() + layer_controls() + message_controls() + message_command_controls()
+    return rule_controls() + source_controls() + message_controls() + message_command_controls()
 
 
 def rule_controls() -> list[str]:
@@ -989,36 +707,8 @@ def source_controls() -> list[str]:
         UNSCOPED_BUNDLE.format(at=planted_at, builder=PLANTED_BUILDER)
     ]:
         found.append(UNSCOPED_CONTROL)
-    planted_fold = AT.format(module=PLANTED_MODULE, line=text_lines.FIRST_LINE)
-    if needleless_folds(ast.parse(PLANTED_EMPTY_FOLD), PLANTED_MODULE) != {planted_fold}:
-        found.append(EMPTY_FOLD_CONTROL)
-    if needleless_folds(ast.parse(PLANTED_BLANK_NEEDLE_FOLD), PLANTED_MODULE) != {planted_fold}:
-        found.append(BLANK_NEEDLE_CONTROL)
-    if needleless_folds(ast.parse(PLANTED_RESTARTED_FOLD), PLANTED_MODULE):
-        found.append(RESTARTED_FOLD_CONTROL)
     if len(shared_kinds(module_kinds([planted_kind_module()]))) != ONE_BINDING:
         found.append(SHARED_KIND_CONTROL)
-    return found
-
-
-def layer_controls() -> list[str]:
-    found = []
-    planted_open = SECOND_OPEN.format(
-        opener=READER.format(module=ONE_OPEN_MODULE, function=PLANTED_OPENER),
-        one=READER.format(module=ONE_OPEN_MODULE, function=transcript_index.opened_file.__name__),
-    )
-    if layer_open_problems([(ONE_OPEN_MODULE, ast.parse(PLANTED_OPENS))]) != [planted_open]:
-        found.append(SECOND_OPEN_CONTROL)
-    planted_reader = READER.format(module=PLANTED_MODULE, function=PLANTED_LAYER_READER)
-    if layer_reader_problems([(PLANTED_MODULE, ast.parse(PLANTED_LAYER_READ))], frozenset()) != [
-        UNLISTED_READER.format(reader=planted_reader),
-        UNCLAIMED_READER.format(reader=planted_reader),
-    ]:
-        found.append(LAYER_READER_CONTROL)
-    if layer_reader_problems([(PLANTED_MODULE, ast.parse(PLANTED_CLAIMED_READ))], frozenset()) != [
-        UNLISTED_READER.format(reader=planted_reader)
-    ]:
-        found.append(CLAIMED_READER_CONTROL)
     return found
 
 

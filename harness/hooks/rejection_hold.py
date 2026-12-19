@@ -9,6 +9,7 @@ from harness.hooks import goal_pin, operator_words, stop_feedback
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import json_fields, messages, text_lines
 from harness.shared.adapter_set import Adapters, built
+from harness.transcripts import folding, queries, store
 
 DENY = "deny"
 DEFER = "defer"
@@ -201,20 +202,23 @@ def restarts(raw: bytes) -> bool:
     return isinstance(record, dict) and operator_wrote(record)
 
 
-def hold_state(transcript_path: str, *, adapters: Adapters) -> dict[str, Any]:
-    from harness.hooks import transcript_fold
+HOLD_LINES = store.Query(either=(queries.OPERATOR, queries.GOAL_STATUS, queries.ASSISTANT, queries.USERS))
+RESTART_LINES = store.Query(either=(queries.OPERATOR, queries.GOAL_STATUS))
+RESTART = folding.boundary_of(RESTART_LINES, RESTART_NEEDLES, restarts)
 
-    return dict(
-        transcript_fold.fold_lines(
-            transcript_path,
-            FOLD_KIND,
-            initial,
-            fold_line,
-            folds=adapters,
-            groups=tuple((needle,) for needle in NEEDLES),
-            restart=transcript_fold.Restart(tuple((needle,) for needle in RESTART_NEEDLES), restarts),
-        )
+
+def hold_state(transcript_path: str, *, adapters: Adapters) -> dict[str, Any]:
+    folded = folding.fold_lines(
+        transcript_path,
+        FOLD_KIND,
+        HOLD_LINES,
+        initial,
+        fold_line,
+        transcripts=adapters,
+        groups=folding.as_groups(NEEDLES),
+        boundary=RESTART,
     )
+    return initial() if folded is None else dict(folded)
 
 
 def process_held(adapters: Adapters) -> HoldReader:

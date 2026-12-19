@@ -7,7 +7,7 @@ from harness.shared import plain_words, text_lines
 from harness.testing import generated
 from tests.hooks.items_bench import Bench, Refusing, Unloadable, declaration, item, question
 from tests.hooks.stop_bench import Raising
-from tests.words import SPACE, folder, line, quoted, word
+from tests.words import SPACE, line, quoted, word
 
 NEEDED = stop_tokens.NEEDED + stop_tokens.TOKEN_COLON
 
@@ -345,13 +345,13 @@ def test_control_an_item_of_a_repo_the_session_s_gate_runs_on_is_not_workable() 
     assert gate.workable_item_or_holds(bench.transcript, items=bench.items) == (None, None, [])
 
 
-def test_must_ask_which_repos_the_session_s_gate_runs_on_under_the_stop_s_temp_root_and_workspace() -> None:
-    bench, root = Bench(), folder(word())
+def test_must_ask_which_repos_the_session_s_gate_runs_on_in_the_stop_s_workspace() -> None:
+    bench = Bench()
     bench.cadence.declare({word(): [(word(), False)]})
-    gate.workable_item_or_holds(bench.transcript, items=bench.items, temp_root=root)
-    transcript, cadence, temp_root, workspace_root, record = bench.gating.args
-    found = (transcript, cadence, temp_root, workspace_root(), record)
-    assert found == (bench.transcript, bench.cadence, root, bench.workspace, bench.errors.append)
+    gate.workable_item_or_holds(bench.transcript, items=bench.items)
+    transcript, cadence, workspace_root, record = bench.gating.args
+    found = (transcript, cadence, workspace_root(), record)
+    assert found == (bench.transcript, bench.cadence, bench.workspace, bench.errors.append)
 
 
 def test_must_quote_the_item_flattened_with_no_double_quote() -> None:

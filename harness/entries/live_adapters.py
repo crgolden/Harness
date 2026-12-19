@@ -1,7 +1,7 @@
 import os
 from datetime import UTC, datetime
 
-from harness.adapters import file_io, module_io, process_io
+from harness.adapters import file_io, module_io, process_io, store_io
 from harness.shared import claude_temp, hook_errors
 from harness.shared.adapter_set import Adapters
 
@@ -26,4 +26,5 @@ def live() -> Adapters:
         environ=os.environ,
         resolve=process_io.resolve_host,
         pid=os.getpid(),
+        stores=store_io,
     )

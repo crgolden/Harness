@@ -230,79 +230,38 @@ and `"user"` admit nearly every line.
 `harness/hooks/transcript_view.py` is the stop view: it projects each record to what the page and question checks
 read (artifact db calls, the results of questions and asks reads, operator records, stop feedback, wakes and
 assistant text naming a question id), each cut to the fields those checks use. The readers that run on every call
-fold the projected records into a saved answer (`transcript_view.folded` over `transcript_fold.fold_lines`):
+fold the projected records into a saved answer (`transcript_view.folded` over `folding.fold_lines`):
 `parked_writes`, `operator_records_at_most`, `page_reads_this_turn`, `peer_page_questions`, `session_withdrawn_ids`
-and `operator_corpus` each fold only the lines appended since their last call, and a transcript's state carries into
-the one continuing it. A fold is keyed by its transcript and its kind ("A cache is keyed by the transcript it reads",
-below). A fold whose state a kind of record resets names that record as its restart (`transcript_fold.Restart`):
-`rejection_hold` and `answer_owed` an operator record, `deferral_check` the second-newest record making a tool call.
-With no usable checkpoint it reads backward from the end of the transcript to that record and folds forward only from
-there, so its cost is the turn, never the transcript. Any other cold fold starts from the
-lines the transcript index already lists for its needles.
+and `operator_corpus` each fold only the rows appended since their last call. Every fold reads through the
+transcript's store ("No stop re-reads the whole transcript", below): the store selects the rows the fold's query
+names, and the fold keeps its state in the store by its kind, with the row it reached. A fold whose state a kind of
+record resets names that record as its boundary (`store.Boundary`, `folding.record_boundary`): `rejection_hold` and
+`answer_owed` an operator record, `deferral_check` the second-newest record making a tool call. A cold one starts at
+the newest boundary row, and a warm one that finds a boundary appended past its state starts again from it, so its
+cost is the turn, never the transcript.
 
-**A hook call reads at most `transcript_index.HOOK_SCAN_BYTES` of transcript in all, past the saved offsets.** The
-hook runs every judgment inside a watch (`transcript_index.watched`), and every watch of one hook call draws on one
-`transcript_index.Pool` of that many bytes: the dispatcher's quarantine, eject and sweep reads and every gate's
-judge thread share it, and so do the Stop hook's answer reads and its decision. Every transcript reader (a fold and
-its far-behind restart window, a fold's seed from the needle index, charged by the bytes of the lines it replays,
-an index group, the results index, the cadence scan, the goal latch, the peer-message
-scan, the session-start read, the branches latch, the page-publish tail read) reserves the bytes it wants under the
-pool's lock before reading (`transcript_index.claim`), reads no further than its grant except to finish the line the
-grant cuts (in reads that grow with the bytes already past the grant, so a long cut line costs its length once), keeps
-no line after it, and returns what it left unread (`transcript_index.settle_claim`), so concurrent judges never read the
-same budget twice. A claim of at most `transcript_index.TAIL_CLAIM_BYTES` is granted even from an empty pool, so the
-gates that read only what the last call appended never wait behind another reader's cold catch-up; a call reads at
-most the pool, plus that tail for each reader, plus one line per reader. The head and tail reads that check a saved
-state's validity are a few KiB and are not charged. A reader saves the true prefix it reached and marks the watch
-behind (`mark_behind`) when it stopped short of the end. A nested watch draws on the pool of the watch around it and
-passes its marks to it. Successive calls finish a cold read; the PostToolBatch hook's
-backfill (`transcript_fold.backfill`, one run at a time under its own claim) speeds up only the needle-indexed
-folds. A fold that another process holds the lock of still saves its reach beside the holder's checkpoint
-(`checkpoints.beside_newer`), so every call moves it forward. A command line or a call outside any watch reads
-unbounded. While any reader of a stop is behind, the stop is refused with `block:catching-up`, checked once the
-judgment is made and again after the refusal's reasons are read, before any refused-stop state is written: that
-refusal writes no refused-stop state, so it counts toward no eject run, and the next stop is judged on further state.
-An early verdict (a quarantine halt, an automatic reaction, a goal recorded met) and the operator's grant stand while
-a reader is behind, since none of them rests on the unread tail.
+**A reader reads every row past its saved one in the call that needs it, and judges on the whole transcript.** No
+reader stops short, and no verdict waits on one. Lines that open with a bookkeeping type
+(`claude_code_protocol.BOOKKEEPING_LINE_STARTS`) are never indexed, so no query can select one.
 
-The fold's state lives under the account root (`transcript-fold`), beside
-the transcript index, on the account's own disk, since both hold only what any machine rebuilds from the transcript.
-Every cache key (a transcript and kind, for the index, a fold or a scan) keeps its checkpoints in a folder of its own
-(`checkpoints.key_file`), so a load, a save or a prune lists only that key's files however many the root holds.
-A dispatched hook call sweeps both roots and the cadence scan cache (`claude_temp.GATE_CADENCE_CACHE`) once
-`cache_sweep.SWEEP_INTERVAL_SECONDS` have passed since the account's last sweep (the time of
-`cache_sweep.STAMP_FILE` in the account root, one stat a call), removing each cache entry no save has touched for
-`cache_sweep.STALE_AFTER_SECONDS` (a folder's time moves with each checkpoint written into it): a key folder, a key
-file at the root, or the temporary of a write the hook timeout killed. An entry is cache by its name alone
-(`cache_sweep.cache_entry`: a key digest, or the temporary suffix in any case), so the scan cache's `work-products`
-ledger and `fold.log` are never touched. A sweep dates at most `cache_sweep.EXAMINED_PER_ROOT` entries of a root in
-directory order, with each one's time from the listing itself, and removes at most `cache_sweep.SWEEP_BATCH` of
-them, so no call stats a whole root. A full batch ends the window at the first stale entry it had to leave, so the
-next sweep takes that one first. Each root's window starts where the last one stopped, less the entries it
-removed (the position per root is kept in the stamp file, `cache_sweep.starts`), and a window that reaches the end
-sends the next sweep back to the top, so fresh entries never hide a stale one behind them. The drain rate is
-`cache_sweep.SWEEP_BATCH` entries a root each `cache_sweep.SWEEP_INTERVAL_SECONDS` of hook activity
-(`tests/hooks/test_cache_sweep.py`).
-Each save writes a new checkpoint named for the offset it reached (`harness/hooks/checkpoints.py`) and never replaces
-one a concurrent hook may be reading; a reader takes the newest checkpoint that loads and still matches the
-transcript, so a checkpoint it cannot read sends it to the one before, never to byte 0. Every resume is logged to
-`transcript-fold\fold.log` with its outcome (`resumed`, `restarted`, `seeded`, `fresh`), why each checkpoint it passed
-over was rejected (`unreadable-<error>`, `undecoded`, `other digest`, `no offset`, `no state`, `transcript changed`),
-the offset it loaded, the bytes it scanned, the seconds seeding from the transcript index took (`seed=`, zero
-when nothing was seeded) and how it stood with the key's lock (`locked`, `shared`, `unlocked`). A fold whose unread
-tail is at least `transcript_fold.SCAN_CHECKPOINT_BYTES` (`long_scan`) takes its key's lock (`<checkpoint>.lock`,
-created only when absent) before it reads: holding it, it writes checkpoints (`locked`); finding it held, it answers
-from its own read and saves nothing, never waiting (`shared`). A shorter tail takes no lock and saves as usual
-(`unlocked`). A held lock is taken over when the holder it names has exited, at any age, or, while it names no
-holder yet, once it is older than `transcript_fold.LOCK_STALE_SECONDS` (`lock_is_stale`). Two calls that take over
-one stale lock at once can both hold it; each removes only a lock carrying its own token (`released`), so the worst
-case is two scans of the same bytes, never a lost lock. The holder also writes a
-checkpoint every `transcript_fold.SCAN_CHECKPOINT_BYTES` of a long scan, so a call the timeout kills mid-scan leaves
-the next call a resume point instead of byte 0. The `Hook source lint` step refuses a hook that reads a transcript raw outside these
-layers, and a fold handed no needles. `tests/hooks/test_transcript_view.py`
-holds the projection's cuts and the fold over projected records; `tests/hooks/test_parked_questions.py` holds that a
-fold resumed mid-transcript answers as one pass would, and that the call log and the fold give the same parked writes
-and page reads.
+The stores live under the account root (`transcript-store`), on the account's own disk, since each holds only what any
+machine rebuilds from its transcript. A dispatched hook call sweeps that root and the cadence scan cache
+(`claude_temp.GATE_CADENCE_CACHE`) once `cache_sweep.SWEEP_INTERVAL_SECONDS` have passed since the account's last sweep
+(the time of `cache_sweep.STAMP_FILE` in the account root, one stat a call), removing each cache entry no write has
+touched for `cache_sweep.STALE_AFTER_SECONDS`. A store's files (its database, write-ahead log, shared memory and
+lock) are judged by the newest of them and removed together, only under the store's lock and only while that newest
+file is still that old, so a store a hook writes between the judgment and the lock is kept. An entry is cache by its
+name alone (`cache_sweep.cache_entry`), so the scan cache's `work-products` ledger is never touched. A sweep dates at
+most `cache_sweep.EXAMINED_PER_ROOT` entries of a root in directory order, with each one's time from the listing
+itself, and removes at most `cache_sweep.SWEEP_BATCH` of them, so no call stats a whole root. A full batch ends the
+window at the first stale entry it had to leave, so the next sweep takes that one first. Each root's window starts
+where the last one stopped, less the entries it removed (the position per root is kept in the stamp file,
+`cache_sweep.starts`), and a window that reaches the end sends the next sweep back to the top, so fresh entries never
+hide a stale one behind them (`tests/hooks/test_cache_sweep.py`). Every failure to read a store is recorded with its
+error, and the reader answers as it would with no transcript; a store found corrupt is removed and rebuilt once. The
+`Hook source lint` step refuses a hook that reads a transcript outside `harness/transcripts`.
+`tests/hooks/test_transcript_view.py` holds the projection's cuts and the fold over projected records;
+`tests/transcripts/test_store.py` holds that a warm fold steps only over the rows past its saved one.
 
 ### Held records
 
@@ -965,7 +924,7 @@ The rules card states the same rule under "The goal". **The report is measured, 
 under a `/goal` naming a review, audit, measurement or assessment (`audit_report.audit_goal`), a stop `decide()`
 allowed as `QUEUED:`, `WAITING:` or `DONE:` is refused (`block:audit-report`, `report_owed()`) until the transcript
 holds a `publish_files` or `publish_version` after the goal's first `goal_status` record, other than the parking-lot page, whose result
-carries no error (`audit_report.published_report`, its records read through `transcript_index`). The declaration
+carries no error (`audit_report.published_report`, its records folded from the transcript's store). The declaration
 lists only what the session wrote down; work it never declared still belongs to the goal. Rows:
 `tests/hooks/test_audit_report.py`, `tests/hooks/test_stop_answer_vetoes.py`.
 
@@ -1007,41 +966,38 @@ one transcript scan per file state, `uncommitted_paths` reads one status per che
 read once. `wait_readings` writes only to facts.log, so it never reads a peer's
 gate for a `WAITING:` (`peer=skipped`).
 
-**No stop re-reads the whole transcript.** Every transcript open in the hooks is one function,
-`transcript_index.opened_file`. A reader goes through the fold (`transcript_fold.fold`, `fold_lines`), which saves
-each reader's state with the offset it reached; the shared resumable index (`transcript_index.py`); or keeps its own
-offset beside the session's state and reads forward from it through `transcript_index.bytes_from`, `lines_from`,
-`byte_range` or a handle `opened_file` gave it (the scan, the goal latch, the peer-message, session-start and
-branch latches, the declared-items reads). A reader that needs only the turn folds the newest boundary's offset and
-reads forward from it (`transcript_fold.lines_from_boundary`, `records_after`): back to the operator's newest message
-for the fact scan and `since_operator_records`. The `Hook source lint` step fails on any other read of a transcript
-in `harness/hooks` or `harness/shared` (`hook_source_lint.transcript_read_problems`, a direct `files.opened`
-included), on any function reading through `opened_file` or its helpers that `LAYER_READERS` does not name, and on a
-named one that reads nothing through them (`layer_reader_problems`), and on any open in the layer but `opened_file`'s
-(`layer_open_problems`). A function joins `LAYER_READERS` only once its review shows it reads just the bytes past an
-offset it saved, or a bounded range, so a new reader takes one of those forms, never a tail seek, a backward reader
-or a whole-transcript pass.
+**No stop re-reads the whole transcript.** Every transcript read in a hook goes through one entry point,
+`harness/transcripts` (`store.records`, `store.since`, `store.fold` and the `folding` helpers over them). Each
+transcript has one store, `transcript-store/<key>.sqlite` under the account root, reached only through the
+adapter `harness/adapters/store_io.py`: an index of every line's offset, length and columns (type, subtype,
+attachment type, meta flag, origin, uuid, timestamp, and the tool-use ids a line carries), never the line's bytes.
+Each call first indexes only the bytes past the store's cursor, under the store's lock (`file_io.exclusive`, which
+waits on the OS and is freed when its holder exits), then answers its query from the index and reads the matching
+lines by offset. A reader names the columns it needs (`store.Query`), never scans: `records` answers only a query
+bounded to the newest rows or named tool-use ids, and `fold` reads only the rows past the state it saved. The
+`Hook source lint` step fails on any function outside `harness/transcripts` and `harness/adapters` that reads a
+transcript (`transcript_read_lint`): it follows a transcript's path from where it starts (a name or attribute naming
+a transcript, a path built or tested with `TRANSCRIPT_SUFFIX`, a function returning such a path) through
+assignments, loops, comprehensions, path wrappers and calls into the module a call names, to any file read of it,
+and fails too on any call of the raw transcript primitives and on any store query for a bookkeeping line type the
+store never indexes. Only the reports and skills that read whole histories by design are named in its
+`LISTED_READERS`, each beside its row in `TRANSCRIPT-READS.md`, and a named one that reads nothing fails too.
 
-**Every reader's growth is held by its own unit rows.** The lint above keeps every transcript read in a hook
-process on `opened_file` and the `LAYER_READERS`, so a reader's cost is what that reader reads, and each one's rows
-on fakes hold it to the bytes past its saved offset: `tests/hooks/test_transcript_fold.py` (only the lines appended
-since the saved state), `test_transcript_index.py` (an appended line found
-once), `test_transcript_scan_cache.py` (a scan seeded to the transcript end is saved) and `test_cadence_replay.py`
-(judges that alternate judge no restored call again, and a judge keyed apart does).
+**Every reader's growth is held by the store's rows.** `tests/transcripts/test_store.py` holds a call to the bytes
+appended since the cursor, a fold to the rows past its saved state, a rebuilt store to one read of the transcript and
+later calls to the bytes past it, and a half-written line to never being indexed; each reader's own rows hold it to
+the query it names.
 
-**A cache is keyed by the transcript it reads, never by the code that reads it.** Every fold, line fold, latch,
-transcript scan and needle index is named by its transcript and its kind alone, and stays valid while that
-transcript's head, its saved offset and the bytes before it are unchanged (`transcript_index.still_valid`), so a
-Harness change, a landing or a switch between checkouts rebuilds nothing. A changed step function applies to the lines
-appended after it, and the state it folded before stands: a fix to a step keeps that state's past results for the
-session. Saved state is read only while it has the shape the reader starts from: a fold's state carries every key its
-`initial()` returns and the same container kind (`transcript_fold.same_shape`), a scan carries every field
-`empty_scan()` holds and a latch every field `fresh_latch()` holds; any other is rebuilt, from the needle index
-where its reader has one. A fold whose state gains keys line by line loads on every later call. A classifier's
-verdicts are keyed by its name and the digest of its data inputs (the workspace, its settings, the skill map), so a
-changed setting judges again while a code change does not. Two folds of one kind would read and write one cache, so
-the hook source lint (`hook_source_lint.shared_kinds`) refuses a `_KIND` value two constants share. Cache files no
-reader names any more are removed by `cache_sweep` with every other aged cache entry.
+**A cache is keyed by the transcript it reads, never by the code that reads it.** A fold's state is kept in its
+transcript's store by its kind alone and stays valid while the store does: the store holds the transcript's head and
+tail fingerprints, and a transcript that no longer matches them (a rewind, a replaced file) drops the store and every
+fold state in it. A Harness change, a landing or a switch between checkouts rebuilds nothing. A changed step function
+applies to the rows appended after it, and the state it folded before stands. A fold keeps only state JSON carries
+unchanged (`store.UNKEPT_STATE` refuses any other). A classifier's verdicts are keyed by its name alone, so a call
+keeps the verdict it was judged with, and a changed setting or skill map judges only the calls made after it. Two
+folds of one kind would read and write one state, so the hook source lint (`hook_source_lint.shared_kinds`) refuses
+a `_KIND` value two constants share. `cache_sweep` removes a store whose newest file aged out, its database, write-ahead
+log, shared memory and lock together, and only while it holds the store's lock and the store is still that old.
 
 ### The operator's `/goal clear` sweeps the cleared goal's local state
 
@@ -1507,8 +1463,8 @@ the `STOP_LAUNCHER` constant, a `python -c` bootstrap that finds the clone throu
 latency report (`python -m harness.entries.hook_latency_report_cli`), which takes timings over successful runs only
 and charges a timed-out run its budget, since a timed-out record logs wall-clock until the cancellation was
 recorded. A timed-out Stop hook emits nothing, so the stop proceeds: a read path that grows with the session fails
-open on exactly the longest sessions, which is why every transcript read goes through `opened_file` and resumes
-from an offset it saved.
+open on exactly the longest sessions, which is why every transcript read goes through the transcript's store and
+reads only the rows past the ones it already holds.
 
 ## It must not suppress reporting
 

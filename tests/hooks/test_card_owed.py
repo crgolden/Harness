@@ -4,10 +4,10 @@ from typing import Any
 
 from harness.hooks import card_owed, gate_cadence_check, parking_lot_commits
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import gate_status, messages, pwsh_args, session_home, workspace_names
+from harness.shared import claude_temp, gate_status, messages, pwsh_args, session_home, workspace_names
 from harness.testing import generated
 from tests import picks
-from tests.fakes import RefusingFolders, narrowed
+from tests.fakes import RecordedFiles, RefusingFolders, fake_adapters, narrowed
 from tests.hooks import card_bench
 from tests.hooks.card_bench import Bench
 
@@ -823,6 +823,113 @@ def test_control_another_script_names_no_checkout() -> None:
     bench = Bench()
     script = pwsh_args.FILE_COMMAND.format(os.path.join(bench.checkout, generated.lowercase_token()))
     assert card_owed.launch_checkout(script) is None
+
+
+def launched(bench: Bench, command: str, response: object) -> dict[str, Any]:
+    return {
+        protocol.TOOL_NAME: protocol.POWERSHELL,
+        protocol.SESSION_ID: bench.session,
+        protocol.TOOL_INPUT: {protocol.COMMAND: command},
+        protocol.TOOL_RESPONSE: response,
+    }
+
+
+def backgrounded(output: str) -> dict[str, Any]:
+    return {protocol.BACKGROUND_TASK_ID: generated.lowercase_token(), protocol.BACKGROUND_OUTPUT_PATH: output}
+
+
+def launch_row(command: str, output: str) -> dict[str, Any]:
+    return {
+        protocol.COMMAND: command,
+        gate_cadence_check.STATE: gate_cadence_check.BACKGROUND,
+        gate_cadence_check.OUTPUT_FILE: output,
+    }
+
+
+def launches(bench: Bench) -> Any:
+    path = card_owed.launches_path(bench.session, bench.account_root)
+    return json.loads(bench.files.read_text(path)) if bench.files.exists(path) else None
+
+
+def test_must_record_a_background_gate_launch_under_its_checkout_with_its_output_file() -> None:
+    bench, output = Bench(), generated.lowercase_token()
+    card_owed.record_launch(launched(bench, launch(bench), backgrounded(output)), bench.cards())
+    assert launches(bench) == {card_owed.checkout_key(bench.checkout): launch_row(launch(bench), output)}
+
+
+def test_must_keep_only_the_newest_launch_of_a_checkout() -> None:
+    bench, first, second = Bench(), generated.lowercase_token(), generated.lowercase_token()
+    card_owed.record_launch(launched(bench, launch(bench), backgrounded(first)), bench.cards())
+    card_owed.record_launch(launched(bench, launch(bench), backgrounded(second)), bench.cards())
+    assert launches(bench) == {card_owed.checkout_key(bench.checkout): launch_row(launch(bench), second)}
+
+
+def test_control_a_probe_launch_records_nothing() -> None:
+    bench = Bench()
+    probe = launch(bench) + " " + gate_cadence_check.ONLY_OPTION + " " + generated.lowercase_token()
+    card_owed.record_launch(launched(bench, probe, backgrounded(generated.lowercase_token())), bench.cards())
+    assert launches(bench) is None
+
+
+def test_control_a_foreground_launch_records_nothing() -> None:
+    bench = Bench()
+    card_owed.record_launch(launched(bench, launch(bench), {protocol.STDOUT: generated.text()}), bench.cards())
+    assert launches(bench) is None
+
+
+def test_control_a_launch_with_no_session_records_nothing() -> None:
+    bench = Bench()
+    payload = {**launched(bench, launch(bench), backgrounded(generated.lowercase_token())), protocol.SESSION_ID: None}
+    card_owed.record_launch(payload, bench.cards())
+    assert bench.files.texts == {}
+
+
+def test_must_watch_the_launch_marker_and_never_the_transcript() -> None:
+    adapters, session = fake_adapters(), generated.session_id()
+    expected = card_owed.launches_path(session, claude_temp.account_root_of(adapters))
+    assert card_owed.live_launch_watch(session, adapters=adapters) == [expected]
+
+
+def test_must_learn_a_launch_from_the_marker_alone() -> None:
+    files, session = RecordedFiles(), generated.session_id()
+    adapters = fake_adapters(files)
+    marker = card_owed.launches_path(session, claude_temp.account_root_of(adapters))
+    checkout = os.path.join(generated.lowercase_token(), generated.lowercase_token())
+    command = pwsh_args.FILE_COMMAND.format(os.path.join(checkout, workspace_names.GATE_PS1))
+    files.write_text(marker, json.dumps({checkout: launch_row(command, generated.lowercase_token())}))
+    card_owed.live_starting(session, checkout, adapters=adapters)
+    assert files.loads == [marker]
+
+
+def marker_reads(written_at: float) -> tuple[card_owed.MarkerLaunches, dict[str, Any], float]:
+    bench, output, stale = Bench(), generated.lowercase_token(), float(generated.number())
+    bench.files.write_text(output, generated.text())
+    bench.files.stamps[os.path.normpath(output)] = written_at
+    return card_owed.MarkerLaunches(bench.files, stale), launch_row(launch(bench), output), stale
+
+
+def test_must_read_a_launch_whose_output_was_written_within_the_stale_window_as_live() -> None:
+    written_at = float(generated.number())
+    reads, row, stale = marker_reads(written_at)
+    assert reads.is_live(row, written_at + stale) is True
+
+
+def test_control_a_launch_whose_output_went_quiet_past_the_window_is_not_live() -> None:
+    written_at = float(generated.number())
+    reads, row, stale = marker_reads(written_at)
+    assert reads.is_live(row, written_at + stale + generated.number()) is False
+
+
+def test_control_a_launch_whose_output_is_gone_is_not_live() -> None:
+    reads, row, _ = marker_reads(float(generated.number()))
+    row[gate_cadence_check.OUTPUT_FILE] = generated.lowercase_token()
+    assert reads.is_live(row, float(generated.number())) is False
+
+
+def test_control_no_marker_names_no_launch() -> None:
+    adapters = fake_adapters()
+    checkout = os.path.join(generated.lowercase_token(), generated.lowercase_token())
+    assert card_owed.live_starting(generated.session_id(), checkout, adapters=adapters) == []
 
 
 def test_must_stamp_a_card_published_at_the_moment_it_was_written() -> None:

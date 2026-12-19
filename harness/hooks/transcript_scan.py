@@ -1,14 +1,9 @@
 import dataclasses
-import hashlib
 import json
-import os
 import re
-from collections.abc import Iterable
-from typing import Any, Protocol
+from collections.abc import Callable
+from typing import Any
 
-from harness import ports
-from harness.hooks import checkpoints, transcript_index
-from harness.ports import ErrorRecorder
 from harness.shared import (
     claude_code_protocol,
     json_fields,
@@ -17,31 +12,21 @@ from harness.shared import (
     workspace_names,
 )
 from harness.shared.adapter_set import Adapters
+from harness.transcripts import folding, queries, store
 
 DOTNET_GROUP = "dotnet"
 BEFORE_GROUP = "before"
 AFTER_GROUP = "after"
 OUTPUT_FILE_GROUP = 1
-RECORD_BREAK = b"\n"
 
-SCAN_HEAD_BYTES = 4096
-SCAN_KIND = "gate scan"
-
-OFFSET = "offset"
-HEAD = "head"
 GATES = "gates"
 RESULTS = "results"
 FINISHED = "finished"
 STOPPED = "stopped"
 STOP_CALLS = "stop_calls"
 EDITS = "edits"
-DROPPED_BY = "dropped_by"
-PRUNED = "pruned"
-ADVANCES = "advances"
-READ_AT = "read_at"
-NO_ADVANCES = 0
-ONE_ADVANCE = 1
-JUDGE_ADVANCES_KEPT = 1000
+HISTORY = "history"
+SCAN_KIND = "gate scan"
 AGENT_COMMAND = "{tool}: {description}"
 RESULT_PART_JOIN = " "
 
@@ -206,27 +191,44 @@ LINE_NEEDLES = (
 )
 
 
-class ScanFiles(
-    ports.ReplacedFiles, ports.GrowingFiles, ports.OpenedFiles, ports.RealPaths, checkpoints.CheckpointFiles, Protocol
-): ...
-
-
 SCAN_GROUPS = tuple((needle.encode(text_lines.UTF8),) for needle in LINE_NEEDLES)
+SCAN_LINES = store.Query(
+    either=(
+        queries.tools(
+            claude_code_protocol.TASK_STOP,
+            *sorted(EDIT_TOOLS),
+            *sorted(SHELL_TOOLS),
+            *sorted(AGENT_TOOLS),
+        ),
+        store.Query(origin_kinds=frozenset({claude_code_protocol.TASK_NOTIFICATION})),
+        queries.PROMPTS,
+        queries.QUEUED,
+        queries.QUEUE,
+        store.Query(
+            types=frozenset(
+                {
+                    claude_code_protocol.API_REQUEST,
+                    claude_code_protocol.API_REQUEST_SHAPE,
+                    claude_code_protocol.API_REQUEST_BLOB,
+                }
+            )
+        ),
+        queries.COMPACTIONS,
+    )
+)
+
+type Judge = Callable[[str | None], object]
 
 
 @dataclasses.dataclass(frozen=True)
-class Scans:
-    files: ScanFiles
-    record: ErrorRecorder
-    indexes: transcript_index.Indexes | None = None
+class Judges:
+    gate: Judge
+    history: Judge
+    name: str
 
 
-def process_scans(adapters: Adapters) -> Scans:
-    return Scans(
-        files=adapters.files,
-        record=adapters.record,
-        indexes=transcript_index.process_indexes(adapters),
-    )
+def scan_kind(judges: Judges) -> str:
+    return SCAN_KIND + folding.KIND_SEPARATOR + judges.name
 
 
 def plain_build_target(command: str | None) -> str | None:
@@ -285,10 +287,8 @@ def launched_task(block: dict[str, Any]) -> str | None:
     return found.group(LAUNCHED_TASK_GROUP) if found else None
 
 
-def empty_scan(head: str | None = None) -> dict[str, Any]:
+def empty_scan() -> dict[str, Any]:
     return {
-        HEAD: head,
-        OFFSET: text_lines.FILE_START,
         GATES: {},
         RESULTS: {},
         FINISHED: [],
@@ -298,17 +298,28 @@ def empty_scan(head: str | None = None) -> dict[str, Any]:
     }
 
 
-def absorb(scan: dict[str, Any], line: str, record_error: ErrorRecorder) -> None:
-    if not any(needle in line for needle in LINE_NEEDLES):
-        return
-    try:
-        record = json.loads(line)
-    except ValueError as error:
-        record_error(error)
-        return
-    if isinstance(record, dict):
-        scan[FINISHED].extend(notified_tasks(record))
-        absorb_kind(scan, record)
+def absorb(scan: dict[str, Any], record: dict[str, Any], judges: Judges) -> dict[str, Any]:
+    scan[FINISHED].extend(notified_tasks(record))
+    absorb_kind(scan, record, judges)
+    return scan
+
+
+def gate_scan(path: str | None, judges: Judges, *, transcripts: store.Transcripts | Adapters) -> dict[str, Any] | None:
+    return folding.fold(
+        path,
+        scan_kind(judges),
+        SCAN_LINES,
+        SCAN_GROUPS,
+        empty_scan,
+        lambda scan, record: absorb(scan, record, judges),
+        transcripts=transcripts,
+    )
+
+
+def keep_call(scan: dict[str, Any], call_id: str, gate: dict[str, Any], judges: Judges) -> None:
+    command = gate[claude_code_protocol.COMMAND]
+    if judges.gate(command):
+        scan[GATES][call_id] = {**gate, HISTORY: bool(judges.history(command))}
 
 
 def notification_record(record: dict[str, Any]) -> bool:
@@ -335,18 +346,18 @@ def notified_tasks(record: dict[str, Any]) -> list[str]:
     return [task.strip() for task in RE_TASK_ID.findall(json.dumps(record))]
 
 
-def absorb_kind(scan: dict[str, Any], record: dict[str, Any]) -> None:
+def absorb_kind(scan: dict[str, Any], record: dict[str, Any], judges: Judges) -> None:
     kind = record.get(claude_code_protocol.TYPE)
     if kind == claude_code_protocol.API_REQUEST:
         absorb_request(scan, record)
     elif kind == claude_code_protocol.API_REQUEST_BLOB:
-        absorb_request_copy(scan, record)
+        absorb_request_copy(scan, record, judges)
     elif kind == claude_code_protocol.API_REQUEST_SHAPE or (
         record.get(claude_code_protocol.SUBTYPE) == claude_code_protocol.COMPACT_BOUNDARY
     ):
         scan[RESENDING] = True
     else:
-        absorb_record(scan, record)
+        absorb_record(scan, record, judges)
 
 
 def absorb_request(scan: dict[str, Any], record: dict[str, Any]) -> None:
@@ -357,23 +368,23 @@ def absorb_request(scan: dict[str, Any], record: dict[str, Any]) -> None:
         scan[RESENDING] = False
 
 
-def absorb_record(scan: dict[str, Any], record: dict[str, Any]) -> None:
+def absorb_record(scan: dict[str, Any], record: dict[str, Any], judges: Judges) -> None:
     timestamp = record.get(claude_code_protocol.TIMESTAMP)
     for block in message_blocks(record):
         if block.get(claude_code_protocol.TYPE) == claude_code_protocol.TOOL_USE:
-            absorb_tool_use(scan, block, timestamp)
+            absorb_tool_use(scan, block, timestamp, judges)
         elif block.get(claude_code_protocol.TYPE) == claude_code_protocol.TOOL_RESULT and isinstance(
             block.get(claude_code_protocol.TOOL_USE_ID), str
         ):
             absorb_tool_result(scan, block, record.get(claude_code_protocol.TOOL_USE_RESULT))
 
 
-def absorb_request_copy(scan: dict[str, Any], record: dict[str, Any]) -> None:
+def absorb_request_copy(scan: dict[str, Any], record: dict[str, Any], judges: Judges) -> None:
     if scan.get(RESENDING):
         return
     for block in message_blocks(record):
         if block.get(claude_code_protocol.TYPE) == claude_code_protocol.TOOL_USE:
-            absorb_copied_call(scan, block)
+            absorb_copied_call(scan, block, judges)
             continue
         call_id = block.get(claude_code_protocol.TOOL_USE_ID)
         if (
@@ -397,11 +408,11 @@ def absorb_copied_result(scan: dict[str, Any], call_id: str, block: dict[str, An
         scan[RESULTS][call_id] = [task_id, written]
 
 
-def absorb_copied_call(scan: dict[str, Any], block: dict[str, Any]) -> None:
+def absorb_copied_call(scan: dict[str, Any], block: dict[str, Any], judges: Judges) -> None:
     name = block.get(claude_code_protocol.TOOL_NAME_FIELD)
     call_id = block.get(claude_code_protocol.BLOCK_ID)
     if name in COPIED_TOOLS and call_id not in seen_calls(scan) and call_id not in scan.get(PRIOR_CALLS, []):
-        absorb_tool_use(scan, block, scan.get(REQUEST_AT))
+        absorb_tool_use(scan, block, scan.get(REQUEST_AT), judges)
 
 
 def seen_calls(scan: dict[str, Any]) -> list[Any]:
@@ -419,64 +430,6 @@ def record_edit(scan: dict[str, Any], timestamp: Any, target: str | None) -> Non
     scan[EDITS] = [[at, edited] for at, edited in scan[EDITS] if edited != target] + [[timestamp, target]]
 
 
-def judges(scan: dict[str, Any]) -> dict[str, list[str]]:
-    held = scan.get(DROPPED_BY)
-    if not isinstance(held, dict):
-        held = scan[DROPPED_BY] = {}
-    return held
-
-
-def read_marks(scan: dict[str, Any]) -> dict[str, int]:
-    marks = scan.get(READ_AT)
-    if not isinstance(marks, dict):
-        marks = scan[READ_AT] = {}
-    return marks
-
-
-def forget(scan: dict[str, Any], judge: str) -> None:
-    judges(scan).pop(judge, None)
-    read_marks(scan).pop(judge, None)
-
-
-def joined(scan: dict[str, Any], judge: str, kept: int, advanced: bool) -> bool:
-    held, marks = judges(scan), read_marks(scan)
-    advances = int(scan.get(ADVANCES) or NO_ADVANCES) + (ONE_ADVANCE if advanced else NO_ADVANCES)
-    scan[ADVANCES] = advances
-    changed = marks.get(judge) != advances or judge not in held
-    held[judge] = held.pop(judge, [])
-    marks[judge] = advances
-    for idle in [name for name in held if advances - marks.get(name, NO_ADVANCES) > JUDGE_ADVANCES_KEPT]:
-        forget(scan, idle)
-    while len(held) > kept:
-        forget(scan, next(iter(held)))
-    return changed
-
-
-def needs_fresh_read(scan: dict[str, Any], judge: str) -> bool:
-    return bool(scan.get(PRUNED)) and judge not in judges(scan)
-
-
-def carry_judges(held: dict[str, Any], fresh: dict[str, Any]) -> None:
-    fresh[DROPPED_BY] = judges(held)
-    fresh[READ_AT] = read_marks(held)
-    fresh[ADVANCES] = int(held.get(ADVANCES) or NO_ADVANCES)
-
-
-def drop_calls(scan: dict[str, Any], calls: Iterable[str], judge: str) -> list[str]:
-    held = judges(scan)
-    mine = held.setdefault(judge, [])
-    named = set(mine)
-    mine.extend(call for call in dict.fromkeys(calls) if call not in named)
-    agreed = set(mine).intersection(*(set(others) for others in held.values()))
-    for call in agreed:
-        scan[GATES].pop(call, None)
-        scan[RESULTS].pop(call, None)
-    for name, others in held.items():
-        held[name] = [call for call in others if call not in agreed]
-    scan[PRUNED] = bool(scan.get(PRUNED)) or bool(agreed)
-    return sorted(agreed)
-
-
 def absorb_edit(scan: dict[str, Any], tool_input: dict[str, Any], timestamp: Any) -> None:
     target = tool_input.get(claude_code_protocol.FILE_PATH) or tool_input.get(claude_code_protocol.NOTEBOOK_PATH)
     if isinstance(target, str) and not target.lower().endswith(workspace_names.MARKDOWN_SUFFIX):
@@ -488,7 +441,9 @@ def editing_targets(command: str) -> list[str | None]:
     return paths or [None]
 
 
-def absorb_shell(scan: dict[str, Any], tool_input: dict[str, Any], call_id: object, timestamp: Any) -> None:
+def absorb_shell(
+    scan: dict[str, Any], tool_input: dict[str, Any], call_id: object, timestamp: Any, judges: Judges
+) -> None:
     command = tool_input.get(claude_code_protocol.COMMAND)
     if not isinstance(command, str):
         return
@@ -496,14 +451,19 @@ def absorb_shell(scan: dict[str, Any], tool_input: dict[str, Any], call_id: obje
         for target in editing_targets(command):
             record_edit(scan, timestamp, target)
     elif isinstance(call_id, str):
-        scan[GATES][call_id] = {
-            claude_code_protocol.BLOCK_ID: call_id,
-            claude_code_protocol.TIMESTAMP: timestamp,
-            claude_code_protocol.COMMAND: command,
-        }
+        keep_call(
+            scan,
+            call_id,
+            {
+                claude_code_protocol.BLOCK_ID: call_id,
+                claude_code_protocol.TIMESTAMP: timestamp,
+                claude_code_protocol.COMMAND: command,
+            },
+            judges,
+        )
 
 
-def absorb_tool_use(scan: dict[str, Any], block: dict[str, Any], timestamp: Any) -> None:
+def absorb_tool_use(scan: dict[str, Any], block: dict[str, Any], timestamp: Any, judges: Judges) -> None:
     name = block.get(claude_code_protocol.TOOL_NAME_FIELD)
     tool_input = json_fields.mapping(block, claude_code_protocol.TOOL_INPUT_FIELD)
     call_id = block.get(claude_code_protocol.BLOCK_ID)
@@ -514,16 +474,23 @@ def absorb_tool_use(scan: dict[str, Any], block: dict[str, Any], timestamp: Any)
     if name in EDIT_TOOLS:
         absorb_edit(scan, tool_input, timestamp)
     elif name in SHELL_TOOLS:
-        absorb_shell(scan, tool_input, call_id, timestamp)
+        absorb_shell(scan, tool_input, call_id, timestamp, judges)
     elif name in AGENT_TOOLS and tool_input.get(claude_code_protocol.RUN_IN_BACKGROUND) and isinstance(call_id, str):
         description = json_fields.text(tool_input, claude_code_protocol.DESCRIPTION)
-        scan[GATES][call_id] = {
-            claude_code_protocol.BLOCK_ID: call_id,
-            claude_code_protocol.TIMESTAMP: timestamp,
-            claude_code_protocol.COMMAND: AGENT_COMMAND.format(tool=claude_code_protocol.AGENT, description=description)
-            if description
-            else claude_code_protocol.AGENT,
-        }
+        keep_call(
+            scan,
+            call_id,
+            {
+                claude_code_protocol.BLOCK_ID: call_id,
+                claude_code_protocol.TIMESTAMP: timestamp,
+                claude_code_protocol.COMMAND: AGENT_COMMAND.format(
+                    tool=claude_code_protocol.AGENT, description=description
+                )
+                if description
+                else claude_code_protocol.AGENT,
+            },
+            judges,
+        )
 
 
 def absorb_tool_result(scan: dict[str, Any], block: dict[str, Any], tool_use_result: object) -> None:
@@ -547,74 +514,3 @@ def result_task(block: dict[str, Any], tool_use_result: object) -> tuple[Any, st
         return task_id, written
     recorded = result.get(claude_code_protocol.OUTPUT_FILE)
     return agent_id, recorded if isinstance(recorded, str) and recorded.strip() else None
-
-
-def scan_cache_file(cache_root: str, path: str, files: ports.RealPaths) -> str:
-    digest = hashlib.sha256(transcript_index.transcript_identity(path, files).encode(text_lines.UTF8)).hexdigest()
-    return checkpoints.key_file(cache_root, digest)
-
-
-def load_scan(cache_root: str, path: str, head: str, size: int, *, scans: Scans) -> dict[str, Any] | None:
-    def accept(text: str) -> dict[str, Any] | None:
-        try:
-            scan = json.loads(text)
-        except ValueError as error:
-            scans.record(error)
-            return None
-        if (
-            not isinstance(scan, dict)
-            or not all(key in scan for key in empty_scan())
-            or scan.get(HEAD) != head
-            or not isinstance(scan.get(OFFSET), int)
-            or scan[OFFSET] > size
-        ):
-            return None
-        return scan
-
-    base = scan_cache_file(cache_root, path, scans.files)
-    return checkpoints.newest(base, scans.files, scans.files.read_text, accept, scans.record)
-
-
-def save_scan(cache_root: str, path: str, scan: dict[str, Any], *, scans: Scans) -> None:
-    data = json.dumps(scan, separators=json_fields.COMPACT_SEPARATORS).encode(text_lines.UTF8)
-    checkpoints.put(scan_cache_file(cache_root, path, scans.files), scan[OFFSET], data, scans.files, scans.record)
-
-
-def seeded_from_index(scan: dict[str, Any], path: str, *, scans: Scans) -> None:
-    if scans.indexes is None:
-        return
-    found = transcript_index.indexed_entries(path, SCAN_GROUPS, indexes=scans.indexes)
-    if found is None:
-        return
-    if found.limit > scans.files.size(path):
-        found.close()
-        return
-    for _offset, line in found.entries():
-        absorb(scan, line.removesuffix(RECORD_BREAK).decode(text_lines.UTF8, errors=text_lines.REPLACE), scans.record)
-    scan[OFFSET] = found.limit
-
-
-def read_scan(path: str, cache_root: str, *, scans: Scans, fresh: bool = False) -> tuple[dict[str, Any], bool]:
-    try:
-        with transcript_index.opened_file(path, scans.files) as (handle, size, _):
-            head = hashlib.sha256(handle.read(SCAN_HEAD_BYTES)).hexdigest()
-            scan = None if fresh else load_scan(cache_root, path, head, size, scans=scans)
-            built = not scan
-            if not scan:
-                scan = empty_scan(head)
-                seeded_from_index(scan, path, scans=scans)
-            handle.seek(scan[OFFSET])
-            stop = transcript_index.claim(scan[OFFSET], size)
-            data = handle.read() if stop is None else handle.read(stop - scan[OFFSET])
-            transcript_index.settle_claim(stop, scan[OFFSET] + len(data))
-            if scan[OFFSET] + len(data) < size:
-                transcript_index.mark_behind(SCAN_KIND)
-    except OSError as error:
-        scans.record(error)
-        return empty_scan(), False
-    end = data.rfind(RECORD_BREAK) + len(RECORD_BREAK)
-    for raw in data[:end].split(RECORD_BREAK) if end else []:
-        if raw and not raw.startswith(claude_code_protocol.BOOKKEEPING_LINE_STARTS):
-            absorb(scan, raw.decode(text_lines.UTF8, errors=text_lines.REPLACE), scans.record)
-    scan[OFFSET] += end
-    return scan, built or bool(end)

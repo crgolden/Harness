@@ -1,16 +1,15 @@
 import functools
-import hashlib
 import json
-import os
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
 from harness import ports
-from harness.hooks import declaration_fields, session_name_check, transcript_index
-from harness.shared import claude_code_protocol, claude_temp, json_fields, messages, session_home, text_lines
+from harness.hooks import declaration_fields, mid_turn, session_name_check
+from harness.shared import claude_code_protocol, claude_temp, json_fields, messages, text_lines
 from harness.shared.adapter_set import Adapters, built
+from harness.transcripts import folding, queries, store
 
 SESSION = "session "
 
@@ -20,19 +19,25 @@ PID = "pid"
 DENY = "deny"
 DEFER = "defer"
 
-CACHE_FOLDER = "peer-message-cache"
-OFFSET = "offset"
-HEAD = "head"
-HEAD_BYTES = 4096
-PEER_KIND = "peer messages"
+FOLD_KIND = "peer messages"
 QUOTE_LIMIT = 300
 ELLIPSIS = "..."
-LINE_END = b"\n"
 
 MESSAGE_TAG = "cross-session-message"
+MESSAGE_OPEN = "<" + MESSAGE_TAG
+SEEN = "seen"
 FROM_ATTRIBUTE = "from"
 NAME_ATTRIBUTE = "from-name"
 MARKERS = (MESSAGE_TAG.encode(), json.dumps(claude_code_protocol.SEND_MESSAGE).encode())
+PEER_LINES = store.Query(
+    either=(
+        store.Query(origin_kinds=frozenset({claude_code_protocol.PEER})),
+        queries.QUEUE,
+        store.Query(
+            types=queries.ASSISTANT.types, tool_names=frozenset({claude_code_protocol.SEND_MESSAGE})
+        ),
+    )
+)
 NO_REPLY_WORDS = ("no reply", "needed")
 NO_REPLY_VERB = "is"
 CODE_SPAN_MARK = "`"
@@ -86,18 +91,13 @@ SLOT_HELD_REASON = messages.Message(
 )
 
 type Holder = Callable[[], dict[str, Any] | None]
+type PeerFold = Callable[[str], dict[str, Any] | None]
 
 
-class PeerFiles(ports.OpenedFiles, Protocol):
-    def is_file(self, path: str) -> bool: ...
-
+class PeerFiles(ports.FileChecks, Protocol):
     def list_dir(self, path: str) -> list[str]: ...
 
     def read_text(self, path: str) -> str: ...
-
-    def make_dirs(self, path: str) -> None: ...
-
-    def write_text(self, path: str, text: str) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -105,7 +105,7 @@ class Peers:
     files: PeerFiles
     slot_holder: Holder
     registry: str
-    cache: str
+    fold: PeerFold
 
 
 def live_slot_holder(*, adapters: Adapters) -> dict[str, Any] | None:
@@ -119,7 +119,7 @@ def process_peers(adapters: Adapters) -> Peers:
         files=adapters.files,
         slot_holder=functools.partial(live_slot_holder, adapters=adapters),
         registry=session_name_check.registry_in(adapters.environ),
-        cache=os.path.join(claude_temp.account_root_of(adapters), CACHE_FOLDER),
+        fold=functools.partial(peer_state, adapters=adapters),
     )
 
 
@@ -153,14 +153,36 @@ def announcement_problem(tool_input: object, session_id: str | None, holder: Hol
     )
 
 
-def peer_messages(record: dict[str, Any]) -> list[tuple[str, str | None, str]]:
+def queued_peer_text(record: dict[str, Any]) -> str | None:
+    content = mid_turn.absorbed_content(record)
+    return content if content is not None and content.lstrip().startswith(MESSAGE_OPEN) else None
+
+
+def delivery_ids(record: dict[str, Any]) -> tuple[str | None, str | None]:
+    attachment = json_fields.mapping(record, claude_code_protocol.ATTACHMENT)
+    command = record.get(claude_code_protocol.COMMAND_UUID)
+    source = attachment.get(claude_code_protocol.SOURCE_UUID)
+    return (
+        command if isinstance(command, str) and command else None,
+        source if isinstance(source, str) and source else None,
+    )
+
+
+def peer_texts(record: dict[str, Any]) -> list[object]:
+    queued = queued_peer_text(record)
+    if queued is not None:
+        return [queued]
     attachment = json_fields.mapping(record, claude_code_protocol.ATTACHMENT)
     origin = record.get(claude_code_protocol.ORIGIN) or attachment.get(claude_code_protocol.ORIGIN)
     if not isinstance(origin, dict) or origin.get(claude_code_protocol.ORIGIN_KIND) != claude_code_protocol.PEER:
         return []
     message = json_fields.mapping(record, claude_code_protocol.MESSAGE)
+    return [message.get(claude_code_protocol.CONTENT), attachment.get(claude_code_protocol.PROMPT)]
+
+
+def peer_messages(record: dict[str, Any]) -> list[tuple[str, str | None, str]]:
     found: list[tuple[str, str | None, str]] = []
-    for text in (message.get(claude_code_protocol.CONTENT), attachment.get(claude_code_protocol.PROMPT)):
+    for text in peer_texts(record):
         if isinstance(text, str):
             found.extend(
                 (match.group(ADDRESS_GROUP), match.group(NAME_GROUP), match.group(BODY_GROUP).strip())
@@ -200,12 +222,19 @@ def session_ids_by_address(registry: str, files: PeerFiles) -> dict[str, str]:
     }
 
 
-def fresh_state(head: str | None) -> dict[str, Any]:
-    return {OFFSET: text_lines.FILE_START, HEAD: head, declaration_fields.PENDING: {}}
+def fresh_state() -> dict[str, Any]:
+    return {declaration_fields.PENDING: {}, SEEN: []}
 
 
-def apply(state: dict[str, Any], record: dict[str, Any]) -> None:
-    for address, name, body in peer_messages(record):
+def apply(state: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
+    seen = state.setdefault(SEEN, [])
+    command, source = delivery_ids(record)
+    delivered_before = source is not None and source in seen
+    if delivered_before:
+        seen.remove(source)
+    elif command is not None and queued_peer_text(record) is not None:
+        seen.append(command)
+    for address, name, body in [] if delivered_before else peer_messages(record):
         plain = RE_CODE_SPAN.sub("", body)
         if RE_NEEDS_REPLY.search(plain) and not RE_NO_REPLY.search(plain):
             state[declaration_fields.PENDING][address] = {
@@ -215,63 +244,17 @@ def apply(state: dict[str, Any], record: dict[str, Any]) -> None:
     for target in reply_targets(record):
         for address in [pending for pending in state[declaration_fields.PENDING] if answers(target, pending)]:
             del state[declaration_fields.PENDING][address]
+    return state
 
 
-def cache_path(transcript_path: str, cache_directory: str) -> str:
-    key = hashlib.sha256(os.path.normcase(os.path.normpath(transcript_path)).encode(text_lines.UTF8)).hexdigest()
-    return os.path.join(cache_directory, key + session_home.JSON_SUFFIX)
-
-
-def cached_state(cached_file: str, files: PeerFiles) -> dict[str, Any]:
-    try:
-        loaded = json.loads(files.read_text(cached_file))
-    except OSError, ValueError:
-        return fresh_state(None)
-    well_formed = (
-        isinstance(loaded, dict)
-        and isinstance(loaded.get(OFFSET), int)
-        and isinstance(loaded.get(declaration_fields.PENDING), dict)
-    )
-    return loaded if well_formed else fresh_state(None)
-
-
-def marked_record(raw: bytes) -> dict[str, Any] | None:
-    if raw.startswith(claude_code_protocol.BOOKKEEPING_LINE_STARTS) or not any(marker in raw for marker in MARKERS):
-        return None
-    try:
-        record = json.loads(raw.decode(text_lines.UTF8, errors=text_lines.REPLACE))
-    except ValueError:
-        return None
-    return record if isinstance(record, dict) else None
+def peer_state(transcript_path: str, *, adapters: Adapters) -> dict[str, Any] | None:
+    return folding.fold(transcript_path, FOLD_KIND, PEER_LINES, MARKERS, fresh_state, apply, transcripts=adapters)
 
 
 def scan(transcript_path: str, peers: Peers) -> dict[str, Any]:
-    files = peers.files
-    cached_file = cache_path(transcript_path, peers.cache)
-    state = cached_state(cached_file, files)
-    with transcript_index.opened_file(transcript_path, files) as (handle, size, _):
-        head = hashlib.sha256(handle.read(HEAD_BYTES)).hexdigest()
-        if state.get(HEAD) != head or state[OFFSET] > size:
-            state = fresh_state(head)
-        handle.seek(state[OFFSET])
-        begin = state[OFFSET]
-        stop = transcript_index.claim(begin, size)
-        for raw in handle:
-            if not raw.endswith(LINE_END):
-                break
-            if stop is not None and state[OFFSET] >= stop:
-                transcript_index.mark_behind(PEER_KIND)
-                break
-            state[OFFSET] += len(raw)
-            record = marked_record(raw)
-            if record is not None:
-                apply(state, record)
-        transcript_index.settle_claim(stop, state[OFFSET])
-    try:
-        files.make_dirs(peers.cache)
-        files.write_text(cached_file, json.dumps(state))
-    except OSError:
-        pass
+    state = peers.fold(transcript_path)
+    if state is None:
+        raise OSError(transcript_path)
     return state
 
 

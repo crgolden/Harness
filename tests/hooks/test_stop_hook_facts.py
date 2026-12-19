@@ -190,11 +190,11 @@ def test_must_read_a_transcript_ending_on_a_line_feed_as_ending_on_a_line() -> N
     )
 
 
-def test_must_ask_the_scan_for_its_path_and_byte_limit() -> None:
+def test_must_ask_the_scan_for_its_path() -> None:
     files, path = stored(encoded(user(phrase())) + text_lines.LINE_END.encode())
     scan = Recorder([])
     gate.read_facts(path, files=files, lines=scan, held=nothing, record=list[BaseException]().append)
-    assert scan.args == (path, gate.FACT_SCAN_BYTES)
+    assert scan.args == (path,)
 
 
 def test_must_count_a_held_call_as_a_call_of_the_turn() -> None:

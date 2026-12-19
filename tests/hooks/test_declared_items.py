@@ -3,21 +3,21 @@ import os
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from harness.hooks import declaration_fields, goal_clear, parking_lot_fields, transcript_index
+from harness.hooks import declaration_fields, goal_clear, parking_lot_fields
 from harness.hooks import declared_items as items
 from harness.hooks import declared_verdicts as verdicts
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import claude_temp, text_lines, utc_marks
 from harness.testing import generated
 from tests import picks, transcript_records
-from tests.fakes import FakeFiles, RefusingOpens, narrowed
+from tests.fakes import FakeFiles, fake_adapters, narrowed
 
 type Record = dict[str, Any]
 
 
 class Bench:
-    def __init__(self, files_type: type[FakeFiles] = FakeFiles) -> None:
-        self.files = files_type()
+    def __init__(self) -> None:
+        self.files = FakeFiles()
         self.root = os.path.join(self.files.temp, generated.lowercase_token())
         self.session = generated.session_id()
         self.kept = generated.lowercase_token()
@@ -27,8 +27,18 @@ class Bench:
 
     def audits(self) -> items.Audits:
         return items.Audits(
-            self.root, self.files, self.local, (self.kept.encode(),), self.classify, self.fold, self.allowed
+            self.root,
+            self.files,
+            self.local,
+            (self.kept.encode(),),
+            self.classify,
+            self.fold,
+            self.allowed,
+            self.published,
         )
+
+    def published(self, path: str, since: datetime) -> list[Record]:
+        return items.published_since(path, since, adapters=fake_adapters(files=self.files))
 
     def allowed(self) -> tuple[str, ...]:
         return (self.files.temp,)
@@ -226,17 +236,6 @@ def test_must_name_a_message_by_its_uuid_and_time() -> None:
     stamp = bench.later()
     line = json.dumps(bench.message(message, stamp)).encode()
     assert items.classified_messages([line], bench.audits()) == [(stamp, message)]
-
-
-def test_must_leave_out_a_line_opening_as_bookkeeping_that_holds_a_message() -> None:
-    bench = Bench()
-    record = bench.message(generated.lowercase_token(), bench.later())
-    assert (
-        items.classified_messages(
-            [transcript_records.bookkeeping_opened_where_json_loads_keeps_the_last_type(record)], bench.audits()
-        )
-        == []
-    )
 
 
 def test_control_the_same_message_opening_as_itself_is_named() -> None:
@@ -475,78 +474,28 @@ def test_control_a_page_with_no_timed_verdict_is_never_stale() -> None:
     assert bench.stale() is None
 
 
-def test_must_read_the_records_at_or_after_a_time_in_order() -> None:
+def test_must_read_the_publishes_at_or_after_a_time_in_order() -> None:
     bench = Bench()
-    old = bench.message(generated.lowercase_token(), bench.later())
+    old = publish(bench.later(), {items.URL: generated.host()})
     since = bench.moment + timedelta.resolution
     kept = [
-        bench.message(generated.lowercase_token(), bench.later()),
-        bench.message(generated.lowercase_token(), bench.later()),
+        publish(bench.later(), {items.URL: generated.host()}),
+        publish(bench.later(), {items.URL: generated.host()}),
     ]
-    assert items.records_since(bench.transcript([old, *kept]), since, bench.files) == kept
+    assert bench.published(bench.transcript([old, *kept]), since) == kept
 
 
-def budgeted_records(budget_of: Any) -> tuple[list[Record], Record, Record, list[str]]:
+def test_control_a_record_making_no_artifact_call_is_no_publish() -> None:
     bench = Bench()
-    since = bench.moment + timedelta.resolution
-    first = bench.message(generated.lowercase_token(), bench.later())
-    last = bench.message(generated.lowercase_token(), bench.later())
-    path = bench.transcript([first, last])
-    last_bytes = len(json.dumps(last, separators=(",", ":")) + text_lines.LINE_END)
-    with transcript_index.watched(budget_of(last_bytes, bench.files.size(path))) as watch:
-        found = items.records_since(path, since, bench.files)
-    return found, first, last, watch.behind
+    since = bench.moment
+    message = bench.message(generated.lowercase_token(), bench.later())
+    assert bench.published(bench.transcript([message]), since) == []
 
 
-def test_must_read_records_back_no_further_than_the_watch_budget_and_say_so() -> None:
-    found, _, last, behind = budgeted_records(lambda last_bytes, _size: last_bytes)
-    assert (found, behind) == ([last], [items.RECORDS_KIND])
-
-
-def test_control_records_whose_budget_covers_the_transcript_are_all_read() -> None:
-    found, first, last, behind = budgeted_records(lambda _last_bytes, size: size)
-    assert (found, behind) == ([first, last], [])
-
-
-def charged_records(files_type: type[FakeFiles]) -> tuple[int, int]:
-    bench = Bench(files_type)
-    since = bench.moment + timedelta.resolution
-    first = bench.message(generated.lowercase_token(), bench.later())
-    last = bench.message(generated.lowercase_token(), bench.later())
-    path = bench.transcript([first, last])
-    last_bytes = len(json.dumps(last, separators=(",", ":")) + text_lines.LINE_END)
-    with transcript_index.watched(last_bytes) as watch:
-        items.records_since(path, since, bench.files)
-    return watch.pool.spent, last_bytes
-
-
-def test_must_refund_the_claim_of_a_records_read_that_fails() -> None:
-    spent, _ = charged_records(RefusingOpens)
-    assert spent == transcript_index.NO_BYTES
-
-
-def test_control_a_records_read_that_succeeds_keeps_its_claim() -> None:
-    spent, last_bytes = charged_records(FakeFiles)
-    assert spent == last_bytes
-
-
-def test_control_a_missing_transcript_holds_no_records() -> None:
+def test_control_a_missing_transcript_holds_no_publishes() -> None:
     bench = Bench()
     missing = os.path.join(bench.files.temp, generated.file_name(protocol.TRANSCRIPT_SUFFIX))
-    assert items.records_since(missing, bench.moment, bench.files) == []
-
-
-def test_must_mark_the_window_covered_by_a_record_older_than_it() -> None:
-    bench = Bench()
-    old = json.dumps(bench.message(generated.lowercase_token(), bench.later())).encode()
-    since = bench.moment + timedelta.resolution
-    assert items.records_in_window([old], since) == ([], True)
-
-
-def test_must_keep_a_record_with_no_stamp_in_the_window() -> None:
-    record = {protocol.TYPE: generated.lowercase_token()}
-    since = datetime.fromtimestamp(generated.number(), UTC)
-    assert items.records_in_window([json.dumps(record).encode()], since) == ([record], False)
+    assert bench.published(missing, bench.moment) == []
 
 
 def test_must_parse_a_transcripts_zulu_spelling() -> None:

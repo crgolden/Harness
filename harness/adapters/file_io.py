@@ -6,6 +6,7 @@ import itertools
 import os
 import shutil
 import stat
+import struct
 import sys
 import tempfile
 import zipfile
@@ -21,6 +22,10 @@ FILE_SHARE_WRITE = 2
 FILE_SHARE_DELETE = 4
 SHARE_EVERY_ACCESS = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
 FIRST_BYTE_LENGTH = 1
+FIRST_BYTE_START = 0
+NO_PID = 0
+LINUX_FLOCK = "hhqqixxxx"
+LINUX_TYPE_FIELD = 0
 NO_SECURITY_ATTRIBUTES = 0
 NO_FLAGS = 0
 NO_TEMPLATE = 0
@@ -34,8 +39,6 @@ INVALID_HANDLE = -1
 WRITE_TEXT = "w"
 APPEND_TEXT = "a"
 ZIP_WRITE: Final = "w"
-WINDOWS_PLATFORM = "win32"
-ON_WINDOWS = sys.platform == WINDOWS_PLATFORM
 INTERNAL_FIELD = "internal"
 INTERNAL_HIGH_FIELD = "internal_high"
 OFFSET_FIELD = "offset"
@@ -296,9 +299,35 @@ def read_first_line(path: str) -> str:
         return handle.readline()
 
 
-def read_first_byte(path: str) -> bytes:
-    with open(path, READ_BYTES, opener=READER) as handle:
-        return handle.read(FIRST_BYTE_LENGTH)
+if sys.platform == "win32":
+
+    def read_first_byte(path: str) -> bytes:
+        with open(path, READ_BYTES, opener=READER) as handle:
+            return handle.read(FIRST_BYTE_LENGTH)
+
+elif sys.platform == "darwin":
+
+    def read_first_byte(path: str) -> bytes:
+        import fcntl
+
+        with open(path, READ_BYTES, opener=READER) as handle:
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError as error:
+                raise PermissionError(path) from error
+            return handle.read(FIRST_BYTE_LENGTH)
+
+else:
+
+    def read_first_byte(path: str) -> bytes:
+        import fcntl
+
+        query = struct.pack(LINUX_FLOCK, fcntl.F_WRLCK, os.SEEK_SET, FIRST_BYTE_START, FIRST_BYTE_LENGTH, NO_PID)
+        with open(path, READ_BYTES, opener=READER) as handle:
+            answer = fcntl.fcntl(handle.fileno(), fcntl.F_GETLK, query)
+            if struct.unpack(LINUX_FLOCK, answer)[LINUX_TYPE_FIELD] != fcntl.F_UNLCK:
+                raise PermissionError(path)
+            return handle.read(FIRST_BYTE_LENGTH)
 
 
 def read_text_head(path: str, characters: int, encoding: str = text_lines.UTF8, errors: str = text_lines.STRICT) -> str:
@@ -371,6 +400,9 @@ replace_existing = replace_file if os.name == os_names.WINDOWS else replace
 LOCK_SUFFIX: Final = ".lock"
 APPEND_BYTES: Final = "ab"
 LOCKFILE_EXCLUSIVE_LOCK = 2
+LOCKFILE_FAIL_IMMEDIATELY = 1
+ERROR_LOCK_VIOLATION = 33
+LOCK_RESERVED = 0
 LOCKED_RANGE_LOW = 1
 LOCKED_RANGE_HIGH = 0
 
@@ -385,39 +417,77 @@ class Overlapped(ctypes.Structure):
     )
 
 
-if ON_WINDOWS:
+if sys.platform == "win32":
 
-    def lock_exclusive(handle: BinaryIO) -> None:
+    def lock_exclusive(handle: BinaryIO, waits: bool = True) -> bool:
         import msvcrt
 
         kernel = ctypes.WinDLL(KERNEL32, use_last_error=True)
         native = msvcrt.get_osfhandle(handle.fileno())
         region = Overlapped()
+        flags = LOCKFILE_EXCLUSIVE_LOCK if waits else LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY
         locked = kernel.LockFileEx(
             ctypes.c_void_p(native),
-            LOCKFILE_EXCLUSIVE_LOCK,
-            LOCKED_RANGE_HIGH,
+            flags,
+            LOCK_RESERVED,
             LOCKED_RANGE_LOW,
             LOCKED_RANGE_HIGH,
             ctypes.byref(region),
         )
-        if not locked:
-            raise ctypes.WinError(ctypes.get_last_error())
+        if locked:
+            return True
+        error = ctypes.get_last_error()
+        if not waits and error == ERROR_LOCK_VIOLATION:
+            return False
+        raise ctypes.WinError(error)
 
 else:
 
-    def lock_exclusive(handle: BinaryIO) -> None:
+    def lock_exclusive(handle: BinaryIO, waits: bool = True) -> bool:
         import fcntl
 
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX if waits else fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if waits:
+                raise
+            return False
+        return True
+
+
+def same_file(handle: BinaryIO, path: str) -> bool:
+    try:
+        listed = os.stat(path)
+    except FileNotFoundError:
+        return False
+    held = os.fstat(handle.fileno())
+    return (held.st_dev, held.st_ino) == (listed.st_dev, listed.st_ino)
+
+
+@contextlib.contextmanager
+def held_lock(path: str, waits: bool) -> Iterator[bool]:
+    lock = path + LOCK_SUFFIX
+    while True:
+        with open(lock, APPEND_BYTES) as handle:
+            if not lock_exclusive(handle, waits):
+                yield False
+                return
+            if same_file(handle, lock):
+                yield True
+                return
 
 
 @contextlib.contextmanager
 def exclusive(path: str) -> Iterator[None]:
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    with open(path + LOCK_SUFFIX, APPEND_BYTES) as handle:
-        lock_exclusive(handle)
+    with held_lock(path, waits=True):
         yield
+
+
+@contextlib.contextmanager
+def try_exclusive(path: str) -> Iterator[bool]:
+    with held_lock(path, waits=False) as held:
+        yield held
 
 
 def zip_names(path: str) -> list[str]:

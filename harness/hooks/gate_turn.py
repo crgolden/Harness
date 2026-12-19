@@ -208,7 +208,7 @@ def process_turns(adapters: Adapters) -> Turns:
 
         reads = stop_check.process_waits(adapters)
         cadence = reads.cadence_module()
-        return cadence is not None and bool(reads.own_gate_running(cadence, transcript_path, cadence.hook_state_root()))
+        return cadence is not None and bool(reads.own_gate_running(cadence, transcript_path))
 
     return Turns(
         files=adapters.files,

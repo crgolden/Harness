@@ -3,7 +3,7 @@ import os
 from datetime import UTC, datetime, timedelta
 
 from harness.hooks import gate_cadence_check as gate
-from harness.hooks import transcript_index, transcript_scan
+from harness.hooks import transcript_scan
 from harness.shared import (
     claude_code_protocol,
     exit_codes,
@@ -14,6 +14,7 @@ from harness.shared import (
     workspace_names,
 )
 from harness.testing import generated
+from harness.transcripts import folding
 from tests.hooks.cadence_bench import COMMA, Bench, single_quoted
 from tests.words import line, quoted, status_code, word
 
@@ -270,10 +271,10 @@ def test_must_select_a_request_line_as_claude_code_writes_it() -> None:
         claude_code_protocol.QUERY_SOURCE: claude_code_protocol.MAIN_THREAD_QUERY,
     }
     written = json.dumps(record, separators=claude_code_protocol.RECORD_SEPARATORS).encode(text_lines.UTF8)
-    assert transcript_index.matches(written, gate.REQUEST_NEEDLES) is True
+    assert folding.matches(written, gate.REQUEST_NEEDLES) is True
 
 
 def test_control_the_request_needle_skips_a_request_copy_line() -> None:
     record = {claude_code_protocol.TYPE: claude_code_protocol.API_REQUEST_BLOB, claude_code_protocol.MESSAGE: {}}
     written = json.dumps(record, separators=claude_code_protocol.RECORD_SEPARATORS).encode(text_lines.UTF8)
-    assert transcript_index.matches(written, gate.REQUEST_NEEDLES) is False
+    assert folding.matches(written, gate.REQUEST_NEEDLES) is False

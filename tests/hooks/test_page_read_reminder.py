@@ -16,7 +16,6 @@ def test_must_build_the_live_notices_over_the_handed_adapters() -> None:
     notices = reminder.process_notices(adapters)
     root = os.path.join(claude_temp.account_root_of(adapters), reminder.NOTICE_STATE_FOLDER)
     marker: Any = notices.marker
-    assert notices.ready(generated.file_name(protocol.TRANSCRIPT_SUFFIX)) is False
     assert (notices.files, notices.root, marker.func, marker.keywords) == (
         adapters.files,
         root,
@@ -37,8 +36,6 @@ class Place:
         self.declared: dict[str, Any] | None = {declaration_fields.REPOS: {}, declaration_fields.STANDING: []}
         self.answers: list[str] = []
         self.asked: list[Any] = []
-        self.logged = True
-        self.readied: list[str] = []
         self.timed: list[tuple[str, list[str], list[tuple[str, object]]]] = []
 
     def notices(self) -> reminder.Notices:
@@ -48,14 +45,9 @@ class Place:
             marker=self.marker,
             page_url=self.page_url,
             view=self.view,
-            ready=self.ready,
             answered=self.answered,
             timings=self.timings,
         )
-
-    def ready(self, transcript: str) -> bool:
-        self.readied.append(transcript)
-        return self.logged
 
     def marker(self, transcript: str | None) -> str | None:
         self.asked.append(transcript)
@@ -208,25 +200,11 @@ def test_must_read_the_declaration_by_session_and_the_answers_by_transcript() ->
     assert place.asked == [place.session, place.session, place.transcript]
 
 
-def test_must_not_read_the_answers_while_the_call_log_is_incomplete() -> None:
-    place = Place()
-    place.pending_on_answered()
-    place.logged = False
-    assert (place.remind(), place.asked) == (None, [place.session, place.session])
-
-
-def test_must_ask_whether_the_payloads_transcript_has_a_complete_log() -> None:
-    place = Place()
-    place.pending_on_answered()
-    place.remind()
-    assert place.readied == [place.transcript]
-
-
 def test_control_no_open_item_waiting_on_a_question_reads_no_answers() -> None:
     place = Place()
     place.answers = [generated.lowercase_token()]
     place.declare(place.item(generated.lowercase_token(), done=True))
-    assert (place.remind(), place.readied, place.asked) == (None, [], [place.session, place.session])
+    assert (place.remind(), place.asked) == (None, [place.session, place.session])
 
 
 def test_must_join_each_owed_reason_into_one_notice() -> None:

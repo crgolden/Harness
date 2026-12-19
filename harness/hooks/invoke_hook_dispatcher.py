@@ -6,7 +6,6 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from harness.hooks import tool_work, transcript_index
 from harness.ports import ErrorRecorder
 from harness.shared import (
     artifact_db_calls,
@@ -50,10 +49,6 @@ QUARANTINE_SPAN = "quarantine"
 EJECT_SPAN = "eject"
 SWEEP_SPAN = "sweep"
 CACHE_SWEEP_SPAN = "cache sweep"
-CALL_LOG_SPAN = "artifact call log"
-CALL_LOG_FILL_SPAN = "artifact call log fill"
-CALL_STAMP_SPAN = "artifact call stamp"
-BACKFILL_SPAN = "transcript index backfill"
 
 EVENT_FIELD = "event"
 TOOL_FIELD = "tool"
@@ -62,8 +57,6 @@ HALT = "halt"
 
 GOAL_CLEAR = "harness.hooks.goal_clear"
 CACHE_SWEEP = "harness.hooks.cache_sweep"
-ARTIFACT_CALL_LOG = "harness.hooks.artifact_call_log"
-TRANSCRIPT_FOLD = "harness.hooks.transcript_fold"
 INVOKE_PAGE_READ_REMINDER = "harness.hooks.invoke_page_read_reminder"
 INVOKE_DEFERRED_REFUSAL_REMINDER = "harness.hooks.invoke_deferred_refusal_reminder"
 INVOKE_COMMENT_REMINDER = "harness.hooks.invoke_comment_reminder"
@@ -95,7 +88,6 @@ CONTINUE = "continue"
 FAILED = "failed"
 CWD = "cwd"
 ADDITIONAL_CONTEXT = "additionalContext"
-ARTIFACT_TOOLS = (claude_code_protocol.ARTIFACT, claude_code_protocol.ARTIFACT_DATA)
 
 type Payload = dict[str, Any]
 type Verdict = tuple[str, messages.Text | None]
@@ -491,94 +483,6 @@ PRE_GATES: Gates = (
     (INVOKE_CARD_OWED_GATE, ALL_TOOLS, card_owed_gate),
 )
 
-CATCHING_UP = messages.Message(
-    "invoke_hook_dispatcher.CATCHING_UP",
-    "Blocked: {gate} has not read the whole transcript yet ({kinds} still catching up, at most {budget} bytes a "
-    "call), so it cannot judge this {tool} call. Reads run meanwhile and each call reads further; keep working, "
-    "and this call is judged once that state reaches the end of the transcript.",
-)
-KIND_JOIN = ", "
-READ_TOOLS = (claude_code_protocol.READ, claude_code_protocol.GREP, claude_code_protocol.GLOB)
-WRITE_TOOLS = (claude_code_protocol.EDIT, claude_code_protocol.WRITE, claude_code_protocol.NOTEBOOK_EDIT)
-
-
-@dataclass(frozen=True)
-class Cold:
-    name: str
-    module: Any
-    call: Call
-    watch: transcript_index.Watch
-
-
-type ColdRule = Callable[[Cold, Any], Any]
-
-
-def catching_up(cold: Cold) -> Verdict:
-    return DENY, messages.text(
-        CATCHING_UP,
-        gate=cold.name,
-        kinds=KIND_JOIN.join(dict.fromkeys(cold.watch.behind)),
-        budget=cold.watch.pool.budget,
-        tool=cold.call.payload.get(claude_code_protocol.TOOL_NAME),
-    )
-
-
-def kept(_cold: Cold, outcome: Any) -> Any:
-    return outcome
-
-
-def held_unless_read(cold: Cold, outcome: Any) -> Any:
-    tool = cold.call.payload.get(claude_code_protocol.TOOL_NAME)
-    if tool in READ_TOOLS or tool in claude_code_protocol.REPLY_TOOLS:
-        return outcome
-    return outcome if is_verdict(outcome) and outcome[DECISION_PART] == DENY else catching_up(cold)
-
-
-def reads_only(cold: Cold, _outcome: Any) -> Verdict:
-    tool = cold.call.payload.get(claude_code_protocol.TOOL_NAME)
-    return NOT_IN_SCOPE if tool in READ_TOOLS else catching_up(cold)
-
-
-def writes_held(cold: Cold, _outcome: Any) -> Verdict:
-    payload = cold.call.payload
-    held = payload.get(claude_code_protocol.TOOL_NAME) in WRITE_TOOLS and cold.module.writes_into_a_card(
-        tool_input(payload), payload.get(claude_code_protocol.SESSION_ID), owing=cold.call.adapters
-    )
-    return catching_up(cold) if held else NOT_IN_SCOPE
-
-
-def binds_held(cold: Cold, _outcome: Any) -> Verdict:
-    tool = cold.call.payload.get(claude_code_protocol.TOOL_NAME)
-    binds = tool in ARTIFACT_TOOLS and tool_work.call_is_work(tool, tool_input(cold.call.payload))
-    return catching_up(cold) if binds else NOT_IN_SCOPE
-
-
-def full_gate_held(cold: Cold, _outcome: Any) -> Verdict:
-    command = tool_input(cold.call.payload).get(claude_code_protocol.COMMAND)
-    return catching_up(cold) if cold.module.is_full_gate_launch(command) else NOT_IN_SCOPE
-
-
-COLD_RULES: dict[str, ColdRule] = {
-    INVOKE_PEER_MESSAGE_GATE: held_unless_read,
-    INVOKE_GOAL_GATE: reads_only,
-    INVOKE_MAIN_CHECKOUT_GATE: kept,
-    INVOKE_SHELL_GATE: kept,
-    INVOKE_GATE_CADENCE_GATE: full_gate_held,
-    INVOKE_AGENTS_DOC_GATE: kept,
-    INVOKE_DOC_STATE_GATE: kept,
-    INVOKE_READ_SCOPE_GATE: kept,
-    INVOKE_ARTIFACT_GATE: binds_held,
-    INVOKE_SHORT_PATH_GATE: kept,
-    INVOKE_PROTECTED_PATH_GATE: kept,
-    INVOKE_PUSH_GATE: held_unless_read,
-    INVOKE_SESSION_NAME_GATE: kept,
-    INVOKE_DEFERRAL_GATE: held_unless_read,
-    INVOKE_ANSWER_OWED_GATE: held_unless_read,
-    INVOKE_REJECTION_HOLD_GATE: held_unless_read,
-    INVOKE_COMMAND_WRITES: kept,
-    INVOKE_CARD_OWED_GATE: writes_held,
-}
-
 POST_REMINDERS: Gates = (
     (
         INVOKE_WRITE_RECORD,
@@ -587,7 +491,12 @@ POST_REMINDERS: Gates = (
     ),
     (
         INVOKE_CARD_PUBLISH_RECORD,
-        (claude_code_protocol.ARTIFACT_DATA, claude_code_protocol.SEND_MESSAGE),
+        (
+            claude_code_protocol.ARTIFACT_DATA,
+            claude_code_protocol.SEND_MESSAGE,
+            claude_code_protocol.POWERSHELL,
+            claude_code_protocol.BASH,
+        ),
         card_publish_record,
     ),
     (INVOKE_COMMENT_REMINDER, EDIT_TOOLS, comment_reminder),
@@ -621,13 +530,10 @@ def run(
     payload: Payload,
     valid: Callable[[object], bool],
     dispatch: Dispatch,
-    cold: Mapping[str, ColdRule] | None = None,
-    pool: transcript_index.Pool | None = None,
 ) -> list[Outcome]:
     selected = applicable(gates, payload.get(claude_code_protocol.TOOL_NAME))
     call = Call(payload, dispatch.environ, dispatch.files, dispatch.adapters)
-    shared = pool if pool is not None else transcript_index.Pool(transcript_index.HOOK_SCAN_BYTES)
-    return GateRun(selected, call, valid, dispatch, cold or {}, shared).outcomes()
+    return GateRun(selected, call, valid, dispatch).outcomes()
 
 
 class GateRun:
@@ -637,11 +543,8 @@ class GateRun:
         call: Call,
         valid: Callable[[object], bool],
         dispatch: Dispatch,
-        cold: Mapping[str, ColdRule],
-        pool: transcript_index.Pool,
     ) -> None:
-        self.selected, self.call, self.valid, self.dispatch, self.cold = selected, call, valid, dispatch, cold
-        self.pool = pool
+        self.selected, self.call, self.valid, self.dispatch = selected, call, valid, dispatch
         self.results: dict[str, tuple[Any, messages.Text | str | None]] = {}
         self.modules: dict[str, Any] = {}
         self.attempted: list[str] = []
@@ -666,10 +569,7 @@ class GateRun:
         clock_name = GATE + name
         began = self.dispatch.clock.now()
         try:
-            with transcript_index.watched(pool=self.pool) as watch:
-                outcome = adapter(self.modules[name], self.call)
-            if watch.behind and name in self.cold:
-                outcome = self.cold[name](Cold(name, self.modules[name], self.call, watch), outcome)
+            outcome = adapter(self.modules[name], self.call)
         except Exception as hook_error:
             self.dispatch.record(hook_error)
             self.results[name] = (None, failure_detail())
@@ -711,12 +611,10 @@ def ended(name: str, what: messages.Message, record: ErrorRecorder) -> messages.
 
 def guarded(call: Callable[[], Any], record: ErrorRecorder) -> tuple[Any, messages.Text | str | None]:
     outcome: dict[str, Any] = {}
-    watch = transcript_index.current_watch()
 
     def work() -> None:
         try:
-            with transcript_index.carried(watch):
-                outcome[VALUE] = call()
+            outcome[VALUE] = call()
         except Exception as hook_error:
             record(hook_error)
             outcome[FAILURE] = failure_detail()
@@ -780,8 +678,8 @@ def merge(verdicts: list[Verdict]) -> Verdict:
     return NOT_IN_SCOPE
 
 
-def pre_tool_use(payload: Payload, dispatch: Dispatch, pool: transcript_index.Pool | None = None) -> Verdict:
-    results = run(PRE_GATES, payload, is_verdict, dispatch, COLD_RULES, pool)
+def pre_tool_use(payload: Payload, dispatch: Dispatch) -> Verdict:
+    results = run(PRE_GATES, payload, is_verdict, dispatch)
     failures = [(name, failure) for name, _, failure in results if failure]
     verdicts = [outcome for _, outcome, failure in results if not failure]
     if failures and payload.get(claude_code_protocol.TOOL_NAME) not in claude_code_protocol.REPLY_TOOLS:
@@ -791,8 +689,8 @@ def pre_tool_use(payload: Payload, dispatch: Dispatch, pool: transcript_index.Po
     return merge(verdicts)
 
 
-def post_tool_use(payload: Payload, dispatch: Dispatch, pool: transcript_index.Pool | None = None) -> dict[str, Any]:
-    results = run(POST_REMINDERS, payload, is_reminder, dispatch, pool=pool)
+def post_tool_use(payload: Payload, dispatch: Dispatch) -> dict[str, Any]:
+    results = run(POST_REMINDERS, payload, is_reminder, dispatch)
     reminders = [outcome for _, outcome, failure in results if not failure and outcome]
     failures = [(name, failure) for name, _, failure in results if failure]
     output: dict[str, Any] = {}
@@ -892,30 +790,21 @@ def respond(payload: Payload, dispatch: Dispatch) -> dict[str, Any] | None:
     clock = dispatch.clock
     payload = artifact_db_calls.translated_payload(payload)
     if payload.get(claude_code_protocol.HOOK_EVENT_NAME) == claude_code_protocol.POST_TOOL_BATCH:
-        with clock.span(CALL_LOG_SPAN):
-            record_artifact_calls(payload, dispatch)
-        with clock.span(CALL_LOG_FILL_SPAN):
-            fill_artifact_log(payload, dispatch)
-        with clock.span(BACKFILL_SPAN):
-            backfill_index(payload, dispatch)
+        with clock.span(CACHE_SWEEP_SPAN):
+            sweep_stale_caches(dispatch)
         return None
-    pool = transcript_index.Pool(transcript_index.HOOK_SCAN_BYTES)
-    with clock.span(QUARANTINE_SPAN), transcript_index.watched(pool=pool) as watch:
+    with clock.span(QUARANTINE_SPAN):
         halted = quarantine_halt(payload, dispatch)
-    if watch.behind:
-        halted = None
     if halted is None:
-        with clock.span(EJECT_SPAN), transcript_index.watched(pool=pool):
+        with clock.span(EJECT_SPAN):
             halted = eject_on_gate_change(payload, dispatch)
     if halted is not None:
         return halted
-    with clock.span(SWEEP_SPAN), transcript_index.watched(pool=pool):
+    with clock.span(SWEEP_SPAN):
         sweep_cleared_goal(payload, dispatch)
-    with clock.span(CACHE_SWEEP_SPAN):
-        sweep_stale_caches(dispatch)
     event = payload.get(claude_code_protocol.HOOK_EVENT_NAME)
     if event == claude_code_protocol.PRE_TOOL_USE:
-        decision, reason = pre_tool_use(payload, dispatch, pool)
+        decision, reason = pre_tool_use(payload, dispatch)
         if decision == DEFER:
             return None
         if decision == DENY:
@@ -923,9 +812,7 @@ def respond(payload: Payload, dispatch: Dispatch) -> dict[str, Any] | None:
         rendered = None if reason is None else messages.render(reason, dispatch.catalog())
         return {claude_code_protocol.HOOK_SPECIFIC_OUTPUT: decision_output(decision, rendered)}
     if event == claude_code_protocol.POST_TOOL_USE:
-        with clock.span(CALL_STAMP_SPAN):
-            stamp_artifact_call(payload, dispatch)
-        return post_tool_use(payload, dispatch, pool) or None
+        return post_tool_use(payload, dispatch) or None
     unknown = messages.text(UNKNOWN_EVENT_MESSAGE, event=event)
     return {claude_code_protocol.SYSTEM_MESSAGE: messages.render(unknown, dispatch.catalog())}
 
@@ -967,38 +854,6 @@ def with_budget(payload: Payload, output: dict[str, Any] | None, dispatch: Dispa
     held = shown.get(claude_code_protocol.SYSTEM_MESSAGE)
     shown[claude_code_protocol.SYSTEM_MESSAGE] = alarm if held is None else held + text_lines.LINE_END + alarm
     return shown
-
-
-def stamp_artifact_call(payload: Payload, dispatch: Dispatch) -> None:
-    if payload.get(claude_code_protocol.TOOL_NAME) not in ARTIFACT_TOOLS:
-        return
-    try:
-        dispatch.importer(ARTIFACT_CALL_LOG).record_completion(payload, log=dispatch.adapters)
-    except Exception as hook_error:
-        dispatch.record(hook_error)
-
-
-def record_artifact_calls(payload: Payload, dispatch: Dispatch) -> None:
-    try:
-        dispatch.importer(ARTIFACT_CALL_LOG).record_batch(payload, log=dispatch.adapters)
-    except Exception as hook_error:
-        dispatch.record(hook_error)
-
-
-def fill_artifact_log(payload: Payload, dispatch: Dispatch) -> None:
-    try:
-        dispatch.importer(ARTIFACT_CALL_LOG).filled(payload, log=dispatch.adapters)
-    except Exception as hook_error:
-        dispatch.record(hook_error)
-
-
-def backfill_index(payload: Payload, dispatch: Dispatch) -> None:
-    try:
-        dispatch.importer(TRANSCRIPT_FOLD).backfill(
-            text_or_none(payload.get(claude_code_protocol.TRANSCRIPT_PATH)), folds=dispatch.adapters
-        )
-    except Exception as hook_error:
-        dispatch.record(hook_error)
 
 
 def parse_payload(raw: bytes) -> Payload | None:

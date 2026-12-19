@@ -55,7 +55,7 @@ root_packages = ["harness", "tests"]
 [[tool.importlinter.contracts]]
 name = "CODE-STYLE rule 24: logic reaches no adapter and no entry"
 type = "forbidden"
-source_modules = ["harness.hooks", "harness.shared", "harness.skills", "harness.ports"]
+source_modules = ["harness.hooks", "harness.shared", "harness.skills", "harness.ports", "harness.transcripts"]
 forbidden_modules = ["harness.adapters", "harness.entries"]
 
 [[tool.importlinter.contracts]]
@@ -86,5 +86,4 @@ strict = true
 files = ["harness", "tests", "integration"]
 explicit_package_bases = true
 mypy_path = "stubs"
-always_true = ["ON_WINDOWS"]
 cache_fine_grained = true

@@ -170,18 +170,6 @@ def test_must_record_a_read_that_raised_and_earn_nothing() -> None:
     assert (waiting(waiting_line(word()), found), found.errors) == (False, [picks.first(found.errors)])
 
 
-def test_must_ask_for_its_own_work_in_the_state_root_the_caller_names() -> None:
-    found, root = bench(), folder(word())
-    waiting(waiting_line(word()), found, temp_root=root)
-    assert root in found.running.args
-
-
-def test_must_ask_for_its_own_work_in_the_cadence_state_root_by_default() -> None:
-    found = bench()
-    waiting(waiting_line(word()), found)
-    assert found.cadence.state_root in found.running.args
-
-
 def test_must_judge_the_declaration_in_the_workspace_the_caller_names() -> None:
     found, workspace = bench(), folder(word())
     waiting(waiting_line(word()), found, workspace=workspace)
@@ -408,16 +396,16 @@ def test_must_count_its_own_running_work_as_work_left() -> None:
     assert work_left(bench(running=True)) is True
 
 
-def test_must_hand_the_running_check_the_cadence_hook_root_and_slot_named() -> None:
-    found, transcript, root, slot = bench(), folder(word()), folder(word()), folder(word())
-    gate.own_work_left(transcript, root, slot, waits=found.waits)
-    assert found.running.args == (found.cadence, transcript, root, slot)
+def test_must_hand_the_running_check_the_cadence_hook_and_the_slot_named() -> None:
+    found, transcript, slot = bench(), folder(word()), folder(word())
+    gate.own_work_left(transcript, slot, waits=found.waits)
+    assert found.running.args == (found.cadence, transcript, slot)
 
 
-def test_must_hand_the_running_check_the_cadence_hook_s_own_root_when_none_is_named() -> None:
+def test_must_hand_the_running_check_no_slot_when_none_is_named() -> None:
     found, transcript = bench(), folder(word())
     gate.own_work_left(transcript, waits=found.waits)
-    assert found.running.args == (found.cadence, transcript, found.cadence.state_root, None)
+    assert found.running.args == (found.cadence, transcript, None)
 
 
 def test_control_no_cadence_hook_is_no_work_left() -> None:

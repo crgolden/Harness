@@ -1,9 +1,10 @@
 from collections.abc import Callable
 from typing import Any, cast
 
-from harness.hooks import parking_lot_fields, transcript_index, transcript_view
+from harness.hooks import parking_lot_fields, transcript_view
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol as protocol
+from harness.transcripts import folding
 from tests.artifact_results import as_text, fetched, listed
 from tests.words import word
 
@@ -124,7 +125,7 @@ def test_must_fold_the_questions_reads_once_whatever_page_this_session_holds() -
     fold, path = KindFold(), word()
     gate.peer_page_questions(path, page(), adapters=cast(Any, fold))
     gate.peer_page_questions(path, page(), adapters=cast(Any, fold))
-    viewed = transcript_view.VIEW_KIND + transcript_index.KIND_SEPARATOR + gate.PEER_QUESTIONS_KIND
+    viewed = transcript_view.VIEW_KIND + folding.KIND_SEPARATOR + gate.PEER_QUESTIONS_KIND
     assert fold.kinds == [viewed, viewed]
 
 

@@ -8,6 +8,7 @@ from harness.hooks.mid_turn import ABSORBED_NEEDLES, MID_TURN_NEEDLES, absorbed_
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import json_fields, plain_words, text_lines
 from harness.shared.adapter_set import Adapters, built
+from harness.transcripts import queries, store
 
 NEVER_SAID = 0.0
 
@@ -65,16 +66,14 @@ class Words:
 
 def process_words(adapters: Adapters) -> Words:
     def chain(transcript: str | None) -> list[str]:
-        from harness.hooks import transcript_index
-
-        return transcript_index.chain(transcript)
+        return [transcript] if transcript is not None else []
 
     def fold(transcript: str, kind: str, initial: Callable[[], Folded], step: Step, needles: list[bytes]) -> Folded:
-        from harness.hooks import transcript_fold, transcript_index
+        from harness.transcripts import folding
 
-        groups = transcript_index.as_groups(needles)
-        folded: Folded = transcript_fold.fold_lines(transcript, kind, initial, step, folds=adapters, groups=groups)
-        return folded
+        groups = folding.as_groups(needles)
+        folded = folding.fold_lines(transcript, kind, WORD_LINES, initial, step, transcripts=adapters, groups=groups)
+        return initial() if folded is None else folded
 
     def answers(transcript: str | None) -> list[tuple[str, Any]]:
         from harness.hooks import artifact_check
@@ -316,6 +315,17 @@ def answered_entries(record: dict[str, Any]) -> list[list[Any]]:
 
 type Reader = tuple[str, tuple[bytes, ...], Callable[[dict[str, Any]], Any], bool]
 
+WORD_LINES = store.Query(
+    either=(
+        queries.OPERATOR,
+        queries.REJECTIONS,
+        queries.tools(protocol.ASK_USER_QUESTION),
+        queries.GOAL_STATUS,
+        store.Query(origin_kinds=frozenset({protocol.AUTO_CONTINUATION})),
+        store.Query(types=frozenset({protocol.LAST_PROMPT_RECORD, protocol.API_REQUEST_BLOB})),
+        queries.QUEUE,
+    )
+)
 READERS: tuple[Reader, ...] = (
     (HUMAN, OPERATOR_NEEDLES, human_text, True),
     (REJECTION, REJECTION_NEEDLES, rejection_text, True),

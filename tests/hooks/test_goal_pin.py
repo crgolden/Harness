@@ -1,16 +1,16 @@
-import io
 import json
 import os
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
-from typing import Any, BinaryIO
+from typing import Any
 
-from harness.hooks import goal_pin, mid_turn, stop_tokens, transcript_index
+from harness.hooks import goal_pin, mid_turn, stop_tokens
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import json_fields, safe_names, text_lines, utc_marks
 from harness.testing import generated
-from tests import picks, transcript_records
-from tests.fakes import CRLF, FakeFiles, GrowingFiles, RefusingByteReads, RefusingFolders
+from harness.transcripts import store
+from tests import picks
+from tests.fakes import CRLF, FakeFiles, RefusingFolders
 
 type Record = dict[str, Any]
 
@@ -21,13 +21,22 @@ class Bench:
         self.root = os.path.join(self.files.temp, generated.lowercase_token())
         self.session = generated.session_id()
         self.transcript = os.path.join(self.files.temp, generated.file_name(protocol.TRANSCRIPT_SUFFIX))
+        self.unavailable = False
 
     def pins(self) -> goal_pin.Pins:
         return goal_pin.Pins(self.files, self.fold)
 
     def fold(
-        self, path: str, kind: str, needles: Sequence[bytes], initial: Callable[[], Record], step: goal_pin.Step
-    ) -> Record:
+        self,
+        path: str,
+        kind: str,
+        query: store.Query,
+        needles: Sequence[bytes],
+        initial: Callable[[], Record],
+        step: goal_pin.Step,
+    ) -> Record | None:
+        if self.unavailable:
+            return None
         state = initial()
         for line in self.matching(path, needles):
             state = step(state, json.loads(line))
@@ -49,10 +58,6 @@ class Bench:
 
     def latched_goal(self) -> str | None:
         return goal_pin.goal_in_force(self.transcript, self.root, self.session, pins=self.pins())
-
-    def latched_at_end(self) -> Record:
-        data = self.files.read_bytes(self.transcript)
-        return {**latched(None, len(data)), goal_pin.HEAD: goal_pin.head_digest(data)}
 
     def latch(self, state: Record) -> str:
         path = str(goal_pin.latch_path(self.root, self.session, self.transcript))
@@ -127,13 +132,8 @@ def moment() -> datetime:
     return datetime.fromtimestamp(generated.number(), UTC)
 
 
-def latched(command: str | None, offset: int) -> Record:
-    return {
-        goal_pin.OFFSET: offset,
-        goal_pin.HEAD: goal_pin.fresh_latch()[goal_pin.HEAD],
-        goal_pin.COMMAND: command,
-        goal_pin.TEXT_PIN: None,
-    }
+def latched(command: str | None) -> Record:
+    return {**goal_pin.unpinned(), goal_pin.COMMAND: command}
 
 
 def test_must_pin_the_goal_a_line_opening_the_operators_message_names() -> None:
@@ -334,44 +334,38 @@ def test_must_keep_a_pin_through_its_latch_once_later_records_name_none() -> Non
     assert bench.latched_goal() == goal
 
 
-def test_must_write_the_latch_at_the_offset_it_reached() -> None:
-    bench = Bench()
-    bench.write([operator(pin(generated.text()))])
-    bench.latched_goal()
-    path = str(goal_pin.latch_path(bench.root, bench.session, bench.transcript))
-    assert json.loads(bench.files.read_text(path))[goal_pin.OFFSET] == bench.files.size(bench.transcript)
-
-
-def test_must_leave_a_line_still_being_written_for_the_next_read() -> None:
-    bench, goal = Bench(), generated.text()
-    bench.files.write_text(bench.transcript, line(operator(pin(goal))) + line(operator(pin(generated.text()))).strip())
-    assert bench.latched_goal() == goal
-
-
-def test_must_fold_again_over_a_latch_missing_a_field_a_new_latch_holds() -> None:
+def test_must_write_the_latch_with_the_goal_in_force() -> None:
     bench, goal = Bench(), generated.text()
     bench.write([operator(pin(goal))])
-    held = bench.latched_at_end()
-    bench.latch({goal_pin.OFFSET: held[goal_pin.OFFSET], goal_pin.HEAD: held[goal_pin.HEAD]})
-    assert bench.latched_goal() == goal
-
-
-def test_must_answer_from_a_latch_whose_reader_changed_without_reading_the_transcript_again() -> None:
-    bench, command = Bench(), generated.text()
-    bench.write([operator(pin(generated.text()))])
-    bench.latch({**bench.latched_at_end(), goal_pin.COMMAND: command})
-    assert bench.latched_goal() == command
+    bench.latched_goal()
+    path = str(goal_pin.latch_path(bench.root, bench.session, bench.transcript))
+    assert json.loads(bench.files.read_text(path))[goal_pin.TEXT_PIN] == goal
 
 
 def test_must_answer_from_the_latch_alone_with_no_transcript() -> None:
     bench, command = Bench(), generated.text()
-    bench.latch(latched(command, generated.number()))
+    bench.latch(latched(command))
     assert bench.latched_goal() == command
 
 
-def test_control_a_latch_with_no_whole_offset_is_no_latch() -> None:
+def test_must_answer_from_the_latch_when_the_store_is_unavailable() -> None:
+    bench, command = Bench(), generated.text()
+    bench.write([operator(pin(generated.text()))])
+    bench.latch(latched(command))
+    bench.unavailable = True
+    assert bench.latched_goal() == command
+
+
+def test_control_an_unavailable_store_with_no_latch_has_no_goal() -> None:
     bench = Bench()
-    path = bench.latch({**latched(generated.text(), generated.number()), goal_pin.OFFSET: generated.text()})
+    bench.write([operator(pin(generated.text()))])
+    bench.unavailable = True
+    assert bench.latched_goal() is None
+
+
+def test_control_a_latch_missing_a_field_is_no_latch() -> None:
+    bench = Bench()
+    path = bench.latch({goal_pin.COMMAND: generated.text()})
     assert goal_pin.read_latch(path, bench.files) is None
 
 
@@ -384,258 +378,6 @@ def test_must_still_answer_when_the_latch_cannot_be_written() -> None:
     bench, goal = Bench(RefusingFolders()), generated.text()
     bench.write([operator(pin(goal))])
     assert bench.latched_goal() == goal
-
-
-def budgeted_latch(budget_of: Callable[[int, int], int]) -> tuple[int, int, list[str]]:
-    bench, first, second = Bench(), operator(pin(generated.text())), operator(pin(generated.text()))
-    bench.write([first, second, operator(pin(generated.text()))])
-    size, length = bench.files.size(bench.transcript), len(line(first).encode())
-    cut_line_end = length + len(line(second).encode())
-    with transcript_index.watched(budget_of(size, length)) as watch:
-        found = read_latched(bench, goal_pin.fresh_latch(), length)
-    return found[goal_pin.OFFSET], cut_line_end, watch.behind
-
-
-def test_must_finish_the_line_the_watch_budget_cuts_and_mark_the_latch_behind() -> None:
-    reached, cut_line_end, behind = budgeted_latch(lambda _size, first: first + transcript_index.LF_LENGTH)
-    assert (reached, behind) == (cut_line_end, [goal_pin.LATCH_KIND])
-
-
-def test_control_a_latch_read_whose_budget_covers_the_transcript_marks_nothing() -> None:
-    _, _, behind = budgeted_latch(lambda size, _first: size)
-    assert behind == []
-
-
-def read_latched(bench: Bench, state: Record, chunk_bytes: int = goal_pin.LATCH_CHUNK_BYTES) -> Record:
-    return goal_pin.read_from_latch(bench.transcript, state, bench.files, chunk_bytes)
-
-
-class Closer:
-    def __init__(self) -> None:
-        self.closed = False
-
-    def __call__(self) -> None:
-        self.closed = True
-
-
-def seed_of(records: list[Record], limit: int, closer: Closer | None = None) -> Callable[[str], goal_pin.Seeded | None]:
-    lines = [line(record).rstrip(text_lines.LINE_END).encode() for record in records]
-
-    def seeded(_path: str) -> goal_pin.Seeded | None:
-        return lines, limit, closer or Closer()
-
-    return seeded
-
-
-def test_must_close_a_seed_the_latch_used() -> None:
-    bench, closer = Bench(), Closer()
-    bench.write([status(generated.text(), False)])
-    seeded_latch(bench, seed_of([operator(pin(generated.text()))], bench.files.size(bench.transcript), closer), None)
-    assert closer.closed is True
-
-
-def test_must_close_a_seed_past_the_end_of_the_transcript() -> None:
-    bench, closer = Bench(), Closer()
-    bench.write([operator(pin(generated.text()))])
-    size = bench.files.size(bench.transcript)
-    seeded_latch(bench, seed_of([operator(pin(generated.text()))], size + generated.count(), closer), None)
-    assert closer.closed is True
-
-
-def seeded_latch(bench: Bench, seeded: Callable[[str], goal_pin.Seeded | None], state: Record | None) -> Record:
-    return goal_pin.read_from_latch(bench.transcript, state, bench.files, goal_pin.LATCH_CHUNK_BYTES, seeded)
-
-
-def test_must_start_a_new_latch_from_the_index_seed_without_reading_before_it() -> None:
-    bench, goal = Bench(), generated.text()
-    bench.write([status(generated.text(), False)])
-    size = bench.files.size(bench.transcript)
-    state = seeded_latch(bench, seed_of([operator(pin(goal))], size), None)
-    assert (state[goal_pin.OFFSET], state[goal_pin.TEXT_PIN]) == (size, goal)
-
-
-class SeedAfterGrowth:
-    def __init__(self, files: GrowingFiles, records: list[Record]) -> None:
-        self.files = files
-        self.lines = [line(record).rstrip(text_lines.LINE_END).encode() for record in records]
-
-    def seeded(self, path: str) -> goal_pin.Seeded | None:
-        self.files.grow(path)
-        return self.lines, self.files.size(path), Closer()
-
-
-def test_must_seed_a_latch_from_an_index_that_read_past_the_size_the_latch_opened_at() -> None:
-    files, goal = GrowingFiles(line(status(generated.text(), False))), generated.text()
-    bench = Bench(files)
-    bench.write([status(generated.text(), False)])
-    state = seeded_latch(bench, SeedAfterGrowth(files, [operator(pin(goal))]).seeded, None)
-    assert (state[goal_pin.OFFSET], state[goal_pin.TEXT_PIN]) == (files.size(bench.transcript), goal)
-
-
-def test_control_a_seed_past_the_end_of_the_transcript_is_not_used() -> None:
-    bench, goal = Bench(), generated.text()
-    bench.write([operator(pin(goal))])
-    size = bench.files.size(bench.transcript)
-    seeded = seed_of([operator(pin(generated.text()))], size + generated.count())
-    state = seeded_latch(bench, seeded, None)
-    assert (state[goal_pin.OFFSET], state[goal_pin.TEXT_PIN]) == (size, goal)
-
-
-def test_control_a_latch_already_reading_the_transcript_is_not_seeded_again() -> None:
-    bench, goal = Bench(), generated.text()
-    bench.write([operator(pin(goal))])
-    size = bench.files.size(bench.transcript)
-    resumed = seeded_latch(bench, goal_pin.no_seed, None)
-    seeded = seed_of([operator(pin(generated.text()))], size)
-    assert seeded_latch(bench, seeded, resumed)[goal_pin.TEXT_PIN] == goal
-
-
-def test_must_start_over_from_a_latch_past_the_end_of_the_transcript() -> None:
-    bench, goal = Bench(), generated.text()
-    bench.write([operator(pin(goal))])
-    size = bench.files.size(bench.transcript)
-    state = read_latched(bench, latched(None, size + generated.count()))
-    assert (state[goal_pin.OFFSET], state[goal_pin.TEXT_PIN]) == (size, goal)
-
-
-class SeekedHandle(io.BytesIO):
-    def __init__(self, data: bytes, offsets: list[int]) -> None:
-        super().__init__(data)
-        self.offsets = offsets
-
-    def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
-        self.offsets.append(offset)
-        return super().seek(offset, whence)
-
-
-class SeekedFiles(FakeFiles):
-    def __init__(self) -> None:
-        super().__init__()
-        self.offsets: list[int] = []
-
-    def handle(self, data: bytes) -> BinaryIO:
-        return SeekedHandle(data, self.offsets)
-
-
-def test_must_resume_a_second_read_from_the_latched_offset() -> None:
-    files = SeekedFiles()
-    bench = Bench(files)
-    bench.write([status(generated.text(), False)])
-    bench.latched_goal()
-    files.offsets.clear()
-    bench.latched_goal()
-    start, size = text_lines.FILE_START, bench.files.size(bench.transcript)
-    assert files.offsets == [start, size, start]
-
-
-def test_must_read_only_what_the_transcript_gained_since_the_latch() -> None:
-    bench, goal = Bench(), generated.text()
-    bench.write([operator(pin(generated.text()))])
-    held = bench.latched_at_end()
-    bench.append(operator(pin(goal)))
-    state = read_latched(bench, held)
-    assert (state[goal_pin.OFFSET], state[goal_pin.TEXT_PIN]) == (bench.files.size(bench.transcript), goal)
-
-
-def test_control_a_line_before_a_latch_short_of_the_head_size_is_not_read_again_after_an_append() -> None:
-    bench = Bench()
-    bench.write([operator(pin(generated.text()))])
-    held = bench.latched_at_end()
-    bench.append(assistant())
-    assert held[goal_pin.OFFSET] < goal_pin.LATCH_HEAD_BYTES
-    assert read_latched(bench, held)[goal_pin.TEXT_PIN] is None
-
-
-def test_must_start_over_when_the_bytes_before_the_latch_were_rewritten() -> None:
-    bench, goal = Bench(), generated.text()
-    bench.write([operator(pin(generated.text()))])
-    held = bench.latched_at_end()
-    bench.write([operator(pin(goal)), operator(pin(goal))])
-    state = read_latched(bench, held)
-    assert (state[goal_pin.OFFSET], state[goal_pin.TEXT_PIN]) == (bench.files.size(bench.transcript), goal)
-
-
-def test_control_a_latch_with_no_head_starts_over() -> None:
-    bench, goal = Bench(), generated.text()
-    bench.write([operator(pin(goal))])
-    state = read_latched(bench, latched(None, bench.files.size(bench.transcript)))
-    assert state[goal_pin.TEXT_PIN] == goal
-
-
-def test_must_absorb_a_pin_line_spread_over_many_chunks() -> None:
-    bench, goal = Bench(), generated.text()
-    bench.write([operator(pin(goal))])
-    state = read_latched(bench, latched(None, text_lines.FILE_START), len(goal_pin.LINE_BREAK))
-    assert (state[goal_pin.OFFSET], state[goal_pin.TEXT_PIN]) == (bench.files.size(bench.transcript), goal)
-
-
-def test_control_an_unended_last_line_waits_for_its_line_break() -> None:
-    bench = Bench()
-    bench.write([operator(pin(generated.text()))])
-    held = bench.latched_at_end()
-    bench.files.append_text(bench.transcript, line(operator(pin(generated.text()))).rstrip())
-    state = read_latched(bench, held)
-    assert (state[goal_pin.OFFSET], state[goal_pin.TEXT_PIN]) == (held[goal_pin.OFFSET], None)
-
-
-def test_must_not_mutate_the_latch_it_was_handed() -> None:
-    bench = Bench()
-    bench.write([operator(pin(generated.text()))])
-    held = latched(None, text_lines.FILE_START)
-    read_latched(bench, held)
-    assert held == latched(None, text_lines.FILE_START)
-
-
-def test_must_take_a_line_holding_both_needles_once_in_transcript_order() -> None:
-    first = line(operator(pin(generated.text()) + protocol.GOAL_STATUS)).encode()
-    second = line(status(generated.text(), False)).encode()
-    assert goal_pin.needle_lines(first + second) == [first.rstrip(), second.rstrip()]
-
-
-def test_must_skip_a_line_opening_as_bookkeeping_that_holds_a_pin() -> None:
-    planted = transcript_records.bookkeeping_opened_where_json_loads_keeps_the_last_type(
-        operator(pin(generated.text()))
-    )
-    state = goal_pin.unpinned()
-    goal_pin.absorb_lines(state, planted)
-    assert state == goal_pin.unpinned()
-
-
-def test_control_the_same_pin_opening_as_itself_is_absorbed() -> None:
-    goal = generated.text()
-    state = goal_pin.unpinned()
-    goal_pin.absorb_lines(state, transcript_records.compact_line(operator(pin(goal))))
-    assert state[goal_pin.TEXT_PIN] == goal
-
-
-def test_control_data_holding_no_needle_names_no_line() -> None:
-    assert goal_pin.needle_lines(line(assistant()).encode()) == []
-
-
-def test_must_read_past_refused_transcript_reads_short_of_the_attempts() -> None:
-    refused = generated.positive_below(goal_pin.TRANSCRIPT_READ_ATTEMPTS)
-    bench, goal = Bench(RefusingByteReads(refused)), generated.text()
-    bench.write([operator(pin(goal))])
-    assert bench.latched_goal() == goal
-
-
-def test_must_answer_from_the_latch_when_every_read_is_refused() -> None:
-    bench, command = Bench(RefusingByteReads(goal_pin.TRANSCRIPT_READ_ATTEMPTS)), generated.text()
-    bench.write([operator(pin(generated.text()))])
-    bench.latch(latched(command, text_lines.FILE_START))
-    assert bench.latched_goal() == command
-
-
-def test_control_every_read_refused_with_no_latch_has_no_goal() -> None:
-    bench = Bench(RefusingByteReads(goal_pin.TRANSCRIPT_READ_ATTEMPTS))
-    bench.write([operator(pin(generated.text()))])
-    assert bench.latched_goal() is None
-
-
-def test_must_pass_over_a_needle_line_that_is_no_json() -> None:
-    state = goal_pin.unpinned()
-    goal_pin.absorb_lines(state, pin(generated.text()).encode())
-    assert state == goal_pin.unpinned()
 
 
 def test_must_name_the_latch_for_the_session() -> None:

@@ -7,13 +7,14 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
-from harness.hooks import coordination, goal_clear, goal_pin, transcript_index
+from harness.hooks import coordination, goal_clear, goal_pin
 from harness.hooks import session_start as session_start_fields
 from harness.ports import FileChecks, OpenedFiles, PathProbes, RealPaths
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import claude_temp, env_names, json_fields, messages, safe_names, text_lines, workspace_names
 from harness.shared.adapter_set import Adapters, built
 from harness.shared.safe_names import safe_name
+from harness.transcripts import folding, queries, store
 
 NONE_SEEN = 0
 ONE_RECORD = 1
@@ -21,7 +22,6 @@ ONE_RECORD = 1
 BLOCKED = messages.Message("goal_check.BLOCKED", "Blocked: {reason}")
 DENY = "deny"
 DEFER = "defer"
-START_KIND = "session start"
 
 EXEMPT_TOOLS = (protocol.SEND_MESSAGE, protocol.LIST_AGENTS, protocol.TOOL_SEARCH, protocol.ASK_USER_QUESTION)
 COORDINATION_SKILL = "coordination"
@@ -109,17 +109,22 @@ NO_PAGE_REASON = messages.Message(
     "show and Get-Date commands.",
 )
 
-START_CACHE_SUFFIX = ".start.json"
-CACHE_TRANSCRIPT = "transcript"
-CACHE_OFFSET = "offset"
-CACHE_START = "start"
-CACHE_READS = "reads"
+START_KIND = "session start"
+START = "start"
+START_READS = "reads"
+START_LINES = store.Query(
+    either=(
+        store.Query(attachment_types=frozenset({protocol.HOOK_ADDITIONAL_CONTEXT})),
+        queries.tools(protocol.READ),
+    )
+)
+OPENING_LINES = store.Query(either=(queries.GOAL_STATUS, queries.PROMPTS, queries.QUEUED))
 CONSENT_FREE_TOOLS = (protocol.READ, protocol.GREP, protocol.GLOB)
 
 type Record = dict[str, Any]
 type State = dict[str, Any]
 type LineStep = Callable[[State, bytes, int], State]
-type HeadFold = Callable[[str, str, Callable[[], State], LineStep, Callable[[State], bool]], State]
+type LineFold = Callable[[str, str, store.Query, Callable[[], State], LineStep], State]
 
 
 class GoalFiles(PathProbes, RealPaths, FileChecks, OpenedFiles, Protocol):
@@ -154,7 +159,7 @@ class Goals:
     registration: Registration
     rule_in_force: bool
     goal_in_force: Callable[[str | None, str, str], str | None]
-    fold_head: HeadFold
+    fold_lines: LineFold
     first_stamped: Callable[[str], Record | None]
     recorded_page: Callable[[str | None], str | None]
 
@@ -164,17 +169,15 @@ class Goals:
 
 
 def process_goals(adapters: Adapters) -> Goals:
-    from harness.hooks import session_obligations, transcript_fold
+    from harness.hooks import session_obligations
     from harness.shared import harness_root, session_home
 
     board = coordination.process_board(adapters)
     pins = goal_pin.process_pins(adapters)
 
-    def head(
-        path: str, kind: str, initial: Callable[[], State], step: LineStep, finished: Callable[[State], bool]
-    ) -> State:
-        folded: State = transcript_fold.fold_head(path, kind, initial, step, finished, folds=adapters)
-        return folded
+    def fold_lines(path: str, kind: str, query: store.Query, initial: Callable[[], State], step: LineStep) -> State:
+        folded = folding.fold_lines(path, kind, query, initial, step, transcripts=adapters)
+        return initial() if folded is None else folded
 
     def in_force(transcript_path: str | None, state_root: str, session_id: str) -> str | None:
         return goal_pin.goal_in_force(transcript_path, state_root, session_id, pins=pins)
@@ -195,8 +198,8 @@ def process_goals(adapters: Adapters) -> Goals:
         ),
         rule_in_force=coordination.in_force(board),
         goal_in_force=in_force,
-        fold_head=head,
-        first_stamped=functools.partial(transcript_fold.first_stamped_record, folds=adapters),
+        fold_lines=fold_lines,
+        first_stamped=functools.partial(folding.first_stamped_record, transcripts=adapters),
         recorded_page=functools.partial(session_obligations.recorded_parking_url, obligations=adapters),
     )
 
@@ -270,10 +273,6 @@ def opening_initial() -> State:
     return {SEEN: NONE_SEEN, DECIDED: False, LINE: None}
 
 
-def opening_decided(state: State) -> bool:
-    return bool(state[DECIDED])
-
-
 def opening_goal_step(state: State, line: bytes, offset: int) -> State:
     if state[DECIDED]:
         return state
@@ -298,7 +297,7 @@ def opening_goal_step(state: State, line: bytes, offset: int) -> State:
 def opening_goal(transcript_path: str | None, goals: Goals) -> str | None:
     if not transcript_path or not goals.files.is_file(transcript_path):
         return None
-    state = goals.fold_head(transcript_path, OPENING_KIND, opening_initial, opening_goal_step, opening_decided)
+    state = goals.fold_lines(transcript_path, OPENING_KIND, OPENING_LINES, opening_initial, opening_goal_step)
     if not state[LINE]:
         return None
     record = json.loads(state[LINE])
@@ -335,48 +334,7 @@ def same_path(left: str, right: str) -> bool:
     return spelled(left.strip()) == spelled(right.strip())
 
 
-def start_cache_path(state_root: str, session_id: str) -> str:
-    return os.path.join(state_root, safe_name(session_id) + START_CACHE_SUFFIX)
-
-
-def load_start_cache(
-    cache_path: str, transcript_path: str, size: int, files: GoalFiles
-) -> tuple[int, Record | None, dict[str, bool]]:
-    try:
-        cached = json.loads(files.read_text(cache_path))
-        offset = int(cached[CACHE_OFFSET])
-        start = cached[CACHE_START]
-        reads = {str(use_id): True for use_id in cached[CACHE_READS]}
-        if (
-            same_path(cached[CACHE_TRANSCRIPT], transcript_path)
-            and text_lines.FILE_START <= offset <= size
-            and (start is None or isinstance(start, dict))
-        ):
-            return offset, start, reads
-    except OSError, ValueError, KeyError, TypeError, AttributeError:
-        pass
-    return text_lines.FILE_START, None, {}
-
-
-def save_start_cache(
-    cache_path: str,
-    transcript_path: str,
-    offset: int,
-    start: Record | None,
-    reads: dict[str, bool],
-    files: GoalFiles,
-) -> None:
-    cache = {CACHE_TRANSCRIPT: transcript_path, CACHE_OFFSET: offset, CACHE_START: start, CACHE_READS: sorted(reads)}
-    try:
-        files.make_dirs(os.path.dirname(cache_path))
-        files.write_text(cache_path, json.dumps(cache))
-    except OSError:
-        pass
-
-
 def scanned_record(raw: bytes, pending_read: object) -> Record | None:
-    if raw.startswith(protocol.BOOKKEEPING_LINE_STARTS):
-        return None
     if START_NEEDLE not in raw and not (pending_read and any(needle in raw for needle in READ_NEEDLES)):
         return None
     try:
@@ -451,28 +409,19 @@ def stepped_start(raw: bytes, start: Any, reads: dict[str, Any]) -> tuple[Any, d
     return start, reads
 
 
-def session_start(transcript_path: str | None, cache_path: str | None, goals: Goals) -> Any:
-    files = goals.files
-    if not transcript_path or not files.is_file(transcript_path):
+def no_start() -> State:
+    return {START: None, START_READS: {}}
+
+
+def start_step(state: State, raw: bytes, _offset: int) -> State:
+    start, reads = stepped_start(raw, state[START], state[START_READS])
+    return {START: start, START_READS: reads}
+
+
+def session_start(transcript_path: str | None, goals: Goals) -> Any:
+    if not transcript_path or not goals.files.is_file(transcript_path):
         return None
-    size = files.size(transcript_path)
-    offset, start, reads = (
-        load_start_cache(cache_path, transcript_path, size, files) if cache_path else (text_lines.FILE_START, None, {})
-    )
-    begin = offset
-    stop = transcript_index.claim(begin, size)
-    for raw in transcript_index.lines_from(transcript_path, offset, files):
-        if not raw.endswith(text_lines.LINE_END.encode()):
-            break
-        if stop is not None and offset >= stop:
-            transcript_index.mark_behind(START_KIND)
-            break
-        offset += len(raw)
-        start, reads = stepped_start(raw, start, reads)
-    transcript_index.settle_claim(stop, offset)
-    if cache_path:
-        save_start_cache(cache_path, transcript_path, offset, start, reads, files)
-    return start
+    return goals.fold_lines(transcript_path, START_KIND, START_LINES, no_start, start_step)[START]
 
 
 def started_under_the_rule(start: Record, goals: Goals) -> bool:
@@ -490,8 +439,7 @@ def is_page_setup(tool_name: object, tool_input: Record | None) -> bool:
 def session_start_problem(
     tool_name: object, tool_input: Record | None, transcript_path: str | None, session_id: str | None, goals: Goals
 ) -> messages.Text | None:
-    cache = start_cache_path(goals.state_root, session_id) if session_id else None
-    start = session_start(transcript_path, cache, goals)
+    start = session_start(transcript_path, goals)
     if start is None or not started_under_the_rule(start, goals):
         return None
     if start[session_start_fields.START_SAVED] and not start[session_start_fields.START_READ]:

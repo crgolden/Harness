@@ -1,7 +1,6 @@
 from unittest import mock
 
 from harness.hooks import invoke_hook_dispatcher as dispatcher
-from harness.hooks import transcript_index
 from harness.shared import claude_code_protocol, messages
 from harness.testing import generated
 from tests import picks
@@ -200,18 +199,6 @@ def test_must_hand_back_what_a_guarded_check_returned() -> None:
     bench = Bench()
     assert dispatcher.guarded(mock.Mock(return_value=value), bench.dispatch().record) == (value, None)
     assert bench.errors == []
-
-
-def test_must_run_a_guarded_check_under_the_callers_watch() -> None:
-    bench = Bench()
-    with transcript_index.watched() as watch:
-        seen, _ = dispatcher.guarded(transcript_index.current_watch, bench.dispatch().record)
-    assert seen is watch
-
-
-def test_control_a_guarded_check_outside_any_watch_runs_under_none() -> None:
-    bench = Bench()
-    assert dispatcher.guarded(transcript_index.current_watch, bench.dispatch().record) == (None, None)
 
 
 def test_must_record_a_guarded_check_that_raised_and_name_its_error() -> None:

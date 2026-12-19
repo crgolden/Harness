@@ -10,6 +10,7 @@ from harness import ports
 from harness.ports import ErrorRecorder
 from harness.shared import claude_code_protocol, env_names, messages, plain_words, session_home, text_lines
 from harness.shared.adapter_set import Adapters, built
+from harness.transcripts import folding, store
 
 NO_LINES = 0
 SHOWN_FROM_GROUP = 1
@@ -104,7 +105,8 @@ def is_compaction_boundary(record: Record) -> bool:
 
 
 COMPACT_NEEDLE = claude_code_protocol.IS_COMPACT_SUMMARY.encode(text_lines.UTF8)
-RESTART_GROUPS = ((COMPACT_NEEDLE,),)
+SUMMARIES = store.Query(is_compact_summary=True)
+DOC_READS = store.Query(either=(store.Query(tool_names=frozenset({claude_code_protocol.READ})), SUMMARIES))
 
 
 def starts_after_compaction(line: bytes) -> bool:
@@ -113,6 +115,9 @@ def starts_after_compaction(line: bytes) -> bool:
     except ValueError:
         return False
     return isinstance(record, dict) and is_compaction_boundary(record)
+
+
+COMPACTION_BOUNDARY = store.Boundary(SUMMARIES, starts_after_compaction)
 
 
 def content_blocks(record: Record) -> list[Any]:
@@ -264,17 +269,13 @@ def evaluate(
 
 
 def process_reads(adapters: Adapters) -> Reads:
-    from harness.hooks import transcript_fold
-
-    restart = transcript_fold.Restart(RESTART_GROUPS, starts_after_compaction)
-
     def fold(
         path: str, kind: str, needles: Sequence[bytes], initial: Callable[[], dict[str, Any]], step: Step
     ) -> dict[str, Any]:
-        result: dict[str, Any] = transcript_fold.fold(
-            path, kind, needles, initial, step, folds=adapters, restart=restart
+        result = folding.fold(
+            path, kind, DOC_READS, needles, initial, step, transcripts=adapters, boundary=COMPACTION_BOUNDARY
         )
-        return result
+        return initial() if result is None else result
 
     return Reads(files=adapters.files, fold=fold, record_error=adapters.record)
 

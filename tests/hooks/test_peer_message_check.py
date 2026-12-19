@@ -1,14 +1,15 @@
+import functools
 import json
 import os
 from typing import Any
 
-from harness.hooks import declaration_fields, stop_tokens, transcript_index
+from harness.hooks import declaration_fields, stop_tokens
 from harness.hooks import peer_message_check as gate
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import claude_temp, env_names, messages, session_home, text_lines
 from harness.testing import generated
-from tests import picks, transcript_records
-from tests.fakes import FakeFiles, RefusingFolders, RefusingOpens, fake_adapters, generated_environ, narrowed
+from tests import picks
+from tests.fakes import FakeFiles, RefusingOpens, fake_adapters, generated_environ, narrowed
 
 type Record = dict[str, Any]
 
@@ -81,7 +82,7 @@ def sent(to: object) -> Record:
 
 
 def replay(*records: Record) -> dict[str, Any]:
-    state = gate.fresh_state(None)
+    state = gate.fresh_state()
     for record in records:
         gate.apply(state, record)
     return narrowed(state[declaration_fields.PENDING], dict)
@@ -108,14 +109,16 @@ class Bench:
         self.files = FakeFiles() if files is None else files
         self.transcript = os.path.join(self.files.temp, generated.file_name(protocol.TRANSCRIPT_SUFFIX))
         self.registry = os.path.join(self.files.temp, generated.lowercase_token())
-        self.cache = os.path.join(self.files.temp, generated.lowercase_token())
+        self.adapters = fake_adapters(files=self.files)
         self.holder: Record | None = None
 
     def slot(self) -> Record | None:
         return self.holder
 
     def peers(self) -> gate.Peers:
-        return gate.Peers(self.files, self.slot, self.registry, self.cache)
+        return gate.Peers(
+            self.files, self.slot, self.registry, functools.partial(gate.peer_state, adapters=self.adapters)
+        )
 
     def write(self, *records: Record) -> None:
         self.files.texts[self.transcript] = (
@@ -149,50 +152,17 @@ class Bench:
         self.register({protocol.REGISTRY_SOCKET: socket, protocol.REGISTRY_SESSION_ID: session})
         return protocol.UDS_SCHEME + socket, session
 
-    def cache_file(self) -> str:
-        return gate.cache_path(self.transcript, self.cache)
-
-    def save(self, state: object) -> None:
-        self.files.texts[self.cache_file()] = json.dumps(state)
 
 
-def budgeted_scan(budget_of: Any) -> tuple[list[str], str, str, list[str]]:
+def test_must_scan_every_peer_question_in_the_transcript() -> None:
     bench, first, second = Bench(), address(), address()
-    first_record = asked(first)
-    bench.write(first_record, asked(second))
-    size = len(bench.files.texts[bench.transcript].encode())
-    with transcript_index.watched(budget_of(len(compact(first_record).encode()), size)) as watch:
-        pending = list(bench.scan()[declaration_fields.PENDING])
-    return pending, first, second, watch.behind
-
-
-def test_must_stop_the_peer_scan_at_the_watch_budget_and_mark_it_behind() -> None:
-    pending, first, _, behind = budgeted_scan(lambda first, _size: first)
-    assert (pending, behind) == ([first], [gate.PEER_KIND])
-
-
-def test_control_a_peer_scan_whose_budget_covers_the_transcript_marks_nothing() -> None:
-    pending, first, second, behind = budgeted_scan(lambda _first, size: size)
-    assert (pending, behind) == ([first, second], [])
+    bench.write(asked(first), asked(second))
+    assert list(bench.scan()[declaration_fields.PENDING]) == [first, second]
 
 
 def test_must_owe_a_reply_to_a_peers_question() -> None:
     sender = address()
     assert sender in replay(asked(sender))
-
-
-def test_must_skip_a_line_opening_as_bookkeeping_whatever_it_holds() -> None:
-    bench, sender = Bench(), address()
-    bench.files.texts[bench.transcript] = transcript_records.bookkeeping_opened_where_json_loads_keeps_the_last_type(
-        asked(sender)
-    ).decode()
-    assert bench.scan()[declaration_fields.PENDING] == {}
-
-
-def test_control_the_same_record_opening_as_itself_is_owed() -> None:
-    bench, sender = Bench(), address()
-    bench.files.texts[bench.transcript] = transcript_records.compact_line(asked(sender)).decode()
-    assert sender in bench.scan()[declaration_fields.PENDING]
 
 
 def test_must_keep_the_senders_name_and_the_question() -> None:
@@ -368,46 +338,20 @@ def test_must_owe_the_peer_a_reply_while_the_transcript_holds_its_question() -> 
     assert list(bench.scan()[declaration_fields.PENDING]) == [sender]
 
 
-def test_must_count_every_complete_line_in_the_offset() -> None:
-    bench = Bench()
-    bench.write(asked(address()), said(address(), generated.text()))
-    assert bench.scan()[gate.OFFSET] == len(bench.files.read_bytes(bench.transcript))
+def test_must_step_only_over_the_rows_appended_since_its_last_call() -> None:
+    bench, first, second = Bench(), address(), address()
+    bench.write(asked(first))
+    bench.scan()
+    bench.append(compact(asked(second)) + text_lines.LINE_END)
+    assert list(bench.scan()[declaration_fields.PENDING]) == [first, second]
 
 
-def test_must_resume_from_the_offset_its_cache_saved() -> None:
-    bench = Bench()
-    bench.write(asked(address()))
-    state = bench.scan()
-    bench.save({**state, declaration_fields.PENDING: {}})
-    assert bench.scan()[declaration_fields.PENDING] == {}
-
-
-def test_must_read_from_the_start_when_the_transcripts_first_bytes_changed() -> None:
+def test_must_never_see_a_half_written_line() -> None:
     bench = Bench()
     sender = address()
     bench.write(asked(sender))
-    state = bench.scan()
-    bench.save({**state, gate.HEAD: generated.hex_token(), declaration_fields.PENDING: {}})
-    assert list(bench.scan()[declaration_fields.PENDING]) == [sender]
-
-
-def test_must_read_from_the_start_when_the_transcript_shrank() -> None:
-    bench = Bench()
-    sender = address()
-    bench.write(asked(sender))
-    state = bench.scan()
-    bench.save({**state, gate.OFFSET: state[gate.OFFSET] + generated.number(), declaration_fields.PENDING: {}})
-    assert list(bench.scan()[declaration_fields.PENDING]) == [sender]
-
-
-def test_must_stop_before_a_half_written_line() -> None:
-    bench = Bench()
-    sender = address()
-    bench.write(asked(sender))
-    whole = len(bench.files.read_bytes(bench.transcript))
     bench.append(compact(sent(sender)))
-    state = bench.scan()
-    assert (list(state[declaration_fields.PENDING]), state[gate.OFFSET]) == ([sender], whole)
+    assert list(bench.scan()[declaration_fields.PENDING]) == [sender]
 
 
 def test_must_read_the_half_written_line_once_it_ends() -> None:
@@ -420,65 +364,13 @@ def test_must_read_the_half_written_line_once_it_ends() -> None:
     assert bench.scan()[declaration_fields.PENDING] == {}
 
 
-def test_must_save_its_state_in_the_cache() -> None:
-    bench = Bench()
-    bench.write(asked(address()))
-    state = bench.scan()
-    assert json.loads(bench.files.read_text(bench.cache_file())) == state
-
-
-def test_control_a_cache_that_cannot_be_kept_still_judges_the_call() -> None:
-    bench = Bench(RefusingFolders())
-    bench.write(asked(address()))
-    assert picks.first(bench.decide(any_tool())) == gate.DENY
-
-
-def test_control_an_unparsable_cache_starts_over() -> None:
-    bench = Bench()
-    sender = address()
-    bench.write(asked(sender))
-    bench.files.texts[bench.cache_file()] = generated.text()
-    assert list(bench.scan()[declaration_fields.PENDING]) == [sender]
-
-
-def test_control_a_cache_whose_offset_is_no_number_starts_over() -> None:
-    bench = Bench()
-    sender = address()
-    bench.write(asked(sender))
-    bench.save({gate.OFFSET: generated.text(), declaration_fields.PENDING: {}})
-    assert list(bench.scan()[declaration_fields.PENDING]) == [sender]
-
-
-def test_control_a_cache_whose_pending_is_no_mapping_starts_over() -> None:
-    bench = Bench()
-    sender = address()
-    bench.write(asked(sender))
-    bench.save({gate.OFFSET: text_lines.FILE_START, declaration_fields.PENDING: generated.text()})
-    assert list(bench.scan()[declaration_fields.PENDING]) == [sender]
-
-
 def test_control_an_unparsable_line_naming_the_tag_is_skipped() -> None:
     bench = Bench()
     sender = address()
     bench.files.texts[bench.transcript] = (
         gate.MESSAGE_TAG + generated.text() + text_lines.LINE_END + compact(asked(sender)) + text_lines.LINE_END
     )
-    state = bench.scan()
-    assert (list(state[declaration_fields.PENDING]), state[gate.OFFSET]) == (
-        [sender],
-        len(bench.files.read_bytes(bench.transcript)),
-    )
-
-
-def test_must_name_one_cache_for_either_case_of_a_transcript_path() -> None:
-    folder, path = generated.lowercase_token(), os.path.join(generated.lowercase_token(), generated.lowercase_token())
-    assert gate.cache_path(path.upper(), folder) == gate.cache_path(path, folder)
-
-
-def test_control_two_transcripts_keep_two_caches() -> None:
-    folder = generated.lowercase_token()
-    first, second = generated.lowercase_token(), generated.lowercase_token()
-    assert gate.cache_path(first, folder) != gate.cache_path(second, folder)
+    assert list(bench.scan()[declaration_fields.PENDING]) == [sender]
 
 
 def test_must_deny_a_tool_while_a_peers_question_has_no_reply() -> None:
@@ -580,8 +472,13 @@ def test_must_build_the_live_peers_over_the_handed_adapters() -> None:
     adapters = fake_adapters(environ={**generated_environ(FakeFiles()), env_names.USERPROFILE: profile})
     peers = gate.process_peers(adapters)
     registry = os.path.join(profile, claude_temp.CLAUDE_FOLDER, protocol.SESSIONS_FOLDER)
-    cache = os.path.join(claude_temp.account_root_of(adapters), gate.CACHE_FOLDER)
-    assert (peers.files, peers.registry, peers.cache) == (adapters.files, registry, cache)
+    fold = narrowed(peers.fold, functools.partial)
+    assert (peers.files, peers.registry, fold.func, tuple(fold.keywords.values())) == (
+        adapters.files,
+        registry,
+        gate.peer_state,
+        (adapters,),
+    )
 
 
 def test_must_scan_through_live_peers_built_from_handed_adapters() -> None:

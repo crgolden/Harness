@@ -17,7 +17,7 @@ class Bench:
         self.text = line(word(), word())
         self.transcript, self.workspace = folder(word()), folder(word())
         self.gate_workspace: str | None = folder(word())
-        self.temp_root, self.home = folder(word()), folder(word())
+        self.home = folder(word())
         self.settled = Recorder(set())
         self.runner = Recorder()
         self.files = FakeFiles()
@@ -59,7 +59,6 @@ class Bench:
             self.transcript,
             self.workspace,
             self.gate_workspace,
-            self.temp_root,
             waiting,
             goal_ask,
             self.settled,
@@ -166,7 +165,7 @@ def test_must_ask_for_the_first_open_item_with_the_items_the_decision_handed() -
     bench.text, bench.unblocked.answer = landing_ask(), word()
     bench.judged(gate.BLOCKER_SIGNAL)
     assert (bench.first_open.args, bench.first_open.kwargs) == (
-        (bench.transcript, bench.temp_root),
+        (bench.transcript,),
         dict(items=bench.items),
     )
 
@@ -230,7 +229,7 @@ def test_must_refuse_a_refusal_while_an_item_is_workable() -> None:
 def test_must_ask_for_the_workable_item_with_the_items_the_decision_handed() -> None:
     bench = Bench()
     bench.judged(refusal())
-    expected = ((bench.transcript, bench.temp_root), dict(items=bench.items))
+    expected = ((bench.transcript,), dict(items=bench.items))
     actual = (bench.first_workable.args, bench.first_workable.kwargs)
     assert actual == expected
 

@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from typing import Any, Protocol, cast
 
 from harness.hooks import (
-    artifact_call_log,
     declaration_fields,
     hook_timings,
     landing_words,
@@ -472,8 +471,6 @@ class Page:
     holds_writes: Callable[[str | None], bool]
     fold: Fold
     line_fold: LineFold
-    log_complete: Callable[[str | None], bool]
-    logged_calls: Callable[[str], list[Record]]
     session_of: Callable[[str | None], str | None]
     record: ErrorRecorder
     timings: Callable[[str, hook_timings.Clock, Iterable[tuple[str, object]]], object]
@@ -1248,33 +1245,14 @@ def page_questions(transcript_path: str | None, page: Page | Adapters) -> list[d
     return list(questions.values())
 
 
-def logged_answered_state(session: str, page: Page) -> dict[str, Any]:
-    state = fresh_answered_state()
-    for record in page.logged_calls(session):
-        given = record.get(claude_code_protocol.TOOL_INPUT_FIELD)
-        tool_input: dict[str, Any] = given if isinstance(given, dict) else {}
-        state[WRITTEN] += sorted(
-            str(doc_id)
-            for doc_id in answers_written(state, record.get(claude_code_protocol.TOOL_NAME_FIELD), tool_input)
-        )
-        if not record.get(artifact_call_log.IS_ERROR):
-            fields = {name: tool_input.get(name) for name in CALL_FIELDS}
-            body = artifact_db_calls.result_text(record.get(artifact_call_log.RESPONSE))
-            fold_answered_result(state, record.get(claude_code_protocol.TOOL_NAME_FIELD), fields, body)
-    return state
-
-
 def answered_rows(transcript_path: str | None, page: Page | Adapters) -> list[tuple[str, dict[str, Any]]]:
     if not transcript_path:
         return []
     page = built(page, process_page)
     session = page.session_of(transcript_path)
-    if session and page.log_complete(session):
-        state = logged_answered_state(session, page)
-    else:
-        state = page.line_fold(
-            transcript_path, ANSWERED_ROWS_KIND, ANSWERED_NEEDLES, fresh_answered_state, fold_answered_line
-        )
+    state = page.line_fold(
+        transcript_path, ANSWERED_ROWS_KIND, ANSWERED_NEEDLES, fresh_answered_state, fold_answered_line
+    )
     written, own = set(state[WRITTEN]), set(state[OWN_PAGES])
     recorded = page_key(own_page(session, page))
     if recorded is not None:
@@ -1463,15 +1441,20 @@ def answered_store_rows(body: str, doc_id: object) -> list[tuple[str, dict[str, 
 
 
 def process_page(adapters: Adapters) -> Page:
-    from harness.hooks import transcript_fold, transcript_index, turn_origin
+    from harness.hooks import turn_origin
     from harness.shared import claude_temp, harness_root, session_home
+    from harness.transcripts import folding, queries
 
     def fold(path: str, kind: str, needles: Sequence[bytes], initial: Callable[[], Any], step: Step) -> Any:
-        return transcript_fold.fold(path, kind, tuple(needles), initial, step, folds=adapters)
+        found = folding.fold(path, kind, queries.ARTIFACT_CALLS, needles, initial, step, transcripts=adapters)
+        return initial() if found is None else found
 
     def line_fold(path: str, kind: str, needles: Sequence[bytes], initial: Callable[[], Any], step: LineStep) -> Any:
-        groups = transcript_index.as_groups(tuple(needles))
-        return transcript_fold.fold_lines(path, kind, initial, step, folds=adapters, groups=groups)
+        groups = folding.as_groups(tuple(needles))
+        found = folding.fold_lines(
+            path, kind, queries.ARTIFACT_CALLS, initial, step, transcripts=adapters, groups=groups
+        )
+        return initial() if found is None else found
 
     def written_messages(key: str) -> list[str]:
         from harness.hooks import parking_lot_commits
@@ -1504,9 +1487,7 @@ def process_page(adapters: Adapters) -> Page:
         holds_writes=functools.partial(turn_origin.holds_writes, turns=adapters),
         fold=fold,
         line_fold=line_fold,
-        log_complete=functools.partial(artifact_call_log.is_complete, log=adapters),
-        logged_calls=functools.partial(artifact_call_log.calls, log=adapters),
-        session_of=artifact_call_log.session_of,
+        session_of=session_home.session_of,
         record=adapters.record,
         timings=lambda hook, clock, fields: hook_timings.write(
             hook,

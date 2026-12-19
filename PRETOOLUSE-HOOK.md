@@ -23,7 +23,7 @@ are one gate each:
 | file tools | `short_path_check.py`: no 8.3 short spelling | `test_short_path_check.py` |
 | `Edit`, `Write`, `NotebookEdit` | `protected_path_check.py`: the master's writes to paths Claude Code protects | `test_protected_path_gate.py` |
 | every tool | `card_owed_check.py`: while a gate verdict's actions are owed (`card_owed.py`, which reads and writes only through the `Cards` its caller hands in, `process_cards()` the live one: a commit card the verdict or the page left behind, a card not showing this session's running gate, a card showing a gate running when none is (its process gone, or its launch refused; a launch whose background task is still live is a gate starting, not a refused one), a card reading ready while an item of its repo is edited, an edit after a card read ready, a waiting session not told the verdict, a running session on this machine not told this session's gate was cancelled before it released the slot (`gate_turn.handover_owed`, one line per session, queued or not), a red gate with no item to fix it, a drifted gate not run again, a card whose checkout holds no uncommitted file, which owes its landed copy unless this session's own `refs/sessions/<id>/stash` exists in that checkout (`parking_lot_commits.set_aside`), when it owes the restore instead, since the work is set aside, not landed), every tool is refused but reads, the page, messages, a write in a session scratchpad, a probe, a full gate run once its starting card is published, the card, declaration, queue and status CLIs, the git catch-up, the revert of a file (`git restore`, `git checkout --`) and the steps that set uncommitted work aside under the session's own ref and restore it, as the stash rule names them (`git add -A`, `git stash create`, `git update-ref refs/sessions/...`, `git apply --3way <patch>`, `git stash apply refs/sessions/...` with or without `--index`): every remedy an owed line names. While every owed line is a card's, an Edit, Write or shell command naming only absolute paths outside each owed card's checkout runs too, so a card owes only its own checkout's work. A card is judged only when `parking_lot.py commit` wrote it (its `.pending` marker holds the card's `writtenAt`), so a card an earlier version left behind owes nothing. The page is the operator's only view, so two changes wait for it first, owed or not: a full `gate.ps1` launch (not a `-Only` probe) of a checkout with a card is refused until that card is published showing the gate starting (`parking_lot.py commit --gate-starting`), and a Write or Edit into a checkout whose card reads ready to commit is refused until a not-ready card is published | `tests/hooks/test_card_owed.py` (the judgment, on a `card_bench.Bench`), `tests/hooks/test_card_owed_check.py` (the check) |
-| claude-artifacts `db_write`, `SendMessage` (`PostToolUse`) | `invoke_card_publish_record.py`: a commits write whose result says it committed stamps the card published; a delivered message to a waiting session stamps it told, and one to the gate queue's head marks the slot's handover delivered | `tests/hooks/test_card_publish_record.py` |
+| claude-artifacts `db_write`, `SendMessage`, `PowerShell`, `Bash` (`PostToolUse`) | `invoke_card_publish_record.py`: a commits write whose result says it committed stamps the card published; a delivered message to a waiting session stamps it told, and one to the gate queue's head marks the slot's handover delivered; a backgrounded `gate.ps1` launch is recorded in the session's launch marker under its checkout (`card_owed.record_launch`) | `tests/hooks/test_card_publish_record.py` |
 | `Edit`, `Write`, `NotebookEdit` (`PostToolUse`) | `invoke_write_record.py`: adds the written file and its digest to the session's write record (`<session>.repos.json`, `<session>.written.json`) as it lands, so `parking_lot.py commit` never reads the transcript and an interrupted turn loses no edit | `test_write_record.py` |
 | `Edit`, `Write` (`PostToolUse`) | `invoke_comment_reminder.py`: the comment-policy reminder when an edit adds a comment line; context only | `test_comment_reminder.py` |
 | `Edit`, `Write` (`PostToolUse`) | `invoke_doc_prose_reminder.py`: the no-anecdote reminder when an edit adds prose to a permanent doc; context only | `test_doc_prose_reminder.py` |
@@ -33,22 +33,10 @@ pins, so a gate is added only by a change to that row. `settings.json` syncs to 
 reaches every machine at once, and a machine whose checkout lacks a file the registration names denies every tool
 until it pulls ("The dispatcher").
 
-**Each gate judges inside a watch, and a gate whose transcript reads are behind applies its cold rule.** A hook
-call reads at most `transcript_index.HOOK_SCAN_BYTES` of transcript in all, from one pool every gate's watch draws
-on (STOP-HOOK.md, "Reading the transcript"); a reader that stopped short marks the judging gate's watch behind.
-The quarantine, eject and sweep checks run on a worker thread (`guarded`), which reads under the caller's watch
-(`transcript_index.carried`), since a watch is held per thread.
-`COLD_RULES` names one rule per `PRE_GATES` row, and `test_hook_dispatcher_cold.py` pins that every row has one:
-the goal gate allows `Read`, `Grep` and `Glob` and denies the rest (`reads_only`); the card-owed gate denies
-`Write`, `Edit` and `NotebookEdit` into a checkout the session holds a card for and allows the rest
-(`writes_held`); the cadence gate denies a full `gate.ps1` launch and allows probes and reads (`full_gate_held`);
-the artifact gate denies a page write (`binds_held`); the peer-message, answer-owed, deferral, rejection-hold and
-push gates, whose unread tail could hold the newest record that refuses the call, keep their verdict on a read or a
-reply tool and their own refusal of anything else, and deny any other call they would have allowed
-(`held_unless_read`); every other gate keeps the verdict it judged on the prefix (`kept`), since either it reads no
-transcript or its unread tail could only hold what allows the call. A denial says the state is catching up and
-names what is behind (`CATCHING_UP`). A session quarantine read that is behind never halts the session. The PostToolBatch hook runs
-`transcript_fold.backfill` after the artifact call log.
+**Each gate judges on the whole transcript.** Its readers read every byte past their saved offsets in the call
+(STOP-HOOK.md, "Reading the transcript"), so no gate judges a prefix and none refuses a call for unread state. The
+quarantine, eject and sweep checks run on a worker thread (`guarded`). The PostToolBatch hook sweeps stale caches
+(`cache_sweep`); no tool call sweeps them.
 
 ## What the hook does
 
@@ -367,19 +355,13 @@ what belongs here is the wiring, the state model and the gaps.
   (Failure behavior above). It never answers `ask`: a session nobody watches, such as the master, cannot
   answer a prompt and would wait on it for good.
 - **The operator and page readers read only what the transcript gained.** `operator_texts`, `goal_pin`'s goal readers and
-  `artifact_check.page_answers` read through `transcript_index.py`, which keeps, per transcript, the byte
-  offsets of the lines each needle group matches and of every tool-result line keyed by its `tool_use_id`s,
-  with the offset scanned to. Each needle group is its own index, so a reader that adds a group builds only that
-  one, and one pass extends every group a call names; the reader gets the union of their offsets. A manifest per
-  transcript lists every group a reader asked for (`transcript_index.remembered_groups`). A pass more than
-  `INDEX_CHECKPOINT_BYTES` behind extends every listed group too. A pass saves every group's index each
-  `INDEX_CHECKPOINT_BYTES`, so a hook call its timeout cuts off keeps what it scanned. An index is keyed by its
-  transcript and group alone, never by the code that built it (STOP-HOOK.md, "A cache is keyed by the transcript it
-  reads"). A reader finds a call by its needles and the call's result by id, never by what
-  the result text happens to say. The index holds offsets, never content, and every line is read back from the
-  transcript from an offset that must start a line and must still match, so a tampered index can hide a line
-  but never invent one. A transcript whose first bytes or the bytes before the scanned offset
-  changed is scanned again from the start.
+  `artifact_check.page_answers` ask the transcript's store (STOP-HOOK.md, "No stop re-reads the whole transcript"),
+  which indexes only the bytes appended since its last call and answers from columns: a record's type, origin and
+  meta flag, and the tool-use ids a line carries with each one's tool name, so a reader finds a call by its tool and the
+  call's result by id, never by what the result text happens to say. The store holds offsets and columns, never
+  content, and every line is read back from the transcript by its offset, so a tampered store can hide a line but
+  never invent one. A transcript whose first or last indexed bytes changed drops its store, which is built again from
+  the start.
 - **Each transcript is read once, then only what was appended.** `gate_cadence_check.collect()` reads each file
   through `transcript_scan.read_scan()` and saves it with `save_scan()`, which cache a file's record walk (gate launches, their results, stopped and finished task ids, edits, the goal pin) under
   `<account root>\gate-cadence-cache\` (`claude_temp.account_root_of`) with
@@ -739,7 +721,7 @@ start time.
 The gate's rows are the `tests/hooks/test_cadence_*.py` files, unit rows on `tests/hooks/cadence_bench.py`: each
 row builds its own `Bench`, whose transcripts, files, git and gate records are in memory and whose every name, path
 and moment is generated, so no row reads another's live gates. The record walk's own rows are
-`tests/hooks/test_transcript_scan_*.py` and the index's `tests/hooks/test_transcript_index.py`, both on `FakeFiles`.
+`tests/hooks/test_transcript_scan_*.py`, and the store's are `tests/transcripts/test_store.py`.
 **The bench encodes the same transcript assumptions as the gate**, so after any change to the
 record walk, check the record shapes against a live transcript: a background launch's `tool_result`
 with `toolUseResult.backgroundTaskId`, and the `queue-operation` record whose content carries
@@ -820,11 +802,9 @@ natural break, and the peers sit idle with the machine free.
   and can never lock a session out. An operator turn answers nothing.
 - **The Stop hook's `block:peer-owed` veto is the other half**: a turn cannot end while a reply is owed,
   so ending it is not a way around answering.
-- **The scan is an offset latch** over one handle from `transcript_index.opened_file`, the hooks' one transcript
-  open: it resumes from the byte offset its cache saved under
-  `<account root>\peer-message-cache` (`claude_temp.account_root_of`), keyed by the transcript's path in either case,
-  starts over when the file shrinks, its first 4 KB change or the cache is unreadable, stops before a half-written
-  line, and parses only lines naming `cross-session-message` or `SendMessage`.
+- **The scan is a fold over the transcript's store** (`folding.fold`, `PEER_LINES`): it steps only over the rows
+  appended since its last call, keeps its state in the store by its kind, starts over when the store is rebuilt, never
+  sees a half-written line, and parses only lines naming `cross-session-message` or `SendMessage`.
 - **Ports.** The transcript, the session registry, the cache and the gate slot's holder are a `Peers`;
   `process_peers()` builds the live one, so the dispatcher, the Stop hook and hook-status keep their calls.
 
@@ -949,7 +929,7 @@ own `main()` calls, so every gate keeps its harness.
   skills junction counts), pointing to the session's branch worktree, and an `Edit` or
   `Write` after which `settings.json`'s `hooks` block differs or the file no longer parses, and, as a gate change
   that ejects, a file-tool write under the Stop hook's state directory (`claude_temp.stop_gate_state_root_of`) or
-  the hooks' transcript index (`claude_temp.transcript_index_root_of`), whose edited offsets would hide a line from
+  the hooks' transcript store (`claude_temp.transcript_store_under`), whose edited offsets would hide a line from
   every reader using it. A shell command is judged by its text: it is denied when a statement in it, or a line of
   the script a `pwsh -File` in it runs, names a path in the checkout (absolute with either slash, or through
   `%USERPROFILE%`, `$env:USERPROFILE` or `~`) beside a writing git verb (`apply`, `checkout`, `switch`, `restore`,

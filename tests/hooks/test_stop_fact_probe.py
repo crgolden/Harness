@@ -1,34 +1,27 @@
 import os
 
 from harness.hooks import stop_check as gate
-from harness.shared import claude_code_protocol
+from harness.testing import generated
 from tests.fakes import FakeFiles, fake_adapters
 from tests.words import word
 
 
-def transcript(files: FakeFiles, text: str) -> str:
-    path = os.path.join(word(), word() + claude_code_protocol.TRANSCRIPT_SUFFIX)
-    files.write_text(path, text)
-    return path
+def test_must_read_a_turn_whose_last_line_ends_in_a_line_feed_as_complete() -> None:
+    lines = [word().encode() + gate.LINE_FEED]
+    assert gate.ends_on_a_line(generated.number(), lines) is True
 
 
-def test_must_read_a_transcript_ending_in_a_line_feed_as_complete() -> None:
-    files = FakeFiles()
-    path = transcript(files, word() + gate.LINE_FEED.decode())
-    assert gate.ends_on_a_line(path, files.size(path), files) is True
+def test_must_read_a_turn_cut_mid_record_as_incomplete() -> None:
+    lines = [word().encode() + gate.LINE_FEED, word().encode()]
+    assert gate.ends_on_a_line(generated.number(), lines) is False
 
 
-def test_must_read_a_transcript_cut_mid_record_as_incomplete() -> None:
-    files = FakeFiles()
-    path = transcript(files, gate.LINE_FEED.decode() + word())
-    assert gate.ends_on_a_line(path, files.size(path), files) is False
+def test_control_a_turn_holding_no_line_ends_on_one() -> None:
+    assert gate.ends_on_a_line(generated.number(), []) is True
 
 
 def test_must_leave_the_line_end_unread_for_an_empty_transcript() -> None:
-    files = FakeFiles()
-    path = os.path.join(word(), word() + claude_code_protocol.TRANSCRIPT_SUFFIX)
-    files.write_bytes(path, b"")
-    assert gate.ends_on_a_line(path, files.size(path), files) is None
+    assert gate.ends_on_a_line(gate.NO_COUNT, []) is None
 
 
 def test_must_read_no_size_for_a_missing_transcript() -> None:

@@ -9,6 +9,7 @@ from harness.shared import artifact_db_calls, env_names, json_fields, messages
 from harness.shared import claude_code_protocol as protocol
 from harness.shared.adapter_set import Adapters
 from harness.shared.safe_names import safe_name
+from harness.transcripts import folding, queries, store
 
 SESSIONID = "sessionId"
 
@@ -322,11 +323,14 @@ def board_url_in(environ: Mapping[str, str]) -> str | None:
     return url if url is not None and url.strip() else None
 
 
-def process_board(adapters: Adapters) -> Board:
-    from harness.hooks import transcript_fold
+BOARD_LINES = store.Query(either=(queries.ARTIFACT_CALLS, *queries.TURN_STARTS.either))
 
+
+def process_board(adapters: Adapters) -> Board:
     def fold(path: str, kind: str, needles: Sequence[bytes], initial: Callable[[], Record], step: Step) -> Record:
-        folded: Record = transcript_fold.fold(path, kind, tuple(needles), initial, step, folds=adapters)
+        folded = folding.fold(path, kind, BOARD_LINES, needles, initial, step, transcripts=adapters)
+        if folded is None:
+            raise OSError(path)
         return folded
 
     return Board(

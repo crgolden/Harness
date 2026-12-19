@@ -5,6 +5,7 @@ import pytest
 
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol
+from harness.transcripts import queries, store
 from tests import picks
 from tests.artifact_results import as_text, written
 from tests.fakes import FakeFiles
@@ -35,8 +36,9 @@ BLOCKED_CLAIM = general_block()
 @dataclasses.dataclass(frozen=True)
 class Asked:
     path: str
-    kind: str
-    needles: tuple[bytes, ...]
+    boundary: store.Query
+    nth: int
+    query: store.Query
     starts: Any
     wanted: tuple[bytes, ...]
 
@@ -81,9 +83,9 @@ class Turn:
         return False
 
     def records_after(
-        self, path: str, kind: str, needles: tuple[bytes, ...], starts: Any, wanted: tuple[bytes, ...], *_: Any
+        self, path: str, boundary: store.Boundary, query: store.Query, starts: Any, wanted: tuple[bytes, ...]
     ) -> list[dict[str, Any]]:
-        self.asked.append(Asked(path, kind, needles, starts, wanted))
+        self.asked.append(Asked(path, boundary.query, boundary.nth, query, starts, wanted))
         if self.raises:
             raise OSError(self.path)
         return self.records
@@ -141,8 +143,9 @@ def test_must_read_the_turn_from_its_start_for_artifact_writes_and_results() -> 
     assert turn.asked == [
         Asked(
             turn.path,
-            gate.TURN_START_KIND,
-            (gate.USER_RECORD_BYTES,),
+            queries.PROMPTS,
+            store.NEWEST,
+            queries.ARTIFACT_CALLS,
             turn.starts_turn,
             (gate.ARTIFACT_DATA_BYTES, claude_code_protocol.ARTIFACTS_SERVER_NEEDLE, gate.TOOL_RESULT_BYTES),
         )

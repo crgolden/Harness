@@ -7,6 +7,7 @@ from harness.shared import claude_code_protocol as protocol
 from harness.shared.adapter_set import Adapters, built
 
 WRITE_OPS = (protocol.ARTIFACT_SET, protocol.ARTIFACT_UPDATE)
+SHELL_TOOLS = (protocol.POWERSHELL, protocol.BASH)
 RECIPIENT = "to"
 DELIVERED = "success"
 WHERE_JOIN = " "
@@ -79,9 +80,12 @@ def record_published(payload: dict[str, Any], cards: card_owed.Cards) -> None:
 
 def record(payload: dict[str, Any], *, cards: card_owed.Cards | Adapters) -> None:
     tool = payload.get(protocol.TOOL_NAME)
-    if tool not in (protocol.SEND_MESSAGE, protocol.ARTIFACT_DATA):
+    if tool not in (protocol.SEND_MESSAGE, protocol.ARTIFACT_DATA, *SHELL_TOOLS):
         return
     cards = built(cards, card_owed.process_cards)
+    if tool in SHELL_TOOLS:
+        card_owed.record_launch(payload, cards)
+        return
     if tool == protocol.SEND_MESSAGE:
         record_handover(payload, cards)
         record_told(payload, cards)

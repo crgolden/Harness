@@ -3,10 +3,11 @@ import re
 from collections.abc import Callable
 from typing import Any
 
-from harness.hooks import declaration_fields, parking_lot_fields, stop_feedback, transcript_index
+from harness.hooks import declaration_fields, parking_lot_fields, stop_feedback
 from harness.shared import artifact_db_calls, json_fields, text_lines
 from harness.shared import claude_code_protocol as protocol
 from harness.shared.adapter_set import Adapters, built
+from harness.transcripts import folding, store
 
 ARTIFACT_CALL_NEEDLE = json.dumps(protocol.ARTIFACT_DATA).encode()
 OPERATOR_NEEDLE = b'"human"'
@@ -23,7 +24,8 @@ WAKE_NEEDLES = (
 )
 ASSISTANT_TEXT_NEEDLE = (b'"assistant"', b'"text"')
 RIDER_NEEDLE = (b'"tool_result"', b'"text"')
-VIEW_NEEDLES = transcript_index.as_groups(
+VIEW_LINES = store.Query(types=frozenset({protocol.USER, protocol.ASSISTANT, protocol.ATTACHMENT}))
+VIEW_NEEDLES = folding.as_groups(
     (
         ARTIFACT_CALL_NEEDLE,
         protocol.ARTIFACTS_SERVER_NEEDLE,
@@ -138,10 +140,21 @@ def carries_anything(projected: Record) -> bool:
     return bool(content) or any(key in projected for key in MARK_KEYS)
 
 
-def wanted(line: bytes, calls: Calls) -> bool:
-    if transcript_index.matches(line, VIEW_NEEDLES):
+def result_ids(record: Record) -> list[str]:
+    content = (record.get(protocol.MESSAGE) or {}).get(protocol.CONTENT) if isinstance(record, dict) else None
+    return [
+        found
+        for part in (content if isinstance(content, list) else [])
+        if isinstance(part, dict)
+        and part.get(protocol.TYPE) == protocol.TOOL_RESULT
+        and isinstance(found := part.get(protocol.TOOL_USE_ID), str)
+    ]
+
+
+def wanted(line: bytes, record: Record, calls: Calls) -> bool:
+    if folding.matches(line, VIEW_NEEDLES):
         return True
-    return RESULT_NEEDLE in line and any(found in calls for found in transcript_index.result_ids(line))
+    return RESULT_NEEDLE in line and any(found in calls for found in result_ids(record))
 
 
 def folded(
@@ -157,13 +170,11 @@ def folded(
 
     def line_step(state: Record, line: bytes, _offset: int) -> Record:
         calls = state[VIEW_CALLS]
-        if not wanted(line, calls):
-            return state
         try:
             record = json.loads(line.decode(text_lines.UTF8, errors=text_lines.REPLACE))
         except ValueError:
             return state
-        if not isinstance(record, dict):
+        if not isinstance(record, dict) or not wanted(line, record, calls):
             return state
         projected = project(record, calls)
         if carries_anything(projected):
@@ -174,16 +185,14 @@ def folded(
         return {VIEW_CALLS: {}, INNER: initial()}
 
     state = built(fold, process_fold)(
-        transcript_path, VIEW_KIND + transcript_index.KIND_SEPARATOR + kind, fresh, line_step
+        transcript_path, VIEW_KIND + folding.KIND_SEPARATOR + kind, fresh, line_step
     )
     return state[INNER]
 
 
 def process_fold(adapters: Adapters) -> LineFold:
-    from harness.hooks import transcript_fold
-
     def fold(path: str, kind: str, initial: Callable[[], Record], step: LineStep) -> Record:
-        result: Record = transcript_fold.fold_lines(path, kind, initial, step, folds=adapters, groups=CANDIDATE_GROUPS)
-        return result
+        result = folding.fold_lines(path, kind, VIEW_LINES, initial, step, transcripts=adapters, groups=CANDIDATE_GROUPS)
+        return initial() if result is None else result
 
     return fold

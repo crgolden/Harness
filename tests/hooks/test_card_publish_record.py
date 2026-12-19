@@ -2,10 +2,10 @@ import json
 import os
 from typing import Any, NamedTuple
 
-from harness.hooks import card_owed, gate_handover, parking_lot_commits, parking_lot_fields
+from harness.hooks import card_owed, gate_cadence_check, gate_handover, parking_lot_commits, parking_lot_fields
 from harness.hooks import invoke_card_publish_record as recorder
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import gate_status
+from harness.shared import gate_status, pwsh_args, workspace_names
 from harness.testing import generated
 from tests.artifact_results import as_text, written
 from tests.hooks.card_bench import Bench
@@ -130,6 +130,20 @@ def test_control_another_tool_records_nothing() -> None:
     payload = {**page_write(bench, generated.lowercase_token(), committed()), protocol.TOOL_NAME: protocol.READ}
     recorder.record(payload, cards=bench.cards())
     assert bench.files.texts == {}
+
+
+def test_must_record_the_launch_a_shell_call_backgrounded() -> None:
+    bench, output = Bench(), generated.lowercase_token()
+    command = pwsh_args.FILE_COMMAND.format(os.path.join(bench.checkout, workspace_names.GATE_PS1))
+    payload = {
+        protocol.TOOL_NAME: protocol.POWERSHELL,
+        protocol.SESSION_ID: bench.session,
+        protocol.TOOL_INPUT: {protocol.COMMAND: command},
+        protocol.TOOL_RESPONSE: {protocol.BACKGROUND_OUTPUT_PATH: output},
+    }
+    recorder.record(payload, cards=bench.cards())
+    marker = json.loads(bench.files.read_text(card_owed.launches_path(bench.session, bench.account_root)))
+    assert [row.get(gate_cadence_check.OUTPUT_FILE) for row in marker.values()] == [output]
 
 
 def test_must_mark_the_handover_delivered_when_a_send_reaches_the_head_at_its_registered_socket() -> None:

@@ -271,13 +271,13 @@ def record_sweep(
 
 
 def process_sweep(adapters: Adapters) -> Sweep:
-    from harness.hooks import transcript_fold
+    from harness.transcripts import folding, queries
 
     def fold(
         transcript_path: str | None, kind: str, needles: Sequence[bytes], initial: Callable[[], Record], step: Step
     ) -> Record:
-        folded: Record = transcript_fold.fold(transcript_path, kind, tuple(needles), initial, step, folds=adapters)
-        return folded
+        folded = folding.fold(transcript_path, kind, queries.PROMPTS, needles, initial, step, transcripts=adapters)
+        return initial() if folded is None else folded
 
     root = claude_temp.account_root_of(adapters)
     return Sweep(root=root, local_root=root, files=adapters.files, fold=fold, now=lambda: datetime.now(UTC))

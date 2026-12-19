@@ -71,11 +71,13 @@ class Pushes:
 
 
 def process_pushes(adapters: Adapters) -> Pushes:
-    from harness.hooks import transcript_fold
+    from harness.transcripts import folding, queries
+
+    pushed = queries.tools(protocol.PUSH_NOTIFICATION)
 
     def fold(path: str, kind: str, needles: Sequence[bytes], initial: Callable[[], Record], step: Step) -> Record:
-        folded: Record = transcript_fold.fold(path, kind, tuple(needles), initial, step, folds=adapters)
-        return folded
+        folded = folding.fold(path, kind, pushed, needles, initial, step, transcripts=adapters)
+        return initial() if folded is None else folded
 
     return Pushes(
         fold=fold,

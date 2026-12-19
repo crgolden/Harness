@@ -22,8 +22,10 @@ class RecordsFold:
         self.asked = False
         self.unreadable = False
 
-    def __call__(self, path: str | None, _kind: str, needles: Any, initial: Callable[[], Any], step: Any) -> Any:
-        self.args, self.asked = (path, needles), True
+    def __call__(
+        self, path: str | None, _kind: str, query: Any, needles: Any, initial: Callable[[], Any], step: Any
+    ) -> Any:
+        self.args, self.asked = (path, query, needles), True
         if self.unreadable:
             raise OSError(path)
         return functools.reduce(step, self.answer, initial())
@@ -106,7 +108,7 @@ def test_must_read_no_operator_time_with_no_transcript() -> None:
 def test_must_ask_the_transcript_for_the_operator_records() -> None:
     bench = Bench()
     bench.operator_time()
-    assert bench.records.args == (bench.transcript, operator_words.OPERATOR_NEEDLES)
+    assert bench.records.args == (bench.transcript, gate.OPERATOR_TIME_LINES, operator_words.OPERATOR_NEEDLES)
 
 
 def test_must_read_no_operator_time_from_an_unreadable_transcript() -> None:

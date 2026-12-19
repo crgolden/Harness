@@ -155,18 +155,17 @@ STOP_GATE_STATE_REASON = messages.Message(
 )
 NAME_START = r"(?<![\w-])"
 NAME_END = r"(?![\w-])"
-TRANSCRIPT_INDEX_PATTERN = re.compile(NAME_START + re.escape(claude_temp.TRANSCRIPT_INDEX) + NAME_END, re.IGNORECASE)
-TRANSCRIPT_INDEX_REASON = messages.Message(
-    "shell_command_rules.TRANSCRIPT_INDEX_REASON",
-    "Blocked: this command names the hooks' transcript index (transcript-index), the offsets of the transcript "
-    "lines the hooks read the operator's messages, refused writes and /goal from; an index edited to drop a line "
-    "hides it from them. No session's shell touches it, because text cannot tell a read from a write. Read it with "
-    "the Read tool.",
+TRANSCRIPT_STORE_PATTERN = re.compile(NAME_START + re.escape(claude_temp.TRANSCRIPT_STORE) + NAME_END, re.IGNORECASE)
+TRANSCRIPT_STORE_REASON = messages.Message(
+    "shell_command_rules.TRANSCRIPT_STORE_REASON",
+    "Blocked: this command names the hooks' transcript store (transcript-store), the one index of the transcript "
+    "lines every hook reads the operator's messages, refused writes and /goal from; a store edited to drop a row "
+    "hides that line from them. No session's shell touches it, because text cannot tell a read from a write.",
 )
 INTENT_RULES = [
     (GIT_WRITE_PATTERN, COMMIT_REASON),
     (STOP_GATE_STATE_PATTERN, STOP_GATE_STATE_REASON),
-    (TRANSCRIPT_INDEX_PATTERN, TRANSCRIPT_INDEX_REASON),
+    (TRANSCRIPT_STORE_PATTERN, TRANSCRIPT_STORE_REASON),
 ]
 
 SCRIPT_FOUND = messages.Message("shell_command_rules.SCRIPT_FOUND", " Found in the script body: {script}.")

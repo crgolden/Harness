@@ -5,7 +5,7 @@ import os
 import types
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
-from typing import Any, cast
+from typing import cast
 
 import pytest
 
@@ -27,7 +27,7 @@ def no_call(command: object) -> None:
 
 
 def states(bench: Bench, transcript: str, unfinished_only: bool = False) -> list[tuple[str, str]]:
-    gates, _ = gate.collect([transcript], every_call, unfinished_only, cache_root=folder(word()), cadence=bench.cadence)
+    gates, _ = gate.collect([transcript], every_call, unfinished_only, cadence=bench.cadence)
     return [(found[claude_code_protocol.BLOCK_ID], found[gate.STATE]) for found in gates]
 
 
@@ -61,8 +61,7 @@ def test_must_read_a_finished_task_as_finished() -> None:
 def test_must_read_a_foreground_result_naming_no_task_as_finished() -> None:
     bench = Bench()
     transcript = bench.transcript()
-    call = bench.launch(transcript, bench.gate_command())
-    bench.scans[transcript][transcript_scan.RESULTS][call] = [None, None]
+    call = finished_call(bench, transcript, bench.gate_command())
     assert states(bench, transcript) == [(call, gate.FINISHED)]
 
 
@@ -72,7 +71,7 @@ def test_must_read_a_stopped_task_as_finished_and_stopped() -> None:
     call = bench.launch(transcript, bench.gate_command())
     task = bench.background(transcript, call)
     bench.stop(transcript, task)
-    gates, _ = gate.collect([transcript], every_call, cache_root=folder(word()), cadence=bench.cadence)
+    gates, _ = gate.collect([transcript], every_call, cadence=bench.cadence)
     assert (
         picks.first(gates)[gate.STATE],
         picks.first(gates)[transcript_scan.STOPPED],
@@ -88,9 +87,9 @@ def test_must_keep_each_launch_with_its_transcript_and_output_file() -> None:
     bench = Bench()
     transcript = bench.transcript()
     call = bench.launch(transcript, bench.gate_command())
-    bench.background(transcript, call)
-    gates, _ = gate.collect([transcript], every_call, cache_root=folder(word()), cadence=bench.cadence)
-    output = picks.second(bench.scans[transcript][transcript_scan.RESULTS][call])
+    output = folder(word(), word())
+    bench.background(transcript, call, output)
+    gates, _ = gate.collect([transcript], every_call, cadence=bench.cadence)
     assert (picks.first(gates)[gate.TRANSCRIPT], picks.first(gates)[gate.OUTPUT_FILE]) == (transcript, output)
 
 
@@ -100,7 +99,7 @@ def test_must_finish_a_task_whose_finish_another_transcript_of_the_session_holds
     other = bench.transcript()
     call = bench.launch(transcript, bench.gate_command())
     bench.finish(other, bench.background(transcript, call))
-    gates, _ = gate.collect([transcript, other], every_call, cache_root=folder(word()), cadence=bench.cadence)
+    gates, _ = gate.collect([transcript, other], every_call, cadence=bench.cadence)
     assert picks.first(gates)[gate.STATE] == gate.FINISHED
 
 
@@ -108,7 +107,7 @@ def test_must_leave_out_a_launch_the_classifier_calls_no_gate() -> None:
     bench = Bench()
     transcript = bench.transcript()
     bench.launch(transcript, line(word(), word()))
-    assert picks.first(gate.collect([transcript], no_call, cache_root=folder(word()), cadence=bench.cadence)) == []
+    assert picks.first(gate.collect([transcript], no_call, cadence=bench.cadence)) == []
 
 
 def test_must_leave_out_finished_history_when_only_unfinished_calls_are_asked() -> None:
@@ -127,7 +126,7 @@ def test_must_stamp_each_edit_with_its_recorded_time() -> None:
     moment = a_moment()
     target = folder(word(), generated.file_name(workspace_names.PYTHON_SUFFIX))
     bench.edit(transcript, moment.isoformat(), target)
-    assert picks.second(gate.collect([transcript], every_call, cache_root=folder(word()), cadence=bench.cadence)) == [
+    assert picks.second(gate.collect([transcript], every_call, cadence=bench.cadence)) == [
         (moment.timestamp(), target)
     ]
 
@@ -136,62 +135,16 @@ def test_must_drop_an_edit_whose_time_cannot_be_read() -> None:
     bench = Bench()
     transcript = bench.transcript()
     bench.edit(transcript, word(), folder(word(), word()))
-    assert picks.second(gate.collect([transcript], every_call, cache_root=folder(word()), cadence=bench.cadence)) == []
+    assert picks.second(gate.collect([transcript], every_call, cadence=bench.cadence)) == []
 
 
-def test_must_write_a_scan_that_read_new_bytes_and_gained_a_verdict_once() -> None:
-    bench = Bench()
-    transcript = bench.transcript()
-    bench.launch(transcript, bench.gate_command())
-    cache = folder(word())
-    gate.collect([transcript], every_call, cache_root=cache, cadence=bench.cadence)
-    assert bench.saved == [(cache, transcript)]
-
-
-def test_control_a_scan_with_nothing_new_is_not_written() -> None:
-    bench = Bench()
-    transcript = bench.transcript()
-    bench.launch(transcript, bench.gate_command())
-    cache = folder(word())
-    gate.collect([transcript], every_call, cache_root=cache, cadence=bench.cadence)
-    gate.collect([transcript], every_call, cache_root=cache, cadence=bench.cadence)
-    assert bench.saved == [(cache, transcript)]
-
-
-def test_must_demand_a_cache_root_of_every_collect_caller() -> None:
-    bench = Bench()
-    collect = cast(Any, gate.collect)
-    transcripts = [bench.transcript()]
-    with pytest.raises(TypeError):
-        collect(transcripts, every_call, cadence=bench.cadence)
-
-
-def test_must_save_one_transcripts_scan_that_read_new_bytes() -> None:
-    bench = Bench()
-    transcript = bench.transcript()
-    bench.launch(transcript, bench.gate_command())
-    cache = folder(word())
-    gate.scanned(transcript, cache, cadence=bench.cadence)
-    assert bench.saved == [(cache, transcript)]
-
-
-def test_control_one_transcripts_scan_with_nothing_new_is_not_saved_again() -> None:
-    bench = Bench()
-    transcript = bench.transcript()
-    bench.launch(transcript, bench.gate_command())
-    cache = folder(word())
-    gate.scanned(transcript, cache, cadence=bench.cadence)
-    gate.scanned(transcript, cache, cadence=bench.cadence)
-    assert bench.saved == [(cache, transcript)]
-
-
-def test_must_judge_each_launch_once_for_a_cached_scan() -> None:
+def test_must_judge_each_launch_once_for_a_folded_scan() -> None:
     bench = Bench()
     transcript = bench.transcript()
     bench.launch(transcript, bench.gate_command())
     judged: list[object] = []
-    gate.collect([transcript], judged.append, cache_root=folder(word()), cadence=bench.cadence)
-    gate.collect([transcript], judged.append, cache_root=folder(word()), cadence=bench.cadence)
+    gate.collect([transcript], judged.append, cadence=bench.cadence)
+    gate.collect([transcript], judged.append, cadence=bench.cadence)
     assert judged == [picks.first(judged)]
 
 
@@ -207,7 +160,7 @@ def test_must_judge_each_launch_once_for_a_classifier_bound_to_a_new_cadence() -
 
     def collected() -> None:
         classifier = functools.partial(counting, cadence=Bench().cadence)
-        gate.collect([transcript], classifier, cache_root=folder(word()), cadence=bench.cadence)
+        gate.collect([transcript], classifier, cadence=bench.cadence)
 
     collected()
     collected()
@@ -215,11 +168,10 @@ def test_must_judge_each_launch_once_for_a_classifier_bound_to_a_new_cadence() -
 
 
 def test_must_key_the_caching_classifier_by_its_code_whatever_cadence_it_holds() -> None:
-    bench, name = Bench(), word()
-    scans: dict[str, dict[str, Any]] = {}
-    first = gate.ClassifiedCalls(scans, gate.caching_classifier(cadence=Bench().cadence), name, bench.cadence)
-    second = gate.ClassifiedCalls(scans, gate.caching_classifier(cadence=Bench().cadence), name, bench.cadence)
-    assert first.by == second.by
+    bench = Bench()
+    first = gate.scan_judges(gate.caching_classifier(cadence=Bench().cadence), bench.cadence)
+    second = gate.scan_judges(gate.caching_classifier(cadence=Bench().cadence), bench.cadence)
+    assert first.name == second.name
 
 
 def test_control_a_classifier_of_other_code_judges_every_launch_again() -> None:
@@ -236,8 +188,8 @@ def test_control_a_classifier_of_other_code_judges_every_launch_again() -> None:
     def refusing(command: object) -> None:
         second.append(command)
 
-    gate.collect([transcript], counting, cache_root=folder(word()), cadence=bench.cadence)
-    gates, _ = gate.collect([transcript], refusing, cache_root=folder(word()), cadence=bench.cadence)
+    gate.collect([transcript], counting, cadence=bench.cadence)
+    gates, _ = gate.collect([transcript], refusing, cadence=bench.cadence)
     assert (second, gates) == ([picks.first(second)], [])
 
 
@@ -250,7 +202,7 @@ def launched_in(bench: Bench, transcript: str) -> list[str]:
 
 def collected_by_each(bench: Bench, transcript: str, classifiers: Sequence[gate.Classifier]) -> None:
     for classifier in classifiers:
-        gate.collect([transcript], classifier, cache_root=folder(word()), cadence=bench.cadence)
+        gate.collect([transcript], classifier, cadence=bench.cadence)
 
 
 def test_must_judge_each_launch_once_per_classifier_while_classifiers_alternate() -> None:
@@ -280,12 +232,12 @@ def test_must_judge_only_the_launch_added_since_the_last_collect_of_each_classif
     def refusing(command: object) -> None:
         return None
 
-    gate.collect([transcript], judged.append, cache_root=folder(word()), cadence=bench.cadence)
-    gate.collect([transcript], refusing, cache_root=folder(word()), cadence=bench.cadence)
+    gate.collect([transcript], judged.append, cadence=bench.cadence)
+    gate.collect([transcript], refusing, cadence=bench.cadence)
     judged.clear()
     added = bench.gate_command()
     bench.launch(transcript, added)
-    gate.collect([transcript], judged.append, cache_root=folder(word()), cadence=bench.cadence)
+    gate.collect([transcript], judged.append, cadence=bench.cadence)
     assert judged == [added]
 
 
@@ -304,9 +256,9 @@ def judged_no_gate(bench: Bench) -> str:
 def test_must_drop_a_finished_call_the_history_judge_calls_no_gate() -> None:
     bench = Bench()
     transcript = bench.transcript()
-    call = finished_call(bench, transcript, judged_no_gate(bench))
-    gates, _ = gate.collect([transcript], every_call, cache_root=folder(word()), cadence=bench.cadence)
-    assert (gates, call in bench.scans[transcript][transcript_scan.GATES]) == ([], False)
+    finished_call(bench, transcript, judged_no_gate(bench))
+    gates, _ = gate.collect([transcript], every_call, cadence=bench.cadence)
+    assert gates == []
 
 
 def test_control_a_running_call_the_history_judge_calls_no_gate_is_kept() -> None:
@@ -317,178 +269,50 @@ def test_control_a_running_call_the_history_judge_calls_no_gate_is_kept() -> Non
     assert states(bench, transcript) == [(call, gate.BACKGROUND)]
 
 
-def test_must_drop_a_dropped_calls_verdict_from_every_classifier() -> None:
+def history_of_every_call(command: object) -> bool:
+    return True
+
+
+def test_must_fold_apart_for_each_history_judge() -> None:
     bench = Bench()
     transcript = bench.transcript()
-    call = bench.launch(transcript, judged_no_gate(bench))
-    cache = folder(word())
-    gate.collect([transcript], every_call, cache_root=cache, cadence=bench.cadence)
-    bench.scans[transcript][transcript_scan.RESULTS][call] = [None, None]
-    gate.collect([transcript], no_call, cache_root=cache, cadence=bench.cadence)
-    held = bench.scans[transcript][gate.CLASSIFIED_KEY]
-    assert [verdicts for verdicts in held.values() if call in verdicts] == []
-
-
-def test_must_save_a_scan_a_prune_changed() -> None:
-    bench = Bench()
-    transcript = bench.transcript()
-    finished_call(bench, transcript, judged_no_gate(bench))
-    bench.unread.discard(transcript)
-    cache = folder(word())
-    gate.collect([transcript], every_call, cache_root=cache, cadence=bench.cadence)
-    assert bench.saved == [(cache, transcript)]
-
-
-def test_must_rescan_a_transcript_pruned_by_judges_that_never_counted_this_one() -> None:
-    bench = Bench()
-    transcript = bench.transcript()
-    bench.scans[transcript][transcript_scan.PRUNED] = True
-    bench.scans[transcript][transcript_scan.DROPPED_BY] = {generated.hex_token(): []}
-    gate.collect([transcript], every_call, cache_root=folder(word()), cadence=bench.cadence)
-    assert bench.fresh_reads == [transcript]
-
-
-def test_control_a_transcript_pruned_with_this_judge_counted_is_not_rescanned() -> None:
-    bench = Bench()
-    transcript = bench.transcript()
-    finished_call(bench, transcript, judged_no_gate(bench))
-    cache = folder(word())
-    gate.collect([transcript], every_call, cache_root=cache, cadence=bench.cadence)
-    bench.launch(transcript, bench.gate_command())
-    gate.collect([transcript], every_call, cache_root=cache, cadence=bench.cadence)
-    assert (bench.fresh_reads, bench.scans[transcript][transcript_scan.PRUNED]) == ([], True)
-
-
-def judge_apart(bench: Bench, command: object) -> bool:
-    return bench.judge_history(command)
-
-
-def judge_beside(bench: Bench, command: object) -> bool:
-    return bench.judge_history(command)
-
-
-def judged_apart(bench: Bench) -> gate.Cadence:
-    return dataclasses.replace(bench.cadence, history_judge=functools.partial(judge_apart, bench))
-
-
-def judged_beside(bench: Bench) -> gate.Cadence:
-    return dataclasses.replace(bench.cadence, history_judge=functools.partial(judge_beside, bench))
-
-
-def collected_then_finished(bench: Bench, transcript: str, cache: str, cadence: gate.Cadence) -> None:
-    gate.collect([transcript], every_call, cache_root=cache, cadence=cadence)
-    finished_call(bench, transcript, judged_no_gate(bench))
-
-
-def test_must_rescan_once_when_two_history_judges_alternate() -> None:
-    bench = Bench()
-    transcript = bench.transcript()
-    finished_call(bench, transcript, judged_no_gate(bench))
-    cache, other = folder(word()), judged_apart(bench)
-    collected_then_finished(bench, transcript, cache, bench.cadence)
-    collected_then_finished(bench, transcript, cache, other)
-    collected_then_finished(bench, transcript, cache, bench.cadence)
-    collected_then_finished(bench, transcript, cache, other)
-    collected_then_finished(bench, transcript, cache, bench.cadence)
-    assert bench.fresh_reads == [transcript]
-
-
-def test_control_a_third_history_judge_rescans_once_more() -> None:
-    bench = Bench()
-    transcript = bench.transcript()
-    finished_call(bench, transcript, judged_no_gate(bench))
-    cache, other = folder(word()), judged_apart(bench)
-    collected_then_finished(bench, transcript, cache, bench.cadence)
-    collected_then_finished(bench, transcript, cache, other)
-    collected_then_finished(bench, transcript, cache, bench.cadence)
-    collected_then_finished(bench, transcript, cache, other)
-    collected_then_finished(bench, transcript, cache, judged_beside(bench))
-    assert bench.fresh_reads == [transcript, transcript]
-
-
-def test_must_keep_a_call_one_history_judge_dropped_for_a_judge_that_has_not() -> None:
-    bench = Bench()
-    transcript = bench.transcript()
-    cache, other = folder(word()), judged_apart(bench)
-    gate.collect([transcript], every_call, cache_root=cache, cadence=other)
     call = finished_call(bench, transcript, judged_no_gate(bench))
-    gate.collect([transcript], every_call, cache_root=cache, cadence=bench.cadence)
-    assert call in bench.scans[transcript][transcript_scan.GATES]
+    other = dataclasses.replace(bench.cadence, history_judge=history_of_every_call)
+    dropped, _ = gate.collect([transcript], every_call, cadence=bench.cadence)
+    kept, _ = gate.collect([transcript], every_call, cadence=other)
+    assert (dropped, [found[claude_code_protocol.BLOCK_ID] for found in kept]) == ([], [call])
 
 
-def test_must_drop_a_call_a_judge_idle_past_the_kept_advances_never_dropped() -> None:
+def test_must_judge_each_launch_once_per_history_judge_while_history_judges_alternate() -> None:
     bench = Bench()
     transcript = bench.transcript()
-    cache = folder(word())
-    gate.collect([transcript], every_call, cache_root=cache, cadence=judged_apart(bench))
-    bench.scans[transcript][transcript_scan.ADVANCES] = transcript_scan.JUDGE_ADVANCES_KEPT
-    call = finished_call(bench, transcript, judged_no_gate(bench))
-    gate.collect([transcript], every_call, cache_root=cache, cadence=bench.cadence)
-    assert call not in bench.scans[transcript][transcript_scan.GATES]
+    launched = launched_in(bench, transcript)
+    judged: list[object] = []
 
+    def counting(command: object) -> bool:
+        judged.append(command)
+        return True
 
-def test_control_a_call_every_history_judge_dropped_leaves_the_scan() -> None:
-    bench = Bench()
-    transcript = bench.transcript()
-    cache, other = folder(word()), judged_apart(bench)
-    gate.collect([transcript], every_call, cache_root=cache, cadence=other)
-    call = finished_call(bench, transcript, judged_no_gate(bench))
-    gate.collect([transcript], every_call, cache_root=cache, cadence=bench.cadence)
-    gate.collect([transcript], every_call, cache_root=cache, cadence=other)
-    assert call not in bench.scans[transcript][transcript_scan.GATES]
+    def recounting(command: object) -> bool:
+        judged.append(command)
+        return True
 
-
-def test_must_drop_the_oldest_classifiers_verdicts_past_the_kept_count() -> None:
-    bench, path = Bench(), folder(word())
-    stale: dict[str, dict[str, bool]] = {generated.session_id(): {} for _ in range(gate.CLASSIFIERS_KEPT)}
-    oldest = picks.first(stale)
-    scans: dict[str, dict[str, Any]] = {path: {gate.CLASSIFIED_KEY: dict(stale)}}
-    gate.ClassifiedCalls(scans, every_call, gate.HISTORY_CLASSIFIER, bench.cadence).verdicts(path)
-    held = scans[path][gate.CLASSIFIED_KEY]
-    assert (oldest in held, len(held)) == (False, gate.CLASSIFIERS_KEPT)
-
-
-def test_control_a_classifiers_verdicts_read_last_outlive_a_new_classifier() -> None:
-    bench, path = Bench(), folder(word())
-    scans: dict[str, dict[str, Any]] = {}
-    used = gate.ClassifiedCalls(scans, every_call, gate.HISTORY_CLASSIFIER, bench.cadence)
-    stale: dict[str, dict[str, bool]] = {generated.session_id(): {} for _ in range(gate.CLASSIFIERS_KEPT)}
-    scans[path] = {gate.CLASSIFIED_KEY: {used.by: {}, **stale}}
-    used.verdicts(path)
-    gate.ClassifiedCalls(scans, no_call, gate.HISTORY_CLASSIFIER, bench.cadence).verdicts(path)
-    assert used.by in scans[path][gate.CLASSIFIED_KEY]
-
-
-def classified_call(path: str) -> dict[str, Any]:
-    return {gate.TRANSCRIPT: path, claude_code_protocol.COMMAND: word()}
-
-
-CALLER = gate.classifier_name(every_call)
-
-
-@pytest.mark.parametrize(
-    ("first", "second"),
-    [(gate.HISTORY_CLASSIFIER, CALLER), (CALLER, gate.HISTORY_CLASSIFIER)],
-)
-def test_must_keep_each_classifiers_verdicts_apart_in_either_order(first: str, second: str) -> None:
-    bench, path, call_id = Bench(), folder(word()), word()
-    scans: dict[str, dict[str, Any]] = {path: {}}
-    call = classified_call(path)
-    judged = gate.ClassifiedCalls(scans, every_call, first, bench.cadence).verdict(call_id, call)
-    other = gate.ClassifiedCalls(scans, no_call, second, bench.cadence).verdict(call_id, call)
-    assert (judged, other) == (True, False)
+    first = dataclasses.replace(bench.cadence, history_judge=counting)
+    second = dataclasses.replace(bench.cadence, history_judge=recounting)
+    for cadence in (first, second, first, second):
+        gate.collect([transcript], every_call, cadence=cadence)
+    assert sorted(map(str, judged)) == sorted(launched + launched)
 
 
 @pytest.mark.parametrize(("first", "second"), [(every_call, no_call), (no_call, every_call)])
-def test_must_keep_two_callers_classifiers_apart_over_one_cache_in_either_order(
+def test_must_keep_two_callers_classifiers_apart_over_one_transcript_in_either_order(
     first: gate.Classifier, second: gate.Classifier
 ) -> None:
     bench = Bench()
     transcript = bench.transcript()
     bench.launch(transcript, bench.gate_command())
-    cache = folder(word())
-    first_seen, _ = gate.collect([transcript], first, cache_root=cache, cadence=bench.cadence)
-    second_seen, _ = gate.collect([transcript], second, cache_root=cache, cadence=bench.cadence)
+    first_seen, _ = gate.collect([transcript], first, cadence=bench.cadence)
+    second_seen, _ = gate.collect([transcript], second, cadence=bench.cadence)
     assert (bool(first_seen), bool(second_seen)) == (first is every_call, second is every_call)
 
 
@@ -507,19 +331,25 @@ def renamed_as(classifier: gate.Classifier, name: str) -> gate.Classifier:
     return copy
 
 
-def verdict_after(change: Callable[[Bench], None]) -> bool | None:
-    bench, path, call_id = Bench(), folder(word()), word()
+def verdicts_after(change: Callable[[Bench], None]) -> tuple[bool, bool]:
+    bench = Bench()
     bench.skill_bootstrap(word(), word())
-    scans: dict[str, dict[str, Any]] = {path: {}}
-    call = classified_call(path)
-    gate.ClassifiedCalls(scans, every_call, CALLER, bench.cadence).verdict(call_id, call)
+    transcript = bench.transcript()
+    judged = bench.launch(transcript, bench.gate_command())
+    gate.collect([transcript], every_call, cadence=bench.cadence)
     change(bench)
-    same_name = renamed_as(no_call, every_call.__qualname__)
-    return gate.ClassifiedCalls(scans, same_name, CALLER, bench.cadence).verdict(call_id, call)
+    added = bench.launch(transcript, bench.gate_command())
+    seen, _ = gate.collect([transcript], renamed_as(no_call, every_call.__qualname__), cadence=bench.cadence)
+    found = {launch[claude_code_protocol.BLOCK_ID] for launch in seen}
+    return judged in found, added in found
 
 
 def skill_map(bench: Bench) -> str:
     return os.path.join(bench.workspace, bench.environ[env_names.HARNESS_SKILL_COMMANDS])
+
+
+def unchanged(bench: Bench) -> None:
+    return None
 
 
 def step_data_named(bench: Bench) -> None:
@@ -530,34 +360,21 @@ def map_rewritten(bench: Bench) -> None:
     bench.files.write_text(skill_map(bench), json.dumps({word(): {word(): [word()]}}))
 
 
-def map_written_again(bench: Bench) -> None:
-    bench.files.write_text(skill_map(bench), bench.files.read_text(skill_map(bench)))
-
-
-def test_must_judge_a_call_again_when_the_step_data_setting_changed() -> None:
-    assert verdict_after(step_data_named) is False
-
-
-def test_must_judge_a_call_again_when_the_skill_commands_map_changed() -> None:
-    assert verdict_after(map_rewritten) is False
-
-
-def test_control_a_skill_commands_map_written_with_its_same_text_keeps_the_verdict() -> None:
-    assert verdict_after(map_written_again) is True
-
-
-def test_must_judge_a_call_again_for_another_classifier_under_the_same_label() -> None:
-    bench, path, call_id = Bench(), folder(word()), word()
-    scans: dict[str, dict[str, Any]] = {path: {}}
-    call = classified_call(path)
-    gate.ClassifiedCalls(scans, every_call, CALLER, bench.cadence).verdict(call_id, call)
-    assert gate.ClassifiedCalls(scans, no_call, CALLER, bench.cadence).verdict(call_id, call) is False
-
-
 def test_must_keep_the_verdict_a_classifier_gave_before_its_code_changed() -> None:
-    bench, path, call_id = Bench(), folder(word()), word()
-    scans: dict[str, dict[str, Any]] = {path: {}}
-    call = classified_call(path)
-    gate.ClassifiedCalls(scans, every_call, CALLER, bench.cadence).verdict(call_id, call)
-    same_name = renamed_as(no_call, every_call.__qualname__)
-    assert gate.ClassifiedCalls(scans, same_name, CALLER, bench.cadence).verdict(call_id, call) is True
+    assert picks.first(verdicts_after(unchanged)) is True
+
+
+def test_control_a_call_first_seen_after_the_code_changed_is_judged_by_the_code_now() -> None:
+    assert picks.last(verdicts_after(unchanged)) is False
+
+
+def test_must_keep_a_judged_calls_verdict_when_the_step_data_setting_changed() -> None:
+    assert picks.first(verdicts_after(step_data_named)) is True
+
+
+def test_must_keep_a_judged_calls_verdict_when_the_skill_commands_map_changed() -> None:
+    assert picks.first(verdicts_after(map_rewritten)) is True
+
+
+def test_control_a_call_first_seen_after_the_map_changed_is_judged_by_the_classifier_now() -> None:
+    assert picks.last(verdicts_after(map_rewritten)) is False

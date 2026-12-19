@@ -359,46 +359,11 @@ def test_must_leave_out_a_question_written_from_a_file() -> None:
     assert gate.answered_rows(bench.transcript, bench.page()) == []
 
 
-def test_must_read_the_same_answers_from_a_complete_call_log() -> None:
+def test_must_leave_out_an_answer_the_session_wrote_itself() -> None:
     bench, url, doc = Bench(), page_url(), question_id()
     row = answered()
-    bench.complete = True
-    bench.log(claude_code_protocol.ARTIFACT, {claude_code_protocol.FILE_PATH: parking_lot_fields.PAGE_FILE}, url)
-    bench.log(claude_code_protocol.ARTIFACT_DATA, read(url), store_rows((doc, row)))
-    assert gate.answered_rows(bench.transcript, bench.page()) == [(doc, row)]
-
-
-def test_control_an_incomplete_call_log_is_not_read() -> None:
-    bench, url = Bench(), page_url()
-    bench.log(claude_code_protocol.ARTIFACT, {claude_code_protocol.FILE_PATH: parking_lot_fields.PAGE_FILE}, url)
-    bench.log(claude_code_protocol.ARTIFACT_DATA, read(url), store_rows((question_id(), answered())))
-    assert gate.answered_rows(bench.transcript, bench.page()) == []
-
-
-def test_must_leave_out_an_answer_the_call_log_shows_written() -> None:
-    bench, url, doc = Bench(), page_url(), question_id()
-    row = answered()
-    bench.complete = True
-    bench.log(claude_code_protocol.ARTIFACT, {claude_code_protocol.FILE_PATH: parking_lot_fields.PAGE_FILE}, url)
-    bench.log(
-        claude_code_protocol.ARTIFACT_DATA,
-        write(
-            url,
-            parking_lot_fields.QUESTIONS,
-            doc,
-            {parking_lot_fields.ANSWERED_AT: row[parking_lot_fields.ANSWERED_AT]},
-        ),
-        url,
-    )
-    bench.log(claude_code_protocol.ARTIFACT_DATA, read(url), store_rows((doc, row)))
-    assert gate.answered_rows(bench.transcript, bench.page()) == []
-
-
-def test_control_an_errored_logged_read_carries_no_answer() -> None:
-    bench, url = Bench(), page_url()
-    bench.complete = True
-    bench.log(claude_code_protocol.ARTIFACT, {claude_code_protocol.FILE_PATH: parking_lot_fields.PAGE_FILE}, url)
-    bench.log(claude_code_protocol.ARTIFACT_DATA, read(url), store_rows((question_id(), answered())), True)
+    written = write(url, parking_lot_fields.QUESTIONS, doc, {parking_lot_fields.ANSWERED_AT: row[parking_lot_fields.ANSWERED_AT]})
+    bench.write(bench.published(url) + data_call(written) + data_call(read(url), store_rows((doc, row))))
     assert gate.answered_rows(bench.transcript, bench.page()) == []
 
 
@@ -406,13 +371,6 @@ def test_must_fold_answered_rows_by_their_kind_and_needles() -> None:
     bench = Bench()
     gate.answered_rows(bench.transcript, bench.page())
     assert bench.folded == [(gate.ANSWERED_ROWS_KIND, gate.ANSWERED_NEEDLES)]
-
-
-def test_must_fold_no_transcript_for_answers_while_the_call_log_is_complete() -> None:
-    bench = Bench()
-    bench.complete = True
-    gate.answered_rows(bench.transcript, bench.page())
-    assert bench.folded == []
 
 
 def test_control_no_transcript_reads_no_answered_rows() -> None:

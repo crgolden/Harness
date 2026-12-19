@@ -92,10 +92,12 @@ def holds_writes(transcript_path: str | None, *, turns: Turns | Adapters) -> boo
 
 
 def process_turns(adapters: Adapters) -> Turns:
-    from harness.hooks import transcript_fold
+    from harness.transcripts import folding, queries, store
+
+    lines = store.Query(either=(queries.USERS, store.Query(types=frozenset({protocol.ATTACHMENT}))))
 
     def fold(path: str, kind: str, needles: Sequence[bytes], initial: Callable[[], Record], step: Step) -> Record:
-        folded: Record = transcript_fold.fold(path, kind, tuple(needles), initial, step, folds=adapters)
-        return folded
+        folded = folding.fold(path, kind, lines, needles, initial, step, transcripts=adapters)
+        return initial() if folded is None else folded
 
     return Turns(files=adapters.files, fold=fold)

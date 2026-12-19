@@ -355,31 +355,18 @@ def test_control_no_transcript_withdraws_nothing() -> None:
     assert duties.bench.viewed == []
 
 
-def test_must_read_the_same_withdrawals_from_the_call_log_as_from_the_transcript() -> None:
+def test_must_count_only_the_withdrawals_whose_result_landed() -> None:
     duties, kept, refused = Duties(), doc_id(), doc_id()
     kept_id, refused_id = use_id(), use_id()
-    kept_input, refused_input = withdrawal(duties.bench.page, kept), withdrawal(duties.bench.page, refused)
-    kept_answer, refused_answer = generated.text(), generated.text()
     duties.bench.write(
         [
-            call(kept_id, kept_input),
-            result(kept_id, kept_answer),
-            call(refused_id, refused_input),
-            result(refused_id, refused_answer, is_error=True),
+            call(kept_id, withdrawal(duties.bench.page, kept)),
+            result(kept_id, generated.text()),
+            call(refused_id, withdrawal(duties.bench.page, refused)),
+            result(refused_id, generated.text(), is_error=True),
         ]
     )
-    folded = duties.withdrawn()
-    duties.bench.log(kept_id, kept_input, kept_answer, moment())
-    duties.bench.log(refused_id, refused_input, refused_answer, moment(), is_error=True)
-    duties.bench.complete = True
-    assert duties.withdrawn() == folded == {kept}
-
-
-def test_control_an_incomplete_call_log_is_not_read() -> None:
-    duties, document = Duties(), doc_id()
-    duties.bench.write(landed(withdrawal(duties.bench.page, document)))
-    duties.bench.log(use_id(), withdrawal(duties.bench.page, doc_id()), generated.text(), moment())
-    assert duties.withdrawn() == {document}
+    assert duties.withdrawn() == {kept}
 
 
 def test_must_join_every_push_the_session_sent_in_lower_case() -> None:

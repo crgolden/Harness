@@ -7,6 +7,7 @@ from harness.hooks import answer_owed, deferral
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import messages, text_lines
 from harness.shared.adapter_set import Adapters, built
+from harness.transcripts import folding, queries
 
 DENY = "deny"
 DEFER = "defer"
@@ -70,11 +71,9 @@ def live_fold(
     *,
     adapters: Adapters,
 ) -> State:
-    from harness.hooks import transcript_fold
-
-    restart = transcript_fold.Restart(RESTART_GROUPS, makes_a_call, CALLS_BACK)
-    folded: State = transcript_fold.fold(path, kind, needles, initial, step, folds=adapters, restart=restart)
-    return folded
+    boundary = folding.boundary_of(queries.ASSISTANT, RESTART_GROUPS[0], makes_a_call, CALLS_BACK)
+    folded = folding.fold(path, kind, queries.ASSISTANT, needles, initial, step, transcripts=adapters, boundary=boundary)
+    return initial() if folded is None else folded
 
 
 def process_fold(adapters: Adapters) -> Fold:

@@ -8,6 +8,7 @@ from harness import ports
 from harness.hooks import triage_root
 from harness.shared import claude_code_protocol, messages, text_lines
 from harness.shared.adapter_set import Adapters, built
+from harness.transcripts import folding, queries, store
 
 NO_BLOCKS = 0
 
@@ -39,13 +40,24 @@ class Stops:
     catalog: Callable[[], Mapping[str, object]]
 
 
+STOP_LINES = store.Query(
+    either=(
+        queries.tools(claude_code_protocol.STRUCTURED_OUTPUT),
+        queries.USERS,
+        store.Query(types=frozenset({claude_code_protocol.ATTACHMENT})),
+    )
+)
+
+
 def process_stops(adapters: Adapters) -> Stops:
-    from harness.hooks import transcript_fold
+    def fold(path: str, kind: str, needles: Any, initial: Callable[[], Any], step: Callable[..., Any]) -> Any:
+        folded = folding.fold(path, kind, STOP_LINES, needles, initial, step, transcripts=adapters)
+        return initial() if folded is None else folded
 
     return Stops(
         files=adapters.files,
         environ=adapters.environ,
-        fold=functools.partial(transcript_fold.fold, folds=adapters),
+        fold=fold,
         catalog=functools.partial(messages.process_catalog, adapters),
     )
 

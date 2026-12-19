@@ -187,7 +187,7 @@
     "event": "PostToolUse",
     "tools": "all",
     "module": "`invoke_page_read_reminder.py`",
-    "judges": "An open item still pending on a question the page shows answered is named on the next tool result, once per operator message; no read of the page is ever owed. The answers come only from a complete artifact call log: while it is incomplete, or no open item waits on a question, the notice is skipped and the transcript is never read",
+    "judges": "An open item still pending on a question the page shows answered is named on the next tool result, once per operator message; no read of the page is ever owed. The answers come from the transcript store's artifact calls; while no open item waits on a question the notice is skipped and the store is never asked",
     "decisions": "context only",
     "harness": "`test_page_read_reminder.py`"
   },
@@ -225,19 +225,19 @@
   },
   {
     "event": "PostToolUse",
-    "tools": "claude-artifacts db_write, SendMessage",
+    "tools": "claude-artifacts db_write, SendMessage, PowerShell, Bash",
     "module": "invoke_card_publish_record.py",
-    "judges": "Stamps a commit card published when the page write's result says it committed, and a waiting session told when a message to it was delivered.",
+    "judges": "Stamps a commit card published when the page write's result says it committed, a waiting session told when a message to it was delivered, and a backgrounded gate launch in the session's launch marker under its checkout.",
     "decisions": "context only",
     "harness": "test_card_publish_record.py"
   },
   {
     "event": "PostToolBatch",
     "tools": "every batch, run in the background",
-    "module": "`launch_dispatcher.py` -> `invoke_hook_dispatcher.py` -> `artifact_call_log.py`",
-    "judges": "Keeps each artifact call of the batch in the session's call log as it lands; while the log is not yet complete, one run at a time backfills it from the transcript and marks it complete, so readers of page answers, parked questions and page reads read small files instead of folding the transcript",
-    "decisions": "nothing; records the call log",
-    "harness": "`test_hook_dispatcher_responses.py`, `test_artifact_call_log.py`"
+    "module": "`launch_dispatcher.py` -> `invoke_hook_dispatcher.py` -> `cache_sweep.py`",
+    "judges": "Sweeps the account's stale caches, each transcript store as one group under its own lock; reads no transcript",
+    "decisions": "nothing; removes stale caches",
+    "harness": "`test_hook_dispatcher_responses.py`, `test_cache_sweep.py`"
   },
   {
     "event": "MessageDisplay",

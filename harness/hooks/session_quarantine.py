@@ -19,6 +19,7 @@ from harness.shared import (
 )
 from harness.shared.adapter_set import Adapters
 from harness.shared.safe_names import safe_name
+from harness.transcripts import store
 
 WHY_GROUP = 1
 
@@ -32,6 +33,7 @@ EJECT_PREFIX = STOP_REASON.partition(WHY_OPEN)[0]
 RELEASED_AT = "releasedAt"
 RELEASE_SUFFIX = ".released.json"
 HALT_ATTACHMENT = "hook_stopped_continuation"
+EJECTS = store.Query(attachment_types=frozenset({HALT_ATTACHMENT}))
 EJECT_NEEDLES = ((HALT_ATTACHMENT.encode(), EJECT_PREFIX.encode()),)
 RE_WHY = re.compile(re.escape(EJECT_PREFIX) + r" \((.*?)\) and is quarantined")
 UNREADABLE_RECORD = "unreadable record"
@@ -180,7 +182,7 @@ def halt_envelope(session_id: object, transcript_path: str | None, place: Quaran
 
 
 def process_quarantine(adapters: Adapters, root: str | None = None) -> Quarantine:
-    from harness.hooks import transcript_fold
+    from harness.transcripts import folding
     from harness.shared import claude_temp
 
     def fold(
@@ -190,8 +192,8 @@ def process_quarantine(adapters: Adapters, root: str | None = None) -> Quarantin
         initial: Callable[[], State],
         step: Step,
     ) -> State:
-        folded: State = transcript_fold.fold(transcript_path, kind, tuple(needles), initial, step, folds=adapters)
-        return folded
+        folded = folding.fold(transcript_path, kind, EJECTS, needles, initial, step, transcripts=adapters)
+        return initial() if folded is None else folded
 
     return Quarantine(
         root=root or claude_temp.quarantine_root_of(adapters),

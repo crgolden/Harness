@@ -13,6 +13,7 @@ from harness.shared import claude_code_protocol as protocol
 from harness.shared import json_fields, messages, plain_words
 from harness.shared.adapter_set import Adapters, built
 from harness.shared.safe_names import safe_name
+from harness.transcripts import folding, queries, store
 
 VERB_GROUP = "verb"
 BEFORE_LAST_BYTE = -1
@@ -153,15 +154,19 @@ def stop_gate_judge() -> WorkJudge:
     return stop_check.directs_work, stop_check.DIRECTIVE_VERBS
 
 
+ANSWER_LINES = store.Query(either=(*queries.OPERATOR_INPUT.either, queries.ASSISTANT))
+
+
 def process_owed(adapters: Adapters) -> Owed:
-    from harness.hooks import transcript_fold
     from harness.shared import claude_temp
 
+    boundary = folding.boundary_of(queries.OPERATOR_INPUT, RESTART_GROUPS, restarts)
+
     def fold(path: str, kind: str, initial: Callable[[], State], step: LineStep, groups: Groups) -> State:
-        restart = transcript_fold.Restart(RESTART_GROUPS, restarts)
-        return dict(
-            transcript_fold.fold_lines(path, kind, initial, step, folds=adapters, groups=groups, restart=restart)
+        found = folding.fold_lines(
+            path, kind, ANSWER_LINES, initial, step, transcripts=adapters, groups=groups, boundary=boundary
         )
+        return initial() if found is None else dict(found)
 
     return Owed(
         files=adapters.files,

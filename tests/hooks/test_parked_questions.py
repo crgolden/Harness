@@ -1,7 +1,6 @@
 from datetime import timedelta
 
 from harness.hooks import (
-    artifact_call_log,
     landing_words,
     parked_questions,
     parking_lot_fields,
@@ -33,7 +32,6 @@ from tests.hooks.parked_bench import (
     result,
     rider,
     short,
-    stamp,
     typed,
     use_id,
     user,
@@ -380,45 +378,6 @@ def test_must_fold_parked_writes_over_the_artifact_and_result_lines_for_the_page
     kind = parked_questions.PARKED_WRITES_KIND + parked_questions.KIND_SEPARATOR + bench.page
     needles = (parked_questions.ARTIFACT_NEEDLE, protocol.ARTIFACTS_SERVER_NEEDLE, parked_questions.RESULT_NEEDLE)
     assert bench.folded == [(kind, needles)]
-
-
-def test_must_read_parked_writes_from_a_complete_call_log() -> None:
-    bench = Bench()
-    question, document = generated.text(), doc_id()
-    bench.write([typed()])
-    bench.log(use_id(), park_input(bench.page, document, question), generated.text(), moment())
-    bench.complete = True
-    assert bench.questions() == [(question, document)]
-
-
-def test_control_a_logged_park_that_errored_parks_nothing() -> None:
-    bench = Bench()
-    bench.write([typed()])
-    bench.log(use_id(), park_input(bench.page, doc_id(), generated.text()), generated.text(), moment(), is_error=True)
-    bench.complete = True
-    assert bench.questions() == []
-
-
-def test_must_read_the_same_parked_writes_from_the_call_log_as_from_the_transcript() -> None:
-    bench = Bench()
-    kept, refused = use_id(), use_id()
-    kept_input = park_input(bench.page, doc_id(), generated.text())
-    refused_input = park_input(bench.page, doc_id(), generated.text())
-    kept_answer, refused_answer = generated.text(), generated.text()
-    bench.write(
-        [
-            call(kept, kept_input),
-            result(kept, kept_answer),
-            call(refused, refused_input),
-            result(refused, refused_answer, is_error=True),
-        ]
-    )
-    folded = bench.writes()
-    bench.log(kept, kept_input, kept_answer, moment())
-    bench.log(refused, refused_input, refused_answer, moment(), is_error=True)
-    bench.complete = True
-    assert bench.writes() == folded
-    assert [document for _, document in folded] == [kept_input[protocol.DOC_ID]]
 
 
 def test_must_read_a_closing_question_naming_a_parked_short_id_with_most_of_its_words_as_parked() -> None:
@@ -781,48 +740,39 @@ def test_must_view_the_page_reads_under_a_kind_naming_the_page() -> None:
     assert bench.viewed == [parked_questions.PAGE_READS_KIND + parked_questions.KIND_SEPARATOR + bench.page]
 
 
-def test_must_count_a_read_since_the_newest_typed_turn_from_the_call_log_as_the_fold_does() -> None:
+def test_must_count_a_read_since_the_newest_typed_turn() -> None:
     bench = Bench()
     document, turn = doc_id(), moment()
     called = later(turn)
     landed = later(called)
     answer = documents(document, parking_lot_fields.ANSWERED)
-    identifier = use_id()
-    bench.write([typed(turn), *read_records(identifier, full_read(bench.page), answer, called, landed)])
-    bench.log(identifier, full_read(bench.page), answer, landed)
-    folded, logged = bench.reads_both_ways()
-    assert logged == folded == (True, {document.lower(): parking_lot_fields.ANSWERED})
+    bench.write([typed(turn), *read_records(use_id(), full_read(bench.page), answer, called, landed)])
+    assert bench.reads() == (True, {document.lower(): parking_lot_fields.ANSWERED})
 
 
-def test_must_drop_a_read_before_the_newest_typed_turn_from_the_call_log_as_the_fold_does() -> None:
+def test_must_drop_a_read_before_the_newest_typed_turn() -> None:
     bench = Bench()
     turn = moment()
     called = later(turn)
     landed = later(called)
     answer = documents(doc_id(), parking_lot_fields.ANSWERED)
-    identifier = use_id()
-    records = read_records(identifier, full_read(bench.page), answer, called, landed)
+    records = read_records(use_id(), full_read(bench.page), answer, called, landed)
     bench.write([typed(turn), *records, typed(later(landed))])
-    bench.log(identifier, full_read(bench.page), answer, landed)
-    folded, logged = bench.reads_both_ways()
-    assert logged == folded == (False, {})
+    assert bench.reads() == (False, {})
 
 
-def test_must_keep_a_read_before_a_mid_turn_message_in_the_call_log_as_in_the_fold() -> None:
+def test_must_keep_a_read_before_a_mid_turn_message() -> None:
     bench = Bench()
     document, turn = doc_id(), moment()
     called = later(turn)
     landed = later(called)
     answer = documents(document, parking_lot_fields.ANSWERED)
-    identifier = use_id()
-    records = read_records(identifier, full_read(bench.page), answer, called, landed)
+    records = read_records(use_id(), full_read(bench.page), answer, called, landed)
     bench.write([typed(turn), *records, rider(later(landed))])
-    bench.log(identifier, full_read(bench.page), answer, landed)
-    folded, logged = bench.reads_both_ways()
-    assert logged == folded == (True, {document.lower(): parking_lot_fields.ANSWERED})
+    assert bench.reads() == (True, {document.lower(): parking_lot_fields.ANSWERED})
 
 
-def test_must_time_a_full_read_by_its_own_landing_not_its_slow_batch_s_end_in_the_call_log_as_in_the_fold() -> None:
+def test_control_an_incremental_read_after_a_typed_turn_covers_nothing_its_earlier_full_read_showed() -> None:
     bench = Bench()
     skew = timedelta(seconds=question_mentions.INCREMENTAL_SKEW_SECONDS)
     turn = moment()
@@ -844,10 +794,7 @@ def test_must_time_a_full_read_by_its_own_landing_not_its_slow_batch_s_end_in_th
             *read_records(incremental, incremental_input, none_since, later_called, later_landed),
         ]
     )
-    bench.log(full, full_read(bench.page), no_answers, full_landed)[artifact_call_log.AT] = stamp(batch_end)
-    bench.log(incremental, incremental_input, none_since, later_landed)
-    folded, logged = bench.reads_both_ways()
-    assert logged == folded == (False, {})
+    assert bench.reads() == (False, {})
 
 
 def test_must_cover_an_incremental_read_from_before_the_newest_full_read() -> None:
@@ -870,22 +817,12 @@ def test_must_cover_an_incremental_read_from_before_the_newest_full_read() -> No
     assert bench.reads() == (True, {document.lower(): parking_lot_fields.ANSWERED})
 
 
-def test_must_read_no_typed_turn_in_the_call_log_as_one_turn() -> None:
+def test_must_read_a_transcript_with_no_typed_turn_as_one_turn() -> None:
     bench = Bench()
-    document = doc_id()
+    document, called = doc_id(), moment()
     answer = documents(document, parking_lot_fields.ANSWERED)
-    bench.write([peer_turn()])
-    bench.log(use_id(), full_read(bench.page), answer, moment())
-    bench.complete = True
+    bench.write([peer_turn(), *read_records(use_id(), full_read(bench.page), answer, called, later(called))])
     assert bench.reads() == (True, {document.lower(): parking_lot_fields.ANSWERED})
-
-
-def test_must_find_the_newest_typed_turn_over_the_human_lines() -> None:
-    bench = Bench()
-    bench.write([typed(moment())])
-    bench.complete = True
-    bench.reads()
-    assert bench.folded == [(parked_questions.TYPED_TURN_KIND, (parked_questions.HUMAN_NEEDLE,))]
 
 
 def ask_states(bench: Bench, asks: list[str]) -> tuple[list[str], list[str]]:

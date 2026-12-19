@@ -37,9 +37,7 @@ from harness.hooks.transcript_scan import (
     SHELL_TOOLS,
     message_blocks,
     plain_build_target,
-    read_scan,
     result_text,
-    save_scan,
 )
 from harness.ports import ErrorRecorder, FileChecks, FirstLines, FolderListing, LogAppends, PathChecks, Ran, RealPaths
 from harness.shared import (
@@ -68,13 +66,11 @@ from harness.shared import (
 )
 from harness.shared.adapter_set import Adapters
 from harness.shared.plain_words import normalised_words
+from harness.transcripts import folding, queries, store
 
 SPAN_CHECKOUT_CLEAN = "checkout.clean"
 SPAN_CHECKOUT_GREEN = "checkout.green"
-SPAN_COLLECT_CLASSIFY = "collect.classify"
-SPAN_COLLECT_PRUNE = "collect.prune"
 SPAN_COLLECT_READ = "collect.read"
-SPAN_COLLECT_SAVE = "collect.save"
 SPAN_COMMAND_REFUSAL = "command_refusal"
 SPAN_DOCS_READ = "docs_read"
 SPAN_EVALUATE = "evaluate"
@@ -1044,11 +1040,7 @@ type CommittedText = Callable[[str, str], str | None]
 type GitRun = Callable[[str, list[str]], Ran]
 
 
-class ScanRead(Protocol):
-    def __call__(self, path: str, cache_root: str, *, fresh: bool = False) -> tuple[dict[str, Any], bool]: ...
-
-
-type ScanSave = Callable[[str, str, dict[str, Any]], None]
+type ScanFold = Callable[[str, transcript_scan.Judges], dict[str, Any] | None]
 type FoldStep = Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]]
 
 
@@ -1072,25 +1064,16 @@ type ResultRecords = Callable[[str, Collection[str]], list[dict[str, Any]]]
 def live_fold(
     path: str,
     kind: str,
+    query: store.Query,
     needles: Sequence[Any],
     initial: Callable[[], dict[str, Any]],
     step: FoldStep,
     *,
-    restart: Any = None,
+    boundary: store.Boundary | None = None,
     adapters: Adapters,
 ) -> dict[str, Any]:
-    from harness.hooks import transcript_fold
-
-    folded: dict[str, Any] = transcript_fold.fold(
-        path,
-        kind,
-        tuple(needles),
-        initial,
-        step,
-        folds=adapters,
-        restart=restart,
-    )
-    return folded
+    folded = folding.fold(path, kind, query, tuple(needles), initial, step, transcripts=adapters, boundary=boundary)
+    return initial() if folded is None else folded
 
 
 def live_commit_problems(
@@ -1104,9 +1087,7 @@ def live_commit_problems(
 
 
 def live_result_records(transcript: str, ids: Collection[str], *, adapters: Adapters) -> list[dict[str, Any]]:
-    from harness.hooks import transcript_index
-
-    return transcript_index.result_records(transcript, ids, indexes=adapters)
+    return folding.result_records(transcript, ids, transcripts=adapters)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1162,8 +1143,7 @@ class Cadence:
     slot_root: Callable[[], str]
     record_file: Callable[[str], str]
     checkouts: Callable[[str, str], list[str]]
-    read_scan: ScanRead
-    save_scan: ScanSave
+    scan: ScanFold
     full_read: Callable[[str, str], bool]
     declarations: DeclarationReads
     spoken: OperatorReads
@@ -1193,7 +1173,6 @@ def process_cadence(adapters: Adapters) -> Cadence:
         held_adapters, held_cadence = held
         if held_adapters is adapters:
             return held_cadence
-    scans = transcript_scan.process_scans(adapters)
     cadence = Cadence(
         files=adapters.files,
         git=lambda checkout, arguments: adapters.git.git(checkout, *arguments),
@@ -1220,8 +1199,7 @@ def process_cadence(adapters: Adapters) -> Cadence:
             statuses=adapters,
         ),
         checkouts=lambda repo, workspace: gate_status_module().checkouts(repo, workspace, statuses=adapters),
-        read_scan=functools.partial(read_scan, scans=scans),
-        save_scan=functools.partial(save_scan, scans=scans),
+        scan=functools.partial(transcript_scan.gate_scan, transcripts=adapters),
         full_read=functools.partial(live_full_read, adapters=adapters),
         declarations=live_declaration_reads(adapters),
         spoken=live_operator_reads(adapters),
@@ -2731,15 +2709,14 @@ def fold_recent_activity(state: dict[str, Any], record: dict[str, Any]) -> dict[
 
 
 def recent_activity(transcript_path: str, *, cadence: Cadence) -> list[dict[str, Any]]:
-    from harness.hooks import transcript_fold
-
     state = cadence.fold(
         transcript_path,
         RECENT_KIND,
+        RECENT_LINES,
         RECENT_NEEDLES,
         lambda: {RECENT_RECORDS: []},
         fold_recent_activity,
-        restart=transcript_fold.Restart(INPUT_START_GROUPS, starts_at_input),
+        boundary=INPUT_BOUNDARY,
     )
     return list(reversed(state[RECENT_RECORDS]))
 
@@ -2802,6 +2779,31 @@ def starts_at_input(line: bytes) -> bool:
     except ValueError:
         return False
     return isinstance(record, dict) and took_input(record)
+
+
+RECENT_LINES = store.Query(either=(queries.ASSISTANT, *queries.INPUT.either))
+INPUT_BOUNDARY = folding.boundary_of(
+    queries.INPUT, tuple(needle for group in INPUT_START_GROUPS for needle in group), starts_at_input
+)
+RUNNING_LINES = store.Query(
+    either=(
+        queries.ASSISTANT,
+        store.Query(types=frozenset({claude_code_protocol.USER})),
+        store.Query(origin_kinds=frozenset({claude_code_protocol.TASK_NOTIFICATION})),
+        store.Query(
+            types=frozenset({
+                claude_code_protocol.API_REQUEST,
+                claude_code_protocol.API_REQUEST_SHAPE,
+                claude_code_protocol.API_REQUEST_BLOB,
+            })
+        ),
+        queries.COMPACTIONS,
+    )
+)
+
+
+def landed_lines(names: Collection[str]) -> store.Query:
+    return store.Query(either=(queries.tools(*names), queries.FAILED_RESULTS, queries.REQUESTS))
 
 
 def other_tool_uses(record: dict[str, Any], tool_use_id: str | None) -> list[dict[str, Any]]:
@@ -2960,7 +2962,7 @@ def fold_running_task(state: dict[str, Any], record: dict[str, Any]) -> dict[str
 
 
 def running_tasks(path: str, *, cadence: Cadence) -> dict[str, Any]:
-    return cadence.fold(path, RUNNING_KIND, RUNNING_NEEDLES, no_running_tasks, fold_running_task)
+    return cadence.fold(path, RUNNING_KIND, RUNNING_LINES, RUNNING_NEEDLES, no_running_tasks, fold_running_task)
 
 
 def output_live(written: str, now: float, *, cadence: Cadence) -> bool:
@@ -3804,7 +3806,9 @@ ASKS_ELSE = messages.Message(
 def parked_question_texts(transcript_path: str | None, *, cadence: Cadence) -> dict[str, str]:
     if not isinstance(transcript_path, str) or not cadence.files.is_file(transcript_path):
         return {}
-    return cadence.fold(transcript_path, PARKED_KIND, PARKED_QUESTION_NEEDLES, dict, parked_step)
+    return cadence.fold(
+        transcript_path, PARKED_KIND, queries.ARTIFACT_CALLS, PARKED_QUESTION_NEEDLES, dict, parked_step
+    )
 
 
 def block_question_entries(block: dict[str, Any]) -> list[tuple[str, str]]:
@@ -3939,6 +3943,7 @@ FAILED_CALLS = "failed"
 
 def landed_tool_calls[T](
     transcript_path: str,
+    names: Collection[str],
     needles: tuple[tuple[bytes, bytes], ...],
     pick: Callable[[dict[str, Any], dict[str, Any]], T | None],
     kind: str,
@@ -3958,6 +3963,7 @@ def landed_tool_calls[T](
         state = cadence.fold(
             transcript,
             kind,
+            landed_lines(names),
             (*needles, *FAILED_RESULT_NEEDLES, *REQUEST_NEEDLES),
             lambda: {LANDED_CALLS: {}, FAILED_CALLS: {}},
             step,
@@ -4021,7 +4027,7 @@ def repo_write_target(block: dict[str, Any], record: dict[str, Any]) -> str | No
 def session_file_edits(transcript_path: str, *, cadence: Cadence) -> list[str]:
     return list(
         landed_tool_calls(
-            transcript_path, REPO_WRITE_NEEDLES, repo_write_target, REPO_WRITE_KIND, cadence=cadence
+            transcript_path, REPO_WRITE_TOOLS, REPO_WRITE_NEEDLES, repo_write_target, REPO_WRITE_KIND, cadence=cadence
         ).values()
     )
 
@@ -4034,7 +4040,7 @@ def session_file_edit_times(transcript_path: str, *, cadence: Cadence) -> dict[s
 
     latest: dict[str, float] = {}
     for file_path, at in landed_tool_calls(
-        transcript_path, REPO_WRITE_NEEDLES, timed, TIMED_WRITE_KIND, cadence=cadence
+        transcript_path, REPO_WRITE_TOOLS, REPO_WRITE_NEEDLES, timed, TIMED_WRITE_KIND, cadence=cadence
     ).values():
         key = os.path.normcase(os.path.abspath(file_path))
         latest[key] = max(at, latest.get(key, at))
@@ -4106,7 +4112,7 @@ def session_command_checkouts(transcript_path: str, workspace: str, *, cadence: 
 
     found = set()
     for target in landed_tool_calls(
-        transcript_path, COMMAND_NEEDLES, changed_checkout, CHANGED_CHECKOUT_KIND, cadence=cadence
+        transcript_path, COMMAND_TOOLS, COMMAND_NEEDLES, changed_checkout, CHANGED_CHECKOUT_KIND, cadence=cadence
     ).values():
         absolute = os.path.normcase(os.path.abspath(target))
         for checkout, _ in checkouts:
@@ -4185,7 +4191,9 @@ def unruffed_files(checkout: str, transcript_path: str, *, cadence: Cadence) -> 
     }
     if not edited:
         return []
-    runs = list(landed_tool_calls(transcript_path, RUFF_NEEDLES, ruff_run, RUFF_KIND, cadence=cadence).values())
+    runs = list(
+        landed_tool_calls(transcript_path, COMMAND_TOOLS, RUFF_NEEDLES, ruff_run, RUFF_KIND, cadence=cadence).values()
+    )
     return sorted(
         path
         for path, at in edited.items()
@@ -4397,13 +4405,13 @@ def live_peer_gate(
     now = time.time() if now is None else now
     temp_root = cadence.state_root if temp_root is None else temp_root
     classifier = functools.partial(classify, cadence=cadence) if classifier is None else classifier
-    cache_root = os.path.join(temp_root, claude_temp.GATE_CADENCE_CACHE)
+    judges = scan_judges(classifier, cadence)
     own_ids = set()
     if isinstance(transcript_path, str) and cadence.files.is_file(transcript_path):
         for path in session_files(transcript_path, cadence=cadence):
-            own_ids.update(scanned(path, cache_root, cadence=cadence)[transcript_scan.GATES])
+            own_ids.update(scanned(path, judges, cadence=cadence)[transcript_scan.GATES])
     for path in peer_files(transcript_path, now, cadence=cadence):
-        peer_gates, _ = collect([path], classifier, unfinished_only=True, cache_root=cache_root, cadence=cadence)
+        peer_gates, _ = collect([path], classifier, unfinished_only=True, cadence=cadence)
         live = [
             gate
             for gate in peer_gates
@@ -4607,13 +4615,11 @@ def evaluate_probe(
         clean = clean_checkout(command, workspace, cadence=cadence)
     if clean:
         return DENY, protocol_reason(CLEAN_PROBE_REASON, checkout=clean, cli=cadence.records.cli())
-    cache_root = os.path.join(temp_root, claude_temp.GATE_CADENCE_CACHE)
     with timed(SPAN_PROBE_COLLECT):
         own_gates, own_edits = collect(
             session_files(transcript_path, cadence=cadence),
             classifier,
             unfinished_only=True,
-            cache_root=cache_root,
             cadence=cadence,
         )
     checkout = gated_checkout(command, workspace, cadence=cadence)
@@ -4857,15 +4863,11 @@ def file_age(path: str, now: float, *, cadence: Cadence) -> float | None:
         return None
 
 
-CLASSIFIED_KEY = "classified"
-CLASSIFIERS_KEPT = 8
-HISTORY_CLASSIFIER = "history"
-CLASSIFIER_JOIN = "-"
-CLASSIFIER_KEY_CHARACTERS = 16
 QUALIFIED_JOIN = "."
 BOUND_FUNCTION = "__func__"
 MODULE_NAME = "__module__"
 QUALIFIED_NAME = "__qualname__"
+JUDGE_JOIN = "+"
 
 
 def classifier_target(classifier: Classifier) -> Any:
@@ -4875,28 +4877,6 @@ def classifier_target(classifier: Classifier) -> Any:
     return getattr(target, BOUND_FUNCTION, target)
 
 
-CLASSIFIER_SETTINGS = (env_names.HARNESS_GATE_STEP_DATA, env_names.HARNESS_SKILL_COMMANDS)
-
-
-def skill_map_text(workspace: str | None, *, cadence: Cadence) -> str | None:
-    path = None if workspace is None else skill_commands.map_path(cadence.environ, workspace)
-    if path is None:
-        return None
-    try:
-        return cadence.files.read_text(path)
-    except OSError:
-        return None
-
-
-def classifier_inputs(cadence: Cadence) -> tuple[str | None, tuple[str | None, ...], str | None]:
-    try:
-        workspace: str | None = session_home.workspace_root(cadence.environ)
-    except session_home.WorkspaceUnknown:
-        workspace = None
-    settings = tuple(cadence.environ.get(name) for name in CLASSIFIER_SETTINGS)
-    return workspace, settings, skill_map_text(workspace, cadence=cadence)
-
-
 def classifier_name(classifier: Classifier) -> str:
     target = classifier_target(classifier)
     module = getattr(target, MODULE_NAME, None) or type(target).__module__
@@ -4904,75 +4884,20 @@ def classifier_name(classifier: Classifier) -> str:
     return module + QUALIFIED_JOIN + qualified
 
 
-class ClassifiedCalls:
-    def __init__(self, scans: dict[str, dict[str, Any]], classifier: Classifier, name: str, cadence: Cadence) -> None:
-        self.scans, self.classifier = scans, classifier
-        self.cadence = cadence
-        inputs = json.dumps((classifier_name(classifier), classifier_inputs(cadence))).encode(text_lines.UTF8)
-        self.by = name + CLASSIFIER_JOIN + hashlib.sha256(inputs).hexdigest()[:CLASSIFIER_KEY_CHARACTERS]
-        self.changed: set[str] = set()
-
-    def verdicts(self, path: str) -> dict[str, bool]:
-        held = self.scans[path].get(CLASSIFIED_KEY)
-        if not isinstance(held, dict):
-            held = self.scans[path][CLASSIFIED_KEY] = {}
-        mine = held.pop(self.by, None)
-        if not isinstance(mine, dict):
-            mine = {}
-        held[self.by] = mine
-        while len(held) > CLASSIFIERS_KEPT:
-            del held[next(iter(held))]
-        verdicts: dict[str, bool] = mine
-        return verdicts
-
-    def verdict(self, gate_id: str, gate: dict[str, Any]) -> bool:
-        path = gate[TRANSCRIPT]
-        verdicts = self.verdicts(path)
-        if gate_id not in verdicts:
-            verdicts[gate_id] = bool(self.classifier(gate[claude_code_protocol.COMMAND]))
-            self.changed.add(path)
-        return verdicts[gate_id]
-
-    def drop_finished(self, gates: dict[Any, dict[str, Any]]) -> set[Any]:
-        dropped = {
-            gate_id for gate_id, gate in gates.items() if gate[STATE] == FINISHED and not self.verdict(gate_id, gate)
-        }
-        for path in sorted({gates[gate_id][TRANSCRIPT] for gate_id in dropped}):
-            scan = self.scans[path]
-            named = set(transcript_scan.judges(scan).get(self.by, ()))
-            mine = sorted(gate_id for gate_id in dropped if gates[gate_id][TRANSCRIPT] == path)
-            removed = transcript_scan.drop_calls(scan, mine, self.by)
-            for verdicts in scan.get(CLASSIFIED_KEY, {}).values():
-                for gate_id in removed:
-                    verdicts.pop(gate_id, None)
-            if removed or not named.issuperset(mine):
-                self.changed.add(path)
-        return dropped
-
-    def save(self, cache_root: str, advanced: Iterable[str] = ()) -> None:
-        for path in sorted(self.changed | set(advanced)):
-            self.cadence.save_scan(cache_root, path, self.scans[path])
-
-
 def history_judge(cadence: Cadence) -> Classifier:
     return cadence.history_judge or functools.partial(classify, cadence=cadence)
 
 
-def scanned(path: str, cache_root: str, *, cadence: Cadence) -> dict[str, Any]:
-    scan, advanced = cadence.read_scan(path, cache_root)
-    if advanced:
-        cadence.save_scan(cache_root, path, scan)
-    return scan
+def scan_judges(classifier: Classifier, cadence: Cadence) -> transcript_scan.Judges:
+    history = history_judge(cadence)
+    return transcript_scan.Judges(
+        gate=classifier, history=history, name=classifier_name(classifier) + JUDGE_JOIN + classifier_name(history)
+    )
 
 
-def pruned_scan(path: str, cache_root: str, judge: str, cadence: Cadence) -> tuple[dict[str, Any], bool]:
-    scan, read_new = cadence.read_scan(path, cache_root)
-    if transcript_scan.needs_fresh_read(scan, judge):
-        fresh, _ = cadence.read_scan(path, cache_root, fresh=True)
-        transcript_scan.carry_judges(scan, fresh)
-        fresh[CLASSIFIED_KEY] = scan.get(CLASSIFIED_KEY, {})
-        scan, read_new = fresh, True
-    return scan, transcript_scan.joined(scan, judge, CLASSIFIERS_KEPT, read_new) or read_new
+def scanned(path: str, judges: transcript_scan.Judges, *, cadence: Cadence) -> dict[str, Any]:
+    found = cadence.scan(path, judges)
+    return transcript_scan.empty_scan() if found is None else found
 
 
 def mark_gate_states(
@@ -4995,7 +4920,6 @@ def collect(
     classifier: Classifier,
     unfinished_only: bool = False,
     *,
-    cache_root: str,
     cadence: Cadence,
 ) -> tuple[list[dict[str, Any]], list[Edit]]:
     gates: dict[Any, dict[str, Any]] = {}
@@ -5003,15 +4927,10 @@ def collect(
     results: dict[Any, Any] = {}
     finished_tasks: set[str] = set()
     stopped_tasks: set[str] = set()
-    scans: dict[str, dict[str, Any]] = {}
-    advanced: set[str] = set()
-    kept = ClassifiedCalls(scans, history_judge(cadence), HISTORY_CLASSIFIER, cadence)
+    judges = scan_judges(classifier, cadence)
     for path in paths:
         with timed(SPAN_COLLECT_READ):
-            scan, read_new = pruned_scan(path, cache_root, kept.by, cadence)
-        scans[path] = scan
-        if read_new:
-            advanced.add(path)
+            scan = scanned(path, judges, cadence=cadence)
         for gate_id, gate in scan[transcript_scan.GATES].items():
             gates[gate_id] = {**gate, TRANSCRIPT: path}
         results.update(scan[transcript_scan.RESULTS])
@@ -5020,23 +4939,15 @@ def collect(
         edits.extend((timestamp, target) for timestamp, target in scan[transcript_scan.EDITS])
 
     mark_gate_states(gates, results, finished_tasks, stopped_tasks)
-    with timed(SPAN_COLLECT_PRUNE):
-        dropped = kept.drop_finished(gates)
-    judged = ClassifiedCalls(scans, classifier, classifier_name(classifier), cadence)
-    with timed(SPAN_COLLECT_CLASSIFY):
-        gates = {
-            gate_id: gate
-            for gate_id, gate in gates.items()
-            if gate_id not in dropped
-            and not (unfinished_only and gate[STATE] == FINISHED)
-            and judged.verdict(gate_id, gate)
-        }
-    with timed(SPAN_COLLECT_SAVE):
-        judged.save(cache_root, advanced | kept.changed)
+    kept = [
+        gate
+        for gate in gates.values()
+        if not (gate[STATE] == FINISHED and (unfinished_only or not gate.get(transcript_scan.HISTORY)))
+    ]
     stamped_edits = [
         (stamp, path) for stamp, path in ((parse_timestamp(value), path) for value, path in edits) if stamp is not None
     ]
-    return list(gates.values()), stamped_edits
+    return kept, stamped_edits
 
 
 def session_temp_dir(transcript_path: str, temp_root: str) -> str:
@@ -5280,7 +5191,6 @@ def session_history_decision(
     classifier: Classifier,
     shape: GateShape,
 ) -> Decision:
-    cache_root = os.path.join(temp_root, claude_temp.GATE_CADENCE_CACHE)
     with timed(SPAN_HISTORY_DECLARATION):
         refusal = declaration_refusal(command, transcript_path, workspace, cadence=shape.cadence)
     if refusal:
@@ -5293,7 +5203,6 @@ def session_history_decision(
         own_gates, own_edits = collect(
             session_files(transcript_path, cadence=shape.cadence),
             classifier,
-            cache_root=cache_root,
             cadence=shape.cadence,
         )
     current = current_call_id(own_gates, command, tool_use_id)
@@ -5809,7 +5718,6 @@ def master_gate_stop_decision(
     gates, _ = collect(
         session_files(transcript_path, cadence=cadence),
         caching_classifier(cadence=cadence),
-        cache_root=os.path.join(cadence.state_root, claude_temp.GATE_CADENCE_CACHE),
         cadence=cadence,
     )
     running = [gate for gate in gates if gate.get(GATE_TASK_ID) == task_id and still_running(gate)]

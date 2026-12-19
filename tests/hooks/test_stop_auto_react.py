@@ -55,15 +55,15 @@ class Folds:
     def __init__(self, bare: bool) -> None:
         self.bare = bare
         self.asked: list[tuple[Any, ...]] = []
-        self.restarts: list[Any] = []
+        self.boundaries: list[Any] = []
 
-    def fold(self, path: str, kind: str, needles: Any, fresh: Any, step: Any, *, restart: Any) -> dict[str, bool]:
+    def fold(self, path: str, kind: str, needles: Any, fresh: Any, step: Any, *, boundary: Any) -> dict[str, bool]:
         self.asked.append((path, kind, step))
-        self.restarts.append(restart)
+        self.boundaries.append(boundary)
         return {gate.BARE: self.bare}
 
 
-def test_must_read_the_bare_state_the_transcript_fold_returns() -> None:
+def test_must_read_the_bare_state_the_store_fold_returns() -> None:
     files, path, folds = FakeFiles(), folder(word()), Folds(True)
     files.write_text(path, generated.text())
     assert gate.bare_auto_react_turn(path, files=files, fold=folds.fold)
@@ -74,8 +74,7 @@ def test_must_restart_a_fresh_fold_at_the_newest_turn_start() -> None:
     files, path, folds = FakeFiles(), folder(word()), Folds(True)
     files.write_text(path, generated.text())
     gate.bare_auto_react_turn(path, files=files, fold=folds.fold)
-    (restart,) = folds.restarts
-    assert (restart.groups, restart.starts) == (gate.TURN_START_GROUPS, gate.starts_a_turn_line)
+    assert folds.boundaries == [gate.TURN_START]
 
 
 def line_of(record: Record) -> bytes:

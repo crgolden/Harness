@@ -106,17 +106,10 @@ reader turns the tool-use parts it reads. A page named by its UUID, bare id or U
 the slug forms compare equal. The same module parses a result: its JSON summary, and the documents one per line
 inside the `untrusted-document-*` tag (a `db_get` result holds the bare document, keyed by the path it asked for).
 
-`artifact_call_log` keeps each artifact call as it lands, one file per call id, in that internal form, so the hooks
-judging page reads and writes read small files rather than fold the transcript. The PostToolBatch hook writes it: that
-event's `tool_response` is the serialized result the model saw, the same text a transcript holds, where PostToolUse
-receives the tool's structured output. The hook runs in the background (`async`), so it never holds the next model call
-and no hook timeout cuts it short. A log counts as complete only once a backfill from the transcript marks it so, and
-only that hook runs one: whenever a log is marked complete, the hook that keeps it going is already registered for the
-session. One run at a time holds the backfill claim (the transcript fold's lock), and a complete log is never refilled.
-The page-read notice (on a prompt, whose hook Claude Code cancels after 30 seconds, and after every tool call) reads
-answers only from a complete log and otherwise skips; the Stop hook folds the transcript while the log is incomplete.
-PostToolBatch carries no error flag and a hook's denial fires no failure event, so a call counts as landed only when
-its result has a success shape (`landed`).
+Every hook that judges page reads and writes finds the artifact calls in the transcript's store
+(`harness/transcripts`), which indexes each call's tool name and id, so a reader asks for the artifact calls and their
+results by column and reads only the rows appended since its last call. A call counts as landed only when its result
+has a success shape (`landed`).
 
 ## Docs checks
 
@@ -124,10 +117,10 @@ Each is a fast manifest step of its own, in no test tier. Its matchers are unit-
 entry judges the shipped files:
 
 - **`Hook source lint`** (`hook_source_lint`): the modules the Stop hook loads first import no part of it; the Stop
-  hook binds no module-level name twice; every row of its refusal table names a value a decide phase assigns; no module under `harness/hooks` or `harness/shared` reads a
-  session transcript but through the layers (`transcript_fold`, `transcript_view`, `transcript_index`), whose every
-  open goes through `transcript_index.opened_file`, the one open of a transcript; every fold call site names searchable needle groups (none empty, none led by an empty needle) or its `restart` point,
-  and every latch call passes its cache; no two `_KIND` constants share a value; every `python` or `pwsh -File`
+  hook binds no module-level name twice; every row of its refusal table names a value a decide phase assigns; no function outside `harness/transcripts` and `harness/adapters` reads a
+  session transcript (`transcript_read_lint`, which follows a transcript's path from where it starts to any file
+  read of it) but the whole-history reports and skills its `LISTED_READERS` names, and no store query asks for a
+  bookkeeping line type the store never indexes; no two `_KIND` constants share a value; every `python` or `pwsh -File`
   command a hook message backticks for the agent to run passes the shell rule where its program is allowed
   (`shell_command_rules.refused_message_commands`, each template slot filled first); no hook handler catches
   `Exception` and discards it; and no module the dispatcher reaches in process exits (`sys.exit`, `raise SystemExit`,

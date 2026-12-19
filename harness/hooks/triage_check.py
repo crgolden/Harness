@@ -97,7 +97,13 @@ class Runs:
 
 
 def process_triage(adapters: Adapters) -> Triage:
-    from harness.hooks import transcript_fold
+    from harness.transcripts import folding, queries
+
+    reports = queries.tools(claude_code_protocol.STRUCTURED_OUTPUT)
+
+    def fold(path: str, kind: str, needles: Any, initial: Callable[[], Any], step: Callable[..., Any]) -> Any:
+        folded = folding.fold(path, kind, reports, needles, initial, step, transcripts=adapters)
+        return initial() if folded is None else folded
 
     return Triage(
         files=adapters.files,
@@ -105,7 +111,7 @@ def process_triage(adapters: Adapters) -> Triage:
         resolve=adapters.resolve,
         environ=adapters.environ,
         record=adapters.record,
-        fold=functools.partial(transcript_fold.fold, folds=adapters),
+        fold=fold,
         shell=shell_gate.process_shell(adapters),
         judge_shell=shell_gate.evaluate,
         catalog=functools.partial(messages.process_catalog, adapters),

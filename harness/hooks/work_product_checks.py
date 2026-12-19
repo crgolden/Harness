@@ -185,17 +185,21 @@ class Checks:
 
 
 def process_checks(adapters: Adapters) -> Checks:
-    from harness.hooks import transcript_fold, transcript_index
+    from harness.transcripts import folding, queries, store
+
+    corpus = store.Query(either=(queries.OPERATOR, queries.RIDERS, queries.REJECTIONS))
 
     def fold(path: str, kind: str, groups: Groups, initial: Callable[[], Any], step: LineStep) -> Any:
-        return transcript_fold.fold_lines(
+        folded = folding.fold_lines(
             path,
             kind,
+            corpus,
             initial,
             step,
-            folds=adapters,
-            groups=transcript_index.as_groups(tuple(tuple(group) for group in groups)),
+            transcripts=adapters,
+            groups=folding.as_groups(tuple(tuple(group) for group in groups)),
         )
+        return initial() if folded is None else folded
 
     return Checks(files=adapters.files, fold=fold, environ=adapters.environ, record=adapters.record)
 

@@ -44,7 +44,7 @@ def step(state: dict[str, list[str]], line: bytes, _offset: int) -> dict[str, li
     return {PENDING: pending}
 
 
-def pending_input(transcript_path: str | None, cache_root: str | None, fold: Fold) -> list[str]:
-    folded = fold(transcript_path, FOLD_KIND, fresh, step, cache_root, groups=GROUPS)
+def pending_input(transcript_path: str | None, fold: Fold) -> list[str]:
+    folded = fold(transcript_path, FOLD_KIND, fresh, step, groups=GROUPS)
     pending = folded.get(PENDING) if isinstance(folded, dict) else None
     return [entry for entry in pending if isinstance(entry, str)] if isinstance(pending, list) else []

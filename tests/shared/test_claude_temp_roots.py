@@ -53,12 +53,12 @@ def test_must_keep_each_session_state_folder_under_the_account_root() -> None:
     account = drive_folder()
     assert (
         claude_temp.stop_gate_state_under(account),
-        claude_temp.transcript_index_under(account),
+        claude_temp.transcript_store_under(account),
         claude_temp.quarantine_under(account),
         claude_temp.audits_under(account),
     ) == (
         os.path.join(account, claude_temp.CLAUDE_STOPGATE),
-        os.path.join(account, claude_temp.TRANSCRIPT_INDEX),
+        os.path.join(account, claude_temp.TRANSCRIPT_STORE),
         os.path.join(account, claude_temp.QUARANTINE_FOLDER),
         os.path.join(account, claude_temp.AUDITS),
     )
@@ -146,12 +146,12 @@ def test_must_keep_each_session_state_folder_under_the_handed_account_root() -> 
     account = claude_temp.account_root_of(adapters)
     assert (
         claude_temp.stop_gate_state_root_of(adapters),
-        claude_temp.transcript_index_root_of(adapters),
+        claude_temp.transcript_store_root_of(adapters),
         claude_temp.quarantine_root_of(adapters),
         claude_temp.audits_root_of(adapters),
     ) == (
         claude_temp.stop_gate_state_under(account),
-        claude_temp.transcript_index_under(account),
+        claude_temp.transcript_store_under(account),
         claude_temp.quarantine_under(account),
         claude_temp.audits_under(account),
     )

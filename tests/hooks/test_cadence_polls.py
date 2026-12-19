@@ -579,8 +579,7 @@ def test_control_an_unparsable_line_starts_no_activity_fold() -> None:
 def test_must_ask_for_the_activity_fold_to_restart_at_the_newest_input() -> None:
     bench = Bench()
     gate.recent_activity(bench.transcript(), cadence=bench.cadence)
-    restart = picks.first(bench.restarts)
-    assert (restart.groups, restart.starts) == (gate.INPUT_START_GROUPS, gate.starts_at_input)
+    assert picks.first(bench.restarts) is gate.INPUT_BOUNDARY
 
 
 def test_must_fold_no_activity_from_before_the_newest_input_through_the_live_fold() -> None:

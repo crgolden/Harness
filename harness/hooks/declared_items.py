@@ -1,3 +1,4 @@
+import dataclasses
 import datetime
 import functools
 import json
@@ -7,7 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from harness import ports
-from harness.hooks import goal_clear, parking_lot_fields, transcript_index
+from harness.hooks import goal_clear, parking_lot_fields
 from harness.hooks.declared_verdicts import (
     DECLARED_OPEN,
     OUTSTANDING,
@@ -26,8 +27,7 @@ from harness.shared import (
     utc_marks,
 )
 from harness.shared.adapter_set import Adapters, built
-
-NO_CARRY = b""
+from harness.transcripts import folding, queries, store
 
 TS = "ts"
 AT = "at"
@@ -41,9 +41,17 @@ URL = "url"
 MESSAGES_JSONL = "messages.jsonl"
 AUDIT_PAGE_NAME = "session-audit.html"
 AUDIT_MESSAGES_KIND = "audit messages"
-LINE_BREAK = b"\n"
-TAIL_BLOCK = 4 * 1024 * 1024
-RECORDS_KIND = "page publishes"
+PUBLISHES = queries.tools(claude_code_protocol.ARTIFACT)
+AUDITED_LINES = store.Query(
+    either=(
+        store.Query(types=frozenset({claude_code_protocol.USER}), has_tool_use_result=False),
+        queries.REJECTIONS,
+        queries.RIDERS,
+        queries.tools(claude_code_protocol.ASK_USER_QUESTION),
+        store.Query(attachment_types=frozenset({claude_code_protocol.QUEUED_COMMAND})),
+        queries.QUEUE,
+    )
+)
 
 type Record = dict[str, Any]
 type Classified = tuple[str, str, str, bool, str | None]
@@ -69,6 +77,7 @@ class Audits:
     classify: Callable[[Record], list[Classified]]
     fold: Fold
     allowed: Callable[[], Iterable[str]]
+    published: Callable[[str, datetime.datetime], list[Record]]
 
 
 def audit_verdicts_path(session_id: str, root: str) -> str:
@@ -129,8 +138,6 @@ def prefiltered_record(raw: bytes, prefilter: tuple[bytes, ...]) -> Record | Non
 def classified_messages(lines: Iterable[bytes], audits: Audits, after: str | None = None) -> list[tuple[str, str]]:
     found: list[tuple[str, str]] = []
     for raw in lines:
-        if raw.startswith(claude_code_protocol.BOOKKEEPING_LINE_STARTS):
-            continue
         record = prefiltered_record(raw, audits.prefilter)
         stamp = json_fields.text(record, claude_code_protocol.TIMESTAMP)
         uuid = json_fields.text(record, claude_code_protocol.UUID)
@@ -228,55 +235,9 @@ def parse_time(text: object) -> datetime.datetime | None:
     return stamp if stamp.tzinfo else stamp.replace(tzinfo=datetime.UTC)
 
 
-def records_since(path: str, since: datetime.datetime, files: AuditFiles) -> list[Record]:
-    records: list[Record] = []
-    stop: int | None = None
-    size = end = text_lines.FILE_START
-    try:
-        size = end = files.size(path)
-        stop = transcript_index.claim(text_lines.FILE_START, size)
-        floor = text_lines.FILE_START if stop is None else size - stop
-        carry = NO_CARRY
-        covered = False
-        while end > floor and not covered:
-            start = max(floor, end - TAIL_BLOCK)
-            lines = (transcript_index.byte_range(path, start, end, files) + carry).split(LINE_BREAK)
-            if start > floor:
-                carry, *lines = lines
-            else:
-                carry = NO_CARRY
-            end = start
-            block, covered = records_in_window(lines, since)
-            records = block + records
-        transcript_index.settle_claim(stop, size - end)
-        if not covered and floor > text_lines.FILE_START:
-            transcript_index.mark_behind(RECORDS_KIND)
-    except OSError:
-        transcript_index.settle_claim(stop, size - end)
-        return []
-    return records
-
-
-def records_in_window(lines: Iterable[bytes], since: datetime.datetime) -> tuple[list[Record], bool]:
-    block: list[Record] = []
-    covered = False
-    for raw in lines:
-        try:
-            record = json.loads(raw)
-        except ValueError:
-            continue
-        if not isinstance(record, dict):
-            continue
-        stamp = (
-            parse_time(record.get(claude_code_protocol.TIMESTAMP))
-            if record.get(claude_code_protocol.TIMESTAMP)
-            else None
-        )
-        if stamp is not None and stamp < since:
-            covered = True
-        else:
-            block.append(record)
-    return block, covered
+def published_since(path: str, since: datetime.datetime, *, adapters: Adapters) -> list[Record]:
+    query = dataclasses.replace(PUBLISHES, since=since)
+    return folding.parsed_records(store.records(path, query, transcripts=adapters))
 
 
 def record_parts(record: Record) -> list[Record]:
@@ -292,7 +253,7 @@ def timed_parts(names: Iterable[str], since: datetime.datetime, audits: Audits) 
         path = allowed_paths.payload_path_in(audits.local(name), allowed, audits.files)
         if path is None:
             continue
-        for record in records_since(path, since, audits.files):
+        for record in audits.published(path, since):
             if record.get(claude_code_protocol.TIMESTAMP):
                 for part in record_parts(record):
                     yield record, part
@@ -357,16 +318,15 @@ def undeclared_open_rows(data: object, verdicts_path: str, files: AuditFiles) ->
 
 
 def process_audits(adapters: Adapters, root: str | None = None) -> Audits:
-    from harness.hooks import transcript_fold, transcript_index
     from harness.skills.session_audit import session_audit
 
-    groups = transcript_index.as_groups(tuple(session_audit.LINE_PREFILTER))
+    groups = folding.as_groups(tuple(session_audit.LINE_PREFILTER))
 
     def fold(path: str, initial: Callable[[], Folded], step: LineStep) -> Folded:
-        folded: Folded = transcript_fold.fold_lines(
-            path, AUDIT_MESSAGES_KIND, initial, step, folds=adapters, groups=groups
+        folded = folding.fold_lines(
+            path, AUDIT_MESSAGES_KIND, AUDITED_LINES, initial, step, transcripts=adapters, groups=groups
         )
-        return folded
+        return initial() if folded is None else folded
 
     return Audits(
         root=root or os.path.join(claude_temp.audits_root_of(adapters), claude_temp.SESSION_AUDIT),
@@ -376,4 +336,5 @@ def process_audits(adapters: Adapters, root: str | None = None) -> Audits:
         classify=session_audit.classify,
         fold=fold,
         allowed=functools.partial(allowed_paths.roots_of, adapters),
+        published=functools.partial(published_since, adapters=adapters),
     )

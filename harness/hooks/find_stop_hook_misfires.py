@@ -7,9 +7,9 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any, NoReturn, Protocol
 
-from harness.hooks import transcript_index
 from harness.ports import ErrorRecorder, OpenedFiles, RealPaths
 from harness.shared import allowed_paths, claude_code_protocol, claude_temp, json_fields, text_lines
+from harness.transcripts import transcript_file
 
 ONE_TRANSCRIPT = 1
 
@@ -143,9 +143,7 @@ def newest_assistant_text_before(
 ) -> dict[str, Any] | None:
     best = None
     pos = text_lines.FILE_START
-    stop = transcript_index.claim(text_lines.FILE_START, limit)
-    data = transcript_index.byte_range(path, text_lines.FILE_START, limit if stop is None else stop, files)
-    transcript_index.settle_claim(stop, len(data))
+    data = transcript_file.byte_range(path, text_lines.FILE_START, limit, files)
     for raw in byte_lines(data):
         pos += len(raw)
         if pos > limit:
@@ -207,9 +205,7 @@ class Replay:
 def replay(run: Replay, name: str, path: str, size: int) -> tuple[str, str | None]:
     begin = max(text_lines.FILE_START, size - TAIL)
     cut = os.path.join(run.work, os.path.basename(name))
-    stop = transcript_index.claim(begin, size)
-    tail = transcript_index.byte_range(path, begin, size if stop is None else stop, run.files)
-    transcript_index.settle_claim(stop, begin + len(tail))
+    tail = transcript_file.byte_range(path, begin, size, run.files)
     run.files.write_bytes(cut, tail)
     state = os.path.join(run.work, STATE_FOLDER)
     if run.files.exists(state):

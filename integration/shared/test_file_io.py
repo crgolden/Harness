@@ -1,8 +1,9 @@
 import _winapi
 import contextlib
-import msvcrt
 import os
 import stat
+import subprocess
+import sys
 from collections.abc import Iterator
 from ctypes import wintypes
 from pathlib import Path
@@ -17,6 +18,23 @@ from integration.checked_in import LAYOUT, ROOT
 from tests.contracts import file_reads
 
 NUL = "\0"
+PYTHON_SOURCE_OPTION = "-c"
+HOLDER_READY = b"."
+HOLDER_PATH_ARGUMENT = 1
+HOLDER_OPEN_MODE = "r+b"
+HOLDER_LOCK = (
+    "fcntl.flock(handle.fileno(), fcntl.LOCK_EX)\n"
+    if sys.platform == "darwin"
+    else f"fcntl.lockf(handle.fileno(), fcntl.LOCK_EX, {file_io.FIRST_BYTE_LENGTH})\n"
+)
+HOLDER_SOURCE = (
+    "import fcntl, sys\n"
+    f"handle = open(sys.argv[{HOLDER_PATH_ARGUMENT}], {HOLDER_OPEN_MODE!r})\n"
+    + HOLDER_LOCK
+    + f"sys.stdout.buffer.write({HOLDER_READY!r})\n"
+    "sys.stdout.buffer.flush()\n"
+    "sys.stdin.buffer.read()\n"
+)
 
 
 @pytest.fixture
@@ -43,27 +61,30 @@ def test_must_open_a_file_with_the_size_and_time_its_stamp_reads(directory: str)
         assert (handle.read(), (size, modified)) == (file_io.read_bytes(path), file_io.stamp(path))
 
 
-def lock_refused(path: str) -> bool:
-    with open(path + file_io.LOCK_SUFFIX, file_io.READ_BYTES) as other:
-        try:
-            msvcrt.locking(other.fileno(), msvcrt.LK_NBLCK, file_io.LOCKED_RANGE_LOW)
-        except OSError:
-            return True
-        msvcrt.locking(other.fileno(), msvcrt.LK_UNLCK, file_io.LOCKED_RANGE_LOW)
-        return False
+def lock_taken(path: str) -> bool:
+    with file_io.try_exclusive(path) as held:
+        return held
 
 
 def test_must_refuse_a_second_lock_while_a_path_is_held_exclusive(directory: str) -> None:
     path = os.path.join(directory, generated.lowercase_token())
     with file_io.exclusive(path):
-        assert lock_refused(path)
+        assert lock_taken(path) is False
 
 
 def test_control_a_released_path_takes_a_second_lock(directory: str) -> None:
     path = os.path.join(directory, generated.lowercase_token())
     with file_io.exclusive(path):
         pass
-    assert not lock_refused(path)
+    assert lock_taken(path) is True
+
+
+def test_must_take_a_lock_whose_file_was_removed_after_its_release(directory: str) -> None:
+    path = os.path.join(directory, generated.lowercase_token())
+    with file_io.exclusive(path):
+        pass
+    os.remove(path + file_io.LOCK_SUFFIX)
+    assert lock_taken(path) is True
 
 
 def test_must_stamp_a_missing_path_as_none(directory: str) -> None:
@@ -283,14 +304,32 @@ def test_file_io_reads_an_unheld_files_first_byte() -> None:
     file_reads.an_unheld_file_reads_its_first_byte(file_io, ROOT, LAYOUT)
 
 
-@contextlib.contextmanager
-def byte_range_held(path: str) -> Iterator[None]:
-    with open(path, file_io.READ_BYTES) as handle:
-        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, file_io.FIRST_BYTE_LENGTH)
-        try:
-            yield
-        finally:
-            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, file_io.FIRST_BYTE_LENGTH)
+if sys.platform == "win32":
+
+    @contextlib.contextmanager
+    def byte_range_held(path: str) -> Iterator[None]:
+        import msvcrt
+
+        with open(path, file_io.READ_BYTES) as handle:
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, file_io.FIRST_BYTE_LENGTH)
+            try:
+                yield
+            finally:
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, file_io.FIRST_BYTE_LENGTH)
+
+else:
+
+    @contextlib.contextmanager
+    def byte_range_held(path: str) -> Iterator[None]:
+        with subprocess.Popen(
+            [sys.executable, PYTHON_SOURCE_OPTION, HOLDER_SOURCE, path], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+        ) as holder:
+            assert holder.stdin is not None and holder.stdout is not None
+            holder.stdout.read(len(HOLDER_READY))
+            try:
+                yield
+            finally:
+                holder.stdin.close()
 
 
 def test_file_io_refuses_the_read_of_a_byte_another_handle_holds() -> None:

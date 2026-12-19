@@ -1,15 +1,24 @@
 import json
-from unittest import mock
+
+import pytest
 
 from harness import launch_dispatcher
 from harness.hooks import invoke_hook_dispatcher as dispatcher
-from harness.hooks import transcript_index
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import env_names, messages, text_lines
 from harness.testing import generated
 from tests import picks
 from tests.fakes import narrowed
-from tests.hooks.dispatch_bench import Bench, answering, call_payload, modules_for, quiet_stages, said, verdict
+from tests.hooks.dispatch_bench import (
+    Bench,
+    answering,
+    call_payload,
+    modules_for,
+    quiet_stages,
+    routed,
+    said,
+    verdict,
+)
 
 NON_ASCII = "é"
 
@@ -389,59 +398,31 @@ def test_must_record_a_cache_sweep_that_fails_and_never_decide_the_call() -> Non
     assert bench.error_types() == [LookupError]
 
 
-def test_control_a_quarantined_session_sweeps_no_cache() -> None:
+def test_must_sweep_stale_caches_after_a_tool_batch() -> None:
     stages = quiet_stages()
-    stages[dispatcher.SESSION_QUARANTINE].halt_envelope.return_value = {protocol.STOP_REASON: said()}
-    dispatcher.respond(call_payload(tool()), Bench(stages).dispatch())
+    bench = Bench(stages)
+    dispatcher.respond(call_payload(tool(), event=protocol.POST_TOOL_BATCH), bench.dispatch())
+    stages[dispatcher.CACHE_SWEEP].swept.assert_called_once_with(bench.adapters)
+
+
+@pytest.mark.parametrize("event", [protocol.PRE_TOOL_USE, protocol.POST_TOOL_USE])
+def test_control_a_tool_call_sweeps_no_cache(event: str) -> None:
+    stages = quiet_stages()
+    dispatcher.respond(call_payload(tool(), event=event), Bench(stages).dispatch())
     stages[dispatcher.CACHE_SWEEP].swept.assert_not_called()
 
 
-def test_must_log_a_tool_batch_and_print_nothing() -> None:
-    log = mock.Mock()
-    bench = Bench({dispatcher.ARTIFACT_CALL_LOG: log})
+def test_must_only_sweep_on_a_tool_batch_and_print_nothing() -> None:
+    bench = Bench(quiet_stages())
     payload = call_payload(tool(), event=protocol.POST_TOOL_BATCH)
     assert dispatcher.respond(payload, bench.dispatch()) is None
-    log.record_batch.assert_called_once_with(payload, log=bench.adapters)
-    assert bench.clock.spans == [dispatcher.CALL_LOG_SPAN, dispatcher.CALL_LOG_FILL_SPAN, dispatcher.BACKFILL_SPAN]
+    assert bench.clock.spans == [dispatcher.CACHE_SWEEP_SPAN]
 
 
-def test_must_backfill_the_batchs_transcript_index_over_the_dispatchs_adapters() -> None:
-    fold = mock.Mock()
-    bench = Bench({dispatcher.ARTIFACT_CALL_LOG: mock.Mock(), dispatcher.TRANSCRIPT_FOLD: fold})
-    payload = call_payload(tool(), event=protocol.POST_TOOL_BATCH)
-    dispatcher.respond(payload, bench.dispatch())
-    fold.backfill.assert_called_once_with(payload[protocol.TRANSCRIPT_PATH], folds=bench.adapters)
-
-
-def test_must_fill_the_log_after_recording_a_tool_batch() -> None:
-    log = mock.Mock()
-    bench = Bench({dispatcher.ARTIFACT_CALL_LOG: log})
-    payload = call_payload(tool(), event=protocol.POST_TOOL_BATCH)
-    dispatcher.respond(payload, bench.dispatch())
-    assert log.method_calls == [
-        mock.call.record_batch(payload, log=bench.adapters),
-        mock.call.filled(payload, log=bench.adapters),
-    ]
-
-
-def test_must_record_a_tool_batch_that_cannot_be_logged_filled_or_backfilled() -> None:
+def test_must_record_a_tool_batch_that_cannot_be_swept() -> None:
     bench = Bench()
     assert dispatcher.respond(call_payload(tool(), event=protocol.POST_TOOL_BATCH), bench.dispatch()) is None
-    assert bench.error_types() == [KeyError, KeyError, KeyError]
-
-
-def test_must_never_halt_a_session_on_a_quarantine_state_still_catching_up() -> None:
-    reason = said()
-
-    def behind_envelope(*_given: object) -> dict[str, object]:
-        transcript_index.mark_behind(generated.lowercase_token())
-        return {protocol.STOP_REASON: reason}
-
-    stages = quiet_stages()
-    stages[dispatcher.SESSION_QUARANTINE].halt_envelope.side_effect = behind_envelope
-    bench = Bench(stages)
-    dispatcher.respond(call_payload(tool()), bench.dispatch())
-    assert dispatcher.EJECT_SPAN in bench.clock.spans
+    assert bench.error_types() == [KeyError]
 
 
 def test_must_answer_a_quarantined_session_before_any_other_stage() -> None:
@@ -472,7 +453,6 @@ def test_must_print_nothing_when_every_gate_defers_after_timing_each_stage() -> 
         dispatcher.QUARANTINE_SPAN,
         dispatcher.EJECT_SPAN,
         dispatcher.SWEEP_SPAN,
-        dispatcher.CACHE_SWEEP_SPAN,
     ]
 
 
@@ -507,27 +487,8 @@ def test_control_an_allow_carries_no_help_line() -> None:
     }
 
 
-def test_must_stamp_an_artifact_call_after_it_ran() -> None:
-    log = mock.Mock()
-    modules = {
-        **modules_for(dispatcher.POST_REMINDERS, protocol.ARTIFACT, None),
-        **quiet_stages(),
-        dispatcher.ARTIFACT_CALL_LOG: log,
-    }
-    bench = Bench(modules)
-    payload = call_payload(protocol.ARTIFACT, event=protocol.POST_TOOL_USE)
-    assert dispatcher.respond(payload, bench.dispatch()) is None
-    log.record_completion.assert_called_once_with(payload, log=bench.adapters)
-    assert picks.last(bench.clock.spans) == dispatcher.CALL_STAMP_SPAN
-
-
-def test_must_stamp_a_db_write_in_the_form_the_checks_judge() -> None:
-    log = mock.Mock()
-    modules = {
-        **modules_for(dispatcher.POST_REMINDERS, protocol.ARTIFACT_DATA, None),
-        **quiet_stages(),
-        dispatcher.ARTIFACT_CALL_LOG: log,
-    }
+def test_must_hand_the_reminders_a_db_write_in_the_form_the_checks_judge() -> None:
+    modules = {**modules_for(dispatcher.POST_REMINDERS, protocol.ARTIFACT_DATA, None), **quiet_stages()}
     slug = generated.lowercase_token()
     path = protocol.DB_PATH_SEPARATOR.join((generated.lowercase_token(), generated.lowercase_token()))
     tool_input = {
@@ -536,8 +497,9 @@ def test_must_stamp_a_db_write_in_the_form_the_checks_judge() -> None:
     }
     payload = call_payload(protocol.DB_WRITE, event=protocol.POST_TOOL_USE, tool_input=tool_input)
     assert dispatcher.respond(payload, Bench(modules).dispatch()) is None
-    stamped = picks.first(log.record_completion.call_args.args)
-    assert (stamped[protocol.TOOL_NAME], stamped[protocol.TOOL_INPUT][protocol.ARTIFACT_URL]) == (
+    reminder = modules[picks.first(routed(dispatcher.POST_REMINDERS, protocol.ARTIFACT_DATA))]
+    handed = picks.first(picks.first(reminder.method_calls).args)
+    assert (handed[protocol.TOOL_NAME], handed[protocol.TOOL_INPUT][protocol.ARTIFACT_URL]) == (
         protocol.ARTIFACT_DATA,
         protocol.ARTIFACT_PAGE_URL + slug,
     )

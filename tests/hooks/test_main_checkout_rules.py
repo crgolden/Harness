@@ -41,7 +41,7 @@ class Desk:
         self.quarantine = claude_temp.quarantine_under(account)
         self.state = claude_temp.stop_gate_state_under(account)
         self.records = claude_temp.gate_records_under_root(claude_temp.gate_slot_root_in(self.environ, self.files))
-        self.index = claude_temp.transcript_index_under(account)
+        self.store = claude_temp.transcript_store_under(account)
         self.checkout = os.path.join(self.base, generated.repo_name())
         self.files.make_dirs(self.checkout)
 
@@ -157,10 +157,10 @@ def test_must_name_a_write_to_a_gate_record(desk: Desk) -> None:
     assert desk.records in found
 
 
-def test_must_name_a_write_to_the_transcript_index(desk: Desk) -> None:
-    found = write_under(desk, desk.index)
+def test_must_name_a_write_to_the_transcript_store(desk: Desk) -> None:
+    found = write_under(desk, desk.store)
     assert found is not None
-    assert desk.index in found
+    assert desk.store in found
 
 
 def test_control_a_write_beside_a_gates_root_is_no_gate_change(desk: Desk) -> None:

@@ -25,19 +25,18 @@ class ReplayFold:
         kind: str,
         initial: Callable[[], Any],
         step: Callable[..., Any],
-        root: Any,
         *,
         groups: Any,
     ) -> Any:
-        self.asked.append((path, kind, root, groups))
+        self.asked.append((path, kind, groups))
         state = initial()
         for offset, line in enumerate(self.lines):
             state = step(state, line, offset)
         return state
 
 
-def pending(fold: ReplayFold, path: str | None = None, root: str | None = None) -> list[str]:
-    return queued.pending_input(path or folder(word()), root, fold)
+def pending(fold: ReplayFold, path: str | None = None) -> list[str]:
+    return queued.pending_input(path or folder(word()), fold)
 
 
 def test_must_report_a_queued_shell_command_the_turn_has_not_taken() -> None:
@@ -45,10 +44,10 @@ def test_must_report_a_queued_shell_command_the_turn_has_not_taken() -> None:
     assert pending(ReplayFold(queue(protocol.ENQUEUE, command))) == [command]
 
 
-def test_must_ask_the_fold_for_the_transcript_its_kind_cache_and_queue_needle() -> None:
-    fold, path, root = ReplayFold(), folder(word()), folder(word())
-    pending(fold, path, root)
-    assert fold.asked == [(path, queued.FOLD_KIND, root, ((queued.QUEUE_RECORD,),))]
+def test_must_ask_the_fold_for_the_transcript_its_kind_and_queue_needle() -> None:
+    fold, path = ReplayFold(), folder(word())
+    pending(fold, path)
+    assert fold.asked == [(path, queued.FOLD_KIND, ((queued.QUEUE_RECORD,),))]
 
 
 def test_control_a_queued_peer_message_is_no_operator_input() -> None:
@@ -103,4 +102,4 @@ def test_control_a_queue_line_of_another_type_is_skipped() -> None:
 
 
 def test_control_a_fold_holding_no_list_reads_nothing_pending() -> None:
-    assert queued.pending_input(folder(word()), None, lambda *arguments, **keywords: {queued.PENDING: word()}) == []
+    assert queued.pending_input(folder(word()), lambda *arguments, **keywords: {queued.PENDING: word()}) == []

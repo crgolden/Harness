@@ -1,4 +1,3 @@
-import dataclasses
 import functools
 import json
 import os
@@ -6,13 +5,15 @@ import types
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from harness.hooks import goal_pin, stop_tokens, transcript_fold, transcript_index
+from harness.hooks import goal_pin, stop_tokens
 from harness.hooks import invoke_deferred_refusal_reminder as reminder
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import claude_temp, text_lines
+from harness.shared.adapter_set import Adapters
 from harness.testing import generated
-from tests.fakes import FakeFiles, dropped, fake_adapters, narrowed
+from harness.transcripts import transcript_file
+from tests.fakes import FakeFiles, FakeStores, RecordedFiles, dropped, fake_adapters, generated_environ, narrowed
 from tests.hooks.stop_bench import written
 from tests.hooks.test_session_quarantine import Bench
 from tests.words import folder, phrase, word
@@ -39,9 +40,15 @@ class ReplayFold:
         self.asked: list[tuple[Any, ...]] = []
 
     def __call__(
-        self, path: str | None, kind: str, needles: Any, initial: Callable[[], Any], step: Callable[..., Any]
+        self,
+        path: str | None,
+        kind: str,
+        query: Any,
+        needles: Any,
+        initial: Callable[[], Any],
+        step: Callable[..., Any],
     ) -> Any:
-        self.asked.append((path, kind, needles))
+        self.asked.append((path, kind, query, needles))
         return functools.reduce(step, self.records, initial())
 
 
@@ -63,8 +70,13 @@ def transcript_of(files: FakeFiles, records: Sequence[Record]) -> str:
     return transcript_lines(files, [json.dumps(record) for record in records])
 
 
-def live_folds(files: FakeFiles) -> transcript_fold.Folds:
-    return transcript_fold.Folds(files=files, memo={}, root=folder(word()), chunk_bytes=transcript_index.CHUNK_BYTES)
+def live_folds(files: FakeFiles) -> Adapters:
+    return fake_adapters(files=files)
+
+
+def process_of(held: Adapters) -> Adapters:
+    files, stores = narrowed(held.files, FakeFiles), narrowed(held.stores, FakeStores)
+    return fake_adapters(files=files, stores=stores, environ=held.environ)
 
 
 def test_must_read_a_goal_recorded_met_as_achieved() -> None:
@@ -89,7 +101,7 @@ def test_control_a_goal_never_recorded_met_is_not_achieved() -> None:
 def test_must_ask_the_incremental_fold_for_the_goal_lines_of_the_transcript() -> None:
     fold, path = ReplayFold(), folder(word())
     gate.goal_achieved(path, fold=fold, record=dropped)
-    assert fold.asked == [(path, gate.GOAL_ACHIEVED_KIND, goal_pin.LINE_NEEDLES)]
+    assert fold.asked == [(path, gate.GOAL_ACHIEVED_KIND, goal_pin.GOAL_LINES, goal_pin.LINE_NEEDLES)]
 
 
 def test_must_read_a_fold_that_cannot_be_read_as_unmet_and_record_why() -> None:
@@ -120,33 +132,40 @@ def test_must_read_a_goal_pinned_after_the_saved_state_through_the_live_fold() -
     assert gate.goal_achieved(path, fold=held, record=dropped) is False
 
 
-def appended(files: FakeFiles, path: str, record: Record) -> int:
-    line = json.dumps(record) + text_lines.LINE_END
-    files.write_text(path, files.read_text(path) + line)
-    return len(line.encode())
+def appended(files: FakeFiles, path: str, record: Record) -> None:
+    files.write_text(path, files.read_text(path) + json.dumps(record) + text_lines.LINE_END)
 
 
-def test_must_keep_a_later_pin_through_the_saved_checkpoint() -> None:
+def test_must_keep_a_later_pin_through_the_saved_fold_state() -> None:
     files, goal = FakeFiles(), phrase()
     path = transcript_of(files, [status(goal, sentinel=True), status(goal, met=True), status(phrase(), sentinel=True)])
     first = live_folds(files)
     gate.goal_achieved(path, fold=gate.record_fold(first), record=dropped)
     appended(files, path, status(phrase()))
-    reloaded = dataclasses.replace(first, memo={})
-    assert gate.goal_achieved(path, fold=gate.record_fold(reloaded), record=dropped) is False
+    assert gate.goal_achieved(path, fold=gate.record_fold(process_of(first)), record=dropped) is False
 
 
 def test_must_scan_only_the_bytes_appended_since_the_last_goal_read() -> None:
-    files, goal = FakeFiles(), phrase()
-    lines: list[str] = []
+    files, goal = RecordedFiles(transcript_file.CHUNK_BYTES), phrase()
     path = transcript_of(files, [status(goal, sentinel=True), status(goal, met=True)])
-    held = dataclasses.replace(live_folds(files), log=lines.append)
-    gate.goal_achieved(path, fold=gate.record_fold(held), record=dropped)
-    added = appended(files, path, status(goal, met=True))
-    gate.goal_achieved(path, fold=gate.record_fold(dataclasses.replace(held, memo={})), record=dropped)
-    *_, newest = lines
-    logged = transcript_fold.fold_log_line(newest)
-    assert (logged.outcome, logged.scanned) == (transcript_fold.RESUMED, str(added))
+    first = live_folds(files)
+    gate.goal_achieved(path, fold=gate.record_fold(first), record=dropped)
+    record = status(goal, met=True)
+    appended(files, path, record)
+    files.chunks.clear()
+    gate.goal_achieved(path, fold=gate.record_fold(process_of(first)), record=dropped)
+    assert b"".join(files.chunks) == (json.dumps(record) + text_lines.LINE_END).encode()
+
+
+def test_control_a_fold_in_another_account_reads_the_whole_transcript() -> None:
+    files, goal = RecordedFiles(transcript_file.CHUNK_BYTES), phrase()
+    path = transcript_of(files, [status(goal, sentinel=True), status(goal, met=True)])
+    gate.goal_achieved(path, fold=gate.record_fold(live_folds(files)), record=dropped)
+    appended(files, path, status(goal, met=True))
+    files.chunks.clear()
+    elsewhere = fake_adapters(files=files, environ=generated_environ(files))
+    gate.goal_achieved(path, fold=gate.record_fold(elsewhere), record=dropped)
+    assert b"".join(files.chunks) == files.read_bytes(path)
 
 
 def handed(*, fold: object, record: object) -> tuple[object, object]:

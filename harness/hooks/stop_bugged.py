@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from harness.ports import ReadFiles
+from harness.transcripts import store
 from harness.shared import (
     claude_code_protocol,
     json_fields,
@@ -18,6 +19,12 @@ from harness.shared import (
 )
 
 NO_TOOL_USES = 0
+REVIEWER_KIND = "bugged reviewer"
+REVIEWER_LINES = store.Query(types=frozenset({claude_code_protocol.USER, claude_code_protocol.ASSISTANT}))
+REVIEWER_NEEDLES = ()
+FIRST_USER = "firstUser"
+LAST_ASSISTANT = "lastAssistant"
+TOOL_USES = "toolUses"
 NEVER_REVIEWED = 0
 
 VERDICTS = "verdicts"
@@ -138,14 +145,20 @@ def record_texts(record: object) -> list[str]:
     ]
 
 
+type ReviewerFold = Callable[
+    [str, str, store.Query, tuple[bytes, ...], Callable[[], dict[str, Any]], Callable[[Any, Any], Any]],
+    dict[str, Any],
+]
+
+
 def reviewer_transcript_problem(
-    transcript_path: str, reviewer_id: str, payloads: list[str], files: ReadFiles
+    transcript_path: str, reviewer_id: str, payloads: list[str], files: ReadFiles, fold: ReviewerFold
 ) -> str | None:
     path = reviewer_transcript_path(transcript_path, reviewer_id)
     if not files.is_file(path):
         return messages.text(NO_TRANSCRIPT, reviewer=reviewer_id)
     try:
-        first_user, last_assistant, tool_uses = reviewer_session(path, files)
+        first_user, last_assistant, tool_uses = reviewer_session(path, fold)
     except OSError:
         return messages.text(UNREADABLE_TRANSCRIPT, path=path)
     if first_user is None:
@@ -168,18 +181,6 @@ def fenced(payloads: list[str]) -> str:
     return " ".join(" ".join((BUGGED_CLAIM_OPEN, " ".join(payloads), BUGGED_CLAIM_CLOSE)).split())
 
 
-def reviewer_records(path: str, files: ReadFiles) -> list[dict[str, Any]]:
-    records = []
-    for line in files.stream_lines(path, errors=text_lines.REPLACE):
-        try:
-            record = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(record, dict):
-            records.append(record)
-    return records
-
-
 def tool_use_count(record: object) -> int:
     message = json_fields.mapping(record, claude_code_protocol.MESSAGE)
     return len(
@@ -191,16 +192,26 @@ def tool_use_count(record: object) -> int:
     )
 
 
-def reviewer_session(path: str, files: ReadFiles) -> tuple[str | None, str | None, int]:
-    first_user, last_assistant, tool_uses = None, None, NO_TOOL_USES
-    for record in reviewer_records(path, files):
-        texts = record_texts(record)
-        if record.get(claude_code_protocol.TYPE) == USER and first_user is None:
-            first_user = "\n".join(texts) if texts else None
-        elif record.get(claude_code_protocol.TYPE) == claude_code_protocol.ASSISTANT:
-            tool_uses += tool_use_count(record)
-            last_assistant = next(reversed(texts), last_assistant)
-    return first_user, last_assistant, tool_uses
+def no_reviewer_session() -> dict[str, Any]:
+    return {FIRST_USER: None, LAST_ASSISTANT: None, TOOL_USES: NO_TOOL_USES}
+
+
+def reviewer_step(state: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
+    texts = record_texts(record)
+    if record.get(claude_code_protocol.TYPE) == USER and state[FIRST_USER] is None:
+        return {**state, FIRST_USER: "\n".join(texts) if texts else None}
+    if record.get(claude_code_protocol.TYPE) == claude_code_protocol.ASSISTANT:
+        return {
+            **state,
+            TOOL_USES: state[TOOL_USES] + tool_use_count(record),
+            LAST_ASSISTANT: next(reversed(texts), state[LAST_ASSISTANT]),
+        }
+    return state
+
+
+def reviewer_session(path: str, fold: ReviewerFold) -> tuple[str | None, str | None, int]:
+    state = fold(path, REVIEWER_KIND, REVIEWER_LINES, REVIEWER_NEEDLES, no_reviewer_session, reviewer_step)
+    return state[FIRST_USER], state[LAST_ASSISTANT], state[TOOL_USES]
 
 
 def logged_decisions(state_root: str, files: ReadFiles) -> set[str]:
@@ -222,6 +233,7 @@ def bugged_problem(
     operator_time: Callable[[], float | None],
     declaration_sha: Callable[[], str],
     files: ReadFiles,
+    fold: ReviewerFold,
 ) -> str | None:
     if not payloads:
         return messages.text(NO_LINE)
@@ -238,7 +250,7 @@ def bugged_problem(
     return (
         disagreement_since(verdicts, operator_at)
         or newest_verdict_problem(next(reversed(verdicts)), payloads, path, state_root, declaration_sha, files)
-        or reviewer_problem(next(reversed(verdicts)), payloads, transcript_path, session_id, operator_at, files)
+        or reviewer_problem(next(reversed(verdicts)), payloads, transcript_path, session_id, operator_at, files, fold)
     )
 
 
@@ -300,13 +312,14 @@ def reviewer_problem(
     session_id: str,
     operator_at: float | None,
     files: ReadFiles,
+    fold: ReviewerFold,
 ) -> str | None:
     named = json_fields.text(verdict, REVIEWERSESSIONID)
     reviewer = named.strip() if named is not None else None
     own = {session_id, path_parts.stem(transcript_path)}
     if not reviewer or reviewer in own:
         return messages.text(NO_OTHER_REVIEWER)
-    problem = reviewer_transcript_problem(transcript_path, reviewer, payloads, files)
+    problem = reviewer_transcript_problem(transcript_path, reviewer, payloads, files, fold)
     if problem:
         return problem
     reviewed_at = iso_seconds(verdict.get(REVIEWEDAT))

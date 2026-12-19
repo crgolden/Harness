@@ -8,6 +8,7 @@ from harness.hooks.parked_questions import is_human_record
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import messages, plain_words, text_lines
 from harness.shared.adapter_set import Adapters, built
+from harness.transcripts import folding, queries
 
 DISPLAYCONTENT = "displayContent"
 DELTA = "delta"
@@ -29,17 +30,14 @@ type Record = dict[str, Any]
 type TurnReader = Callable[[str], list[Record]]
 
 
-def live_turn_records(transcript_path: str, *, adapters: Adapters) -> list[Record]:
-    from harness.hooks import transcript_fold
+TURN_START = folding.record_boundary(queries.OPERATOR, is_human_record)
 
-    return transcript_fold.records_after(
-        transcript_path,
-        FOLD_KIND,
-        NEEDLES,
-        is_human_record,
-        NEEDLES,
-        folds=adapters,
+
+def live_turn_records(transcript_path: str, *, adapters: Adapters) -> list[Record]:
+    found = folding.records_since(
+        transcript_path, TURN_START, queries.ARTIFACT_CALLS, is_human_record, NEEDLES, transcripts=adapters
     )
+    return found or []
 
 
 def process_turns(adapters: Adapters) -> TurnReader:

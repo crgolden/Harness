@@ -1,11 +1,10 @@
-import functools
 import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from harness import ports
-from harness.hooks import artifact_call_log, parking_lot_fields, question_mentions, stop_feedback
+from harness.hooks import parking_lot_fields, question_mentions, stop_feedback
 from harness.hooks.goal_pin import RE_PEER_MESSAGE, block_text, normalised_words
 from harness.hooks.landing_claims import asks_to_land
 from harness.hooks.question_mentions import (
@@ -21,9 +20,10 @@ from harness.hooks.question_mentions import (
     page_artifact_call,
 )
 from harness.hooks.stop_tokens import STOP_HOOK_MARK, closing_question, token_line
-from harness.shared import artifact_db_calls, json_fields, plain_words
+from harness.shared import json_fields, plain_words
 from harness.shared import claude_code_protocol as protocol
 from harness.shared.adapter_set import Adapters, built
+from harness.transcripts import queries, store
 
 ONE_RECORD = 1
 NOT_WORD_BEFORE = r"(?<![a-z0-9])"
@@ -71,11 +71,10 @@ OPERATOR_RECORDS_KIND = "operator records"
 PARKED_WRITES_KIND = "parked writes"
 TOLD_KIND = "told to end on needed"
 PAGE_READS_KIND = "page reads this turn"
-TYPED_TURN_KIND = "newest typed turn"
 
 type Record = dict[str, Any]
 type Step = Callable[[Any, Record], Any]
-type Fold = Callable[[str, str, Sequence[bytes], Callable[[], Any], Step], Any]
+type Fold = Callable[[str, str, store.Query, Sequence[bytes], Callable[[], Any], Step], Any]
 type ViewFold = Callable[[str, str, Callable[[], Any], Step], Any]
 
 
@@ -84,9 +83,6 @@ class Parked:
     files: ports.FileChecks
     fold: Fold
     view: ViewFold
-    log_complete: Callable[[str | None], bool]
-    logged_calls: Callable[[str], list[Record]]
-    session_of: Callable[[str | None], str | None]
 
 
 def is_machine_wake(record: Record, text: str) -> bool:
@@ -136,6 +132,7 @@ def operator_records_at_most(transcript_path: str | None, limit: int, *, parked:
         parked.fold(
             transcript_path,
             OPERATOR_RECORDS_KIND,
+            queries.OPERATOR,
             (HUMAN_NEEDLE,),
             int,
             counted_operator_record,
@@ -177,21 +174,7 @@ def parked_writes(
     parked = built(parked, process_parked)
     if not transcript_path or not parked.files.is_file(transcript_path):
         return []
-    session = parked.session_of(transcript_path)
-    if parked.log_complete(session):
-        return logged_parked_writes(str(session), page_url, parked)
     return folded_parked_writes(transcript_path, page_url, parked)
-
-
-def logged_parked_writes(session: str, page_url: str | None, parked: Parked) -> list[tuple[Record, str]]:
-    return [
-        (data, doc_id)
-        for record in parked.logged_calls(session)
-        if not record[artifact_call_log.IS_ERROR]
-        for call in [page_artifact_call(artifact_call_log.tool_use_part(record), page_url)]
-        if call is not None
-        for data, doc_id in question_writes(call)
-    ]
 
 
 def unwritten() -> Record:
@@ -213,6 +196,7 @@ def folded_parked_writes(transcript_path: str, page_url: str | None, parked: Par
     state = parked.fold(
         transcript_path,
         PARKED_WRITES_KIND + KIND_SEPARATOR + str(page_url),
+        queries.ARTIFACT_CALLS,
         (ARTIFACT_NEEDLE, protocol.ARTIFACTS_SERVER_NEEDLE, RESULT_NEEDLE),
         unwritten,
         step,
@@ -294,6 +278,7 @@ def told_to_end_on_needed(transcript_path: str, *, parked: Parked | Adapters) ->
         state = parked.fold(
             transcript_path,
             TOLD_KIND,
+            queries.USERS,
             (RESULT_NEEDLE,),
             untold,
             fold_newest_result,
@@ -344,9 +329,6 @@ def page_reads_this_turn(
     transcript_path: str, page_url: str | None = None, *, parked: Parked | Adapters
 ) -> tuple[bool, Record]:
     parked = built(parked, process_parked)
-    session = parked.session_of(transcript_path)
-    if parked.log_complete(session):
-        return logged_page_reads(str(session), newest_typed_turn_at(transcript_path, parked), page_url, parked)
 
     def step(state: Record, record: Record) -> Record:
         if is_typed_turn(record):
@@ -364,50 +346,6 @@ def page_reads_this_turn(
         step,
     )
     return bool(state[READS][COVERS_ALL]), dict(state[READS][STATUSES])
-
-
-def newer_typed_turn(stamp: str | None, record: Record) -> str | None:
-    found = record.get(protocol.TIMESTAMP)
-    return found if is_typed_turn(record) and isinstance(found, str) else stamp
-
-
-def no_turn() -> None:
-    return None
-
-
-def newest_typed_turn_at(transcript_path: str, parked: Parked) -> str | None:
-    newest = parked.fold(
-        transcript_path,
-        TYPED_TURN_KIND,
-        (HUMAN_NEEDLE,),
-        no_turn,
-        newer_typed_turn,
-    )
-    return newest if isinstance(newest, str) else None
-
-
-def logged_page_reads(session: str, turn_at: str | None, page_url: str | None, parked: Parked) -> tuple[bool, Record]:
-    history = ReadHistory(fresh_history())
-    reads = PageReads(page_url, history, question_mentions.fresh_reads_state())
-    boundary = question_mentions.parse_time(turn_at) if turn_at else None
-    started = boundary is None
-    for record in parked.logged_calls(session):
-        landed_at = record.get(artifact_call_log.COMPLETED_AT)
-        order_at = question_mentions.parse_time(landed_at or record.get(artifact_call_log.AT))
-        if not started and boundary is not None and order_at is not None and order_at > boundary:
-            reads = PageReads(page_url, history, question_mentions.fresh_reads_state())
-            started = True
-        reads.take(artifact_call_log.tool_use_part(record), landed_at)
-        result = {
-            protocol.TYPE: protocol.TOOL_RESULT,
-            protocol.TOOL_USE_ID: record.get(artifact_call_log.ID),
-            protocol.CONTENT: artifact_db_calls.result_text(record.get(artifact_call_log.RESPONSE)),
-            protocol.IS_ERROR: record[artifact_call_log.IS_ERROR],
-        }
-        reads.take(result, landed_at)
-    if not started:
-        reads = PageReads(page_url, history, question_mentions.fresh_reads_state())
-    return bool(reads.state[COVERS_ALL]), dict(reads.state[STATUSES])
 
 
 def parked_ids_named(ask: str, parked: Iterable[tuple[str, str]]) -> set[str]:
@@ -460,10 +398,14 @@ def earning_asks(text: str, signal: str) -> list[str]:
 
 
 def process_parked(adapters: Adapters) -> Parked:
-    from harness.hooks import transcript_fold, transcript_view
+    from harness.hooks import transcript_view
+    from harness.transcripts import folding
 
-    def fold(path: str, kind: str, needles: Sequence[bytes], initial: Callable[[], Any], step: Step) -> Any:
-        return transcript_fold.fold(path, kind, tuple(needles), initial, step, folds=adapters)
+    def fold(
+        path: str, kind: str, query: store.Query, needles: Sequence[bytes], initial: Callable[[], Any], step: Step
+    ) -> Any:
+        found = folding.fold(path, kind, query, needles, initial, step, transcripts=adapters)
+        return initial() if found is None else found
 
     def view(path: str, kind: str, initial: Callable[[], Any], step: Step) -> Any:
         return transcript_view.folded(path, kind, initial, step, fold=adapters)
@@ -472,7 +414,4 @@ def process_parked(adapters: Adapters) -> Parked:
         files=adapters.files,
         fold=fold,
         view=view,
-        log_complete=functools.partial(artifact_call_log.is_complete, log=adapters),
-        logged_calls=functools.partial(artifact_call_log.calls, log=adapters),
-        session_of=artifact_call_log.session_of,
     )

@@ -5,7 +5,7 @@ from collections.abc import Callable
 
 import pytest
 
-from harness.hooks import hook_exit_reach, hook_source_lint, shell_command_rules, stop_tokens, transcript_fold
+from harness.hooks import hook_exit_reach, hook_source_lint, shell_command_rules, stop_tokens
 from harness.shared import adapter_set, messages, text_lines, workspace_names
 from harness.testing import generated
 from tests import picks
@@ -173,35 +173,6 @@ def test_control_a_handler_that_records_its_exception_is_no_problem() -> None:
     )
     files = FakeFiles({os.path.join(folder, generated.file_name(workspace_names.PYTHON_SUFFIX)): handler})
     assert hook_source_lint.swallow_problems(files, folder) == []
-
-
-def fold_call(needles: list[ast.expr]) -> ast.Module:
-    handed = ast.keyword(arg=hook_source_lint.FOLD_NEEDLES, value=ast.Tuple(elts=needles, ctx=ast.Load()))
-    call = ast.Call(func=ast.Name(id=transcript_fold.fold.__name__, ctx=ast.Load()), args=[], keywords=[handed])
-    return ast.fix_missing_locations(ast.Module(body=[ast.Expr(value=call)], type_ignores=[]))
-
-
-def test_must_report_a_fold_handed_an_empty_needle_tuple() -> None:
-    module = generated.file_name(workspace_names.PYTHON_SUFFIX)
-    found = hook_source_lint.needleless_folds(fold_call([]), module)
-    assert found == {hook_source_lint.AT.format(module=module, line=text_lines.FIRST_LINE)}
-
-
-def test_control_a_fold_handed_a_needle_is_no_problem() -> None:
-    needles: list[ast.expr] = [ast.Constant(value=token().encode())]
-    assert hook_source_lint.needleless_folds(fold_call(needles), token()) == set()
-
-
-def test_must_hold_the_empty_needle_fold_control() -> None:
-    assert hook_source_lint.EMPTY_FOLD_CONTROL not in hook_source_lint.source_controls()
-
-
-def test_must_hold_the_blank_needle_fold_control() -> None:
-    assert hook_source_lint.BLANK_NEEDLE_CONTROL not in hook_source_lint.source_controls()
-
-
-def test_must_hold_the_restarted_fold_control() -> None:
-    assert hook_source_lint.RESTARTED_FOLD_CONTROL not in hook_source_lint.source_controls()
 
 
 def test_must_report_a_folder_holding_no_hook_module() -> None:

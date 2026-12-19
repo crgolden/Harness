@@ -46,6 +46,19 @@ class Refusing:
         raise self.error(word())
 
 
+class ParkFold:
+    def __init__(self) -> None:
+        self.lines: list[bytes] = []
+        self.args: tuple[Any, ...] = ()
+
+    def __call__(self, transcript_path: str | None) -> dict[str, Any]:
+        self.args = (transcript_path,)
+        state = gate.no_parks_or_marks()
+        for offset, raw_line in enumerate(self.lines):
+            state = gate.park_or_mark_step(state, raw_line, offset)
+        return state
+
+
 class DeclaredCadence:
     def __init__(self) -> None:
         self.path = folder(word())
@@ -91,9 +104,8 @@ class Bench:
         self.reads: list[str] = []
         self.reader: Any = self.declaration_data
         self.made_work = Recorder(False)
-        self.entries: Any = Recorder([])
+        self.entries: Any = ParkFold()
         self.results = Recorder([])
-        self.root = folder(word())
         self.unrecorded = Recorder([])
         self.stale = Recorder(None)
 
@@ -107,9 +119,8 @@ class Bench:
             cadence_module=lambda: self.cadence,
             declaration_data=self.reader,
             made_work_item=self.made_work,
-            chained_entries=self.entries,
+            parks=self.entries,
             result_records=self.results,
-            cache_root=lambda: self.root,
             unrecorded_messages=self.unrecorded,
             stale_page=self.stale,
         )
@@ -348,7 +359,7 @@ def result(use_id: str, *, error: bool = False) -> dict[str, Any]:
 
 
 def in_order(bench: Bench, *lines: bytes) -> None:
-    bench.entries.answer = list(enumerate(lines))
+    bench.entries.lines = list(lines)
 
 
 def parked_then_marked(bench: Bench, page: str) -> str:
@@ -470,17 +481,17 @@ def test_control_an_index_handed_no_transcript_counts_nothing() -> None:
     assert bench.marked([picks.first(question())], word()) is False
 
 
-def test_must_ask_the_index_for_the_park_and_mark_lines_under_its_cache_root() -> None:
+def test_must_ask_the_store_for_the_parks_and_marks_of_the_stop_s_transcript() -> None:
     bench = Bench()
     bench.marked([picks.first(question())], word())
-    assert bench.entries.args == (bench.transcript, gate.PARK_OR_MARK_NEEDLES, bench.root)
+    assert bench.entries.args == (bench.transcript,)
 
 
 def test_must_ask_for_the_results_of_the_parks_alone() -> None:
     bench, use_id, (doc, _), page = Bench(), word(), question(), word()
     in_order(bench, raw(park(use_id, doc, page)), raw(mark(doc)))
     bench.marked([doc], page)
-    assert bench.results.args == (bench.transcript, {use_id}, bench.root)
+    assert bench.results.args == (bench.transcript, {use_id})
 
 
 def test_control_a_line_that_is_no_record_is_passed_over() -> None:

@@ -1,10 +1,27 @@
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
-from typing import BinaryIO, Protocol
+from typing import Any, BinaryIO, Protocol
 
 from harness.shared import text_lines
 
 type ErrorRecorder = Callable[[BaseException], object]
+type Statement = tuple[str, Sequence[Any]]
+
+
+class StoreError(OSError):
+    def __init__(self, message: str, *, corrupt: bool) -> None:
+        super().__init__(message)
+        self.corrupt = corrupt
+
+
+class Stores(Protocol):
+    def locked(self, store: str) -> AbstractContextManager[None]: ...
+
+    def read(self, store: str, statement: str, values: Sequence[Any]) -> list[tuple[Any, ...]]: ...
+
+    def write(self, store: str, statements: Sequence[Statement]) -> None: ...
+
+    def remove(self, store: str) -> None: ...
 
 
 class TextFiles(Protocol):

@@ -5,11 +5,10 @@ from collections.abc import Callable
 from typing import Any
 
 from harness.hooks import merged_branches as merged
-from harness.hooks import transcript_index
 from harness.shared import claude_code_protocol, exit_codes, git_args, text_lines
 from harness.testing import generated
-from tests import picks, transcript_records
-from tests.fakes import FakeFiles, FakeGit, RefusingFolders, RefusingOpens, dropped
+from tests import picks
+from tests.fakes import FakeFiles, FakeGit, RefusingFolders, RefusingOpens, dropped, fake_adapters
 
 CHERRY_LANDED = "-"
 CHERRY_MISSING = "+"
@@ -108,20 +107,26 @@ def checkout_call(repo: str, branch: str) -> dict[str, Any]:
     return shell(git_in(repo, merged.CHECKOUT, git_args.NEW_BRANCH, branch))
 
 
-def test_must_pass_over_a_line_opening_as_bookkeeping_that_makes_a_branch() -> None:
-    planted = transcript_records.bookkeeping_opened_where_json_loads_keeps_the_last_type(
-        checkout_call(generated.lowercase_token(), generated.lowercase_token())
-    )
-    assert merged.folded_branches(planted, []) == []
+def made_in(
+    files: FakeFiles, transcript: str, state: str, session: str, record: Callable[[BaseException], None] = dropped
+) -> list[merged.Branch]:
+    fold = merged.process_branches(fake_adapters(files=files))
+    return merged.branches_made(transcript, state, session, files, record=record, fold=fold)
 
 
-def test_control_the_same_call_opening_as_itself_makes_its_branch() -> None:
+def test_must_add_the_branch_a_shell_call_makes() -> None:
     repo, branch = generated.lowercase_token(), generated.lowercase_token()
-    line = transcript_records.compact_line(checkout_call(repo, branch))
-    assert merged.folded_branches(line, []) == [[repo, branch, None]]
+    found = merged.branch_step(merged.no_branches(), checkout_call(repo, branch))
+    assert found == {merged.MADE: [[repo, branch, None]]}
 
 
-def test_branches_made_reads_the_sessions_shell_calls_and_latches_the_offset() -> None:
+def test_control_a_branch_already_made_is_not_added_again() -> None:
+    repo, branch = generated.lowercase_token(), generated.lowercase_token()
+    state = {merged.MADE: [[repo, branch, None]]}
+    assert merged.branch_step(state, checkout_call(repo, branch)) == state
+
+
+def test_branches_made_reads_the_sessions_shell_calls_and_latches_them() -> None:
     files, transcript, state, session = FakeFiles(), folder(), folder(), generated.session_id()
     repo, one, two = generated.lowercase_token(), generated.lowercase_token(), generated.lowercase_token()
     append(
@@ -130,70 +135,32 @@ def test_branches_made_reads_the_sessions_shell_calls_and_latches_the_offset() -
         shell(git_in(repo, merged.CHECKOUT, git_args.NEW_BRANCH, one)),
         shell(git_in(repo, merged.CHECKOUT, generated.lowercase_token())),
     )
-    assert merged.branches_made(transcript, state, session, files, record=dropped) == [(repo, one, None)]
+    assert made_in(files, transcript, state, session) == [(repo, one, None)]
     append(files, transcript, shell(git_in(repo, merged.SWITCH, git_args.SWITCH_CREATE, two)))
-    assert merged.branches_made(transcript, state, session, files, record=dropped) == [
-        (repo, one, None),
-        (repo, two, None),
-    ]
+    assert made_in(files, transcript, state, session) == [(repo, one, None), (repo, two, None)]
     latched = json.loads(files.read_text(merged.latch_path(state, session)))
-    assert latched[merged.OFFSET] == files.size(transcript)
+    assert latched == {merged.MADE: [[repo, one, None], [repo, two, None]]}
 
 
-@dataclasses.dataclass(frozen=True)
-class BudgetedBranches:
-    found: list[Any]
-    first: tuple[str, str, None]
-    second: tuple[str, str, None]
-    behind: list[str]
+def test_must_name_no_branches_when_the_transcript_cannot_be_read() -> None:
+    files, transcript = RefusingOpens(), folder()
+    append(files, transcript, checkout_call(generated.lowercase_token(), generated.lowercase_token()))
+    assert made_in(files, transcript, folder(), generated.session_id()) == []
 
 
-def budgeted_branches(budget_of: Callable[[int, int], int]) -> BudgetedBranches:
-    files, transcript, state, session = FakeFiles(), folder(), folder(), generated.session_id()
-    repo, one, two = generated.lowercase_token(), generated.lowercase_token(), generated.lowercase_token()
-    append(files, transcript, checkout_call(repo, one))
-    first_size = files.size(transcript)
-    append(files, transcript, checkout_call(repo, two))
-    with transcript_index.watched(budget_of(first_size, files.size(transcript))) as watch:
-        found = merged.branches_made(transcript, state, session, files, record=dropped)
-    return BudgetedBranches(found, (repo, one, None), (repo, two, None), watch.behind)
-
-
-def test_must_read_branches_no_further_than_the_watch_budget_and_mark_them_behind() -> None:
-    read = budgeted_branches(lambda first, _size: first)
-    assert (read.found, read.behind) == ([read.first], [merged.BRANCHES_KIND])
-
-
-def test_control_branches_whose_budget_covers_the_transcript_mark_nothing() -> None:
-    read = budgeted_branches(lambda _first, size: size)
-    assert (read.found, read.behind) == ([read.first, read.second], [])
-
-
-def charged_branches(files: FakeFiles) -> tuple[int, int]:
-    transcript, state, repo = folder(), folder(), generated.lowercase_token()
-    append(files, transcript, checkout_call(repo, generated.lowercase_token()))
-    first_size = files.size(transcript)
-    append(files, transcript, checkout_call(repo, generated.lowercase_token()))
-    with transcript_index.watched(first_size) as watch:
-        merged.branches_made(transcript, state, generated.session_id(), files, record=dropped)
-    return watch.pool.spent, first_size
-
-
-def test_must_refund_the_claim_of_a_branch_read_that_fails() -> None:
-    spent, _ = charged_branches(RefusingOpens())
-    assert spent == transcript_index.NO_BYTES
-
-
-def test_control_a_branch_read_that_succeeds_keeps_its_claim() -> None:
-    spent, first_size = charged_branches(FakeFiles())
-    assert spent == first_size
+def test_must_keep_the_latched_branches_when_the_transcript_cannot_be_read() -> None:
+    files, transcript, state, session = RefusingOpens(), folder(), folder(), generated.session_id()
+    repo, branch = generated.lowercase_token(), generated.lowercase_token()
+    append(files, transcript, checkout_call(generated.lowercase_token(), generated.lowercase_token()))
+    latch(files, state, session, [repo, branch, None])
+    assert made_in(files, transcript, state, session) == [(repo, branch, None)]
 
 
 def test_must_record_a_latch_that_cannot_be_written_and_still_name_the_branches() -> None:
     files, transcript, errors = RefusingFolders(), folder(), list[BaseException]()
     repo, branch = generated.lowercase_token(), generated.lowercase_token()
     append(files, transcript, shell(git_in(repo, merged.CHECKOUT, git_args.NEW_BRANCH, branch)))
-    found = merged.branches_made(transcript, folder(), generated.session_id(), files, record=errors.append)
+    found = made_in(files, transcript, folder(), generated.session_id(), errors.append)
     assert (found, [isinstance(error, OSError) for error in errors]) == ([(repo, branch, None)], [True])
 
 
@@ -205,35 +172,26 @@ def test_control_a_command_the_operator_typed_or_a_read_makes_no_branch() -> Non
         claude_code_protocol.MESSAGE: {claude_code_protocol.CONTENT: command},
     }
     append(files, transcript, typed, shell(command, name=claude_code_protocol.READ))
-    assert merged.branches_made(transcript, folder(), generated.session_id(), files, record=dropped) == []
+    assert made_in(files, transcript, folder(), generated.session_id()) == []
 
 
-def latch(files: FakeFiles, state: str, session: str, offset: int, made: list[list[str | None]]) -> None:
-    files.write_text(merged.latch_path(state, session), json.dumps({merged.OFFSET: offset, merged.MADE: made}))
-
-
-def test_a_transcript_shorter_than_the_latch_is_folded_again() -> None:
-    files, transcript, state, session = FakeFiles(), folder(), folder(), generated.session_id()
-    repo, branch = generated.lowercase_token(), generated.lowercase_token()
-    append(files, transcript, shell(git_in(repo, merged.CHECKOUT, git_args.NEW_BRANCH, branch)))
-    latch(
-        files, state, session, files.size(transcript) + generated.number(), [[repo, generated.lowercase_token(), None]]
-    )
-    assert merged.branches_made(transcript, state, session, files, record=dropped) == [(repo, branch, None)]
+def latch(files: FakeFiles, state: str, session: str, made: list[str | None]) -> None:
+    files.write_text(merged.latch_path(state, session), json.dumps({merged.MADE: [made]}))
 
 
 def test_with_no_transcript_the_latched_branches_stand() -> None:
     files, state, session = FakeFiles(), folder(), generated.session_id()
-    made = [generated.lowercase_token(), generated.lowercase_token(), None]
-    latch(files, state, session, generated.number(), [made])
-    assert merged.branches_made(None, state, session, files, record=dropped) == [tuple(made)]
+    made: list[str | None] = [generated.lowercase_token(), generated.lowercase_token(), None]
+    latch(files, state, session, made)
+    fold = merged.process_branches(fake_adapters(files=files))
+    assert merged.branches_made(None, state, session, files, record=dropped, fold=fold) == [tuple(made)]
 
 
-def test_an_unreadable_transcript_leaves_the_latched_branches_standing() -> None:
+def test_a_missing_transcript_leaves_the_latched_branches_standing() -> None:
     files, state, session = FakeFiles(), folder(), generated.session_id()
     made: list[str | None] = [generated.lowercase_token(), generated.lowercase_token(), folder()]
-    latch(files, state, session, generated.number(), [made])
-    assert merged.branches_made(folder(), state, session, files, record=dropped) == [tuple(made)]
+    latch(files, state, session, made)
+    assert made_in(files, folder(), state, session) == [tuple(made)]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -362,8 +320,9 @@ def merged_problems(branch_is_session: bool, finishing: bool) -> tuple[list[str]
     files.make_dirs(worktree)
     append(files, transcript, shell(worktree_add(repo, branch, worktree)))
     runner = FakeGit(git_answers(Answers(commit(), commit())))
+    fold = merged.process_branches(fake_adapters(files=files))
     found = merged.problems(
-        transcript, folder(), session, files, runner, lambda _: landing, finishing=finishing, record=dropped
+        transcript, folder(), session, files, runner, lambda _: landing, finishing=finishing, record=dropped, fold=fold
     )
     remove = merged.WORKTREE_REMOVE.format(repo=repo, worktree=worktree)
     delete = merged.BRANCH_DELETE.format(repo=repo, branch=branch)

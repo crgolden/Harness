@@ -2,11 +2,12 @@ import json
 from collections.abc import Callable
 from typing import Any
 
-from harness.hooks import parking_lot_fields, transcript_index, transcript_view
+from harness.hooks import parking_lot_fields, transcript_view
 from harness.hooks.declaration_fields import ASKS
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import text_lines
 from harness.testing import generated
+from harness.transcripts import folding
 from tests import picks
 from tests.fakes import narrowed
 
@@ -256,7 +257,7 @@ def test_must_fold_nothing_with_no_transcript() -> None:
 def test_must_hand_the_fold_its_kind_under_the_view_kind() -> None:
     kind, fold = generated.text(), LineFold([])
     transcript_view.folded(generated.lowercase_token(), kind, list, lambda state, record: [*state, record], fold=fold)
-    assert fold.handed == [transcript_view.VIEW_KIND + transcript_index.KIND_SEPARATOR + kind]
+    assert fold.handed == [transcript_view.VIEW_KIND + folding.KIND_SEPARATOR + kind]
 
 
 def test_must_fold_the_result_of_a_read_seen_on_an_earlier_line() -> None:

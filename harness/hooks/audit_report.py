@@ -6,11 +6,12 @@ from typing import Any
 from harness.hooks import parking_lot_fields
 from harness.shared import artifact_db_calls, json_fields
 from harness.shared import claude_code_protocol as protocol
+from harness.transcripts import queries, store
 
 type Record = dict[str, Any]
 type Needles = Sequence[bytes | tuple[bytes, ...]]
 type Step = Callable[[Record, Record], Record]
-type RecordFold = Callable[[str, str, Needles, Callable[[], Record], Step], Record]
+type RecordFold = Callable[[str, str, store.Query, Needles, Callable[[], Record], Step], Record]
 type ResultReader = Callable[[str, Collection[str]], list[Record]]
 
 REPORTS_KIND = "audit report publishes"
@@ -28,6 +29,7 @@ CANDIDATE_NEEDLES: Needles = (
     (QUOTE + protocol.TOOL_USE.encode() + QUOTE, QUOTE + protocol.ARTIFACT.encode() + QUOTE),
     (QUOTE + protocol.TOOL_USE.encode() + QUOTE, protocol.ARTIFACTS_SERVER_NEEDLE),
 )
+REPORT_LINES = store.Query(either=(queries.GOAL_STATUS, queries.ARTIFACT_CALLS))
 
 
 def audit_goal(goal: str | None) -> bool:
@@ -115,6 +117,6 @@ def landed(results: list[Record], publishes: Collection[str]) -> bool:
 def published_report(
     transcript_path: str, goal: str, parking_url: str | None, *, fold: RecordFold, results: ResultReader
 ) -> bool:
-    folded = fold(transcript_path, REPORTS_KIND, CANDIDATE_NEEDLES, no_reports, kept_reports)
+    folded = fold(transcript_path, REPORTS_KIND, REPORT_LINES, CANDIDATE_NEEDLES, no_reports, kept_reports)
     publishes = publishes_after_pin(folded, goal, parking_url)
     return bool(publishes) and landed(results(transcript_path, publishes), publishes)

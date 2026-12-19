@@ -23,6 +23,7 @@ WAITERS_FILE = "gate-waiters.json"
 TOLD_FILE = "verdicts.told"
 GATE_QUEUE_FILE = "gate-queue.json"
 MEMO_FOLDER = "card-owed"
+LAUNCHES_FOLDER = "card-launches"
 MEMO_SECONDS = 60
 
 FINISHED_FIELDS = (
@@ -142,6 +143,8 @@ class CardFiles(ports.RecordFolders, Protocol):
     def stamp(self, path: str) -> tuple[int, int] | None: ...
 
     def list_stamps(self, path: str) -> list[tuple[str, int, int]]: ...
+
+    def modified(self, path: str) -> float: ...
 
 
 @dataclass(frozen=True)
@@ -557,7 +560,7 @@ def owed_checkouts(lines: Sequence[messages.Text]) -> list[str] | None:
 
 
 def same_checkout(left: str, right: str) -> bool:
-    return os.path.normcase(os.path.normpath(left)) == os.path.normcase(os.path.normpath(right))
+    return checkout_key(left) == checkout_key(right)
 
 
 def inside(path: str, checkout: str) -> bool:
@@ -604,9 +607,41 @@ def stamp_published(session_id: str, key: str, written_at: object, cards: Cards 
     write(os.path.join(cards.commits_dir(session_id), key + PUBLISHED_SUFFIX), written_at, cards)
 
 
+def launches_path(session_id: str, account_root: str) -> str:
+    return os.path.join(account_root, LAUNCHES_FOLDER, session_id + session_home.JSON_SUFFIX)
+
+
+def checkout_key(checkout: str) -> str:
+    return os.path.normcase(os.path.normpath(checkout))
+
+
+def record_launch(payload: Record, cards: Cards) -> None:
+    session_id = json_fields.text(payload, protocol.SESSION_ID)
+    command = json_fields.text(json_fields.mapping(payload, protocol.TOOL_INPUT), protocol.COMMAND)
+    response = payload.get(protocol.TOOL_RESPONSE)
+    written = json_fields.text(response, protocol.BACKGROUND_OUTPUT_PATH) if isinstance(response, dict) else None
+    if not session_id or written is None:
+        return
+    checkout = launch_checkout(command)
+    if checkout is None:
+        return
+    from harness.hooks import gate_cadence_check
+
+    path = launches_path(session_id, cards.account_root)
+    rows = read_json(path, cards.files)
+    launches = rows if isinstance(rows, dict) else {}
+    launches[checkout_key(checkout)] = {
+        protocol.COMMAND: command,
+        gate_cadence_check.STATE: gate_cadence_check.BACKGROUND,
+        gate_cadence_check.OUTPUT_FILE: written,
+    }
+    write_json(path, launches, cards)
+
+
 def live_launch_watch(session_id: str, *, adapters: Adapters) -> list[str]:
-    transcript = declaration.session_transcript(session_id, adapters.environ, adapters.files)
-    return [transcript] if transcript else []
+    from harness.shared import claude_temp
+
+    return [launches_path(session_id, claude_temp.account_root_of(adapters))]
 
 
 def live_starting(session_id: str, checkout: str, *, adapters: Adapters) -> list[str]:
@@ -615,18 +650,14 @@ def live_starting(session_id: str, checkout: str, *, adapters: Adapters) -> list
     from harness.hooks import gate_cadence_check
     from harness.shared import claude_temp
 
-    transcript = declaration.session_transcript(session_id, adapters.environ, adapters.files)
-    if not checkout or transcript is None:
+    path = launches_path(session_id, claude_temp.account_root_of(adapters))
+    rows = read_json(path, adapters.files)
+    if not checkout or not isinstance(rows, dict):
         return []
-    cadence = gate_cadence_check.bound_view(gate_cadence_check, adapters)
-    gates, _ = cadence.collect(
-        cadence.session_files(transcript),
-        cadence.classify,
-        unfinished_only=True,
-        cache_root=os.path.join(cadence.hook_state_root(), claude_temp.GATE_CADENCE_CACHE),
-    )
-    started = started_on(gates, checkout, time.time(), cadence)
-    return [*started, transcript] if started else []
+    gates = [row for row in rows.values() if isinstance(row, dict)]
+    reads = MarkerLaunches(adapters.files, gate_cadence_check.BACKGROUND_STALE_SECONDS)
+    started = started_on(gates, checkout, time.time(), reads)
+    return [*started, path] if started else []
 
 
 class LaunchReads(Protocol):
@@ -635,6 +666,25 @@ class LaunchReads(Protocol):
     OUTPUT_FILE: str
 
     def is_live(self, gate: Record, now: float) -> bool: ...
+
+
+class MarkerLaunches:
+    def __init__(self, files: CardFiles, stale_seconds: float) -> None:
+        from harness.hooks import gate_cadence_check
+
+        self.files, self.stale_seconds = files, stale_seconds
+        self.STATE = gate_cadence_check.STATE
+        self.BACKGROUND = gate_cadence_check.BACKGROUND
+        self.OUTPUT_FILE = gate_cadence_check.OUTPUT_FILE
+
+    def is_live(self, gate: Record, now: float) -> bool:
+        written = json_fields.text(gate, self.OUTPUT_FILE)
+        if written is None:
+            return False
+        try:
+            return now - self.files.modified(written) <= self.stale_seconds
+        except OSError:
+            return False
 
 
 def started_on(gates: list[Record], checkout: str, now: float, reads: LaunchReads) -> list[str]:

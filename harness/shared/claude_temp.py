@@ -16,9 +16,9 @@ BARE_GROUP = "bare"
 AUDITS = "audits"
 SCRATCH = "scratch"
 CLAUDE_STOPGATE = "claude-stopgate"
-TRANSCRIPT_INDEX = "transcript-index"
+TRANSCRIPT_STORE = "transcript-store"
 GATE_CADENCE_CACHE = "gate-cadence-cache"
-SHELL_UNTOUCHED_FOLDERS = (CLAUDE_STOPGATE, TRANSCRIPT_INDEX)
+SHELL_UNTOUCHED_FOLDERS = (CLAUDE_STOPGATE, TRANSCRIPT_STORE)
 GATE_STATE_FOLDER = "gate-state"
 GATE_SLOT_RECORD = "gate-slot.json"
 GATE_SLOT_LOCK = "gate-slot.lock"
@@ -100,8 +100,8 @@ def stop_gate_state_under(account: str) -> str:
     return os.path.join(account, CLAUDE_STOPGATE)
 
 
-def transcript_index_under(account: str) -> str:
-    return os.path.join(account, TRANSCRIPT_INDEX)
+def transcript_store_under(account: str) -> str:
+    return os.path.join(account, TRANSCRIPT_STORE)
 
 
 def quarantine_under(account: str) -> str:
@@ -209,8 +209,8 @@ def stop_gate_state_root_of(adapters: Adapters) -> str:
     return stop_gate_state_under(account_root_of(adapters))
 
 
-def transcript_index_root_of(adapters: Adapters) -> str:
-    return transcript_index_under(account_root_of(adapters))
+def transcript_store_root_of(adapters: Adapters) -> str:
+    return transcript_store_under(account_root_of(adapters))
 
 
 def quarantine_root_of(adapters: Adapters) -> str:

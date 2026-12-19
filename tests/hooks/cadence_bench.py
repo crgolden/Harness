@@ -143,10 +143,8 @@ class Bench:
         self.replies: dict[str, tuple[int, str]] = {}
         self.worktrees: dict[str, list[str]] = {}
         self.scans: dict[str, dict[str, Any]] = {}
-        self.unread: set[str] = set()
-        self.fresh_reads: list[str] = []
+        self.judged: dict[tuple[str, str], dict[str, bool | None]] = {}
         self.not_gates: set[str] = set()
-        self.saved: list[tuple[str, str]] = []
         self.full_reads: set[tuple[str, str]] = set()
         self.read_asks: list[tuple[str, str]] = []
         self.declared = folder(word())
@@ -189,8 +187,7 @@ class Bench:
             slot_root=self.slot_root,
             record_file=self.record_file,
             checkouts=self.listed_checkouts,
-            read_scan=self.read_scan,
-            save_scan=self.save_scan,
+            scan=self.scan,
             full_read=self.full_read,
             declarations=gate.DeclarationReads(
                 path=self.declaration_path,
@@ -243,15 +240,16 @@ class Bench:
         self,
         path: str,
         kind: str,
+        query: Any,
         needles: Sequence[Any],
         initial: Callable[[], dict[str, Any]],
         step: gate.FoldStep,
         /,
         *,
-        restart: Any = None,
+        boundary: Any = None,
     ) -> dict[str, Any]:
         self.folds.append((path, kind))
-        self.restarts.append(restart)
+        self.restarts.append(boundary)
         state = initial()
         for record in self.lines.get(path, []):
             state = step(state, record)
@@ -351,17 +349,20 @@ class Bench:
         self.read_asks.append((transcript, doc))
         return (transcript, doc) in self.full_reads
 
-    def read_scan(self, path: str, cache_root: str, *, fresh: bool = False) -> tuple[dict[str, Any], bool]:
-        if fresh:
-            self.fresh_reads.append(path)
-            self.scans[path] = empty_scan()
-            return self.scans[path], True
-        unread = path in self.unread
-        self.unread.discard(path)
-        return self.scans.setdefault(path, empty_scan()), unread
-
-    def save_scan(self, cache_root: str, path: str, scan: dict[str, Any]) -> None:
-        self.saved.append((cache_root, path))
+    def scan(self, path: str, judges: transcript_scan.Judges) -> dict[str, Any]:
+        facts = self.scans.setdefault(path, empty_scan())
+        launched = facts[transcript_scan.GATES]
+        judged = self.judged.setdefault((path, judges.name), {})
+        for call in [call for call in launched if call not in judged]:
+            kept = transcript_scan.empty_scan()
+            transcript_scan.keep_call(kept, call, launched[call], judges)
+            judged[call] = kept[transcript_scan.GATES].get(call, {}).get(transcript_scan.HISTORY)
+        gates = {
+            call: {**launch, transcript_scan.HISTORY: judged[call]}
+            for call, launch in launched.items()
+            if judged[call] is not None
+        }
+        return json.loads(json.dumps({**facts, transcript_scan.GATES: gates}))
 
     def transcript(self) -> str:
         session = generated.session_id()
@@ -410,7 +411,6 @@ class Bench:
             claude_code_protocol.BLOCK_ID: call,
             claude_code_protocol.COMMAND: command,
         }
-        self.unread.add(transcript)
         return call
 
     def background(self, transcript: str, call: str, output: str | None = None) -> str:

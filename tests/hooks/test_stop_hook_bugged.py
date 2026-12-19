@@ -6,9 +6,10 @@ from datetime import UTC, datetime
 from typing import Any
 
 from harness.hooks import stop_bugged
+from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol
 from harness.testing import generated
-from tests.fakes import FakeFiles
+from tests.fakes import FakeFiles, RefusingOpens, fake_adapters
 
 ROOT = os.path.join(generated.lowercase_token(), generated.lowercase_token())
 STATE = os.path.join(ROOT, generated.lowercase_token())
@@ -82,6 +83,19 @@ def reviewer_files(rows: Iterable[dict[str, Any]]) -> FakeFiles:
     return FakeFiles({stop_bugged.reviewer_transcript_path(TRANSCRIPT, REVIEWER): jsonl(rows)})
 
 
+def store_fold(files: FakeFiles) -> gate.RecordFold:
+    return gate.record_fold(fake_adapters(files=files))
+
+
+class AskedFold:
+    def __init__(self) -> None:
+        self.asked: list[tuple[str, str, Any, Any]] = []
+
+    def __call__(self, path: str, kind: str, query: Any, needles: Any, initial: Any, _step: Any) -> dict[str, Any]:
+        self.asked.append((path, kind, query, needles))
+        return dict(initial())
+
+
 def judge(
     verdicts: list[dict[str, Any]] | None = None,
     payloads: list[str] | None = None,
@@ -104,6 +118,7 @@ def judge(
         operator_time=lambda: OPERATOR_AT,
         declaration_sha=lambda: DECLARATION,
         files=files,
+        fold=store_fold(files),
     )
 
 
@@ -194,7 +209,8 @@ def test_a_verdict_with_no_readable_review_time_refuses() -> None:
 
 
 def review(rows: Iterable[dict[str, Any]]) -> str | None:
-    return stop_bugged.reviewer_transcript_problem(TRANSCRIPT, REVIEWER, [CLAIM], reviewer_files(rows))
+    files = reviewer_files(rows)
+    return stop_bugged.reviewer_transcript_problem(TRANSCRIPT, REVIEWER, [CLAIM], files, store_fold(files))
 
 
 def test_reviewer_transcript_that_carries_the_claim_and_agrees_passes() -> None:
@@ -202,8 +218,23 @@ def test_reviewer_transcript_that_carries_the_claim_and_agrees_passes() -> None:
 
 
 def test_reviewer_transcript_that_is_missing_refuses() -> None:
-    found = stop_bugged.reviewer_transcript_problem(TRANSCRIPT, REVIEWER, [CLAIM], FakeFiles())
+    files = FakeFiles()
+    found = stop_bugged.reviewer_transcript_problem(TRANSCRIPT, REVIEWER, [CLAIM], files, store_fold(files))
     assert found == stop_bugged.NO_TRANSCRIPT.format(reviewer=REVIEWER)
+
+
+def test_must_ask_the_store_for_the_reviewer_s_user_and_assistant_rows() -> None:
+    files, fold = reviewer_files([]), AskedFold()
+    stop_bugged.reviewer_transcript_problem(TRANSCRIPT, REVIEWER, [CLAIM], files, fold)
+    path = stop_bugged.reviewer_transcript_path(TRANSCRIPT, REVIEWER)
+    assert fold.asked == [(path, stop_bugged.REVIEWER_KIND, stop_bugged.REVIEWER_LINES, stop_bugged.REVIEWER_NEEDLES)]
+
+
+def test_must_refuse_a_reviewer_transcript_the_store_cannot_read() -> None:
+    path = stop_bugged.reviewer_transcript_path(TRANSCRIPT, REVIEWER)
+    files = RefusingOpens({path: jsonl([user_row(prompt()), assistant_row(agreeing())])})
+    found = stop_bugged.reviewer_transcript_problem(TRANSCRIPT, REVIEWER, [CLAIM], files, store_fold(files))
+    assert found == stop_bugged.UNREADABLE_TRANSCRIPT.format(path=path)
 
 
 def test_reviewer_prompt_without_the_review_instructions_refuses() -> None:

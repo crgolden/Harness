@@ -6,13 +6,14 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from harness.hooks import artifact_call_log, parked_questions, parking_lot_fields, session_start
+from harness.hooks import parked_questions, parking_lot_fields, session_start
 from harness.hooks.question_mentions import content_parts, page_artifact_call
 from harness.ports import ErrorRecorder
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import hook_errors, json_fields, path_parts, plain_words, text_lines
 from harness.shared.adapter_set import Adapters, built
 from harness.shared.plain_words import normalised_words
+from harness.transcripts import queries
 
 WORD_SPACE = " "
 WITHDRAWN_KIND = "withdrawn ids"
@@ -23,6 +24,7 @@ LANDED = "landed"
 SETTLED_STATUSES = (parking_lot_fields.ANSWERED, parking_lot_fields.WITHDRAWN)
 QUOTE = '"'
 PUSH_NEEDLES = ((QUOTE + protocol.PUSH_NOTIFICATION + QUOTE).encode(),)
+PUSHES = queries.tools(protocol.PUSH_NOTIFICATION)
 RE_START_DECISION = re.compile(r"^\s*" + re.escape(session_start.OPERATOR_ACTION))
 SHORT_ID_OPEN = r"(?<![a-z0-9])"
 SHORT_ID_CLOSE = r"(?![0-9])"
@@ -118,16 +120,6 @@ def session_withdrawn_ids(
     transcript_path: str | None, page_url: str | None = None, *, obligations: Obligations | Adapters
 ) -> set[str]:
     parked = built(obligations, process_obligations).parked
-    session = parked.session_of(transcript_path)
-    if parked.log_complete(session):
-        return {
-            doc_id
-            for record in parked.logged_calls(str(session))
-            if not record[artifact_call_log.IS_ERROR]
-            for call in [page_artifact_call(artifact_call_log.tool_use_part(record), page_url)]
-            if call is not None
-            for doc_id in withdrawal_ids(call)
-        }
     if not transcript_path:
         return set()
 
@@ -196,7 +188,9 @@ def pushed_text(transcript_path: str | None, obligations: Obligations | Adapters
     if not transcript_path:
         return None
     try:
-        folded = obligations.parked.fold(transcript_path, PUSHES_KIND, PUSH_NEEDLES, no_pushes, kept_pushes)
+        folded = obligations.parked.fold(
+            transcript_path, PUSHES_KIND, PUSHES, PUSH_NEEDLES, no_pushes, kept_pushes
+        )
     except OSError, TypeError:
         return None
     messages = folded[PUSHED]
@@ -242,8 +236,7 @@ def process_obligations(adapters: Adapters) -> Obligations:
     def start_of(transcript_path: str | None) -> Record | None:
         goals = goal_check.process_goals(adapters)
         session_id = path_parts.stem(transcript_path) if transcript_path else None
-        cache = goal_check.start_cache_path(goals.state_root, session_id) if session_id else None
-        start = goal_check.session_start(transcript_path, cache, goals)
+        start = goal_check.session_start(transcript_path, goals)
         return start if start is not None and goal_check.started_under_the_rule(start, goals) else None
 
     return Obligations(

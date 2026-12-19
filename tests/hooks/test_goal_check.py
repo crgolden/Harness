@@ -6,13 +6,14 @@ from typing import Any
 
 import pytest
 
-from harness.hooks import coordination, goal_check, goal_clear, goal_pin, session_start, transcript_index
+from harness.hooks import coordination, goal_check, goal_clear, goal_pin, session_start
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import claude_temp, messages, safe_names, text_lines, workspace_names
 from harness.shared.safe_names import safe_name
 from harness.testing import generated
+from harness.transcripts import folding, store
 from tests import picks, transcript_records
-from tests.fakes import FakeFiles, RefusingFolders
+from tests.fakes import FakeFiles, fake_adapters
 
 type Record = dict[str, Any]
 type State = dict[str, Any]
@@ -39,6 +40,7 @@ class Bench:
         self.unconsented = generated.text()
         self.asked: list[tuple[Any, ...]] = []
         self.kinds: list[str] = []
+        self.adapters = fake_adapters(self.files)
         self.write([status(generated.text())])
 
     def place(self) -> str:
@@ -65,7 +67,7 @@ class Bench:
             ),
             rule_in_force=self.under_rule,
             goal_in_force=self.in_force,
-            fold_head=self.fold_head,
+            fold_lines=self.fold_lines,
             first_stamped=self.first_stamped,
             recorded_page=self.recorded_page,
         )
@@ -91,23 +93,17 @@ class Bench:
         self.asked.append((self.in_force, path, root, session))
         return self.goal
 
-    def fold_head(
+    def fold_lines(
         self,
         path: str,
         kind: str,
+        query: store.Query,
         initial: Callable[[], State],
         step: Callable[[State, bytes, int], State],
-        finished: Callable[[State], bool],
     ) -> State:
         self.kinds.append(kind)
-        state = initial()
-        offset = text_lines.FILE_START
-        for raw in self.files.byte_lines_from(path, text_lines.FILE_START):
-            if finished(state):
-                return state
-            state = step(state, raw, offset)
-            offset += len(raw)
-        return state
+        folded = folding.fold_lines(path, kind, query, initial, step, transcripts=self.adapters)
+        return initial() if folded is None else folded
 
     def first_stamped(self, path: str) -> Record | None:
         self.asked.append((self.first_stamped, path))
@@ -134,13 +130,7 @@ class Bench:
         return goal_check.is_registration_call(tool, tool_input, self.session, self.goals())
 
     def start(self) -> Any:
-        return goal_check.session_start(self.transcript, self.cache(), self.goals())
-
-    def cache(self) -> str:
-        return goal_check.start_cache_path(self.state_root, str(self.session))
-
-    def save_cache(self, cache: Record) -> None:
-        self.files.write_text(self.cache(), json.dumps(cache))
+        return goal_check.session_start(self.transcript, self.goals())
 
 
 def line(record: object) -> str:
@@ -189,12 +179,7 @@ def context(text: object, at: object = None) -> Record:
     return {protocol.TYPE: protocol.ATTACHMENT, protocol.TIMESTAMP: at, protocol.ATTACHMENT: attachment}
 
 
-def test_must_pass_over_a_line_opening_as_bookkeeping_that_holds_a_session_start() -> None:
-    planted = transcript_records.bookkeeping_opened_where_json_loads_keeps_the_last_type(context(generated.text()))
-    assert goal_check.scanned_record(planted, generated.text()) is None
-
-
-def test_control_the_same_session_start_opening_as_itself_is_read() -> None:
+def test_must_read_a_line_holding_a_session_start() -> None:
     record = context(generated.text())
     assert goal_check.scanned_record(transcript_records.compact_line(record), generated.text()) == record
 
@@ -267,10 +252,10 @@ def test_must_deny_a_session_that_did_not_open_with_a_goal() -> None:
     assert bench.judge(generated.uppercase_token()) == (goal_check.DENY, messages.text(goal_check.OPENING_REASON))
 
 
-def test_must_read_the_opening_goal_through_the_head_fold() -> None:
+def test_must_read_the_opening_goal_through_the_transcript_store() -> None:
     bench = Bench()
     bench.judge(generated.uppercase_token())
-    assert bench.kinds == [goal_check.OPENING_KIND]
+    assert goal_check.OPENING_KIND in bench.kinds
 
 
 def test_control_a_session_opened_before_the_rule_owes_no_opening_goal() -> None:
@@ -684,13 +669,6 @@ def test_must_hold_every_session_to_the_rule_with_no_rule_time() -> None:
     assert goal_check.opened_under_the_rule(bench.transcript, bench.goals())
 
 
-def test_must_keep_the_start_cache_beside_the_goal_latch() -> None:
-    root = generated.lowercase_token()
-    session = generated.session_id()
-    expected = os.path.join(root, safe_name(session) + goal_check.START_CACHE_SUFFIX)
-    assert goal_check.start_cache_path(root, session) == expected
-
-
 def test_control_a_transcript_with_no_start_holds_none() -> None:
     assert Bench().start() is None
 
@@ -698,7 +676,7 @@ def test_control_a_transcript_with_no_start_holds_none() -> None:
 def test_control_a_missing_transcript_holds_no_start() -> None:
     bench = Bench()
     missing = os.path.join(bench.place(), generated.lowercase_token())
-    assert goal_check.session_start(missing, bench.cache(), bench.goals()) is None
+    assert goal_check.session_start(missing, bench.goals()) is None
 
 
 def test_must_read_a_start_shown_whole() -> None:
@@ -715,25 +693,11 @@ def test_must_read_a_start_shown_whole() -> None:
     assert bench.start() == expected
 
 
-def budgeted_start(budget_of: Callable[[int, int], int]) -> tuple[Any, str, str, list[str]]:
+def test_must_read_the_newest_start_in_the_transcript() -> None:
     bench = Bench()
     first, second = generated.text(), generated.text()
-    first_line = line(context(first))
     bench.write([context(first), context(second)])
-    size = bench.files.size(bench.transcript)
-    with transcript_index.watched(budget_of(len(first_line.encode()), size)) as watch:
-        start = bench.start()
-    return start[session_start.START_TEXT], first, second, watch.behind
-
-
-def test_must_read_the_start_no_further_than_the_watch_budget_and_mark_it_behind() -> None:
-    found, first, _, behind = budgeted_start(lambda first_bytes, _size: first_bytes)
-    assert (found, behind) == (first, [goal_check.START_KIND])
-
-
-def test_control_a_start_read_whose_budget_covers_the_transcript_marks_nothing() -> None:
-    found, _, second, behind = budgeted_start(lambda _first_bytes, size: size)
-    assert (found, behind) == (second, [])
+    assert bench.start()[session_start.START_TEXT] == second
 
 
 def test_must_read_a_start_whose_content_is_text() -> None:
@@ -807,82 +771,19 @@ def test_must_hold_a_new_start_unread_after_an_earlier_one_was_read() -> None:
     assert not bench.start()[session_start.START_READ]
 
 
-def test_must_save_the_scan_at_its_last_whole_line() -> None:
+def test_must_read_a_start_appended_after_an_earlier_read() -> None:
     bench = Bench()
-    records = line(context([generated.text()]))
-    bench.files.write_text(bench.transcript, records + generated.text())
+    first, newest = generated.text(), generated.text()
+    bench.write([context([first])])
     bench.start()
-    assert json.loads(bench.files.read_text(bench.cache()))[goal_check.CACHE_OFFSET] == len(records.encode())
+    bench.write([context([first]), context([newest])])
+    assert bench.start()[session_start.START_TEXT] == newest
 
 
-def test_must_save_the_scan_for_its_transcript() -> None:
-    bench = Bench()
-    bench.start()
-    assert json.loads(bench.files.read_text(bench.cache()))[goal_check.CACHE_TRANSCRIPT] == bench.transcript
-
-
-def test_must_resume_the_scan_from_its_saved_offset() -> None:
-    bench = Bench()
-    start = {session_start.START_TEXT: generated.text()}
-    size = bench.files.size(bench.transcript)
-    cache = {
-        goal_check.CACHE_TRANSCRIPT: bench.transcript,
-        goal_check.CACHE_OFFSET: size,
-        goal_check.CACHE_START: start,
-        goal_check.CACHE_READS: [],
-    }
-    bench.save_cache(cache)
-    assert bench.start() == start
-
-
-def test_control_a_saved_scan_of_another_transcript_starts_over() -> None:
-    bench = Bench()
-    cache = {
-        goal_check.CACHE_TRANSCRIPT: bench.place(),
-        goal_check.CACHE_OFFSET: bench.files.size(bench.transcript),
-        goal_check.CACHE_START: {session_start.START_TEXT: generated.text()},
-        goal_check.CACHE_READS: [],
-    }
-    bench.save_cache(cache)
-    assert bench.start() is None
-
-
-def test_control_a_saved_scan_past_the_transcripts_end_starts_over() -> None:
-    bench = Bench()
-    cache = {
-        goal_check.CACHE_TRANSCRIPT: bench.transcript,
-        goal_check.CACHE_OFFSET: bench.files.size(bench.transcript) + generated.count(),
-        goal_check.CACHE_START: {session_start.START_TEXT: generated.text()},
-        goal_check.CACHE_READS: [],
-    }
-    bench.save_cache(cache)
-    assert bench.start() is None
-
-
-def test_control_a_saved_start_that_is_no_mapping_starts_over() -> None:
-    bench = Bench()
-    cache = {
-        goal_check.CACHE_TRANSCRIPT: bench.transcript,
-        goal_check.CACHE_OFFSET: bench.files.size(bench.transcript),
-        goal_check.CACHE_START: generated.text(),
-        goal_check.CACHE_READS: [],
-    }
-    bench.save_cache(cache)
-    assert bench.start() is None
-
-
-def test_control_an_unparsable_saved_scan_starts_over() -> None:
+def test_control_a_start_still_being_written_is_not_read() -> None:
     bench = Bench()
     text = generated.text()
-    bench.write([context([text])])
-    bench.files.write_text(bench.cache(), generated.text())
-    assert bench.start()[session_start.START_TEXT] == text
-
-
-def test_must_still_read_the_start_when_the_scan_cannot_be_saved() -> None:
-    bench = Bench(RefusingFolders())
-    text = generated.text()
-    bench.write([context([text])])
+    bench.files.write_text(bench.transcript, line(context([text])) + line(context([generated.text()])).rstrip())
     assert bench.start()[session_start.START_TEXT] == text
 
 

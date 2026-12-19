@@ -15,6 +15,9 @@ set, until the work is finished and proven:
   cadence, read scope, protected paths, shell command rules, page-write rules and more. The design is
   [PRETOOLUSE-HOOK.md](PRETOOLUSE-HOOK.md); the map of every check is
   [skills/hook-status/HOOKS-AND-GATES.md](skills/hook-status/HOOKS-AND-GATES.md).
+- **One entry point for every transcript read**, `harness/transcripts`: a per-transcript index each hook call
+  extends by the bytes appended since the last one. Who reads what, and the rule that holds every other read to it,
+  is [TRANSCRIPT-READS.md](TRANSCRIPT-READS.md).
 - **Skills** under `skills/`: audits of docs, memory, backlogs, repos, configuration and the session itself, the
   parking-lot page a session keeps for its operator, and hook and gate status. A skill whose work is specific to
   one fleet (`fleet-audit`, `machine-audit`, `sdlc-audit`, `version-audit`, `observability-audit`, `triage-audit`,
@@ -30,9 +33,9 @@ its two pages are styled is [DESIGN.md](DESIGN.md).
 - Python 3.15 on `PATH` as `python`. The hooks use the standard library alone; the tests need
   `requirements-dev.txt`.
 - git.
-- Windows is where CI runs (`windows-latest`) and the platform mypy checks against (`always_true = ["ON_WINDOWS"]`
-  in `pyproject.toml`). The code keeps non-Windows branches (the file lock, the reader and replace fallbacks, the
-  temp-folder paths), but no CI job runs them.
+- Windows is where CI runs (`windows-latest`). Every Windows-only call sits under `if sys.platform == "win32":` beside
+  a POSIX arm (the file lock, the reader and replace fallbacks, the temp-folder paths), so mypy checks each arm on its
+  own platform; no CI job runs the POSIX arms.
 - PowerShell 7 and a gate library, only to run the gate (see Gate).
 
 ## Install

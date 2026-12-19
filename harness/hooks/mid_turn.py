@@ -11,7 +11,7 @@ MID_TURN_NEEDLES = (MID_TURN_PREFIX.strip().encode(),)
 HARNESS_TAG = "<"
 
 
-def absorbed_text(record: dict[str, Any]) -> str | None:
+def absorbed_content(record: dict[str, Any]) -> str | None:
     if (
         record.get(claude_code_protocol.TYPE) != claude_code_protocol.QUEUE_OPERATION
         or record.get(claude_code_protocol.OPERATION) != claude_code_protocol.REMOVE
@@ -20,7 +20,12 @@ def absorbed_text(record: dict[str, Any]) -> str | None:
     content = record.get(claude_code_protocol.CONTENT)
     if record.get(REASON) != ABSORBED_MID_TURN or not isinstance(content, str):
         return None
-    return None if content.startswith(HARNESS_TAG) else content
+    return content
+
+
+def absorbed_text(record: dict[str, Any]) -> str | None:
+    content = absorbed_content(record)
+    return None if content is None or content.startswith(HARNESS_TAG) else content
 
 
 def surfaced_texts(record: dict[str, Any]) -> list[str]:

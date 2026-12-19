@@ -2,11 +2,12 @@ import json
 from collections.abc import Callable
 from typing import Any
 
-from harness.hooks import operator_words, tool_work, transcript_fold
+from harness.hooks import operator_words, tool_work
 from harness.hooks.parked_questions import is_human_record
 from harness.hooks.queued_commands import NOT_OPERATOR_INPUT
 from harness.shared import claude_code_protocol, json_fields
 from harness.shared.adapter_set import Adapters, built
+from harness.transcripts import folding, queries, store
 
 HELD_INPUT_KEYS = (
     claude_code_protocol.FILE_PATH,
@@ -25,6 +26,15 @@ WORK_NEEDLES = (
     b'"repl_main_thread"',
 )
 OPERATOR_NEEDLES = ((b'"human"',), (b'"queue-operation"',), operator_words.RIDER_NEEDLES)
+WORK_LINES = store.Query(
+    types=frozenset({
+        claude_code_protocol.ASSISTANT,
+        claude_code_protocol.API_REQUEST,
+        claude_code_protocol.API_REQUEST_SHAPE,
+        claude_code_protocol.API_REQUEST_BLOB,
+    })
+)
+OPERATOR_LINES = store.Query(either=(queries.OPERATOR, queries.QUEUE, queries.RIDERS))
 QUEUED_MARKER = "queued:"
 RIDER_MARKER = "rider:"
 RECORD = "record"
@@ -113,7 +123,7 @@ def count_work(state: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
 def work_state(transcript_path: str | None, *, fold: Callable[..., Any] | Adapters) -> dict[str, Any]:
     if not transcript_path:
         return fresh_work()
-    state = built(fold, transcript_fold.fold_with)(
+    state = built(fold, folding.fold_with(WORK_LINES))(
         transcript_path,
         WORK_KIND,
         WORK_NEEDLES,
@@ -241,7 +251,7 @@ def operator_step(state: dict[str, Any], raw: bytes, offset: int) -> dict[str, A
 def operator_state(transcript_path: str | None, *, fold_lines: Callable[..., Any] | Adapters) -> dict[str, Any]:
     if transcript_path is None:
         return fresh_operator()
-    state = built(fold_lines, transcript_fold.fold_lines_with)(
+    state = built(fold_lines, folding.fold_lines_with(OPERATOR_LINES))(
         transcript_path,
         OPERATOR_KIND,
         fresh_operator,

@@ -53,20 +53,16 @@ class Notices:
     marker: Callable[[str | None], str | None]
     page_url: Callable[[str], str | None]
     view: Callable[[str], View | None]
-    ready: Callable[[str], bool]
     answered: Callable[[str], Iterable[str]]
     timings: Callable[[str, hook_timings.Clock, Fields], object]
 
 
 def process_notices(adapters: Adapters) -> Notices:
-    from harness.hooks import artifact_call_log, declaration, session_obligations, stop_check
+    from harness.hooks import declaration, session_obligations, stop_check
     from harness.shared import claude_temp, session_home
 
     def view(session: str) -> View | None:
         return declaration.read_view(session_home.declaration_path(session, adapters=adapters), adapters)
-
-    def ready(transcript: str) -> bool:
-        return artifact_call_log.is_complete(artifact_call_log.session_of(transcript), log=adapters)
 
     def answered(transcript: str) -> list[str]:
         return [
@@ -80,7 +76,6 @@ def process_notices(adapters: Adapters) -> Notices:
         marker=functools.partial(stop_check.last_operator_marker, adapters=adapters),
         page_url=functools.partial(session_obligations.recorded_parking_url, obligations=adapters),
         view=view,
-        ready=ready,
         answered=answered,
         timings=lambda hook, clock, fields: hook_timings.write(
             hook,
@@ -194,7 +189,7 @@ def answered_pending(session: str, transcript: str, notices: Notices) -> message
     items = [item for listed in (data.get(declaration_fields.REPOS) or {}).values() for item in listed]
     items += list(data.get(declaration_fields.STANDING) or [])
     waiting = [item for item in items if not item.get(declaration_fields.DONE) and item.get(declaration_fields.PENDING)]
-    if not waiting or not notices.ready(transcript):
+    if not waiting:
         return None
     answered = set(notices.answered(transcript))
     stale = [

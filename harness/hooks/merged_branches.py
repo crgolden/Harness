@@ -2,10 +2,9 @@ import json
 import os
 import re
 from collections.abc import Callable, Iterable
-from typing import Any, Protocol
+from typing import Any
 
-from harness.hooks import transcript_index
-from harness.ports import ErrorRecorder, GitCalls, LatchFiles, OpenedFiles
+from harness.ports import ErrorRecorder, GitCalls, LatchFiles
 from harness.shared import (
     atomic_write,
     claude_code_protocol,
@@ -16,13 +15,14 @@ from harness.shared import (
     run_output,
     text_lines,
 )
+from harness.shared.adapter_set import Adapters
 from harness.shared.safe_names import safe_name
+from harness.transcripts import folding, store
 
 BRANCHES_JSON = ".branches.json"
 
 CHERRY = "cherry"
 REFLOG = "reflog"
-OFFSET = "offset"
 MADE = "made"
 BRANCHES_KIND = "branches made"
 
@@ -32,6 +32,9 @@ WORKTREE_ADD = ["worktree", "add"]
 CHECKOUT = "checkout"
 SWITCH = "switch"
 LINE_NEEDLES = (b"worktree add", b"checkout -b", b"checkout -B", b"switch -c", b"switch -C")
+BRANCH_LINES = store.Query(
+    types=frozenset({claude_code_protocol.ASSISTANT}), tool_names=frozenset(SHELL_TOOLS)
+)
 RE_GIT_IN_REPO = re.compile(
     rf"""\b{git_args.GIT}(?:\.exe)?\s+{IN_REPO}\s+(?:"([^"]+)"|'([^']+)'|(\S+))\s+([^\r\n;&|]*)""", re.IGNORECASE
 )
@@ -49,8 +52,6 @@ NEW_BRANCH_WORD = 2
 FIRST_WORD = 0
 NEXT_WORD = 1
 FLAG_AND_VALUE = 2
-LF = b"\n"
-LF_LENGTH = len(LF)
 VERIFY_OPTION = "--verify"
 QUIET_OPTION = "--quiet"
 HASH_FORMAT = "--format=%H"
@@ -65,9 +66,7 @@ MERGED_BRANCH_REASON = messages.Message(
 
 type Branch = tuple[str, str, str | None]
 type Landing = Callable[[str], str]
-
-
-class BranchFiles(LatchFiles, OpenedFiles, Protocol): ...
+type BranchFold = Callable[[str], dict[str, Any] | None]
 
 
 def arguments(text: str) -> list[str]:
@@ -120,34 +119,41 @@ def latched_branches(state: dict[str, Any] | None) -> list[Branch]:
     return [tuple(made) for made in (state or {}).get(MADE, [])]
 
 
+def no_branches() -> dict[str, Any]:
+    return {MADE: []}
+
+
+def branch_step(state: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
+    found = new_branches(commands_making_branches(record), state[MADE])
+    return {MADE: [*state[MADE], *found]} if found else state
+
+
+def process_branches(adapters: Adapters) -> BranchFold:
+    def fold(transcript_path: str) -> dict[str, Any] | None:
+        return folding.fold(
+            transcript_path, BRANCHES_KIND, BRANCH_LINES, LINE_NEEDLES, no_branches, branch_step, transcripts=adapters
+        )
+
+    return fold
+
+
 def branches_made(
-    transcript_path: str | None, state_root: str, session_id: str | None, files: BranchFiles, *, record: ErrorRecorder
+    transcript_path: str | None,
+    state_root: str,
+    session_id: str | None,
+    files: LatchFiles,
+    *,
+    record: ErrorRecorder,
+    fold: BranchFold,
 ) -> list[Branch]:
     path = latch_path(state_root, session_id)
     state = read_latch(path, files)
-    if transcript_path is None:
+    folded = fold(transcript_path) if transcript_path is not None else None
+    if folded is None:
         return latched_branches(state)
-    stop: int | None = None
-    start = text_lines.FILE_START
-    try:
-        size = files.size(transcript_path)
-        if state is None or state[OFFSET] > size:
-            state = {OFFSET: text_lines.FILE_START, MADE: []}
-        start = state[OFFSET]
-        stop = transcript_index.claim(start, size)
-        reach = size if stop is None else min(size, stop)
-        data = transcript_index.byte_range(transcript_path, start, reach, files)
-    except OSError:
-        transcript_index.settle_claim(stop, start)
-        return latched_branches(state)
-    end = data.rfind(LF) + LF_LENGTH
-    transcript_index.settle_claim(stop, state[OFFSET] + len(data))
-    if end:
-        state = {OFFSET: state[OFFSET] + end, MADE: folded_branches(data[:end], state[MADE])}
-        write_latch(path, state, files, record)
-    if reach < size:
-        transcript_index.mark_behind(BRANCHES_KIND)
-    return latched_branches(state)
+    if folded != state:
+        write_latch(path, folded, files, record)
+    return latched_branches(folded)
 
 
 def read_latch(path: str, files: LatchFiles) -> dict[str, Any] | None:
@@ -155,23 +161,8 @@ def read_latch(path: str, files: LatchFiles) -> dict[str, Any] | None:
         state = json.loads(files.read_text(path))
     except OSError, ValueError:
         return None
-    valid = isinstance(state, dict) and isinstance(state.get(OFFSET), int) and isinstance(state.get(MADE), list)
+    valid = isinstance(state, dict) and isinstance(state.get(MADE), list)
     return state if valid else None
-
-
-def folded_branches(data: bytes, made: Iterable[list[str | None]]) -> list[list[str | None]]:
-    made = list(made)
-    for raw in data.split(LF):
-        if raw.startswith(claude_code_protocol.BOOKKEEPING_LINE_STARTS) or not any(
-            needle in raw for needle in LINE_NEEDLES
-        ):
-            continue
-        try:
-            record = json.loads(raw.decode(text_lines.UTF8, errors=text_lines.REPLACE))
-        except ValueError:
-            continue
-        made += new_branches(commands_making_branches(record), made)
-    return made
 
 
 def new_branches(found: Iterable[Branch], made: list[list[str | None]]) -> list[list[str | None]]:
@@ -270,15 +261,17 @@ def problems(
     transcript_path: str | None,
     state_root: str,
     session_id: str | None,
-    files: BranchFiles,
+    files: LatchFiles,
     runner: GitCalls,
     landing: Landing,
     finishing: bool = True,
     *,
     record: ErrorRecorder,
+    fold: BranchFold,
 ) -> list[str]:
     found = []
-    for repo, branch, worktree in branches_made(transcript_path, state_root, session_id, files, record=record):
+    made = branches_made(transcript_path, state_root, session_id, files, record=record, fold=fold)
+    for repo, branch, worktree in made:
         if not finishing and own_session_worktree(branch, worktree, session_id):
             continue
         owed = merged_and_present(repo, branch, worktree, files, runner, landing)

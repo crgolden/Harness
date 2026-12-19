@@ -413,9 +413,9 @@ def test_must_eject_a_forged_gate_record() -> None:
     )
 
 
-def test_must_eject_a_write_to_the_transcript_index() -> None:
+def test_must_eject_a_write_to_the_transcript_store() -> None:
     place = Place()
-    assert place.changed(os.path.join(claude_temp.transcript_index_under(place.account), word()))
+    assert place.changed(os.path.join(claude_temp.transcript_store_under(place.account), word()))
 
 
 def test_control_a_sibling_of_the_stop_hook_state_is_no_gate_change() -> None:
@@ -428,9 +428,9 @@ def test_control_a_file_beside_the_gate_records_is_no_gate_change() -> None:
     assert place.changed(os.path.join(claude_temp.gate_slot_root_in(place.environ, place.files), word())) is None
 
 
-def test_control_a_sibling_of_the_transcript_index_is_no_gate_change() -> None:
+def test_control_a_sibling_of_the_transcript_store_is_no_gate_change() -> None:
     place = Place()
-    assert place.changed(os.path.join(claude_temp.transcript_index_under(place.account) + word(), word())) is None
+    assert place.changed(os.path.join(claude_temp.transcript_store_under(place.account) + word(), word())) is None
 
 
 def test_must_eject_a_quarantine_write_through_a_junction_to_it() -> None:
@@ -453,7 +453,7 @@ def test_must_keep_the_hooks_state_under_the_account_root() -> None:
     roots = (
         claude_temp.stop_gate_state_under(place.account),
         claude_temp.quarantine_under(place.account),
-        claude_temp.transcript_index_under(place.account),
+        claude_temp.transcript_store_under(place.account),
     )
     assert [gate.under(root, place.account, files=place.files) for root in roots] == [True] * len(roots)
 

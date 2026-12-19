@@ -36,7 +36,7 @@ class ScanCadence(FakeCadence):
         self.gates: set[str] = set()
         self.ended: list[dict[str, Any]] = []
         self.moments: list[float] = []
-        self.scans: list[tuple[bool, str]] = []
+        self.scans: list[bool] = []
         self.work_product: Any = None
         self.unreadable = False
         self.recorded: dict[str, list[str]] = {}
@@ -47,10 +47,8 @@ class ScanCadence(FakeCadence):
     def classify(self, command: str | None) -> bool:
         return command in self.gates
 
-    def collect(
-        self, paths: list[str], launches: Any, *, unfinished_only: bool, cache_root: str
-    ) -> tuple[list[dict[str, Any]], None]:
-        self.scans.append((unfinished_only, cache_root))
+    def collect(self, paths: list[str], launches: Any, *, unfinished_only: bool) -> tuple[list[dict[str, Any]], None]:
+        self.scans.append(unfinished_only)
         return [task for task in self.tasks if launches(task[claude_code_protocol.COMMAND])], None
 
     def is_live(self, task: dict[str, Any], now: float) -> bool:
@@ -90,7 +88,6 @@ class Bench:
         self.readings: dict[tuple[Any, ...], bool] = {}
         self.session = generated.session_id()
         self.transcript = folder(word(), self.session + os.extsep + word())
-        self.root = folder(word())
         self.workspace = folder(word())
 
     @property
@@ -107,18 +104,16 @@ class Bench:
         self.cadence.work_product = ({repo: [(word(), False, None)]}, {})
 
     def running(self) -> bool:
-        return gate.own_gate_running(self.cadence, self.transcript, self.root, reads=self.reads)
+        return gate.own_gate_running(self.cadence, self.transcript, reads=self.reads)
 
     def working(self) -> bool:
-        return gate.own_work_reading(self.cadence, self.transcript, self.root, reads=self.reads)
+        return gate.own_work_reading(self.cadence, self.transcript, reads=self.reads)
 
     def remembered(self) -> bool:
-        return gate.own_work_running(self.cadence, self.transcript, self.root, reads=self.reads)
+        return gate.own_work_running(self.cadence, self.transcript, reads=self.reads)
 
     def covers(self) -> bool:
-        return gate.own_gate_covers_open_items(
-            self.cadence, self.transcript, self.workspace, self.root, reads=self.reads
-        )
+        return gate.own_gate_covers_open_items(self.cadence, self.transcript, self.workspace, reads=self.reads)
 
     def matrix_open(self) -> bool:
         return gate.own_matrix_open([self.transcript], reads=self.reads)
@@ -209,10 +204,10 @@ def test_must_judge_a_launch_live_at_the_clock_it_is_handed() -> None:
     assert bench.cadence.moments == [bench.clock.answer]
 
 
-def test_must_scan_only_unfinished_launches_through_the_cache_under_the_root() -> None:
+def test_must_scan_only_unfinished_launches() -> None:
     bench = Bench()
     bench.running()
-    assert bench.cadence.scans == [(True, os.path.join(bench.root, claude_temp.GATE_CADENCE_CACHE))]
+    assert bench.cadence.scans == [True]
 
 
 def test_must_count_any_live_background_task_as_its_own_work() -> None:

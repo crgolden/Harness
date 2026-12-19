@@ -6,6 +6,7 @@ import io
 import itertools
 import os
 import re
+import sqlite3
 import stat
 import types
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -578,10 +579,100 @@ def narrowed[T](value: object, kind: type[T]) -> T:
     return value
 
 
+MEMORY_DATABASE = ":memory:"
+BEGIN_WRITE = "BEGIN IMMEDIATE"
+COMMIT_WRITE = "COMMIT"
+ROLLBACK_WRITE = "ROLLBACK"
+
+
+class FakeStores:
+    def __init__(self) -> None:
+        self.held: dict[str, bytes] = {}
+        self.locks: list[str] = []
+        self.writes: list[str] = []
+        self.reads: list[str] = []
+        self.removed: list[str] = []
+        self.remove_refusals: list[OSError] = []
+        self.failures: dict[tuple[str, str], list[OSError]] = {}
+        self.busy: set[str] = set()
+        self.changes: dict[str, float] = {}
+        self.changes_under_lock: dict[str, float] = {}
+        self.holding: set[str] = set()
+        self.lock_files: set[str] = set()
+        self.lock_removals: list[str] = []
+
+    def fail(self, store: str, statement_start: str, *errors: OSError) -> None:
+        self.failures[(store, statement_start)] = list(errors)
+
+    def raise_planted(self, store: str, statement: str) -> None:
+        for (failing, start), errors in self.failures.items():
+            if failing == store and statement.startswith(start) and errors:
+                raise errors.pop(0)
+
+    @contextlib.contextmanager
+    def connection(self, store: str, keep: bool) -> Iterator[sqlite3.Connection]:
+        with contextlib.closing(sqlite3.connect(MEMORY_DATABASE, isolation_level=None)) as connection:
+            if store in self.held:
+                connection.deserialize(self.held[store])
+            yield connection
+            if keep:
+                self.held[store] = connection.serialize()
+
+    @contextlib.contextmanager
+    def locked(self, store: str) -> Iterator[None]:
+        self.locks.append(store)
+        yield
+
+    def read(self, store: str, statement: str, values: Sequence[object]) -> list[tuple[object, ...]]:
+        self.raise_planted(store, statement)
+        self.reads.append(statement)
+        with self.connection(store, keep=False) as connection:
+            return connection.execute(statement, values).fetchall()
+
+    def write(self, store: str, statements: Sequence[tuple[str, Sequence[object]]]) -> None:
+        for statement, _ in statements:
+            self.raise_planted(store, statement)
+        self.writes.append(store)
+        with self.connection(store, keep=True) as connection:
+            connection.execute(BEGIN_WRITE)
+            try:
+                for statement, values in statements:
+                    connection.execute(statement, values)
+            except BaseException:
+                connection.execute(ROLLBACK_WRITE)
+                raise
+            connection.execute(COMMIT_WRITE)
+
+    def remove(self, store: str) -> None:
+        if self.remove_refusals:
+            raise self.remove_refusals.pop(0)
+        self.removed.append(store)
+        self.held.pop(store, None)
+
+    @contextlib.contextmanager
+    def try_locked(self, store: str) -> Iterator[bool]:
+        self.lock_files.add(store)
+        self.holding.add(store)
+        try:
+            yield store not in self.busy
+        finally:
+            self.holding.discard(store)
+
+    def newest_change(self, store: str) -> float | None:
+        if store in self.holding and store in self.changes_under_lock:
+            return self.changes_under_lock[store]
+        return self.changes.get(store)
+
+    def remove_lock(self, store: str) -> None:
+        self.lock_removals.append(store)
+        self.lock_files.discard(store)
+
+
 def fake_adapters(
     files: FakeFiles | None = None,
     errors: list[BaseException] | None = None,
     environ: Mapping[str, str] | None = None,
+    stores: FakeStores | None = None,
 ) -> Adapters:
     processes = FakeProcesses(lambda arguments: (None, None))
     recorded: list[BaseException] = [] if errors is None else errors
@@ -596,6 +687,7 @@ def fake_adapters(
         environ=generated_environ(held) if environ is None else environ,
         resolve=unresolvable,
         pid=generated.count(),
+        stores=FakeStores() if stores is None else stores,
     )
 
 

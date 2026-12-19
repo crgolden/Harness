@@ -5,7 +5,6 @@ from datetime import UTC, datetime
 from typing import Any
 
 from harness.hooks import (
-    artifact_call_log,
     declaration_fields,
     hook_timings,
     landing_words,
@@ -238,8 +237,6 @@ class Bench:
         self.made: set[str] = set()
         self.environ: dict[str, str] = {}
         self.holds = False
-        self.logged: list[Record] = []
-        self.complete = False
         self.folded: list[tuple[str, tuple[bytes, ...]]] = []
         self.fold_steps: list[tuple[str, Callable[[], Any], gate.Step]] = []
         self.errors: list[BaseException] = []
@@ -262,8 +259,6 @@ class Bench:
             holds_writes=lambda path: self.holds and path == self.transcript,
             fold=self.fold,
             line_fold=self.line_fold,
-            log_complete=lambda session: self.complete and session == self.session,
-            logged_calls=lambda session: self.logged if session == self.session else [],
             session_of=lambda path: self.session if path == self.transcript else None,
             record=self.errors.append,
             timings=self.timings,
@@ -344,16 +339,6 @@ class Bench:
         for offset, raw in self.lines(needles) if path == self.transcript else []:
             state = step(state, raw.encode(), offset)
         return state
-
-    def log(self, name: str, tool_input: Record, body: str, is_error: bool = False) -> None:
-        self.logged.append(
-            {
-                protocol.TOOL_NAME_FIELD: name,
-                protocol.TOOL_INPUT_FIELD: tool_input,
-                artifact_call_log.RESPONSE: body,
-                artifact_call_log.IS_ERROR: is_error,
-            }
-        )
 
     def published(self, url: str) -> list[Record]:
         path = os.path.join(self.files.temp, parking_lot_fields.PAGE_FILE)
