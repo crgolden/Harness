@@ -103,6 +103,12 @@ def test_must_refuse_a_peer_named_by_anything_but_its_session_id() -> None:
     assert world.judge() == (closure.INVALID, closure.WAIT_NEEDS_PEER)
 
 
+def test_must_measure_the_wait_of_an_item_that_names_no_files() -> None:
+    world = PeerWorld()
+    del world.entry[declaration_fields.NAMED]
+    assert picks.first(world.judge()) == closure.WAITING
+
+
 def test_must_refuse_an_item_naming_none_of_the_files_it_waits_on() -> None:
     world = PeerWorld()
     world.entry[declaration_fields.NAMED] = generated.text()

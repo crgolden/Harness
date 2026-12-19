@@ -2,6 +2,7 @@ import types
 
 from harness.hooks import landing_claims, stop_tokens
 from harness.hooks import stop_check as gate
+from harness.testing import generated
 from tests import picks
 from tests.fakes import narrowed
 from tests.hooks import items_bench
@@ -12,6 +13,16 @@ from tests.words import SPACE, folder, word
 
 def pending(held: list[str]) -> str:
     return gate.said(gate.PENDING_WAIT_ACTION, ids=gate.LIST_JOIN.join(held))
+
+
+def test_must_log_an_untagged_refusal_under_the_unearned_tag() -> None:
+    count = generated.number()
+    assert gate.logged_block_signal(None, count) == gate.block_signal(gate.UNEARNED_LOG_TAG, count)
+
+
+def test_control_a_tagged_refusal_logs_under_its_own_tag() -> None:
+    tag, count = word() + gate.TAG_END, generated.number()
+    assert gate.logged_block_signal(tag, count) == gate.block_signal(tag, count)
 
 
 def test_must_name_a_refused_wait_claim_and_no_pending_remedy() -> None:
@@ -86,6 +97,7 @@ class Refusing:
             worktrees=folder(word()),
             decision=decision,
             adapters=None,
+            ask_open=True,
         )
 
 

@@ -308,6 +308,30 @@ def test_must_arm_on_an_ask_typed_with_a_rejection() -> None:
     assert bench.answers(generated.text())
 
 
+def ridden(said: str) -> dict[str, Any]:
+    result = {protocol.TYPE: protocol.TOOL_RESULT, protocol.TOOL_USE_ID: generated.lowercase_token()}
+    return {
+        protocol.TYPE: protocol.USER,
+        protocol.MESSAGE: {protocol.ROLE: protocol.USER, protocol.CONTENT: [result, text(said)]},
+    }
+
+
+def test_must_arm_on_an_ask_riding_a_tool_result() -> None:
+    bench = Bench()
+    bench.write(typed(directive()))
+    bench.stop()
+    bench.write(ridden(question()))
+    assert bench.answers(generated.text())
+
+
+def test_control_a_tagged_rider_asking_something_arms_nothing() -> None:
+    bench = Bench()
+    bench.write(typed(directive()))
+    bench.stop()
+    bench.write(ridden(operator_words.RIDER_TAG_OPENING + question()))
+    assert not bench.answers(generated.text())
+
+
 def test_must_arm_again_on_an_ask_newer_than_the_stop_marker() -> None:
     bench = Bench()
     bench.write(typed(directive()))
@@ -321,6 +345,23 @@ def test_must_mark_the_transcripts_size_at_a_stop() -> None:
     bench.write(typed(question()))
     bench.stop()
     assert owed_module.stopped_at(ROOT, bench.session, bench.files) == bench.files.size(bench.transcript)
+
+
+def test_must_keep_the_previous_stop_s_size_when_it_marks_a_stop() -> None:
+    bench = Bench()
+    bench.write(typed(question()))
+    bench.stop()
+    first = bench.files.size(bench.transcript)
+    bench.write(typed(question()))
+    bench.stop()
+    assert owed_module.stopped_before(ROOT, bench.session, bench.files) == first
+
+
+def test_control_the_first_stop_has_no_previous_stop() -> None:
+    bench = Bench()
+    bench.write(typed(question()))
+    bench.stop()
+    assert owed_module.stopped_before(ROOT, bench.session, bench.files) == owed_module.NO_STOP
 
 
 def test_control_a_missing_stop_marker_reads_as_no_stop() -> None:

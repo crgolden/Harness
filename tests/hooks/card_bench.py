@@ -50,10 +50,14 @@ class Bench:
         self.errors: list[BaseException] = []
         self.asked: list[tuple[Any, ...]] = []
         self.dirty: list[str] = [generated.lowercase_token()]
+        self.stashed: set[tuple[str, str]] = set()
 
     def uncommitted(self, checkout: str) -> list[str]:
         self.asked.append((self.uncommitted.__name__, checkout))
         return list(self.dirty)
+
+    def set_aside(self, checkout: str, session: str) -> bool:
+        return (checkout, session) in self.stashed
 
     def cards(self) -> card_owed.Cards:
         return card_owed.Cards(
@@ -63,6 +67,7 @@ class Bench:
             items_in_flight=lambda session: self.in_flight,
             repos_with_open_items=lambda session: self.open_repos,
             uncommitted=self.uncommitted,
+            set_aside=self.set_aside,
             record_path=self.record_path,
             read_record=self.read_record,
             run_is_gone=lambda record: self.gone,

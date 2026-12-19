@@ -7,7 +7,7 @@ from typing import Any
 from harness.hooks import answer_owed, stop_tokens, workable_now
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import plain_words
+from harness.shared import claude_temp, plain_words
 from harness.testing import generated
 from tests import picks
 from tests.fakes import FakeFiles, bound, dropped, fake_adapters
@@ -83,6 +83,31 @@ def test_must_settle_a_repeated_list_under_its_own_signal() -> None:
     assert bench.final == [gate.WORKABLE_REPEAT_SIGNAL]
 
 
+def logged(bench: Out, signal: str) -> bool:
+    path = os.path.join(bench.root, claude_temp.DECISIONS_LOG)
+    lines = bench.files.read_text(path).splitlines() if bench.files.exists(path) else []
+    return any(line.endswith(signal) for line in lines)
+
+
+def test_must_log_a_repeated_list_s_ending_under_its_own_signal() -> None:
+    bench = Out([word()])
+    bench.judged(refused())
+    bench.judged(refused())
+    assert logged(bench, gate.WORKABLE_REPEAT_SIGNAL)
+
+
+def test_must_log_an_answer_checkpoint_under_its_own_signal() -> None:
+    bench = Out([word()])
+    bench.judged(refused(), answered=True)
+    assert logged(bench, gate.ANSWER_CHECKPOINT_SIGNAL)
+
+
+def test_control_a_refusal_with_its_listing_logs_no_settled_signal() -> None:
+    bench = Out([word()])
+    bench.judged(refused())
+    assert (logged(bench, gate.WORKABLE_REPEAT_SIGNAL), logged(bench, gate.ANSWER_CHECKPOINT_SIGNAL)) == (False, False)
+
+
 def test_control_a_working_call_between_two_stops_is_no_repeat() -> None:
     bench = Out([word()])
     bench.judged(refused())
@@ -108,6 +133,21 @@ def test_must_settle_an_answer_checkpoint_under_its_own_signal() -> None:
     bench = Out([word()])
     bench.judged(refused(), answered=True)
     assert bench.final == [gate.ANSWER_CHECKPOINT_SIGNAL]
+
+
+def test_must_continue_an_answer_after_a_refusal_listing_the_same_work_with_none_between() -> None:
+    item = word()
+    bench = Out([item])
+    bench.judged(refused())
+    out = bench.judged(refused(), answered=True)
+    assert (out.get(gate.CONTINUE, True), context(out).startswith(answer_owed.CHECKPOINT)) == (True, True)
+
+
+def test_control_a_refusal_after_an_answer_listing_the_same_work_with_none_between_ends_the_turn() -> None:
+    bench = Out([word()])
+    bench.judged(refused(), answered=True)
+    bench.judged(refused())
+    assert bench.final == [gate.WORKABLE_REPEAT_SIGNAL]
 
 
 def test_must_refuse_an_answer_with_nothing_workable_as_the_decision_refused_it() -> None:

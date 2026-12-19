@@ -80,8 +80,9 @@ line except the question:
   you can do now, and it refuses the stop. A gate that failed on exactly the current tree refuses it too, since its
   next step is a fix. That is the stop for finished work waiting on the operator, never
   DONE: and never a question. An open item that truly waits on a peer's unlanded work says so in the declaration:
-  `"waitsOn": {"peer": "<its session id>", "files": ["<repo-relative path>", ...]}`, with the item naming one of those
-  files. The gate measures it: the peer runs on this machine, it holds the work (its own declaration holds an item
+  `"waitsOn": {"peer": "<its session id>", "files": ["<repo-relative path>", ...]}`; the item names no files, and one
+  that names files must name a waited one. The gate measures it: the peer runs on this machine, its gate holds the
+  slot, it holds the work (its own declaration holds an item
   naming those files that is open or done and unlanded, or, since items name no files, its worktree holds a waited
   file changed or in a commit origin lacks), and a waited file changed within `HARNESS_PEER_WAIT_MAX_SECONDS`
   (a Harness setting in settings.json's env).
@@ -110,7 +111,8 @@ line except the question:
   and ends in AGREE, reviewed after the operator's newest message; a DISAGREE stands until the operator writes, so
   the claim is reviewed once per operator turn, and an open item waiting on nothing refuses the line outright.
   Before writing it, be sure no `NEEDED:`, `QUEUED:`, `WAITING:`, `REFUSING:` or `DONE:` is honest; a reviewer
-  that names one refuses the claim.
+  that names one refuses the claim. A tool hook's refusal (a PreToolUse denial) is never a `BUGGED:` claim: it names
+  a defect in that hook, which you fix, and the reviewer refuses a claim resting on one.
 - **A done flag is a claim; every stop that hands off also needs the work product closed in fact.** QUEUED:,
   WAITING:, DONE:, NEEDED:, a closing question and a quiet line on a wake all check it. Every repo holding a file you
   edited that is still uncommitted must have an item, or an ask must be declared; no item lists its files ahead. A

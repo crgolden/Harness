@@ -23,6 +23,11 @@ ANSWER_NEEDLES = (
         + json.dumps(protocol.QUESTION_PROMPTS)
     ).encode(),
 )
+RIDER_NEEDLES = (
+    json.dumps(protocol.TOOL_RESULT).encode(),
+    (json.dumps(protocol.TYPE) + protocol.RECORD_KEY_SEPARATOR + json.dumps(protocol.TEXT)).encode(),
+)
+RIDER_TAG_OPENING = "<"
 LAST_PROMPT_NEEDLES = (json.dumps(protocol.LAST_PROMPT_RECORD).encode(),)
 AUTO_CONTINUATION_NEEDLES = (json.dumps(protocol.AUTO_CONTINUATION).encode(),)
 REJECTION_PREFIX = "Error: The user doesn't want to proceed with this tool use."
@@ -232,6 +237,18 @@ def rejection_text(record: dict[str, Any]) -> str | None:
         return None
     text = plain_words.before(plain_words.after(result, protocol.REJECTION_SAID), REJECTION_NOTE).strip()
     return text or None
+
+
+def rider_text(record: dict[str, Any]) -> str | None:
+    if record.get(protocol.TYPE) != protocol.USER or origin_kind(record) not in (None, protocol.HUMAN):
+        return None
+    content = json_fields.mapping(record, protocol.MESSAGE).get(protocol.CONTENT)
+    blocks = [block for block in content if isinstance(block, dict)] if isinstance(content, list) else []
+    if not any(block.get(protocol.TYPE) == protocol.TOOL_RESULT for block in blocks):
+        return None
+    texts = [block.get(protocol.TEXT) for block in blocks if block.get(protocol.TYPE) == protocol.TEXT]
+    said = text_lines.LINE_END.join(text for text in texts if isinstance(text, str)).strip()
+    return said if said and not said.startswith(RIDER_TAG_OPENING) else None
 
 
 def answer_texts(record: dict[str, Any]) -> list[str]:

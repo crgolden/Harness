@@ -145,6 +145,25 @@ def test_must_owe_the_landed_fold_for_a_card_whose_checkout_holds_no_uncommitted
     assert bench.owed_now() == [card_owed.LANDED_LINE.format(key=bench.repo, repo=bench.repo)]
 
 
+def test_must_owe_the_restore_not_the_landed_fold_while_the_session_s_work_is_set_aside() -> None:
+    bench, completed = Bench(), generated.lowercase_token()
+    bench.record(gate_status.VERDICT_PASSED, completed)
+    bench.card(gate_status.VERDICT_PASSED, completed)
+    bench.dirty = []
+    bench.stashed = {(bench.checkout, bench.session)}
+    ref = parking_lot_commits.session_stash_ref(bench.session)
+    assert bench.owed_now() == [card_owed.SET_ASIDE_LINE.format(key=bench.repo, ref=ref, checkout=bench.checkout)]
+
+
+def test_control_another_session_s_set_aside_work_leaves_the_landed_fold_owed() -> None:
+    bench, completed = Bench(), generated.lowercase_token()
+    bench.record(gate_status.VERDICT_PASSED, completed)
+    bench.card(gate_status.VERDICT_PASSED, completed)
+    bench.dirty = []
+    bench.stashed = {(bench.checkout, generated.session_id())}
+    assert bench.owed_now() == [card_owed.LANDED_LINE.format(key=bench.repo, repo=bench.repo)]
+
+
 def test_must_ask_the_card_s_own_checkout_whether_it_holds_uncommitted_files() -> None:
     bench, completed = Bench(), generated.lowercase_token()
     bench.record(gate_status.VERDICT_PASSED, completed)

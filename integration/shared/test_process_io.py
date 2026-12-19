@@ -19,6 +19,9 @@ PRINT_FOLDER = """\
 import os
 print(os.getcwd())
 """
+WRITE_MARKER = """\
+open({name!r}, {mode!r}).close()
+"""
 
 
 @pytest.fixture
@@ -52,6 +55,22 @@ def test_must_run_in_the_folder_named(directory: str) -> None:
 def test_must_return_a_program_that_cannot_start_with_no_exit_code(directory: str) -> None:
     done = process_io.run([os.path.join(directory, generated.file_name(generated.extension()))])
     assert (done.returncode, bool(done.stderr)) == (None, True)
+
+
+def test_must_start_a_detached_process_in_the_folder_named(directory: str) -> None:
+    marker = generated.file_name(generated.extension())
+    script = WRITE_MARKER.format(name=marker, mode=file_io.WRITE_TEXT)
+    started = process_io.start_detached([sys.executable, python_args.INLINE_OPTION, script], cwd=directory)
+    assert started is not None
+    assert started.wait() == exit_codes.SUCCEEDED
+    assert file_io.is_file(os.path.join(directory, marker))
+
+
+def test_must_return_a_detached_program_that_cannot_start_with_no_process(directory: str) -> None:
+    assert (
+        process_io.start_detached([os.path.join(directory, generated.file_name(generated.extension()))], cwd=directory)
+        is None
+    )
 
 
 def test_must_read_a_running_process_as_opened_active_and_timed() -> None:

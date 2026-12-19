@@ -99,6 +99,12 @@ LANDED_LINE = messages.Message(
     "{key}: its checkout holds no uncommitted file, so the change this card shows has landed; run parking_lot.py "
     "committed {repo}, then send the landed copy it prints as a db_write update of commits/{key}",
 )
+SET_ASIDE_LINE = messages.Message(
+    "card_owed.SET_ASIDE_LINE",
+    "{key}: its checkout holds no uncommitted file only because your work is set aside under {ref}, so nothing "
+    'has landed; restore it with git -C "{checkout}" stash apply {ref} and resolve any conflict, then git -C '
+    '"{checkout}" update-ref -d {ref}',
+)
 LAUNCH_REFUSAL = messages.Message(
     "card_owed.LAUNCH_REFUSAL",
     "Blocked: the page must show this gate starting before it runs, since the operator reads only the page and its "
@@ -127,6 +133,7 @@ LINE_MESSAGES = {
         EDITING_LINE,
         UNPUBLISHED_LINE,
         LANDED_LINE,
+        SET_ASIDE_LINE,
     )
 }
 
@@ -145,6 +152,7 @@ class Cards:
     items_in_flight: Callable[[str], dict[str, list[str]]]
     repos_with_open_items: Callable[[str], set[str]]
     uncommitted: Callable[[str], list[str]]
+    set_aside: Callable[[str, str], bool]
     record_path: Callable[[str, str], str]
     read_record: Callable[[str, str], Record | None]
     run_is_gone: Callable[[Record], bool]
@@ -499,6 +507,9 @@ def card_line(
     finish = record_finish(repo, checkout, held.card + SEEN_SUFFIX, cards)
     refresh = messages.text(REFRESH, repo=repo, checkout=checkout, key=key)
     if not cards.uncommitted(checkout):
+        if cards.set_aside(checkout, session_id):
+            ref = parking_lot_commits.session_stash_ref(session_id)
+            return messages.text(SET_ASIDE_LINE, key=key, ref=ref, checkout=checkout)
         return messages.text(LANDED_LINE, key=key, repo=repo, checkout=checkout)
     if stale(entry, finish, session_id):
         return messages.text(STALE_LINE, key=key, refresh=refresh, checkout=checkout)
@@ -660,6 +671,7 @@ def process_cards(adapters: Adapters) -> Cards:
         items_in_flight=lambda session: parking_lot_commits.items_in_flight(session, commits=lot()),
         repos_with_open_items=lambda session: parking_lot_commits.repos_with_open_items(session, commits=lot()),
         uncommitted=lambda checkout: parking_lot_commits.landed_files(checkout, commits=lot()),
+        set_aside=lambda checkout, session: parking_lot_commits.set_aside(checkout, session, commits=lot()),
         record_path=lambda repo, checkout: gate_status.record_path(
             repo, gate_status.checkout_state_dir(checkout, statuses=adapters), statuses=adapters
         ),

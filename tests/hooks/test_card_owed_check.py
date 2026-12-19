@@ -249,6 +249,21 @@ def test_control_a_set_aside_command_with_more_after_it_discharges_nothing(set_a
     assert not card_owed_check.discharges(claude_code_protocol.POWERSHELL, command, folder(word()))
 
 
+def test_must_let_a_set_aside_patch_applied_three_way_through() -> None:
+    command = git(card_owed_check.APPLY_THREE_WAY, folder(word()))
+    assert card_owed_check.discharges(claude_code_protocol.POWERSHELL, command, folder(word()))
+
+
+def test_control_a_three_way_apply_naming_no_patch_discharges_nothing() -> None:
+    command = git(card_owed_check.APPLY_THREE_WAY)
+    assert not card_owed_check.discharges(claude_code_protocol.POWERSHELL, command, folder(word()))
+
+
+def test_control_a_patch_applied_without_three_way_discharges_nothing() -> None:
+    command = git(card_owed_check.APPLY, folder(word()))
+    assert not card_owed_check.discharges(claude_code_protocol.POWERSHELL, command, folder(word()))
+
+
 def test_must_let_a_session_ref_update_through() -> None:
     command = git(card_owed_check.UPDATE_REF, card_owed_check.SESSION_REFS + word(), generated.hex_token())
     assert card_owed_check.discharges(claude_code_protocol.POWERSHELL, command, folder(word()))
@@ -262,6 +277,16 @@ def test_must_let_a_session_ref_deletion_through() -> None:
 def test_must_let_a_set_aside_stash_applied_from_a_session_ref_through() -> None:
     command = git(card_owed_check.STASH_APPLY, card_owed_check.SESSION_REFS + word())
     assert card_owed_check.discharges(claude_code_protocol.POWERSHELL, command, folder(word()))
+
+
+def test_must_let_a_set_aside_stash_applied_with_its_index_from_a_session_ref_through() -> None:
+    command = git(card_owed_check.STASH_APPLY, card_owed_check.INDEX_OPTION, card_owed_check.SESSION_REFS + word())
+    assert card_owed_check.discharges(claude_code_protocol.POWERSHELL, command, folder(word()))
+
+
+def test_control_a_stash_applied_from_another_ref_discharges_nothing() -> None:
+    command = git(card_owed_check.STASH_APPLY, git_args.HEADS_PREFIX + word())
+    assert not card_owed_check.discharges(claude_code_protocol.POWERSHELL, command, folder(word()))
 
 
 def test_control_an_update_of_another_ref_discharges_nothing() -> None:

@@ -8,6 +8,11 @@ def write_out(text: str) -> None:
     sys.stdout.write(text)
 
 
+def write_out_now(text: str) -> None:
+    sys.stdout.write(text)
+    sys.stdout.flush()
+
+
 def write_error(text: str) -> None:
     sys.stderr.write(text)
 

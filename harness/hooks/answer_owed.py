@@ -53,6 +53,7 @@ MID_TURN = "mid_turn"
 SPOKEN = "spoken"
 CALLS = "calls"
 SIZE = "size"
+PREVIOUS = "previous"
 NO_STOP = -1
 SAID_WIDTH = 200
 QUOTED_WIDTH = 120
@@ -118,7 +119,7 @@ NEEDLES = (
     typed_needle(THINKING),
 )
 GROUPS = tuple((needle,) for needle in NEEDLES)
-RESTART_GROUPS = ((HUMAN_NEEDLE,), (REJECTION_NEEDLE,))
+RESTART_GROUPS = ((HUMAN_NEEDLE,), (REJECTION_NEEDLE,), operator_words.RIDER_NEEDLES)
 
 type State = dict[str, Any]
 type LineStep = Callable[[State, bytes, int], State]
@@ -205,7 +206,9 @@ def operator_asks(text: str | None, judge: Callable[[], WorkJudge]) -> bool:
 
 
 def operator_words_of(record: dict[str, Any]) -> str | None:
-    return operator_words.human_text(record) or operator_words.rejection_text(record)
+    return (
+        operator_words.human_text(record) or operator_words.rejection_text(record) or operator_words.rider_text(record)
+    )
 
 
 def initial() -> State:
@@ -308,19 +311,24 @@ def mark_stopped(state_root: str, safe_id: str, transcript_path: str | None, owe
     files = built(owed, process_owed).files
     try:
         size = files.size(transcript_path)
+        before = stopped_at(state_root, safe_id, files)
         files.make_dirs(state_root)
-        files.write_text(stopped_path(state_root, safe_id), json.dumps({SIZE: size}))
+        files.write_text(stopped_path(state_root, safe_id), json.dumps({SIZE: size, PREVIOUS: before}))
     except OSError:
         return
 
 
-def stopped_at(state_root: str, safe_id: str, files: MarkFiles) -> int:
+def stopped_at(state_root: str, safe_id: str, files: MarkFiles, field: str = SIZE) -> int:
     try:
         found = json.loads(files.read_text(stopped_path(state_root, safe_id)))
     except OSError, ValueError:
         return NO_STOP
-    size = found.get(SIZE) if isinstance(found, dict) else None
+    size = found.get(field) if isinstance(found, dict) else None
     return size if isinstance(size, int) else NO_STOP
+
+
+def stopped_before(state_root: str, safe_id: str, files: MarkFiles) -> int:
+    return stopped_at(state_root, safe_id, files, PREVIOUS)
 
 
 def carries_token(text: str | None) -> bool:

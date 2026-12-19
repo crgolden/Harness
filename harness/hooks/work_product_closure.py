@@ -1039,7 +1039,8 @@ def verify_peer_wait(
         or not files
     ):
         return INVALID, messages.text(WAIT_NEEDS_PEER)
-    if not names_file(entry.get(declaration_fields.NAMED), files):
+    named = entry.get(declaration_fields.NAMED)
+    if named and not names_file(named, files):
         return INVALID, messages.text(WAIT_NAMES_NO_FILE)
     if max_age is None:
         return INVALID, messages.text(NO_PEER_WAIT_MAX, setting=env_names.HARNESS_PEER_WAIT_MAX_SECONDS)

@@ -148,6 +148,19 @@ def test_must_answer_first_when_the_operator_only_asked() -> None:
     assert found == gate.said(gate.ASKED_ITEM_ACTION, item=item)
 
 
+def test_must_not_ask_for_an_answer_an_earlier_stop_already_gave() -> None:
+    bench, item = ItemsBench(), word()
+    bench.operator.answer = question(word())
+    found = gate.next_item_action(item, bench.transcript, items=bench.items, ask_open=False)
+    assert gate.opening(gate.ASKED_ITEM_ACTION) not in found
+
+
+def test_must_read_an_ask_as_open_until_a_stop_follows_it() -> None:
+    offset = generated.number()
+    earlier = offset - generated.positive_below(offset)
+    assert (gate.ask_open_since(offset, earlier), gate.ask_open_since(offset, offset)) == (True, False)
+
+
 def test_must_hand_the_answer_first_check_the_items_read_only_skills() -> None:
     bench, item, name = ItemsBench(), word(), word()
     bench.operator.answer = command(name)

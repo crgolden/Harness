@@ -55,6 +55,12 @@ def test_must_carry_the_idle_count_while_the_hook_holds_the_stop() -> None:
     assert picks.second(counts(stopping(marker, gate.NO_COUNT), state, active=True)) == idle + gate.ONE_REFUSAL
 
 
+def test_must_start_the_idle_count_again_once_the_operator_writes_while_the_hook_holds_the_stop() -> None:
+    held = {gate.BLOCKS: generated.number(), gate.STATE_IDLE: generated.number()}
+    state = {**carried(word(), generated.number()), **held}
+    assert picks.second(counts(stopping(word(), gate.NO_COUNT), state, active=True)) == gate.ONE_REFUSAL
+
+
 @pytest.mark.parametrize("wording_only_remedy", gate.WORDING_ONLY_REMEDIES)
 def test_control_a_stop_that_followed_a_wording_remedy_starts_the_idle_count_again(wording_only_remedy: str) -> None:
     marker = word()

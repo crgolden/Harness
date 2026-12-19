@@ -209,6 +209,24 @@ def test_control_a_card_with_no_readable_time_has_not_landed() -> None:
     assert commits.landed_since(checkout, generated.lowercase_token(), commits=bench.commits()) is False
 
 
+def test_must_find_the_session_s_work_set_aside_under_its_stash_ref() -> None:
+    bench, session = Bench(), generated.session_id()
+    checkout = bench.own_worktree()
+    _, common = bench.git_layout(checkout, moment(), commit_subject())
+    bench.files.write_text(os.path.join(common, commits.session_stash_ref(session)), generated.hex_token())
+    assert commits.set_aside(checkout, session, commits=bench.commits()) is True
+
+
+def test_control_another_session_s_stash_ref_sets_none_of_this_session_s_work_aside() -> None:
+    bench = Bench()
+    checkout = bench.own_worktree()
+    _, common = bench.git_layout(checkout, moment(), commit_subject())
+    bench.files.write_text(
+        os.path.join(common, commits.session_stash_ref(generated.session_id())), generated.hex_token()
+    )
+    assert commits.set_aside(checkout, generated.session_id(), commits=bench.commits()) is False
+
+
 def test_control_a_checkout_with_no_git_files_has_not_landed() -> None:
     bench = Bench()
     assert commits.landed_since(bench.own_worktree(), moment().isoformat(), commits=bench.commits()) is False

@@ -425,12 +425,38 @@ RE_PYTHON_SCRIPT_CALL = re.compile(
 )
 
 
-def script_call(command: str) -> re.Match[str] | None:
-    return RE_PWSH_SCRIPT_CALL.match(command) or RE_PYTHON_SCRIPT_CALL.match(command)
+PATH_QUOTE = '"'
+PROBE_CLIENT_FOLDER = "entries"
+PROBE_CLIENT_FILE = "probe_cli.py"
+PROBE_CLIENT = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), PROBE_CLIENT_FOLDER, PROBE_CLIENT_FILE
+)
+CLIENT_GROUP = "client"
+RE_PROBE_CLIENT_CALL = re.compile(
+    r"^\s*"
+    + re.escape(PYTHON)
+    + r"(?:\s+-[A-Za-z]\S*)*\s+(?P<"
+    + CLIENT_GROUP
+    + r">\"[^\"]+\"|[^\s\"]+)\s+(?P<path>\"[^\"]+\"|[^\s\"]+)",
+    re.IGNORECASE,
+)
+
+
+def is_probe_client(path: str, client: str = PROBE_CLIENT) -> bool:
+    return os.path.normcase(os.path.abspath(path.strip(PATH_QUOTE))) == os.path.normcase(os.path.abspath(client))
+
+
+def script_call(command: str, client: str = PROBE_CLIENT) -> re.Match[str] | None:
+    pwsh = RE_PWSH_SCRIPT_CALL.match(command)
+    if pwsh:
+        return pwsh
+    probe = RE_PROBE_CLIENT_CALL.match(command)
+    if probe and is_probe_client(probe.group(CLIENT_GROUP), client):
+        return probe
+    return RE_PYTHON_SCRIPT_CALL.match(command)
 
 
 PATH_GROUP = "path"
-PATH_QUOTE = '"'
 
 
 def script_path(match: re.Match[str]) -> str:

@@ -24,6 +24,10 @@ def launched(path: str, *arguments: str) -> str:
     return powershell_command(path, *arguments)
 
 
+def client_launched(client: str, path: str, *arguments: str) -> str:
+    return SPACE.join((gate.PYTHON, quoted(client), quoted(path), *arguments))
+
+
 def option(name: str) -> str:
     return gate.PARAMETER_DASH + name
 
@@ -196,6 +200,58 @@ def test_control_only_given_to_a_script_outside_the_workspace_is_no_probe() -> N
     bench = Bench()
     command = launched(folder(word(), workspace_names.GATE_PS1), gate.ONLY_OPTION, single_quoted(word()))
     assert gate.only_probe_test(command, bench.workspace, cadence=bench.cadence) is None
+
+
+def client() -> str:
+    return gate.PROBE_CLIENT
+
+
+def test_must_read_the_probe_client_s_only_as_the_probed_test_of_the_gate_it_names() -> None:
+    bench = Bench()
+    path, _ = gate_declaring(bench, word())
+    test = word() + gate.TEST_SEPARATOR + word()
+    command = client_launched(client(), path, gate.ONLY_OPTION, single_quoted(test))
+    assert gate.only_probe_test(command, bench.workspace, cadence=bench.cadence) == test
+
+
+def test_must_read_the_probe_client_named_with_forward_slashes_in_another_case_as_the_probe_of_its_gate() -> None:
+    bench = Bench()
+    path, _ = gate_declaring(bench, word())
+    test = word() + gate.TEST_SEPARATOR + word()
+    spelled = client().replace(os.sep, os.altsep or os.sep).upper()
+    command = client_launched(spelled, path, gate.ONLY_OPTION, single_quoted(test))
+    assert gate.only_probe_test(command, bench.workspace, cadence=bench.cadence) == test
+
+
+def test_control_a_script_of_the_client_s_name_elsewhere_is_judged_as_itself_never_as_a_probe() -> None:
+    bench = Bench()
+    path, _ = gate_declaring(bench, word())
+    elsewhere = folder(word(), gate.PROBE_CLIENT_FILE)
+    command = client_launched(elsewhere, path, gate.ONLY_OPTION, single_quoted(word() + gate.TEST_SEPARATOR + word()))
+    assert gate.only_probe_test(command, bench.workspace, cadence=bench.cadence) is None
+    assert gate.called_script(command) == elsewhere
+
+
+def test_control_a_python_script_of_another_name_is_no_probe_of_the_gate_it_names() -> None:
+    bench = Bench()
+    path, _ = gate_declaring(bench, word())
+    other = folder(word(), generated.file_name(workspace_names.PYTHON_SUFFIX))
+    command = client_launched(other, path, gate.ONLY_OPTION, single_quoted(word() + gate.TEST_SEPARATOR + word()))
+    assert gate.only_probe_test(command, bench.workspace, cadence=bench.cadence) is None
+
+
+def test_must_let_the_probe_client_run_a_probe_of_an_edited_test() -> None:
+    probe = Probe(Bench())
+    probe.command = client_launched(client(), probe.gate_path, gate.ONLY_OPTION, single_quoted(probe.test))
+    probe.edited()
+    assert probe.judged() == (gate.DEFER, None)
+
+
+def test_must_refuse_the_probe_client_s_probe_of_a_file_this_session_never_edited() -> None:
+    probe = Probe(Bench())
+    probe.command = client_launched(client(), probe.gate_path, gate.ONLY_OPTION, single_quoted(probe.test))
+    never = gate.NEVER_EDITED.format(relative=os.path.basename(probe.file))
+    assert probe.judged() == (gate.DENY, gate.GATE_PROTOCOL_HEAD + gate.ONLY_PROBE_REASON.format(problem=never))
 
 
 def test_must_let_a_probe_of_an_edited_test_on_a_free_machine_run() -> None:

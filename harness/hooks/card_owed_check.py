@@ -66,10 +66,13 @@ RESTORE = "restore"
 CHECKOUT = "checkout"
 HEAD_REVISION = "HEAD"
 PATHS_SEPARATOR = "--"
-SET_ASIDE_WHOLE = ("add -A", "stash create", "reset --hard", "reset --hard " + HEAD_REVISION)
+SET_ASIDE_WHOLE = ("add -A", "stash create")
+APPLY = "apply"
+APPLY_THREE_WAY = APPLY + " --3way"
 UPDATE_REF = "update-ref"
 DELETE_OPTION = "-d"
-STASH_APPLY = "stash apply --index"
+STASH_APPLY = "stash apply"
+INDEX_OPTION = "--index"
 SESSION_REFS = "refs/sessions/"
 SPACED_GROUP = r"\s+(?:"
 
@@ -109,8 +112,13 @@ RE_SET_ASIDE = re.compile(
     + r"\s+)?"
     + re.escape(SESSION_REFS)
     + r"|"
+    + spaced(APPLY_THREE_WAY)
+    + r"\s+\S"
+    + r"|"
     + spaced(STASH_APPLY)
-    + r"\s+"
+    + r"(?:\s+"
+    + re.escape(INDEX_OPTION)
+    + r")?\s+"
     + re.escape(SESSION_REFS)
     + r")"
 )

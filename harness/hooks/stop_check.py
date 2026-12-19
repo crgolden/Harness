@@ -522,6 +522,10 @@ def block_signal(tag: str | None, count: int) -> str:
     return prefixed(BLOCK_SIGNAL_PREFIX, tag) + str(count)
 
 
+def logged_block_signal(tag: str | None, count: int) -> str:
+    return block_signal(tag or UNEARNED_LOG_TAG, count)
+
+
 COMMIT_ASK_TAG = "commit-ask:"
 DONE_OPEN_TAG = "done-open:"
 DONE_UNACCEPTED_TAG = "done-unaccepted:"
@@ -572,6 +576,7 @@ MANY_RELAYED = "they are"
 REGISTRY_ADDRESS = "its registry address"
 EJECT_PREFIX = "eject:"
 NO_STOP_TAG = "nothing earns a stop"
+UNEARNED_LOG_TAG = "unearned:"
 QUEUED_TOKEN = stop_tokens.QUEUED + stop_tokens.TOKEN_COLON
 WAITING_TOKEN = stop_tokens.WAITING + stop_tokens.TOKEN_COLON
 IDLE_TOKEN = stop_tokens.IDLE + stop_tokens.TOKEN_COLON
@@ -4611,9 +4616,11 @@ PENDING_WAIT_ACTION = messages.Message(
 )
 
 
-def next_item_action(item: str, transcript_path: str, expired: str | None = None, *, items: Items | Adapters) -> str:
+def next_item_action(
+    item: str, transcript_path: str, expired: str | None = None, *, items: Items | Adapters, ask_open: bool = True
+) -> str:
     reads = built(items, process_items)
-    if operator_asked_no_work(
+    if ask_open and operator_asked_no_work(
         reads.last_operator_text(transcript_path), asks=Asks(reads.cadence_module, reads.read_only_skills)
     ):
         return said(ASKED_ITEM_ACTION, item=item)
@@ -7388,6 +7395,7 @@ def decision_inputs(
         session_id=session_id,
         safe_id=safe_session_id(session_id, transcript_path),
     )
+    inputs[ASK_OPEN] = operator_ask_open(transcript_path, state_root, inputs[SAFE_ID], adapters=adapters)
     return inputs
 
 
@@ -8058,7 +8066,9 @@ def refused_counts(
     remedied = stop_hook_active and (
         followed_wording_remedy(state.get(STATE_TAG)) or added_missing_token(state, v.stop_made)
     )
-    idle = idle_before + ONE_REFUSAL if stop_hook_active and v.since_block == NO_COUNT and not remedied else ONE_REFUSAL
+    same_operator = state.get(STREAKMARKER) == v.operator_marker
+    counted = stop_hook_active and v.since_block == NO_COUNT and not remedied and same_operator
+    idle = idle_before + ONE_REFUSAL if counted else ONE_REFUSAL
     streak = refusal_streak(state, v.operator_marker) + (ONE_REFUSAL if v.work_since == NO_COUNT else NO_COUNT)
     return blocks, idle, streak, idle_run(state, v.operator_marker, v.since_block)
 
@@ -8094,7 +8104,7 @@ def refused_verdict(
         write_facts(v.state_root, v.safe_id, ending.signal, v.facts, v.transcript_path, refused=refused)
         return ending.signal, ending.reason
     signal = block_signal(tag, blocks + ONE_COUNTED)
-    logged(signal)
+    logged(logged_block_signal(tag, blocks + ONE_COUNTED))
     write_facts(v.state_root, v.safe_id, signal, v.facts, v.transcript_path, refused=refused)
     return signal, reason
 
@@ -8242,7 +8252,9 @@ def generic_refusal(v: types.SimpleNamespace) -> tuple[str, str | None]:
     text = v.facts[ASSISTANT_TEXT]
     items = v.decision.items or v.adapters
     next_item, expired, held = workable_item_or_holds(v.transcript_path, items=items, temp_root=v.temp_root)
-    action = next_item_action(next_item, v.transcript_path, expired, items=items) if next_item else None
+    action = (
+        next_item_action(next_item, v.transcript_path, expired, items=items, ask_open=v.ask_open) if next_item else None
+    )
     rejected = unaccepted_wait_claim(
         text,
         v.facts[MESSAGED],
@@ -8265,6 +8277,26 @@ def generic_refusal(v: types.SimpleNamespace) -> tuple[str, str | None]:
             readings=v.decision.readings or v.adapters,
         )
     return generic_reason(text, action, rejected, held)
+
+
+ASK_OPEN = "ask_open"
+SAFE_ID = "safe_id"
+
+
+def operator_ask_open(transcript_path: str | None, state_root: str, safe_id: str, *, adapters: Adapters) -> bool:
+    try:
+        found = last_operator_record(transcript_path, adapters=adapters)
+        if found is None:
+            return True
+        _, offset = found
+        return ask_open_since(offset, answer_owed.stopped_before(state_root, safe_id, adapters.files))
+    except Exception as hook_error:
+        adapters.record(hook_error)
+        return True
+
+
+def ask_open_since(operator_offset: int, previous_stop: int) -> bool:
+    return previous_stop < operator_offset
 
 
 def generic_reason(
@@ -8901,6 +8933,10 @@ def stop_envelope(
     )
 
 
+def log_settled(state_root: str, session_id: str, signal: str, refused: Refused) -> None:
+    write_decision(state_root, session_id, signal, files=refused.files, now=refused.clock(), record=refused.record)
+
+
 def stop_output(
     payload: dict[str, Any],
     path: str | None,
@@ -8918,15 +8954,21 @@ def stop_output(
     routine = routine_refusal(signal, reason)
     deferred = deferred_to_goal(signal, reason, functools.partial(out.goal_met, path))
     if checkpoint_owed(answered, routine, deferred):
-        checkpoint = answer_checkpoint(out.workable(path, session_id))
+        workable = out.workable(path, session_id)
+        checkpoint = answer_checkpoint(workable)
         if checkpoint:
+            workable_now.remember(
+                state_root, session_id, workable, out.work_count(path), out.operator_marker(path), files=out.files
+            )
             final[:] = [ANSWER_CHECKPOINT_SIGNAL]
+            log_settled(state_root, session_id, ANSWER_CHECKPOINT_SIGNAL, out.refused)
             return checkpoint
     ended, listing = refusal_listing(
         path, state_root, session_id, routine and not deferred, answered and routine, output=out
     )
     if ended is not None:
         final[:] = [WORKABLE_REPEAT_SIGNAL]
+        log_settled(state_root, session_id, WORKABLE_REPEAT_SIGNAL, out.refused)
         return ended
     if listing is not None and reason is not None:
         reason = text_lines.LINE_END.join((reason, listing))

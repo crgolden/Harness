@@ -87,3 +87,4 @@ files = ["harness", "tests", "integration"]
 explicit_package_bases = true
 mypy_path = "stubs"
 always_true = ["ON_WINDOWS"]
+cache_fine_grained = true

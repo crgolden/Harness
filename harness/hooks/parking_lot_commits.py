@@ -83,6 +83,7 @@ REFLOG_COMMIT = "commit"
 REFLOG_FIELD_SEPARATOR = "\t"
 REFLOG_TIME_FROM_END = 2
 SYMBOLIC_HOPS = 3
+SESSION_STASH_REF = "refs/sessions/{session}/stash"
 QUOTE_PATH_OFF = ("-c", "core.quotePath=false")
 UNTRACKED_ALL = "--untracked-files=all"
 STATUS_ARGUMENTS = (
@@ -725,6 +726,19 @@ def ref_sha(git_dir: str, common: str, ref: str, *, commits: Commits) -> str | N
             return text
         ref = text.removeprefix(git_args.SYMREF_PREFIX).strip()
     return None
+
+
+def session_stash_ref(session_id: str) -> str:
+    return SESSION_STASH_REF.format(session=session_id)
+
+
+def set_aside(checkout: str, session_id: str, *, commits: Commits | Adapters) -> bool:
+    c = built(commits, process_commits)
+    dirs = git_dirs(checkout, commits=c)
+    if dirs is None:
+        return False
+    git_dir, common_dir = dirs
+    return ref_sha(git_dir, common_dir, session_stash_ref(session_id), commits=c) is not None
 
 
 def head_committed_at(git_dir: str, *, commits: Commits) -> float | None:

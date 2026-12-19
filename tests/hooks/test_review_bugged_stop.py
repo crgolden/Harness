@@ -165,6 +165,11 @@ def test_must_hand_the_rules_card_to_the_reviewer() -> None:
     assert rules in launch.stdin()
 
 
+def test_must_tell_the_reviewer_a_claim_resting_on_a_tool_hook_refusal_is_a_disagreement() -> None:
+    launch, _, _, _ = reviewed(stop_bugged.BUGGED_AGREE)
+    assert bugged.TOOL_HOOK_REFUSAL in launch.stdin()
+
+
 def test_must_say_the_rules_file_is_missing_when_it_cannot_be_read() -> None:
     launch, _, _, _ = reviewed(stop_bugged.BUGGED_AGREE)
     assert bugged.NO_RULES in launch.stdin()

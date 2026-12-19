@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from harness.hooks import held_records
+from harness.hooks import held_records, operator_words
 from harness.hooks import stop_check as gate
 from harness.hooks.queued_commands import NOT_OPERATOR_INPUT
 from harness.shared import claude_code_protocol as protocol
@@ -235,6 +235,31 @@ def test_must_keep_the_transcript_count_when_it_shows_work() -> None:
 def test_must_ignore_a_saved_total_that_is_no_number() -> None:
     unmoved = (gate.NO_COUNT, gate.NO_COUNT)
     assert gate.work_since_saved_total(unmoved, word(), len(word())) == unmoved
+
+
+def ridden(text: str) -> Record:
+    result = {protocol.TYPE: protocol.TOOL_RESULT, protocol.TOOL_USE_ID: word()}
+    said = {protocol.TYPE: protocol.TEXT, protocol.TEXT: text}
+    return {
+        protocol.TYPE: protocol.USER,
+        protocol.UUID: word(),
+        protocol.MESSAGE: {protocol.ROLE: protocol.USER, protocol.CONTENT: [result, said]},
+    }
+
+
+def test_must_take_a_message_riding_a_tool_result_as_the_operator_s_newest() -> None:
+    rider = ridden(word())
+    state = operator(typed(word()), rider)
+    assert (state[held_records.RECORD], state[held_records.MARKER].startswith(held_records.RIDER_MARKER)) == (
+        rider,
+        True,
+    )
+
+
+def test_control_a_tagged_rider_is_no_operator_message() -> None:
+    first = typed(word())
+    state = operator(first, ridden(operator_words.RIDER_TAG_OPENING + word()))
+    assert (state[held_records.RECORD], state[held_records.MARKER]) == (first, None)
 
 
 def test_must_take_a_delivered_queued_message_as_the_operator_s_newest() -> None:

@@ -2,7 +2,7 @@ import json
 from collections.abc import Callable
 from typing import Any
 
-from harness.hooks import tool_work, transcript_fold
+from harness.hooks import operator_words, tool_work, transcript_fold
 from harness.hooks.parked_questions import is_human_record
 from harness.hooks.queued_commands import NOT_OPERATOR_INPUT
 from harness.shared import claude_code_protocol, json_fields
@@ -24,8 +24,9 @@ WORK_NEEDLES = (
     b'"api-request-shape"',
     b'"repl_main_thread"',
 )
-OPERATOR_NEEDLES = ((b'"human"',), (b'"queue-operation"',))
+OPERATOR_NEEDLES = ((b'"human"',), (b'"queue-operation"',), operator_words.RIDER_NEEDLES)
 QUEUED_MARKER = "queued:"
+RIDER_MARKER = "rider:"
 RECORD = "record"
 MARKER = "marker"
 CURRENT_IDS = "request_ids"
@@ -229,7 +230,12 @@ def operator_step(state: dict[str, Any], raw: bytes, offset: int) -> dict[str, A
         return state
     if record.get(claude_code_protocol.TYPE) == claude_code_protocol.QUEUE_OPERATION:
         return queue_step(state, record, offset)
-    return human_step(state, record, offset) if is_human_record(record) else state
+    if is_human_record(record):
+        return human_step(state, record, offset)
+    if operator_words.rider_text(record) is None:
+        return state
+    base = {RECORD: record, OFFSET: offset, ORDER: offset, MARKER: RIDER_MARKER + str(offset)}
+    return newest({**state, BASE: base})
 
 
 def operator_state(transcript_path: str | None, *, fold_lines: Callable[..., Any] | Adapters) -> dict[str, Any]:

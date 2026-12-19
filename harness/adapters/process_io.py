@@ -63,6 +63,24 @@ def run_attached(arguments: Sequence[str], *, cwd: str) -> int:
     return subprocess.run(list(arguments), cwd=cwd, check=False).returncode
 
 
+DETACHED_FLAGS = CREATE_NO_WINDOW | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+
+
+def start_detached(arguments: Sequence[str], *, cwd: str) -> subprocess.Popen[bytes] | None:
+    try:
+        return subprocess.Popen(
+            list(arguments),
+            cwd=cwd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=DETACHED_FLAGS,
+            close_fds=True,
+        )
+    except OSError, ValueError:
+        return None
+
+
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 STILL_ACTIVE = 259
 ERROR_ACCESS_DENIED = 5

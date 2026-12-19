@@ -174,9 +174,20 @@ work left the turn continues with the workable listing; the PreToolUse rejection
 then `stop_envelope()`): the newest operator words ask something and direct no work, the stop carries no token, and
 no stop since the ask has passed it. `decide()` runs with `answer_stop` set, so every check judges it and the
 answer counts in no refused-stop run (`refused_verdict`). When work is listed, `answer_checkpoint()` continues the
-turn with the listing (`continue:answer-checkpoint`); with nothing listed, decide's refusal stands with
+turn with the listing (`continue:answer-checkpoint`) and records it as delivered (`workable_now.remember`), so a
+refusal listing the same work on the next stop with no work between ends the turn as a repeat; with nothing listed, decide's refusal stands with
 `ANSWER_DELIVERED_NOTE`, since the answer already reached the operator. Every stop writes the transcript's size to
-`<session>.stopped-at.json` (`answer_owed.mark_stopped`), after `answered_ask()` reads it, so an ask counts once.
+`<session>.stopped-at.json` (`answer_owed.mark_stopped`), after `answered_ask()` reads it, so an ask counts once; it
+keeps the size the stop before it wrote (`previous`, read by `answer_owed.stopped_before`). The operator's words are
+read from three channels (`answer_owed.operator_words_of`): a typed or queued message, the feedback typed with a
+rejected call, and a rider, the text block the operator sent while a tool call ran, which Claude Code writes beside
+that tool's result in a user record with no origin (`operator_words.rider_text`; a rider opening `<` is harness text,
+never the operator's). The operator marker reads riders too (`held_records.operator_step`, marker `rider:<offset>`),
+so a question that rides a long tool result is an ask the answer is owed for, and a refusal before it never
+counts as a repeat of one after it. The session-audit skill catalogs the same channel (`with-tool-result`). The
+signal a stop ends on is written to the decisions log a second time when it settles after decide's line
+(`log_settled`): `continue:answer-checkpoint` and `eject:workable-repeat`, so the log's newest line for a session is
+how its stop ended, and an unearned refusal with no other tag is logged as `block:unearned:<n>`.
 Before the stop, the answer-owed PreToolUse gate ([PRETOOLUSE-HOOK.md](PRETOOLUSE-HOOK.md)) holds every call, so
 the answer is a reply with no tool call and this stop is what lifts the hold. Rows: `tests/hooks/test_answer_owed.py`, `tests/hooks/test_stop_decide_workable.py`, `tests/hooks/test_stop_hook_streak.py`.
 
@@ -802,7 +813,9 @@ extra refusal or one repeat, never a stop.
 **`FILLER_STREAK_LIMIT = 4`.** The state file also counts `idle`: how many refused stops in a row came with no tool
 call between them. A block extends the run only when `stop_hook_active` is set and the transcript shows the gate's
 own feedback with no tool call after it (`facts["tool_uses_since_block"] == 0`), so a run is never inferred from
-the counter, and a static transcript never makes one. Any tool call starts it again. At the fourth, the gate
+the counter, and a static transcript never makes one. Any tool call starts it again, and so does an operator message
+since the last refusal (its marker differs from the streak's), since a refusal before the operator wrote and one
+after it are two answers to two messages, never a run. At the fourth, the gate
 returns `eject:filler-streak:<tag><n>` instead of a block: the envelope is `continue: false` with a `stopReason`
 the operator sees, saying the turn was ended, not earned, and naming the last refusal, and the signal is in
 `decisions.log`. Without it, a session answering every refusal with a line of prose runs to Claude Code's
@@ -1104,8 +1117,8 @@ are about making sure that message comes, and about the work really being finish
    session whose part is finished stops this way, never with `DONE:` and never with a question.
    **A declared peer wait is a queue with open items** (`queued_on_peer_waits`, `allow:queued-on-peer-wait`). An
    open item may carry `"waitsOn": {"peer": "<session id>", "files": [...]}`. `work_product_closure.verify_peer_wait`
-   reads it as WAITING only when every part is measured: the item names a waited file; the peer runs here
-   (`reachable_peers`); the peer's own declaration (`session_home.declaration_path`) holds an item naming one of those
+   reads it as WAITING only when every part is measured: the item names no files, as every item does, or names a
+   waited one; the peer runs here (`reachable_peers`) and its gate holds the slot; the peer's own declaration (`session_home.declaration_path`) holds an item naming one of those
    files, open, or done with a waited file still uncommitted or unpushed in its worktree (`peer_changed_files`); and a
    waited file changed within `HARNESS_PEER_WAIT_MAX_SECONDS`, the Harness setting in settings.json's
    `env` (`work_product_closure.peer_wait_max_in`). A peer's unrelated edit holds nothing, since its declaration must
@@ -1350,7 +1363,10 @@ operator answers. When every open item is held that way, the remedy names those 
 naming them. A refused `WAITING:` or `QUEUED:` line gets its own requirement as the remedy instead, never that
 `NEEDED:`, since a wait on a run the session started can still earn the stop. When the operator's
 newest message only asks, the remedy says to answer it in the reply first, then work the item with a tool call
-(`ASKED_ITEM_ACTION`), never to park a question asking leave for work the operator already directed. A message
+(`ASKED_ITEM_ACTION`), never to park a question asking leave for work the operator already directed. It says so only
+while no stop has followed that message (`operator_ask_open`: the operator record's offset is past the stop before
+this one, `answer_owed.stopped_before`), since a stop after the ask carried the answer, and asking for it again sends
+the session to write an answer the operator already has. A message
 only asks when it invokes a skill `READ_ONLY_SKILLS` names (`read_only_skills`), or
 holds a sentence ending in `?` and no other sentence opening with a verb that directs work (`operator_asked_no_work`,
 `DIRECTIVE_VERBS`). Undeclared work stays unstarted: the declaration refuses an item without the operator's

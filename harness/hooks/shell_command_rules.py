@@ -315,10 +315,13 @@ STASH_REASON = messages.Message(
     "shell_command_rules.STASH_REASON",
     "Blocked: {found}. refs/stash is one stack every worktree of the repo shares, and a stash@{{n}} is a position "
     "that another session's push moves between this check and the command, so no session writes that stack or acts "
-    "on a position in it. Set work aside under this session's own ref: git add -A, then git stash create (it prints "
-    "a commit and stores nothing), then git update-ref refs/sessions/{session}/stash <that commit>, then git reset "
-    "--hard. Restore it with git stash apply --index refs/sessions/{session}/stash, verify the result, then git "
-    "update-ref -d refs/sessions/{session}/stash. An entry this session pushed onto the stack before is applied by "
+    "on a position in it. To move a checkout past files that hold your changes, set aside only those files: git diff "
+    "HEAD --binary --output=<patch in your scratchpad> -- <files>, then git restore --staged --worktree -- <files>, "
+    "then the fast-forward, then git apply --3way <patch>; never git reset --hard, which discards every other change "
+    "in the checkout. A copy under this session's own ref is git stash create (it prints a commit and stores "
+    "nothing), then git update-ref refs/sessions/{session}/stash <that commit>; restore it with git stash apply "
+    "--index refs/sessions/{session}/stash, verify the result, then git update-ref -d "
+    "refs/sessions/{session}/stash. An entry this session pushed onto the stack before is applied by "
     "its commit hash (git stash list shows it with --format=%H %gs), never by its position. Any change to this hook "
     "must be verified with tests/hooks/test_stash_rule.py.",
 )
