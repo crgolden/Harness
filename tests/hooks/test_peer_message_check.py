@@ -2,7 +2,7 @@ import json
 import os
 from typing import Any
 
-from harness.hooks import declaration_fields, stop_tokens
+from harness.hooks import declaration_fields, stop_tokens, transcript_index
 from harness.hooks import peer_message_check as gate
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import claude_temp, env_names, messages, session_home, text_lines
@@ -154,6 +154,26 @@ class Bench:
 
     def save(self, state: object) -> None:
         self.files.texts[self.cache_file()] = json.dumps(state)
+
+
+def budgeted_scan(budget_of: Any) -> tuple[list[str], str, str, list[str]]:
+    bench, first, second = Bench(), address(), address()
+    first_record = asked(first)
+    bench.write(first_record, asked(second))
+    size = len(bench.files.texts[bench.transcript].encode())
+    with transcript_index.watched(budget_of(len(compact(first_record).encode()), size)) as watch:
+        pending = list(bench.scan()[declaration_fields.PENDING])
+    return pending, first, second, watch.behind
+
+
+def test_must_stop_the_peer_scan_at_the_watch_budget_and_mark_it_behind() -> None:
+    pending, first, _, behind = budgeted_scan(lambda first, _size: first)
+    assert (pending, behind) == ([first], [gate.PEER_KIND])
+
+
+def test_control_a_peer_scan_whose_budget_covers_the_transcript_marks_nothing() -> None:
+    pending, first, second, behind = budgeted_scan(lambda _first, size: size)
+    assert (pending, behind) == ([first, second], [])
 
 
 def test_must_owe_a_reply_to_a_peers_question() -> None:

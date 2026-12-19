@@ -119,7 +119,6 @@ from harness.shared import (
     artifact_db_calls,
     claude_code_protocol,
     claude_temp,
-    code_digest,
     env_names,
     exit_codes,
     hook_errors,
@@ -1389,7 +1388,13 @@ LINE_FEED = b"\n"
 
 
 def ends_on_a_line(path: str, size: int, files: FactFiles) -> bool | None:
-    return transcript_index.byte_range(path, size - len(LINE_FEED), size, files) == LINE_FEED if size else None
+    if not size:
+        return None
+    begin = size - len(LINE_FEED)
+    stop = transcript_index.claim(begin, size)
+    last = transcript_index.byte_range(path, begin, size if stop is None else stop, files)
+    transcript_index.settle_claim(stop, begin + len(last))
+    return last == LINE_FEED
 
 
 FACT_SCAN_BYTES = 8388608
@@ -5944,8 +5949,9 @@ LOADED_PEER_MESSAGE: dict[Loader, types.ModuleType] = {}
 PEER_MESSAGE_MODULE = "peer_message_for_stop"
 PEER_MESSAGE_FILE = "peer_message_check.py"
 CADENCE_FILE = "gate_cadence_check.py"
-HOOKS_PACKAGE, _, _ = declaration_fields.__name__.rpartition(code_digest.NAME_JOIN)
-CADENCE_MODULE = HOOKS_PACKAGE + code_digest.NAME_JOIN + path_parts.stem(CADENCE_FILE)
+MODULE_NAME_JOIN = "."
+HOOKS_PACKAGE, _, _ = declaration_fields.__name__.rpartition(MODULE_NAME_JOIN)
+CADENCE_MODULE = HOOKS_PACKAGE + MODULE_NAME_JOIN + path_parts.stem(CADENCE_FILE)
 
 
 def sibling_module(adapters: Adapters, module_name: str, file_name: str) -> types.ModuleType:
@@ -7264,27 +7270,25 @@ def decided(
     adapters: Adapters,
 ) -> Verdict:
     v = types.SimpleNamespace(**dict.fromkeys(name for name, _ in REFUSALS), decision=decision, adapters=adapters)
-    vars(v).update(
-        decision_inputs(
-            payload,
-            transcript_path,
-            state_root,
-            machine or MachineState(),
-            require_parked,
-            acceptance_runner,
-            adapters,
-        )
-    )
     state_files = (decision.refused or process_refused(adapters)).files
-    stop_timings.spanned(STATE_ROOT_SPAN, lambda: state_files.make_dirs(state_root))
-    early = early_verdict(v)
-    if early:
-        return early
-    vars(v).update(stop_shape(v))
-    v.signal = allow_signal(v)
-    v.claimed = v.signal
-    run_phases(v)
-    vars(v).update(streak_state(v, bool(payload.get(claude_code_protocol.STOP_HOOK_ACTIVE, False))))
+    outer = transcript_index.current_watch()
+    with transcript_index.watched() as watch:
+        vars(v).update(
+            decision_inputs(
+                payload,
+                transcript_path,
+                state_root,
+                machine or MachineState(),
+                require_parked,
+                acceptance_runner,
+                adapters,
+            )
+        )
+        stop_timings.spanned(STATE_ROOT_SPAN, lambda: state_files.make_dirs(state_root))
+        judged = judged_before_verdict(v, payload)
+    ruled = ruled_before_verdict(judged, v.signal, outer if outer is not None else watch)
+    if ruled is not None:
+        return ruled
     unsaved = None
     earned = bool(v.signal) and not fired_refusals(v)
     if earned:
@@ -7297,6 +7301,48 @@ def decided(
     return refused_verdict(
         v, bool(payload.get(claude_code_protocol.STOP_HOOK_ACTIVE, False)), max_blocks, unsaved, answer_stop
     )
+
+
+def judged_before_verdict(v: types.SimpleNamespace, payload: dict[str, Any]) -> Verdict | None:
+    early = early_verdict(v)
+    if early:
+        return early
+    vars(v).update(stop_shape(v))
+    v.signal = allow_signal(v)
+    v.claimed = v.signal
+    run_phases(v)
+    vars(v).update(streak_state(v, bool(payload.get(claude_code_protocol.STOP_HOOK_ACTIVE, False))))
+    return None
+
+
+CATCHING_UP_SIGNAL = "block:catching-up"
+CATCHING_UP_REASON = messages.Message(
+    "stop_check.CATCHING_UP_REASON",
+    "this stop is not judged yet: the transcript state it reads is still catching up ({kinds}, at most {budget} "
+    "bytes a call). This refusal counts toward no refused-stop run. Keep working on your open work; a later stop is "
+    "judged once that state reaches the end of the transcript.\n{rules_pointer}",
+)
+KIND_JOIN = ", "
+
+
+def ruled_before_verdict(judged: Verdict | None, signal: object, whole: transcript_index.Watch) -> Verdict | None:
+    if judged is not None:
+        return judged
+    if whole.behind and signal not in OPERATOR_ENDINGS:
+        return catching_up_verdict(whole)
+    return None
+
+
+def catching_up_now(signal: object) -> tuple[str, str] | None:
+    whole = transcript_index.current_watch()
+    if whole is None or not whole.behind or signal in OPERATOR_ENDINGS:
+        return None
+    return catching_up_verdict(whole)
+
+
+def catching_up_verdict(watch: transcript_index.Watch) -> tuple[str, str]:
+    kinds = KIND_JOIN.join(dict.fromkeys(watch.behind))
+    return CATCHING_UP_SIGNAL, refused(CATCHING_UP_REASON, kinds=kinds, budget=watch.pool.budget)
 
 
 def saved_then_yielded(
@@ -8085,6 +8131,9 @@ def refused_verdict(
     state = read_stop_state(state_file, refused=refused)
     blocks, idle, streak, run = refused_counts(v, state, stop_hook_active, answer_stop)
     reason, tag = refusal_reason(v, unsaved)
+    catching_up = catching_up_now(v.signal)
+    if catching_up is not None:
+        return catching_up
     fact = refusal_fact(v.stop_made, v.open_items)
     if resends_refused_fact(v.state_root, v.safe_id, v.stop_made, fact, refused=refused):
         reason, tag = same_refusal_reason(v.stop_made, v.open_items, reason), prefixed(SAME_REFUSAL_TAG, tag)
@@ -8774,12 +8823,14 @@ def judged_stop(
     stopping_id = safe_session_id(payload.get(claude_code_protocol.SESSION_ID), path)
     final = [ERROR_SIGNAL]
     try:
-        with decision_statuses(stop.statuses):
+        with decision_statuses(stop.statuses), transcript_index.watched():
             stop.reset_timings()
             text = payload.get(claude_code_protocol.LAST_ASSISTANT_MESSAGE)
-            answered = stop.answering(path, state_root, stopping_id, text)
-            token_answer = stop.answering_token(path, state_root, stopping_id, text)
-            stop.mark_stopped(state_root, stopping_id, path)
+            with transcript_index.watched() as watch:
+                answered = stop.answering(path, state_root, stopping_id, text)
+                token_answer = stop.answering_token(path, state_root, stopping_id, text)
+            if not watch.behind:
+                stop.mark_stopped(state_root, stopping_id, path)
             DEFERRED_FACTS.clear()
             DEFERRED_FACTS[DEFER_FACTS] = True
             return stop.envelope(

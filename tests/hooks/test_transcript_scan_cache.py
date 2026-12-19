@@ -7,13 +7,12 @@ import pytest
 from harness.hooks import checkpoints, transcript_index
 from harness.hooks import transcript_scan as scan
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import code_digest, json_fields, text_lines
+from harness.shared import json_fields, text_lines
 from harness.testing import generated
 from tests import picks
 from tests.fakes import (
     FakeFiles,
     GrowingFiles,
-    ModuleDigests,
     RecordedFiles,
     RefusingFolders,
     fake_adapters,
@@ -43,7 +42,7 @@ def transcript() -> str:
 
 
 def scans(files: FakeFiles, errors: list[BaseException]) -> scan.Scans:
-    return scan.Scans(files=files, producer=generated.hex_token(), record=errors.append)
+    return scan.Scans(files=files, record=errors.append)
 
 
 def call_line(name: str, call: str, command: str) -> str:
@@ -124,12 +123,6 @@ def test_control_a_scan_reads_the_whole_transcript_when_the_index_ran_past_its_e
     assert files.offsets == [text_lines.FILE_START]
 
 
-def test_must_fold_the_index_source_into_the_scan_key() -> None:
-    digests = ModuleDigests()
-    code_digest.code_key((scan.read_scan,), digests.digest)
-    assert transcript_index.__name__ in digests.digests
-
-
 def test_must_skip_a_bookkeeping_copy_of_a_call_in_a_whole_read() -> None:
     files, errors, path, call = FakeFiles(), recorded(), transcript(), word()
     files.write_text(path, ended(bookkeeping_copy(call_line(protocol.POWERSHELL, call, word()))))
@@ -169,23 +162,30 @@ def test_must_record_a_cache_that_cannot_be_parsed() -> None:
     assert errors == []
 
 
-def saved_record(producer: str, head: str, offset: int) -> dict[str, Any]:
-    return {scan.PRODUCER: producer, scan.HEAD: head, scan.OFFSET: offset}
+def saved_record(head: str, offset: int) -> dict[str, Any]:
+    return {**scan.empty_scan(head), scan.OFFSET: offset}
 
 
 def test_must_read_a_saved_scan_back() -> None:
     files, errors, root, path, head = FakeFiles(), recorded(), folder(word()), transcript(), generated.hex_token()
     given = scans(files, errors)
-    saved = saved_record(given.producer, head, generated.number())
+    saved = saved_record(head, generated.number())
     scan.save_scan(root, path, saved, scans=given)
     assert loaded(root, path, head, saved[scan.OFFSET], given) == saved
     assert errors == []
 
 
-def test_must_read_a_scan_another_producer_wrote_as_no_cache() -> None:
+def test_control_a_saved_scan_holding_more_fields_than_a_new_scan_is_read_back() -> None:
+    files, errors, root, path, head = FakeFiles(), recorded(), folder(word()), transcript(), generated.hex_token()
+    saved = {**saved_record(head, generated.number()), word(): word()}
+    scan.save_scan(root, path, saved, scans=scans(files, errors))
+    assert loaded(root, path, head, saved[scan.OFFSET], scans(files, errors)) == saved
+
+
+def test_must_read_a_scan_missing_a_field_a_new_scan_holds_as_no_cache() -> None:
     files, errors, root, path, head = FakeFiles(), recorded(), folder(word()), transcript(), generated.hex_token()
     offset = generated.number()
-    scan.save_scan(root, path, saved_record(generated.hex_token(), head, offset), scans=scans(files, errors))
+    scan.save_scan(root, path, {scan.HEAD: head, scan.OFFSET: offset}, scans=scans(files, errors))
     assert loaded(root, path, head, offset, scans(files, errors)) is None
     assert errors == []
 
@@ -193,8 +193,8 @@ def test_must_read_a_scan_another_producer_wrote_as_no_cache() -> None:
 def test_must_resume_from_an_older_scan_when_the_newest_cannot_be_read() -> None:
     files, errors, root, path, head = RefusedTexts(), recorded(), folder(word()), transcript(), generated.hex_token()
     given = scans(files, errors)
-    older = saved_record(given.producer, head, generated.count())
-    newer = saved_record(given.producer, head, older[scan.OFFSET] + generated.count())
+    older = saved_record(head, generated.count())
+    newer = saved_record(head, older[scan.OFFSET] + generated.count())
     scan.save_scan(root, path, older, scans=given)
     scan.save_scan(root, path, newer, scans=given)
     files.refused.add(checkpoints.checkpoint_name(scan.scan_cache_file(root, path, files), newer[scan.OFFSET]))
@@ -212,7 +212,7 @@ def test_must_record_a_scan_that_cannot_be_saved() -> None:
 def test_must_record_a_transcript_that_cannot_be_read_and_read_it_as_an_empty_scan() -> None:
     errors: list[BaseException] = []
     given = scans(FakeFiles(), errors)
-    assert scan.read_scan(transcript(), folder(word()), scans=given) == (scan.empty_scan(given.producer), False)
+    assert scan.read_scan(transcript(), folder(word()), scans=given) == (scan.empty_scan(), False)
     assert isinstance(errors.pop(), OSError)
 
 
@@ -224,12 +224,39 @@ def test_must_record_a_line_holding_a_needle_that_does_not_parse() -> None:
     assert errors == []
 
 
-def test_must_name_its_producer_and_the_bytes_it_consumed() -> None:
+def test_must_name_the_bytes_it_consumed() -> None:
     files, errors, path = FakeFiles(), recorded(), transcript()
     files.write_text(path, ended(call_line(protocol.POWERSHELL, word(), word())))
-    given = scans(files, errors)
-    found, advanced = scan.read_scan(path, folder(word()), scans=given)
-    assert [found[scan.PRODUCER], found[scan.OFFSET], advanced] == [given.producer, files.size(path), True]
+    found, advanced = scan.read_scan(path, folder(word()), scans=scans(files, errors))
+    assert [found[scan.OFFSET], advanced] == [files.size(path), True]
+
+
+@dataclasses.dataclass(frozen=True)
+class BudgetedScan:
+    reached: int
+    first: int
+    size: int
+    behind: list[str]
+
+
+def budgeted_scan(budget_of: Any) -> BudgetedScan:
+    files, errors, path = FakeFiles(), recorded(), transcript()
+    first = call_line(protocol.POWERSHELL, word(), word())
+    files.write_text(path, ended(first, call_line(protocol.POWERSHELL, word(), word())))
+    size = files.size(path)
+    with transcript_index.watched(budget_of(size)) as watch:
+        found, _ = scan.read_scan(path, folder(word()), scans=scans(files, errors))
+    return BudgetedScan(found[scan.OFFSET], len(ended(first).encode()), size, watch.behind)
+
+
+def test_must_read_no_further_than_the_watch_budget_and_mark_the_scan_behind() -> None:
+    found = budgeted_scan(lambda size: size - transcript_index.LF_LENGTH)
+    assert (found.reached, found.behind) == (found.first, [scan.SCAN_KIND])
+
+
+def test_control_a_scan_whose_budget_covers_the_transcript_reads_it_all_and_marks_nothing() -> None:
+    found = budgeted_scan(lambda size: size)
+    assert (found.reached, found.behind) == (found.size, [])
 
 
 def test_must_resume_a_cached_scan_from_the_offset_it_reached() -> None:
@@ -304,9 +331,8 @@ def test_must_build_the_live_scans_over_the_handed_adapters() -> None:
     files = FakeFiles()
     adapters = fake_adapters(files)
     built = scan.process_scans(adapters)
-    producer = code_digest.code_key(scan.PRODUCER_CODE, adapters.module_digest)
     indexes = transcript_index.process_indexes(adapters)
-    assert (built.files, built.producer, built.record, built.indexes) == (files, producer, adapters.record, indexes)
+    assert (built.files, built.record, built.indexes) == (files, adapters.record, indexes)
 
 
 def test_control_the_result_of_a_tracked_shell_call_is_kept() -> None:

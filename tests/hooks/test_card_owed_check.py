@@ -139,6 +139,24 @@ class OwedHandover:
         )
 
 
+def carded_write(target: Any) -> bool:
+    bench = absolute_bench()
+    ready_card(bench)
+    return card_owed_check.writes_into_a_card(target(bench), bench.session, owing=Owner(bench).owing())
+
+
+def test_must_find_a_write_into_a_checkout_the_session_holds_a_card_for() -> None:
+    assert carded_write(lambda bench: edit(os.path.join(bench.checkout, word())))
+
+
+def test_must_find_a_notebook_write_into_a_checkout_the_session_holds_a_card_for() -> None:
+    assert carded_write(lambda bench: {claude_code_protocol.NOTEBOOK_PATH: os.path.join(bench.checkout, word())})
+
+
+def test_control_a_write_outside_every_carded_checkout_holds_no_card() -> None:
+    assert not carded_write(lambda bench: edit(folder(word())))
+
+
 @pytest.mark.parametrize("discharging_tool", card_owed_check.DISCHARGING_TOOLS)
 def test_must_let_every_discharging_tool_through(discharging_tool: str) -> None:
     owner = Owner(Bench())

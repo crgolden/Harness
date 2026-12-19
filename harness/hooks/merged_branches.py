@@ -24,6 +24,7 @@ CHERRY = "cherry"
 REFLOG = "reflog"
 OFFSET = "offset"
 MADE = "made"
+BRANCHES_KIND = "branches made"
 
 SHELL_TOOLS = (claude_code_protocol.POWERSHELL, claude_code_protocol.BASH)
 IN_REPO = "-C"
@@ -126,17 +127,26 @@ def branches_made(
     state = read_latch(path, files)
     if transcript_path is None:
         return latched_branches(state)
+    stop: int | None = None
+    start = text_lines.FILE_START
     try:
         size = files.size(transcript_path)
         if state is None or state[OFFSET] > size:
             state = {OFFSET: text_lines.FILE_START, MADE: []}
-        data = transcript_index.bytes_from(transcript_path, state[OFFSET], files)
+        start = state[OFFSET]
+        stop = transcript_index.claim(start, size)
+        reach = size if stop is None else min(size, stop)
+        data = transcript_index.byte_range(transcript_path, start, reach, files)
     except OSError:
+        transcript_index.settle_claim(stop, start)
         return latched_branches(state)
     end = data.rfind(LF) + LF_LENGTH
+    transcript_index.settle_claim(stop, state[OFFSET] + len(data))
     if end:
         state = {OFFSET: state[OFFSET] + end, MADE: folded_branches(data[:end], state[MADE])}
         write_latch(path, state, files, record)
+    if reach < size:
+        transcript_index.mark_behind(BRANCHES_KIND)
     return latched_branches(state)
 
 

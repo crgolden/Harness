@@ -43,6 +43,7 @@ AUDIT_PAGE_NAME = "session-audit.html"
 AUDIT_MESSAGES_KIND = "audit messages"
 LINE_BREAK = b"\n"
 TAIL_BLOCK = 4 * 1024 * 1024
+RECORDS_KIND = "page publishes"
 
 type Record = dict[str, Any]
 type Classified = tuple[str, str, str, bool, str | None]
@@ -172,9 +173,10 @@ def messages_since(
 ) -> list[tuple[str, str]]:
     try:
         start = max(text_lines.FILE_START, int(offset or text_lines.FILE_START))
-        return classified_messages(transcript_index.lines_from(transcript, start, audits.files), audits, since)
+        folded = folded_messages(transcript, audits)
     except OSError, TypeError, ValueError:
         return []
+    return [(stamp, message_id) for at, stamp, message_id in folded if at >= start and (since is None or stamp > since)]
 
 
 def swept_unrecorded(session_id: str, audits: Audits) -> list[str]:
@@ -228,22 +230,29 @@ def parse_time(text: object) -> datetime.datetime | None:
 
 def records_since(path: str, since: datetime.datetime, files: AuditFiles) -> list[Record]:
     records: list[Record] = []
+    stop: int | None = None
+    size = end = text_lines.FILE_START
     try:
-        end = files.size(path)
-        carry = b""
-        while end > text_lines.FILE_START:
-            start = max(text_lines.FILE_START, end - TAIL_BLOCK)
+        size = end = files.size(path)
+        stop = transcript_index.claim(text_lines.FILE_START, size)
+        floor = text_lines.FILE_START if stop is None else size - stop
+        carry = NO_CARRY
+        covered = False
+        while end > floor and not covered:
+            start = max(floor, end - TAIL_BLOCK)
             lines = (transcript_index.byte_range(path, start, end, files) + carry).split(LINE_BREAK)
-            if start:
+            if start > floor:
                 carry, *lines = lines
             else:
                 carry = NO_CARRY
             end = start
             block, covered = records_in_window(lines, since)
             records = block + records
-            if covered:
-                break
+        transcript_index.settle_claim(stop, size - end)
+        if not covered and floor > text_lines.FILE_START:
+            transcript_index.mark_behind(RECORDS_KIND)
     except OSError:
+        transcript_index.settle_claim(stop, size - end)
         return []
     return records
 

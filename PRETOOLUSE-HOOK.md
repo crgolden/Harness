@@ -33,6 +33,23 @@ pins, so a gate is added only by a change to that row. `settings.json` syncs to 
 reaches every machine at once, and a machine whose checkout lacks a file the registration names denies every tool
 until it pulls ("The dispatcher").
 
+**Each gate judges inside a watch, and a gate whose transcript reads are behind applies its cold rule.** A hook
+call reads at most `transcript_index.HOOK_SCAN_BYTES` of transcript in all, from one pool every gate's watch draws
+on (STOP-HOOK.md, "Reading the transcript"); a reader that stopped short marks the judging gate's watch behind.
+The quarantine, eject and sweep checks run on a worker thread (`guarded`), which reads under the caller's watch
+(`transcript_index.carried`), since a watch is held per thread.
+`COLD_RULES` names one rule per `PRE_GATES` row, and `test_hook_dispatcher_cold.py` pins that every row has one:
+the goal gate allows `Read`, `Grep` and `Glob` and denies the rest (`reads_only`); the card-owed gate denies
+`Write`, `Edit` and `NotebookEdit` into a checkout the session holds a card for and allows the rest
+(`writes_held`); the cadence gate denies a full `gate.ps1` launch and allows probes and reads (`full_gate_held`);
+the artifact gate denies a page write (`binds_held`); the peer-message, answer-owed, deferral, rejection-hold and
+push gates, whose unread tail could hold the newest record that refuses the call, keep their verdict on a read or a
+reply tool and their own refusal of anything else, and deny any other call they would have allowed
+(`held_unless_read`); every other gate keeps the verdict it judged on the prefix (`kept`), since either it reads no
+transcript or its unread tail could only hold what allows the call. A denial says the state is catching up and
+names what is behind (`CATCHING_UP`). A session quarantine read that is behind never halts the session. The PostToolBatch hook runs
+`transcript_fold.backfill` after the artifact call log.
+
 ## What the hook does
 
 Two jobs, in this order. The order matters.
@@ -354,13 +371,11 @@ what belongs here is the wiring, the state model and the gaps.
   offsets of the lines each needle group matches and of every tool-result line keyed by its `tool_use_id`s,
   with the offset scanned to. Each needle group is its own index, so a reader that adds a group builds only that
   one, and one pass extends every group a call names; the reader gets the union of their offsets. A manifest per
-  transcript names the index code it was written under and lists every group a reader asked for under it, plus the
-  groups asked under the code before it (`transcript_index.Manifest`). A pass more than `INDEX_CHECKPOINT_BYTES`
-  behind extends every listed group too, so a code change reads the transcript once to rebuild them all, and a group
-  no reader asked for across two code changes leaves the list instead of being rebuilt for good. A pass saves every
-  group's index each `INDEX_CHECKPOINT_BYTES`, so a hook call its timeout cuts off keeps what it scanned. Each index
-  names the code that built it (`transcript_index.INDEX_CODE` through `code_digest.code_key`), and one built by
-  other code is built again. A reader finds a call by its needles and the call's result by id, never by what
+  transcript lists every group a reader asked for (`transcript_index.remembered_groups`). A pass more than
+  `INDEX_CHECKPOINT_BYTES` behind extends every listed group too. A pass saves every group's index each
+  `INDEX_CHECKPOINT_BYTES`, so a hook call its timeout cuts off keeps what it scanned. An index is keyed by its
+  transcript and group alone, never by the code that built it (STOP-HOOK.md, "A cache is keyed by the transcript it
+  reads"). A reader finds a call by its needles and the call's result by id, never by what
   the result text happens to say. The index holds offsets, never content, and every line is read back from the
   transcript from an offset that must start a line and must still match, so a tampered index can hide a line
   but never invent one. A transcript whose first bytes or the bytes before the scanned offset
@@ -373,16 +388,15 @@ what belongs here is the wiring, the state model and the gaps.
   hash differs, or that is shorter than the offset, is walked from the start. The cache is written to a
   temporary file and renamed, so two hooks racing on it each leave a consistent scan. `stop_check.py` reads through
   the same cache: each of its `collect()` calls names the cache under the temp root it was handed.
-- **A scan is keyed by the code that scans.** A saved scan names its producer, the code digest of the scan's own
-  functions and of `read_scan`, which drives them (`code_digest.code_key`), so a scan written by other code is
-  rebuilt: from the needle index of its line
-  needles when one exists, from the start otherwise (STOP-HOOK.md, "A cache is keyed by the code that wrote it").
+- **A scan is keyed by its transcript, never by the code that scans.** A saved scan missing a field `empty_scan()`
+  holds is rebuilt, from the needle index of its line needles when one exists, from the start otherwise; a code
+  change rebuilds nothing (STOP-HOOK.md, "A cache is keyed by the transcript it reads").
 - **A scan stays the size of what is still worth judging, never the size of the session.** Every hook call loads
   and saves the whole scan, so a scan holding every shell call would grow with the session and make each call cost
   more than the last. `collect()` drops a finished call that `classify` (the `Cadence`'s `history_judge`) judges no gate
   launch, with its result and every classifier's verdict on it; a call still running and every gate launch stay.
   The scan counts every history judge that reads it (`DROPPED_BY`, keyed by the history classifier's name joined to
-  its code key) with the calls each dropped, and a call leaves the scan only once every counted judge dropped it.
+  the digest of its data inputs) with the calls each dropped, and a call leaves the scan only once every counted judge dropped it.
   A judge the scan does not count, once anything has left (`PRUNED`), walks the transcript again from the start
   once, keeping the counted judges and their verdicts, and is counted from then on, so judges that alternate share
   one scan. A judge stops being counted when it has not read for `JUDGE_ADVANCES_KEPT` of the scan's advances, or

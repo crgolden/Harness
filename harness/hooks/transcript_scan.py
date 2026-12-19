@@ -11,7 +11,6 @@ from harness.hooks import checkpoints, transcript_index
 from harness.ports import ErrorRecorder
 from harness.shared import (
     claude_code_protocol,
-    code_digest,
     json_fields,
     plain_words,
     text_lines,
@@ -26,8 +25,8 @@ OUTPUT_FILE_GROUP = 1
 RECORD_BREAK = b"\n"
 
 SCAN_HEAD_BYTES = 4096
+SCAN_KIND = "gate scan"
 
-PRODUCER = "producer"
 OFFSET = "offset"
 HEAD = "head"
 GATES = "gates"
@@ -218,7 +217,6 @@ SCAN_GROUPS = tuple((needle.encode(text_lines.UTF8),) for needle in LINE_NEEDLES
 @dataclasses.dataclass(frozen=True)
 class Scans:
     files: ScanFiles
-    producer: str
     record: ErrorRecorder
     indexes: transcript_index.Indexes | None = None
 
@@ -226,7 +224,6 @@ class Scans:
 def process_scans(adapters: Adapters) -> Scans:
     return Scans(
         files=adapters.files,
-        producer=code_digest.code_key(PRODUCER_CODE, adapters.module_digest),
         record=adapters.record,
         indexes=transcript_index.process_indexes(adapters),
     )
@@ -288,9 +285,8 @@ def launched_task(block: dict[str, Any]) -> str | None:
     return found.group(LAUNCHED_TASK_GROUP) if found else None
 
 
-def empty_scan(producer: str | None = None, head: str | None = None) -> dict[str, Any]:
+def empty_scan(head: str | None = None) -> dict[str, Any]:
     return {
-        PRODUCER: producer,
         HEAD: head,
         OFFSET: text_lines.FILE_START,
         GATES: {},
@@ -567,7 +563,7 @@ def load_scan(cache_root: str, path: str, head: str, size: int, *, scans: Scans)
             return None
         if (
             not isinstance(scan, dict)
-            or scan.get(PRODUCER) != scans.producer
+            or not all(key in scan for key in empty_scan())
             or scan.get(HEAD) != head
             or not isinstance(scan.get(OFFSET), int)
             or scan[OFFSET] > size
@@ -605,19 +601,20 @@ def read_scan(path: str, cache_root: str, *, scans: Scans, fresh: bool = False) 
             scan = None if fresh else load_scan(cache_root, path, head, size, scans=scans)
             built = not scan
             if not scan:
-                scan = empty_scan(scans.producer, head)
+                scan = empty_scan(head)
                 seeded_from_index(scan, path, scans=scans)
             handle.seek(scan[OFFSET])
-            data = handle.read()
+            stop = transcript_index.claim(scan[OFFSET], size)
+            data = handle.read() if stop is None else handle.read(stop - scan[OFFSET])
+            transcript_index.settle_claim(stop, scan[OFFSET] + len(data))
+            if scan[OFFSET] + len(data) < size:
+                transcript_index.mark_behind(SCAN_KIND)
     except OSError as error:
         scans.record(error)
-        return empty_scan(scans.producer), False
+        return empty_scan(), False
     end = data.rfind(RECORD_BREAK) + len(RECORD_BREAK)
     for raw in data[:end].split(RECORD_BREAK) if end else []:
         if raw and not raw.startswith(claude_code_protocol.BOOKKEEPING_LINE_STARTS):
             absorb(scan, raw.decode(text_lines.UTF8, errors=text_lines.REPLACE), scans.record)
     scan[OFFSET] += end
     return scan, built or bool(end)
-
-
-PRODUCER_CODE = (read_scan, absorb, empty_scan, joined, needs_fresh_read, drop_calls)

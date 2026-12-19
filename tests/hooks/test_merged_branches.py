@@ -5,10 +5,11 @@ from collections.abc import Callable
 from typing import Any
 
 from harness.hooks import merged_branches as merged
+from harness.hooks import transcript_index
 from harness.shared import claude_code_protocol, exit_codes, git_args, text_lines
 from harness.testing import generated
 from tests import picks, transcript_records
-from tests.fakes import FakeFiles, FakeGit, RefusingFolders, dropped
+from tests.fakes import FakeFiles, FakeGit, RefusingFolders, RefusingOpens, dropped
 
 CHERRY_LANDED = "-"
 CHERRY_MISSING = "+"
@@ -137,6 +138,55 @@ def test_branches_made_reads_the_sessions_shell_calls_and_latches_the_offset() -
     ]
     latched = json.loads(files.read_text(merged.latch_path(state, session)))
     assert latched[merged.OFFSET] == files.size(transcript)
+
+
+@dataclasses.dataclass(frozen=True)
+class BudgetedBranches:
+    found: list[Any]
+    first: tuple[str, str, None]
+    second: tuple[str, str, None]
+    behind: list[str]
+
+
+def budgeted_branches(budget_of: Callable[[int, int], int]) -> BudgetedBranches:
+    files, transcript, state, session = FakeFiles(), folder(), folder(), generated.session_id()
+    repo, one, two = generated.lowercase_token(), generated.lowercase_token(), generated.lowercase_token()
+    append(files, transcript, checkout_call(repo, one))
+    first_size = files.size(transcript)
+    append(files, transcript, checkout_call(repo, two))
+    with transcript_index.watched(budget_of(first_size, files.size(transcript))) as watch:
+        found = merged.branches_made(transcript, state, session, files, record=dropped)
+    return BudgetedBranches(found, (repo, one, None), (repo, two, None), watch.behind)
+
+
+def test_must_read_branches_no_further_than_the_watch_budget_and_mark_them_behind() -> None:
+    read = budgeted_branches(lambda first, _size: first)
+    assert (read.found, read.behind) == ([read.first], [merged.BRANCHES_KIND])
+
+
+def test_control_branches_whose_budget_covers_the_transcript_mark_nothing() -> None:
+    read = budgeted_branches(lambda _first, size: size)
+    assert (read.found, read.behind) == ([read.first, read.second], [])
+
+
+def charged_branches(files: FakeFiles) -> tuple[int, int]:
+    transcript, state, repo = folder(), folder(), generated.lowercase_token()
+    append(files, transcript, checkout_call(repo, generated.lowercase_token()))
+    first_size = files.size(transcript)
+    append(files, transcript, checkout_call(repo, generated.lowercase_token()))
+    with transcript_index.watched(first_size) as watch:
+        merged.branches_made(transcript, state, generated.session_id(), files, record=dropped)
+    return watch.pool.spent, first_size
+
+
+def test_must_refund_the_claim_of_a_branch_read_that_fails() -> None:
+    spent, _ = charged_branches(RefusingOpens())
+    assert spent == transcript_index.NO_BYTES
+
+
+def test_control_a_branch_read_that_succeeds_keeps_its_claim() -> None:
+    spent, first_size = charged_branches(FakeFiles())
+    assert spent == first_size
 
 
 def test_must_record_a_latch_that_cannot_be_written_and_still_name_the_branches() -> None:

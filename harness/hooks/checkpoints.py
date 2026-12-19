@@ -55,6 +55,10 @@ def superseded(placed: list[tuple[int, str]], written: int) -> list[str]:
     return [*beyond, *kept[KEPT_CHECKPOINTS:]]
 
 
+def beside_newer(placed: list[tuple[int, str]], _written: int) -> list[str]:
+    return [path for _, path in placed[KEPT_CHECKPOINTS:]]
+
+
 def ignored(_error: BaseException) -> None:
     return None
 
@@ -80,7 +84,17 @@ def newest[Raw, Taken](
     return None
 
 
-def put(base: str, offset: int, data: bytes, files: CheckpointFiles, record: ports.ErrorRecorder = ignored) -> None:
+type Pruning = Callable[[list[tuple[int, str]], int], list[str]]
+
+
+def put(
+    base: str,
+    offset: int,
+    data: bytes,
+    files: CheckpointFiles,
+    record: ports.ErrorRecorder = ignored,
+    pruned: Pruning = superseded,
+) -> None:
     folder = claude_temp.long_path_form(os.path.dirname(base))
     try:
         files.make_dirs(folder)
@@ -94,7 +108,7 @@ def put(base: str, offset: int, data: bytes, files: CheckpointFiles, record: por
         record(error)
         discard(temporary, files)
         return
-    for stale in superseded(placed_newest_first(base, files), offset):
+    for stale in pruned(placed_newest_first(base, files), offset):
         discard(stale, files)
 
 

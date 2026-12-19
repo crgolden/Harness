@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from harness.hooks import coordination, goal_check, goal_clear, goal_pin, session_start
+from harness.hooks import coordination, goal_check, goal_clear, goal_pin, session_start, transcript_index
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import claude_temp, messages, safe_names, text_lines, workspace_names
 from harness.shared.safe_names import safe_name
@@ -713,6 +713,27 @@ def test_must_read_a_start_shown_whole() -> None:
         session_start.START_TEXT: text,
     }
     assert bench.start() == expected
+
+
+def budgeted_start(budget_of: Callable[[int, int], int]) -> tuple[Any, str, str, list[str]]:
+    bench = Bench()
+    first, second = generated.text(), generated.text()
+    first_line = line(context(first))
+    bench.write([context(first), context(second)])
+    size = bench.files.size(bench.transcript)
+    with transcript_index.watched(budget_of(len(first_line.encode()), size)) as watch:
+        start = bench.start()
+    return start[session_start.START_TEXT], first, second, watch.behind
+
+
+def test_must_read_the_start_no_further_than_the_watch_budget_and_mark_it_behind() -> None:
+    found, first, _, behind = budgeted_start(lambda first_bytes, _size: first_bytes)
+    assert (found, behind) == (first, [goal_check.START_KIND])
+
+
+def test_control_a_start_read_whose_budget_covers_the_transcript_marks_nothing() -> None:
+    found, _, second, behind = budgeted_start(lambda _first_bytes, size: size)
+    assert (found, behind) == (second, [])
 
 
 def test_must_read_a_start_whose_content_is_text() -> None:

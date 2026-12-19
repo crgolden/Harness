@@ -17,7 +17,6 @@ class Adapters:
     environ: Mapping[str, str]
     resolve: Callable[[str, None], list[Any]]
     pid: int
-    module_digest: Callable[[str], str]
 
 
 def built[B](given: B | Adapters, build: Callable[[Adapters], B]) -> B:

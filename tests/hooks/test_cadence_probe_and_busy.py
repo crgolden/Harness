@@ -69,6 +69,20 @@ def test_control_no_command_is_no_probe() -> None:
     assert not gate.is_probe_command(None)
 
 
+def test_must_read_a_bare_gate_launch_as_a_full_launch() -> None:
+    assert gate.is_full_gate_launch(powershell_command(folder(word(), workspace_names.GATE_PS1)))
+
+
+def test_control_a_probe_is_no_full_launch() -> None:
+    assert not gate.is_full_gate_launch(probe_of(folder(word(), workspace_names.GATE_PS1)))
+
+
+def test_control_another_script_is_no_full_launch() -> None:
+    assert not gate.is_full_gate_launch(
+        powershell_command(folder(word(), generated.file_name(workspace_names.POWERSHELL_SUFFIX)))
+    )
+
+
 def test_must_count_a_pending_foreground_call_within_the_limit_live() -> None:
     now = generated.number()
     pending = run(word(), declaration_fields.PENDING, iso(now - gate.FOREGROUND_LIMIT_SECONDS))

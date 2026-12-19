@@ -1,5 +1,6 @@
 import contextlib
 import ctypes
+import functools
 import glob as globbing
 import itertools
 import os
@@ -116,6 +117,7 @@ def subfolders_and_files(path: str) -> list[tuple[str, bool]]:
         return [(entry.path, entry.is_dir(follow_symlinks=False) and not entry.is_junction()) for entry in listing]
 
 
+@functools.cache
 def long_name(path: str) -> str:
     try:
         buffer = ctypes.create_unicode_buffer(LONG_PATH_CHARACTERS)

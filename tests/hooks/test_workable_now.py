@@ -3,7 +3,7 @@ import os
 from collections.abc import Sequence
 from typing import Any
 
-from harness.hooks import stop_check, turn_origin, workable_now
+from harness.hooks import rejection_hold, stop_check, turn_origin, workable_now
 from harness.testing import generated
 from tests import picks
 from tests.fakes import FakeFiles, RefusingFolders, bound, fake_adapters
@@ -14,6 +14,7 @@ class Place:
         self.item: str | None = None
         self.expired: str | None = None
         self.owed_lines: list[str] = []
+        self.rejected_scripts: list[str] = []
         self.master = False
         self.held = False
         self.total = generated.number()
@@ -30,8 +31,12 @@ class Place:
             is_master=self.is_master,
             holds_writes=self.holds_writes,
             work_total=self.work_total,
+            rejected=self.rejected,
             files=self.files,
         )
+
+    def rejected(self, path: str | None) -> list[str]:
+        return list(self.rejected_scripts)
 
     def item_or_holds(self, path: str | None) -> tuple[str | None, str | None, Any]:
         self.asked.append(path)
@@ -107,6 +112,26 @@ def test_control_a_session_not_the_master_is_still_sent_to_the_card_write() -> N
     place.held = True
     card, red = card_and_red(place)
     assert place.found() == [card, red]
+
+
+def test_must_never_name_as_workable_an_owed_action_whose_call_the_operator_rejected_without_a_word() -> None:
+    place, script = Place(), generated.text()
+    kept = generated.text()
+    place.owed_lines = [generated.text() + script + generated.text(), kept]
+    place.rejected_scripts = [script]
+    assert place.found() == [workable_now.OWED_LEAD.format(line=kept)]
+
+
+def test_control_an_owed_action_naming_no_rejected_call_stays_workable() -> None:
+    place = Place()
+    place.owed_lines, place.rejected_scripts = [generated.text()], [generated.text()]
+    assert place.found() == [workable_now.OWED_LEAD.format(line=picks.first(place.owed_lines))]
+
+
+def test_must_read_the_rejected_calls_through_the_handed_adapters() -> None:
+    adapters = fake_adapters()
+    rejected = workable_now.process_workable(adapters).rejected
+    assert bound(rejected) == (rejection_hold.refused_scripts, dict(adapters=adapters))
 
 
 def test_must_count_the_work_the_held_records_total() -> None:

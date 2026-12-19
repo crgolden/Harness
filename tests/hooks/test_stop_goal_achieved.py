@@ -15,7 +15,6 @@ from harness.testing import generated
 from tests.fakes import FakeFiles, dropped, fake_adapters, narrowed
 from tests.hooks.stop_bench import written
 from tests.hooks.test_session_quarantine import Bench
-from tests.hooks.test_transcript_fold import keyed_as
 from tests.words import folder, phrase, word
 
 type Record = dict[str, Any]
@@ -65,9 +64,7 @@ def transcript_of(files: FakeFiles, records: Sequence[Record]) -> str:
 
 
 def live_folds(files: FakeFiles) -> transcript_fold.Folds:
-    return transcript_fold.Folds(
-        files=files, memo={}, root=folder(word()), keyed=keyed_as(word()), chunk_bytes=transcript_index.CHUNK_BYTES
-    )
+    return transcript_fold.Folds(files=files, memo={}, root=folder(word()), chunk_bytes=transcript_index.CHUNK_BYTES)
 
 
 def test_must_read_a_goal_recorded_met_as_achieved() -> None:

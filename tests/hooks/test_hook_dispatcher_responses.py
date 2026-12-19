@@ -3,6 +3,7 @@ from unittest import mock
 
 from harness import launch_dispatcher
 from harness.hooks import invoke_hook_dispatcher as dispatcher
+from harness.hooks import transcript_index
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import env_names, messages, text_lines
 from harness.testing import generated
@@ -401,7 +402,15 @@ def test_must_log_a_tool_batch_and_print_nothing() -> None:
     payload = call_payload(tool(), event=protocol.POST_TOOL_BATCH)
     assert dispatcher.respond(payload, bench.dispatch()) is None
     log.record_batch.assert_called_once_with(payload, log=bench.adapters)
-    assert bench.clock.spans == [dispatcher.CALL_LOG_SPAN, dispatcher.CALL_LOG_FILL_SPAN]
+    assert bench.clock.spans == [dispatcher.CALL_LOG_SPAN, dispatcher.CALL_LOG_FILL_SPAN, dispatcher.BACKFILL_SPAN]
+
+
+def test_must_backfill_the_batchs_transcript_index_over_the_dispatchs_adapters() -> None:
+    fold = mock.Mock()
+    bench = Bench({dispatcher.ARTIFACT_CALL_LOG: mock.Mock(), dispatcher.TRANSCRIPT_FOLD: fold})
+    payload = call_payload(tool(), event=protocol.POST_TOOL_BATCH)
+    dispatcher.respond(payload, bench.dispatch())
+    fold.backfill.assert_called_once_with(payload[protocol.TRANSCRIPT_PATH], folds=bench.adapters)
 
 
 def test_must_fill_the_log_after_recording_a_tool_batch() -> None:
@@ -415,10 +424,24 @@ def test_must_fill_the_log_after_recording_a_tool_batch() -> None:
     ]
 
 
-def test_must_record_a_tool_batch_that_cannot_be_logged_or_filled() -> None:
+def test_must_record_a_tool_batch_that_cannot_be_logged_filled_or_backfilled() -> None:
     bench = Bench()
     assert dispatcher.respond(call_payload(tool(), event=protocol.POST_TOOL_BATCH), bench.dispatch()) is None
-    assert bench.error_types() == [KeyError, KeyError]
+    assert bench.error_types() == [KeyError, KeyError, KeyError]
+
+
+def test_must_never_halt_a_session_on_a_quarantine_state_still_catching_up() -> None:
+    reason = said()
+
+    def behind_envelope(*_given: object) -> dict[str, object]:
+        transcript_index.mark_behind(generated.lowercase_token())
+        return {protocol.STOP_REASON: reason}
+
+    stages = quiet_stages()
+    stages[dispatcher.SESSION_QUARANTINE].halt_envelope.side_effect = behind_envelope
+    bench = Bench(stages)
+    dispatcher.respond(call_payload(tool()), bench.dispatch())
+    assert dispatcher.EJECT_SPAN in bench.clock.spans
 
 
 def test_must_answer_a_quarantined_session_before_any_other_stage() -> None:

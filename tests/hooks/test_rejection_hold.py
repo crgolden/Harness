@@ -2,9 +2,10 @@ import json
 from functools import reduce
 from typing import Any
 
-from harness.hooks import goal_check, rejection_hold
+from harness.hooks import card_owed, goal_check, rejection_hold
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import messages
+from harness.skills.parking_lot import parking_lot
 from harness.testing import generated
 from tests import picks
 from tests.words import folder, line, word
@@ -81,6 +82,73 @@ def refused(records: list[dict[str, Any]], name: str, tool_input: dict[str, Any]
 
 def again(call: Call, records: list[dict[str, Any]]) -> bool:
     return refused(records, call.name, call.input)
+
+
+def script_call(script: str, words: str) -> Call:
+    call = Call()
+    call.input = {protocol.COMMAND: rejection_hold.WORD_JOIN.join((word(), folder(script), words))}
+    return call
+
+
+def refused_scripts(records: list[dict[str, Any]]) -> list[str]:
+    state = reduce(rejection_hold.fold_record, records, rejection_hold.initial())
+    return list(state[rejection_hold.REFUSED_SCRIPTS])
+
+
+def test_must_name_the_script_and_its_words_a_rejection_with_no_word_refused() -> None:
+    script, words = word() + picks.first(rejection_hold.SCRIPT_SUFFIXES), word()
+    call = script_call(script, words)
+    assert refused_scripts([typed(word()), called(call), rejected(call)]) == [
+        rejection_hold.WORD_JOIN.join((script, words))
+    ]
+
+
+def test_must_name_a_rejected_landed_card_command_in_the_words_its_owed_line_quotes() -> None:
+    repo = word()
+    command = rejection_hold.WORD_JOIN.join(
+        (word(), json.dumps(folder(word(), goal_check.PARKING_LOT_SCRIPT)), parking_lot.COMMITTED, repo)
+    )
+    owed = card_owed.LANDED_LINE.format(key=word(), repo=repo, checkout=folder(word()))
+    script = rejection_hold.script_call({protocol.COMMAND: command})
+    assert script is not None
+    assert script in owed
+
+
+def test_must_name_a_rejected_card_refresh_command_in_the_words_its_owed_line_quotes() -> None:
+    repo, checkout = word(), folder(word())
+    script_path = json.dumps(folder(word(), goal_check.PARKING_LOT_SCRIPT))
+    message_file = json.dumps(folder(word(), word()))
+    command = rejection_hold.WORD_JOIN.join(
+        (word(), script_path, parking_lot.COMMIT, repo, message_file, parking_lot.CHECKOUT_OPTION, json.dumps(checkout))
+    )
+    owed = card_owed.REFRESH.format(repo=repo, checkout=checkout, key=word())
+    script = rejection_hold.script_call({protocol.COMMAND: command})
+    assert script is not None
+    assert script in owed
+
+
+def test_control_a_rejected_call_of_another_repo_is_not_in_the_refresh_line() -> None:
+    script_path = json.dumps(folder(word(), goal_check.PARKING_LOT_SCRIPT))
+    command = rejection_hold.WORD_JOIN.join((word(), script_path, parking_lot.COMMIT, word()))
+    owed = card_owed.REFRESH.format(repo=word(), checkout=folder(word()), key=word())
+    script = rejection_hold.script_call({protocol.COMMAND: command})
+    assert script is not None
+    assert script not in owed
+
+
+def test_control_a_rejection_with_feedback_names_no_refused_script() -> None:
+    call = script_call(word() + picks.first(rejection_hold.SCRIPT_SUFFIXES), word())
+    assert refused_scripts([typed(word()), called(call), rejected(call, word())]) == []
+
+
+def test_control_a_command_running_no_script_names_none() -> None:
+    call = script_call(word(), word())
+    assert refused_scripts([typed(word()), called(call), rejected(call)]) == []
+
+
+def test_control_any_words_the_operator_writes_clear_the_refused_scripts() -> None:
+    call = script_call(word() + picks.first(rejection_hold.SCRIPT_SUFFIXES), word())
+    assert refused_scripts([typed(word()), called(call), rejected(call), typed(word())]) == []
 
 
 def test_must_block_the_same_call_again_after_a_rejection_with_no_word() -> None:

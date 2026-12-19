@@ -3,7 +3,8 @@ import dataclasses
 import io
 import json
 import operator
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from concurrent import futures
 from typing import Any, BinaryIO
 
 import pytest
@@ -11,10 +12,10 @@ import pytest
 from harness.hooks import checkpoints
 from harness.hooks import transcript_index as index
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import code_digest, json_fields, text_lines
+from harness.shared import json_fields, text_lines
 from harness.testing import generated
 from tests import picks
-from tests.fakes import FakeFiles, RecordedFiles, fake_adapters
+from tests.fakes import FakeFiles, RecordedFiles
 from tests.words import folder, word
 
 CHUNK = index.CHECK_BYTES + generated.count()
@@ -284,37 +285,13 @@ def test_must_read_an_index_changed_on_disk_in_a_new_process() -> None:
     assert list(candidate_lines(path, [needle.encode()], root, indexes=new_process)) == [raw(first)]
 
 
-def test_must_build_again_an_index_another_code_wrote() -> None:
-    files, path, root, needle = FakeFiles(), transcript(), folder(word()), word()
-    first, second = json_line(needle), json_line(needle)
-    files.write_text(path, ended(first, second))
-    given = indexes(files)
-    candidate_lines(path, [needle.encode()], root, indexes=given)
-    kind = index.needles_kind(index.as_groups([needle.encode()]))
-    rewrite_index(
-        files, root, path, kind, saved_index(files, root, path, kind) | {index.LINES: [text_lines.FILE_START]}
-    )
-    other_code = dataclasses.replace(given, memo={}, producer=word())
-    assert list(candidate_lines(path, [needle.encode()], root, indexes=other_code)) == [raw(first), raw(second)]
-
-
 def remembered_first_line_only(path: str, root: str, needle: str, given: index.Indexes) -> None:
     candidate_lines(path, [needle.encode()], root, indexes=given)
     for _stamp, saved in given.memo.values():
         saved[index.LINES] = [text_lines.FILE_START]
 
 
-def test_must_not_reuse_a_remembered_index_another_code_built() -> None:
-    files, path, root, needle = FakeFiles(), transcript(), folder(word()), word()
-    first, second = json_line(needle), json_line(needle)
-    files.write_text(path, ended(first, second))
-    given = indexes(files)
-    remembered_first_line_only(path, root, needle, given)
-    other_code = dataclasses.replace(given, producer=word())
-    assert list(candidate_lines(path, [needle.encode()], root, indexes=other_code)) == [raw(first), raw(second)]
-
-
-def test_control_a_remembered_index_of_the_same_code_is_reused() -> None:
+def test_must_reuse_a_remembered_index_while_its_transcript_is_unchanged() -> None:
     files, path, root, needle = FakeFiles(), transcript(), folder(word()), word()
     first = json_line(needle)
     files.write_text(path, ended(first, json_line(needle)))
@@ -411,49 +388,25 @@ def test_control_a_pass_cut_off_before_its_first_checkpoint_keeps_nothing() -> N
     assert cut_after_one_chunk(index.INDEX_CHECKPOINT_BYTES) == []
 
 
-def asked_then_landed(checkpoint_bytes: int) -> tuple[str, str]:
+def asked_then_grown(checkpoint_bytes: int) -> tuple[int, int]:
     files, path, root, needle, other = FakeFiles(), transcript(), folder(word()), word(), word()
-    files.write_text(path, ended(json_line(needle), json_line(other)))
+    files.write_text(path, ended(json_line(needle)))
     given = dataclasses.replace(indexes(files), checkpoint_bytes=checkpoint_bytes)
     candidate_lines(path, [needle.encode()], root, indexes=given)
-    landed = dataclasses.replace(given, memo={}, producer=word())
-    candidate_lines(path, [other.encode()], root, indexes=landed)
+    files.append_text(path, ended(json_line(other)))
+    candidate_lines(path, [other.encode()], root, indexes=dataclasses.replace(given, memo={}))
     kind = index.needles_kind(index.as_groups([needle.encode()]))
-    return saved_index(files, root, path, kind)[index.PRODUCER], landed.producer
+    return saved_index(files, root, path, kind)[index.OFFSET], files.size(path)
 
 
-def test_must_rebuild_every_group_a_reader_asked_for_in_one_far_pass() -> None:
-    held, landed = asked_then_landed(index.LF_LENGTH)
-    assert held == landed
+def test_must_extend_every_group_a_reader_asked_for_in_one_far_pass() -> None:
+    held, size = asked_then_grown(index.LF_LENGTH)
+    assert held == size
 
 
-def test_control_a_near_pass_builds_only_the_groups_it_was_asked_for() -> None:
-    held, landed = asked_then_landed(index.INDEX_CHECKPOINT_BYTES)
-    assert held != landed
-
-
-def asked_across_two_landings(asked_again: bool) -> tuple[bool, bool]:
-    files, path, root, needle, other = FakeFiles(), transcript(), folder(word()), word(), word()
-    files.write_text(path, ended(json_line(needle), json_line(other)))
-    given = dataclasses.replace(indexes(files), checkpoint_bytes=index.LF_LENGTH)
-    candidate_lines(path, [needle.encode()], root, indexes=given)
-    second = dataclasses.replace(given, memo={}, producer=word())
-    again = [needle.encode()] if asked_again else []
-    candidate_lines(path, [other.encode(), *again], root, indexes=second)
-    third = dataclasses.replace(given, memo={}, producer=word())
-    candidate_lines(path, [other.encode()], root, indexes=third)
-    kind = index.needles_kind(index.as_groups([needle.encode()]))
-    rebuilt = saved_index(files, root, path, kind)[index.PRODUCER] == third.producer
-    manifest = saved_index(files, root, path, index.GROUPS_KIND)
-    return rebuilt, [needle] in [*manifest[index.GROUPS], *manifest[index.CARRIED]]
-
-
-def test_must_drop_a_group_no_reader_asked_for_since_the_last_landing_from_the_manifest() -> None:
-    assert asked_across_two_landings(asked_again=False) == (False, False)
-
-
-def test_control_a_group_asked_for_again_after_a_landing_is_rebuilt_and_kept_at_the_next() -> None:
-    assert asked_across_two_landings(asked_again=True) == (True, True)
+def test_control_a_near_pass_extends_only_the_groups_it_was_asked_for() -> None:
+    held, size = asked_then_grown(index.INDEX_CHECKPOINT_BYTES)
+    assert held != size
 
 
 def test_must_not_read_a_saved_true_as_a_line_offset() -> None:
@@ -462,12 +415,6 @@ def test_must_not_read_a_saved_true_as_a_line_offset() -> None:
 
 def test_control_a_saved_count_is_a_line_offset() -> None:
     assert index.is_offset(generated.count()) is True
-
-
-def test_must_key_the_live_indexes_by_the_index_code() -> None:
-    adapters = fake_adapters()
-    expected = code_digest.code_key(index.INDEX_CODE, adapters.module_digest)
-    assert index.process_indexes(adapters).producer == expected
 
 
 def test_control_another_kind_is_its_own_index() -> None:
@@ -583,6 +530,214 @@ def test_must_read_result_records_as_parsed_objects() -> None:
     assert index.result_records(path, [wanted], None, indexes=indexes(files)) == [json.loads(line)]
 
 
+def budgeted_results(budget_of: Any) -> tuple[list[dict[str, Any]], str, str, list[str]]:
+    files, path, first, second = FakeFiles(), transcript(), word(), word()
+    first_line, second_line = result_line(first), result_line(second)
+    files.write_text(path, ended(first_line, second_line))
+    length = len(raw(first_line))
+    chunked = index.Indexes(files=files, memo={}, root=None, chunk_bytes=length)
+    with index.watched(budget_of(length, files.size(path))) as watch:
+        found = index.result_records(path, [first, second], None, indexes=chunked)
+    return found, first_line, second_line, watch.behind
+
+
+def test_must_index_results_no_further_than_the_watch_budget_and_mark_them_behind() -> None:
+    found, first_line, _, behind = budgeted_results(lambda first, _size: first)
+    assert (found, behind) == ([json.loads(first_line)], [index.RESULTS_KIND])
+
+
+def test_control_a_results_index_whose_budget_covers_the_transcript_marks_nothing() -> None:
+    found, first_line, second_line, behind = budgeted_results(lambda _first, size: size)
+    assert (found, behind) == ([json.loads(first_line), json.loads(second_line)], [])
+
+
+def test_must_carry_a_nested_watchs_behind_mark_to_the_watch_around_it() -> None:
+    kind = word()
+    with index.watched() as outer, index.watched():
+        index.mark_behind(kind)
+    assert outer.behind == [kind]
+
+
+def test_control_a_watch_outside_any_other_carries_its_mark_nowhere() -> None:
+    with index.watched():
+        index.mark_behind(word())
+    assert index.current_watch() is None
+
+
+def large_budget() -> int:
+    return index.TAIL_CLAIM_BYTES + generated.number()
+
+
+def large_claim(budget: int) -> int:
+    return budget + index.TAIL_CLAIM_BYTES + generated.number()
+
+
+def test_must_leave_a_claim_outside_every_watch_unbounded() -> None:
+    assert index.claim(index.DATA_START, generated.number()) is None
+
+
+def test_must_grant_a_claim_no_more_than_the_pool_holds() -> None:
+    budget = large_budget()
+    with index.watched(budget):
+        assert index.claim(index.DATA_START, large_claim(budget)) == budget
+
+
+def test_must_grant_a_claim_inside_the_pool_in_full() -> None:
+    budget = large_budget()
+    with index.watched(budget):
+        assert index.claim(index.DATA_START, budget) is None
+
+
+def test_must_grant_a_tail_claim_from_an_empty_pool() -> None:
+    budget = large_budget()
+    with index.watched(budget):
+        index.claim(index.DATA_START, large_claim(budget))
+        assert index.claim(index.DATA_START, index.TAIL_CLAIM_BYTES) is None
+
+
+def test_must_grant_a_budgeted_tail_claim_from_an_empty_pool_up_to_the_end() -> None:
+    budget = large_budget()
+    with index.watched(budget):
+        index.claim(index.DATA_START, large_claim(budget))
+        stop = index.claim(index.DATA_START, index.TAIL_CLAIM_BYTES, large_claim(budget))
+    assert stop == index.TAIL_CLAIM_BYTES
+
+
+def test_control_a_budget_under_the_tail_draws_on_the_pool() -> None:
+    budget = large_budget()
+    with index.watched(budget):
+        index.claim(index.DATA_START, large_claim(budget))
+        stop = index.claim(index.DATA_START, index.TAIL_CLAIM_BYTES, generated.natural_below(index.TAIL_CLAIM_BYTES))
+    assert stop == index.DATA_START
+
+
+def test_control_a_claim_past_the_tail_from_an_empty_pool_gets_nothing() -> None:
+    budget = large_budget()
+    with index.watched(budget):
+        index.claim(index.DATA_START, large_claim(budget))
+        assert index.claim(index.DATA_START, index.TAIL_CLAIM_BYTES + generated.number()) == index.DATA_START
+
+
+def test_must_draw_every_watch_on_one_pool_from_the_same_budget() -> None:
+    budget = large_budget()
+    pool = index.Pool(budget)
+    with index.watched(pool=pool):
+        index.claim(index.DATA_START, large_claim(budget))
+    with index.watched(pool=pool):
+        assert index.claim(index.DATA_START, large_claim(budget)) == index.DATA_START
+
+
+def test_control_a_watch_with_its_own_pool_keeps_its_whole_budget() -> None:
+    budget = large_budget()
+    with index.watched(pool=index.Pool(budget)):
+        index.claim(index.DATA_START, large_claim(budget))
+    with index.watched(budget):
+        assert index.claim(index.DATA_START, large_claim(budget)) == budget
+
+
+def test_must_draw_a_nested_watch_on_the_pool_of_the_watch_around_it() -> None:
+    budget = large_budget()
+    with index.watched(budget):
+        with index.watched():
+            index.claim(index.DATA_START, large_claim(budget))
+        assert index.claim(index.DATA_START, large_claim(budget)) == index.DATA_START
+
+
+def test_must_return_to_the_pool_what_a_claim_left_unread() -> None:
+    budget = large_budget()
+    unread = generated.natural_below(budget)
+    with index.watched(budget):
+        stop = index.claim(index.DATA_START, large_claim(budget))
+        index.settle_claim(stop, budget - unread)
+        assert index.claim(index.DATA_START, large_claim(budget)) == unread
+
+
+def test_must_never_grant_from_an_overspent_pool() -> None:
+    budget = large_budget()
+    with index.watched(budget):
+        stop = index.claim(index.DATA_START, large_claim(budget))
+        index.settle_claim(stop, budget + generated.number())
+        assert index.claim(index.DATA_START, large_claim(budget)) == index.DATA_START
+
+
+def test_must_read_no_more_than_the_pool_across_concurrent_claims() -> None:
+    budget = large_budget()
+    pool, claims = index.Pool(budget), generated.count()
+
+    def claimed(_: int) -> int | None:
+        with index.watched(pool=pool):
+            return index.claim(index.DATA_START, large_claim(budget))
+
+    with futures.ThreadPoolExecutor(claims) as threads:
+        granted = list(threads.map(claimed, range(claims)))
+    assert sum(stop or index.NO_BYTES for stop in granted) == budget
+
+
+def worker_claim(budget: int, handed: Callable[[index.Watch], index.Watch | None]) -> int | None:
+    with index.watched(budget) as watch, futures.ThreadPoolExecutor(generated.count()) as threads:
+        return threads.submit(carried_claim, handed(watch), large_claim(budget)).result()
+
+
+def carried_claim(watch: index.Watch | None, size: int) -> int | None:
+    with index.carried(watch):
+        return index.claim(index.DATA_START, size)
+
+
+def test_must_bound_a_worker_threads_claim_by_the_watch_carried_into_it() -> None:
+    budget = large_budget()
+    assert worker_claim(budget, lambda watch: watch) == budget
+
+
+def test_control_a_worker_thread_with_no_carried_watch_claims_unbounded() -> None:
+    assert worker_claim(large_budget(), lambda _: None) is None
+
+
+def test_must_carry_a_worker_threads_behind_mark_to_the_watch_it_was_handed() -> None:
+    kind = word()
+    with index.watched() as watch, futures.ThreadPoolExecutor(generated.count()) as threads:
+        threads.submit(carried_mark, watch, kind).result()
+    assert watch.behind == [kind]
+
+
+def carried_mark(watch: index.Watch, kind: str) -> None:
+    with index.carried(watch):
+        index.mark_behind(kind)
+
+
+def test_must_restore_the_threads_own_watch_after_a_carried_one() -> None:
+    with index.carried(index.Watch(index.Pool(generated.number()))):
+        pass
+    assert index.current_watch() is None
+
+
+def test_must_stop_a_scan_at_its_claim_on_a_line_end() -> None:
+    files, path = FakeFiles(), transcript()
+    first = result_line(word())
+    files.write_text(path, ended(first, result_line(word())))
+    with files.opened(path) as (handle, _, _):
+        _, reached = index.scan(handle, index.DATA_START, lambda _line, _offset: None, stop=len(ended(first)))
+    assert reached == len(ended(first))
+
+
+def test_must_finish_the_line_a_claim_cuts() -> None:
+    files, path = FakeFiles(), transcript()
+    first = result_line(word())
+    files.write_text(path, ended(first, result_line(word())))
+    with files.opened(path) as (handle, _, _):
+        _, reached = index.scan(handle, index.DATA_START, lambda _line, _offset: None, stop=len(first) - len(word()))
+    assert reached == len(ended(first))
+
+
+def test_must_grow_each_read_past_a_claim_by_the_bytes_already_past_it() -> None:
+    stop, past = generated.number(), index.CHECK_BYTES + generated.number()
+    assert index.read_bytes(stop + past, stop, generated.number()) == past
+
+
+def test_control_a_read_just_past_a_claim_takes_one_check_step() -> None:
+    stop = generated.number()
+    assert index.read_bytes(stop, stop, generated.number()) == index.CHECK_BYTES
+
+
 @dataclasses.dataclass(frozen=True)
 class Backward:
     data: bytes
@@ -619,6 +774,23 @@ def test_must_find_the_qualifying_line_one_back_from_the_newest_when_asked_for_t
     data = io.BytesIO(found.data)
     second = index.NEWEST + index.NEWEST
     assert index.last_line(data, len(found.data), found.groups, bool, generated.count(), second) == found.older
+
+
+def test_must_find_no_line_whose_start_lies_before_the_floor() -> None:
+    needle, fillers = word(), [json_line(word()) for _ in range(generated.count())]
+    before = len(ended(*fillers).encode())
+    data = ended(*fillers, json_line(needle), *fillers).encode()
+    groups = index.as_groups([needle.encode()])
+    floor = before + index.LF_LENGTH + index.LF_LENGTH
+    assert index.last_line(io.BytesIO(data), len(data), groups, bool, generated.count(), index.NEWEST, floor) is None
+
+
+def test_must_find_a_line_that_starts_exactly_at_the_floor() -> None:
+    needle, fillers = word(), [json_line(word()) for _ in range(generated.count())]
+    floor = len(ended(*fillers).encode())
+    data = ended(*fillers, json_line(needle), *fillers).encode()
+    groups = index.as_groups([needle.encode()])
+    assert index.last_line(io.BytesIO(data), len(data), groups, bool, generated.count(), index.NEWEST, floor) == floor
 
 
 def test_control_no_qualifying_line_finds_nothing() -> None:
@@ -674,3 +846,26 @@ def test_control_a_missing_transcript_fails_its_read() -> None:
     path, files = transcript(), FakeFiles()
     with pytest.raises(FileNotFoundError):
         index.bytes_from(path, text_lines.FILE_START, files)
+
+
+def ended_after(done: str, rest: str, chunk_bytes: int) -> bool:
+    data = raw(done) + rest.encode()
+    return index.ended_at(io.BytesIO(data), len(raw(done)), chunk_bytes)
+
+
+def test_must_answer_ended_at_the_last_byte() -> None:
+    data = raw(json_line(word()))
+    assert index.ended_at(io.BytesIO(data), len(data), CHUNK)
+
+
+def test_must_answer_ended_before_a_short_unfinished_line() -> None:
+    assert ended_after(json_line(word()), word(), CHUNK)
+
+
+def test_control_a_short_rest_holding_a_whole_line_is_not_ended() -> None:
+    assert not ended_after(json_line(word()), ended(json_line(word())), CHUNK)
+
+
+def test_control_a_rest_as_long_as_a_chunk_with_no_line_end_is_not_ended() -> None:
+    rest = word()
+    assert not ended_after(json_line(word()), rest, len(rest))
