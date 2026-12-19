@@ -46,7 +46,6 @@ from harness.shared import (
     artifact_db_calls,
     claude_code_protocol,
     claude_temp,
-    code_digest,
     data_scripts,
     env_names,
     exit_codes,
@@ -117,7 +116,6 @@ FORMAT_H_CI = "--format=%H %cI"
 FORMAT_CT = "--format=%ct"
 NAME_ONLY = "--name-only"
 OFFSET = "offset"
-PRODUCER = "producer"
 SLOTRELEASED = "slotReleased"
 IN_TURN_POLL = "in_turn_poll"
 EVALUATE_PROBE = "evaluate_probe"
@@ -1050,13 +1048,6 @@ class ScanRead(Protocol):
     def __call__(self, path: str, cache_root: str, *, fresh: bool = False) -> tuple[dict[str, Any], bool]: ...
 
 
-UNSTAMPED_CODE = "unstamped"
-
-
-def unstamped_module(_name: str) -> str:
-    return UNSTAMPED_CODE
-
-
 type ScanSave = Callable[[str, str, dict[str, Any]], None]
 type FoldStep = Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]]
 
@@ -1183,7 +1174,6 @@ class Cadence:
     state_root: str
     environ: Mapping[str, str]
     history_judge: Classifier | None = None
-    module_digest: code_digest.SourceDigest = unstamped_module
     readings: DecisionReadings = dataclasses.field(default_factory=DecisionReadings)
     scripts: dict[str, tuple[bool, str, bool]] = dataclasses.field(default_factory=dict)
     real_paths: dict[str, str] = dataclasses.field(default_factory=dict)
@@ -1240,7 +1230,6 @@ def process_cadence(adapters: Adapters) -> Cadence:
         commit_problems=functools.partial(live_commit_problems, adapters=adapters),
         records=live_record_reads(adapters),
         environ=adapters.environ,
-        module_digest=adapters.module_digest,
     )
     CADENCES[id(adapters)] = (adapters, cadence)
     return cadence
@@ -4385,6 +4374,10 @@ def item_summary(items: list[str], path: str) -> messages.Text:
     return messages.concatenated(messages.Text(PROBLEM_SEPARATOR.join(shown)), tail)
 
 
+def is_full_gate_launch(command: object) -> bool:
+    return isinstance(command, str) and bool(RE_GATE_PS1.search(command)) and not is_probe_command(command)
+
+
 def is_probe_command(command: object) -> bool:
     return (
         isinstance(command, str)
@@ -4868,6 +4861,7 @@ CLASSIFIED_KEY = "classified"
 CLASSIFIERS_KEPT = 8
 HISTORY_CLASSIFIER = "history"
 CLASSIFIER_JOIN = "-"
+CLASSIFIER_KEY_CHARACTERS = 16
 QUALIFIED_JOIN = "."
 BOUND_FUNCTION = "__func__"
 MODULE_NAME = "__module__"
@@ -4914,9 +4908,8 @@ class ClassifiedCalls:
     def __init__(self, scans: dict[str, dict[str, Any]], classifier: Classifier, name: str, cadence: Cadence) -> None:
         self.scans, self.classifier = scans, classifier
         self.cadence = cadence
-        target = classifier_target(classifier)
-        inputs = classifier_inputs(cadence)
-        self.by = name + CLASSIFIER_JOIN + code_digest.code_key((target, inputs), cadence.module_digest)
+        inputs = json.dumps((classifier_name(classifier), classifier_inputs(cadence))).encode(text_lines.UTF8)
+        self.by = name + CLASSIFIER_JOIN + hashlib.sha256(inputs).hexdigest()[:CLASSIFIER_KEY_CHARACTERS]
         self.changed: set[str] = set()
 
     def verdicts(self, path: str) -> dict[str, bool]:

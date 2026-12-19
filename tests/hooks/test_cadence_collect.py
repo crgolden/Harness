@@ -11,7 +11,7 @@ import pytest
 
 from harness.hooks import declaration_fields, transcript_scan
 from harness.hooks import gate_cadence_check as gate
-from harness.shared import claude_code_protocol, code_digest, env_names, workspace_names
+from harness.shared import claude_code_protocol, env_names, workspace_names
 from harness.testing import generated
 from tests import picks
 from tests.hooks.cadence_bench import Bench
@@ -500,21 +500,11 @@ def test_control_two_classifiers_get_two_names() -> None:
     assert gate.classifier_name(every_call) != gate.classifier_name(no_call)
 
 
-def renamed_as(classifier: gate.Classifier, module: str, name: str) -> gate.Classifier:
+def renamed_as(classifier: gate.Classifier, name: str) -> gate.Classifier:
     function = cast(types.FunctionType, classifier)
-    copy = types.FunctionType(function.__code__, {**function.__globals__, code_digest.MODULE_NAME: module})
+    copy = types.FunctionType(function.__code__, function.__globals__)
     copy.__qualname__ = name
     return copy
-
-
-def test_must_judge_a_call_again_when_the_classifier_code_changed() -> None:
-    bench, path, call_id = Bench(), folder(word()), word()
-    module, name = code_digest.PACKAGE_PREFIX + generated.lowercase_token(), generated.lowercase_token()
-    scans: dict[str, dict[str, Any]] = {path: {}}
-    call = classified_call(path)
-    gate.ClassifiedCalls(scans, renamed_as(every_call, module, name), CALLER, bench.cadence).verdict(call_id, call)
-    changed = renamed_as(no_call, module, name)
-    assert gate.ClassifiedCalls(scans, changed, CALLER, bench.cadence).verdict(call_id, call) is False
 
 
 def verdict_after(change: Callable[[Bench], None]) -> bool | None:
@@ -524,7 +514,7 @@ def verdict_after(change: Callable[[Bench], None]) -> bool | None:
     call = classified_call(path)
     gate.ClassifiedCalls(scans, every_call, CALLER, bench.cadence).verdict(call_id, call)
     change(bench)
-    same_name = renamed_as(no_call, every_call.__module__, every_call.__qualname__)
+    same_name = renamed_as(no_call, every_call.__qualname__)
     return gate.ClassifiedCalls(scans, same_name, CALLER, bench.cadence).verdict(call_id, call)
 
 
@@ -556,10 +546,18 @@ def test_control_a_skill_commands_map_written_with_its_same_text_keeps_the_verdi
     assert verdict_after(map_written_again) is True
 
 
-def test_control_a_call_judged_under_the_same_key_is_not_judged_again() -> None:
+def test_must_judge_a_call_again_for_another_classifier_under_the_same_label() -> None:
     bench, path, call_id = Bench(), folder(word()), word()
     scans: dict[str, dict[str, Any]] = {path: {}}
     call = classified_call(path)
     gate.ClassifiedCalls(scans, every_call, CALLER, bench.cadence).verdict(call_id, call)
-    same_name = renamed_as(no_call, every_call.__module__, every_call.__qualname__)
+    assert gate.ClassifiedCalls(scans, no_call, CALLER, bench.cadence).verdict(call_id, call) is False
+
+
+def test_must_keep_the_verdict_a_classifier_gave_before_its_code_changed() -> None:
+    bench, path, call_id = Bench(), folder(word()), word()
+    scans: dict[str, dict[str, Any]] = {path: {}}
+    call = classified_call(path)
+    gate.ClassifiedCalls(scans, every_call, CALLER, bench.cadence).verdict(call_id, call)
+    same_name = renamed_as(no_call, every_call.__qualname__)
     assert gate.ClassifiedCalls(scans, same_name, CALLER, bench.cadence).verdict(call_id, call) is True

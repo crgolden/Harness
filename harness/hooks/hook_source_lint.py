@@ -65,7 +65,6 @@ LAYER_READS = (
 )
 LAYER_READERS = frozenset(
     {
-        "declared_items.py:messages_since",
         "declared_items.py:records_since",
         "find_stop_hook_misfires.py:newest_assistant_text_before",
         "find_stop_hook_misfires.py:replay",
@@ -159,6 +158,19 @@ PLANTED_LAYER_READ = (
     f"    return transcript_index.{transcript_index.bytes_from.__name__}(path, 0, files)\n"
 )
 LAYER_READER_CONTROL = "control: the layer-reader rule no longer sees a planted unlisted reader of the transcript layer"
+UNCLAIMED_READER = (
+    "{reader} reads a session transcript through the transcript layer without reserving its bytes: call "
+    f"transcript_index.{transcript_index.claim.__name__} before the read, read no further than its grant, and "
+    f"transcript_index.{transcript_index.settle_claim.__name__} after it"
+)
+PLANTED_CLAIMED_READ = (
+    f"def {PLANTED_LAYER_READER}(files, path, size):\n"
+    f"    stop = transcript_index.{transcript_index.claim.__name__}(0, size)\n"
+    f"    return transcript_index.{transcript_index.bytes_from.__name__}(path, stop, files)\n"
+)
+CLAIMED_READER_CONTROL = (
+    "control: the claim rule refuses a planted reader of the transcript layer that claims its bytes"
+)
 NEEDLELESS_FOLD = (
     "{at} folds a transcript with no searchable "
     + NEEDLE_GROUPS
@@ -573,9 +585,28 @@ def layer_readers(sources: list[tuple[str, ast.Module]]) -> set[str]:
     }
 
 
+def claims(function: ast.AST) -> bool:
+    return any(
+        isinstance(node, ast.Call) and called_name(node) == transcript_index.claim.__name__
+        for node in ast.walk(function)
+    )
+
+
+def unclaimed_readers(sources: list[tuple[str, ast.Module]]) -> set[str]:
+    return {
+        READER.format(module=name, function=function.name)
+        for name, tree in sources
+        for function in ast.walk(tree)
+        if isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and any(isinstance(node, ast.Call) and called_name(node) in LAYER_READS for node in ast.walk(function))
+        and not claims(function)
+    }
+
+
 def layer_reader_problems(sources: list[tuple[str, ast.Module]], listed: frozenset[str] = LAYER_READERS) -> list[str]:
     readers = layer_readers(sources)
     found = [UNLISTED_READER.format(reader=reader) for reader in sorted(readers - listed)]
+    found += [UNCLAIMED_READER.format(reader=reader) for reader in sorted(unclaimed_readers(sources))]
     return found + [LISTED_READER_GONE.format(reader=reader) for reader in sorted(listed - readers)]
 
 
@@ -925,7 +956,7 @@ def problems(files: SourceFiles, imported: Callable[[str], types.ModuleType]) ->
 
 
 def control_problems() -> list[str]:
-    return rule_controls() + source_controls() + message_controls() + message_command_controls()
+    return rule_controls() + source_controls() + layer_controls() + message_controls() + message_command_controls()
 
 
 def rule_controls() -> list[str]:
@@ -967,6 +998,11 @@ def source_controls() -> list[str]:
         found.append(RESTARTED_FOLD_CONTROL)
     if len(shared_kinds(module_kinds([planted_kind_module()]))) != ONE_BINDING:
         found.append(SHARED_KIND_CONTROL)
+    return found
+
+
+def layer_controls() -> list[str]:
+    found = []
     planted_open = SECOND_OPEN.format(
         opener=READER.format(module=ONE_OPEN_MODULE, function=PLANTED_OPENER),
         one=READER.format(module=ONE_OPEN_MODULE, function=transcript_index.opened_file.__name__),
@@ -975,9 +1011,14 @@ def source_controls() -> list[str]:
         found.append(SECOND_OPEN_CONTROL)
     planted_reader = READER.format(module=PLANTED_MODULE, function=PLANTED_LAYER_READER)
     if layer_reader_problems([(PLANTED_MODULE, ast.parse(PLANTED_LAYER_READ))], frozenset()) != [
-        UNLISTED_READER.format(reader=planted_reader)
+        UNLISTED_READER.format(reader=planted_reader),
+        UNCLAIMED_READER.format(reader=planted_reader),
     ]:
         found.append(LAYER_READER_CONTROL)
+    if layer_reader_problems([(PLANTED_MODULE, ast.parse(PLANTED_CLAIMED_READ))], frozenset()) != [
+        UNLISTED_READER.format(reader=planted_reader)
+    ]:
+        found.append(CLAIMED_READER_CONTROL)
     return found
 
 

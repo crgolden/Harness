@@ -13,10 +13,8 @@ from harness.hooks import checkpoints, transcript_index
 from harness.shared import (
     claude_code_protocol,
     claude_temp,
-    code_digest,
     json_fields,
     process_liveness,
-    session_home,
     text_lines,
 )
 from harness.shared.adapter_set import Adapters, built
@@ -27,7 +25,6 @@ type Stamp = tuple[int, int]
 
 FOLD_DIRECTORY = "transcript-fold"
 STORE_LEVEL = 1
-CODE_KEY = "code"
 OFFSET = "offset"
 STATE = "state"
 HEAD = "head"
@@ -36,8 +33,7 @@ START = "start"
 FOLD_KIND = "fold"
 HEAD_KIND = "head"
 FIRST_KIND = "first"
-CODE_JOIN = "-"
-KEPT_CODE_KEYS = 4
+REASON_PART_JOIN = "-"
 OPEN_ATTEMPTS = 3
 BOUNDARY_LINE = 0
 FOLD_LOG = "fold.log"
@@ -49,7 +45,7 @@ RESTARTED = "restarted"
 REASON_JOIN = ","
 UNREADABLE = "unreadable"
 UNDECODED = "undecoded"
-OTHER_CODE = "other code"
+OTHER_SHAPE = "other shape"
 NO_OFFSET = "no offset"
 NO_STATE = "no state"
 TRANSCRIPT_CHANGED = "transcript changed"
@@ -68,6 +64,8 @@ LOCKED = "locked"
 SHARED = "shared"
 UNLOCKED = "unlocked"
 OWNER_JOIN = " "
+BACKFILL_KIND = "backfill"
+FAR_BEHIND = "far behind"
 
 
 class FoldFiles(transcript_index.IndexFiles, Protocol):
@@ -87,9 +85,8 @@ class FoldFiles(transcript_index.IndexFiles, Protocol):
 @dataclasses.dataclass(frozen=True)
 class Folds:
     files: FoldFiles
-    memo: dict[tuple[str, str, str], tuple[Stamp, Any]]
+    memo: dict[tuple[str, str], tuple[Stamp, Any]]
     root: str
-    keyed: Callable[[tuple[object, ...]], str]
     chunk_bytes: int = transcript_index.CHUNK_BYTES
     index_root: str | None = None
     log: Callable[[str], None] | None = None
@@ -100,6 +97,7 @@ class Folds:
     lock_stale_seconds: float = LOCK_STALE_SECONDS
     owner: Callable[[], str] = str
     holder_runs: Callable[[str], bool] = bool
+    scan_budget_bytes: int | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -142,16 +140,16 @@ def logged(folds: Folds, line: FoldLogLine) -> None:
         folds.log(LOG_JOIN.join(line))
 
 
-FOLD_MEMOS: dict[int, tuple[FoldFiles, dict[tuple[str, str, str], tuple[Stamp, Any]]]] = {}
+FOLD_MEMOS: dict[int, tuple[FoldFiles, dict[tuple[str, str], tuple[Stamp, Any]]]] = {}
 
 
-def files_memo(files: FoldFiles) -> dict[tuple[str, str, str], tuple[Stamp, Any]]:
+def files_memo(files: FoldFiles) -> dict[tuple[str, str], tuple[Stamp, Any]]:
     held = FOLD_MEMOS.get(id(files))
     if held is not None:
         owner, kept = held
         if owner is files:
             return kept
-    memo: dict[tuple[str, str, str], tuple[Stamp, Any]] = {}
+    memo: dict[tuple[str, str], tuple[Stamp, Any]] = {}
     FOLD_MEMOS[id(files)] = (files, memo)
     return memo
 
@@ -174,7 +172,6 @@ def process_folds(adapters: Adapters) -> Folds:
         files=adapters.files,
         memo=files_memo(adapters.files),
         root=root,
-        keyed=functools.partial(code_digest.code_key, source_digest=adapters.module_digest),
         index_root=claude_temp.transcript_index_root_of(adapters),
         log=log_sink(root, adapters.files),
         owner=functools.partial(owner_token, adapters.pid, adapters.process_status),
@@ -190,45 +187,20 @@ def fold_lines_with(adapters: Adapters) -> Callable[..., Any]:
     return functools.partial(fold_lines, folds=adapters)
 
 
-def reader_key(folds: Folds, *reader: object) -> str:
-    return folds.keyed(reader)
+def grouped_kind(kind: str, groups: transcript_index.Groups | None) -> str:
+    return kind + transcript_index.KIND_SEPARATOR + transcript_index.needles_kind(groups) if groups else kind
 
 
-def state_file(root: str, path: str, kind: str, code_key: str, files: ports.RealPaths) -> str:
-    base = transcript_index.index_file(root, path, FOLD_KIND + transcript_index.KIND_SEPARATOR + kind, files)
-    return base[: -len(session_home.JSON_SUFFIX)] + CODE_JOIN + code_key + session_home.JSON_SUFFIX
+def state_file(root: str, path: str, kind: str, files: ports.RealPaths) -> str:
+    return transcript_index.index_file(root, path, FOLD_KIND + transcript_index.KIND_SEPARATOR + kind, files)
 
 
-def code_stem(file_name: str) -> str:
-    stem, _, _ = os.path.basename(file_name).rpartition(CODE_JOIN)
-    return stem + CODE_JOIN
-
-
-def code_key_of(name: str) -> str:
-    version, _, _ = name.removesuffix(session_home.JSON_SUFFIX).partition(checkpoints.OFFSET_MARK)
-    return version
-
-
-def stale_code_keys(stamped: list[tuple[float, str]], stem: str) -> list[str]:
-    newest: dict[str, float] = {}
-    named: dict[str, list[tuple[float, str]]] = {}
-    for moment, name in stamped:
-        if name.startswith(stem) and name.endswith(session_home.JSON_SUFFIX):
-            version = code_key_of(name)
-            newest[version] = max(moment, newest.get(version, moment))
-            named.setdefault(version, []).append((moment, name))
-    ranked = sorted(((moment, version) for version, moment in newest.items()), reverse=True)
-    return [name for _, version in ranked[KEPT_CODE_KEYS:] for _, name in sorted(named[version], reverse=True)]
-
-
-def prune_code_keys(file_name: str, files: FoldFiles) -> None:
-    folder = os.path.dirname(file_name)
-    try:
-        stamped = [(files.modified(os.path.join(folder, name)), name) for name in files.list_dir(folder)]
-        for name in stale_code_keys(stamped, code_stem(file_name)):
-            files.remove(os.path.join(folder, name))
-    except OSError:
-        return
+def same_shape(state: object, blank: object) -> bool:
+    if isinstance(blank, dict):
+        return isinstance(state, dict) and all(key in state for key in blank)
+    if isinstance(blank, list | tuple):
+        return isinstance(state, list | tuple)
+    return True
 
 
 def decoded(data: bytes) -> object:
@@ -238,46 +210,53 @@ def decoded(data: bytes) -> object:
         return None
 
 
-def rejection(saved: object, code_key: str, handle: BinaryIO, size: int) -> str | None:
+def rejection(saved: object, initial: Callable[[], Any], handle: BinaryIO, size: int) -> str | None:
     if not isinstance(saved, dict):
         return UNDECODED
-    if saved.get(CODE_KEY) != code_key:
-        return OTHER_CODE
     if not isinstance(saved.get(OFFSET), int):
         return NO_OFFSET
     if STATE not in saved:
         return NO_STATE
+    if not same_shape(saved[STATE], initial()):
+        return OTHER_SHAPE
     if not transcript_index.still_valid(saved, handle, size):
         return TRANSCRIPT_CHANGED
     return None
 
 
 def load(
-    file_name: str, code_key: str, files: FoldFiles, handle: BinaryIO, size: int, rejected: list[str] | None = None
+    file_name: str,
+    initial: Callable[[], Any],
+    files: FoldFiles,
+    handle: BinaryIO,
+    size: int,
+    rejected: list[str] | None = None,
 ) -> dict[str, Any] | None:
     reasons = [] if rejected is None else rejected
 
     def accept(data: bytes) -> dict[str, Any] | None:
         saved = decoded(data)
-        reason = rejection(saved, code_key, handle, size)
+        reason = rejection(saved, initial, handle, size)
         if reason is not None:
             reasons.append(reason)
             return None
         return saved if isinstance(saved, dict) else None
 
     def unreadable(error: BaseException) -> None:
-        reasons.append(UNREADABLE + CODE_JOIN + type(error).__name__)
+        reasons.append(UNREADABLE + REASON_PART_JOIN + type(error).__name__)
 
     return checkpoints.newest(file_name, files, files.read_bytes, accept, unreadable)
 
 
-def save(file_name: str, saved: dict[str, Any], files: FoldFiles) -> None:
+def save(
+    file_name: str, saved: dict[str, Any], files: FoldFiles, pruned: checkpoints.Pruning = checkpoints.superseded
+) -> None:
     data = json.dumps(saved, separators=json_fields.COMPACT_SEPARATORS).encode(text_lines.UTF8)
-    checkpoints.put(file_name, saved[OFFSET], zlib.compress(data, STORE_LEVEL), files)
+    checkpoints.put(file_name, saved[OFFSET], zlib.compress(data, STORE_LEVEL), files, pruned=pruned)
 
 
-def fresh(code_key: str, initial: Callable[[], Any]) -> dict[str, Any]:
-    return {CODE_KEY: code_key, OFFSET: text_lines.FILE_START, STATE: initial()}
+def fresh(initial: Callable[[], Any]) -> dict[str, Any]:
+    return {OFFSET: text_lines.FILE_START, STATE: initial()}
 
 
 def mark_reached(saved: dict[str, Any], handle: Any, reached: int) -> None:
@@ -310,6 +289,7 @@ def fold(
     *,
     folds: Folds | Adapters,
     restart: Restart | None = None,
+    behind: Callable[[Any], Any] | None = None,
 ) -> Any:
     groups = transcript_index.as_groups(needles)
     searched = searchable(groups)
@@ -320,7 +300,9 @@ def fold(
         record = parsed_record(line)
         return state if record is None else step(state, record)
 
-    return fold_lines(path, kind, initial, raw_step, cache_root, folds=folds, groups=groups, restart=restart)
+    return fold_lines(
+        path, kind, initial, raw_step, cache_root, folds=folds, groups=groups, restart=restart, behind=behind
+    )
 
 
 def lines_from_boundary(
@@ -465,13 +447,10 @@ def fold_head(
         return initial()
     folds = built(folds, process_folds)
     files = folds.files
-    code_key = reader_key(folds, initial, step, finished, folds.keyed((fold_head,)))
-    file_name = state_file(
-        cache_root or folds.root, path, HEAD_KIND + transcript_index.KIND_SEPARATOR + kind, code_key, files
-    )
+    file_name = state_file(cache_root or folds.root, path, HEAD_KIND + transcript_index.KIND_SEPARATOR + kind, files)
     try:
         with transcript_index.opened_file(path, files) as (handle, size, _):
-            saved = load(file_name, code_key, files, handle, size) or fresh(code_key, initial)
+            saved = load(file_name, initial, files, handle, size) or fresh(initial)
             state, start = saved[STATE], saved[OFFSET]
             offset = start
             if not finished(state):
@@ -495,27 +474,31 @@ def fold_lines(
     folds: Folds | Adapters,
     groups: transcript_index.Groups | None = None,
     restart: Restart | None = None,
+    behind: Callable[[Any], Any] | None = None,
 ) -> Any:
     if path is None:
         return initial()
     folds = built(folds, process_folds)
+    budget = transcript_index.budget_given(folds.scan_budget_bytes if behind is not None else None)
+    folds = dataclasses.replace(folds, scan_budget_bytes=budget)
+    restart_past = budget if restart is not None else None
     files = folds.files
     stamp = files.stamp(path)
     if stamp is None:
         return initial()
-    code_key = reader_key(folds, initial, step, restart, groups, folds.keyed((fold_lines,)))
-    memo_key = (transcript_index.transcript_identity(path, files), kind, code_key)
+    grouped = grouped_kind(kind, groups)
+    memo_key = (transcript_index.transcript_identity(path, files), grouped)
     held = folds.memo.get(memo_key)
     if held is not None:
-        held_stamp, held_state = held
-        if held_stamp == stamp:
-            return held_state
-    file_name = state_file(cache_root or folds.root, path, kind, code_key, files)
+        held_stamp, (held_state, held_caught_up) = held
+        if held_stamp == stamp and (held_caught_up or budget is not None):
+            return answered(held_state, held_caught_up, behind, kind)
+    file_name = state_file(cache_root or folds.root, path, grouped, files)
     refused: PermissionError | None = None
     for _ in range(OPEN_ATTEMPTS):
         try:
             with transcript_index.opened_file(path, files) as (handle, size, _):
-                saved = advanced_lines(
+                saved, caught_up = advanced_lines(
                     path,
                     handle,
                     size,
@@ -525,16 +508,25 @@ def fold_lines(
                     folds=folds,
                     groups=groups,
                     restart=restart,
-                    code_key=code_key,
+                    restart_past=restart_past,
                 )
         except PermissionError as error:
             refused = error
             continue
         except OSError:
             return initial()
-        folds.memo[memo_key] = (stamp, saved[STATE])
-        return saved[STATE]
+        folds.memo[memo_key] = (stamp, (saved[STATE], caught_up))
+        return answered(saved[STATE], caught_up, behind, kind)
     raise OSError(path) from refused
+
+
+def answered(state: Any, caught_up: bool, behind: Callable[[Any], Any] | None, kind: str) -> Any:
+    if caught_up:
+        return state
+    if behind is not None:
+        return behind(state)
+    transcript_index.mark_behind(kind)
+    return state
 
 
 @dataclasses.dataclass(frozen=True)
@@ -614,29 +606,58 @@ def index_seed(seed: Seed, saved: dict[str, Any], folds: Folds) -> None:
         memo=transcript_index.files_memo(folds.files),
         root=folds.index_root,
         chunk_bytes=folds.chunk_bytes,
-        producer=folds.keyed(transcript_index.INDEX_CODE),
+        scan_budget_bytes=folds.scan_budget_bytes,
     )
     found = transcript_index.indexed_entries(seed.path, seed.groups, folds.index_root, indexes=indexes)
     if found is None:
         return
     limit = found.limit
-    if limit > transcript_index.size_now(seed.handle):
+    if limit > transcript_index.size_now(seed.handle) or limit <= saved[OFFSET]:
         found.close()
         return
-    for count, (offset, line) in enumerate(found.entries(saved[OFFSET]), start=FIRST_SEEDED_LINE):
+    start = saved[OFFSET]
+    grant = transcript_index.claim(start, limit, folds.scan_budget_bytes)
+    stepped = transcript_index.NO_BYTES
+    for count, (offset, line) in enumerate(found.entries(start), start=FIRST_SEEDED_LINE):
+        if grant is not None and start + stepped >= grant:
+            transcript_index.settle_claim(grant, start + stepped)
+            found.close()
+            saved[SEEDING] = True
+            return
         saved[STATE] = seed.step(saved[STATE], line, offset)
+        saved[OFFSET] = offset + len(line)
+        stepped += len(line)
         if seed.owned and count % folds.seed_checkpoint_lines == CHECKPOINT_DUE:
-            saved[OFFSET], saved[SEEDING] = offset + len(line), True
+            saved[SEEDING] = True
             mark_reached(saved, seed.handle, saved[OFFSET])
             save(seed.file_name, saved, folds.files)
+    transcript_index.settle_claim(grant, start + stepped)
     saved.pop(SEEDING, None)
     saved[OFFSET] = limit
 
 
-def restart_offset(handle: BinaryIO, size: int, restart: Restart | None, folds: Folds) -> int | None:
+def restart_floor(size: int, budget: int | None) -> int:
+    return text_lines.FILE_START if budget is None else max(text_lines.FILE_START, size - budget)
+
+
+def restart_offset(handle: BinaryIO, size: int, restart: Restart | None, folds: Folds, floor: int) -> int | None:
     if restart is None:
         return None
-    return transcript_index.last_line(handle, size, restart.groups, restart.starts, folds.chunk_bytes, restart.nth)
+    return transcript_index.last_line(
+        handle, size, restart.groups, restart.starts, folds.chunk_bytes, restart.nth, floor
+    )
+
+
+def claimed_restart(handle: BinaryIO, size: int, restart: Restart | None, folds: Folds, floor: int) -> int | None:
+    if restart is None:
+        return None
+    window = transcript_index.claim(floor, size)
+    if window is not None:
+        floor = size - window + floor
+    restarted = restart_offset(handle, size, restart, folds, floor)
+    if restarted is not None:
+        transcript_index.settle_claim(restarted, floor)
+    return restarted
 
 
 def held_state(token: str | None, long_scan: bool) -> str:
@@ -656,10 +677,16 @@ def advanced_lines(
     folds: Folds,
     groups: transcript_index.Groups | None,
     restart: Restart | None = None,
-    code_key: str,
-) -> dict[str, Any]:
+    restart_past: int | None = None,
+) -> tuple[dict[str, Any], bool]:
     rejected: list[str] = []
-    saved = load(file_name, code_key, folds.files, handle, size, rejected) or fresh(code_key, initial)
+    saved = load(file_name, initial, folds.files, handle, size, rejected) or fresh(initial)
+    if restart_past is not None and size - saved[OFFSET] > restart_past:
+        restarted = claimed_restart(handle, size, restart, folds, restart_floor(size, restart_past))
+        if restarted is not None:
+            rejected.append(FAR_BEHIND)
+            saved = fresh(initial)
+            saved[OFFSET] = restarted
     long_scan = size - saved[OFFSET] >= folds.scan_checkpoint_bytes
     token = took_lock(file_name, folds) if long_scan else None
     held = held_state(token, long_scan)
@@ -693,6 +720,30 @@ def checkpointed(seed: Seed, saved: dict[str, Any], position: int, files: FoldFi
     seed.handle.seek(resume)
 
 
+def far_behind(size: int, loaded: int, folds: Folds) -> bool:
+    return folds.scan_budget_bytes is not None and size - loaded > folds.scan_budget_bytes
+
+
+def backfill(transcript_path: str | None, *, folds: Folds | Adapters) -> int | None:
+    folds = built(folds, process_folds)
+    if transcript_path is None or folds.index_root is None:
+        return None
+    claim = state_file(folds.root, transcript_path, BACKFILL_KIND, folds.files)
+    token = took_lock(claim, folds)
+    if token is None:
+        return None
+    indexes = transcript_index.Indexes(
+        files=folds.files,
+        memo=transcript_index.files_memo(folds.files),
+        root=folds.index_root,
+        chunk_bytes=folds.chunk_bytes,
+    )
+    try:
+        return transcript_index.advanced_groups(transcript_path, indexes=indexes)
+    finally:
+        released(claim, token, folds)
+
+
 def opening_outcome(
     seed: Seed,
     saved: dict[str, Any],
@@ -705,11 +756,14 @@ def opening_outcome(
     outcome = RESUMED
     if loaded == text_lines.FILE_START:
         outcome = FRESH
-        restarted = restart_offset(seed.handle, seed.size, restart, folds)
+        restarted = claimed_restart(
+            seed.handle, seed.size, restart, folds, restart_floor(seed.size, folds.scan_budget_bytes)
+        )
         if restarted is not None:
             saved[OFFSET] = restarted
             outcome = RESTARTED
-    if not searchable(groups) or outcome == RESTARTED or not (loaded == text_lines.FILE_START or saved.get(SEEDING)):
+    seeds = loaded == text_lines.FILE_START or saved.get(SEEDING) or far_behind(seed.size, loaded, folds)
+    if not searchable(groups) or outcome == RESTARTED or not seeds:
         return outcome, NO_SEED_SECONDS
     seeding_started = folds.clock()
     index_seed(seed, saved, folds)
@@ -726,7 +780,7 @@ def scanned_lines(
     groups: transcript_index.Groups | None,
     restart: Restart | None,
     held: str,
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], bool]:
     loaded = saved[OFFSET]
     outcome, seed_seconds = opening_outcome(seed, saved, folds=folds, groups=groups, restart=restart)
 
@@ -743,15 +797,22 @@ def scanned_lines(
             checkpointed(seed, saved, position, folds.files)
             mark.last = mark.saved_at = position
 
+    stop = start if saved.get(SEEDING) else transcript_index.claim(start, seed.size, folds.scan_budget_bytes)
     if searchable(groups):
-        _, reached = transcript_index.scan_needles(seed.handle, start, groups, select, folds.chunk_bytes, progress)
+        _, reached = transcript_index.scan_needles(
+            seed.handle, start, groups, select, folds.chunk_bytes, progress, stop
+        )
     else:
-        _, reached = transcript_index.scan(seed.handle, start, select, folds.chunk_bytes, progress)
+        _, reached = transcript_index.scan(seed.handle, start, select, folds.chunk_bytes, progress, stop)
+    transcript_index.settle_claim(stop, reached)
+    caught_up = transcript_index.caught_up(seed.handle, reached, stop, seed.size)
     saved.pop(SEEDING, None)
     if seed.owned and reached != loaded and reached != mark.saved_at:
         checkpointed(seed, saved, reached, folds.files)
-    if seed.owned and reached != loaded and outcome != RESUMED:
-        prune_code_keys(seed.file_name, folds.files)
+    if not seed.owned and not caught_up and reached != loaded:
+        saved[OFFSET] = reached
+        mark_reached(saved, seed.handle, reached)
+        save(seed.file_name, saved, folds.files, checkpoints.beside_newer)
     saved[OFFSET] = reached
     logged(
         folds,
@@ -766,4 +827,4 @@ def scanned_lines(
             held=held,
         ),
     )
-    return saved
+    return saved, caught_up

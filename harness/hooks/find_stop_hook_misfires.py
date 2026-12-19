@@ -143,7 +143,10 @@ def newest_assistant_text_before(
 ) -> dict[str, Any] | None:
     best = None
     pos = text_lines.FILE_START
-    for raw in byte_lines(transcript_index.byte_range(path, text_lines.FILE_START, limit, files)):
+    stop = transcript_index.claim(text_lines.FILE_START, limit)
+    data = transcript_index.byte_range(path, text_lines.FILE_START, limit if stop is None else stop, files)
+    transcript_index.settle_claim(stop, len(data))
+    for raw in byte_lines(data):
         pos += len(raw)
         if pos > limit:
             break
@@ -152,21 +155,25 @@ def newest_assistant_text_before(
         except ValueError as error:
             record(error)
             continue
-        if not isinstance(parsed, dict) or parsed.get(claude_code_protocol.TYPE) != claude_code_protocol.ASSISTANT:
-            continue
-        message = parsed.get(claude_code_protocol.MESSAGE)
-        content = message.get(claude_code_protocol.CONTENT) if isinstance(message, dict) else None
-        if not isinstance(content, list):
-            continue
-        text = text_lines.LINE_END.join(
-            part_text
-            for block in content
-            if json_fields.text(block, claude_code_protocol.TYPE) == claude_code_protocol.TEXT
-            and (part_text := json_fields.text(block, claude_code_protocol.TEXT)) is not None
-        ).strip()
+        text = assistant_text(parsed)
         if text:
             best = {END: pos, STAMP: parsed.get(claude_code_protocol.TIMESTAMP), claude_code_protocol.TEXT: text}
     return best
+
+
+def assistant_text(parsed: Any) -> str | None:
+    if not isinstance(parsed, dict) or parsed.get(claude_code_protocol.TYPE) != claude_code_protocol.ASSISTANT:
+        return None
+    message = parsed.get(claude_code_protocol.MESSAGE)
+    content = message.get(claude_code_protocol.CONTENT) if isinstance(message, dict) else None
+    if not isinstance(content, list):
+        return None
+    return text_lines.LINE_END.join(
+        part_text
+        for block in content
+        if json_fields.text(block, claude_code_protocol.TYPE) == claude_code_protocol.TEXT
+        and (part_text := json_fields.text(block, claude_code_protocol.TEXT)) is not None
+    ).strip()
 
 
 def one_line(text: object, width: int = LINE_WIDTH) -> str:
@@ -200,7 +207,10 @@ class Replay:
 def replay(run: Replay, name: str, path: str, size: int) -> tuple[str, str | None]:
     begin = max(text_lines.FILE_START, size - TAIL)
     cut = os.path.join(run.work, os.path.basename(name))
-    run.files.write_bytes(cut, transcript_index.byte_range(path, begin, size, run.files))
+    stop = transcript_index.claim(begin, size)
+    tail = transcript_index.byte_range(path, begin, size if stop is None else stop, run.files)
+    transcript_index.settle_claim(stop, begin + len(tail))
+    run.files.write_bytes(cut, tail)
     state = os.path.join(run.work, STATE_FOLDER)
     if run.files.exists(state):
         run.files.remove_tree(state)

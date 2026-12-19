@@ -5,16 +5,14 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from typing import Any, BinaryIO
 
-from harness.hooks import goal_pin, mid_turn, stop_tokens
+from harness.hooks import goal_pin, mid_turn, stop_tokens, transcript_index
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import code_digest, json_fields, safe_names, text_lines, utc_marks
+from harness.shared import json_fields, safe_names, text_lines, utc_marks
 from harness.testing import generated
 from tests import picks, transcript_records
-from tests.fakes import CRLF, FakeFiles, GrowingFiles, RefusingByteReads, RefusingFolders, fake_adapters
+from tests.fakes import CRLF, FakeFiles, GrowingFiles, RefusingByteReads, RefusingFolders
 
 type Record = dict[str, Any]
-
-CODE = generated.lowercase_token()
 
 
 class Bench:
@@ -25,7 +23,7 @@ class Bench:
         self.transcript = os.path.join(self.files.temp, generated.file_name(protocol.TRANSCRIPT_SUFFIX))
 
     def pins(self) -> goal_pin.Pins:
-        return goal_pin.Pins(self.files, self.fold, CODE)
+        return goal_pin.Pins(self.files, self.fold)
 
     def fold(
         self, path: str, kind: str, needles: Sequence[bytes], initial: Callable[[], Record], step: goal_pin.Step
@@ -131,8 +129,8 @@ def moment() -> datetime:
 
 def latched(command: str | None, offset: int) -> Record:
     return {
-        goal_pin.CODE_KEY: CODE,
         goal_pin.OFFSET: offset,
+        goal_pin.HEAD: goal_pin.fresh_latch()[goal_pin.HEAD],
         goal_pin.COMMAND: command,
         goal_pin.TEXT_PIN: None,
     }
@@ -350,12 +348,19 @@ def test_must_leave_a_line_still_being_written_for_the_next_read() -> None:
     assert bench.latched_goal() == goal
 
 
-def test_must_fold_again_over_a_latch_another_reader_wrote() -> None:
+def test_must_fold_again_over_a_latch_missing_a_field_a_new_latch_holds() -> None:
     bench, goal = Bench(), generated.text()
     bench.write([operator(pin(goal))])
     held = bench.latched_at_end()
-    bench.latch({**held, goal_pin.COMMAND: generated.text(), goal_pin.CODE_KEY: generated.hex_token()})
+    bench.latch({goal_pin.OFFSET: held[goal_pin.OFFSET], goal_pin.HEAD: held[goal_pin.HEAD]})
     assert bench.latched_goal() == goal
+
+
+def test_must_answer_from_a_latch_whose_reader_changed_without_reading_the_transcript_again() -> None:
+    bench, command = Bench(), generated.text()
+    bench.write([operator(pin(generated.text()))])
+    bench.latch({**bench.latched_at_end(), goal_pin.COMMAND: command})
+    assert bench.latched_goal() == command
 
 
 def test_must_answer_from_the_latch_alone_with_no_transcript() -> None:
@@ -367,12 +372,12 @@ def test_must_answer_from_the_latch_alone_with_no_transcript() -> None:
 def test_control_a_latch_with_no_whole_offset_is_no_latch() -> None:
     bench = Bench()
     path = bench.latch({**latched(generated.text(), generated.number()), goal_pin.OFFSET: generated.text()})
-    assert goal_pin.read_latch(path, bench.files, CODE) is None
+    assert goal_pin.read_latch(path, bench.files) is None
 
 
 def test_control_a_missing_latch_reads_as_none() -> None:
     bench = Bench()
-    assert goal_pin.read_latch(str(goal_pin.latch_path(bench.root, bench.session, None)), bench.files, CODE) is None
+    assert goal_pin.read_latch(str(goal_pin.latch_path(bench.root, bench.session, None)), bench.files) is None
 
 
 def test_must_still_answer_when_the_latch_cannot_be_written() -> None:
@@ -381,8 +386,28 @@ def test_must_still_answer_when_the_latch_cannot_be_written() -> None:
     assert bench.latched_goal() == goal
 
 
+def budgeted_latch(budget_of: Callable[[int, int], int]) -> tuple[int, int, list[str]]:
+    bench, first, second = Bench(), operator(pin(generated.text())), operator(pin(generated.text()))
+    bench.write([first, second, operator(pin(generated.text()))])
+    size, length = bench.files.size(bench.transcript), len(line(first).encode())
+    cut_line_end = length + len(line(second).encode())
+    with transcript_index.watched(budget_of(size, length)) as watch:
+        found = read_latched(bench, goal_pin.fresh_latch(), length)
+    return found[goal_pin.OFFSET], cut_line_end, watch.behind
+
+
+def test_must_finish_the_line_the_watch_budget_cuts_and_mark_the_latch_behind() -> None:
+    reached, cut_line_end, behind = budgeted_latch(lambda _size, first: first + transcript_index.LF_LENGTH)
+    assert (reached, behind) == (cut_line_end, [goal_pin.LATCH_KIND])
+
+
+def test_control_a_latch_read_whose_budget_covers_the_transcript_marks_nothing() -> None:
+    _, _, behind = budgeted_latch(lambda size, _first: size)
+    assert behind == []
+
+
 def read_latched(bench: Bench, state: Record, chunk_bytes: int = goal_pin.LATCH_CHUNK_BYTES) -> Record:
-    return goal_pin.read_from_latch(bench.transcript, state, bench.files, chunk_bytes, CODE)
+    return goal_pin.read_from_latch(bench.transcript, state, bench.files, chunk_bytes)
 
 
 class Closer:
@@ -418,7 +443,7 @@ def test_must_close_a_seed_past_the_end_of_the_transcript() -> None:
 
 
 def seeded_latch(bench: Bench, seeded: Callable[[str], goal_pin.Seeded | None], state: Record | None) -> Record:
-    return goal_pin.read_from_latch(bench.transcript, state, bench.files, goal_pin.LATCH_CHUNK_BYTES, CODE, seeded)
+    return goal_pin.read_from_latch(bench.transcript, state, bench.files, goal_pin.LATCH_CHUNK_BYTES, seeded)
 
 
 def test_must_start_a_new_latch_from_the_index_seed_without_reading_before_it() -> None:
@@ -445,14 +470,6 @@ def test_must_seed_a_latch_from_an_index_that_read_past_the_size_the_latch_opene
     bench.write([status(generated.text(), False)])
     state = seeded_latch(bench, SeedAfterGrowth(files, [operator(pin(goal))]).seeded, None)
     assert (state[goal_pin.OFFSET], state[goal_pin.TEXT_PIN]) == (files.size(bench.transcript), goal)
-
-
-def test_must_key_the_latch_by_the_code_that_reads_the_transcript_into_it() -> None:
-    adapters = fake_adapters(FakeFiles())
-    key = code_digest.code_key(
-        (goal_pin.read_from_latch, goal_pin.absorb_lines, goal_pin.fresh_latch), adapters.module_digest
-    )
-    assert goal_pin.process_pins(adapters).code_key == key
 
 
 def test_control_a_seed_past_the_end_of_the_transcript_is_not_used() -> None:
@@ -725,5 +742,5 @@ def test_control_a_fold_that_cannot_read_has_no_verdict() -> None:
     def refusing(*arguments: object) -> Record:
         raise OSError
 
-    pins = goal_pin.Pins(FakeFiles(), refusing, CODE)
+    pins = goal_pin.Pins(FakeFiles(), refusing)
     assert goal_pin.stop_verdict(generated.lowercase_token(), pins) is None

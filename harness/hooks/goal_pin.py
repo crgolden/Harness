@@ -13,7 +13,6 @@ from harness.hooks import mid_turn, stop_tokens, transcript_index
 from harness.shared import (
     atomic_write,
     claude_code_protocol,
-    code_digest,
     json_fields,
     path_parts,
     plain_words,
@@ -30,8 +29,8 @@ GOAL_GROUP = 1
 GOAL_JSON = ".goal.json"
 
 OFFSET = "offset"
-CODE_KEY = "code"
 HEAD = "head"
+LATCH_KIND = "goal latch"
 COMMAND = "command"
 TEXT_PIN = "text"
 SEEN_ASSISTANT = "seen_assistant"
@@ -85,7 +84,6 @@ def no_seed(_transcript_path: str) -> Seeded | None:
 class Pins:
     files: PinFiles
     fold: Fold
-    code_key: str
     seeded: Callable[[str], Seeded | None] = no_seed
 
 
@@ -244,12 +242,16 @@ def latch_path(state_root: str | None, session_id: str | None, transcript_path: 
     return os.path.join(state_root, safe_name(session_id or stem) + GOAL_JSON)
 
 
-def read_latch(path: str, files: PinFiles, code_key: str) -> Record | None:
+def read_latch(path: str, files: PinFiles) -> Record | None:
     try:
         state = json.loads(files.read_text(path))
     except OSError, ValueError, TypeError:
         return None
-    if not isinstance(state, dict) or state.get(CODE_KEY) != code_key or not isinstance(state.get(OFFSET), int):
+    if (
+        not isinstance(state, dict)
+        or not all(key in state for key in fresh_latch())
+        or not isinstance(state.get(OFFSET), int)
+    ):
         return None
     return state
 
@@ -316,8 +318,8 @@ def read_head(handle: BinaryIO, offset: int) -> str:
     return head_digest(handle.read(min(offset, LATCH_HEAD_BYTES)))
 
 
-def fresh_latch(code_key: str) -> Record:
-    return {CODE_KEY: code_key, OFFSET: text_lines.FILE_START, HEAD: head_digest(b""), **unpinned()}
+def fresh_latch() -> Record:
+    return {OFFSET: text_lines.FILE_START, HEAD: head_digest(b""), **unpinned()}
 
 
 def seed_latch(state: Record, transcript_path: str, handle: BinaryIO, seeded: Callable[[str], Seeded | None]) -> None:
@@ -340,23 +342,29 @@ def read_from_latch(
     latched: Record | None,
     files: PinFiles,
     chunk_bytes: int,
-    code_key: str,
     seeded: Callable[[str], Seeded | None] = no_seed,
 ) -> Record:
-    state = copy.deepcopy(latched) if latched is not None else fresh_latch(code_key)
+    state = copy.deepcopy(latched) if latched is not None else fresh_latch()
     with transcript_index.opened_file(transcript_path, files) as (handle, size, _):
         if state[OFFSET] > size or state.get(HEAD) != read_head(handle, state[OFFSET]):
-            state = fresh_latch(code_key)
+            state = fresh_latch()
         if state[OFFSET] == text_lines.FILE_START:
             seed_latch(state, transcript_path, handle, seeded)
         handle.seek(state[OFFSET])
+        begin = state[OFFSET]
+        stop = transcript_index.claim(begin, size)
         carry = b""
-        while chunk := handle.read(chunk_bytes):
+        while (stop is None or state[OFFSET] < stop) and (
+            chunk := handle.read(transcript_index.read_bytes(state[OFFSET] + len(carry), stop, chunk_bytes))
+        ):
             data = carry + chunk
-            end = data.rfind(LINE_BREAK) + len(LINE_BREAK)
+            end = transcript_index.kept_end(data, state[OFFSET], stop)
             absorb_lines(state, data[:end])
             state[OFFSET] += end
             carry = data[end:]
+        transcript_index.settle_claim(stop, state[OFFSET])
+        if not transcript_index.caught_up(handle, state[OFFSET], stop, size):
+            transcript_index.mark_behind(LATCH_KIND)
         state[HEAD] = read_head(handle, state[OFFSET])
     return state
 
@@ -365,12 +373,12 @@ def goal_state(
     transcript_path: str | None, state_root: str | None = None, session_id: str | None = None, *, pins: Pins
 ) -> Record | None:
     path = latch_path(state_root, session_id, transcript_path)
-    latched = read_latch(path, pins.files, pins.code_key) if path else None
+    latched = read_latch(path, pins.files) if path else None
     if not transcript_path or not pins.files.is_file(transcript_path):
         return latched
     if not path:
         return folded_goal(transcript_path, pins)
-    state = read_with_retries(transcript_path, latched, pins.files, pins.code_key, seeded=pins.seeded)
+    state = read_with_retries(transcript_path, latched, pins.files, seeded=pins.seeded)
     if state is None:
         return latched
     if state != latched:
@@ -391,14 +399,13 @@ def read_with_retries(
     transcript_path: str,
     latched: Record | None,
     files: PinFiles,
-    code_key: str,
     chunk_bytes: int = LATCH_CHUNK_BYTES,
     *,
     seeded: Callable[[str], Seeded | None] = no_seed,
 ) -> Record | None:
     for _ in range(TRANSCRIPT_READ_ATTEMPTS):
         try:
-            return read_from_latch(transcript_path, latched, files, chunk_bytes, code_key, seeded)
+            return read_from_latch(transcript_path, latched, files, chunk_bytes, seeded)
         except OSError:
             continue
     return None
@@ -481,6 +488,5 @@ def process_pins(adapters: Adapters) -> Pins:
     return Pins(
         files=adapters.files,
         fold=fold,
-        code_key=code_digest.code_key((read_from_latch, absorb_lines, fresh_latch), adapters.module_digest),
         seeded=seeded,
     )

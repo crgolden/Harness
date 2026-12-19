@@ -596,16 +596,7 @@ def fake_adapters(
         environ=generated_environ(held) if environ is None else environ,
         resolve=unresolvable,
         pid=generated.count(),
-        module_digest=ModuleDigests().digest,
     )
-
-
-class ModuleDigests:
-    def __init__(self) -> None:
-        self.digests: dict[str, str] = {}
-
-    def digest(self, name: str) -> str:
-        return self.digests.setdefault(name, generated.lowercase_token())
 
 
 def unresolvable(host: str, port: None) -> list[object]:

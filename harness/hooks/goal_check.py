@@ -21,6 +21,7 @@ ONE_RECORD = 1
 BLOCKED = messages.Message("goal_check.BLOCKED", "Blocked: {reason}")
 DENY = "deny"
 DEFER = "defer"
+START_KIND = "session start"
 
 EXEMPT_TOOLS = (protocol.SEND_MESSAGE, protocol.LIST_AGENTS, protocol.TOOL_SEARCH, protocol.ASK_USER_QUESTION)
 COORDINATION_SKILL = "coordination"
@@ -434,6 +435,22 @@ def saved_read_landed(record: Record, reads: dict[Any, bool]) -> bool:
     )
 
 
+def stepped_start(raw: bytes, start: Any, reads: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
+    pending = (
+        start is not None and start[session_start_fields.START_SAVED] and not start[session_start_fields.START_READ]
+    )
+    record = scanned_record(raw, pending)
+    if record is None:
+        return start, reads
+    new_start = start_context(record)
+    if new_start is not None:
+        return new_start, {}
+    if start is not None and pending:
+        reads.update(saved_file_reads(record, start[session_start_fields.START_SAVED]))
+        start[session_start_fields.START_READ] = saved_read_landed(record, reads)
+    return start, reads
+
+
 def session_start(transcript_path: str | None, cache_path: str | None, goals: Goals) -> Any:
     files = goals.files
     if not transcript_path or not files.is_file(transcript_path):
@@ -442,20 +459,17 @@ def session_start(transcript_path: str | None, cache_path: str | None, goals: Go
     offset, start, reads = (
         load_start_cache(cache_path, transcript_path, size, files) if cache_path else (text_lines.FILE_START, None, {})
     )
+    begin = offset
+    stop = transcript_index.claim(begin, size)
     for raw in transcript_index.lines_from(transcript_path, offset, files):
         if not raw.endswith(text_lines.LINE_END.encode()):
             break
+        if stop is not None and offset >= stop:
+            transcript_index.mark_behind(START_KIND)
+            break
         offset += len(raw)
-        pending = (
-            start is not None and start[session_start_fields.START_SAVED] and not start[session_start_fields.START_READ]
-        )
-        record = scanned_record(raw, pending)
-        new_start = start_context(record) if record is not None else None
-        if new_start is not None:
-            start, reads = new_start, {}
-        elif record is not None and start is not None and pending:
-            reads.update(saved_file_reads(record, start[session_start_fields.START_SAVED]))
-            start[session_start_fields.START_READ] = saved_read_landed(record, reads)
+        start, reads = stepped_start(raw, start, reads)
+    transcript_index.settle_claim(stop, offset)
     if cache_path:
         save_start_cache(cache_path, transcript_path, offset, start, reads, files)
     return start

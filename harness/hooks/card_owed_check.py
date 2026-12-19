@@ -315,6 +315,22 @@ def evaluate(
     return owed_refusal(tool_name, arguments, session_id, transcript_path, found, turns=turns)
 
 
+def writes_into_a_card(tool_input: object, session_id: object, *, owing: Owing | Adapters) -> bool:
+    arguments = tool_input if isinstance(tool_input, dict) else {}
+    path = json_fields.text(arguments, claude_code_protocol.FILE_PATH) or json_fields.text(
+        arguments, claude_code_protocol.NOTEBOOK_PATH
+    )
+    if not isinstance(session_id, str) or not session_id or not path:
+        return False
+    owing = built(owing, process_owing)
+    return any(
+        isinstance(checkout := entry.get(parking_lot_commits.CHECKOUT), str)
+        and bool(checkout)
+        and card_owed.inside(path, checkout)
+        for _, entry in owing.cards.held_messages(session_id)
+    )
+
+
 def owed_cards(
     tool_name: object, arguments: dict[str, Any], session_id: str, owing: Owing
 ) -> list[messages.Text] | None:

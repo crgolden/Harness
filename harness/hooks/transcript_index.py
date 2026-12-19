@@ -4,12 +4,13 @@ import hashlib
 import json
 import os
 import re
+import threading
 from collections.abc import Callable, Iterable, Iterator
 from typing import Any, BinaryIO, Protocol
 
 from harness import ports
 from harness.hooks import checkpoints
-from harness.shared import claude_code_protocol, claude_temp, code_digest, json_fields, text_lines
+from harness.shared import claude_code_protocol, claude_temp, json_fields, text_lines
 from harness.shared.adapter_set import Adapters, built
 
 type Needles = Iterable[bytes | tuple[bytes, ...]]
@@ -31,10 +32,7 @@ OFFSET = "offset"
 LINES = "lines"
 HEAD = "head"
 TAIL = "tail"
-PRODUCER = "producer"
-UNKEYED_INDEX = "unkeyed"
 GROUPS = "groups"
-CARRIED = "carried"
 GROUPS_KIND = "needle groups"
 INDEX_CHECKPOINT_BYTES = 256 * 1024 * 1024
 LF_LENGTH = len(LF)
@@ -43,6 +41,119 @@ NOT_FOUND = -1
 NO_BYTES = 0
 REPLACING_DECODE = "replace"
 RE_RESULT_ID = re.compile(re.escape(json.dumps(claude_code_protocol.TOOL_USE_ID).encode()) + rb': ?"([^"\\]+)"')
+HOOK_SCAN_BYTES = 8 * 1024 * 1024
+TAIL_CLAIM_BYTES = 1024 * 1024
+WATCHES = threading.local()
+
+
+@dataclasses.dataclass
+class Pool:
+    budget: int
+    spent: int = NO_BYTES
+    lock: threading.Lock = dataclasses.field(default_factory=threading.Lock)
+
+    def left(self) -> int:
+        with self.lock:
+            return max(NO_BYTES, self.budget - self.spent)
+
+    def take(self, count: int) -> int:
+        with self.lock:
+            granted = max(NO_BYTES, min(count, self.budget - self.spent))
+            self.spent += granted
+            return granted
+
+    def spend(self, count: int) -> None:
+        with self.lock:
+            self.spent += count
+
+
+@dataclasses.dataclass
+class Watch:
+    pool: Pool
+    behind: list[str] = dataclasses.field(default_factory=list)
+
+
+def current_watch() -> Watch | None:
+    watch: Watch | None = getattr(WATCHES, Watch.__name__, None)
+    return watch
+
+
+@contextlib.contextmanager
+def watched(budget: int = HOOK_SCAN_BYTES, pool: Pool | None = None) -> Iterator[Watch]:
+    outer = current_watch()
+    shared = pool
+    if shared is None:
+        shared = outer.pool if outer is not None else Pool(budget)
+    watch = Watch(shared)
+    setattr(WATCHES, Watch.__name__, watch)
+    try:
+        yield watch
+    finally:
+        setattr(WATCHES, Watch.__name__, outer)
+        if outer is not None:
+            outer.behind.extend(watch.behind)
+
+
+@contextlib.contextmanager
+def carried(watch: Watch | None) -> Iterator[None]:
+    prior = current_watch()
+    setattr(WATCHES, Watch.__name__, watch)
+    try:
+        yield
+    finally:
+        setattr(WATCHES, Watch.__name__, prior)
+
+
+def claim(start: int, size: int, given: int | None = None) -> int | None:
+    watch = current_watch()
+    if watch is None:
+        return budget_stop(start, given)
+    wanted = max(NO_BYTES, size - start)
+    limit = wanted if given is None else min(wanted, given)
+    if limit == wanted and wanted <= min(TAIL_CLAIM_BYTES, watch.pool.budget):
+        watch.pool.spend(wanted)
+        return None if given is None else start + wanted
+    granted = watch.pool.take(limit)
+    return None if given is None and granted == wanted else start + granted
+
+
+def settle_claim(stop: int | None, reached: int) -> None:
+    watch = current_watch()
+    if watch is not None and stop is not None:
+        watch.pool.spend(reached - stop)
+
+
+def budget_given(given: int | None = None) -> int | None:
+    watch = current_watch()
+    return watch.pool.budget if given is None and watch is not None else given
+
+
+def available(given: int | None = None) -> int | None:
+    watch = current_watch()
+    if watch is None:
+        return given
+    left = watch.pool.left()
+    return left if given is None else min(given, left)
+
+
+def read_bytes(pointer: int, stop: int | None, chunk_bytes: int) -> int:
+    if stop is None:
+        return chunk_bytes
+    left = stop - pointer
+    return min(chunk_bytes, left) if left > NO_BYTES else max(CHECK_BYTES, -left)
+
+
+def kept_end(data: bytes, position: int, stop: int | None) -> int:
+    end = data.rfind(LF) + LF_LENGTH
+    if stop is None or position + end <= stop:
+        return end
+    return data.index(LF, max(DATA_START, stop - position - LF_LENGTH)) + LF_LENGTH
+
+
+def mark_behind(kind: str) -> None:
+    watch = current_watch()
+    if watch is not None:
+        watch.behind.append(kind)
 
 
 class IndexFiles(ports.ReplacedFiles, ports.OpenedFiles, ports.RealPaths, checkpoints.CheckpointFiles, Protocol): ...
@@ -54,8 +165,8 @@ class Indexes:
     memo: dict[str, tuple[Stamp, dict[str, Any]]]
     root: str | None
     chunk_bytes: int = CHUNK_BYTES
-    producer: str = UNKEYED_INDEX
     checkpoint_bytes: int = INDEX_CHECKPOINT_BYTES
+    scan_budget_bytes: int | None = None
 
 
 INDEX_MEMOS: dict[int, tuple[IndexFiles, dict[str, tuple[Stamp, dict[str, Any]]]]] = {}
@@ -79,12 +190,7 @@ def process_indexes(adapters: Adapters) -> Indexes:
         files=adapters.files,
         memo=files_memo(adapters.files),
         root=root_of(adapters),
-        producer=index_producer(adapters.module_digest),
     )
-
-
-def index_producer(module_digest: code_digest.SourceDigest) -> str:
-    return code_digest.code_key(INDEX_CODE, module_digest)
 
 
 def transcript_identity(path: str, files: ports.RealPaths) -> str:
@@ -139,7 +245,6 @@ def load_index(file_name: str, handle: BinaryIO, size: int, indexes: Indexes) ->
             return None
         if (
             not isinstance(saved, dict)
-            or saved.get(PRODUCER) != indexes.producer
             or not isinstance(saved.get(OFFSET), int)
             or not isinstance(saved.get(LINES), list)
             or not still_valid(saved, handle, size)
@@ -175,17 +280,19 @@ def scan(
     select: Select,
     chunk_bytes: int = CHUNK_BYTES,
     progress: Callable[[int], None] = no_progress,
+    stop: int | None = None,
 ) -> tuple[list[Any], int]:
     handle.seek(start)
     entries: list[Any] = []
     position = start
     carry: bytes | None = None
-    while True:
-        chunk = handle.read(chunk_bytes)
+    while stop is None or position < stop:
+        pointer = position + (len(carry) if carry is not None else NO_BYTES)
+        chunk = handle.read(read_bytes(pointer, stop, chunk_bytes))
         if not chunk:
             return entries, position
         data = chunk if carry is None else carry + chunk
-        end = data.rfind(LF) + LF_LENGTH
+        end = kept_end(data, position, stop)
         cursor = DATA_START
         while cursor < end:
             line_end = data.index(LF, cursor) + LF_LENGTH
@@ -196,6 +303,7 @@ def scan(
         position += end
         carry = data[end:]
         progress(position)
+    return entries, position
 
 
 def needle_lines(data: bytes, end: int, firsts: tuple[bytes, ...]) -> dict[tuple[int, int], set[bytes]]:
@@ -246,6 +354,7 @@ def scan_needles(
     select: Select,
     chunk_bytes: int = CHUNK_BYTES,
     progress: Callable[[int], None] = no_progress,
+    stop: int | None = None,
 ) -> tuple[list[Any], int]:
     rests = rest_by_first(groups)
     firsts = tuple(sorted(rests))
@@ -253,16 +362,18 @@ def scan_needles(
     entries: list[Any] = []
     position = start
     carry: bytes | None = None
-    while True:
-        chunk = handle.read(chunk_bytes)
+    while stop is None or position < stop:
+        pointer = position + (len(carry) if carry is not None else NO_BYTES)
+        chunk = handle.read(read_bytes(pointer, stop, chunk_bytes))
         if not chunk:
             return entries, position
         data = chunk if carry is None else carry + chunk
-        end = data.rfind(LF) + LF_LENGTH
+        end = kept_end(data, position, stop)
         entries.extend(chunk_entries(data, end, position, (firsts, rests), select))
         position += end
         carry = data[end:]
         progress(position)
+    return entries, position
 
 
 def last_line(
@@ -272,18 +383,20 @@ def last_line(
     accept: Callable[[bytes], bool],
     chunk_bytes: int = CHUNK_BYTES,
     nth: int = NEWEST,
+    floor: int = text_lines.FILE_START,
 ) -> int | None:
     rests = rest_by_first(groups)
     firsts = tuple(sorted(rests))
     position = size
     carry = b""
     remaining = nth
-    while position > text_lines.FILE_START:
-        start = max(text_lines.FILE_START, position - chunk_bytes)
+    edge = max(text_lines.FILE_START, floor - LF_LENGTH)
+    while position > edge:
+        start = max(edge, position - chunk_bytes)
         handle.seek(start)
         data = handle.read(position - start) + carry
         head = data.find(LF) + LF_LENGTH if start > text_lines.FILE_START else text_lines.FILE_START
-        if start > text_lines.FILE_START and head == text_lines.FILE_START:
+        if start > edge and head == text_lines.FILE_START:
             carry, position = data, start
             continue
         body = data[head : data.rfind(LF) + LF_LENGTH]
@@ -375,18 +488,17 @@ def held_index(opened: Opened, file_name: str | None) -> dict[str, Any]:
     remembered = indexes.memo.get(file_name) if file_name else None
     if remembered is not None:
         remembered_stamp, remembered_index = remembered
-        if remembered_stamp == opened.stamp and remembered_index.get(PRODUCER) == indexes.producer:
+        if remembered_stamp == opened.stamp:
             return remembered_index
     size, _ = opened.stamp
     saved = load_index(file_name, opened.handle, size, indexes) if file_name else None
     if saved is None:
-        return {PRODUCER: indexes.producer, OFFSET: text_lines.FILE_START, LINES: []}
+        return {OFFSET: text_lines.FILE_START, LINES: []}
     return saved
 
 
 def reached_at(saved: dict[str, Any], opened: Opened, reached: int) -> None:
     resume = opened.handle.tell()
-    saved[PRODUCER] = opened.indexes.producer
     saved[OFFSET] = reached
     saved[HEAD] = fingerprint(opened.handle, text_lines.FILE_START, min(CHECK_BYTES, reached))
     tail_start = max(text_lines.FILE_START, reached - CHECK_BYTES)
@@ -424,16 +536,14 @@ def results_index(opened: Opened) -> tuple[list[Any], int]:
         if position - saved[OFFSET] >= opened.indexes.checkpoint_bytes:
             settle(position)
 
-    _, reached = scan(opened.handle, saved[OFFSET], select, opened.indexes.chunk_bytes, progress)
+    size, _ = opened.stamp
+    stop = claim(saved[OFFSET], size, opened.indexes.scan_budget_bytes)
+    _, reached = scan(opened.handle, saved[OFFSET], select, opened.indexes.chunk_bytes, progress, stop)
+    settle_claim(stop, reached)
     settle(reached)
+    if not caught_up(opened.handle, reached, stop, size):
+        mark_behind(RESULTS_KIND)
     return saved[LINES], saved[OFFSET]
-
-
-@dataclasses.dataclass(frozen=True)
-class Manifest:
-    producer: str
-    asked: Groups
-    carried: Groups
 
 
 def decoded_groups(listed: object) -> Groups | None:
@@ -448,45 +558,28 @@ def encoded_groups(groups: Groups) -> list[list[str]]:
     return [[part.decode(NEEDLE_ENCODING) for part in group] for group in groups]
 
 
-def known_manifest(opened: Opened, file_name: str) -> Manifest | None:
-    def accept(text: str) -> Manifest | None:
+def known_groups(opened: Opened, file_name: str) -> Groups | None:
+    def accept(text: str) -> Groups | None:
         try:
             saved = json.loads(text)
         except ValueError:
             return None
-        if not isinstance(saved, dict) or not isinstance(saved.get(PRODUCER), str):
-            return None
-        asked, carried = decoded_groups(saved.get(GROUPS)), decoded_groups(saved.get(CARRIED))
-        if asked is None or carried is None:
-            return None
-        return Manifest(saved[PRODUCER], asked, carried)
+        return decoded_groups(saved.get(GROUPS)) if isinstance(saved, dict) else None
 
     files = opened.indexes.files
     return checkpoints.newest(file_name, files, files.read_text, accept)
-
-
-def current_manifest(opened: Opened, known: Manifest | None) -> Manifest:
-    producer = opened.indexes.producer
-    if known is None:
-        return Manifest(producer, (), ())
-    if known.producer != producer:
-        return Manifest(producer, (), known.asked)
-    return known
 
 
 def remembered_groups(opened: Opened, groups: Groups) -> Groups:
     file_name = opened.file_name(GROUPS_KIND)
     if not file_name:
         return groups
-    known = known_manifest(opened, file_name)
-    current = current_manifest(opened, known)
-    asked = tuple(dict.fromkeys((*current.asked, *groups)))
-    updated = Manifest(current.producer, asked, current.carried)
-    if updated != known:
-        saved = {PRODUCER: updated.producer, GROUPS: encoded_groups(asked), CARRIED: encoded_groups(updated.carried)}
-        data = json.dumps(saved, separators=json_fields.COMPACT_SEPARATORS).encode(text_lines.UTF8)
-        checkpoints.put(file_name, len(asked) + len(updated.carried), data, opened.indexes.files)
-    return tuple(dict.fromkeys((*asked, *updated.carried)))
+    known = known_groups(opened, file_name)
+    asked = tuple(dict.fromkeys((*(known or ()), *groups)))
+    if asked != known:
+        data = json.dumps({GROUPS: encoded_groups(asked)}, separators=json_fields.COMPACT_SEPARATORS)
+        checkpoints.put(file_name, len(asked), data.encode(text_lines.UTF8), opened.indexes.files)
+    return asked
 
 
 @dataclasses.dataclass
@@ -530,9 +623,14 @@ def joined_pass(opened: Opened, requested: Groups) -> Pass:
     for group in requested:
         built_pass.hold(group)
     size, _ = opened.stamp
-    if size - built_pass.start() <= opened.indexes.checkpoint_bytes:
+    unread = size - built_pass.start()
+    budget = available(opened.indexes.scan_budget_bytes)
+    if unread <= opened.indexes.checkpoint_bytes and (budget is None or unread <= budget):
         return built_pass
-    for group in remembered_groups(opened, requested):
+    remembered = remembered_groups(opened, requested)
+    if unread <= opened.indexes.checkpoint_bytes:
+        return built_pass
+    for group in remembered:
         if group not in built_pass.held and built_pass.hold(group)[OFFSET] >= size:
             del built_pass.held[group]
     return built_pass
@@ -543,13 +641,42 @@ def group_offsets(opened: Opened, groups: Groups) -> tuple[list[int], int]:
     joined = joined_pass(opened, requested)
     start = joined.checkpointed = joined.start()
     tracked, chunk = tuple(joined.held), opened.indexes.chunk_bytes
+    size, _ = opened.stamp
+    stop = claim(start, size, opened.indexes.scan_budget_bytes)
     if all(leads(group) for group in tracked):
-        _, reached = scan_needles(opened.handle, start, tracked, joined.select, chunk, joined.progress)
+        _, reached = scan_needles(opened.handle, start, tracked, joined.select, chunk, joined.progress, stop)
     else:
-        _, reached = scan(opened.handle, start, joined.select, chunk, joined.progress)
+        _, reached = scan(opened.handle, start, joined.select, chunk, joined.progress, stop)
+    settle_claim(stop, reached)
     joined.settle(reached)
+    if not caught_up(opened.handle, reached, stop, size):
+        mark_behind(GROUPS_KIND)
     every = {offset for group in requested for offset in joined.held[group][LINES] if is_offset(offset)}
     return sorted(every), min(joined.held[group][OFFSET] for group in requested)
+
+
+def advanced_groups(path: str | None, *, indexes: Indexes) -> int | None:
+    with opened_transcript(path, None, indexes) as opened:
+        file_name = opened.file_name(GROUPS_KIND) if opened is not None else None
+        known = known_groups(opened, file_name) if opened is not None and file_name else None
+        if opened is None or not known:
+            return None
+        _, reached = group_offsets(opened, known)
+        return reached
+
+
+def ended_at(handle: BinaryIO, position: int, chunk_bytes: int) -> bool:
+    handle.seek(position)
+    rest = handle.read(chunk_bytes)
+    return LF not in rest and len(rest) < chunk_bytes
+
+
+def caught_up(handle: BinaryIO, reached: int, stop: int | None, size: int) -> bool:
+    return stop is None or stop >= size or ended_at(handle, reached, CHECK_BYTES)
+
+
+def budget_stop(start: int, budget: int | None) -> int | None:
+    return None if budget is None else start + budget
 
 
 def is_offset(value: object) -> bool:
@@ -678,6 +805,3 @@ def result_records(
         for transcript in chain(path)
         for record in parsed(result_lines(transcript, ids, cache_root, indexes=indexes))
     ]
-
-
-INDEX_CODE = (group_offsets, results_index, selected, read_line)

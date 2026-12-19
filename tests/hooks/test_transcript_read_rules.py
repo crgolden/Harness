@@ -141,28 +141,46 @@ def test_must_report_a_layer_whose_one_open_opens_nothing() -> None:
 
 
 def test_control_the_planted_second_open_is_still_caught() -> None:
-    assert lint.SECOND_OPEN_CONTROL not in lint.source_controls()
+    assert lint.SECOND_OPEN_CONTROL not in lint.layer_controls()
 
 
-def layer_reader(read: str) -> tuple[list[tuple[str, ast.Module]], str]:
+def layer_reader(read: str, stop: str) -> tuple[list[tuple[str, ast.Module]], str]:
     module, function, parameter = (
         generated.file_name(workspace_names.PYTHON_SUFFIX),
         generated.lowercase_token(),
         generated.lowercase_token(),
     )
-    source = function_source(function, parameter, f"{transcript_index.__name__}.{read}({parameter})")
+    source = function_source(function, parameter, f"{transcript_index.__name__}.{read}({parameter}, {stop})")
     return [(module, ast.parse(source))], lint.READER.format(module=module, function=function)
+
+
+def claimed_stop() -> str:
+    return f"{transcript_index.__name__}.{transcript_index.claim.__name__}({generated.number()})"
+
+
+def unclaimed_stop() -> str:
+    return str(generated.number())
 
 
 @pytest.mark.parametrize("read", lint.LAYER_READS)
 def test_must_report_a_reader_of_the_transcript_layer_that_is_not_listed(read: str) -> None:
-    sources, found = layer_reader(read)
+    sources, found = layer_reader(read, claimed_stop())
     assert lint.layer_reader_problems(sources, frozenset()) == [lint.UNLISTED_READER.format(reader=found)]
 
 
 def test_control_a_listed_reader_of_the_transcript_layer_has_no_problem() -> None:
-    sources, found = layer_reader(picks.first(lint.LAYER_READS))
+    sources, found = layer_reader(picks.first(lint.LAYER_READS), claimed_stop())
     assert lint.layer_reader_problems(sources, frozenset({found})) == []
+
+
+@pytest.mark.parametrize("read", lint.LAYER_READS)
+def test_must_report_a_reader_of_the_transcript_layer_that_claims_no_bytes(read: str) -> None:
+    sources, found = layer_reader(read, unclaimed_stop())
+    assert lint.layer_reader_problems(sources, frozenset({found})) == [lint.UNCLAIMED_READER.format(reader=found)]
+
+
+def test_control_the_planted_claimed_layer_reader_passes_the_claim_rule() -> None:
+    assert lint.CLAIMED_READER_CONTROL not in lint.layer_controls()
 
 
 def test_must_report_a_listed_reader_that_no_longer_reads_the_transcript_layer() -> None:
@@ -173,7 +191,7 @@ def test_must_report_a_listed_reader_that_no_longer_reads_the_transcript_layer()
 
 
 def test_control_the_planted_unlisted_layer_reader_is_still_caught() -> None:
-    assert lint.LAYER_READER_CONTROL not in lint.source_controls()
+    assert lint.LAYER_READER_CONTROL not in lint.layer_controls()
 
 
 def call_line(source: str, call: str) -> int:

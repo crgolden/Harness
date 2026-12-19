@@ -41,11 +41,12 @@ class Workable:
     is_master: Callable[[], bool]
     holds_writes: Callable[[str | None], bool]
     work_total: Callable[[str | None], int]
+    rejected: Callable[[str | None], Sequence[str]]
     files: StateFiles
 
 
 def process_workable(adapters: Adapters) -> Workable:
-    from harness.hooks import card_owed, held_records, master_session, stop_check, turn_origin
+    from harness.hooks import card_owed, held_records, master_session, rejection_hold, stop_check, turn_origin
 
     def is_master() -> bool:
         return master_session.runs_as(master_session.MASTER_SESSION_VARIABLE, adapters.environ)
@@ -56,6 +57,7 @@ def process_workable(adapters: Adapters) -> Workable:
         is_master=is_master,
         holds_writes=functools.partial(turn_origin.holds_writes, turns=adapters),
         work_total=functools.partial(held_records.work_total, fold=adapters),
+        rejected=functools.partial(rejection_hold.refused_scripts, adapters=adapters),
         files=adapters.files,
     )
 
@@ -69,8 +71,11 @@ def workable(transcript_path: str | None, session_id: str, *, place: Workable | 
     if expired:
         found.append(messages.text(EXPIRED_LEAD, wait=expired))
     held = page_writes_held(transcript_path, place)
+    rejected = place.rejected(transcript_path)
     found += [
-        messages.text(OWED_LEAD, line=line) for line in place.owed(session_id) if not (held and PAGE_WRITE in line)
+        messages.text(OWED_LEAD, line=line)
+        for line in place.owed(session_id)
+        if not (held and PAGE_WRITE in line) and not any(script in line for script in rejected)
     ]
     return found
 

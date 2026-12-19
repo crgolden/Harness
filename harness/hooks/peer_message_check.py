@@ -24,6 +24,7 @@ CACHE_FOLDER = "peer-message-cache"
 OFFSET = "offset"
 HEAD = "head"
 HEAD_BYTES = 4096
+PEER_KIND = "peer messages"
 QUOTE_LIMIT = 300
 ELLIPSIS = "..."
 LINE_END = b"\n"
@@ -234,6 +235,16 @@ def cached_state(cached_file: str, files: PeerFiles) -> dict[str, Any]:
     return loaded if well_formed else fresh_state(None)
 
 
+def marked_record(raw: bytes) -> dict[str, Any] | None:
+    if raw.startswith(claude_code_protocol.BOOKKEEPING_LINE_STARTS) or not any(marker in raw for marker in MARKERS):
+        return None
+    try:
+        record = json.loads(raw.decode(text_lines.UTF8, errors=text_lines.REPLACE))
+    except ValueError:
+        return None
+    return record if isinstance(record, dict) else None
+
+
 def scan(transcript_path: str, peers: Peers) -> dict[str, Any]:
     files = peers.files
     cached_file = cache_path(transcript_path, peers.cache)
@@ -243,20 +254,19 @@ def scan(transcript_path: str, peers: Peers) -> dict[str, Any]:
         if state.get(HEAD) != head or state[OFFSET] > size:
             state = fresh_state(head)
         handle.seek(state[OFFSET])
+        begin = state[OFFSET]
+        stop = transcript_index.claim(begin, size)
         for raw in handle:
             if not raw.endswith(LINE_END):
                 break
+            if stop is not None and state[OFFSET] >= stop:
+                transcript_index.mark_behind(PEER_KIND)
+                break
             state[OFFSET] += len(raw)
-            if raw.startswith(claude_code_protocol.BOOKKEEPING_LINE_STARTS) or not any(
-                marker in raw for marker in MARKERS
-            ):
-                continue
-            try:
-                record = json.loads(raw.decode(text_lines.UTF8, errors=text_lines.REPLACE))
-            except ValueError:
-                continue
-            if isinstance(record, dict):
+            record = marked_record(raw)
+            if record is not None:
                 apply(state, record)
+        transcript_index.settle_claim(stop, state[OFFSET])
     try:
         files.make_dirs(peers.cache)
         files.write_text(cached_file, json.dumps(state))

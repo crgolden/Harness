@@ -1,6 +1,7 @@
 import functools
 import hashlib
 import json
+import os
 from collections.abc import Callable
 from typing import Any
 
@@ -33,14 +34,29 @@ SPOKEN = "spoken"
 REFUSED = "refused"
 SIGNED_NAME = "name"
 SIGNED_INPUT = "input"
+REFUSED_SCRIPTS = "refusedScripts"
+OPEN_SCRIPTS = "openScripts"
 OPEN_CALLS_KEPT = 64
+QUOTES = "\"'"
+SCRIPT_SUFFIXES = (".py", ".ps1")
+SCRIPT_HEAD_WORDS = 3
+WORD_JOIN = " "
 COSMETIC_INPUTS = frozenset({protocol.DESCRIPTION, protocol.HOOK_TIMEOUT, protocol.RUN_IN_BACKGROUND})
 
 type HoldReader = Callable[[str], dict[str, Any]]
 
 
 def initial() -> dict[str, Any]:
-    return {OPEN: [], SPOKEN: [], REFUSED: []}
+    return {OPEN: [], OPEN_SCRIPTS: [], SPOKEN: [], REFUSED: [], REFUSED_SCRIPTS: []}
+
+
+def script_call(tool_input: object) -> str | None:
+    command = json_fields.text(tool_input, protocol.COMMAND) if isinstance(tool_input, dict) else None
+    if not command:
+        return None
+    words = [os.path.basename(word.strip(QUOTES)) for word in command.split()]
+    start = next((index for index, word in enumerate(words) if word.endswith(SCRIPT_SUFFIXES)), None)
+    return None if start is None else WORD_JOIN.join(words[start : start + SCRIPT_HEAD_WORDS])
 
 
 def signature(tool_name: object, tool_input: object) -> str:
@@ -101,24 +117,72 @@ def operator_wrote(record: dict[str, Any]) -> bool:
     )
 
 
+def scripts(record: dict[str, Any]) -> list[list[str]]:
+    content = content_of(record, protocol.ASSISTANT)
+    if not isinstance(content, list):
+        return []
+    found = [
+        (str(block[protocol.BLOCK_ID]), script_call(block.get(protocol.TOOL_INPUT_FIELD)))
+        for block in content
+        if isinstance(block, dict) and block.get(protocol.TYPE) == protocol.TOOL_USE and block.get(protocol.BLOCK_ID)
+    ]
+    return [[call, script] for call, script in found if script is not None]
+
+
+def held_list(state: dict[str, Any], key: str) -> list[Any]:
+    return [list(each) if isinstance(each, list) else each for each in state.get(key) or []]
+
+
+def silently_refused(
+    block: dict[str, Any], call: str, open_calls: list[list[str]], open_scripts: list[list[str]], spoken: list[str]
+) -> tuple[str | None, str | None]:
+    made = next((sig for each, sig in open_calls if each == call), None)
+    if not made or not is_rejection(block) or call in spoken or not said_nothing(block):
+        return None, None
+    return made, next((named for each, named in open_scripts if each == call), None)
+
+
 def fold_record(state: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
-    open_calls = [list(each) for each in state.get(OPEN) or []]
-    spoken = list(state.get(SPOKEN) or [])
-    refused = list(state.get(REFUSED) or [])
+    open_calls = held_list(state, OPEN)
+    open_scripts = held_list(state, OPEN_SCRIPTS)
+    spoken = held_list(state, SPOKEN)
+    refused = held_list(state, REFUSED)
+    refused_scripts = held_list(state, REFUSED_SCRIPTS)
     if operator_wrote(record):
-        return {OPEN: open_calls, SPOKEN: [call for call, _ in open_calls], REFUSED: []}
+        return {
+            OPEN: open_calls,
+            OPEN_SCRIPTS: open_scripts,
+            SPOKEN: [call for call, _ in open_calls],
+            REFUSED: [],
+            REFUSED_SCRIPTS: [],
+        }
     open_calls = (open_calls + calls(record))[-OPEN_CALLS_KEPT:]
+    open_scripts = (open_scripts + scripts(record))[-OPEN_CALLS_KEPT:]
     for block in result_blocks(record):
         call = json_fields.text(block, protocol.TOOL_USE_ID)
         if call is None:
             continue
-        made = next((sig for each, sig in open_calls if each == call), None)
-        silent = made and is_rejection(block) and call not in spoken
-        if silent and said_nothing(block) and made not in refused:
+        made, script = silently_refused(block, call, open_calls, open_scripts, spoken)
+        if made is not None and made not in refused:
             refused.append(made)
+        if script is not None and script not in refused_scripts:
+            refused_scripts.append(script)
         open_calls = [[each, sig] for each, sig in open_calls if each != call]
+        open_scripts = [[each, named] for each, named in open_scripts if each != call]
         spoken = [each for each in spoken if each != call]
-    return {OPEN: open_calls, SPOKEN: spoken, REFUSED: refused}
+    return {
+        OPEN: open_calls,
+        OPEN_SCRIPTS: open_scripts,
+        SPOKEN: spoken,
+        REFUSED: refused,
+        REFUSED_SCRIPTS: refused_scripts,
+    }
+
+
+def refused_scripts(transcript_path: str | None, *, adapters: Adapters) -> list[str]:
+    if not transcript_path:
+        return []
+    return [str(script) for script in hold_state(transcript_path, adapters=adapters).get(REFUSED_SCRIPTS) or []]
 
 
 def fold_line(state: dict[str, Any], raw: bytes, offset: int) -> dict[str, Any]:

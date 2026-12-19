@@ -5,13 +5,13 @@ from typing import Any
 
 import pytest
 
-from harness.hooks import answer_owed
+from harness.hooks import answer_owed, transcript_index
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import gate_status, plain_words, text_lines
 from harness.testing import generated
 from tests import picks
-from tests.fakes import bound, fake_adapters
+from tests.fakes import bound, fake_adapters, narrowed
 from tests.words import word
 
 
@@ -224,6 +224,89 @@ def test_must_end_the_memo_and_record_an_error_when_judging_raises() -> None:
     with pytest.raises(LookupError):
         stop.judge()
     assert (stop.log, stop.signals) == (order(stop), [gate.ERROR_SIGNAL])
+
+
+class BehindStop(Stop):
+    def __init__(self) -> None:
+        super().__init__()
+        self.kind = word()
+
+    def answering(self, *_: Any) -> bool:
+        transcript_index.mark_behind(self.kind)
+        return super().answering()
+
+
+def test_must_keep_the_answer_marker_still_while_the_answer_read_is_catching_up() -> None:
+    stop = BehindStop()
+    stop.judge()
+    unmarked = [
+        stop.load,
+        stop.begin_cadence,
+        stop.begin_decision,
+        stop.reset,
+        stop.answering,
+        stop.answering_token,
+        stop.envelope,
+        stop.end_decision,
+        stop.facts,
+    ]
+    assert stop.log == unmarked
+
+
+def behind_watch() -> transcript_index.Watch:
+    with transcript_index.watched() as watch:
+        transcript_index.mark_behind(word())
+    return watch
+
+
+def test_must_refuse_a_stop_whose_reads_are_catching_up() -> None:
+    signal, _ = narrowed(gate.ruled_before_verdict(None, word(), behind_watch()), tuple)
+    assert signal == gate.CATCHING_UP_SIGNAL
+
+
+def test_must_let_an_early_verdict_stand_while_the_reads_are_catching_up() -> None:
+    early = (gate.GOAL_ACHIEVED_SIGNAL, None)
+    assert gate.ruled_before_verdict(early, None, behind_watch()) == early
+
+
+def test_must_let_the_operators_grant_stand_while_the_reads_are_catching_up() -> None:
+    assert gate.ruled_before_verdict(None, gate.GRANT_SIGNAL, behind_watch()) is None
+
+
+def test_control_a_stop_whose_reads_reached_the_end_is_judged_on() -> None:
+    with transcript_index.watched() as watch:
+        pass
+    assert gate.ruled_before_verdict(None, word(), watch) is None
+
+
+def test_must_refuse_a_stop_whose_refusal_reasons_read_a_tail_still_catching_up() -> None:
+    with transcript_index.watched():
+        transcript_index.mark_behind(word())
+        signal, _ = narrowed(gate.catching_up_now(word()), tuple)
+    assert signal == gate.CATCHING_UP_SIGNAL
+
+
+def test_control_a_stop_whose_refusal_reasons_read_to_the_end_is_refused_on_them() -> None:
+    with transcript_index.watched():
+        assert gate.catching_up_now(word()) is None
+
+
+def test_control_the_operators_grant_is_never_held_by_a_tail_catching_up() -> None:
+    with transcript_index.watched():
+        transcript_index.mark_behind(word())
+        assert gate.catching_up_now(gate.GRANT_SIGNAL) is None
+
+
+def test_must_name_each_behind_reader_once_in_a_catching_up_refusal() -> None:
+    kind = word()
+    with transcript_index.watched() as once:
+        transcript_index.mark_behind(kind)
+    with transcript_index.watched() as twice:
+        transcript_index.mark_behind(kind)
+        transcript_index.mark_behind(kind)
+    _, once_reason = gate.catching_up_verdict(once)
+    signal, reason = gate.catching_up_verdict(twice)
+    assert (signal, kind in str(reason), str(reason)) == (gate.CATCHING_UP_SIGNAL, True, str(once_reason))
 
 
 def test_must_hand_the_envelope_the_judgings_decision() -> None:

@@ -3,21 +3,21 @@ import os
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from harness.hooks import declaration_fields, goal_clear, parking_lot_fields
+from harness.hooks import declaration_fields, goal_clear, parking_lot_fields, transcript_index
 from harness.hooks import declared_items as items
 from harness.hooks import declared_verdicts as verdicts
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import claude_temp, text_lines, utc_marks
 from harness.testing import generated
 from tests import picks, transcript_records
-from tests.fakes import FakeFiles, narrowed
+from tests.fakes import FakeFiles, RefusingOpens, narrowed
 
 type Record = dict[str, Any]
 
 
 class Bench:
-    def __init__(self) -> None:
-        self.files = FakeFiles()
+    def __init__(self, files_type: type[FakeFiles] = FakeFiles) -> None:
+        self.files = files_type()
         self.root = os.path.join(self.files.temp, generated.lowercase_token())
         self.session = generated.session_id()
         self.kept = generated.lowercase_token()
@@ -484,6 +484,50 @@ def test_must_read_the_records_at_or_after_a_time_in_order() -> None:
         bench.message(generated.lowercase_token(), bench.later()),
     ]
     assert items.records_since(bench.transcript([old, *kept]), since, bench.files) == kept
+
+
+def budgeted_records(budget_of: Any) -> tuple[list[Record], Record, Record, list[str]]:
+    bench = Bench()
+    since = bench.moment + timedelta.resolution
+    first = bench.message(generated.lowercase_token(), bench.later())
+    last = bench.message(generated.lowercase_token(), bench.later())
+    path = bench.transcript([first, last])
+    last_bytes = len(json.dumps(last, separators=(",", ":")) + text_lines.LINE_END)
+    with transcript_index.watched(budget_of(last_bytes, bench.files.size(path))) as watch:
+        found = items.records_since(path, since, bench.files)
+    return found, first, last, watch.behind
+
+
+def test_must_read_records_back_no_further_than_the_watch_budget_and_say_so() -> None:
+    found, _, last, behind = budgeted_records(lambda last_bytes, _size: last_bytes)
+    assert (found, behind) == ([last], [items.RECORDS_KIND])
+
+
+def test_control_records_whose_budget_covers_the_transcript_are_all_read() -> None:
+    found, first, last, behind = budgeted_records(lambda _last_bytes, size: size)
+    assert (found, behind) == ([first, last], [])
+
+
+def charged_records(files_type: type[FakeFiles]) -> tuple[int, int]:
+    bench = Bench(files_type)
+    since = bench.moment + timedelta.resolution
+    first = bench.message(generated.lowercase_token(), bench.later())
+    last = bench.message(generated.lowercase_token(), bench.later())
+    path = bench.transcript([first, last])
+    last_bytes = len(json.dumps(last, separators=(",", ":")) + text_lines.LINE_END)
+    with transcript_index.watched(last_bytes) as watch:
+        items.records_since(path, since, bench.files)
+    return watch.pool.spent, last_bytes
+
+
+def test_must_refund_the_claim_of_a_records_read_that_fails() -> None:
+    spent, _ = charged_records(RefusingOpens)
+    assert spent == transcript_index.NO_BYTES
+
+
+def test_control_a_records_read_that_succeeds_keeps_its_claim() -> None:
+    spent, last_bytes = charged_records(FakeFiles)
+    assert spent == last_bytes
 
 
 def test_control_a_missing_transcript_holds_no_records() -> None:

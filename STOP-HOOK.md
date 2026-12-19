@@ -159,7 +159,9 @@ over `workable_now.py`). Workable means the first declared item whose block noth
 (`workable_item_or_holds`, which measures each wait), a wait whose cause is gone, or an action a gate verdict owes
 (`card_owed.owed`). For the master in a turn the operator typed nothing in, an owed action whose remedy is an
 `db_write set` is not listed (`page_writes_held`): the artifact gate refuses that write there
-(`master_turn_problem`), so it waits for the next typed turn. The refusal goes out as `additionalContext` with that list; a refusal deferred past a met verdict
+(`master_turn_problem`), so it waits for the next typed turn. Nor is an owed action listed that quotes the script
+and the two words after it (the subcommand and the repo) of a call the operator rejected without a word since they last wrote (`rejection_hold.refused_scripts`, the same
+fold the PreToolUse hold reads), since that hook refuses the call until they write. The refusal goes out as `additionalContext` with that list; a refusal deferred past a met verdict
 lists nothing. Its list and the session's count of working calls are saved (`<session>.workable.json`); a later stop
 with the same list and no working call since ends the turn (`eject:workable-repeat`), naming the list, since a third
 stop would only repeat the same text. The list, the work count and the saved state are read through a `Workable` of
@@ -231,13 +233,39 @@ assistant text naming a question id), each cut to the fields those checks use. T
 fold the projected records into a saved answer (`transcript_view.folded` over `transcript_fold.fold_lines`):
 `parked_writes`, `operator_records_at_most`, `page_reads_this_turn`, `peer_page_questions`, `session_withdrawn_ids`
 and `operator_corpus` each fold only the lines appended since their last call, and a transcript's state carries into
-the one continuing it. A fold is keyed by its kind and the package's code key ("A cache is keyed by the code that
-wrote it", below). A fold whose state a kind of record resets names that record as its restart (`transcript_fold.Restart`):
+the one continuing it. A fold is keyed by its transcript and its kind ("A cache is keyed by the transcript it reads",
+below). A fold whose state a kind of record resets names that record as its restart (`transcript_fold.Restart`):
 `rejection_hold` and `answer_owed` an operator record, `deferral_check` the second-newest record making a tool call.
 With no usable checkpoint it reads backward from the end of the transcript to that record and folds forward only from
 there, so its cost is the turn, never the transcript. Any other cold fold starts from the
-lines the transcript index already lists for its needles; when that index is cold too, it reads the whole transcript
-once. The fold's state lives under the account root (`transcript-fold`), beside
+lines the transcript index already lists for its needles.
+
+**A hook call reads at most `transcript_index.HOOK_SCAN_BYTES` of transcript in all, past the saved offsets.** The
+hook runs every judgment inside a watch (`transcript_index.watched`), and every watch of one hook call draws on one
+`transcript_index.Pool` of that many bytes: the dispatcher's quarantine, eject and sweep reads and every gate's
+judge thread share it, and so do the Stop hook's answer reads and its decision. Every transcript reader (a fold and
+its far-behind restart window, a fold's seed from the needle index, charged by the bytes of the lines it replays,
+an index group, the results index, the cadence scan, the goal latch, the peer-message
+scan, the session-start read, the branches latch, the page-publish tail read) reserves the bytes it wants under the
+pool's lock before reading (`transcript_index.claim`), reads no further than its grant except to finish the line the
+grant cuts (in reads that grow with the bytes already past the grant, so a long cut line costs its length once), keeps
+no line after it, and returns what it left unread (`transcript_index.settle_claim`), so concurrent judges never read the
+same budget twice. A claim of at most `transcript_index.TAIL_CLAIM_BYTES` is granted even from an empty pool, so the
+gates that read only what the last call appended never wait behind another reader's cold catch-up; a call reads at
+most the pool, plus that tail for each reader, plus one line per reader. The head and tail reads that check a saved
+state's validity are a few KiB and are not charged. A reader saves the true prefix it reached and marks the watch
+behind (`mark_behind`) when it stopped short of the end. A nested watch draws on the pool of the watch around it and
+passes its marks to it. Successive calls finish a cold read; the PostToolBatch hook's
+backfill (`transcript_fold.backfill`, one run at a time under its own claim) speeds up only the needle-indexed
+folds. A fold that another process holds the lock of still saves its reach beside the holder's checkpoint
+(`checkpoints.beside_newer`), so every call moves it forward. A command line or a call outside any watch reads
+unbounded. While any reader of a stop is behind, the stop is refused with `block:catching-up`, checked once the
+judgment is made and again after the refusal's reasons are read, before any refused-stop state is written: that
+refusal writes no refused-stop state, so it counts toward no eject run, and the next stop is judged on further state.
+An early verdict (a quarantine halt, an automatic reaction, a goal recorded met) and the operator's grant stand while
+a reader is behind, since none of them rests on the unread tail.
+
+The fold's state lives under the account root (`transcript-fold`), beside
 the transcript index, on the account's own disk, since both hold only what any machine rebuilds from the transcript.
 Every cache key (a transcript and kind, for the index, a fold or a scan) keeps its checkpoints in a folder of its own
 (`checkpoints.key_file`), so a load, a save or a prune lists only that key's files however many the root holds.
@@ -997,34 +1025,23 @@ or a whole-transcript pass.
 **Every reader's growth is held by its own unit rows.** The lint above keeps every transcript read in a hook
 process on `opened_file` and the `LAYER_READERS`, so a reader's cost is what that reader reads, and each one's rows
 on fakes hold it to the bytes past its saved offset: `tests/hooks/test_transcript_fold.py` (only the lines appended
-since the saved state, each code key resumed from its own), `test_transcript_index.py` (an appended line found
+since the saved state), `test_transcript_index.py` (an appended line found
 once), `test_transcript_scan_cache.py` (a scan seeded to the transcript end is saved) and `test_cadence_replay.py`
 (judges that alternate judge no restored call again, and a judge keyed apart does).
 
-**A cache is keyed by the code that wrote it, and only that code.** Every fold, line fold, latch, transcript scan and
-classifier verdict is keyed by its kind and the code digest of the functions that build it (`code_digest.code_key`),
-the function that drives the read included (`fold_lines`, `fold_head`, `read_scan`, `read_from_latch`) and, for a
-line fold, its needle groups. A landing refolds the readers whose reached functions it changed, and the readers whose
-reached data lives in a module it changed. The digest walks each function's bytecode, its defaults, the
-functions its closure holds and every module global it names, following package functions into their own globals;
-an attribute it reads from a module held in a closure counts as a global of that module, and a package module it
-imports inside its body folds in by that module's source digest, located through the import path finder with no
-import (`package_io.module_file`). Fields are
-joined by a NUL byte, which no name or value carries. A scalar, tuple, frozenset, pattern or enum is digested by
-value (a frozenset's elements in the order of their own digests), never by `repr` of a
-function, whose memory address would give each process its own key. Any other value (a dict, a list, an instance)
-folds in the source digest of the module that holds it and of its type's module (`package_io.module_digest`), so the
-key fails closed: an edit to any module holding such a value changes the key of every reader reaching it. The read
-code builds package classes in `transcript_fold.py` and `transcript_index.py`, so an edit to either rebuilds every
-fold, the transcript scan and the needle index. A value a closure holds is keyed like a named global, so a reader
-built around other data never answers from another's cache; a closure must therefore hold only data fixed for its
-kind (a page URL, a doc path), never a per-call value such as a time, or every call refolds. Each digest is computed once per
-process and reader shape: the memo is keyed by each function's code, its globals dict and the identity of every
-global value it names, so a global rebound in the process gets a new key. A key change rebuilds the cache from the needle index where its reader has one (the fold
-seed, the transcript scan, the goal latch), never from byte 0 when an index exists. A fold file keeps the four newest
-code keys (`transcript_fold.KEPT_CODE_KEYS`), so switching between two or three trees (main and a worktree, a
-rebase and back) refolds nothing. Two folds of one kind would read and write one cache, so the hook source lint
-(`hook_source_lint.shared_kinds`) refuses a `_KIND` value two constants share.
+**A cache is keyed by the transcript it reads, never by the code that reads it.** Every fold, line fold, latch,
+transcript scan and needle index is named by its transcript and its kind alone, and stays valid while that
+transcript's head, its saved offset and the bytes before it are unchanged (`transcript_index.still_valid`), so a
+Harness change, a landing or a switch between checkouts rebuilds nothing. A changed step function applies to the lines
+appended after it, and the state it folded before stands: a fix to a step keeps that state's past results for the
+session. Saved state is read only while it has the shape the reader starts from: a fold's state carries every key its
+`initial()` returns and the same container kind (`transcript_fold.same_shape`), a scan carries every field
+`empty_scan()` holds and a latch every field `fresh_latch()` holds; any other is rebuilt, from the needle index
+where its reader has one. A fold whose state gains keys line by line loads on every later call. A classifier's
+verdicts are keyed by its name and the digest of its data inputs (the workspace, its settings, the skill map), so a
+changed setting judges again while a code change does not. Two folds of one kind would read and write one cache, so
+the hook source lint (`hook_source_lint.shared_kinds`) refuses a `_KIND` value two constants share. Cache files no
+reader names any more are removed by `cache_sweep` with every other aged cache entry.
 
 ### The operator's `/goal clear` sweeps the cleared goal's local state
 

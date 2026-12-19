@@ -48,6 +48,16 @@ def test_must_discard_checkpoints_past_the_one_just_written() -> None:
     assert checkpoints.newest_first(path, files) == [checkpoints.checkpoint_name(path, rewound)]
 
 
+def test_must_keep_a_further_checkpoint_when_a_shared_reader_saves_beside_it() -> None:
+    files, path = FakeFiles(), base()
+    placed = offsets(checkpoints.KEPT_CHECKPOINTS)
+    put_each(files, path, placed)
+    behind = min(placed) - generated.positive_below(min(placed))
+    checkpoints.put(path, behind, word().encode(), files, pruned=checkpoints.beside_newer)
+    kept = [checkpoints.checkpoint_name(path, offset) for offset in reversed(placed)]
+    assert checkpoints.newest_first(path, files) == kept
+
+
 def test_must_take_the_newest_checkpoint_it_accepts() -> None:
     files, path = FakeFiles(), base()
     *_, older, newer = offsets(checkpoints.KEPT_CHECKPOINTS)
