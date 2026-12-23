@@ -5,10 +5,11 @@ from harness.entries import live_adapters, live_paths
 from harness.hooks import artifact_check
 from harness.shared import python_args
 from harness.skills.artifact_usage import artifact_usage
+from harness.transcripts import handle
 
 
 def refusal(tool: str, tool_input: object) -> str | None:
-    decision, reason = artifact_check.evaluate(tool, tool_input, page=live_adapters.live())
+    decision, reason = artifact_check.evaluate(tool, tool_input, transcript=handle.EMPTY, page=live_adapters.live())
     return reason if decision == artifact_check.DENY else None
 
 

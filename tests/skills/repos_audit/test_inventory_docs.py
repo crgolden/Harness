@@ -3,7 +3,7 @@ import os
 
 import pytest
 
-from harness.shared import pytest_args, session_home, text_lines, workspace_names
+from harness.shared import plain_words, pytest_args, session_home, text_lines, workspace_names
 from harness.skills.repos_audit import common, findings_ledger, inventory
 from harness.testing import generated
 from tests import picks
@@ -19,7 +19,6 @@ CODE_MARK = "`"
 NUMBER_MARK = ". "
 EXCLAIMED = "!"
 NUL = "\0"
-SPACE = " "
 AGENTS_FILE = picks.second(inventory.AGENT_FILE_NAMES)
 WORKSPACE_PHRASE = picks.second(inventory.WORKSPACE_PHRASES)
 APPSETTINGS = inventory.APPSETTINGS_STEM + session_home.JSON_SUFFIX
@@ -193,7 +192,7 @@ def private_docs() -> inventory.PrivateDocs:
 
 
 def private_line(folder: str) -> str:
-    return generated.text() + SPACE + folder + SLASH + generated.file_name(workspace_names.MARKDOWN_SUFFIX)
+    return generated.text() + plain_words.SPACE + folder + SLASH + generated.file_name(workspace_names.MARKDOWN_SUFFIX)
 
 
 def test_must_report_a_reference_to_the_configured_docs_folder() -> None:
@@ -210,7 +209,7 @@ def test_must_report_a_reference_to_a_doc_in_the_guide_folder() -> None:
 
 def test_control_a_guide_folder_file_that_is_no_markdown_is_no_private_reference() -> None:
     private = private_docs()
-    line = generated.text() + SPACE + str(private.guides) + SLASH + generated.lowercase_token()
+    line = generated.text() + plain_words.SPACE + str(private.guides) + SLASH + generated.lowercase_token()
     assert inventory.PRIVATE_DOC_REF not in kinds(judged(required(line), private=private))
 
 
@@ -241,13 +240,13 @@ def test_control_a_receipt_recording_no_folder_names_no_private_docs() -> None:
 
 
 def test_must_report_a_workspace_reference() -> None:
-    line = generated.text() + SPACE + WORKSPACE_PHRASE
+    line = generated.text() + plain_words.SPACE + WORKSPACE_PHRASE
     assert (inventory.WORKSPACE_REF_KIND, workspace_names.README_MD) in keys(judged(required(line)))
 
 
 def test_must_report_a_sibling_named_as_a_repo() -> None:
     sibling = generated.repo_name()
-    line = SPACE.join((generated.text(), sibling, picks.first(inventory.REPO_WORDS)))
+    line = plain_words.SPACE.join((generated.text(), sibling, picks.first(inventory.REPO_WORDS)))
     assert (inventory.CROSS_APP_NAME, workspace_names.README_MD) in keys(judged(required(line), siblings=[sibling]))
 
 
@@ -349,7 +348,7 @@ def test_must_report_a_folder_and_a_nested_project_no_root_doc_names() -> None:
 def test_control_a_folder_and_project_the_readme_names_are_covered() -> None:
     folder, project = generated.lowercase_token(), generated.lowercase_token()
     rel = folder + SLASH + project + CSHARP_PROJECT
-    tree = tree_of({workspace_names.README_MD: folder + SPACE + project, rel: generated.text()})
+    tree = tree_of({workspace_names.README_MD: folder + plain_words.SPACE + project, rel: generated.text()})
     found = inventory.Findings(inventory.scrubber([]))
     inventory.coverage(tree, found)
     assert found.rows == {}

@@ -4,15 +4,13 @@ from collections.abc import Callable
 
 import pytest
 
-from harness.shared import exit_codes, session_home, text_lines
+from harness.shared import exit_codes, plain_words, session_home, text_lines
 from harness.skills.backlog_audit import reconcile, repo_truth
 from harness.testing import generated
 from tests import picks
 from tests.fakes import FakeFiles, FakeGit
 
 type Reply = Callable[[str | None, tuple[str, ...]], tuple[int | None, str]]
-
-SPACE = " "
 
 
 def printed(*lines: str) -> str:
@@ -96,14 +94,14 @@ def test_control_a_file_beside_the_repos_is_never_searched() -> None:
 
 def test_must_split_comma_joined_branch_names_and_drop_blanks() -> None:
     first, second, third = generated.lowercase_token(), generated.lowercase_token(), generated.lowercase_token()
-    joined = repo_truth.BRANCH_JOIN.join((first, SPACE + second, generated.blank()))
+    joined = repo_truth.BRANCH_JOIN.join((first, plain_words.SPACE + second, generated.blank()))
     assert repo_truth.branch_names([joined, third]) == (first, second, third)
 
 
 def test_must_keep_a_status_code_opening_with_a_space_as_its_two_characters() -> None:
     path = generated.lowercase_token()
-    code = SPACE + generated.upper_letter()
-    bench = Bench(answering(repo_truth.STATUS, printed(code + SPACE + path)))
+    code = plain_words.SPACE + generated.upper_letter()
+    bench = Bench(answering(repo_truth.STATUS, printed(code + plain_words.SPACE + path)))
     repo = bench.repo(generated.lowercase_token())
     dump = repo_truth.repo_dump(repo, bench.options(), bench.git)
     assert dump.dirty == [(os.path.basename(repo), code, path)]
@@ -113,14 +111,14 @@ def test_must_strip_the_quotes_git_puts_around_a_path() -> None:
     path = generated.lowercase_token()
     code = generated.uppercase_token(repo_truth.STATUS_CODE_WIDTH)
     quoted = repo_truth.PATH_QUOTE + path + repo_truth.PATH_QUOTE
-    bench = Bench(answering(repo_truth.STATUS, code + SPACE + quoted))
+    bench = Bench(answering(repo_truth.STATUS, code + plain_words.SPACE + quoted))
     repo = bench.repo(generated.lowercase_token())
     *_, found = picks.first(repo_truth.repo_dump(repo, bench.options(), bench.git).dirty)
     assert found == path
 
 
 def test_must_flag_a_dirty_repo_with_its_path_count() -> None:
-    status = generated.uppercase_token(repo_truth.STATUS_CODE_WIDTH) + SPACE + generated.lowercase_token()
+    status = generated.uppercase_token(repo_truth.STATUS_CODE_WIDTH) + plain_words.SPACE + generated.lowercase_token()
     lines = [status, status]
     bench = Bench(answering(repo_truth.STATUS, text_lines.LINE_END.join(lines)))
     repo = bench.repo(generated.lowercase_token())

@@ -1,15 +1,14 @@
 import argparse
-import json
 import os
-import re
 import types
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any, NoReturn, Protocol
 
 from harness.ports import ErrorRecorder, OpenedFiles, RealPaths
-from harness.shared import allowed_paths, claude_code_protocol, claude_temp, json_fields, text_lines
-from harness.transcripts import transcript_file
+from harness.shared import claude_code_protocol, text_lines
+from harness.shared.adapter_set import Adapters
+from harness.transcripts import handle, session
 
 ONE_TRANSCRIPT = 1
 
@@ -30,10 +29,8 @@ FIELDS = "f"
 FILE_FIELD = "file"
 SIZE_FIELD = "size"
 AGE_FIELD = "age"
-END = "end"
 TAB = "\t"
 EQUALS = "="
-NEWLINE_BYTE = b"\n"
 BLOCK_PREFIX = "block"
 STATE_FOLDER = "state"
 TEMP_FOLDER = "temp"
@@ -46,10 +43,6 @@ LINE_WIDTH = 80
 JUDGED_PREFIX = 60
 STAMP_WIDTH = 23
 SESSION_WIDTH = 36
-RE_SLUG_CHARACTER = re.compile(r"[^A-Za-z0-9]")
-SLUG_REPLACEMENT = "-"
-
-TAIL = 8600000
 
 NO_ACCEPTANCE = "a replay runs no acceptance check: it would judge today's live state, not the state at the stop"
 NO_FACTS_LOG_ROWS_AT = "no facts.log rows at"
@@ -82,6 +75,8 @@ class MisfireFiles(RealPaths, OpenedFiles, Protocol):
 
     def write_bytes(self, path: str, data: bytes) -> None: ...
 
+    def read_byte_range(self, path: str, begin: int, end: int) -> bytes: ...
+
     def remove_tree(self, path: str) -> None: ...
 
 
@@ -91,15 +86,6 @@ class Options:
     projects: str
     session: str | None
     workspace: str | None
-
-
-def projects_dir(workspace: str, profile: str) -> str:
-    return os.path.join(
-        profile,
-        claude_temp.CLAUDE_FOLDER,
-        claude_code_protocol.PROJECTS_FOLDER,
-        RE_SLUG_CHARACTER.sub(SLUG_REPLACEMENT, workspace),
-    )
 
 
 def refuse_acceptance_checks(command: object, **kwargs: object) -> NoReturn:
@@ -133,63 +119,32 @@ def read_rows(path: str, files: MisfireFiles) -> list[dict[str, Any]]:
     return rows
 
 
-def byte_lines(data: bytes) -> list[bytes]:
-    *ended, last = data.split(NEWLINE_BYTE)
-    return [line + NEWLINE_BYTE for line in ended] + ([last] if last else [])
-
-
-def newest_assistant_text_before(
-    path: str, limit: int, files: MisfireFiles, record: ErrorRecorder
-) -> dict[str, Any] | None:
-    best = None
-    pos = text_lines.FILE_START
-    data = transcript_file.byte_range(path, text_lines.FILE_START, limit, files)
-    for raw in byte_lines(data):
-        pos += len(raw)
-        if pos > limit:
-            break
-        try:
-            parsed = json.loads(raw.decode(text_lines.UTF8, text_lines.REPLACE))
-        except ValueError as error:
-            record(error)
-            continue
-        text = assistant_text(parsed)
-        if text:
-            best = {END: pos, STAMP: parsed.get(claude_code_protocol.TIMESTAMP), claude_code_protocol.TEXT: text}
-    return best
-
-
-def assistant_text(parsed: Any) -> str | None:
-    if not isinstance(parsed, dict) or parsed.get(claude_code_protocol.TYPE) != claude_code_protocol.ASSISTANT:
+def newest_assistant_text_before(transcript: handle.Session, limit: session.TranscriptMark, run: Replay) -> str | None:
+    said = session.newest_said_before(transcript, limit, transcripts=run.adapters)
+    if isinstance(said, session.Unavailable):
+        run.record(OSError(said.value))
         return None
-    message = parsed.get(claude_code_protocol.MESSAGE)
-    content = message.get(claude_code_protocol.CONTENT) if isinstance(message, dict) else None
-    if not isinstance(content, list):
-        return None
-    return text_lines.LINE_END.join(
-        part_text
-        for block in content
-        if json_fields.text(block, claude_code_protocol.TYPE) == claude_code_protocol.TEXT
-        and (part_text := json_fields.text(block, claude_code_protocol.TEXT)) is not None
-    ).strip()
+    return said
 
 
 def one_line(text: object, width: int = LINE_WIDTH) -> str:
     return " ".join(str(text).split())[:width]
 
 
-def replay_source(row: dict[str, Any], projects: str, files: MisfireFiles) -> tuple[str, int] | None:
-    name = row[FIELDS].get(FILE_FIELD)
-    size = row[FIELDS].get(SIZE_FIELD)
-    if not name or size is None or not size.isdigit():
+def replay_source(
+    row: dict[str, Any], projects: str, files: MisfireFiles
+) -> tuple[handle.Session, session.TranscriptMark] | None:
+    session_id = row[FIELDS].get(FILE_FIELD)
+    mark = session.persisted_mark(row[FIELDS].get(SIZE_FIELD))
+    if not session_id or mark is None:
         return None
-    try:
-        path = allowed_paths.confined_in(os.path.join(projects, name), [projects], files)
-    except ValueError:
+    transcript = session.in_project(projects, session_id, files=files)
+    if not transcript:
         return None
-    if not files.exists(path) or files.size(path) < int(size):
+    end = session.end_mark(transcript, files=files)
+    if isinstance(end, session.Unavailable) or end < mark:
         return None
-    return path, int(size)
+    return transcript, mark
 
 
 @dataclass(frozen=True)
@@ -199,14 +154,11 @@ class Replay:
     work: str
     workspace: str | None
     record: ErrorRecorder
-    adapters: object
+    adapters: Adapters
 
 
-def replay(run: Replay, name: str, path: str, size: int) -> tuple[str, str | None]:
-    begin = max(text_lines.FILE_START, size - TAIL)
-    cut = os.path.join(run.work, os.path.basename(name))
-    tail = transcript_file.byte_range(path, begin, size, run.files)
-    run.files.write_bytes(cut, tail)
+def replay(run: Replay, transcript: handle.Session, size: session.TranscriptMark) -> tuple[str, str | None]:
+    cut = session.write_tail_cut(transcript, size, run.work, files=run.files)
     state = os.path.join(run.work, STATE_FOLDER)
     if run.files.exists(state):
         run.files.remove_tree(state)
@@ -264,11 +216,11 @@ def replay_blocks(
             skipped += ONE_TRANSCRIPT
             continue
         checked += ONE_TRANSCRIPT
-        path, size = source
-        signal, output = replay(run, row[FIELDS][FILE_FIELD], path, size)
+        transcript, size = source
+        signal, output = replay(run, transcript, size)
         judged = row[FIELDS].get(AHEAD_FIELD)
-        latched = newest_assistant_text_before(path, size, run.files, run.record)
-        latched_head = one_line(latched[claude_code_protocol.TEXT]) if latched else None
+        latched = newest_assistant_text_before(transcript, size, run)
+        latched_head = one_line(latched) if latched else None
         drift = bool(judged and latched_head and not latched_head.startswith(judged[:JUDGED_PREFIX]))
         if not output:
             misfires += ONE_TRANSCRIPT

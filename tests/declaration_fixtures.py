@@ -3,7 +3,7 @@ import os
 from typing import Any, Protocol
 
 from harness.hooks import declaration, declaration_fields, parking_lot_fields, work_product_items
-from harness.shared import text_lines
+from harness.shared import claude_temp, text_lines
 from harness.testing import generated
 
 LINKS = (
@@ -94,5 +94,5 @@ def write(
     files.write_text(path, json.dumps(document(data)))
     if declared_at is not None:
         event = {declaration_fields.EVENT_COMMAND: declaration.DECLARE, declaration_fields.EVENT_AT: declared_at}
-        files.write_text(path + declaration.EVENTS_SUFFIX, json.dumps(event) + text_lines.LINE_END)
+        files.write_text(path + claude_temp.EVENTS_SUFFIX, json.dumps(event) + text_lines.LINE_END)
     return path

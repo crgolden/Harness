@@ -1,3 +1,4 @@
+import dataclasses
 import os
 from typing import Any
 
@@ -5,7 +6,7 @@ import pytest
 
 from harness.hooks import artifact_check as gate
 from harness.hooks import parking_lot_fields
-from harness.shared import claude_code_protocol
+from harness.shared import claude_code_protocol, session_home
 from harness.testing import generated
 from tests.hooks.artifact_bench import Bench, log_data, log_id, page_url, question_data, question_id, write
 
@@ -20,17 +21,21 @@ PAGE_WRITE_SPANS = {
 }
 
 
-class FoldBroke(Exception):
+class ReadBroke(Exception):
     pass
 
 
-class BrokenFoldBench(Bench):
-    def fold(self, *_: Any) -> Any:
-        raise FoldBroke
+def broken_read(*_: Any) -> Any:
+    raise ReadBroke
+
+
+class BrokenReadBench(Bench):
+    def page(self) -> gate.Page:
+        return dataclasses.replace(super().page(), artifact_calls=broken_read)
 
 
 def judged(bench: Bench, tool: str, tool_input: object) -> None:
-    gate.evaluate(tool, tool_input, bench.session, bench.transcript, page=bench.page())
+    gate.evaluate(tool, tool_input, bench.session, transcript=bench.transcript, page=bench.page())
 
 
 @pytest.mark.parametrize("file_tool", gate.FILE_TOOLS)
@@ -39,11 +44,7 @@ def test_must_time_a_file_tool_call_under_the_artifact_hook_naming_the_tool(file
     judged(
         bench,
         file_tool,
-        {
-            claude_code_protocol.FILE_PATH: os.path.join(
-                bench.files.temp, generated.file_name(claude_code_protocol.TRANSCRIPT_SUFFIX)
-            )
-        },
+        {claude_code_protocol.FILE_PATH: os.path.join(bench.files.temp, generated.file_name(session_home.JSON_SUFFIX))},
     )
     assert [(hook, set(spans), fields) for hook, spans, fields in bench.timed] == [
         (gate.TIMING_HOOK, {gate.STATE_FILE_SPAN}, [(gate.TOOL_FIELD, file_tool)])
@@ -68,10 +69,10 @@ def test_control_a_write_to_no_recorded_page_times_no_page_check() -> None:
 
 
 def test_must_write_the_timing_row_when_a_check_raises() -> None:
-    bench = BrokenFoldBench()
+    bench = BrokenReadBench()
     bench.write([])
     logged = write(bench.own(), gate.LOG, log_id(), log_data())
-    with pytest.raises(FoldBroke):
+    with pytest.raises(ReadBroke):
         judged(bench, claude_code_protocol.ARTIFACT_DATA, logged)
     assert [set(spans) for _, spans, _ in bench.timed] == [{gate.MASTER_TURN_SPAN, gate.REFUSED_RESEND_SPAN}]
 

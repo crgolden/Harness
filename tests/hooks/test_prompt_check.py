@@ -5,23 +5,23 @@ from typing import Any
 from harness.hooks import invoke_hook_dispatcher as dispatcher
 from harness.hooks import prompt_check, stop_tokens
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import messages, session_home, text_lines
+from harness.shared import messages, plain_words, safe_names, session_home, text_lines
 from harness.shared.adapter_set import Adapters
 from harness.testing import generated
+from harness.transcripts import handle
 from tests.fakes import FakeFiles, fake_adapters
-
-SPACE = " "
+from tests.transcripts import transcript_fixtures
 
 
 class Desk:
     def __init__(self) -> None:
         self.files = FakeFiles()
-        self.transcript = os.path.join(self.files.temp, generated.file_name(protocol.TRANSCRIPT_SUFFIX))
+        self.transcript = transcript_fixtures.placed(self.files.temp)
         self.session = generated.session_id()
         self.notice: messages.Text | None = None
         self.catalog: dict[str, object] = {}
         self.failure: Exception | None = None
-        self.swept: list[tuple[object, object]] = []
+        self.swept: list[tuple[object, handle.Session]] = []
         self.noticed: list[dict[str, Any]] = []
         self.errors: list[BaseException] = []
 
@@ -36,31 +36,32 @@ class Desk:
     def catalog_read(self) -> dict[str, object]:
         return self.catalog
 
-    def sweep(self, session: object, transcript: object) -> None:
+    def sweep(self, session: object, transcript: handle.Session) -> None:
         self.swept.append((session, transcript))
         if self.failure is not None:
             raise self.failure
 
-    def reminder(self, payload: dict[str, Any]) -> messages.Text | None:
+    def reminder(self, payload: dict[str, Any], transcript: handle.Session) -> messages.Text | None:
         self.noticed.append(payload)
         if self.failure is not None:
             raise self.failure
         return self.notice
 
     def payload(self, prompt: str) -> dict[str, Any]:
-        return {protocol.PROMPT: prompt, protocol.TRANSCRIPT_PATH: self.transcript, protocol.SESSION_ID: self.session}
+        return {protocol.PROMPT: prompt, protocol.SESSION_ID: self.session}
 
-    def respond(self, prompt: str, confined: str | None) -> str | None:
-        return prompt_check.respond(json.dumps(self.payload(prompt)), self.prompts(), lambda _path: confined)
+    def respond(self, prompt: str, confined: handle.Session) -> str | None:
+        sent = json.dumps(transcript_fixtures.carrying(self.transcript, self.payload(prompt)))
+        return prompt_check.respond(sent, self.prompts(), lambda _transcript: confined)
 
-    def printed(self, prompt: str, confined: str | None) -> Any:
+    def printed(self, prompt: str, confined: handle.Session) -> Any:
         output = self.respond(prompt, confined)
         assert output is not None
         return json.loads(output)
 
 
 def goal_command() -> str:
-    return protocol.GOAL_COMMAND + SPACE + generated.text()
+    return protocol.GOAL_COMMAND + plain_words.SPACE + generated.text()
 
 
 def goal_line() -> str:
@@ -69,13 +70,13 @@ def goal_line() -> str:
         + text_lines.LINE_END
         + stop_tokens.GOAL_TOKEN
         + stop_tokens.TOKEN_COLON
-        + SPACE
+        + plain_words.SPACE
         + generated.text()
     )
 
 
 def new_session(desk: Desk) -> Desk:
-    desk.files.write_text(desk.transcript, generated.text())
+    transcript_fixtures.write_text(desk.files, desk.transcript, generated.text())
     return desk
 
 
@@ -101,14 +102,14 @@ def test_must_hand_a_goal_prompt_the_page_read_notice_like_any_other_prompt() ->
 
 def test_must_sweep_the_sessions_cleared_goal() -> None:
     desk = Desk()
-    prompt_check.sweep_cleared_goal(desk.payload(generated.text()), prompts=desk.prompts())
+    prompt_check.sweep_cleared_goal(desk.payload(generated.text()), desk.transcript, prompts=desk.prompts())
     assert desk.swept == [(desk.session, desk.transcript)]
 
 
 def test_must_record_a_sweep_that_raised() -> None:
     desk = Desk()
     desk.failure = OSError(generated.text())
-    prompt_check.sweep_cleared_goal(desk.payload(generated.text()), prompts=desk.prompts())
+    prompt_check.sweep_cleared_goal(desk.payload(generated.text()), desk.transcript, prompts=desk.prompts())
     assert desk.errors == [desk.failure]
 
 
@@ -116,14 +117,15 @@ def test_must_hand_on_the_page_read_notice_for_the_payload() -> None:
     desk = Desk()
     desk.notice = messages.Text(generated.text())
     payload = desk.payload(generated.text())
-    assert prompt_check.page_read_notice(payload, prompts=desk.prompts()) == desk.notice
+    assert prompt_check.page_read_notice(payload, desk.transcript, prompts=desk.prompts()) == desk.notice
     assert desk.noticed == [payload]
 
 
 def test_must_record_a_notice_that_raised_and_name_none() -> None:
     desk = Desk()
     desk.failure = OSError(generated.text())
-    assert prompt_check.page_read_notice(desk.payload(generated.text()), prompts=desk.prompts()) is None
+    notice = prompt_check.page_read_notice(desk.payload(generated.text()), desk.transcript, prompts=desk.prompts())
+    assert notice is None
     assert desk.errors == [desk.failure]
 
 
@@ -139,15 +141,15 @@ def handed_workspace(files: FakeFiles) -> tuple[str, Adapters]:
 
 def test_must_confine_a_transcript_to_the_handed_workspace() -> None:
     workspace, adapters = handed_workspace(FakeFiles())
-    transcript = os.path.join(workspace, generated.file_name(protocol.TRANSCRIPT_SUFFIX))
+    transcript = transcript_fixtures.placed(workspace)
     assert prompt_check.confiner(adapters)(transcript) == transcript
 
 
-def test_control_a_transcript_outside_the_handed_folders_is_confined_to_none() -> None:
+def test_control_a_transcript_outside_the_handed_folders_is_confined_to_an_empty_handle() -> None:
     files = FakeFiles()
     _, adapters = handed_workspace(files)
     outside = os.path.join(generated.upper_letter() + ":" + os.sep, generated.lowercase_token())
-    assert prompt_check.confiner(adapters)(outside) is None
+    assert prompt_check.confiner(adapters)(handle.named(outside)) == handle.EMPTY
 
 
 def test_must_read_a_json_object_payload_as_itself() -> None:
@@ -185,15 +187,15 @@ def test_control_nothing_owed_writes_nothing() -> None:
 def test_must_sweep_the_transcript_the_confinement_resolves() -> None:
     desk = new_session(Desk())
     resolved = desk.transcript
-    desk.transcript = os.path.join(desk.files.temp, generated.file_name(protocol.TRANSCRIPT_SUFFIX))
+    desk.transcript = transcript_fixtures.placed(desk.files.temp)
     desk.respond(goal_command(), resolved)
     assert desk.swept == [(desk.session, resolved)]
 
 
 def test_control_a_transcript_outside_every_allowed_folder_reads_as_absent() -> None:
     desk = new_session(Desk())
-    desk.respond(goal_command(), None)
-    assert desk.swept == [(desk.session, None)]
+    desk.respond(goal_command(), handle.EMPTY)
+    assert desk.swept == [(desk.session, handle.EMPTY)]
 
 
 def timed(output: str | None) -> tuple[dict[str, object], str]:
@@ -204,7 +206,7 @@ def timed(output: str | None) -> tuple[dict[str, object], str]:
 def test_must_time_a_held_prompt_with_its_event_session_and_block() -> None:
     fields, session = timed(json.dumps({protocol.DECISION: protocol.DECISION_BLOCK}))
     timing = (fields[dispatcher.EVENT_FIELD], fields[dispatcher.SESSION_FIELD], fields[protocol.DECISION])
-    assert timing == (protocol.USER_PROMPT_SUBMIT, session[: dispatcher.SHORT_SESSION], protocol.DECISION_BLOCK)
+    assert timing == (protocol.USER_PROMPT_SUBMIT, session[: safe_names.SHORT_ID_LENGTH], protocol.DECISION_BLOCK)
 
 
 def test_control_a_prompt_let_through_is_timed_as_deferred() -> None:
@@ -221,7 +223,7 @@ def test_must_start_a_prompt_s_timing_with_its_event_and_short_session_and_no_de
     session = generated.session_id()
     assert prompt_check.session_fields(json.dumps({protocol.SESSION_ID: session})) == [
         (dispatcher.EVENT_FIELD, protocol.USER_PROMPT_SUBMIT),
-        (dispatcher.SESSION_FIELD, session[: dispatcher.SHORT_SESSION]),
+        (dispatcher.SESSION_FIELD, session[: safe_names.SHORT_ID_LENGTH]),
     ]
 
 

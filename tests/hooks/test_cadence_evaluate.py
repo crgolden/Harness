@@ -1,10 +1,11 @@
 import os
 from datetime import UTC, datetime
 
-from harness.hooks import declaration_fields, transcript_scan
+from harness.hooks import command_history, declaration_fields
 from harness.hooks import gate_cadence_check as gate
-from harness.shared import claude_code_protocol, exit_codes, git_args, messages, python_args, workspace_names
+from harness.shared import exit_codes, git_args, messages, python_args, workspace_names
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks
 from tests.fakes import narrowed
 from tests.hooks.cadence_bench import Bench, powershell_command, printed, single_quoted
@@ -47,7 +48,7 @@ class Launch:
         self.earlier = float(generated.number())
         self.now = self.earlier + generated.number() + generated.number()
 
-    def judged(self, command: str | None = None, transcript: str | None = None) -> gate.Decision:
+    def judged(self, command: str | None = None, transcript: handle.Session | None = None) -> gate.Decision:
         return gate.evaluate(
             self.command if command is None else command,
             self.transcript if transcript is None else transcript,
@@ -164,14 +165,14 @@ def test_must_refuse_a_gate_of_a_clean_checkout_not_at_origin() -> None:
 
 def test_control_an_unreadable_transcript_leaves_the_launch_to_the_other_rules() -> None:
     launch = Launch(Bench())
-    assert launch.judged(transcript=folder(word())) == (gate.DEFER, None)
+    assert launch.judged(transcript=handle.named(folder(word()))) == (gate.DEFER, None)
 
 
 def test_must_reach_the_session_s_own_history_for_a_full_gate() -> None:
     bench = Bench()
     launch = Launch(bench)
     call = bench.launch(launch.transcript, launch.command)
-    bench.scans[launch.transcript][transcript_scan.GATES][call][claude_code_protocol.TIMESTAMP] = iso(launch.earlier)
-    bench.scans[launch.transcript][transcript_scan.RESULTS][call] = [None, None]
+    bench.scans[launch.transcript][command_history.GATES][call][command_history.LAUNCHED_AT] = iso(launch.earlier)
+    bench.scans[launch.transcript][command_history.RESULTS][call] = [None, None]
     reason = gate.GATE_PROTOCOL_ASK_HEAD + gate.UNCHANGED_REASON.format(timestamp=gate.launch_moment(launch.earlier))
     assert launch.judged() == (gate.ASK, reason)

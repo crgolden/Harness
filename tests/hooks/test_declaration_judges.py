@@ -2,10 +2,13 @@ import os
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
-from harness.hooks import declaration, declaration_fields, operator_approval, parking_lot_fields
+import pytest
+
+from harness.hooks import declaration, declaration_fields, operator_approval, operator_words, parking_lot_fields
 from harness.hooks.stop_tokens import GOAL_TOKEN, TOKEN_COLON
-from harness.shared import claude_code_protocol, text_lines, workspace_names
+from harness.shared import claude_code_protocol, plain_words, text_lines, workspace_names
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks
 from tests.fakes import FakeFiles
 from tests.hooks.declaration_bench import moment, repo_file
@@ -16,14 +19,14 @@ class Transcript:
     typed: list[declaration.OperatorRecord] = field(default_factory=list)
     rejected: list[declaration.OperatorRecord] = field(default_factory=list)
     answered: list[declaration.OperatorRecord] = field(default_factory=list)
-    said: declaration.Timed = field(default_factory=list)
-    pinned: declaration.Timed = field(default_factory=list)
+    said: operator_words.Timed = field(default_factory=list)
+    pinned: operator_words.Timed = field(default_factory=list)
 
     def spoken(self) -> declaration.Spoken:
         return declaration.Spoken(
-            typed=lambda path: self.typed + self.rejected,
-            answered=lambda path: self.answered,
-            timed=lambda path: (self.said, self.pinned, []),
+            typed=lambda transcript: self.typed + self.rejected,
+            answered=lambda transcript: self.answered,
+            timed=lambda transcript: (self.said, self.pinned, []),
         )
 
 
@@ -37,7 +40,7 @@ def as_operator_record(found: declaration.OperatorRecord, text: str) -> declarat
 
 
 def records_of(transcript: Transcript, answers: Iterable[declaration.Answer] = ()) -> list[declaration.OperatorRecord]:
-    return declaration.records_of(generated.lowercase_token(), transcript.spoken(), answers)
+    return declaration.records_of(handle.named(generated.lowercase_token()), transcript.spoken(), answers)
 
 
 def instant() -> float:
@@ -69,7 +72,7 @@ def test_must_gather_typed_rejected_answered_queued_and_last_prompt_words_then_p
 
 
 def goal_line() -> str:
-    return GOAL_TOKEN + TOKEN_COLON + declaration.SPACE + generated.text()
+    return GOAL_TOKEN + TOKEN_COLON + plain_words.SPACE + generated.text()
 
 
 def test_must_drop_a_typed_message_holding_only_its_goal_line() -> None:
@@ -109,7 +112,7 @@ def test_must_drop_a_last_prompt_holding_only_its_goal_line() -> None:
 def test_must_read_each_pinned_goal_at_its_earliest_record() -> None:
     condition, earlier = generated.text(), instant()
     transcript = Transcript(pinned=[(earlier + generated.number(), condition), (earlier, condition)])
-    assert declaration.goals_of(generated.lowercase_token(), transcript.spoken()) == [
+    assert declaration.goals_of(handle.named(generated.lowercase_token()), transcript.spoken()) == [
         (declaration.GOAL_MESSAGE_ID, declaration.moment_of(earlier), condition)
     ]
 
@@ -117,7 +120,7 @@ def test_must_read_each_pinned_goal_at_its_earliest_record() -> None:
 def test_must_take_a_timed_record_of_a_goal_first_seen_with_no_time() -> None:
     condition, at = generated.text(), instant()
     transcript = Transcript(pinned=[(None, condition), (at, condition)])
-    assert declaration.goals_of(generated.lowercase_token(), transcript.spoken()) == [
+    assert declaration.goals_of(handle.named(generated.lowercase_token()), transcript.spoken()) == [
         (declaration.GOAL_MESSAGE_ID, declaration.moment_of(at), condition)
     ]
 
@@ -125,7 +128,7 @@ def test_must_take_a_timed_record_of_a_goal_first_seen_with_no_time() -> None:
 def test_control_a_goal_with_no_timed_record_carries_no_time() -> None:
     condition = generated.text()
     transcript = Transcript(pinned=[(None, condition)])
-    assert declaration.goals_of(generated.lowercase_token(), transcript.spoken()) == [
+    assert declaration.goals_of(handle.named(generated.lowercase_token()), transcript.spoken()) == [
         (declaration.GOAL_MESSAGE_ID, None, condition)
     ]
 
@@ -133,7 +136,7 @@ def test_control_a_goal_with_no_timed_record_carries_no_time() -> None:
 def test_must_keep_each_distinct_goal() -> None:
     first, second, at = generated.text(), generated.text(), instant()
     transcript = Transcript(pinned=[(at, first), (at, second)])
-    goals = declaration.goals_of(generated.lowercase_token(), transcript.spoken())
+    goals = declaration.goals_of(handle.named(generated.lowercase_token()), transcript.spoken())
     assert [condition for _, _, condition in goals] == [first, second]
 
 
@@ -148,9 +151,13 @@ class Gate:
     problem: str | None = None
     declines: bool = False
     asked: list[tuple[object, ...]] = field(default_factory=list)
+    adding: list[bool] = field(default_factory=list)
 
-    def directive(self, text: str, approval: str, messages: list[str], questions: dict[str, str]) -> str | None:
+    def directive(
+        self, text: str, approval: str, messages: list[str], questions: dict[str, str], adding: bool
+    ) -> str | None:
         self.asked.append((text, approval, messages, questions))
+        self.adding.append(adding)
         return self.problem
 
     def refuses(self, answer: str, options: Iterable[str]) -> bool:
@@ -263,16 +270,23 @@ def test_must_name_only_the_absent_files() -> None:
     assert judge(gate, files)(repo, [present, absent], set()) == declaration.NOT_IN_CHECKOUT.format(absent, repo)
 
 
-def asked_with(approval: str) -> tuple[Gate, str, str, str | None]:
+def asked_with(approval: str, adding: bool = False) -> tuple[Gate, str, str, str | None]:
     gate, text, message = Gate(), generated.text(), generated.text()
     gate.questions = {generated.lowercase_token(): generated.text()}
     gate.problem = generated.text()
-    found = declaration.directive_judge(generated.lowercase_token(), gate.cadence())(text, approval, message)
+    directive = declaration.directive_judge(handle.named(generated.lowercase_token()), gate.cadence())
+    found = directive(text, approval, message, adding)
     return gate, text, message, found
 
 
+@pytest.mark.parametrize("adding", [True, False])
+def test_must_tell_the_cadence_hook_whether_the_change_adds_an_item(adding: bool) -> None:
+    gate, *_ = asked_with(generated.text(), adding)
+    assert gate.adding == [adding]
+
+
 def test_must_ask_the_cadence_hook_with_the_parked_questions_when_the_approval_names_one() -> None:
-    approval = declaration.SPACE.join(
+    approval = plain_words.SPACE.join(
         (operator_approval.APPROVE, parking_lot_fields.QUESTION_LETTER + str(generated.number()))
     )
     gate, text, message, found = asked_with(approval)
@@ -287,8 +301,8 @@ def test_control_an_approval_naming_no_question_reads_no_parked_questions() -> N
 
 def test_control_a_message_that_directs_the_item_has_no_problem() -> None:
     gate = Gate()
-    found = declaration.directive_judge(generated.lowercase_token(), gate.cadence())(
-        generated.text(), generated.text(), generated.text()
+    found = declaration.directive_judge(handle.named(generated.lowercase_token()), gate.cadence())(
+        generated.text(), generated.text(), generated.text(), False
     )
     assert found is None
 
@@ -296,7 +310,8 @@ def test_control_a_message_that_directs_the_item_has_no_problem() -> None:
 def test_must_judge_with_no_parked_questions_when_there_is_no_transcript() -> None:
     gate = Gate()
     gate.questions = {generated.lowercase_token(): generated.text()}
-    declaration.directive_judge(None, gate.cadence())(generated.text(), generated.text(), generated.text())
+    judged = declaration.directive_judge(handle.EMPTY, gate.cadence())
+    judged(generated.text(), generated.text(), generated.text(), False)
     assert picks.last(picks.first(gate.asked)) == {}
 
 

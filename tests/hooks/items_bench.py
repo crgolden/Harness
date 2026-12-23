@@ -2,9 +2,10 @@ from typing import Any
 
 from harness.hooks import declaration_fields, parking_lot_fields
 from harness.hooks import stop_check as gate
-from harness.shared import claude_code_protocol as protocol
 from harness.testing import generated
+from harness.transcripts import handle
 from tests.hooks.stop_bench import Recorder
+from tests.transcripts import transcript_fixtures
 from tests.words import folder, word
 
 
@@ -35,12 +36,12 @@ def always(answer: bool) -> Any:
 class PathCadence:
     def __init__(self) -> None:
         self.path = folder(word())
-        self.asked: list[str] = []
+        self.asked: list[handle.Session] = []
         self.parsed: Any = None
         self.parsed_paths: list[str] = []
 
-    def work_product_path(self, transcript_path: str) -> str:
-        self.asked.append(transcript_path)
+    def work_product_path(self, transcript: handle.Session) -> str:
+        self.asked.append(transcript)
         return self.path
 
     def read_work_product(self, path: str) -> Any:
@@ -70,7 +71,7 @@ class Refusing:
 class Bench:
     def __init__(self) -> None:
         self.session = generated.session_id()
-        self.transcript = folder(word(), self.session + protocol.TRANSCRIPT_SUFFIX)
+        self.transcript = transcript_fixtures.placed(folder(word()), self.session)
         self.cadence: Any = PathCadence()
         self.data: Any = declaration({})
         self.reads: list[str] = []

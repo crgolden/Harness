@@ -2,6 +2,7 @@ from harness.hooks import peer_message_check
 from harness.shared import claude_code_protocol
 from harness.skills.hook_status import hook_status as status
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks
 from tests.skills.hook_status.hook_status_bench import Bench, Record, after, before, place
 
@@ -69,10 +70,10 @@ def test_control_no_registry_wait_has_no_wait_verdict() -> None:
 
 
 def test_must_owe_a_reply_to_a_peer_message_an_ended_turn_left() -> None:
-    reason, name, transcript = generated.text(), generated.lowercase_token(), place()
+    reason, name, transcript = generated.text(), generated.lowercase_token(), handle.named(place())
     bench = owing(reason)
     tail = {status.LAST_EVENT: status.PEER_MESSAGE, status.LAST_PEER: name}
-    verdict = status.idle_verdict({**LIVE, status.TRANSCRIPT: transcript}, tail, bench.status())
+    verdict = status.idle_verdict(LIVE, tail, bench.status(), transcript)
     assert (verdict, bench.peer_transcripts) == (
         (status.WARNING, status.PEER_OWED_LABEL.format(peer=name), reason),
         [transcript],
@@ -82,7 +83,7 @@ def test_must_owe_a_reply_to_a_peer_message_an_ended_turn_left() -> None:
 def test_must_idle_on_a_peer_message_that_owes_no_reply() -> None:
     name = generated.lowercase_token()
     tail = {status.LAST_EVENT: status.PEER_MESSAGE, status.LAST_PEER: name}
-    assert status.idle_verdict(LIVE, tail, Bench().status()) == (
+    assert status.idle_verdict(LIVE, tail, Bench().status(), handle.EMPTY) == (
         status.INFO,
         status.PEER_IDLE_LABEL.format(peer=name),
         status.PEER_QUIET_DETAIL,
@@ -91,7 +92,7 @@ def test_must_idle_on_a_peer_message_that_owes_no_reply() -> None:
 
 def test_must_idle_on_an_operator_message_waiting_for_its_turn() -> None:
     tail = {status.LAST_EVENT: status.OPERATOR_MESSAGE}
-    assert status.idle_verdict(LIVE, tail, Bench().status()) == (
+    assert status.idle_verdict(LIVE, tail, Bench().status(), handle.EMPTY) == (
         status.INFO,
         status.MESSAGE_IDLE_LABEL.format(event=status.OPERATOR_MESSAGE),
         None,
@@ -100,13 +101,13 @@ def test_must_idle_on_an_operator_message_waiting_for_its_turn() -> None:
 
 def test_must_idle_on_a_mid_turn_message_waiting_for_its_turn() -> None:
     tail = {status.LAST_EVENT: status.MID_TURN_MESSAGE}
-    verdict = status.idle_verdict(LIVE, tail, Bench().status())
+    verdict = status.idle_verdict(LIVE, tail, Bench().status(), handle.EMPTY)
     assert picks.second(verdict) == status.MESSAGE_IDLE_LABEL.format(event=status.MID_TURN_MESSAGE)
 
 
 def test_must_idle_on_a_task_notification_waiting_for_its_turn() -> None:
     tail = {status.LAST_EVENT: status.TASK_NOTIFICATION}
-    verdict = status.idle_verdict(LIVE, tail, Bench().status())
+    verdict = status.idle_verdict(LIVE, tail, Bench().status(), handle.EMPTY)
     assert picks.second(verdict) == status.MESSAGE_IDLE_LABEL.format(event=status.TASK_NOTIFICATION)
 
 
@@ -117,7 +118,7 @@ def test_must_read_a_goal_hold_the_turn_ended_over_as_ended_over_goal() -> None:
         status.STOP_FEEDBACK: {status.HOOK: claude_code_protocol.GOAL_COMMAND, status.AT: held},
         status.TURN_ENDED_AT: after(held, generated.number()),
     }
-    assert status.idle_verdict(stopped(signal), tail, bench.status()) == (
+    assert status.idle_verdict(stopped(signal), tail, bench.status(), handle.EMPTY) == (
         status.GOOD,
         status.GOAL_ENDED_LABEL.format(signal=signal),
         status.GOAL_ENDED_DETAIL,
@@ -131,7 +132,7 @@ def test_must_name_an_earned_stop_when_a_goal_hold_ended_with_no_decision_logged
         status.STOP_FEEDBACK: {status.HOOK: claude_code_protocol.GOAL_COMMAND, status.AT: held},
         status.TURN_ENDED_AT: held,
     }
-    verdict = status.idle_verdict(LIVE, tail, bench.status())
+    verdict = status.idle_verdict(LIVE, tail, bench.status(), handle.EMPTY)
     assert picks.second(verdict) == status.GOAL_ENDED_LABEL.format(signal=status.EARNED_STOP)
 
 
@@ -146,7 +147,7 @@ def test_control_a_goal_hold_after_the_turn_end_is_no_ended_goal() -> None:
         status.TURN_ENDED_AT: ended,
         status.LAST_ASSISTANT_TEXT: text,
     }
-    assert status.idle_verdict(LIVE, tail, bench.status()) == (
+    assert status.idle_verdict(LIVE, tail, bench.status(), handle.EMPTY) == (
         status.GOOD,
         status.IDLE_LABEL.format(signal=status.NO_DECISION),
         text,
@@ -156,7 +157,7 @@ def test_control_a_goal_hold_after_the_turn_end_is_no_ended_goal() -> None:
 def test_must_idle_after_an_earned_stop_naming_its_signal() -> None:
     signal, text = generated.lowercase_token(), generated.text()
     tail = {status.LAST_ASSISTANT_TEXT: text}
-    assert status.idle_verdict(stopped(signal), tail, Bench().status()) == (
+    assert status.idle_verdict(stopped(signal), tail, Bench().status(), handle.EMPTY) == (
         status.GOOD,
         status.IDLE_LABEL.format(signal=signal),
         text,
@@ -283,7 +284,7 @@ def test_control_a_finished_gate_is_no_gating() -> None:
 def test_must_owe_a_reply_to_the_newest_peer_message() -> None:
     reason, name = generated.text(), generated.lowercase_token()
     tail = {status.LAST_EVENT: status.PEER_MESSAGE, status.LAST_PEER: name}
-    assert status.newest_message_verdict(LIVE, tail, owing(reason).status()) == (
+    assert status.newest_message_verdict(tail, owing(reason).status(), handle.EMPTY) == (
         status.WARNING,
         status.PEER_OWED_LABEL.format(peer=name),
         reason,
@@ -293,7 +294,7 @@ def test_must_owe_a_reply_to_the_newest_peer_message() -> None:
 def test_must_say_a_peer_message_is_newest_when_no_reply_is_owed() -> None:
     name = generated.lowercase_token()
     tail = {status.LAST_EVENT: status.PEER_MESSAGE, status.LAST_PEER: name}
-    assert status.newest_message_verdict(LIVE, tail, Bench().status()) == (
+    assert status.newest_message_verdict(tail, Bench().status(), handle.EMPTY) == (
         status.INFO,
         status.PEER_NEWEST_LABEL.format(peer=name),
         status.PEER_QUIET_DETAIL,
@@ -301,13 +302,14 @@ def test_must_say_a_peer_message_is_newest_when_no_reply_is_owed() -> None:
 
 
 def test_control_a_peer_message_naming_no_peer_reads_as_working() -> None:
-    verdict = status.newest_message_verdict(LIVE, {status.LAST_EVENT: status.PEER_MESSAGE}, Bench().status())
+    verdict = status.newest_message_verdict({status.LAST_EVENT: status.PEER_MESSAGE}, Bench().status(), handle.EMPTY)
     assert verdict is not None
     assert picks.second(verdict) == status.WORKING_LABEL.format(event=status.PEER_MESSAGE)
 
 
 def test_must_say_an_operator_message_is_newest() -> None:
-    assert status.newest_message_verdict(LIVE, {status.LAST_EVENT: status.OPERATOR_MESSAGE}, Bench().status()) == (
+    tail = {status.LAST_EVENT: status.OPERATOR_MESSAGE}
+    assert status.newest_message_verdict(tail, Bench().status(), handle.EMPTY) == (
         status.INFO,
         status.OPERATOR_NEWEST_LABEL,
         status.OPERATOR_NEWEST_DETAIL,
@@ -315,7 +317,8 @@ def test_must_say_an_operator_message_is_newest() -> None:
 
 
 def test_must_say_a_mid_turn_message_is_newest() -> None:
-    verdict = status.newest_message_verdict(LIVE, {status.LAST_EVENT: status.MID_TURN_MESSAGE}, Bench().status())
+    tail = {status.LAST_EVENT: status.MID_TURN_MESSAGE}
+    verdict = status.newest_message_verdict(tail, Bench().status(), handle.EMPTY)
     assert verdict is not None
     assert picks.second(verdict) == status.OPERATOR_NEWEST_LABEL
 
@@ -323,7 +326,7 @@ def test_must_say_a_mid_turn_message_is_newest() -> None:
 def test_must_read_any_other_newest_event_as_working() -> None:
     event, text = generated.text(), generated.text()
     tail = {status.LAST_EVENT: event, status.LAST_ASSISTANT_TEXT: text}
-    assert status.newest_message_verdict(LIVE, tail, Bench().status()) == (
+    assert status.newest_message_verdict(tail, Bench().status(), handle.EMPTY) == (
         status.INFO,
         status.WORKING_LABEL.format(event=event),
         text,
@@ -331,29 +334,28 @@ def test_must_read_any_other_newest_event_as_working() -> None:
 
 
 def test_control_a_tail_with_no_event_has_no_newest_message() -> None:
-    assert status.newest_message_verdict(LIVE, {}, Bench().status()) is None
+    assert status.newest_message_verdict({}, Bench().status(), handle.EMPTY) is None
 
 
 def test_must_put_the_quarantine_before_a_registry_wait() -> None:
     why = generated.text()
     session = {**LIVE, status.QUARANTINED: why, status.WAITING_FOR: generated.text(), status.TAIL: {}}
-    assert status.stuck_on(session, Bench().status()) == (status.CRITICAL, status.EJECTED_LABEL, why)
+    assert status.stuck_on(session, Bench().status(), handle.EMPTY) == (status.CRITICAL, status.EJECTED_LABEL, why)
 
 
 def test_must_put_a_registry_wait_before_an_ended_turn() -> None:
     bench, waiting = Bench(), generated.text()
     tail = {status.TURN_ENDED_AT: bench.now, status.LAST_ASSISTANT: None}
     session = {**LIVE, status.WAITING_FOR: waiting, status.TAIL: tail}
-    assert picks.second(status.stuck_on(session, bench.status())) == status.WAITING_LABEL
+    assert picks.second(status.stuck_on(session, bench.status(), handle.EMPTY)) == status.WAITING_LABEL
 
 
 def test_must_read_an_ended_turn_as_idle_though_its_newest_event_is_a_denial() -> None:
     bench = Bench()
     deny = {status.GATE: generated.text(), status.TOOL: generated.uppercase_token(), status.REASON: generated.text()}
     tail = {status.TURN_ENDED_AT: bench.now, status.LAST_EVENT: status.DENIED, status.DENIES: [deny]}
-    assert picks.second(status.stuck_on({**LIVE, status.TAIL: tail}, bench.status())) == status.IDLE_LABEL.format(
-        signal=status.NO_DECISION
-    )
+    found = status.stuck_on({**LIVE, status.TAIL: tail}, bench.status(), handle.EMPTY)
+    assert picks.second(found) == status.IDLE_LABEL.format(signal=status.NO_DECISION)
 
 
 def test_must_put_a_refusal_before_an_open_call() -> None:
@@ -364,19 +366,17 @@ def test_must_put_a_refusal_before_an_open_call() -> None:
         status.DENIES: [deny],
         status.IN_FLIGHT: in_flight(bench, generated.natural_below(status.HOOK_TIMEOUT_SECONDS)),
     }
-    assert picks.second(status.stuck_on({**LIVE, status.TAIL: tail}, bench.status())) == status.DENIED_LABEL.format(
-        gate=gate
-    )
+    found = status.stuck_on({**LIVE, status.TAIL: tail}, bench.status(), handle.EMPTY)
+    assert picks.second(found) == status.DENIED_LABEL.format(gate=gate)
 
 
 def test_must_put_an_open_call_before_the_newest_message() -> None:
     bench = Bench()
     call = in_flight(bench, generated.natural_below(status.HOOK_TIMEOUT_SECONDS))
     tail = {status.LAST_EVENT: status.OPERATOR_MESSAGE, status.IN_FLIGHT: call}
-    assert picks.second(status.stuck_on({**LIVE, status.TAIL: tail}, bench.status())) == status.CALL_LABEL.format(
-        tool=call[status.TOOL]
-    )
+    found = status.stuck_on({**LIVE, status.TAIL: tail}, bench.status(), handle.EMPTY)
+    assert picks.second(found) == status.CALL_LABEL.format(tool=call[status.TOOL])
 
 
 def test_must_report_no_records_when_nothing_was_read() -> None:
-    assert status.stuck_on({**LIVE, status.TAIL: {}}, Bench().status()) == status.NO_RECORDS
+    assert status.stuck_on({**LIVE, status.TAIL: {}}, Bench().status(), handle.EMPTY) == status.NO_RECORDS

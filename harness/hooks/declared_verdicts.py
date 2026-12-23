@@ -52,21 +52,17 @@ def open_items(data: object) -> list[str]:
     if not isinstance(data, dict):
         return []
     repos = data.get(declaration_fields.REPOS)
-    standing = data.get(declaration_fields.STANDING)
-    entries = [
-        entry
-        for items in (repos.values() if isinstance(repos, dict) else ())
-        if isinstance(items, list)
-        for entry in items
-    ]
-    entries += standing if isinstance(standing, list) else []
-    return [
+    lists = [*(repos.values() if isinstance(repos, dict) else ())]
+    lists += [data.get(declaration_fields.STANDING), data.get(declaration_fields.ASKS)]
+    entries = [entry for items in lists if isinstance(items, list) for entry in items]
+    texts = [
         entry[declaration_fields.ITEM]
         for entry in entries
         if isinstance(entry, dict)
         and entry.get(declaration_fields.DONE) is not True
         and isinstance(entry.get(declaration_fields.ITEM), str)
     ]
+    return list(dict.fromkeys(texts))
 
 
 def waits_on_question(status: object, evidence: str | None) -> bool:

@@ -107,7 +107,7 @@ def test_must_judge_the_closure_through_the_decisions_closure_vetoes() -> None:
         gate.Decision(items=bench.items, closure=bench.vetoes),
         facts={gate.ASSISTANT_TEXT: bench.text},
         claimed=gate.BLOCKER_SIGNAL,
-        transcript_path=bench.transcript,
+        transcript=bench.transcript,
         workspace=bench.workspace,
         gate_workspace=bench.gate_workspace,
         temp_root=bench.temp_root,
@@ -116,6 +116,7 @@ def test_must_judge_the_closure_through_the_decisions_closure_vetoes() -> None:
         settled=bench.settled,
         acceptance_runner=bench.runner,
         home=bench.home,
+        goal=None,
     )
     gate.closure_state(stop)
     assert bench.claim.args == (bench.text, bench.transcript)

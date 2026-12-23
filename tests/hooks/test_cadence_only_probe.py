@@ -2,12 +2,13 @@ import ast
 import os
 from datetime import UTC, datetime
 
+from harness.hooks import command_history
 from harness.hooks import gate_cadence_check as gate
-from harness.hooks import transcript_scan
-from harness.shared import claude_code_protocol, exit_codes, git_args, pytest_args, workspace_names
+from harness.shared import exit_codes, git_args, plain_words, pytest_args, workspace_names
 from harness.testing import generated
+from harness.transcripts import handle
 from tests.hooks.cadence_bench import CLOSE_CALL, COMMA, OPEN_CALL, Bench, powershell_command, printed, single_quoted
-from tests.words import SPACE, folder, line, quoted, word
+from tests.words import folder, line, quoted, word
 
 
 def param_block(*names: str) -> str:
@@ -25,7 +26,7 @@ def launched(path: str, *arguments: str) -> str:
 
 
 def client_launched(client: str, path: str, *arguments: str) -> str:
-    return SPACE.join((gate.PYTHON, quoted(client), quoted(path), *arguments))
+    return plain_words.SPACE.join((gate.PYTHON, quoted(client), quoted(path), *arguments))
 
 
 def option(name: str) -> str:
@@ -60,7 +61,7 @@ class Probe:
     def edited(self) -> None:
         self.bench.edit(self.transcript, iso(self.now), self.file)
 
-    def judged(self, transcript: str | None = None) -> gate.Decision:
+    def judged(self, transcript: handle.Session | None = None) -> gate.Decision:
         return gate.evaluate_probe(
             self.command,
             self.test,
@@ -263,7 +264,7 @@ def test_must_let_a_probe_of_an_edited_test_on_a_free_machine_run() -> None:
 def test_must_ask_when_this_session_s_transcript_cannot_be_read() -> None:
     probe = Probe(Bench())
     reason = gate.GATE_PROTOCOL_HEAD + gate.ONLY_PROBE_REASON.format(problem=gate.TRANSCRIPT_UNREADABLE)
-    assert probe.judged(folder(word())) == (gate.ASK, reason)
+    assert probe.judged(handle.named(folder(word()))) == (gate.ASK, reason)
 
 
 def test_must_refuse_a_probe_of_a_clean_checkout_naming_it_and_the_reader() -> None:
@@ -287,7 +288,7 @@ def test_must_refuse_a_probe_beside_this_session_s_own_live_gate_of_the_checkout
     probe.edited()
     full = launched(probe.gate_path)
     call = bench.launch(probe.transcript, full)
-    bench.scans[probe.transcript][transcript_scan.GATES][call][claude_code_protocol.TIMESTAMP] = iso(probe.now)
+    bench.scans[probe.transcript][command_history.GATES][call][command_history.LAUNCHED_AT] = iso(probe.now)
     assert probe.judged() == (gate.DENY, gate.GATE_PROTOCOL_HEAD + gate.IN_FLIGHT_REASON.format(command=full))
 
 
@@ -297,7 +298,7 @@ def test_control_this_session_s_own_live_gate_of_another_checkout_holds_no_probe
     probe.edited()
     other, _ = gate_declaring(bench, word())
     call = bench.launch(probe.transcript, launched(other))
-    bench.scans[probe.transcript][transcript_scan.GATES][call][claude_code_protocol.TIMESTAMP] = iso(probe.now)
+    bench.scans[probe.transcript][command_history.GATES][call][command_history.LAUNCHED_AT] = iso(probe.now)
     assert probe.judged() == (gate.DEFER, None)
 
 
@@ -323,5 +324,5 @@ def test_must_read_the_probed_test_without_the_spaces_around_it() -> None:
     bench = Bench()
     path, _ = gate_declaring(bench, word())
     test = word()
-    command = launched(path, gate.ONLY_OPTION, single_quoted(SPACE + test + SPACE))
+    command = launched(path, gate.ONLY_OPTION, single_quoted(plain_words.SPACE + test + plain_words.SPACE))
     assert gate.only_probe_test(command, bench.workspace, cadence=bench.cadence) == test

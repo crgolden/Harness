@@ -279,7 +279,7 @@ Operator messages, by channel:
   only once the turn ends, so until then a mid-turn message is a `queue-operation` record
   (`operation:"remove"`, `reason:"absorbed_mid_turn"`) whose text the next `api-request-blob` surfaces under the
   harness's own "The user sent a new message while you were working:" wrapper. Both together catalog it at
-  once, id `queued-<commandUuid>` (`fold_mid_turn`), and the attachment that lands later, whose `source_uuid` is
+  once, id `queued-<commandUuid>` (`hold_absorbed`, then `catalog_surfaced`), and the attachment that lands later, whose `source_uuid` is
   that `commandUuid`, adds no row. A queue operation alone carries no origin, so one the harness never surfaced
   as the user's (a peer message, a task notification) is never cataloged;
 - `with-tool-result`: a `type:"user"` record carrying a `tool_result` block plus a plain `text` block,

@@ -5,11 +5,12 @@ import pytest
 
 from harness.hooks import parking_lot_fields, question_mentions, work_product_checks
 from harness.hooks import stop_check as gate
-from harness.shared import claude_code_protocol
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks
 from tests.fakes import bound, fake_adapters, original
 from tests.hooks.stop_bench import FakeCadence, Raising, Recorder
+from tests.transcripts import transcript_fixtures
 from tests.words import folder, line, word
 
 
@@ -29,8 +30,8 @@ def answered_stamp() -> str:
     return ANSWERED_AT.isoformat()
 
 
-def after_answer() -> str:
-    return (ANSWERED_AT + timedelta(seconds=generated.number())).isoformat()
+def after_answer() -> datetime:
+    return ANSWERED_AT + timedelta(seconds=generated.number())
 
 
 ANSWERED_AT = datetime.fromtimestamp(generated.number(), UTC)
@@ -38,7 +39,7 @@ ANSWERED_AT = datetime.fromtimestamp(generated.number(), UTC)
 
 class Bench:
     def __init__(self) -> None:
-        self.transcript = folder(word(), generated.session_id() + claude_code_protocol.TRANSCRIPT_SUFFIX)
+        self.transcript = transcript_fixtures.placed(folder(word()), generated.session_id())
         self.short = short_id()
         self.doc = doc_id(self.short)
         self.cadence: Any = FakeCadence()
@@ -99,7 +100,7 @@ def test_control_no_cadence_hook_finds_no_claim() -> None:
 def test_control_no_transcript_finds_no_claim() -> None:
     bench = Bench()
     bench.facts[gate.ASSISTANT_TEXT] = open_claim(bench.short)
-    assert gate.open_claims_about_answered(bench.facts, None, claims=bench.claims) == []
+    assert gate.open_claims_about_answered(bench.facts, handle.EMPTY, claims=bench.claims) == []
 
 
 @pytest.mark.parametrize("open_claim_phrase", question_mentions.OPEN_CLAIM_PHRASES)

@@ -2,10 +2,10 @@ import pytest
 
 from harness.hooks import parking_lot_fields, question_mentions, stop_tokens
 from harness.hooks import stop_check as gate
-from harness.shared import text_lines
+from harness.shared import plain_words, text_lines
 from harness.testing import generated
 from tests import picks
-from tests.words import SPACE, line, word
+from tests.words import line, word
 
 
 def test_must_read_a_turn_no_operator_wrote_with_an_ask_pending_as_a_wake() -> None:
@@ -82,7 +82,7 @@ def test_must_refuse_a_re_ask_of_the_asked_question() -> None:
 
 def test_must_refuse_a_stop_line_naming_the_asked_question() -> None:
     short = short_id()
-    text = stop_tokens.NEEDED + stop_tokens.TOKEN_COLON + SPACE + line(short, word())
+    text = stop_tokens.NEEDED + stop_tokens.TOKEN_COLON + plain_words.SPACE + line(short, word())
     assert gate.loud_wake_problem(text, asked(short)) == asked_again(short)
 
 

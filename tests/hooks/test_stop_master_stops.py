@@ -8,10 +8,11 @@ from harness.hooks import master_session
 from harness.hooks import stop_check as gate
 from harness.shared import env_names, exit_codes, plain_words
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks
 from tests.fakes import FakeRun, dropped, fake_adapters
 from tests.hooks.stop_bench import FakeCadence, Raising, Recorder, open_item
-from tests.words import SPACE, folder, line, word
+from tests.words import folder, line, word
 
 COMMA = ","
 QUOTE = '"'
@@ -48,7 +49,7 @@ def replaced(found: Bench, **checks: Any) -> Bench:
 
 
 def idle_line(*words: str) -> str:
-    return gate.IDLE_TOKEN + SPACE + line(*words)
+    return gate.IDLE_TOKEN + plain_words.SPACE + line(*words)
 
 
 def message(*lines: str) -> str:
@@ -61,7 +62,7 @@ def fenced(text: str) -> str:
 
 def idle(text: str, found: Bench, environ: dict[str, str] | None = None, **options: Any) -> bool:
     return gate.master_idle(
-        text, folder(word()), environ=MASTER if environ is None else environ, idles=found.idles, **options
+        text, handle.named(folder(word())), environ=MASTER if environ is None else environ, idles=found.idles, **options
     )
 
 
@@ -100,7 +101,7 @@ def test_control_a_fenced_idle_line_earns_nothing() -> None:
 
 
 def test_control_an_idle_with_no_transcript_earns_nothing() -> None:
-    assert gate.master_idle(idle_line(word()), None, environ=MASTER, idles=bench().idles) is False
+    assert gate.master_idle(idle_line(word()), handle.EMPTY, environ=MASTER, idles=bench().idles) is False
 
 
 def test_must_read_an_idle_line_after_prose() -> None:

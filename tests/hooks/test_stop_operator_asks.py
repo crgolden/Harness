@@ -7,6 +7,7 @@ from harness.hooks import stop_tokens
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import claude_temp
 from harness.testing import generated
+from harness.transcripts import session
 from tests.hooks.items_bench import Bench as ItemsBench
 from tests.hooks.stop_bench import Recorder
 from tests.words import line, word
@@ -156,9 +157,13 @@ def test_must_not_ask_for_an_answer_an_earlier_stop_already_gave() -> None:
 
 
 def test_must_read_an_ask_as_open_until_a_stop_follows_it() -> None:
-    offset = generated.number()
-    earlier = offset - generated.positive_below(offset)
+    offset = session.TranscriptMark(generated.number())
+    earlier = session.TranscriptMark(offset - generated.positive_below(offset))
     assert (gate.ask_open_since(offset, earlier), gate.ask_open_since(offset, offset)) == (True, False)
+
+
+def test_must_read_an_ask_as_open_when_no_stop_was_marked() -> None:
+    assert gate.ask_open_since(session.TranscriptMark(generated.number()), None)
 
 
 def test_must_hand_the_answer_first_check_the_items_read_only_skills() -> None:

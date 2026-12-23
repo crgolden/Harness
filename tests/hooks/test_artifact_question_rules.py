@@ -2,7 +2,7 @@ import pytest
 
 from harness.hooks import artifact_check as gate
 from harness.hooks import landing_words, parking_lot_fields, question_authority, stop_tokens
-from harness.shared import claude_code_protocol, messages
+from harness.shared import claude_code_protocol, messages, plain_words
 from harness.testing import generated
 from tests import picks
 from tests.hooks.artifact_bench import (
@@ -30,7 +30,7 @@ def already_answered(doc: str, answer: str) -> messages.Text:
 
 
 def around(word: str) -> str:
-    return generated.text() + gate.SPACE + word + gate.SPACE + generated.text()
+    return generated.text() + plain_words.SPACE + word + plain_words.SPACE + generated.text()
 
 
 @pytest.mark.parametrize("landing_verb_member", landing_words.LANDING_VERBS)
@@ -111,20 +111,20 @@ def test_control_a_listed_authority_is_accepted(authority: str) -> None:
 @pytest.mark.parametrize("gate_ask_verb", gate.GATE_ASK_VERBS)
 @pytest.mark.parametrize("gate_object", gate.GATE_OBJECTS)
 def test_must_find_an_ask_to_run_a_gate(gate_ask_verb: str, gate_object: str) -> None:
-    asked = around(gate_ask_verb + gate.SPACE + gate_object)
+    asked = around(gate_ask_verb + plain_words.SPACE + gate_object)
     assert gate.asks_to_run_a_gate(question_data(**{parking_lot_fields.QUESTION: asked})) is True
 
 
 @pytest.mark.parametrize("gate_ask_verb", gate.GATE_ASK_VERBS)
 @pytest.mark.parametrize("gate_object", gate.GATE_OBJECTS)
 def test_must_find_an_ask_to_run_a_gate_in_an_option(gate_ask_verb: str, gate_object: str) -> None:
-    asked = around(gate_ask_verb + gate.SPACE + gate_object)
+    asked = around(gate_ask_verb + plain_words.SPACE + gate_object)
     assert gate.asks_to_run_a_gate(question_data(**{gate.OPTIONS: [asked]})) is True
 
 
 @pytest.mark.parametrize("gate_object", gate.GATE_OBJECTS)
 def test_must_find_an_ask_to_stop_a_gate(gate_object: str) -> None:
-    asked = around(gate.STOP_VERB + gate.SPACE + generated.lowercase_token() + gate.SPACE + gate_object)
+    asked = around(gate.STOP_VERB + plain_words.SPACE + generated.lowercase_token() + plain_words.SPACE + gate_object)
     assert gate.asks_to_run_a_gate(question_data(**{parking_lot_fields.QUESTION: asked})) is True
 
 
@@ -132,21 +132,21 @@ def test_must_find_an_ask_to_stop_a_gate(gate_object: str) -> None:
 @pytest.mark.parametrize("gate_object", gate.GATE_OBJECTS)
 def test_control_stop_after_a_determiner_is_a_noun(stop_determiner: str, gate_object: str) -> None:
     determiner = stop_determiner
-    noun = determiner + gate.SPACE + gate.STOP_VERB + gate.SPACE + generated.lowercase_token()
-    asked = around(noun + gate.SPACE + gate_object)
+    noun = determiner + plain_words.SPACE + gate.STOP_VERB + plain_words.SPACE + generated.lowercase_token()
+    asked = around(noun + plain_words.SPACE + gate_object)
     assert gate.asks_to_run_a_gate(question_data(**{parking_lot_fields.QUESTION: asked})) is False
 
 
 @pytest.mark.parametrize("stop_noun", gate.STOP_NOUNS)
 def test_control_stop_before_the_word_gate_or_hook_is_a_noun(stop_noun: str) -> None:
-    asked = around(gate.STOP_VERB + gate.SPACE + stop_noun)
+    asked = around(gate.STOP_VERB + plain_words.SPACE + stop_noun)
     assert gate.asks_to_run_a_gate(question_data(**{parking_lot_fields.QUESTION: asked})) is False
 
 
 @pytest.mark.parametrize("gate_ask_verb", gate.GATE_ASK_VERBS)
 def test_control_a_gate_hook_is_no_gate(gate_ask_verb: str) -> None:
-    noun = picks.first(gate.STOP_NOUNS) + gate.SPACE + gate.HOOK_NOUN
-    asked = around(gate_ask_verb + gate.SPACE + noun)
+    noun = picks.first(gate.STOP_NOUNS) + plain_words.SPACE + gate.HOOK_NOUN
+    asked = around(gate_ask_verb + plain_words.SPACE + noun)
     assert gate.asks_to_run_a_gate(question_data(**{parking_lot_fields.QUESTION: asked})) is False
 
 
@@ -154,7 +154,7 @@ def test_control_a_gate_hook_is_no_gate(gate_ask_verb: str) -> None:
 @pytest.mark.parametrize("gate_object", gate.GATE_OBJECTS)
 def test_control_a_gate_word_beyond_the_span_is_no_ask(gate_ask_verb: str, gate_object: str) -> None:
     filler = words(gate.GATE_ASK_SPAN)
-    asked = around(gate_ask_verb + gate.SPACE + filler + gate.SPACE + gate_object)
+    asked = around(gate_ask_verb + plain_words.SPACE + filler + plain_words.SPACE + gate_object)
     assert gate.asks_to_run_a_gate(question_data(**{parking_lot_fields.QUESTION: asked})) is False
 
 
@@ -197,7 +197,7 @@ def test_must_find_a_repeat_whatever_its_case() -> None:
 
 def test_control_a_run_one_word_short_is_no_repeat() -> None:
     *short, _ = words(gate.REPEAT_RUN_WORDS).split()
-    run = gate.SPACE.join(short)
+    run = plain_words.SPACE.join(short)
     rows = [(question_id(), answered(**{parking_lot_fields.QUESTION: run}))]
     assert gate.answered_repeat(question_data(**{parking_lot_fields.QUESTION: run}), rows) is None
 
@@ -224,7 +224,9 @@ def test_control_no_answered_rows_is_no_repeat() -> None:
 def test_must_find_the_item_a_question_quotes() -> None:
     item = words(gate.MADE_WORK_WORDS + gate.MADE_WORK_WORDS)
     _, *after_first = item.split()
-    asked = question_data(**{parking_lot_fields.QUESTION: around(gate.SPACE.join(after_first[: gate.MADE_WORK_WORDS]))})
+    asked = question_data(
+        **{parking_lot_fields.QUESTION: around(plain_words.SPACE.join(after_first[: gate.MADE_WORK_WORDS]))}
+    )
     assert gate.quoted_item(asked, [generated.text(), item]) == item
 
 
@@ -232,13 +234,13 @@ def test_control_a_question_quoting_one_word_too_few_names_no_item() -> None:
     item = words(gate.MADE_WORK_WORDS + gate.MADE_WORK_WORDS)
     _, *after_first = item.split()
     *too_few, _ = after_first[: gate.MADE_WORK_WORDS]
-    asked = question_data(**{parking_lot_fields.QUESTION: around(gate.SPACE.join(too_few))})
+    asked = question_data(**{parking_lot_fields.QUESTION: around(plain_words.SPACE.join(too_few))})
     assert gate.quoted_item(asked, [item]) is None
 
 
 def test_must_find_a_short_item_quoted_whole() -> None:
     *short, _ = words(gate.MADE_WORK_WORDS).split()
-    item = gate.SPACE.join(short)
+    item = plain_words.SPACE.join(short)
     assert gate.quoted_item(question_data(**{parking_lot_fields.QUESTION: around(item)}), [item]) == item
 
 
@@ -309,7 +311,9 @@ def test_must_refuse_a_new_question_repeating_an_answered_one_naming_its_answer(
 
 def test_must_refuse_a_new_question_about_made_work_naming_the_item_cut() -> None:
     item = words(gate.MADE_WORK_ITEM_WIDTH)
-    data = question_data(**{parking_lot_fields.QUESTION: around(gate.SPACE.join(item.split()[: gate.MADE_WORK_WORDS]))})
+    data = question_data(
+        **{parking_lot_fields.QUESTION: around(plain_words.SPACE.join(item.split()[: gate.MADE_WORK_WORDS]))}
+    )
     expected = gate.MADE_WORK_QUESTION_PROBLEM.format(item=item[: gate.MADE_WORK_ITEM_WIDTH])
     assert gate.new_question_problem(question_id(), data, None, [item]) == expected
 
@@ -362,7 +366,7 @@ def test_must_refuse_an_edit_in_place_offering_a_defect(question_ask_field: str)
 @pytest.mark.parametrize("gate_ask_verb", gate.GATE_ASK_VERBS)
 @pytest.mark.parametrize("gate_object", gate.GATE_OBJECTS)
 def test_must_refuse_an_edit_in_place_asking_to_run_a_gate(gate_ask_verb: str, gate_object: str) -> None:
-    asked = around(gate_ask_verb + gate.SPACE + gate_object)
+    asked = around(gate_ask_verb + plain_words.SPACE + gate_object)
     assert gate.question_edit_problem(parking_lot_fields.QUESTION, asked) == messages.text(gate.GATE_QUESTION_PROBLEM)
 
 
@@ -417,7 +421,7 @@ def test_must_refuse_writing_an_answer_naming_each_field(member: str) -> None:
 @pytest.mark.parametrize("gate_object", gate.GATE_OBJECTS)
 def test_must_judge_a_landing_word_before_a_gate_ask(gate_ask_verb: str, gate_object: str) -> None:
     verb = landing_verb()
-    asked = around(verb) + gate.SPACE + gate_ask_verb + gate.SPACE + gate_object
+    asked = around(verb) + plain_words.SPACE + gate_ask_verb + plain_words.SPACE + gate_object
     data = question_data(**{parking_lot_fields.QUESTION: asked})
     assert gate.question_problem(
         claude_code_protocol.ARTIFACT_SET, question_id(), data, None
@@ -427,7 +431,7 @@ def test_must_judge_a_landing_word_before_a_gate_ask(gate_ask_verb: str, gate_ob
 @pytest.mark.parametrize("gate_ask_verb", gate.GATE_ASK_VERBS)
 @pytest.mark.parametrize("gate_object", gate.GATE_OBJECTS)
 def test_must_refuse_a_written_question_asking_to_run_a_gate(gate_ask_verb: str, gate_object: str) -> None:
-    asked = around(gate_ask_verb + gate.SPACE + gate_object)
+    asked = around(gate_ask_verb + plain_words.SPACE + gate_object)
     data = question_data(**{parking_lot_fields.QUESTION: asked})
     assert gate.question_problem(claude_code_protocol.ARTIFACT_UPDATE, question_id(), data, None) == messages.text(
         gate.GATE_QUESTION_PROBLEM

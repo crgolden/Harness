@@ -8,9 +8,10 @@ from typing import Any, Protocol
 from harness import ports
 from harness.hooks import declaration, declaration_fields, parking_lot_commits, session_name_check
 from harness.ports import ErrorRecorder
+from harness.shared import allowed_paths, gate_status, json_fields, messages, plain_words, session_home, workspace_names
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import gate_status, json_fields, messages, plain_words, session_home, workspace_names
 from harness.shared.adapter_set import Adapters, built
+from harness.transcripts import handle, session
 
 SCRIPT_PATH_GROUP = "path"
 NEVER_REMEMBERED = 0.0
@@ -289,21 +290,19 @@ def verdict_owed(session_id: str, newest: Record | None, cards: Cards) -> list[m
     ]
 
 
-def registry_folder(transcript_path: str) -> str:
-    return os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(transcript_path))), protocol.SESSIONS_FOLDER)
-
-
-def stamp_told(session_id: str, recipient: str, transcript_path: str, newest_at: str, cards: Cards | Adapters) -> None:
+def stamp_told(
+    session_id: str, recipient: str, transcript: handle.Session, newest_at: str, cards: Cards | Adapters
+) -> None:
     cards = built(cards, process_cards)
     told = told_rows(session_id, cards)
     target = recipient.lower()
     registered = [
         (entry.get(protocol.REGISTRY_SESSION_ID), socket.lower() if socket else None)
-        for entry in session_name_check.registry_entries(registry_folder(transcript_path), cards.files)
+        for entry in session_name_check.registry_entries(session.registry_folder(transcript), cards.files)
         for socket in (json_fields.text(entry, protocol.REGISTRY_SOCKET),)
     ]
     for waiter in waiters_of(session_id, cards):
-        if any(session == waiter and socket and socket in target for session, socket in registered):
+        if any(found == waiter and socket and socket in target for found, socket in registered):
             told[waiter] = newest_at
     write_json(told_path(session_id, cards), told, cards)
 
@@ -566,7 +565,7 @@ def same_checkout(left: str, right: str) -> bool:
 def inside(path: str, checkout: str) -> bool:
     target = os.path.normcase(os.path.normpath(path))
     root = os.path.normcase(os.path.normpath(checkout))
-    return target == root or target.startswith(root + os.sep)
+    return allowed_paths.within(target, root)
 
 
 def launch_unshown(session_id: str, checkout: str, cards: Cards | Adapters) -> messages.Text | None:

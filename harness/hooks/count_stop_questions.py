@@ -1,20 +1,11 @@
 from __future__ import annotations
 
-import json
-import os
 import re
 from collections.abc import Iterator, Sequence
-from typing import Any, Protocol
+from typing import Protocol
 
-from harness.shared import (
-    claude_code_protocol,
-    claude_temp,
-    exit_codes,
-    json_fields,
-    path_parts,
-    plain_words,
-    text_lines,
-)
+from harness.shared import exit_codes, plain_words, text_lines
+from harness.transcripts import handle, session
 
 EXCERPT_CUT = "..."
 FIRST_MESSAGE = 1
@@ -23,7 +14,6 @@ ONE_MATCH = 1
 
 SUMMARY = "--summary"
 OPTION = "--"
-PROJECT_FOLDER_CHARACTER = re.compile(r"[^A-Za-z0-9]")
 NO_FOLDER = "no transcript directory at {}"
 MATCH_LINE = "[{stem} msg {position:>3}] ({labels})\n    {excerpt}\n"
 TOTAL_LINE = "{label:<34} {count}"
@@ -35,23 +25,8 @@ EXCERPT_LENGTH = 160
 FAILED = 1
 
 
-class TranscriptFolder(Protocol):
-    def is_dir(self, path: str) -> bool: ...
-
-    def list_dir(self, path: str) -> list[str]: ...
-
-    def modified(self, path: str) -> float: ...
-
-    def read_text(self, path: str, *, errors: str = text_lines.STRICT) -> str: ...
-
-
-def project_transcripts(home: str, workspace: str) -> str:
-    return os.path.join(
-        home,
-        claude_temp.CLAUDE_FOLDER,
-        claude_code_protocol.PROJECTS_FOLDER,
-        PROJECT_FOLDER_CHARACTER.sub("-", workspace),
-    )
+class TranscriptFolder(session.ListedFiles, Protocol):
+    def stream_lines(self, path: str, errors: str = text_lines.STRICT) -> Iterator[str]: ...
 
 
 ASKED_WHY = "asked why I stopped"
@@ -101,80 +76,55 @@ INJECTED_MARKERS = ("<system-reminder>", "<local-command", "This session is bein
 TRANSCRIPTS_SCANNED_LINE = "transcripts scanned: {}"
 
 
-def record_chunks(record: dict[str, Any]) -> list[str]:
-    content = record.get(claude_code_protocol.MESSAGE, {}).get(claude_code_protocol.CONTENT)
-    if isinstance(content, str):
-        return [content]
-    parts = content if isinstance(content, list) else []
-    return [
-        text
-        for part in parts
-        if json_fields.text(part, claude_code_protocol.TYPE) == claude_code_protocol.TEXT
-        and (text := json_fields.text(part, claude_code_protocol.TEXT)) is not None
-    ]
-
-
 def authored(chunk: str) -> bool:
     return bool(chunk.strip()) and not any(marker in chunk for marker in INJECTED_MARKERS)
 
 
-def user_texts(path: str, files: TranscriptFolder) -> list[str]:
-    texts: list[str] = []
-    for line in files.read_text(path, errors=text_lines.REPLACE).splitlines():
-        try:
-            record = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if record.get(claude_code_protocol.TYPE) == claude_code_protocol.USER:
-            texts += [chunk.strip() for chunk in record_chunks(record) if authored(chunk)]
-    return texts
+def user_texts(transcript: handle.Session, files: TranscriptFolder) -> list[str]:
+    return [chunk.strip() for chunk in session.user_text_chunks(transcript, files=files) if authored(chunk)]
 
 
 def excerpt_of(text: str) -> str:
-    excerpt = " ".join(text.split())
+    excerpt = plain_words.spaced(text)
     return excerpt[: EXCERPT_LENGTH - len(EXCERPT_CUT)] + EXCERPT_CUT if len(excerpt) > EXCERPT_LENGTH else excerpt
 
 
 def distinct_matches(
-    paths: list[str], seen: set[str], files: TranscriptFolder
-) -> Iterator[tuple[str, int, str, list[str]]]:
-    for path in paths:
-        for position, text in enumerate(user_texts(path, files), start=FIRST_MESSAGE):
+    transcripts: list[handle.Session], seen: set[str], files: TranscriptFolder
+) -> Iterator[tuple[handle.Session, int, str, list[str]]]:
+    for transcript in transcripts:
+        for position, text in enumerate(user_texts(transcript, files), start=FIRST_MESSAGE):
             labels = [label for label, pattern in PATTERNS.items() if pattern.search(text)]
             if labels and text[:PREFIX_LENGTH] not in seen:
                 seen.add(text[:PREFIX_LENGTH])
-                yield path, position, text, labels
+                yield transcript, position, text, labels
 
 
-def transcript_paths(root: str, files: TranscriptFolder) -> list[str]:
-    paths = [
-        os.path.join(root, name)
-        for name in files.list_dir(root)
-        if name.endswith(claude_code_protocol.TRANSCRIPT_SUFFIX)
-    ]
-    return sorted(paths, key=files.modified)
+def transcripts_by_age(listed: list[session.TranscriptFile]) -> list[handle.Session]:
+    return [each.transcript for each in sorted(listed, key=lambda each: each.modified)]
 
 
 def run(arguments: Sequence[str], default_root: str, files: TranscriptFolder) -> tuple[int, str]:
     named = [argument for argument in arguments if not argument.startswith(OPTION)]
     summary_only = SUMMARY in arguments
     root = next(iter(named), default_root)
-    if not files.is_dir(root):
+    listed = session.transcripts_in(root, files=files)
+    if isinstance(listed, session.Unavailable):
         return FAILED, NO_FOLDER.format(root)
-    paths = transcript_paths(root, files)
+    transcripts = transcripts_by_age(listed)
     totals = dict.fromkeys(PATTERNS, NONE_FOUND)
     seen: set[str] = set()
     lines: list[str] = []
-    for path, position, text, labels in distinct_matches(paths, seen, files):
+    for transcript, position, text, labels in distinct_matches(transcripts, seen, files):
         for label in labels:
             totals[label] += ONE_MATCH
         if not summary_only:
-            stem = path_parts.stem(path)[:STEM_LENGTH]
+            stem = session.session_id(transcript)[:STEM_LENGTH]
             lines.append(
                 MATCH_LINE.format(stem=stem, position=position, labels=", ".join(labels), excerpt=excerpt_of(text))
             )
     lines.append(RULE)
     lines += [TOTAL_LINE.format(label=label, count=count) for label, count in totals.items()]
     lines.append(TOTAL_LINE.format(label=DISTINCT_LABEL, count=len(seen)))
-    lines.append(TRANSCRIPTS_SCANNED_LINE.format(len(paths)))
+    lines.append(TRANSCRIPTS_SCANNED_LINE.format(len(transcripts)))
     return exit_codes.SUCCEEDED, "\n".join(lines)

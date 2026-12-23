@@ -1,9 +1,10 @@
 from harness.hooks import gate_cadence_check as gate
 from harness.hooks import operator_approval, parking_lot_fields, stop_tokens
-from harness.shared import claude_code_protocol, messages, text_lines
+from harness.shared import claude_code_protocol, messages, plain_words, text_lines
 from harness.testing import generated
+from harness.transcripts import handle
 from tests.hooks.cadence_bench import Bench, python_script
-from tests.words import SPACE, folder, line, word
+from tests.words import folder, line, word
 
 DOT = "."
 
@@ -61,31 +62,31 @@ def parked(tool_input: dict[str, object]) -> dict[str, str]:
 def test_must_refuse_a_quote_from_a_sentence_that_asks() -> None:
     quote = phrase()
     said = [line(word(), quote, word()) + stop_tokens.QUESTION_MARK]
-    assert gate.directive_problem(phrase(), quote, said, {}) == messages.text(gate.SENTENCE_ASKS)
+    assert gate.directive_problem(phrase(), quote, said, {}, False) == messages.text(gate.SENTENCE_ASKS)
 
 
 def test_must_pass_a_quote_from_a_sentence_that_directs() -> None:
     quote = phrase()
-    assert gate.directive_problem(phrase(), quote, [line(word(), quote) + DOT], {}) is None
+    assert gate.directive_problem(phrase(), quote, [line(word(), quote) + DOT], {}, False) is None
 
 
 def test_control_a_directing_sentence_beside_a_question_in_one_message_passes() -> None:
     quote = phrase()
-    said = [line(word(), word()) + stop_tokens.QUESTION_MARK + SPACE + line(quote, word()) + DOT]
-    assert gate.directive_problem(phrase(), quote, said, {}) is None
+    said = [line(word(), word()) + stop_tokens.QUESTION_MARK + plain_words.SPACE + line(quote, word()) + DOT]
+    assert gate.directive_problem(phrase(), quote, said, {}, False) is None
 
 
 def test_control_a_line_break_ends_a_sentence() -> None:
     quote = phrase()
     said = [line(word(), quote) + text_lines.LINE_END + line(word(), word()) + stop_tokens.QUESTION_MARK]
-    assert gate.directive_problem(phrase(), quote, said, {}) is None
+    assert gate.directive_problem(phrase(), quote, said, {}, False) is None
 
 
 def test_control_a_file_path_does_not_end_its_sentence() -> None:
     path = word() + DOT + word()
     quote = line(word(), path, word(), word())
     sentence = line(word(), quote) + DOT
-    assert (gate.operator_sentences(sentence), gate.directive_problem(phrase(), quote, [sentence], {})) == (
+    assert (gate.operator_sentences(sentence), gate.directive_problem(phrase(), quote, [sentence], {}, False)) == (
         [sentence],
         None,
     )
@@ -93,34 +94,47 @@ def test_control_a_file_path_does_not_end_its_sentence() -> None:
 
 def test_must_refuse_words_no_single_sentence_holds() -> None:
     first, second = phrase(), phrase()
-    said = [first + DOT + SPACE + second + DOT]
-    assert gate.directive_problem(phrase(), line(first, second), said, {}) == messages.text(gate.NO_SENTENCE)
+    said = [first + DOT + plain_words.SPACE + second + DOT]
+    assert gate.directive_problem(phrase(), line(first, second), said, {}, False) == messages.text(gate.NO_SENTENCE)
 
 
 def test_must_pass_a_bare_approval_of_the_question_that_proposed_the_item() -> None:
     shared, question = phrase(), question_id()
     item = line(word(), shared, word())
     questions = {question: line(word(), shared)}
-    assert gate.directive_problem(item, approved(question), [approved(question)], questions) is None
+    assert gate.directive_problem(item, approved(question), [approved(question)], questions, False) is None
 
 
 def test_must_refuse_a_bare_approval_lifted_onto_other_work() -> None:
     question = question_id()
     questions = {question: phrase()}
-    problem = gate.directive_problem(phrase(), approved(question), [approved(question)], questions)
+    problem = gate.directive_problem(phrase(), approved(question), [approved(question)], questions, False)
     assert problem == gate.ASKS_ELSE.format(question=question)
 
 
 def test_must_refuse_a_bare_approval_of_a_question_never_parked() -> None:
     question = question_id()
-    assert gate.directive_problem(phrase(), approved(question), [approved(question)], {}) == messages.text(
+    assert gate.directive_problem(phrase(), approved(question), [approved(question)], {}, False) == messages.text(
         gate.NEVER_PARKED
     )
 
 
 def test_control_an_approval_naming_a_question_past_the_bare_length_is_judged_as_a_quote() -> None:
     quote = line(question_id(), operator_approval.APPROVED, *words(gate.BARE_APPROVAL_WORDS))
-    assert gate.directive_problem(phrase(), quote, [quote + DOT], {}) is None
+    assert gate.directive_problem(phrase(), quote, [quote + DOT], {}, False) is None
+
+
+def test_must_pass_an_added_item_quoted_from_a_sentence_that_asks_for_it() -> None:
+    quote = phrase()
+    said = [line(word(), quote, word()) + stop_tokens.QUESTION_MARK]
+    assert gate.directive_problem(phrase(), quote, said, {}, True) is None
+
+
+def test_control_an_added_item_still_needs_one_sentence_holding_its_words() -> None:
+    first, second = phrase(), phrase()
+    said = [first + DOT + plain_words.SPACE + second + stop_tokens.QUESTION_MARK]
+    found = gate.directive_problem(phrase(), line(first, second), said, {}, True)
+    assert found == messages.text(gate.NO_SENTENCE)
 
 
 def test_must_share_a_run_of_words_with_the_question_not_fewer() -> None:
@@ -158,11 +172,4 @@ def test_control_a_document_whose_id_names_no_question_is_no_parked_question() -
 
 def test_control_a_missing_transcript_holds_no_parked_question() -> None:
     bench = Bench()
-    assert gate.parked_question_texts(folder(word(), python_script()), cadence=bench.cadence) == {}
-
-
-def test_must_fold_the_transcript_for_its_page_writes() -> None:
-    bench = Bench()
-    transcript = bench.transcript()
-    gate.parked_question_texts(transcript, cadence=bench.cadence)
-    assert bench.folds == [(transcript, gate.PARKED_KIND)]
+    assert gate.parked_question_texts(handle.named(folder(word(), python_script())), cadence=bench.cadence) == {}

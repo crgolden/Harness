@@ -6,8 +6,10 @@ from harness.hooks import master_session
 from harness.hooks import protected_path_check as gate
 from harness.shared import claude_code_protocol, claude_temp, messages, session_home, workspace_names
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks
 from tests.fakes import FakeFiles
+from tests.transcripts import transcript_fixtures
 from tests.words import folder, word
 
 MASTER = {master_session.MASTER_SESSION_VARIABLE: master_session.SET}
@@ -25,10 +27,6 @@ def project() -> str:
     return folder(word(), claude_temp.CLAUDE_FOLDER, claude_code_protocol.PROJECTS_FOLDER, word())
 
 
-def transcript_in(project_folder: str) -> str:
-    return os.path.join(project_folder, word() + claude_code_protocol.TRANSCRIPT_SUFFIX)
-
-
 def note() -> str:
     return word() + workspace_names.MARKDOWN_SUFFIX
 
@@ -41,11 +39,11 @@ def decide(
     path: str,
     tool: str = claude_code_protocol.WRITE,
     environ: dict[str, str] = MASTER,
-    transcript: str | None = None,
+    transcript: handle.Session = handle.EMPTY,
     key: str = claude_code_protocol.FILE_PATH,
 ) -> tuple[str, messages.Text | None]:
     tool_input = {key: path, claude_code_protocol.CONTENT: word()}
-    return gate.evaluate(tool, tool_input, environ, transcript_path=transcript, files=FakeFiles())
+    return gate.evaluate(tool, tool_input, environ, transcript=transcript, files=FakeFiles())
 
 
 @pytest.mark.parametrize("name", CODE_FOLDERS)
@@ -126,30 +124,31 @@ def test_control_a_blank_target_defers() -> None:
 
 
 def test_control_an_input_that_is_no_mapping_defers() -> None:
-    assert gate.evaluate(claude_code_protocol.WRITE, word(), MASTER, files=FakeFiles()) == (gate.DEFER, None)
+    judged = gate.evaluate(claude_code_protocol.WRITE, word(), MASTER, transcript=handle.EMPTY, files=FakeFiles())
+    assert judged == (gate.DEFER, None)
 
 
 def test_control_markdown_in_the_sessions_own_memory_folder_defers() -> None:
     own = project()
-    path = os.path.join(own, gate.MEMORY_FOLDER, note())
-    assert decide(path, transcript=transcript_in(own)) == (gate.DEFER, None)
+    path = os.path.join(own, claude_code_protocol.MEMORY_FOLDER, note())
+    assert decide(path, transcript=transcript_fixtures.placed(own)) == (gate.DEFER, None)
 
 
 def test_must_deny_the_same_memory_note_from_another_project() -> None:
-    path = os.path.join(project(), gate.MEMORY_FOLDER, note())
-    assert picks.first(decide(path, transcript=transcript_in(project()))) == gate.DENY
+    path = os.path.join(project(), claude_code_protocol.MEMORY_FOLDER, note())
+    assert picks.first(decide(path, transcript=transcript_fixtures.placed(project()))) == gate.DENY
 
 
 def test_must_deny_a_file_in_its_own_memory_folder_that_is_no_markdown() -> None:
     own = project()
-    path = os.path.join(own, gate.MEMORY_FOLDER, word())
-    assert picks.first(decide(path, transcript=transcript_in(own))) == gate.DENY
+    path = os.path.join(own, claude_code_protocol.MEMORY_FOLDER, word())
+    assert picks.first(decide(path, transcript=transcript_fixtures.placed(own))) == gate.DENY
 
 
 def test_must_deny_markdown_one_folder_below_its_own_memory_folder() -> None:
     own = project()
-    path = os.path.join(own, gate.MEMORY_FOLDER, word(), note())
-    assert picks.first(decide(path, transcript=transcript_in(own))) == gate.DENY
+    path = os.path.join(own, claude_code_protocol.MEMORY_FOLDER, word(), note())
+    assert picks.first(decide(path, transcript=transcript_fixtures.placed(own))) == gate.DENY
 
 
 def test_control_a_file_in_claude_codes_own_worktree_defers() -> None:

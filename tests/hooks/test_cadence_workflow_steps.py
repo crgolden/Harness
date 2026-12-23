@@ -4,10 +4,11 @@ from collections.abc import Sequence
 
 import pytest
 
+from harness.hooks import command_history
 from harness.hooks import gate_cadence_check as gate
-from harness.hooks import transcript_scan
-from harness.shared import pwsh_args, workspace_names
+from harness.shared import plain_words, pwsh_args, workspace_names
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks
 from tests.fakes import narrowed
 from tests.hooks.cadence_bench import (
@@ -21,7 +22,7 @@ from tests.hooks.cadence_bench import (
     python_script,
     source,
 )
-from tests.words import SPACE, folder, line, quoted, word
+from tests.words import folder, line, quoted, word
 
 KEYS = gate.TRIGGER_INDENT + gate.TRIGGER_INDENT
 ITEMS = KEYS + gate.TRIGGER_INDENT
@@ -34,7 +35,7 @@ def header(indent: str | None, name: str) -> str:
 
 
 def entry(indent: str | None, name: str, value: str) -> str:
-    return header(indent, name) + SPACE + value
+    return header(indent, name) + plain_words.SPACE + value
 
 
 def item(name: str, value: str) -> str:
@@ -69,11 +70,11 @@ def parsed(text: str) -> list[list[str]]:
 
 
 def npm_step(npm_step_script: str = picks.first(gate.NPM_STEP_SCRIPTS)) -> str:
-    return line(transcript_scan.NPM, transcript_scan.RUN_WORD, npm_step_script)
+    return line(command_history.NPM, command_history.RUN_WORD, npm_step_script)
 
 
 def ruff_step() -> str:
-    return line(transcript_scan.RUFF, transcript_scan.CHECK_WORD)
+    return line(command_history.RUFF, command_history.CHECK_WORD)
 
 
 def tier_project() -> str:
@@ -102,9 +103,11 @@ def test_control_a_block_line_at_the_keys_own_indent_ends_the_block() -> None:
 def test_must_join_a_powershell_continuation_into_one_command() -> None:
     first, second = line(word(), word()), word()
     block = source(
-        run_step(picks.first(gate.BLOCK_SCALAR_MARKS)), BLOCK + first + SPACE + gate.PS_CONTINUATION, BLOCK + second
+        run_step(picks.first(gate.BLOCK_SCALAR_MARKS)),
+        BLOCK + first + plain_words.SPACE + gate.PS_CONTINUATION,
+        BLOCK + second,
     )
-    assert parsed(workflow(gate.PUSH, block)) == [[first + SPACE + SPACE + second]]
+    assert parsed(workflow(gate.PUSH, block)) == [[first + plain_words.SPACE + plain_words.SPACE + second]]
 
 
 def test_must_join_a_posix_continuation_into_one_command() -> None:
@@ -112,7 +115,7 @@ def test_must_join_a_posix_continuation_into_one_command() -> None:
     block = source(
         run_step(picks.first(gate.BLOCK_SCALAR_MARKS)), BLOCK + first + gate.POSIX_CONTINUATION, BLOCK + second
     )
-    assert parsed(workflow(gate.PUSH, block)) == [[first + SPACE + SPACE + second]]
+    assert parsed(workflow(gate.PUSH, block)) == [[first + plain_words.SPACE + plain_words.SPACE + second]]
 
 
 def test_must_keep_a_continuation_left_open_at_the_end_as_its_own_command() -> None:
@@ -141,7 +144,7 @@ def test_control_a_new_job_starts_with_no_condition() -> None:
 
 
 def test_control_a_comment_line_is_no_step() -> None:
-    commented = ITEMS + gate.YAML_COMMENT + SPACE + gate.LIST_ITEM + entry(None, gate.RUN_KEY, word())
+    commented = ITEMS + gate.YAML_COMMENT + plain_words.SPACE + gate.LIST_ITEM + entry(None, gate.RUN_KEY, word())
     assert parsed(workflow(gate.PUSH, commented)) == []
 
 
@@ -184,27 +187,27 @@ def test_control_a_workflow_with_no_ordinary_trigger_runs_nothing() -> None:
 
 def test_must_identify_a_test_tier_by_its_project_and_trait() -> None:
     project, trait = tier_project(), word()
-    command = line(transcript_scan.DOTNET, gate.TEST_WORD, project, gate.CATEGORY_FILTER + trait)
+    command = line(command_history.DOTNET, gate.TEST_WORD, project, gate.CATEGORY_FILTER + trait)
     expected = frozenset({gate.token_pattern(project, gate.WORD_CHARACTER), re.escape(gate.CATEGORY_FILTER + trait)})
     assert gate.step_identity(command) == expected
 
 
 def test_must_identify_an_npm_script_by_its_name() -> None:
     name = word()
-    assert gate.step_identity(line(transcript_scan.NPM, transcript_scan.RUN_WORD, name)) == frozenset(
+    assert gate.step_identity(line(command_history.NPM, command_history.RUN_WORD, name)) == frozenset(
         {gate.token_pattern(name)}
     )
 
 
 @pytest.mark.parametrize("npm_test_word", gate.NPM_TEST_WORDS)
 def test_must_identify_npm_test_by_its_own_pattern(npm_test_word: str) -> None:
-    command = line(transcript_scan.NPM, npm_test_word)
+    command = line(command_history.NPM, npm_test_word)
     assert gate.step_identity(command) == frozenset({gate.NPM_TEST_IDENTITY})
 
 
 def test_must_identify_a_tool_step_by_its_tool() -> None:
     assert gate.step_identity(ruff_step()) == frozenset(
-        {gate.tool_identity(transcript_scan.RUFF, transcript_scan.CHECK_WORD)}
+        {gate.tool_identity(command_history.RUFF, command_history.CHECK_WORD)}
     )
 
 
@@ -243,7 +246,7 @@ def test_must_require_each_gate_step_a_repos_workflow_runs_naming_its_file(workf
     step, repo = ruff_step(), generated.repo_name()
     name = workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)), workflow_suffix=workflow_suffix)
     assert required(bench, repo) == [
-        (step, frozenset({gate.tool_identity(transcript_scan.RUFF, transcript_scan.CHECK_WORD)}), name)
+        (step, frozenset({gate.tool_identity(command_history.RUFF, command_history.CHECK_WORD)}), name)
     ]
 
 
@@ -257,7 +260,7 @@ def test_must_require_a_step_two_workflows_share_once() -> None:
 
 def test_must_require_a_plain_dotnet_build_step() -> None:
     bench = Bench()
-    step, repo = line(transcript_scan.DOTNET, transcript_scan.BUILD_WORD), generated.repo_name()
+    step, repo = line(command_history.DOTNET, command_history.BUILD_WORD), generated.repo_name()
     workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)))
     assert picks.first(picks.first(required(bench, repo))) == step
 
@@ -312,7 +315,7 @@ def test_must_count_a_step_named_only_in_a_comment_as_left_out(line_comment_mark
     bench = Bench()
     step, repo = ruff_step(), generated.repo_name()
     name = workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)))
-    commented = line_comment_mark + SPACE + step
+    commented = line_comment_mark + plain_words.SPACE + step
     expected = [gate.MISSING_STEP.format(repo=repo, command=step, workflow=name)]
     assert missing(bench, gate_script(bench, repo, commented)) == expected
 
@@ -380,7 +383,7 @@ def test_control_a_harness_bypasses_no_checked_in_gate() -> None:
 
 def tier_step() -> tuple[str, str]:
     project = tier_project()
-    return line(transcript_scan.DOTNET, gate.TEST_WORD, project, gate.CATEGORY_FILTER + word()), project
+    return line(command_history.DOTNET, gate.TEST_WORD, project, gate.CATEGORY_FILTER + word()), project
 
 
 def test_must_count_a_tier_run_without_its_trait_as_left_out() -> None:
@@ -388,7 +391,7 @@ def test_must_count_a_tier_run_without_its_trait_as_left_out() -> None:
     (step, project), repo = tier_step(), generated.repo_name()
     name = workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)))
     expected = [gate.MISSING_STEP.format(repo=repo, command=step, workflow=name)]
-    assert missing(bench, gate_script(bench, repo, line(transcript_scan.DOTNET, gate.TEST_WORD, project))) == expected
+    assert missing(bench, gate_script(bench, repo, line(command_history.DOTNET, gate.TEST_WORD, project))) == expected
 
 
 def test_control_a_tier_named_anywhere_in_the_code_with_its_trait_is_run() -> None:
@@ -403,9 +406,9 @@ def test_control_a_tier_named_anywhere_in_the_code_with_its_trait_is_run() -> No
 def test_must_count_an_npm_script_of_the_test_family_as_no_npm_test(npm_test_word: str) -> None:
     bench = Bench()
     repo = generated.repo_name()
-    step = line(transcript_scan.NPM, npm_test_word)
+    step = line(command_history.NPM, npm_test_word)
     name = workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)))
-    family = line(transcript_scan.NPM, transcript_scan.RUN_WORD, gate.TEST_WORD + gate.YAML_KEY_END + word())
+    family = line(command_history.NPM, command_history.RUN_WORD, gate.TEST_WORD + gate.YAML_KEY_END + word())
     expected = [gate.MISSING_STEP.format(repo=repo, command=step, workflow=name)]
     assert missing(bench, gate_script(bench, repo, family)) == expected
 
@@ -414,19 +417,19 @@ def test_must_count_an_npm_script_of_the_test_family_as_no_npm_test(npm_test_wor
 def test_control_npm_test_in_the_code_runs_the_npm_test_step(npm_test_word: str) -> None:
     bench = Bench()
     repo = generated.repo_name()
-    step = line(transcript_scan.NPM, npm_test_word)
+    step = line(command_history.NPM, npm_test_word)
     workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)))
-    assert missing(bench, gate_script(bench, repo, line(transcript_scan.NPM, gate.TEST_WORD))) == []
+    assert missing(bench, gate_script(bench, repo, line(command_history.NPM, gate.TEST_WORD))) == []
 
 
 def test_must_require_a_workflows_inspection_step() -> None:
     bench = Bench()
     repo = generated.repo_name()
-    step = line(transcript_scan.DOTNET, transcript_scan.JB, gate.INSPECTCODE, word())
+    step = line(command_history.DOTNET, command_history.JB, gate.INSPECTCODE, word())
     name = workflow_file(bench, repo, workflow(gate.PULL_REQUEST, run_step(step)))
     expected = [gate.MISSING_STEP.format(repo=repo, command=step, workflow=name)]
     assert (
-        missing(bench, gate_script(bench, repo, line(transcript_scan.DOTNET, transcript_scan.BUILD_WORD))) == expected
+        missing(bench, gate_script(bench, repo, line(command_history.DOTNET, command_history.BUILD_WORD))) == expected
     )
 
 
@@ -436,7 +439,7 @@ def python_gate(bench: Bench, repo: str, *lines: str) -> str:
 
 def narrowed_to(value: str, filter_kind: str = picks.first(gate.FILTER_KINDS)) -> str:
     return line(
-        transcript_scan.DOTNET,
+        command_history.DOTNET,
         gate.TEST_WORD,
         gate.LONG_LEAD,
         gate.FILTER_OPTION + filter_kind,
@@ -449,7 +452,7 @@ def delta() -> str:
 
 
 def script_refusal(bench: Bench, command: str) -> gate.Decision | None:
-    return gate.gate_script_refusal(command, bench.workspace, None, gate.GateShape(command, bench.cadence))
+    return gate.gate_script_refusal(command, bench.workspace, handle.EMPTY, gate.GateShape(command, bench.cadence))
 
 
 def checked_in_gate(bench: Bench, repo: str) -> str:

@@ -6,7 +6,7 @@ from typing import NamedTuple
 
 import pytest
 
-from harness.shared import text_lines, verdict_ledger, workspace_names
+from harness.shared import plain_words, text_lines, verdict_ledger, workspace_names
 from harness.skills.repos_audit import findings_ledger
 from harness.testing import generated
 from tests import picks
@@ -14,7 +14,6 @@ from tests.fakes import FakeFiles
 from tests.words import drive, word
 
 TAB = "\t"
-SPACE = " "
 SLASH = "/"
 COLON = ":"
 DOT = "."
@@ -64,7 +63,7 @@ def test_must_refuse_free_text_as_confirmed_evidence() -> None:
 
 def test_must_refuse_a_dollar_amount_as_a_command() -> None:
     case = Case()
-    given = word() + SPACE + findings_ledger.COMMAND_MARK + str(generated.number())
+    given = word() + plain_words.SPACE + findings_ledger.COMMAND_MARK + str(generated.number())
     with pytest.raises(verdict_ledger.Refused):
         case.add(findings_ledger.FIXED, given)
 

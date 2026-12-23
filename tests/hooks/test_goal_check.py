@@ -1,33 +1,36 @@
+import dataclasses
 import json
 import os
-from collections.abc import Callable
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 
-from harness.hooks import coordination, goal_check, goal_clear, goal_pin, session_start
+from harness.hooks import coordination, goal_check, goal_clear, stop_tokens
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import claude_temp, messages, safe_names, text_lines, workspace_names
+from harness.shared import claude_temp, messages, safe_names, session_home, text_lines, workspace_names
 from harness.shared.safe_names import safe_name
 from harness.testing import generated
-from harness.transcripts import folding, store
-from tests import picks, transcript_records
-from tests.fakes import FakeFiles, fake_adapters
+from harness.transcripts import handle, session
+from tests import picks
+from tests.fakes import FakeFiles, FakeStores, RefusingStores, fake_adapters, generated_environ
+from tests.transcripts import transcript_fixtures
 
 type Record = dict[str, Any]
-type State = dict[str, Any]
+
+PIN_MARK = stop_tokens.GOAL_TOKEN + stop_tokens.TOKEN_COLON
 
 
 class Bench:
-    def __init__(self, files: FakeFiles | None = None) -> None:
+    def __init__(self, files: FakeFiles | None = None, stores: FakeStores | None = None) -> None:
         self.files = files or FakeFiles()
         self.workspace = self.place()
         self.profile: str | None = self.place()
         self.skill_folder = self.place()
         self.gate_file = os.path.join(self.place(), generated.lowercase_token())
         self.account_root = self.place()
-        self.transcript = os.path.join(self.place(), generated.file_name(protocol.TRANSCRIPT_SUFFIX))
+        self.transcript = transcript_fixtures.placed(self.place())
         self.session: str | None = generated.session_id()
         self.board: tuple[str | None, str | None] = (generated.host(), generated.lowercase_token())
         self.registered = True
@@ -35,12 +38,13 @@ class Bench:
         self.under_rule = True
         self.goal: str | None = generated.text()
         self.page: str | None = generated.host()
-        self.first: Record | None = None
         self.unregistered = generated.text()
         self.unconsented = generated.text()
         self.asked: list[tuple[Any, ...]] = []
-        self.kinds: list[str] = []
-        self.adapters = fake_adapters(self.files)
+        self.handed: list[Sequence[session.GoalEvent] | None] = []
+        self.events_read: list[list[session.GoalEvent] | session.Unavailable] = []
+        environ = generated_environ(self.files) | {session_home.WORKSPACE_VARIABLE: self.workspace}
+        self.handled = goal_check.process_goals(fake_adapters(self.files, environ=environ, stores=stores))
         self.write([status(generated.text())])
 
     def place(self) -> str:
@@ -51,8 +55,8 @@ class Bench:
         return claude_temp.stop_gate_state_under(self.account_root)
 
     def goals(self) -> goal_check.Goals:
-        return goal_check.Goals(
-            files=self.files,
+        return dataclasses.replace(
+            self.handled,
             profile=self.profile,
             workspace=self.workspace,
             skill_folder=self.skill_folder,
@@ -67,20 +71,19 @@ class Bench:
             ),
             rule_in_force=self.under_rule,
             goal_in_force=self.in_force,
-            fold_lines=self.fold_lines,
-            first_stamped=self.first_stamped,
+            goal_events=self.goal_events,
             recorded_page=self.recorded_page,
         )
 
     def config(self) -> tuple[str | None, str | None]:
         return self.board
 
-    def is_registered(self, path: str | None, session: str | None, root: str) -> bool:
-        self.asked.append((self.is_registered, path, session, root))
+    def is_registered(self, transcript: handle.Session, session: str | None, root: str) -> bool:
+        self.asked.append((self.is_registered, transcript, session, root))
         return self.registered
 
-    def is_consented(self, path: str | None, session: str | None, root: str) -> bool:
-        self.asked.append((self.is_consented, path, session, root))
+    def is_consented(self, transcript: handle.Session, session: str | None, root: str) -> bool:
+        self.asked.append((self.is_consented, transcript, session, root))
         return self.consented
 
     def unregistered_reason(self, session: str | None) -> messages.Text:
@@ -89,31 +92,29 @@ class Bench:
     def unconsented_reason(self, session: str | None) -> messages.Text:
         return messages.Text(self.unconsented)
 
-    def in_force(self, path: str | None, root: str, session: str) -> str | None:
-        self.asked.append((self.in_force, path, root, session))
+    def in_force(
+        self, transcript: handle.Session, root: str, session: str, events: Sequence[session.GoalEvent] | None
+    ) -> str | None:
+        self.asked.append((self.in_force, transcript, root, session))
+        self.handed.append(events)
         return self.goal
 
-    def fold_lines(
-        self,
-        path: str,
-        kind: str,
-        query: store.Query,
-        initial: Callable[[], State],
-        step: Callable[[State, bytes, int], State],
-    ) -> State:
-        self.kinds.append(kind)
-        folded = folding.fold_lines(path, kind, query, initial, step, transcripts=self.adapters)
-        return initial() if folded is None else folded
+    def goal_events(self, transcript: handle.Session) -> list[session.GoalEvent] | session.Unavailable:
+        found = self.handled.goal_events(transcript)
+        self.events_read.append(found)
+        return found
 
-    def first_stamped(self, path: str) -> Record | None:
-        self.asked.append((self.first_stamped, path))
-        return self.first
+    def opening(self) -> str | session.Unavailable | None:
+        return self.opening_of(self.transcript)
+
+    def opening_of(self, transcript: handle.Session) -> str | session.Unavailable | None:
+        return goal_check.opening_goal(goal_check.transcript_goal_events(transcript, self.goals()))
 
     def recorded_page(self, session: str | None) -> str | None:
         return self.page
 
     def write(self, records: list[Record]) -> None:
-        self.files.write_text(self.transcript, "".join(line(record) for record in records))
+        transcript_fixtures.write_text(self.files, self.transcript, "".join(line(record) for record in records))
 
     def rule_at(self, moment: datetime) -> None:
         self.files.write_text(self.gate_file, generated.text())
@@ -129,8 +130,13 @@ class Bench:
     def registration(self, tool: object, tool_input: object) -> bool:
         return goal_check.is_registration_call(tool, tool_input, self.session, self.goals())
 
-    def start(self) -> Any:
+    def start(self) -> session.SessionStart | None:
         return goal_check.session_start(self.transcript, self.goals())
+
+    def held_start(self) -> session.SessionStart:
+        start = self.start()
+        assert start is not None
+        return start
 
 
 def line(record: object) -> str:
@@ -151,7 +157,7 @@ def operator(text: str) -> Record:
 
 
 def pin(goal: str) -> str:
-    return goal_pin.PIN_MARK + generated.blank() + goal
+    return PIN_MARK + generated.blank() + goal
 
 
 def assistant() -> Record:
@@ -177,11 +183,6 @@ def context(text: object, at: object = None) -> Record:
         protocol.CONTENT: text,
     }
     return {protocol.TYPE: protocol.ATTACHMENT, protocol.TIMESTAMP: at, protocol.ATTACHMENT: attachment}
-
-
-def test_must_read_a_line_holding_a_session_start() -> None:
-    record = context(generated.text())
-    assert goal_check.scanned_record(transcript_records.compact_line(record), generated.text()) == record
 
 
 def preview(saved: str) -> str:
@@ -228,7 +229,7 @@ def get_date(*options: str) -> Record:
 
 @pytest.mark.parametrize("exempt_tool", goal_check.EXEMPT_TOOLS)
 def test_must_defer_an_exempt_tool_before_any_read(exempt_tool: str) -> None:
-    assert goal_check.evaluate(exempt_tool, None, None, goals=Bench().goals()) == (
+    assert goal_check.evaluate(exempt_tool, handle.EMPTY, None, goals=Bench().goals()) == (
         goal_check.DEFER,
         None,
     )
@@ -252,18 +253,21 @@ def test_must_deny_a_session_that_did_not_open_with_a_goal() -> None:
     assert bench.judge(generated.uppercase_token()) == (goal_check.DENY, messages.text(goal_check.OPENING_REASON))
 
 
-def test_must_read_the_opening_goal_through_the_transcript_store() -> None:
-    bench = Bench()
-    bench.judge(generated.uppercase_token())
-    assert goal_check.OPENING_KIND in bench.kinds
+def test_must_name_an_unreadable_store_and_not_a_missing_goal_when_no_goal_is_latched() -> None:
+    bench = Bench(stores=RefusingStores())
+    bench.goal = None
+    assert bench.judge(generated.uppercase_token()) == (goal_check.DENY, messages.text(goal_check.UNREADABLE_REASON))
+
+
+def test_control_an_unreadable_store_defers_to_the_goal_in_force() -> None:
+    assert Bench(stores=RefusingStores()).judge(generated.uppercase_token()) == (goal_check.DEFER, None)
 
 
 def test_control_a_session_opened_before_the_rule_owes_no_opening_goal() -> None:
     bench = Bench()
     opened = moment()
     bench.rule_at(later(opened))
-    bench.first = stamped(opened)
-    bench.write([operator(generated.text()), operator(generated.text())])
+    bench.write([stamped(opened), operator(generated.text()), operator(generated.text())])
     assert bench.judge(generated.uppercase_token()) == (goal_check.DEFER, None)
 
 
@@ -277,6 +281,18 @@ def test_must_ask_the_goal_pin_with_the_stop_gate_state_and_the_session() -> Non
     bench = Bench()
     bench.judge(generated.uppercase_token())
     assert (bench.in_force, bench.transcript, bench.state_root, bench.session) in bench.asked
+
+
+def test_must_hand_the_goal_pin_the_one_read_of_the_goal_events() -> None:
+    bench = Bench()
+    bench.judge(generated.uppercase_token())
+    assert bench.handed == bench.events_read
+
+
+def test_must_hand_the_goal_pin_no_events_while_the_store_is_unreadable() -> None:
+    bench = Bench(stores=RefusingStores())
+    bench.judge(generated.uppercase_token())
+    assert (bench.handed, bench.events_read) == ([None], [session.Unavailable.STORE])
 
 
 def test_must_ask_the_goal_pin_for_an_unknown_session_when_none_is_named() -> None:
@@ -546,55 +562,55 @@ def test_must_open_on_a_goal_line_in_the_first_message() -> None:
     bench = Bench()
     goal = generated.text()
     bench.write([operator(pin(goal))])
-    assert goal_check.opening_goal(bench.transcript, bench.goals()) == goal
+    assert bench.opening() == goal
 
 
 def test_must_open_on_a_goal_line_in_the_second_message() -> None:
     bench = Bench()
     goal = generated.text()
     bench.write([operator(generated.text()), operator(pin(goal))])
-    assert goal_check.opening_goal(bench.transcript, bench.goals()) == goal
+    assert bench.opening() == goal
 
 
 def test_control_a_goal_line_in_the_third_message_opens_nothing() -> None:
     bench = Bench()
     bench.write([operator(generated.text()), operator(generated.text()), operator(pin(generated.text()))])
-    assert goal_check.opening_goal(bench.transcript, bench.goals()) is None
+    assert bench.opening() is None
+
+
+def test_must_count_two_messages_with_the_same_text_as_two() -> None:
+    bench = Bench()
+    said = generated.text()
+    bench.write([operator(said), operator(said), operator(pin(generated.text()))])
+    assert bench.opening() is None
 
 
 def test_must_open_on_a_goal_command() -> None:
     bench = Bench()
     goal = generated.text()
     bench.write([operator(generated.text()), status(goal)])
-    assert goal_check.opening_goal(bench.transcript, bench.goals()) == goal
+    assert bench.opening() == goal
 
 
 def test_control_records_that_are_not_the_operators_count_no_message() -> None:
     bench = Bench()
     goal = generated.text()
     bench.write([assistant(), assistant(), operator(generated.text()), operator(pin(goal))])
-    assert goal_check.opening_goal(bench.transcript, bench.goals()) == goal
+    assert bench.opening() == goal
 
 
 def test_control_a_line_that_is_no_record_counts_no_message() -> None:
     bench = Bench()
     goal = generated.text()
-    bench.files.write_text(
-        bench.transcript, generated.text() + text_lines.LINE_END + line([generated.text()]) + line(operator(pin(goal)))
-    )
-    assert goal_check.opening_goal(bench.transcript, bench.goals()) == goal
+    text = generated.text() + text_lines.LINE_END + line([generated.text()]) + line(operator(pin(goal)))
+    transcript_fixtures.write_text(bench.files, bench.transcript, text)
+    assert bench.opening() == goal
 
 
-def test_control_a_missing_transcript_opens_nothing_and_folds_nothing() -> None:
+def test_control_a_missing_transcript_opens_nothing() -> None:
     bench = Bench()
-    missing = os.path.join(bench.place(), generated.lowercase_token())
-    assert (goal_check.opening_goal(missing, bench.goals()), bench.kinds) == (None, [])
-
-
-def test_must_keep_a_decided_state_whatever_line_follows() -> None:
-    state = {goal_check.SEEN: generated.number(), goal_check.DECIDED: True, goal_check.LINE: None}
-    raw = line(operator(pin(generated.text()))).encode()
-    assert goal_check.opening_goal_step(state, raw, generated.number()) is state
+    missing = transcript_fixtures.placed(bench.place())
+    assert bench.opening_of(missing) is None
 
 
 def test_must_take_the_rule_time_from_the_gate_files_time() -> None:
@@ -610,27 +626,29 @@ def test_control_a_missing_gate_file_has_no_rule_time() -> None:
 
 def test_must_hold_a_stamp_at_the_rule_time_to_the_rule() -> None:
     at = moment()
-    assert goal_check.stamped_since(at.isoformat(), at)
+    assert goal_check.stamped_since(at, at)
 
 
 def test_control_a_stamp_before_the_rule_time_is_not_held() -> None:
     at = moment()
-    assert not goal_check.stamped_since(at.isoformat(), later(at))
+    assert not goal_check.stamped_since(at, later(at))
 
 
-def test_must_hold_a_stamp_that_is_no_text_to_the_rule() -> None:
-    assert goal_check.stamped_since(None, moment())
-
-
-def test_must_hold_an_unreadable_stamp_to_the_rule() -> None:
-    assert goal_check.stamped_since(generated.text(), moment())
+def test_must_hold_a_start_with_an_unreadable_time_to_the_rule() -> None:
+    bench = Bench()
+    bench.rule_at(moment())
+    bench.write([context([generated.text()], generated.text())])
+    start = bench.start()
+    assert start is not None
+    assert start.at is None
+    assert goal_check.started_under_the_rule(start, bench.goals())
 
 
 def test_must_hold_a_session_opened_after_the_rule_to_it() -> None:
     bench = Bench()
     at = moment()
     bench.rule_at(at)
-    bench.first = stamped(later(at))
+    bench.write([stamped(later(at))])
     assert goal_check.opened_under_the_rule(bench.transcript, bench.goals())
 
 
@@ -638,15 +656,16 @@ def test_control_a_session_opened_before_the_rule_is_not_held() -> None:
     bench = Bench()
     at = moment()
     bench.rule_at(later(at))
-    bench.first = stamped(at)
+    bench.write([stamped(at)])
     assert not goal_check.opened_under_the_rule(bench.transcript, bench.goals())
 
 
-def test_must_read_the_first_stamped_record_of_the_transcript() -> None:
+def test_must_judge_the_rule_by_the_first_stamped_record_of_the_transcript() -> None:
     bench = Bench()
-    bench.rule_at(moment())
-    goal_check.opened_under_the_rule(bench.transcript, bench.goals())
-    assert (bench.first_stamped, bench.transcript) in bench.asked
+    at = moment()
+    bench.rule_at(later(at))
+    bench.write([status(generated.text()), stamped(at), stamped(later(later(at)))])
+    assert not goal_check.opened_under_the_rule(bench.transcript, bench.goals())
 
 
 def test_must_hold_a_transcript_with_no_stamped_record_to_the_rule() -> None:
@@ -659,13 +678,14 @@ def test_must_hold_a_missing_transcript_to_the_rule() -> None:
     bench = Bench()
     at = moment()
     bench.rule_at(later(at))
-    bench.first = stamped(at)
-    assert goal_check.opened_under_the_rule(os.path.join(bench.place(), generated.lowercase_token()), bench.goals())
+    bench.write([stamped(at)])
+    transcript = transcript_fixtures.placed(bench.place())
+    assert goal_check.opened_under_the_rule(transcript, bench.goals())
 
 
 def test_must_hold_every_session_to_the_rule_with_no_rule_time() -> None:
     bench = Bench()
-    bench.first = stamped(moment())
+    bench.write([stamped(moment())])
     assert goal_check.opened_under_the_rule(bench.transcript, bench.goals())
 
 
@@ -675,55 +695,49 @@ def test_control_a_transcript_with_no_start_holds_none() -> None:
 
 def test_control_a_missing_transcript_holds_no_start() -> None:
     bench = Bench()
-    missing = os.path.join(bench.place(), generated.lowercase_token())
+    missing = transcript_fixtures.placed(bench.place())
     assert goal_check.session_start(missing, bench.goals()) is None
 
 
 def test_must_read_a_start_shown_whole() -> None:
     bench = Bench()
     text = generated.text()
-    at = moment().isoformat()
-    bench.write([context([text], at)])
-    expected = {
-        session_start.START_AT: at,
-        session_start.START_SAVED: None,
-        session_start.START_READ: False,
-        session_start.START_TEXT: text,
-    }
-    assert bench.start() == expected
+    at = moment()
+    bench.write([context([text], at.isoformat())])
+    assert bench.start() == session.SessionStart(at, None, False, text)
 
 
 def test_must_read_the_newest_start_in_the_transcript() -> None:
     bench = Bench()
     first, second = generated.text(), generated.text()
     bench.write([context(first), context(second)])
-    assert bench.start()[session_start.START_TEXT] == second
+    assert bench.held_start().text == second
 
 
 def test_must_read_a_start_whose_content_is_text() -> None:
     bench = Bench()
     text = generated.text()
     bench.write([context(text)])
-    assert bench.start()[session_start.START_TEXT] == text
+    assert bench.held_start().text == text
 
 
 def test_must_join_a_starts_text_parts_by_line() -> None:
     bench = Bench()
     first, second = generated.text(), generated.text()
     bench.write([context([first, generated.number(), second])])
-    assert bench.start()[session_start.START_TEXT] == first + text_lines.LINE_END + second
+    assert bench.held_start().text == first + text_lines.LINE_END + second
 
 
 def test_must_name_the_file_a_start_was_saved_to() -> None:
     bench = Bench()
     saved = unread(bench)
-    assert bench.start()[session_start.START_SAVED] == saved
+    assert bench.held_start().saved == saved
 
 
 def test_control_a_saved_to_line_inside_a_shown_start_names_no_file() -> None:
     bench = Bench()
     bench.write([context([generated.text() + text_lines.LINE_END + preview(bench.place())])])
-    assert bench.start()[session_start.START_SAVED] is None
+    assert bench.held_start().saved is None
 
 
 def test_control_a_context_of_another_event_is_no_start() -> None:
@@ -738,13 +752,13 @@ def test_must_read_the_newest_start() -> None:
     bench = Bench()
     newest = generated.text()
     bench.write([context([generated.text()]), context([newest])])
-    assert bench.start()[session_start.START_TEXT] == newest
+    assert bench.held_start().text == newest
 
 
 def test_must_mark_a_saved_start_read_once_its_read_comes_back() -> None:
     bench = Bench()
     read_back(bench)
-    assert bench.start()[session_start.START_READ]
+    assert bench.held_start().read
 
 
 def test_control_a_read_that_came_back_with_an_error_reads_nothing() -> None:
@@ -752,7 +766,7 @@ def test_control_a_read_that_came_back_with_an_error_reads_nothing() -> None:
     saved = os.path.join(bench.place(), generated.lowercase_token())
     use_id = generated.lowercase_token()
     bench.write([saved_start(saved), read_call(use_id, saved), result(use_id, True)])
-    assert not bench.start()[session_start.START_READ]
+    assert not bench.held_start().read
 
 
 def test_control_a_read_of_another_file_reads_nothing() -> None:
@@ -760,7 +774,7 @@ def test_control_a_read_of_another_file_reads_nothing() -> None:
     saved = os.path.join(bench.place(), generated.lowercase_token())
     use_id = generated.lowercase_token()
     bench.write([saved_start(saved), read_call(use_id, bench.place()), result(use_id, False)])
-    assert not bench.start()[session_start.START_READ]
+    assert not bench.held_start().read
 
 
 def test_must_hold_a_new_start_unread_after_an_earlier_one_was_read() -> None:
@@ -768,7 +782,7 @@ def test_must_hold_a_new_start_unread_after_an_earlier_one_was_read() -> None:
     saved = os.path.join(bench.place(), generated.lowercase_token())
     use_id = generated.lowercase_token()
     bench.write([saved_start(saved), read_call(use_id, saved), result(use_id, False), saved_start(saved)])
-    assert not bench.start()[session_start.START_READ]
+    assert not bench.held_start().read
 
 
 def test_must_read_a_start_appended_after_an_earlier_read() -> None:
@@ -777,38 +791,43 @@ def test_must_read_a_start_appended_after_an_earlier_read() -> None:
     bench.write([context([first])])
     bench.start()
     bench.write([context([first]), context([newest])])
-    assert bench.start()[session_start.START_TEXT] == newest
+    assert bench.held_start().text == newest
 
 
 def test_control_a_start_still_being_written_is_not_read() -> None:
     bench = Bench()
     text = generated.text()
-    bench.files.write_text(bench.transcript, line(context([text])) + line(context([generated.text()])).rstrip())
-    assert bench.start()[session_start.START_TEXT] == text
+    lines = line(context([text])) + line(context([generated.text()])).rstrip()
+    transcript_fixtures.write_text(bench.files, bench.transcript, lines)
+    assert bench.held_start().text == text
 
 
 def test_must_hold_a_start_after_the_rule_to_it() -> None:
     bench = Bench()
     at = moment()
     bench.rule_at(at)
-    assert goal_check.started_under_the_rule({session_start.START_AT: later(at).isoformat()}, bench.goals())
+    assert goal_check.started_under_the_rule(
+        session.SessionStart(later(at), None, False, generated.text()), bench.goals()
+    )
 
 
 def test_control_a_start_before_the_rule_is_not_held() -> None:
     bench = Bench()
     at = moment()
     bench.rule_at(later(at))
-    assert not goal_check.started_under_the_rule({session_start.START_AT: at.isoformat()}, bench.goals())
+    assert not goal_check.started_under_the_rule(session.SessionStart(at, None, False, generated.text()), bench.goals())
 
 
 def test_must_hold_a_start_with_no_time_to_the_rule() -> None:
     bench = Bench()
     bench.rule_at(moment())
-    assert goal_check.started_under_the_rule({}, bench.goals())
+    assert goal_check.started_under_the_rule(session.SessionStart(None, None, False, generated.text()), bench.goals())
 
 
 def test_must_hold_every_start_to_the_rule_with_no_rule_time() -> None:
-    assert goal_check.started_under_the_rule({session_start.START_AT: moment().isoformat()}, Bench().goals())
+    assert goal_check.started_under_the_rule(
+        session.SessionStart(moment(), None, False, generated.text()), Bench().goals()
+    )
 
 
 @pytest.mark.parametrize("page_setup_tool", goal_check.PAGE_SETUP_TOOLS)
@@ -888,12 +907,6 @@ def test_control_a_start_before_the_rule_owes_no_page() -> None:
     bench.rule_at(later(at))
     bench.write([status(generated.text()), context([generated.text()], at.isoformat())])
     assert bench.judge(generated.uppercase_token(), {}) == (goal_check.DEFER, None)
-
-
-def test_must_keep_the_start_scan_under_the_stop_gate_state() -> None:
-    bench = Bench()
-    bench.judge(generated.uppercase_token(), {})
-    assert bench.files.is_file(bench.cache())
 
 
 def test_must_judge_the_start_of_a_session_with_no_id() -> None:

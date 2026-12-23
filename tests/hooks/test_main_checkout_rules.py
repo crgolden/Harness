@@ -41,7 +41,7 @@ class Desk:
         self.quarantine = claude_temp.quarantine_under(account)
         self.state = claude_temp.stop_gate_state_under(account)
         self.records = claude_temp.gate_records_under_root(claude_temp.gate_slot_root_in(self.environ, self.files))
-        self.store = claude_temp.transcript_store_under(account)
+        self.store = claude_temp.index_stores_under(account)
         self.checkout = os.path.join(self.base, generated.repo_name())
         self.files.make_dirs(self.checkout)
 
@@ -170,7 +170,7 @@ def test_control_a_write_beside_a_gates_root_is_no_gate_change(desk: Desk) -> No
 
 
 def profile_settings(desk: Desk) -> str:
-    return os.path.join(desk.environ[env_names.USERPROFILE], gate.CONFIG_FOLDER, workspace_names.SETTINGS_JSON)
+    return os.path.join(desk.environ[env_names.USERPROFILE], claude_temp.CLAUDE_FOLDER, workspace_names.SETTINGS_JSON)
 
 
 def test_must_name_the_settings_under_the_environment_s_profile(desk: Desk) -> None:

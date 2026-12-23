@@ -1,10 +1,11 @@
 import dataclasses
-import os
 from typing import Any
 
 from harness.hooks import stop_check as gate
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks
+from tests.transcripts import transcript_fixtures
 from tests.words import word
 
 
@@ -12,48 +13,53 @@ from tests.words import word
 class Cadence:
     problem: tuple[str, str] | None = None
     calls: list[dict[str, Any]] = dataclasses.field(default_factory=list)
-    suffix: str = dataclasses.field(default_factory=word)
+    declaration: str = dataclasses.field(default_factory=word)
 
-    def work_product_path(self, transcript_path: str) -> str:
-        return transcript_path + self.suffix
+    def work_product_path(self, transcript: handle.Session) -> str:
+        return self.declaration
 
-    def work_product_problem(self, transcript_path: str, workspace: str, **options: Any) -> tuple[str, str] | None:
-        self.calls.append(dict(transcript=transcript_path, workspace=workspace, **options))
+    def work_product_problem(
+        self, transcript: handle.Session, workspace: str, **options: Any
+    ) -> tuple[str, str] | None:
+        self.calls.append(dict(transcript=transcript, workspace=workspace, **options))
         return self.problem
 
 
 @dataclasses.dataclass
 class Stamps:
-    values: dict[str, object] = dataclasses.field(default_factory=dict)
+    values: dict[object, object] = dataclasses.field(default_factory=dict)
     raises: bool = False
 
-    def __call__(self, path: str) -> object:
+    def __call__(self, key: object) -> object:
         if self.raises:
-            raise OSError(path)
-        return self.values.setdefault(path, generated.number())
+            raise OSError(word())
+        return self.values.setdefault(key, generated.number())
+
+    def declaration(self) -> gate.DeclarationStamps:
+        return gate.DeclarationStamps(transcript=self, file=self)
 
 
-def transcript() -> str:
-    return os.path.join(word(), word())
+def transcript() -> handle.Session:
+    return transcript_fixtures.placed(word())
 
 
 OPTION_SETS: tuple[dict[str, bool], ...] = (dict(), dict(allow_open=True), dict(allow_pending_approval=True))
 
 
-def judged_again(cadence: Cadence, path: str | None, stamps: Stamps, changed: bool = False) -> bool:
+def judged_again(cadence: Cadence, opened: handle.Session, stamps: Stamps, changed: bool = False) -> bool:
     workspace = word()
-    gate.declaration_problem(cadence, path, workspace, stamp=stamps)
-    if changed and path is not None:
-        stamps.values[path] = generated.number() + generated.number()
-    gate.declaration_problem(cadence, path, workspace, stamp=stamps)
+    gate.declaration_problem(cadence, opened, workspace, stamp=stamps.declaration())
+    if changed and opened:
+        stamps.values[opened] = generated.number() + generated.number()
+    gate.declaration_problem(cadence, opened, workspace, stamp=stamps.declaration())
     _, *again = cadence.calls
     return bool(again)
 
 
 def judged_with_each_option(cadence: Cadence) -> int:
-    path, workspace, stamps = transcript(), word(), Stamps()
+    opened, workspace, stamps = transcript(), word(), Stamps()
     for options in OPTION_SETS:
-        gate.declaration_problem(cadence, path, workspace, stamp=stamps, **options)
+        gate.declaration_problem(cadence, opened, workspace, stamp=stamps.declaration(), **options)
     return len(cadence.calls)
 
 
@@ -62,9 +68,9 @@ def asked_pending(cadence: Cadence) -> list[bool]:
 
 
 def test_must_judge_an_unchanged_declaration_once() -> None:
-    cadence, stamps, path, workspace = Cadence((word(), word())), Stamps(), transcript(), word()
-    first = gate.declaration_problem(cadence, path, workspace, stamp=stamps)
-    second = gate.declaration_problem(cadence, path, workspace, stamp=stamps)
+    cadence, stamps, opened, workspace = Cadence((word(), word())), Stamps(), transcript(), word()
+    first = gate.declaration_problem(cadence, opened, workspace, stamp=stamps.declaration())
+    second = gate.declaration_problem(cadence, opened, workspace, stamp=stamps.declaration())
     assert (first, second, cadence.calls) == (cadence.problem, cadence.problem, [picks.first(cadence.calls)])
 
 
@@ -81,11 +87,11 @@ def test_must_keep_each_option_apart_in_the_memo() -> None:
 
 
 def test_must_hand_the_judge_the_pending_approval_only_when_asked() -> None:
-    cadence, path, workspace = Cadence(), transcript(), word()
-    gate.declaration_problem(cadence, path, workspace, stamp=Stamps())
-    gate.declaration_problem(cadence, path, workspace, allow_pending_approval=True, stamp=Stamps())
+    cadence, opened, workspace = Cadence(), transcript(), word()
+    gate.declaration_problem(cadence, opened, workspace, stamp=Stamps().declaration())
+    gate.declaration_problem(cadence, opened, workspace, allow_pending_approval=True, stamp=Stamps().declaration())
     assert asked_pending(cadence) == [False, True]
 
 
 def test_must_judge_a_stop_with_no_transcript_every_time() -> None:
-    assert judged_again(Cadence(), None, Stamps())
+    assert judged_again(Cadence(), handle.EMPTY, Stamps())

@@ -13,7 +13,9 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import BinaryIO, NoReturn
 
-from harness.shared import claude_temp, env_names, text_lines
+from harness.hooks import transcript_read_lint
+from harness.ports import StoreError
+from harness.shared import allowed_paths, claude_temp, env_names, harness_root, sqlite_words, text_lines
 from harness.shared.adapter_set import Adapters
 from harness.testing import generated
 from tests.words import folder, word
@@ -66,6 +68,7 @@ class FakeFiles:
         return self.working
 
     def exists(self, path: str) -> bool:
+        self.noted(path)
         return os.path.normpath(path) in self.known()
 
     def entry_exists(self, path: str) -> bool:
@@ -84,12 +87,15 @@ class FakeFiles:
         return made
 
     def real_path(self, path: str) -> str:
+        self.noted(path)
         return os.path.normpath(path)
 
     def is_link(self, path: str) -> bool:
+        self.noted(path)
         return False
 
     def is_junction(self, path: str) -> bool:
+        self.noted(path)
         return os.path.normpath(path) in self.links
 
     def subfolders_and_files(self, path: str) -> list[tuple[str, bool]]:
@@ -97,6 +103,7 @@ class FakeFiles:
         return [(entry, self.is_dir(entry) and not self.is_junction(entry)) for entry in entries]
 
     def unlink_posix(self, path: str) -> None:
+        self.noted(path)
         entry = os.path.normpath(path)
         if entry in self.held:
             raise PermissionError(path)
@@ -107,7 +114,7 @@ class FakeFiles:
             for name in [name for name in self.texts if os.path.normpath(name) == entry]:
                 del self.texts[name]
         elif entry in self.known():
-            if any(name.startswith(entry + os.sep) for name in self.known()):
+            if any(allowed_paths.beneath(name, entry) for name in self.known()):
                 raise OSError(path)
             self.folders.discard(entry)
         else:
@@ -116,15 +123,17 @@ class FakeFiles:
     def remove_tree(self, path: str) -> None:
         top = os.path.normpath(path)
         for name in [name for name in self.texts if within(name, top)]:
+            self.noted(name)
             del self.texts[name]
         self.folders = {name for name in self.folders if not within(name, top)}
         self.links = {name: data for name, data in self.links.items() if not within(name, top)}
 
     def files_under(self, folder: str) -> list[str]:
         top = os.path.normpath(folder)
-        return sorted(name for name in self.file_paths() if name.startswith(top + os.sep))
+        return sorted(name for name in self.file_paths() if allowed_paths.beneath(name, top))
 
     def stored(self, path: str) -> str:
+        self.noted(path)
         if path in self.texts:
             return self.texts[path]
         wanted = os.path.normpath(path)
@@ -137,12 +146,14 @@ class FakeFiles:
         return self.stored(path).encode(text_lines.UTF8, text_lines.SURROGATE_ESCAPE)
 
     def keep_bytes(self, path: str, data: bytes) -> None:
+        self.noted(path)
         self.texts[path] = data.decode(text_lines.UTF8, text_lines.SURROGATE_ESCAPE)
 
     def read_text(self, path: str, errors: str = text_lines.STRICT) -> str:
         return self.stored(path).replace(CRLF, text_lines.LINE_END).replace(CR, text_lines.LINE_END)
 
     def write_text(self, path: str, text: str) -> None:
+        self.noted(path)
         self.texts[path] = text
 
     def write_temp_text(self, folder: str, suffix: str, text: str) -> str:
@@ -165,6 +176,7 @@ class FakeFiles:
         return self.read_text(path)
 
     def append_text(self, path: str, text: str, newline: str | None = None) -> None:
+        self.noted(path)
         self.texts[path] = self.texts[path] + text if path in self.texts else text
 
     def read_lines(self, path: str, errors: str = text_lines.STRICT) -> list[str]:
@@ -179,6 +191,8 @@ class FakeFiles:
         return path
 
     def replace(self, source: str, target: str) -> None:
+        self.noted(source)
+        self.noted(target)
         moved = self.texts[source]
         del self.texts[source]
         self.texts[target] = moved
@@ -189,9 +203,11 @@ class FakeFiles:
         self.replace(source, target)
 
     def copy_file(self, source: str, target: str) -> None:
+        self.noted(target)
         self.texts[target] = self.stored(source)
 
     def remove(self, path: str) -> None:
+        self.noted(path)
         entry = os.path.normpath(path)
         if path not in self.texts and entry not in self.created:
             raise FileNotFoundError(path)
@@ -200,9 +216,11 @@ class FakeFiles:
         self.stamps.pop(entry, None)
 
     def is_file(self, path: str) -> bool:
+        self.noted(path)
         return os.path.normpath(path) in self.file_paths()
 
     def is_dir(self, path: str) -> bool:
+        self.noted(path)
         path = os.path.normpath(path)
         return path in self.known() and path not in self.file_paths()
 
@@ -215,6 +233,7 @@ class FakeFiles:
         self.links[os.path.normpath(path)] = reparse
 
     def attributes(self, path: str) -> int | None:
+        self.noted(path)
         path = os.path.normpath(path)
         if path in self.links:
             return stat.FILE_ATTRIBUTE_DIRECTORY | stat.FILE_ATTRIBUTE_REPARSE_POINT
@@ -223,6 +242,7 @@ class FakeFiles:
         return stat.FILE_ATTRIBUTE_DIRECTORY if path in self.known() else None
 
     def reparse_data(self, path: str) -> bytes | None:
+        self.noted(path)
         return self.links.get(os.path.normpath(path))
 
     def stream_lines(self, path: str, errors: str = text_lines.STRICT) -> Iterator[str]:
@@ -232,6 +252,7 @@ class FakeFiles:
             yield last
 
     def modified(self, path: str) -> float:
+        self.noted(path)
         if not self.exists(path):
             raise FileNotFoundError(path)
         entry = os.path.normpath(path)
@@ -327,7 +348,7 @@ class FakeFiles:
 
     def list_dir(self, path: str) -> list[str]:
         folder = os.path.normpath(path)
-        inside = [name for name in self.known() if name.startswith(folder + os.sep)]
+        inside = [name for name in self.known() if allowed_paths.beneath(name, folder)]
         if folder not in self.folders and not inside:
             raise FileNotFoundError(path)
         return sorted({top_part(os.path.relpath(name, folder)) for name in inside})
@@ -355,7 +376,7 @@ class FakeFiles:
     def walk(self, root: str) -> Iterator[tuple[str, list[str], list[str]]]:
         root = os.path.normpath(root)
         names = self.file_names(root)
-        inside = [path for path in self.known() if path.startswith(root + os.sep)]
+        inside = [path for path in self.known() if allowed_paths.beneath(path, root)]
         children = sorted({top_part(os.path.relpath(path, root)) for path in inside} - names)
         yield root, children, sorted(names)
         for child in children:
@@ -367,6 +388,11 @@ class FakeFiles:
     def known(self) -> set[str]:
         found = self.file_paths() | self.folders
         return found | {parent for path in found for parent in parents(path)}
+
+    def noted(self, path: str) -> None:
+        entry = os.path.normpath(path)
+        if entry in self.file_paths() or entry not in self.known():
+            note_access(path)
 
     def file_names(self, folder: str) -> set[str]:
         return {os.path.basename(path) for path in self.file_paths() if os.path.dirname(path) == folder}
@@ -579,12 +605,6 @@ def narrowed[T](value: object, kind: type[T]) -> T:
     return value
 
 
-MEMORY_DATABASE = ":memory:"
-BEGIN_WRITE = "BEGIN IMMEDIATE"
-COMMIT_WRITE = "COMMIT"
-ROLLBACK_WRITE = "ROLLBACK"
-
-
 class FakeStores:
     def __init__(self) -> None:
         self.held: dict[str, bytes] = {}
@@ -592,8 +612,8 @@ class FakeStores:
         self.writes: list[str] = []
         self.reads: list[str] = []
         self.removed: list[str] = []
-        self.remove_refusals: list[OSError] = []
-        self.failures: dict[tuple[str, str], list[OSError]] = {}
+        self.remove_refusals: collections.deque[OSError] = collections.deque()
+        self.failures: dict[tuple[str, str], collections.deque[OSError]] = {}
         self.busy: set[str] = set()
         self.changes: dict[str, float] = {}
         self.changes_under_lock: dict[str, float] = {}
@@ -602,16 +622,16 @@ class FakeStores:
         self.lock_removals: list[str] = []
 
     def fail(self, store: str, statement_start: str, *errors: OSError) -> None:
-        self.failures[(store, statement_start)] = list(errors)
+        self.failures[(store, statement_start)] = collections.deque(errors)
 
     def raise_planted(self, store: str, statement: str) -> None:
         for (failing, start), errors in self.failures.items():
             if failing == store and statement.startswith(start) and errors:
-                raise errors.pop(0)
+                raise errors.popleft()
 
     @contextlib.contextmanager
     def connection(self, store: str, keep: bool) -> Iterator[sqlite3.Connection]:
-        with contextlib.closing(sqlite3.connect(MEMORY_DATABASE, isolation_level=None)) as connection:
+        with contextlib.closing(sqlite3.connect(sqlite_words.MEMORY_DATABASE, isolation_level=None)) as connection:
             if store in self.held:
                 connection.deserialize(self.held[store])
             yield connection
@@ -634,18 +654,18 @@ class FakeStores:
             self.raise_planted(store, statement)
         self.writes.append(store)
         with self.connection(store, keep=True) as connection:
-            connection.execute(BEGIN_WRITE)
+            connection.execute(sqlite_words.BEGIN_WRITE)
             try:
                 for statement, values in statements:
                     connection.execute(statement, values)
             except BaseException:
-                connection.execute(ROLLBACK_WRITE)
+                connection.execute(sqlite_words.ROLLBACK_WRITE)
                 raise
-            connection.execute(COMMIT_WRITE)
+            connection.execute(sqlite_words.COMMIT_WRITE)
 
     def remove(self, store: str) -> None:
         if self.remove_refusals:
-            raise self.remove_refusals.pop(0)
+            raise self.remove_refusals.popleft()
         self.removed.append(store)
         self.held.pop(store, None)
 
@@ -666,6 +686,11 @@ class FakeStores:
     def remove_lock(self, store: str) -> None:
         self.lock_removals.append(store)
         self.lock_files.discard(store)
+
+
+class RefusingStores(FakeStores):
+    def locked(self, store: str) -> NoReturn:
+        raise StoreError(generated.text(), corrupt=False)
 
 
 def fake_adapters(
@@ -701,8 +726,55 @@ def generated_environ(files: FakeFiles) -> dict[str, str]:
 
 
 def within(path: str, top: str) -> bool:
-    found = os.path.normpath(path)
-    return found == top or found.startswith(top + os.sep)
+    return allowed_paths.within(os.path.normpath(path), top)
+
+
+HARNESS_ROOT = os.path.normcase(harness_root.PACKAGE)
+HANDLER_ROOT = os.path.normcase(harness_root.TRANSCRIPTS)
+FAKES_FILE = os.path.normcase(os.path.abspath(__file__))
+TESTS_ROOT = os.path.dirname(FAKES_FILE)
+
+
+@dataclass(frozen=True)
+class FileRead:
+    path: str
+    reader: str
+
+
+FILE_READS: list[FileRead] = []
+
+
+def receiver(frame: types.FrameType) -> object:
+    parameters = frame.f_code.co_varnames[: frame.f_code.co_argcount]
+    first = next(iter(parameters), None)
+    return None if first is None else frame.f_locals.get(first)
+
+
+def note_access(path: str) -> None:
+    frame = inspect.currentframe()
+    while frame is not None:
+        reader = os.path.normcase(os.path.normpath(frame.f_code.co_filename))
+        if within(reader, HARNESS_ROOT):
+            FILE_READS.append(FileRead(os.path.normcase(os.path.normpath(path)), reader))
+            return
+        fake = reader == FAKES_FILE or isinstance(receiver(frame), FakeFiles)
+        if not fake and within(reader, TESTS_ROOT):
+            return
+        frame = frame.f_back
+
+
+def reads_outside_handler(reads: Sequence[FileRead]) -> list[FileRead]:
+    transcripts = {read.path for read in reads if within(read.reader, HANDLER_ROOT)}
+    return [read for read in reads if read.path in transcripts and not within(read.reader, HANDLER_ROOT)]
+
+
+@contextlib.contextmanager
+def reads_held_to_the_handler() -> Iterator[None]:
+    FILE_READS.clear()
+    yield
+    outside = reads_outside_handler(FILE_READS)
+    FILE_READS.clear()
+    assert not outside, transcript_read_lint.UNLISTED_READER.format(reader=outside)
 
 
 def top_part(relative: str) -> str:

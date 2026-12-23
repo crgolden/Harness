@@ -3,7 +3,7 @@ import os
 
 from harness.hooks import declaration_fields, landing_claims, parking_lot_fields, stop_tokens
 from harness.hooks import work_product_closure as closure
-from harness.shared import safe_names, text_lines
+from harness.shared import claude_temp, safe_names, text_lines
 from harness.testing import generated
 from tests import picks
 from tests.fakes import FakeFiles
@@ -142,7 +142,7 @@ def test_must_start_an_unreadable_ledger_empty() -> None:
 
 def test_must_name_the_standing_ledger_beside_the_work_products() -> None:
     root, stem = folder(), generated.session_id()
-    expected = os.path.join(root, closure.WORK_PRODUCTS, stem + closure.STANDING_SUFFIX)
+    expected = os.path.join(root, claude_temp.WORK_PRODUCTS, stem + claude_temp.STANDING_SUFFIX)
     assert closure.standing_ledger_path(root, stem) == expected
 
 

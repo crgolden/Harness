@@ -368,7 +368,7 @@ def test_must_flatten_tabs_and_newlines_in_a_table_detail() -> None:
         inventory.NO_LINE_NUMBER,
         detail,
     )
-    assert table_row(found)[findings_ledger.DETAIL_COLUMN] == common.SPACE.join([first, second, third])
+    assert table_row(found)[findings_ledger.DETAIL_COLUMN] == plain_words.SPACE.join([first, second, third])
 
 
 def test_must_order_definitive_rows_before_advisory_ones() -> None:

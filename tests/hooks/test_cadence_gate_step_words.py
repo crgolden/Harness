@@ -2,12 +2,12 @@ import json
 
 import pytest
 
+from harness.hooks import command_history
 from harness.hooks import gate_cadence_check as gate
-from harness.hooks import transcript_scan
-from harness.shared import python_args, text_lines
+from harness.shared import plain_words, python_args, text_lines
 from harness.testing import generated
 from tests import picks
-from tests.words import SPACE, folder, line, quoted, word
+from tests.words import folder, line, quoted, word
 
 OPTION_MARK = "-"
 LONG_OPTION_MARK = "--"
@@ -32,7 +32,7 @@ def option() -> str:
 
 
 def separated(command: str) -> str:
-    return line(word(), word()) + SEPARATOR + SPACE + command
+    return line(word(), word()) + SEPARATOR + plain_words.SPACE + command
 
 
 def call(function: str, *arguments: object) -> str:
@@ -40,7 +40,7 @@ def call(function: str, *arguments: object) -> str:
 
 
 def launched(*arguments: object) -> str:
-    return call(gate.SUBPROCESS + NAME_JOIN + transcript_scan.RUN_WORD, *arguments)
+    return call(gate.SUBPROCESS + NAME_JOIN + command_history.RUN_WORD, *arguments)
 
 
 def test_must_block_pytest_as_the_command() -> None:
@@ -65,7 +65,7 @@ def test_must_block_pytest_by_path_through_the_call_operator() -> None:
 
 
 def test_must_block_pytest_after_a_run_verb() -> None:
-    assert gate.is_gate_step(line(word(), transcript_scan.RUN_WORD, gate.PYTEST))
+    assert gate.is_gate_step(line(word(), command_history.RUN_WORD, gate.PYTEST))
 
 
 def test_must_block_pytest_through_start_process() -> None:
@@ -91,7 +91,7 @@ def test_must_block_a_launch_list_naming_pytest() -> None:
 
 def test_must_block_a_launch_list_held_in_a_variable() -> None:
     held = word()
-    run = gate.SUBPROCESS + NAME_JOIN + transcript_scan.RUN_WORD + CALL_OPEN + held + CALL_CLOSE
+    run = gate.SUBPROCESS + NAME_JOIN + command_history.RUN_WORD + CALL_OPEN + held + CALL_CLOSE
     assert gate.is_gate_step(line(held, ASSIGN, json.dumps([gate.PYTEST, word()])) + text_lines.LINE_END + run)
 
 
@@ -120,7 +120,7 @@ def test_control_a_file_named_after_pytest_is_no_gate_step() -> None:
 
 def build(*options: str) -> str:
     solution = quoted(folder(word(), generated.file_name(generated.extension())))
-    return line(transcript_scan.DOTNET, transcript_scan.BUILD_WORD, solution, *options)
+    return line(command_history.DOTNET, command_history.BUILD_WORD, solution, *options)
 
 
 def test_control_a_plain_build_is_no_gate_step() -> None:

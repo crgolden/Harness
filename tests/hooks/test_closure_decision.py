@@ -2,7 +2,6 @@ import os
 
 from harness.hooks import declaration_fields
 from harness.hooks import work_product_closure as closure
-from harness.shared import claude_code_protocol as protocol
 from harness.shared import exit_codes, safe_names, session_home
 from harness.testing import generated
 from tests.hooks.closure_bench import (
@@ -16,12 +15,13 @@ from tests.hooks.closure_bench import (
     status_output,
     status_routes,
 )
+from tests.transcripts import transcript_fixtures
 
 
 class World:
     def __init__(self, data: closure.Record) -> None:
         self.session, self.workspace = generated.session_id(), folder()
-        self.transcript = os.path.join(folder(), self.session + protocol.TRANSCRIPT_SUFFIX)
+        self.transcript = transcript_fixtures.placed(folder(), self.session)
         self.cadence = FakeCadence()
         self.bench = Bench(git=RoutedGit())
         self.bench.views[self.cadence.declaration] = data

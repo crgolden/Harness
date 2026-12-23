@@ -3,7 +3,7 @@ import os
 import re
 import sys
 import types
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from typing import Protocol
 
 from harness.hooks import (
@@ -18,7 +18,16 @@ from harness.hooks import (
     triage_check,
 )
 from harness.ports import ListedTextFiles, SourceFiles
-from harness.shared import adapter_set, harness_root, hook_errors, messages, plain_words, text_lines, workspace_names
+from harness.shared import (
+    adapter_set,
+    harness_root,
+    hook_errors,
+    hook_marks,
+    messages,
+    plain_words,
+    text_lines,
+    workspace_names,
+)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -53,16 +62,7 @@ PLANTED_STOP_GATE = "values = dict(fired=True)\nholder.seen = 1\n"
 
 HOOKS_PACKAGE = "harness.hooks"
 PACKAGE_INIT = "__init__.py"
-KIND_SUFFIX = "_KIND"
-KIND_NAME = "{module}.{name}"
-KIND_JOIN = ", "
-SHARED_KIND = "the kinds {names} share the value {kind!r}, so their folds read and write one cache: give each its own"
-NO_KINDS = "no kind constant was found in " + HOOKS_PACKAGE + ", so the shared-kind rule judged nothing"
-PLANTED_KIND_MODULE = "planted"
-PLANTED_KINDS = ("FIRST_KIND", "SECOND_KIND")
-PLANTED_KIND_VALUE = "planted kind"
-PLANTED_KIND_LINE = "{name} = {value!r}"
-SHARED_KIND_CONTROL = "control: the shared-kind rule no longer sees two planted kinds of one value"
+MODULE_PATH = "{module}.{name}"
 REFUSED_MESSAGE_COMMAND = (
     "a hook message tells the agent to run {command!r}, which the shell rule refuses even where its program is allowed"
 )
@@ -93,7 +93,7 @@ UNSCOPED_BUNDLE = (
 NO_IMPORTING_BUILDER = "no bundle builder imports a module of its own, so the bundle-scope rule judged nothing"
 PLANTED_MODULE = "planted.py"
 READ_BACK = (
-    stop_tokens.STOP_HOOK_MARK,
+    hook_marks.STOP_HOOK_MARK,
     stop_check.GATE_REASON_HEAD,
     gate_cadence_check.GATE_PROTOCOL_HEAD,
     parked_questions.TOLD_TO_END_ON_NEEDED,
@@ -265,36 +265,6 @@ def phase_assigned_names(tree: ast.AST) -> set[str | None]:
     return keywords | attributes | keys
 
 
-def own_kind_names(tree: ast.Module) -> list[str]:
-    targets = [
-        target
-        for node in tree.body
-        if isinstance(node, (ast.Assign, ast.AnnAssign))
-        for target in (node.targets if isinstance(node, ast.Assign) else [node.target])
-    ]
-    return [target.id for target in targets if isinstance(target, ast.Name) and target.id.endswith(KIND_SUFFIX)]
-
-
-def module_kinds(modules: Iterable[tuple[types.ModuleType, ast.Module]]) -> dict[str, str]:
-    return {
-        KIND_NAME.format(module=module.__name__, name=name): value
-        for module, tree in modules
-        for name in own_kind_names(tree)
-        if isinstance(value := getattr(module, name, None), str)
-    }
-
-
-def shared_kinds(kinds: dict[str, str]) -> list[str]:
-    by_kind: dict[str, list[str]] = {}
-    for name, kind in sorted(kinds.items()):
-        by_kind.setdefault(kind, []).append(name)
-    return [
-        SHARED_KIND.format(names=KIND_JOIN.join(names), kind=kind)
-        for kind, names in sorted(by_kind.items())
-        if len(names) > ONE_BINDING
-    ]
-
-
 def hook_files(files: ListedTextFiles) -> list[str]:
     return [
         name
@@ -304,14 +274,7 @@ def hook_files(files: ListedTextFiles) -> list[str]:
 
 
 def hook_module(name: str, imported: Callable[[str], types.ModuleType]) -> types.ModuleType:
-    return imported(KIND_NAME.format(module=HOOKS_PACKAGE, name=name.removesuffix(workspace_names.PYTHON_SUFFIX)))
-
-
-def kind_problems(files: ListedTextFiles, imported: Callable[[str], types.ModuleType]) -> list[str]:
-    kinds = module_kinds(
-        (hook_module(name, imported), parse(files, os.path.join(HERE, name))) for name in hook_files(files)
-    )
-    return shared_kinds(kinds) if kinds else [NO_KINDS]
+    return imported(MODULE_PATH.format(module=HOOKS_PACKAGE, name=name.removesuffix(workspace_names.PYTHON_SUFFIX)))
 
 
 def message_command_problems(files: ListedTextFiles, imported: Callable[[str], types.ModuleType]) -> list[str]:
@@ -662,7 +625,6 @@ def problems(files: LintedFiles, imported: Callable[[str], types.ModuleType]) ->
     found += [UNASSIGNED_ROW.format(name=name) for name, _ in stop_check.REFUSALS if name not in assigned]
     sources = hook_sources(files)
     found += transcript_read_lint.problems(files)
-    found += kind_problems(files, imported)
     found += message_command_problems(files, imported)
     found += exit_problems(files, harness_root.ROOT)
     found += swallow_problems(files, HERE)
@@ -707,8 +669,6 @@ def source_controls() -> list[str]:
         UNSCOPED_BUNDLE.format(at=planted_at, builder=PLANTED_BUILDER)
     ]:
         found.append(UNSCOPED_CONTROL)
-    if len(shared_kinds(module_kinds([planted_kind_module()]))) != ONE_BINDING:
-        found.append(SHARED_KIND_CONTROL)
     return found
 
 
@@ -722,16 +682,6 @@ def message_command_controls() -> list[str]:
     if not shell_command_rules.message_commands(allowed) or shell_command_rules.refused_message_commands(allowed):
         found.append(ALLOWED_COMMAND_CONTROL)
     return found
-
-
-def planted_kind_module() -> tuple[types.ModuleType, ast.Module]:
-    planted = types.ModuleType(PLANTED_KIND_MODULE)
-    for name in PLANTED_KINDS:
-        setattr(planted, name, PLANTED_KIND_VALUE)
-    source = text_lines.LINE_END.join(
-        PLANTED_KIND_LINE.format(name=name, value=PLANTED_KIND_VALUE) for name in PLANTED_KINDS
-    )
-    return planted, ast.parse(source)
 
 
 def message_controls() -> list[str]:

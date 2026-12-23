@@ -290,24 +290,24 @@ def test_must_owe_nothing_for_a_starting_card_over_no_record() -> None:
 
 def test_must_judge_a_launch_that_lands_after_the_memo_judged_none_running() -> None:
     bench, completed = Bench(), generated.lowercase_token()
-    transcript = bench.transcript()
-    bench.files.write_text(transcript, generated.text())
-    bench.watch = [transcript]
+    watched = bench.watched()
+    bench.files.write_text(watched, generated.text())
+    bench.watch = [watched]
     bench.record(gate_status.VERDICT_PASSED, completed)
     bench.card(
         gate_status.VERDICT_PASSED, completed, extra={parking_lot_commits.GATESTATE: gate_status.VERDICT_RUNNING}
     )
     bench.owed()
     bench.launch = [generated.lowercase_token()]
-    bench.files.write_text(transcript, generated.text())
+    bench.files.write_text(watched, generated.text())
     assert bench.owed() == []
 
 
 def test_control_the_memo_holds_its_answer_while_the_watched_transcript_is_unchanged() -> None:
     bench, completed = Bench(), generated.lowercase_token()
-    transcript = bench.transcript()
-    bench.files.write_text(transcript, generated.text())
-    bench.watch = [transcript]
+    watched = bench.watched()
+    bench.files.write_text(watched, generated.text())
+    bench.watch = [watched]
     bench.record(gate_status.VERDICT_PASSED, completed)
     bench.card(
         gate_status.VERDICT_PASSED, completed, extra={parking_lot_commits.GATESTATE: gate_status.VERDICT_RUNNING}

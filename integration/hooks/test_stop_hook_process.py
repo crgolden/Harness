@@ -7,19 +7,23 @@ from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import exit_codes, plain_words
 from harness.testing import generated
+from harness.transcripts import handle
 from integration.entry_runs import entry_environment, entry_run, legacy_encoding
+from tests.transcripts import transcript_fixtures
 
 NON_ASCII = plain_words.CURLY_OPEN + plain_words.CURLY_CLOSE
 
 
 def stop_payload(message: str) -> dict[str, Any]:
-    return {
-        protocol.HOOK_EVENT_NAME: protocol.STOP_EVENT,
-        protocol.TRANSCRIPT_PATH: None,
-        protocol.SESSION_ID: generated.session_id(),
-        protocol.STOP_HOOK_ACTIVE: False,
-        protocol.LAST_ASSISTANT_MESSAGE: message,
-    }
+    return transcript_fixtures.carrying(
+        handle.EMPTY,
+        {
+            protocol.HOOK_EVENT_NAME: protocol.STOP_EVENT,
+            protocol.SESSION_ID: generated.session_id(),
+            protocol.STOP_HOOK_ACTIVE: False,
+            protocol.LAST_ASSISTANT_MESSAGE: message,
+        },
+    )
 
 
 def judged(done: subprocess.CompletedProcess[bytes]) -> tuple[int, str, bool]:

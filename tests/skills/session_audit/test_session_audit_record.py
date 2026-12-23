@@ -4,7 +4,7 @@ import os
 from typing import Any
 
 from harness.hooks import declaration_fields, declared_verdicts, parking_lot_fields
-from harness.shared import claude_code_protocol, exit_codes, text_lines, utc_marks
+from harness.shared import claude_code_protocol, exit_codes, plain_words, text_lines, utc_marks
 from harness.skills.session_audit import session_audit as audit
 from harness.testing import generated
 from tests import picks
@@ -161,7 +161,7 @@ def test_must_record_the_hash_of_each_cited_line() -> None:
     line = picks.first(seen.numbered)
     cite = seen.cite(line)
     seen.record(seen.first, declared_verdicts.ADDRESSED, cite)
-    text = " ".join(seen.numbered[line].split())
+    text = plain_words.spaced(seen.numbered[line])
     assert seen.cache.verdicts()[seen.first][audit.CITES_FIELD] == {cite: hashlib.sha256(text.encode()).hexdigest()}
 
 

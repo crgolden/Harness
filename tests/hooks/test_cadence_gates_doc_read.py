@@ -3,6 +3,7 @@ import os
 from harness.hooks import gate_cadence_check as gate
 from harness.shared import env_names, session_home
 from harness.testing import generated
+from harness.transcripts import handle
 from tests.hooks.cadence_bench import Bench
 from tests.words import folder, word
 
@@ -93,12 +94,13 @@ def test_must_ask_for_a_full_read_of_the_doc_in_this_transcript() -> None:
 
 def test_control_no_transcript_on_disk_refuses_nothing() -> None:
     bench = Bench()
-    assert gate.gates_doc_unread(folder(word(), word()), [workspace_gates_doc(bench)], cadence=bench.cadence) is None
+    absent = handle.named(folder(word(), word()))
+    assert gate.gates_doc_unread(absent, [workspace_gates_doc(bench)], cadence=bench.cadence) is None
 
 
 def test_control_no_transcript_named_refuses_nothing() -> None:
     bench = Bench()
-    assert gate.gates_doc_unread(None, [workspace_gates_doc(bench)], cadence=bench.cadence) is None
+    assert gate.gates_doc_unread(handle.EMPTY, [workspace_gates_doc(bench)], cadence=bench.cadence) is None
 
 
 def test_control_no_doc_refuses_nothing() -> None:

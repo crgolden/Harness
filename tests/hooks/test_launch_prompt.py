@@ -1,22 +1,29 @@
 from harness import launch_prompt
 from harness.hooks import stop_tokens
-from harness.shared import text_lines
+from harness.shared import plain_words, text_lines
 from harness.testing import generated
 
-SPACE = " "
 BOLD = launch_prompt.BOLD + launch_prompt.BOLD
 
 
 def goal_line() -> str:
-    return generated.text() + text_lines.LINE_END + launch_prompt.GOAL_LINE + SPACE + generated.text()
+    return generated.text() + text_lines.LINE_END + launch_prompt.GOAL_LINE + plain_words.SPACE + generated.text()
 
 
 def bold_goal_line() -> str:
-    return generated.text() + text_lines.LINE_END + BOLD + launch_prompt.GOAL_LINE + BOLD + SPACE + generated.text()
+    return (
+        generated.text()
+        + text_lines.LINE_END
+        + BOLD
+        + launch_prompt.GOAL_LINE
+        + BOLD
+        + plain_words.SPACE
+        + generated.text()
+    )
 
 
 def test_must_hold_back_a_goal_command() -> None:
-    prompt = launch_prompt.GOAL_COMMAND + SPACE + generated.text()
+    prompt = launch_prompt.GOAL_COMMAND + plain_words.SPACE + generated.text()
     assert launch_prompt.holds_back(prompt, launch_prompt.fallback_pins(prompt)) is True
 
 
@@ -38,7 +45,7 @@ def test_must_find_a_bold_goal_line_without_stop_tokens() -> None:
 
 
 def test_control_a_goal_word_mid_line_pins_nothing_without_stop_tokens() -> None:
-    prompt = generated.text() + SPACE + launch_prompt.GOAL_LINE + SPACE + generated.text()
+    prompt = generated.text() + plain_words.SPACE + launch_prompt.GOAL_LINE + plain_words.SPACE + generated.text()
     assert launch_prompt.fallback_pins(prompt) is False
 
 

@@ -12,6 +12,7 @@ from harness import ports
 from harness.hooks import user_settings
 from harness.ports import ErrorRecorder
 from harness.shared import (
+    allowed_paths,
     claude_code_protocol,
     claude_temp,
     data_scripts,
@@ -31,8 +32,6 @@ from harness.shared.adapter_set import Adapters, built
 
 WORKTREES_FOLDER = "worktrees"
 SESSION_AUDIT_FOLDER = "session-audit"
-AUDIT_VERDICTS = "verdicts.jsonl"
-MESSAGES_JSONL = "messages.jsonl"
 ROW_TS = "ts"
 ROW_EVIDENCE = "evidence"
 
@@ -155,7 +154,7 @@ STOP_GATE_STATE_REASON = messages.Message(
 )
 NAME_START = r"(?<![\w-])"
 NAME_END = r"(?![\w-])"
-TRANSCRIPT_STORE_PATTERN = re.compile(NAME_START + re.escape(claude_temp.TRANSCRIPT_STORE) + NAME_END, re.IGNORECASE)
+TRANSCRIPT_STORE_PATTERN = re.compile(NAME_START + re.escape(claude_temp.INDEX_STORES) + NAME_END, re.IGNORECASE)
 TRANSCRIPT_STORE_REASON = messages.Message(
     "shell_command_rules.TRANSCRIPT_STORE_REASON",
     "Blocked: this command names the hooks' transcript store (transcript-store), the one index of the transcript "
@@ -405,8 +404,6 @@ OWNER_GROUP = "owner"
 COMMAND_GROUP = "command"
 SCRIPT_PATH_GROUP = "path"
 WHOLE_MATCH = 0
-WORD_JOIN = " "
-PREFIX_SEPARATOR = " "
 
 GIT_READONLY_REASON = messages.Message(
     "shell_command_rules.GIT_READONLY_REASON",
@@ -761,7 +758,7 @@ def stash_action_violation(
         return stash_restore_violation(action, arguments, directory, session_id, owned)
     if action in STASH_POSITION_ACTIONS:
         return messages.text(POSITION_ONLY, action=action)
-    return messages.text(STACK_WRITE, words=WORD_JOIN.join(rest) or messages.text(BARE_STASH))
+    return messages.text(STACK_WRITE, words=plain_words.SPACE.join(rest) or messages.text(BARE_STASH))
 
 
 def stash_restore_violation(
@@ -814,7 +811,7 @@ def git_worktree_removal(subcommand: Sequence[str], directory: str | None) -> st
 def worktree_folder(token: str, profile: str) -> bool:
     root = os.path.normcase(os.path.normpath(os.path.join(profile, workspace_names.SOURCE_FOLDER, WORKTREES_FOLDER)))
     path = os.path.normcase(os.path.normpath(token))
-    return path.startswith(root + os.sep) and len(os.path.relpath(path, root).split(os.sep)) <= WORKTREE_DEPTH
+    return allowed_paths.beneath(path, root) and len(os.path.relpath(path, root).split(os.sep)) <= WORKTREE_DEPTH
 
 
 def audit_rows(path: str, files: ShellFiles) -> list[dict[str, Any]] | None:
@@ -843,12 +840,12 @@ def cited_paths(evidence: object) -> list[str]:
 
 def worktree_removal_problem(target: str, session_id: str, shell: Shell) -> messages.Text | None:
     folder = os.path.join(shell.audits(), session_id)
-    cataloged = audit_rows(os.path.join(folder, MESSAGES_JSONL), shell.files)
+    cataloged = audit_rows(os.path.join(folder, claude_temp.MESSAGES_JSONL), shell.files)
     if cataloged is None:
         return messages.text(NO_AUDIT)
     verdicts = {
         row[claude_code_protocol.BLOCK_ID]: row
-        for row in audit_rows(os.path.join(folder, AUDIT_VERDICTS), shell.files) or []
+        for row in audit_rows(os.path.join(folder, claude_temp.AUDIT_VERDICTS), shell.files) or []
     }
     ordered = [
         row[claude_code_protocol.BLOCK_ID]
@@ -875,7 +872,7 @@ def allow_prefixes(settings: object) -> tuple[str, ...]:
     for body in user_settings.allow_rules(settings, claude_code_protocol.POWERSHELL):
         found = RE_SHELL_PREFIX_RULE.match(body)
         if found and found[COMMAND_GROUP].split()[PROGRAM_TOKEN].lower() not in JUDGED_BY_OWN_RULE:
-            prefixes.append(found[COMMAND_GROUP] + PREFIX_SEPARATOR)
+            prefixes.append(found[COMMAND_GROUP] + plain_words.SPACE)
     return tuple(prefixes)
 
 

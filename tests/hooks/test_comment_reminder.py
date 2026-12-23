@@ -7,11 +7,11 @@ from typing import Any
 import pytest
 
 from harness.hooks import invoke_comment_reminder as hook
-from harness.shared import claude_code_protocol, gates_checkout, messages, session_home, text_lines
+from harness.shared import claude_code_protocol, gates_checkout, messages, plain_words, session_home, text_lines
 from harness.testing import generated
 from tests import picks
 from tests.fakes import FakeFiles, dropped
-from tests.words import SPACE, folder, line, quoted, word
+from tests.words import folder, line, quoted, word
 
 SLASH_COMMENT = "//"
 BLOCK_OPEN = "/*"
@@ -26,7 +26,6 @@ CALL = "()"
 ASSIGN = "="
 HELP_MARK = "."
 DELETED_MARK = "-"
-CONTEXT_MARK = " "
 SLASH_LANGUAGES = (hook.CSHARP, hook.TYPESCRIPT, hook.JAVASCRIPT, hook.ASTRO)
 HASH_LANGUAGES = (hook.PYTHON, claude_code_protocol.POWERSHELL, hook.SHELL, hook.YAML)
 LANGUAGES = (*SLASH_LANGUAGES, *HASH_LANGUAGES, hook.CSS, hook.SQL)
@@ -184,7 +183,10 @@ def test_must_remind_of_a_slash_comment(slash_language: str) -> None:
 
 
 def test_must_remind_of_a_slash_comment_after_a_statement() -> None:
-    assert reminded(edit(slash(), word() + CALL + STATEMENT_END + SPACE + line(SLASH_COMMENT, word()))) is hook.REMINDER
+    assert (
+        reminded(edit(slash(), word() + CALL + STATEMENT_END + plain_words.SPACE + line(SLASH_COMMENT, word())))
+        is hook.REMINDER
+    )
 
 
 def test_must_remind_of_a_slash_block_comment() -> None:
@@ -215,7 +217,7 @@ def test_must_remind_of_a_css_block_comment() -> None:
 
 
 def test_must_remind_of_a_comment_a_structured_patch_adds() -> None:
-    lines = [CONTEXT_MARK + code(), hook.ADDED_MARK + line(SLASH_COMMENT, word())]
+    lines = [plain_words.SPACE + code(), hook.ADDED_MARK + line(SLASH_COMMENT, word())]
     assert reminded(patched(slash(), lines)) is hook.REMINDER
 
 
@@ -235,7 +237,7 @@ def test_control_a_comment_the_old_string_held_is_silent() -> None:
 
 
 def test_control_a_comment_only_as_patch_context_is_silent() -> None:
-    lines = [CONTEXT_MARK + line(SLASH_COMMENT, word()), DELETED_MARK + code(), hook.ADDED_MARK + code()]
+    lines = [plain_words.SPACE + line(SLASH_COMMENT, word()), DELETED_MARK + code(), hook.ADDED_MARK + code()]
     assert judged(patched(slash(), lines)) is None
 
 

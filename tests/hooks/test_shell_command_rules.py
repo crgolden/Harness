@@ -4,13 +4,12 @@ import pytest
 
 from harness.hooks import shell_command_rules as rules
 from harness.hooks import user_settings
-from harness.shared import claude_code_protocol, claude_temp, git_args, python_args, text_lines
+from harness.shared import claude_code_protocol, claude_temp, git_args, plain_words, python_args, text_lines
 from harness.testing import generated
 from tests import picks
 from tests.hooks.shell_bench import Bench, option, prefix_of, single_quoted
 from tests.words import folder, line, quoted, word
 
-SPACE = " "
 SEMICOLON = ";"
 PIPE = "|"
 BACKTICK = "`"
@@ -81,9 +80,15 @@ def test_must_refuse_a_git_write_spelled_as_an_argument_list() -> None:
 
 def test_control_quoted_option_values_before_no_git_write_end_in_linear_time() -> None:
     options = line(
-        SPACE + rules.DIRECTORY_OPTION, quoted(word()), git_args.CONFIG_OPTION, word(), option() + "=" + quoted(word())
+        plain_words.SPACE + rules.DIRECTORY_OPTION,
+        quoted(word()),
+        git_args.CONFIG_OPTION,
+        word(),
+        option() + "=" + quoted(word()),
     )
-    unterminated = line(SPACE + rules.DIRECTORY_OPTION, '"' + word(), picks.first(rules.READONLY_SUBCOMMANDS))
+    unterminated = line(
+        plain_words.SPACE + rules.DIRECTORY_OPTION, '"' + word(), picks.first(rules.READONLY_SUBCOMMANDS)
+    )
     assert rules.GIT_WRITE_PATTERN.search(git_args.GIT + options * generated.number() + unterminated) is None
 
 
@@ -103,22 +108,22 @@ def test_control_a_folder_sharing_only_a_word_with_the_stop_gate_state_is_not_re
 
 
 def test_must_refuse_a_command_naming_the_transcript_store_in_any_case() -> None:
-    command = line(word(), folder(word(), claude_temp.TRANSCRIPT_STORE.upper()))
+    command = line(word(), folder(word(), claude_temp.INDEX_STORES.upper()))
     assert Bench().decide(command) == refused(rules.TRANSCRIPT_STORE_REASON)
 
 
 def test_must_refuse_the_transcript_store_named_as_a_quoted_path_part() -> None:
-    command = line(word(), folder(word()), single_quoted(claude_temp.TRANSCRIPT_STORE))
+    command = line(word(), folder(word()), single_quoted(claude_temp.INDEX_STORES))
     assert Bench().decide(command) == refused(rules.TRANSCRIPT_STORE_REASON)
 
 
 def test_control_an_argument_holding_the_transcript_store_name_inside_a_longer_hyphenated_word_is_not_refused() -> None:
-    command = line(word(), HYPHEN.join([word(), claude_temp.TRANSCRIPT_STORE, word()]))
+    command = line(word(), HYPHEN.join([word(), claude_temp.INDEX_STORES, word()]))
     assert Bench().decide(command) == handed_back()
 
 
 def test_control_a_folder_sharing_only_a_word_with_the_transcript_store_is_not_refused() -> None:
-    kept = claude_temp.TRANSCRIPT_STORE.removesuffix(picks.last(claude_temp.TRANSCRIPT_STORE))
+    kept = claude_temp.INDEX_STORES.removesuffix(picks.last(claude_temp.INDEX_STORES))
     assert Bench().decide(line(word(), folder(word(), kept))) == handed_back()
 
 

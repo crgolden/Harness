@@ -1,6 +1,3 @@
-import json
-import os
-from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -10,11 +7,13 @@ from harness.hooks import (
     question_mentions,
     stop_tokens,
 )
-from harness.shared import artifact_db_calls, text_lines
+from harness.shared import artifact_db_calls, hook_marks, text_lines
 from harness.shared import claude_code_protocol as protocol
 from harness.testing import generated
 from tests.artifact_results import as_text, listed
-from tests.fakes import FakeFiles
+from tests.fakes import FakeFiles, fake_adapters
+from tests.transcript_records import compact_lines
+from tests.transcripts import transcript_fixtures
 
 type Record = dict[str, Any]
 
@@ -57,63 +56,22 @@ def short(document: str) -> str:
 class Bench:
     def __init__(self) -> None:
         self.files = FakeFiles()
-        self.transcript = os.path.join(self.files.temp, generated.file_name(protocol.TRANSCRIPT_SUFFIX))
+        self.transcript = transcript_fixtures.placed(self.files.temp)
         self.session = generated.session_id()
         self.page = generated.host()
-        self.folded: list[tuple[str, tuple[bytes, ...]]] = []
-        self.viewed: list[str] = []
-        self.saved: dict[str, tuple[int, Any]] | None = None
+        self.adapters = fake_adapters(self.files)
 
     def parked(self) -> parked_questions.Parked:
-        return parked_questions.Parked(
-            files=self.files,
-            fold=self.fold,
-            view=self.view,
-        )
-
-    def fold(
-        self,
-        path: str,
-        kind: str,
-        query: Any,
-        needles: Sequence[bytes],
-        initial: Callable[[], Any],
-        step: parked_questions.Step,
-    ) -> Any:
-        self.folded.append((kind, tuple(needles)))
-        state = initial()
-        for raw in self.files.read_lines(path):
-            if any(needle.decode() in raw for needle in needles):
-                state = step(state, json.loads(raw))
-        return state
+        return parked_questions.process_parked(self.adapters)
 
     def resumed_reads(self, records: list[Record], split: int) -> tuple[bool, Record]:
-        self.saved = {}
         self.write(records[:split])
         self.reads()
         self.write(records)
         return self.reads()
 
-    def view(
-        self,
-        path: str,
-        kind: str,
-        initial: Callable[[], Any],
-        step: parked_questions.Step,
-    ) -> Any:
-        self.viewed.append(kind)
-        lines = self.files.read_lines(path)
-        start, state = (self.saved or {}).get(kind, (text_lines.FILE_START, initial()))
-        for raw in lines[start:]:
-            state = step(state, json.loads(raw))
-        if self.saved is not None:
-            self.saved[kind] = (len(lines), json.loads(json.dumps(state)))
-        return state
-
     def write(self, records: list[Record]) -> None:
-        self.files.write_text(
-            self.transcript, text_lines.LINE_END.join(json.dumps(record) for record in records) + text_lines.LINE_END
-        )
+        transcript_fixtures.write_bytes(self.files, self.transcript, compact_lines(*records))
 
     def reads(self) -> tuple[bool, Record]:
         return parked_questions.page_reads_this_turn(self.transcript, self.page, parked=self.parked())
@@ -162,7 +120,7 @@ def feedback(body: str) -> Record:
 
 
 def gate_feedback() -> Record:
-    return feedback(stop_tokens.STOP_HOOK_MARK + generated.blank() + generated.text())
+    return feedback(hook_marks.STOP_HOOK_MARK + generated.blank() + generated.text())
 
 
 def call(identifier: str, tool_input: Record, at: datetime | None = None) -> Record:

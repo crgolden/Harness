@@ -1,18 +1,21 @@
+import dataclasses
 import json
 import os
-from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
-from harness.hooks import goal_pin, mid_turn, stop_tokens
+from harness.hooks import goal_pin, stop_tokens
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import json_fields, safe_names, text_lines, utc_marks
+from harness.shared import hook_marks, json_fields, safe_names, text_lines, utc_marks
 from harness.testing import generated
-from harness.transcripts import store
+from harness.transcripts import handle, session
 from tests import picks
-from tests.fakes import CRLF, FakeFiles, RefusingFolders
+from tests.fakes import CRLF, FakeFiles, RefusingFolders, fake_adapters
+from tests.transcripts import transcript_fixtures
 
 type Record = dict[str, Any]
+
+PIN_MARK = stop_tokens.GOAL_TOKEN + stop_tokens.TOKEN_COLON
 
 
 class Bench:
@@ -20,37 +23,21 @@ class Bench:
         self.files = files or FakeFiles()
         self.root = os.path.join(self.files.temp, generated.lowercase_token())
         self.session = generated.session_id()
-        self.transcript = os.path.join(self.files.temp, generated.file_name(protocol.TRANSCRIPT_SUFFIX))
+        self.transcript = transcript_fixtures.placed(self.files.temp)
         self.unavailable = False
 
     def pins(self) -> goal_pin.Pins:
-        return goal_pin.Pins(self.files, self.fold)
+        handled = goal_pin.process_pins(fake_adapters(self.files))
+        return dataclasses.replace(handled, events=self.unreadable) if self.unavailable else handled
 
-    def fold(
-        self,
-        path: str,
-        kind: str,
-        query: store.Query,
-        needles: Sequence[bytes],
-        initial: Callable[[], Record],
-        step: goal_pin.Step,
-    ) -> Record | None:
-        if self.unavailable:
-            return None
-        state = initial()
-        for line in self.matching(path, needles):
-            state = step(state, json.loads(line))
-        return state
-
-    def matching(self, path: str | None, needles: Sequence[bytes]) -> list[str]:
-        lines = self.files.read_lines(path) if path and self.files.is_file(path) else []
-        return [line for line in lines if any(needle.decode() in line for needle in needles)]
+    def unreadable(self, transcript: handle.Session) -> list[session.GoalEvent] | None:
+        return None
 
     def write(self, records: list[Record]) -> None:
-        self.files.write_text(self.transcript, "".join(line(record) for record in records))
+        transcript_fixtures.write_text(self.files, self.transcript, "".join(line(record) for record in records))
 
     def append(self, record: Record) -> None:
-        self.files.append_text(self.transcript, line(record))
+        transcript_fixtures.append_text(self.files, self.transcript, line(record))
 
     def goal(self, records: list[Record]) -> str | None:
         self.write(records)
@@ -70,7 +57,7 @@ def line(record: Record) -> str:
 
 
 def pin(goal: str) -> str:
-    return goal_pin.PIN_MARK + generated.blank() + goal
+    return PIN_MARK + generated.blank() + goal
 
 
 def operator(text: str) -> Record:
@@ -168,7 +155,7 @@ def test_control_a_lowercase_goal_mark_pins_nothing() -> None:
 
 
 def test_control_the_stop_hooks_own_feedback_pins_nothing() -> None:
-    feedback = protocol.STOP_FEEDBACK_PREFIX + generated.blank() + stop_tokens.STOP_HOOK_MARK + generated.blank()
+    feedback = protocol.STOP_FEEDBACK_PREFIX + generated.blank() + hook_marks.STOP_HOOK_MARK + generated.blank()
     assert Bench().goal([operator(feedback + generated.text() + text_lines.LINE_END + pin(generated.text()))]) is None
 
 
@@ -246,30 +233,14 @@ def test_control_a_goal_record_typed_as_text_is_no_goal_command() -> None:
 
 
 def test_must_read_a_met_goal_record_as_clearing_the_goal() -> None:
-    assert goal_pin.goal_cleared(status(generated.text(), True)) is True
+    goal = generated.text()
+    assert Bench().goal([status(goal, False), status(goal, True)]) is None
 
 
-def test_control_an_unmet_goal_record_clears_nothing() -> None:
-    assert goal_pin.goal_cleared(status(generated.text(), False)) is False
-
-
-def test_control_a_met_goal_record_names_no_goal_command() -> None:
-    assert goal_pin.goal_command(status(generated.text(), True)) is None
-
-
-def test_must_read_no_text_from_content_that_is_neither_text_nor_blocks() -> None:
-    assert goal_pin.block_text(generated.number()) is None
-
-
-def test_must_join_only_the_text_blocks_of_a_list() -> None:
-    first, second = generated.text(), generated.text()
-    blocks = [
-        {protocol.TYPE: protocol.TEXT, protocol.TEXT: first},
-        {protocol.TYPE: protocol.TOOL_USE},
-        {protocol.TYPE: protocol.TEXT},
-        {protocol.TYPE: protocol.TEXT, protocol.TEXT: second},
-    ]
-    assert goal_pin.block_text(blocks) == text_lines.LINE_END.join((first, second))
+def test_control_a_met_goal_record_alone_names_no_goal_command() -> None:
+    bench = Bench()
+    bench.write([status(generated.text(), True)])
+    assert goal_pin.active_goal_command(bench.transcript, pins=bench.pins()) is None
 
 
 def test_control_a_goal_command_with_a_blank_condition_leaves_the_goal() -> None:
@@ -282,12 +253,12 @@ def queue_removal(content: str) -> Record:
         protocol.TYPE: protocol.QUEUE_OPERATION,
         protocol.OPERATION: protocol.REMOVE,
         protocol.CONTENT: content,
-        mid_turn.REASON: mid_turn.ABSORBED_MID_TURN,
+        protocol.OPERATION_REASON: protocol.ABSORBED_MID_TURN,
     }
 
 
 def surfaced_request(text: str) -> Record:
-    block = {protocol.TYPE: protocol.TEXT, protocol.TEXT: mid_turn.MID_TURN_PREFIX + text + mid_turn.MID_TURN_SUFFIX}
+    block = {protocol.TYPE: protocol.TEXT, protocol.TEXT: protocol.MID_TURN_PREFIX + text + protocol.MID_TURN_SUFFIX}
     return {
         protocol.TYPE: protocol.API_REQUEST_BLOB,
         protocol.MESSAGE: {protocol.ROLE: protocol.USER, protocol.CONTENT: [block]},
@@ -297,33 +268,22 @@ def surfaced_request(text: str) -> Record:
 def test_must_pin_a_goal_absorbed_mid_turn_once_the_request_surfaces_it() -> None:
     goal = generated.text()
     pinned = pin(goal)
-    state = goal_pin.unpinned()
-    goal_pin.absorb(state, queue_removal(pinned))
-    goal_pin.absorb(state, surfaced_request(pinned))
-    assert goal_pin.in_force(state) == goal
+    assert Bench().goal([queue_removal(pinned), surfaced_request(pinned)]) == goal
 
 
 def test_control_a_goal_absorbed_mid_turn_and_never_surfaced_pins_nothing() -> None:
-    state = goal_pin.unpinned()
-    goal_pin.absorb(state, queue_removal(pin(generated.text())))
-    assert goal_pin.in_force(state) is None
+    assert Bench().goal([queue_removal(pin(generated.text()))]) is None
 
 
 def test_must_read_an_operator_message_quoting_the_gates_line_as_theirs() -> None:
-    text = generated.text() + generated.blank() + stop_tokens.STOP_HOOK_MARK + generated.blank() + generated.text()
-    assert goal_pin.operator_text(operator(text)) == text
+    goal = generated.text()
+    quoted = generated.text() + generated.blank() + hook_marks.STOP_HOOK_MARK + generated.blank() + generated.text()
+    assert Bench().goal([operator(quoted + text_lines.LINE_END + pin(goal))]) == goal
 
 
 def test_control_a_message_opening_with_the_gates_line_after_blanks_is_not_theirs() -> None:
-    text = generated.blank() + stop_tokens.STOP_HOOK_MARK + generated.blank() + generated.text()
-    assert goal_pin.operator_text(operator(text)) is None
-
-
-def test_control_a_user_record_holding_no_text_block_is_not_theirs() -> None:
-    record = rider(generated.text(), protocol.HUMAN)
-    first, *_ = record[protocol.MESSAGE][protocol.CONTENT]
-    record[protocol.MESSAGE][protocol.CONTENT] = [first]
-    assert goal_pin.operator_text(record) is None
+    opened = generated.blank() + hook_marks.STOP_HOOK_MARK + generated.blank() + generated.text()
+    assert Bench().goal([operator(opened + text_lines.LINE_END + pin(generated.text()))]) is None
 
 
 def test_must_keep_a_pin_through_its_latch_once_later_records_name_none() -> None:
@@ -371,7 +331,7 @@ def test_control_a_latch_missing_a_field_is_no_latch() -> None:
 
 def test_control_a_missing_latch_reads_as_none() -> None:
     bench = Bench()
-    assert goal_pin.read_latch(str(goal_pin.latch_path(bench.root, bench.session, None)), bench.files) is None
+    assert goal_pin.read_latch(str(goal_pin.latch_path(bench.root, bench.session, handle.EMPTY)), bench.files) is None
 
 
 def test_must_still_answer_when_the_latch_cannot_be_written() -> None:
@@ -382,45 +342,40 @@ def test_must_still_answer_when_the_latch_cannot_be_written() -> None:
 
 def test_must_name_the_latch_for_the_session() -> None:
     root, session = generated.lowercase_token(), generated.lowercase_token()
-    assert goal_pin.latch_path(root, session, None) == os.path.join(root, session + goal_pin.GOAL_JSON)
+    assert goal_pin.latch_path(root, session, handle.EMPTY) == os.path.join(root, session + goal_pin.GOAL_JSON)
 
 
 def test_must_name_the_latch_for_the_transcript_with_no_session() -> None:
     root, stem = generated.lowercase_token(), generated.lowercase_token()
-    transcript = os.path.join(generated.lowercase_token(), stem + protocol.TRANSCRIPT_SUFFIX)
+    transcript = transcript_fixtures.placed(generated.lowercase_token(), stem)
     assert goal_pin.latch_path(root, None, transcript) == os.path.join(root, stem + goal_pin.GOAL_JSON)
 
 
 def test_must_spell_an_unsafe_session_character_safely() -> None:
     root, first, second = generated.lowercase_token(), generated.lowercase_token(), generated.lowercase_token()
     expected = os.path.join(root, first + safe_names.SAFE_REPLACEMENT + second + goal_pin.GOAL_JSON)
-    assert goal_pin.latch_path(root, first + os.sep + second, None) == expected
+    assert goal_pin.latch_path(root, first + os.sep + second, handle.EMPTY) == expected
 
 
 def test_must_name_the_latch_unknown_with_neither_session_nor_transcript() -> None:
     root = generated.lowercase_token()
-    assert goal_pin.latch_path(root, None, None) == os.path.join(root, safe_names.UNKNOWN + goal_pin.GOAL_JSON)
+    assert goal_pin.latch_path(root, None, handle.EMPTY) == os.path.join(root, safe_names.UNKNOWN + goal_pin.GOAL_JSON)
 
 
 def test_control_no_state_root_names_no_latch() -> None:
-    assert goal_pin.latch_path(None, generated.lowercase_token(), None) is None
+    assert goal_pin.latch_path(None, generated.lowercase_token(), handle.EMPTY) is None
 
 
-def test_must_read_a_records_zulu_time_as_posix_seconds() -> None:
-    at = moment()
-    assert goal_pin.record_seconds({protocol.TIMESTAMP: zulu(at)}) == at.timestamp()
+def test_control_a_goal_set_by_a_record_whose_time_does_not_parse_has_no_set_time() -> None:
+    bench = Bench()
+    bench.write([{**operator(pin(generated.text())), protocol.TIMESTAMP: generated.text()}])
+    assert goal_pin.goal_set_time(bench.transcript, bench.pins()) is None
 
 
-def test_control_a_time_that_does_not_parse_reads_as_none() -> None:
-    assert goal_pin.record_seconds({protocol.TIMESTAMP: generated.text()}) is None
-
-
-def test_control_a_time_that_is_no_text_reads_as_none() -> None:
-    assert goal_pin.record_seconds({protocol.TIMESTAMP: generated.number()}) is None
-
-
-def test_control_a_record_with_no_time_reads_as_none() -> None:
-    assert goal_pin.record_seconds({}) is None
+def test_control_a_goal_set_by_a_record_with_no_time_has_no_set_time() -> None:
+    bench = Bench()
+    bench.write([operator(pin(generated.text()))])
+    assert goal_pin.goal_set_time(bench.transcript, bench.pins()) is None
 
 
 def test_must_time_the_goal_by_the_record_that_set_it() -> None:
@@ -480,9 +435,6 @@ def test_control_a_verdict_with_no_assistant_record_before_it_judges_no_stop() -
     assert verdict([status(generated.text(), True)]) is None
 
 
-def test_control_a_fold_that_cannot_read_has_no_verdict() -> None:
-    def refusing(*arguments: object) -> Record:
-        raise OSError
-
-    pins = goal_pin.Pins(FakeFiles(), refusing)
-    assert goal_pin.stop_verdict(generated.lowercase_token(), pins) is None
+def test_control_a_transcript_that_cannot_be_read_has_no_verdict() -> None:
+    pins = goal_pin.process_pins(fake_adapters(FakeFiles()))
+    assert goal_pin.stop_verdict(handle.named(generated.lowercase_token()), pins) is None

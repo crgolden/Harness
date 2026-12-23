@@ -7,22 +7,24 @@ from harness.hooks import goal_pin, parked_questions, stop_tokens
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol, plain_words, text_lines
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks
 from tests.fakes import bound, fake_adapters
 from tests.hooks.stop_bench import FakeCadence, Raising, Recorder
-from tests.words import SPACE, folder, line, phrase, quoted, word
+from tests.transcripts import transcript_fixtures
+from tests.words import folder, line, phrase, quoted, word
 
 
 class Cadence(FakeCadence):
     def __init__(self) -> None:
         super().__init__()
         self.said = [word()]
-        self.reads: list[tuple[str | None, object]] = []
+        self.reads: list[tuple[handle.Session, object]] = []
         self.approves = True
         self.judged: list[tuple[str, list[str]]] = []
 
-    def said_since(self, transcript_path: str | None, since: object) -> list[str]:
-        self.reads.append((transcript_path, since))
+    def said_since(self, transcript: handle.Session, since: object) -> list[str]:
+        self.reads.append((transcript, since))
         return self.said
 
     def operator_approved(self, quote: str, said: list[str]) -> bool:
@@ -33,7 +35,7 @@ class Cadence(FakeCadence):
 class Bench:
     def __init__(self) -> None:
         self.session = generated.session_id()
-        self.transcript = folder(word(), self.session + claude_code_protocol.TRANSCRIPT_SUFFIX)
+        self.transcript = transcript_fixtures.placed(folder(word()), self.session)
         self.state_root = folder(word())
         self.cadence: Any = Cadence()
         self.said_since = self.cadence.said_since
@@ -71,7 +73,7 @@ def retiring() -> str:
 
 
 def done_line(*parts: str) -> str:
-    return stop_tokens.DONE + stop_tokens.TOKEN_COLON + SPACE + line(word(), *parts)
+    return stop_tokens.DONE + stop_tokens.TOKEN_COLON + plain_words.SPACE + line(word(), *parts)
 
 
 def test_must_build_the_live_bundle_from_the_module_readers() -> None:
@@ -101,7 +103,7 @@ def test_must_end_a_held_stop_over_an_active_goal() -> None:
 
 
 def wait_line(token: str) -> str:
-    return token + stop_tokens.TOKEN_COLON + SPACE + phrase()
+    return token + stop_tokens.TOKEN_COLON + plain_words.SPACE + phrase()
 
 
 @pytest.mark.parametrize("wait_token", [stop_tokens.QUEUED, stop_tokens.WAITING])

@@ -192,7 +192,6 @@ NAME_GROUP = 1
 VALUE_GROUP = 2
 INDENT_GROUP = 1
 ASSIGNED_KEY_GROUP = 2
-INDENT_SPACE = " "
 DEEPER = 1
 ROOT_ARGUMENT = "root"
 STORE_TRUE = "store_true"
@@ -320,7 +319,7 @@ def workflow_env_step(stripped_line: str, env_indent: int | None, where: str, hi
         if not is_noise(assign.group(ASSIGNED_KEY_GROUP)):
             hits[assign.group(ASSIGNED_KEY_GROUP)].add((WORKFLOW_ENV_INJECTED, where))
         return env_indent
-    if stripped_line.strip() and not stripped_line.startswith(INDENT_SPACE * (env_indent + DEEPER)):
+    if stripped_line.strip() and not stripped_line.startswith(plain_words.SPACE * (env_indent + DEEPER)):
         return None
     return env_indent
 

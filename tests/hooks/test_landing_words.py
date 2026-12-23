@@ -1,8 +1,9 @@
 import pytest
 
 from harness.hooks import landing_words, push_check
+from harness.shared import plain_words
 from tests import picks
-from tests.words import SPACE, line, word
+from tests.words import line, word
 
 
 def found_word(text: str) -> bool:
@@ -78,11 +79,11 @@ def test_control_a_progressive_naming_a_noun_that_is_no_landing(not_landing_noun
 
 
 def test_control_a_landing_verb_ending_a_longer_word_is_no_landing_word() -> None:
-    assert not found_word(word() + landing_words.LAND + SPACE + word())
+    assert not found_word(word() + landing_words.LAND + plain_words.SPACE + word())
 
 
 def test_control_a_landing_verb_opening_a_longer_word_is_no_landing_word() -> None:
-    assert not found_word(landing_words.PUSH + word() + word() + SPACE + word())
+    assert not found_word(landing_words.PUSH + word() + word() + plain_words.SPACE + word())
 
 
 def test_control_a_past_form_is_no_landing_ask() -> None:

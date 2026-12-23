@@ -4,14 +4,15 @@ import sys
 from harness.adapters import console_io, file_io, module_io
 from harness.entries import live_adapters, live_paths
 from harness.hooks import find_stop_hook_misfires as finder
-from harness.shared import claude_temp, env_names, exit_codes, python_args, session_home, text_lines
+from harness.shared import claude_temp, exit_codes, python_args, session_home, text_lines
+from harness.transcripts import session
 
 
 def main(arguments: list[str]) -> int:
     adapters = live_adapters.live()
-    profile = os.environ.get(env_names.USERPROFILE, os.path.expanduser("~"))
+    environ = adapters.environ
     facts = os.path.join(claude_temp.stop_gate_state_root_of(adapters), finder.FACTS_LOG)
-    parser = finder.parser(facts, finder.projects_dir(session_home.workspace_root(adapters.environ), profile))
+    parser = finder.parser(facts, session.workspace_projects(session_home.workspace_root(environ), environ))
     parsed = parser.parse_args(arguments)
     options = finder.Options(
         live_paths.argument(parser, parsed.facts),

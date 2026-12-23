@@ -1,6 +1,6 @@
 import os
 
-from harness.shared import exit_codes, text_lines, workspace_names
+from harness.shared import exit_codes, plain_words, text_lines, workspace_names
 from harness.skills.backlog_audit import reconcile, repo_truth
 from harness.testing import generated
 from tests import picks
@@ -8,10 +8,9 @@ from tests.fakes import FakeFiles
 from tests.words import drive
 
 OTHER_FILE = generated.extension()
-SPACE = " "
 TICK = "`"
 HEADING = "## "
-UNDER = reconcile.WORKTREE + SPACE + reconcile.UNDER_WORD + SPACE
+UNDER = reconcile.WORKTREE + plain_words.SPACE + reconcile.UNDER_WORD + plain_words.SPACE
 COMMIT_COLUMNS = (reconcile.REPO, reconcile.HASH, reconcile.DATE, reconcile.SUBJECT)
 BRANCH_COLUMNS = (reconcile.BRANCH, reconcile.REPO, reconcile.STATE)
 DIRTY_COLUMNS = (reconcile.REPO, reconcile.CODE, reconcile.PATH)
@@ -26,11 +25,11 @@ def branch_name() -> str:
 
 
 def on_branch(name: str) -> str:
-    return generated.text() + SPACE + TICK + name + TICK + SPACE + reconcile.BRANCH_WORD
+    return generated.text() + plain_words.SPACE + TICK + name + TICK + plain_words.SPACE + reconcile.BRANCH_WORD
 
 
 def subject(verb: str, *subject_words: str) -> str:
-    return SPACE.join([verb.capitalize(), *subject_words])
+    return plain_words.SPACE.join([verb.capitalize(), *subject_words])
 
 
 def commit(repo: str, text: str) -> reconcile.Row:
@@ -51,7 +50,7 @@ def dirty_row(repo: str) -> reconcile.Row:
 
 
 def claim(*claim_words: str) -> str:
-    return SPACE.join([*claim_words, picks.first(reconcile.COMPLETION_TOKENS)])
+    return plain_words.SPACE.join([*claim_words, picks.first(reconcile.COMPLETION_TOKENS)])
 
 
 class Dump:
@@ -103,7 +102,7 @@ def test_must_report_an_unprobed_branch_as_a_lead_naming_its_last_part() -> None
 
 def test_must_accept_an_unprobed_branch_a_worktree_listing_names() -> None:
     first, last = generated.lowercase_token(), generated.lowercase_token()
-    listing = reconcile.WORKTREE + SPACE + drive_folder() + os.sep + last
+    listing = reconcile.WORKTREE + plain_words.SPACE + drive_folder() + os.sep + last
     found = reconcile.branch_verdict(first + reconcile.SLASH + last, [], {generated.repo_name(): listing})
     assert found == (False, reconcile.LISTED.format(name=first + reconcile.SLASH + last))
 
@@ -111,7 +110,7 @@ def test_must_accept_an_unprobed_branch_a_worktree_listing_names() -> None:
 def test_control_a_listing_naming_the_branch_but_no_worktree_counts_for_nothing() -> None:
     first, last = generated.lowercase_token(), generated.lowercase_token()
     found = reconcile.branch_verdict(
-        first + reconcile.SLASH + last, [], {generated.repo_name(): generated.text() + SPACE + last}
+        first + reconcile.SLASH + last, [], {generated.repo_name(): generated.text() + plain_words.SPACE + last}
     )
     assert picks.second(found) == reconcile.UNPROBED.format(name=first + reconcile.SLASH + last, base=last)
 
@@ -158,12 +157,12 @@ def test_must_name_the_words_ignored_as_not_branch_shaped() -> None:
 
 
 def test_must_name_no_lead_verb_for_a_subject_opening_with_no_letter() -> None:
-    assert reconcile.lead_verb(str(generated.number()) + SPACE + generated.text()) is None
+    assert reconcile.lead_verb(str(generated.number()) + plain_words.SPACE + generated.text()) is None
 
 
 def test_control_a_subject_with_no_lead_verb_pairs_with_no_inverse_verb() -> None:
     shared = generated.text()
-    first = str(generated.number()) + SPACE + shared
+    first = str(generated.number()) + plain_words.SPACE + shared
     assert reconcile.reversal_overlap(first, subject(picks.second(picks.first(reconcile.INVERSE)), shared)) is None
 
 

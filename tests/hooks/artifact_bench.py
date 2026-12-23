@@ -1,9 +1,10 @@
 import json
 import os
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
+from harness.hooks import artifact_check as gate
 from harness.hooks import (
     declaration_fields,
     hook_timings,
@@ -12,19 +13,21 @@ from harness.hooks import (
     question_authority,
     stop_tokens,
 )
-from harness.hooks import artifact_check as gate
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import text_lines
+from harness.shared import plain_words, session_home, text_lines
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks
 from tests.artifact_results import as_text, listed
-from tests.fakes import FakeFiles, narrowed
+from tests.fakes import FakeFiles, fake_adapters, narrowed
+from tests.transcript_records import compact_lines
+from tests.transcripts import transcript_fixtures
 
 type Record = dict[str, Any]
 
 
 def words(count: int) -> str:
-    return gate.SPACE.join(generated.lowercase_token() for _ in range(count))
+    return plain_words.SPACE.join(generated.lowercase_token() for _ in range(count))
 
 
 def instant() -> str:
@@ -66,7 +69,7 @@ def defect_word(plain_defect_word: str = picks.first(question_authority.PLAIN_DE
 
 
 def not_settled(document: str) -> str:
-    return gate.NOT_SETTLED + gate.SPACE + gate.short_id(document) + stop_tokens.TOKEN_COLON
+    return gate.NOT_SETTLED + plain_words.SPACE + gate.short_id(document) + stop_tokens.TOKEN_COLON
 
 
 def question_data(**changes: Any) -> Record:
@@ -197,15 +200,15 @@ def data_call(tool_input: Record, body: str | None = None, is_error: bool = Fals
 
 class Cadence:
     def __init__(self, repos: Mapping[str, list[Record]] | None = None, failure: Exception | None = None) -> None:
-        self.path = generated.file_name(protocol.TRANSCRIPT_SUFFIX)
+        self.path = generated.file_name(session_home.JSON_SUFFIX)
         self.repos = dict(repos or {})
         self.failure = failure
-        self.edit_times = {generated.file_name(protocol.TRANSCRIPT_SUFFIX): float(generated.number())}
+        self.edit_times = {generated.file_name(session_home.JSON_SUFFIX): float(generated.number())}
         self.changes = [generated.lowercase_token()]
         self.seen = float(generated.number())
         self.asked: list[tuple[str, str]] = []
 
-    def work_product_path(self, transcript_path: str) -> str:
+    def work_product_path(self, transcript: handle.Session) -> str:
         if self.failure is not None:
             raise self.failure
         return self.path
@@ -213,7 +216,7 @@ class Cadence:
     def declaration_view(self, path: str) -> dict[str, Any]:
         return {declaration_fields.REPOS: self.repos} if path == self.path else {}
 
-    def session_file_edit_times(self, transcript_path: str) -> dict[str, float]:
+    def session_file_edit_times(self, transcript: handle.Session) -> dict[str, float]:
         return self.edit_times
 
     def declaration_changes(self, path: str) -> list[Any]:
@@ -231,14 +234,13 @@ class Bench:
         self.session = generated.session_id()
         self.lots: list[str] = []
         self.template = os.path.join(self.files.temp, generated.lowercase_token(), parking_lot_fields.PAGE_FILE)
-        self.transcript = os.path.join(self.files.temp, generated.file_name(protocol.TRANSCRIPT_SUFFIX))
+        self.transcript = transcript_fixtures.placed(self.files.temp, self.session)
         self.messages: dict[str, list[str]] = {}
         self.cadence = Cadence()
         self.made: set[str] = set()
         self.environ: dict[str, str] = {}
         self.holds = False
-        self.folded: list[tuple[str, tuple[bytes, ...]]] = []
-        self.fold_steps: list[tuple[str, Callable[[], Any], gate.Step]] = []
+        self.handled = gate.process_page(fake_adapters(self.files))
         self.errors: list[BaseException] = []
         self.timed: list[tuple[str, dict[str, float], list[tuple[str, object]]]] = []
 
@@ -256,10 +258,8 @@ class Bench:
             cadence=lambda: self.cadence,
             made_work_item=lambda named, edit_times, since: named in self.made and since == self.cadence.seen,
             environ=self.environ,
-            holds_writes=lambda path: self.holds and path == self.transcript,
-            fold=self.fold,
-            line_fold=self.line_fold,
-            session_of=lambda path: self.session if path == self.transcript else None,
+            holds_writes=lambda transcript: self.holds and transcript == self.transcript,
+            artifact_calls=self.handled.artifact_calls,
             record=self.errors.append,
             timings=self.timings,
         )
@@ -294,52 +294,13 @@ class Bench:
         )
 
     def write(self, records: list[Record]) -> None:
-        self.files.write_text(
-            self.transcript, text_lines.LINE_END.join(json.dumps(record) for record in records) + text_lines.LINE_END
-        )
+        transcript_fixtures.write_bytes(self.files, self.transcript, compact_lines(*records))
 
     def message(self, key: str, data: Record) -> None:
-        path = os.path.join(self.files.temp, generated.file_name(protocol.TRANSCRIPT_SUFFIX))
+        path = os.path.join(self.files.temp, generated.file_name(session_home.JSON_SUFFIX))
         self.files.write_text(path, json.dumps(data))
         self.messages.setdefault(key, []).append(path)
 
-    def lines(self, needles: Sequence[bytes]) -> list[tuple[int, str]]:
-        found, offset = [], text_lines.FILE_START
-        for raw in self.files.read_lines(self.transcript) if self.files.is_file(self.transcript) else []:
-            if any(needle.decode() in raw for needle in needles):
-                found.append((offset, raw))
-            offset += len(raw.encode())
-        return found
-
-    def fold(
-        self,
-        path: str,
-        kind: str,
-        needles: Sequence[bytes],
-        initial: Callable[[], Any],
-        step: gate.Step,
-    ) -> Any:
-        self.folded.append((kind, tuple(needles)))
-        self.fold_steps.append((kind, initial, step))
-        state = initial()
-        for _, raw in self.lines(needles) if path == self.transcript else []:
-            state = step(state, json.loads(raw))
-        return state
-
-    def line_fold(
-        self,
-        path: str,
-        kind: str,
-        needles: Sequence[bytes],
-        initial: Callable[[], Any],
-        step: gate.LineStep,
-    ) -> Any:
-        self.folded.append((kind, tuple(needles)))
-        state = initial()
-        for offset, raw in self.lines(needles) if path == self.transcript else []:
-            state = step(state, raw.encode(), offset)
-        return state
-
     def published(self, url: str) -> list[Record]:
         path = os.path.join(self.files.temp, parking_lot_fields.PAGE_FILE)
-        return exchange(protocol.ARTIFACT, {protocol.FILE_PATH: path}, generated.text() + gate.SPACE + url)
+        return exchange(protocol.ARTIFACT, {protocol.FILE_PATH: path}, generated.text() + plain_words.SPACE + url)

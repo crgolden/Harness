@@ -1,14 +1,13 @@
 import os
 from collections.abc import Iterable
 
-from harness.shared import exit_codes, text_lines, workspace_names
+from harness.shared import exit_codes, plain_words, text_lines, workspace_names
 from harness.skills.docs_audit import prose_lint
 from harness.skills.memory_audit import doc_refs as refs
 from harness.testing import generated
 from tests import picks
 from tests.fakes import FakeFiles
 
-SPACE = " "
 COLON = ":"
 COMMA = ","
 TICK = "`"
@@ -27,7 +26,7 @@ def ticked(path: str) -> str:
 
 
 def anchor(words: str) -> str:
-    return words.replace(SPACE, refs.HYPHEN)
+    return words.replace(plain_words.SPACE, refs.HYPHEN)
 
 
 class Tree:
@@ -119,7 +118,7 @@ def test_must_report_a_dead_anchor() -> None:
 
 def test_control_an_anchor_whose_heading_carries_punctuation_resolves() -> None:
     tree, first, second = Tree(), generated.lowercase_token(), generated.lowercase_token()
-    tree.write(tree.present, SUBHEADING + first + COMMA + SPACE + second + text_lines.LINE_END)
+    tree.write(tree.present, SUBHEADING + first + COMMA + plain_words.SPACE + second + text_lines.LINE_END)
     linked = tree.present + refs.FRAGMENT + first + refs.HYPHEN + second
     check = tree.check(link(linked))
     assert (check.bad_anchor, targets(check.resolved_anchors)) == ([], [linked])
@@ -150,13 +149,13 @@ def test_control_a_project_nested_path_resolves() -> None:
 def test_must_report_a_rooted_path_that_does_not_resolve() -> None:
     tree = Tree()
     ghost = refs.SLASH.join((tree.repo, generated.lowercase_token(), generated.file_name(SOURCE)))
-    assert targets(tree.check(generated.lowercase_token() + SPACE + ticked(ghost)).unresolved) == [ghost]
+    assert targets(tree.check(generated.lowercase_token() + plain_words.SPACE + ticked(ghost)).unresolved) == [ghost]
 
 
 def test_control_a_path_the_sentence_says_was_removed_stays_silent() -> None:
     tree = Tree()
     gone = refs.SLASH.join((tree.repo, generated.lowercase_token(), generated.file_name(SOURCE)))
-    check = tree.check(picks.first(refs.NEGATION_WORDS) + SPACE + ticked(gone))
+    check = tree.check(picks.first(refs.NEGATION_WORDS) + plain_words.SPACE + ticked(gone))
     assert (check.unresolved, targets(check.resolved_paths)) == ([], [gone])
 
 
@@ -305,40 +304,47 @@ def test_must_take_only_visible_folders_as_repo_roots() -> None:
 
 
 def test_must_read_absence_in_a_text_with_no_sentence_break_before_the_path() -> None:
-    text = picks.first(refs.NEGATION_WORDS) + SPACE + ticked(generated.file_name(SOURCE))
+    text = picks.first(refs.NEGATION_WORDS) + plain_words.SPACE + ticked(generated.file_name(SOURCE))
     assert refs.describes_absence(text, text.index(TICK)) is True
 
 
 def test_control_must_not_read_absence_into_a_sentence_without_a_negation() -> None:
-    text = picks.first(refs.NEGATION_WORDS) + refs.SENTENCE_END + SPACE + ticked(generated.file_name(SOURCE))
+    text = (
+        picks.first(refs.NEGATION_WORDS) + refs.SENTENCE_END + plain_words.SPACE + ticked(generated.file_name(SOURCE))
+    )
     assert refs.describes_absence(text, text.index(TICK)) is False
 
 
 def test_control_must_not_read_a_negation_beyond_the_absence_window() -> None:
-    text = picks.first(refs.NEGATION_WORDS) + SPACE * refs.ABSENCE_WINDOW + ticked(generated.file_name(SOURCE))
+    text = (
+        picks.first(refs.NEGATION_WORDS) + plain_words.SPACE * refs.ABSENCE_WINDOW + ticked(generated.file_name(SOURCE))
+    )
     assert refs.describes_absence(text, text.index(TICK)) is False
 
 
 def test_must_read_a_negation_inside_the_absence_window() -> None:
-    lead, negation = SPACE, picks.first(refs.NEGATION_WORDS)
-    gap = SPACE * (refs.ABSENCE_WINDOW - len(negation) - len(lead))
+    lead, negation = plain_words.SPACE, picks.first(refs.NEGATION_WORDS)
+    gap = plain_words.SPACE * (refs.ABSENCE_WINDOW - len(negation) - len(lead))
     text = lead + negation + gap + ticked(generated.file_name(SOURCE))
     assert refs.describes_absence(text, text.index(TICK)) is True
 
 
 def test_must_strip_punctuation_from_a_slug() -> None:
     first, second = generated.lowercase_token(), generated.lowercase_token()
-    assert refs.slug(first.upper() + COMMA + SPACE + second) == first + refs.HYPHEN + second
+    assert refs.slug(first.upper() + COMMA + plain_words.SPACE + second) == first + refs.HYPHEN + second
 
 
 def test_must_leave_two_hyphens_where_a_dash_was_stripped() -> None:
     first, second = generated.lowercase_token(), generated.lowercase_token()
-    assert refs.slug(first + SPACE + prose_lint.EM_DASH + SPACE + second) == first + refs.HYPHEN + refs.HYPHEN + second
+    assert (
+        refs.slug(first + plain_words.SPACE + prose_lint.EM_DASH + plain_words.SPACE + second)
+        == first + refs.HYPHEN + refs.HYPHEN + second
+    )
 
 
 def test_must_strip_markup_from_a_slug() -> None:
     first, second = generated.lowercase_token(), generated.lowercase_token()
-    assert refs.slug(ticked(first) + SPACE + "[" + second + "]") == first + refs.HYPHEN + second
+    assert refs.slug(ticked(first) + plain_words.SPACE + "[" + second + "]") == first + refs.HYPHEN + second
 
 
 def test_control_exit_0_over_a_tree_with_no_definitive_break() -> None:

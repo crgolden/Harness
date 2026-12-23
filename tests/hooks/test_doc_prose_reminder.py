@@ -203,7 +203,7 @@ def test_must_remind_a_doc_beside_a_transient_root_sharing_its_name() -> None:
 def test_control_a_doc_in_a_memory_folder_is_silent() -> None:
     prose, _ = place()
     doc = os.path.join(
-        DRIVE, generated.lowercase_token(), hook.MEMORY, generated.file_name(workspace_names.MARKDOWN_SUFFIX)
+        DRIVE, generated.lowercase_token(), protocol.MEMORY_FOLDER, generated.file_name(workspace_names.MARKDOWN_SUFFIX)
     )
     assert hook.reminder(edit(doc, generated.text()), None, prose) is None
 

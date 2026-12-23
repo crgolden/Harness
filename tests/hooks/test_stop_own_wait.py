@@ -4,10 +4,11 @@ from typing import Any
 
 from harness.hooks import stop_check as gate
 from harness.shared import plain_words
+from harness.transcripts import handle
 from tests import picks
 from tests.fakes import FakeFiles, fake_adapters
 from tests.hooks.stop_bench import FakeCadence, Raising, Recorder, open_item
-from tests.words import SPACE, folder, line, word
+from tests.words import folder, line, word
 
 
 @dataclasses.dataclass
@@ -76,11 +77,11 @@ def replaced(found: Bench, **checks: Any) -> Bench:
 
 
 def waiting_line(*words: str) -> str:
-    return gate.WAITING_TOKEN + SPACE + line(*words)
+    return gate.WAITING_TOKEN + plain_words.SPACE + line(*words)
 
 
 def queued_line(*words: str) -> str:
-    return gate.QUEUED_TOKEN + SPACE + line(*words)
+    return gate.QUEUED_TOKEN + plain_words.SPACE + line(*words)
 
 
 def fenced(text: str) -> str:
@@ -88,7 +89,7 @@ def fenced(text: str) -> str:
 
 
 def waiting(text: str, found: Bench, **options: Any) -> bool:
-    return gate.waiting_on_own_gate(text, folder(word()), waits=found.waits, **options)
+    return gate.waiting_on_own_gate(text, handle.named(folder(word())), waits=found.waits, **options)
 
 
 def test_must_earn_a_waiting_stop_while_its_own_work_runs_and_the_work_product_is_closed() -> None:
@@ -114,7 +115,7 @@ def test_control_a_fenced_waiting_line_earns_nothing() -> None:
 
 
 def test_control_no_transcript_earns_nothing() -> None:
-    assert gate.waiting_on_own_gate(waiting_line(word()), None, waits=bench().waits) is False
+    assert gate.waiting_on_own_gate(waiting_line(word()), handle.EMPTY, waits=bench().waits) is False
 
 
 def test_control_a_cadence_hook_that_cannot_load_earns_nothing() -> None:
@@ -183,7 +184,7 @@ def test_must_judge_the_declaration_in_the_live_workspace_by_default() -> None:
 
 
 def claim(text: str, found: Bench, **options: Any) -> str | None:
-    return gate.unmeasured_gate_wait(text, folder(word()), waits=found.waits, **options)
+    return gate.unmeasured_gate_wait(text, handle.named(folder(word())), waits=found.waits, **options)
 
 
 def claim_line() -> str:
@@ -191,7 +192,7 @@ def claim_line() -> str:
 
 
 def long_claim() -> str:
-    return claim_line() + SPACE + word() * gate.GATE_WAIT_CLAIM_WIDTH
+    return claim_line() + plain_words.SPACE + word() * gate.GATE_WAIT_CLAIM_WIDTH
 
 
 def shown(text: str) -> str:
@@ -263,7 +264,7 @@ def judged(found: Bench, token: str = gate.WAITING_TOKEN) -> tuple[str, str] | N
         found.cadence,
         token,
         waiting_line(word()),
-        folder(word()),
+        handle.named(folder(word())),
         folder(word()),
         found.workspace,
         waits=found.waits,
@@ -310,8 +311,8 @@ def test_must_look_past_a_pending_approval_for_a_queued_line_alone() -> None:
 
 
 def rejected(text: str, found: Bench, transcriptless: bool = False) -> tuple[str, str] | None:
-    path = None if transcriptless else folder(word())
-    return gate.unaccepted_wait_claim(text, False, path, waits=found.waits, queues=fake_adapters())
+    transcript = handle.EMPTY if transcriptless else handle.named(folder(word()))
+    return gate.unaccepted_wait_claim(text, False, transcript, waits=found.waits, queues=fake_adapters())
 
 
 def test_must_name_nothing_running_for_a_refused_waiting_line() -> None:
@@ -368,7 +369,7 @@ def test_control_a_fenced_waiting_line_names_nothing() -> None:
 
 
 def work_left(found: Bench, **options: Any) -> bool:
-    return gate.own_work_left(folder(word()), waits=found.waits, **options)
+    return gate.own_work_left(handle.named(folder(word())), waits=found.waits, **options)
 
 
 def test_must_count_an_open_item_as_work_left_without_asking_what_runs() -> None:
@@ -397,13 +398,13 @@ def test_must_count_its_own_running_work_as_work_left() -> None:
 
 
 def test_must_hand_the_running_check_the_cadence_hook_and_the_slot_named() -> None:
-    found, transcript, slot = bench(), folder(word()), folder(word())
+    found, transcript, slot = bench(), handle.named(folder(word())), folder(word())
     gate.own_work_left(transcript, slot, waits=found.waits)
     assert found.running.args == (found.cadence, transcript, slot)
 
 
 def test_must_hand_the_running_check_no_slot_when_none_is_named() -> None:
-    found, transcript = bench(), folder(word())
+    found, transcript = bench(), handle.named(folder(word()))
     gate.own_work_left(transcript, waits=found.waits)
     assert found.running.args == (found.cadence, transcript, None)
 
@@ -416,7 +417,7 @@ def test_control_no_cadence_hook_is_no_work_left() -> None:
 
 def test_control_no_transcript_is_no_work_left() -> None:
     found = bench()
-    assert gate.own_work_left(None, waits=found.waits) is False
+    assert gate.own_work_left(handle.EMPTY, waits=found.waits) is False
 
 
 def test_must_record_a_running_check_that_raised_and_count_no_work_left() -> None:

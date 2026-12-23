@@ -1,10 +1,10 @@
 from harness.hooks import parked_questions, stop_tokens
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import plain_words, text_lines
+from harness.shared import hook_marks, plain_words, text_lines
 from harness.testing import generated
 from tests.hooks.stop_bench import written
-from tests.words import SPACE, line, phrase, quoted, word
+from tests.words import line, phrase, quoted, word
 
 
 def goal() -> str:
@@ -12,7 +12,7 @@ def goal() -> str:
 
 
 def said(token: str, *words: str) -> str:
-    return token + stop_tokens.TOKEN_COLON + SPACE + line(*words)
+    return token + stop_tokens.TOKEN_COLON + plain_words.SPACE + line(*words)
 
 
 def lines(*texts: str) -> str:
@@ -24,7 +24,7 @@ def asked(*words: str) -> str:
 
 
 def shouted(text: str) -> str:
-    return SPACE.join(each.upper() + plain_words.FULL_STOP for each in text.split())
+    return plain_words.SPACE.join(each.upper() + plain_words.FULL_STOP for each in text.split())
 
 
 def verified(claim: str) -> str:
@@ -133,7 +133,7 @@ def test_control_a_question_above_the_closing_window_is_no_question() -> None:
 
 def test_the_goal_reason_quotes_the_goal_on_one_line() -> None:
     first, second, third = word(), word(), word()
-    reason = gate.goal_reason(line(first, second) + text_lines.LINE_END + SPACE + SPACE + third)
+    reason = gate.goal_reason(line(first, second) + text_lines.LINE_END + plain_words.SPACE + plain_words.SPACE + third)
     assert quoted(line(first, second, third)) in reason
 
 
@@ -148,7 +148,7 @@ def test_control_a_stop_not_ended_does_not_end_the_turn() -> None:
 
 
 def test_control_a_refusal_asked_to_end_still_continues_as_stop_hook_feedback() -> None:
-    reason = stop_tokens.STOP_HOOK_MARK + SPACE + line(word(), word())
+    reason = hook_marks.STOP_HOOK_MARK + plain_words.SPACE + line(word(), word())
     parsed = written(
         gate.envelope(gate.block_signal(gate.REPEAT_QUESTION_TAG, gate.ONE_REFUSAL), reason, end_turn=True)
     )

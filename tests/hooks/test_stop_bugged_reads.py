@@ -1,47 +1,45 @@
 import dataclasses
-import functools
 import hashlib
-from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
-from harness.hooks import declaration_fields, operator_words, stop_bugged, stop_tokens, work_product_closure
+from harness.hooks import declaration_fields, stop_bugged, stop_tokens, work_product_closure
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol as protocol
 from harness.testing import generated
+from harness.transcripts import handle, session
 from tests import picks
 from tests.fakes import FakeFiles, bound, fake_adapters
 from tests.hooks.stop_bench import FakeCadence, Raising, Recorder
+from tests.transcript_records import compact_lines
+from tests.transcripts import transcript_fixtures
 from tests.words import folder, line, word
 
 
-class RecordsFold:
-    def __init__(self) -> None:
-        self.answer: list[dict[str, Any]] = []
-        self.args: tuple[Any, ...] = ()
-        self.asked = False
+class OperatorTime:
+    def __init__(self, files: FakeFiles) -> None:
+        self.files = files
+        self.asked: list[handle.Session] = []
         self.unreadable = False
 
-    def __call__(
-        self, path: str | None, _kind: str, query: Any, needles: Any, initial: Callable[[], Any], step: Any
-    ) -> Any:
-        self.args, self.asked = (path, query, needles), True
+    def __call__(self, transcript: handle.Session) -> datetime | None:
+        self.asked.append(transcript)
         if self.unreadable:
-            raise OSError(path)
-        return functools.reduce(step, self.answer, initial())
+            raise OSError(transcript)
+        return gate.live_operator_time(transcript, adapters=fake_adapters(self.files))
 
 
 class Bench:
     def __init__(self) -> None:
         self.session = generated.session_id()
-        self.transcript = folder(word(), self.session + protocol.TRANSCRIPT_SUFFIX)
+        self.files = FakeFiles()
+        self.transcript = transcript_fixtures.placed(self.files.temp, self.session)
         self.state = folder(word())
         self.cadence: Any = FakeCadence()
         self.work_left = Recorder(False)
-        self.records = RecordsFold()
+        self.records = OperatorTime(self.files)
         self.declaration: Any = Recorder(None)
         self.edits = Recorder([])
-        self.files = FakeFiles()
         self.root = Recorder(folder(word()))
         self.errors: list[BaseException] = []
 
@@ -50,13 +48,17 @@ class Bench:
         return gate.Bugged(
             cadence_module=lambda: self.cadence,
             own_work_left=self.work_left,
-            fold=self.records,
+            operator_time=self.records,
+            reviewer=stop_bugged.process_reviewer(fake_adapters(self.files)),
             read_declaration=self.declaration,
             dirty_session_edits=self.edits,
             files=self.files,
             workspace_root=self.root,
             record=self.errors.append,
         )
+
+    def write(self, *records: dict[str, Any]) -> None:
+        transcript_fixtures.write_bytes(self.files, self.transcript, compact_lines(*records))
 
     def operator_time(self) -> float | None:
         return gate.last_operator_time(self.transcript, bugged=self.bugged)
@@ -81,8 +83,16 @@ def stamp(seconds: int) -> str:
     return datetime.fromtimestamp(seconds, tz=UTC).isoformat()
 
 
-def operator_record(seconds: int, kind: str = protocol.HUMAN) -> dict[str, Any]:
-    return {protocol.TIMESTAMP: stamp(seconds), protocol.ORIGIN: {protocol.ORIGIN_KIND: kind}}
+def operator_record(seconds: int | None, kind: str | None = protocol.HUMAN) -> dict[str, Any]:
+    record: dict[str, Any] = {
+        protocol.TYPE: protocol.USER,
+        protocol.MESSAGE: {protocol.ROLE: protocol.USER, protocol.CONTENT: word()},
+    }
+    if seconds is not None:
+        record[protocol.TIMESTAMP] = stamp(seconds)
+    if kind is not None:
+        record[protocol.ORIGIN] = {protocol.ORIGIN_KIND: kind}
+    return record
 
 
 def bugged_line() -> str:
@@ -94,26 +104,26 @@ def uncovered_reason(repo: str, relative: str, path: str) -> str:
     return work_product_closure.UNCOVERED_REASON.format(count=len([files]), files=files, path=path)
 
 
-def test_must_build_the_live_bundle_from_the_record_fold() -> None:
+def test_must_build_the_live_bundle_over_the_operator_time_question() -> None:
     adapters = fake_adapters()
-    fold = gate.process_bugged(adapters).fold
-    assert bound(fold) == (gate.folded_records, dict(folds=adapters))
+    assert bound(gate.process_bugged(adapters).operator_time) == (gate.live_operator_time, dict(adapters=adapters))
 
 
 def test_must_read_no_operator_time_with_no_transcript() -> None:
     bench = Bench()
-    assert (gate.last_operator_time(None, bugged=bench.bugged), bench.records.asked) == (None, False)
+    assert (gate.last_operator_time(handle.EMPTY, bugged=bench.bugged), bench.records.asked) == (None, [])
 
 
-def test_must_ask_the_transcript_for_the_operator_records() -> None:
+def test_must_ask_the_sessions_transcript_for_the_operator_time() -> None:
     bench = Bench()
+    bench.write(operator_record(generated.number()))
     bench.operator_time()
-    assert bench.records.args == (bench.transcript, gate.OPERATOR_TIME_LINES, operator_words.OPERATOR_NEEDLES)
+    assert bench.records.asked == [bench.transcript]
 
 
 def test_must_read_no_operator_time_from_an_unreadable_transcript() -> None:
     bench = Bench()
-    bench.records.answer = [operator_record(generated.number())]
+    bench.write(operator_record(generated.number()))
     bench.records.unreadable = True
     assert bench.operator_time() is None
 
@@ -121,40 +131,44 @@ def test_must_read_no_operator_time_from_an_unreadable_transcript() -> None:
 def test_must_take_the_newest_operator_record_time() -> None:
     bench, older = Bench(), generated.number()
     newer = older + generated.number()
-    bench.records.answer = [operator_record(older), operator_record(newer)]
+    bench.write(operator_record(older), operator_record(newer))
     assert bench.operator_time() == newer
 
 
-def test_must_keep_the_newest_time_past_an_older_record_after_it() -> None:
+def test_must_take_the_time_of_the_operators_newest_record_by_its_place() -> None:
     bench, older = Bench(), generated.number()
     newer = older + generated.number()
-    bench.records.answer = [operator_record(newer), operator_record(older)]
-    assert bench.operator_time() == newer
+    bench.write(operator_record(newer), operator_record(older))
+    assert bench.operator_time() == older
 
 
 def test_must_skip_a_record_from_another_origin() -> None:
     bench, older = Bench(), generated.number()
     newer = older + generated.number()
-    bench.records.answer = [operator_record(older), operator_record(newer, word())]
+    bench.write(operator_record(older), operator_record(newer, word()))
     assert bench.operator_time() == older
 
 
 def test_must_read_the_origin_on_the_attachment() -> None:
     bench, seconds = Bench(), generated.number()
-    origin = {protocol.ORIGIN: {protocol.ORIGIN_KIND: protocol.HUMAN}}
-    bench.records.answer = [{protocol.TIMESTAMP: stamp(seconds), protocol.ATTACHMENT: origin}]
+    queued = {
+        protocol.TYPE: protocol.QUEUED_COMMAND,
+        protocol.ORIGIN: {protocol.ORIGIN_KIND: protocol.HUMAN},
+        protocol.PROMPT: word(),
+    }
+    bench.write({protocol.TYPE: protocol.ATTACHMENT, protocol.TIMESTAMP: stamp(seconds), protocol.ATTACHMENT: queued})
     assert bench.operator_time() == seconds
 
 
 def test_control_a_record_with_no_origin_has_no_time() -> None:
     bench = Bench()
-    bench.records.answer = [{protocol.TIMESTAMP: stamp(generated.number())}]
+    bench.write(operator_record(generated.number(), None))
     assert bench.operator_time() is None
 
 
 def test_must_skip_an_operator_record_with_no_time() -> None:
     bench, seconds = Bench(), generated.number()
-    bench.records.answer = [operator_record(seconds), {protocol.ORIGIN: {protocol.ORIGIN_KIND: protocol.HUMAN}}]
+    bench.write(operator_record(seconds), operator_record(None))
     assert bench.operator_time() == seconds
 
 
@@ -223,7 +237,7 @@ def test_must_record_a_missing_declaration_and_have_no_digest() -> None:
 def test_must_read_no_session_state_for_a_stop_with_no_bugged_line() -> None:
     bench = Bench()
     reason = bench.problem(line(word(), word()))
-    asked = (bench.work_left.asked, bench.records.asked, bench.declaration.asked)
+    asked = (bench.work_left.asked, bool(bench.records.asked), bench.declaration.asked)
     assert (reason, asked) == (stop_bugged.NO_LINE, (False, False, False))
 
 
@@ -241,5 +255,5 @@ def test_must_refuse_a_bugged_line_beside_an_edit_no_item_covers() -> None:
 
 def test_must_read_the_review_verdicts_through_the_bundle_files() -> None:
     bench = Bench()
-    verdicts = stop_bugged.verdict_path(bench.state, gate.safe_session_id(bench.session, bench.transcript))
+    verdicts = stop_bugged.verdict_path(bench.state, session.safe_id(bench.transcript, bench.session))
     assert bench.problem(bugged_line()) == stop_bugged.NO_VERDICT.format(path=verdicts)

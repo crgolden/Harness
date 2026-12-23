@@ -1,11 +1,12 @@
 import os
-from collections.abc import Callable, Sequence
-from typing import Any
+from collections.abc import Sequence
 
 from harness.hooks import coordination
 from harness.hooks import stop_check as gate
 from harness.testing import generated
+from harness.transcripts import handle, session
 from tests.fakes import FakeFiles
+from tests.transcripts import transcript_fixtures
 
 
 class Desk:
@@ -13,28 +14,24 @@ class Desk:
         self.files = FakeFiles()
         self.session = generated.session_id()
         self.state = os.path.join(self.files.temp, generated.lowercase_token())
-        self.transcript = os.path.join(self.files.temp, generated.lowercase_token())
+        self.transcript = transcript_fixtures.placed(self.files.temp, self.session)
         self.url = generated.lowercase_token()
         self.machine = generated.lowercase_token()
 
-    def fold(
-        self,
-        path: str,
-        kind: str,
-        needles: Sequence[bytes],
-        initial: Callable[[], dict[str, Any]],
-        step: coordination.Step,
-    ) -> dict[str, Any]:
-        return initial()
+    def calls(self, transcript: handle.Session, names: Sequence[str], whole: object) -> list[session.ToolCall]:
+        return []
+
+    def unprompted(self, transcript: handle.Session, position: int) -> bool:
+        return False
 
     def board(self) -> coordination.Board:
-        return coordination.Board(files=self.files, fold=self.fold, machine=self.machine, url=self.url)
+        return coordination.Board(self.files, self.calls, self.unprompted, self.machine, self.url)
 
     def unconfigured(self) -> coordination.Board:
-        return coordination.Board(files=self.files, fold=self.fold, machine=self.machine, url=None)
+        return coordination.Board(self.files, self.calls, self.unprompted, self.machine, None)
 
     def latch(self, suffix: str) -> None:
-        self.files.write_text(coordination.latch_path(self.state, self.session, suffix), self.transcript)
+        self.files.write_text(coordination.latch_path(self.state, self.session, suffix), self.session)
 
     def hold(self, signal: str | None, board: coordination.Board) -> tuple[str | None, str | None]:
         return gate.registration_hold(signal, self.transcript, self.session, self.state, board)

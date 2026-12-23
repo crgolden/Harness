@@ -3,7 +3,7 @@ import os
 from collections.abc import Sequence
 
 from harness.hooks import shell_command_rules as rules
-from harness.shared import claude_code_protocol, exit_codes, safe_names, text_lines
+from harness.shared import claude_code_protocol, claude_temp, exit_codes, safe_names, text_lines
 from harness.testing import generated
 from tests.fakes import FakeFiles, FakeGit
 from tests.words import folder, word
@@ -110,14 +110,14 @@ class Bench:
     def audit(self, session: str, messages: Sequence[tuple[str, str]], verdicts: Sequence[tuple[str, str]]) -> None:
         cache = os.path.join(self.audits, session)
         self.files.write_text(
-            os.path.join(cache, rules.MESSAGES_JSONL),
+            os.path.join(cache, claude_temp.MESSAGES_JSONL),
             text_lines.LINE_END.join(
                 json.dumps({claude_code_protocol.BLOCK_ID: message, rules.ROW_TS: moment})
                 for message, moment in messages
             ),
         )
         self.files.write_text(
-            os.path.join(cache, rules.AUDIT_VERDICTS),
+            os.path.join(cache, claude_temp.AUDIT_VERDICTS),
             text_lines.LINE_END.join(
                 json.dumps({claude_code_protocol.BLOCK_ID: message, rules.ROW_EVIDENCE: cited})
                 for message, cited in verdicts

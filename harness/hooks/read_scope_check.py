@@ -5,7 +5,7 @@ from typing import Any, Protocol
 
 from harness.hooks import user_settings
 from harness.ports import PathProbes, RealPaths, TextFiles
-from harness.shared import claude_code_protocol, claude_temp, env_names, messages
+from harness.shared import allowed_paths, claude_code_protocol, claude_temp, env_names, messages
 from harness.shared.adapter_set import Adapters, built
 
 PATH = "path"
@@ -14,7 +14,6 @@ DENY = "deny"
 DEFER = "defer"
 
 FILE_TOOLS = (claude_code_protocol.READ, claude_code_protocol.GREP, claude_code_protocol.GLOB)
-SEPARATORS = "\\/"
 WILDCARDS = "*?[{"
 
 REASON = messages.Message(
@@ -69,13 +68,13 @@ def temp_roots(scope: Scope) -> set[str]:
     ):
         if candidate:
             roots |= spellings(candidate, scope.files)
-    return {root.rstrip(SEPARATORS) for root in roots if root}
+    return {root.rstrip(allowed_paths.SEPARATORS) for root in roots if root}
 
 
 def relative_parts(form: str, root: str) -> list[str] | None:
     if form == root:
         return []
-    if form.startswith(root + os.sep):
+    if allowed_paths.beneath(form, root):
         return form.removeprefix(root + os.sep).split(os.sep)
     return None
 
@@ -91,7 +90,9 @@ def read_rules(scope: Scope) -> tuple[str, ...]:
 
 
 def readable(path: str, rules: Iterable[str], scope: Scope, scratch: str) -> bool:
-    scratch_forms = {form.rstrip(SEPARATORS) for form in spellings(scratch, scope.files)} if scratch else set()
+    scratch_forms = (
+        {form.rstrip(allowed_paths.SEPARATORS) for form in spellings(scratch, scope.files)} if scratch else set()
+    )
     for form in spellings(path, scope.files):
         if any(relative_parts(form, root) is not None for root in scratch_forms):
             return True
@@ -102,7 +103,9 @@ def readable(path: str, rules: Iterable[str], scope: Scope, scratch: str) -> boo
 
 def glob_base(pattern: str, folder: str) -> str:
     wild = min([pattern.find(mark) for mark in WILDCARDS if mark in pattern] or [len(pattern)])
-    prefix = os.path.dirname(pattern[:wild].rstrip(SEPARATORS) + os.sep) if wild < len(pattern) else pattern
+    prefix = (
+        os.path.dirname(pattern[:wild].rstrip(allowed_paths.SEPARATORS) + os.sep) if wild < len(pattern) else pattern
+    )
     return os.path.normpath(os.path.join(folder, prefix)) if prefix else folder
 
 

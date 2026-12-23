@@ -1,10 +1,10 @@
 import json
 import os
 import time
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any, NamedTuple
 
-from harness.hooks import declaration_fields, transcript_scan
+from harness.hooks import command_history, declaration_fields, operator_words
 from harness.hooks import gate_cadence_check as gate
 from harness.shared import (
     claude_code_protocol,
@@ -12,6 +12,7 @@ from harness.shared import (
     env_names,
     exit_codes,
     git_args,
+    plain_words,
     pytest_args,
     session_home,
     skill_commands,
@@ -19,9 +20,11 @@ from harness.shared import (
     workspace_names,
 )
 from harness.testing import generated
-from tests import picks
-from tests.fakes import FakeFiles, FakeGit, FakeRun
-from tests.words import SPACE, folder, line, quoted, word
+from harness.transcripts import handle, session
+from tests.fakes import FakeFiles, FakeGit, FakeRun, fake_adapters
+from tests.transcript_records import compact_lines
+from tests.transcripts import transcript_fixtures
+from tests.words import folder, line, quoted, word
 
 SINGLE_QUOTE = "'"
 DOT = "."
@@ -98,19 +101,12 @@ class WorkspaceGate(NamedTuple):
 class BrokenDeclaration(Exception): ...
 
 
-def answered_call(record: dict[str, Any]) -> object:
-    block = picks.first(record[claude_code_protocol.MESSAGE][claude_code_protocol.CONTENT])
-    return block.get(claude_code_protocol.TOOL_USE_ID)
-
-
 def empty_scan() -> dict[str, Any]:
-    return {
-        transcript_scan.GATES: {},
-        transcript_scan.RESULTS: {},
-        transcript_scan.FINISHED: [],
-        transcript_scan.STOPPED: [],
-        transcript_scan.EDITS: [],
-    }
+    return command_history.empty_scan()
+
+
+def launched(call: str, command: str, at: str | None = None) -> dict[str, Any]:
+    return {command_history.GATE_ID: call, command_history.GATE_COMMAND: command, command_history.LAUNCHED_AT: at}
 
 
 class CountingFiles(FakeFiles):
@@ -142,26 +138,22 @@ class Bench:
         self.asked: list[tuple[str, str]] = []
         self.replies: dict[str, tuple[int, str]] = {}
         self.worktrees: dict[str, list[str]] = {}
-        self.scans: dict[str, dict[str, Any]] = {}
-        self.judged: dict[tuple[str, str], dict[str, bool | None]] = {}
+        self.scans: dict[handle.Session, dict[str, Any]] = {}
         self.not_gates: set[str] = set()
-        self.full_reads: set[tuple[str, str]] = set()
-        self.read_asks: list[tuple[str, str]] = []
+        self.full_reads: set[tuple[handle.Session, str]] = set()
+        self.read_asks: list[tuple[handle.Session, str]] = []
         self.declared = folder(word())
         self.docs: dict[str, dict[str, Any]] = {}
         self.logs: dict[str, list[dict[str, Any]]] = {}
         self.views: dict[str, dict[str, Any]] = {}
         self.editing: dict[str, dict[str, list[str]]] = {}
         self.said: list[str] = []
-        self.spoken_asks: list[tuple[str, float | None, bool]] = []
+        self.spoken_asks: list[tuple[handle.Session, float | None, bool]] = []
         self.timed_said: list[tuple[float | None, str]] = []
         self.timed_pinned: list[tuple[float | None, str]] = []
         self.timed_answered: list[tuple[float | None, str]] = []
-        self.sessions: dict[str, str] = {}
-        self.lines: dict[str, list[dict[str, Any]]] = {}
-        self.folds: list[tuple[str, str]] = []
-        self.restarts: list[Any] = []
-        self.answers: dict[str, list[dict[str, Any]]] = {}
+        self.sessions: dict[handle.Session, str] = {}
+        self.lines: dict[handle.Session, list[dict[str, Any]]] = {}
         self.problems: list[str] = []
         self.problem_error: Exception | None = None
         self.problem_asks: list[tuple[str, str, str, str]] = []
@@ -176,6 +168,7 @@ class Bench:
         self.green_asks: list[tuple[str, str, str]] = []
         self.reader = folder(word(), python_script())
         self.git = FakeGit(self.reply)
+        self.adapters = fake_adapters(self.files)
         self.cadence = gate.Cadence(
             files=self.files,
             git=self.run_git,
@@ -198,8 +191,10 @@ class Bench:
                 error=BrokenDeclaration,
             ),
             spoken=gate.OperatorReads(texts=self.operator_texts, timed=self.timed_operator_texts),
-            fold=self.fold,
-            results=self.result_records,
+            landed=self.landed,
+            recent=self.recent,
+            running=self.running,
+            artifact_writes=self.artifact_writes,
             commit_problems=self.commit_problems,
             records=gate.RecordReads(
                 leftover=self.is_leftover,
@@ -236,27 +231,22 @@ class Bench:
     def reader_cli(self) -> str:
         return self.reader
 
-    def fold(
-        self,
-        path: str,
-        kind: str,
-        query: Any,
-        needles: Sequence[Any],
-        initial: Callable[[], dict[str, Any]],
-        step: gate.FoldStep,
-        /,
-        *,
-        boundary: Any = None,
-    ) -> dict[str, Any]:
-        self.folds.append((path, kind))
-        self.restarts.append(boundary)
-        state = initial()
-        for record in self.lines.get(path, []):
-            state = step(state, record)
-        return state
+    def flushed(self, transcript: handle.Session) -> handle.Session:
+        if transcript in self.lines:
+            transcript_fixtures.write_bytes(self.files, transcript, compact_lines(*self.lines[transcript]))
+        return transcript
 
-    def result_records(self, transcript: str, ids: Collection[str]) -> list[dict[str, Any]]:
-        return [record for record in self.answers.get(transcript, []) if answered_call(record) in ids]
+    def landed(self, transcript: handle.Session, names: Collection[str]) -> list[session.ToolCall]:
+        return gate.live_landed(self.flushed(transcript), names, adapters=self.adapters)
+
+    def recent(self, transcript: handle.Session) -> list[session.CalledWith]:
+        return gate.live_recent(self.flushed(transcript), adapters=self.adapters)
+
+    def running(self, transcript: handle.Session) -> tuple[dict[str, str], frozenset[str]]:
+        return gate.live_running(self.flushed(transcript), adapters=self.adapters)
+
+    def artifact_writes(self, transcript: handle.Session) -> list[Mapping[str, Any]]:
+        return gate.live_artifact_writes(self.flushed(transcript), adapters=self.adapters)
 
     def commit_problems(self, workspace: str, session: str, repo: str, checkout: str) -> list[str]:
         self.problem_asks.append((workspace, session, repo, checkout))
@@ -264,21 +254,21 @@ class Bench:
             raise self.problem_error
         return list(self.problems)
 
-    def wrote(self, transcript: str, target: str, at: str) -> str:
+    def wrote(self, transcript: handle.Session, target: str, at: str) -> str:
         return self.called(transcript, claude_code_protocol.EDIT, {claude_code_protocol.FILE_PATH: target}, at)
 
-    def called(self, transcript: str, tool: str, tool_input: dict[str, Any], at: str | None = None) -> str:
+    def called(self, transcript: handle.Session, tool: str, tool_input: dict[str, Any], at: str | None = None) -> str:
         call = generated.hex_token()
         block = {
             claude_code_protocol.TYPE: claude_code_protocol.TOOL_USE,
             claude_code_protocol.BLOCK_ID: call,
-            gate.BLOCK_NAME: tool,
-            gate.BLOCK_INPUT: tool_input,
+            claude_code_protocol.TOOL_NAME_FIELD: tool,
+            claude_code_protocol.TOOL_INPUT_FIELD: tool_input,
         }
         self.recorded(transcript, claude_code_protocol.ASSISTANT, block, at or word())
         return call
 
-    def shell(self, transcript: str, command: str) -> str:
+    def shell(self, transcript: handle.Session, command: str) -> str:
         call = self.called(transcript, claude_code_protocol.POWERSHELL, {claude_code_protocol.COMMAND: command})
         answered = {
             claude_code_protocol.TYPE: claude_code_protocol.TOOL_RESULT,
@@ -288,20 +278,20 @@ class Bench:
         self.recorded(transcript, claude_code_protocol.USER, answered, word())
         return call
 
-    def spoke(self, transcript: str, text: str) -> None:
+    def spoke(self, transcript: handle.Session, text: str) -> None:
         block = {claude_code_protocol.TYPE: claude_code_protocol.TEXT, claude_code_protocol.TEXT: text}
         self.recorded(transcript, claude_code_protocol.USER, block, word())
 
-    def queued(self, transcript: str) -> None:
-        self.lines.setdefault(transcript, []).append({claude_code_protocol.TYPE: gate.QUEUE_OPERATION})
+    def queued(self, transcript: handle.Session) -> None:
+        self.lines.setdefault(transcript, []).append({claude_code_protocol.TYPE: claude_code_protocol.QUEUE_OPERATION})
 
-    def open_item(self, transcript: str, text: str, done: bool = False) -> None:
+    def open_item(self, transcript: handle.Session, text: str, done: bool = False) -> None:
         path = self.declaration_path(self.sessions[transcript])
         view = self.views.setdefault(path, {declaration_fields.REPOS: {}, declaration_fields.DROPPED: {}})
         entry = {declaration_fields.ITEM: text, declaration_fields.DONE: done}
         view[declaration_fields.REPOS].setdefault(generated.repo_name(), []).append(entry)
 
-    def refused(self, transcript: str, call: str, at: str) -> None:
+    def refused(self, transcript: handle.Session, call: str, at: str) -> None:
         block = {
             claude_code_protocol.TYPE: claude_code_protocol.TOOL_RESULT,
             claude_code_protocol.TOOL_USE_ID: call,
@@ -309,7 +299,7 @@ class Bench:
         }
         self.recorded(transcript, claude_code_protocol.USER, block, at)
 
-    def recorded(self, transcript: str, role: str, block: dict[str, Any], at: str) -> None:
+    def recorded(self, transcript: handle.Session, role: str, block: dict[str, Any], at: str) -> None:
         record = {
             claude_code_protocol.TYPE: role,
             claude_code_protocol.TIMESTAMP: at,
@@ -320,7 +310,9 @@ class Bench:
     def worktree_gate(self, main: str) -> tuple[str, str]:
         worktree = folder(word(), word())
         pointer = (
-            git_args.GITDIR_PREFIX + SPACE + os.path.join(main, session_home.DOT_GIT, session_home.WORKTREES, word())
+            git_args.GITDIR_PREFIX
+            + plain_words.SPACE
+            + os.path.join(main, session_home.DOT_GIT, session_home.WORKTREES, word())
         )
         self.files.write_text(os.path.join(worktree, session_home.DOT_GIT), pointer)
         return powershell_command(os.path.join(worktree, workspace_names.GATE_PS1)), worktree
@@ -338,39 +330,40 @@ class Bench:
     def in_flight(self, session: str) -> dict[str, list[str]]:
         return dict(self.editing.get(session, {}))
 
-    def operator_texts(self, transcript: str, since: float | None, goals: bool) -> list[str]:
+    def operator_texts(
+        self, transcript: handle.Session, since: float | None, goals: bool
+    ) -> list[str] | session.Unavailable:
         self.spoken_asks.append((transcript, since, goals))
+        if not transcript_fixtures.present(self.files, transcript):
+            return session.Unavailable.MISSING
         return list(self.said)
 
-    def timed_operator_texts(self, transcript: str) -> tuple[list[tuple[float | None, str]], ...]:
+    def timed_operator_texts(self, transcript: handle.Session) -> operator_words.Scan:
         return list(self.timed_said), list(self.timed_pinned), list(self.timed_answered)
 
-    def full_read(self, transcript: str, doc: str) -> bool:
+    def full_read(self, transcript: handle.Session, doc: str) -> bool:
         self.read_asks.append((transcript, doc))
-        return (transcript, doc) in self.full_reads
+        return (transcript, doc) in self.full_reads or not transcript_fixtures.present(self.files, transcript)
 
-    def scan(self, path: str, judges: transcript_scan.Judges) -> dict[str, Any]:
-        facts = self.scans.setdefault(path, empty_scan())
-        launched = facts[transcript_scan.GATES]
-        judged = self.judged.setdefault((path, judges.name), {})
-        for call in [call for call in launched if call not in judged]:
-            kept = transcript_scan.empty_scan()
-            transcript_scan.keep_call(kept, call, launched[call], judges)
-            judged[call] = kept[transcript_scan.GATES].get(call, {}).get(transcript_scan.HISTORY)
+    def scan(self, transcript: handle.Session, judges: command_history.Judges) -> dict[str, Any] | session.Unavailable:
+        if transcript not in self.scans and not transcript_fixtures.present(self.files, transcript):
+            return session.Unavailable.MISSING
+        facts = self.scans.setdefault(transcript, empty_scan())
         gates = {
-            call: {**launch, transcript_scan.HISTORY: judged[call]}
-            for call, launch in launched.items()
-            if judged[call] is not None
+            call: {**launch, command_history.HISTORY: bool(judges.history(launch[command_history.GATE_COMMAND]))}
+            for call, launch in facts[command_history.GATES].items()
+            if judges.gate(launch[command_history.GATE_COMMAND])
         }
-        return json.loads(json.dumps({**facts, transcript_scan.GATES: gates}))
+        scanned: dict[str, Any] = json.loads(json.dumps({**facts, command_history.GATES: gates}))
+        return scanned
 
-    def transcript(self) -> str:
+    def transcript(self) -> handle.Session:
         session = generated.session_id()
-        path = folder(word(), session + claude_code_protocol.TRANSCRIPT_SUFFIX)
-        self.files.write_bytes(path, b"")
-        self.scans[path] = empty_scan()
-        self.sessions[path] = session
-        return path
+        transcript = transcript_fixtures.placed(folder(word()), session)
+        transcript_fixtures.write_bytes(self.files, transcript, b"")
+        self.scans[transcript] = empty_scan()
+        self.sessions[transcript] = session
+        return transcript
 
     def declare(self, session: str, repo: str, text: str, at: str) -> str:
         return self.added(session, {declaration_fields.REPO: repo, declaration_fields.TEXT: text}, at)
@@ -405,20 +398,17 @@ class Bench:
         self.files.write_bytes(path, generated.text().encode())
         return powershell_command(path)
 
-    def launch(self, transcript: str, command: str) -> str:
+    def launch(self, transcript: handle.Session, command: str) -> str:
         call = generated.hex_token()
-        self.scans[transcript][transcript_scan.GATES][call] = {
-            claude_code_protocol.BLOCK_ID: call,
-            claude_code_protocol.COMMAND: command,
-        }
+        self.scans[transcript][command_history.GATES][call] = launched(call, command)
         return call
 
-    def background(self, transcript: str, call: str, output: str | None = None) -> str:
+    def background(self, transcript: handle.Session, call: str, output: str | None = None) -> str:
         task = generated.hex_token()
-        self.scans[transcript][transcript_scan.RESULTS][call] = [task, output or folder(word(), word())]
+        self.scans[transcript][command_history.RESULTS][call] = [task, output or folder(word(), word())]
         return task
 
-    def running_task(self, transcript: str, output: str, written_at: float | None = None) -> str:
+    def running_task(self, transcript: handle.Session, output: str, written_at: float | None = None) -> str:
         self.files.write_text(output, generated.text())
         self.files.stamps[os.path.normpath(output)] = time.time() if written_at is None else written_at
         task = generated.hex_token()
@@ -435,14 +425,14 @@ class Bench:
         self.lines.setdefault(transcript, []).append(record)
         return task
 
-    def finish(self, transcript: str, task: str) -> None:
-        self.scans[transcript][transcript_scan.FINISHED].append(task)
+    def finish(self, transcript: handle.Session, task: str) -> None:
+        self.scans[transcript][command_history.FINISHED].append(task)
 
-    def stop(self, transcript: str, task: str) -> None:
-        self.scans[transcript][transcript_scan.STOPPED].append(task)
+    def stop(self, transcript: handle.Session, task: str) -> None:
+        self.scans[transcript][command_history.STOPPED].append(task)
 
-    def edit(self, transcript: str, at: str, target: str) -> None:
-        self.scans[transcript][transcript_scan.EDITS].append([at, target])
+    def edit(self, transcript: handle.Session, at: str, target: str) -> None:
+        self.scans[transcript][command_history.EDITS].append([at, target])
 
     def listed_checkouts(self, repo: str, workspace: str) -> list[str]:
         return list(self.worktrees.get(repo, []))

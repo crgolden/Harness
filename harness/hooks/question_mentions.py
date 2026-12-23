@@ -1,5 +1,6 @@
 import datetime
 import re
+from collections.abc import Mapping
 from typing import Any
 
 from harness.hooks import parking_lot_fields, stop_tokens
@@ -309,26 +310,18 @@ def reads_every_question(action: object, query: dict[str, Any]) -> bool:
     return limit is None or (isinstance(limit, int) and limit >= FULL_PAGE_LIMIT)
 
 
-def content_parts(record: dict[str, Any]) -> list[dict[str, Any]]:
-    content = (record.get(claude_code_protocol.MESSAGE) or {}).get(claude_code_protocol.CONTENT)
-    if not isinstance(content, list):
-        return []
-    return [artifact_db_calls.translated_part(part) for part in content if isinstance(part, dict)]
+def on_page(call: Mapping[str, Any], page_url: str | None) -> bool:
+    return not page_url or call.get(claude_code_protocol.ARTIFACT_URL) == page_url
 
 
-def page_artifact_call(part: dict[str, Any], page_url: str | None) -> dict[str, Any] | None:
-    part = artifact_db_calls.translated_part(part)
-    if not (
-        part.get(claude_code_protocol.TYPE) == claude_code_protocol.TOOL_USE
-        and part.get(claude_code_protocol.TOOL_NAME_FIELD) == claude_code_protocol.ARTIFACT_DATA
-        and isinstance(part.get(claude_code_protocol.TOOL_INPUT_FIELD), dict)
-    ):
-        return None
-    call = part[claude_code_protocol.TOOL_INPUT_FIELD]
-    return None if page_url and call.get(claude_code_protocol.ARTIFACT_URL) != page_url else call
+def full_read(call: Mapping[str, Any], content: object) -> bool:
+    query = json_fields.mapping(call, claude_code_protocol.ARTIFACT_QUERY)
+    return reads_every_question(call.get(claude_code_protocol.ACTION), dict(query)) and (
+        content is None or artifact_db_calls.complete(content)
+    )
 
 
-def question_write(call: dict[str, Any]) -> tuple[str, str] | None:
+def question_write(call: Mapping[str, Any]) -> tuple[str, str] | None:
     if (
         call.get(claude_code_protocol.ACTION)
         not in (claude_code_protocol.ARTIFACT_SET, claude_code_protocol.ARTIFACT_UPDATE)
@@ -345,7 +338,7 @@ def question_write(call: dict[str, Any]) -> tuple[str, str] | None:
     return doc_id, str(data[parking_lot_fields.STATUS])
 
 
-def question_read(call: dict[str, Any], result: dict[str, Any]) -> QuestionRead | None:
+def question_read(call: Mapping[str, Any], content: object) -> QuestionRead | None:
     if (
         call.get(claude_code_protocol.ACTION)
         not in (
@@ -356,8 +349,7 @@ def question_read(call: dict[str, Any], result: dict[str, Any]) -> QuestionRead 
         or call.get(claude_code_protocol.COLLECTION) != parking_lot_fields.QUESTIONS
     ):
         return None
-    query = json_fields.mapping(call, claude_code_protocol.ARTIFACT_QUERY)
-    content = result.get(claude_code_protocol.CONTENT)
+    query = dict(json_fields.mapping(call, claude_code_protocol.ARTIFACT_QUERY))
     whole = artifact_db_calls.complete(content)
     every = reads_every_question(call.get(claude_code_protocol.ACTION), query) and whole
     since = incremental_boundary(call.get(claude_code_protocol.ACTION), query) if whole else None
@@ -376,15 +368,14 @@ class ReadHistory:
     @property
     def full_at(self) -> datetime.datetime | None:
         stamp = self.state[FULL_AT]
-        return datetime.datetime.fromisoformat(stamp) if isinstance(stamp, str) else None
+        return stamp if isinstance(stamp, datetime.datetime) else None
 
-    def record(self, read: QuestionRead, at: object) -> None:
+    def record(self, read: QuestionRead, at: datetime.datetime | None) -> None:
         every, statuses, _ = read
         self.statuses.update(statuses)
-        landed = parse_time(at) if at else None
         newest = self.full_at
-        if every and landed is not None and (newest is None or landed > newest):
-            self.state[FULL_AT] = landed.isoformat()
+        if every and at is not None and (newest is None or at > newest):
+            self.state[FULL_AT] = at
 
     def covers_since(self, since: datetime.datetime) -> bool:
         from datetime import timedelta
@@ -400,13 +391,8 @@ class PageReads:
         self, page_url: str | None, history: ReadHistory | None = None, state: dict[str, Any] | None = None
     ) -> None:
         self.page_url = page_url
-        self.state: dict[str, Any] = state if state is not None else {CALLS: {}, COVERS_ALL: False, STATUSES: {}}
+        self.state: dict[str, Any] = state if state is not None else fresh_reads_state()
         self.history = history
-
-    @property
-    def calls(self) -> dict[str, dict[str, Any]]:
-        calls: dict[str, dict[str, Any]] = self.state[CALLS]
-        return calls
 
     @property
     def covers_all(self) -> bool:
@@ -417,26 +403,17 @@ class PageReads:
         statuses: dict[str, str | None] = self.state[STATUSES]
         return statuses
 
-    def take(self, part: dict[str, Any], at: object = None) -> None:
-        call = page_artifact_call(part, self.page_url)
-        if call is not None:
-            self.calls[str(part.get(claude_code_protocol.BLOCK_ID))] = call
+    def take(self, call: Mapping[str, Any], content: object, at: datetime.datetime | None = None) -> None:
+        if not on_page(call, self.page_url):
             return
-        tool_id = str(part.get(claude_code_protocol.TOOL_USE_ID))
-        if (
-            part.get(claude_code_protocol.TYPE) != claude_code_protocol.TOOL_RESULT
-            or part.get(claude_code_protocol.IS_ERROR)
-            or tool_id not in self.calls
-        ):
-            return
-        written = question_write(self.calls[tool_id])
+        written = question_write(call)
         if written is not None:
             question_id, status = written
             self.statuses[question_id] = status
             if self.history is not None and status in SETTLED_STATUSES:
                 self.history.statuses[question_id.lower()] = status
             return
-        read = question_read(self.calls[tool_id], part)
+        read = question_read(call, content)
         if read is None:
             return
         every, statuses, since = read
@@ -453,4 +430,4 @@ SETTLED_STATUSES = frozenset({parking_lot_fields.ANSWERED, parking_lot_fields.WI
 
 
 def fresh_reads_state() -> dict[str, Any]:
-    return {CALLS: {}, COVERS_ALL: False, STATUSES: {}}
+    return {COVERS_ALL: False, STATUSES: {}}

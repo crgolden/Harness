@@ -7,11 +7,13 @@ from typing import Any
 from harness.hooks import session_start
 from harness.hooks.session_start import GitRun, SkillAction, SkillEntry, SkillSource, SyncResult
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import env_names, exit_codes, gates_checkout
+from harness.shared import env_names, exit_codes, gates_checkout, plain_words
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks
 from tests.fakes import narrowed
-from tests.words import SPACE, folder, line, word
+from tests.transcripts import transcript_fixtures
+from tests.words import folder, line, word
 
 
 class Spans:
@@ -82,7 +84,7 @@ class Desk:
         self.protected_paths: list[str] = []
         self.set_variables: list[tuple[str, str | None]] = []
         self.quick_edits: list[tuple[list[str], str]] = []
-        self.digested: list[str] = []
+        self.digested: list[handle.Session] = []
         self.message_found: list[str] = []
         self.message_raises: Exception | None = None
         self.message_paths: list[str] = []
@@ -148,7 +150,7 @@ class Desk:
         self.environ[env_names.HARNESS_QUICK_EDIT_COMMAND] = json.dumps(command)
         return command
 
-    def answered_digest(self, transcript: str) -> str | None:
+    def answered_digest(self, transcript: handle.Session) -> str | None:
         self.digested.append(transcript)
         if self.digest_raises is not None:
             raise self.digest_raises
@@ -468,15 +470,16 @@ def test_control_a_renderer_plan_changing_nothing_writes_nothing() -> None:
 
 
 def test_must_restore_the_answers_after_a_compaction() -> None:
-    desk, path = Desk(), folder(word())
-    payload = {protocol.SOURCE: session_start.COMPACT, protocol.TRANSCRIPT_PATH: path}
+    desk, transcript = Desk(), handle.named(folder(word()))
+    payload = transcript_fixtures.carrying(transcript, {protocol.SOURCE: session_start.COMPACT})
     restored = narrowed(desk.digest, str) in narrowed(desk.context(payload), str)
-    assert (desk.digested, restored, picks.last(desk.spans.names)) == ([path], True, session_start.SPAN_ANSWERED_DIGEST)
+    gathered = (desk.digested, restored, picks.last(desk.spans.names))
+    assert gathered == ([transcript], True, session_start.SPAN_ANSWERED_DIGEST)
 
 
 def test_control_a_startup_reads_no_answers() -> None:
     desk = Desk()
-    desk.gather({protocol.SOURCE: word(), protocol.TRANSCRIPT_PATH: folder(word())})
+    desk.gather(transcript_fixtures.carrying(handle.named(folder(word())), {protocol.SOURCE: word()}))
     assert desk.digested == []
 
 
@@ -489,7 +492,7 @@ def test_control_a_compaction_naming_no_transcript_reads_no_answers() -> None:
 def test_must_warn_answers_that_could_not_be_read() -> None:
     desk, text = Desk(), word()
     desk.digest_raises = LookupError(text)
-    payload = {protocol.SOURCE: session_start.COMPACT, protocol.TRANSCRIPT_PATH: folder(word())}
+    payload = transcript_fixtures.carrying(handle.named(folder(word())), {protocol.SOURCE: session_start.COMPACT})
     error = LookupError.__name__ + session_start.ERROR_JOIN + text
     assert picks.first(session_start.answered_report(session_start.COMPACT, None, error).context) in desk.context(
         payload
@@ -508,7 +511,7 @@ def test_control_a_session_in_the_workspace_tells_the_operator_nothing() -> None
 
 def test_must_read_a_setting_trimmed() -> None:
     name, value = word(), word()
-    assert session_start.setting({name: SPACE + value + SPACE}, name) == value
+    assert session_start.setting({name: plain_words.SPACE + value + plain_words.SPACE}, name) == value
 
 
 def test_control_a_blank_setting_is_unset() -> None:

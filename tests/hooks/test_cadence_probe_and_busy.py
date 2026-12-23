@@ -3,12 +3,14 @@ import os
 from datetime import UTC, datetime
 from typing import Any
 
-from harness.hooks import declaration_fields, transcript_scan
+from harness.hooks import command_history, declaration_fields
 from harness.hooks import gate_cadence_check as gate
-from harness.shared import claude_code_protocol, claude_temp, workspace_names
+from harness.shared import claude_temp, workspace_names
 from harness.testing import generated
+from harness.transcripts import session
 from tests import picks
-from tests.hooks.cadence_bench import Bench, empty_scan, powershell_command, single_quoted
+from tests.hooks.cadence_bench import Bench, empty_scan, launched, powershell_command, single_quoted
+from tests.transcripts import transcript_fixtures
 from tests.words import folder, word
 
 
@@ -17,13 +19,7 @@ def iso(seconds: float) -> str:
 
 
 def run(command: str, state: str, at: str | None = None, output: str | None = None) -> dict[str, Any]:
-    return {
-        claude_code_protocol.BLOCK_ID: generated.hex_token(),
-        claude_code_protocol.COMMAND: command,
-        gate.STATE: state,
-        claude_code_protocol.TIMESTAMP: at,
-        gate.OUTPUT_FILE: output,
-    }
+    return {**launched(generated.hex_token(), command, at), gate.STATE: state, gate.OUTPUT_FILE: output}
 
 
 def probe_of(path: str) -> str:
@@ -105,9 +101,9 @@ def test_control_a_pending_call_with_no_readable_launch_time_is_over() -> None:
 def test_must_count_a_peers_pending_call_live_only_where_its_session_folder_is() -> None:
     bench = Bench()
     now = generated.number()
-    session = folder(word(), word())
-    bench.files.make_dirs(session)
-    assert gate.is_live(pending_now(word(), now), now, session, cadence=bench.cadence)
+    session_folder = folder(word(), word())
+    bench.files.make_dirs(session_folder)
+    assert gate.is_live(pending_now(word(), now), now, session_folder, cadence=bench.cadence)
 
 
 def test_control_a_peers_pending_call_from_another_machine_is_not_live_here() -> None:
@@ -151,10 +147,7 @@ def test_must_match_the_call_being_judged_by_its_id() -> None:
     command = word()
     judged = run(command, gate.FINISHED)
     gates = [judged, run(command, declaration_fields.PENDING, iso(generated.number()))]
-    assert (
-        gate.current_call_id(gates, command, judged[claude_code_protocol.BLOCK_ID])
-        == judged[claude_code_protocol.BLOCK_ID]
-    )
+    assert gate.current_call_id(gates, command, judged[command_history.GATE_ID]) == judged[command_history.GATE_ID]
 
 
 def test_must_match_the_call_being_judged_without_an_id_by_its_newest_pending_launch() -> None:
@@ -162,14 +155,14 @@ def test_must_match_the_call_being_judged_without_an_id_by_its_newest_pending_la
     first = generated.number()
     newest = run(command, declaration_fields.PENDING, iso(first + generated.number()))
     gates = [newest, run(command, declaration_fields.PENDING, iso(first))]
-    assert gate.current_call_id(gates, command, None) == newest[claude_code_protocol.BLOCK_ID]
+    assert gate.current_call_id(gates, command, None) == newest[command_history.GATE_ID]
 
 
 def test_must_rank_a_timed_pending_launch_above_an_untimed_one() -> None:
     command = word()
     timed = run(command, declaration_fields.PENDING, iso(generated.number()))
     gates = [run(command, declaration_fields.PENDING), timed]
-    assert gate.current_call_id(gates, command, None) == timed[claude_code_protocol.BLOCK_ID]
+    assert gate.current_call_id(gates, command, None) == timed[command_history.GATE_ID]
 
 
 def test_control_a_finished_launch_of_the_command_is_not_the_call_being_judged() -> None:
@@ -186,7 +179,7 @@ def test_control_a_pending_launch_of_another_command_is_not_the_call_being_judge
 def test_must_keep_this_sessions_gate_on_the_probed_checkout_as_freezing_it() -> None:
     bench = Bench()
     command, checkout = bench.workspace_gate(generated.repo_name())
-    same = {claude_code_protocol.COMMAND: command}
+    same = {command_history.GATE_COMMAND: command}
     assert gate.gates_freezing_checkout([same], checkout, bench.workspace, cadence=bench.cadence) == [same]
 
 
@@ -196,7 +189,7 @@ def test_control_this_sessions_gate_on_another_checkout_freezes_nothing_probed()
     other = bench.workspace_gate(generated.repo_name()).command
     assert (
         gate.gates_freezing_checkout(
-            [{claude_code_protocol.COMMAND: other}], checkout, bench.workspace, cadence=bench.cadence
+            [{command_history.GATE_COMMAND: other}], checkout, bench.workspace, cadence=bench.cadence
         )
         == []
     )
@@ -206,7 +199,7 @@ def test_must_keep_a_run_whose_checkout_cannot_be_read_as_freezing_it() -> None:
     bench = Bench()
     checkout = bench.workspace_gate(generated.repo_name()).checkout
     unreadable = {
-        claude_code_protocol.COMMAND: powershell_command(
+        command_history.GATE_COMMAND: powershell_command(
             folder(word(), generated.file_name(workspace_names.POWERSHELL_SUFFIX))
         )
     }
@@ -219,7 +212,7 @@ def test_must_refuse_a_gate_while_this_sessions_own_run_is_live_naming_the_newes
     own = [pending_now(word(), now), pending_now(word(), now)]
     assert busy(bench, own, now) == (
         gate.DENY,
-        gate.GATE_PROTOCOL_HEAD + gate.IN_FLIGHT_REASON.format(command=picks.last(own)[claude_code_protocol.COMMAND]),
+        gate.GATE_PROTOCOL_HEAD + gate.IN_FLIGHT_REASON.format(command=picks.last(own)[command_history.GATE_COMMAND]),
     )
 
 
@@ -229,7 +222,7 @@ def test_must_refuse_a_probe_beside_this_sessions_own_live_full_gate() -> None:
     own = [pending_now(bench.gate_command(), now)]
     assert busy(bench, own, now, probe=True) == (
         gate.DENY,
-        gate.GATE_PROTOCOL_HEAD + gate.IN_FLIGHT_REASON.format(command=picks.first(own)[claude_code_protocol.COMMAND]),
+        gate.GATE_PROTOCOL_HEAD + gate.IN_FLIGHT_REASON.format(command=picks.first(own)[command_history.GATE_COMMAND]),
     )
 
 
@@ -245,7 +238,7 @@ def test_must_refuse_a_full_gate_beside_this_sessions_own_live_probe() -> None:
     own = [pending_now(probe_of(folder(word(), workspace_names.GATE_PS1)), now)]
     assert busy(bench, own, now) == (
         gate.DENY,
-        gate.GATE_PROTOCOL_HEAD + gate.IN_FLIGHT_REASON.format(command=picks.first(own)[claude_code_protocol.COMMAND]),
+        gate.GATE_PROTOCOL_HEAD + gate.IN_FLIGHT_REASON.format(command=picks.first(own)[command_history.GATE_COMMAND]),
     )
 
 
@@ -299,23 +292,18 @@ class Peers:
         self.bench, self.now = bench, now
         root = folder(word())
         self.temp_root = folder(word())
-        self.own = os.path.join(root, word(), generated.session_id() + claude_code_protocol.TRANSCRIPT_SUFFIX)
-        self.peer = os.path.join(root, word(), generated.session_id() + claude_code_protocol.TRANSCRIPT_SUFFIX)
-        bench.files.write_bytes(self.own, b"")
-        bench.files.write_bytes(self.peer, b"")
-        bench.files.stamps[os.path.normpath(self.peer)] = now
+        self.own = transcript_fixtures.placed(os.path.join(root, word()), generated.session_id())
+        self.peer_id = generated.session_id()
+        self.peer = transcript_fixtures.placed(os.path.join(root, word()), self.peer_id)
+        transcript_fixtures.write_bytes(bench.files, self.own, b"")
+        transcript_fixtures.stamp(bench.files, transcript_fixtures.write_bytes(bench.files, self.peer, b""), now)
         bench.scans[self.own] = empty_scan()
         bench.scans[self.peer] = empty_scan()
 
     def launched(self, command: str) -> str:
         call = generated.hex_token()
-        launch = {
-            claude_code_protocol.BLOCK_ID: call,
-            claude_code_protocol.COMMAND: command,
-            claude_code_protocol.TIMESTAMP: iso(self.now),
-        }
-        self.bench.scans[self.peer][transcript_scan.GATES][call] = launch
-        self.bench.files.make_dirs(gate.session_temp_dir(self.peer, self.temp_root))
+        self.bench.scans[self.peer][command_history.GATES][call] = launched(call, command, iso(self.now))
+        self.bench.files.make_dirs(session.temp_folder(self.peer, self.temp_root))
         return call
 
     def judged(self) -> object:
@@ -329,7 +317,7 @@ def test_must_refuse_a_gate_while_a_peer_on_this_machine_runs_one() -> None:
     peers.launched(command)
     assert peers.judged() == (
         gate.DENY,
-        gate.GATE_PROTOCOL_HEAD + gate.PEER_REASON.format(command=command, transcript=peers.peer),
+        gate.GATE_PROTOCOL_HEAD + gate.PEER_REASON.format(command=command, session=peers.peer_id),
     )
 
 
@@ -344,10 +332,7 @@ def test_control_a_peer_launch_this_sessions_own_transcript_holds_is_its_own() -
     bench = Bench()
     peers = Peers(bench, generated.number())
     call = peers.launched(bench.gate_command())
-    bench.scans[peers.own][transcript_scan.GATES][call] = {
-        claude_code_protocol.BLOCK_ID: call,
-        claude_code_protocol.COMMAND: word(),
-    }
+    bench.scans[peers.own][command_history.GATES][call] = launched(call, word())
     assert peers.judged() is None
 
 
@@ -356,7 +341,7 @@ def test_control_a_peer_transcript_older_than_the_peer_window_is_not_read() -> N
     now = generated.number()
     peers = Peers(bench, now)
     peers.launched(bench.gate_command())
-    bench.files.stamps[os.path.normpath(peers.peer)] = now - gate.PEER_WINDOW_SECONDS - generated.number()
+    transcript_fixtures.stamp(bench.files, peers.peer, now - gate.PEER_WINDOW_SECONDS - generated.number())
     assert peers.judged() is None
 
 

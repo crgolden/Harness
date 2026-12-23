@@ -1,9 +1,10 @@
+import hashlib
 import os
 import re
 from collections.abc import Mapping
 
 from harness.ports import FixtureRemoval, PathProbes, RecordListing, TreeRemoval
-from harness.shared import env_names, os_names
+from harness.shared import claude_code_protocol, env_names, os_names
 from harness.shared.adapter_set import Adapters
 
 NOT_KEY_CHARACTER = r"[^a-z0-9]"
@@ -16,9 +17,12 @@ BARE_GROUP = "bare"
 AUDITS = "audits"
 SCRATCH = "scratch"
 CLAUDE_STOPGATE = "claude-stopgate"
-TRANSCRIPT_STORE = "transcript-store"
+INDEX_STORES = "transcript-store"
+STORE_SUFFIX = ".sqlite"
 GATE_CADENCE_CACHE = "gate-cadence-cache"
-SHELL_UNTOUCHED_FOLDERS = (CLAUDE_STOPGATE, TRANSCRIPT_STORE)
+CACHE_KEY_DIGITS = hashlib.sha256().digest_size * 2
+RE_CACHE_KEY = re.compile(rf"[0-9a-f]{{{CACHE_KEY_DIGITS}}}")
+SHELL_UNTOUCHED_FOLDERS = (CLAUDE_STOPGATE, INDEX_STORES)
 GATE_STATE_FOLDER = "gate-state"
 GATE_SLOT_RECORD = "gate-slot.json"
 GATE_SLOT_LOCK = "gate-slot.lock"
@@ -29,8 +33,11 @@ GATE_QUEUE_SESSION = "sessionId"
 GATE_QUEUE_REPO = "repo"
 GATE_QUEUE_JOINED_AT = "joinedAt"
 AUDIT_VERDICTS = "verdicts.jsonl"
+MESSAGES_JSONL = "messages.jsonl"
 DECISIONS_LOG = "decisions.log"
 WORK_PRODUCTS = "work-products"
+EVENTS_SUFFIX = ".events.jsonl"
+STANDING_SUFFIX = ".standing.json"
 PARKING_LOT = "parking-lot"
 SESSION_AUDIT = "session-audit"
 CLAUDE = "claude"
@@ -100,8 +107,8 @@ def stop_gate_state_under(account: str) -> str:
     return os.path.join(account, CLAUDE_STOPGATE)
 
 
-def transcript_store_under(account: str) -> str:
-    return os.path.join(account, TRANSCRIPT_STORE)
+def index_stores_under(account: str) -> str:
+    return os.path.join(account, INDEX_STORES)
 
 
 def quarantine_under(account: str) -> str:
@@ -185,6 +192,10 @@ def home_in(environ: Mapping[str, str]) -> str:
     return environ.get(env_names.USERPROFILE) or environ.get(env_names.HOME) or HOME_MARK
 
 
+def config_folder(environ: Mapping[str, str], home: str | None = None) -> str:
+    return environ.get(claude_code_protocol.CONFIG_DIR_ENV) or os.path.join(home or home_in(environ), CLAUDE_FOLDER)
+
+
 def expand_in(path: str, environ: Mapping[str, str]) -> str:
     if path == HOME_MARK or path.startswith(HOME_PREFIXES):
         path = home_in(environ) + path[len(HOME_MARK) :]
@@ -209,8 +220,8 @@ def stop_gate_state_root_of(adapters: Adapters) -> str:
     return stop_gate_state_under(account_root_of(adapters))
 
 
-def transcript_store_root_of(adapters: Adapters) -> str:
-    return transcript_store_under(account_root_of(adapters))
+def index_stores_root_of(adapters: Adapters) -> str:
+    return index_stores_under(account_root_of(adapters))
 
 
 def quarantine_root_of(adapters: Adapters) -> str:

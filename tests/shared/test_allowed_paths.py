@@ -69,7 +69,7 @@ def test_must_hold_every_folder_a_handed_in_path_may_resolve_into() -> None:
     assert allowed_paths.candidate_roots(home, workspace, {}, roots) == [
         workspace,
         os.path.join(home, allowed_paths.SOURCE, session_home.WORKTREES),
-        os.path.join(home, allowed_paths.CLAUDE_HOME),
+        os.path.join(home, claude_temp.CLAUDE_FOLDER),
         roots.scratch,
         roots.account,
         roots.gates,
@@ -97,6 +97,28 @@ def test_control_a_refused_payload_path_reads_as_none() -> None:
 
 def test_control_a_payload_naming_no_path_reads_as_none() -> None:
     assert allowed_paths.payload_path_in(None, [drive_folder()], FakeFiles()) is None
+
+
+def test_must_count_a_root_as_within_itself_and_not_beneath_itself() -> None:
+    root = drive_folder()
+    assert (allowed_paths.within(root, root), allowed_paths.beneath(root, root)) == (True, False)
+
+
+def test_must_count_a_drive_root_as_within_itself_and_not_beneath_itself() -> None:
+    root = drive()
+    assert (allowed_paths.within(root, root), allowed_paths.beneath(root, root)) == (True, False)
+
+
+def test_must_count_a_file_under_a_root_written_with_a_trailing_separator_as_beneath_it() -> None:
+    root = drive_folder()
+    inside = os.path.join(root, generated.file_name(TEXT))
+    assert (allowed_paths.beneath(inside, root + os.sep), allowed_paths.within(inside, root)) == (True, True)
+
+
+def test_control_a_sibling_whose_name_starts_with_the_root_is_not_within_it() -> None:
+    root = drive_folder()
+    sibling = os.path.join(root + generated.lowercase_token(), generated.file_name(TEXT))
+    assert (allowed_paths.within(sibling, root), allowed_paths.beneath(sibling, root)) == (False, False)
 
 
 def test_control_a_payload_value_that_is_no_string_reads_as_none() -> None:

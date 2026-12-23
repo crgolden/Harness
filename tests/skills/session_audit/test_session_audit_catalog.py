@@ -1,9 +1,7 @@
 import json
-import os
 from typing import Any
 
-from harness.hooks import mid_turn
-from harness.shared import claude_code_protocol, exit_codes, safe_names, text_lines
+from harness.shared import audit_catalog, claude_code_protocol, exit_codes, plain_words, safe_names, text_lines
 from harness.skills.session_audit import session_audit as audit
 from harness.testing import generated
 from tests import picks
@@ -15,7 +13,6 @@ from tests.skills.session_audit.bench import (
     answer,
     assistant,
     blob,
-    folder,
     last_prompt,
     line,
     queued,
@@ -31,6 +28,7 @@ from tests.skills.session_audit.bench import (
     user,
     words,
 )
+from tests.transcripts import transcript_fixtures
 
 
 def markup() -> str:
@@ -68,7 +66,7 @@ class Channels:
         self.queued, self.skill, self.rider = uid(), uid(), uid()
         self.rejected, self.answered = uid(), uid()
         self.marker, self.markup_rider = uid(), uid()
-        local = picks.first(sorted(audit.LOCAL_COMMANDS))
+        local = picks.first(sorted(claude_code_protocol.LOCAL_COMMANDS))
         early = [
             typed(self.typed, words()),
             queued(self.mid, words(), HUMAN),
@@ -79,10 +77,17 @@ class Channels:
             user(self.skill, slash(generated.lowercase_token(), generated.blank())),
             user(self.rider, [tool_result(uid(), words()), text_block(words())]),
             rejection(self.rejected, self.rejected_tool, self.feedback),
-            assistant(uid(), tool_use(self.ask_tool, audit.QUESTION_TOOL, {})),
-            answer(self.answered, self.ask_tool, f"{picks.first(audit.ANSWER_PREFIXES)}: {words()}"),
+            assistant(uid(), tool_use(self.ask_tool, claude_code_protocol.ASK_USER_QUESTION, {})),
+            answer(self.answered, self.ask_tool, f"{picks.first(claude_code_protocol.ANSWER_PREFIXES)}: {words()}"),
         ]
-        quoted = f"{words()} {audit.REJECTION_PREFIX} {audit.REJECTION_FEEDBACK} {picks.first(audit.ANSWER_PREFIXES)}"
+        quoted = plain_words.SPACE.join(
+            [
+                words(),
+                claude_code_protocol.REJECTION_SENTENCE,
+                claude_code_protocol.REJECTION_SAID,
+                picks.first(claude_code_protocol.ANSWER_PREFIXES),
+            ]
+        )
         skip = [
             user(uid(), markup(), PEER),
             user(
@@ -100,15 +105,15 @@ class Channels:
             said(uid(), words()),
             assistant(uid(), tool_use(self.shell_tool, claude_code_protocol.POWERSHELL, {})),
             user(uid(), [tool_result(self.shell_tool, quoted, error=True)]),
-            user(uid(), [tool_result(uid(), f"{audit.REJECTION_PREFIX} {words()}", error=True)]),
+            user(uid(), [tool_result(uid(), f"{claude_code_protocol.REJECTION_SENTENCE} {words()}", error=True)]),
             user(uid(), [tool_result(uid(), words()), text_block(words())], PEER),
         ]
         residue = [
-            user(self.marker, [text_block(picks.first(audit.INTERRUPT_MARKERS))]),
+            user(self.marker, [text_block(picks.first(claude_code_protocol.INTERRUPT_MARKERS))]),
             user(self.markup_rider, [tool_result(uid(), words()), text_block(markup())]),
         ]
         self.cache, self.result = self.bench.synced(*early, *skip, *late, *residue)
-        self.rejected_key = self.rejected + audit.ID_SUFFIX_MARK + self.rejected_tool
+        self.rejected_key = self.rejected + audit_catalog.ID_SUFFIX_MARK + self.rejected_tool
         self.order = [
             self.typed,
             self.mid,
@@ -117,15 +122,15 @@ class Channels:
             self.skill,
             self.rider,
             self.rejected_key,
-            self.answered + audit.ID_SUFFIX_MARK + self.ask_tool,
+            self.answered + audit_catalog.ID_SUFFIX_MARK + self.ask_tool,
         ]
         self.counted = {
             claude_code_protocol.TYPED_SOURCE: [self.typed],
-            audit.MID_TURN_CHANNEL: [self.mid],
+            audit_catalog.MID_TURN_CHANNEL: [self.mid],
             claude_code_protocol.QUEUED_SOURCE: [self.queued],
-            audit.RIDER_CHANNEL: [self.rider],
-            audit.REJECTION_CHANNEL: [self.rejected_key],
-            audit.ANSWER_CHANNEL: [self.answered + audit.ID_SUFFIX_MARK + self.ask_tool],
+            audit_catalog.RIDER_CHANNEL: [self.rider],
+            audit_catalog.REJECTION_CHANNEL: [self.rejected_key],
+            audit_catalog.ANSWER_CHANNEL: [self.answered + audit_catalog.ID_SUFFIX_MARK + self.ask_tool],
         }
 
     def channel_of(self) -> dict[str, str]:
@@ -150,13 +155,13 @@ def test_must_give_each_message_its_channel() -> None:
             seen.order,
             [
                 claude_code_protocol.TYPED_SOURCE,
-                audit.MID_TURN_CHANNEL,
-                audit.SLASH_CHANNEL,
+                audit_catalog.MID_TURN_CHANNEL,
+                audit_catalog.SLASH_CHANNEL,
                 claude_code_protocol.QUEUED_SOURCE,
-                audit.SLASH_CHANNEL,
-                audit.RIDER_CHANNEL,
-                audit.REJECTION_CHANNEL,
-                audit.ANSWER_CHANNEL,
+                audit_catalog.SLASH_CHANNEL,
+                audit_catalog.RIDER_CHANNEL,
+                audit_catalog.REJECTION_CHANNEL,
+                audit_catalog.ANSWER_CHANNEL,
             ],
             strict=True,
         )
@@ -170,7 +175,7 @@ def test_must_keep_only_the_operators_words_of_rejection_feedback() -> None:
 
 def test_must_catch_an_interrupt_marker_and_a_markup_rider_as_residue() -> None:
     seen = Channels()
-    assert ids(seen.result[audit.RESIDUE_FIELD]) == [seen.marker, seen.markup_rider]
+    assert ids(seen.result[audit_catalog.RESIDUE_FIELD]) == [seen.marker, seen.markup_rider]
 
 
 def test_must_number_each_message_by_its_transcript_position() -> None:
@@ -191,12 +196,12 @@ def test_must_print_a_typed_records_shape_in_the_shape_table() -> None:
     _, lines = audit.reconcile(seen.cache)
     shape = (
         claude_code_protocol.USER,
-        audit.HUMAN_ORIGIN,
+        claude_code_protocol.HUMAN,
         claude_code_protocol.TYPED_SOURCE,
-        audit.NO_FIELD,
-        audit.TEXT_SHAPE,
-        audit.NO_FIELD,
-        audit.NO_FIELD,
+        audit_catalog.NO_FIELD,
+        audit_catalog.TEXT_SHAPE,
+        audit_catalog.NO_FIELD,
+        audit_catalog.NO_FIELD,
     )
     assert (
         audit.SHAPES_HEAD in lines,
@@ -222,14 +227,19 @@ def absorbed(content: str, command: str) -> bytes:
             claude_code_protocol.OPERATION: claude_code_protocol.REMOVE,
             claude_code_protocol.TIMESTAMP: stamp(),
             claude_code_protocol.CONTENT: content,
-            mid_turn.REASON: mid_turn.ABSORBED_MID_TURN,
+            claude_code_protocol.OPERATION_REASON: claude_code_protocol.ABSORBED_MID_TURN,
             claude_code_protocol.COMMAND_UUID: command,
         }
     )
 
 
 def surfaced(*shown: str) -> bytes:
-    return blob(*(mid_turn.MID_TURN_PREFIX + text + mid_turn.MID_TURN_SUFFIX + " " + words() for text in shown))
+    return blob(
+        *(
+            claude_code_protocol.MID_TURN_PREFIX + text + claude_code_protocol.MID_TURN_SUFFIX + " " + words()
+            for text in shown
+        )
+    )
 
 
 class MidTurn:
@@ -261,7 +271,7 @@ class MidTurn:
             said(uid(), words()),
         )
         self.cache = self.bench.cache()
-        self.first = audit.sync(self.transcript, self.cache)
+        self.first = audit.sync(self.cache)
 
     def land(self) -> dict[str, Any]:
         attachment = {
@@ -280,7 +290,7 @@ class MidTurn:
                 }
             ),
         )
-        return audit.sync(self.transcript, self.cache)
+        return audit.sync(self.cache)
 
 
 def test_must_catalog_a_mid_turn_message_before_its_attachment_lands() -> None:
@@ -288,7 +298,7 @@ def test_must_catalog_a_mid_turn_message_before_its_attachment_lands() -> None:
     found = [
         (m[claude_code_protocol.TEXT], m[audit.HAS_IMAGE_FIELD])
         for m in seen.first[audit.NEW_FIELD]
-        if m[audit.CHANNEL_FIELD] == audit.MID_TURN_CHANNEL
+        if m[audit.CHANNEL_FIELD] == audit_catalog.MID_TURN_CHANNEL
     ]
     assert found == [(seen.absorbed, False), (seen.second, False), (seen.after, False)]
 
@@ -318,7 +328,7 @@ def test_control_the_attachment_that_lands_later_adds_no_second_row() -> None:
 
 
 def mid_turn_count(seen: MidTurn) -> str:
-    return f"{audit.MID_TURN_CHANNEL!r}: {len(seen.mid_turn)}"
+    return f"{audit_catalog.MID_TURN_CHANNEL!r}: {len(seen.mid_turn)}"
 
 
 def test_must_recount_each_mid_turn_message_once_before_it_lands() -> None:
@@ -338,7 +348,7 @@ class Interrupted:
     def __init__(self) -> None:
         self.bench = Bench()
         self.marker_record, self.carried = uid(), uid()
-        self.marker = picks.first(audit.INTERRUPT_MARKERS) + text_lines.LINE_END
+        self.marker = picks.first(claude_code_protocol.INTERRUPT_MARKERS) + text_lines.LINE_END
         self.carried_text, self.after = words(), words() + ">"
         self.after_interrupt = [self.after]
         self.transcript = self.bench.write(
@@ -352,16 +362,24 @@ class Interrupted:
             last_prompt(self.after),
         )
         self.cache = self.bench.cache()
-        self.first = audit.sync(self.transcript, self.cache)
-        self.size_before_reply = self.bench.files.size(self.transcript)
+        self.first = audit.sync(self.cache)
+        self.size_before_reply = transcript_fixtures.size(self.bench.files, self.transcript)
         self.bench.append(self.transcript, said(uid(), words()))
-        self.next = audit.sync(self.transcript, self.cache)
+        self.next = audit.sync(self.cache)
 
     def every(self) -> list[dict[str, Any]]:
         return narrowed(self.first[audit.NEW_FIELD] + self.next[audit.NEW_FIELD], list)
 
     def other(self, **fields: str) -> dict[str, Any]:
         return dict(picks.first(self.cache.messages()), **fields)
+
+
+def test_must_resume_the_next_sync_at_the_line_of_an_unsettled_blob() -> None:
+    before = (typed(uid(), words()), said(uid(), words()), typed(uid(), words()))
+    marker = picks.first(claude_code_protocol.INTERRUPT_MARKERS) + text_lines.LINE_END
+    cache, _ = Bench().synced(*before, blob(marker, words()))
+    [held] = cache.state()[audit.FILES_FIELD].values()
+    assert (held[audit.OFFSET_FIELD], held[audit.LINE_FIELD]) == (len(b"".join(before)), len(before))
 
 
 def test_must_wait_for_the_reply_that_settles_a_blob_only_message() -> None:
@@ -378,7 +396,9 @@ def test_must_wait_for_the_reply_that_settles_a_blob_only_message() -> None:
 def test_must_catalog_once_text_typed_after_an_interrupt_that_only_a_blob_carries() -> None:
     seen = Interrupted()
     assert [
-        m[claude_code_protocol.TEXT] for m in seen.every() if m[audit.CHANNEL_FIELD] == audit.AFTER_INTERRUPT_CHANNEL
+        m[claude_code_protocol.TEXT]
+        for m in seen.every()
+        if m[audit.CHANNEL_FIELD] == audit_catalog.AFTER_INTERRUPT_CHANNEL
     ] == [seen.after]
 
 
@@ -389,39 +409,37 @@ def test_control_blob_text_a_user_record_carries_is_not_cataloged_again() -> Non
 
 def test_control_harness_markup_after_an_interrupt_is_not_cataloged() -> None:
     seen = Interrupted()
-    assert [
-        m for m in seen.every() if m[claude_code_protocol.TEXT].startswith(picks.first(audit.BLOB_HARNESS_PREFIXES))
-    ] == []
+    assert [m for m in seen.every() if m[claude_code_protocol.TEXT].startswith(claude_code_protocol.TAG_OPEN)] == []
 
 
 def test_must_keep_an_interrupt_marker_alone_as_residue() -> None:
     seen = Interrupted()
-    assert seen.marker_record in ids(seen.first[audit.RESIDUE_FIELD])
+    assert seen.marker_record in ids(seen.first[audit_catalog.RESIDUE_FIELD])
 
 
 def test_control_a_resync_after_settling_adds_nothing() -> None:
     seen = Interrupted()
-    assert audit.sync(seen.transcript, seen.cache)[audit.NEW_FIELD] == []
+    assert audit.sync(seen.cache)[audit.NEW_FIELD] == []
 
 
 def test_must_recount_the_after_interrupt_message_by_its_second_route() -> None:
     seen = Interrupted()
     code, lines = audit.reconcile(seen.cache)
-    found = counted(lines, audit.AFTER_INTERRUPT_CHANNEL, len(seen.after_interrupt))
+    found = counted(lines, audit_catalog.AFTER_INTERRUPT_CHANNEL, len(seen.after_interrupt))
     assert (code, found) == (exit_codes.SUCCEEDED, True)
 
 
 def test_must_list_a_message_from_a_transcript_outside_the_chain_and_not_recount_it() -> None:
     seen = Interrupted()
-    elsewhere = os.path.join(folder(), generated.file_name(claude_code_protocol.TRANSCRIPT_SUFFIX))
-    message = seen.other(id=uid(), file=elsewhere)
+    elsewhere = generated.session_id()
+    message = seen.other(id=uid(), session=elsewhere)
     added = [message]
     appended(seen.cache, message)
     code, lines = audit.reconcile(seen.cache)
     row = audit.ELSEWHERE_ROW.format(
         id=message[claude_code_protocol.BLOCK_ID][: safe_names.SHORT_ID_LENGTH],
         channel=message[audit.CHANNEL_FIELD],
-        path=elsewhere,
+        session=elsewhere,
     )
     head, first_row, *_ = lines
     assert (code, head, first_row) == (exit_codes.SUCCEEDED, audit.ELSEWHERE_HEAD.format(count=len(added)), row)
@@ -429,7 +447,7 @@ def test_must_list_a_message_from_a_transcript_outside_the_chain_and_not_recount
 
 def test_must_list_a_message_whose_record_the_transcript_no_longer_holds_and_not_recount_it() -> None:
     seen = Interrupted()
-    message = seen.other(id=uid(), file=audit.portable(seen.transcript))
+    message = seen.other(id=uid(), session=seen.bench.session)
     added = [message]
     appended(seen.cache, message)
     code, lines = audit.reconcile(seen.cache)
@@ -442,18 +460,11 @@ def test_must_list_a_message_whose_record_the_transcript_no_longer_holds_and_not
     assert (code, head, first_row) == (exit_codes.SUCCEEDED, audit.LOST_HEAD.format(count=len(added)), row)
 
 
-def test_must_recount_a_message_cataloged_under_another_case_of_the_same_path() -> None:
-    seen = Interrupted()
-    added = [seen.other(id=seen.carried + audit.ID_SUFFIX_MARK + uid(), file=seen.transcript.swapcase())]
-    appended(seen.cache, picks.first(added))
-    code, lines = audit.reconcile(seen.cache)
-    assert (code, audit.ELSEWHERE_HEAD.format(count=len(added)) in lines) == (exit_codes.FAILED, False)
-
-
 def test_control_an_extra_message_whose_record_the_transcript_holds_is_recounted_and_mismatches() -> None:
     seen = Interrupted()
     appended(
-        seen.cache, seen.other(id=seen.carried + audit.ID_SUFFIX_MARK + uid(), file=audit.portable(seen.transcript))
+        seen.cache,
+        seen.other(id=seen.carried + audit_catalog.ID_SUFFIX_MARK + uid(), session=seen.bench.session),
     )
     code, lines = audit.reconcile(seen.cache)
     assert (code, picks.last(lines)) == (exit_codes.FAILED, audit.RECONCILE_MISMATCH)
@@ -461,7 +472,7 @@ def test_control_an_extra_message_whose_record_the_transcript_holds_is_recounted
 
 def test_control_an_invented_message_in_the_chains_transcript_mismatches() -> None:
     seen = Interrupted()
-    appended(seen.cache, seen.other(id=generated.lowercase_token(), file=audit.portable(seen.transcript)))
+    appended(seen.cache, seen.other(id=generated.lowercase_token(), session=seen.bench.session))
     code, lines = audit.reconcile(seen.cache)
     assert (code, picks.last(lines)) == (exit_codes.FAILED, audit.RECONCILE_MISMATCH)
 
@@ -501,7 +512,7 @@ def test_control_a_last_prompt_naming_a_cataloged_message_adds_nothing() -> None
 
 def test_control_a_resync_after_cataloging_a_prompt_only_message_adds_nothing() -> None:
     seen = PromptOnly()
-    assert audit.sync(seen.bench.transcript(), seen.cache)[audit.NEW_FIELD] == []
+    assert audit.sync(seen.cache)[audit.NEW_FIELD] == []
 
 
 def test_must_match_once_the_prompt_only_message_is_cataloged() -> None:
@@ -514,22 +525,22 @@ class Incremental:
         self.bench = Bench()
         self.cache, _ = self.bench.synced(typed(uid(), words()))
         self.transcript = self.bench.transcript()
-        self.again = audit.sync(self.transcript, self.cache)
+        self.again = audit.sync(self.cache)
         self.next, self.late = uid(), uid()
         partial = typed(self.late, words())
         cut = generated.positive_below(len(partial))
         head, self.rest = partial[:cut], partial[cut:]
         self.bench.append(self.transcript, typed(self.next, words()), head)
-        self.grown = audit.sync(self.transcript, self.cache)
-        self.complete_end = self.bench.files.size(self.transcript) - len(head)
+        self.grown = audit.sync(self.cache)
+        self.complete_end = transcript_fixtures.size(self.bench.files, self.transcript) - len(head)
 
     def offset(self) -> int:
-        held = self.cache.state()[audit.FILES_FIELD][self.bench.audit.portable(self.transcript)]
+        held = self.cache.state()[audit.FILES_FIELD][self.bench.session]
         return int(held[audit.OFFSET_FIELD])
 
     def finish(self) -> dict[str, Any]:
         self.bench.append(self.transcript, self.rest)
-        return audit.sync(self.transcript, self.cache)
+        return audit.sync(self.cache)
 
 
 def test_control_an_idempotent_resync_reads_nothing_and_adds_nothing() -> None:

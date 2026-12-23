@@ -4,7 +4,7 @@ import os
 import pytest
 
 from harness.hooks import declaration, declaration_fields
-from harness.shared import allowed_paths, claude_code_protocol, exit_codes, git_args, session_home, text_lines
+from harness.shared import claude_temp, exit_codes, git_args, session_home, text_lines
 from harness.testing import generated
 from tests import picks
 from tests.fakes import FakeFiles, FakeGit
@@ -179,14 +179,14 @@ def test_must_parse_an_unchanged_log_once() -> None:
     declaration.save(place.path, a_doc(), {}, place.store)
     declaration.events(place.path, place.store)
     declaration.events(place.path, place.store)
-    log = place.path + declaration.EVENTS_SUFFIX
+    log = place.path + claude_temp.EVENTS_SUFFIX
     assert files.reads[log] == [log]
 
 
 def test_must_skip_a_blank_line_of_the_log() -> None:
     place, key, value = bench(), generated.lowercase_token(), generated.lowercase_token()
     place.files.write_text(
-        place.path + declaration.EVENTS_SUFFIX,
+        place.path + claude_temp.EVENTS_SUFFIX,
         json.dumps({key: value}) + text_lines.LINE_END + generated.blank() + text_lines.LINE_END,
     )
     assert declaration.events(place.path, place.store) == [{key: value}]
@@ -388,47 +388,3 @@ def test_control_a_done_ask_stays_live() -> None:
     ask_id = declaration.add_ask(doc, generated.text(), None, baseline=True)
     declaration.set_done(doc, ask_id)
     assert declaration.archive_landed(place.path, doc, lambda name: True, place.store) == []
-
-
-def transcript_place(files: FakeFiles, home: str, session: str) -> str:
-    folder = os.path.join(
-        home, allowed_paths.CLAUDE_HOME, claude_code_protocol.PROJECTS_FOLDER, generated.lowercase_token()
-    )
-    path = os.path.join(folder, session + claude_code_protocol.TRANSCRIPT_SUFFIX)
-    files.write_text(path, generated.text())
-    return path
-
-
-def test_must_find_a_session_s_transcript_under_the_home_folder() -> None:
-    files, home, session = FakeFiles(), generated.lowercase_token(), generated.session_id()
-    path = transcript_place(files, home, session)
-    assert declaration.session_transcript(session, {}, files, home) == path
-
-
-def test_must_find_a_session_s_transcript_under_the_config_folder_it_names() -> None:
-    files, config, session = FakeFiles(), generated.lowercase_token(), generated.session_id()
-    path = os.path.join(
-        config,
-        claude_code_protocol.PROJECTS_FOLDER,
-        generated.lowercase_token(),
-        session + claude_code_protocol.TRANSCRIPT_SUFFIX,
-    )
-    files.write_text(path, generated.text())
-    environ = {claude_code_protocol.CONFIG_DIR_ENV: config}
-    assert declaration.session_transcript(session, environ, files, generated.lowercase_token()) == path
-
-
-def test_must_find_the_transcript_in_the_first_project_folder_holding_it() -> None:
-    files, home, session = FakeFiles(), generated.lowercase_token(), generated.session_id()
-    paths = sorted([transcript_place(files, home, session), transcript_place(files, home, session)])
-    assert declaration.session_transcript(session, {}, files, home) == picks.first(paths)
-
-
-def test_control_no_projects_folder_holds_no_transcript() -> None:
-    assert declaration.session_transcript(generated.session_id(), {}, FakeFiles(), generated.lowercase_token()) is None
-
-
-def test_control_project_folders_without_the_session_hold_no_transcript() -> None:
-    files, home = FakeFiles(), generated.lowercase_token()
-    transcript_place(files, home, generated.session_id())
-    assert declaration.session_transcript(generated.session_id(), {}, files, home) is None

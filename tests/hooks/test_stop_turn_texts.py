@@ -22,6 +22,10 @@ def moment(offset: timedelta = timedelta()) -> str:
     return (ANSWERED_AT + offset).isoformat()
 
 
+def written(offset: timedelta) -> datetime:
+    return ANSWERED_AT + offset
+
+
 def later() -> timedelta:
     return timedelta(seconds=generated.number())
 
@@ -41,19 +45,19 @@ ANSWERED_AT = datetime.fromtimestamp(generated.number(), UTC)
 def test_must_charge_a_mid_turn_line_calling_a_question_open_after_its_answer(open_claim_phrase: str) -> None:
     short = short_id()
     found = gate.earlier_open_claims(
-        [(moment(later()), open_claim(short, open_claim_phrase=open_claim_phrase))], {doc_id(short): moment()}
+        [(written(later()), open_claim(short, open_claim_phrase=open_claim_phrase))], {doc_id(short): moment()}
     )
     assert [picks.first(claim) for claim in found] == [short]
 
 
 def test_control_a_mid_turn_line_written_before_the_answer_is_not_charged() -> None:
     short = short_id()
-    assert gate.earlier_open_claims([(moment(-later()), open_claim(short))], {doc_id(short): moment()}) == []
+    assert gate.earlier_open_claims([(written(-later()), open_claim(short))], {doc_id(short): moment()}) == []
 
 
 def test_control_a_mid_turn_line_with_no_readable_time_is_not_charged() -> None:
     short = short_id()
-    assert gate.earlier_open_claims([(word(), open_claim(short))], {doc_id(short): moment()}) == []
+    assert gate.earlier_open_claims([(None, open_claim(short))], {doc_id(short): moment()}) == []
 
 
 def test_must_read_a_final_message_reporting_the_question_answered_as_the_correction() -> None:

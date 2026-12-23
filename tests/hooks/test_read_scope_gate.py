@@ -67,7 +67,7 @@ class Place:
 
     def allow(self, *rules: str) -> None:
         settings = {user_settings.PERMISSIONS: {user_settings.ALLOW: [READ_RULE.format(rule) for rule in rules]}}
-        self.files.write_text(os.path.join(self.config, user_settings.SETTINGS_JSON), json.dumps(settings))
+        self.files.write_text(os.path.join(self.config, workspace_names.SETTINGS_JSON), json.dumps(settings))
 
     def denied(self, path: str) -> tuple[str, str]:
         return gate.DENY, gate.REASON.format(path=path, root=self.scratch)

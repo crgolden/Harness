@@ -3,7 +3,7 @@ from typing import Any
 
 from harness.hooks import declaration_fields, operator_approval, parking_lot_fields, stop_tokens
 from harness.hooks import gate_cadence_check as gate
-from harness.shared import claude_temp, session_home, workspace_names
+from harness.shared import claude_temp, plain_words, session_home, workspace_names
 from harness.testing import generated
 from tests.hooks.cadence_bench import Bench
 from tests.words import folder, line, word
@@ -41,7 +41,7 @@ def test_must_refuse_an_edit_of_a_declaration_naming_the_cli() -> None:
 def test_must_refuse_an_edit_of_a_declarations_event_log_naming_the_declaration() -> None:
     products = products_folder()
     declaration_file = os.path.join(products, generated.file_name(session_home.JSON_SUFFIX))
-    events = declaration_file + gate.declaration_module().EVENTS_SUFFIX
+    events = declaration_file + claude_temp.EVENTS_SUFFIX
     assert edit_problem(events, products) == gate.DECLARATION_CLI_REASON.format(path=declaration_file)
 
 
@@ -73,7 +73,7 @@ def test_must_map_each_item_to_its_approval() -> None:
 def test_must_map_each_item_stripped_to_the_question_that_approved_it() -> None:
     bench = Bench()
     repo, item, approver = generated.repo_name(), words(gate.UNTIL_MIN_WORDS), question_id()
-    padded = gate.WORD_PAD + item + gate.WORD_PAD
+    padded = plain_words.SPACE + item + plain_words.SPACE
     entries = [
         {declaration_fields.ITEM: padded, declaration_fields.APPROVED_BY: approver},
         {declaration_fields.ITEM: words(gate.UNTIL_MIN_WORDS)},
@@ -121,14 +121,14 @@ def test_control_a_view_with_no_repos_reads_as_no_entries() -> None:
 def test_must_read_each_triple_stripped_with_its_flag_and_plant() -> None:
     first, second, plant = words(gate.UNTIL_MIN_WORDS), words(gate.UNTIL_MIN_WORDS), word()
     entries = [
-        {declaration_fields.ITEM: gate.WORD_PAD + first + gate.WORD_PAD, declaration_fields.DONE: False},
+        {declaration_fields.ITEM: plain_words.SPACE + first + plain_words.SPACE, declaration_fields.DONE: False},
         {declaration_fields.ITEM: second, declaration_fields.DONE: True, declaration_fields.PLANT: plant},
     ]
     assert gate.declared_triples(entries) == [(first, False, None), (second, True, plant)]
 
 
 def test_must_refuse_triples_holding_a_blank_item() -> None:
-    entries = [{declaration_fields.ITEM: gate.WORD_PAD, declaration_fields.DONE: False}]
+    entries = [{declaration_fields.ITEM: plain_words.SPACE, declaration_fields.DONE: False}]
     assert gate.declared_triples(entries) is None
 
 
@@ -142,7 +142,7 @@ def test_must_refuse_triples_holding_a_blank_plant() -> None:
         {
             declaration_fields.ITEM: words(gate.UNTIL_MIN_WORDS),
             declaration_fields.DONE: True,
-            declaration_fields.PLANT: gate.WORD_PAD,
+            declaration_fields.PLANT: plain_words.SPACE,
         }
     ]
     assert gate.declared_triples(entries) is None
@@ -158,7 +158,7 @@ def test_must_refuse_triples_of_entries_that_are_no_list() -> None:
 
 def test_must_read_each_dropped_item_stripped_with_its_approval() -> None:
     item, approval = words(gate.UNTIL_MIN_WORDS), words(operator_approval.MIN_QUOTED_WORDS)
-    entries = [{declaration_fields.ITEM: item + gate.WORD_PAD, declaration_fields.APPROVAL: approval}]
+    entries = [{declaration_fields.ITEM: item + plain_words.SPACE, declaration_fields.APPROVAL: approval}]
     assert gate.dropped_pairs(entries) == [(item, approval)]
 
 

@@ -1,8 +1,9 @@
 import contextlib
+import dataclasses
 import hashlib
 import os
 from collections.abc import Callable, Iterator
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, Protocol
 
 from harness import ports
 from harness.shared import text_lines
@@ -17,19 +18,30 @@ DATA_START = 0
 NO_BYTES = 0
 
 
+@dataclasses.dataclass(frozen=True)
+class PlacedLine:
+    start: int
+    end: int
+    raw: bytes
+
+    @property
+    def complete(self) -> bool:
+        return self.raw.endswith(LF)
+
+
+def placed_lines(path: str, start: int, files: ports.ByteLines) -> Iterator[PlacedLine]:
+    offset = start
+    for raw in files.byte_lines_from(path, start):
+        yield PlacedLine(offset, offset + len(raw), raw)
+        offset += len(raw)
+
+
 def kept_end(data: bytes) -> int:
     return data.rfind(LF) + LF_LENGTH
 
 
 def transcript_identity(path: str, files: ports.RealPaths) -> str:
     return os.path.normcase(os.path.abspath(files.real_path(path)))
-
-
-def size_now(handle: BinaryIO) -> int:
-    resume = handle.tell()
-    end = handle.seek(text_lines.FILE_START, os.SEEK_END)
-    handle.seek(resume)
-    return end
 
 
 def fingerprint(handle: BinaryIO, start: int, length: int) -> str | None:
@@ -43,9 +55,22 @@ def head_print(handle: BinaryIO, reached: int) -> str | None:
     return fingerprint(handle, text_lines.FILE_START, min(CHECK_BYTES, reached))
 
 
+def window_start(end: int, window: int) -> int:
+    return max(text_lines.FILE_START, end - window)
+
+
+class RangeReads(Protocol):
+    def read_byte_range(self, path: str, begin: int, end: int) -> bytes: ...
+
+
+def window_before(path: str, end: int, window: int, files: RangeReads) -> tuple[int, bytes]:
+    start = window_start(end, window)
+    return start, files.read_byte_range(path, start, end)
+
+
 def tail_print(handle: BinaryIO, reached: int) -> str | None:
-    tail_start = max(text_lines.FILE_START, reached - CHECK_BYTES)
-    return fingerprint(handle, tail_start, reached - tail_start)
+    start = window_start(reached, CHECK_BYTES)
+    return fingerprint(handle, start, reached - start)
 
 
 def still_holds(reached: int, head: str | None, tail: str | None, handle: BinaryIO, size: int) -> bool:
@@ -87,9 +112,3 @@ def scan(
 def opened_file(path: str, files: ports.OpenedFiles) -> Iterator[tuple[BinaryIO, int, int]]:
     with files.opened(path) as opened:
         yield opened
-
-
-def byte_range(path: str, begin: int, end: int, files: ports.OpenedFiles) -> bytes:
-    with opened_file(path, files) as (handle, _, _):
-        handle.seek(begin)
-        return handle.read(end - begin)

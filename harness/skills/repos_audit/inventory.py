@@ -531,7 +531,6 @@ SOURCE_ROLES = {
 SECTION = re.compile(r"^##[^\S\n]+(\S.*)?$", re.MULTILINE)
 SECTION_NUMBER = re.compile(r"^\d+[.)]\s*")
 SECTION_PUNCTUATION = re.compile(r"[^a-z0-9 ]+")
-SPACES = re.compile(r"\s+")
 TEST_FOLDERS = ("tests", "test", "__tests__", "e2e")
 TEST_PATH = re.compile(
     PATH_SEGMENT_GROUP
@@ -643,8 +642,8 @@ class Findings:
             )
             detail = (
                 "".join(part for part in (row[findings_ledger.DETAIL_COLUMN], extra) if part)
-                .replace(findings_ledger.COLUMN_SEPARATOR, common.SPACE)
-                .replace(text_lines.LINE_END, common.SPACE)
+                .replace(findings_ledger.COLUMN_SEPARATOR, plain_words.SPACE)
+                .replace(text_lines.LINE_END, plain_words.SPACE)
             )
             lines.append(
                 findings_ledger.COLUMN_SEPARATOR.join(
@@ -933,7 +932,7 @@ def section_names(text: str) -> list[str]:
         if not title:
             continue
         name = SECTION_NUMBER.sub("", title.lower())
-        name = SPACES.sub(common.SPACE, SECTION_PUNCTUATION.sub(common.SPACE, name)).strip()
+        name = plain_words.spaced(SECTION_PUNCTUATION.sub(plain_words.SPACE, name))
         if name and name not in names:
             names.append(name)
     return names
@@ -983,7 +982,7 @@ def parts(tracked: list[str]) -> list[str]:
 
 def coverage(tree: Tree, findings: Findings) -> None:
     texts = (tree.text(rel) for rel in root_markdown(tree.tracked))
-    corpus = common.SPACE.join(text for text in texts if text).lower()
+    corpus = plain_words.SPACE.join(text for text in texts if text).lower()
     for part in top_folders(tree.tracked):
         if part.lower() not in corpus:
             findings.add(UNCOVERED_PART, common.ADVISORY, part + common.SLASH, NO_LINE_NUMBER, FOLDER_UNNAMED)

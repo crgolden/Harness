@@ -3,13 +3,15 @@ import json
 import os
 from typing import Any
 
-from harness.hooks import declaration_fields, stop_tokens
 from harness.hooks import peer_message_check as gate
+from harness.hooks import stop_tokens
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import claude_temp, env_names, messages, session_home, text_lines
+from harness.shared import claude_temp, env_names, messages, plain_words, session_home, text_lines
 from harness.testing import generated
+from harness.transcripts import handle, session
 from tests import picks
 from tests.fakes import FakeFiles, RefusingOpens, fake_adapters, generated_environ, narrowed
+from tests.transcripts import transcript_fixtures
 
 type Record = dict[str, Any]
 
@@ -28,13 +30,15 @@ def any_tool() -> str:
 
 def tag(sender: str, body: str, name: str) -> str:
     return (
-        f'<{gate.MESSAGE_TAG} {gate.FROM_ATTRIBUTE}="{sender}" {gate.NAME_ATTRIBUTE}="{name}">'
-        f"{body}</{gate.MESSAGE_TAG}>"
+        f'<{protocol.PEER_MESSAGE_TAG} {protocol.PEER_FROM_ATTRIBUTE}="{sender}" '
+        f'{protocol.PEER_NAME_ATTRIBUTE}="{name}">{body}</{protocol.PEER_MESSAGE_TAG}>'
     )
 
 
 def unnamed_tag(sender: str, body: str) -> str:
-    return f'<{gate.MESSAGE_TAG} {gate.FROM_ATTRIBUTE}="{sender}">{body}</{gate.MESSAGE_TAG}>'
+    return (
+        f'<{protocol.PEER_MESSAGE_TAG} {protocol.PEER_FROM_ATTRIBUTE}="{sender}">{body}</{protocol.PEER_MESSAGE_TAG}>'
+    )
 
 
 def user(text: object, kind: object = protocol.PEER) -> Record:
@@ -81,11 +85,10 @@ def sent(to: object) -> Record:
     return assistant(block(protocol.SEND_MESSAGE, {gate.TO: to, protocol.MESSAGE: generated.text()}))
 
 
-def replay(*records: Record) -> dict[str, Any]:
-    state = gate.fresh_state()
-    for record in records:
-        gate.apply(state, record)
-    return narrowed(state[declaration_fields.PENDING], dict)
+def replay(*records: Record) -> dict[str, session.PeerMessage]:
+    bench = Bench()
+    bench.write(*records)
+    return bench.scan()
 
 
 def compact(record: Record) -> str:
@@ -107,7 +110,7 @@ def announcement(text: str) -> Record:
 class Bench:
     def __init__(self, files: FakeFiles | None = None) -> None:
         self.files = FakeFiles() if files is None else files
-        self.transcript = os.path.join(self.files.temp, generated.file_name(protocol.TRANSCRIPT_SUFFIX))
+        self.transcript = transcript_fixtures.placed(self.files.temp)
         self.registry = os.path.join(self.files.temp, generated.lowercase_token())
         self.adapters = fake_adapters(files=self.files)
         self.holder: Record | None = None
@@ -117,19 +120,21 @@ class Bench:
 
     def peers(self) -> gate.Peers:
         return gate.Peers(
-            self.files, self.slot, self.registry, functools.partial(gate.peer_state, adapters=self.adapters)
+            self.files, self.slot, self.registry, functools.partial(gate.unanswered_messages, adapters=self.adapters)
         )
 
     def write(self, *records: Record) -> None:
-        self.files.texts[self.transcript] = (
-            text_lines.LINE_END.join(compact(record) for record in records) + text_lines.LINE_END
+        transcript_fixtures.write_text(
+            self.files,
+            self.transcript,
+            text_lines.LINE_END.join(compact(record) for record in records) + text_lines.LINE_END,
         )
 
     def append(self, text: str) -> None:
-        self.files.texts[self.transcript] += text
+        transcript_fixtures.append_text(self.files, self.transcript, text)
 
-    def scan(self) -> dict[str, Any]:
-        return gate.scan(self.transcript, self.peers())
+    def scan(self) -> dict[str, session.PeerMessage]:
+        return self.peers().unanswered(self.transcript)
 
     def decide(
         self, tool: str, tool_input: object = None, session_id: str | None = None, agent_id: object = None
@@ -153,11 +158,10 @@ class Bench:
         return protocol.UDS_SCHEME + socket, session
 
 
-
 def test_must_scan_every_peer_question_in_the_transcript() -> None:
     bench, first, second = Bench(), address(), address()
     bench.write(asked(first), asked(second))
-    assert list(bench.scan()[declaration_fields.PENDING]) == [first, second]
+    assert list(bench.scan()) == [first, second]
 
 
 def test_must_owe_a_reply_to_a_peers_question() -> None:
@@ -167,7 +171,7 @@ def test_must_owe_a_reply_to_a_peers_question() -> None:
 
 def test_must_keep_the_senders_name_and_the_question() -> None:
     sender, body, name = address(), question(), generated.lowercase_token()
-    assert replay(said(sender, body, name)) == {sender: {protocol.TOOL_NAME_FIELD: name, protocol.TEXT: body}}
+    assert replay(said(sender, body, name)) == {sender: session.PeerMessage(sender, name, body)}
 
 
 def test_must_owe_a_reply_to_a_question_mark_before_a_closing_quote() -> None:
@@ -204,19 +208,19 @@ def test_must_owe_a_reply_to_the_same_question_outside_a_code_span() -> None:
 
 
 def test_control_a_question_saying_no_reply_is_needed_asks_nothing() -> None:
-    body = question() + generated.blank() + gate.WORD_JOIN.join(gate.NO_REPLY_WORDS)
+    body = question() + generated.blank() + plain_words.SPACE.join(gate.NO_REPLY_WORDS)
     assert replay(said(address(), body)) == {}
 
 
 def test_control_no_reply_is_needed_with_its_verb_also_waives_it() -> None:
-    waiver = gate.WORD_JOIN.join(
+    waiver = plain_words.SPACE.join(
         (picks.first(gate.NO_REPLY_WORDS), gate.NO_REPLY_VERB, picks.second(gate.NO_REPLY_WORDS))
     )
     assert replay(said(address(), question() + generated.blank() + waiver)) == {}
 
 
 def test_control_a_waiver_in_capitals_still_waives_it() -> None:
-    waiver = gate.WORD_JOIN.join(gate.NO_REPLY_WORDS).upper()
+    waiver = plain_words.SPACE.join(gate.NO_REPLY_WORDS).upper()
     assert replay(said(address(), question() + generated.blank() + waiver)) == {}
 
 
@@ -233,36 +237,38 @@ def test_control_a_human_record_quoting_a_peer_question_is_owed_nothing() -> Non
 def test_control_a_record_with_no_origin_carries_no_peer_message() -> None:
     record = user(tag(address(), question(), generated.lowercase_token()))
     del record[protocol.ORIGIN]
-    assert gate.peer_messages(record) == []
+    assert replay(record) == {}
 
 
 def test_control_an_origin_that_is_no_mapping_carries_no_peer_message() -> None:
     record = user(tag(address(), question(), generated.lowercase_token()))
     record[protocol.ORIGIN] = generated.text()
-    assert gate.peer_messages(record) == []
+    assert replay(record) == {}
 
 
 def test_must_read_every_message_one_record_carries() -> None:
     first, first_body, first_name = address(), question(), generated.lowercase_token()
     second, second_body, second_name = address(), question(), generated.lowercase_token()
     content = tag(first, first_body, first_name) + generated.blank() + tag(second, second_body, second_name)
-    found = gate.peer_messages(user(content))
-    assert found == [(first, first_name, first_body), (second, second_name, second_body)]
+    assert replay(user(content)) == {
+        first: session.PeerMessage(first, first_name, first_body),
+        second: session.PeerMessage(second, second_name, second_body),
+    }
 
 
 def test_must_strip_the_whitespace_around_a_body() -> None:
     sender, body, name = address(), question(), generated.lowercase_token()
     padded = generated.blank() + text_lines.LINE_END + body + text_lines.LINE_END + generated.blank()
-    assert gate.peer_messages(user(tag(sender, padded, name))) == [(sender, name, body)]
+    assert replay(user(tag(sender, padded, name))) == {sender: session.PeerMessage(sender, name, body)}
 
 
 def test_must_read_a_message_that_names_no_sender_name() -> None:
     sender, body = address(), question()
-    assert gate.peer_messages(user(unnamed_tag(sender, body))) == [(sender, None, body)]
+    assert replay(user(unnamed_tag(sender, body))) == {sender: session.PeerMessage(sender, None, body)}
 
 
 def test_control_a_content_that_is_no_text_carries_no_peer_message() -> None:
-    assert gate.peer_messages(user([generated.text()])) == []
+    assert replay(user([generated.text()])) == {}
 
 
 def test_must_clear_a_question_on_a_reply_to_its_address() -> None:
@@ -295,47 +301,55 @@ def test_must_clear_every_earlier_question_from_one_sender_with_one_reply() -> N
     assert replay(asked(sender), asked(sender), sent(sender)) == {}
 
 
-def test_must_name_every_send_one_record_makes() -> None:
+def test_must_clear_every_send_one_record_makes() -> None:
     first, second = address(), address()
     record = assistant(block(protocol.SEND_MESSAGE, {gate.TO: first}), block(protocol.SEND_MESSAGE, {gate.TO: second}))
-    assert gate.reply_targets(record) == [first, second]
+    assert replay(asked(first), asked(second), record) == {}
 
 
 def test_control_another_tool_naming_an_address_is_no_reply() -> None:
-    assert gate.reply_targets(assistant(block(any_tool(), {gate.TO: address()}))) == []
+    sender = address()
+    assert sender in replay(asked(sender), assistant(block(any_tool(), {gate.TO: sender})))
 
 
 def test_control_a_user_record_holding_a_send_is_no_reply() -> None:
-    record = assistant(block(protocol.SEND_MESSAGE, {gate.TO: address()}), kind=protocol.USER)
-    assert gate.reply_targets(record) == []
+    sender = address()
+    record = assistant(block(protocol.SEND_MESSAGE, {gate.TO: sender}), kind=protocol.USER)
+    assert sender in replay(asked(sender), record)
 
 
 def test_control_a_send_with_no_address_is_no_reply() -> None:
-    assert gate.reply_targets(assistant(block(protocol.SEND_MESSAGE, {protocol.MESSAGE: generated.text()}))) == []
+    sender = address()
+    record = assistant(block(protocol.SEND_MESSAGE, {protocol.MESSAGE: generated.text()}))
+    assert sender in replay(asked(sender), record)
 
 
 def test_control_a_send_whose_address_is_no_text_is_no_reply() -> None:
-    assert gate.reply_targets(assistant(block(protocol.SEND_MESSAGE, {gate.TO: generated.number()}))) == []
+    sender = address()
+    assert sender in replay(asked(sender), assistant(block(protocol.SEND_MESSAGE, {gate.TO: generated.number()})))
 
 
 def test_control_a_send_whose_input_is_no_mapping_is_no_reply() -> None:
-    assert gate.reply_targets(assistant(block(protocol.SEND_MESSAGE, generated.text()))) == []
+    sender = address()
+    assert sender in replay(asked(sender), assistant(block(protocol.SEND_MESSAGE, generated.text())))
 
 
 def test_control_a_block_that_is_no_mapping_is_no_reply() -> None:
-    assert gate.reply_targets(assistant(generated.text())) == []
+    sender = address()
+    assert sender in replay(asked(sender), assistant(generated.text()))
 
 
 def test_control_a_content_that_is_no_list_is_no_reply() -> None:
+    sender = address()
     record = {protocol.TYPE: protocol.ASSISTANT, protocol.MESSAGE: {protocol.CONTENT: generated.text()}}
-    assert gate.reply_targets(record) == []
+    assert sender in replay(asked(sender), record)
 
 
 def test_must_owe_the_peer_a_reply_while_the_transcript_holds_its_question() -> None:
     bench = Bench()
     sender = address()
     bench.write(asked(sender))
-    assert list(bench.scan()[declaration_fields.PENDING]) == [sender]
+    assert list(bench.scan()) == [sender]
 
 
 def test_must_step_only_over_the_rows_appended_since_its_last_call() -> None:
@@ -343,7 +357,7 @@ def test_must_step_only_over_the_rows_appended_since_its_last_call() -> None:
     bench.write(asked(first))
     bench.scan()
     bench.append(compact(asked(second)) + text_lines.LINE_END)
-    assert list(bench.scan()[declaration_fields.PENDING]) == [first, second]
+    assert list(bench.scan()) == [first, second]
 
 
 def test_must_never_see_a_half_written_line() -> None:
@@ -351,7 +365,7 @@ def test_must_never_see_a_half_written_line() -> None:
     sender = address()
     bench.write(asked(sender))
     bench.append(compact(sent(sender)))
-    assert list(bench.scan()[declaration_fields.PENDING]) == [sender]
+    assert list(bench.scan()) == [sender]
 
 
 def test_must_read_the_half_written_line_once_it_ends() -> None:
@@ -361,16 +375,16 @@ def test_must_read_the_half_written_line_once_it_ends() -> None:
     bench.append(compact(sent(sender)))
     bench.scan()
     bench.append(text_lines.LINE_END)
-    assert bench.scan()[declaration_fields.PENDING] == {}
+    assert bench.scan() == {}
 
 
 def test_control_an_unparsable_line_naming_the_tag_is_skipped() -> None:
     bench = Bench()
     sender = address()
-    bench.files.texts[bench.transcript] = (
-        gate.MESSAGE_TAG + generated.text() + text_lines.LINE_END + compact(asked(sender)) + text_lines.LINE_END
-    )
-    assert list(bench.scan()[declaration_fields.PENDING]) == [sender]
+    unparsable = protocol.PEER_MESSAGE_TAG + generated.text() + text_lines.LINE_END
+    lines = unparsable + compact(asked(sender)) + text_lines.LINE_END
+    transcript_fixtures.write_text(bench.files, bench.transcript, lines)
+    assert list(bench.scan()) == [sender]
 
 
 def test_must_deny_a_tool_while_a_peers_question_has_no_reply() -> None:
@@ -392,7 +406,10 @@ def test_must_name_a_peer_the_registry_does_not_know() -> None:
 
 def test_must_list_every_owed_peer_on_its_own_line() -> None:
     first, second = address(), address()
-    pending = {first: {protocol.TEXT: question()}, second: {protocol.TEXT: question()}}
+    pending = {
+        first: session.PeerMessage(first, None, question()),
+        second: session.PeerMessage(second, None, question()),
+    }
     lines = gate.pending_lines(pending, {}).split(text_lines.LINE_END)
     assert first in picks.first(lines)
     assert second in picks.last(lines)
@@ -402,7 +419,7 @@ def test_must_flatten_a_questions_whitespace_in_the_reason() -> None:
     words = [generated.lowercase_token(), generated.lowercase_token()]
     assert gate.quote(
         picks.first(words) + text_lines.LINE_END + generated.blank() + picks.second(words)
-    ) == gate.WORD_JOIN.join(words)
+    ) == plain_words.SPACE.join(words)
 
 
 def test_must_cut_a_question_past_the_quote_limit() -> None:
@@ -463,8 +480,8 @@ def test_control_a_missing_transcript_defers() -> None:
     assert picks.first(Bench().decide(any_tool())) == gate.DEFER
 
 
-def test_control_no_transcript_path_defers() -> None:
-    assert picks.first(gate.decide(None, any_tool(), peers=Bench().peers())) == gate.DEFER
+def test_control_no_transcript_defers() -> None:
+    assert picks.first(gate.decide(handle.EMPTY, any_tool(), peers=Bench().peers())) == gate.DEFER
 
 
 def test_must_build_the_live_peers_over_the_handed_adapters() -> None:
@@ -472,11 +489,11 @@ def test_must_build_the_live_peers_over_the_handed_adapters() -> None:
     adapters = fake_adapters(environ={**generated_environ(FakeFiles()), env_names.USERPROFILE: profile})
     peers = gate.process_peers(adapters)
     registry = os.path.join(profile, claude_temp.CLAUDE_FOLDER, protocol.SESSIONS_FOLDER)
-    fold = narrowed(peers.fold, functools.partial)
-    assert (peers.files, peers.registry, fold.func, tuple(fold.keywords.values())) == (
+    unanswered = narrowed(peers.unanswered, functools.partial)
+    assert (peers.files, peers.registry, unanswered.func, tuple(unanswered.keywords.values())) == (
         adapters.files,
         registry,
-        gate.peer_state,
+        gate.unanswered_messages,
         (adapters,),
     )
 
@@ -607,12 +624,3 @@ def test_control_an_entry_with_no_session_id_names_no_address() -> None:
 def test_control_a_missing_registry_names_no_address() -> None:
     bench = Bench()
     assert gate.session_ids_by_address(bench.registry, bench.files) == {}
-
-
-def test_must_answer_a_peer_with_whitespace_around_its_address() -> None:
-    sender = address()
-    assert gate.answers(generated.blank() + sender + generated.blank(), sender)
-
-
-def test_control_another_address_answers_nothing() -> None:
-    assert not gate.answers(address(), address())

@@ -231,6 +231,12 @@ def test_must_read_the_registry_under_home_when_no_profile_is_named() -> None:
     assert gate.registry_in({env_names.HOME: home}) == expected
 
 
+def test_must_read_the_registry_under_claude_config_dir_when_it_is_set() -> None:
+    config = folder(word())
+    environ = {claude_code_protocol.CONFIG_DIR_ENV: config, env_names.HOME: folder(word())}
+    assert gate.registry_in(environ) == os.path.join(config, claude_code_protocol.SESSIONS_FOLDER)
+
+
 def test_must_resolve_a_shared_name_to_every_parsable_json_entry_carrying_it() -> None:
     registry = Registry()
     found = gate.registry_names(registry.folder, files=registry.files)

@@ -14,6 +14,7 @@ from harness.hooks import shell_command_rules as shell_gate
 from harness.hooks import triage_root
 from harness.ports import ErrorRecorder
 from harness.shared import (
+    allowed_paths,
     claude_code_protocol,
     claude_temp,
     exit_codes,
@@ -26,10 +27,9 @@ from harness.shared import (
     workspace_names,
 )
 from harness.shared.adapter_set import Adapters, built
+from harness.transcripts import handle
 
-BLOCK_NAME = "name"
-REPORT_CALLS_KIND = "triage report calls"
-REPORT_NEEDLES = (claude_code_protocol.STRUCTURED_OUTPUT.encode(),)
+REPORT_TOOLS = (claude_code_protocol.STRUCTURED_OUTPUT,)
 DIRECTORY = "directory"
 LOCALHOST = "localhost"
 PERMISSIONDECISION = "permissionDecision"
@@ -85,7 +85,7 @@ class Triage:
     resolve: Resolve
     environ: Mapping[str, str]
     record: ErrorRecorder
-    fold: Callable[..., Any]
+    report_calls: Callable[[handle.Session], list[str] | None]
     shell: shell_gate.Shell
     judge_shell: Callable[..., tuple[str, Any, int]]
     catalog: Callable[[], Mapping[str, object]]
@@ -97,13 +97,11 @@ class Runs:
 
 
 def process_triage(adapters: Adapters) -> Triage:
-    from harness.transcripts import folding, queries
+    from harness.transcripts import session
 
-    reports = queries.tools(claude_code_protocol.STRUCTURED_OUTPUT)
-
-    def fold(path: str, kind: str, needles: Any, initial: Callable[[], Any], step: Callable[..., Any]) -> Any:
-        folded = folding.fold(path, kind, reports, needles, initial, step, transcripts=adapters)
-        return initial() if folded is None else folded
+    def report_calls(transcript: handle.Session) -> list[str] | None:
+        found = session.known_unless_missing(session.tool_calls(transcript, REPORT_TOOLS, transcripts=adapters), None)
+        return None if found is None else [call.id for call in found]
 
     return Triage(
         files=adapters.files,
@@ -111,7 +109,7 @@ def process_triage(adapters: Adapters) -> Triage:
         resolve=adapters.resolve,
         environ=adapters.environ,
         record=adapters.record,
-        fold=fold,
+        report_calls=report_calls,
         shell=shell_gate.process_shell(adapters),
         judge_shell=shell_gate.evaluate,
         catalog=functools.partial(messages.process_catalog, adapters),
@@ -130,7 +128,6 @@ LIST = "list"
 GET = "get"
 SEARCH = "search"
 SHOW = "show"
-SPACES = r"\s+"
 WORD_END = r"(\s|$)"
 GCX_QUERY_GROUPS = ("metrics", "traces", "logs", GCX_PROFILES)
 GCX_QUERY_VERBS = ("query", GET, "metrics", "labels", "label-values", "series", SEARCH)
@@ -166,37 +163,34 @@ AS_UTC = "-AsUTC"
 FORMAT = "-Format"
 
 
-def group(words: Iterable[str]) -> str:
-    return "(?:" + plain_words.alternation(words) + ")"
-
-
 def spaced_group(phrases: Iterable[str]) -> str:
-    return "(?:" + "|".join(SPACES.join(re.escape(word) for word in phrase.split()) for phrase in phrases) + ")"
+    spaced = plain_words.ALTERNATIVE.join(plain_words.spaced_phrase(phrase) for phrase in phrases)
+    return plain_words.GROUP_OPEN + spaced + plain_words.GROUP_CLOSE
 
 
 GCX_TARGET_NAME = "(?:" + plain_words.alternation(GCX_TARGET_OPTIONS) + "|" + GCX_INSECURE_PREFIX + r"[\w-]*)"
 RE_GCX_READ = re.compile(
     "^"
     + GCX
-    + SPACES
+    + plain_words.WHITESPACE_RUN
     + "(?:"
-    + group(GCX_QUERY_GROUPS)
-    + SPACES
-    + group(GCX_QUERY_VERBS)
+    + plain_words.either(GCX_QUERY_GROUPS)
+    + plain_words.WHITESPACE_RUN
+    + plain_words.either(GCX_QUERY_VERBS)
     + "|"
     + GCX_DATASOURCES
-    + SPACES
-    + group((LIST, GET))
+    + plain_words.WHITESPACE_RUN
+    + plain_words.either((LIST, GET))
     + "|"
     + GCX_ALERT
-    + SPACES
-    + group(GCX_ALERT_KINDS)
-    + SPACES
-    + group((LIST, GET))
+    + plain_words.WHITESPACE_RUN
+    + plain_words.either(GCX_ALERT_KINDS)
+    + plain_words.WHITESPACE_RUN
+    + plain_words.either((LIST, GET))
     + "|"
     + GCX_DASHBOARDS
-    + SPACES
-    + group((LIST, GET, SEARCH))
+    + plain_words.WHITESPACE_RUN
+    + plain_words.either((LIST, GET, SEARCH))
     + "|"
     + GCX_VERSION
     + ")"
@@ -207,7 +201,17 @@ RE_GCX_READ = re.compile(
 RE_GCX_TARGET_FLAG = re.compile(r"(^|\s)--?" + GCX_TARGET_NAME + r"(\s|=|$)", re.IGNORECASE)
 
 RE_GH_READ = re.compile(
-    "^" + GH + SPACES + "(?:" + group(GH_READ_GROUPS) + SPACES + group(GH_READ_VERBS) + "|" + GH_API + ")" + WORD_END,
+    "^"
+    + GH
+    + plain_words.WHITESPACE_RUN
+    + "(?:"
+    + plain_words.either(GH_READ_GROUPS)
+    + plain_words.WHITESPACE_RUN
+    + plain_words.either(GH_READ_VERBS)
+    + "|"
+    + GH_API
+    + ")"
+    + WORD_END,
     re.IGNORECASE,
 )
 RE_GH_WRITE_FLAG = re.compile(
@@ -218,25 +222,31 @@ RE_GH_URL = re.compile(r"(^|\s)" + HTTP_SCHEME + "s?:", re.IGNORECASE)
 RE_AZ_READ = re.compile(
     "^"
     + AZ
-    + SPACES
+    + plain_words.WHITESPACE_RUN
     + "(?:"
     + spaced_group(AZ_SHOWN)
-    + SPACES
-    + group((SHOW, LIST))
+    + plain_words.WHITESPACE_RUN
+    + plain_words.either((SHOW, LIST))
     + "|"
     + spaced_group(AZ_LISTED)
-    + SPACES
+    + plain_words.WHITESPACE_RUN
     + LIST
     + ")"
     + WORD_END,
     re.IGNORECASE,
 )
 RE_AZ_SECRET_FLAG = re.compile(
-    r"(^|\s)(" + plain_words.alternation(AZ_SECRET_OPTIONS) + "|" + QUERY + r"\s+\S*" + group(AZ_SECRET_WORDS) + ")",
+    r"(^|\s)("
+    + plain_words.alternation(AZ_SECRET_OPTIONS)
+    + "|"
+    + QUERY
+    + r"\s+\S*"
+    + plain_words.either(AZ_SECRET_WORDS)
+    + ")",
     re.IGNORECASE,
 )
 
-RE_READ_CMDLET = re.compile("^" + group(READ_CMDLETS) + WORD_END, re.IGNORECASE)
+RE_READ_CMDLET = re.compile("^" + plain_words.either(READ_CMDLETS) + WORD_END, re.IGNORECASE)
 RE_GET_DATE = re.compile("^" + re.escape(GET_DATE) + WORD_END, re.IGNORECASE)
 RE_GET_DATE_FORMAT_VALUE = re.compile(r"^[A-Za-z0-9 _.:/'-]+$")
 
@@ -250,10 +260,16 @@ RE_PROVIDER_OR_VARIABLE = re.compile(r"^(?:\$|[A-Za-z][A-Za-z0-9]+:)|^[A-Za-z]:$
 RE_LITERAL_ARGUMENT = re.compile(r"[A-Za-z0-9_.\\/:=+*?~#-]+")
 RE_GCX_TARGET_TOKEN = re.compile(r"^--?" + GCX_TARGET_NAME + r"(=|$)", re.IGNORECASE)
 RE_GH_WRITE_TOKEN = re.compile(
-    "^(" + GH_SHORT_WRITE + ".*|" + group((*GH_WRITE_OPTIONS, GH_HOSTNAME_OPTION)) + "(=.*)?|" + GH_GRAPHQL + ")$"
+    "^("
+    + GH_SHORT_WRITE
+    + ".*|"
+    + plain_words.either((*GH_WRITE_OPTIONS, GH_HOSTNAME_OPTION))
+    + "(=.*)?|"
+    + GH_GRAPHQL
+    + ")$"
 )
 RE_GH_URL_TOKEN = re.compile("^" + HTTP_SCHEME + "s?:", re.IGNORECASE)
-RE_AZ_SECRET_TOKEN = re.compile("^" + group(AZ_SECRET_OPTIONS) + "(=|$)", re.IGNORECASE)
+RE_AZ_SECRET_TOKEN = re.compile("^" + plain_words.either(AZ_SECRET_OPTIONS) + "(=|$)", re.IGNORECASE)
 RE_AZ_SECRET_QUERY = re.compile(plain_words.alternation(AZ_SECRET_WORDS), re.IGNORECASE)
 RE_PRINTABLE_ASCII = re.compile(r"^[\x20-\x7e]*$")
 MAX_COMMAND_LENGTH = 4000
@@ -430,12 +446,8 @@ def resolved(path: str, files: ports.RealPaths) -> str:
     return os.path.normcase(files.real_path(path))
 
 
-def is_under(path: str, root: str) -> bool:
-    return path == root or path.startswith(root.rstrip("\\/") + os.sep)
-
-
 def under_any(path: str, roots: Iterable[str]) -> bool:
-    return any(is_under(path, root) for root in roots)
+    return any(allowed_paths.within(path, root) for root in roots)
 
 
 def path_allowed(path: str, roots: list[str], denied: list[str], files: ports.RealPaths) -> bool:
@@ -827,7 +839,11 @@ GIT_REMOTE_ORIGIN = "refs/remotes/origin/"
 GIT_TRIAGE_BRANCH = "triage/"
 RE_GIT_OPTION = re.compile(
     r"^(-\d+|-n\d+|-[" + GIT_SHORT_OPTION_LETTERS + r"]|-U\d+|-L\d+(,[+-]?\d+)?"
-    r"|--" + group(GIT_FLAG_OPTIONS) + r"|--" + group(GIT_VALUE_OPTIONS) + r"=[^\"'`$@(){}\[\]<>|&;,]*)$"
+    r"|--"
+    + plain_words.either(GIT_FLAG_OPTIONS)
+    + r"|--"
+    + plain_words.either(GIT_VALUE_OPTIONS)
+    + r"=[^\"'`$@(){}\[\]<>|&;,]*)$"
 )
 RE_GIT_LOG_PICKAXE = re.compile(r"^-[" + GIT_PICKAXE_LETTERS + r"].+$")
 GIT_SHORTEST_HASH = 7
@@ -1042,7 +1058,7 @@ PROTECTED_NAMES = {
 
 def repo_relative_parts(path: str, roots: Iterable[str]) -> list[str] | None:
     for root in roots:
-        if is_under(path, root) and path != root:
+        if allowed_paths.beneath(path, root):
             return os.path.relpath(path, root).split(os.sep)
     return None
 
@@ -1347,36 +1363,16 @@ def draft_problem(
     return None
 
 
-def earlier_report_calls(transcript_path: object, tool_use_id: object, triage: Triage) -> int | None:
-    if not isinstance(transcript_path, str) or not transcript_path or not triage.files.is_file(transcript_path):
+def earlier_report_calls(transcript: handle.Session, tool_use_id: object, triage: Triage) -> int | None:
+    if not transcript:
         return None
-    ids = triage.fold(
-        transcript_path,
-        REPORT_CALLS_KIND,
-        REPORT_NEEDLES,
-        list,
-        report_call_ids,
-    )
-    return sum(ONE_CALL for found in ids if found != tool_use_id)
-
-
-def report_call_ids(ids: list[Any], record: dict[str, Any]) -> list[Any]:
-    if record.get(claude_code_protocol.TYPE) != claude_code_protocol.ASSISTANT:
-        return ids
-    message = record.get(claude_code_protocol.MESSAGE)
-    content = message.get(claude_code_protocol.CONTENT) if isinstance(message, dict) else None
-    return ids + [
-        block.get(claude_code_protocol.BLOCK_ID)
-        for block in (content if isinstance(content, list) else [])
-        if isinstance(block, dict)
-        and block.get(claude_code_protocol.TYPE) == claude_code_protocol.TOOL_USE
-        and block.get(BLOCK_NAME) == claude_code_protocol.STRUCTURED_OUTPUT
-    ]
+    ids = triage.report_calls(transcript)
+    return None if ids is None else sum(ONE_CALL for found in ids if found != tool_use_id)
 
 
 def evaluate_report(payload: dict[str, Any], tool_input: dict[str, Any], config: Config) -> Decision:
     triage: Triage = config[TRIAGE]
-    transcript = payload.get(claude_code_protocol.TRANSCRIPT_PATH)
+    transcript = handle.of(payload)
     earlier = earlier_report_calls(transcript, payload.get(claude_code_protocol.TOOL_USE_ID), triage)
     if earlier is None or earlier >= MAX_REPORT_DENIALS:
         return ALLOW, triaged(SESSION_TOOL_REASON)
@@ -1387,10 +1383,9 @@ def evaluate_report(payload: dict[str, Any], tool_input: dict[str, Any], config:
     reason = report_problem(tool_input, config[EDITABLE_NAMES], has_changes)
     if reason is None:
         return ALLOW, triaged(SESSION_TOOL_REASON)
-    return DENY, messages.concatenated(messages.Text(REPORT_MARKER + REPORT_MARKER_GAP), reason)
+    return DENY, messages.concatenated(messages.Text(REPORT_MARKER + plain_words.SPACE), reason)
 
 
-REPORT_MARKER_GAP = " "
 FAILURE_REASON = messages.Message(
     "triage_check.FAILURE_REASON", "the gate could not read its config or the call, so this call is denied."
 )
@@ -1412,7 +1407,7 @@ def decide(raw: str, config_path: str | None, *, triage: Triage | Adapters) -> D
         return DENY, triaged(FAILURE_REASON)
     try:
         place = built(triage, process_triage)
-        confined_path = triage_root.confined(config_path, triage_root.root_in(place.environ), place.files)
+        confined_path = allowed_paths.payload_path_in(config_path, triage_root.roots_in(place.environ), place.files)
         if confined_path is None:
             return DENY, triaged(FAILURE_REASON)
         config = load_config(confined_path, place)

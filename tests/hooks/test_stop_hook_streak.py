@@ -2,14 +2,14 @@ from harness.hooks import parking_lot_fields, stop_tokens
 from harness.hooks import stop_check as gate
 from harness.shared import plain_words
 from harness.testing import generated
-from tests.words import SPACE, line, word
+from tests.words import line, word
 
 PRIOR = {gate.STATE_KIND: stop_tokens.WAITING, gate.STATE_TAG: gate.WAIT_CLAIM}
 REFUSED = gate.WAIT_CLAIM.rstrip(stop_tokens.TOKEN_COLON)
 
 
 def said(token: str, *words: str) -> str:
-    return token + stop_tokens.TOKEN_COLON + SPACE + line(*words)
+    return token + stop_tokens.TOKEN_COLON + plain_words.SPACE + line(*words)
 
 
 def short_id() -> str:

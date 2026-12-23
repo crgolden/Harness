@@ -7,8 +7,10 @@ from harness.hooks import invoke_page_read_reminder as reminder
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import claude_temp, messages, session_home
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks
 from tests.fakes import FakeFiles, RefusingFolders, fake_adapters
+from tests.transcripts import transcript_fixtures
 
 
 def test_must_build_the_live_notices_over_the_handed_adapters() -> None:
@@ -29,7 +31,7 @@ class Place:
         self.files = files or FakeFiles()
         self.root = os.path.join(self.files.temp, generated.lowercase_token())
         self.session = generated.session_id()
-        self.transcript = os.path.join(self.files.temp, generated.file_name(protocol.TRANSCRIPT_SUFFIX))
+        self.transcript = transcript_fixtures.placed(self.files.temp)
         self.tool = generated.uppercase_token()
         self.marker_text: str | None = generated.hex_token()
         self.page: str | None = generated.host()
@@ -49,7 +51,7 @@ class Place:
             timings=self.timings,
         )
 
-    def marker(self, transcript: str | None) -> str | None:
+    def marker(self, transcript: handle.Session) -> str | None:
         self.asked.append(transcript)
         return self.marker_text
 
@@ -61,7 +63,7 @@ class Place:
         self.asked.append(session)
         return self.declared
 
-    def answered(self, transcript: str) -> list[str]:
+    def answered(self, transcript: handle.Session) -> list[str]:
         self.asked.append(transcript)
         return self.answers
 
@@ -69,11 +71,7 @@ class Place:
         self.timed.append((hook, sorted(clock.spans), list(fields)))
 
     def payload(self) -> dict[str, Any]:
-        return {
-            protocol.TRANSCRIPT_PATH: self.transcript,
-            protocol.SESSION_ID: self.session,
-            protocol.TOOL_NAME: self.tool,
-        }
+        return {protocol.SESSION_ID: self.session, protocol.TOOL_NAME: self.tool}
 
     def item(self, question: str, done: bool = False) -> dict[str, Any]:
         return {
@@ -93,10 +91,10 @@ class Place:
         return item
 
     def remind(self) -> str | None:
-        return reminder.reminder(self.payload(), notices=self.notices())
+        return reminder.reminder(self.payload(), self.transcript, notices=self.notices())
 
     def after_tool(self) -> str | None:
-        return reminder.after_tool(self.payload(), notices=self.notices())
+        return reminder.after_tool(self.payload(), self.transcript, notices=self.notices())
 
     def state(self) -> Any:
         return json.loads(self.files.read_text(reminder.notice_state_path(self.session, self.notices())))
@@ -179,9 +177,7 @@ def test_control_a_session_with_no_page_names_nothing_and_reads_no_declaration()
 def test_control_a_payload_with_no_transcript_names_nothing() -> None:
     place = Place()
     place.pending_on_answered()
-    payload = place.payload()
-    payload.pop(protocol.TRANSCRIPT_PATH)
-    assert reminder.reminder(payload, notices=place.notices()) is None
+    assert reminder.reminder(place.payload(), handle.EMPTY, notices=place.notices()) is None
 
 
 def test_control_a_payload_with_no_session_reads_nothing() -> None:
@@ -189,7 +185,7 @@ def test_control_a_payload_with_no_session_reads_nothing() -> None:
     place.pending_on_answered()
     payload = place.payload()
     payload.pop(protocol.SESSION_ID)
-    assert reminder.reminder(payload, notices=place.notices()) is None
+    assert reminder.reminder(payload, place.transcript, notices=place.notices()) is None
     assert place.asked == []
 
 
@@ -345,7 +341,7 @@ def test_control_a_payload_with_no_session_records_no_state() -> None:
     place.pending_on_answered()
     payload = place.payload()
     payload.pop(protocol.SESSION_ID)
-    assert reminder.after_tool(payload, notices=place.notices()) is None
+    assert reminder.after_tool(payload, place.transcript, notices=place.notices()) is None
     assert place.files.texts == {}
 
 

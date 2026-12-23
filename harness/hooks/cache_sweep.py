@@ -1,9 +1,7 @@
 import contextlib
 import dataclasses
-import hashlib
 import json
 import os
-import re
 import time
 from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
@@ -11,7 +9,7 @@ from typing import Protocol
 
 from harness.shared import atomic_write, claude_temp
 from harness.shared.adapter_set import Adapters, built
-from harness.transcripts import store
+from harness.transcripts import session
 
 SWEEP_BATCH = 4
 EXAMINED_PER_ROOT = 1024
@@ -19,8 +17,6 @@ SWEEP_INTERVAL_SECONDS = 30
 STAMP_FILE = "cache-sweep.stamp"
 STALE_AFTER_SECONDS = 7 * 24 * 60 * 60
 TOP_OF_ROOT = 0
-KEY_DIGITS = hashlib.sha256().digest_size * 2
-RE_CACHE_KEY = re.compile(rf"^[0-9a-f]{{{KEY_DIGITS}}}")
 
 
 class SweepFiles(Protocol):
@@ -81,13 +77,13 @@ class Window:
 
 def process_sweep(adapters: Adapters) -> Sweep:
     account = claude_temp.account_root_of(adapters)
-    stores = StoreRoot(root=claude_temp.transcript_store_root_of(adapters), stores=adapters.stores)
+    stores = StoreRoot(root=claude_temp.index_stores_root_of(adapters), stores=adapters.stores)
     roots = (stores.root, os.path.join(account, claude_temp.GATE_CADENCE_CACHE))
     return Sweep(files=adapters.files, roots=roots, stamp=os.path.join(account, STAMP_FILE), store_root=stores)
 
 
 def cache_entry(name: str) -> bool:
-    return bool(RE_CACHE_KEY.match(name)) or name.lower().endswith(atomic_write.TEMPORARY_SUFFIX)
+    return bool(claude_temp.RE_CACHE_KEY.match(name)) or name.lower().endswith(atomic_write.TEMPORARY_SUFFIX)
 
 
 def starts(sweep: Sweep) -> dict[str, int]:
@@ -98,15 +94,12 @@ def starts(sweep: Sweep) -> dict[str, int]:
         return {}
 
 
-def store_member(name: str) -> bool:
-    return bool(RE_CACHE_KEY.match(name)) and name[KEY_DIGITS:].startswith(store.STORE_SUFFIX)
-
-
 def judged(root: str, name: str, folder: bool, stamp: float, sweep: Sweep) -> tuple[Stale, float]:
     held = sweep.store_root
-    if held is None or held.root != root or not store_member(name):
+    member = session.store_group(name)
+    if held is None or held.root != root or member is None:
         return Stale(os.path.join(root, name), folder), stamp
-    group = os.path.join(root, name[:KEY_DIGITS] + store.STORE_SUFFIX)
+    group = os.path.join(root, member)
     newest = held.stores.newest_change(group)
     return Stale(group, folder=False, store=True), stamp if newest is None else max(stamp, newest)
 

@@ -6,6 +6,7 @@ from typing import Any, Protocol
 
 from harness.ports import FirstLines, PathProbes, RealPaths
 from harness.shared import (
+    allowed_paths,
     claude_code_protocol,
     claude_temp,
     env_names,
@@ -15,6 +16,7 @@ from harness.shared import (
     plain_words,
     session_home,
     text_lines,
+    tool_work,
     workspace_names,
 )
 
@@ -52,17 +54,15 @@ DENY = "deny"
 DEFER = "defer"
 UNPARSABLE = object()
 
-CONFIG_FOLDER = ".claude"
 CHECKOUT_ENDINGS = ("\\", "/", '"', "'", " ", "\t", ")", ",")
 
 
 def settings_in(environ: Mapping[str, str]) -> str | None:
     profile = environ.get(env_names.USERPROFILE)
-    return os.path.join(profile, CONFIG_FOLDER, workspace_names.SETTINGS_JSON) if profile else None
+    return os.path.join(profile, claude_temp.CLAUDE_FOLDER, workspace_names.SETTINGS_JSON) if profile else None
 
 
 WRITE_TOOLS = (claude_code_protocol.EDIT, claude_code_protocol.WRITE, claude_code_protocol.NOTEBOOK_EDIT)
-SHELL_TOOLS = (claude_code_protocol.POWERSHELL, claude_code_protocol.BASH)
 SCRIPT_BYTES_READ = 1 << 20
 
 WORD_START = r"(?<![\w-])"
@@ -268,7 +268,7 @@ def under(path: str, root: str, *, files: CheckoutFiles) -> bool:
         targets, bases = resolved_spellings(path, files=files), resolved_spellings(root, files=files)
     except TypeError, ValueError, OSError:
         return False
-    return any(target == base or target.startswith(base + os.sep) for target in targets for base in bases)
+    return any(allowed_paths.within(target, base) for target in targets for base in bases)
 
 
 def guarded_target(target: str, checkout: str, *, files: CheckoutFiles) -> bool:
@@ -283,7 +283,7 @@ def checkout_spellings(checkout: str, environ: Mapping[str, str]) -> list[str]:
     forms = {full}
     home = environ.get(env_names.USERPROFILE)
     profile = os.path.normcase(os.path.abspath(home)).rstrip("\\/") if home else None
-    if profile and full.startswith(profile + os.sep):
+    if profile and allowed_paths.beneath(full, profile):
         rest = full[len(profile) :]
         forms.update(spelling + rest for spelling in PROFILE_SPELLINGS)
     return sorted(
@@ -440,7 +440,7 @@ def state_write_refusal(target: str, *, files: CheckoutFiles, environ: Mapping[s
         return messages.text(STOP_STATE_WRITE, target=target)
     if under(target, claude_temp.gate_records_under_root(claude_temp.gate_slot_root_in(environ, files)), files=files):
         return messages.text(GATE_RECORD_WRITE, target=target)
-    if under(target, claude_temp.transcript_store_under(account), files=files):
+    if under(target, claude_temp.index_stores_under(account), files=files):
         return messages.text(STORE_WRITE, target=target)
     return None
 
@@ -482,7 +482,7 @@ def evaluate(
     settings = settings_in(environ) if settings is None else settings
     worktrees = session_home.worktrees_in(environ)
     tool_input = tool_input if isinstance(tool_input, dict) else {}
-    if tool_name in SHELL_TOOLS:
+    if tool_name in tool_work.SHELL_TOOLS:
         command = tool_input.get(claude_code_protocol.COMMAND)
         found = (
             shell_write(command, checkout, files=files, environ=environ)

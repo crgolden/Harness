@@ -11,19 +11,23 @@ from harness.hooks import prompt_check as gate
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import exit_codes, plain_words, text_lines
 from harness.testing import generated
+from harness.transcripts import handle
 from integration.entry_runs import entry_environment, entry_run, legacy_encoding
+from tests.transcripts import transcript_fixtures
 
 NON_ASCII = plain_words.CURLY_OPEN + plain_words.CURLY_CLOSE
 LAUNCHER_FILE = os.path.basename(launch_prompt.__file__)
 
 
 def prompt_payload(prompt: str) -> dict[str, Any]:
-    return {
-        protocol.HOOK_EVENT_NAME: protocol.USER_PROMPT_SUBMIT,
-        protocol.PROMPT: prompt,
-        protocol.SESSION_ID: generated.session_id(),
-        protocol.TRANSCRIPT_PATH: None,
-    }
+    return transcript_fixtures.carrying(
+        handle.EMPTY,
+        {
+            protocol.HOOK_EVENT_NAME: protocol.USER_PROMPT_SUBMIT,
+            protocol.PROMPT: prompt,
+            protocol.SESSION_ID: generated.session_id(),
+        },
+    )
 
 
 def goal() -> str:

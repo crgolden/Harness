@@ -5,8 +5,10 @@ import pytest
 from harness.shared import claude_code_protocol as protocol
 from harness.skills.hook_status import hook_status as status
 from harness.testing import generated
+from harness.transcripts import session
 from tests import picks
 from tests.skills.hook_status.hook_status_bench import (
+    Bench,
     Record,
     assistant_text,
     attachment,
@@ -41,7 +43,9 @@ def at() -> datetime:
 
 
 def scanned(*records: Record, signatures: status.Signatures | None = None) -> Record:
-    return status.scan_tail(list(records), signatures or [], NOW)
+    bench = Bench()
+    transcript = bench.transcript(generated.session_id(), list(records))
+    return status.scan_tail(session.transcript_tail(transcript, files=bench.files), signatures or [], NOW)
 
 
 def test_must_count_a_cancelled_hook_that_did_not_time_out_as_a_cancel_only() -> None:

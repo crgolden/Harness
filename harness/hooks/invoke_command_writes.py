@@ -8,8 +8,8 @@ from typing import Any, Protocol
 from harness import ports
 from harness.hooks import commit_blocks
 from harness.ports import ErrorRecorder
+from harness.shared import allowed_paths, exit_codes, hook_errors, messages, text_lines
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import exit_codes, hook_errors, messages, text_lines
 from harness.shared.adapter_set import Adapters, built
 from harness.shared.safe_names import safe_name
 
@@ -107,13 +107,13 @@ def file_digest(path: str, files: WriteFiles) -> str | None:
 def inside(checkout: str, relative: str, files: WriteFiles) -> str | None:
     root = os.path.normcase(files.real_path(checkout))
     resolved = os.path.normcase(files.real_path(os.path.join(root, relative)))
-    return resolved if resolved.startswith(root + os.sep) else None
+    return resolved if allowed_paths.beneath(resolved, root) else None
 
 
 def dirty_digests(checkout: str, *, writes: Writes) -> dict[str, str | None] | None:
     resolved = writes.files.real_path(checkout)
     base = writes.files.real_path(writes.home)
-    if resolved != base and not resolved.startswith(base + os.sep):
+    if not allowed_paths.within(resolved, base):
         return None
     done = writes.status(resolved, commit_blocks.STATUS)
     if done.returncode != exit_codes.SUCCEEDED:
@@ -131,7 +131,7 @@ def target_checkout(command: str | None, *, writes: Writes) -> str | None:
         return None
     absolute = os.path.normcase(os.path.abspath(target))
     held = [checkout for checkout, _ in writes.checkouts(writes.workspace)]
-    matched = [checkout for checkout in held if absolute == checkout or absolute.startswith(checkout + os.sep)]
+    matched = [checkout for checkout in held if allowed_paths.within(absolute, checkout)]
     return max(matched, key=len) if matched else None
 
 

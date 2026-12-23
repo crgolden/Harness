@@ -43,7 +43,6 @@ UNSYNCED_KEY = "unsynced"
 QUOTE_PATH = ("-c", "core.quotePath=false")
 LS_FILES = ("ls-files", "-z", "--cached", "--others", "--exclude-standard")
 GIT_FAILED = "git {command} failed in {path}: {error}"
-SPACE = " "
 
 VENDORED_PARTS = {
     workspace_names.NODE_MODULES,
@@ -88,7 +87,7 @@ def git(audit: Audit, path: str, *arguments: str, check: bool = False) -> tuple[
     done = audit.git.git(path, *QUOTE_PATH, *arguments)
     if check and done.returncode != exit_codes.SUCCEEDED:
         error = run_output.stripped_error(done)
-        raise RuntimeError(GIT_FAILED.format(command=SPACE.join(arguments), path=path, error=error))
+        raise RuntimeError(GIT_FAILED.format(command=plain_words.SPACE.join(arguments), path=path, error=error))
     return (GIT_NEVER_STARTED if done.returncode is None else done.returncode), done.stdout, done.stderr
 
 

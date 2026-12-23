@@ -3,7 +3,7 @@ import pytest
 from harness.hooks import artifact_check as gate
 from harness.hooks import parking_lot_fields
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import messages, utc_marks
+from harness.shared import messages, session_home, utc_marks
 from harness.testing import generated
 from tests import picks
 from tests.hooks.artifact_bench import (
@@ -223,7 +223,7 @@ def test_control_a_complete_goal_is_accepted() -> None:
 
 
 def test_must_refuse_any_write_sending_its_data_as_a_file() -> None:
-    path = generated.file_name(protocol.TRANSCRIPT_SUFFIX)
+    path = generated.file_name(session_home.JSON_SUFFIX)
     written = entry(protocol.ARTIFACT_SET, gate.LOG, log_id(), log_data(), **{protocol.FILE_PATH: path})
     assert gate.entry_problem(written, Bench().page()) == messages.text(gate.FILE_PATH_WRITE)
 
@@ -331,7 +331,7 @@ def test_control_a_batch_with_no_list_holds_no_writes() -> None:
 
 
 def test_must_read_a_single_write_from_its_own_fields() -> None:
-    doc, data, path = log_id(), log_data(), generated.file_name(protocol.TRANSCRIPT_SUFFIX)
+    doc, data, path = log_id(), log_data(), generated.file_name(session_home.JSON_SUFFIX)
     tool_input = {
         protocol.ACTION: protocol.ARTIFACT_UPDATE,
         protocol.COLLECTION: gate.LOG,

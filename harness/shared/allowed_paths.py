@@ -7,8 +7,8 @@ from harness.shared import claude_code_protocol, claude_temp, session_home
 from harness.shared.adapter_set import Adapters
 
 SOURCE = "source"
-CLAUDE_HOME = ".claude"
 OUTSIDE = "path {path!r} is outside every folder a command may open"
+SEPARATORS = "\\/"
 
 
 @dataclass(frozen=True)
@@ -22,7 +22,7 @@ def candidate_roots(home: str, workspace: str, environ: Mapping[str, str], state
     folders = [
         workspace,
         os.path.join(home, SOURCE, session_home.WORKTREES),
-        os.path.join(home, CLAUDE_HOME),
+        os.path.join(home, claude_temp.CLAUDE_FOLDER),
         environ.get(claude_code_protocol.CONFIG_DIR_ENV),
         state.scratch,
         state.account,
@@ -31,11 +31,22 @@ def candidate_roots(home: str, workspace: str, environ: Mapping[str, str], state
     return [folder for folder in folders if folder]
 
 
+def same_folder(path: str, root: str) -> bool:
+    return path.rstrip(SEPARATORS) == root.rstrip(SEPARATORS)
+
+
+def beneath(path: str, root: str) -> bool:
+    return not same_folder(path, root) and path.startswith(root.rstrip(SEPARATORS) + os.sep)
+
+
+def within(path: str, root: str) -> bool:
+    return same_folder(path, root) or beneath(path, root)
+
+
 def confined_in(path: str, allowed: Iterable[str], files: RealPaths) -> str:
     resolved = files.real_path(path)
-    for base in (files.real_path(folder) for folder in allowed):
-        if resolved == base or resolved.startswith(base.rstrip(os.sep) + os.sep):
-            return resolved
+    if any(within(resolved, files.real_path(folder)) for folder in allowed):
+        return resolved
     raise ValueError(OUTSIDE.format(path=path))
 
 
@@ -55,8 +66,7 @@ def roots_of(adapters: Adapters) -> list[str]:
         claude_temp.account_root_of(adapters),
         claude_temp.gate_slot_root_of(adapters),
     )
-    found = candidate_roots(claude_temp.home_in(environ), session_home.workspace_root(environ), environ, state)
-    return [adapters.files.real_path(folder) for folder in found]
+    return candidate_roots(claude_temp.home_in(environ), session_home.workspace_root(environ), environ, state)
 
 
 def payload_path_of(value: object, adapters: Adapters) -> str | None:

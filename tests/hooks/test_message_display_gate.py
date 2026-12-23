@@ -8,8 +8,10 @@ from harness.hooks import parking_lot_fields, question_mentions
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import text_lines
 from harness.testing import generated
+from harness.transcripts import handle, session
 from tests.artifact_results import fetched
-from tests.fakes import narrowed
+from tests.fakes import FakeFiles, fake_adapters, narrowed
+from tests.transcripts import transcript_fixtures
 from tests.words import folder, line, word
 
 
@@ -58,64 +60,61 @@ def waiting(asked: str) -> str:
 
 class Turns:
     def __init__(self, *records: dict[str, Any]) -> None:
-        self.records, self.asked = list(records), list[str]()
+        self.files, self.asked = FakeFiles(), list[handle.Session]()
+        self.transcript = transcript_fixtures.placed(self.files.temp)
+        written = [json.dumps(record, separators=protocol.RECORD_SEPARATORS) for record in records]
+        joined = "".join(text + text_lines.LINE_END for text in written)
+        transcript_fixtures.write_text(self.files, self.transcript, joined)
+        self.read = display.process_turns(fake_adapters(self.files))
 
-    def __call__(self, transcript: str) -> list[dict[str, Any]]:
+    def __call__(self, transcript: handle.Session) -> list[session.CallResult]:
         self.asked.append(transcript)
-        return self.records
+        return self.read(self.transcript)
+
+
+def displayed(text: str, records: list[dict[str, Any]]) -> str | None:
+    turns = Turns(*records)
+    return display.displayed(text, turns(turns.transcript))
 
 
 def test_must_mark_a_line_naming_a_parked_question_no_read_covered() -> None:
     asked = short_id()
     text = waiting(asked)
-    assert display.displayed(text, [human(word())]) == text + display.MARK.format(ids=asked)
+    assert displayed(text, [human(word())]) == text + display.MARK.format(ids=asked)
 
 
 def test_control_a_read_showing_the_question_open_leaves_the_line_as_written() -> None:
     asked = short_id()
     records = [human(word()), *read_of(asked + display.ID_JOIN + word(), display.OPEN)]
-    assert display.displayed(waiting(asked), records) is None
+    assert displayed(waiting(asked), records) is None
 
 
 def test_must_mark_a_line_whose_question_a_read_showed_answered() -> None:
     asked = short_id()
     text = waiting(asked)
     records = [human(word()), *read_of(asked + display.ID_JOIN + word(), parking_lot_fields.ANSWERED)]
-    assert display.displayed(text, records) == text + display.MARK.format(ids=asked)
+    assert displayed(text, records) == text + display.MARK.format(ids=asked)
 
 
 def test_control_a_question_id_inside_a_double_quoted_quote_names_nothing() -> None:
-    assert display.displayed(line(word(), '"' + line(word(), short_id(), word()) + '"'), [human(word())]) is None
+    assert displayed(line(word(), '"' + line(word(), short_id(), word()) + '"'), [human(word())]) is None
 
 
 def test_control_a_line_naming_no_question_is_never_touched() -> None:
-    assert display.displayed(line(word(), word()), [human(word())]) is None
+    assert displayed(line(word(), word()), [human(word())]) is None
 
 
 def test_must_mark_only_the_line_naming_the_question() -> None:
     asked, marked, other = short_id(), line(word(), word()), line(word(), word())
     named = line(marked, asked)
     expected = named + display.MARK.format(ids=asked) + text_lines.LINE_END + other
-    assert display.displayed(named + text_lines.LINE_END + other, []) == expected
+    assert displayed(named + text_lines.LINE_END + other, []) == expected
 
 
 def test_must_name_every_question_a_line_marks_in_order() -> None:
     first, second = sorted([short_id(), short_id()])
     text = line(word(), first, second)
-    assert display.displayed(text, []) == text + display.MARK.format(ids=display.MARK_JOIN.join([first, second]))
-
-
-def test_must_parse_a_json_value_that_is_no_object_as_no_record() -> None:
-    assert display.parse(json.dumps([word()]).encode()) is None
-
-
-def test_control_a_json_object_parses_as_its_record() -> None:
-    record = human(word())
-    assert display.parse(json.dumps(record).encode()) == record
-
-
-def test_control_a_line_that_is_no_json_parses_as_no_record() -> None:
-    assert display.parse(word().encode()) is None
+    assert displayed(text, []) == text + display.MARK.format(ids=display.MARK_JOIN.join([first, second]))
 
 
 @pytest.mark.parametrize("report_verb", question_mentions.REPORT_VERBS)
@@ -144,7 +143,7 @@ def test_must_name_a_question_no_read_covered() -> None:
 def test_must_respond_with_the_marked_delta_as_the_display_content() -> None:
     asked = short_id()
     text = waiting(asked)
-    printed = display.respond({display.DELTA: text}, folder(word()), Turns(human(word())), {})
+    printed = display.respond({display.DELTA: text}, handle.named(folder(word())), Turns(human(word())), {})
     assert json.loads(narrowed(printed, str)) == {
         protocol.HOOK_SPECIFIC_OUTPUT: {
             protocol.HOOK_EVENT_NAME_OUTPUT: protocol.MESSAGE_DISPLAY,
@@ -157,33 +156,33 @@ def test_must_render_the_mark_under_the_catalog() -> None:
     asked, override = short_id(), word() + display.MARK
     text = waiting(asked)
     catalog = {display.MARK.key: override}
-    printed = display.respond({display.DELTA: text}, folder(word()), Turns(human(word())), catalog)
+    printed = display.respond({display.DELTA: text}, handle.named(folder(word())), Turns(human(word())), catalog)
     shown = json.loads(narrowed(printed, str))[protocol.HOOK_SPECIFIC_OUTPUT][display.DISPLAYCONTENT]
     assert shown == text + override.format(ids=asked)
 
 
 def test_must_read_the_turn_of_the_transcript_handed_in() -> None:
-    turns, transcript = Turns(), folder(word())
+    turns, transcript = Turns(), handle.named(folder(word()))
     display.respond({display.DELTA: waiting(short_id())}, transcript, turns, {})
     assert turns.asked == [transcript]
 
 
 def test_control_a_delta_naming_no_question_reads_nothing_and_prints_nothing() -> None:
     turns = Turns()
-    printed = display.respond({display.DELTA: line(word(), word())}, folder(word()), turns, {})
+    printed = display.respond({display.DELTA: line(word(), word())}, handle.named(folder(word())), turns, {})
     assert (printed, turns.asked) == (None, [])
 
 
 def test_control_no_transcript_reads_nothing_and_prints_nothing() -> None:
     turns = Turns()
-    assert (display.respond({display.DELTA: waiting(short_id())}, None, turns, {}), turns.asked) == (None, [])
+    assert (display.respond({display.DELTA: waiting(short_id())}, handle.EMPTY, turns, {}), turns.asked) == (None, [])
 
 
 def test_control_an_event_that_is_no_mapping_prints_nothing() -> None:
-    assert display.respond(word(), folder(word()), Turns(), {}) is None
+    assert display.respond(word(), handle.named(folder(word())), Turns(), {}) is None
 
 
 def test_control_a_delta_nothing_marks_prints_nothing() -> None:
     asked = short_id()
     turns = Turns(*read_of(asked + display.ID_JOIN + word(), display.OPEN))
-    assert display.respond({display.DELTA: waiting(asked)}, folder(word()), turns, {}) is None
+    assert display.respond({display.DELTA: waiting(asked)}, handle.named(folder(word())), turns, {}) is None

@@ -10,11 +10,12 @@ from harness.shared import claude_code_protocol as protocol
 from harness.testing import generated
 from tests import picks
 from tests.artifact_results import as_text, listed
-from tests.words import SPACE, line, word
+from tests.words import line, word
 
 PAGE = word()
-OPERATOR_WROTE = {protocol.TYPE: protocol.USER}
 type Statuses = Iterable[tuple[str, str]]
+type Taken = tuple[dict[str, Any], object, datetime | None]
+OPERATOR_WROTE: Taken = ({}, None, None)
 
 
 def short_id() -> str:
@@ -25,27 +26,17 @@ def doc_id() -> str:
     return short_id() + parking_lot_fields.ID_JOIN + word()
 
 
-def tool_use(call_id: str, call: dict[str, Any]) -> dict[str, Any]:
-    part = {
-        protocol.TYPE: protocol.TOOL_USE,
-        protocol.BLOCK_ID: call_id,
-        protocol.TOOL_NAME_FIELD: protocol.ARTIFACT_DATA,
-        protocol.TOOL_INPUT_FIELD: call,
-    }
-    return {protocol.TYPE: protocol.ASSISTANT, protocol.MESSAGE: {protocol.CONTENT: [part]}}
-
-
-def tool_result(call_id: str, shown: str) -> dict[str, Any]:
-    part = {protocol.TYPE: protocol.TOOL_RESULT, protocol.TOOL_USE_ID: call_id, protocol.IS_ERROR: False}
-    part[protocol.CONTENT] = shown
-    return {protocol.TYPE: protocol.USER, protocol.MESSAGE: {protocol.CONTENT: [part]}}
-
-
 def documents(statuses: Statuses) -> str:
     return as_text(listed([(doc, {parking_lot_fields.STATUS: status}) for doc, status in statuses]))
 
 
-def read(action: str, doc: str | None = None, statuses: Statuses = ()) -> list[dict[str, Any]]:
+def read(
+    action: str,
+    doc: str | None = None,
+    statuses: Statuses = (),
+    where: Iterable[list[str]] = (),
+    at: datetime | None = None,
+) -> list[Taken]:
     call: dict[str, Any] = {
         protocol.ACTION: action,
         protocol.ARTIFACT_URL: PAGE,
@@ -54,12 +45,11 @@ def read(action: str, doc: str | None = None, statuses: Statuses = ()) -> list[d
     if doc:
         call[protocol.DOC_ID] = doc
     if action == protocol.ARTIFACT_QUERY:
-        call[protocol.ARTIFACT_QUERY] = {protocol.ARTIFACT_WHERE: [list(question_mentions.ANSWERED_FILTER)]}
-    call_id = word()
-    return [tool_use(call_id, call), tool_result(call_id, documents(statuses))]
+        call[protocol.ARTIFACT_QUERY] = {protocol.ARTIFACT_WHERE: [list(question_mentions.ANSWERED_FILTER), *where]}
+    return [(call, documents(statuses), at)]
 
 
-def wrote(collection: str, doc: str, status: str) -> list[dict[str, Any]]:
+def wrote(collection: str, doc: str, status: str) -> list[Taken]:
     call = {
         protocol.ACTION: protocol.ARTIFACT_SET,
         protocol.ARTIFACT_URL: PAGE,
@@ -67,19 +57,17 @@ def wrote(collection: str, doc: str, status: str) -> list[dict[str, Any]]:
         protocol.DOC_ID: doc,
         protocol.DOCUMENT_DATA: {parking_lot_fields.STATUS: status},
     }
-    call_id = word()
-    return [tool_use(call_id, call), tool_result(call_id, call_id)]
+    return [(call, word(), None)]
 
 
-def shown(records: list[dict[str, Any]]) -> tuple[bool, dict[str, str | None]]:
+def shown(calls: list[Taken]) -> tuple[bool, dict[str, str | None]]:
     history = question_mentions.ReadHistory()
-    reads = question_mentions.PageReads(PAGE, history, question_mentions.fresh_reads_state())
-    for record in records:
-        if record is OPERATOR_WROTE:
-            reads = question_mentions.PageReads(PAGE, history, question_mentions.fresh_reads_state())
+    reads = question_mentions.PageReads(PAGE, history)
+    for taken in calls:
+        if taken is OPERATOR_WROTE:
+            reads = question_mentions.PageReads(PAGE, history)
             continue
-        for part in question_mentions.content_parts(record):
-            reads.take(part, record.get(protocol.TIMESTAMP))
+        reads.take(*taken)
     return reads.covers_all, dict(reads.statuses)
 
 
@@ -134,15 +122,9 @@ def timed_query(
     since: datetime | None = None,
     statuses: Statuses = (),
     field: str = parking_lot_fields.ANSWERED_AT,
-) -> list[dict[str, Any]]:
-    records = read(protocol.ARTIFACT_QUERY, statuses=statuses)
-    if since:
-        call = picks.first(picks.first(records)[protocol.MESSAGE][protocol.CONTENT])[protocol.TOOL_INPUT_FIELD]
-        call[protocol.ARTIFACT_QUERY][protocol.ARTIFACT_WHERE].append(
-            [field, artifact_db_calls.AFTER, since.isoformat()]
-        )
-    picks.second(records)[protocol.TIMESTAMP] = landed.isoformat()
-    return records
+) -> list[Taken]:
+    where = [[field, artifact_db_calls.AFTER, since.isoformat()]] if since else []
+    return read(protocol.ARTIFACT_QUERY, statuses=statuses, where=where, at=landed)
 
 
 def covered_after(full: datetime, since: datetime, field: str = parking_lot_fields.ANSWERED_AT) -> bool:
@@ -182,13 +164,13 @@ def asks_nothing(text: str) -> bool:
 
 
 PLAIN_CLAIMS = [claim for claim in question_mentions.OPEN_CLAIM_PHRASES if asks_nothing(claim)]
-SINGLE_WORD_CLAIMS = [claim for claim in PLAIN_CLAIMS if SPACE not in claim]
+SINGLE_WORD_CLAIMS = [claim for claim in PLAIN_CLAIMS if plain_words.SPACE not in claim]
 LEADING_CLAIMS = [claim for claim in PLAIN_CLAIMS if asks_nothing(line(claim, short_id()))]
 BARE_LEADS = sorted(
     {
         picks.first(claim.split())
         for claim in question_mentions.OPEN_CLAIM_PHRASES
-        if SPACE in claim and asks_nothing(picks.first(claim.split()))
+        if plain_words.SPACE in claim and asks_nothing(picks.first(claim.split()))
     }
     - set(question_mentions.OPEN_CLAIM_PHRASES)
 )
@@ -204,7 +186,7 @@ def kind(text: str, short: str | None = None) -> str:
 
 
 def needed_line(short: str) -> str:
-    return stop_tokens.NEEDED + stop_tokens.TOKEN_COLON + SPACE + line(short, word())
+    return stop_tokens.NEEDED + stop_tokens.TOKEN_COLON + plain_words.SPACE + line(short, word())
 
 
 def test_must_read_a_needed_line_naming_the_question_as_an_ask() -> None:
@@ -267,7 +249,7 @@ def test_control_a_claim_lead_with_no_link_claims_nothing(lead: str) -> None:
 def test_must_report_an_answer_given_with_a_place_between(plain_place: str) -> None:
     place = plain_place
     reported = line(question_mentions.YOUR, question_mentions.ANSWER, place, question_mentions.WAS, word())
-    text = line(word(), short_id()) + plain_words.FULL_STOP + SPACE + reported
+    text = line(word(), short_id()) + plain_words.FULL_STOP + plain_words.SPACE + reported
     assert kind(text) == question_mentions.REPORT
 
 
@@ -275,7 +257,7 @@ def test_must_report_an_answer_given_with_a_place_between(plain_place: str) -> N
 @pytest.mark.parametrize("plain_claim", PLAIN_CLAIMS)
 def test_control_a_claim_across_a_clause_break_reports_nothing_about_the_question(mark: str, plain_claim: str) -> None:
     short = short_id()
-    text = line(word(), plain_claim) + mark + SPACE + line(word(), short, word())
+    text = line(word(), plain_claim) + mark + plain_words.SPACE + line(word(), short, word())
     assert kind(text, short) == question_mentions.REPORT
 
 
@@ -283,7 +265,7 @@ def test_control_a_claim_across_a_clause_break_reports_nothing_about_the_questio
 @pytest.mark.parametrize("plain_claim", PLAIN_CLAIMS)
 def test_must_judge_each_id_by_its_own_clause(mark: str, plain_claim: str) -> None:
     first, second = short_id(), short_id()
-    text = line(first, parking_lot_fields.ANSWERED) + mark + SPACE + line(second, plain_claim)
+    text = line(first, parking_lot_fields.ANSWERED) + mark + plain_words.SPACE + line(second, plain_claim)
     assert (kind(text, first), kind(text, second)) == (question_mentions.REPORT, question_mentions.STATUS_CLAIM)
 
 

@@ -1,18 +1,16 @@
 import argparse
-import json
 import os
 import re
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any, Protocol
+from typing import Protocol
 
 from harness.ports import FolderChecks, RealPaths
-from harness.shared import allowed_paths, claude_code_protocol, claude_temp, exit_codes, text_lines, workspace_names
+from harness.shared import allowed_paths, claude_code_protocol, exit_codes, text_lines, workspace_names
+from harness.transcripts import session
 
 HALF = 2
-TOP_DEPTH = 0
-ONE_LEVEL = 1
 NO_TRANSCRIPTS = 0
 ONE_TRANSCRIPT = 1
 PROJECTS_HELP = "transcript root (default ~/.claude/projects)"
@@ -28,18 +26,14 @@ SEGMENT_SEPARATORS = re.compile(r"[\\/]+")
 CONTENT_KEYS = (claude_code_protocol.CONTENT, claude_code_protocol.NEW_STRING)
 PATH = "path"
 PATH_KEYS = (claude_code_protocol.FILE_PATH, PATH, claude_code_protocol.NOTEBOOK_PATH)
-TYPE = "type"
-TEXT = "text"
+FILE_KEYS = session.FileKeys(PATH_KEYS, CONTENT_KEYS)
 DRIVE_COLON = ":"
 SKIPPED_SEGMENTS = (os.curdir, os.pardir)
 PARAGRAPH_BREAK = "\n\n"
-PROJECTS = "projects"
 FILE_HISTORY = "file-history"
-RECORD_OPENING = "{"
 ERROR_OPENING = "<tool_use_error>"
 FALLBACK_NAME = "recovered.bin"
 MIN_CAPTURE = 20
-MAX_DEPTH = 16
 SAMPLE_LINES = 25
 MIN_NUMBERED = 3
 DAY = timedelta(days=1)
@@ -94,6 +88,8 @@ class RecoveryFiles(FolderChecks, RealPaths, Protocol):
 
     def read_bytes(self, path: str) -> bytes: ...
 
+    def stream_lines(self, path: str, errors: str = text_lines.STRICT) -> Iterator[str]: ...
+
     def modified(self, path: str) -> float: ...
 
     def make_dirs(self, path: str) -> None: ...
@@ -103,22 +99,10 @@ class RecoveryFiles(FolderChecks, RealPaths, Protocol):
 
 @dataclass(frozen=True)
 class Places:
-    profile: str
+    config: str
+    projects: str
     workspace: str
     allowed: Sequence[str]
-
-    @property
-    def home(self) -> str:
-        return os.path.join(self.profile, claude_temp.CLAUDE_FOLDER)
-
-
-def transcript_files(root: str, files: RecoveryFiles) -> Iterator[str]:
-    if not files.is_dir(root):
-        return
-    for folder, _, names in files.walk(root):
-        for name in names:
-            if name.endswith(claude_code_protocol.TRANSCRIPT_SUFFIX):
-                yield os.path.join(folder, name)
 
 
 def strip_line_numbers(text: str) -> str:
@@ -130,56 +114,13 @@ def strip_line_numbers(text: str) -> str:
     return text
 
 
-def result_text(node: dict[str, Any]) -> str | None:
-    content = node.get(claude_code_protocol.CONTENT)
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        parts = [text for part in content if isinstance(part, dict) and (text := part.get(TEXT))]
-        return text_lines.LINE_END.join(parts) if parts else None
-    return None
-
-
-def harvest(node: object, ids: dict[str, str], found: dict[str, str], depth: int = TOP_DEPTH) -> None:
-    if depth > MAX_DEPTH:
+def harvest(seen: session.FileSeen, found: dict[str, str]) -> None:
+    if len(seen.text) <= MIN_CAPTURE:
         return
-    if isinstance(node, list):
-        for item in node:
-            harvest(item, ids, found, depth + ONE_LEVEL)
-        return
-    if not isinstance(node, dict):
-        return
-    kind = node.get(TYPE)
-    if kind == claude_code_protocol.TOOL_USE:
-        harvest_tool_use(node, ids, found)
-    elif kind == claude_code_protocol.TOOL_RESULT:
-        harvest_tool_result(node, ids, found)
-    for value in node.values():
-        harvest(value, ids, found, depth + ONE_LEVEL)
-
-
-def harvest_tool_use(node: dict[str, Any], ids: dict[str, str], found: dict[str, str]) -> None:
-    params = node.get(claude_code_protocol.TOOL_INPUT_FIELD) or {}
-    path = next((params[key] for key in PATH_KEYS if isinstance(params.get(key), str)), None)
-    if not path:
-        return
-    use_id = node.get(claude_code_protocol.BLOCK_ID)
-    if use_id:
-        ids[use_id] = path
-    for key in CONTENT_KEYS:
-        value = params.get(key)
-        if isinstance(value, str) and len(value) > MIN_CAPTURE:
-            keep(found, path, value)
-
-
-def harvest_tool_result(node: dict[str, Any], ids: dict[str, str], found: dict[str, str]) -> None:
-    tool_use_id = node.get(claude_code_protocol.TOOL_USE_ID)
-    path = ids.get(tool_use_id) if isinstance(tool_use_id, str) else None
-    if not path:
-        return
-    text = result_text(node)
-    if text and len(text) > MIN_CAPTURE and not text.startswith(ERROR_OPENING):
-        keep(found, path, strip_line_numbers(text))
+    if not seen.from_result:
+        keep(found, seen.path, seen.text)
+    elif not seen.text.startswith(ERROR_OPENING):
+        keep(found, seen.path, strip_line_numbers(seen.text))
 
 
 def flatten(path: str) -> str:
@@ -195,23 +136,16 @@ def keep(found: dict[str, str], path: str, text: str) -> None:
 
 
 def build_index(root: str, files: RecoveryFiles) -> tuple[dict[str, str], int]:
-    ids: dict[str, str] = {}
     found: dict[str, str] = {}
     count = NO_TRANSCRIPTS
-    for path in transcript_files(root, files):
+    for found_transcript in session.transcripts_under(root, files=files):
         count += ONE_TRANSCRIPT
         try:
-            raw = files.read_bytes(path).decode(text_lines.UTF8, text_lines.REPLACE)
+            seen = session.files_seen(found_transcript.transcript, FILE_KEYS, files=files)
         except OSError:
             continue
-        for line in raw.splitlines():
-            line = line.strip()
-            if not line.startswith(RECORD_OPENING):
-                continue
-            try:
-                harvest(json.loads(line), ids, found)
-            except json.JSONDecodeError:
-                continue
+        for each in seen:
+            harvest(each, found)
     return found, count
 
 
@@ -225,13 +159,16 @@ def presence(folder: str, files: RecoveryFiles) -> str:
 
 
 def source_paragraphs(places: Places, files: RecoveryFiles, now: datetime) -> list[str]:
-    projects = os.path.join(places.home, PROJECTS)
-    stamps = [files.modified(path) for path in transcript_files(projects, files)]
-    transcripts = [TRANSCRIPTS_HEADING, FOLDER_LINE.format(folder=projects), TRANSCRIPT_COUNT.format(count=len(stamps))]
+    stamps = [transcript.modified for transcript in session.transcripts_under(places.projects, files=files)]
+    transcripts = [
+        TRANSCRIPTS_HEADING,
+        FOLDER_LINE.format(folder=places.projects),
+        TRANSCRIPT_COUNT.format(count=len(stamps)),
+    ]
     if stamps:
-        transcripts.append(OLDEST.format(age=describe_age(datetime.fromtimestamp(min(stamps), now.tzinfo), now)))
+        transcripts.append(OLDEST.format(age=describe_age(min(stamps).astimezone(now.tzinfo), now)))
     transcripts.append(TRANSCRIPTS_AGE_OUT)
-    history = os.path.join(places.home, FILE_HISTORY)
+    history = os.path.join(places.config, FILE_HISTORY)
     versions = os.path.join(places.workspace, workspace_names.SYNC_VERSIONS)
     return [
         SOURCES_HEADING,
@@ -310,7 +247,7 @@ def run(arguments: Sequence[str], places: Places, files: RecoveryFiles, now: dat
         return exit_codes.SUCCEEDED, source_paragraphs(places, files, now)
     if options.recover and not out and not options.dry_run:
         command.error(NEEDS_OUT)
-    found, scanned = build_index(projects or os.path.join(places.home, PROJECTS), files)
+    found, scanned = build_index(projects or places.projects, files)
     summary = SCANNED.format(count=scanned, paths=len(found))
     if options.list:
         return exit_codes.SUCCEEDED, [summary, *list_paragraphs(found, options.filter)]

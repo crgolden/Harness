@@ -43,7 +43,9 @@ test can hold is a named row; what a name cannot carry is a rename. The comment 
 
 `allowed_paths` names the folders a command may open a path it was handed in: the workspace, the session worktrees,
 `~/.claude` and the account's state roots (scratch, the account root and Gates' own). A path an argument or a file
-names is resolved and refused when it lies outside every one.
+names is resolved and refused when it lies outside every one. `allowed_paths.within` and `beneath` are the one test of
+whether a resolved path lies under a folder; resolving stays the file port's. A transcript path is confined by the
+transcript handler (`session.confined`), so no hook resolves one itself.
 
 Confine a value where it enters: a hook's payload, a command's arguments, a path read out of a file. Never inside a
 function other checks call with a path they already hold: `payload_path` reads a refused path as absent, so a check
@@ -106,9 +108,9 @@ reader turns the tool-use parts it reads. A page named by its UUID, bare id or U
 the slug forms compare equal. The same module parses a result: its JSON summary, and the documents one per line
 inside the `untrusted-document-*` tag (a `db_get` result holds the bare document, keyed by the path it asked for).
 
-Every hook that judges page reads and writes finds the artifact calls in the transcript's store
-(`harness/transcripts`), which indexes each call's tool name and id, so a reader asks for the artifact calls and their
-results by column and reads only the rows appended since its last call. A call counts as landed only when its result
+Every hook that judges page reads and writes asks `harness.transcripts.session` for the artifact calls and their
+results (`calls_and_results`). The transcript's store indexes each call's tool name and id, so the question reads the
+bytes appended since the store's cursor and the rows of those calls only. A call counts as landed only when its result
 has a success shape (`landed`).
 
 ## Docs checks
@@ -117,10 +119,10 @@ Each is a fast manifest step of its own, in no test tier. Its matchers are unit-
 entry judges the shipped files:
 
 - **`Hook source lint`** (`hook_source_lint`): the modules the Stop hook loads first import no part of it; the Stop
-  hook binds no module-level name twice; every row of its refusal table names a value a decide phase assigns; no function outside `harness/transcripts` and `harness/adapters` reads a
-  session transcript (`transcript_read_lint`, which follows a transcript's path from where it starts to any file
-  read of it) but the whole-history reports and skills its `LISTED_READERS` names, and no store query asks for a
-  bookkeeping line type the store never indexes; no two `_KIND` constants share a value; every `python` or `pwsh -File`
+  hook binds no module-level name twice; every row of its refusal table names a value a decide phase assigns; no function outside `harness/transcripts` reads a session
+  transcript, builds a store query, boundary or transcript mark, reaches `harness.transcripts.session` past its
+  public names or imports another part of the package, and no store query asks for a bookkeeping line type the store
+  never indexes (`transcript_read_lint`, whose rules are in [TRANSCRIPT-READS.md](TRANSCRIPT-READS.md)); every `python` or `pwsh -File`
   command a hook message backticks for the agent to run passes the shell rule where its program is allowed
   (`shell_command_rules.refused_message_commands`, each template slot filled first); no hook handler catches
   `Exception` and discards it; and no module the dispatcher reaches in process exits (`sys.exit`, `raise SystemExit`,

@@ -163,7 +163,7 @@ def test_must_give_the_command_a_skill_call_maps_to_with_its_script_in_the_works
         bootstrap_of(mapped.skill), [mapped.action, argument], mapped.environ, mapped.files
     )
     words = [*mapped.command, os.path.join(mapped.workspace, script), argument]
-    assert found == skill_commands.WORD_JOIN.join(words)
+    assert found == plain_words.SPACE.join(words)
 
 
 def test_control_a_skill_call_with_no_action_maps_to_nothing() -> None:

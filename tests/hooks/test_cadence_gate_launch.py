@@ -1,7 +1,6 @@
 import os
 
 from harness.hooks import gate_cadence_check as gate
-from harness.shared import claude_code_protocol as protocol
 from harness.shared import workspace_names
 from harness.testing import generated
 from tests.hooks.cadence_bench import Bench, powershell_command, single_quoted
@@ -64,14 +63,3 @@ def test_control_a_command_outside_every_checkout_names_nothing() -> None:
 def test_control_no_command_names_nothing() -> None:
     launch = Gate(word())
     assert gate.undeclared_gate_parameters(None, launch.bench.workspace, cadence=launch.bench.cadence) == []
-
-
-def test_session_stem_is_the_transcript_stem() -> None:
-    stem = word()
-    assert gate.session_stem(folder(word(), stem + protocol.TRANSCRIPT_SUFFIX)) == stem
-
-
-def test_session_stem_of_a_subagent_transcript_is_its_parent_session() -> None:
-    stem = word()
-    path = folder(word(), stem, protocol.SUBAGENTS, word() + protocol.TRANSCRIPT_SUFFIX)
-    assert gate.session_stem(path) == stem

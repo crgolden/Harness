@@ -8,23 +8,25 @@ import pytest
 from harness.hooks import answer_owed
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import gate_status, plain_words, text_lines
+from harness.shared import cli_paths, gate_status, plain_words, text_lines
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks
 from tests.fakes import bound, fake_adapters
+from tests.transcripts import transcript_fixtures
 from tests.words import word
 
 
 @dataclasses.dataclass(frozen=True)
 class Judged:
     payload: dict[str, Any]
-    path: str | None
+    transcript: handle.Session
     root: str
     blocks: int
     started: float | None
 
 
-Failed = tuple[BaseException, dict[str, Any] | None, str | None, str | None]
+Failed = tuple[BaseException, dict[str, Any] | None, handle.Session, str | None]
 
 
 class Entry:
@@ -36,27 +38,31 @@ class Entry:
         self.raises: Exception | None = None
         self.judged: list[Judged] = []
         self.failed: list[Failed] = []
-        self.swept: list[tuple[str | None, str | None]] = []
+        self.swept: list[tuple[str | None, handle.Session]] = []
 
     def read(self) -> bytes:
         self.reads.append(self.stdin)
         return self.stdin
 
-    def judge(self, payload: dict[str, Any], path: str | None, root: str, blocks: int, started: float | None) -> str:
-        self.judged.append(Judged(payload, path, root, blocks, started))
+    def judge(
+        self, payload: dict[str, Any], transcript: handle.Session, root: str, blocks: int, started: float | None
+    ) -> str:
+        self.judged.append(Judged(payload, transcript, root, blocks, started))
         if self.raises is not None:
             raise self.raises
         return self.out
 
-    def fail(self, error: BaseException, payload: dict[str, Any] | None, path: str | None, root: str | None) -> str:
-        self.failed.append((error, payload, path, root))
+    def fail(
+        self, error: BaseException, payload: dict[str, Any] | None, transcript: handle.Session, root: str | None
+    ) -> str:
+        self.failed.append((error, payload, transcript, root))
         return self.out
 
     def live(self) -> str:
         return self.root
 
-    def sweep(self, session: str | None, path: str | None) -> None:
-        self.swept.append((session, path))
+    def sweep(self, session: str | None, transcript: handle.Session) -> None:
+        self.swept.append((session, transcript))
 
     def entry(self) -> gate.StopEntry:
         return gate.StopEntry(
@@ -188,7 +194,7 @@ class Stop:
         )
 
     def judge(self) -> str | None:
-        return gate.judged_stop({}, None, word(), gate.DEFAULT_MAX_BLOCKS, stop=self.judging())
+        return gate.judged_stop({}, handle.EMPTY, word(), gate.DEFAULT_MAX_BLOCKS, stop=self.judging())
 
 
 def order(stop: Stop) -> list[object]:
@@ -234,8 +240,9 @@ def test_must_hand_the_envelope_the_judgings_decision() -> None:
 
 def test_must_hand_the_envelope_the_loader_and_decision_the_stop_was_given() -> None:
     stop, decision = Stop(), gate.Decision()
+    judging = stop.judging()
     gate.judged_stop(
-        {}, None, word(), gate.DEFAULT_MAX_BLOCKS, load_cadence=stop.load, decision=decision, stop=stop.judging()
+        {}, handle.EMPTY, word(), gate.DEFAULT_MAX_BLOCKS, load_cadence=stop.load, decision=decision, stop=judging
     )
     assert (stop.handed_loader, stop.handed_decision) == (stop.load, decision)
 
@@ -303,7 +310,7 @@ def test_must_exit_with_the_usage_on_an_unknown_flag() -> None:
 
 def test_must_exit_with_the_usage_on_a_flag_with_no_value() -> None:
     entry = Entry()
-    assert picks.first(entry.run([gate.TRANSCRIPT_PATH])) == gate.USAGE_EXIT
+    assert picks.first(entry.run([cli_paths.TRANSCRIPT_FLAG])) == gate.USAGE_EXIT
 
 
 def test_must_exit_with_the_usage_on_a_block_limit_that_is_no_number() -> None:
@@ -369,17 +376,17 @@ def test_must_judge_a_payload_holding_bytes_that_are_no_utf8() -> None:
 
 
 def test_must_judge_the_transcript_the_payload_names() -> None:
-    path = word()
-    entry = Entry(sent({protocol.TRANSCRIPT_PATH: path}))
+    transcript = handle.named(word())
+    entry = Entry(sent(transcript_fixtures.carrying(transcript)))
     entry.run([])
-    assert picks.first(entry.judged).path == path
+    assert picks.first(entry.judged).transcript == transcript
 
 
 def test_must_judge_the_transcript_the_flag_names_over_the_payloads() -> None:
-    path = word()
-    entry = Entry(sent({protocol.TRANSCRIPT_PATH: word()}))
-    entry.run([gate.TRANSCRIPT_PATH, path])
-    assert picks.first(entry.judged).path == path
+    flagged = handle.named(word())
+    entry = Entry(sent(transcript_fixtures.carrying(handle.named(word()))))
+    entry.run([cli_paths.TRANSCRIPT_FLAG, transcript_fixtures.cli_path(flagged)])
+    assert picks.first(entry.judged).transcript == flagged
 
 
 def test_must_judge_under_a_handed_state_directory_and_sweep_nothing() -> None:
@@ -389,10 +396,10 @@ def test_must_judge_under_a_handed_state_directory_and_sweep_nothing() -> None:
 
 
 def test_must_judge_under_the_live_root_and_sweep_the_cleared_goal() -> None:
-    session, path = word(), word()
-    entry = Entry(sent({protocol.SESSION_ID: session, protocol.TRANSCRIPT_PATH: path}))
+    session, transcript = word(), handle.named(word())
+    entry = Entry(sent(transcript_fixtures.carrying(transcript, {protocol.SESSION_ID: session})))
     entry.run([])
-    assert (picks.first(entry.judged).root, entry.swept) == (entry.root, [(session, path)])
+    assert (picks.first(entry.judged).root, entry.swept) == (entry.root, [(session, transcript)])
 
 
 def test_must_write_the_judged_envelope_and_allow_the_stop() -> None:
@@ -401,11 +408,11 @@ def test_must_write_the_judged_envelope_and_allow_the_stop() -> None:
 
 
 def test_must_answer_a_raise_while_judging_with_the_failed_stops_envelope() -> None:
-    root, path = word(), word()
-    entry = Entry(sent({protocol.TRANSCRIPT_PATH: path}))
+    root, transcript = word(), handle.named(word())
+    entry = Entry(sent(transcript_fixtures.carrying(transcript)))
     entry.raises = OSError(word())
     outcome = entry.run([gate.STATE_DIRECTORY, root])
-    failure = (entry.raises, {protocol.TRANSCRIPT_PATH: path}, path, root)
+    failure: Failed = (entry.raises, {}, transcript, root)
     assert (outcome, entry.failed) == ((gate.ALLOW_STOP, entry.out, None), [failure])
 
 
@@ -413,4 +420,4 @@ def test_must_answer_stdin_that_is_no_json_with_the_failed_stops_envelope() -> N
     entry = Entry(word().encode(text_lines.UTF8))
     entry.run([])
     raised, *handed = picks.first(entry.failed)
-    assert (entry.judged, type(raised), handed) == ([], json.JSONDecodeError, [None, None, None])
+    assert (entry.judged, type(raised), handed) == ([], json.JSONDecodeError, [None, handle.EMPTY, None])

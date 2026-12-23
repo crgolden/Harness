@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 from typing import Any
@@ -59,8 +60,20 @@ def background_launch(tasks: str, command: str, tool_id: str = BACKGROUND_ID) ->
     return [tool_use(protocol.POWERSHELL, arguments, tool_id), launched], task_id, output_file
 
 
+def rejection(feedback: str, tool_id: str = TOOL_ID) -> Record:
+    said = protocol.REJECTION_RESULT + generated.blank() + protocol.REJECTION_SAID + generated.blank() + feedback
+    block: Record = {protocol.TYPE: protocol.TOOL_RESULT, protocol.TOOL_USE_ID: tool_id, protocol.CONTENT: said}
+    block[protocol.IS_ERROR] = True
+    message = {protocol.ROLE: protocol.USER, protocol.CONTENT: [block]}
+    return {protocol.TYPE: protocol.USER, protocol.MESSAGE: message, protocol.TOOL_USE_RESULT: said}
+
+
 def compact_line(record: Record) -> bytes:
     return json.dumps(record, separators=protocol.RECORD_SEPARATORS).encode() + text_lines.LINE_END.encode()
+
+
+def compact_lines(*records: Record) -> bytes:
+    return b"".join(compact_line(record) for record in records)
 
 
 def bookkeeping_opened_where_json_loads_keeps_the_last_type(record: Record) -> bytes:
@@ -80,3 +93,8 @@ def task_notification(task_id: str) -> Record:
         protocol.OPERATION: protocol.ENQUEUE,
         protocol.CONTENT: text_lines.LINE_END.join(lines),
     }
+
+
+def signed(label: str) -> str:
+    head = generated.lowercase_token(generated.count()).encode() + bytes([protocol.SIGNATURE_LABEL_TAG, len(label)])
+    return base64.b64encode(head + label.encode() + generated.lowercase_token().encode()).decode()

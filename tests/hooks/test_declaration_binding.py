@@ -27,7 +27,7 @@ def removal(removal_word: str = picks.first(sorted(declaration.REMOVAL_WORDS))) 
 
 
 def goal_line() -> str:
-    return GOAL_TOKEN + TOKEN_COLON + declaration.SPACE + generated.text()
+    return GOAL_TOKEN + TOKEN_COLON + plain_words.SPACE + generated.text()
 
 
 def no_words() -> str:
@@ -71,20 +71,20 @@ def test_must_accept_a_quote_of_consecutive_words_of_the_message() -> None:
 
 def test_control_the_same_words_out_of_order_are_no_quote() -> None:
     said = sentence()
-    assert declaration.quotes(declaration.SPACE.join(reversed(quote_of(said).split(declaration.SPACE))), said) is False
+    assert declaration.quotes(plain_words.SPACE.join(reversed(quote_of(said).split(plain_words.SPACE))), said) is False
 
 
 @pytest.mark.parametrize("approve_word_member", sorted(operator_approval.APPROVE_WORDS))
 def test_must_accept_a_short_approval_naming_and_approving_its_question(approve_word_member: str) -> None:
     asked, approve = question_id(), approve_word(approve_word_member=approve_word_member)
-    approval = approve + declaration.SPACE + asked
+    approval = approve + plain_words.SPACE + asked
     assert (
         declaration.quotes(
             approval,
             generated.lowercase_token()
-            + declaration.SPACE
+            + plain_words.SPACE
             + approval
-            + declaration.SPACE
+            + plain_words.SPACE
             + generated.lowercase_token(),
         )
         is True
@@ -94,12 +94,12 @@ def test_must_accept_a_short_approval_naming_and_approving_its_question(approve_
 @pytest.mark.parametrize("negation_word", sorted(operator_approval.NEGATION_WORDS))
 def test_control_a_short_approval_the_message_negates_is_refused(negation_word: str) -> None:
     asked, approve = question_id(), approve_word()
-    approval = approve + declaration.SPACE + asked
-    assert declaration.quotes(approval, negation(negation_word=negation_word) + declaration.SPACE + approval) is False
+    approval = approve + plain_words.SPACE + asked
+    assert declaration.quotes(approval, negation(negation_word=negation_word) + plain_words.SPACE + approval) is False
 
 
 def test_control_a_short_approval_naming_no_question_is_refused() -> None:
-    approval = approve_word() + declaration.SPACE + generated.lowercase_token()
+    approval = approve_word() + plain_words.SPACE + generated.lowercase_token()
     assert declaration.quotes(approval, approval) is False
 
 
@@ -107,8 +107,8 @@ def test_must_accept_a_short_quoted_approval_naming_the_question_it_approves() -
     asked, approve = question_id(), approve_word()
     assert (
         declaration.quoted(
-            approve + declaration.SPACE + asked,
-            generated.lowercase_token() + declaration.SPACE + approve + declaration.SPACE + asked,
+            approve + plain_words.SPACE + asked,
+            generated.lowercase_token() + plain_words.SPACE + approve + plain_words.SPACE + asked,
         )
         is True
     )
@@ -118,24 +118,24 @@ def test_control_a_short_quoted_approval_of_another_question_is_refused() -> Non
     approve = approve_word()
     asked = question_id()
     other = asked + str(generated.number())
-    assert declaration.quoted(approve + declaration.SPACE + asked, approve + declaration.SPACE + other) is False
+    assert declaration.quoted(approve + plain_words.SPACE + asked, approve + plain_words.SPACE + other) is False
 
 
 @pytest.mark.parametrize("curly_apostrophe", declaration.CURLY_APOSTROPHES)
 def test_must_match_a_straight_apostrophe_quote_of_words_typed_with_a_curly_one(curly_apostrophe: str) -> None:
     first, second, rest = generated.lowercase_token(), generated.lowercase_token(), generated.text()
     typed = (
-        first + curly_apostrophe + second + declaration.SPACE + rest + declaration.SPACE + generated.lowercase_token()
+        first + curly_apostrophe + second + plain_words.SPACE + rest + plain_words.SPACE + generated.lowercase_token()
     )
-    assert declaration.quoted(first + plain_words.APOSTROPHE + second + declaration.SPACE + rest, typed) is True
+    assert declaration.quoted(first + plain_words.APOSTROPHE + second + plain_words.SPACE + rest, typed) is True
 
 
 @pytest.mark.parametrize("curly_apostrophe", declaration.CURLY_APOSTROPHES)
 def test_control_an_apostrophe_quote_of_words_never_typed_is_refused(curly_apostrophe: str) -> None:
     first, second, rest = generated.lowercase_token(), generated.lowercase_token(), generated.text()
-    typed = first + curly_apostrophe + second + declaration.SPACE + rest
+    typed = first + curly_apostrophe + second + plain_words.SPACE + rest
     assert (
-        declaration.quoted(first + plain_words.APOSTROPHE + second + declaration.SPACE + generated.text(), typed)
+        declaration.quoted(first + plain_words.APOSTROPHE + second + plain_words.SPACE + generated.text(), typed)
         is False
     )
 
@@ -164,7 +164,7 @@ def test_must_never_count_a_goal_line_as_an_approval() -> None:
 
 
 def test_must_never_count_a_goal_command_as_an_approval() -> None:
-    assert declaration.without_goal(claude_code_protocol.GOAL_COMMAND + declaration.SPACE + generated.text()) is None
+    assert declaration.without_goal(claude_code_protocol.GOAL_COMMAND + plain_words.SPACE + generated.text()) is None
 
 
 def test_control_a_message_beside_its_goal_line_keeps_its_other_words() -> None:
@@ -211,7 +211,7 @@ def test_control_words_the_message_does_not_direct_this_change_with_still_refuse
 def test_must_bind_an_older_message_that_directs_the_change_past_a_newer_one_that_does_not() -> None:
     said, other_said, older, directing = sentence(), sentence(), instant(), generated.lowercase_token()
     asked = quote_of(said)
-    newer_text = other_said + declaration.SPACE + asked
+    newer_text = other_said + plain_words.SPACE + asked
     records = [
         (directing, older.isoformat(), said),
         (generated.lowercase_token(), (older + timedelta(seconds=generated.number())).isoformat(), newer_text),
@@ -245,7 +245,7 @@ def test_control_a_question_with_no_answer_read_back_is_refused_as_unanswered() 
 
 def test_must_refuse_a_negated_removal_as_a_goal_s_approval() -> None:
     refusal = declaration.removal_refusal(
-        negation() + declaration.SPACE + removal() + declaration.SPACE + generated.text()
+        negation() + plain_words.SPACE + removal() + plain_words.SPACE + generated.text()
     )
     assert refusal == declaration.GOAL_DROP_REFUSAL.format(
         declaration.LIST_JOIN.join(sorted(declaration.REMOVAL_WORDS))
@@ -262,7 +262,7 @@ def test_must_refuse_words_with_no_removal_as_a_goal_s_approval() -> None:
 @pytest.mark.parametrize("removal_word", sorted(declaration.REMOVAL_WORDS))
 def test_control_a_removal_word_lets_a_goal_approve_the_drop(removal_word: str) -> None:
     assert (
-        declaration.removal_refusal(removal(removal_word=removal_word) + declaration.SPACE + generated.text()) is None
+        declaration.removal_refusal(removal(removal_word=removal_word) + plain_words.SPACE + generated.text()) is None
     )
 
 
@@ -295,7 +295,7 @@ def test_control_text_holding_no_words_takes_the_item_slug() -> None:
 
 @pytest.mark.parametrize("refused_name", claude_temp.SHELL_UNTOUCHED_FOLDERS)
 def test_must_give_an_id_no_shell_rule_refuses(refused_name: str) -> None:
-    text = refused_name.replace(declaration.ID_JOIN, declaration.SPACE)
+    text = refused_name.replace(declaration.ID_JOIN, plain_words.SPACE)
     found = declaration.new_id(declaration.empty(), generated.repo_name(), text)
     assert [pattern.search(found) for pattern, _ in shell_command_rules.INTENT_RULES] == [None] * len(
         shell_command_rules.INTENT_RULES
@@ -305,7 +305,7 @@ def test_must_give_an_id_no_shell_rule_refuses(refused_name: str) -> None:
 def test_must_give_an_id_a_shell_passes_back_unquoted() -> None:
     repo, first, second = generated.repo_name(), generated.lowercase_token(), generated.lowercase_token()
     rest = words(declaration.SLUG_WORDS)
-    text = first + plain_words.APOSTROPHE + second + declaration.SPACE + rest
-    kept = [first + second, *rest.split(declaration.SPACE)][: declaration.SLUG_WORDS]
+    text = first + plain_words.APOSTROPHE + second + plain_words.SPACE + rest
+    kept = [first + second, *rest.split(plain_words.SPACE)][: declaration.SLUG_WORDS]
     expected = declaration.ID_JOIN.join([repo.lower(), *kept, str(declaration.FIRST_NUMBER)])
     assert declaration.new_id(declaration.empty(), repo, text) == expected

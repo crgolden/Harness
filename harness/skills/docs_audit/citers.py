@@ -5,7 +5,7 @@ from collections.abc import Iterator
 from typing import Protocol
 
 from harness.ports import FolderChecks, PathChecks
-from harness.shared import exit_codes, session_home, text_lines, workspace_names
+from harness.shared import exit_codes, plain_words, session_home, text_lines, workspace_names
 
 TITLE_GROUP = 1
 NOT_FOUND = -1
@@ -42,7 +42,6 @@ PRUNE = (
     workspace_names.ANGULAR_CACHE,
 )
 WEB_SCHEMES = ("http://", "https://")
-SPACE = " "
 HYPHEN = "-"
 TEXT_WIDTH = 160
 
@@ -81,7 +80,7 @@ class CiterFiles(FolderChecks, PathChecks, Protocol):
 
 
 def slug(heading: str) -> str:
-    return NOT_A_SLUG_CHARACTER.sub("", heading.strip().lower()).replace(SPACE, HYPHEN)
+    return NOT_A_SLUG_CHARACTER.sub("", heading.strip().lower()).replace(plain_words.SPACE, HYPHEN)
 
 
 def headings(doc: str, files: CiterFiles) -> dict[str, str]:
@@ -126,7 +125,7 @@ def cites_this_doc(line: str, doc: str, citing_dir: str, base: str) -> bool:
     if any(same_path(os.path.join(citing_dir, target), doc) for target, _ in local_targets(line)):
         return True
     bare = re.compile(BARE_BEFORE + re.escape(base) + BARE_AFTER, re.I)
-    return bool(bare.search(LINK_SPAN.sub(SPACE, line)))
+    return bool(bare.search(LINK_SPAN.sub(plain_words.SPACE, line)))
 
 
 def section_belongs_to_doc(line: str, position: int, base: str) -> bool:
@@ -150,7 +149,7 @@ def anchors_on_this_doc(line: str, doc: str, citing_dir: str, base: str, anchor_
         elif os.path.basename(target).lower() == base.lower():
             other_file = True
     if not other_file:
-        fragments.extend(anchor_rx.findall(LINK_SPAN.sub(SPACE, line)))
+        fragments.extend(anchor_rx.findall(LINK_SPAN.sub(plain_words.SPACE, line)))
     return fragments
 
 

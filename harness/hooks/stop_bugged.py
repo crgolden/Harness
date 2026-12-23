@@ -1,30 +1,21 @@
 import hashlib
 import json
 import os
-import re
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Protocol
 
-from harness.ports import ReadFiles
-from harness.transcripts import store
+from harness.ports import ReadFiles, RealPaths
 from harness.shared import (
-    claude_code_protocol,
     json_fields,
     messages,
-    path_parts,
     plain_words,
     session_home,
     text_lines,
 )
+from harness.shared.adapter_set import Adapters
+from harness.transcripts import handle, session
 
-NO_TOOL_USES = 0
-REVIEWER_KIND = "bugged reviewer"
-REVIEWER_LINES = store.Query(types=frozenset({claude_code_protocol.USER, claude_code_protocol.ASSISTANT}))
-REVIEWER_NEEDLES = ()
-FIRST_USER = "firstUser"
-LAST_ASSISTANT = "lastAssistant"
-TOOL_USES = "toolUses"
 NEVER_REVIEWED = 0
 
 VERDICTS = "verdicts"
@@ -91,7 +82,7 @@ NO_TRANSCRIPT = messages.Message(
 )
 UNREADABLE_TRANSCRIPT = messages.Message(
     "stop_bugged.UNREADABLE_TRANSCRIPT",
-    "the reviewer transcript {path} could not be read",
+    "the transcript of reviewer session {reviewer} could not be read",
 )
 NO_INSTRUCTIONS = messages.Message(
     "stop_bugged.NO_INSTRUCTIONS",
@@ -116,11 +107,6 @@ def verdict_path(state_root: str, safe_id: str) -> str:
     return os.path.join(state_root, BUGGED_DIRECTORY, safe_id + session_home.JSON_SUFFIX)
 
 
-def reviewer_transcript_path(transcript_path: str, reviewer_id: str) -> str:
-    folder = os.path.dirname(os.path.abspath(transcript_path))
-    return os.path.join(folder, str(reviewer_id) + claude_code_protocol.TRANSCRIPT_SUFFIX)
-
-
 def iso_seconds(value: object) -> float | None:
     if not isinstance(value, str) or not value.strip():
         return None
@@ -133,37 +119,29 @@ def iso_seconds(value: object) -> float | None:
     return stamp.timestamp()
 
 
-def record_texts(record: object) -> list[str]:
-    message = json_fields.mapping(record, claude_code_protocol.MESSAGE)
-    content = message.get(claude_code_protocol.CONTENT)
-    if isinstance(content, str):
-        return [content]
-    return [
-        block[TEXT]
-        for block in content or []
-        if isinstance(block, dict) and block.get(claude_code_protocol.TYPE) == TEXT and isinstance(block.get(TEXT), str)
-    ]
+type ReviewerRead = Callable[[handle.Session], session.ReviewerSession | None]
 
 
-type ReviewerFold = Callable[
-    [str, str, store.Query, tuple[bytes, ...], Callable[[], dict[str, Any]], Callable[[Any, Any], Any]],
-    dict[str, Any],
-]
+class ReviewFiles(ReadFiles, RealPaths, Protocol):
+    pass
 
 
 def reviewer_transcript_problem(
-    transcript_path: str, reviewer_id: str, payloads: list[str], files: ReadFiles, fold: ReviewerFold
+    transcript: handle.Session, reviewer_id: str, payloads: list[str], files: ReviewFiles, read_reviewer: ReviewerRead
 ) -> str | None:
-    path = reviewer_transcript_path(transcript_path, reviewer_id)
-    if not files.is_file(path):
+    reviewer = session.chain_link(transcript, reviewer_id, files=files)
+    if not reviewer:
         return messages.text(NO_TRANSCRIPT, reviewer=reviewer_id)
     try:
-        first_user, last_assistant, tool_uses = reviewer_session(path, fold)
+        found = read_reviewer(reviewer)
     except OSError:
-        return messages.text(UNREADABLE_TRANSCRIPT, path=path)
+        return messages.text(UNREADABLE_TRANSCRIPT, reviewer=reviewer_id)
+    if found is None:
+        return messages.text(NO_TRANSCRIPT, reviewer=reviewer_id)
+    first_user, last_assistant, tool_uses = found.first_user, found.last_assistant, found.tool_uses
     if first_user is None:
         return messages.text(NO_INSTRUCTIONS)
-    prompt = " ".join(first_user.split())
+    prompt = plain_words.spaced(first_user)
     if BUGGED_REVIEW_SENTINEL not in prompt:
         return messages.text(NO_INSTRUCTIONS)
     if fenced(payloads) not in prompt:
@@ -181,37 +159,11 @@ def fenced(payloads: list[str]) -> str:
     return " ".join(" ".join((BUGGED_CLAIM_OPEN, " ".join(payloads), BUGGED_CLAIM_CLOSE)).split())
 
 
-def tool_use_count(record: object) -> int:
-    message = json_fields.mapping(record, claude_code_protocol.MESSAGE)
-    return len(
-        [
-            block
-            for block in message.get(claude_code_protocol.CONTENT) or []
-            if isinstance(block, dict) and block.get(claude_code_protocol.TYPE) == claude_code_protocol.TOOL_USE
-        ]
-    )
+def process_reviewer(adapters: Adapters) -> ReviewerRead:
+    def reviewed(transcript: handle.Session) -> session.ReviewerSession | None:
+        return session.known_unless_missing(session.reviewer_session(transcript, transcripts=adapters), None)
 
-
-def no_reviewer_session() -> dict[str, Any]:
-    return {FIRST_USER: None, LAST_ASSISTANT: None, TOOL_USES: NO_TOOL_USES}
-
-
-def reviewer_step(state: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
-    texts = record_texts(record)
-    if record.get(claude_code_protocol.TYPE) == USER and state[FIRST_USER] is None:
-        return {**state, FIRST_USER: "\n".join(texts) if texts else None}
-    if record.get(claude_code_protocol.TYPE) == claude_code_protocol.ASSISTANT:
-        return {
-            **state,
-            TOOL_USES: state[TOOL_USES] + tool_use_count(record),
-            LAST_ASSISTANT: next(reversed(texts), state[LAST_ASSISTANT]),
-        }
-    return state
-
-
-def reviewer_session(path: str, fold: ReviewerFold) -> tuple[str | None, str | None, int]:
-    state = fold(path, REVIEWER_KIND, REVIEWER_LINES, REVIEWER_NEEDLES, no_reviewer_session, reviewer_step)
-    return state[FIRST_USER], state[LAST_ASSISTANT], state[TOOL_USES]
+    return reviewed
 
 
 def logged_decisions(state_root: str, files: ReadFiles) -> set[str]:
@@ -224,7 +176,7 @@ def logged_decisions(state_root: str, files: ReadFiles) -> set[str]:
 
 def bugged_problem(
     payloads: list[str],
-    transcript_path: str,
+    transcript: handle.Session,
     state_root: str,
     session_id: str,
     safe_id: str,
@@ -232,8 +184,8 @@ def bugged_problem(
     uncovered_edit: Callable[[], str | None],
     operator_time: Callable[[], float | None],
     declaration_sha: Callable[[], str],
-    files: ReadFiles,
-    fold: ReviewerFold,
+    files: ReviewFiles,
+    read_reviewer: ReviewerRead,
 ) -> str | None:
     if not payloads:
         return messages.text(NO_LINE)
@@ -250,7 +202,9 @@ def bugged_problem(
     return (
         disagreement_since(verdicts, operator_at)
         or newest_verdict_problem(next(reversed(verdicts)), payloads, path, state_root, declaration_sha, files)
-        or reviewer_problem(next(reversed(verdicts)), payloads, transcript_path, session_id, operator_at, files, fold)
+        or reviewer_problem(
+            next(reversed(verdicts)), payloads, transcript, session_id, operator_at, files, read_reviewer
+        )
     )
 
 
@@ -280,7 +234,7 @@ def disagreement_since(verdicts: list[dict[str, Any]], operator_at: float | None
     if not disagreed:
         return None
     recorded = next(reversed(disagreed)).get(REASONS)
-    reasons = re.sub(plain_words.WHITESPACE_RUN, " ", str(recorded))[:REASONS_SHOWN] if recorded else None
+    reasons = plain_words.spaced(str(recorded))[:REASONS_SHOWN] if recorded else None
     return messages.text(DISAGREED, reasons=reasons or messages.text(NO_REASONS))
 
 
@@ -308,18 +262,18 @@ def newest_verdict_problem(
 def reviewer_problem(
     verdict: dict[str, Any],
     payloads: list[str],
-    transcript_path: str,
+    transcript: handle.Session,
     session_id: str,
     operator_at: float | None,
-    files: ReadFiles,
-    fold: ReviewerFold,
+    files: ReviewFiles,
+    read_reviewer: ReviewerRead,
 ) -> str | None:
     named = json_fields.text(verdict, REVIEWERSESSIONID)
     reviewer = named.strip() if named is not None else None
-    own = {session_id, path_parts.stem(transcript_path)}
+    own = {session_id, session.session_id(transcript)}
     if not reviewer or reviewer in own:
         return messages.text(NO_OTHER_REVIEWER)
-    problem = reviewer_transcript_problem(transcript_path, reviewer, payloads, files, fold)
+    problem = reviewer_transcript_problem(transcript, reviewer, payloads, files, read_reviewer)
     if problem:
         return problem
     reviewed_at = iso_seconds(verdict.get(REVIEWEDAT))

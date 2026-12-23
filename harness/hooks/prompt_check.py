@@ -5,9 +5,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from harness.ports import ErrorRecorder
-from harness.shared import allowed_paths, hook_errors, messages
+from harness.shared import allowed_paths, hook_errors, messages, safe_names
 from harness.shared import claude_code_protocol as protocol
 from harness.shared.adapter_set import Adapters, built
+from harness.transcripts import handle, session
 
 PROMPT_LAUNCHER = (
     r"""import json,os,runpy,sys
@@ -26,26 +27,22 @@ except OSError:
 
 @dataclass(frozen=True)
 class Prompts:
-    sweep: Callable[[object, object], object]
-    reminder: Callable[[dict[str, Any]], messages.Text | None]
+    sweep: Callable[[object, handle.Session], object]
+    reminder: Callable[[dict[str, Any], handle.Session], messages.Text | None]
     record: ErrorRecorder
     catalog: Callable[[], Mapping[str, object]]
 
 
 def process_prompts(adapters: Adapters) -> Prompts:
-    def sweep(session: object, transcript: object) -> object:
+    def sweep(session_id: object, transcript: handle.Session) -> object:
         from harness.hooks import goal_clear
 
-        return goal_clear.sweep(
-            session if isinstance(session, str) else None,
-            transcript if isinstance(transcript, str) else None,
-            adapters,
-        )
+        return goal_clear.sweep(session_id if isinstance(session_id, str) else None, transcript, adapters)
 
-    def reminder(payload: dict[str, Any]) -> messages.Text | None:
+    def reminder(payload: dict[str, Any], transcript: handle.Session) -> messages.Text | None:
         from harness.hooks import invoke_page_read_reminder
 
-        return invoke_page_read_reminder.reminder(payload, notices=adapters)
+        return invoke_page_read_reminder.reminder(payload, transcript, notices=adapters)
 
     return Prompts(
         sweep=sweep,
@@ -55,18 +52,20 @@ def process_prompts(adapters: Adapters) -> Prompts:
     )
 
 
-def sweep_cleared_goal(payload: dict[str, Any], *, prompts: Prompts | Adapters) -> None:
+def sweep_cleared_goal(payload: dict[str, Any], transcript: handle.Session, *, prompts: Prompts | Adapters) -> None:
     try:
         place = built(prompts, process_prompts)
-        place.sweep(payload.get(protocol.SESSION_ID), payload.get(protocol.TRANSCRIPT_PATH))
+        place.sweep(payload.get(protocol.SESSION_ID), transcript)
     except Exception as hook_error:
         hook_errors.record_through(prompts, hook_error)
 
 
-def page_read_notice(payload: dict[str, Any], *, prompts: Prompts | Adapters) -> messages.Text | None:
+def page_read_notice(
+    payload: dict[str, Any], transcript: handle.Session, *, prompts: Prompts | Adapters
+) -> messages.Text | None:
     try:
         place = built(prompts, process_prompts)
-        return place.reminder(payload)
+        return place.reminder(payload, transcript)
     except Exception as hook_error:
         hook_errors.record_through(prompts, hook_error)
         return None
@@ -80,11 +79,11 @@ def read_payload(text: str | None) -> dict[str, Any]:
     return payload if isinstance(payload, dict) else {}
 
 
-def respond(text: str | None, prompts: Prompts, confine: Callable[[object], str | None]) -> str | None:
-    payload = read_payload(text)
-    payload[protocol.TRANSCRIPT_PATH] = confine(payload.get(protocol.TRANSCRIPT_PATH))
-    sweep_cleared_goal(payload, prompts=prompts)
-    notice = page_read_notice(payload, prompts=prompts)
+def respond(text: str | None, prompts: Prompts, confine: Callable[[handle.Session], handle.Session]) -> str | None:
+    carried, payload = handle.split(read_payload(text))
+    transcript = confine(carried)
+    sweep_cleared_goal(payload, transcript, prompts=prompts)
+    notice = page_read_notice(payload, transcript, prompts=prompts)
     if not notice:
         return None
     output = {
@@ -102,7 +101,7 @@ def session_fields(text: str | None) -> list[tuple[str, object]]:
     from harness.hooks import invoke_hook_dispatcher as dispatcher
 
     session = read_payload(text).get(protocol.SESSION_ID)
-    shown = session[: dispatcher.SHORT_SESSION] if isinstance(session, str) and session else None
+    shown = session[: safe_names.SHORT_ID_LENGTH] if isinstance(session, str) and session else None
     return [(dispatcher.EVENT_FIELD, protocol.USER_PROMPT_SUBMIT), (dispatcher.SESSION_FIELD, shown)]
 
 
@@ -119,6 +118,6 @@ def prompt_decision(output: str | None) -> str:
     return decided if isinstance(decided, str) and decided else protocol.HOOK_SPECIFIC_OUTPUT
 
 
-def confiner(adapters: Adapters) -> Callable[[object], str | None]:
+def confiner(adapters: Adapters) -> Callable[[handle.Session], handle.Session]:
     allowed = allowed_paths.roots_of(adapters)
-    return lambda value: allowed_paths.payload_path_in(value, allowed, adapters.files)
+    return lambda transcript: session.confined(transcript, allowed, files=adapters.files)

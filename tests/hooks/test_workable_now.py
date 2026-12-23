@@ -5,8 +5,10 @@ from typing import Any
 
 from harness.hooks import rejection_hold, stop_check, turn_origin, workable_now
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks
 from tests.fakes import FakeFiles, RefusingFolders, bound, fake_adapters
+from tests.transcripts import transcript_fixtures
 
 
 class Place:
@@ -20,7 +22,7 @@ class Place:
         self.total = generated.number()
         self.files = files or FakeFiles()
         self.asked: list[Any] = []
-        self.transcript = os.path.join(self.files.temp, generated.lowercase_token())
+        self.transcript = transcript_fixtures.placed(self.files.temp)
         self.session = generated.session_id()
         self.root = os.path.join(self.files.temp, generated.lowercase_token())
 
@@ -35,11 +37,11 @@ class Place:
             files=self.files,
         )
 
-    def rejected(self, path: str | None) -> list[str]:
+    def rejected(self, transcript: handle.Session) -> list[str]:
         return list(self.rejected_scripts)
 
-    def item_or_holds(self, path: str | None) -> tuple[str | None, str | None, Any]:
-        self.asked.append(path)
+    def item_or_holds(self, transcript: handle.Session) -> tuple[str | None, str | None, Any]:
+        self.asked.append(transcript)
         return self.item, self.expired, []
 
     def owed(self, session: str) -> list[str]:
@@ -49,11 +51,11 @@ class Place:
     def is_master(self) -> bool:
         return self.master
 
-    def holds_writes(self, path: str | None) -> bool:
+    def holds_writes(self, transcript: handle.Session) -> bool:
         return self.held
 
-    def work_total(self, path: str | None) -> int:
-        self.asked.append(path)
+    def work_total(self, transcript: handle.Session) -> int:
+        self.asked.append(transcript)
         return self.total
 
     def found(self) -> Sequence[str]:

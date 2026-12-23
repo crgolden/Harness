@@ -5,7 +5,7 @@ import os
 
 import pytest
 
-from harness.shared import exit_codes, run_manifest, verdict_ledger
+from harness.shared import exit_codes, plain_words, run_manifest, verdict_ledger
 from harness.skills.repos_audit import common, findings_ledger, inventory, remedies, report, repos_manifest, sync_repos
 from harness.testing import generated
 from tests import picks
@@ -163,8 +163,8 @@ def test_must_show_when_the_run_was_created() -> None:
 
 def test_must_render_backticked_spans_as_code_and_escape_the_rest() -> None:
     first, code, last = generated.lowercase_token(), tag(), generated.lowercase_token()
-    text = first + common.SPACE + report.CODE_MARK + code + report.CODE_MARK + common.SPACE + last
-    expected = first + common.SPACE + report.CODE.format(text=html.escape(code)) + common.SPACE + last
+    text = first + plain_words.SPACE + report.CODE_MARK + code + report.CODE_MARK + plain_words.SPACE + last
+    expected = first + plain_words.SPACE + report.CODE.format(text=html.escape(code)) + plain_words.SPACE + last
     assert report.inline_code(text) == expected
 
 

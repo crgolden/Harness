@@ -5,6 +5,7 @@ from harness.hooks import invoke_hook_dispatcher as dispatcher
 from harness.hooks import master_session
 from harness.shared import claude_code_protocol
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks
 from tests.hooks.cadence_bench import Bench
 from tests.words import folder, line, word
@@ -16,7 +17,7 @@ OTHER_SESSION: dict[str, str] = {}
 @dataclass(frozen=True)
 class RunningGate:
     bench: Bench
-    transcript: str
+    transcript: handle.Session
     command: str
     task: str
 
@@ -109,7 +110,7 @@ def test_control_the_master_stopping_with_no_input_defers() -> None:
 
 def test_control_the_master_stopping_with_no_transcript_on_disk_defers() -> None:
     run = running_gate()
-    missing = folder(word(), word())
+    missing = handle.named(folder(word(), word()))
     assert picks.first(
         gate.master_gate_stop_decision(stop_of(run.task), missing, MASTER, cadence=run.bench.cadence)
     ) == (gate.DEFER)
@@ -118,7 +119,7 @@ def test_control_the_master_stopping_with_no_transcript_on_disk_defers() -> None
 def test_control_the_master_stopping_with_no_transcript_named_defers() -> None:
     run = running_gate()
     assert (
-        picks.first(gate.master_gate_stop_decision(stop_of(run.task), None, MASTER, cadence=run.bench.cadence))
+        picks.first(gate.master_gate_stop_decision(stop_of(run.task), handle.EMPTY, MASTER, cadence=run.bench.cadence))
         == gate.DEFER
     )
 

@@ -169,7 +169,12 @@ def test_must_count_a_question_followed_by_more_text_as_inline() -> None:
 def test_must_count_a_question_tool_prompt_as_its_own_kind() -> None:
     text, tool = question(), uid()
     seen = Asked(
-        assistant(uid(), tool_use(tool, audit.QUESTION_TOOL, {audit.QUESTIONS_FIELD: [{audit.QUESTION_FIELD: text}]})),
+        assistant(
+            uid(),
+            tool_use(
+                tool, claude_code_protocol.ASK_USER_QUESTION, {audit.QUESTIONS_FIELD: [{audit.QUESTION_FIELD: text}]}
+            ),
+        ),
         answer(uid(), tool, words()),
     )
     found = seen.by_text()[text]
@@ -248,9 +253,9 @@ def test_control_a_meta_record_that_is_no_stop_feedback_refuses_nothing() -> Non
 def test_must_count_a_question_copied_into_a_continued_transcript_once() -> None:
     bench, fork, text = Bench(), uid(), question()
     bench.write(bench.transcript(generated.lowercase_token()), typed(uid(), words()), said(fork, text))
-    child = bench.write(bench.transcript(), compact_boundary(uid(), fork), said(fork, text), typed(uid(), words()))
+    bench.write(bench.transcript(), compact_boundary(uid(), fork), said(fork, text), typed(uid(), words()))
     cache = bench.cache()
-    audit.sync(child, cache)
+    audit.sync(cache)
     (cluster,) = audit.question_clusters(cache)
     assert (members(cluster), cluster[audit.KINDS_FIELD][audit.CLOSING_KIND]) == ([fork], cluster[audit.COUNT_FIELD])
 
@@ -321,13 +326,36 @@ def test_must_print_the_run_of_stops_asking_again() -> None:
 def test_must_list_a_question_asked_once_only_with_all() -> None:
     text, tool = question(), uid()
     seen = Asked(
-        assistant(uid(), tool_use(tool, audit.QUESTION_TOOL, {audit.QUESTIONS_FIELD: [{audit.QUESTION_FIELD: text}]})),
+        assistant(
+            uid(),
+            tool_use(
+                tool, claude_code_protocol.ASK_USER_QUESTION, {audit.QUESTIONS_FIELD: [{audit.QUESTION_FIELD: text}]}
+            ),
+        ),
         answer(uid(), tool, words()),
     )
     listed = audit.CLUSTER_TEXT.format(text=text)
     plain = seen.bench.session_options(audit.QUESTIONS_COMMAND).lines
     every = seen.bench.session_options(audit.QUESTIONS_COMMAND, audit.ALL_FLAG).lines
     assert (listed in plain, listed in every) == (False, True)
+
+
+def asked_by(tool_name: str) -> list[dict[str, Any]]:
+    seen = Asked(
+        assistant(uid(), tool_use(uid(), tool_name, {audit.QUESTIONS_FIELD: [{audit.QUESTION_FIELD: question()}]})),
+        typed(uid(), words()),
+    )
+    return seen.clusters()
+
+
+def test_control_a_tool_named_just_below_the_ask_tool_asks_nothing() -> None:
+    name = claude_code_protocol.ASK_USER_QUESTION
+    assert asked_by(name.removesuffix(picks.last(name))) == []
+
+
+def test_control_a_tool_named_just_above_the_ask_tool_asks_nothing() -> None:
+    name = claude_code_protocol.ASK_USER_QUESTION
+    assert asked_by(name + picks.first(name)) == []
 
 
 def test_must_name_the_repeated_questions_in_the_report() -> None:

@@ -2,8 +2,8 @@ import os
 
 import pytest
 
+from harness.hooks import command_history
 from harness.hooks import gate_cadence_check as gate
-from harness.hooks import transcript_scan
 from harness.shared import claude_code_protocol, claude_temp, messages, pytest_args, utc_marks, workspace_names
 from harness.testing import generated
 from tests import picks
@@ -82,7 +82,7 @@ def exit_wait(name: str, suffix: str | None = None) -> str:
 
 
 def gh_run_watch() -> str:
-    return line(gate.GH_CLI, transcript_scan.RUN_WORD, gate.WATCH_WORD, word())
+    return line(gate.GH_CLI, command_history.RUN_WORD, gate.WATCH_WORD, word())
 
 
 def test_must_find_a_process_wait() -> None:
@@ -141,7 +141,7 @@ def test_control_a_script_that_only_reads_a_process_state_is_no_wait(process_loo
 
 
 def test_must_find_a_ci_run_watch() -> None:
-    assert matched(work(), gh_run_watch()) == line(gate.GH_CLI, transcript_scan.RUN_WORD, gate.WATCH_WORD)
+    assert matched(work(), gh_run_watch()) == line(gate.GH_CLI, command_history.RUN_WORD, gate.WATCH_WORD)
 
 
 def test_must_find_a_pull_request_checks_watch() -> None:
@@ -155,7 +155,7 @@ def test_must_find_a_deployment_wait() -> None:
 
 
 def test_must_find_a_ci_wait_handed_to_a_launcher_as_an_argument_list() -> None:
-    assert waits(launch(quoted(gate.GH_CLI), quoted(transcript_scan.RUN_WORD), quoted(gate.WATCH_WORD)))
+    assert waits(launch(quoted(gate.GH_CLI), quoted(command_history.RUN_WORD), quoted(gate.WATCH_WORD)))
     checks = (gate.GH_CLI, gate.PR_WORD, gate.CHECKS_WORD, word(), gate.WATCH_OPTION)
     assert waits(launch(*map(quoted, checks)))
 
@@ -165,7 +165,7 @@ def test_must_judge_a_ci_wait_written_in_a_string_by_its_text() -> None:
 
 
 def test_control_one_read_of_a_runs_state_is_no_wait() -> None:
-    assert not waits(line(gate.GH_CLI, transcript_scan.RUN_WORD, word(), word()))
+    assert not waits(line(gate.GH_CLI, command_history.RUN_WORD, word(), word()))
 
 
 def test_control_wait_as_an_arguments_tail_is_no_deployment_wait() -> None:
@@ -303,7 +303,7 @@ def test_control_a_one_shot_read_of_a_finished_tasks_output_is_no_wait() -> None
 
 def test_must_refuse_a_bare_command_that_blocks_on_a_ci_run() -> None:
     bench = Bench()
-    watch = line(gate.GH_CLI, transcript_scan.RUN_WORD, gate.WATCH_WORD)
+    watch = line(gate.GH_CLI, command_history.RUN_WORD, gate.WATCH_WORD)
     reason = gate.script_abuse(line(watch, word()), bench.workspace, cadence=bench.cadence)
     assert reason == gate.COMMAND_WAIT_REASON.format(call=watch)
 
@@ -317,7 +317,7 @@ def test_must_refuse_a_bare_command_that_blocks_on_a_deployment() -> None:
 
 def test_must_refuse_a_bare_ci_run_watch_through_its_executable_name() -> None:
     bench = Bench()
-    watch = line(gate.GH_CLI + gate.EXE_SUFFIX, transcript_scan.RUN_WORD, gate.WATCH_WORD)
+    watch = line(gate.GH_CLI + gate.EXE_SUFFIX, command_history.RUN_WORD, gate.WATCH_WORD)
     reason = gate.script_abuse(line(watch, word()), bench.workspace, cadence=bench.cadence)
     assert reason == gate.COMMAND_WAIT_REASON.format(call=watch)
 
@@ -337,21 +337,21 @@ def test_control_bare_pull_request_checks_without_watch_reads_once() -> None:
 
 def test_must_refuse_a_bare_ci_run_watch_behind_the_call_operator() -> None:
     bench = Bench()
-    watch = line(gate.CALL_OPERATOR, gate.GH_CLI, transcript_scan.RUN_WORD, gate.WATCH_WORD)
+    watch = line(gate.CALL_OPERATOR, gate.GH_CLI, command_history.RUN_WORD, gate.WATCH_WORD)
     reason = gate.script_abuse(line(watch, word()), bench.workspace, cadence=bench.cadence)
     assert reason == gate.COMMAND_WAIT_REASON.format(call=watch)
 
 
 def test_must_refuse_a_bare_ci_run_watch_through_a_quoted_full_path() -> None:
     bench = Bench()
-    watch = line(quoted(folder(word(), gate.GH_CLI + gate.EXE_SUFFIX)), transcript_scan.RUN_WORD, gate.WATCH_WORD)
+    watch = line(quoted(folder(word(), gate.GH_CLI + gate.EXE_SUFFIX)), command_history.RUN_WORD, gate.WATCH_WORD)
     reason = gate.script_abuse(line(watch, word()), bench.workspace, cadence=bench.cadence)
     assert reason == gate.COMMAND_WAIT_REASON.format(call=watch)
 
 
 def test_must_refuse_a_bare_ci_run_watch_handed_to_the_command_shell() -> None:
     bench = Bench()
-    watch = line(gate.CMD_SHELL, gate.CMD_RUN_SWITCH, gate.GH_CLI, transcript_scan.RUN_WORD, gate.WATCH_WORD)
+    watch = line(gate.CMD_SHELL, gate.CMD_RUN_SWITCH, gate.GH_CLI, command_history.RUN_WORD, gate.WATCH_WORD)
     reason = gate.script_abuse(line(watch, word()), bench.workspace, cadence=bench.cadence)
     assert reason == gate.COMMAND_WAIT_REASON.format(call=watch)
 
@@ -367,7 +367,7 @@ def test_must_judge_a_ci_wait_inside_a_here_string_since_it_is_no_comment() -> N
     opening = variable() + ASSIGN + HERE_STRING_OPEN
     path = bench.script(powershell_script(), opening, gh_run_watch(), HERE_STRING_CLOSE, work())
     reason = gate.script_abuse(powershell_command(path), bench.workspace, cadence=bench.cadence)
-    watch = line(gate.GH_CLI, transcript_scan.RUN_WORD, gate.WATCH_WORD)
+    watch = line(gate.GH_CLI, command_history.RUN_WORD, gate.WATCH_WORD)
     assert reason == waited(path, watch)
 
 

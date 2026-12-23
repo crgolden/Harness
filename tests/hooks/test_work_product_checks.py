@@ -1,14 +1,16 @@
+import dataclasses
 import os
 from collections.abc import Callable, Mapping
-from typing import Any
 
-from harness.hooks import goal_pin, operator_words, stop_tokens, work_product_checks
+from harness.hooks import goal_pin, stop_tokens, work_product_checks
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import claude_temp, env_names, gates_checkout, plain_words, text_lines, workspace_names
 from harness.testing import generated
+from harness.transcripts import handle, session
 from tests import picks
-from tests.fakes import FakeFiles
+from tests.fakes import FakeFiles, fake_adapters
 from tests.hooks.parked_bench import Bench, Record, feedback, user, words
+from tests.transcript_records import rejection
 
 
 class UnreadableFiles(FakeFiles):
@@ -30,33 +32,18 @@ class Workbench:
         self.files = self.bench.files
         self.environ: dict[str, str] = {}
         self.errors: list[BaseException] = []
-        self.folded: list[tuple[str, Any]] = []
+        self.asked: list[handle.Session] = []
         self.refusal: Exception | None = None
 
     def checks(self) -> work_product_checks.Checks:
-        return work_product_checks.Checks(
-            files=self.files, fold=self.fold, environ=self.environ, record=self.errors.append
-        )
+        live = work_product_checks.process_checks(fake_adapters(self.files))
+        return dataclasses.replace(live, messages=self.messages, environ=self.environ, record=self.errors.append)
 
-    def fold(
-        self,
-        path: str,
-        kind: str,
-        groups: work_product_checks.Groups,
-        initial: Callable[[], Any],
-        step: work_product_checks.LineStep,
-    ) -> Any:
-        self.folded.append((kind, groups))
+    def messages(self, transcript: handle.Session) -> list[session.OperatorMessage]:
+        self.asked.append(transcript)
         if self.refusal is not None:
             raise self.refusal
-        state = initial()
-        offset = text_lines.FILE_START
-        for line in self.files.read_lines(path):
-            raw = line.encode()
-            if any(all(needle in raw for needle in group) for group in groups):
-                state = step(state, raw, offset)
-            offset += len(raw) + len(text_lines.LINE_END)
-        return state
+        return work_product_checks.process_checks(fake_adapters(self.files)).messages(transcript)
 
     def said(self, *records: Record) -> None:
         self.bench.write(list(records))
@@ -119,15 +106,7 @@ def riding(text: str) -> Record:
 
 
 def rejected(text: str) -> Record:
-    result = {protocol.TYPE: protocol.TOOL_RESULT, protocol.TOOL_USE_ID: generated.lowercase_token()}
-    said = (
-        operator_words.REJECTION_PREFIX
-        + work_product_checks.WORD_SPACE
-        + protocol.REJECTION_SAID
-        + text_lines.LINE_END
-        + text
-    )
-    return user([result], None, **{protocol.TOOL_USE_RESULT: said})
+    return rejection(text, generated.lowercase_token())
 
 
 def summary(text: str) -> Record:
@@ -144,16 +123,11 @@ def quoted(text: str) -> str:
 
 
 def refusing(*parts: str) -> str:
-    return (
-        stop_tokens.REFUSING
-        + stop_tokens.TOKEN_COLON
-        + work_product_checks.WORD_SPACE
-        + work_product_checks.WORD_SPACE.join(parts)
-    )
+    return stop_tokens.REFUSING + stop_tokens.TOKEN_COLON + plain_words.SPACE + plain_words.SPACE.join(parts)
 
 
 def phrase(*parts: str) -> str:
-    return work_product_checks.WORD_SPACE.join(parts)
+    return plain_words.SPACE.join(parts)
 
 
 def you_said() -> str:
@@ -221,23 +195,21 @@ def test_control_a_rejection_with_no_feedback_adds_nothing() -> None:
     assert bench.corpus() == [normal(typed)]
 
 
-def test_must_fold_the_corpus_under_its_kind_and_needle_groups() -> None:
+def test_must_read_the_corpus_from_the_transcript_it_was_handed() -> None:
     bench = Workbench()
     bench.said(human(generated.text()))
     bench.corpus()
-    assert bench.folded == [(work_product_checks.CORPUS_KIND, work_product_checks.CORPUS_NEEDLES)]
+    assert bench.asked == [bench.bench.transcript]
 
 
-def test_control_a_missing_transcript_folds_nothing() -> None:
+def test_control_a_missing_transcript_gives_no_operator_words() -> None:
+    assert Workbench().corpus() == []
+
+
+def test_control_no_transcript_reads_nothing() -> None:
     bench = Workbench()
-    assert bench.corpus() == []
-    assert bench.folded == []
-
-
-def test_control_no_transcript_path_folds_nothing() -> None:
-    bench = Workbench()
-    assert work_product_checks.operator_corpus(None, checks=bench.checks()) == []
-    assert bench.folded == []
+    assert work_product_checks.operator_corpus(handle.EMPTY, checks=bench.checks()) == []
+    assert bench.asked == []
 
 
 def test_must_name_every_markdown_doc_at_the_gates_root_in_name_order() -> None:
@@ -416,20 +388,20 @@ def test_must_refuse_a_claim_in_the_body_of_a_reply_naming_that_line() -> None:
 def test_control_a_blockquote_of_a_claim_is_no_claim() -> None:
     bench = Workbench()
     assert bench.claim(phrase(work_product_checks.BLOCKQUOTE, claim_line())) is None
-    assert bench.folded == []
+    assert bench.asked == []
 
 
 def test_control_a_claim_inside_a_fence_is_no_claim() -> None:
     bench = Workbench()
     fence = plain_words.FENCE
     assert bench.claim(text_lines.LINE_END.join([fence, claim_line(), fence])) is None
-    assert bench.folded == []
+    assert bench.asked == []
 
 
 def test_control_a_reply_claiming_nothing_reads_no_operator_message() -> None:
     bench = Workbench()
     assert bench.claim(generated.text()) is None
-    assert bench.folded == []
+    assert bench.asked == []
 
 
 def test_must_read_a_contracted_you_and_a_claim_verb_as_a_claim() -> None:

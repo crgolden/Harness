@@ -14,6 +14,7 @@ from harness.shared import (
     exit_codes,
     git_args,
     mutation_run,
+    plain_words,
     python_args,
     text_lines,
     workspace_names,
@@ -41,7 +42,6 @@ TUPLE_OPEN, TUPLE_JOIN, TUPLE_CLOSE = "(", ", ", ")"
 NEGATIVE = "-"
 SUM = " + "
 BODY_OPERATOR = "|"
-SPACE = " "
 WINDOWS_SEPARATOR = "\\"
 POSIX_SEPARATOR = "/"
 QUOTE = "'"
@@ -338,15 +338,15 @@ def test_must_write_a_backslash_path_in_the_suite_command_with_forward_slashes()
     )
     suite = drive + ":" + WINDOWS_SEPARATOR + folder + WINDOWS_SEPARATOR + name
     command = mutation_run.suite_command(generated.lowercase_token(), suite, generated.lowercase_token())
-    assert command.endswith(SPACE + drive + ":" + POSIX_SEPARATOR + folder + POSIX_SEPARATOR + name)
+    assert command.endswith(plain_words.SPACE + drive + ":" + POSIX_SEPARATOR + folder + POSIX_SEPARATOR + name)
 
 
 def test_must_quote_a_suite_path_holding_a_space() -> None:
     first, second = generated.lowercase_token(), generated.file_name(workspace_names.PYTHON_SUFFIX)
     command = mutation_run.suite_command(
-        generated.lowercase_token(), first + SPACE + second, generated.lowercase_token()
+        generated.lowercase_token(), first + plain_words.SPACE + second, generated.lowercase_token()
     )
-    assert command.endswith(SPACE + QUOTE + first + SPACE + second + QUOTE)
+    assert command.endswith(plain_words.SPACE + QUOTE + first + plain_words.SPACE + second + QUOTE)
 
 
 def test_must_skip_a_mutant_inside_a_return_annotation() -> None:
@@ -475,7 +475,7 @@ def test_must_time_the_baseline_and_return_its_code_and_lines() -> None:
     bench = Bench(
         Commands({program: (code, first + "\n", second)}), clock=iter([float(started), float(started + took)])
     )
-    found = mutation_run.baseline(bench.bench(), drive_folder(), program + SPACE + argument)
+    found = mutation_run.baseline(bench.bench(), drive_folder(), program + plain_words.SPACE + argument)
     assert (found, picks.first(picks.first(bench.commands.calls))) == (
         (code, float(took), [first, second]),
         [program, argument],
@@ -765,7 +765,7 @@ class Guarded:
     def __init__(self, commands: Commands | None = None) -> None:
         self.bench = Bench(commands)
         self.folder, self.module, self.working = drive_folder(), relative_module(), generated.text()
-        self.command = generated.lowercase_token() + SPACE + mutation_run.PYTEST
+        self.command = generated.lowercase_token() + plain_words.SPACE + mutation_run.PYTEST
         self.bench.files.write_text(os.path.join(self.folder, self.module), self.working)
 
     def reaches(self) -> bool:
@@ -791,7 +791,11 @@ def test_must_run_the_unimportable_suite_in_the_copy_with_the_copy_first_on_the_
     seen.reaches()
     (arguments, cwd, env), *_ = seen.bench.commands.calls
     actual = (arguments, cwd, env)
-    expected = (seen.command.split(SPACE), seen.folder, mutation_run.environment(seen.bench.environ, seen.folder))
+    expected = (
+        seen.command.split(plain_words.SPACE),
+        seen.folder,
+        mutation_run.environment(seen.bench.environ, seen.folder),
+    )
     assert actual == expected
 
 

@@ -5,9 +5,10 @@ from harness.hooks import stop_check as gate
 from harness.hooks import work_product_closure as closure
 from harness.shared import plain_words, text_lines
 from harness.testing import generated
+from harness.transcripts import handle
 from tests.hooks.items_bench import Bench, Refusing, Unloadable, declaration, item, question
 from tests.hooks.stop_bench import Raising
-from tests.words import SPACE, line, quoted, word
+from tests.words import line, quoted, word
 
 NEEDED = stop_tokens.NEEDED + stop_tokens.TOKEN_COLON
 
@@ -92,7 +93,7 @@ def test_control_an_item_pending_on_a_question_is_no_unworked_item() -> None:
 
 def test_must_hold_the_stripped_text_of_an_item_pending_on_a_question() -> None:
     text = word()
-    data = declaration({word(): [held(SPACE + text + SPACE, question())]})
+    data = declaration({word(): [held(plain_words.SPACE + text + plain_words.SPACE, question())]})
     assert gate.pending_item_texts(data) == {text}
 
 
@@ -106,7 +107,7 @@ def test_control_no_declaration_holds_no_pending_item() -> None:
 
 def test_must_name_no_unworked_item_with_no_transcript() -> None:
     bench = Bench()
-    assert gate.unworked_open_items(needed(word()), None, items=bench.items) == []
+    assert gate.unworked_open_items(needed(word()), handle.EMPTY, items=bench.items) == []
     assert bench.cadence.asked == []
 
 
@@ -291,7 +292,7 @@ def test_must_hand_back_no_detail_for_an_item_declaring_no_wait() -> None:
 
 def test_must_name_no_workable_item_with_no_transcript() -> None:
     bench = Bench()
-    assert gate.workable_item_or_holds(None, items=bench.items) == (None, None, [])
+    assert gate.workable_item_or_holds(handle.EMPTY, items=bench.items) == (None, None, [])
     assert bench.cadence.asked == []
 
 

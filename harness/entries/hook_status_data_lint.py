@@ -16,7 +16,7 @@ HOOK_FOLDERS = (
     os.path.join(harness_root.PACKAGE, "adapters"),
     os.path.join(harness_root.PACKAGE, "entries"),
 )
-TEST_FOLDERS = (os.path.join(harness_root.ROOT, "tests"), os.path.join(harness_root.ROOT, "integration"))
+TEST_FOLDERS = (harness_root.TESTS, harness_root.INTEGRATION)
 
 
 def suite_file_names() -> list[str]:

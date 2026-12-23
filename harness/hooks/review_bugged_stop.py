@@ -26,12 +26,9 @@ CLAIM = "--claim"
 CLAIM_FILE = "--claim-file"
 SESSION_ID = "--session-id"
 WORKSPACE = "--workspace"
-STOP_HOOK_RULES_TXT = "stop-hook-rules.txt"
 RESULT = "result"
-SUBTYPE = "subtype"
 TAB = "\t"
 LINE_ENDINGS = "\r\n"
-FIELD_SEPARATOR = " "
 FIELDS_SHOWN = 3
 SESSION_FIELD = 1
 CLAIM_FIELD = "claim"
@@ -258,7 +255,9 @@ def run_reviewer(prompt: str, workspace: str, review: Review) -> tuple[str, str]
     result = reviewed_text(answer)
     if answer.get(claude_code_protocol.IS_ERROR):
         shown = result[:ERROR_WIDTH] if result else NO_RESULT
-        raise RuntimeError(DID_NOT_RUN.format(subtype=answer.get(SUBTYPE) or DEFAULT_SUBTYPE, result=shown))
+        raise RuntimeError(
+            DID_NOT_RUN.format(subtype=answer.get(claude_code_protocol.SUBTYPE) or DEFAULT_SUBTYPE, result=shown)
+        )
     reviewer = answer.get(claude_code_protocol.SESSION_ID)
     if not reviewer:
         raise RuntimeError(NO_SESSION)
@@ -284,7 +283,7 @@ def append_verdict(path: str, record: dict[str, Any], files: ReviewFiles) -> Non
 
 
 def collapsed(text: str) -> str:
-    return FIELD_SEPARATOR.join(text.split())
+    return plain_words.spaced(text)
 
 
 def verdict_of(result: str) -> str:

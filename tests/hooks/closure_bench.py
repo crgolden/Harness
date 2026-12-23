@@ -1,12 +1,13 @@
 import dataclasses
 import os
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
 from harness.hooks import work_product_closure as closure
 from harness.shared import exit_codes, workspace_names
 from harness.testing import generated
+from harness.transcripts import handle
 from tests.fakes import FakeFiles, FakeGit
 from tests.words import status_code
 
@@ -53,16 +54,16 @@ class FakeCadence:
     def workspace_checkouts(self, workspace: str) -> list[tuple[str, str]]:
         return list(self.checkouts)
 
-    def session_file_edit_times(self, transcript_path: str) -> Mapping[str, float]:
+    def session_file_edit_times(self, transcript: handle.Session) -> Mapping[str, float]:
         return dict(self.edit_times)
 
-    def session_repo_edits(self, transcript_path: str, workspace: str) -> list[tuple[str, str]]:
+    def session_repo_edits(self, transcript: handle.Session, workspace: str) -> list[tuple[str, str]]:
         return list(self.repo_edits)
 
-    def session_command_checkouts(self, transcript_path: str, workspace: str) -> set[str]:
+    def session_command_checkouts(self, transcript: handle.Session, workspace: str) -> set[str]:
         return set(self.commanded)
 
-    def work_product_path(self, transcript_path: str) -> str:
+    def work_product_path(self, transcript: handle.Session) -> str:
         return self.declaration
 
 
@@ -82,26 +83,6 @@ class FakeAudits:
 
     def stale(self, session_id: str) -> datetime | None:
         return self.stale_at
-
-
-class ReplayFold:
-    def __init__(self, records: Mapping[str, Sequence[Record]] | None = None) -> None:
-        self.records = dict(records or {})
-        self.calls: list[tuple[str, str, tuple[bytes, ...]]] = []
-
-    def __call__(
-        self,
-        transcript: str,
-        kind: str,
-        needles: tuple[bytes, ...],
-        fresh: Callable[[], Record],
-        step: Callable[[Record, Record], Record],
-    ) -> Record:
-        self.calls.append((transcript, kind, needles))
-        state = fresh()
-        for record in self.records.get(transcript, ()):
-            state = step(state, record)
-        return state
 
 
 class RoutedGit(FakeGit):

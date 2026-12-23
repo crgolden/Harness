@@ -3,9 +3,9 @@ import pytest
 from harness.hooks import landing_claims, stop_tokens
 from harness.hooks import stop_check as gate
 from harness.hooks import stop_hook_card_lint as lint
-from harness.shared import text_lines
+from harness.shared import plain_words, text_lines
 from harness.testing import generated
-from tests.words import SPACE, phrase, word
+from tests.words import phrase, word
 
 
 def words() -> str:
@@ -22,7 +22,7 @@ def missing(text: str, needed: tuple[str, ...]) -> list[str]:
 
 @pytest.mark.parametrize("asserting", lint.TURN_ASSERTING)
 def test_must_fail_a_reason_read_in_any_turn_that_assumes_its_turn(asserting: str) -> None:
-    reason = SPACE.join([words(), asserting.upper(), words()])
+    reason = plain_words.SPACE.join([words(), asserting.upper(), words()])
     assert lint.turn_asserting(reason) == [lint.TURN_ASSERTING_PROBLEM.format(asserting)]
 
 
@@ -42,12 +42,12 @@ def test_control_a_refusal_at_its_line_limit_has_no_problem() -> None:
 
 GENERIC_TOKENS = (
     landing_claims.NEEDED,
-    lint.REFUSING,
+    stop_tokens.REFUSING + stop_tokens.TOKEN_COLON,
     gate.QUEUED_TOKEN,
     gate.WAITING_TOKEN,
     stop_tokens.DONE + stop_tokens.TOKEN_COLON,
-    lint.VERIFIED,
-    lint.STOP_HOOK_RULES_TXT,
+    stop_tokens.VERIFIED + stop_tokens.TOKEN_COLON,
+    stop_tokens.STOP_HOOK_RULES_TXT,
 )
 
 

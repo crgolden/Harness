@@ -1,4 +1,3 @@
-import os
 from collections.abc import Iterator
 
 import pytest
@@ -6,8 +5,10 @@ import pytest
 from harness.hooks import landing_claims, landing_words, stop_tokens
 from harness.shared import claude_code_protocol, git_args, plain_words, safe_names, session_home, text_lines
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks
-from tests.words import SPACE, folder, line, quoted, word
+from tests.transcripts import transcript_fixtures
+from tests.words import folder, line, quoted, word
 
 
 @pytest.fixture
@@ -60,7 +61,7 @@ def condition(landing_condition: str = picks.first(landing_claims.LANDING_CONDIT
 
 
 def within_reach() -> str:
-    return generated.lowercase_token(landing_claims.POINTER_REACH - len(SPACE + SPACE))
+    return generated.lowercase_token(landing_claims.POINTER_REACH - len(plain_words.SPACE + plain_words.SPACE))
 
 
 FAILURE = OSError()
@@ -82,8 +83,8 @@ class Registry:
         self.own, self.peer = generated.session_id(), generated.session_id()
         self.own_name = prefix + generated.hex_token(session_home.NAME_SUFFIX_LENGTH)
         self.peer_name = prefix + self.other_suffix()
-        self.transcript = os.path.join(folder(word()), self.own + claude_code_protocol.TRANSCRIPT_SUFFIX)
-        self.reads: list[str] = []
+        self.transcript = transcript_fixtures.placed(folder(word()), self.own)
+        self.reads: list[handle.Session] = []
         self.errors: list[BaseException] = []
 
     def other_suffix(self) -> str:
@@ -163,7 +164,7 @@ def test_must_read_a_closing_question_asking_to_land() -> None:
 
 
 def test_must_read_every_question_sentence_of_the_closing_line() -> None:
-    text = lines(generated.text(), question(word(), word()) + SPACE + question(asking()))
+    text = lines(generated.text(), question(word(), word()) + plain_words.SPACE + question(asking()))
     assert landing_claims.landing_asked(text)
 
 
@@ -399,4 +400,4 @@ def test_control_a_fenced_claim_is_not_judged(unlanded_word: str) -> None:
 
 def test_must_take_each_closing_question_sentence_with_its_mark() -> None:
     first, second = question(word(), word()), question(word())
-    assert landing_claims.question_sentences(first + SPACE + second) == [first, SPACE + second]
+    assert landing_claims.question_sentences(first + plain_words.SPACE + second) == [first, plain_words.SPACE + second]

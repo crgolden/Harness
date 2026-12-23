@@ -1,18 +1,21 @@
 import argparse
+import collections
 import contextlib
 import copy
 import functools
 import json
 import os
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
 from harness.hooks import (
+    advice_scope,
     declaration_fields,
     operator_approval,
+    operator_words,
     parking_lot_fields,
     shell_command_rules,
     work_product_items,
@@ -24,6 +27,7 @@ from harness.shared import (
     atomic_write,
     claude_code_protocol,
     claude_temp,
+    cli_paths,
     exit_codes,
     git_args,
     plain_words,
@@ -33,6 +37,7 @@ from harness.shared import (
     workspace_names,
 )
 from harness.shared.adapter_set import Adapters, built
+from harness.transcripts import handle, session
 
 HELD_STAMP = 0
 INCLUSIVE_END = 1
@@ -68,7 +73,7 @@ SHOW = "show"
 OPEN = "open"
 
 PATH = "--path"
-TRANSCRIPT = "--transcript"
+TRANSCRIPT_NAMED = "transcript_named"
 TEXT_FILE = "--text-file"
 FILE = "--file"
 NEW_FILE = "--new-file"
@@ -78,6 +83,7 @@ APPROVAL = "--approval"
 APPROVED_BY = "--approved-by"
 APPROVED_BY_DEST = "approved_by"
 UNDO = "--undo"
+UNDO_DEST = "undo"
 WAITS_ON_PEER = "--waits-on-peer"
 WAITS_ON_FILE = "--waits-on-file"
 WAITS_ON_HANDOFF = "--waits-on-handoff"
@@ -103,13 +109,11 @@ type Approval = dict[str, Any]
 type OperatorRecord = tuple[str | None, str | None, str]
 type Answer = dict[str, Any]
 type ShapeProblem = Callable[[str, list[str], set[str]], str | None]
-type DirectiveProblem = Callable[[str, str, str], str | None]
+type DirectiveProblem = Callable[[str, str, str, bool], str | None]
 type Declines = Callable[[str, Iterable[str]], bool]
 type Stamp = tuple[int, int]
-type Timed = list[tuple[float | None, str]]
 type Record = dict[str, Any]
 
-EVENTS_SUFFIX = ".events.jsonl"
 ARCHIVE_SUFFIX = ".archive.json"
 JSON_INDENT = 1
 SLUG_WORDS = 4
@@ -118,7 +122,6 @@ CURLY_APOSTROPHES = (chr(0x2019), chr(0x2018))
 RE_WORD = re.compile(r"[a-z0-9']+")
 RE_GOAL_COMMAND = re.compile(r"^\s*" + re.escape(claude_code_protocol.GOAL_COMMAND) + r"\b")
 RE_PARKED_ID = re.compile("^" + parking_lot_fields.QUESTION_LETTER + r"\d+(-[a-z0-9-]+)?$")
-RE_SPACES = re.compile(r"\s+")
 REMOVAL_WORDS = frozenset({"forget", "drop", "skip", "abandon", "cancel", "scrap", "stop"})
 LINK_FIELDS = (declaration_fields.AFTER, declaration_fields.UNTIL, declaration_fields.PLANT)
 VIEW_FIELDS = (
@@ -137,7 +140,6 @@ FIRST_NUMBER = 1
 NUMBER_STEP = 1
 QUEUED_MESSAGE_ID = "queued"
 GOAL_MESSAGE_ID = "goal"
-SPACE = " "
 LIST_JOIN = ", "
 BACKTICK = "`"
 OPEN_TEXT_CHARS = 120
@@ -152,7 +154,7 @@ WORKTREE = "worktree"
 LIST = "list"
 COUNT = "--count"
 AHEAD_RANGE = git_args.ORIGIN_HEAD + ".." + git_args.HEAD
-WORKTREE_LINE = WORKTREE + SPACE
+WORKTREE_LINE = WORKTREE + plain_words.SPACE
 LEVEL = "0"
 
 NO_TEXT = "an item needs text"
@@ -187,6 +189,29 @@ ACCEPTANCE_INCOMPLETE = "an acceptance check needs its name, its command and its
 ACCEPTANCE_BAD_PATTERN = "expect is not a valid pattern ({})"
 ACCEPTANCE_EXISTS = "an acceptance check named '{}' exists"
 DROP_NEEDS_WORDS = "dropping an item needs the operator's words"
+DROP_SAME_MESSAGE = (
+    "a drop needs a newer operator message withdrawing the item, never the message that directed it, and {} is that "
+    "message"
+)
+DROP_NOT_NEWER = (
+    "a drop needs an operator message newer than the item's last direction at {}, and the words quoted are from {}"
+)
+DROP_NOT_WITHDRAWN = (
+    "a drop's approval is the operator withdrawing the item in words holding one of ({}) with no negation, and '{}' "
+    "withdraws nothing"
+)
+NO_MOMENT = "no recorded time"
+ADVICE_UNREAD = "a {} needs the transcript read for an advisor call before it, and it was not: {}"
+ADVICE_NEEDS_OPERATOR = (
+    "a {} after an advisor call needs an operator message newer than the call at {}, and none came: mark an item "
+    "done with its evidence before consulting, and undo it (done --undo) when the advice finds a defect in it"
+)
+DROP_BEFORE_ADVICE = (
+    "a drop after an advisor call quotes an operator message newer than the call at {}, and the words quoted are "
+    "from {}"
+)
+NO_TRANSCRIPT_NAMED = "no transcript was named"
+REWORD_LOSES_WORDS = "a reword keeps every word of the old item, and the new text loses: {}"
 DEFER_INCOMPLETE = "a deferred finding needs its key and a reason naming where it waits"
 NO_DEFERRAL = "'{}' has no deferral to remove"
 NO_SUCH_ITEM_ERROR = "no item {}"
@@ -250,6 +275,8 @@ class DeclarationFiles(Protocol):
     def exists(self, path: str) -> bool: ...
 
     def list_dir(self, path: str) -> list[str]: ...
+
+    def modified(self, path: str) -> float: ...
 
     def real_path(self, path: str) -> str: ...
 
@@ -485,6 +512,9 @@ def reword(doc: Doc, item_id: str, text: str, approval: Approval | None) -> None
         raise DeclarationError(NO_TEXT)
     refuse_gate_word(text)
     found = item(doc, item_id)
+    lost = collections.Counter(words(str(found[declaration_fields.TEXT]))) - collections.Counter(words(text))
+    if lost:
+        raise DeclarationError(REWORD_LOSES_WORDS.format(LIST_JOIN.join(sorted(lost))))
     found[declaration_fields.TEXT] = text.strip()
     if approval is not None:
         found[declaration_fields.APPROVAL] = approval
@@ -706,12 +736,12 @@ def save(path: str, doc: Doc, event: dict[str, Any], store: Store | Adapters) ->
     store = built(store, process_store)
     write_whole(path, doc, store)
     stamped = {**event, declaration_fields.EVENT_AT: store.clock().isoformat()}
-    store.files.append_text(path + EVENTS_SUFFIX, json.dumps(stamped) + text_lines.LINE_END)
+    store.files.append_text(path + claude_temp.EVENTS_SUFFIX, json.dumps(stamped) + text_lines.LINE_END)
 
 
 def events(path: str, store: Store | Adapters) -> list[dict[str, Any]]:
     store = built(store, process_store)
-    log = path + EVENTS_SUFFIX
+    log = path + claude_temp.EVENTS_SUFFIX
     stamp = store.files.stamp(log)
     if stamp is None:
         return []
@@ -755,7 +785,7 @@ def named_text(found: dict[str, Any]) -> str:
     named = set(found.get(FILES_KEY, []))
     if not found.get(ASK_SCOPED):
         named |= set(work_product_items.item_paths(found.get(declaration_fields.TEXT)))
-    return SPACE.join(BACKTICK + name + BACKTICK for name in sorted(named))
+    return plain_words.SPACE.join(BACKTICK + name + BACKTICK for name in sorted(named))
 
 
 def view_entry(item_id: str, found: dict[str, Any]) -> dict[str, Any]:
@@ -839,14 +869,12 @@ def read_view(path: str, store: Store | Adapters) -> dict[str, Any] | None:
 
 @dataclass(frozen=True)
 class Spoken:
-    typed: Callable[[str], list[OperatorRecord]]
-    answered: Callable[[str], list[OperatorRecord]]
-    timed: Callable[[str], tuple[Timed, Timed, Timed]]
+    typed: Callable[[handle.Session], list[OperatorRecord]]
+    answered: Callable[[handle.Session], list[OperatorRecord]]
+    timed: Callable[[handle.Session], operator_words.Scan | session.Unavailable]
 
 
 def process_spoken(adapters: Adapters) -> Spoken:
-    from harness.hooks import operator_words
-
     return Spoken(
         functools.partial(operator_words.typed_records, words=adapters),
         functools.partial(operator_words.answered_records, words=adapters),
@@ -858,15 +886,15 @@ def moment_of(at: float) -> str:
     return datetime.fromtimestamp(at, UTC).isoformat()
 
 
-def records_of(transcript_path: str, spoken: Spoken, answers: Iterable[Answer]) -> list[OperatorRecord]:
+def records_of(transcript: handle.Session, spoken: Spoken, answers: Iterable[Answer]) -> list[OperatorRecord]:
     records: list[OperatorRecord] = [
         (uuid, at, kept)
-        for uuid, at, text in spoken.typed(transcript_path)
+        for uuid, at, text in spoken.typed(transcript)
         for kept in [without_goal(text)]
         if kept is not None
     ]
-    records += spoken.answered(transcript_path)
-    said, _, _ = spoken.timed(transcript_path)
+    records += spoken.answered(transcript)
+    said, _, _ = session.otherwise(spoken.timed(transcript), operator_words.silent_scan())
     timed = {text for at, text in said if at is not None}
     carried = {text for _, _, text in records}
     records += [
@@ -890,12 +918,12 @@ def records_of(transcript_path: str, spoken: Spoken, answers: Iterable[Answer]) 
     return records
 
 
-def operator_records(transcript_path: str, *, adapters: Adapters) -> list[OperatorRecord]:
-    return records_of(transcript_path, process_spoken(adapters), page_answers(transcript_path, adapters=adapters))
+def operator_records(transcript: handle.Session, *, adapters: Adapters) -> list[OperatorRecord]:
+    return records_of(transcript, process_spoken(adapters), page_answers(transcript, adapters=adapters))
 
 
-def goals_of(transcript_path: str, spoken: Spoken) -> list[OperatorRecord]:
-    _, pinned, _ = spoken.timed(transcript_path)
+def goals_of(transcript: handle.Session, spoken: Spoken) -> list[OperatorRecord]:
+    _, pinned, _ = session.otherwise(spoken.timed(transcript), operator_words.silent_scan())
     first: dict[str, float | None] = {}
     for at, condition in pinned:
         held = first.get(condition)
@@ -904,27 +932,110 @@ def goals_of(transcript_path: str, spoken: Spoken) -> list[OperatorRecord]:
     return [(GOAL_MESSAGE_ID, None if at is None else moment_of(at), condition) for condition, at in first.items()]
 
 
-def goal_records(transcript_path: str, *, adapters: Adapters) -> list[OperatorRecord]:
-    return goals_of(transcript_path, process_spoken(adapters))
+def goal_records(transcript: handle.Session, *, adapters: Adapters) -> list[OperatorRecord]:
+    return goals_of(transcript, process_spoken(adapters))
+
+
+def withdraws(text: str | None) -> bool:
+    quoted_words = set(words(text))
+    return bool(quoted_words & REMOVAL_WORDS) and not quoted_words & operator_approval.NEGATION_WORDS
 
 
 def removal_refusal(approval: str) -> str | None:
-    quoted_words = set(words(approval))
-    if quoted_words & REMOVAL_WORDS and not quoted_words & operator_approval.NEGATION_WORDS:
+    if withdraws(approval):
         return None
     return GOAL_DROP_REFUSAL.format(LIST_JOIN.join(sorted(REMOVAL_WORDS)))
 
 
-def page_answers(transcript_path: str, *, adapters: Adapters) -> list[Answer]:
+DIRECTING_COMMANDS = frozenset({declaration_fields.ADD, ASK, REWORD})
+
+
+def approval_moment(approval: object) -> datetime | None:
+    if not isinstance(approval, dict):
+        return None
+    return parse_at(approval.get(declaration_fields.EVENT_AT) or approval.get(parking_lot_fields.ANSWERED_AT))
+
+
+def approval_source(approval: object) -> object:
+    if not isinstance(approval, dict):
+        return None
+    return approval.get(MESSAGEID) or approval.get(parking_lot_fields.QUESTION)
+
+
+def directed_at(found: dict[str, Any], item_id: str, logged: Iterable[dict[str, Any]]) -> datetime | None:
+    moments = [
+        approval_moment(found.get(declaration_fields.APPROVAL)),
+        *(
+            parse_at(event.get(declaration_fields.EVENT_AT))
+            for event in logged
+            if event.get(declaration_fields.ID) == item_id
+            and event.get(declaration_fields.EVENT_COMMAND) in DIRECTING_COMMANDS
+        ),
+    ]
+    return max((moment for moment in moments if moment is not None), default=None)
+
+
+def withdrawal_problem(
+    found: dict[str, Any], approval: Approval, directed: datetime | None, said: str | None
+) -> str | None:
+    source = approval_source(approval)
+    if source is not None and source == approval_source(found.get(declaration_fields.APPROVAL)):
+        return DROP_SAME_MESSAGE.format(source)
+    at = approval_moment(approval)
+    if directed is not None and (at is None or at <= directed):
+        return DROP_NOT_NEWER.format(directed.isoformat(), NO_MOMENT if at is None else at.isoformat())
+    if not withdraws(said):
+        return DROP_NOT_WITHDRAWN.format(LIST_JOIN.join(sorted(REMOVAL_WORDS)), said)
+    return None
+
+
+ADVISED_COMMANDS = frozenset({DONE_COMMAND, declaration_fields.DROP, REWORD})
+
+
+def newest_said(records: Iterable[OperatorRecord]) -> datetime | None:
+    moments = (parse_at(at) for _, at, _ in records)
+    return max((moment for moment in moments if moment is not None), default=None)
+
+
+def advice_check(options: argparse.Namespace, cli: Cli, approval: Approval | None) -> None:
+    if options.command not in ADVISED_COMMANDS or getattr(options, UNDO_DEST, False):
+        return
+    if not options.transcript:
+        raise DeclarationError(ADVICE_UNREAD.format(options.command, NO_TRANSCRIPT_NAMED))
+    call = cli.advised_for(options.transcript)
+    if isinstance(call, session.Unavailable):
+        raise DeclarationError(ADVICE_UNREAD.format(options.command, call.value))
+    if call is None:
+        return
+    called = NO_MOMENT if call.at is None else call.at.isoformat()
+    if advice_scope.since_operator(call, newest_said(cli.records_for(options.transcript))):
+        raise DeclarationError(ADVICE_NEEDS_OPERATOR.format(options.command, called))
+    at = approval_moment(approval)
+    if options.command == declaration_fields.DROP and (call.at is None or at is None or at <= call.at):
+        raise DeclarationError(DROP_BEFORE_ADVICE.format(called, NO_MOMENT if at is None else at.isoformat()))
+
+
+def withdrawn_words(approval: Approval, answers: Iterable[Answer]) -> str | None:
+    said = approval.get(declaration_fields.WORDS)
+    if isinstance(said, str):
+        return said
+    question = approval.get(parking_lot_fields.QUESTION)
+    return next(
+        (str(answer[parking_lot_fields.ANSWER]) for answer in answers if answer[declaration_fields.ID] == question),
+        None,
+    )
+
+
+def page_answers(transcript: handle.Session, *, adapters: Adapters) -> list[Answer]:
     from harness.hooks import artifact_check
 
-    return list(artifact_check.page_questions(transcript_path, adapters))
+    return list(artifact_check.page_questions(transcript, adapters))
 
 
-def parked_question_ids(transcript_path: str, *, adapters: Adapters) -> set[str]:
+def parked_question_ids(transcript: handle.Session, *, adapters: Adapters) -> set[str]:
     from harness.hooks import parked_questions
 
-    return {doc_id for _, doc_id in parked_questions.parked_questions(transcript_path, parked=adapters)}
+    return {doc_id for _, doc_id in parked_questions.parked_questions(transcript, parked=adapters)}
 
 
 @dataclass(frozen=True)
@@ -934,8 +1045,8 @@ class CadenceGate:
     workspace_repo: Callable[[str], bool]
     workspace_checkouts: Callable[[str], list[tuple[str, str]]]
     tracked_at_head: Callable[[str, str], bool]
-    parked_question_texts: Callable[[str], dict[str, str]]
-    directive_problem: Callable[[str, str, list[str], dict[str, str]], str | None]
+    parked_question_texts: Callable[[handle.Session], dict[str, str]]
+    directive_problem: Callable[[str, str, list[str], dict[str, str], bool], str | None]
     refuses: Callable[[str, Iterable[str]], bool]
 
 
@@ -992,14 +1103,14 @@ def shape_judge(gate: CadenceGate, files: DeclarationFiles) -> ShapeProblem:
     return problem
 
 
-def directive_judge(transcript_path: str | None, gate: CadenceGate) -> DirectiveProblem:
+def directive_judge(transcript: handle.Session, gate: CadenceGate) -> DirectiveProblem:
     @functools.cache
     def questions() -> dict[str, str]:
-        return gate.parked_question_texts(transcript_path) if transcript_path else {}
+        return gate.parked_question_texts(transcript) if transcript else {}
 
-    def problem(text: str, approval: str, message: str) -> str | None:
+    def problem(text: str, approval: str, message: str, adding: bool) -> str | None:
         parked = questions() if operator_approval.question_approval(words(approval)) else {}
-        found = gate.directive_problem(text, approval, [message], parked)
+        found = gate.directive_problem(text, approval, [message], parked, adding)
         return None if found is None else str(found)
 
     return problem
@@ -1035,16 +1146,17 @@ class Cli:
     home: str
     declaration_path: Callable[[str], str]
     allowed: Callable[[], Iterable[str]]
-    records_for: Callable[[str], list[OperatorRecord]]
-    answers_for: Callable[[str], list[Answer]]
-    goals_for: Callable[[str], list[OperatorRecord]]
-    parked_for: Callable[[str], set[str]]
-    judge_for: Callable[[str | None], DirectiveProblem]
+    records_for: Callable[[handle.Session], list[OperatorRecord]]
+    answers_for: Callable[[handle.Session], list[Answer]]
+    goals_for: Callable[[handle.Session], list[OperatorRecord]]
+    parked_for: Callable[[handle.Session], set[str]]
+    judge_for: Callable[[handle.Session], DirectiveProblem]
     declines_for: Callable[[], Declines]
     shape_for: Callable[[], ShapeProblem]
     landed_for: Callable[[], Callable[[str], bool]]
     clear_wait: Callable[[str], None]
     register_wait: Callable[[str, str, list[str]], None]
+    advised_for: Callable[[handle.Session], session.AdvisorCall | session.Unavailable | None]
     exclusive: Callable[[str], contextlib.AbstractContextManager[None]] = field(default=unheld)
 
 
@@ -1066,11 +1178,12 @@ def process_cli(adapters: Adapters) -> Cli:
         landed_for=lambda: landed_judge(session_home.workspace_root(adapters.environ), store.files, adapters.git),
         clear_wait=functools.partial(clear_wait, adapters=adapters),
         register_wait=functools.partial(register_wait, adapters=adapters),
+        advised_for=functools.partial(session.newest_advisor_call, transcripts=adapters),
         exclusive=adapters.files.exclusive,
     )
 
 
-def pending_check(options: argparse.Namespace, parked_for: Callable[[str], set[str]]) -> None:
+def pending_check(options: argparse.Namespace, parked_for: Callable[[handle.Session], set[str]]) -> None:
     question = getattr(options, parking_lot_fields.QUESTION, None)
     if (
         options.command != declaration_fields.PENDING
@@ -1092,7 +1205,7 @@ def approvals(command: argparse.ArgumentParser) -> None:
 def parser() -> argparse.ArgumentParser:
     top = argparse.ArgumentParser(prog=PROG)
     top.add_argument(PATH)
-    top.add_argument(TRANSCRIPT)
+    top.add_argument(cli_paths.TRANSCRIPT_FLAG, dest=TRANSCRIPT_NAMED)
     commands = top.add_subparsers(dest=declaration_fields.EVENT_COMMAND, required=True)
     commands.add_parser(DECLARE)
     added = commands.add_parser(declaration_fields.ADD)
@@ -1120,7 +1233,7 @@ def parser() -> argparse.ArgumentParser:
     filed.add_argument(DROP_FILE, action=APPEND, default=[])
     finished = commands.add_parser(DONE_COMMAND)
     finished.add_argument(declaration_fields.ID)
-    finished.add_argument(UNDO, action=STORE_TRUE)
+    finished.add_argument(UNDO, dest=UNDO_DEST, action=STORE_TRUE)
     waiting = commands.add_parser(declaration_fields.PENDING)
     waiting.add_argument(declaration_fields.ID)
     waiting.add_argument(parking_lot_fields.QUESTION, nargs=OPTIONAL)
@@ -1199,7 +1312,7 @@ def open_items(doc: Doc) -> str:
             item_id,
             found[declaration_fields.REPO],
             open_wait(found),
-            RE_SPACES.sub(SPACE, str(found[declaration_fields.TEXT])).strip()[:OPEN_TEXT_CHARS],
+            plain_words.spaced(str(found[declaration_fields.TEXT]))[:OPEN_TEXT_CHARS],
         )
         for item_id, found in ordered
     ]
@@ -1223,8 +1336,10 @@ def bound_words(options: argparse.Namespace, cli: Cli, doc: Doc) -> Approval:
     judge = cli.judge_for(options.transcript)
     changed = changed_text(options, doc)
 
+    adding = options.command in (declaration_fields.ADD, ASK)
+
     def directs(message: str) -> str | None:
-        return judge(changed, options.approval, message)
+        return judge(changed, options.approval, message, adding)
 
     records = cli.records_for(options.transcript) if options.transcript else []
     if not any(quoted(options.approval, text) for _, _, text in records):
@@ -1240,7 +1355,7 @@ def goal_directive(options: argparse.Namespace, cli: Cli, changed: str) -> Calla
         return lambda _message: removal_refusal(approval)
     if options.command in (declaration_fields.ADD, ASK):
         judge = cli.judge_for(options.transcript)
-        return lambda message: judge(changed, approval, message)
+        return lambda message: judge(changed, approval, message, True)
     return lambda _message: GOAL_APPROVES_NO_OTHER.format(options.command)
 
 
@@ -1319,6 +1434,13 @@ def apply_link(doc: Doc, options: argparse.Namespace, approval: Approval | None,
 
 
 def apply_drop(doc: Doc, options: argparse.Namespace, approval: Approval | None, cli: Cli) -> None:
+    if approval is not None:
+        found = item(doc, options.id)
+        directed = directed_at(found, options.id, events(options.path, cli.store))
+        said = withdrawn_words(approval, cli.answers_for(options.transcript))
+        problem = withdrawal_problem(found, approval, directed, said)
+        if problem is not None:
+            raise DeclarationError(problem)
     drop(doc, options.id, approval)
 
 
@@ -1359,25 +1481,6 @@ def shape_check(doc: Doc, options: argparse.Namespace, shape_for: Callable[[], S
         raise DeclarationError(problem)
 
 
-def project_folders(projects: str, files: DeclarationFiles) -> Iterator[str]:
-    if files.is_dir(projects):
-        yield from sorted(files.list_dir(projects))
-
-
-def session_transcript(
-    session_id: str, environ: Mapping[str, str], files: DeclarationFiles, home: str | None = None
-) -> str | None:
-    config = environ.get(claude_code_protocol.CONFIG_DIR_ENV) or os.path.join(
-        home or claude_temp.home_in(environ), allowed_paths.CLAUDE_HOME
-    )
-    projects = os.path.join(config, claude_code_protocol.PROJECTS_FOLDER)
-    for folder in project_folders(projects, files):
-        candidate = os.path.join(projects, folder, session_id + claude_code_protocol.TRANSCRIPT_SUFFIX)
-        if files.is_file(candidate):
-            return candidate
-    return None
-
-
 def self_peer_check(options: argparse.Namespace) -> None:
     given = getattr(options, declaration_fields.PEER, None)
     peer = given.strip().lower() if isinstance(given, str) else None
@@ -1389,13 +1492,14 @@ def self_peer_check(options: argparse.Namespace) -> None:
 
 
 def session_defaults(options: argparse.Namespace, cli: Cli) -> None:
-    session = cli.environ.get(claude_code_protocol.SESSION_ENV)
+    session_id = cli.environ.get(claude_code_protocol.SESSION_ENV)
     if options.path is None:
-        if not session:
+        if not session_id:
             raise DeclarationError(NO_PATH.format(claude_code_protocol.SESSION_ENV))
-        options.path = cli.declaration_path(session)
-    if options.transcript is None and session:
-        options.transcript = session_transcript(session, cli.environ, cli.store.files, cli.home)
+        options.path = cli.declaration_path(session_id)
+    options.transcript = session.transcript_for(
+        options.transcript_named, session_id, cli.environ, files=cli.store.files, home=cli.home
+    )
 
 
 def run(arguments: list[str], cli: Cli | Adapters) -> tuple[int, str]:
@@ -1429,6 +1533,7 @@ def run_held(options: argparse.Namespace, cli: Cli) -> tuple[int, str]:
         pending_check(options, cli.parked_for)
         shape_check(doc, options, cli.shape_for)
         approval = bound(options, cli, doc)
+        advice_check(options, cli, approval)
         baseline = (
             options.command in (declaration_fields.ADD, ASK)
             and approval is None

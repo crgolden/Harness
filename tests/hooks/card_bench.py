@@ -8,8 +8,10 @@ from harness.hooks import card_owed, declaration, declaration_fields, parking_lo
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import gate_status, messages, plain_words, session_home
 from harness.testing import generated
+from harness.transcripts import handle, session
 from tests import picks
 from tests.fakes import FakeFiles, narrowed
+from tests.transcripts import transcript_fixtures
 
 type Record = dict[str, Any]
 
@@ -203,18 +205,17 @@ class Bench:
             }
         ]
 
-    def registry(self, transcript: str, session: str, socket: str) -> None:
-        entry = {protocol.REGISTRY_SESSION_ID: session, protocol.REGISTRY_SOCKET: socket}
-        path = os.path.join(card_owed.registry_folder(transcript), generated.file_name(session_home.JSON_SUFFIX))
+    def registry(self, transcript: handle.Session, owner: str, socket: str) -> None:
+        entry = {protocol.REGISTRY_SESSION_ID: owner, protocol.REGISTRY_SOCKET: socket}
+        path = os.path.join(session.registry_folder(transcript), generated.file_name(session_home.JSON_SUFFIX))
         self.files.write_text(path, json.dumps(entry))
 
-    def transcript(self) -> str:
-        return os.path.join(
-            self.root,
-            protocol.PROJECTS_FOLDER,
-            generated.lowercase_token(),
-            generated.file_name(protocol.TRANSCRIPT_SUFFIX),
-        )
+    def transcript(self) -> handle.Session:
+        project = os.path.join(self.root, protocol.PROJECTS_FOLDER, generated.lowercase_token())
+        return transcript_fixtures.placed(project)
+
+    def watched(self) -> str:
+        return os.path.join(self.root, generated.lowercase_token())
 
     def owed(self) -> list[messages.Text]:
         return card_owed.owed(self.session, self.cards())

@@ -4,6 +4,7 @@ from typing import Any
 
 from harness.hooks import stop_check as gate
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks
 from tests.fakes import bound, fake_adapters, narrowed
 from tests.words import folder, line, word
@@ -39,7 +40,7 @@ def stop(text: str | None, queued_open: list[tuple[str, str]], gate_workspace: s
             gate.MESSAGED: [word()],
             gate.MESSAGED_TO: [word()],
         },
-        transcript_path=folder(word()),
+        transcript=handle.named(folder(word())),
         temp_root=folder(word()),
         gate_workspace=gate_workspace,
         state_root=folder(word()),
@@ -105,7 +106,7 @@ def test_must_allow_a_queued_gate_asked_with_every_place_it_reads() -> None:
         (
             v.facts[gate.ASSISTANT_TEXT],
             v.facts[gate.MESSAGED],
-            v.transcript_path,
+            v.transcript,
             v.temp_root,
             v.gate_workspace,
             v.facts[gate.MESSAGED_TO],
@@ -119,7 +120,7 @@ def test_must_allow_a_queued_peer_wait() -> None:
     v, (allows, _) = spoken(), checks(queued_on_peer_waits=True)
     assert gate.allow_signal(v, allows) == gate.QUEUED_PEER_SIGNAL
     assert narrowed(allows.queued_on_peer_waits, Recorder).asked == [
-        (v.facts[gate.ASSISTANT_TEXT], v.transcript_path, v.gate_workspace)
+        (v.facts[gate.ASSISTANT_TEXT], v.transcript, v.gate_workspace)
     ]
 
 
@@ -137,7 +138,7 @@ def test_must_allow_a_wait_on_the_sessions_own_gate() -> None:
     v, (allows, _) = spoken(), checks(waiting_on_own_gate=True)
     assert gate.allow_signal(v, allows) == gate.OWN_GATE_SIGNAL
     assert narrowed(allows.waiting_on_own_gate, Recorder).asked == [
-        (v.facts[gate.ASSISTANT_TEXT], v.transcript_path, v.temp_root, v.gate_workspace, v.slot_directory)
+        (v.facts[gate.ASSISTANT_TEXT], v.transcript, v.gate_workspace, v.slot_directory)
     ]
 
 
@@ -145,7 +146,7 @@ def test_must_allow_an_idle_master() -> None:
     v, (allows, _) = spoken(), checks(master_idle=True)
     assert gate.allow_signal(v, allows) == gate.MASTER_IDLE_SIGNAL
     assert narrowed(allows.master_idle, Recorder).asked == [
-        (v.facts[gate.ASSISTANT_TEXT], v.transcript_path, v.gate_workspace)
+        (v.facts[gate.ASSISTANT_TEXT], v.transcript, v.gate_workspace)
     ]
 
 
@@ -165,7 +166,7 @@ def test_must_allow_a_bugged_claim_its_review_finds_no_problem_with() -> None:
     v, (allows, _) = spoken(), checks(bugged_claims=[word()])
     assert gate.allow_signal(v, allows) == gate.BUGGED_SIGNAL
     assert narrowed(allows.bugged_problem, Recorder).asked == [
-        (v.facts[gate.ASSISTANT_TEXT], v.transcript_path, v.state_root, v.session_id, v.gate_workspace)
+        (v.facts[gate.ASSISTANT_TEXT], v.transcript, v.state_root, v.session_id, v.gate_workspace)
     ]
 
 

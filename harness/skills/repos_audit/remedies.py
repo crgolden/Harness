@@ -197,7 +197,7 @@ def load_config(text: str, source: str) -> dict[str, Any]:
 
 
 def spoken(kind: str) -> str:
-    return kind.replace(WORD_JOINER, common.SPACE)
+    return kind.replace(WORD_JOINER, plain_words.SPACE)
 
 
 def title(key: str, config: dict[str, Any]) -> str:

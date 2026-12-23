@@ -11,8 +11,9 @@ import sys
 import tempfile
 import zipfile
 from collections.abc import Callable, Iterator, Sequence
-from typing import BinaryIO, Final
+from typing import BinaryIO, Final, Protocol
 
+from harness.adapters import module_io
 from harness.shared import os_names, text_lines
 
 READ_BYTES: Final = "rb"
@@ -299,35 +300,69 @@ def read_first_line(path: str) -> str:
         return handle.readline()
 
 
-if sys.platform == "win32":
+class PosixLocks(Protocol):
+    @property
+    def LOCK_SH(self) -> int: ...
 
-    def read_first_byte(path: str) -> bytes:
-        with open(path, READ_BYTES, opener=READER) as handle:
-            return handle.read(FIRST_BYTE_LENGTH)
+    @property
+    def LOCK_EX(self) -> int: ...
 
-elif sys.platform == "darwin":
+    @property
+    def LOCK_NB(self) -> int: ...
 
-    def read_first_byte(path: str) -> bytes:
-        import fcntl
+    @property
+    def F_WRLCK(self) -> int: ...
 
-        with open(path, READ_BYTES, opener=READER) as handle:
-            try:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
-            except BlockingIOError as error:
-                raise PermissionError(path) from error
-            return handle.read(FIRST_BYTE_LENGTH)
+    @property
+    def F_GETLK(self) -> int: ...
 
-else:
+    @property
+    def F_UNLCK(self) -> int: ...
 
-    def read_first_byte(path: str) -> bytes:
-        import fcntl
+    def flock(self, fd: int, operation: int, /) -> None: ...
 
-        query = struct.pack(LINUX_FLOCK, fcntl.F_WRLCK, os.SEEK_SET, FIRST_BYTE_START, FIRST_BYTE_LENGTH, NO_PID)
-        with open(path, READ_BYTES, opener=READER) as handle:
-            answer = fcntl.fcntl(handle.fileno(), fcntl.F_GETLK, query)
-            if struct.unpack(LINUX_FLOCK, answer)[LINUX_TYPE_FIELD] != fcntl.F_UNLCK:
-                raise PermissionError(path)
-            return handle.read(FIRST_BYTE_LENGTH)
+    def fcntl(self, fd: int, cmd: int, arg: bytes, /) -> bytes: ...
+
+
+def posix_locks() -> PosixLocks:
+    locks: PosixLocks = module_io.imported(os_names.POSIX_LOCKS)
+    return locks
+
+
+def windows_first_byte(path: str) -> bytes:
+    with open(path, READ_BYTES, opener=READER) as handle:
+        return handle.read(FIRST_BYTE_LENGTH)
+
+
+def flock_first_byte(path: str) -> bytes:
+    locks = posix_locks()
+    with open(path, READ_BYTES, opener=READER) as handle:
+        try:
+            locks.flock(handle.fileno(), locks.LOCK_SH | locks.LOCK_NB)
+        except BlockingIOError as error:
+            raise PermissionError(path) from error
+        return handle.read(FIRST_BYTE_LENGTH)
+
+
+def range_first_byte(path: str) -> bytes:
+    locks = posix_locks()
+    query = struct.pack(LINUX_FLOCK, locks.F_WRLCK, os.SEEK_SET, FIRST_BYTE_START, FIRST_BYTE_LENGTH, NO_PID)
+    with open(path, READ_BYTES, opener=READER) as handle:
+        answer = locks.fcntl(handle.fileno(), locks.F_GETLK, query)
+        if struct.unpack(LINUX_FLOCK, answer)[LINUX_TYPE_FIELD] != locks.F_UNLCK:
+            raise PermissionError(path)
+        return handle.read(FIRST_BYTE_LENGTH)
+
+
+def platform_first_byte() -> Callable[[str], bytes]:
+    if os.name == os_names.WINDOWS:
+        return windows_first_byte
+    if sys.platform == os_names.MACOS:
+        return flock_first_byte
+    return range_first_byte
+
+
+read_first_byte = platform_first_byte()
 
 
 def read_text_head(path: str, characters: int, encoding: str = text_lines.UTF8, errors: str = text_lines.STRICT) -> str:
@@ -417,42 +452,41 @@ class Overlapped(ctypes.Structure):
     )
 
 
-if sys.platform == "win32":
+def windows_lock(handle: BinaryIO, waits: bool = True) -> bool:
+    import msvcrt
 
-    def lock_exclusive(handle: BinaryIO, waits: bool = True) -> bool:
-        import msvcrt
-
-        kernel = ctypes.WinDLL(KERNEL32, use_last_error=True)
-        native = msvcrt.get_osfhandle(handle.fileno())
-        region = Overlapped()
-        flags = LOCKFILE_EXCLUSIVE_LOCK if waits else LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY
-        locked = kernel.LockFileEx(
-            ctypes.c_void_p(native),
-            flags,
-            LOCK_RESERVED,
-            LOCKED_RANGE_LOW,
-            LOCKED_RANGE_HIGH,
-            ctypes.byref(region),
-        )
-        if locked:
-            return True
-        error = ctypes.get_last_error()
-        if not waits and error == ERROR_LOCK_VIOLATION:
-            return False
-        raise ctypes.WinError(error)
-
-else:
-
-    def lock_exclusive(handle: BinaryIO, waits: bool = True) -> bool:
-        import fcntl
-
-        try:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX if waits else fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            if waits:
-                raise
-            return False
+    kernel = ctypes.WinDLL(KERNEL32, use_last_error=True)
+    native = msvcrt.get_osfhandle(handle.fileno())
+    region = Overlapped()
+    flags = LOCKFILE_EXCLUSIVE_LOCK if waits else LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY
+    locked = kernel.LockFileEx(
+        ctypes.c_void_p(native),
+        flags,
+        LOCK_RESERVED,
+        LOCKED_RANGE_LOW,
+        LOCKED_RANGE_HIGH,
+        ctypes.byref(region),
+    )
+    if locked:
         return True
+    error = ctypes.get_last_error()
+    if not waits and error == ERROR_LOCK_VIOLATION:
+        return False
+    raise ctypes.WinError(error)
+
+
+def posix_lock(handle: BinaryIO, waits: bool = True) -> bool:
+    locks = posix_locks()
+    try:
+        locks.flock(handle.fileno(), locks.LOCK_EX if waits else locks.LOCK_EX | locks.LOCK_NB)
+    except BlockingIOError:
+        if waits:
+            raise
+        return False
+    return True
+
+
+lock_exclusive = windows_lock if os.name == os_names.WINDOWS else posix_lock
 
 
 def same_file(handle: BinaryIO, path: str) -> bool:

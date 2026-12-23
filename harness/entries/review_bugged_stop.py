@@ -14,6 +14,7 @@ def main(arguments: list[str]) -> int:
     from harness.adapters.session_start_io import user_variable
     from harness.entries import live_adapters, live_paths
     from harness.hooks import review_bugged_stop as bugged
+    from harness.hooks import stop_tokens
     from harness.shared import claude_temp, session_home
 
     adapters = live_adapters.live()
@@ -32,7 +33,7 @@ def main(arguments: list[str]) -> int:
         declaration_path=functools.partial(session_home.declaration_path, adapters=adapters),
         scratch=claude_temp.scratch_dir_of(adapters),
         state_root=claude_temp.stop_gate_state_root_of(adapters),
-        rules_path=os.path.join(os.path.dirname(bugged.__file__), bugged.STOP_HOOK_RULES_TXT),
+        rules_path=os.path.join(os.path.dirname(bugged.__file__), stop_tokens.STOP_HOOK_RULES_TXT),
         now=lambda: datetime.now(UTC),
     )
     code, lines = bugged.run(claim, session_id, workspace, place)

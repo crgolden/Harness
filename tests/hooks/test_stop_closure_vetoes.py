@@ -1,23 +1,27 @@
 from typing import Any
 
+import pytest
+
 from harness.hooks import landing_words, stop_tokens, work_product_checks
 from harness.hooks import stop_check as gate
+from harness.shared import plain_words
+from harness.transcripts import handle
 from tests import picks
 from tests.fakes import FakeFiles, bound, fake_adapters, original
 from tests.hooks.stop_bench import Recorder
-from tests.words import SPACE, folder, line, word
+from tests.words import folder, line, word
 
 
 def landing_ask() -> str:
-    return stop_tokens.NEEDED + stop_tokens.TOKEN_COLON + SPACE + line(landing_words.COMMIT, word())
+    return stop_tokens.NEEDED + stop_tokens.TOKEN_COLON + plain_words.SPACE + line(landing_words.COMMIT, word())
 
 
 class Bench:
     def __init__(self) -> None:
         self.text = line(word(), word())
-        self.transcript, self.workspace = folder(word()), folder(word())
+        self.transcript, self.workspace = handle.named(folder(word())), folder(word())
         self.gate_workspace: str | None = folder(word())
-        self.home = folder(word())
+        self.home, self.temp_root = folder(word()), folder(word())
         self.settled = Recorder(set())
         self.runner = Recorder()
         self.files = FakeFiles()
@@ -34,6 +38,9 @@ class Bench:
         self.basis: Any = Recorder()
         self.claim: Any = Recorder()
         self.told: Any = Recorder(False)
+        self.advice: Any = Recorder()
+        self.findings: Any = Recorder()
+        self.goal: str | None = None
 
     @property
     def vetoes(self) -> gate.ClosureVetoes:
@@ -50,9 +57,11 @@ class Bench:
             operator_claim_problem=self.claim,
             files=self.files,
             told_to_end_on_needed=self.told,
+            unquoted_advice=self.advice,
+            unnamed_findings=self.findings,
         )
 
-    def judged(self, signal: str, waiting: bool = False, goal_ask: bool = False) -> tuple[Any, Any]:
+    def judged(self, signal: str | None, waiting: bool = False, goal_ask: bool = False) -> tuple[Any, Any]:
         return gate.work_product_vetoes(
             self.text,
             signal,
@@ -64,6 +73,7 @@ class Bench:
             self.settled,
             self.runner,
             self.home,
+            self.goal,
             items=self.items,
             vetoes=self.vetoes,
         )
@@ -276,6 +286,79 @@ def test_control_a_stop_that_is_no_done_judges_no_completion() -> None:
     bench = Bench()
     bench.judged(gate.BLOCKER_SIGNAL)
     assert (bench.done_open.asked, bench.acceptance.asked) == (False, False)
+
+
+REPORTING = [
+    gate.BLOCKER_SIGNAL,
+    gate.QUESTION_SIGNAL,
+    gate.QUEUED_GATE_SIGNAL,
+    gate.QUEUED_PEER_SIGNAL,
+    gate.OWN_GATE_SIGNAL,
+    gate.MASTER_IDLE_SIGNAL,
+    gate.WORK_COMPLETE_SIGNAL,
+    gate.QUIET_WAKE_SIGNAL,
+]
+
+
+@pytest.mark.parametrize("signal", REPORTING)
+def test_must_refuse_a_reporting_stop_after_an_advisor_call_that_left_an_item_unquoted(signal: str) -> None:
+    bench = Bench()
+    bench.advice.answer = word()
+    judged, found = bench.judged(signal)
+    assert (judged, found.advice_unquoted, bench.advice.args) == (None, bench.advice.answer, (bench.transcript,))
+
+
+@pytest.mark.parametrize("signal", REPORTING)
+def test_must_refuse_a_reporting_stop_naming_a_finding_no_item_names(signal: str) -> None:
+    bench = Bench()
+    bench.findings.answer = word()
+    judged, found = bench.judged(signal)
+    vetoed = (judged, found.finding_unnamed, bench.findings.args)
+    assert vetoed == (None, bench.findings.answer, (bench.text, bench.transcript))
+
+
+@pytest.mark.parametrize("signal", [None, gate.GRANT_SIGNAL, gate.REFUSAL_PREFIX, gate.BUGGED_SIGNAL])
+def test_control_no_token_the_grant_a_refusal_and_bugged_judge_no_advisor_call_and_no_finding(
+    signal: str | None,
+) -> None:
+    bench = Bench()
+    bench.judged(signal)
+    assert (bench.advice.asked, bench.findings.asked) == (False, False)
+
+
+def test_control_a_needed_a_crashed_check_ordered_judges_no_advisor_call_and_no_finding() -> None:
+    bench = Bench()
+    bench.told.answer = True
+    bench.judged(gate.BLOCKER_SIGNAL)
+    assert (bench.advice.asked, bench.findings.asked) == (False, False)
+
+
+def test_control_an_ask_for_the_goal_judges_no_advisor_call_and_no_finding() -> None:
+    bench = Bench()
+    bench.judged(gate.QUESTION_SIGNAL, goal_ask=True)
+    assert (bench.advice.asked, bench.findings.asked) == (False, False)
+
+
+def test_must_judge_findings_without_the_pinned_goals_words() -> None:
+    bench = Bench()
+    bench.goal, kept = line(word(), word(), word()), word()
+    bench.text = line(bench.goal, kept)
+    bench.judged(gate.WORK_COMPLETE_SIGNAL)
+    judged_text = picks.first(bench.findings.args)
+    assert (bench.goal in judged_text, kept in judged_text) == (False, True)
+
+
+def test_control_an_advisor_call_quoting_every_item_and_no_unnamed_finding_keep_the_signal() -> None:
+    assert picks.first(Bench().judged(gate.BLOCKER_SIGNAL)) == gate.BLOCKER_SIGNAL
+
+
+def test_must_bind_the_handed_adapters_to_the_advice_and_finding_checks() -> None:
+    adapters = fake_adapters()
+    reads = gate.process_closure_vetoes(adapters)
+    assert (bound(reads.unquoted_advice), bound(reads.unnamed_findings)) == (
+        (gate.unquoted_advice, dict(items=adapters, transcripts=adapters)),
+        (gate.unnamed_findings, dict(items=adapters)),
+    )
 
 
 def test_must_build_the_live_bundle_from_the_module_checks() -> None:

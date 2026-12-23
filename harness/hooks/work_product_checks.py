@@ -5,12 +5,10 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from harness import ports
-from harness.hooks import operator_words
-from harness.hooks.goal_pin import normalised_words, operator_text
+from harness.hooks.goal_pin import normalised_words
 from harness.hooks.question_mentions import RE_FENCE
 from harness.hooks.stop_tokens import REFUSING, token_line
 from harness.ports import ErrorRecorder
-from harness.shared import claude_code_protocol as protocol
 from harness.shared import (
     claude_temp,
     gates_checkout,
@@ -22,18 +20,12 @@ from harness.shared import (
     workspace_names,
 )
 from harness.shared.adapter_set import Adapters, built
+from harness.transcripts import handle, session
 
 NEWEST_SOURCE = -1
 
 type Record = dict[str, Any]
-type LineStep = Callable[[Any, bytes, int], Any]
-type Groups = Sequence[Sequence[bytes]]
-type LineFold = Callable[[str, str, Groups, Callable[[], Any], LineStep], Any]
-
-TEXTS = "texts"
-CORPUS_KIND = "operator corpus"
 BLOCKQUOTE = ">"
-WORD_SPACE = " "
 CLAIM_WIDTH = 120
 QUOTE_WIDTH = 80
 REFUSAL_QUOTE_WORDS = 4
@@ -158,14 +150,7 @@ RE_OPERATOR_CLAIM = re.compile(
     re.IGNORECASE,
 )
 
-CORPUS_NEEDLES: tuple[tuple[bytes, ...], ...] = (
-    ((plain_words.DOUBLE_QUOTE + protocol.HUMAN + plain_words.DOUBLE_QUOTE).encode(),),
-    (
-        (plain_words.DOUBLE_QUOTE + protocol.TOOL_RESULT + plain_words.DOUBLE_QUOTE).encode(),
-        (plain_words.DOUBLE_QUOTE + protocol.TEXT + plain_words.DOUBLE_QUOTE).encode(),
-    ),
-    *((needle,) for needle in operator_words.REJECTION_NEEDLES),
-)
+CORPUS_KINDS = frozenset({session.Said.TYPED, session.Said.RIDER, session.Said.REJECTED})
 
 
 class RuleFiles(ports.FileChecks, ports.PathChecks, Protocol):
@@ -179,53 +164,24 @@ class RuleFiles(ports.FileChecks, ports.PathChecks, Protocol):
 @dataclass(frozen=True)
 class Checks:
     files: RuleFiles
-    fold: LineFold
+    messages: Callable[[handle.Session], list[session.OperatorMessage]]
     environ: Mapping[str, str]
     record: ErrorRecorder
 
 
 def process_checks(adapters: Adapters) -> Checks:
-    from harness.transcripts import folding, queries, store
+    def messages(transcript: handle.Session) -> list[session.OperatorMessage]:
+        return session.otherwise(session.operator_messages(transcript, transcripts=adapters), [])
 
-    corpus = store.Query(either=(queries.OPERATOR, queries.RIDERS, queries.REJECTIONS))
-
-    def fold(path: str, kind: str, groups: Groups, initial: Callable[[], Any], step: LineStep) -> Any:
-        folded = folding.fold_lines(
-            path,
-            kind,
-            corpus,
-            initial,
-            step,
-            transcripts=adapters,
-            groups=folding.as_groups(tuple(tuple(group) for group in groups)),
-        )
-        return initial() if folded is None else folded
-
-    return Checks(files=adapters.files, fold=fold, environ=adapters.environ, record=adapters.record)
+    return Checks(files=adapters.files, messages=messages, environ=adapters.environ, record=adapters.record)
 
 
-def corpus_text(record: Record) -> str | None:
-    return operator_text(record) or operator_words.rejection_text(record)
-
-
-def corpus_step(state: Record, line: bytes, _offset: int) -> Record:
-    record = operator_words.line_record(line)
-    text = corpus_text(record) if record is not None else None
-    if text:
-        state[TEXTS].append(normalised_words(text))
-    return state
-
-
-def empty_corpus() -> Record:
-    return {TEXTS: []}
-
-
-def operator_corpus(transcript_path: str | None, *, checks: Checks | Adapters) -> list[str]:
+def operator_corpus(transcript: handle.Session, *, checks: Checks | Adapters) -> list[str]:
     checks = built(checks, process_checks)
-    if not transcript_path or not checks.files.is_file(transcript_path):
+    if not transcript:
         return []
-    state = checks.fold(transcript_path, CORPUS_KIND, CORPUS_NEEDLES, empty_corpus, corpus_step)
-    return list(state[TEXTS])
+    said = checks.messages(transcript)
+    return [normalised_words(message.text) for message in said if message.said in CORPUS_KINDS]
 
 
 def gates_rule_docs(gates: str | None, *, checks: Checks | Adapters) -> list[str]:
@@ -291,13 +247,13 @@ def unquoted_claim(line: str, corpus: Collection[str]) -> str | None:
     return messages.text(NOT_THEIR_WORDS, quote=next(iter(quotes))[:QUOTE_WIDTH])
 
 
-def operator_claim_problem(text: str | None, transcript_path: str | None, *, checks: Checks | Adapters) -> str | None:
+def operator_claim_problem(text: str | None, transcript: handle.Session, *, checks: Checks | Adapters) -> str | None:
     try:
         checks = built(checks, process_checks)
         claims = claim_lines(text)
         if not claims:
             return None
-        corpus = operator_corpus(transcript_path, checks=checks)
+        corpus = operator_corpus(transcript, checks=checks)
         return next((problem for problem in (unquoted_claim(line, corpus) for line in claims) if problem), None)
     except Exception as hook_error:
         hook_errors.record_through(checks, hook_error)
@@ -316,7 +272,7 @@ def quotes_the_request(quote: str, newest: str) -> bool:
 
 def refusal_basis_problem(
     text: str | None,
-    transcript_path: str | None,
+    transcript: handle.Session,
     workspace: str | None,
     home: str | None = None,
     worked: Callable[[], bool] | None = None,
@@ -328,7 +284,7 @@ def refusal_basis_problem(
         checks = built(checks, process_checks)
         lines = RE_REFUSING_LINE.findall(RE_FENCE.sub("", text)) if text else []
         spans = [normalised_words(quote) for line in lines for quote in RE_ANY_QUOTE_SPAN.findall(line)]
-        sources = operator_corpus(transcript_path, checks=checks)
+        sources = operator_corpus(transcript, checks=checks)
         if any(quotes_the_request(span, source) for span in spans for source in sources[NEWEST_SOURCE:]):
             return messages.text(REQUEST_WORKED_PROBLEM) if worked is not None and worked() else None
         quotes = long_quotes([quote for line in lines for quote in RE_QUOTE_SPAN.findall(line)])

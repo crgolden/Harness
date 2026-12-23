@@ -11,7 +11,8 @@ from harness.testing import generated
 from tests import picks
 from tests.fakes import FakeFiles
 from tests.hooks.stop_bench import FakeCadence, Recorder
-from tests.words import SPACE, folder, word
+from tests.transcripts import transcript_fixtures
+from tests.words import folder, word
 
 
 class Bench:
@@ -19,7 +20,7 @@ class Bench:
         self.files = FakeFiles()
         self.slot = folder(word())
         self.session = generated.session_id()
-        self.transcript = folder(word(), self.session + claude_code_protocol.TRANSCRIPT_SUFFIX)
+        self.transcript = transcript_fixtures.placed(folder(word()), self.session)
         self.peers = Recorder([])
         self.sent = Recorder({})
         self.held = Recorder(False)
@@ -77,10 +78,6 @@ def head(session: str, socket: str | None) -> dict[str, Any]:
     return {claude_code_protocol.REGISTRY_SESSION_ID: session, claude_code_protocol.REGISTRY_SOCKET: socket}
 
 
-def send(to: str) -> dict[str, Any]:
-    return {claude_code_protocol.TOOL_INPUT_FIELD: {claude_code_protocol.SEND_TO: to}}
-
-
 def test_must_name_the_head_by_its_messaging_socket() -> None:
     socket = word()
     assert gate.names_head(address(socket), head(generated.session_id(), socket)) is True
@@ -102,15 +99,6 @@ def test_control_another_socket_names_no_head() -> None:
 
 def test_control_no_address_names_no_head() -> None:
     assert gate.names_head(None, head(generated.session_id(), word())) is False
-
-
-def test_must_read_a_sendmessage_s_recipient_from_its_input() -> None:
-    session = generated.session_id()
-    assert gate.addressed_to(send(session), head(session, word())) is True
-
-
-def test_control_a_sendmessage_with_no_input_is_addressed_to_nobody() -> None:
-    assert gate.addressed_to({}, head(generated.session_id(), word())) is False
 
 
 def test_must_count_a_message_sent_at_the_moment_since() -> None:
@@ -419,7 +407,7 @@ def test_must_record_a_handover_whose_time_cannot_be_read_and_owe_nothing() -> N
 def killed(bench: Bench, ahead: str, *, owner: str | None = None, acquired: str | None = None) -> float:
     moment = seconds()
     holder = {
-        claude_temp.GATE_SLOT_OWNER: word() + SPACE + (bench.session if owner is None else owner),
+        claude_temp.GATE_SLOT_OWNER: word() + plain_words.SPACE + (bench.session if owner is None else owner),
         claude_temp.GATE_SLOT_ACQUIRED_AT: stamp(moment) if acquired is None else acquired,
     }
     bench.write(gate.GATE_SLOT_FILE, holder)
@@ -598,7 +586,7 @@ def test_control_an_unreadable_acquisition_owes_nothing() -> None:
 def stopping(bench: Bench, signal: str | None = None, goal_ask: bool = False) -> types.SimpleNamespace:
     return types.SimpleNamespace(
         session_id=bench.session,
-        transcript_path=bench.transcript,
+        transcript=bench.transcript,
         slot_directory=bench.slot,
         claimed=word() if signal is None else signal,
         goal_ask=goal_ask,

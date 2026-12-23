@@ -2,10 +2,10 @@ from datetime import UTC, datetime
 from typing import Any
 
 from harness.hooks import gate_cadence_check as gate
-from harness.shared import exit_codes, git_args
+from harness.shared import exit_codes, git_args, plain_words
 from harness.testing import generated
 from tests.hooks.cadence_bench import Bench
-from tests.words import SPACE, folder, word
+from tests.words import folder, word
 
 
 def moment() -> datetime:
@@ -24,7 +24,7 @@ class Siblings:
         self.peer = folder(word(), self.repo)
         bench.worktrees[self.repo] = [self.main, self.peer]
         self.sha, self.origin = generated.hex_token(), moment()
-        bench.replies[gate.LOG] = (exit_codes.SUCCEEDED, self.sha + SPACE + self.origin.isoformat())
+        bench.replies[gate.LOG] = (exit_codes.SUCCEEDED, self.sha + plain_words.SPACE + self.origin.isoformat())
         bench.replies[git_args.MERGE_BASE] = (exit_codes.FAILED, word())
         self.record: dict[str, Any] = {
             gate.VERDICT: gate.PASSED,
@@ -213,7 +213,7 @@ def test_must_try_origin_s_head_then_its_main_branch() -> None:
 def test_control_an_origin_head_with_no_time_holds_nothing() -> None:
     bench = Bench()
     world = Siblings(bench)
-    bench.replies[gate.LOG] = (exit_codes.SUCCEEDED, world.sha + SPACE + word())
+    bench.replies[gate.LOG] = (exit_codes.SUCCEEDED, world.sha + plain_words.SPACE + word())
     assert world.found() is None
 
 
@@ -242,7 +242,7 @@ def test_must_read_a_leftover_on_a_status_line_opening_with_a_space_whole() -> N
     bench.leftovers.add(leftover)
     bench.replies[git_args.STATUS] = (
         exit_codes.SUCCEEDED,
-        SPACE + generated.uppercase_token(git_args.STATUS_PATH_START - len(SPACE)) + leftover,
+        plain_words.SPACE + generated.uppercase_token(git_args.STATUS_PATH_START - len(plain_words.SPACE)) + leftover,
     )
     bench.replies[git_args.MERGE_BASE] = (exit_codes.SUCCEEDED, word())
     assert gate.landed(folder(word()), generated.hex_token(), cadence=bench.cadence) is True

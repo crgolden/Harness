@@ -1,13 +1,12 @@
-import json
-import os
-from collections.abc import Callable, Sequence
 from typing import Any
 
 from harness.hooks import turn_origin
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import text_lines
 from harness.testing import generated
-from tests.fakes import FakeFiles
+from harness.transcripts import handle
+from tests.fakes import FakeFiles, fake_adapters
+from tests.transcript_records import compact_lines
+from tests.transcripts import transcript_fixtures
 
 type Record = dict[str, Any]
 
@@ -15,26 +14,13 @@ type Record = dict[str, Any]
 class Bench:
     def __init__(self) -> None:
         self.files = FakeFiles()
-        self.transcript = os.path.join(self.files.temp, generated.file_name(protocol.TRANSCRIPT_SUFFIX))
-        self.handed: list[tuple[str, tuple[bytes, ...]]] = []
+        self.transcript = transcript_fixtures.placed(self.files.temp)
 
     def turns(self) -> turn_origin.Turns:
-        return turn_origin.Turns(self.files, self.fold)
-
-    def fold(
-        self, path: str, kind: str, needles: Sequence[bytes], initial: Callable[[], Record], step: turn_origin.Step
-    ) -> Record:
-        self.handed.append((kind, tuple(needles)))
-        state = initial()
-        for raw in self.files.read_lines(path):
-            if any(needle.decode() in raw for needle in needles):
-                state = step(state, json.loads(raw))
-        return state
+        return turn_origin.process_turns(fake_adapters(self.files))
 
     def write(self, records: list[Record]) -> None:
-        self.files.write_text(
-            self.transcript, text_lines.LINE_END.join(json.dumps(record) for record in records) + text_lines.LINE_END
-        )
+        transcript_fixtures.write_bytes(self.files, self.transcript, compact_lines(*records))
 
     def origin(self, records: list[Record]) -> str | None:
         self.write(records)
@@ -69,16 +55,18 @@ def continuation() -> Record:
 
 
 def tool_result() -> Record:
-    part = {protocol.TYPE: protocol.TOOL_RESULT, protocol.TOOL_USE_ID: generated.lowercase_token()}
+    part = {
+        protocol.TYPE: protocol.TOOL_RESULT,
+        protocol.TOOL_USE_ID: generated.lowercase_token(),
+        protocol.CONTENT: generated.text(),
+    }
     return {protocol.TYPE: protocol.USER, protocol.MESSAGE: {protocol.CONTENT: [part]}}
 
 
-def queued(kind: str, prompt: str) -> Record:
-    attachment = {
-        protocol.TYPE: protocol.QUEUED_COMMAND,
-        protocol.PROMPT: prompt,
-        protocol.ORIGIN: {protocol.ORIGIN_KIND: kind},
-    }
+def queued(kind: str, prompt: str | None) -> Record:
+    attachment: Record = {protocol.TYPE: protocol.QUEUED_COMMAND, protocol.ORIGIN: {protocol.ORIGIN_KIND: kind}}
+    if prompt is not None:
+        attachment[protocol.PROMPT] = prompt
     return {protocol.TYPE: protocol.ATTACHMENT, protocol.ATTACHMENT: attachment}
 
 
@@ -137,46 +125,9 @@ def test_control_a_missing_transcript_has_no_turn_state() -> None:
     assert turn_origin.turn_state(bench.transcript, turns=bench.turns()) is None
 
 
-def test_control_no_transcript_path_has_no_turn_origin() -> None:
-    assert turn_origin.current_turn_origin(None, turns=Bench().turns()) is None
+def test_control_no_transcript_has_no_turn_origin() -> None:
+    assert turn_origin.current_turn_origin(handle.EMPTY, turns=Bench().turns()) is None
 
 
-def test_must_hand_the_fold_its_kind_and_needles() -> None:
-    bench = Bench()
-    bench.origin([typed()])
-    assert bench.handed == [(turn_origin.TURN_KIND, turn_origin.NEEDLES)]
-
-
-def test_must_read_an_origin_carried_on_the_attachment() -> None:
-    assert turn_origin.origin_kind(queued(protocol.PEER, generated.text())) == protocol.PEER
-
-
-def test_control_a_blank_origin_kind_is_no_origin() -> None:
-    assert turn_origin.origin_kind(opening(generated.blank())) is None
-
-
-def test_control_a_queued_message_holding_no_prompt_is_the_operators() -> None:
-    record = {
-        protocol.TYPE: protocol.ATTACHMENT,
-        protocol.ATTACHMENT: {
-            protocol.TYPE: protocol.QUEUED_COMMAND,
-            protocol.ORIGIN: {protocol.ORIGIN_KIND: protocol.HUMAN},
-        },
-    }
-    assert turn_origin.queued_operator_message(record) is True
-
-
-def test_must_read_a_record_with_no_origin_as_typed() -> None:
-    assert turn_origin.record_origin(continuation()) == protocol.HUMAN
-
-
-def test_control_an_attachment_of_another_kind_holds_no_operator_message() -> None:
-    assert not turn_origin.queued_operator_message(queued(protocol.PEER, generated.text()))
-
-
-def test_control_a_typed_record_is_no_queued_operator_message() -> None:
-    assert not turn_origin.queued_operator_message(typed())
-
-
-def test_control_a_record_that_is_no_mapping_opens_no_turn() -> None:
-    assert not turn_origin.starts_turn(generated.text())
+def test_control_a_queued_message_holding_no_prompt_releases_a_peer_turn() -> None:
+    assert Bench().holds([peer(), tool_result(), queued(protocol.HUMAN, None), tool_result()]) is False

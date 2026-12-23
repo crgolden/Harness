@@ -1,12 +1,11 @@
 import os
 
-from harness.shared import exit_codes, text_lines, workspace_names
+from harness.shared import exit_codes, plain_words, text_lines, workspace_names
 from harness.skills.memory_audit import validate_memory as memory
 from harness.testing import generated
 from tests import picks
 from tests.fakes import FakeFiles
 
-SPACE = " "
 COLON = ":"
 INDENT = "  "
 QUOTE = picks.first(memory.QUOTES)
@@ -18,7 +17,7 @@ def present(*parts: str | None) -> str:
 
 
 def key(name: str, value: str, indent: str | None = None) -> str:
-    return present(indent, name + memory.KEY_END + SPACE + value + text_lines.LINE_END)
+    return present(indent, name + memory.KEY_END + plain_words.SPACE + value + text_lines.LINE_END)
 
 
 def topic(
@@ -204,11 +203,14 @@ def test_must_fail_a_store_with_no_index() -> None:
 
 
 def description(value: str) -> str:
-    return memory.DESCRIPTION_KEY + memory.KEY_END + SPACE + value
+    return memory.DESCRIPTION_KEY + memory.KEY_END + plain_words.SPACE + value
 
 
 def test_must_read_a_plain_value_followed_by_a_key_as_one_line() -> None:
-    lines = [description(generated.text()), memory.TYPE_KEY + memory.KEY_END + SPACE + picks.first(memory.TYPES)]
+    lines = [
+        description(generated.text()),
+        memory.TYPE_KEY + memory.KEY_END + plain_words.SPACE + picks.first(memory.TYPES),
+    ]
     assert memory.description_is_one_line(lines) is True
 
 
@@ -238,4 +240,7 @@ def test_must_read_a_wrapped_plain_value_as_multi_line() -> None:
 
 
 def test_must_read_frontmatter_with_no_description_as_failing() -> None:
-    assert memory.description_is_one_line([memory.NAME_KEY + memory.KEY_END + SPACE + generated.text()]) is False
+    assert (
+        memory.description_is_one_line([memory.NAME_KEY + memory.KEY_END + plain_words.SPACE + generated.text()])
+        is False
+    )

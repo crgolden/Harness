@@ -2,8 +2,9 @@ import os
 
 from harness.hooks import parking_lot_commits
 from harness.hooks import stop_check as gate
-from harness.shared import claude_code_protocol, git_args, text_lines
+from harness.shared import claude_code_protocol, git_args, plain_words, text_lines
 from harness.testing import generated
+from harness.transcripts import handle
 from tests.fakes import fake_adapters
 from tests.words import word
 
@@ -13,7 +14,7 @@ def path() -> str:
 
 
 def test_must_advise_the_status_options_the_parking_lot_check_lists_paths_by() -> None:
-    options = parking_lot_commits.ARGUMENT_JOIN.join((git_args.NO_RENAMES, parking_lot_commits.UNTRACKED_ALL))
+    options = plain_words.SPACE.join((git_args.NO_RENAMES, parking_lot_commits.UNTRACKED_ALL))
     assert options in gate.refused(gate.UNPARKED_COMMIT_REASON, problems=generated.text())
 
 
@@ -98,28 +99,27 @@ def test_must_take_a_parked_messages_first_line_under_its_cards_repo() -> None:
         parking_lot_commits.CARD_REPO: repo,
         claude_code_protocol.MESSAGE: message(subject, generated.blank(), generated.text()),
     }
-    assert gate.parked_subjects(word(), [(word(), entry)], commits=fake_adapters()) == {repo: [subject]}
+    assert gate.parked_subjects(handle.named(word()), [(word(), entry)], commits=fake_adapters()) == {repo: [subject]}
 
 
 def test_must_take_the_repo_from_a_worktree_key() -> None:
     repo, subject = generated.repo_name(), generated.text()
     key = repo + parking_lot_commits.KEY_SEPARATOR + word()
-    assert gate.parked_subjects(word(), [(key, {claude_code_protocol.MESSAGE: subject})], commits=fake_adapters()) == {
-        repo: [subject]
-    }
+    parked = [(key, {claude_code_protocol.MESSAGE: subject})]
+    assert gate.parked_subjects(handle.named(word()), parked, commits=fake_adapters()) == {repo: [subject]}
 
 
 def test_must_skip_blank_lines_before_the_subject() -> None:
     repo, subject = generated.repo_name(), generated.text()
     entry = {claude_code_protocol.MESSAGE: message(generated.blank(), subject)}
-    assert gate.parked_subjects(word(), [(repo, entry)], commits=fake_adapters()) == {repo: [subject]}
+    assert gate.parked_subjects(handle.named(word()), [(repo, entry)], commits=fake_adapters()) == {repo: [subject]}
 
 
 def test_must_list_each_parked_subject_of_one_repo() -> None:
     repo, first, second = generated.repo_name(), generated.text(), generated.text()
     held = [(repo, {claude_code_protocol.MESSAGE: first}), (repo, {claude_code_protocol.MESSAGE: second})]
-    assert gate.parked_subjects(word(), held, commits=fake_adapters()) == {repo: [first, second]}
+    assert gate.parked_subjects(handle.named(word()), held, commits=fake_adapters()) == {repo: [first, second]}
 
 
 def test_control_an_entry_with_no_message_gives_no_subject() -> None:
-    assert gate.parked_subjects(word(), [(generated.repo_name(), {})], commits=fake_adapters()) == {}
+    assert gate.parked_subjects(handle.named(word()), [(generated.repo_name(), {})], commits=fake_adapters()) == {}

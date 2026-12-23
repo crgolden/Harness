@@ -1,6 +1,6 @@
 import os
 
-from harness.shared import exit_codes, text_lines, workspace_names
+from harness.shared import exit_codes, plain_words, text_lines, workspace_names
 from harness.skills.backlog_audit import check_migrated
 from harness.testing import generated
 from tests import picks
@@ -8,7 +8,6 @@ from tests.fakes import FakeFiles
 from tests.words import drive
 
 MAP_FILE = generated.extension()
-SPACE = " "
 
 
 def drive_folder() -> str:
@@ -20,7 +19,7 @@ def row(phrase: str, target: str) -> str:
 
 
 def repeated(phrase: str, times: int) -> str:
-    return (SPACE + phrase) * times + text_lines.LINE_END
+    return (plain_words.SPACE + phrase) * times + text_lines.LINE_END
 
 
 class CountingFiles(FakeFiles):
@@ -138,7 +137,7 @@ def test_must_report_a_line_with_no_tab_as_a_bad_line() -> None:
 def test_must_print_nothing_for_a_blank_line_or_a_comment() -> None:
     docs, phrase, hits = Docs(), generated.text(), verified_hits()
     name = docs.target(repeated(phrase, hits))
-    comment = check_migrated.COMMENT + SPACE + generated.text()
+    comment = check_migrated.COMMENT + plain_words.SPACE + generated.text()
     rows = (row(phrase, name),)
     found = docs.run(comment, generated.blank(), *rows)
     verified = check_migrated.VERIFIED.format(hits=hits, target=name, phrase=phrase)

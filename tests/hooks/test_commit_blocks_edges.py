@@ -13,7 +13,6 @@ from tests.fakes import FakeFiles, FakeGit, exactly
 from tests.words import drive, status_code
 
 LF = b"\n"
-SPACE = " "
 
 
 def porcelain(*paths: str) -> str:
@@ -69,8 +68,8 @@ class Git(FakeGit):
 
 def batch_line(name: str, held: bytes | None) -> bytes:
     if held is None:
-        return SPACE.join((name, token())).encode() + LF
-    return SPACE.join((token(), commit_blocks.BLOB.decode(), str(len(held)))).encode() + LF + held + LF
+        return plain_words.SPACE.join((name, token())).encode() + LF
+    return plain_words.SPACE.join((token(), commit_blocks.BLOB.decode(), str(len(held)))).encode() + LF + held + LF
 
 
 def batch_output(objects: Mapping[str, bytes | None]) -> bytes:
@@ -78,7 +77,7 @@ def batch_output(objects: Mapping[str, bytes | None]) -> bytes:
 
 
 def raw_record(blob: str, path: str) -> str:
-    fields = commit_blocks.RAW_LINE + SPACE.join([token(), token(), token(), blob, token()])
+    fields = commit_blocks.RAW_LINE + plain_words.SPACE.join([token(), token(), token(), blob, token()])
     return fields + commit_blocks.PATH_SEPARATOR + path + commit_blocks.PATH_SEPARATOR
 
 
@@ -170,7 +169,7 @@ def test_must_record_and_place_nothing_when_the_repo_check_fails(recorded: list[
 
 def test_must_read_a_renamed_and_a_quoted_porcelain_path() -> None:
     old, new, odd = token(), token(), token()
-    spaced = odd + SPACE + odd
+    spaced = odd + plain_words.SPACE + odd
     renamed = status_code() + old + commit_blocks.RENAME_ARROW + new
     quoted = status_code() + commit_blocks.PATH_QUOTE + spaced + commit_blocks.PATH_QUOTE
     output = text_lines.LINE_END.join((renamed, quoted)) + text_lines.LINE_END
@@ -639,13 +638,13 @@ def test_control_an_empty_path_names_no_file() -> None:
 
 def test_must_take_the_subject_after_an_ungated_line() -> None:
     subject = token()
-    ungated = commit_blocks.UNGATED_MARK + SPACE + token()
+    ungated = commit_blocks.UNGATED_MARK + plain_words.SPACE + token()
     text = text_lines.LINE_END.join((plain_words.FENCE, ungated, subject, plain_words.FENCE)) + text_lines.LINE_END
     assert commit_blocks.block_subjects(text) == [subject]
 
 
 def test_control_a_block_holding_only_an_ungated_line_has_no_subject() -> None:
-    ungated = commit_blocks.UNGATED_MARK + SPACE + token()
+    ungated = commit_blocks.UNGATED_MARK + plain_words.SPACE + token()
     text = text_lines.LINE_END.join((plain_words.FENCE, ungated, plain_words.FENCE)) + text_lines.LINE_END
     assert commit_blocks.block_subjects(text) == []
 

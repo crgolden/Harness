@@ -6,6 +6,7 @@ from harness.hooks import artifact_check as gate
 from harness.hooks import declaration_fields, master_session, parking_lot_fields
 from harness.shared import claude_code_protocol, messages
 from harness.testing import generated
+from harness.transcripts import handle
 from tests.fakes import narrowed
 from tests.hooks.artifact_bench import (
     Bench,
@@ -91,13 +92,6 @@ def test_control_no_transcript_holds_no_landed_writes() -> None:
     assert gate.landed_write_fingerprints(bench.transcript, bench.page()) == {}
 
 
-def test_must_fold_landed_writes_by_their_kind_and_needles() -> None:
-    bench = Bench()
-    bench.write(data_call(write(bench.own(), gate.LOG, log_id(), log_data())))
-    gate.landed_write_fingerprints(bench.transcript, bench.page())
-    assert bench.folded == [(gate.LANDED_KIND, gate.WRITE_RESULT_NEEDLES)]
-
-
 def test_must_refuse_resending_a_write_refused_in_dont_ask_mode() -> None:
     bench = Bench()
     tool_input = write(bench.own(), gate.LOG, log_id(), log_data())
@@ -157,9 +151,9 @@ def test_must_key_each_document_of_a_batch() -> None:
     ]
 
 
-def test_control_no_transcript_path_owes_no_resend_refusal() -> None:
+def test_control_no_transcript_owes_no_resend_refusal() -> None:
     tool_input = write(page_url(), gate.LOG, log_id(), log_data())
-    assert gate.refused_resend_problem(tool_input, None, Bench().page()) is None
+    assert gate.refused_resend_problem(tool_input, handle.EMPTY, Bench().page()) is None
 
 
 def test_must_hold_the_masters_write_in_a_turn_the_operator_typed_nothing_in() -> None:
@@ -362,19 +356,15 @@ def test_must_leave_out_a_question_written_from_a_file() -> None:
 def test_must_leave_out_an_answer_the_session_wrote_itself() -> None:
     bench, url, doc = Bench(), page_url(), question_id()
     row = answered()
-    written = write(url, parking_lot_fields.QUESTIONS, doc, {parking_lot_fields.ANSWERED_AT: row[parking_lot_fields.ANSWERED_AT]})
+    written = write(
+        url, parking_lot_fields.QUESTIONS, doc, {parking_lot_fields.ANSWERED_AT: row[parking_lot_fields.ANSWERED_AT]}
+    )
     bench.write(bench.published(url) + data_call(written) + data_call(read(url), store_rows((doc, row))))
     assert gate.answered_rows(bench.transcript, bench.page()) == []
 
 
-def test_must_fold_answered_rows_by_their_kind_and_needles() -> None:
-    bench = Bench()
-    gate.answered_rows(bench.transcript, bench.page())
-    assert bench.folded == [(gate.ANSWERED_ROWS_KIND, gate.ANSWERED_NEEDLES)]
-
-
 def test_control_no_transcript_reads_no_answered_rows() -> None:
-    assert gate.answered_rows(None, Bench().page()) == []
+    assert gate.answered_rows(handle.EMPTY, Bench().page()) == []
 
 
 @pytest.mark.parametrize("read_action", gate.READ_ACTIONS)
@@ -470,17 +460,8 @@ def test_control_a_withdrawal_with_no_reason_is_no_row() -> None:
     assert gate.withdrawn_rows(bench.transcript, bench.page()) == []
 
 
-def test_must_fold_withdrawals_through_their_own_reader() -> None:
-    bench = Bench()
-    gate.withdrawn_rows(bench.transcript, bench.page())
-    assert (bench.folded, bench.fold_steps) == (
-        [(gate.WITHDRAWN_ROWS_KIND, gate.ARTIFACT_NEEDLES)],
-        [(gate.WITHDRAWN_ROWS_KIND, gate.fresh_withdrawn_state, gate.withdrawn_step)],
-    )
-
-
 def test_control_no_transcript_reads_no_withdrawals() -> None:
-    assert gate.withdrawn_rows(None, Bench().page()) == []
+    assert gate.withdrawn_rows(handle.EMPTY, Bench().page()) == []
 
 
 class MadeWork(NamedTuple):
@@ -523,7 +504,7 @@ def test_control_a_declaration_with_no_repos_names_no_made_work() -> None:
 
 def test_control_no_transcript_names_no_made_work() -> None:
     bench = made_work_bench().bench
-    assert gate.made_work_items(None, bench.page()) == []
+    assert gate.made_work_items(handle.EMPTY, bench.page()) == []
 
 
 def test_must_name_no_made_work_and_record_why_when_the_declaration_cannot_be_read() -> None:

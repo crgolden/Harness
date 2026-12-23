@@ -7,16 +7,16 @@ from typing import Any
 
 from harness.hooks import (
     card_owed,
+    command_history,
     gate_turn,
     master_session,
     parking_lot_commits,
     parking_lot_fields,
     stop_bugged,
-    tool_work,
-    transcript_scan,
 )
 from harness.ports import ErrorRecorder
 from harness.shared import (
+    allowed_paths,
     claude_code_protocol,
     claude_temp,
     gate_status,
@@ -28,9 +28,11 @@ from harness.shared import (
     pwsh_args,
     session_home,
     text_lines,
+    tool_work,
     workspace_names,
 )
 from harness.shared.adapter_set import Adapters, built
+from harness.transcripts import handle
 
 DISCHARGING_TOOLS = (
     claude_code_protocol.READ,
@@ -49,7 +51,6 @@ DISCHARGING_COMMANDS = (
     "gate.ps1",
     stop_bugged.REVIEW_SCRIPT,
 )
-SHELL_TOOLS = (claude_code_protocol.POWERSHELL, claude_code_protocol.BASH)
 PUBLISH_ACTION = "publish"
 FILE_TOOLS = (claude_code_protocol.WRITE, claude_code_protocol.EDIT)
 DENY = "deny"
@@ -77,10 +78,6 @@ SESSION_REFS = "refs/sessions/"
 SPACED_GROUP = r"\s+(?:"
 
 
-def spaced(phrase: str) -> str:
-    return plain_words.WHITESPACE_RUN.join(re.escape(part) for part in phrase.split())
-
-
 GIT_LEAD = (
     r"^\s*"
     + re.escape(git_args.GIT)
@@ -88,11 +85,13 @@ GIT_LEAD = (
     + re.escape(tool_work.GIT_DIRECTORY_OPTION)
     + r"\s+(?:\"[^\"]*\"|\S+)\s+)?"
 )
-RE_CATCH_UP = re.compile(GIT_LEAD + r"(?:" + "|".join(spaced(verb) for verb in CATCH_UP_VERBS) + r")\b")
+RE_CATCH_UP = re.compile(
+    GIT_LEAD + r"(?:" + "|".join(plain_words.spaced_phrase(verb) for verb in CATCH_UP_VERBS) + r")\b"
+)
 RE_REVERT = re.compile(
     GIT_LEAD
     + r"(?:"
-    + spaced(RESTORE)
+    + plain_words.spaced_phrase(RESTORE)
     + r"\b|"
     + re.escape(CHECKOUT)
     + SPACED_GROUP
@@ -104,18 +103,18 @@ RE_REVERT = re.compile(
 RE_SET_ASIDE = re.compile(
     GIT_LEAD
     + r"(?:"
-    + "|".join(spaced(command) + r"\s*$" for command in SET_ASIDE_WHOLE)
+    + "|".join(plain_words.spaced_phrase(command) + r"\s*$" for command in SET_ASIDE_WHOLE)
     + r"|"
-    + spaced(UPDATE_REF)
+    + plain_words.spaced_phrase(UPDATE_REF)
     + SPACED_GROUP
     + re.escape(DELETE_OPTION)
     + r"\s+)?"
     + re.escape(SESSION_REFS)
     + r"|"
-    + spaced(APPLY_THREE_WAY)
+    + plain_words.spaced_phrase(APPLY_THREE_WAY)
     + r"\s+\S"
     + r"|"
-    + spaced(STASH_APPLY)
+    + plain_words.spaced_phrase(STASH_APPLY)
     + r"(?:\s+"
     + re.escape(INDEX_OPTION)
     + r")?\s+"
@@ -132,7 +131,7 @@ class Owing:
     own_page: Callable[[str], str | None]
     scratch_root: str
     record: ErrorRecorder
-    launch_refused: Callable[[str, str], messages.Text | None]
+    launch_refused: Callable[[str, handle.Session], messages.Text | None]
 
 
 def process_owing(adapters: Adapters) -> Owing:
@@ -154,7 +153,7 @@ def scratch_write(tool_name: object, tool_input: dict[str, Any], scratch_root: s
         return False
     root = os.path.normcase(os.path.normpath(scratch_root))
     target = os.path.normcase(os.path.normpath(path))
-    return target.startswith(root + os.sep) and claude_code_protocol.SCRATCHPAD_FOLDER in target[len(root) :].split(
+    return allowed_paths.beneath(target, root) and claude_code_protocol.SCRATCHPAD_FOLDER in target[len(root) :].split(
         os.sep
     )
 
@@ -164,7 +163,7 @@ def discharges(tool_name: object, tool_input: dict[str, Any], scratch_root: str)
         return True
     command = json_fields.text(tool_input, claude_code_protocol.COMMAND)
     return (
-        tool_name in SHELL_TOOLS
+        tool_name in tool_work.SHELL_TOOLS
         and command is not None
         and (
             any(name in command for name in DISCHARGING_COMMANDS)
@@ -172,7 +171,7 @@ def discharges(tool_name: object, tool_input: dict[str, Any], scratch_root: str)
             or tool_work.read_only_command(command)
             or bool(RE_REVERT.match(command))
             or bool(RE_SET_ASIDE.match(command))
-            or transcript_scan.ruff_run_kind(command) is not None
+            or command_history.ruff_run_kind(command) is not None
         )
     )
 
@@ -192,7 +191,7 @@ def elsewhere(tool_name: object, tool_input: dict[str, Any], checkouts: list[str
     if tool_name in FILE_TOOLS:
         path = json_fields.text(tool_input, claude_code_protocol.FILE_PATH)
         paths = [path] if path else []
-    elif tool_name in SHELL_TOOLS:
+    elif tool_name in tool_work.SHELL_TOOLS:
         command = json_fields.text(tool_input, claude_code_protocol.COMMAND)
         paths = RE_ABSOLUTE_PATH.findall(command) if command else []
     else:
@@ -205,7 +204,7 @@ def elsewhere(tool_name: object, tool_input: dict[str, Any], checkouts: list[str
 
 
 def launched_checkout(tool_name: object, tool_input: dict[str, Any]) -> str | None:
-    if tool_name not in SHELL_TOOLS:
+    if tool_name not in tool_work.SHELL_TOOLS:
         return None
     return card_owed.launch_checkout(json_fields.text(tool_input, claude_code_protocol.COMMAND))
 
@@ -250,12 +249,12 @@ def launch_command(checkout: str) -> str:
     return pwsh_args.FILE_COMMAND.format(os.path.join(checkout, workspace_names.GATE_PS1))
 
 
-def launch_refusal_for_card(checkout: str, transcript_path: str, *, adapters: Adapters) -> messages.Text | None:
+def launch_refusal_for_card(checkout: str, transcript: handle.Session, *, adapters: Adapters) -> messages.Text | None:
     from harness.hooks import gate_cadence_check
 
     refusal = gate_cadence_check.ruff_refusal(
         launch_command(checkout),
-        transcript_path,
+        transcript,
         session_home.workspace_root(adapters.environ),
         cadence=gate_cadence_check.process_cadence(adapters),
     )
@@ -266,12 +265,12 @@ def launch_refusal_for_card(checkout: str, transcript_path: str, *, adapters: Ad
 
 
 def starting_card_refusal(
-    tool_name: object, arguments: dict[str, Any], transcript_path: object, owing: Owing
+    tool_name: object, arguments: dict[str, Any], transcript: handle.Session, owing: Owing
 ) -> tuple[str, messages.Text] | None:
-    if not isinstance(transcript_path, str) or not transcript_path:
+    if not transcript:
         return None
     for checkout in starting_checkouts(tool_name, arguments):
-        reason = owing.launch_refused(checkout, transcript_path)
+        reason = owing.launch_refused(checkout, transcript)
         if reason is not None:
             return DENY, messages.text(STARTING_CARD_REFUSED, checkout=checkout, reason=reason)
     return None
@@ -286,7 +285,7 @@ def evaluate(
     tool_name: object,
     tool_input: object,
     session_id: object,
-    transcript_path: object = None,
+    transcript: handle.Session,
     *,
     turns: gate_turn.Turns | None = None,
     owing: Owing | Adapters,
@@ -299,7 +298,7 @@ def evaluate(
         if owing.master:
             return None
         unshown = unshown_change(tool_name, arguments, session_id, owing)
-        premature = starting_card_refusal(tool_name, arguments, transcript_path, owing)
+        premature = starting_card_refusal(tool_name, arguments, transcript, owing)
     except Exception as hook_error:
         hook_errors.record_through(owing, hook_error)
         return None
@@ -312,7 +311,7 @@ def evaluate(
     found = owed_cards(tool_name, arguments, session_id, owing)
     if found is None:
         return None
-    return owed_refusal(tool_name, arguments, session_id, transcript_path, found, turns=turns)
+    return owed_refusal(tool_name, arguments, session_id, transcript, found, turns=turns)
 
 
 def writes_into_a_card(tool_input: object, session_id: object, *, owing: Owing | Adapters) -> bool:
@@ -349,12 +348,12 @@ def owed_refusal(
     tool_name: object,
     arguments: dict[str, Any],
     session_id: str,
-    transcript_path: object,
+    transcript: handle.Session,
     found: list[messages.Text],
     *,
     turns: gate_turn.Turns | None,
 ) -> tuple[str, messages.Text] | None:
-    handover = gate_turn.handover_owed(session_id, transcript_path, turns) if turns is not None else []
+    handover = gate_turn.handover_owed(session_id, transcript, turns) if turns is not None else []
     if handover:
         return refusal([*found, *handover])
     if not found:

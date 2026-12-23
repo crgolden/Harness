@@ -3,11 +3,13 @@ import os
 import pytest
 
 from harness.hooks import declared_verdicts
-from harness.shared import claude_code_protocol, cli_paths, env_names, exit_codes
+from harness.shared import claude_code_protocol, cli_paths, exit_codes
 from harness.skills.session_audit import session_audit as audit
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks
 from tests.skills.session_audit.bench import Bench, folder, last_prompt, typed, uid, words
+from tests.transcripts import transcript_fixtures
 
 
 def test_must_refuse_a_run_naming_no_session() -> None:
@@ -20,7 +22,7 @@ def test_must_refuse_a_run_naming_no_session() -> None:
 def test_must_take_the_session_from_the_environment() -> None:
     bench = Bench()
     bench.environ[claude_code_protocol.SESSION_ENV] = bench.session
-    session, _, cache = audit.resolve(bench.options(audit.PENDING_COMMAND), bench.audit)
+    session, cache = audit.resolve(bench.options(audit.PENDING_COMMAND), bench.audit)
     assert (session, cache.dir) == (bench.session, os.path.join(bench.cache_root, bench.session))
 
 
@@ -76,58 +78,30 @@ def test_control_a_context_with_both_window_flags_ends_through_the_parser() -> N
 def test_must_find_the_sessions_transcript_in_its_project_folder() -> None:
     bench = Bench()
     transcript = bench.write(bench.transcript(), typed(uid(), words()))
-    _, found, _ = audit.resolve(bench.options(audit.SYNC_COMMAND, audit.SESSION, bench.session), bench.audit)
-    assert found == transcript
+    assert resolved_root(bench) == transcript
+
+
+def resolved_root(bench: Bench) -> handle.Session:
+    _, cache = audit.resolve(bench.options(audit.SYNC_COMMAND, audit.SESSION, bench.session), bench.audit)
+    return cache.root
 
 
 def test_must_read_the_claude_folder_its_variable_names() -> None:
     bench = Bench()
     config = folder()
     bench.environ[claude_code_protocol.CONFIG_DIR_ENV] = config
-    transcript = os.path.join(
-        config,
-        claude_code_protocol.PROJECTS_FOLDER,
-        generated.lowercase_token(),
-        bench.session + claude_code_protocol.TRANSCRIPT_SUFFIX,
-    )
+    project = os.path.join(config, claude_code_protocol.PROJECTS_FOLDER, generated.lowercase_token())
+    transcript = transcript_fixtures.placed(project, bench.session)
     bench.write(transcript, typed(uid(), words()))
-    assert audit.find_transcript(bench.audit, bench.session) == transcript
+    assert resolved_root(bench) == transcript
 
 
 def test_control_a_sync_with_no_transcript_reads_it_missing() -> None:
     bench = Bench()
     outcome = bench.session_options(audit.SYNC_COMMAND)
     cataloged: list[str] = []
-    missing = audit.SYNC_MISSING.format(path=None, count=len(cataloged))
+    missing = audit.SYNC_MISSING.format(session=bench.session, count=len(cataloged))
     assert (outcome.code, picks.last(outcome.lines)) == (cli_paths.USAGE_EXIT, missing)
-
-
-def test_must_spell_the_profile_token_as_this_accounts_home() -> None:
-    bench = Bench()
-    name = generated.lowercase_token()
-    assert bench.audit.resolve(os.path.join(audit.PROFILE_TOKEN, name)) == os.path.join(bench.home, name)
-
-
-def test_must_spell_the_profile_token_as_the_profile_variable_when_set() -> None:
-    bench = Bench()
-    profile, name = folder(), generated.lowercase_token()
-    bench.environ[env_names.USERPROFILE] = profile
-    assert bench.audit.resolve(os.path.join(audit.PROFILE_TOKEN, name)) == os.path.join(profile, name)
-
-
-def test_must_resolve_a_path_under_a_profile_deeper_than_its_users_folder_to_itself() -> None:
-    bench = Bench()
-    profile = folder(audit.PROFILES_FOLDER, generated.lowercase_token())
-    bench.environ[env_names.USERPROFILE] = profile
-    path = os.path.join(profile, generated.file_name(claude_code_protocol.TRANSCRIPT_SUFFIX))
-    assert bench.audit.resolve(path) == path
-
-
-def test_must_spell_a_path_under_this_profile_from_the_whole_profile() -> None:
-    bench = Bench()
-    profile, name = folder(audit.PROFILES_FOLDER, generated.lowercase_token()), generated.lowercase_token()
-    bench.environ[env_names.USERPROFILE] = profile
-    assert bench.audit.portable(os.path.join(profile, name)) == os.path.join(audit.PROFILE_TOKEN, name)
 
 
 def test_must_take_the_workspace_and_each_repository_in_it_as_evidence_bases() -> None:
@@ -154,7 +128,7 @@ def test_must_fail_a_sweep_naming_the_transcript_that_does_not_reconcile() -> No
     matched = (bench.write(bench.transcript(), *messages, last_prompt(text)),)
     transcripts = (*matched, bench.write(bench.transcript(mismatched), typed(uid(), generated.blank())))
     outcome = bench.run(audit.SWEEP_COMMAND, audit.PROJECT_DIR_FLAG, bench.project)
-    named = audit.MISMATCH_HEAD.format(name=mismatched + claude_code_protocol.TRANSCRIPT_SUFFIX)
+    named = audit.MISMATCH_HEAD.format(name=mismatched)
     assert (outcome.code, named in outcome.lines, picks.last(outcome.lines)) == (
         exit_codes.FAILED,
         True,
@@ -162,10 +136,17 @@ def test_must_fail_a_sweep_naming_the_transcript_that_does_not_reconcile() -> No
     )
 
 
+def test_must_fail_a_sweep_of_a_folder_that_does_not_exist_naming_it() -> None:
+    bench, missing = Bench(), folder()
+    outcome = bench.run(audit.SWEEP_COMMAND, audit.PROJECT_DIR_FLAG, missing)
+    assert outcome == audit.Outcome(exit_codes.FAILED, [audit.MISSING_PROJECT_DIR.format(folder=missing)])
+
+
 def test_must_fail_a_sweep_of_a_folder_holding_no_transcript() -> None:
-    bench = Bench()
-    transcripts: tuple[str, ...] = ()
-    outcome = bench.run(audit.SWEEP_COMMAND, audit.PROJECT_DIR_FLAG, folder())
+    bench, empty = Bench(), folder()
+    bench.files.make_dirs(empty)
+    transcripts: tuple[handle.Session, ...] = ()
+    outcome = bench.run(audit.SWEEP_COMMAND, audit.PROJECT_DIR_FLAG, empty)
     swept = audit.SWEEP_LINE.format(matched=len(transcripts), count=len(transcripts), messages=len(transcripts))
     assert outcome == audit.Outcome(exit_codes.FAILED, [swept])
 

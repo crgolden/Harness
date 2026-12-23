@@ -13,10 +13,12 @@ from harness.shared import (
     env_names,
     json_fields,
     messages,
+    safe_names,
     session_home,
     text_lines,
     utc_marks,
 )
+from harness.transcripts import handle
 
 VERDICT_PARTS = 2
 DECISION_PART = 0
@@ -43,7 +45,6 @@ IMPORT = "import:"
 GATE = "gate:"
 REMINDER = "reminder"
 REASON_JOIN = "\n\n"
-SHORT_SESSION = 8
 
 QUARANTINE_SPAN = "quarantine"
 EJECT_SPAN = "eject"
@@ -123,6 +124,7 @@ class Dispatch:
 @dataclass(frozen=True)
 class Call:
     payload: Payload
+    transcript: handle.Session
     environ: Mapping[str, str]
     files: Any
     adapters: Any
@@ -207,7 +209,7 @@ def text_or_none(value: object) -> str | None:
 
 def peer_gate(module: Any, call: Call) -> Any:
     return module.decide(
-        call.payload.get(claude_code_protocol.TRANSCRIPT_PATH),
+        call.transcript,
         call.payload.get(claude_code_protocol.TOOL_NAME),
         tool_input=tool_input(call.payload),
         session_id=text_or_none(call.payload.get(claude_code_protocol.SESSION_ID)),
@@ -230,7 +232,7 @@ def shell_gate(module: Any, call: Call) -> tuple[Any, Any]:
 def cadence_gate(module: Any, call: Call) -> Any:
     return module.timed_decide(
         text_or_none(tool_input(call.payload).get(claude_code_protocol.COMMAND)),
-        call.payload.get(claude_code_protocol.TRANSCRIPT_PATH),
+        call.transcript,
         call.payload.get(claude_code_protocol.TOOL_USE_ID),
         tool_name=call.payload.get(claude_code_protocol.TOOL_NAME),
         tool_input=tool_input(call.payload),
@@ -242,9 +244,7 @@ def agents_doc_gate(module: Any, call: Call) -> Any:
     file_path = text_or_none(tool_input(call.payload).get(claude_code_protocol.FILE_PATH))
     if file_path is None:
         return NOT_IN_SCOPE
-    return module.evaluate(
-        file_path, call.payload.get(CWD), call.payload.get(claude_code_protocol.TRANSCRIPT_PATH), check=call.adapters
-    )
+    return module.evaluate(file_path, call.payload.get(CWD), call.transcript, check=call.adapters)
 
 
 def doc_state_gate(module: Any, call: Call) -> Any:
@@ -272,7 +272,7 @@ def doc_prose_reminder(module: Any, call: Call) -> Any:
 
 
 def page_read_reminder(module: Any, call: Call) -> Any:
-    return module.after_tool(call.payload, notices=call.adapters)
+    return module.after_tool(call.payload, call.transcript, notices=call.adapters)
 
 
 def write_record(module: Any, call: Call) -> Any:
@@ -280,7 +280,7 @@ def write_record(module: Any, call: Call) -> Any:
 
 
 def card_publish_record(module: Any, call: Call) -> Any:
-    module.record(call.payload, cards=call.adapters)
+    module.record(call.payload, call.transcript, cards=call.adapters)
 
 
 def card_owed_gate(module: Any, call: Call) -> Any:
@@ -288,7 +288,7 @@ def card_owed_gate(module: Any, call: Call) -> Any:
         call.payload.get(claude_code_protocol.TOOL_NAME),
         tool_input(call.payload),
         call.payload.get(claude_code_protocol.SESSION_ID),
-        call.payload.get(claude_code_protocol.TRANSCRIPT_PATH),
+        call.transcript,
         turns=module.gate_turn.process_turns(call.adapters),
         owing=call.adapters,
     )
@@ -296,11 +296,11 @@ def card_owed_gate(module: Any, call: Call) -> Any:
 
 
 def gate_turn_reminder(module: Any, call: Call) -> Any:
-    return module.after_tool(call.payload, turns=call.adapters)
+    return module.after_tool(call.payload, call.transcript, turns=call.adapters)
 
 
 def deferred_refusal_reminder(module: Any, call: Call) -> Any:
-    return module.after_tool(call.payload, deferred=call.adapters)
+    return module.after_tool(call.payload, call.transcript, deferred=call.adapters)
 
 
 def command_writes_before(module: Any, call: Call) -> Any:
@@ -323,7 +323,7 @@ def main_checkout_gate(module: Any, call: Call) -> Any:
 def goal_gate(module: Any, call: Call) -> Any:
     return module.evaluate(
         call.payload.get(claude_code_protocol.TOOL_NAME),
-        call.payload.get(claude_code_protocol.TRANSCRIPT_PATH),
+        call.transcript,
         call.payload.get(claude_code_protocol.SESSION_ID),
         tool_input=tool_input(call.payload),
         goals=call.adapters,
@@ -344,7 +344,7 @@ def artifact_gate(module: Any, call: Call) -> Any:
         call.payload.get(claude_code_protocol.TOOL_NAME),
         tool_input(call.payload),
         session_id=call.payload.get(claude_code_protocol.SESSION_ID),
-        transcript_path=call.payload.get(claude_code_protocol.TRANSCRIPT_PATH),
+        transcript=call.transcript,
         page=call.adapters,
     )
 
@@ -358,7 +358,7 @@ def protected_path_gate(module: Any, call: Call) -> Any:
         call.payload.get(claude_code_protocol.TOOL_NAME),
         tool_input(call.payload),
         call.environ,
-        transcript_path=text_or_none(call.payload.get(claude_code_protocol.TRANSCRIPT_PATH)),
+        transcript=call.transcript,
         files=call.files,
     )
 
@@ -367,7 +367,7 @@ def push_gate(module: Any, call: Call) -> Any:
     return module.evaluate(
         call.payload.get(claude_code_protocol.TOOL_NAME),
         tool_input(call.payload),
-        text_or_none(call.payload.get(claude_code_protocol.TRANSCRIPT_PATH)),
+        call.transcript,
         text_or_none(call.payload.get(claude_code_protocol.TOOL_USE_ID)),
         pushes=call.adapters,
     )
@@ -385,18 +385,18 @@ def session_name_gate(module: Any, call: Call) -> Any:
 
 def deferral_gate(module: Any, call: Call) -> Any:
     return module.evaluate(
-        text_or_none(call.payload.get(claude_code_protocol.TRANSCRIPT_PATH)),
+        call.transcript,
         text_or_none(call.payload.get(claude_code_protocol.SESSION_ID)),
         text_or_none(call.payload.get(claude_code_protocol.TOOL_USE_ID)),
         text_or_none(call.payload.get(claude_code_protocol.AGENT_ID)),
         adapters=call.adapters,
-        fold=call.adapters,
+        shown=call.adapters,
     )
 
 
 def answer_owed_gate(module: Any, call: Call) -> Any:
     return module.evaluate(
-        text_or_none(call.payload.get(claude_code_protocol.TRANSCRIPT_PATH)),
+        call.transcript,
         text_or_none(call.payload.get(claude_code_protocol.SESSION_ID)),
         text_or_none(call.payload.get(claude_code_protocol.TOOL_USE_ID)),
         owed=call.adapters,
@@ -407,7 +407,7 @@ def rejection_hold_gate(module: Any, call: Call) -> Any:
     return module.evaluate(
         call.payload.get(claude_code_protocol.TOOL_NAME),
         tool_input(call.payload),
-        text_or_none(call.payload.get(claude_code_protocol.TRANSCRIPT_PATH)),
+        call.transcript,
         held=call.adapters,
     )
 
@@ -528,11 +528,12 @@ def is_reminder(outcome: object) -> bool:
 def run(
     gates: Gates,
     payload: Payload,
+    transcript: handle.Session,
     valid: Callable[[object], bool],
     dispatch: Dispatch,
 ) -> list[Outcome]:
     selected = applicable(gates, payload.get(claude_code_protocol.TOOL_NAME))
-    call = Call(payload, dispatch.environ, dispatch.files, dispatch.adapters)
+    call = Call(payload, transcript, dispatch.environ, dispatch.files, dispatch.adapters)
     return GateRun(selected, call, valid, dispatch).outcomes()
 
 
@@ -678,8 +679,8 @@ def merge(verdicts: list[Verdict]) -> Verdict:
     return NOT_IN_SCOPE
 
 
-def pre_tool_use(payload: Payload, dispatch: Dispatch) -> Verdict:
-    results = run(PRE_GATES, payload, is_verdict, dispatch)
+def pre_tool_use(payload: Payload, transcript: handle.Session, dispatch: Dispatch) -> Verdict:
+    results = run(PRE_GATES, payload, transcript, is_verdict, dispatch)
     failures = [(name, failure) for name, _, failure in results if failure]
     verdicts = [outcome for _, outcome, failure in results if not failure]
     if failures and payload.get(claude_code_protocol.TOOL_NAME) not in claude_code_protocol.REPLY_TOOLS:
@@ -689,8 +690,8 @@ def pre_tool_use(payload: Payload, dispatch: Dispatch) -> Verdict:
     return merge(verdicts)
 
 
-def post_tool_use(payload: Payload, dispatch: Dispatch) -> dict[str, Any]:
-    results = run(POST_REMINDERS, payload, is_reminder, dispatch)
+def post_tool_use(payload: Payload, transcript: handle.Session, dispatch: Dispatch) -> dict[str, Any]:
+    results = run(POST_REMINDERS, payload, transcript, is_reminder, dispatch)
     reminders = [outcome for _, outcome, failure in results if not failure and outcome]
     failures = [(name, failure) for name, _, failure in results if failure]
     output: dict[str, Any] = {}
@@ -724,12 +725,12 @@ def decision_output(decision: str, reason: str | None) -> dict[str, Any]:
     return output
 
 
-def quarantine_halt(payload: Payload, dispatch: Dispatch) -> dict[str, Any] | None:
+def quarantine_halt(payload: Payload, transcript: handle.Session, dispatch: Dispatch) -> dict[str, Any] | None:
     def session_quarantine() -> Any:
         module = dispatch.importer(SESSION_QUARANTINE)
         return module.halt_envelope(
             payload.get(claude_code_protocol.SESSION_ID),
-            payload.get(claude_code_protocol.TRANSCRIPT_PATH),
+            transcript,
             module.process_quarantine(dispatch.adapters),
         )
 
@@ -771,11 +772,11 @@ def eject_on_gate_change(payload: Payload, dispatch: Dispatch) -> dict[str, Any]
     return None if reason is None else halt_output(payload, reason, dispatch.catalog())
 
 
-def sweep_cleared_goal(payload: Payload, dispatch: Dispatch) -> None:
+def sweep_cleared_goal(payload: Payload, transcript: handle.Session, dispatch: Dispatch) -> None:
     def goal_clear_sweep() -> None:
         dispatch.importer(GOAL_CLEAR).sweep(
             text_or_none(payload.get(claude_code_protocol.SESSION_ID)),
-            payload.get(claude_code_protocol.TRANSCRIPT_PATH),
+            transcript,
             dispatch.adapters,
         )
 
@@ -788,23 +789,24 @@ def sweep_stale_caches(dispatch: Dispatch) -> None:
 
 def respond(payload: Payload, dispatch: Dispatch) -> dict[str, Any] | None:
     clock = dispatch.clock
-    payload = artifact_db_calls.translated_payload(payload)
+    transcript, stripped = handle.split(payload)
+    payload = artifact_db_calls.translated_payload(stripped)
     if payload.get(claude_code_protocol.HOOK_EVENT_NAME) == claude_code_protocol.POST_TOOL_BATCH:
         with clock.span(CACHE_SWEEP_SPAN):
             sweep_stale_caches(dispatch)
         return None
     with clock.span(QUARANTINE_SPAN):
-        halted = quarantine_halt(payload, dispatch)
+        halted = quarantine_halt(payload, transcript, dispatch)
     if halted is None:
         with clock.span(EJECT_SPAN):
             halted = eject_on_gate_change(payload, dispatch)
     if halted is not None:
         return halted
     with clock.span(SWEEP_SPAN):
-        sweep_cleared_goal(payload, dispatch)
+        sweep_cleared_goal(payload, transcript, dispatch)
     event = payload.get(claude_code_protocol.HOOK_EVENT_NAME)
     if event == claude_code_protocol.PRE_TOOL_USE:
-        decision, reason = pre_tool_use(payload, dispatch)
+        decision, reason = pre_tool_use(payload, transcript, dispatch)
         if decision == DEFER:
             return None
         if decision == DENY:
@@ -812,7 +814,7 @@ def respond(payload: Payload, dispatch: Dispatch) -> dict[str, Any] | None:
         rendered = None if reason is None else messages.render(reason, dispatch.catalog())
         return {claude_code_protocol.HOOK_SPECIFIC_OUTPUT: decision_output(decision, rendered)}
     if event == claude_code_protocol.POST_TOOL_USE:
-        return post_tool_use(payload, dispatch) or None
+        return post_tool_use(payload, transcript, dispatch) or None
     unknown = messages.text(UNKNOWN_EVENT_MESSAGE, event=event)
     return {claude_code_protocol.SYSTEM_MESSAGE: messages.render(unknown, dispatch.catalog())}
 
@@ -886,6 +888,6 @@ def timing_fields(payload: Payload, output: dict[str, Any] | None) -> list[tuple
     return [
         (EVENT_FIELD, payload.get(claude_code_protocol.HOOK_EVENT_NAME)),
         (TOOL_FIELD, payload.get(claude_code_protocol.TOOL_NAME)),
-        (SESSION_FIELD, session[:SHORT_SESSION] if session else None),
+        (SESSION_FIELD, session[: safe_names.SHORT_ID_LENGTH] if session else None),
         (claude_code_protocol.DECISION, decision_of(output)),
     ]

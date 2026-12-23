@@ -1,13 +1,15 @@
-import json
+import dataclasses
 import os
-from collections.abc import Callable, Sequence
 from typing import Any
 
 from harness.hooks import coordination
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import env_names, safe_names, text_lines
 from harness.testing import generated
-from tests.fakes import FakeFiles
+from harness.transcripts import handle
+from tests.fakes import FakeFiles, fake_adapters
+from tests.transcript_records import compact_lines
+from tests.transcripts import transcript_fixtures
 
 type Record = dict[str, Any]
 
@@ -29,43 +31,17 @@ class Bench:
         self.session = generated.session_id()
         self.machine = generated.lowercase_token()
         self.state = os.path.join(self.files.temp, generated.lowercase_token())
-        self.handed: list[tuple[bytes, ...]] = []
-        self.kinds: list[str] = []
+        self.handled = coordination.process_board(fake_adapters(self.files))
 
     def board(self) -> coordination.Board:
-        return coordination.Board(files=self.files, fold=self.fold, machine=self.machine, url=self.url)
+        return dataclasses.replace(self.handled, machine=self.machine, url=self.url)
 
     def unconfigured(self) -> coordination.Board:
-        return coordination.Board(files=self.files, fold=self.fold, machine=self.machine, url=None)
+        return dataclasses.replace(self.handled, machine=self.machine, url=None)
 
-    def records(self, path: str, needles: Sequence[bytes]) -> list[Record]:
-        return [
-            json.loads(line)
-            for line in self.files.read_lines(path)
-            if any(needle.decode() in line for needle in needles)
-        ]
-
-    def fold(
-        self,
-        path: str,
-        kind: str,
-        needles: Sequence[bytes],
-        initial: Callable[[], Record],
-        step: coordination.Step,
-    ) -> Record:
-        self.handed.append(tuple(needles))
-        self.kinds.append(kind)
-        state = initial()
-        for record in self.records(path, needles):
-            state = step(state, record)
-        return state
-
-    def transcript(self, records: list[Record]) -> str:
-        path = os.path.join(self.files.temp, generated.file_name(protocol.TRANSCRIPT_SUFFIX))
-        self.files.write_text(
-            path, text_lines.LINE_END.join(json.dumps(record) for record in records) + text_lines.LINE_END
-        )
-        return path
+    def transcript(self, records: list[Record]) -> handle.Session:
+        transcript = transcript_fixtures.placed(self.files.temp)
+        return transcript_fixtures.write_bytes(self.files, transcript, compact_lines(*records))
 
     def registered(self, records: list[Record]) -> bool:
         return coordination.registered([self.transcript(records)], self.session, self.board())
@@ -262,65 +238,11 @@ def test_control_no_session_id_registers_nothing() -> None:
     assert coordination.registered([path], None, bench.board()) is False
 
 
-def test_must_hand_the_reader_the_candidate_needles() -> None:
-    bench = Bench()
-    bench.registered([typed()])
-    assert bench.handed == [coordination.NEEDLES]
-
-
-def test_must_fold_registration_under_a_kind_naming_the_board_collection_and_session() -> None:
-    bench = Bench()
-    bench.registered([typed()])
-    assert bench.kinds == [coordination.registered_kind(bench.url, bench.collection, bench.session)]
-
-
-def test_control_registrations_for_other_sessions_fold_under_other_kinds() -> None:
-    bench = Bench()
-    other = generated.session_id()
-    assert coordination.registered_kind(bench.url, bench.collection, bench.session) != coordination.registered_kind(
-        bench.url, bench.collection, other
-    )
-
-
-def test_must_fold_consent_under_its_own_kind() -> None:
-    bench = Bench()
-    bench.consented([typed()])
-    assert bench.kinds == [coordination.CONSENTED_KIND]
-
-
-def test_must_stop_folding_once_a_call_succeeded() -> None:
-    found = {coordination.PENDING: {}, coordination.UNPROMPTED: False, coordination.FOUND: True}
-    step = coordination.call_step(lambda name, call, unprompted: True)
-    assert step(found, typed()) is found
-
-
-def test_must_carry_a_pending_call_into_the_next_fold() -> None:
-    bench = Bench()
-    call, result = data_call(bench.row())
-    step = coordination.call_step(lambda name, made, unprompted: name == protocol.ARTIFACT_DATA)
-    carried = json.loads(json.dumps(step(coordination.unfound(), call)))
-    assert step(carried, result)[coordination.FOUND] is True
-
-
-class ReadableOnly:
-    def __init__(self, bench: Bench, readable: str) -> None:
-        self.bench, self.readable = bench, readable
-
-    def __call__(
-        self, path: str, kind: str, needles: Sequence[bytes], initial: Callable[[], Record], step: coordination.Step
-    ) -> Record:
-        if path != self.readable:
-            raise OSError(path)
-        return self.bench.fold(path, kind, needles, initial, step)
-
-
 def test_control_a_transcript_the_reader_cannot_read_holds_nothing() -> None:
     bench = Bench()
     readable = bench.transcript([typed(), *data_call(bench.row())])
-    fold = ReadableOnly(bench, readable)
-    board = coordination.Board(files=bench.files, fold=fold, machine=bench.machine, url=bench.url)
-    unreadable = os.path.join(bench.files.temp, generated.file_name(protocol.TRANSCRIPT_SUFFIX))
-    assert coordination.registered([unreadable, readable], bench.session, board) is True
+    unreadable = transcript_fixtures.placed(bench.files.temp)
+    assert coordination.registered([unreadable, readable], bench.session, bench.board()) is True
 
 
 def test_must_consent_on_a_data_write_after_stop_hook_feedback() -> None:
@@ -396,54 +318,54 @@ def test_control_a_recorded_rejection_gives_no_consent() -> None:
 
 
 def test_control_an_operator_interrupt_ends_the_unprompted_turn() -> None:
-    interrupt = operator_text(coordination.INTERRUPT_MARK + generated.text())
+    interrupt = operator_text(protocol.INTERRUPT_MARK + generated.text())
     assert Bench().consented([typed(), stop_hook_feedback(), interrupt, *data_call(page_write())]) is False
 
 
 def test_control_operator_shell_input_ends_the_unprompted_turn() -> None:
-    shell = user(coordination.SHELL_INPUT_OPEN + generated.text())
+    shell = user(protocol.SHELL_INPUT_OPEN + generated.text())
     assert Bench().consented([typed(), stop_hook_feedback(), shell, *data_call(page_write())]) is False
 
 
 def test_must_answer_from_the_latch_without_reading_the_transcript() -> None:
     bench = Bench()
     bench.files.write_text(coordination.latch_path(bench.state, bench.session), generated.text())
-    assert coordination.registered_latched(None, bench.session, bench.state, bench.board()) is True
+    assert coordination.registered_latched(handle.EMPTY, bench.session, bench.state, bench.board()) is True
 
 
-def test_must_write_the_latch_naming_the_transcript_once_registered() -> None:
+def test_must_write_the_latch_naming_the_session_once_registered() -> None:
     bench = Bench()
-    path = bench.transcript([typed(), *data_call(bench.row())])
-    coordination.registered_latched(path, bench.session, bench.state, bench.board())
-    assert bench.files.read_text(coordination.latch_path(bench.state, bench.session)) == path
+    transcript = bench.transcript([typed(), *data_call(bench.row())])
+    coordination.registered_latched(transcript, bench.session, bench.state, bench.board())
+    assert bench.files.read_text(coordination.latch_path(bench.state, bench.session)) == bench.session
 
 
 def test_control_an_unregistered_session_writes_no_latch() -> None:
     bench = Bench()
-    path = bench.transcript([typed()])
-    coordination.registered_latched(path, bench.session, bench.state, bench.board())
+    transcript = bench.transcript([typed()])
+    coordination.registered_latched(transcript, bench.session, bench.state, bench.board())
     assert not bench.files.is_file(coordination.latch_path(bench.state, bench.session))
 
 
 def test_must_answer_registered_when_the_latch_cannot_be_written() -> None:
     files = RefusingWrites()
     bench = Bench(files)
-    path = bench.transcript([typed(), *data_call(bench.row())])
+    transcript = bench.transcript([typed(), *data_call(bench.row())])
     files.refused = bench.state
-    assert coordination.registered_latched(path, bench.session, bench.state, bench.board()) is True
+    assert coordination.registered_latched(transcript, bench.session, bench.state, bench.board()) is True
 
 
 def test_control_no_session_id_is_never_latched() -> None:
     bench = Bench()
-    assert coordination.consented_latched(None, None, bench.state, bench.board()) is False
+    assert coordination.consented_latched(handle.EMPTY, None, bench.state, bench.board()) is False
 
 
 def test_must_latch_consent_under_its_own_suffix() -> None:
     bench = Bench()
-    path = bench.transcript([typed(), *data_call(page_write(), decision=accepted())])
-    coordination.consented_latched(path, bench.session, bench.state, bench.board())
+    transcript = bench.transcript([typed(), *data_call(page_write(), decision=accepted())])
+    coordination.consented_latched(transcript, bench.session, bench.state, bench.board())
     latch = coordination.latch_path(bench.state, bench.session, coordination.CONSENTED_SUFFIX)
-    assert bench.files.read_text(latch) == path
+    assert bench.files.read_text(latch) == bench.session
 
 
 def test_must_spell_an_unsafe_session_name_safely_in_its_latch() -> None:

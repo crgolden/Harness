@@ -6,13 +6,11 @@ from typing import Any, Final
 
 from harness.adapters import file_io
 from harness.ports import StoreError
+from harness.shared import sqlite_words
 
 NO_BUSY_WAIT: Final = 0
-WAL_MODE: Final = "PRAGMA journal_mode=WAL"
-BEGIN: Final = "BEGIN IMMEDIATE"
-COMMIT: Final = "COMMIT"
-ROLLBACK: Final = "ROLLBACK"
-GROUP_SUFFIXES: Final = ("", "-wal", "-shm")
+WAL_SUFFIX: Final = "-wal"
+SHARED_MEMORY_SUFFIX: Final = "-shm"
 CORRUPT_PREFIX: Final = "SQLITE_CORRUPT"
 NOT_A_DATABASE: Final = "SQLITE_NOTADB"
 ERROR_NAME: Final = "sqlite_errorname"
@@ -49,23 +47,27 @@ def write(store: str, statements: Sequence[tuple[str, Sequence[Any]]]) -> None:
     with raised_as_os_error():
         connection = sqlite3.connect(store, timeout=NO_BUSY_WAIT, isolation_level=None)
         try:
-            connection.execute(WAL_MODE)
-            connection.execute(BEGIN)
+            connection.execute(sqlite_words.WAL_MODE)
+            connection.execute(sqlite_words.BEGIN_WRITE)
             try:
                 for statement, values in statements:
                     connection.execute(statement, values)
             except BaseException:
-                connection.execute(ROLLBACK)
+                connection.execute(sqlite_words.ROLLBACK_WRITE)
                 raise
-            connection.execute(COMMIT)
+            connection.execute(sqlite_words.COMMIT_WRITE)
         finally:
             connection.close()
 
 
+def group_files(store: str) -> tuple[str, ...]:
+    return (store, store + WAL_SUFFIX, store + SHARED_MEMORY_SUFFIX)
+
+
 def remove(store: str) -> None:
-    for suffix in GROUP_SUFFIXES:
+    for member in group_files(store):
         with contextlib.suppress(FileNotFoundError):
-            os.remove(store + suffix)
+            os.remove(member)
 
 
 def try_locked(store: str) -> contextlib.AbstractContextManager[bool]:
@@ -74,9 +76,9 @@ def try_locked(store: str) -> contextlib.AbstractContextManager[bool]:
 
 def newest_change(store: str) -> float | None:
     stamps = []
-    for suffix in GROUP_SUFFIXES:
+    for member in group_files(store):
         with contextlib.suppress(FileNotFoundError):
-            stamps.append(os.path.getmtime(store + suffix))
+            stamps.append(os.path.getmtime(member))
     return max(stamps, default=None)
 
 

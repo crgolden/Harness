@@ -1,5 +1,7 @@
 import re
 from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 
@@ -7,7 +9,16 @@ from harness.hooks import declaration, declaration_fields, parking_lot_fields
 from harness.shared import plain_words, text_lines
 from harness.testing import generated
 from tests import picks
-from tests.hooks.declaration_bench import approval_of, parked_id, question_id, repo_file, words
+from tests.hooks.declaration_bench import (
+    approval_of,
+    extended,
+    parked_id,
+    question_id,
+    repo_file,
+    span,
+    withdrawal,
+    words,
+)
 
 
 def with_item(repo: str | None = None, peer: str | None = None) -> tuple[declaration.Doc, str]:
@@ -140,7 +151,7 @@ def test_must_refuse_an_ask_whose_text_names_the_gate(form: str) -> None:
 
 def test_control_a_rewording_naming_no_gate_keeps_the_new_text() -> None:
     doc, item_id = with_item()
-    text = generated.text()
+    text = extended(doc[declaration_fields.ITEMS][item_id][declaration_fields.TEXT])
     declaration.reword(doc, item_id, text, None)
     assert doc[declaration_fields.ITEMS][item_id][declaration_fields.TEXT] == text
 
@@ -154,17 +165,41 @@ def test_control_the_gate_word_run_into_another_word_is_added() -> None:
 
 def test_must_replace_the_approval_with_the_one_a_rewording_carries() -> None:
     doc, item_id = with_item()
-    approval = approval_of(generated.text())
-    declaration.reword(doc, item_id, generated.text(), approval)
+    approval, old = approval_of(generated.text()), doc[declaration_fields.ITEMS][item_id][declaration_fields.TEXT]
+    declaration.reword(doc, item_id, extended(old), approval)
     assert doc[declaration_fields.ITEMS][item_id][declaration_fields.APPROVAL] == approval
 
 
 def test_must_keep_a_reworded_item_s_approval_when_the_reword_carries_none() -> None:
-    doc, approval, text = declaration.empty(), approval_of(generated.text()), generated.text()
-    item_id = declaration.add(doc, generated.repo_name(), generated.text(), None, approval)
+    doc, approval, old = declaration.empty(), approval_of(generated.text()), generated.text()
+    item_id = declaration.add(doc, generated.repo_name(), old, None, approval)
+    text = extended(old)
     declaration.reword(doc, item_id, text, None)
     found = doc[declaration_fields.ITEMS][item_id]
     assert (found[declaration_fields.TEXT], found[declaration_fields.APPROVAL]) == (text, approval)
+
+
+def test_must_refuse_a_rewording_that_loses_a_word_of_the_old_item() -> None:
+    doc, item_id = with_item()
+    kept, *lost = declaration.words(doc[declaration_fields.ITEMS][item_id][declaration_fields.TEXT])
+    refused = declaration.REWORD_LOSES_WORDS.format(declaration.LIST_JOIN.join(sorted(lost)))
+    assert refusal_of(lambda: declaration.reword(doc, item_id, extended(kept), None)) == refused
+
+
+def test_must_refuse_a_rewording_that_keeps_a_repeated_word_only_once() -> None:
+    word = generated.lowercase_token()
+    doc = declaration.empty()
+    item_id = declaration.add(doc, generated.repo_name(), plain_words.SPACE.join((word, word)), None, baseline=True)
+    refused = declaration.REWORD_LOSES_WORDS.format(word)
+    assert refusal_of(lambda: declaration.reword(doc, item_id, extended(word), None)) == refused
+
+
+def test_control_a_rewording_that_keeps_every_word_in_a_new_order_is_kept() -> None:
+    doc, item_id = with_item()
+    old = declaration.words(doc[declaration_fields.ITEMS][item_id][declaration_fields.TEXT])
+    text = extended(plain_words.SPACE.join(reversed(old)))
+    declaration.reword(doc, item_id, text, None)
+    assert doc[declaration_fields.ITEMS][item_id][declaration_fields.TEXT] == text
 
 
 def test_must_refuse_an_ask_with_blank_text() -> None:
@@ -390,7 +425,7 @@ def test_must_refuse_an_acceptance_check_with_no_approval() -> None:
 
 def test_must_refuse_an_acceptance_check_quoting_one_word_too_few() -> None:
     *short, _ = words(declaration_fields.ACCEPTANCE_APPROVAL_MIN_WORDS).split()
-    doc, approval = declaration.empty(), approval_of(declaration.SPACE.join(short))
+    doc, approval = declaration.empty(), approval_of(plain_words.SPACE.join(short))
     assert refusal_of(
         lambda: declaration.accept(
             doc, generated.text(), [generated.lowercase_token()], generated.lowercase_token(), approval
@@ -449,6 +484,94 @@ def test_control_an_acceptance_check_is_stored_under_its_stripped_name() -> None
 def test_must_refuse_a_drop_with_no_approval() -> None:
     doc, item_id = with_item()
     assert refusal_of(lambda: declaration.drop(doc, item_id, None)) == declaration.DROP_NEEDS_WORDS
+
+
+def directed_by(message_id: str, at: datetime) -> dict[str, Any]:
+    return {
+        declaration_fields.TEXT: generated.text(),
+        declaration_fields.APPROVAL: {
+            declaration_fields.WORDS: generated.text(),
+            declaration.MESSAGEID: message_id,
+            declaration_fields.EVENT_AT: at.isoformat(),
+        },
+    }
+
+
+def quoted_at(said: str, message_id: str, at: datetime) -> declaration.Approval:
+    return {
+        declaration_fields.WORDS: said,
+        declaration.MESSAGEID: message_id,
+        declaration_fields.EVENT_AT: at.isoformat(),
+    }
+
+
+def logged_event(item_id: str, command: str, at: datetime) -> dict[str, Any]:
+    return {
+        declaration_fields.ID: item_id,
+        declaration_fields.EVENT_COMMAND: command,
+        declaration_fields.EVENT_AT: at.isoformat(),
+    }
+
+
+def test_must_refuse_a_drop_replaying_the_dropped_pester_unit_item_s_own_message() -> None:
+    message_id, at = generated.lowercase_token(), datetime.now(UTC)
+    found = directed_by(message_id, at)
+    said = generated.text()
+    problem = declaration.withdrawal_problem(found, quoted_at(said, message_id, at), at, said)
+    assert problem == declaration.DROP_SAME_MESSAGE.format(message_id)
+
+
+def test_must_refuse_a_drop_quoting_the_directing_message_even_where_it_withdraws() -> None:
+    message_id, at = generated.lowercase_token(), datetime.now(UTC)
+    said = withdrawal()
+    problem = declaration.withdrawal_problem(directed_by(message_id, at), quoted_at(said, message_id, at), at, said)
+    assert problem == declaration.DROP_SAME_MESSAGE.format(message_id)
+
+
+def test_must_refuse_a_drop_quoting_a_message_older_than_the_direction() -> None:
+    at, older = datetime.now(UTC), datetime.now(UTC) - span()
+    said = withdrawal()
+    approval = quoted_at(said, generated.lowercase_token(), older)
+    problem = declaration.withdrawal_problem(directed_by(generated.lowercase_token(), at), approval, at, said)
+    assert problem == declaration.DROP_NOT_NEWER.format(at.isoformat(), older.isoformat())
+
+
+def test_must_refuse_a_newer_drop_whose_words_withdraw_nothing() -> None:
+    at, newer = datetime.now(UTC), datetime.now(UTC) + span()
+    said = generated.text()
+    approval = quoted_at(said, generated.lowercase_token(), newer)
+    problem = declaration.withdrawal_problem(directed_by(generated.lowercase_token(), at), approval, at, said)
+    assert problem == declaration.DROP_NOT_WITHDRAWN.format(
+        declaration.LIST_JOIN.join(sorted(declaration.REMOVAL_WORDS)), said
+    )
+
+
+def test_control_a_newer_answer_withdrawing_the_item_drops_it() -> None:
+    at, newer = datetime.now(UTC), datetime.now(UTC) + span()
+    approval = {parking_lot_fields.QUESTION: parked_id(), parking_lot_fields.ANSWERED_AT: newer.isoformat()}
+    problem = declaration.withdrawal_problem(directed_by(generated.lowercase_token(), at), approval, at, withdrawal())
+    assert problem is None
+
+
+def test_must_take_a_baseline_item_s_direction_from_its_newest_add_or_reword() -> None:
+    item_id, added, reworded = generated.lowercase_token(), datetime.now(UTC), datetime.now(UTC) + span()
+    logged = [
+        logged_event(item_id, declaration_fields.ADD, added),
+        logged_event(item_id, declaration.REWORD, reworded),
+        logged_event(item_id, declaration.DONE_COMMAND, reworded + span()),
+        logged_event(generated.lowercase_token(), declaration.REWORD, reworded + span()),
+    ]
+    found = {declaration_fields.TEXT: generated.text(), declaration_fields.APPROVAL: None}
+    assert declaration.directed_at(found, item_id, logged) == reworded
+
+
+def test_must_read_a_drop_answer_s_words_from_the_answer_it_names() -> None:
+    asked, said = parked_id(), withdrawal()
+    answers = [
+        {declaration_fields.ID: parked_id(), parking_lot_fields.ANSWER: generated.text()},
+        {declaration_fields.ID: asked, parking_lot_fields.ANSWER: said},
+    ]
+    assert declaration.withdrawn_words({parking_lot_fields.QUESTION: asked}, answers) == said
 
 
 def test_must_move_a_dropped_item_with_its_approval() -> None:
@@ -535,7 +658,7 @@ def test_must_cut_an_open_item_s_text_to_its_width_on_one_line() -> None:
         generated.lowercase_token(declaration.OPEN_TEXT_CHARS),
     )
     item_id = declaration.add(doc, repo, first + text_lines.LINE_END + second, None, baseline=True)
-    cut = (first + declaration.SPACE + second)[: declaration.OPEN_TEXT_CHARS]
+    cut = (first + plain_words.SPACE + second)[: declaration.OPEN_TEXT_CHARS]
     assert declaration.open_items(doc) == declaration.OPEN_LINE.format(item_id, repo, declaration.NO_WAIT, cut)
 
 
@@ -623,7 +746,7 @@ def test_must_show_an_item_tied_to_no_repo_among_the_asks() -> None:
 def test_must_show_an_ask_s_attached_files_under_each_repo_naming_only_those_files() -> None:
     doc = declaration.empty()
     named_in_text = repo_file()
-    ask_id = declaration.add_ask(doc, generated.text() + declaration.SPACE + named_in_text, None, baseline=True)
+    ask_id = declaration.add_ask(doc, generated.text() + plain_words.SPACE + named_in_text, None, baseline=True)
     repo, attached = generated.repo_name(), repo_file()
     declaration.attach(doc, ask_id, repo, [attached])
     entry = picks.first(declaration.view(doc)[declaration_fields.REPOS][repo])
@@ -637,9 +760,9 @@ def test_must_show_an_ask_s_attached_files_under_each_repo_naming_only_those_fil
 def test_must_name_the_files_a_repo_item_s_text_names_beside_its_listed_files() -> None:
     doc, listed, in_text = declaration.empty(), repo_file(), repo_file()
     item_id = declaration.add(
-        doc, generated.repo_name(), generated.text() + declaration.SPACE + in_text, [listed], baseline=True
+        doc, generated.repo_name(), generated.text() + plain_words.SPACE + in_text, [listed], baseline=True
     )
-    expected = declaration.SPACE.join(
+    expected = plain_words.SPACE.join(
         declaration.BACKTICK + name + declaration.BACKTICK for name in sorted([listed, in_text])
     )
     assert declaration.named_text(doc[declaration_fields.ITEMS][item_id]) == expected

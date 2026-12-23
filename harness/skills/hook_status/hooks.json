@@ -61,7 +61,7 @@
     "module": "`gate_cadence_check.py`",
     "judges": "The gate protocol: a gate step outside a gate, a scratch gate beside a checked-in one, a gate with an open work-product item, a narrowed run with no declared delta, a gate beside a live one or a held slot, a re-run with nothing changed, a wrapper or wait script, a status poll repeated with nothing changed, a third measuring call in a row while the session's own background run goes, a gate that does not restate the goal, a launch over Python files ruff has not formatted and import-fixed since their last edit, a third launch after two failed gates in a row until the session has read its whole change (the full list: `PRETOOLUSE-HOOK.md`, the gate-cadence section)",
     "decisions": "deny, ask, defer",
-    "harness": "`test_cadence_*.py`, `test_transcript_scan_*.py`"
+    "harness": "`test_cadence_*.py`, `test_command_history_*.py`"
   },
   {
     "event": "PreToolUse",

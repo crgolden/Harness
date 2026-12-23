@@ -5,6 +5,7 @@ from typing import Any
 from harness.hooks import gate_cadence_check as cadence_hook
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol, session_home
+from harness.transcripts import handle
 from tests.words import folder, word
 
 FOREGROUND = cadence_hook.BACKGROUND + cadence_hook.BACKGROUND
@@ -41,7 +42,8 @@ def unknown_workspace() -> str:
 
 
 def gating(hook: Any, workspace: str) -> set[str]:
-    return gate.own_gating_repos(folder(word()), hook, lambda: workspace, [].append)
+    errors: list[BaseException] = []
+    return gate.own_gating_repos(handle.named(folder(word())), hook, lambda: workspace, errors.append)
 
 
 def test_must_collect_every_gate_not_only_the_unfinished_ones() -> None:
@@ -66,5 +68,5 @@ def test_must_hold_no_repo_and_record_why_when_the_workspace_cannot_be_named() -
     record, command, repo = launch(cadence_hook.BACKGROUND)
     errors: list[BaseException] = []
     hook = cadence([record], {command: repo})
-    found = gate.own_gating_repos(folder(word()), hook, unknown_workspace, errors.append)
+    found = gate.own_gating_repos(handle.named(folder(word())), hook, unknown_workspace, errors.append)
     assert (found, [type(error) for error in errors]) == (set(), [session_home.WorkspaceUnknown])

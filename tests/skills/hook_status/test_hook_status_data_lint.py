@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from harness.shared import workspace_names
+from harness.shared import plain_words, workspace_names
 from harness.skills.hook_status import hook_status
 from harness.skills.hook_status import hook_status_data_lint as lint
 from harness.testing import generated
@@ -78,7 +78,9 @@ def test_control_a_hook_prefix_on_a_file_that_is_no_python_is_no_hook() -> None:
 
 def test_must_read_every_script_a_module_cell_names_across_arrows_and_code_marks() -> None:
     first, second = module_name(), generated.file_name(workspace_names.POWERSHELL_SUFFIX)
-    cell = lint.CODE_MARK + first + lint.CODE_MARK + lint.ARROW + second + lint.SPACE + generated.lowercase_token()
+    cell = (
+        lint.CODE_MARK + first + lint.CODE_MARK + lint.ARROW + second + plain_words.SPACE + generated.lowercase_token()
+    )
     assert lint.table_parts([row(generated.lowercase_token(), cell)]) == sorted([first, second])
 
 
@@ -118,7 +120,7 @@ def test_control_a_module_in_any_hook_folder_is_present() -> None:
 
 def harness_row(*parts: str) -> dict[str, str]:
     return {
-        lint.HARNESS_FIELD: (lint.LIST_SEPARATOR + lint.SPACE).join(
+        lint.HARNESS_FIELD: (lint.LIST_SEPARATOR + plain_words.SPACE).join(
             lint.CODE_MARK + part + lint.CODE_MARK for part in parts
         )
     }

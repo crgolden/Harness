@@ -4,11 +4,12 @@ from typing import Any
 
 from harness.hooks import audit_findings, parked_questions, parking_lot_fields, session_obligations
 from harness.hooks import stop_check as gate
-from harness.shared import claude_code_protocol, claude_temp
+from harness.shared import claude_temp
 from harness.testing import generated
 from tests import picks
 from tests.fakes import bound, fake_adapters, original
 from tests.hooks.stop_bench import FakeCadence, Raising, Recorder
+from tests.transcripts import transcript_fixtures
 from tests.words import folder, word
 
 
@@ -23,7 +24,7 @@ def doc_id(short: str) -> str:
 class Bench:
     def __init__(self) -> None:
         self.session = generated.session_id()
-        self.transcript = folder(word(), self.session + claude_code_protocol.TRANSCRIPT_SUFFIX)
+        self.transcript = transcript_fixtures.placed(folder(word()), self.session)
         self.cadence: Any = FakeCadence()
         self.rows = Recorder({})
         self.board = word()
@@ -73,7 +74,7 @@ def test_must_build_the_live_bundle_from_the_module_readers() -> None:
         bound(loader),
     )
     assert built == (
-        (gate.handoff_rows_read, dict(fold=adapters)),
+        (gate.handoff_rows_read, dict(results=adapters)),
         (parked_questions.parked_questions, dict(parked=adapters)),
         (parked_questions.page_reads_this_turn, dict(parked=adapters)),
         (session_obligations.session_withdrawn_ids, dict(obligations=adapters)),

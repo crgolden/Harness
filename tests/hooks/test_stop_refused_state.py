@@ -3,13 +3,16 @@ import os
 import uuid
 from datetime import UTC, datetime
 
+from harness.hooks import find_stop_hook_misfires as finder
 from harness.hooks import parking_lot_fields, stop_tokens
 from harness.hooks import stop_check as gate
-from harness.shared import plain_words, session_home, text_lines
+from harness.shared import hook_marks, plain_words, session_home, text_lines
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks, words
 from tests.fakes import FakeFiles, RefusingAppends, fake_adapters
-from tests.words import SPACE, word
+from tests.transcripts import transcript_fixtures
+from tests.words import word
 
 ITEM_JOIN = ": "
 PATH_JOIN = "/"
@@ -123,7 +126,7 @@ def test_control_no_stop_kind_has_no_fact() -> None:
 
 def test_must_name_gaming_and_the_items_file_in_the_one_line_refusal() -> None:
     repo, item = open_item()
-    reason = gate.same_refusal_reason(stop_tokens.QUEUED, [(repo, item)], stop_tokens.STOP_HOOK_MARK + word())
+    reason = gate.same_refusal_reason(stop_tokens.QUEUED, [(repo, item)], hook_marks.STOP_HOOK_MARK + word())
     line = gate.unearned_text(reason, None, uuid.uuid4().hex)
     opening = gate.opening(gate.SAME_REFUSAL_OPENING).strip()
     file = repo + PATH_JOIN + picks.first(item.split(ITEM_JOIN))
@@ -307,13 +310,13 @@ def test_must_read_a_single_pending_question() -> None:
 
 def test_control_a_blank_pending_question_is_no_ask() -> None:
     bench, marker = Bench(), word()
-    pending(bench, {gate.MARKER: marker, parking_lot_fields.QUESTION: words.SPACE})
+    pending(bench, {gate.MARKER: marker, parking_lot_fields.QUESTION: plain_words.SPACE})
     assert gate.load_pending_asks(bench.root, bench.safe_id, marker, refused=bench.refused) == []
 
 
 def test_control_a_blank_ask_in_the_list_is_dropped() -> None:
     bench, marker, ask = Bench(), word(), word()
-    pending(bench, {gate.MARKER: marker, gate.OPERATOR_ASKS_COLLECTION: [ask, words.SPACE]})
+    pending(bench, {gate.MARKER: marker, gate.OPERATOR_ASKS_COLLECTION: [ask, plain_words.SPACE]})
     assert gate.load_pending_asks(bench.root, bench.safe_id, marker, refused=bench.refused) == [ask]
 
 
@@ -347,7 +350,7 @@ def test_control_no_pending_record_holds_no_refused_asks() -> None:
 
 
 def reason_of(bench: Bench) -> str:
-    return stop_tokens.STOP_HOOK_MARK + SPACE + word() + plain_words.FULL_STOP
+    return hook_marks.STOP_HOOK_MARK + plain_words.SPACE + word() + plain_words.FULL_STOP
 
 
 def test_must_save_the_full_reason_with_the_help_line() -> None:
@@ -366,7 +369,7 @@ def test_must_keep_every_refusal_in_the_history_when_the_reason_file_is_overwrit
     gate.save_full_reason(bench.root, bench.safe_id, first, word(), refused=bench.refused)
     path = gate.save_full_reason(bench.root, bench.safe_id, second, word(), refused=bench.refused)
     history = bench.files.read_text(os.path.join(bench.root, bench.safe_id + gate.REFUSAL_HISTORY_SUFFIX))
-    shown = (picks.last(first.split(SPACE)), picks.last(second.split(SPACE)))
+    shown = (picks.last(first.split(plain_words.SPACE)), picks.last(second.split(plain_words.SPACE)))
     assert path is not None
     assert picks.first(shown) not in bench.files.read_text(path)
     assert history.index(picks.first(shown)) < history.index(picks.second(shown))
@@ -392,17 +395,35 @@ def test_control_no_state_root_saves_no_reason() -> None:
 def test_must_write_one_facts_row_stamped_with_the_stores_moment() -> None:
     bench, signal = Bench(), word()
     facts = gate.read_facts(
-        None, files=bench.files, lines=fake_adapters(), held=fake_adapters(), record=list[BaseException]().append
+        handle.EMPTY,
+        files=bench.files,
+        lines=fake_adapters(),
+        held=fake_adapters(),
+        record=list[BaseException]().append,
     )
-    gate.write_facts(bench.root, bench.safe_id, signal, facts, None, refused=bench.refused)
+    gate.write_facts(bench.root, bench.safe_id, signal, facts, handle.EMPTY, refused=bench.refused)
     written = bench.files.read_text(os.path.join(bench.root, gate.FACTS_LOG))
-    assert written == gate.facts_line(bench.moment, bench.safe_id, signal, facts, None)
+    assert written == gate.facts_line(bench.moment, bench.safe_id, signal, facts, handle.EMPTY)
+
+
+def facts_fields(transcript: handle.Session) -> list[str]:
+    return gate.facts_line(datetime.now(UTC), word(), word(), {}, transcript).split(gate.FACT_JOIN)
+
+
+def test_must_name_the_transcripts_session_in_a_facts_row() -> None:
+    session_id = generated.session_id()
+    transcript = transcript_fixtures.placed(words.folder(word()), session_id)
+    assert finder.FILE_FIELD + finder.EQUALS + session_id in facts_fields(transcript)
+
+
+def test_control_a_facts_row_with_no_transcript_names_none() -> None:
+    assert finder.FILE_FIELD + finder.EQUALS + gate.FACT_NONE in facts_fields(handle.EMPTY)
 
 
 def test_must_cut_and_flatten_the_head_of_a_facts_row() -> None:
     lines = [word() * gate.FACT_HEAD_WIDTH, word()]
     facts = {gate.ASSISTANT_TEXT: text_lines.LINE_END.join(lines)}
-    line = gate.facts_line(datetime.now(UTC), word(), word(), facts, None)
+    line = gate.facts_line(datetime.now(UTC), word(), word(), facts, handle.EMPTY)
     fields = line.rstrip(text_lines.LINE_END).split(gate.FACT_JOIN)
     assert gate.FACT_HEAD_FIELD + picks.first(lines)[: gate.FACT_HEAD_WIDTH] in fields
 
@@ -410,17 +431,16 @@ def test_must_cut_and_flatten_the_head_of_a_facts_row() -> None:
 def test_must_flatten_line_breaks_in_the_head_of_a_facts_row() -> None:
     lines = [word(), word()]
     facts = {gate.ASSISTANT_TEXT: text_lines.LINE_END.join(lines)}
-    line = gate.facts_line(datetime.now(UTC), word(), word(), facts, None)
+    line = gate.facts_line(datetime.now(UTC), word(), word(), facts, handle.EMPTY)
     fields = line.rstrip(text_lines.LINE_END).split(gate.FACT_JOIN)
-    assert gate.FACT_HEAD_FIELD + SPACE.join(lines) in fields
+    assert gate.FACT_HEAD_FIELD + plain_words.SPACE.join(lines) in fields
 
 
 def test_must_record_a_facts_row_that_cannot_be_written() -> None:
     bench = Bench(RefusingAppends())
-    facts = gate.read_facts(
-        None, files=bench.files, lines=fake_adapters(), held=fake_adapters(), record=list[BaseException]().append
-    )
-    gate.write_facts(bench.root, bench.safe_id, word(), facts, None, refused=bench.refused)
+    record = list[BaseException]().append
+    facts = gate.read_facts(handle.EMPTY, files=bench.files, lines=fake_adapters(), held=fake_adapters(), record=record)
+    gate.write_facts(bench.root, bench.safe_id, word(), facts, handle.EMPTY, refused=bench.refused)
     assert [type(error) for error in bench.errors] == [FileNotFoundError]
 
 

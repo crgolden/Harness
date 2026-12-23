@@ -91,7 +91,7 @@ def described(entry: Mapping[str, Any]) -> messages.Text:
 
 
 def registry_in(environ: Mapping[str, str]) -> str:
-    return os.path.join(claude_temp.home_in(environ), claude_temp.CLAUDE_FOLDER, claude_code_protocol.SESSIONS_FOLDER)
+    return os.path.join(claude_temp.config_folder(environ), claude_code_protocol.SESSIONS_FOLDER)
 
 
 def registry_names(registry_directory: str, *, files: RegistryFiles) -> dict[str, list[str]]:

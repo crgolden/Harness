@@ -1,6 +1,6 @@
 import os
 
-from harness.shared import claude_temp, env_names, os_names
+from harness.shared import claude_code_protocol, claude_temp, env_names, os_names
 from harness.testing import generated
 from tests.fakes import FakeFiles, fake_adapters
 from tests.words import drive
@@ -53,12 +53,12 @@ def test_must_keep_each_session_state_folder_under_the_account_root() -> None:
     account = drive_folder()
     assert (
         claude_temp.stop_gate_state_under(account),
-        claude_temp.transcript_store_under(account),
+        claude_temp.index_stores_under(account),
         claude_temp.quarantine_under(account),
         claude_temp.audits_under(account),
     ) == (
         os.path.join(account, claude_temp.CLAUDE_STOPGATE),
-        os.path.join(account, claude_temp.TRANSCRIPT_STORE),
+        os.path.join(account, claude_temp.INDEX_STORES),
         os.path.join(account, claude_temp.QUARANTINE_FOLDER),
         os.path.join(account, claude_temp.AUDITS),
     )
@@ -100,6 +100,26 @@ def test_must_take_the_home_folder_from_home_with_no_profile() -> None:
 
 def test_control_with_neither_the_home_folder_is_the_unexpanded_mark() -> None:
     assert claude_temp.home_in({}) == claude_temp.HOME_MARK
+
+
+def test_must_take_the_config_folder_from_claude_config_dir_ahead_of_the_home() -> None:
+    config, profile = drive_folder(), drive_folder()
+    environ = {claude_code_protocol.CONFIG_DIR_ENV: config, env_names.USERPROFILE: profile}
+    assert claude_temp.config_folder(environ, drive_folder()) == config
+
+
+def test_control_with_no_claude_config_dir_the_config_folder_is_under_the_given_home() -> None:
+    home = drive_folder()
+    assert claude_temp.config_folder({env_names.USERPROFILE: drive_folder()}, home) == os.path.join(
+        home, claude_temp.CLAUDE_FOLDER
+    )
+
+
+def test_control_with_no_home_given_the_config_folder_is_under_the_environments_home() -> None:
+    profile = drive_folder()
+    assert claude_temp.config_folder({env_names.USERPROFILE: profile}) == os.path.join(
+        profile, claude_temp.CLAUDE_FOLDER
+    )
 
 
 def test_must_expand_a_leading_home_mark_to_the_profile() -> None:
@@ -146,12 +166,12 @@ def test_must_keep_each_session_state_folder_under_the_handed_account_root() -> 
     account = claude_temp.account_root_of(adapters)
     assert (
         claude_temp.stop_gate_state_root_of(adapters),
-        claude_temp.transcript_store_root_of(adapters),
+        claude_temp.index_stores_root_of(adapters),
         claude_temp.quarantine_root_of(adapters),
         claude_temp.audits_root_of(adapters),
     ) == (
         claude_temp.stop_gate_state_under(account),
-        claude_temp.transcript_store_under(account),
+        claude_temp.index_stores_under(account),
         claude_temp.quarantine_under(account),
         claude_temp.audits_under(account),
     )

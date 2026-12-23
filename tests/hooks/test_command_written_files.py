@@ -3,11 +3,11 @@ from typing import Any
 
 from harness.hooks import stop_check as gate
 from harness.hooks import work_product_closure
-from harness.shared import claude_code_protocol
 from harness.testing import generated
 from tests import picks
 from tests.fakes import FakeFiles, bound, fake_adapters
 from tests.hooks.stop_bench import Raising, Recorder
+from tests.transcripts import transcript_fixtures
 from tests.words import folder, word
 
 
@@ -30,7 +30,7 @@ class Bench:
         self.workspace = folder(word())
         self.checkout = os.path.join(self.workspace, generated.repo_name())
         self.session = generated.session_id()
-        self.transcript = folder(word(), self.session + claude_code_protocol.TRANSCRIPT_SUFFIX)
+        self.transcript = transcript_fixtures.placed(folder(word()), self.session)
         self.cadence: Any = Cadence(self.checkout)
         self.cache: dict[Any, Any] = {}
         self.caches = Recorder(self.cache)
@@ -57,7 +57,7 @@ class Bench:
         return gate.command_written_files(list(commands), self.transcript, self.workspace, writes=self.writes)
 
     def targeted(self) -> Any:
-        return picks.first(self.changed.args).session_command_checkouts(word(), word())
+        return picks.first(self.changed.args).session_command_checkouts(self.transcript, word())
 
 
 def test_must_build_the_live_bundle_from_the_module_readers() -> None:

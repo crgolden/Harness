@@ -6,16 +6,20 @@ from datetime import UTC, datetime
 from typing import Any
 
 from harness.hooks import stop_bugged
-from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol
 from harness.testing import generated
+from harness.transcripts import handle, session
 from tests.fakes import FakeFiles, RefusingOpens, fake_adapters
+from tests.transcript_records import compact_lines
+from tests.transcripts import transcript_fixtures
+from tests.words import folder, word
 
-ROOT = os.path.join(generated.lowercase_token(), generated.lowercase_token())
+ROOT = folder(word())
 STATE = os.path.join(ROOT, generated.lowercase_token())
 REVIEWER = generated.session_id()
 CLAIMANT = generated.session_id()
-TRANSCRIPT = os.path.join(ROOT, CLAIMANT + claude_code_protocol.TRANSCRIPT_SUFFIX)
+TRANSCRIPT = transcript_fixtures.placed(ROOT, CLAIMANT)
+REVIEWER_TRANSCRIPT = transcript_fixtures.placed(ROOT, REVIEWER)
 CLAIM = generated.text()
 OPERATOR_AT = float(generated.number(generated.LARGEST_NUMBER, generated.LARGEST_NUMBER * generated.LARGEST_NUMBER))
 DECLARATION = hashlib.sha256(generated.text().encode()).hexdigest()
@@ -63,7 +67,13 @@ def user_row(text: str) -> dict[str, Any]:
 
 
 def assistant_row(text: str | None = None, tool: bool = False) -> dict[str, Any]:
-    content = [{claude_code_protocol.TYPE: claude_code_protocol.TOOL_USE}] if tool else []
+    use = {
+        claude_code_protocol.TYPE: claude_code_protocol.TOOL_USE,
+        claude_code_protocol.BLOCK_ID: generated.hex_token(),
+        claude_code_protocol.TOOL_NAME_FIELD: generated.lowercase_token(),
+        claude_code_protocol.TOOL_INPUT_FIELD: {},
+    }
+    content = [use] if tool else []
     content += [{claude_code_protocol.TYPE: stop_bugged.TEXT, stop_bugged.TEXT: text}] if text else []
     return {
         claude_code_protocol.TYPE: claude_code_protocol.ASSISTANT,
@@ -76,24 +86,27 @@ def agreeing() -> str:
 
 
 def jsonl(rows: Iterable[dict[str, Any]]) -> str:
-    return "".join(json.dumps(row) + "\n" for row in rows)
+    return compact_lines(*rows).decode()
 
 
-def reviewer_files(rows: Iterable[dict[str, Any]]) -> FakeFiles:
-    return FakeFiles({stop_bugged.reviewer_transcript_path(TRANSCRIPT, REVIEWER): jsonl(rows)})
+def reviewer_files(rows: Iterable[dict[str, Any]], files: FakeFiles | None = None) -> FakeFiles:
+    held = FakeFiles() if files is None else files
+    transcript_fixtures.write_text(held, REVIEWER_TRANSCRIPT, jsonl(rows))
+    return held
 
 
-def store_fold(files: FakeFiles) -> gate.RecordFold:
-    return gate.record_fold(fake_adapters(files=files))
+def reviewer_read(files: FakeFiles) -> stop_bugged.ReviewerRead:
+    return stop_bugged.process_reviewer(fake_adapters(files=files))
 
 
-class AskedFold:
-    def __init__(self) -> None:
-        self.asked: list[tuple[str, str, Any, Any]] = []
+class AskedReviewer:
+    def __init__(self, files: FakeFiles) -> None:
+        self.read = reviewer_read(files)
+        self.asked: list[handle.Session] = []
 
-    def __call__(self, path: str, kind: str, query: Any, needles: Any, initial: Any, _step: Any) -> dict[str, Any]:
-        self.asked.append((path, kind, query, needles))
-        return dict(initial())
+    def __call__(self, transcript: handle.Session) -> session.ReviewerSession | None:
+        self.asked.append(transcript)
+        return self.read(transcript)
 
 
 def judge(
@@ -118,7 +131,7 @@ def judge(
         operator_time=lambda: OPERATOR_AT,
         declaration_sha=lambda: DECLARATION,
         files=files,
-        fold=store_fold(files),
+        read_reviewer=reviewer_read(files),
     )
 
 
@@ -210,7 +223,7 @@ def test_a_verdict_with_no_readable_review_time_refuses() -> None:
 
 def review(rows: Iterable[dict[str, Any]]) -> str | None:
     files = reviewer_files(rows)
-    return stop_bugged.reviewer_transcript_problem(TRANSCRIPT, REVIEWER, [CLAIM], files, store_fold(files))
+    return stop_bugged.reviewer_transcript_problem(TRANSCRIPT, REVIEWER, [CLAIM], files, reviewer_read(files))
 
 
 def test_reviewer_transcript_that_carries_the_claim_and_agrees_passes() -> None:
@@ -219,22 +232,29 @@ def test_reviewer_transcript_that_carries_the_claim_and_agrees_passes() -> None:
 
 def test_reviewer_transcript_that_is_missing_refuses() -> None:
     files = FakeFiles()
-    found = stop_bugged.reviewer_transcript_problem(TRANSCRIPT, REVIEWER, [CLAIM], files, store_fold(files))
+    found = stop_bugged.reviewer_transcript_problem(TRANSCRIPT, REVIEWER, [CLAIM], files, reviewer_read(files))
     assert found == stop_bugged.NO_TRANSCRIPT.format(reviewer=REVIEWER)
 
 
-def test_must_ask_the_store_for_the_reviewer_s_user_and_assistant_rows() -> None:
-    files, fold = reviewer_files([]), AskedFold()
-    stop_bugged.reviewer_transcript_problem(TRANSCRIPT, REVIEWER, [CLAIM], files, fold)
-    path = stop_bugged.reviewer_transcript_path(TRANSCRIPT, REVIEWER)
-    assert fold.asked == [(path, stop_bugged.REVIEWER_KIND, stop_bugged.REVIEWER_LINES, stop_bugged.REVIEWER_NEEDLES)]
+def test_must_read_the_reviewer_s_own_transcript() -> None:
+    files = reviewer_files([user_row(prompt()), assistant_row(agreeing())])
+    asked = AskedReviewer(files)
+    stop_bugged.reviewer_transcript_problem(TRANSCRIPT, REVIEWER, [CLAIM], files, asked)
+    assert asked.asked == [REVIEWER_TRANSCRIPT]
+
+
+def test_must_refuse_a_reviewer_named_outside_the_claimants_project_folder() -> None:
+    escaping = os.path.join(os.pardir, word(), REVIEWER)
+    files = FakeFiles()
+    transcript_fixtures.written(files, ROOT, jsonl([user_row(prompt()), assistant_row(agreeing())]), escaping)
+    found = stop_bugged.reviewer_transcript_problem(TRANSCRIPT, escaping, [CLAIM], files, reviewer_read(files))
+    assert found == stop_bugged.NO_TRANSCRIPT.format(reviewer=escaping)
 
 
 def test_must_refuse_a_reviewer_transcript_the_store_cannot_read() -> None:
-    path = stop_bugged.reviewer_transcript_path(TRANSCRIPT, REVIEWER)
-    files = RefusingOpens({path: jsonl([user_row(prompt()), assistant_row(agreeing())])})
-    found = stop_bugged.reviewer_transcript_problem(TRANSCRIPT, REVIEWER, [CLAIM], files, store_fold(files))
-    assert found == stop_bugged.UNREADABLE_TRANSCRIPT.format(path=path)
+    files = reviewer_files([user_row(prompt()), assistant_row(agreeing())], RefusingOpens())
+    found = stop_bugged.reviewer_transcript_problem(TRANSCRIPT, REVIEWER, [CLAIM], files, reviewer_read(files))
+    assert found == stop_bugged.UNREADABLE_TRANSCRIPT.format(reviewer=REVIEWER)
 
 
 def test_reviewer_prompt_without_the_review_instructions_refuses() -> None:

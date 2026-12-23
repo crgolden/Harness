@@ -1,11 +1,10 @@
 import os
 import string
 
-from harness.shared import git_args
+from harness.shared import git_args, plain_words
 from harness.testing import generated
 
 QUOTE = '"'
-SPACE = " "
 DRIVE_MARK = ":"
 
 
@@ -32,7 +31,7 @@ def word() -> str:
 
 
 def line(*words: str) -> str:
-    return SPACE.join(words)
+    return plain_words.SPACE.join(words)
 
 
 def phrase(count: int = generated.PHRASE_WORDS) -> str:

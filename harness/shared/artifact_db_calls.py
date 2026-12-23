@@ -235,12 +235,6 @@ def translated(call: dict[str, Any], name_key: str, input_key: str) -> dict[str,
     return {**call, name_key: name, input_key: tool_input}
 
 
-def translated_part(part: dict[str, Any]) -> dict[str, Any]:
-    if part.get(protocol.TYPE) != protocol.TOOL_USE:
-        return part
-    return translated(part, protocol.TOOL_NAME_FIELD, protocol.TOOL_INPUT_FIELD)
-
-
 def translated_payload(payload: dict[str, Any]) -> dict[str, Any]:
     changed = translated(payload, protocol.TOOL_NAME, protocol.TOOL_INPUT)
     calls = payload.get(protocol.TOOL_CALLS)

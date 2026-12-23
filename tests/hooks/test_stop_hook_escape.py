@@ -2,10 +2,10 @@ from collections.abc import Callable, Sequence
 
 from harness.hooks import goal_pin, parking_lot_fields, question_mentions, stop_tokens
 from harness.hooks import stop_check as gate
-from harness.shared import plain_words, text_lines
+from harness.shared import hook_marks, plain_words, text_lines
 from harness.testing import generated
 from tests import picks
-from tests.words import QUOTE, SPACE, folder, line, word
+from tests.words import QUOTE, folder, line, word
 
 SHORT = parking_lot_fields.QUESTION_LETTER + str(generated.number())
 OPEN_WORD = picks.first(question_mentions.OPEN_CLAIM_PHRASES)
@@ -35,7 +35,7 @@ def shorts(found: list[tuple[str, str, str]]) -> list[str]:
 
 
 def said(token: str, *words: str) -> str:
-    return token + stop_tokens.TOKEN_COLON + SPACE + line(*words)
+    return token + stop_tokens.TOKEN_COLON + plain_words.SPACE + line(*words)
 
 
 def state(kind: str | None, tag: str | None) -> dict[str, str | None]:
@@ -79,7 +79,7 @@ def test_control_a_repeat_prefixed_answered_claim_refusal_is_no_switch_either() 
 
 
 def test_must_block_the_screen_line_stays_one_line_without_the_help_line() -> None:
-    reason = stop_tokens.STOP_HOOK_MARK + SPACE + generated.text()
+    reason = hook_marks.STOP_HOOK_MARK + plain_words.SPACE + generated.text()
     shown = gate.unearned_text(reason, word(), folder(word(), word()))
     assert (gate.said(gate.GATE_HELPS) in shown, text_lines.LINE_END in shown) == (False, False)
 

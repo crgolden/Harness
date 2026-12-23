@@ -3,7 +3,7 @@ import urllib.parse
 from argparse import Namespace
 from datetime import UTC, datetime
 
-from harness.shared import exit_codes, session_home, text_lines, workspace_names
+from harness.shared import exit_codes, plain_words, session_home, text_lines, workspace_names
 from harness.skills.docs_audit import claim_inventory as ci
 from harness.testing import generated
 from tests import picks
@@ -284,7 +284,7 @@ def test_must_join_a_wrapped_continuation_line_to_its_bullet() -> None:
     lines = (f"- {filler()}", f"{filler()} {generated.hex_token()}")
     space.files.write_text(space.doc, text_lines.LINE_END.join(lines))
     rows = ci.inventory(space.doc, space.root, space.docs, space.files, manifest=space.manifest)
-    assert rows == [(first_claim(), text_lines.FIRST_LINE, ci.BULLET, ci.SHA_MECH, ci.SPACE.join(lines))]
+    assert rows == [(first_claim(), text_lines.FIRST_LINE, ci.BULLET, ci.SHA_MECH, plain_words.SPACE.join(lines))]
 
 
 def test_must_join_a_nested_bullets_four_space_continuation() -> None:
@@ -315,7 +315,7 @@ def test_must_write_the_inventory_with_lf_endings_and_tabs_in_text_as_spaces() -
     ci.write_tsv([(claim(line), line, ci.PROSE, mech, first + ci.TAB + second)], out, space.files)
     expected = (
         ci.HEADER
-        + ci.TAB.join((claim(line), str(line), ci.PROSE, mech, first + ci.SPACE + second))
+        + ci.TAB.join((claim(line), str(line), ci.PROSE, mech, first + plain_words.SPACE + second))
         + text_lines.LINE_END
     )
     assert (space.files.read_bytes(out), os.path.dirname(out) in space.files.folders) == (expected.encode(), True)

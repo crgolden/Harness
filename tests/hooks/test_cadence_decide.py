@@ -4,6 +4,7 @@ from harness.hooks import gate_cadence_check as gate
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import env_names, messages, workspace_names
 from harness.testing import generated
+from harness.transcripts import handle
 from tests.hooks.cadence_bench import Bench, powershell_command
 from tests.hooks.test_cadence_polls import measuring, output_file, polled_twice, refusal, shell_input
 from tests.words import line, word
@@ -15,14 +16,16 @@ class Evaluations:
         self.error = error
         self.commands: list[str] = []
 
-    def __call__(self, command: str, transcript_path: str | None, tool_use_id: str | None) -> gate.Decision:
+    def __call__(self, command: str, transcript: handle.Session, tool_use_id: str | None) -> gate.Decision:
         self.commands.append(command)
         if self.error is not None:
             raise self.error
         return self.decision
 
 
-def decided(bench: Bench, command: str, evaluations: Evaluations, transcript: str | None = None) -> gate.Decision:
+def decided(
+    bench: Bench, command: str, evaluations: Evaluations, transcript: handle.Session = handle.EMPTY
+) -> gate.Decision:
     return gate.decide(
         command, transcript, None, evaluator=evaluations, cadence=bench.cadence, workspace=bench.workspace
     )

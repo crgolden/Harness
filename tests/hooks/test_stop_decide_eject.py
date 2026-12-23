@@ -2,6 +2,7 @@ import types
 
 from harness.hooks import stop_check as gate
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks
 from tests.fakes import fake_adapters
 from tests.hooks.test_session_quarantine import Bench, eject_record
@@ -9,9 +10,7 @@ from tests.words import phrase, word
 
 
 def halted(bench: Bench) -> tuple[str, str] | None:
-    return gate.quarantine_halt(
-        bench.session, transcript_path=bench.transcript_path, adapters=fake_adapters(), place=bench.place()
-    )
+    return gate.quarantine_halt(bench.session, None, bench.opened, adapters=fake_adapters(), place=bench.place())
 
 
 def unloadable() -> types.ModuleType:
@@ -31,7 +30,7 @@ def test_control_a_session_with_no_quarantine_is_judged_as_usual() -> None:
 
 
 def test_must_refuse_the_stop_when_the_quarantine_module_cannot_load() -> None:
-    found = gate.quarantine_halt(generated.session_id(), adapters=fake_adapters(), load=unloadable)
+    found = gate.quarantine_halt(generated.session_id(), None, handle.EMPTY, adapters=fake_adapters(), load=unloadable)
     assert found is not None
     assert picks.first(found) == gate.BLOCK_QUARANTINE_UNLOADABLE_1
 

@@ -1,6 +1,6 @@
 import os
 
-from harness.shared import text_lines, workspace_names
+from harness.shared import plain_words, text_lines, workspace_names
 from harness.skills.backlog_audit import claim_scan
 from harness.testing import generated
 from tests import picks
@@ -8,10 +8,9 @@ from tests.fakes import FakeFiles
 from tests.words import drive
 
 TSV_FILE = generated.extension()
-SPACE = " "
 HEADING_MARK = "#"
 PERCENT = "%"
-OF = SPACE + claim_scan.PART_OF + SPACE
+OF = plain_words.SPACE + claim_scan.PART_OF + plain_words.SPACE
 
 
 def drive_folder() -> str:
@@ -19,11 +18,11 @@ def drive_folder() -> str:
 
 
 def words(claim: str) -> str:
-    return generated.text() + SPACE + claim + SPACE + generated.text()
+    return generated.text() + plain_words.SPACE + claim + plain_words.SPACE + generated.text()
 
 
 def heading(title: str) -> str:
-    return HEADING_MARK * generated.at_most(claim_scan.DEEPEST_HEADING) + SPACE + title
+    return HEADING_MARK * generated.at_most(claim_scan.DEEPEST_HEADING) + plain_words.SPACE + title
 
 
 def date() -> str:
@@ -51,18 +50,18 @@ def test_control_a_completion_token_in_lowercase_is_no_strong_claim() -> None:
 
 
 def test_must_classify_a_soft_completion_phrase() -> None:
-    phrase = picks.first(claim_scan.SOFT_LEADS) + SPACE + picks.first(claim_scan.SOFT_STATES)
+    phrase = picks.first(claim_scan.SOFT_LEADS) + plain_words.SPACE + picks.first(claim_scan.SOFT_STATES)
     assert claim_scan.classify(words(phrase)) == [claim_scan.SOFT_CLASS]
 
 
 def test_must_classify_a_soft_completion_phrase_in_any_case() -> None:
-    phrase = picks.last(claim_scan.SOFT_LEADS) + SPACE + picks.last(claim_scan.SOFT_STATES)
+    phrase = picks.last(claim_scan.SOFT_LEADS) + plain_words.SPACE + picks.last(claim_scan.SOFT_STATES)
     assert claim_scan.classify(words(phrase.upper())) == [claim_scan.SOFT_CLASS]
 
 
 def test_must_keep_only_the_strong_form_when_a_line_carries_both() -> None:
-    soft = picks.first(claim_scan.SOFT_LEADS) + SPACE + picks.first(claim_scan.SOFT_STATES)
-    line = words(picks.last(claim_scan.COMPLETION_TOKENS) + SPACE + soft)
+    soft = picks.first(claim_scan.SOFT_LEADS) + plain_words.SPACE + picks.first(claim_scan.SOFT_STATES)
+    line = words(picks.last(claim_scan.COMPLETION_TOKENS) + plain_words.SPACE + soft)
     assert claim_scan.classify(line) == [claim_scan.COMPLETION_CLASS]
 
 
@@ -120,12 +119,14 @@ def test_must_own_every_line_by_its_nearest_heading() -> None:
 
 
 def test_must_own_a_line_under_a_heading_with_no_title_by_the_untitled_section() -> None:
-    lines = [HEADING_MARK + SPACE, generated.text()]
+    lines = [HEADING_MARK + plain_words.SPACE, generated.text()]
     assert [owner for _, _, owner in claim_scan.sections(lines)] == [claim_scan.UNTITLED, claim_scan.UNTITLED]
 
 
 def test_must_list_a_line_once_per_class_it_carries_and_skip_a_blank_line() -> None:
-    line = words(picks.first(claim_scan.HEDGED_WORDS) + SPACE + claim_scan.SECTION_SIGN + str(generated.number()))
+    line = words(
+        picks.first(claim_scan.HEDGED_WORDS) + plain_words.SPACE + claim_scan.SECTION_SIGN + str(generated.number())
+    )
     lines = [generated.blank(), line]
     found = claim_scan.claims(lines)
     expected = [
@@ -202,6 +203,6 @@ def test_must_write_a_tab_inside_a_claim_as_a_space() -> None:
     number = generated.number()
     found = claim_scan.tsv([(claim_scan.HEDGED_CLASS, number, section, first + claim_scan.TAB + second)])
     row = claim_scan.TSV_ROW.format(
-        cls=claim_scan.HEDGED_CLASS, no=number, section=section, text=first + SPACE + second
+        cls=claim_scan.HEDGED_CLASS, no=number, section=section, text=first + plain_words.SPACE + second
     )
     assert found == text_lines.LINE_END.join([claim_scan.TSV_HEADER, row]) + text_lines.LINE_END

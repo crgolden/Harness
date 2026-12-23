@@ -1,4 +1,4 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 
 from harness.shared import utc_marks
 from harness.testing import generated
@@ -38,3 +38,16 @@ def test_control_no_moment_is_never_later() -> None:
 def test_must_order_no_moment_before_every_moment() -> None:
     earlier, later = moments()
     assert sorted([later, None, earlier], key=utc_marks.order) == [None, earlier, later]
+
+
+def test_must_spell_a_moment_as_a_record_stamp_ending_in_zulu() -> None:
+    moment = datetime.fromtimestamp(generated.number(), UTC)
+    stamp = utc_marks.record_stamp(moment)
+    read_back = datetime.fromisoformat(stamp.removesuffix(utc_marks.ZULU) + utc_marks.UTC_OFFSET)
+    assert (stamp.endswith(utc_marks.ZULU), read_back) == (True, moment)
+
+
+def test_must_spell_a_moment_in_another_offset_as_the_same_utc_instant() -> None:
+    moment = datetime.fromtimestamp(generated.number(), UTC)
+    elsewhere = moment.astimezone(timezone(timedelta(hours=generated.count())))
+    assert utc_marks.record_stamp(elsewhere) == utc_marks.record_stamp(moment)

@@ -6,6 +6,7 @@ from harness.hooks import artifact_check as gate
 from harness.hooks import master_session, parking_lot_fields
 from harness.shared import claude_code_protocol, messages
 from harness.testing import generated
+from harness.transcripts import handle
 from tests.hooks.artifact_bench import (
     Bench,
     answered,
@@ -47,7 +48,7 @@ def already_answered(doc: str, answer: str) -> messages.Text:
 
 
 def judge(bench: Bench, tool: str, tool_input: object) -> tuple[str, messages.Text | None]:
-    return gate.evaluate(tool, tool_input, bench.session, bench.transcript, page=bench.page())
+    return gate.evaluate(tool, tool_input, bench.session, transcript=bench.transcript, page=bench.page())
 
 
 def test_control_an_input_that_is_no_object_defers() -> None:
@@ -171,7 +172,8 @@ def test_must_deny_a_peers_page_before_judging_its_shape() -> None:
 def test_control_a_write_with_no_session_skips_the_peer_check() -> None:
     bench = Bench()
     tool_input = write(bench.peer(), gate.LOG, log_id(), log_data())
-    assert gate.evaluate(claude_code_protocol.ARTIFACT_DATA, tool_input, None, None, page=bench.page()) == DEFERRED
+    judged = gate.evaluate(claude_code_protocol.ARTIFACT_DATA, tool_input, transcript=handle.EMPTY, page=bench.page())
+    assert judged == DEFERRED
 
 
 def test_must_deny_a_write_the_page_already_holds() -> None:
@@ -251,15 +253,7 @@ def test_control_no_transcript_holds_a_new_question_against_nothing() -> None:
     tool_input = write(
         url, parking_lot_fields.QUESTIONS, question_id(), question_data(**{parking_lot_fields.QUESTION: run})
     )
-    assert (
-        gate.evaluate(claude_code_protocol.ARTIFACT_DATA, tool_input, bench.session, None, page=bench.page())
-        == DEFERRED
+    judged = gate.evaluate(
+        claude_code_protocol.ARTIFACT_DATA, tool_input, bench.session, transcript=handle.EMPTY, page=bench.page()
     )
-
-
-def test_control_a_write_that_parks_no_question_reads_no_answers() -> None:
-    bench = Bench()
-    bench.write([])
-    judge(bench, claude_code_protocol.ARTIFACT_DATA, write(bench.own(), gate.LOG, log_id(), log_data()))
-    expected = [(gate.REFUSED_KIND, gate.WRITE_RESULT_NEEDLES), (gate.LANDED_KIND, gate.WRITE_RESULT_NEEDLES)]
-    assert bench.folded == expected
+    assert judged == DEFERRED

@@ -134,7 +134,6 @@ ADVISORY = (
     (FIGURE, re.compile(r"\b\d+(?:\.\d+)?\s*(?:" + "|".join(UNITS) + r")\b")),
 )
 
-SPACE = " "
 EMPTY_QUOTES = '""'
 TEXT_WIDTH = 120
 WORDS = "{count} words"
@@ -163,7 +162,7 @@ class LintFiles(PathChecks, Protocol):
 
 
 def strip(text: str) -> str:
-    return QUOTED.sub(EMPTY_QUOTES, CODE_SPAN.sub(SPACE, text))
+    return QUOTED.sub(EMPTY_QUOTES, CODE_SPAN.sub(plain_words.SPACE, text))
 
 
 def british_hit(text: str) -> str | None:

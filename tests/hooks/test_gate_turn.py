@@ -7,6 +7,7 @@ from harness.hooks import gate_turn
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import claude_temp
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks
 from tests.fakes import FakeFiles
 from tests.words import folder, word
@@ -16,7 +17,7 @@ class Bench:
     def __init__(self) -> None:
         self.files = FakeFiles()
         self.slot_root, self.latch_root = folder(word()), folder(word())
-        self.session, self.transcript, self.repo = generated.session_id(), folder(word(), word()), word()
+        self.session, self.transcript, self.repo = generated.session_id(), handle.named(folder(word(), word())), word()
         self.next_head = (generated.session_id(), word())
         self.killed_peers: list[tuple[str, str]] = [self.next_head]
         self.expired_head: tuple[str, str] | None = None
@@ -24,12 +25,12 @@ class Bench:
         self.ahead_of: str | None = None
         self.slot_live = False
         self.own_launch_live = False
-        self.launched_asks: list[str] = []
+        self.launched_asks: list[handle.Session] = []
         self.error: Exception | None = None
-        self.released_asks: list[tuple[str, str, str]] = []
-        self.killed_asks: list[tuple[str, str, str]] = []
-        self.expired_asks: list[tuple[str, str, str]] = []
-        self.ahead_asks: list[tuple[str, str]] = []
+        self.released_asks: list[tuple[str, handle.Session, str]] = []
+        self.killed_asks: list[tuple[str, handle.Session, str]] = []
+        self.expired_asks: list[tuple[str, handle.Session, str]] = []
+        self.ahead_asks: list[tuple[handle.Session, str]] = []
         self.held_asks: list[str] = []
         self.errors: list[BaseException] = []
 
@@ -47,29 +48,29 @@ class Bench:
             record=self.errors.append,
         )
 
-    def launched(self, transcript: str) -> bool:
+    def launched(self, transcript: handle.Session) -> bool:
         self.launched_asks.append(transcript)
         return self.own_launch_live
 
-    def released(self, session: str, transcript: str, directory: str) -> tuple[str, str] | None:
+    def released(self, session: str, transcript: handle.Session, directory: str) -> tuple[str, str] | None:
         self.released_asks.append((session, transcript, directory))
         if self.error is not None:
             raise self.error
         return self.released_head
 
-    def killed(self, session: str, transcript: str, directory: str) -> list[tuple[str, str]]:
+    def killed(self, session: str, transcript: handle.Session, directory: str) -> list[tuple[str, str]]:
         self.killed_asks.append((session, transcript, directory))
         if self.error is not None:
             raise self.error
         return self.killed_peers
 
-    def expired(self, session: str, transcript: str, directory: str) -> tuple[str, str] | None:
+    def expired(self, session: str, transcript: handle.Session, directory: str) -> tuple[str, str] | None:
         self.expired_asks.append((session, transcript, directory))
         if self.error is not None:
             raise self.error
         return self.expired_head
 
-    def ahead(self, transcript: str, directory: str) -> str | None:
+    def ahead(self, transcript: handle.Session, directory: str) -> str | None:
         self.ahead_asks.append((transcript, directory))
         if self.error is not None:
             raise self.error
@@ -217,7 +218,7 @@ def test_must_record_a_released_slot_judgment_that_raised_and_owe_nothing() -> N
 def test_control_no_transcript_owes_nothing() -> None:
     bench = Bench()
     bench.slot(owner_naming(bench.session))
-    assert gate_turn.handover_owed(bench.session, None, bench.turns()) == []
+    assert gate_turn.handover_owed(bench.session, handle.EMPTY, bench.turns()) == []
 
 
 def test_control_no_session_owes_nothing() -> None:
@@ -335,11 +336,12 @@ def test_must_record_a_turn_read_that_raised_and_tell_nothing() -> None:
 def test_must_judge_the_payloads_session_and_transcript_after_a_tool() -> None:
     bench = Bench()
     bench.queue_alone(bench.entry())
-    payload = {protocol.SESSION_ID: bench.session, protocol.TRANSCRIPT_PATH: bench.transcript}
-    assert gate_turn.after_tool(payload, turns=bench.turns()) == gate_turn.TURN_NOTICE.format(repo=bench.repo)
+    payload = {protocol.SESSION_ID: bench.session}
+    notice = gate_turn.after_tool(payload, bench.transcript, turns=bench.turns())
+    assert notice == gate_turn.TURN_NOTICE.format(repo=bench.repo)
 
 
 def test_control_a_payload_with_no_session_is_told_nothing() -> None:
     bench = Bench()
     bench.queue_alone(bench.entry())
-    assert gate_turn.after_tool({protocol.TRANSCRIPT_PATH: bench.transcript}, turns=bench.turns()) is None
+    assert gate_turn.after_tool({}, bench.transcript, turns=bench.turns()) is None

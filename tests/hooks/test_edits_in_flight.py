@@ -3,7 +3,9 @@ from datetime import UTC, datetime
 from harness.hooks import gate_cadence_check as gate
 from harness.shared import workspace_names
 from harness.testing import generated
+from harness.transcripts import handle
 from tests.hooks.cadence_bench import Bench, python_command
+from tests.transcripts import transcript_fixtures
 from tests.words import folder, line, word
 
 
@@ -11,7 +13,7 @@ def audit_command() -> str:
     return python_command(folder(word(), gate.SESSION_AUDIT_SCRIPT + workspace_names.PYTHON_SUFFIX), word())
 
 
-def editing(bench: Bench, repo: str, *items: str) -> str:
+def editing(bench: Bench, repo: str, *items: str) -> handle.Session:
     transcript = bench.transcript()
     bench.editing[bench.sessions[transcript]] = {repo: list(items)}
     return transcript
@@ -110,5 +112,5 @@ def test_control_a_session_audit_named_with_no_subcommand_is_not_judged() -> Non
 def test_control_no_transcript_on_disk_judges_nothing() -> None:
     bench = Bench()
     transcript = editing(bench, generated.repo_name(), word())
-    bench.files.remove(transcript)
+    transcript_fixtures.remove(bench.files, transcript)
     assert gate.audit_in_flight(audit_command(), transcript, cadence=bench.cadence) is None

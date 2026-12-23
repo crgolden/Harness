@@ -1,7 +1,7 @@
 import os
 from argparse import Namespace
 
-from harness.shared import exit_codes, text_lines, workspace_names
+from harness.shared import exit_codes, plain_words, text_lines, workspace_names
 from harness.skills.docs_audit import citers
 from harness.testing import generated
 from tests import picks
@@ -27,7 +27,7 @@ class Docs:
         first, second, third, fourth = self.title_words
         self.title = f"{first} {second} ({third}, {fourth})"
         self.anchor = citers.HYPHEN.join(word.lower() for word in self.title_words)
-        self.other_title = citers.SPACE.join(words())
+        self.other_title = plain_words.SPACE.join(words())
         self.files.write_text(
             self.doc, f"# {generated.uppercase_token()}\n\n## {self.title}\n\n## {self.other_title}\n"
         )
@@ -46,7 +46,7 @@ class Docs:
 
     def prefix(self) -> str:
         first, second, *_ = self.title_words
-        return citers.SPACE.join((first, second))
+        return plain_words.SPACE.join((first, second))
 
     def problems(self, line: str) -> list[list[str]]:
         self.files.write_text(self.citing, line + "\n")
@@ -112,7 +112,7 @@ def test_control_a_section_mark_inside_link_text_stays_quiet() -> None:
 def test_control_a_section_mark_after_another_files_name_is_not_this_docs() -> None:
     docs = Docs()
     other = docs.repo + "/" + generated.uppercase_token() + workspace_names.MARKDOWN_SUFFIX
-    mark = citers.SPACE.join(words())
+    mark = plain_words.SPACE.join(words())
     line = f"{generated.text()} ({other} § {mark}) {generated.lowercase_token()} {docs.link()} {generated.text()}."
     assert docs.problems(line) == [[]]
 
@@ -124,7 +124,7 @@ def test_control_a_bare_section_mark_stops_at_a_colon() -> None:
 
 
 def test_must_fire_on_a_bare_section_mark_naming_no_heading() -> None:
-    docs, missing = Docs(), citers.SPACE.join(words())
+    docs, missing = Docs(), plain_words.SPACE.join(words())
     line = f"{generated.text()} {docs.link()} § {missing}: {generated.text()}."
     assert docs.problems(line) == [[citers.SECTION + missing]]
 

@@ -15,16 +15,15 @@ from harness.hooks import (
     goal_pin,
     peer_message_check,
     session_name_check,
-    stop_feedback,
     stop_tokens,
 )
-from harness.hooks.stop_tokens import STOP_HOOK_MARK
 from harness.ports import ErrorRecorder
 from harness.shared import (
     argparse_words,
     claude_code_protocol,
     claude_temp,
     env_names,
+    hook_marks,
     json_fields,
     messages,
     os_names,
@@ -37,6 +36,7 @@ from harness.shared import (
     workspace_names,
 )
 from harness.shared.safe_names import safe_name
+from harness.transcripts import handle, session
 
 ONE_EVENT = 1
 NO_SECONDS = 0
@@ -70,9 +70,7 @@ ASSISTANT_TEXT_EVENT = "assistant text"
 HOOK_TIMED_OUT = "hook timed out: {hook}"
 STOP_GATE_HOOK = "stop hook"
 A_PEER = "a peer"
-USER_REJECTED = "user-rejected"
 
-TAIL_BYTES = 3 * 1024 * 1024
 HOOK_TIMEOUT_SECONDS = 600
 DENIES_KEPT = 5
 LINE_LIMIT = 220
@@ -81,29 +79,11 @@ ITEM_LIMIT = 140
 GOAL_LIMIT = 120
 CARD_ITEMS = 6
 ELLIPSIS = "..."
-LINE_END = b"\n"
 PID_DOMAIN_SEPARATOR = ":"
 UNKNOWN_MACHINE = "unknown"
 UNKNOWN_DOMAIN = "?"
 HTTPS = "https://"
 
-TURN_END_SUBTYPE = "turn_duration"
-STOP_SUMMARY_SUBTYPE = "stop_hook_summary"
-HOOK_CANCELLED = "hook_cancelled"
-TOOL_DENIAL_KIND = "toolDenialKind"
-TIMED_OUT = "timedOut"
-HOOK_ERRORS = "hookErrors"
-HOOK_COUNT = "hookCount"
-GOAL_REASON = "reason"
-RE_HOOK_DENY = re.compile(
-    r"^\s*"
-    + claude_code_protocol.PRE_TOOL_USE
-    + claude_code_protocol.EVENT_SEPARATOR
-    + r"(?P<tool>\w+)"
-    + re.escape(claude_code_protocol.HOOK_ERROR)
-    + r"\s*(?P<reason>.*)$",
-    re.DOTALL,
-)
 RE_DECISION_LINE = re.compile(r"^(?P<at>\S+)\t(?P<session>\S+)\t(?P<signal>\S+)")
 MERMAID_VERSION = "10.9.1"
 MERMAID_SCRIPT = f"https://cdnjs.cloudflare.com/ajax/libs/mermaid/{MERMAID_VERSION}/mermaid.min.js"
@@ -211,7 +191,6 @@ WAITING_FOR = "waitingFor"
 CWD = "cwd"
 STARTED_AT = "startedAt"
 UPDATED_AT = "updatedAt"
-TRANSCRIPT = "transcript"
 TAIL = "tail"
 LAST_STOP = "lastStop"
 SIGNAL = "signal"
@@ -530,6 +509,8 @@ class StatusFiles(Protocol):
 
     def is_file(self, path: str) -> bool: ...
 
+    def is_dir(self, path: str) -> bool: ...
+
     def read_text(self, path: str) -> str: ...
 
     def modified(self, path: str) -> float: ...
@@ -571,8 +552,9 @@ class Status:
     declaration_path: Callable[[str], str]
     read_view: Callable[[str], Record | None]
     parking_url: Callable[[str], str | None]
-    ejected: Callable[[str, str | None], str | None]
-    peer_decision: Callable[[str | None], tuple[str, str | None]]
+    ejected: Callable[[str, handle.Session], str | None]
+    peer_decision: Callable[[handle.Session], tuple[str, str | None]]
+    transcript_by_id: Callable[[str], handle.Session]
     record_error: ErrorRecorder
     now: datetime
 
@@ -586,13 +568,12 @@ class PageData:
 
 def places(environ: Mapping[str, str], workspace: str, stop_state: str, slot: str, quarantine: str) -> Places:
     profile = claude_temp.home_in(environ)
-    config = os.path.join(profile, claude_temp.CLAUDE_FOLDER)
     machine = environ.get(env_names.COMPUTERNAME)
     return Places(
         profile=profile,
         machine=machine.strip() if machine and machine.strip() else UNKNOWN_MACHINE,
-        registry=os.path.join(config, claude_code_protocol.SESSIONS_FOLDER),
-        projects=os.path.join(config, claude_code_protocol.PROJECTS_FOLDER),
+        registry=os.path.join(claude_temp.config_folder(environ), claude_code_protocol.SESSIONS_FOLDER),
+        projects=session.projects_folder(environ),
         workspace=workspace,
         stop_state=stop_state,
         slot=slot,
@@ -661,66 +642,6 @@ def registry_entries(status: Status) -> list[Record]:
     return entries
 
 
-def transcript_for(session_id: str, status: Status) -> str | None:
-    try:
-        folders = status.files.list_dir(status.places.projects)
-    except OSError:
-        return None
-    name = session_id + claude_code_protocol.TRANSCRIPT_SUFFIX
-    found = [
-        path
-        for path in (os.path.join(status.places.projects, folder, name) for folder in folders)
-        if status.files.is_file(path)
-    ]
-    return max(found, key=status.files.modified) if found else None
-
-
-def tail_lines(raw: bytes, start: int) -> list[bytes]:
-    _, *after = lines = raw.split(LINE_END)
-    return after if start > text_lines.FILE_START else lines
-
-
-def tail_records(path: str, status: Status, max_bytes: int = TAIL_BYTES) -> list[Record]:
-    try:
-        end = status.files.size(path)
-        start = max(text_lines.FILE_START, end - max_bytes)
-        raw = status.files.read_byte_range(path, start, end)
-    except OSError:
-        return []
-    records: list[Record] = []
-    for line in tail_lines(raw, start):
-        if not line.strip():
-            continue
-        try:
-            record = json.loads(line.decode(text_lines.UTF8, text_lines.REPLACE))
-        except ValueError:
-            continue
-        if isinstance(record, dict):
-            records.append(record)
-    return records
-
-
-def content_blocks(record: Record) -> list[Record]:
-    message = json_fields.mapping(record, claude_code_protocol.MESSAGE)
-    content = message.get(claude_code_protocol.CONTENT)
-    if isinstance(content, str):
-        return [{claude_code_protocol.TYPE: claude_code_protocol.TEXT, claude_code_protocol.TEXT: content}]
-    return [block for block in content if isinstance(block, dict)] if isinstance(content, list) else []
-
-
-def result_text(block: Record) -> str | None:
-    content = block.get(claude_code_protocol.CONTENT)
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        return "\n".join(
-            part[claude_code_protocol.TEXT]
-            for part in content
-            if isinstance(part, dict) and isinstance(part.get(claude_code_protocol.TEXT), str)
-        )
-    return None
-
-
 def first_line(text: str | None, limit: int = LINE_LIMIT) -> str | None:
     line = next((part.strip() for part in text.splitlines() if part.strip()), None) if text else None
     if line is None:
@@ -764,12 +685,12 @@ def gate_for_reason(reason: str, signatures: Signatures) -> str | None:
 
 
 def peer_name(text: str) -> str:
-    match = peer_message_check.RE_PEER_MESSAGE.search(text)
-    name = match.group(peer_message_check.NAME_GROUP) if match else None
+    found = session.peer_messages_in(text)
+    name = found[0].name if found else None
     return name if name is not None and name.strip() else A_PEER
 
 
-def scan_tail(records: Sequence[Record], signatures: Signatures, now: datetime) -> Record:
+def scan_tail(records: Sequence[session.TailRecord], signatures: Signatures, now: datetime) -> Record:
     scan = TailScan(signatures, len(records))
     for record in records:
         scan.fold(record)
@@ -779,7 +700,7 @@ def scan_tail(records: Sequence[Record], signatures: Signatures, now: datetime) 
 class TailScan:
     def __init__(self, signatures: Signatures, count: int) -> None:
         self.signatures = signatures
-        self.results: set[str] = set()
+        self.results: set[str | None] = set()
         self.state: Record = {
             LAST_RECORD_AT: None,
             LAST_ASSISTANT: None,
@@ -802,82 +723,70 @@ class TailScan:
     def event(self, name: str, at: datetime | None) -> None:
         self.state[LAST_EVENT], self.state[LAST_EVENT_AT] = name, at
 
-    def fold(self, record: Record) -> None:
-        at = parse_time(record.get(claude_code_protocol.TIMESTAMP))
+    def fold(self, record: session.TailRecord) -> None:
+        at = record.timestamp
         if at:
             self.state[LAST_RECORD_AT] = at
-        handlers: dict[str, Callable[[Record, datetime | None], None]] = {
-            claude_code_protocol.ATTACHMENT: self.fold_attachment,
-            claude_code_protocol.SYSTEM: self.fold_system,
-            claude_code_protocol.USER: self.fold_user,
-            claude_code_protocol.ASSISTANT: self.fold_assistant,
-        }
-        handler = handlers.get(str(record.get(claude_code_protocol.TYPE)))
-        if handler:
-            handler(record, at)
+        for event in record.events:
+            self.fold_event(event, at)
+
+    def fold_event(self, event: session.TailEvent, at: datetime | None) -> None:
+        match event:
+            case session.HookCancelled():
+                self.fold_cancelled(event, at)
+            case session.StopFeedback():
+                self.stop_feedback(event.text, at)
+            case session.GoalStatus():
+                self.state[GOAL] = {
+                    TEXT: event.condition,
+                    claude_code_protocol.GOAL_MET: event.met,
+                    REASON: first_line(event.reason),
+                    SOURCE: claude_code_protocol.GOAL_COMMAND,
+                    AT: at,
+                }
+            case session.MidTurnInput():
+                self.state[LAST_OPERATOR_AT] = at
+                self.event(MID_TURN_MESSAGE, at)
+            case session.QueuedPeer():
+                self.state[LAST_PEER] = peer_name(event.prompt) if event.prompt is not None else None
+            case session.StopSummary():
+                self.state[STOP_SUMMARY] = {AT: at, REASON: first_line(event.first_error), HOOKS: event.hooks}
+            case session.TurnEnded():
+                self.state[TURN_ENDED_AT] = at
+            case _:
+                self.fold_exchange(event, at)
+
+    def fold_exchange(self, event: session.TailEvent, at: datetime | None) -> None:
+        match event:
+            case session.OperatorText():
+                self.fold_operator(event.text, at)
+            case session.TailResult():
+                self.fold_result(event, at)
+            case session.PeerText():
+                self.state[LAST_PEER] = peer_name(event.text)
+                self.event(PEER_MESSAGE, at)
+            case session.Notification():
+                self.event(TASK_NOTIFICATION, at)
+            case session.TailCall():
+                self.fold_call(event, at)
+            case session.SaidText():
+                self.fold_said(event, at)
 
     def stop_feedback(self, feedback: str, at: datetime | None) -> None:
         self.state[STOP_FEEDBACK] = {
             AT: at,
             REASON: first_line(feedback),
-            HOOK: STOP_GATE_HOOK if feedback.startswith(STOP_HOOK_MARK) else claude_code_protocol.GOAL_COMMAND,
+            HOOK: STOP_GATE_HOOK
+            if feedback.startswith(hook_marks.STOP_HOOK_MARK)
+            else claude_code_protocol.GOAL_COMMAND,
         }
         self.event(STOP_BLOCKED, at)
 
-    def fold_attachment(self, record: Record, at: datetime | None) -> None:
-        attachment = json_fields.mapping(record, claude_code_protocol.ATTACHMENT)
-        kind = attachment.get(claude_code_protocol.TYPE)
-        feedback = stop_feedback.feedback_text(record)
-        if kind == HOOK_CANCELLED:
-            self.state[HOOK_CANCELS] += ONE_EVENT
-            if attachment.get(TIMED_OUT):
-                self.state[HOOK_TIMEOUTS] += ONE_EVENT
-                self.event(HOOK_TIMED_OUT.format(hook=attachment.get(claude_code_protocol.HOOK_NAME)), at)
-        elif feedback is not None:
-            self.stop_feedback(feedback, at)
-        elif kind == claude_code_protocol.GOAL_STATUS:
-            self.state[GOAL] = {
-                TEXT: attachment.get(claude_code_protocol.GOAL_CONDITION),
-                claude_code_protocol.GOAL_MET: attachment.get(claude_code_protocol.GOAL_MET),
-                REASON: first_line(attachment.get(GOAL_REASON)),
-                SOURCE: claude_code_protocol.GOAL_COMMAND,
-                AT: at,
-            }
-        elif kind == claude_code_protocol.QUEUED_COMMAND:
-            self.fold_queued(attachment, at)
-
-    def fold_queued(self, attachment: Record, at: datetime | None) -> None:
-        origin = json_fields.mapping(attachment, claude_code_protocol.ORIGIN)
-        if origin.get(claude_code_protocol.ORIGIN_KIND) == claude_code_protocol.HUMAN:
-            self.state[LAST_OPERATOR_AT] = at
-            self.event(MID_TURN_MESSAGE, at)
-        elif origin.get(claude_code_protocol.ORIGIN_KIND) == claude_code_protocol.PEER:
-            prompt = attachment.get(claude_code_protocol.PROMPT)
-            self.state[LAST_PEER] = peer_name(prompt) if isinstance(prompt, str) else None
-
-    def fold_system(self, record: Record, at: datetime | None) -> None:
-        if record.get(claude_code_protocol.SUBTYPE) == STOP_SUMMARY_SUBTYPE:
-            errors = record.get(HOOK_ERRORS) or []
-            self.state[STOP_SUMMARY] = {
-                AT: at,
-                REASON: first_line(next(iter(errors))) if errors else None,
-                HOOKS: record.get(HOOK_COUNT),
-            }
-        elif record.get(claude_code_protocol.SUBTYPE) == TURN_END_SUBTYPE:
-            self.state[TURN_ENDED_AT] = at
-
-    def fold_user(self, record: Record, at: datetime | None) -> None:
-        text = goal_pin.operator_text(record)
-        if text is not None:
-            self.fold_operator(text, at)
-            return
-        for block in content_blocks(record):
-            if block.get(claude_code_protocol.TYPE) == claude_code_protocol.TOOL_RESULT:
-                self.fold_result(block, record, at)
-            elif block.get(claude_code_protocol.TYPE) == claude_code_protocol.TEXT and isinstance(
-                block.get(claude_code_protocol.TEXT), str
-            ):
-                self.fold_user_text(block[claude_code_protocol.TEXT], at)
+    def fold_cancelled(self, event: session.HookCancelled, at: datetime | None) -> None:
+        self.state[HOOK_CANCELS] += ONE_EVENT
+        if event.timed_out:
+            self.state[HOOK_TIMEOUTS] += ONE_EVENT
+            self.event(HOOK_TIMED_OUT.format(hook=event.hook), at)
 
     def fold_operator(self, text: str, at: datetime | None) -> None:
         self.state[LAST_OPERATOR_AT] = at
@@ -892,54 +801,37 @@ class TailScan:
                 AT: at,
             }
 
-    def fold_result(self, block: Record, record: Record, at: datetime | None) -> None:
-        self.results.add(str(block.get(claude_code_protocol.TOOL_USE_ID)))
-        text = result_text(block)
-        denial = RE_HOOK_DENY.match(text) if text else None
-        if denial and block.get(claude_code_protocol.IS_ERROR):
+    def fold_result(self, result: session.TailResult, at: datetime | None) -> None:
+        self.results.add(result.tool_use_id)
+        if result.denial is not None:
             self.state[DENIES].append(
                 {
-                    TOOL: denial.group(TOOL),
+                    TOOL: result.denial.tool,
                     AT: at,
-                    REASON: first_line(denial.group(REASON)),
-                    GATE: gate_for_reason(denial.group(REASON), self.signatures),
+                    REASON: first_line(result.denial.reason),
+                    GATE: gate_for_reason(result.denial.reason, self.signatures),
                 }
             )
             self.event(DENIED, at)
-        elif record.get(TOOL_DENIAL_KIND) == USER_REJECTED:
+        elif result.rejected:
             self.event(REJECTED, at)
         else:
             self.event(TOOL_RESULT_EVENT, at)
 
-    def fold_user_text(self, text: str, at: datetime | None) -> None:
-        if text.startswith(claude_code_protocol.STOP_FEEDBACK_PREFIX):
-            self.stop_feedback(text[len(claude_code_protocol.STOP_FEEDBACK_PREFIX) :].strip(), at)
-        elif claude_code_protocol.PEER_MESSAGE_OPEN in text:
-            self.state[LAST_PEER] = peer_name(text)
-            self.event(PEER_MESSAGE, at)
-        elif claude_code_protocol.NOTIFICATION_OPEN in text:
-            self.event(TASK_NOTIFICATION, at)
+    def fold_call(self, call: session.TailCall, at: datetime | None) -> None:
+        self.state[LAST_ASSISTANT] = {KIND: claude_code_protocol.TOOL_USE, TOOL: call.tool, ID: call.call_id, AT: at}
+        self.event(TOOL_CALL_EVENT, at)
 
-    def fold_assistant(self, record: Record, at: datetime | None) -> None:
-        for block in content_blocks(record):
-            if block.get(claude_code_protocol.TYPE) == claude_code_protocol.TOOL_USE:
-                self.state[LAST_ASSISTANT] = {
-                    KIND: claude_code_protocol.TOOL_USE,
-                    TOOL: block.get(claude_code_protocol.TOOL_NAME_FIELD),
-                    ID: block.get(claude_code_protocol.BLOCK_ID),
-                    AT: at,
-                }
-                self.event(TOOL_CALL_EVENT, at)
-            elif block.get(claude_code_protocol.TYPE) == claude_code_protocol.TEXT and (
-                said := first_line(block.get(claude_code_protocol.TEXT), ASSISTANT_LIMIT)
-            ):
-                self.state[LAST_ASSISTANT] = {KIND: claude_code_protocol.TEXT, AT: at}
-                self.state[LAST_ASSISTANT_TEXT] = said
-                self.event(ASSISTANT_TEXT_EVENT, at)
+    def fold_said(self, said: session.SaidText, at: datetime | None) -> None:
+        line = first_line(said.text, ASSISTANT_LIMIT)
+        if line:
+            self.state[LAST_ASSISTANT] = {KIND: claude_code_protocol.TEXT, AT: at}
+            self.state[LAST_ASSISTANT_TEXT] = line
+            self.event(ASSISTANT_TEXT_EVENT, at)
 
     def finish(self, now: datetime) -> Record:
         last = self.state[LAST_ASSISTANT]
-        if last and last[KIND] == claude_code_protocol.TOOL_USE and str(last[ID]) not in self.results:
+        if last and last[KIND] == claude_code_protocol.TOOL_USE and last[ID] not in self.results:
             self.state[IN_FLIGHT] = {TOOL: last[TOOL], SINCE: last[AT], AGE: age_text(last[AT], now)}
         self.state[DENIES] = self.state[DENIES][-DENIES_KEPT:]
         return self.state
@@ -1110,7 +1002,7 @@ def turn_ended(tail: Record) -> bool:
     return last.get(AT) is None or bool(ended >= last[AT])
 
 
-def peer_reply_owed(transcript: str | None, status: Status) -> str | None:
+def peer_reply_owed(transcript: handle.Session, status: Status) -> str | None:
     try:
         decision, reason = status.peer_decision(transcript)
     except (OSError, ValueError) as error:
@@ -1119,15 +1011,15 @@ def peer_reply_owed(transcript: str | None, status: Status) -> str | None:
     return str(reason) if decision == peer_message_check.DENY and reason is not None else None
 
 
-def stuck_on(session: Session, status: Status) -> Verdict:
+def stuck_on(session: Session, status: Status, transcript: handle.Session) -> Verdict:
     tail = session.get(TAIL) or {}
     return (
         process_verdict(session)
         or registry_wait_verdict(session, tail)
-        or (idle_verdict(session, tail, status) if turn_ended(tail) else None)
+        or (idle_verdict(session, tail, status, transcript) if turn_ended(tail) else None)
         or refusal_verdict(session, tail)
         or open_call_verdict(session, tail, status.now)
-        or newest_message_verdict(session, tail, status)
+        or newest_message_verdict(tail, status, transcript)
         or NO_RECORDS
     )
 
@@ -1151,10 +1043,10 @@ def registry_wait_verdict(session: Session, tail: Record) -> Verdict | None:
     return WARNING, WAITING_LABEL, detail
 
 
-def idle_verdict(session: Session, tail: Record, status: Status) -> Verdict:
+def idle_verdict(session: Session, tail: Record, status: Status, transcript: handle.Session) -> Verdict:
     last_event = tail.get(LAST_EVENT)
     if last_event == PEER_MESSAGE:
-        return peer_verdict(session, tail, status, PEER_IDLE_LABEL.format(peer=tail.get(LAST_PEER)))
+        return peer_verdict(tail, status, PEER_IDLE_LABEL.format(peer=tail.get(LAST_PEER)), transcript)
     if last_event in (OPERATOR_MESSAGE, MID_TURN_MESSAGE, TASK_NOTIFICATION):
         return INFO, MESSAGE_IDLE_LABEL.format(event=last_event), None
     signal = (session.get(LAST_STOP) or {}).get(SIGNAL)
@@ -1169,8 +1061,8 @@ def idle_verdict(session: Session, tail: Record, status: Status) -> Verdict:
     return GOOD, IDLE_LABEL.format(signal=signal or NO_DECISION), tail.get(LAST_ASSISTANT_TEXT)
 
 
-def peer_verdict(session: Session, tail: Record, status: Status, quiet_label: str) -> Verdict:
-    owed = peer_reply_owed(session.get(TRANSCRIPT), status)
+def peer_verdict(tail: Record, status: Status, quiet_label: str, transcript: handle.Session) -> Verdict:
+    owed = peer_reply_owed(transcript, status)
     if owed:
         return WARNING, PEER_OWED_LABEL.format(peer=tail.get(LAST_PEER)), first_line(owed)
     return INFO, quiet_label, PEER_QUIET_DETAIL
@@ -1207,10 +1099,10 @@ def open_call_verdict(session: Session, tail: Record, now: datetime) -> Verdict 
     return INFO, CALL_LABEL.format(tool=in_flight[TOOL]), CALL_DETAIL.format(age=in_flight[AGE])
 
 
-def newest_message_verdict(session: Session, tail: Record, status: Status) -> Verdict | None:
+def newest_message_verdict(tail: Record, status: Status, transcript: handle.Session) -> Verdict | None:
     last_event = tail.get(LAST_EVENT)
     if last_event == PEER_MESSAGE and tail.get(LAST_PEER):
-        return peer_verdict(session, tail, status, PEER_NEWEST_LABEL.format(peer=tail[LAST_PEER]))
+        return peer_verdict(tail, status, PEER_NEWEST_LABEL.format(peer=tail[LAST_PEER]), transcript)
     if last_event in (OPERATOR_MESSAGE, MID_TURN_MESSAGE):
         return INFO, OPERATOR_NEWEST_LABEL, OPERATOR_NEWEST_DETAIL
     if last_event:
@@ -1257,15 +1149,16 @@ class SessionContext:
         status = self.status
         session_id = str(entry[claude_code_protocol.REGISTRY_SESSION_ID])
         local = entry.get(claude_code_protocol.PID_DOMAIN) == self.domain
-        transcript = transcript_for(session_id, status)
-        tail = scan_tail(tail_records(transcript, status), status.signatures, status.now) if transcript else {}
+        transcript = status.transcript_by_id(session_id)
+        records = session.transcript_tail(transcript, files=status.files) if transcript else []
+        tail = scan_tail(records, status.signatures, status.now) if transcript else {}
         decided = self.decisions.get(session_id)
         last_stop: dict[str, object] = {}
         if decided:
             decided_at, signal = decided
             last_stop = {AT: decided_at, SIGNAL: signal}
         blocks, asks = stop_state_files(session_id, status)
-        session: Session = {
+        held: Session = {
             NAME: entry.get(claude_code_protocol.REGISTRY_NAME) or session_id[: safe_names.SHORT_ID_LENGTH],
             SESSION_ID: session_id,
             SHORT: session_id[: safe_names.SHORT_ID_LENGTH],
@@ -1289,7 +1182,6 @@ class SessionContext:
             UPDATED_AT: parse_time(
                 entry.get(REGISTRY_STATUS_UPDATED_AT) or entry.get(claude_code_protocol.REGISTRY_UPDATED_AT)
             ),
-            TRANSCRIPT: transcript,
             TAIL: tail,
             LAST_STOP: last_stop,
             BLOCKS_THIS_TURN: blocks,
@@ -1300,10 +1192,10 @@ class SessionContext:
             GATE_RUNNING: self.running_gates.get(session_id),
             GOAL: tail.get(GOAL) if tail else None,
         }
-        severity, label, detail = stuck_on(session, status)
-        session[STUCK] = {SEVERITY: severity, LABEL: label, DETAIL: detail}
-        session[LAST_ACTIVITY] = tail.get(LAST_RECORD_AT) if tail else None
-        return session
+        severity, label, detail = stuck_on(held, status, transcript)
+        held[STUCK] = {SEVERITY: severity, LABEL: label, DETAIL: detail}
+        held[LAST_ACTIVITY] = tail.get(LAST_RECORD_AT) if tail else None
+        return held
 
 
 def jsonable(value: object) -> Any:

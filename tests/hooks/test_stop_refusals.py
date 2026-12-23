@@ -5,13 +5,14 @@ import pytest
 
 from harness.hooks import coordination, parking_lot_fields, stop_tokens, work_product_closure
 from harness.hooks import stop_check as gate
-from harness.shared import messages, plain_words, text_lines
+from harness.shared import hook_marks, messages, plain_words, text_lines
 from harness.shared.adapter_set import Adapters
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks
 from tests.fakes import FakeFiles, fake_adapters
 from tests.hooks.stop_bench import REFUSAL_NAMES, Recorder, quiet
-from tests.words import SPACE, line, word
+from tests.words import line, word
 
 CMDLET_JOIN = "-"
 
@@ -21,7 +22,7 @@ def refused(v: types.SimpleNamespace) -> tuple[str, str]:
 
 
 def token_line(token: str, payload: str) -> str:
-    return token + stop_tokens.TOKEN_COLON + SPACE + payload
+    return token + stop_tokens.TOKEN_COLON + plain_words.SPACE + payload
 
 
 def test_no_row_is_listed_twice() -> None:
@@ -208,7 +209,7 @@ def test_control_one_refusal_holding_a_numbered_list_shows_one_line() -> None:
         gate.LISTED_ITEM.format(number=generated.count(), item=word()),
     ]
     body = word() + plain_words.FULL_STOP + text_lines.LINE_END + text_lines.LINE_END.join(items)
-    shown = gate.unearned_text(stop_tokens.STOP_HOOK_MARK + SPACE + body, None, reason_file=word())
+    shown = gate.unearned_text(hook_marks.STOP_HOOK_MARK + plain_words.SPACE + body, None, reason_file=word())
     assert text_lines.LINE_END not in shown
 
 
@@ -275,7 +276,7 @@ def parked_vetoes(
     signal: str, page: PageRecorders, require_parked: bool = True, waiting: bool = False
 ) -> types.SimpleNamespace:
     return gate.parked_question_vetoes(
-        word(), signal, word(), word(), word(), False, waiting, require_parked, pages=page.checks()
+        word(), signal, handle.named(word()), word(), word(), False, waiting, require_parked, pages=page.checks()
     )
 
 
@@ -317,7 +318,7 @@ def landing(signal: str, commit_ask: bool = False, stale: object = None) -> tupl
         peer_landing_asked=Recorder(None),
         unlanded_claim_without_fetch=Recorder(stale),
     )
-    return gate.landing_claim_vetoes(word(), signal, word(), (), landings=checks)
+    return gate.landing_claim_vetoes(word(), signal, handle.named(word()), (), landings=checks)
 
 
 def test_a_commit_ask_without_its_message_refuses_a_queued_stop() -> None:
@@ -365,7 +366,7 @@ def obligations(
     return gate.session_obligation_vetoes(
         word(),
         signal,
-        word(),
+        handle.named(word()),
         word(),
         True,
         False,

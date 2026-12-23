@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from harness import ports
-from harness.shared import argparse_words, run_output, session_home, text_lines, workspace_names
+from harness.shared import argparse_words, plain_words, run_output, session_home, text_lines, workspace_names
 from harness.skills.backlog_audit import reconcile
 
 STATUS_CODE_GROUP = 1
@@ -43,7 +43,6 @@ RE_STATUS = re.compile(r"^(.{" + str(STATUS_CODE_WIDTH) + r"})\s(.+)$")
 RE_LOG_ROW = re.compile(r"^\s*([0-9a-f]{7,})\t(\S+)\t(.*)$")
 PATH_QUOTE = '"'
 INDENT = "  "
-WORD_JOIN = " "
 HEADER = "########## {name} ##########"
 PATH_LINE = "path: {path}"
 BRANCH_LINE = "branch: {branch}"
@@ -163,8 +162,8 @@ def branch_state(repo: str, branch: str, git: ports.GitCalls) -> str:
 def repo_dump(repo: str, options: Options, git: ports.GitCalls) -> Dump:
     name = os.path.basename(repo)
     dump = Dump(lines=[HEADER.format(name=name), PATH_LINE.format(path=repo)])
-    dump.lines.append(BRANCH_LINE.format(branch=WORD_JOIN.join(output(git, repo, REV_PARSE))))
-    dump.lines.append(HEAD_LINE.format(head=WORD_JOIN.join(output(git, repo, HEAD_LOG))))
+    dump.lines.append(BRANCH_LINE.format(branch=plain_words.SPACE.join(output(git, repo, REV_PARSE))))
+    dump.lines.append(HEAD_LINE.format(head=plain_words.SPACE.join(output(git, repo, HEAD_LOG))))
     status_part(name, repo, git, dump)
     dump.lines.append(WORKTREES_LINE)
     dump.lines.extend(INDENT + line for line in output(git, repo, WORKTREE_LIST))

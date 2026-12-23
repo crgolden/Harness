@@ -1,5 +1,4 @@
 import dataclasses
-import json
 import os
 import types
 from datetime import UTC, datetime, timedelta
@@ -7,17 +6,21 @@ from typing import Any
 
 from harness.hooks import commit_blocks, gate_cadence_check, parking_lot_commits, stop_tokens
 from harness.hooks import stop_check as gate
-from harness.shared import claude_code_protocol, gate_status, messages, text_lines, utc_marks
+from harness.shared import claude_code_protocol, gate_status, messages, plain_words, text_lines
 from harness.testing import generated
-from tests import picks, words
+from harness.transcripts import handle, session
+from tests import picks
 from tests.fakes import FakeFiles, LoadedModules, RefusingListings, UnloadableModules, fake_adapters
 from tests.hooks.stop_records import user
+from tests.hooks.test_stop_hook_facts import facts, read
+from tests.transcript_records import compact_line, tool_use
+from tests.transcripts import transcript_fixtures
 from tests.words import folder, word
 
 JSON_OPEN = "{"
 
 
-def assistant_with(parts: list[dict[str, Any]]) -> dict[str, Any]:
+def assistant_with(parts: Any) -> dict[str, Any]:
     return {
         claude_code_protocol.TYPE: claude_code_protocol.ASSISTANT,
         claude_code_protocol.MESSAGE: {claude_code_protocol.CONTENT: parts},
@@ -37,54 +40,57 @@ def no_cadence() -> None:
 
 
 def empty_facts() -> dict[str, Any]:
-    return gate.read_facts(
-        None, files=FakeFiles(), lines=fake_adapters(), held=fake_adapters(), record=list[BaseException]().append
-    )
+    record = list[BaseException]().append
+    return gate.read_facts(handle.EMPTY, files=FakeFiles(), lines=fake_adapters(), held=fake_adapters(), record=record)
 
 
 def test_must_read_no_last_operator_record_with_no_transcript() -> None:
-    assert gate.last_operator_record(None, adapters=fake_adapters()) is None
+    assert gate.last_operator_record(handle.EMPTY, adapters=fake_adapters()) is None
 
 
 def test_must_read_no_quoted_sources_with_no_transcript() -> None:
-    assert gate.quoted_sources(None, since=fake_adapters()) == []
+    assert gate.quoted_sources(handle.EMPTY, since=fake_adapters()) == []
 
 
 def test_must_owe_no_peer_reply_with_no_transcript() -> None:
-    assert gate.peer_reply_owed(None, adapters=fake_adapters()) is None
+    assert gate.peer_reply_owed(handle.EMPTY, adapters=fake_adapters()) is None
 
 
 def test_must_skip_a_transcript_the_index_cannot_read() -> None:
-    assert gate.newest_matrix_request([word()], raise_os) is None
+    assert gate.newest_matrix_request([handle.named(word())], raise_os) is None
 
 
 def test_must_read_no_parked_subjects_when_the_store_cannot_be_read() -> None:
-    session, adapters = word(), fake_adapters(RefusingListings())
-    adapters.files.make_dirs(parking_lot_commits.commits_dir(session, commits=adapters))
-    assert gate.parked_subjects(session, commits=adapters) == {}
+    session_id, adapters = word(), fake_adapters(RefusingListings())
+    adapters.files.make_dirs(parking_lot_commits.commits_dir(session_id, commits=adapters))
+    transcript = handle.named(transcript_fixtures.transcript_name(session_id))
+    assert gate.parked_subjects(transcript, commits=adapters) == {}
 
 
 def test_control_a_held_message_gives_its_subject() -> None:
     subject = word()
     held = [(word(), {claude_code_protocol.MESSAGE: subject + text_lines.LINE_END + text_lines.LINE_END + word()})]
-    assert list(gate.parked_subjects(word(), held, commits=fake_adapters()).values()) == [[subject]]
+    assert list(gate.parked_subjects(handle.named(word()), held, commits=fake_adapters()).values()) == [[subject]]
+
+
+def newest_blocks(record: dict[str, Any]) -> object:
+    return facts(user(word()), record)[gate.NEWEST][gate.BLOCKS]
 
 
 def test_must_name_string_content_as_no_block_list() -> None:
-    assert gate.block_types(word()) == gate.STRING_BLOCKS
+    assert newest_blocks(assistant_with(word())) == gate.STRING_BLOCKS
 
 
 def test_must_name_missing_content_as_unknown_blocks() -> None:
-    assert gate.block_types(None) == gate.UNKNOWN_BLOCKS
+    assert newest_blocks(assistant_with(None)) == session.UNKNOWN_LABEL
 
 
 def test_control_a_block_list_names_its_types() -> None:
-    blocks = [
-        {claude_code_protocol.TYPE: claude_code_protocol.TEXT},
-        {claude_code_protocol.TYPE: claude_code_protocol.TOOL_USE},
-    ]
+    record = tool_use(tool_id=generated.hex_token())
+    message = record[claude_code_protocol.MESSAGE]
+    message[claude_code_protocol.CONTENT] = [text_block(word()), *message[claude_code_protocol.CONTENT]]
     expected = gate.BLOCK_TYPE_JOIN.join([claude_code_protocol.TEXT, claude_code_protocol.TOOL_USE])
-    assert gate.block_types(blocks) == expected
+    assert newest_blocks(record) == expected
 
 
 def text_block(text: str) -> dict[str, str]:
@@ -92,84 +98,62 @@ def text_block(text: str) -> dict[str, str]:
 
 
 def test_must_take_no_text_from_a_record_that_is_no_assistant_message() -> None:
-    facts = empty_facts()
     record = {
         claude_code_protocol.TYPE: claude_code_protocol.SYSTEM,
         claude_code_protocol.MESSAGE: {claude_code_protocol.CONTENT: [text_block(word())]},
     }
-    gate.update_fact(facts, json.dumps(record), record=list[BaseException]().append)
-    assert facts[gate.ASSISTANT_TEXT] is None
+    assert facts(user(word()), record)[gate.ASSISTANT_TEXT] is None
 
 
 def test_must_take_no_text_from_an_assistant_string_content() -> None:
-    facts = empty_facts()
-    record = {
-        claude_code_protocol.TYPE: claude_code_protocol.ASSISTANT,
-        claude_code_protocol.MESSAGE: {claude_code_protocol.CONTENT: word()},
-    }
-    gate.update_fact(facts, json.dumps(record), record=list[BaseException]().append)
-    assert facts[gate.ASSISTANT_TEXT] is None
+    assert facts(user(word()), assistant_with(word()))[gate.ASSISTANT_TEXT] is None
 
 
 def test_control_an_assistant_block_list_gives_the_text() -> None:
-    facts, text = empty_facts(), word()
-    gate.update_fact(facts, json.dumps(assistant_with([text_block(text)])), record=list[BaseException]().append)
-    assert facts[gate.ASSISTANT_TEXT] == text
+    text = word()
+    assert facts(user(word()), assistant_with([text_block(text)]))[gate.ASSISTANT_TEXT] == text
 
 
 def test_must_skip_a_blank_line_without_counting_it_unparsed() -> None:
-    facts = empty_facts()
-    parsed = gate.parsed_line(facts, generated.blank(), record=list[BaseException]().append)
-    assert (parsed, facts[gate.BAD_JSON]) == (None, gate.NO_COUNT)
+    blank = (generated.blank() + text_lines.LINE_END).encode()
+    assert read(compact_line(user(word())) + blank)[gate.BAD_JSON] == gate.NO_COUNT
 
 
 def test_control_a_line_that_does_not_parse_is_counted() -> None:
-    facts, unparsed = empty_facts(), [JSON_OPEN + word()]
-    parsed = gate.parsed_line(facts, picks.first(unparsed), record=list[BaseException]().append)
-    assert (parsed, facts[gate.BAD_JSON]) == (None, len(unparsed))
+    unparsed = [(JSON_OPEN + word() + text_lines.LINE_END).encode()]
+    assert read(compact_line(user(word())) + b"".join(unparsed))[gate.BAD_JSON] == len(unparsed)
 
 
-def test_must_count_a_tool_call_whose_content_is_no_list() -> None:
-    facts, calls = empty_facts(), [word()]
-    gate.count_tool_uses(facts, picks.first(calls))
-    assert (facts[gate.TOOL_CALLS], facts[gate.TOOL_USES]) == (len(calls), gate.NO_COUNT)
-
-
-def edit_call(target: str | None) -> dict[str, Any]:
-    return {
-        claude_code_protocol.TYPE: claude_code_protocol.TOOL_USE,
-        claude_code_protocol.BLOCK_ID: word(),
-        claude_code_protocol.TOOL_NAME_FIELD: claude_code_protocol.EDIT,
-        claude_code_protocol.TOOL_INPUT_FIELD: {claude_code_protocol.FILE_PATH: target},
-    }
+def edit_call(target: str | None) -> session.Used:
+    return session.Used(claude_code_protocol.EDIT, None, target, None, None, is_work=True)
 
 
 def test_must_note_no_write_that_names_no_file() -> None:
-    facts = empty_facts()
-    gate.note_tool_use(facts, edit_call(None))
-    assert facts[gate.EDITED] == set()
+    noted = empty_facts()
+    gate.note_tool_use(noted, edit_call(None))
+    assert noted[gate.EDITED] == set()
 
 
 def test_control_a_write_naming_a_file_is_noted() -> None:
-    facts, edited = empty_facts(), generated.file_name(generated.extension())
-    gate.note_tool_use(facts, edit_call(edited))
-    assert facts[gate.EDITED] == {edited}
+    noted, edited = empty_facts(), generated.file_name(generated.extension())
+    gate.note_tool_use(noted, edit_call(edited))
+    assert noted[gate.EDITED] == {edited}
 
 
-def sent(body: str) -> dict[str, str]:
-    return {claude_code_protocol.SEND_TO: word(), claude_code_protocol.MESSAGE: body}
+def sent(body: str) -> session.Used:
+    return session.Used(claude_code_protocol.SEND_MESSAGE, None, None, word(), body, is_work=True)
 
 
 def test_must_note_no_message_body_that_says_nothing() -> None:
-    facts = empty_facts()
-    gate.note_message(facts, sent(generated.blank()))
-    assert facts[gate.MESSAGES] == []
+    noted = empty_facts()
+    gate.note_message(noted, sent(generated.blank()))
+    assert noted[gate.MESSAGES] == []
 
 
 def test_control_a_message_body_that_says_something_is_noted() -> None:
-    facts, body = empty_facts(), word()
-    gate.note_message(facts, sent(body))
-    assert facts[gate.MESSAGES] == [body]
+    noted, body = empty_facts(), word()
+    gate.note_message(noted, sent(body))
+    assert noted[gate.MESSAGES] == [body]
 
 
 def test_must_earn_no_stop_with_a_message_of_blank_lines() -> None:
@@ -195,69 +179,6 @@ def test_control_a_question_among_the_closing_lines_earns_no_note() -> None:
     assert gate.question_note(text_lines.LINE_END.join(lines), lines) is None
 
 
-def test_must_find_no_tool_call_in_a_line_that_does_not_parse() -> None:
-    assert gate.entry_tool_calls((JSON_OPEN + word()).encode()) == []
-
-
-def test_control_a_tool_call_line_gives_its_call() -> None:
-    call = {claude_code_protocol.COMMAND: word()}
-    block = {
-        claude_code_protocol.TYPE: claude_code_protocol.TOOL_USE,
-        claude_code_protocol.BLOCK_ID: word(),
-        claude_code_protocol.TOOL_NAME_FIELD: claude_code_protocol.POWERSHELL,
-        claude_code_protocol.TOOL_INPUT_FIELD: call,
-    }
-    assert picks.second(picks.first(gate.entry_tool_calls(json.dumps(assistant_with([block])).encode()))) == call
-
-
-def operator_record(text: Any, prompt_id: str) -> dict[str, Any]:
-    record = user(word(), prompt_id)
-    record[claude_code_protocol.MESSAGE][claude_code_protocol.CONTENT] = text
-    return record
-
-
-def without_uuid(record: dict[str, Any]) -> dict[str, Any]:
-    return {key: value for key, value in record.items() if key != claude_code_protocol.UUID}
-
-
-def test_must_mark_an_operator_record_with_no_uuid_by_its_prompt_id() -> None:
-    prompt = word()
-    record = without_uuid(operator_record(word(), prompt))
-    assert gate.record_marker(record, generated.number()) == gate.PROMPT_2 + prompt
-
-
-def test_must_mark_an_operator_record_with_no_uuid_or_prompt_by_its_offset() -> None:
-    offset = generated.number()
-    assert gate.record_marker({}, offset) == gate.OFFSET_MARKER + str(offset)
-
-
-def test_control_an_operator_record_with_a_uuid_is_marked_by_it() -> None:
-    record = operator_record(word(), word())
-    assert gate.record_marker(record, generated.number()) == record[claude_code_protocol.UUID]
-
-
-def test_must_flatten_an_operator_block_list_to_its_text() -> None:
-    first, second = word(), word()
-    record = operator_record([text_block(first), text_block(second)], word())
-    assert gate.record_text(record) == gate.BLOCK_TEXT_JOIN.join([first, second])
-
-
-def test_must_read_a_queued_operation_by_its_content() -> None:
-    queued = word()
-    record = {claude_code_protocol.TYPE: claude_code_protocol.QUEUE_OPERATION, claude_code_protocol.CONTENT: queued}
-    assert gate.record_text(record) == queued
-
-
-def test_must_read_an_attachment_prompt_when_the_message_holds_no_text() -> None:
-    prompt = word()
-    record = {claude_code_protocol.ATTACHMENT: {claude_code_protocol.PROMPT: prompt}}
-    assert gate.record_text(record) == prompt
-
-
-def test_control_a_record_holding_no_text_reads_as_none() -> None:
-    assert gate.record_text({claude_code_protocol.MESSAGE: word()}) is None
-
-
 def test_must_find_no_bugged_claim_in_no_text() -> None:
     assert gate.bugged_claims(None) == []
 
@@ -268,7 +189,7 @@ def test_must_find_no_waiting_claim_in_no_text() -> None:
 
 def test_control_a_bugged_line_is_a_claim() -> None:
     payload = word()
-    assert gate.bugged_claims(stop_tokens.BUGGED + stop_tokens.TOKEN_COLON + words.SPACE + payload) == [payload]
+    assert gate.bugged_claims(stop_tokens.BUGGED + stop_tokens.TOKEN_COLON + plain_words.SPACE + payload) == [payload]
 
 
 def test_must_disclose_every_landing_checkout() -> None:
@@ -314,23 +235,7 @@ def moment() -> datetime:
 
 def test_must_age_a_record_from_its_timestamp_to_the_moment() -> None:
     stamp, seconds = moment(), generated.number()
-    assert gate.record_age_seconds(stamp.isoformat(), stamp + timedelta(seconds=seconds)) == seconds
-
-
-def test_must_read_a_zulu_timestamp_as_utc() -> None:
-    stamp, seconds = moment(), generated.number()
-    zulu = stamp.replace(tzinfo=None).isoformat() + utc_marks.ZULU
-    assert gate.record_age_seconds(zulu, stamp + timedelta(seconds=seconds)) == seconds
-
-
-def test_must_read_a_timestamp_with_no_zone_as_utc() -> None:
-    stamp, seconds = moment(), generated.number()
-    naive = stamp.replace(tzinfo=None).isoformat()
-    assert gate.record_age_seconds(naive, stamp + timedelta(seconds=seconds)) == seconds
-
-
-def test_control_a_timestamp_that_does_not_parse_has_no_age() -> None:
-    assert gate.record_age_seconds(word(), moment()) is None
+    assert gate.record_age_seconds(stamp, stamp + timedelta(seconds=seconds)) == seconds
 
 
 def test_control_no_timestamp_has_no_age() -> None:
@@ -355,7 +260,7 @@ def test_must_owe_no_peer_reply_when_the_peer_check_raises() -> None:
     errors: list[BaseException] = []
     loader = LoadedModules(peer_module(decide=raise_runtime))
     adapters = dataclasses.replace(fake_adapters(errors=errors), load=loader.load)
-    assert (gate.peer_reply_owed(word(), adapters=adapters), [type(error) for error in errors]) == (
+    assert (gate.peer_reply_owed(handle.named(word()), adapters=adapters), [type(error) for error in errors]) == (
         None,
         [RuntimeError],
     )
@@ -370,8 +275,8 @@ def test_control_a_denied_peer_message_is_owed_and_the_check_loaded_once() -> No
 
     loader = LoadedModules(peer_module(DENY=deny, decide=decide))
     adapters = dataclasses.replace(fake_adapters(), load=loader.load)
-    gate.peer_reply_owed(word(), adapters=adapters)
-    owed = gate.peer_reply_owed(word(), adapters=adapters)
+    gate.peer_reply_owed(handle.named(word()), adapters=adapters)
+    owed = gate.peer_reply_owed(handle.named(word()), adapters=adapters)
     assert (owed, handed, loader.asked) == (reason, [adapters, adapters], [picks.first(loader.asked)])
 
 
@@ -399,38 +304,6 @@ def test_must_load_the_cadence_copy_under_the_cadence_modules_own_name() -> None
     gate.loaded_cadence(dataclasses.replace(fake_adapters(), load=loader.load))
     (name, path), *_ = loader.asked
     assert (name, os.path.basename(path)) == (gate_cadence_check.__name__, gate.CADENCE_FILE)
-
-
-def send_record(to: str, stamp: str) -> dict[str, Any]:
-    block = {
-        claude_code_protocol.TYPE: claude_code_protocol.TOOL_USE,
-        claude_code_protocol.TOOL_NAME_FIELD: claude_code_protocol.SEND_MESSAGE,
-        claude_code_protocol.TOOL_INPUT_FIELD: {claude_code_protocol.SEND_TO: to},
-    }
-    return {**assistant_with([block]), claude_code_protocol.TIMESTAMP: stamp}
-
-
-def test_must_take_no_send_from_a_message_stamp_that_does_not_parse() -> None:
-    assert gate.fold_sent_message({}, send_record(word(), word())) == {}
-
-
-def test_control_a_send_with_a_stamp_is_folded_under_its_recipient() -> None:
-    to = word().upper()
-    assert list(gate.fold_sent_message({}, send_record(to, moment().isoformat()))) == [to.lower()]
-
-
-def working_call() -> dict[str, Any]:
-    return assistant_with([edit_call(folder(word(), generated.file_name(generated.extension())))])
-
-
-def test_must_clear_a_worked_request_at_the_operator_s_next_message() -> None:
-    state = gate.fold_worked_request(gate.fold_worked_request({gate.WORKED_STATE: False}, working_call()), user(word()))
-    assert state == {gate.WORKED_STATE: False}
-
-
-def test_control_a_working_call_after_the_operator_s_message_works_it() -> None:
-    state = gate.fold_worked_request(gate.fold_worked_request({gate.WORKED_STATE: False}, user(word())), working_call())
-    assert state == {gate.WORKED_STATE: True}
 
 
 def test_must_digest_no_file_that_cannot_be_read_and_record_why() -> None:
@@ -550,18 +423,18 @@ def test_control_a_numeric_streak_is_read() -> None:
 
 
 def judged(signal: str, reason: str | None) -> bool:
-    session, root, files = word(), folder(word()), FakeFiles()
+    session_id, root, files = word(), folder(word()), FakeFiles()
     adapters = fake_adapters(files)
     deciding = dataclasses.replace(gate.process_judging(adapters), decide=lambda *_, **__: (signal, reason))
     gate.judged_stop(
-        {claude_code_protocol.SESSION_ID: session},
-        None,
+        {claude_code_protocol.SESSION_ID: session_id},
+        handle.EMPTY,
         root,
         generated.number(),
         load_cadence=no_cadence,
         stop=deciding,
     )
-    return files.exists(os.path.join(root, session + gate.REFUSAL_FILE_SUFFIX))
+    return files.exists(os.path.join(root, session_id + gate.REFUSAL_FILE_SUFFIX))
 
 
 def test_must_save_a_routine_refusals_full_reason() -> None:

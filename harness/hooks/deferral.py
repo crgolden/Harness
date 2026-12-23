@@ -12,6 +12,7 @@ from harness.hooks import declaration_fields as fields
 from harness.hooks import stop_tokens
 from harness.shared import claude_code_protocol, claude_temp, json_fields, messages, plain_words
 from harness.shared.adapter_set import Adapters, built
+from harness.transcripts import handle
 
 WAITING_STATE = "waiting"
 
@@ -115,22 +116,23 @@ def holder(slot_path: str, files: ports.TextFiles) -> str | None:
 
 
 class Blocks:
-    def __init__(self, transcript_path: str, session_id: str, declaration_path: str, *, adapters: Adapters) -> None:
-        self.transcript_path, self.session_id, self.declaration_path = transcript_path, session_id, declaration_path
+    def __init__(
+        self, transcript: handle.Session, session_id: str, declaration_path: str, *, adapters: Adapters
+    ) -> None:
+        self.transcript, self.session_id, self.declaration_path = transcript, session_id, declaration_path
         self.adapters = adapters
 
     def question_answered(self, question: str) -> bool:
         from harness.hooks import declaration
 
         return question in {
-            str(answer.get(fields.ID))
-            for answer in declaration.page_answers(self.transcript_path, adapters=self.adapters)
+            str(answer.get(fields.ID)) for answer in declaration.page_answers(self.transcript, adapters=self.adapters)
         }
 
     def peer_wait_measured(self, item: str) -> bool:
         from harness.hooks import stop_check
 
-        found = stop_check.declared_peer_waits(self.transcript_path, peer_waits=self.adapters)
+        found = stop_check.declared_peer_waits(self.transcript, peer_waits=self.adapters)
         if found is None:
             return False
         waits, _ = found
@@ -143,14 +145,14 @@ class Blocks:
         head = next(
             (
                 entry
-                for entry in stop_check.reachable_peers(self.transcript_path, reachable=self.adapters)
+                for entry in stop_check.reachable_peers(self.transcript, reachable=self.adapters)
                 if json_fields.same_text(entry, claude_code_protocol.REGISTRY_SESSION_ID, peer)
             ),
             {claude_code_protocol.REGISTRY_SESSION_ID: peer},
         )
         return any(
             (since is None or stamp >= since) and stop_check.names_head(to, head)
-            for to, stamp in stop_check.sent_messages(self.transcript_path, adapters=self.adapters).items()
+            for to, stamp in stop_check.sent_messages(self.transcript, adapters=self.adapters).items()
         )
 
     def own_gate_active(self) -> bool:
@@ -231,7 +233,7 @@ def deferral_problem(text: str | None, view: dict[str, Any] | None, blocks: Bloc
 class Session:
     declaration_path: Callable[[str], str]
     view: Callable[[str], dict[str, Any] | None]
-    blocks: Callable[[str, str, str], BlockChecks]
+    blocks: Callable[[handle.Session, str, str], BlockChecks]
 
 
 def process_session(adapters: Adapters) -> Session:
@@ -246,10 +248,10 @@ def process_session(adapters: Adapters) -> Session:
 
 
 def session_problem(
-    text: str | None, transcript_path: str | None, session_id: str | None, session: Session | Adapters
+    text: str | None, transcript: handle.Session, session_id: str | None, session: Session | Adapters
 ) -> messages.Text | None:
-    if not transcript_path or not session_id or deferral_phrase(text) is None:
+    if not transcript or not session_id or deferral_phrase(text) is None:
         return None
     session = built(session, process_session)
     path = session.declaration_path(session_id)
-    return deferral_problem(text, session.view(path), session.blocks(transcript_path, session_id, path))
+    return deferral_problem(text, session.view(path), session.blocks(transcript, session_id, path))

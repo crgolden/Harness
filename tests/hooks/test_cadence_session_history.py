@@ -1,9 +1,9 @@
 import os
 from datetime import UTC, datetime
 
-from harness.hooks import declaration_fields, transcript_scan
+from harness.hooks import command_history, declaration_fields
 from harness.hooks import gate_cadence_check as gate
-from harness.shared import claude_code_protocol, workspace_names
+from harness.shared import workspace_names
 from harness.testing import generated
 from tests import picks
 from tests.hooks.cadence_bench import Bench, powershell_command, single_quoted
@@ -42,8 +42,8 @@ class History:
 
     def ran(self, command: str, at: float) -> None:
         call = self.bench.launch(self.transcript, command)
-        self.bench.scans[self.transcript][transcript_scan.GATES][call][claude_code_protocol.TIMESTAMP] = iso(at)
-        self.bench.scans[self.transcript][transcript_scan.RESULTS][call] = [None, None]
+        self.bench.scans[self.transcript][command_history.GATES][call][command_history.LAUNCHED_AT] = iso(at)
+        self.bench.scans[self.transcript][command_history.RESULTS][call] = [None, None]
 
     def decision(self, current: str | None = None) -> gate.Decision:
         return gate.session_history_decision(
@@ -100,7 +100,7 @@ def test_must_refuse_a_gate_beside_this_session_s_own_live_gate() -> None:
     bench = Bench()
     history = History(bench)
     live = bench.launch(history.transcript, history.command)
-    bench.scans[history.transcript][transcript_scan.GATES][live][claude_code_protocol.TIMESTAMP] = iso(history.now)
+    bench.scans[history.transcript][command_history.GATES][live][command_history.LAUNCHED_AT] = iso(history.now)
     current = bench.launch(history.transcript, history.command)
     reason = gate.GATE_PROTOCOL_HEAD + gate.IN_FLIGHT_REASON.format(command=history.command)
     assert history.decision(current) == (gate.DENY, reason)

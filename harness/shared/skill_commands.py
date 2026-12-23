@@ -15,7 +15,6 @@ NOT_A_COMMAND = "{path} maps the {skill} skill's {action} action to {value}, whi
 NO_WORKSPACE = "the workspace is unknown, so {variable}'s relative path cannot be resolved: {error}"
 REFUSED_EXIT = 2
 BOOTSTRAP = "run.py"
-WORD_JOIN = " "
 QUOTE = '"'
 
 
@@ -111,4 +110,4 @@ def mapped_command(path: str, arguments: Sequence[str], environ: Mapping[str, st
     resolved = resolve(skill, action, rest, environ, files)
     if not isinstance(resolved, Runnable):
         return None
-    return WORD_JOIN.join(quoted(anchored(word, resolved.workspace)) for word in resolved.command)
+    return plain_words.SPACE.join(quoted(anchored(word, resolved.workspace)) for word in resolved.command)

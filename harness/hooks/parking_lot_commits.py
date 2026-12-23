@@ -11,6 +11,7 @@ from typing import Any, Protocol
 from harness.hooks import commit_blocks, declaration, declaration_fields, parking_lot_fields, work_product_items
 from harness.ports import ErrorRecorder, FileChecks, FolderListing, RealPaths, ReportedGit
 from harness.shared import (
+    allowed_paths,
     claude_temp,
     env_names,
     exit_codes,
@@ -98,12 +99,10 @@ STATUS_SEPARATOR = "\0"
 FETCH = ("fetch", "--quiet", "origin")
 COUNT = "--count"
 BEHIND_RANGE = "{head}..{branch}"
-ARGUMENT_JOIN = " "
 GIT_FAILED = "git {command} failed in {path}: {stderr}"
 GIT_DID_NOT_START = "git {command} did not start in {path}"
 
 WINDOWS_SEPARATOR = "\\"
-PACKED_REF_SEPARATOR = " "
 KEY_SEPARATOR = "@"
 EDITED_SUFFIX = ".edited"
 PENDING_SUFFIX = ".pending"
@@ -112,9 +111,9 @@ KEY_REPLACEMENT = "-"
 
 STATUS_COMMAND = (
     'git -C "<checkout>" '
-    + ARGUMENT_JOIN.join(QUOTE_PATH_OFF)
+    + plain_words.SPACE.join(QUOTE_PATH_OFF)
     + " status --porcelain "
-    + ARGUMENT_JOIN.join((git_args.NO_RENAMES, UNTRACKED_ALL))
+    + plain_words.SPACE.join((git_args.NO_RENAMES, UNTRACKED_ALL))
     + " (one file line per path after its two status letters, without the double "
     "quotes git puts around a path holding a space)"
 )
@@ -326,7 +325,7 @@ def read_mapping(path: str, files: LotFiles) -> dict[str, Any]:
 
 def git_stdout(path: str, arguments: tuple[str, ...], c: Commits) -> str:
     result = c.git.git(path, *arguments)
-    command = ARGUMENT_JOIN.join(arguments)
+    command = plain_words.SPACE.join(arguments)
     if result.returncode is None or result.stdout is None:
         raise RuntimeError(GIT_DID_NOT_START.format(command=command, path=path))
     if result.returncode != exit_codes.SUCCEEDED:
@@ -607,7 +606,7 @@ def judged_elsewhere(entry: Record | None, *, commits: Commits) -> bool:
     if not isinstance(checkout, str) or not checkout or c.files.is_dir(checkout):
         return False
     profile = os.path.normcase(os.path.normpath(c.home))
-    return not os.path.normcase(os.path.normpath(checkout)).startswith(profile + os.sep)
+    return not allowed_paths.beneath(os.path.normcase(os.path.normpath(checkout)), profile)
 
 
 def session_paths(session_id: str, repo: str, state_root: str | None = None, *, commits: Commits) -> set[str]:
@@ -721,7 +720,7 @@ def ref_sha(git_dir: str, common: str, ref: str, *, commits: Commits) -> str | N
         if text is None:
             packed = read_git_text(os.path.join(common, PACKED_REFS), c.files)
             lines = packed.splitlines() if packed else []
-            return next((next(iter(line.split())) for line in lines if line.endswith(PACKED_REF_SEPARATOR + ref)), None)
+            return next((next(iter(line.split())) for line in lines if line.endswith(plain_words.SPACE + ref)), None)
         if not text.startswith(git_args.SYMREF_PREFIX):
             return text
         ref = text.removeprefix(git_args.SYMREF_PREFIX).strip()

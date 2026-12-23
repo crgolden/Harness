@@ -4,9 +4,11 @@ from typing import Any
 
 from harness.hooks import declaration, declaration_fields, parking_lot_fields
 from harness.hooks import gate_cadence_check as gate
+from harness.shared import plain_words
 from harness.testing import generated
+from harness.transcripts import handle
 from tests.hooks.cadence_bench import Bench, BrokenDeclaration, python_script
-from tests.words import SPACE, line, word
+from tests.words import line, word
 
 
 def item_text() -> str:
@@ -28,7 +30,7 @@ def added(text: str, done: bool, **fields: Any) -> dict[str, Any]:
 @dataclasses.dataclass
 class Launch:
     bench: Bench
-    transcript: str
+    transcript: handle.Session
     repo: str
     command: str
     path: str
@@ -168,7 +170,7 @@ def test_must_refuse_a_declaration_the_cli_did_not_write_naming_its_error() -> N
     )
     assert gate.declaration_refusal(run.command, run.transcript, run.bench.workspace, cadence=cadence) == (
         gate.DENY,
-        gate.SPACE.join((missing, str(error))),
+        plain_words.SPACE.join((missing, str(error))),
     )
 
 
@@ -313,7 +315,9 @@ def test_must_hold_a_done_item_open_through_a_chain_of_links() -> None:
 def test_must_hold_a_done_item_with_a_trailing_space_open_while_its_link_s_item_is_open() -> None:
     run = launch()
     held, other = item_text(), item_text()
-    run.declare({run.repo: [entry(held + SPACE, True, **{declaration_fields.UNTIL: other}), entry(other, False)]})
+    run.declare(
+        {run.repo: [entry(held + plain_words.SPACE, True, **{declaration_fields.UNTIL: other}), entry(other, False)]}
+    )
     assert run.refusal() == (gate.DENY, run.open_reason(held, other))
 
 

@@ -4,12 +4,11 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from harness import ports
-from harness.hooks import stop_feedback
-from harness.shared import artifact_db_calls, env_names, json_fields, messages
 from harness.shared import claude_code_protocol as protocol
+from harness.shared import env_names, messages, tool_work
 from harness.shared.adapter_set import Adapters
 from harness.shared.safe_names import safe_name
-from harness.transcripts import folding, queries, store
+from harness.transcripts import handle, session
 
 SESSIONID = "sessionId"
 
@@ -22,35 +21,9 @@ ARTIFACT_READ_ACTIONS = (
     protocol.OPEN_ACTION,
     protocol.QUICKSTART_ACTION,
 )
-UNPROMPTED_ORIGINS = (protocol.PEER, protocol.TASK_NOTIFICATION)
-SHELL_INPUT_OPEN = protocol.opening(protocol.BASH_INPUT_TAG)
-INTERRUPT_MARK = "[Request interrupted by user"
-OPERATOR_ACTION_PREFIXES = (SHELL_INPUT_OPEN, INTERRUPT_MARK)
 REGISTERED_SUFFIX = ".registered"
 CONSENTED_SUFFIX = ".consented"
-COUNTS_ANY = "any"
-COUNTS_ACCEPTED = "accepted"
-PENDING = "pending"
-UNPROMPTED = "unprompted"
-FOUND = "found"
-BOARD_KIND = "coordination"
-REGISTERED_KIND = "coordination registered"
-CONSENTED_KIND = "coordination consented"
-KIND_JOIN = " "
 UNKNOWN_MACHINE = "unknown"
-QUOTE = '"'
-NEEDLES = (
-    *(
-        word.encode()
-        for word in (
-            QUOTE + protocol.USER + QUOTE,
-            QUOTE + protocol.ATTACHMENT + QUOTE,
-            QUOTE + protocol.ARTIFACT,
-            QUOTE + protocol.TOOL_RESULT + QUOTE,
-        )
-    ),
-    protocol.ARTIFACTS_SERVER_NEEDLE,
-)
 UNREGISTERED = messages.Message(
     "coordination.UNREGISTERED",
     "this session is not registered on the coordination board. Write your row now: db_write, slug {url}, op set, "
@@ -68,12 +41,6 @@ UNCONSENTED = messages.Message(
     "reads (Read, Grep, Glob) run meanwhile.",
 )
 
-type Record = dict[str, Any]
-type Step = Callable[[Record, Record], Record]
-type Fold = Callable[[str, str, Sequence[bytes], Callable[[], Record], Step], Record]
-type Wanted = Callable[[object, object, bool], bool]
-type Accepted = Callable[[object, object], bool]
-
 
 class BoardFiles(ports.FileChecks, Protocol):
     def make_dirs(self, path: str) -> None: ...
@@ -84,7 +51,8 @@ class BoardFiles(ports.FileChecks, Protocol):
 @dataclass(frozen=True)
 class Board:
     files: BoardFiles
-    fold: Fold
+    calls: Callable[[handle.Session, Sequence[str], session.InputTest | None], list[session.ToolCall]]
+    unprompted: Callable[[handle.Session, session.TranscriptOrder], bool]
     machine: str
     url: str | None
 
@@ -95,18 +63,6 @@ def config(board: Board) -> tuple[str | None, str]:
 
 def in_force(board: Board) -> bool:
     return bool(board.url)
-
-
-def starts_unprompted_turn(record: object) -> bool:
-    if not isinstance(record, dict):
-        return False
-    if record.get(protocol.TYPE) == protocol.ATTACHMENT:
-        return stop_feedback.feedback_text(record) is not None
-    if record.get(protocol.TYPE) != protocol.USER:
-        return False
-    if json_fields.mapping(record, protocol.ORIGIN).get(protocol.ORIGIN_KIND) in UNPROMPTED_ORIGINS:
-        return True
-    return bool(record.get(protocol.IS_META)) and stop_feedback.feedback_text(record) is not None
 
 
 def identifies_session(data: object, session_id: str | None) -> bool:
@@ -135,35 +91,13 @@ def own_row_writes(
     return True
 
 
-def is_operator_action(content: object) -> bool:
-    texts: list[object]
-    if isinstance(content, str):
-        texts = [content]
-    elif isinstance(content, list):
-        texts = [p.get(protocol.TEXT) for p in content if isinstance(p, dict) and p.get(protocol.TYPE) == protocol.TEXT]
-    else:
-        texts = []
-    return any(isinstance(text, str) and text.lstrip().startswith(OPERATOR_ACTION_PREFIXES) for text in texts)
-
-
-def starts_typed_turn(record: object) -> bool:
-    if not isinstance(record, dict) or record.get(protocol.TYPE) != protocol.USER or record.get(protocol.IS_META):
-        return False
-    origin = json_fields.mapping(record, protocol.ORIGIN)
-    content = json_fields.mapping(record, protocol.MESSAGE).get(protocol.CONTENT)
-    rides = isinstance(content, list) and any(
-        isinstance(p, dict) and p.get(protocol.TYPE) == protocol.TOOL_RESULT for p in content
-    )
-    return not rides and (origin.get(protocol.ORIGIN_KIND) == protocol.HUMAN or is_operator_action(content))
-
-
 def latch_path(state_root: str, session_id: str, suffix: str = REGISTERED_SUFFIX) -> str:
     return os.path.join(state_root, safe_name(session_id) + suffix)
 
 
-def registered_latched(transcript_path: str | None, session_id: str | None, state_root: str, board: Board) -> bool:
+def registered_latched(transcript: handle.Session, session_id: str | None, state_root: str, board: Board) -> bool:
     return latched(
-        transcript_path,
+        transcript,
         session_id,
         state_root,
         REGISTERED_SUFFIX,
@@ -172,18 +106,16 @@ def registered_latched(transcript_path: str | None, session_id: str | None, stat
     )
 
 
-def consented_latched(transcript_path: str | None, session_id: str | None, state_root: str, board: Board) -> bool:
-    return latched(
-        transcript_path, session_id, state_root, CONSENTED_SUFFIX, lambda paths: consented(paths, board), board
-    )
+def consented_latched(transcript: handle.Session, session_id: str | None, state_root: str, board: Board) -> bool:
+    return latched(transcript, session_id, state_root, CONSENTED_SUFFIX, lambda paths: consented(paths, board), board)
 
 
 def latched(
-    transcript_path: str | None,
+    transcript: handle.Session,
     session_id: str | None,
     state_root: str,
     suffix: str,
-    check: Callable[[list[str]], bool],
+    check: Callable[[list[handle.Session]], bool],
     board: Board,
 ) -> bool:
     if not session_id:
@@ -191,11 +123,11 @@ def latched(
     latch = latch_path(state_root, session_id, suffix)
     if board.files.is_file(latch):
         return True
-    if not check([transcript_path] if transcript_path else []):
+    if not check([transcript] if transcript else []):
         return False
     try:
         board.files.make_dirs(state_root)
-        board.files.write_text(latch, str(transcript_path))
+        board.files.write_text(latch, session_id)
     except OSError:
         pass
     return True
@@ -221,101 +153,48 @@ def is_artifact_write(name: object, call: object) -> bool:
     return False
 
 
-def recorded_decision(record: object) -> object:
-    decision = record.get(protocol.PERMISSION_DECISION) if isinstance(record, dict) else None
-    return decision.get(protocol.DECISION) if isinstance(decision, dict) else None
+def landed(call: session.ToolCall) -> bool:
+    return call.result is not None and not call.result.is_error
 
 
-def successful_calls(
-    transcript_paths: Iterable[str], wanted: Wanted, board: Board, kind: str, accepted: Accepted | None = None
-) -> bool:
-    step = call_step(wanted, accepted)
-    for path in transcript_paths:
+def registered(transcripts: Iterable[handle.Session], session_id: str | None, board: Board) -> bool:
+    board_url, collection = config(board)
+    if not board_url or not session_id:
+        return False
+
+    def row_write(_name: str, given: Mapping[str, Any]) -> bool:
+        return given.get(protocol.ACTION) == protocol.ARTIFACT_BATCH or own_row_writes(
+            dict(given), board_url, collection, session_id
+        )
+
+    for transcript in transcripts:
         try:
-            state = board.fold(path, kind, NEEDLES, unfound, step)
+            calls = board.calls(transcript, BOARD_WRITE_TOOLS, row_write)
         except OSError:
             continue
-        if state.get(FOUND) is True:
+        if any(
+            landed(call) and own_row_writes(dict(call.input), board_url, collection, session_id, require_identity=True)
+            for call in calls
+        ):
             return True
     return False
 
 
-def unfound() -> Record:
-    return {PENDING: {}, UNPROMPTED: False, FOUND: False}
-
-
-def call_step(wanted: Wanted, accepted: Accepted | None = None) -> Step:
-    def step(state: Record, record: Record) -> Record:
-        if state[FOUND]:
-            return state
-        unprompted = state[UNPROMPTED]
-        if starts_typed_turn(record):
-            unprompted = False
-        elif starts_unprompted_turn(record):
-            unprompted = True
-        pending: dict[str, str] = state[PENDING]
-        for part in record_parts(record):
-            kind = call_kind(part, wanted, accepted, unprompted)
-            if kind:
-                pending = {**pending, str(part.get(protocol.BLOCK_ID)): kind}
-            elif counts_as_success(part, pending, record):
-                return {PENDING: {}, UNPROMPTED: unprompted, FOUND: True}
-        return {PENDING: pending, UNPROMPTED: unprompted, FOUND: False}
-
-    return step
-
-
-def record_parts(record: object) -> list[Record]:
-    message = record.get(protocol.MESSAGE) if isinstance(record, dict) else None
-    content = message.get(protocol.CONTENT) if isinstance(message, dict) else None
-    if not isinstance(content, list):
-        return []
-    return [artifact_db_calls.translated_part(part) for part in content if isinstance(part, dict)]
-
-
-def call_kind(part: Record, wanted: Wanted, accepted: Accepted | None, unprompted: bool) -> str | None:
-    if part.get(protocol.TYPE) != protocol.TOOL_USE:
-        return None
-    name, tool_input = part.get(protocol.TOOL_NAME_FIELD), part.get(protocol.TOOL_INPUT_FIELD)
-    if wanted(name, tool_input, unprompted):
-        return COUNTS_ANY
-    return COUNTS_ACCEPTED if accepted and accepted(name, tool_input) else None
-
-
-def counts_as_success(part: Record, pending: Mapping[str, str], record: object) -> bool:
-    if part.get(protocol.TYPE) != protocol.TOOL_RESULT or part.get(protocol.IS_ERROR):
-        return False
-    kind = pending.get(str(part.get(protocol.TOOL_USE_ID)))
-    return kind == COUNTS_ANY or (kind == COUNTS_ACCEPTED and recorded_decision(record) == protocol.DECISION_ACCEPT)
-
-
-def registered(transcript_paths: Iterable[str], session_id: str | None, board: Board) -> bool:
-    board_url, collection = config(board)
-    if not board_url or not session_id:
-        return False
-    return successful_calls(
-        transcript_paths,
-        lambda name, call, unprompted: (
-            name == protocol.ARTIFACT_DATA
-            and own_row_writes(call, board_url, collection, session_id, require_identity=True)
-        ),
-        board,
-        registered_kind(board_url, collection, session_id),
-    )
-
-
-def registered_kind(board_url: str, collection: str, session_id: str) -> str:
-    return KIND_JOIN.join((REGISTERED_KIND, board_url, collection, session_id))
-
-
-def consented(transcript_paths: Iterable[str], board: Board) -> bool:
-    return successful_calls(
-        transcript_paths,
-        lambda name, call, unprompted: unprompted and is_artifact_write(name, call),
-        board,
-        CONSENTED_KIND,
-        accepted=is_artifact_write,
-    )
+def consented(transcripts: Iterable[handle.Session], board: Board) -> bool:
+    for transcript in transcripts:
+        try:
+            writes = [
+                call
+                for call in board.calls(transcript, tool_work.ARTIFACT_TOOLS, None)
+                if landed(call) and is_artifact_write(call.name, dict(call.input))
+            ]
+            if any(call.result is not None and call.result.decision == protocol.DECISION_ACCEPT for call in writes):
+                return True
+            if any(board.unprompted(transcript, call.position) for call in writes):
+                return True
+        except OSError:
+            continue
+    return False
 
 
 def board_url_in(environ: Mapping[str, str]) -> str | None:
@@ -323,19 +202,22 @@ def board_url_in(environ: Mapping[str, str]) -> str | None:
     return url if url is not None and url.strip() else None
 
 
-BOARD_LINES = store.Query(either=(queries.ARTIFACT_CALLS, *queries.TURN_STARTS.either))
+BOARD_WRITE_TOOLS = (protocol.ARTIFACT_DATA,)
 
 
 def process_board(adapters: Adapters) -> Board:
-    def fold(path: str, kind: str, needles: Sequence[bytes], initial: Callable[[], Record], step: Step) -> Record:
-        folded = folding.fold(path, kind, BOARD_LINES, needles, initial, step, transcripts=adapters)
-        if folded is None:
-            raise OSError(path)
-        return folded
+    def calls(
+        transcript: handle.Session, names: Sequence[str], whole: session.InputTest | None
+    ) -> list[session.ToolCall]:
+        return session.known(session.tool_calls(transcript, names, transcripts=adapters, whole=whole))
+
+    def unprompted(transcript: handle.Session, position: session.TranscriptOrder) -> bool:
+        return session.known(session.opened_unprompted(transcript, position, transcripts=adapters))
 
     return Board(
         files=adapters.files,
-        fold=fold,
+        calls=calls,
+        unprompted=unprompted,
         machine=adapters.environ.get(env_names.COMPUTERNAME, UNKNOWN_MACHINE),
         url=board_url_in(adapters.environ),
     )

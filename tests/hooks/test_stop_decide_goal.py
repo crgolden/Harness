@@ -1,7 +1,7 @@
 from harness.hooks import stop_check as gate
+from harness.shared import plain_words
 from tests.words import phrase, word
 
-FOLDED_SPACE = " "
 RAGGED_SPACE = "  \n\t "
 
 
@@ -26,8 +26,8 @@ def test_control_no_signal_stays_under_the_goal_veto() -> None:
 
 
 def test_must_carry_the_operator_s_goal_with_its_whitespace_folded() -> None:
-    words = phrase().split(FOLDED_SPACE)
-    assert FOLDED_SPACE.join(words) in gate.goal_reason(RAGGED_SPACE.join(words))
+    words = phrase().split(plain_words.SPACE)
+    assert plain_words.SPACE.join(words) in gate.goal_reason(RAGGED_SPACE.join(words))
 
 
 def test_must_earn_nothing_for_a_stop_that_echoes_the_goal_refusal() -> None:

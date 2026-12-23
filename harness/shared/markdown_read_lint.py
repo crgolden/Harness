@@ -9,7 +9,7 @@ from harness.shared import harness_root, workspace_names
 GATE_MANIFEST = "gate.steps.psd1"
 ENTRY_PACKAGE = "harness.entries"
 RE_STEP_ENTRY = re.compile(re.escape(ENTRY_PACKAGE) + r"\.\w+")
-TEST_TREES = ("tests", "integration")
+TEST_TREES = (os.path.basename(harness_root.TESTS), os.path.basename(harness_root.INTEGRATION))
 FILE_VARIABLE = "__file__"
 PACKAGE_INIT = "__init__"
 MODULE_SEPARATOR = "."

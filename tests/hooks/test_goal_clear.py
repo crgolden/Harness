@@ -1,17 +1,18 @@
-import functools
 import json
 import os
-from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from harness.hooks import goal_clear, stop_check
+from harness.hooks import goal_clear, goal_pin, stop_bugged, stop_check, work_product_closure
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import claude_temp, safe_names, session_home, text_lines, utc_marks
 from harness.testing import generated
+from harness.transcripts import handle, session
 from tests import picks
 from tests.fakes import FakeFiles, fake_adapters
 from tests.hooks.stop_bench import Raising, Recorder
+from tests.transcript_records import compact_lines
+from tests.transcripts import transcript_fixtures
 
 type Record = dict[str, Any]
 
@@ -50,23 +51,35 @@ class Bench:
         self.root = os.path.join(self.files.temp, generated.lowercase_token())
         self.local_root = os.path.join(self.files.temp, generated.lowercase_token())
         self.session = generated.session_id()
-        self.transcript_path = os.path.join(self.files.temp, self.session + protocol.TRANSCRIPT_SUFFIX)
-        self.files.write_bytes(self.transcript_path, generated.text().encode())
+        self.opened = transcript_fixtures.placed(self.files.temp, self.session)
         self.transcript: list[Record] = []
-        self.asked: list[tuple[str | None, tuple[bytes, ...]]] = []
+        self.asked: list[handle.Session] = []
         self.moment = datetime.fromtimestamp(generated.number(), UTC)
+        self.marked = session.TranscriptMark(generated.number())
+        self.marked_for: list[handle.Session] = []
 
-    def fold(self, path: str | None, _kind: str, needles: Any, initial: Callable[[], Record], step: Any) -> Record:
-        self.asked.append((path, tuple(needles)))
-        return functools.reduce(step, self.transcript, initial())
+    def newest_clear(self, transcript: handle.Session) -> session.LocalCommand | None:
+        self.asked.append(transcript)
+        transcript_fixtures.write_bytes(self.files, self.opened, compact_lines(*self.transcript))
+        return goal_clear.process_sweep(fake_adapters(self.files)).newest_clear(transcript)
+
+    def mark(self, transcript: handle.Session) -> session.TranscriptMark:
+        self.marked_for.append(transcript)
+        return self.marked
 
     def place(self) -> goal_clear.Sweep:
         return goal_clear.Sweep(
-            self.root, self.local_root, self.files, self.fold, lambda: self.moment, generated.lowercase_token()
+            self.root,
+            self.local_root,
+            self.files,
+            self.newest_clear,
+            self.mark,
+            lambda: self.moment,
+            generated.lowercase_token(),
         )
 
     def sweep(self) -> list[str]:
-        return goal_clear.sweep(self.session, self.transcript_path, self.place())
+        return goal_clear.sweep(self.session, self.opened, self.place())
 
     def bound(self, name: str) -> list[str]:
         return goal_clear.goal_bound_paths(self.root, name, self.local_root)
@@ -91,12 +104,16 @@ class Bench:
 def clear_record(at: datetime) -> Record:
     return {
         protocol.TYPE: protocol.SYSTEM,
-        goal_clear.SUBTYPE: goal_clear.LOCAL_COMMAND,
+        protocol.SUBTYPE: protocol.LOCAL_COMMAND,
         protocol.CONTENT: text_lines.LINE_END.join(
-            (goal_clear.COMMAND_NAME, goal_clear.COMMAND_MESSAGE, goal_clear.COMMAND_ARGS)
+            (
+                protocol.GOAL_COMMAND_LINE,
+                protocol.GOAL_MESSAGE_LINE,
+                protocol.COMMAND_ARGS_OPEN + protocol.GOAL_CLEAR_ARGUMENT + protocol.COMMAND_ARGS_CLOSE,
+            )
         ),
         protocol.UUID: generated.session_id(),
-        protocol.TIMESTAMP: at.isoformat(),
+        protocol.TIMESTAMP: utc_marks.record_stamp(at),
     }
 
 
@@ -133,10 +150,28 @@ def test_must_return_every_goal_bound_path_it_deleted() -> None:
     assert bench.sweep() == bench.bound(bench.session)
 
 
-def test_must_ask_the_transcript_for_the_clear_needle() -> None:
+def test_must_sweep_only_files_a_writer_names() -> None:
+    bench = Bench()
+    stop_gate = os.path.join(bench.local_root, claude_temp.CLAUDE_STOPGATE)
+    declaration = os.path.join(session_home.work_products_dir(bench.root), bench.session + session_home.JSON_SUFFIX)
+    assert bench.bound(bench.session) == [
+        declaration,
+        declaration + claude_temp.EVENTS_SUFFIX,
+        work_product_closure.standing_ledger_path(
+            os.path.join(bench.local_root, claude_temp.GATE_CADENCE_CACHE), bench.session
+        ),
+        os.path.join(stop_gate, bench.session + session_home.JSON_SUFFIX),
+        os.path.join(stop_gate, bench.session + session_home.QUESTION_SUFFIX),
+        goal_pin.latch_path(stop_gate, bench.session, handle.EMPTY),
+        stop_bugged.verdict_path(stop_gate, bench.session),
+        goal_clear.audit_folder(bench.root, bench.session),
+    ]
+
+
+def test_must_ask_the_sessions_own_transcript_for_the_clear() -> None:
     bench, _ = cleared()
     bench.sweep()
-    assert bench.asked == [(bench.transcript_path, (goal_clear.CLEAR_NEEDLE,))]
+    assert bench.asked == [bench.opened]
 
 
 def test_control_latch_root_state_under_the_state_root_is_no_goal_bound_path() -> None:
@@ -195,15 +230,17 @@ def test_control_the_clear_text_in_an_assistant_record_is_no_clear() -> None:
 
 def test_control_the_clear_text_in_another_system_record_is_no_clear() -> None:
     bench = Bench()
-    bench.transcript.append(dict(clear_record(bench.moment), **{goal_clear.SUBTYPE: generated.lowercase_token()}))
+    bench.transcript.append(dict(clear_record(bench.moment), **{protocol.SUBTYPE: generated.lowercase_token()}))
     assert bench.sweep() == []
 
 
 def test_control_a_goal_whose_condition_starts_with_clear_is_no_clear() -> None:
     bench = Bench()
-    arguments = goal_clear.ARGS_OPEN + goal_clear.CLEAR_ARGUMENT + generated.blank() + generated.lowercase_token()
+    arguments = (
+        protocol.COMMAND_ARGS_OPEN + protocol.GOAL_CLEAR_ARGUMENT + generated.blank() + generated.lowercase_token()
+    )
     content = text_lines.LINE_END.join(
-        (goal_clear.COMMAND_NAME, goal_clear.COMMAND_MESSAGE, arguments + goal_clear.ARGS_CLOSE)
+        (protocol.GOAL_COMMAND_LINE, protocol.GOAL_MESSAGE_LINE, arguments + protocol.COMMAND_ARGS_CLOSE)
     )
     bench.transcript.append(dict(clear_record(bench.moment), **{protocol.CONTENT: content}))
     assert bench.sweep() == []
@@ -269,20 +306,16 @@ def test_must_mark_a_deleted_audit_swept_with_the_transcript_and_the_clear() -> 
     bench.sweep()
     marker = goal_clear.audit_folder(bench.root, bench.session) + goal_clear.SWEPT_JSON
     assert json.loads(bench.files.read_text(marker)) == {
-        goal_clear.MARKER_TRANSCRIPT: bench.transcript_path,
-        goal_clear.MARKER_OFFSET: text_lines.FILE_START,
+        goal_clear.MARKER_OFFSET: bench.marked,
         goal_clear.MARKER_CLEARED_AT: clear[protocol.TIMESTAMP],
     }
 
 
-def test_must_mark_the_offset_a_margin_before_the_transcripts_end() -> None:
+def test_must_ask_the_session_for_the_mark_of_the_swept_transcript() -> None:
     bench, _ = cleared()
-    past = generated.number()
-    bench.files.write_text(bench.transcript_path, generated.lowercase_token(goal_clear.SWEEP_MARGIN_BYTES + past))
     bench.plant([goal_clear.audit_folder(bench.root, bench.session)], before(bench.moment))
     bench.sweep()
-    marker = goal_clear.audit_folder(bench.root, bench.session) + goal_clear.SWEPT_JSON
-    assert json.loads(bench.files.read_text(marker))[goal_clear.MARKER_OFFSET] == past
+    assert bench.marked_for == [bench.opened]
 
 
 def test_control_a_sweep_with_no_audit_to_delete_leaves_no_marker() -> None:
@@ -331,12 +364,12 @@ def test_must_finish_a_sweep_a_left_path_held_back_on_the_next_call() -> None:
 
 def test_control_no_transcript_sweeps_nothing() -> None:
     bench, _ = cleared()
-    assert goal_clear.sweep(bench.session, generated.lowercase_token(), bench.place()) == []
+    assert goal_clear.sweep(bench.session, handle.named(generated.lowercase_token()), bench.place()) == []
 
 
-def test_control_a_transcript_path_of_none_sweeps_nothing() -> None:
+def test_control_an_empty_handle_sweeps_nothing() -> None:
     bench, _ = cleared()
-    assert goal_clear.sweep(bench.session, None, bench.place()) == []
+    assert goal_clear.sweep(bench.session, handle.EMPTY, bench.place()) == []
 
 
 def test_control_a_latch_that_does_not_parse_names_no_clear() -> None:
@@ -346,47 +379,53 @@ def test_control_a_latch_that_does_not_parse_names_no_clear() -> None:
     assert goal_clear.swept_marker(path, bench.files) is None
 
 
-def test_must_read_a_zulu_timestamp_as_utc_seconds() -> None:
-    moment = datetime.fromtimestamp(generated.number(), UTC)
-    stamp = moment.replace(tzinfo=None).isoformat() + utc_marks.ZULU
-    assert goal_clear.clear_seconds({protocol.TIMESTAMP: stamp}) == moment.timestamp()
+def test_must_time_a_clear_by_its_records_zulu_timestamp() -> None:
+    bench = Bench()
+    clear = clear_record(bench.moment)
+    clear[protocol.TIMESTAMP] = bench.moment.replace(tzinfo=None).isoformat() + utc_marks.ZULU
+    bench.transcript.append(clear)
+    found = bench.newest_clear(bench.opened)
+    assert found is not None
+    assert goal_clear.clear_seconds(found) == bench.moment.timestamp()
 
 
-def test_control_a_timestamp_that_is_no_time_reads_as_none() -> None:
-    assert goal_clear.clear_seconds({protocol.TIMESTAMP: generated.text()}) is None
-
-
-def test_control_a_timestamp_that_is_no_text_reads_as_none() -> None:
-    assert goal_clear.clear_seconds({protocol.TIMESTAMP: generated.number()}) is None
+def test_control_a_clear_whose_timestamp_is_no_time_has_no_seconds() -> None:
+    bench = Bench()
+    clear = clear_record(bench.moment)
+    clear[protocol.TIMESTAMP] = generated.text()
+    bench.transcript.append(clear)
+    found = bench.newest_clear(bench.opened)
+    assert found is not None
+    assert goal_clear.clear_seconds(found) is None
 
 
 def test_must_name_the_session_by_its_id_and_its_transcripts_stem() -> None:
     session, stem = generated.session_id(), generated.lowercase_token()
-    assert goal_clear.session_names(session, stem + protocol.TRANSCRIPT_SUFFIX) == [session, stem]
+    assert goal_clear.session_names(session, handle.named(transcript_fixtures.transcript_name(stem))) == [session, stem]
 
 
 def test_must_name_a_session_whose_stem_is_its_id_once() -> None:
     session = generated.session_id()
-    assert goal_clear.session_names(session, session + protocol.TRANSCRIPT_SUFFIX) == [session]
+    assert goal_clear.session_names(session, handle.named(transcript_fixtures.transcript_name(session))) == [session]
 
 
 def test_must_make_a_session_name_safe_for_a_path() -> None:
     first, second, stem = generated.lowercase_token(), generated.lowercase_token(), generated.lowercase_token()
-    names = goal_clear.session_names(first + os.sep + second, stem + protocol.TRANSCRIPT_SUFFIX)
+    names = goal_clear.session_names(first + os.sep + second, handle.named(transcript_fixtures.transcript_name(stem)))
     assert picks.first(names) == first + safe_names.SAFE_REPLACEMENT + second
 
 
 def test_a_failing_sweep_never_decides_a_stop_and_is_recorded() -> None:
     errors: list[BaseException] = []
     raising, adapters = Raising(), fake_adapters(errors=errors)
-    stop_check.sweep_cleared_goal(generated.session_id(), generated.lowercase_token(), adapters=adapters, sweep=raising)
+    stop_check.sweep_cleared_goal(generated.session_id(), handle.EMPTY, adapters=adapters, sweep=raising)
     assert [str(error) for error in errors] == [raising.message]
 
 
 def test_the_stop_hook_sweeps_its_session_and_transcript_with_its_adapters() -> None:
     session, transcript, adapters, sweep = (
         generated.session_id(),
-        generated.lowercase_token(),
+        handle.named(generated.lowercase_token()),
         fake_adapters(),
         Recorder(),
     )

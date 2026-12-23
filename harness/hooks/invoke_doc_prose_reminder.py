@@ -10,13 +10,12 @@ from harness.shared import claude_code_protocol, claude_temp, json_fields, messa
 from harness.shared.adapter_set import Adapters, built
 
 DOCS_AUDIT = "docs-audit"
-MEMORY = "memory"
 PLANS = "plans"
 EDIT_TOOLS = (claude_code_protocol.EDIT, claude_code_protocol.WRITE)
 
 RULE_FILE = messages.Fixed("invoke_doc_prose_reminder.RULE_FILE", "skills/docs-audit/SKILL.md")
 
-TRANSIENT_DIR_PARTS = {MEMORY, claude_code_protocol.SCRATCHPAD_FOLDER}
+TRANSIENT_DIR_PARTS = {claude_code_protocol.MEMORY_FOLDER, claude_code_protocol.SCRATCHPAD_FOLDER}
 TELL_LIMIT = 5
 LINE_LIMIT = 120
 ELLIPSIS = "..."

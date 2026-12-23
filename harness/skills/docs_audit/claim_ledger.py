@@ -4,7 +4,7 @@ from collections.abc import Callable
 from typing import Protocol
 
 from harness.ports import LedgerFiles
-from harness.shared import verdict_ledger, workspace_names
+from harness.shared import plain_words, verdict_ledger, workspace_names
 
 CLAIMS_FILE = "claims.tsv"
 NOUN = "claim"
@@ -52,7 +52,7 @@ def ever_false(ledger: verdict_ledger.Ledger, folder: str) -> set[str]:
 
 def disproved_note(ledger: verdict_ledger.Ledger, folder: str) -> list[str]:
     disproved = sorted(ever_false(ledger, folder))
-    return [EVER_FALSE.format(ids=verdict_ledger.SPACE.join(disproved))] if disproved else []
+    return [EVER_FALSE.format(ids=plain_words.SPACE.join(disproved))] if disproved else []
 
 
 def stale_claims(ledger: verdict_ledger.Ledger, folder: str, files: ClaimFiles) -> list[str]:

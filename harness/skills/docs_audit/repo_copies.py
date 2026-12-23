@@ -4,11 +4,10 @@ import re
 from typing import Protocol
 
 from harness.ports import FolderChecks, PathChecks
-from harness.shared import exit_codes, text_lines
+from harness.shared import exit_codes, plain_words, text_lines
 from harness.skills.docs_audit import citers
 
 WHITESPACE = re.compile(r"\s+")
-SPACE = " "
 LIST_SEPARATOR = ", "
 MIN_WORDS = 4
 HIT_WIDTH = 160
@@ -36,7 +35,7 @@ class CopyFiles(FolderChecks, PathChecks, Protocol):
 
 
 def normalize(text: str) -> str:
-    return WHITESPACE.sub(SPACE, text).strip().lower()
+    return WHITESPACE.sub(plain_words.SPACE, text).strip().lower()
 
 
 def phrase_hits(phrases: list[str], texts: dict[str, list[str]]) -> Hits:

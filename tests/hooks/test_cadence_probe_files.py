@@ -1,14 +1,16 @@
 import ast
 import dataclasses
 import os
+from collections import Counter
 from typing import NamedTuple
 
 from harness.hooks import gate_cadence_check as gate
-from harness.shared import claude_code_protocol, plain_words, pwsh_args, pytest_args, workspace_names
+from harness.shared import plain_words, pwsh_args, pytest_args, workspace_names
 from harness.testing import generated
-from tests import picks
+from harness.transcripts import handle
 from tests.hooks.cadence_bench import ASSIGN, COMMA, Bench, python_harness, single_quoted, source
-from tests.words import SPACE, folder, line, quoted, word
+from tests.transcripts import transcript_fixtures
+from tests.words import folder, line, quoted, word
 
 OPEN_TEMPLATE = "<"
 CLOSE_TEMPLATE = ">"
@@ -192,7 +194,7 @@ def test_must_block_one_parametrized_case_since_a_probe_names_a_definition() -> 
 def test_control_a_name_written_as_adjacent_literals_is_found_joined() -> None:
     bench = Bench()
     first, second = word(), word()
-    path = suite(bench, workspace_names.PYTHON_SUFFIX, quoted(first), SPACE + quoted(second))
+    path = suite(bench, workspace_names.PYTHON_SUFFIX, quoted(first), plain_words.SPACE + quoted(second))
     assert verdict(bench, probed(path, first + second), edit_of(path)) is None
 
 
@@ -200,7 +202,7 @@ def test_must_block_a_name_the_joined_literals_do_not_spell() -> None:
     bench = Bench()
     first, second = word(), word()
     name = first + word()
-    path = suite(bench, workspace_names.PYTHON_SUFFIX, quoted(first), SPACE + quoted(second))
+    path = suite(bench, workspace_names.PYTHON_SUFFIX, quoted(first), plain_words.SPACE + quoted(second))
     assert verdict(bench, probed(path, name), edit_of(path)) == gate.NAMES_NO_TEST.format(
         relative=relative(bench, path), name=name
     )
@@ -330,49 +332,40 @@ def test_control_a_repo_listing_no_checkout_is_its_main_checkout() -> None:
 
 def test_must_list_a_session_transcript_then_its_subagents_in_order() -> None:
     bench = Bench()
-    transcript = folder(word(), word() + claude_code_protocol.TRANSCRIPT_SUFFIX)
-    subagents = os.path.join(picks.first(os.path.splitext(transcript)), claude_code_protocol.SUBAGENTS)
-    first, second = sorted(
-        [word() + claude_code_protocol.TRANSCRIPT_SUFFIX, word() + claude_code_protocol.TRANSCRIPT_SUFFIX]
+    transcript = transcript_fixtures.placed(folder(word()), word())
+    first, second = (
+        transcript_fixtures.subagent(transcript, stem)
+        for stem in sorted([word(), word()], key=transcript_fixtures.transcript_name)
     )
-    bench.files.write_text(os.path.join(subagents, second), word())
-    bench.files.write_text(os.path.join(subagents, first), word())
-    bench.files.write_text(os.path.join(subagents, word()), word())
-    expected = [transcript, os.path.join(subagents, first), os.path.join(subagents, second)]
-    assert gate.session_files(transcript, cadence=bench.cadence) == expected
+    transcript_fixtures.write_bytes(bench.files, second, word().encode())
+    transcript_fixtures.write_bytes(bench.files, first, word().encode())
+    transcript_fixtures.write_beside_subagents(bench.files, transcript, word(), word())
+    assert gate.session_files(transcript, cadence=bench.cadence) == [transcript, first, second]
 
 
 def test_control_a_session_with_no_subagents_is_its_transcript_alone() -> None:
-    transcript = folder(word(), word() + claude_code_protocol.TRANSCRIPT_SUFFIX)
+    transcript = transcript_fixtures.placed(folder(word()), word())
     assert gate.session_files(transcript, cadence=Bench().cadence) == [transcript]
 
 
 class PeerWorld(NamedTuple):
-    own: str
-    peer: str
-    helper: str
-    old: str
+    own: handle.Session
+    peer: handle.Session
+    helper: handle.Session
+    old: handle.Session
 
 
 def peer_world(bench: Bench, now: float) -> PeerWorld:
     projects = folder(word())
-    own = os.path.join(projects, word(), word() + claude_code_protocol.TRANSCRIPT_SUFFIX)
-    peer = os.path.join(projects, word(), word() + claude_code_protocol.TRANSCRIPT_SUFFIX)
-    helper = os.path.join(
-        picks.first(os.path.splitext(peer)),
-        claude_code_protocol.SUBAGENTS,
-        word() + claude_code_protocol.TRANSCRIPT_SUFFIX,
-    )
-    old = os.path.join(os.path.dirname(peer), word() + claude_code_protocol.TRANSCRIPT_SUFFIX)
-    own_helper = os.path.join(
-        picks.first(os.path.splitext(own)),
-        claude_code_protocol.SUBAGENTS,
-        word() + claude_code_protocol.TRANSCRIPT_SUFFIX,
-    )
-    for path in (own, peer, helper, old, own_helper):
-        bench.files.write_text(path, word())
-        bench.files.stamps[os.path.normpath(path)] = now
-    bench.files.stamps[os.path.normpath(old)] = now - gate.PEER_WINDOW_SECONDS - generated.number()
+    peer_project = os.path.join(projects, word())
+    own = transcript_fixtures.placed(os.path.join(projects, word()), word())
+    peer = transcript_fixtures.placed(peer_project, word())
+    helper = transcript_fixtures.subagent(peer, word())
+    old = transcript_fixtures.placed(peer_project, word())
+    own_helper = transcript_fixtures.subagent(own, word())
+    for transcript in (own, peer, helper, old, own_helper):
+        transcript_fixtures.stamp(bench.files, transcript_fixtures.write_text(bench.files, transcript, word()), now)
+    transcript_fixtures.stamp(bench.files, old, now - gate.PEER_WINDOW_SECONDS - generated.number())
     return PeerWorld(own, peer, helper, old)
 
 
@@ -381,15 +374,15 @@ def test_must_list_every_recent_peer_transcript_and_subagent_but_this_sessions_o
     now = float(generated.number())
     found = peer_world(bench, now)
     own, peer, helper = found.own, found.peer, found.helper
-    assert sorted(gate.peer_files(own, now, cadence=bench.cadence)) == sorted([peer, helper])
+    assert Counter(gate.peer_files(own, now, cadence=bench.cadence)) == Counter([peer, helper])
 
 
 def test_control_a_peer_written_at_the_window_edge_is_still_a_peer() -> None:
     bench = Bench()
     now = float(generated.number())
     own, peer, helper, old = peer_world(bench, now)
-    bench.files.stamps[os.path.normpath(old)] = now - gate.PEER_WINDOW_SECONDS
-    assert sorted(gate.peer_files(own, now, cadence=bench.cadence)) == sorted([peer, helper, old])
+    transcript_fixtures.stamp(bench.files, old, now - gate.PEER_WINDOW_SECONDS)
+    assert Counter(gate.peer_files(own, now, cadence=bench.cadence)) == Counter([peer, helper, old])
 
 
 def test_must_read_a_files_age_from_its_modified_time() -> None:

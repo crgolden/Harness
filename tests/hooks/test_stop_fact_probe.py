@@ -1,32 +1,48 @@
-import os
+from typing import Any
 
 from harness.hooks import stop_check as gate
-from harness.testing import generated
+from harness.transcripts import handle
 from tests.fakes import FakeFiles, fake_adapters
+from tests.transcript_records import assistant, compact_line, user
+from tests.transcripts import transcript_fixtures
 from tests.words import word
 
 
+def facts(data: bytes) -> dict[str, Any]:
+    files = FakeFiles()
+    path = transcript_fixtures.placed(files.temp)
+    transcript_fixtures.write_bytes(files, path, data)
+    adapters = fake_adapters(files)
+    return gate.read_facts(path, files=files, lines=adapters, held=adapters, record=list[BaseException]().append)
+
+
 def test_must_read_a_turn_whose_last_line_ends_in_a_line_feed_as_complete() -> None:
-    lines = [word().encode() + gate.LINE_FEED]
-    assert gate.ends_on_a_line(generated.number(), lines) is True
+    found = facts(compact_line(user(word())) + compact_line(assistant(word())))
+    assert found[gate.ENDS_ON_LINE] is True
 
 
 def test_must_read_a_turn_cut_mid_record_as_incomplete() -> None:
-    lines = [word().encode() + gate.LINE_FEED, word().encode()]
-    assert gate.ends_on_a_line(generated.number(), lines) is False
+    found = facts(compact_line(user(word())) + compact_line(assistant(word())).rstrip())
+    assert found[gate.ENDS_ON_LINE] is False
 
 
-def test_control_a_turn_holding_no_line_ends_on_one() -> None:
-    assert gate.ends_on_a_line(generated.number(), []) is True
+def test_must_read_a_transcript_holding_no_turn_ending_line_cut_mid_record_as_incomplete() -> None:
+    found = facts(compact_line(assistant(word())) + compact_line(assistant(word())).rstrip())
+    assert found[gate.ENDS_ON_LINE] is False
+
+
+def test_control_a_transcript_holding_no_turn_ending_line_reads_its_assistant_text() -> None:
+    said = word()
+    assert facts(compact_line(assistant(said)))[gate.ASSISTANT_TEXT] == said
 
 
 def test_must_leave_the_line_end_unread_for_an_empty_transcript() -> None:
-    assert gate.ends_on_a_line(gate.NO_COUNT, []) is None
+    assert facts(b"")[gate.ENDS_ON_LINE] is None
 
 
 def test_must_read_no_size_for_a_missing_transcript() -> None:
     facts = gate.read_facts(
-        os.path.join(word(), word()),
+        transcript_fixtures.placed(word()),
         files=FakeFiles(),
         lines=fake_adapters(),
         held=fake_adapters(),
@@ -37,5 +53,6 @@ def test_must_read_no_size_for_a_missing_transcript() -> None:
 
 def test_must_read_no_size_for_no_transcript() -> None:
     adapters = fake_adapters()
-    facts = gate.read_facts(None, files=FakeFiles(), lines=adapters, held=adapters, record=list[BaseException]().append)
+    record = list[BaseException]().append
+    facts = gate.read_facts(handle.EMPTY, files=FakeFiles(), lines=adapters, held=adapters, record=record)
     assert facts[gate.FACT_SIZE] is None

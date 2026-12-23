@@ -5,18 +5,16 @@ import re
 import statistics
 import time
 from collections import defaultdict
-from collections.abc import Iterable, Iterator, Sequence
-from typing import Any, Final, NotRequired, Protocol, TypedDict
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from typing import Final, NotRequired, Protocol, TypedDict
 
 from harness.hooks import hook_timings, stop_timings
-from harness.shared import claude_code_protocol, claude_temp, exit_codes, json_fields, text_lines, utc_marks
+from harness.shared import claude_code_protocol, exit_codes, text_lines, utc_marks
+from harness.transcripts import handle, session
 
 CHECKS = "--checks"
 BUDGETS = "--budgets"
 PROJECT = "--project"
-TIMEOUTMS = "timeoutMs"
-TIMEDOUT = "timedOut"
-DURATION_MS = "durationMs"
 UNRECORDED_SUCCESSES: Final = "unrecorded_successes"
 DURATIONS: Final = "durations"
 TIMEOUTS: Final = "timeouts"
@@ -27,9 +25,6 @@ NO_HOOK_RECORDS_FOUND = "no hook records found"
 BY_DAY = "--by-day"
 DAYS = "--days"
 DEFAULT_DAYS = 7
-HOOK_CANCELLED = "hook_cancelled"
-HOOK_PREFIX = "hook_"
-HOOKEVENT = "hookEvent"
 UNKNOWN = "?"
 SECONDS_PER_DAY = 86400
 DAY_LENGTH = len("YYYY-MM-DD")
@@ -137,62 +132,28 @@ def new_stats() -> HookStats:
     return {DURATIONS: [], TIMEOUTS: NO_RUNS, BUDGET: None, RUNS: NO_RUNS}
 
 
-def transcript_files(root: str, project: str | None, days: int, files: LatencyFiles, now: float) -> Iterator[str]:
+def transcript_files(
+    root: str, project: str | None, days: int, files: LatencyFiles, now: float
+) -> Iterator[handle.Session]:
     cutoff = now - days * SECONDS_PER_DAY
     top = os.path.join(root, project) if project else root
-    for folder, _, names in files.walk(top):
-        for name in names:
-            if not name.endswith(claude_code_protocol.TRANSCRIPT_SUFFIX):
-                continue
-            path = os.path.join(folder, name)
-            try:
-                if files.modified(path) >= cutoff:
-                    yield path
-            except OSError:
-                continue
+    for found in session.transcripts_under(top, files=files):
+        if found.modified.timestamp() >= cutoff:
+            yield found.transcript
 
 
-def tool_use_names(line: str) -> list[str] | None:
-    if f'"{claude_code_protocol.TOOL_USE}"' not in line or f'"{claude_code_protocol.ASSISTANT}"' not in line:
-        return None
-    try:
-        record = json.loads(line)
-    except ValueError:
-        return []
-    return [
-        block.get(claude_code_protocol.TOOL_NAME_FIELD) or UNKNOWN
-        for block in (record.get(claude_code_protocol.MESSAGE) or {}).get(claude_code_protocol.CONTENT) or []
-        if isinstance(block, dict) and block.get(claude_code_protocol.TYPE) == claude_code_protocol.TOOL_USE
-    ]
-
-
-def hook_record(line: str) -> dict[str, Any] | None:
-    if f'"{claude_code_protocol.ATTACHMENT}"' not in line:
-        return None
-    try:
-        record = json.loads(line)
-    except ValueError:
-        return None
-    if record.get(claude_code_protocol.TYPE) != claude_code_protocol.ATTACHMENT:
-        return None
-    kind = json_fields.text(record.get(claude_code_protocol.ATTACHMENT), claude_code_protocol.TYPE)
-    return record if kind is not None and kind.startswith(HOOK_PREFIX) else None
-
-
-def add_hook_run(entry: HookStats, attachment: dict[str, Any]) -> None:
+def add_hook_run(entry: HookStats, run: session.HookRun) -> None:
     entry[RUNS] += ONE_RUN
-    if attachment.get(claude_code_protocol.TYPE) == HOOK_CANCELLED and bool(attachment.get(TIMEDOUT)):
+    if run.cancelled and run.timed_out:
         entry[TIMEOUTS] += ONE_RUN
-        budget = attachment.get(TIMEOUTMS)
-        if isinstance(budget, (int, float)):
-            entry[BUDGET] = budget
+        if run.budget_ms is not None:
+            entry[BUDGET] = run.budget_ms
         return
-    duration = attachment.get(DURATION_MS)
-    if isinstance(duration, (int, float)) and duration > NO_DURATION:
-        entry[DURATIONS].append(duration)
+    if run.duration_ms is not None and run.duration_ms > NO_DURATION:
+        entry[DURATIONS].append(run.duration_ms)
 
 
-def credit_unrecorded_successes(stats: dict[tuple[str, ...], HookStats], tool_calls: dict[str, int]) -> None:
+def credit_unrecorded_successes(stats: dict[tuple[str, ...], HookStats], tool_calls: Mapping[str, int]) -> None:
     for (event, name), entry in stats.items():
         if event != claude_code_protocol.PRE_TOOL_USE or not name.startswith(
             claude_code_protocol.PRE_TOOL_USE + HOOK_NAME_SEPARATOR
@@ -206,38 +167,24 @@ def credit_unrecorded_successes(stats: dict[tuple[str, ...], HookStats], tool_ca
 
 
 def collect(
-    paths: Iterable[str], files: LatencyFiles, daily: defaultdict[tuple[str, ...], HookStats] | None = None
+    transcripts: Iterable[handle.Session],
+    files: LatencyFiles,
+    daily: defaultdict[tuple[str, ...], HookStats] | None = None,
 ) -> defaultdict[tuple[str, ...], HookStats]:
     stats: defaultdict[tuple[str, ...], HookStats] = defaultdict(new_stats)
-    tool_calls: defaultdict[str, int] = defaultdict(int)
+    activity = session.hook_activity(transcripts, files=files)
     seen: set[object] = set()
-    for line in transcript_lines(paths, files):
-        names = tool_use_names(line)
-        if names is not None:
-            for name in names:
-                tool_calls[name] += ONE_RUN
+    for run in activity.runs:
+        if run.uuid in seen:
             continue
-        record = hook_record(line)
-        if record is None or record.get(claude_code_protocol.UUID) in seen:
-            continue
-        seen.add(record.get(claude_code_protocol.UUID))
-        attachment = record.get(claude_code_protocol.ATTACHMENT) or {}
-        key = (attachment.get(HOOKEVENT) or UNKNOWN, attachment.get(claude_code_protocol.HOOK_NAME) or UNKNOWN)
-        add_hook_run(stats[key], attachment)
+        seen.add(run.uuid)
+        key = (run.event or UNKNOWN, run.hook or UNKNOWN)
+        add_hook_run(stats[key], run)
         if daily is not None:
-            add_hook_run(
-                daily[((record.get(claude_code_protocol.TIMESTAMP) or UNKNOWN)[:DAY_LENGTH], *key)], attachment
-            )
-    credit_unrecorded_successes(stats, tool_calls)
+            day = UNKNOWN if run.at is None else run.at.strftime(DAY_FORMAT)
+            add_hook_run(daily[(day, *key)], run)
+    credit_unrecorded_successes(stats, activity.calls)
     return stats
-
-
-def transcript_lines(paths: Iterable[str], files: LatencyFiles) -> Iterator[str]:
-    for path in paths:
-        try:
-            yield from files.stream_lines(path, errors=REPLACING_DECODING)
-        except OSError:
-            continue
 
 
 def blocked_ms(entry: HookStats, durations: list[float]) -> float:
@@ -393,23 +340,22 @@ def table_lines(stats: dict[tuple[str, ...], HookStats]) -> list[list[str]]:
 
 
 def run(
-    argv: Sequence[str], home: str, roots: tuple[str, str], budgets_path: str, files: LatencyFiles, now: float
+    argv: Sequence[str], projects: str, roots: tuple[str, str], budgets_path: str, files: LatencyFiles, now: float
 ) -> tuple[int, list[str]]:
     args = parser().parse_args(argv)
     if args.checks:
         since = time.strftime(DAY_FORMAT, time.gmtime(now - args.days * SECONDS_PER_DAY))
         return exit_codes.SUCCEEDED, text_lines.paragraphs(check_lines(since, args.checks, roots, files))
-    projects = os.path.join(home, claude_temp.CLAUDE_FOLDER, claude_code_protocol.PROJECTS_FOLDER)
-    paths = list(transcript_files(projects, args.project, args.days, files, now))
+    transcripts = list(transcript_files(projects, args.project, args.days, files, now))
     daily: defaultdict[tuple[str, ...], HookStats] | None = defaultdict(new_stats) if args.by_day else None
-    stats = collect(paths, files, daily)
+    stats = collect(transcripts, files, daily)
     if args.budgets:
         over = over_budget(stats, load_budgets(budgets_path, files))
         lines = [OVER_BUDGET_LINE.format(event=e, tail=t, runs=r, budget=b) for e, t, b, r in over]
         return (OVER if over else exit_codes.SUCCEEDED), text_lines.paragraphs(
             [*lines, EVENTS_OVER_LINE.format(count=len(over))]
         )
-    scanned = [SCANNED_LINE.format(count=len(paths), days=args.days)]
+    scanned = [SCANNED_LINE.format(count=len(transcripts), days=args.days)]
     if not stats:
         return exit_codes.SUCCEEDED, text_lines.paragraphs([*scanned, NO_HOOK_RECORDS_FOUND])
     by_day = daily_lines(daily) if daily is not None else []

@@ -27,7 +27,7 @@ def test_must_hand_the_peer_gate_the_transcript_tool_input_session_agent_and_ada
     call = call_of(payload)
     assert dispatcher.peer_gate(gate, call) is gate.decide.return_value
     gate.decide.assert_called_once_with(
-        payload[protocol.TRANSCRIPT_PATH],
+        call.transcript,
         payload[protocol.TOOL_NAME],
         tool_input=payload[protocol.TOOL_INPUT],
         session_id=payload[protocol.SESSION_ID],
@@ -42,7 +42,7 @@ def test_control_a_main_session_call_hands_the_peer_gate_no_agent() -> None:
     call = call_of(payload)
     dispatcher.peer_gate(gate, call)
     gate.decide.assert_called_once_with(
-        payload[protocol.TRANSCRIPT_PATH],
+        call.transcript,
         payload[protocol.TOOL_NAME],
         tool_input=payload[protocol.TOOL_INPUT],
         session_id=payload[protocol.SESSION_ID],
@@ -90,7 +90,7 @@ def test_must_hand_the_cadence_gate_the_command_transcript_use_id_tool_and_input
     gate.process_cadence.assert_called_once_with(call.adapters)
     gate.timed_decide.assert_called_once_with(
         command,
-        payload[protocol.TRANSCRIPT_PATH],
+        call.transcript,
         payload[protocol.TOOL_USE_ID],
         tool_name=payload[protocol.TOOL_NAME],
         tool_input=payload[protocol.TOOL_INPUT],
@@ -104,9 +104,7 @@ def test_must_hand_the_agents_doc_gate_the_file_cwd_and_transcript() -> None:
     payload = call_payload(protocol.EDIT, tool_input={protocol.FILE_PATH: path})
     call = call_of(payload)
     assert dispatcher.agents_doc_gate(gate, call) is gate.evaluate.return_value
-    gate.evaluate.assert_called_once_with(
-        path, payload[dispatcher.CWD], payload[protocol.TRANSCRIPT_PATH], check=call.adapters
-    )
+    gate.evaluate.assert_called_once_with(path, payload[dispatcher.CWD], call.transcript, check=call.adapters)
 
 
 def test_control_an_edit_naming_no_file_is_not_in_the_agents_doc_gates_scope() -> None:
@@ -155,7 +153,7 @@ def test_must_hand_the_comment_reminder_the_whole_payload_files_and_environment(
     call = call_of(payload)
     assert dispatcher.comment_reminder(reminder, call) is reminder.reminder.return_value
     reminder.reminder.assert_called_once_with(
-        payload, files=call.files, environ=call.environ, record=call.adapters.record
+        call.payload, files=call.files, environ=call.environ, record=call.adapters.record
     )
 
 
@@ -174,8 +172,8 @@ def test_must_hand_the_prose_reminder_the_payload_its_loaded_lint_and_its_built_
     ) == (
         (call.adapters,),
         (call.adapters.record,),
-        (payload, prose),
-        (payload, reminder.load_lint.return_value, prose),
+        (call.payload, prose),
+        (call.payload, reminder.load_lint.return_value, prose),
     )
 
 
@@ -186,52 +184,46 @@ def test_control_the_prose_reminder_loads_no_lint_for_a_payload_out_of_its_scope
     reminder.load_lint.assert_not_called()
 
 
-def test_must_hand_the_page_read_reminder_the_whole_payload() -> None:
+def test_must_hand_the_page_read_reminder_the_whole_payload_and_the_transcript() -> None:
     reminder = mock.Mock()
-    payload = call_payload(tool(), event=protocol.POST_TOOL_USE)
-    call = call_of(payload)
+    call = call_of(call_payload(tool(), event=protocol.POST_TOOL_USE))
     assert dispatcher.page_read_reminder(reminder, call) is reminder.after_tool.return_value
-    reminder.after_tool.assert_called_once_with(payload, notices=call.adapters)
+    reminder.after_tool.assert_called_once_with(call.payload, call.transcript, notices=call.adapters)
 
 
-def test_must_hand_the_deferred_refusal_reminder_the_whole_payload_and_the_calls_adapters() -> None:
+def test_must_hand_the_deferred_refusal_reminder_the_whole_payload_the_transcript_and_the_calls_adapters() -> None:
     reminder = mock.Mock()
-    payload = call_payload(tool(), event=protocol.POST_TOOL_USE)
-    call = call_of(payload)
+    call = call_of(call_payload(tool(), event=protocol.POST_TOOL_USE))
     assert dispatcher.deferred_refusal_reminder(reminder, call) is reminder.after_tool.return_value
-    reminder.after_tool.assert_called_once_with(payload, deferred=call.adapters)
+    reminder.after_tool.assert_called_once_with(call.payload, call.transcript, deferred=call.adapters)
 
 
 def test_must_hand_a_record_the_whole_payload_and_say_nothing() -> None:
     recorder = mock.Mock()
-    payload = call_payload(protocol.WRITE, event=protocol.POST_TOOL_USE)
-    call = call_of(payload)
+    call = call_of(call_payload(protocol.WRITE, event=protocol.POST_TOOL_USE))
     assert dispatcher.write_record(recorder, call) is None
-    recorder.record.assert_called_once_with(payload, write=call.adapters)
+    recorder.record.assert_called_once_with(call.payload, write=call.adapters)
 
 
-def test_must_hand_a_card_publish_record_the_whole_payload_and_its_adapters() -> None:
+def test_must_hand_a_card_publish_record_the_whole_payload_the_transcript_and_its_adapters() -> None:
     recorder = mock.Mock()
-    payload = call_payload(protocol.ARTIFACT_DATA, event=protocol.POST_TOOL_USE)
-    call = call_of(payload)
+    call = call_of(call_payload(protocol.ARTIFACT_DATA, event=protocol.POST_TOOL_USE))
     assert dispatcher.card_publish_record(recorder, call) is None
-    recorder.record.assert_called_once_with(payload, cards=call.adapters)
+    recorder.record.assert_called_once_with(call.payload, call.transcript, cards=call.adapters)
 
 
 def test_must_hand_the_command_writes_check_the_whole_payload_before_the_call() -> None:
     check = mock.Mock()
-    payload = call_payload(protocol.POWERSHELL)
-    call = call_of(payload)
+    call = call_of(call_payload(protocol.POWERSHELL))
     assert dispatcher.command_writes_before(check, call) is check.evaluate.return_value
-    check.evaluate.assert_called_once_with(payload, writes=call.adapters)
+    check.evaluate.assert_called_once_with(call.payload, writes=call.adapters)
 
 
 def test_must_hand_the_command_writes_recorder_the_whole_payload_after_the_call() -> None:
     recorder = mock.Mock()
-    payload = call_payload(protocol.POWERSHELL, event=protocol.POST_TOOL_USE)
-    call = call_of(payload)
+    call = call_of(call_payload(protocol.POWERSHELL, event=protocol.POST_TOOL_USE))
     assert dispatcher.command_writes_after(recorder, call) is recorder.record_after.return_value
-    recorder.record_after.assert_called_once_with(payload, writes=call.adapters)
+    recorder.record_after.assert_called_once_with(call.payload, writes=call.adapters)
 
 
 def test_must_hand_the_card_owed_gate_the_tool_input_session_transcript_and_turns() -> None:
@@ -244,18 +236,17 @@ def test_must_hand_the_card_owed_gate_the_tool_input_session_transcript_and_turn
         payload[protocol.TOOL_NAME],
         payload[protocol.TOOL_INPUT],
         payload[protocol.SESSION_ID],
-        payload[protocol.TRANSCRIPT_PATH],
+        call.transcript,
         turns=gate.gate_turn.process_turns.return_value,
         owing=call.adapters,
     )
 
 
-def test_must_hand_the_gate_turn_reminder_the_payload_and_adapters() -> None:
+def test_must_hand_the_gate_turn_reminder_the_payload_transcript_and_adapters() -> None:
     reminder = mock.Mock()
-    payload = call_payload(tool())
-    call = call_of(payload)
+    call = call_of(call_payload(tool()))
     assert dispatcher.gate_turn_reminder(reminder, call) is reminder.after_tool.return_value
-    reminder.after_tool.assert_called_once_with(payload, turns=call.adapters)
+    reminder.after_tool.assert_called_once_with(call.payload, call.transcript, turns=call.adapters)
 
 
 def test_control_a_card_owed_gate_finding_nothing_leaves_the_call_out_of_its_scope() -> None:
@@ -289,7 +280,7 @@ def test_must_hand_the_goal_gate_the_tool_transcript_session_and_input() -> None
     assert dispatcher.goal_gate(gate, call) is gate.evaluate.return_value
     gate.evaluate.assert_called_once_with(
         payload[protocol.TOOL_NAME],
-        payload[protocol.TRANSCRIPT_PATH],
+        call.transcript,
         payload[protocol.SESSION_ID],
         tool_input=payload[protocol.TOOL_INPUT],
         goals=call.adapters,
@@ -315,7 +306,7 @@ def test_must_hand_the_artifact_gate_the_tool_input_session_and_transcript() -> 
         payload[protocol.TOOL_NAME],
         payload[protocol.TOOL_INPUT],
         session_id=payload[protocol.SESSION_ID],
-        transcript_path=payload[protocol.TRANSCRIPT_PATH],
+        transcript=call.transcript,
         page=call.adapters,
     )
 
@@ -337,7 +328,7 @@ def test_must_hand_the_protected_path_gate_the_tool_input_environment_transcript
         payload[protocol.TOOL_NAME],
         payload[protocol.TOOL_INPUT],
         call.environ,
-        transcript_path=payload[protocol.TRANSCRIPT_PATH],
+        transcript=call.transcript,
         files=call.files,
     )
 
@@ -350,7 +341,7 @@ def test_must_hand_the_push_gate_the_tool_input_transcript_and_use_id() -> None:
     gate.evaluate.assert_called_once_with(
         payload[protocol.TOOL_NAME],
         payload[protocol.TOOL_INPUT],
-        payload[protocol.TRANSCRIPT_PATH],
+        call.transcript,
         payload[protocol.TOOL_USE_ID],
         pushes=call.adapters,
     )
@@ -377,12 +368,12 @@ def test_must_hand_the_deferral_gate_the_transcript_session_use_id_agent_and_ada
     call = call_of(payload)
     assert dispatcher.deferral_gate(gate, call) is gate.evaluate.return_value
     gate.evaluate.assert_called_once_with(
-        payload[protocol.TRANSCRIPT_PATH],
+        call.transcript,
         payload[protocol.SESSION_ID],
         payload[protocol.TOOL_USE_ID],
         payload[protocol.AGENT_ID],
         adapters=call.adapters,
-        fold=call.adapters,
+        shown=call.adapters,
     )
 
 
@@ -392,12 +383,12 @@ def test_control_a_main_session_call_hands_the_deferral_gate_no_agent() -> None:
     call = call_of(payload)
     dispatcher.deferral_gate(gate, call)
     gate.evaluate.assert_called_once_with(
-        payload[protocol.TRANSCRIPT_PATH],
+        call.transcript,
         payload[protocol.SESSION_ID],
         payload[protocol.TOOL_USE_ID],
         None,
         adapters=call.adapters,
-        fold=call.adapters,
+        shown=call.adapters,
     )
 
 
@@ -407,7 +398,7 @@ def test_must_hand_the_answer_owed_gate_the_transcript_session_and_use_id() -> N
     call = call_of(payload)
     assert dispatcher.answer_owed_gate(gate, call) is gate.evaluate.return_value
     gate.evaluate.assert_called_once_with(
-        payload[protocol.TRANSCRIPT_PATH],
+        call.transcript,
         payload[protocol.SESSION_ID],
         payload[protocol.TOOL_USE_ID],
         owed=call.adapters,
@@ -420,5 +411,5 @@ def test_must_hand_the_rejection_hold_gate_the_tool_input_and_transcript() -> No
     call = call_of(payload)
     assert dispatcher.rejection_hold_gate(gate, call) is gate.evaluate.return_value
     gate.evaluate.assert_called_once_with(
-        payload[protocol.TOOL_NAME], payload[protocol.TOOL_INPUT], payload[protocol.TRANSCRIPT_PATH], held=call.adapters
+        payload[protocol.TOOL_NAME], payload[protocol.TOOL_INPUT], call.transcript, held=call.adapters
     )

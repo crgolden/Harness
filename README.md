@@ -33,9 +33,10 @@ its two pages are styled is [DESIGN.md](DESIGN.md).
 - Python 3.15 on `PATH` as `python`. The hooks use the standard library alone; the tests need
   `requirements-dev.txt`.
 - git.
-- Windows is where CI runs (`windows-latest`). Every Windows-only call sits under `if sys.platform == "win32":` beside
-  a POSIX arm (the file lock, the reader and replace fallbacks, the temp-folder paths), so mypy checks each arm on its
-  own platform; no CI job runs the POSIX arms.
+- Windows is where CI runs (`windows-latest`). Every Windows-only call has a POSIX arm beside it (the file lock, the
+  reader and replace fallbacks, the temp-folder paths), chosen by the names `harness/shared/os_names.py` owns. mypy
+  checks every arm on every platform: the POSIX arms reach the lock module through a typed protocol loaded at run
+  time. No CI job runs the POSIX arms.
 - PowerShell 7 and a gate library, only to run the gate (see Gate).
 
 ## Install

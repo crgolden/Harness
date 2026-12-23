@@ -1,7 +1,7 @@
 from harness.hooks import declaration_fields, declared_verdicts, parking_lot_fields
+from harness.shared import plain_words
 from harness.testing import generated
 
-SPACE = " "
 ID_JOIN = "-"
 
 
@@ -25,6 +25,24 @@ def test_must_list_every_open_repos_and_standing_item() -> None:
         declaration_fields.STANDING: [{declaration_fields.ITEM: standing_item}],
     }
     assert declared_verdicts.open_items(data) == [repo_item, standing_item]
+
+
+def test_must_list_an_open_item_tied_to_no_repo_once_beside_its_scoped_copy() -> None:
+    ask = phrase(declared_verdicts.DECLARED_ITEM_WORDS)
+    data = {
+        declaration_fields.REPOS: {generated.repo_name(): [{declaration_fields.ITEM: ask}]},
+        declaration_fields.ASKS: [{declaration_fields.ITEM: ask}],
+    }
+    assert declared_verdicts.open_items(data) == [ask]
+
+
+def test_control_a_done_item_tied_to_no_repo_is_not_open() -> None:
+    data = {
+        declaration_fields.ASKS: [
+            {declaration_fields.ITEM: phrase(declared_verdicts.DECLARED_ITEM_WORDS), declaration_fields.DONE: True}
+        ]
+    }
+    assert declared_verdicts.open_items(data) == []
 
 
 def test_must_skip_a_done_item() -> None:
@@ -82,7 +100,7 @@ def test_must_name_an_item_shorter_than_the_window_when_quoted_whole() -> None:
 
 
 def test_must_wait_on_a_needs_operator_verdict_naming_a_parked_question() -> None:
-    evidence = SPACE.join((generated.lowercase_token(), question_id(), generated.lowercase_token()))
+    evidence = plain_words.SPACE.join((generated.lowercase_token(), question_id(), generated.lowercase_token()))
     assert declared_verdicts.waits_on_question(declared_verdicts.NEEDS_OPERATOR, evidence) is True
 
 

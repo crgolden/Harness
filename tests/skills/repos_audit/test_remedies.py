@@ -30,7 +30,7 @@ PRIVATE_RECEIPT = {inventory.PRIVATE_DOCS_KEY: inventory.private_docs_record(PRI
 def private_doc_detail(doc: str, folder: str = PRIVATE.folder) -> str:
     return (
         generated.text()
-        + common.SPACE
+        + plain_words.SPACE
         + inventory.PARENT
         + SLASH
         + folder
@@ -130,14 +130,14 @@ def test_must_title_a_secret_key_by_its_kind_in_words() -> None:
     first, second = generated.lowercase_token(), generated.lowercase_token()
     key = inventory.SECRET_PREFIX + first + remedies.WORD_JOINER + second
     title = remedies.title(key, run_folder.work_list_config())
-    assert title == remedies.SECRET_TITLE.format(kind=first + common.SPACE + second)
+    assert title == remedies.SECRET_TITLE.format(kind=first + plain_words.SPACE + second)
 
 
 def test_must_title_a_private_key_by_its_kind_in_words() -> None:
     first, second = generated.lowercase_token(), generated.lowercase_token()
     key = inventory.PRIVATE_PREFIX + first + remedies.WORD_JOINER + second
     title = remedies.title(key, run_folder.work_list_config())
-    assert title == remedies.PRIVATE_TITLE.format(kind=first + common.SPACE + second)
+    assert title == remedies.PRIVATE_TITLE.format(kind=first + plain_words.SPACE + second)
 
 
 def test_control_an_unknown_key_is_its_own_title() -> None:

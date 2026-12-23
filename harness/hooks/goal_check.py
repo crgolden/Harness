@@ -1,23 +1,18 @@
 import functools
-import json
 import os
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
 from harness.hooks import coordination, goal_clear, goal_pin
-from harness.hooks import session_start as session_start_fields
 from harness.ports import FileChecks, OpenedFiles, PathProbes, RealPaths
+from harness.shared import allowed_paths, claude_temp, env_names, messages, safe_names, workspace_names
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import claude_temp, env_names, json_fields, messages, safe_names, text_lines, workspace_names
 from harness.shared.adapter_set import Adapters, built
 from harness.shared.safe_names import safe_name
-from harness.transcripts import folding, queries, store
-
-NONE_SEEN = 0
-ONE_RECORD = 1
+from harness.transcripts import handle, session
 
 BLOCKED = messages.Message("goal_check.BLOCKED", "Blocked: {reason}")
 DENY = "deny"
@@ -44,7 +39,6 @@ RE_GET_DATE = re.compile(
 )
 
 CLEARED_READ_TOOLS = (protocol.READ, protocol.GLOB, protocol.GREP)
-SEPARATORS = "\\/"
 
 REASON = messages.Message(
     "goal_check.REASON",
@@ -60,15 +54,14 @@ OPENING_REASON = messages.Message(
     "(AskUserQuestion also runs). Once two have gone by without one, no later /goal opens this session: say so in "
     "plain words, and that the work needs a new session whose first message is /goal or carries a GOAL: line.",
 )
+UNREADABLE_REASON = messages.Message(
+    "goal_check.UNREADABLE_REASON",
+    "Blocked: this session's transcript store could not be read, so the goal gate cannot see whether a goal was set, "
+    "and none is latched from an earlier read. This is a defect in the hooks, not a missing goal: the hook error log "
+    "names the store error. Report it to the operator in plain words; never ask them to set a goal again for it.",
+)
 
 OPENING_MESSAGES = 2
-OPENING_KIND = "opening goal"
-SEEN = "seen"
-DECIDED = "decided"
-LINE = "line"
-
-START_NEEDLE = protocol.HOOK_ADDITIONAL_CONTEXT.encode()
-READ_NEEDLES = (json.dumps(protocol.READ).encode(), json.dumps(protocol.TOOL_RESULT).encode())
 
 PAGE_SETUP_TOOLS = (
     protocol.READ,
@@ -109,22 +102,15 @@ NO_PAGE_REASON = messages.Message(
     "show and Get-Date commands.",
 )
 
-START_KIND = "session start"
-START = "start"
-START_READS = "reads"
-START_LINES = store.Query(
-    either=(
-        store.Query(attachment_types=frozenset({protocol.HOOK_ADDITIONAL_CONTEXT})),
-        queries.tools(protocol.READ),
-    )
-)
-OPENING_LINES = store.Query(either=(queries.GOAL_STATUS, queries.PROMPTS, queries.QUEUED))
 CONSENT_FREE_TOOLS = (protocol.READ, protocol.GREP, protocol.GLOB)
 
 type Record = dict[str, Any]
-type State = dict[str, Any]
-type LineStep = Callable[[State, bytes, int], State]
-type LineFold = Callable[[str, str, store.Query, Callable[[], State], LineStep], State]
+
+
+def available[T](
+    question: Callable[..., T | session.Unavailable], adapters: Adapters, transcript: handle.Session
+) -> T | None:
+    return session.otherwise(question(transcript, transcripts=adapters), None)
 
 
 class GoalFiles(PathProbes, RealPaths, FileChecks, OpenedFiles, Protocol):
@@ -142,8 +128,8 @@ class GoalFiles(PathProbes, RealPaths, FileChecks, OpenedFiles, Protocol):
 @dataclass(frozen=True)
 class Registration:
     config: Callable[[], tuple[str | None, str | None]]
-    registered: Callable[[str | None, str | None, str], bool]
-    consented: Callable[[str | None, str | None, str], bool]
+    registered: Callable[[handle.Session, str | None, str], bool]
+    consented: Callable[[handle.Session, str | None, str], bool]
     unregistered_reason: Callable[[str | None], messages.Text]
     unconsented_reason: Callable[[str | None], messages.Text]
 
@@ -158,9 +144,10 @@ class Goals:
     account_root: str
     registration: Registration
     rule_in_force: bool
-    goal_in_force: Callable[[str | None, str, str], str | None]
-    fold_lines: LineFold
-    first_stamped: Callable[[str], Record | None]
+    goal_in_force: Callable[[handle.Session, str, str, Sequence[session.GoalEvent] | None], str | None]
+    goal_events: Callable[[handle.Session], list[session.GoalEvent] | session.Unavailable]
+    start: Callable[[handle.Session], session.SessionStart | None]
+    first_stamped: Callable[[handle.Session], datetime | None]
     recorded_page: Callable[[str | None], str | None]
 
     @property
@@ -175,12 +162,10 @@ def process_goals(adapters: Adapters) -> Goals:
     board = coordination.process_board(adapters)
     pins = goal_pin.process_pins(adapters)
 
-    def fold_lines(path: str, kind: str, query: store.Query, initial: Callable[[], State], step: LineStep) -> State:
-        folded = folding.fold_lines(path, kind, query, initial, step, transcripts=adapters)
-        return initial() if folded is None else folded
-
-    def in_force(transcript_path: str | None, state_root: str, session_id: str) -> str | None:
-        return goal_pin.goal_in_force(transcript_path, state_root, session_id, pins=pins)
+    def in_force(
+        transcript: handle.Session, state_root: str, session_id: str, events: Sequence[session.GoalEvent] | None
+    ) -> str | None:
+        return goal_pin.in_force_of(events, goal_pin.latch_path(state_root, session_id, transcript), pins.files)
 
     return Goals(
         files=adapters.files,
@@ -191,15 +176,20 @@ def process_goals(adapters: Adapters) -> Goals:
         account_root=claude_temp.account_root_of(adapters),
         registration=Registration(
             config=lambda: coordination.config(board),
-            registered=lambda path, session, root: coordination.registered_latched(path, session, root, board),
-            consented=lambda path, session, root: coordination.consented_latched(path, session, root, board),
+            registered=lambda transcript, session_id, root: coordination.registered_latched(
+                transcript, session_id, root, board
+            ),
+            consented=lambda transcript, session_id, root: coordination.consented_latched(
+                transcript, session_id, root, board
+            ),
             unregistered_reason=lambda session: coordination.unregistered_reason(session, board),
             unconsented_reason=lambda session: coordination.unconsented_reason(session, board),
         ),
         rule_in_force=coordination.in_force(board),
         goal_in_force=in_force,
-        fold_lines=fold_lines,
-        first_stamped=functools.partial(folding.first_stamped_record, transcripts=adapters),
+        goal_events=lambda transcript: session.goal_events(transcript, transcripts=adapters),
+        start=functools.partial(available, session.session_start, adapters),
+        first_stamped=functools.partial(available, session.first_stamp, adapters),
         recorded_page=functools.partial(session_obligations.recorded_parking_url, obligations=adapters),
     )
 
@@ -236,7 +226,7 @@ def is_registration_call(tool_name: object, tool_input: object, session_id: str 
         if not isinstance(target, str) or not target:
             return False
         path = spelled(target)
-        return any(path.startswith(root + os.sep) for root in registration_reads(goals))
+        return any(allowed_paths.beneath(path, root) for root in registration_reads(goals))
     if tool_name == protocol.POWERSHELL:
         command = call.get(protocol.COMMAND)
         return isinstance(command, str) and bool(RE_GET_DATE.match(command))
@@ -251,12 +241,12 @@ def read_target(tool_name: object, tool_input: object) -> str | None:
 
 def spellings(folder: str, files: GoalFiles) -> set[str]:
     full = claude_temp.long_path_with(os.path.abspath(folder), files)
-    return {os.path.normcase(form).rstrip(SEPARATORS) for form in (full, files.real_path(full))}
+    return {os.path.normcase(form).rstrip(allowed_paths.SEPARATORS) for form in (full, files.real_path(full))}
 
 
 def under_claude_state(path: str, goals: Goals) -> bool:
     roots, targets = spellings(goals.account_root, goals.files), spellings(path, goals.files)
-    return any(target == root or target.startswith(root + os.sep) for target in targets for root in roots)
+    return any(allowed_paths.within(target, root) for target in targets for root in roots)
 
 
 def cleared_state_read(tool_name: object, tool_input: object, session_id: str | None, goals: Goals) -> bool:
@@ -269,39 +259,35 @@ def cleared_state_read(tool_name: object, tool_input: object, session_id: str | 
     return goals.files.is_file(latch) and under_claude_state(target, goals)
 
 
-def opening_initial() -> State:
-    return {SEEN: NONE_SEEN, DECIDED: False, LINE: None}
+def opening_goal_of(events: Sequence[session.GoalEvent]) -> str | None:
+    seen = 0
+    for event in events:
+        if isinstance(event, session.GoalStatus):
+            if event.met is False and event.condition is not None:
+                return event.condition
+            continue
+        pinned = goal_pin.goal_pin(event.text)
+        if pinned:
+            return pinned
+        seen += 1
+        if seen >= OPENING_MESSAGES:
+            return None
+    return None
 
 
-def opening_goal_step(state: State, line: bytes, offset: int) -> State:
-    if state[DECIDED]:
-        return state
-    try:
-        record = json.loads(line)
-    except ValueError:
-        return state
-    if not isinstance(record, dict):
-        return state
-    text = line.decode(errors=text_lines.REPLACE)
-    if goal_pin.goal_command(record):
-        return {SEEN: state[SEEN], DECIDED: True, LINE: text}
-    said = goal_pin.operator_text(record)
-    if said is None:
-        return state
-    seen = state[SEEN] + ONE_RECORD
-    if goal_pin.goal_pin(said):
-        return {SEEN: seen, DECIDED: True, LINE: text}
-    return {SEEN: seen, DECIDED: seen >= OPENING_MESSAGES, LINE: None}
-
-
-def opening_goal(transcript_path: str | None, goals: Goals) -> str | None:
-    if not transcript_path or not goals.files.is_file(transcript_path):
+def transcript_goal_events(
+    transcript: handle.Session, goals: Goals
+) -> list[session.GoalEvent] | session.Unavailable | None:
+    if not transcript:
         return None
-    state = goals.fold_lines(transcript_path, OPENING_KIND, OPENING_LINES, opening_initial, opening_goal_step)
-    if not state[LINE]:
-        return None
-    record = json.loads(state[LINE])
-    return goal_pin.goal_command(record) or goal_pin.goal_pin(goal_pin.operator_text(record))
+    events = goals.goal_events(transcript)
+    return None if events is session.Unavailable.MISSING else events
+
+
+def opening_goal(events: list[session.GoalEvent] | session.Unavailable | None) -> str | session.Unavailable | None:
+    if events is None or isinstance(events, session.Unavailable):
+        return events
+    return opening_goal_of(events)
 
 
 def rule_effective_at(goals: Goals) -> datetime | None:
@@ -311,122 +297,29 @@ def rule_effective_at(goals: Goals) -> datetime | None:
         return None
 
 
-def stamped_since(stamp: object, effective_at: datetime) -> bool:
-    if not isinstance(stamp, str):
-        return True
-    try:
-        return datetime.fromisoformat(stamp) >= effective_at
-    except ValueError:
-        return True
+def stamped_since(stamp: datetime | None, effective_at: datetime | None) -> bool:
+    return effective_at is None or stamp is None or stamp >= effective_at
 
 
-def opened_under_the_rule(transcript_path: str | None, goals: Goals) -> bool:
+def opened_under_the_rule(transcript: handle.Session, goals: Goals) -> bool:
+    if not transcript:
+        return True
     effective_at = rule_effective_at(goals)
-    if effective_at is None or not transcript_path or not goals.files.is_file(transcript_path):
-        return True
-    record = goals.first_stamped(transcript_path)
-    if record is None:
-        return True
-    return stamped_since(record.get(protocol.TIMESTAMP), effective_at)
+    return effective_at is None or stamped_since(goals.first_stamped(transcript), effective_at)
 
 
 def same_path(left: str, right: str) -> bool:
     return spelled(left.strip()) == spelled(right.strip())
 
 
-def scanned_record(raw: bytes, pending_read: object) -> Record | None:
-    if START_NEEDLE not in raw and not (pending_read and any(needle in raw for needle in READ_NEEDLES)):
+def session_start(transcript: handle.Session, goals: Goals) -> session.SessionStart | None:
+    if not transcript:
         return None
-    try:
-        record = json.loads(raw.decode(errors=text_lines.REPLACE))
-    except ValueError:
-        return None
-    return record if isinstance(record, dict) else None
+    return goals.start(transcript)
 
 
-def start_context(record: Record) -> Record | None:
-    attachment = json_fields.mapping(record, protocol.ATTACHMENT)
-    if (
-        attachment.get(protocol.TYPE) != protocol.HOOK_ADDITIONAL_CONTEXT
-        or attachment.get(protocol.HOOK_EVENT) != protocol.SESSION_START
-    ):
-        return None
-    content = attachment.get(protocol.CONTENT)
-    if isinstance(content, list):
-        text = text_lines.LINE_END.join(part for part in content if isinstance(part, str))
-    else:
-        text = str(content)
-    found = protocol.SAVED_OUTPUT.search(text)
-    return {
-        session_start_fields.START_AT: record.get(protocol.TIMESTAMP),
-        session_start_fields.START_SAVED: found.group(protocol.SAVED_PATH_GROUP).strip() if found else None,
-        session_start_fields.START_READ: False,
-        session_start_fields.START_TEXT: text,
-    }
-
-
-def record_parts(record: Record) -> list[Record]:
-    parts = json_fields.mapping(record, protocol.MESSAGE).get(protocol.CONTENT)
-    return [part for part in parts if isinstance(part, dict)] if isinstance(parts, list) else []
-
-
-def reads_saved_file(part: Record, saved: str) -> bool:
-    path = json_fields.mapping(part, protocol.TOOL_INPUT_FIELD).get(protocol.FILE_PATH)
-    return (
-        part.get(protocol.TYPE) == protocol.TOOL_USE
-        and part.get(protocol.TOOL_NAME_FIELD) == protocol.READ
-        and isinstance(path, str)
-        and same_path(path, saved)
-    )
-
-
-def saved_file_reads(record: Record, saved: str) -> dict[Any, bool]:
-    return {part.get(protocol.BLOCK_ID): True for part in record_parts(record) if reads_saved_file(part, saved)}
-
-
-def saved_read_landed(record: Record, reads: dict[Any, bool]) -> bool:
-    return any(
-        part.get(protocol.TYPE) == protocol.TOOL_RESULT
-        and reads.get(part.get(protocol.TOOL_USE_ID))
-        and not part.get(protocol.IS_ERROR)
-        for part in record_parts(record)
-    )
-
-
-def stepped_start(raw: bytes, start: Any, reads: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
-    pending = (
-        start is not None and start[session_start_fields.START_SAVED] and not start[session_start_fields.START_READ]
-    )
-    record = scanned_record(raw, pending)
-    if record is None:
-        return start, reads
-    new_start = start_context(record)
-    if new_start is not None:
-        return new_start, {}
-    if start is not None and pending:
-        reads.update(saved_file_reads(record, start[session_start_fields.START_SAVED]))
-        start[session_start_fields.START_READ] = saved_read_landed(record, reads)
-    return start, reads
-
-
-def no_start() -> State:
-    return {START: None, START_READS: {}}
-
-
-def start_step(state: State, raw: bytes, _offset: int) -> State:
-    start, reads = stepped_start(raw, state[START], state[START_READS])
-    return {START: start, START_READS: reads}
-
-
-def session_start(transcript_path: str | None, goals: Goals) -> Any:
-    if not transcript_path or not goals.files.is_file(transcript_path):
-        return None
-    return goals.fold_lines(transcript_path, START_KIND, START_LINES, no_start, start_step)[START]
-
-
-def started_under_the_rule(start: Record, goals: Goals) -> bool:
-    effective_at = rule_effective_at(goals)
-    return effective_at is None or stamped_since(start.get(session_start_fields.START_AT), effective_at)
+def started_under_the_rule(start: session.SessionStart, goals: Goals) -> bool:
+    return stamped_since(start.at, rule_effective_at(goals))
 
 
 def is_page_setup(tool_name: object, tool_input: Record | None) -> bool:
@@ -437,40 +330,36 @@ def is_page_setup(tool_name: object, tool_input: Record | None) -> bool:
 
 
 def session_start_problem(
-    tool_name: object, tool_input: Record | None, transcript_path: str | None, session_id: str | None, goals: Goals
+    tool_name: object, tool_input: Record | None, transcript: handle.Session, session_id: str | None, goals: Goals
 ) -> messages.Text | None:
-    start = session_start(transcript_path, goals)
+    start = session_start(transcript, goals)
     if start is None or not started_under_the_rule(start, goals):
         return None
-    if start[session_start_fields.START_SAVED] and not start[session_start_fields.START_READ]:
+    if start.saved and not start.read:
         path = (tool_input or {}).get(protocol.FILE_PATH)
-        read_of_it = (
-            tool_name == protocol.READ
-            and isinstance(path, str)
-            and same_path(path, start[session_start_fields.START_SAVED])
-        )
-        return None if read_of_it else messages.text(UNREAD_START_REASON, path=start[session_start_fields.START_SAVED])
+        read_of_it = tool_name == protocol.READ and isinstance(path, str) and same_path(path, start.saved)
+        return None if read_of_it else messages.text(UNREAD_START_REASON, path=start.saved)
     if goals.recorded_page(session_id) or is_page_setup(tool_name, tool_input):
         return None
     return messages.text(NO_PAGE_REASON)
 
 
 def unregistered_problem(
-    transcript_path: str | None, session_id: str | None, tool_name: object, goals: Goals
+    transcript: handle.Session, session_id: str | None, tool_name: object, goals: Goals
 ) -> messages.Text | None:
     if not goals.rule_in_force:
         return None
     board = goals.registration
-    if not board.registered(transcript_path, session_id, goals.state_root):
+    if not board.registered(transcript, session_id, goals.state_root):
         return messages.text(BLOCKED, reason=board.unregistered_reason(session_id))
-    if tool_name not in CONSENT_FREE_TOOLS and not board.consented(transcript_path, session_id, goals.state_root):
+    if tool_name not in CONSENT_FREE_TOOLS and not board.consented(transcript, session_id, goals.state_root):
         return messages.text(BLOCKED, reason=board.unconsented_reason(session_id))
     return None
 
 
 def evaluate(
     tool_name: object,
-    transcript_path: str | None,
+    transcript: handle.Session,
     session_id: str | None,
     tool_input: Record | None = None,
     *,
@@ -481,14 +370,18 @@ def evaluate(
     goals = built(goals, process_goals)
     if is_registration_call(tool_name, tool_input, session_id, goals):
         return DEFER, None
-    if opened_under_the_rule(transcript_path, goals) and opening_goal(transcript_path, goals) is None:
+    events = transcript_goal_events(transcript, goals)
+    under_rule = opened_under_the_rule(transcript, goals)
+    opening = opening_goal(events) if under_rule else None
+    if under_rule and opening is None:
         return DENY, messages.text(OPENING_REASON)
-    if not goals.goal_in_force(transcript_path, goals.state_root, session_id or safe_names.UNKNOWN):
+    read = None if isinstance(events, session.Unavailable) else events
+    if not goals.goal_in_force(transcript, goals.state_root, session_id or safe_names.UNKNOWN, read):
         if cleared_state_read(tool_name, tool_input, session_id, goals):
             return DEFER, None
-        return DENY, messages.text(REASON)
-    problem = unregistered_problem(transcript_path, session_id, tool_name, goals)
+        return DENY, messages.text(UNREADABLE_REASON if isinstance(opening, session.Unavailable) else REASON)
+    problem = unregistered_problem(transcript, session_id, tool_name, goals)
     if problem:
         return DENY, problem
-    problem = session_start_problem(tool_name, tool_input, transcript_path, session_id, goals)
+    problem = session_start_problem(tool_name, tool_input, transcript, session_id, goals)
     return (DENY, problem) if problem else (DEFER, None)

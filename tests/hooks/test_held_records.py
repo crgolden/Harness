@@ -1,69 +1,48 @@
-import json
-from collections.abc import Callable, Sequence
-from typing import Any
-
 import pytest
 
-from harness.hooks import held_records, operator_words
+from harness.hooks import held_records
 from harness.hooks import stop_check as gate
-from harness.hooks.queued_commands import NOT_OPERATOR_INPUT
 from harness.shared import claude_code_protocol as protocol
+from harness.shared import text_lines
+from harness.shared.adapter_set import Adapters
 from harness.testing import generated
+from harness.transcripts import handle, session
 from tests import picks
+from tests.fakes import FakeFiles, fake_adapters
+from tests.transcript_records import Record, compact_line, compact_lines
+from tests.transcripts import transcript_fixtures
 from tests.words import folder, word
-
-type Record = dict[str, Any]
 
 EDIT_TOOL = picks.first(gate.WRITE_TOOLS)
 
 
-class ReplayFold:
-    def __init__(self, records: Sequence[Record]) -> None:
-        self.records = list(records)
-        self.asked: list[tuple[str, str, Any]] = []
-
-    def __call__(self, path: str, kind: str, needles: Any, initial: Callable[[], Any], step: Callable[..., Any]) -> Any:
-        self.asked.append((path, kind, needles))
-        state = initial()
-        for record in self.records:
-            state = step(state, record)
-        return state
+def written(*records: Record) -> tuple[handle.Session, Adapters]:
+    files, transcript = FakeFiles(), handle.named(folder(word()))
+    return transcript_fixtures.write_bytes(files, transcript, compact_lines(*records)), fake_adapters(files)
 
 
-class ReplayLines:
-    def __init__(self, lines: Sequence[bytes]) -> None:
-        self.lines = list(lines)
-        self.asked: list[tuple[str, str, Any]] = []
-
-    def __call__(
-        self,
-        path: str,
-        kind: str,
-        initial: Callable[[], Any],
-        step: Callable[..., Any],
-        groups: Any = None,
-    ) -> Any:
-        self.asked.append((path, kind, groups))
-        state = initial()
-        for offset, line in enumerate(self.lines):
-            state = step(state, line, offset)
-        return state
+def work(*records: Record) -> int | None:
+    path, adapters = written(*records)
+    return held_records.work_total(path, counted=adapters)
 
 
-def raw(record: Record) -> bytes:
-    return json.dumps(record).encode()
+def held(*records: Record) -> list[session.HeldCall]:
+    path, adapters = written(*records)
+    return session.known(session.held_calls(path, transcripts=adapters))
 
 
-def operator(*records: Record) -> Record:
-    return held_records.operator_state(folder(word()), fold_lines=ReplayLines([raw(record) for record in records]))
+def operator(*records: Record) -> session.OperatorInput | None:
+    path, adapters = written(*records)
+    return session.known(session.newest_operator_input(path, transcripts=adapters))
 
 
-def work(*records: Record) -> int:
-    return held_records.work_total(folder(word()), fold=ReplayFold(records))
+def waiting(*records: Record) -> bool:
+    path, adapters = written(*records)
+    return session.known(session.operator_input_waiting(path, transcripts=adapters))
 
 
-def held(*records: Record) -> list[Record]:
-    return held_records.held_calls(folder(word()), fold=ReplayFold(records))
+def peer_text() -> str:
+    return protocol.PEER_MESSAGE_OPEN + word()
 
 
 def call(path: str) -> Record:
@@ -128,8 +107,26 @@ def carried(text: str) -> Record:
     }
 
 
+def ridden(text: str) -> Record:
+    result = {protocol.TYPE: protocol.TOOL_RESULT, protocol.TOOL_USE_ID: word()}
+    said = {protocol.TYPE: protocol.TEXT, protocol.TEXT: text}
+    return {
+        protocol.TYPE: protocol.USER,
+        protocol.UUID: word(),
+        protocol.MESSAGE: {protocol.ROLE: protocol.USER, protocol.CONTENT: [result, said]},
+    }
+
+
 def held_turn(edited: str) -> list[Record]:
     return [made(call(word())), request(), blob(call(edited)), request()]
+
+
+def marker(found: session.OperatorInput | None) -> str | None:
+    return None if found is None else found.marker
+
+
+def uuid_of(record: Record) -> str:
+    return str(record[protocol.UUID])
 
 
 def test_must_count_a_held_call_as_work() -> None:
@@ -144,6 +141,11 @@ def test_control_a_transcript_with_no_held_call_holds_none() -> None:
 
 def test_must_skip_the_blobs_a_compaction_re_sends() -> None:
     assert held(made(call(word())), shape(), blob(call(word()))) == []
+
+
+def test_must_skip_the_blobs_re_sent_after_a_compact_boundary() -> None:
+    boundary = {protocol.TYPE: protocol.SYSTEM, protocol.SUBTYPE: protocol.COMPACT_BOUNDARY}
+    assert held(request(), boundary, blob(call(word()))) == []
 
 
 def test_control_a_blob_after_the_re_send_ends_is_held() -> None:
@@ -178,19 +180,12 @@ def test_must_not_hold_a_user_blob() -> None:
 
 def test_must_hand_the_held_calls_the_input_they_were_made_with() -> None:
     edited = word()
-    [block] = held(*held_turn(edited))
-    assert block[protocol.TOOL_INPUT_FIELD] == {protocol.FILE_PATH: edited}
+    [found] = held(*held_turn(edited))
+    assert found.used.target == edited
 
 
-def test_must_ask_the_fold_for_its_kind_and_needles() -> None:
-    fold, path = ReplayFold(()), folder(word())
-    held_records.work_total(path, fold=fold)
-    assert fold.asked == [(path, held_records.WORK_KIND, held_records.WORK_NEEDLES)]
-
-
-def test_control_no_transcript_asks_the_fold_nothing() -> None:
-    fold = ReplayFold(held_turn(word()))
-    assert (held_records.work_total(None, fold=fold), fold.asked) == (held_records.NO_WORK, [])
+def test_control_no_transcript_counts_no_work() -> None:
+    assert held_records.work_total(handle.EMPTY, counted=fake_adapters()) == held_records.NO_WORK
 
 
 def test_must_note_a_held_edit_as_edited() -> None:
@@ -237,140 +232,139 @@ def test_must_ignore_a_saved_total_that_is_no_number() -> None:
     assert gate.work_since_saved_total(unmoved, word(), len(word())) == unmoved
 
 
-def ridden(text: str) -> Record:
-    result = {protocol.TYPE: protocol.TOOL_RESULT, protocol.TOOL_USE_ID: word()}
-    said = {protocol.TYPE: protocol.TEXT, protocol.TEXT: text}
-    return {
-        protocol.TYPE: protocol.USER,
-        protocol.UUID: word(),
-        protocol.MESSAGE: {protocol.ROLE: protocol.USER, protocol.CONTENT: [result, said]},
-    }
-
-
 def test_must_take_a_message_riding_a_tool_result_as_the_operator_s_newest() -> None:
-    rider = ridden(word())
-    state = operator(typed(word()), rider)
-    assert (state[held_records.RECORD], state[held_records.MARKER].startswith(held_records.RIDER_MARKER)) == (
-        rider,
-        True,
-    )
+    first, text = typed(word()), word()
+    found = operator(first, ridden(text))
+    assert found is not None
+    assert (found.text, found.marker == uuid_of(first)) == (text, False)
 
 
 def test_control_a_tagged_rider_is_no_operator_message() -> None:
     first = typed(word())
-    state = operator(first, ridden(operator_words.RIDER_TAG_OPENING + word()))
-    assert (state[held_records.RECORD], state[held_records.MARKER]) == (first, None)
+    assert marker(operator(first, ridden(protocol.TAG_OPEN + word()))) == uuid_of(first)
 
 
 def test_must_take_a_delivered_queued_message_as_the_operator_s_newest() -> None:
-    text = word()
-    enqueued = queued(protocol.ENQUEUE, text)
-    state = operator(typed(word()), enqueued, queued(protocol.REMOVE, text))
-    assert (state[held_records.RECORD], state[held_records.MARKER].startswith(held_records.QUEUED_MARKER)) == (
-        enqueued,
-        True,
-    )
+    first, text = typed(word()), word()
+    found = operator(first, queued(protocol.ENQUEUE, text), queued(protocol.REMOVE, text))
+    assert found is not None
+    assert (found.text, found.marker == uuid_of(first)) == (text, False)
 
 
 def test_control_a_message_still_waiting_in_the_queue_is_not_the_newest() -> None:
     first = typed(word())
-    state = operator(first, queued(protocol.ENQUEUE, word()))
-    assert (state[held_records.RECORD], state[held_records.MARKER]) == (first, None)
+    assert marker(operator(first, queued(protocol.ENQUEUE, word()))) == uuid_of(first)
 
 
 def test_must_take_a_message_its_record_carries_before_any_delivery() -> None:
     text = word()
-    record = carried(text)
-    state = operator(typed(word()), queued(protocol.ENQUEUE, text), record)
-    assert state[held_records.RECORD] == record
+    found = operator(typed(word()), queued(protocol.ENQUEUE, text), carried(text))
+    assert found is not None
+    assert found.text == text
 
 
-@pytest.mark.parametrize("not_operator_input", NOT_OPERATOR_INPUT)
+@pytest.mark.parametrize("not_operator_input", protocol.NOT_OPERATOR_QUEUE_OPENS)
 def test_control_a_queued_task_notification_is_no_operator_message(not_operator_input: str) -> None:
     first = typed(word())
     notice = not_operator_input + word()
-    state = operator(first, queued(protocol.ENQUEUE, notice), queued(protocol.DEQUEUE))
-    assert (state[held_records.RECORD], state[held_records.MARKER]) == (first, None)
+    found = operator(first, queued(protocol.ENQUEUE, notice), queued(protocol.DEQUEUE))
+    assert marker(found) == uuid_of(first)
 
 
-@pytest.mark.parametrize("not_operator_input", NOT_OPERATOR_INPUT)
+@pytest.mark.parametrize("not_operator_input", protocol.NOT_OPERATOR_QUEUE_OPENS)
 def test_must_deliver_a_queued_notice_ahead_of_the_operator_message_behind_it(not_operator_input: str) -> None:
     first = typed(word())
     notice = not_operator_input + word()
-    state = operator(
+    found = operator(
         first, queued(protocol.ENQUEUE, notice), queued(protocol.ENQUEUE, word()), queued(protocol.DEQUEUE)
     )
-    assert (state[held_records.RECORD], state[held_records.MARKER]) == (first, None)
+    assert marker(found) == uuid_of(first)
 
 
 def test_must_cancel_a_waiting_message_the_operator_pulled_back() -> None:
     pulled, edited = word(), word()
-    kept = queued(protocol.ENQUEUE, edited)
-    state = operator(
+    found = operator(
         typed(word()),
         queued(protocol.ENQUEUE, pulled),
         queued(protocol.POP_ALL, pulled),
-        kept,
+        queued(protocol.ENQUEUE, edited),
         queued(protocol.DEQUEUE),
     )
-    assert state[held_records.RECORD] == kept
+    assert found is not None
+    assert found.text == edited
 
 
 def test_control_a_delivered_message_outlasts_a_pull_back() -> None:
     text = word()
-    enqueued = queued(protocol.ENQUEUE, text)
-    state = operator(typed(word()), enqueued, queued(protocol.REMOVE, text), queued(protocol.POP_ALL))
-    assert state[held_records.RECORD] == enqueued
+    found = operator(
+        typed(word()), queued(protocol.ENQUEUE, text), queued(protocol.REMOVE, text), queued(protocol.POP_ALL)
+    )
+    assert found is not None
+    assert found.text == text
 
 
 def test_must_keep_the_queued_identity_when_its_record_flushes() -> None:
     text = word()
     records = (typed(word()), queued(protocol.ENQUEUE, text), queued(protocol.REMOVE, text))
-    before = operator(*records)[held_records.MARKER]
-    assert operator(*records, carried(text))[held_records.MARKER] == before
+    assert marker(operator(*records, carried(text))) == marker(operator(*records))
 
 
 def test_control_a_message_no_queue_explains_is_a_new_one() -> None:
     text = word()
     newest = typed(word())
-    state = operator(queued(protocol.ENQUEUE, text), queued(protocol.REMOVE, text), carried(text), newest)
-    assert (state[held_records.RECORD], state[held_records.MARKER]) == (newest, None)
+    found = operator(queued(protocol.ENQUEUE, text), queued(protocol.REMOVE, text), carried(text), newest)
+    assert marker(found) == uuid_of(newest)
 
 
 def test_must_keep_the_newer_queued_message_when_an_older_one_flushes() -> None:
     older, newer = word(), word()
-    newer_enqueued = queued(protocol.ENQUEUE, newer)
     records = (
         queued(protocol.ENQUEUE, older),
         queued(protocol.REMOVE, older),
-        newer_enqueued,
+        queued(protocol.ENQUEUE, newer),
         queued(protocol.REMOVE, newer),
     )
-    before = operator(*records)[held_records.MARKER]
-    state = operator(*records, carried(older))
-    assert (state[held_records.MARKER], state[held_records.RECORD]) == (before, newer_enqueued)
+    before = operator(*records)
+    found = operator(*records, carried(older))
+    assert found is not None
+    assert (found.marker, found.text) == (marker(before), newer)
 
 
-def test_must_ask_the_line_fold_for_its_kind_and_groups() -> None:
-    lines, path = ReplayLines(()), folder(word())
-    held_records.operator_state(path, fold_lines=lines)
-    assert lines.asked == [(path, held_records.OPERATOR_KIND, held_records.OPERATOR_NEEDLES)]
-
-
-def test_control_no_transcript_asks_the_line_fold_nothing() -> None:
-    lines = ReplayLines([raw(typed(word()))])
-    assert (held_records.operator_state(None, fold_lines=lines), lines.asked) == (held_records.fresh_operator(), [])
+def test_control_no_transcript_has_no_newest_input() -> None:
+    assert session.newest_operator_input(handle.EMPTY, transcripts=fake_adapters()) is None
 
 
 def test_must_take_nothing_from_an_operator_line_that_does_not_parse() -> None:
-    state = held_records.fresh_operator()
-    *kept, _ = raw(typed(word()))
-    assert held_records.operator_step(state, bytes(kept), len(word())) == state
+    files, transcript = FakeFiles(), handle.named(folder(word()))
+    *kept, _ = compact_line(typed(word())).rstrip()
+    transcript_fixtures.write_bytes(files, transcript, bytes(kept) + text_lines.LINE_END.encode())
+    assert session.newest_operator_input(transcript, transcripts=fake_adapters(files)) is None
 
 
-def test_control_an_operator_line_that_parses_is_the_newest_record() -> None:
-    record = typed(word())
-    assert (
-        held_records.operator_step(held_records.fresh_operator(), raw(record), len(word()))[held_records.RECORD]
-        == record
-    )
+def test_must_see_operator_input_waiting_in_the_queue() -> None:
+    assert waiting(queued(protocol.ENQUEUE, word()))
+
+
+def test_control_operator_input_taken_by_its_text_is_no_longer_waiting() -> None:
+    said = word()
+    assert not waiting(queued(protocol.ENQUEUE, said), queued(protocol.REMOVE, said))
+
+
+def test_control_a_queue_holding_only_a_peer_message_holds_no_operator_input() -> None:
+    assert not waiting(queued(protocol.ENQUEUE, peer_text()))
+
+
+def test_control_operator_input_is_gone_once_the_queue_is_emptied() -> None:
+    assert not waiting(queued(protocol.ENQUEUE, word()), queued(protocol.POP_ALL))
+
+
+def test_must_keep_operator_input_waiting_when_a_text_never_queued_is_removed() -> None:
+    assert waiting(queued(protocol.ENQUEUE, word()), queued(protocol.REMOVE, peer_text()))
+
+
+def test_must_keep_operator_input_waiting_when_the_peer_message_ahead_of_it_is_dequeued() -> None:
+    assert waiting(queued(protocol.ENQUEUE, peer_text()), queued(protocol.ENQUEUE, word()), queued(protocol.DEQUEUE))
+
+
+def test_control_a_dequeue_naming_no_text_takes_the_oldest_operator_input() -> None:
+    assert not waiting(queued(protocol.ENQUEUE, word()), queued(protocol.DEQUEUE))

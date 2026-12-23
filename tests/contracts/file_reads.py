@@ -7,7 +7,7 @@ from typing import Protocol
 import pytest
 
 from harness.ports import ByteLines, GrowingFiles, ListedTextFiles, OpenedFiles, StreamedLines, TreeLines
-from harness.shared import claude_code_protocol, text_lines
+from harness.shared import text_lines
 from harness.testing import generated
 from tests import picks
 from tests.fakes import FakeFiles
@@ -78,7 +78,7 @@ def generated_layout() -> Layout:
         pruned_child=token(),
         pruned_nested=md(),
         grown=token(),
-        grown_file=generated.file_name(claude_code_protocol.TRANSCRIPT_SUFFIX),
+        grown_file=md(),
         grown_head=generated.text() + "\n",
         grown_tail=generated.text() + "\n",
         lines=token(),

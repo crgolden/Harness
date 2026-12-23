@@ -10,6 +10,7 @@ import pytest
 from harness.shared import (
     allowed_paths,
     exit_codes,
+    plain_words,
     run_manifest,
     session_home,
     text_lines,
@@ -184,7 +185,9 @@ def test_must_exclude_a_repo_whose_files_git_cannot_list() -> None:
     workspace.unlistable[workspace.path(name)] = error
     workspace.init()
     row = workspace.rows()[name]
-    why = common.GIT_FAILED.format(command=common.SPACE.join(common.LS_FILES), path=workspace.path(name), error=error)
+    why = common.GIT_FAILED.format(
+        command=plain_words.SPACE.join(common.LS_FILES), path=workspace.path(name), error=error
+    )
     assert (row[common.MODE_KEY], row[run_manifest.STATE], row[repos_manifest.WHY_KEY]) == (
         common.EXCLUDED,
         common.EXCLUDED,
@@ -203,7 +206,7 @@ def test_must_order_an_excluded_repo_last_whatever_its_size() -> None:
 
 def test_must_refuse_to_write_an_empty_manifest() -> None:
     workspace = Workspace()
-    with pytest.raises(repos_manifest.Refused) as refused:
+    with pytest.raises(run_manifest.Refused) as refused:
         workspace.init()
     assert str(refused.value) == repos_manifest.EMPTY.format(workspace=workspace.workspace)
 
@@ -297,7 +300,7 @@ def test_must_refuse_starting_an_excluded_repo() -> None:
     workspace.unlistable[workspace.path(name)] = error
     workspace.init()
     why = workspace.rows()[name][repos_manifest.WHY_KEY]
-    with pytest.raises(repos_manifest.Refused) as refused:
+    with pytest.raises(run_manifest.Refused) as refused:
         workspace.transition(name, repos_manifest.START)
     assert str(refused.value) == repos_manifest.EXCLUDED_REFUSAL.format(name=name, why=why)
 
@@ -309,7 +312,7 @@ def test_must_refuse_starting_a_repo_its_sync_skipped() -> None:
     ahead = [generated.hex_token() for _ in range(generated.count())]
     workspace.counts = counted(ahead, [])
     reason = sync_repos.LOCAL_COMMITS.format(ahead=len(ahead), default=workspace.default)
-    with pytest.raises(repos_manifest.Refused) as refused:
+    with pytest.raises(run_manifest.Refused) as refused:
         workspace.transition(name, repos_manifest.START)
     assert str(refused.value) == repos_manifest.NOT_CURRENT.format(name=name, reason=reason)
 
@@ -370,7 +373,7 @@ class Started:
 
 def test_must_refuse_verified_while_a_finding_has_no_verdict() -> None:
     started = Started()
-    with pytest.raises(repos_manifest.Refused) as refused:
+    with pytest.raises(run_manifest.Refused) as refused:
         started.verify()
     assert str(refused.value) == repos_manifest.INCOMPLETE.format(name=started.name)
 
@@ -381,7 +384,7 @@ def test_must_carry_the_ledgers_lines_on_an_incomplete_refusal() -> None:
     with pytest.raises(verdict_ledger.Refused) as checked:
         ledger.check(started.folder)
     expected = [*checked.value.lines, str(checked.value)]
-    with pytest.raises(repos_manifest.Refused) as refused:
+    with pytest.raises(run_manifest.Refused) as refused:
         started.verify()
     assert refused.value.lines == expected
 
@@ -389,7 +392,7 @@ def test_must_carry_the_ledgers_lines_on_an_incomplete_refusal() -> None:
 def test_must_refuse_verified_with_no_inventory_receipt() -> None:
     started = Started()
     started.judge()
-    with pytest.raises(repos_manifest.Refused) as refused:
+    with pytest.raises(run_manifest.Refused) as refused:
         started.verify()
     assert str(refused.value) == repos_manifest.NO_INVENTORY.format(name=started.name)
 
@@ -399,7 +402,7 @@ def test_must_refuse_verified_on_an_inventory_run_on_an_unsynced_checkout() -> N
     started.judge()
     unsynced = generated.text()
     started.receipt(**{common.UNSYNCED_KEY: unsynced})
-    with pytest.raises(repos_manifest.Refused) as refused:
+    with pytest.raises(run_manifest.Refused) as refused:
         started.verify()
     assert str(refused.value) == repos_manifest.UNSYNCED_INVENTORY.format(name=started.name, unsynced=unsynced)
 
@@ -411,7 +414,7 @@ def test_must_refuse_verified_when_a_doc_changed_after_its_inventory() -> None:
     path = started.workspace.path(started.name)
     doc = os.path.join(path, picks.first(started.workspace.tracked[path]))
     started.workspace.files.write_text(doc, generated.text())
-    with pytest.raises(repos_manifest.Refused) as refused:
+    with pytest.raises(run_manifest.Refused) as refused:
         started.verify()
     assert str(refused.value) == repos_manifest.DOCS_CHANGED.format(name=started.name)
 

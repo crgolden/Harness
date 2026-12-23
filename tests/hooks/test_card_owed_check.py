@@ -7,12 +7,11 @@ import pytest
 from harness.hooks import (
     card_owed,
     card_owed_check,
+    command_history,
     gate_turn,
     master_session,
     parking_lot_commits,
     parking_lot_fields,
-    tool_work,
-    transcript_scan,
 )
 from harness.shared import (
     claude_code_protocol,
@@ -22,9 +21,11 @@ from harness.shared import (
     messages,
     pwsh_args,
     text_lines,
+    tool_work,
     workspace_names,
 )
 from harness.testing import generated
+from harness.transcripts import handle
 from tests.fakes import FakeFiles, bound, fake_adapters, generated_environ
 from tests.hooks.card_bench import Bench
 from tests.words import QUOTE, folder, line, word
@@ -39,14 +40,14 @@ class Owner:
         self.pages_asked: list[str] = []
         self.errors: list[BaseException] = []
         self.launch_reason: messages.Text | None = None
-        self.launches_asked: list[tuple[str, str]] = []
+        self.launches_asked: list[tuple[str, handle.Session]] = []
 
     def own_page(self, session: str) -> str | None:
         self.pages_asked.append(session)
         return self.page
 
-    def launch_refused(self, checkout: str, transcript_path: str) -> messages.Text | None:
-        self.launches_asked.append((checkout, transcript_path))
+    def launch_refused(self, checkout: str, transcript: handle.Session) -> messages.Text | None:
+        self.launches_asked.append((checkout, transcript))
         return self.launch_reason
 
     def owing(self) -> card_owed_check.Owing:
@@ -108,7 +109,7 @@ def judged(
     owner: Owner, tool: str, tool_input: object, turns: gate_turn.Turns | None = None
 ) -> tuple[str, messages.Text] | None:
     return card_owed_check.evaluate(
-        tool, tool_input, owner.bench.session, folder(word()), turns=turns, owing=owner.owing()
+        tool, tool_input, owner.bench.session, handle.named(folder(word())), turns=turns, owing=owner.owing()
     )
 
 
@@ -208,14 +209,15 @@ def card_write(checkout: str, state: str) -> dict[str, Any]:
     }
 
 
-def starting(owner: Owner, tool_input: dict[str, Any], transcript: str | None) -> object:
+def starting(owner: Owner, tool_input: dict[str, Any], transcript: handle.Session) -> object:
     return card_owed_check.starting_card_refusal(
         claude_code_protocol.ARTIFACT_DATA, tool_input, transcript, owner.owing()
     )
 
 
 def test_must_refuse_a_starting_card_while_the_launch_check_refuses_its_launch() -> None:
-    owner, checkout, transcript, reason = Owner(Bench()), folder(word()), folder(word()), messages.Text(word())
+    owner, checkout, reason = Owner(Bench()), folder(word()), messages.Text(word())
+    transcript = handle.named(folder(word()))
     owner.launch_reason = reason
     expected = (
         card_owed_check.DENY,
@@ -227,20 +229,21 @@ def test_must_refuse_a_starting_card_while_the_launch_check_refuses_its_launch()
 
 def test_control_a_starting_card_whose_launch_is_allowed_passes() -> None:
     owner = Owner(Bench())
-    assert starting(owner, card_write(folder(word()), parking_lot_commits.RUNNING), folder(word())) is None
+    write = card_write(folder(word()), parking_lot_commits.RUNNING)
+    assert starting(owner, write, handle.named(folder(word()))) is None
 
 
 def test_control_a_card_showing_no_gate_starting_asks_no_launch_check() -> None:
     owner = Owner(Bench())
     owner.launch_reason = messages.Text(word())
-    result = starting(owner, card_write(folder(word()), parking_lot_commits.STOPPED), folder(word()))
+    result = starting(owner, card_write(folder(word()), parking_lot_commits.STOPPED), handle.named(folder(word())))
     assert (result, owner.launches_asked) == (None, [])
 
 
 def test_control_a_starting_card_with_no_transcript_asks_no_launch_check() -> None:
     owner = Owner(Bench())
     owner.launch_reason = messages.Text(word())
-    result = starting(owner, card_write(folder(word()), parking_lot_commits.RUNNING), None)
+    result = starting(owner, card_write(folder(word()), parking_lot_commits.RUNNING), handle.EMPTY)
     assert (result, owner.launches_asked) == (None, [])
 
 
@@ -319,17 +322,17 @@ def test_must_let_a_read_only_git_command_through_while_a_card_is_owed(read_only
 
 
 def test_must_let_the_ruff_format_a_refused_launch_names_through() -> None:
-    command = shell(transcript_scan.RUFF, transcript_scan.FORMAT_WORD, folder(word(), word()))
+    command = shell(command_history.RUFF, command_history.FORMAT_WORD, folder(word(), word()))
     assert card_owed_check.discharges(claude_code_protocol.POWERSHELL, command, folder(word()))
 
 
 def test_must_let_the_ruff_import_fix_a_refused_launch_names_through() -> None:
-    rules = transcript_scan.IMPORT_SORT_RULE + transcript_scan.RULE_SEPARATOR + transcript_scan.UNUSED_IMPORT_RULE
+    rules = command_history.IMPORT_SORT_RULE + command_history.RULE_SEPARATOR + command_history.UNUSED_IMPORT_RULE
     command = shell(
-        transcript_scan.RUFF,
-        transcript_scan.CHECK_WORD,
-        transcript_scan.FIX_OPTION,
-        transcript_scan.SELECT_OPTION,
+        command_history.RUFF,
+        command_history.CHECK_WORD,
+        command_history.FIX_OPTION,
+        command_history.SELECT_OPTION,
         rules,
         folder(word(), word()),
     )
@@ -337,7 +340,7 @@ def test_must_let_the_ruff_import_fix_a_refused_launch_names_through() -> None:
 
 
 def test_control_a_ruff_lint_run_discharges_nothing() -> None:
-    command = shell(transcript_scan.RUFF, transcript_scan.CHECK_WORD, folder(word(), word()))
+    command = shell(command_history.RUFF, command_history.CHECK_WORD, folder(word(), word()))
     assert not card_owed_check.discharges(claude_code_protocol.POWERSHELL, command, folder(word()))
 
 
@@ -448,7 +451,7 @@ def test_control_another_tool_launches_nothing() -> None:
 def test_must_judge_nothing_for_a_call_with_no_session() -> None:
     owner = Owner(absolute_bench())
     owed_card(owner.bench)
-    assert card_owed_check.evaluate(claude_code_protocol.EDIT, {}, None, owing=owner.owing()) is None
+    assert card_owed_check.evaluate(claude_code_protocol.EDIT, {}, None, handle.EMPTY, owing=owner.owing()) is None
 
 
 def test_must_judge_nothing_for_the_master() -> None:

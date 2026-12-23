@@ -3,7 +3,7 @@ import re
 from collections.abc import Mapping
 
 from harness.ports import FirstLines, FolderListing, PathChecks
-from harness.shared import claude_temp, env_names, path_parts, workspace_names
+from harness.shared import claude_temp, env_names, workspace_names
 from harness.shared.adapter_set import Adapters
 
 WORKTREE_DEPTH = 3
@@ -71,10 +71,6 @@ def all_parking_dirs(*, adapters: Adapters) -> list[str]:
 
 def work_products_dir(root: str) -> str:
     return os.path.join(root, claude_temp.WORK_PRODUCTS)
-
-
-def session_of(transcript_path: str | None) -> str | None:
-    return path_parts.stem(transcript_path) if transcript_path else None
 
 
 def declaration_path(session_id: str, *, adapters: Adapters) -> str:

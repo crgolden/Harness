@@ -547,7 +547,7 @@ def test_must_name_the_failed_git_step_and_its_error() -> None:
     with pytest.raises(gate_status.GitFailed) as raised:
         gate_status.tree_id(case.checkout, statuses=case.bench.statuses)
     assert str(raised.value) == gate_status.GIT_FAILED.format(
-        arguments=gate_status.ARGUMENT_JOIN.join(gate_status.WRITE_TREE),
+        arguments=plain_words.SPACE.join(gate_status.WRITE_TREE),
         code=exit_codes.FAILED,
         checkout=case.checkout,
         error=error,

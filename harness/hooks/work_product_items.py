@@ -9,7 +9,6 @@ SLASH = "/"
 BACKSLASH = "\\"
 DOT = "."
 HERE = DOT + SLASH
-SPACE = " "
 BACKTICK = "`"
 RE_TOKEN = re.compile(r"[^\s`'\"(),;:<>\[\]{}|*]+")
 RE_QUOTED = re.compile(BACKTICK + r"([^`\r\n]+)" + BACKTICK)
@@ -31,14 +30,16 @@ def quoted_paths(item: str) -> list[str]:
 
 
 def unquoted(item: str) -> str:
-    return RE_QUOTED.sub(lambda match: SPACE if path_token(match.group(QUOTED_GROUP).strip()) else match.group(), item)
+    return RE_QUOTED.sub(
+        lambda match: plain_words.SPACE if path_token(match.group(QUOTED_GROUP).strip()) else match.group(), item
+    )
 
 
 def item_paths(item: str | None) -> list[str]:
     if not item:
         return []
     tokens = [path for path in (path_token(token) for token in RE_TOKEN.findall(unquoted(item))) if path]
-    return quoted_paths(item) + [path for path in tokens if SPACE not in path]
+    return quoted_paths(item) + [path for path in tokens if plain_words.SPACE not in path]
 
 
 def path_in(token: str, paths: Iterable[str]) -> bool:

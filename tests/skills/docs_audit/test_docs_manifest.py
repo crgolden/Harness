@@ -13,7 +13,6 @@ from tests.words import drive, word
 
 COLON = ":"
 TAB = "\t"
-SPACE = " "
 SLASH = "/"
 EARLIER = float(generated.number())
 LATER = EARLIER + generated.number()

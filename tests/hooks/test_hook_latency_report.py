@@ -7,15 +7,17 @@ from typing import Any
 
 from harness.hooks import hook_latency_report as report
 from harness.hooks import hook_timings, stop_timings
-from harness.shared import claude_code_protocol, claude_temp, exit_codes, text_lines, utc_marks
+from harness.shared import claude_code_protocol, exit_codes, text_lines, utc_marks
 from harness.testing import generated
+from harness.transcripts import handle, session
 from tests import picks
 from tests.fakes import FakeFiles
+from tests.transcripts import transcript_fixtures
 from tests.words import folder, word
 
 TOOL = generated.uppercase_token()
 NAME = claude_code_protocol.PRE_TOOL_USE + report.HOOK_NAME_SEPARATOR + TOOL
-SUCCESS = report.HOOK_PREFIX + generated.lowercase_token()
+SUCCESS = claude_code_protocol.HOOK_ATTACHMENT_PREFIX + generated.lowercase_token()
 NOW = float(generated.number() + report.SECONDS_PER_DAY * (report.DEFAULT_DAYS + report.DEFAULT_DAYS))
 WINDOW = generated.count()
 PRE_TOOL_USE_KEY = (claude_code_protocol.PRE_TOOL_USE, NAME)
@@ -44,14 +46,14 @@ def hook(
 ) -> dict[str, Any]:
     attachment: dict[str, str | int | bool | None] = {
         claude_code_protocol.TYPE: kind,
-        report.HOOKEVENT: claude_code_protocol.PRE_TOOL_USE,
+        claude_code_protocol.HOOK_EVENT: claude_code_protocol.PRE_TOOL_USE,
         claude_code_protocol.HOOK_NAME: name,
     }
     if duration is not None:
-        attachment[report.DURATION_MS] = duration
+        attachment[claude_code_protocol.DURATION_MS] = duration
     if timed_out:
-        attachment[report.TIMEDOUT] = True
-        attachment[report.TIMEOUTMS] = budget
+        attachment[claude_code_protocol.TIMED_OUT] = True
+        attachment[claude_code_protocol.TIMEOUT_MS] = budget
     return {
         claude_code_protocol.TYPE: claude_code_protocol.ATTACHMENT,
         claude_code_protocol.UUID: record_id or generated.session_id(),
@@ -72,15 +74,13 @@ def tool_calls(count: int) -> list[dict[str, Any]]:
     return [tool_call() for _ in range(count)]
 
 
-def transcript(files: FakeFiles, at: str, *records: dict[str, Any], stamp: float = NOW) -> str:
-    path = os.path.join(at, generated.file_name(claude_code_protocol.TRANSCRIPT_SUFFIX))
-    files.write_text(path, text_lines.LINE_END.join(json.dumps(record) for record in records) + text_lines.LINE_END)
-    files.stamps[path] = stamp
-    return path
+def transcript(files: FakeFiles, at: str, *records: dict[str, Any], stamp: float = NOW) -> handle.Session:
+    text = text_lines.LINE_END.join(json.dumps(record) for record in records) + text_lines.LINE_END
+    return transcript_fixtures.stamp(files, transcript_fixtures.written(files, at, text), stamp)
 
 
-def projects(home: str) -> str:
-    return os.path.join(home, claude_temp.CLAUDE_FOLDER, claude_code_protocol.PROJECTS_FOLDER, word())
+def project(projects: str) -> str:
+    return os.path.join(projects, word())
 
 
 def collected(*records: dict[str, Any]) -> dict[tuple[str, ...], report.HookStats]:
@@ -204,7 +204,7 @@ def test_control_a_run_before_the_window_is_left_out() -> None:
 def test_a_successful_run_is_timed_and_a_timeout_counts_its_budget_not_its_duration() -> None:
     duration, budget = generated.number(), generated.number()
     late = budget + generated.number()
-    timeouts = [hook(report.HOOK_CANCELLED, late, timed_out=True, budget=budget)]
+    timeouts = [hook(claude_code_protocol.HOOK_CANCELLED, late, timed_out=True, budget=budget)]
     records = (hook(SUCCESS, duration=duration), *timeouts)
     entry = collected(*records)[PRE_TOOL_USE_KEY]
     read = (entry[report.DURATIONS], entry[report.TIMEOUTS], entry[report.BUDGET], entry[report.RUNS])
@@ -218,13 +218,13 @@ def test_a_record_a_resume_copied_counts_once() -> None:
 
 
 def test_a_user_cancellation_is_no_timeout() -> None:
-    stats = collected(hook(report.HOOK_CANCELLED, duration=generated.number()))
+    stats = collected(hook(claude_code_protocol.HOOK_CANCELLED, duration=generated.number()))
     assert stats[PRE_TOOL_USE_KEY][report.TIMEOUTS] == report.NO_RUNS
 
 
 def test_a_pretooluse_hook_unrecorded_on_success_takes_its_runs_from_the_tool_calls() -> None:
     calls, budget = generated.count(), generated.number()
-    timeouts = [hook(report.HOOK_CANCELLED, budget + generated.number(), timed_out=True, budget=budget)]
+    timeouts = [hook(claude_code_protocol.HOOK_CANCELLED, budget + generated.number(), timed_out=True, budget=budget)]
     entry = collected(*tool_calls(calls), *timeouts)[PRE_TOOL_USE_KEY]
     assert (entry[report.RUNS], entry[report.UNRECORDED_SUCCESSES]) == (calls, calls - len(timeouts))
 
@@ -255,15 +255,15 @@ def test_control_a_file_that_is_no_transcript_is_skipped() -> None:
     assert list(report.transcript_files(root, None, WINDOW, files, NOW)) == [kept]
 
 
-def test_control_a_transcript_that_cannot_be_read_yields_no_line() -> None:
-    missing = os.path.join(drive_folder(), generated.file_name(claude_code_protocol.TRANSCRIPT_SUFFIX))
-    assert list(report.transcript_lines([missing], FakeFiles())) == []
+def test_control_a_transcript_that_cannot_be_read_yields_no_run() -> None:
+    missing = transcript_fixtures.placed(drive_folder())
+    assert session.hook_activity([missing], files=FakeFiles()) == session.HookActivity([], {})
 
 
-def test_must_read_the_projects_folder_under_the_home_it_is_given() -> None:
-    files, home = FakeFiles(), drive_folder()
-    scanned = [transcript(files, projects(home), hook(SUCCESS, generated.number()))]
-    code, paragraphs = report.run([report.DAYS, str(WINDOW)], home, roots(), drive_folder(), files, NOW)
+def test_must_read_the_projects_folder_it_is_given() -> None:
+    files, projects = FakeFiles(), drive_folder()
+    scanned = [transcript(files, project(projects), hook(SUCCESS, generated.number()))]
+    code, paragraphs = report.run([report.DAYS, str(WINDOW)], projects, roots(), drive_folder(), files, NOW)
     scanned_line = report.SCANNED_LINE.format(count=len(scanned), days=WINDOW)
     assert (code, picks.first(paragraphs)) == (exit_codes.SUCCEEDED, scanned_line)
     rows = lines_opening(paragraphs, label_of(claude_code_protocol.PRE_TOOL_USE, NAME))
@@ -271,9 +271,9 @@ def test_must_read_the_projects_folder_under_the_home_it_is_given() -> None:
 
 
 def test_must_print_the_table_apart_from_its_note_and_the_closing_note_last() -> None:
-    files, home = FakeFiles(), drive_folder()
-    transcript(files, projects(home), hook(SUCCESS, generated.number()))
-    _, paragraphs = report.run([report.DAYS, str(WINDOW)], home, roots(), drive_folder(), files, NOW)
+    files, projects = FakeFiles(), drive_folder()
+    transcript(files, project(projects), hook(SUCCESS, generated.number()))
+    _, paragraphs = report.run([report.DAYS, str(WINDOW)], projects, roots(), drive_folder(), files, NOW)
     assert (picks.second(paragraphs), picks.last(paragraphs)) == (
         report.TABLE_NOTE,
         text_lines.LINE_END.join(report.CLOSING_NOTE),
@@ -281,12 +281,12 @@ def test_must_print_the_table_apart_from_its_note_and_the_closing_note_last() ->
 
 
 def test_must_print_each_days_row_with_its_median_and_blocked_minutes_by_day() -> None:
-    files, home, on = FakeFiles(), drive_folder(), day(NOW)
+    files, projects, on = FakeFiles(), drive_folder(), day(NOW)
     duration = generated.count() * report.MILLISECONDS_PER_MINUTE
     runs = [hook(SUCCESS, int(duration), on=on)]
-    transcript(files, projects(home), *runs)
+    transcript(files, project(projects), *runs)
     argv = [report.DAYS, str(WINDOW), report.BY_DAY]
-    _, paragraphs = report.run(argv, home, roots(), drive_folder(), files, NOW)
+    _, paragraphs = report.run(argv, projects, roots(), drive_folder(), files, NOW)
     median = report.MILLISECONDS_SHOWN.format(duration)
     assert lines_opening(paragraphs, on) == [daily_row(on, len(runs), median, report.NO_RUNS, duration)]
 
@@ -346,51 +346,40 @@ def test_must_print_the_slowest_checks_when_run_is_asked_for_them() -> None:
 
 
 def test_must_fail_on_an_event_over_its_budget() -> None:
-    files, home, budgets, budget = FakeFiles(), drive_folder(), drive_folder(), generated.number()
+    files, projects, budgets, budget = FakeFiles(), drive_folder(), drive_folder(), generated.number()
     files.write_text(budgets, json.dumps({report.P95_MS: {claude_code_protocol.PRE_TOOL_USE: budget}}))
-    transcript(files, projects(home), hook(SUCCESS, budget + generated.number()))
-    code, paragraphs = report.run([report.BUDGETS], home, roots(), budgets, files, NOW)
+    transcript(files, project(projects), hook(SUCCESS, budget + generated.number()))
+    code, paragraphs = report.run([report.BUDGETS], projects, roots(), budgets, files, NOW)
     assert (code, picks.last(printed_lines(paragraphs))) == (
         report.OVER,
         report.EVENTS_OVER_LINE.format(count=len([claude_code_protocol.PRE_TOOL_USE])),
     )
 
 
-def test_control_no_hook_attachment_reads_as_none() -> None:
-    assert report.hook_record(json.dumps({claude_code_protocol.TYPE: claude_code_protocol.USER})) is None
-
-
-def test_control_a_hook_attachment_line_that_does_not_parse_reads_as_none() -> None:
-    assert report.hook_record(f'{{"{claude_code_protocol.ATTACHMENT}": {word()}') is None
-
-
-def test_control_a_record_that_is_no_attachment_reads_as_none() -> None:
-    record = {claude_code_protocol.TYPE: claude_code_protocol.ASSISTANT, claude_code_protocol.ATTACHMENT: {}}
-    assert report.hook_record(json.dumps(record)) is None
-
-
-def test_control_an_attachment_that_is_no_hook_s_reads_as_none() -> None:
-    assert report.hook_record(json.dumps({claude_code_protocol.TYPE: claude_code_protocol.ATTACHMENT})) is None
-
-
-def test_must_read_a_hook_attachment_record() -> None:
-    attachment = {claude_code_protocol.TYPE: SUCCESS, claude_code_protocol.HOOK_NAME: word()}
-    record = {claude_code_protocol.TYPE: claude_code_protocol.ATTACHMENT, claude_code_protocol.ATTACHMENT: attachment}
-    assert report.hook_record(json.dumps(record)) == record
+def test_control_a_hook_attachment_line_that_does_not_parse_yields_no_run() -> None:
+    files = FakeFiles()
+    path = transcript_fixtures.placed(drive_folder())
+    broken = f'{{"{claude_code_protocol.ATTACHMENT}": {word()}' + text_lines.LINE_END
+    transcript_fixtures.write_text(files, path, broken)
+    assert session.hook_activity([path], files=files).runs == []
 
 
 def test_control_an_unreadable_tool_use_line_names_no_tool() -> None:
-    line = f'"{claude_code_protocol.ASSISTANT}" "{claude_code_protocol.TOOL_USE}" {{{word()}'
-    assert report.tool_use_names(line) == []
+    line = f'{{"{claude_code_protocol.ASSISTANT}" "{claude_code_protocol.TOOL_USE}" {word()}'
+    files = FakeFiles()
+    path = transcript_fixtures.placed(drive_folder())
+    transcript_fixtures.write_text(files, path, line + text_lines.LINE_END)
+    assert session.hook_activity([path], files=files).calls == {}
 
 
 def test_must_name_a_tool_use_block_with_no_name_as_unknown() -> None:
     blocks = [{claude_code_protocol.TYPE: claude_code_protocol.TOOL_USE}, word()]
     message = {claude_code_protocol.CONTENT: blocks}
-    line = json.dumps(
-        {claude_code_protocol.TYPE: claude_code_protocol.ASSISTANT, claude_code_protocol.MESSAGE: message}
-    )
-    assert report.tool_use_names(line) == [report.UNKNOWN]
+    record = {claude_code_protocol.TYPE: claude_code_protocol.ASSISTANT, claude_code_protocol.MESSAGE: message}
+    files = FakeFiles()
+    assert session.hook_activity([transcript(files, drive_folder(), record)], files=files).calls == {
+        session.UNKNOWN_LABEL: len([record])
+    }
 
 
 def test_control_a_hook_on_another_event_keeps_its_recorded_runs() -> None:
@@ -414,9 +403,11 @@ def test_control_a_pretooluse_hook_recorded_on_every_call_credits_no_unrecorded_
 
 def test_must_keep_no_budget_from_a_timeout_naming_none() -> None:
     entry = report.new_stats()
-    timed_out = [{claude_code_protocol.TYPE: report.HOOK_CANCELLED, report.TIMEDOUT: True, report.TIMEOUTMS: word()}]
-    report.add_hook_run(entry, picks.first(timed_out))
-    assert (entry[report.TIMEOUTS], entry[report.BUDGET]) == (len(timed_out), None)
+    run = session.HookRun(
+        uuid=None, at=None, event=None, hook=None, cancelled=True, timed_out=True, budget_ms=None, duration_ms=None
+    )
+    report.add_hook_run(entry, run)
+    assert (entry[report.TIMEOUTS], entry[report.BUDGET]) == (len([run]), None)
 
 
 def test_must_block_a_hook_that_only_timed_out_at_the_default_budget_with_no_timings() -> None:

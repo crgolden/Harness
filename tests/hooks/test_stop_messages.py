@@ -1,7 +1,6 @@
 from harness.hooks import stop_check as gate
-from harness.hooks import stop_tokens
 from harness.hooks import work_product_closure as closure
-from harness.shared import messages, plain_words
+from harness.shared import hook_marks, messages, plain_words
 from tests.words import line, word
 
 
@@ -32,7 +31,7 @@ def test_control_a_finished_decision_leaves_no_catalog_behind() -> None:
 
 def test_must_open_a_refusal_with_the_stop_hook_mark() -> None:
     value = word()
-    expected = stop_tokens.STOP_HOOK_MARK + plain_words.SPACE + gate.PARKING_CHECK_UNRUN.format(error=value)
+    expected = hook_marks.STOP_HOOK_MARK + plain_words.SPACE + gate.PARKING_CHECK_UNRUN.format(error=value)
     assert gate.refused(gate.PARKING_CHECK_UNRUN, error=value) == expected
 
 

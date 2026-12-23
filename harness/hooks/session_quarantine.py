@@ -1,7 +1,7 @@
 import json
 import os
 import re
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol
@@ -19,7 +19,7 @@ from harness.shared import (
 )
 from harness.shared.adapter_set import Adapters
 from harness.shared.safe_names import safe_name
-from harness.transcripts import store
+from harness.transcripts import handle, session
 
 WHY_GROUP = 1
 
@@ -32,9 +32,6 @@ WHY_OPEN = " ({why})"
 EJECT_PREFIX = STOP_REASON.partition(WHY_OPEN)[0]
 RELEASED_AT = "releasedAt"
 RELEASE_SUFFIX = ".released.json"
-HALT_ATTACHMENT = "hook_stopped_continuation"
-EJECTS = store.Query(attachment_types=frozenset({HALT_ATTACHMENT}))
-EJECT_NEEDLES = ((HALT_ATTACHMENT.encode(), EJECT_PREFIX.encode()),)
 RE_WHY = re.compile(re.escape(EJECT_PREFIX) + r" \((.*?)\) and is quarantined")
 UNREADABLE_RECORD = "unreadable record"
 UNKNOWN_WHY = "?"
@@ -43,17 +40,10 @@ WHY = "why"
 AT = "at"
 EVIDENCE = "evidence"
 EVIDENCE_BREAKS = re.compile(r"[\r\n\t]+")
-EVIDENCE_SPACE = " "
 EVIDENCE_LIMIT = 400
 CONTINUE = "continue"
 
-EJECTS_KIND = "session ejects"
-EJECTS = "ejects"
-
 type Eject = tuple[datetime | None, str]
-type State = dict[str, Any]
-type Step = Callable[[State, dict[str, Any]], State]
-type Fold = Callable[[str, str, Sequence[tuple[bytes, ...]], Callable[[], State], Step], State]
 
 
 class QuarantineFiles(ports.AtomicWrites, ports.PathChecks, Protocol):
@@ -64,7 +54,7 @@ class QuarantineFiles(ports.AtomicWrites, ports.PathChecks, Protocol):
 class Quarantine:
     root: str
     files: QuarantineFiles
-    fold: Fold
+    halts: Callable[[handle.Session], list[session.Halt]]
     record_error: ErrorRecorder
     now: Callable[[], datetime]
 
@@ -82,7 +72,7 @@ def quarantine(session_id: object, why: str, evidence: str | None, place: Quaran
         SESSION_ID: str(session_id),
         WHY: why,
         AT: place.now().isoformat(),
-        EVIDENCE: EVIDENCE_BREAKS.sub(EVIDENCE_SPACE, evidence)[:EVIDENCE_LIMIT] if evidence else None,
+        EVIDENCE: EVIDENCE_BREAKS.sub(plain_words.SPACE, evidence)[:EVIDENCE_LIMIT] if evidence else None,
     }
     try:
         atomic_write.write(
@@ -131,33 +121,17 @@ def record_eject(session_id: object, place: Quarantine) -> list[Eject]:
     return [(instant(entry.get(AT)), str(entry.get(WHY, UNKNOWN_WHY)))]
 
 
-def eject_of(record: dict[str, Any]) -> list[Any] | None:
-    attachment = record.get(claude_code_protocol.ATTACHMENT)
-    if record.get(claude_code_protocol.TYPE) != claude_code_protocol.ATTACHMENT or not isinstance(attachment, dict):
-        return None
-    message = attachment.get(claude_code_protocol.MESSAGE)
-    if attachment.get(claude_code_protocol.TYPE) != HALT_ATTACHMENT or not isinstance(message, str):
-        return None
+def eject_why(message: str) -> str | None:
     if not message.startswith(EJECT_PREFIX):
         return None
     why = RE_WHY.search(message)
-    return [record.get(claude_code_protocol.TIMESTAMP), why.group(WHY_GROUP) if why else UNKNOWN_WHY]
+    return why.group(WHY_GROUP) if why else UNKNOWN_WHY
 
 
-def no_ejects() -> dict[str, Any]:
-    return {EJECTS: []}
-
-
-def kept_ejects(state: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
-    eject = eject_of(record)
-    return state if eject is None else {EJECTS: [*state[EJECTS], eject]}
-
-
-def transcript_ejects(transcript_path: str | None, place: Quarantine) -> list[Eject]:
-    if not transcript_path:
+def transcript_ejects(transcript: handle.Session, place: Quarantine) -> list[Eject]:
+    if not transcript:
         return []
-    folded = place.fold(transcript_path, EJECTS_KIND, EJECT_NEEDLES, no_ejects, kept_ejects)
-    return [(instant(at), str(why)) for at, why in folded[EJECTS]]
+    return [(halt.at, why) for halt in place.halts(transcript) if (why := eject_why(halt.message)) is not None]
 
 
 def released_at(session_id: object, place: Quarantine) -> datetime | None:
@@ -165,16 +139,16 @@ def released_at(session_id: object, place: Quarantine) -> datetime | None:
     return instant(entry.get(RELEASED_AT)) if isinstance(entry, dict) else None
 
 
-def quarantined(session_id: object, transcript_path: str | None, place: Quarantine) -> str | None:
+def quarantined(session_id: object, transcript: handle.Session, place: Quarantine) -> str | None:
     release = released_at(session_id, place)
     why = newest_eject(record_eject(session_id, place), release)
     if why is not None:
         return why
-    return newest_eject(transcript_ejects(transcript_path, place), release)
+    return newest_eject(transcript_ejects(transcript, place), release)
 
 
-def halt_envelope(session_id: object, transcript_path: str | None, place: Quarantine) -> dict[str, Any] | None:
-    why = quarantined(session_id, transcript_path, place)
+def halt_envelope(session_id: object, transcript: handle.Session, place: Quarantine) -> dict[str, Any] | None:
+    why = quarantined(session_id, transcript, place)
     if why is None:
         return None
     reason = messages.text(STOP_REASON, why=why, release=release_path(session_id, place.root))
@@ -182,23 +156,15 @@ def halt_envelope(session_id: object, transcript_path: str | None, place: Quaran
 
 
 def process_quarantine(adapters: Adapters, root: str | None = None) -> Quarantine:
-    from harness.transcripts import folding
     from harness.shared import claude_temp
 
-    def fold(
-        transcript_path: str,
-        kind: str,
-        needles: Sequence[tuple[bytes, ...]],
-        initial: Callable[[], State],
-        step: Step,
-    ) -> State:
-        folded = folding.fold(transcript_path, kind, EJECTS, needles, initial, step, transcripts=adapters)
-        return initial() if folded is None else folded
+    def halts(transcript: handle.Session) -> list[session.Halt]:
+        return session.otherwise(session.halts(transcript, transcripts=adapters), [])
 
     return Quarantine(
         root=root or claude_temp.quarantine_root_of(adapters),
         files=adapters.files,
-        fold=fold,
+        halts=halts,
         record_error=adapters.record,
         now=lambda: datetime.now(UTC),
     )

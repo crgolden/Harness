@@ -5,10 +5,12 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
-from harness.shared import claude_code_protocol, exit_codes, json_fields, session_home, text_lines
+from harness.shared import claude_code_protocol, claude_temp, exit_codes, json_fields, session_home, text_lines
 from harness.skills.session_audit import session_audit as audit
 from harness.testing import generated
+from harness.transcripts import handle
 from tests.fakes import FakeFiles, FakeGit
+from tests.transcripts import transcript_fixtures
 from tests.words import drive
 
 HUMAN = {claude_code_protocol.ORIGIN_KIND: claude_code_protocol.HUMAN}
@@ -52,7 +54,7 @@ class Bench:
         self.workspace = folder() if workspace else None
         self.work_products = folder()
         self.project = os.path.join(
-            self.home, audit.CONFIG_FOLDER, claude_code_protocol.PROJECTS_FOLDER, generated.lowercase_token()
+            self.home, claude_temp.CLAUDE_FOLDER, claude_code_protocol.PROJECTS_FOLDER, generated.lowercase_token()
         )
         self.session = uid()
         self.environ: dict[str, str] = {}
@@ -81,23 +83,24 @@ class Bench:
         self.made.append(self.scratch_folder)
         return self.scratch_folder
 
-    def transcript(self, name: str | None = None) -> str:
-        return os.path.join(self.project, (name or self.session) + claude_code_protocol.TRANSCRIPT_SUFFIX)
+    def transcript(self, name: str | None = None) -> handle.Session:
+        return transcript_fixtures.placed(self.project, name or self.session)
 
-    def write(self, path: str, *records: bytes) -> str:
-        self.files.write_bytes(path, b"".join(records))
-        return path
+    def write(self, transcript: handle.Session, *records: bytes) -> handle.Session:
+        return transcript_fixtures.write_bytes(self.files, transcript, b"".join(records))
 
-    def append(self, path: str, *records: bytes) -> None:
-        self.files.append_text(path, b"".join(records).decode(text_lines.UTF8))
+    def append(self, transcript: handle.Session, *records: bytes) -> None:
+        transcript_fixtures.append_text(self.files, transcript, b"".join(records).decode(text_lines.UTF8))
 
-    def cache(self, session: str | None = None) -> audit.Cache:
-        return audit.Cache(os.path.join(self.cache_root, session or self.session), self.audit)
+    def cache(self, session: str | None = None, root: handle.Session | None = None) -> audit.Cache:
+        owner = session or self.session
+        held = self.transcript(owner) if root is None else root
+        return audit.Cache(os.path.join(self.cache_root, owner), self.audit, held)
 
     def synced(self, *records: bytes) -> tuple[audit.Cache, dict[str, Any]]:
-        transcript = self.write(self.transcript(), *records)
+        self.write(self.transcript(), *records)
         cache = self.cache()
-        return cache, audit.sync(transcript, cache)
+        return cache, audit.sync(cache)
 
     def options(self, *arguments: str) -> argparse.Namespace:
         return audit.parser().parse_args(list(arguments))
@@ -211,18 +214,18 @@ def queued(record_id: str, prompt: str, origin: dict[str, str] | None) -> bytes:
 
 
 def rejection_body(feedback: str) -> str:
-    lead = f"{audit.REJECTION_PREFIX} {words()} {audit.REJECTION_FEEDBACK}"
-    return f"{lead}{text_lines.LINE_END}{feedback}{audit.REJECTION_NOTE} {words()}"
+    lead = f"{claude_code_protocol.REJECTION_SENTENCE} {words()} {claude_code_protocol.REJECTION_SAID}"
+    return f"{lead}{text_lines.LINE_END}{feedback}{claude_code_protocol.REJECTION_NOTE} {words()}"
 
 
 def rejection(record_id: str, tool_id: str, feedback: str) -> bytes:
     body = rejection_body(feedback)
-    result = audit.REJECTION_RESULT_PREFIX + body
+    result = claude_code_protocol.REJECTION_RESULT + body
     return user(record_id, [tool_result(tool_id, body, error=True)], toolUseResult=result)
 
 
 def refused_stop() -> bytes:
-    return user(uid(), f"{audit.STOP_HOOK_FEEDBACK}{text_lines.LINE_END}{words()}", isMeta=True)
+    return user(uid(), f"{claude_code_protocol.STOP_FEEDBACK_PREFIX}{text_lines.LINE_END}{words()}", isMeta=True)
 
 
 def answer(record_id: str, tool_id: str, body: str) -> bytes:

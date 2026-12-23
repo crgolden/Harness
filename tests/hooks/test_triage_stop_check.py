@@ -6,11 +6,13 @@ from typing import Any
 import pytest
 
 from harness.hooks import triage_stop_check as stop_check
-from harness.shared import claude_code_protocol, messages, text_lines
+from harness.shared import claude_code_protocol, messages, plain_words, text_lines
 from harness.testing import generated
+from harness.transcripts import handle, session
 from tests import picks, words
 from tests.hooks import triage_bench
 from tests.hooks.triage_bench import LinkedFiles
+from tests.transcripts import transcript_fixtures
 
 JSON_OPEN = "{"
 
@@ -23,13 +25,14 @@ class StopBench:
     def stops(self) -> stop_check.Stops:
         return triage_bench.stops_of(self.files, triage_bench.environ_for(self.root))
 
-    def run(self, path: str, stops: stop_check.Stops | None = None) -> str | None:
-        return picks.first(stop_check.respond(stop_payload(path), stops or self.stops()))
+    def run(self, transcript: handle.Session, stops: stop_check.Stops | None = None) -> str | None:
+        return picks.first(stop_check.respond(stop_payload(transcript), stops or self.stops()))
 
-    def transcript(self, records: list[dict[str, Any]], folder: str | None = None) -> str:
-        path = os.path.join(folder or self.root, generated.file_name(claude_code_protocol.TRANSCRIPT_SUFFIX))
-        self.files.write_text(path, "".join(json.dumps(record) + text_lines.LINE_END for record in records))
-        return path
+    def transcript(
+        self, records: list[dict[str, Any]], folder: str | None = None, session_id: str | None = None
+    ) -> handle.Session:
+        text = "".join(json.dumps(record) + text_lines.LINE_END for record in records)
+        return transcript_fixtures.written(self.files, folder or self.root, text, session_id)
 
 
 @pytest.fixture
@@ -37,15 +40,17 @@ def bench() -> StopBench:
     return StopBench(triage_bench.new_root(), LinkedFiles())
 
 
-def stop_payload(path: str) -> bytes:
-    payload = {claude_code_protocol.TRANSCRIPT_PATH: path, claude_code_protocol.STOP_HOOK_ACTIVE: False}
+def stop_payload(transcript: handle.Session) -> bytes:
+    payload = transcript_fixtures.carrying(transcript, {claude_code_protocol.STOP_HOOK_ACTIVE: False})
     return json.dumps(payload).encode()
 
 
 def blocked_record() -> dict[str, Any]:
-    feedback = words.line(words.word(), stop_check.MARKER, words.word())
+    reason = words.line(words.word(), stop_check.MARKER, words.word())
+    feedback = claude_code_protocol.STOP_FEEDBACK_PREFIX + text_lines.LINE_END + reason
     return {
         claude_code_protocol.TYPE: claude_code_protocol.USER,
+        claude_code_protocol.IS_META: True,
         claude_code_protocol.MESSAGE: {claude_code_protocol.CONTENT: feedback},
     }
 
@@ -57,6 +62,7 @@ def blocked_records(count: int) -> list[dict[str, Any]]:
 def result_record() -> dict[str, Any]:
     call = {
         claude_code_protocol.TYPE: claude_code_protocol.TOOL_USE,
+        claude_code_protocol.BLOCK_ID: generated.lowercase_token(),
         claude_code_protocol.TOOL_NAME_FIELD: claude_code_protocol.STRUCTURED_OUTPUT,
         claude_code_protocol.TOOL_INPUT_FIELD: {words.word(): words.word()},
     }
@@ -69,7 +75,7 @@ def result_record() -> dict[str, Any]:
 def blocked(reason: str) -> dict[str, str]:
     return {
         claude_code_protocol.DECISION: claude_code_protocol.DECISION_BLOCK,
-        claude_code_protocol.DECISION_REASON: stop_check.MARKER + stop_check.MARKER_GAP + reason,
+        claude_code_protocol.DECISION_REASON: stop_check.MARKER + plain_words.SPACE + reason,
     }
 
 
@@ -89,10 +95,11 @@ def test_must_not_read_a_transcript_outside_the_triage_root(bench: StopBench) ->
 
 
 def test_must_not_read_a_transcript_that_resolves_outside_the_triage_root(bench: StopBench) -> None:
-    outside = bench.transcript([], folder=triage_bench.new_root())
+    outside, session_id = triage_bench.new_root(), generated.session_id()
+    bench.transcript([], folder=outside, session_id=session_id)
     link = os.path.join(bench.root, generated.lowercase_token())
-    bench.files.link(link, os.path.dirname(outside))
-    assert bench.run(os.path.join(link, os.path.basename(outside))) is None
+    bench.files.link(link, outside)
+    assert bench.run(transcript_fixtures.placed(link, session_id)) is None
 
 
 def test_must_answer_on_stderr_and_let_the_stop_through_when_it_cannot_judge(bench: StopBench) -> None:
@@ -116,6 +123,15 @@ def test_control_the_stop_goes_through_once_a_structured_result_was_given(bench:
     assert bench.run(bench.transcript([result_record()])) is None
 
 
-def test_control_an_unreadable_transcript_lets_the_stop_through(bench: StopBench) -> None:
-    missing = os.path.join(bench.root, generated.file_name(claude_code_protocol.TRANSCRIPT_SUFFIX))
+def test_control_a_transcript_never_written_lets_the_stop_through(bench: StopBench) -> None:
+    missing = transcript_fixtures.placed(bench.root)
     assert bench.run(missing) is None
+
+
+def unreadable_store(transcript: handle.Session) -> session.Unavailable:
+    return session.Unavailable.STORE
+
+
+def test_must_block_a_stop_while_the_store_cannot_be_read(bench: StopBench) -> None:
+    stops = dataclasses.replace(bench.stops(), blocks=unreadable_store, outputs=unreadable_store)
+    assert bench.run(bench.transcript([]), stops) is not None

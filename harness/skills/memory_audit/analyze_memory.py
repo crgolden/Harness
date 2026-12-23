@@ -262,7 +262,6 @@ QUOTED = re.compile(
 NARRATIVE = re.compile(
     r"\b(" + "|".join([*(re.escape(word) for word in NARRATIVE_WORDS), *NARRATIVE_PATTERNS]) + r")\b", re.I
 )
-BLANK = " "
 
 HEADER = f"{'bytes':>7} {'dates':>5} {'quote':>5} {'narr':>4}  file"
 ROW = "{size:>7} {dates:>5} {quotes:>5} {narrative:>4}  {name}"
@@ -285,9 +284,9 @@ class CorpusFiles(Protocol):
 
 
 def tokens(text: str) -> list[str]:
-    text = FRONTMATTER.sub(BLANK, text)
-    text = FENCE.sub(BLANK, text)
-    text = URL.sub(BLANK, text)
+    text = FRONTMATTER.sub(plain_words.SPACE, text)
+    text = FENCE.sub(plain_words.SPACE, text)
+    text = URL.sub(plain_words.SPACE, text)
     out: list[str] = []
     for found in WORD.findall(text):
         word = found.strip(WORD_EDGES).lower()
@@ -297,7 +296,7 @@ def tokens(text: str) -> list[str]:
 
 
 def anecdote_load(text: str) -> tuple[int, int, int]:
-    body = FRONTMATTER.sub(BLANK, text)
+    body = FRONTMATTER.sub(plain_words.SPACE, text)
     return len(DATE.findall(body)), len(QUOTED.findall(body)), len(NARRATIVE.findall(body))
 
 

@@ -1,16 +1,17 @@
-import functools
 import json
 import os
-from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from harness.hooks import gate_cadence_check as cadence_words
 from harness.hooks import stop_check as gate
-from harness.shared import claude_code_protocol, claude_temp, plain_words, session_home, utc_marks
+from harness.shared import claude_code_protocol, claude_temp, hook_marks, plain_words, session_home, utc_marks
 from harness.testing import generated
-from tests.fakes import FakeFiles, bound, fake_adapters
+from harness.transcripts import handle
+from tests.fakes import FakeFiles, fake_adapters
 from tests.hooks.stop_bench import FakeCadence, Recorder
+from tests.transcript_records import compact_lines, user
+from tests.transcripts import transcript_fixtures
 from tests.words import folder, line, quoted, word
 
 
@@ -41,8 +42,8 @@ class ScanCadence(FakeCadence):
         self.unreadable = False
         self.recorded: dict[str, list[str]] = {}
 
-    def session_files(self, transcript_path: str) -> list[str]:
-        return [transcript_path]
+    def session_files(self, transcript: handle.Session) -> list[handle.Session]:
+        return [transcript]
 
     def classify(self, command: str | None) -> bool:
         return command in self.gates
@@ -55,7 +56,7 @@ class ScanCadence(FakeCadence):
         self.moments.append(now)
         return not any(task is ended for ended in self.ended)
 
-    def work_product_path(self, transcript_path: str) -> str:
+    def work_product_path(self, transcript: handle.Session) -> str:
         return folder(word())
 
     def read_work_product(self, path: str) -> Any:
@@ -70,24 +71,16 @@ class ScanCadence(FakeCadence):
         return self.recorded.get(repo, [])
 
 
-def records_naming(*requests: str) -> Any:
-    def fold(path: str, kind: str, needles: tuple[bytes, ...], initial: Callable[[], Any], step: Any) -> Any:
-        records = [{word(): line(gate.MATRIX_REQUEST_WORDS, request)} for request in requests]
-        return functools.reduce(step, records, initial())
-
-    return fold
-
-
 class Bench:
     def __init__(self, holder: object = None) -> None:
         self.cadence = ScanCadence(holder)
         self.files = FakeFiles()
         self.clock = Recorder(float(generated.number()))
         self.agents = Recorder([])
-        self.records: Any = records_naming()
+        self.requests: list[str] = []
         self.readings: dict[tuple[Any, ...], bool] = {}
         self.session = generated.session_id()
-        self.transcript = folder(word(), self.session + os.extsep + word())
+        self.transcript = transcript_fixtures.placed(self.files.temp, self.session)
         self.workspace = folder(word())
 
     @property
@@ -96,9 +89,14 @@ class Bench:
             files=self.files,
             clock=self.clock,
             running_agents=self.agents,
-            fold=self.records,
+            matrix_requests=gate.process_matrix_requests(fake_adapters(self.files)),
             readings=self.readings,
         )
+
+    def request(self, request: str) -> None:
+        self.requests.append(request)
+        said = [user(line(hook_marks.MATRIX_REQUEST_WORDS, named)) for named in self.requests]
+        transcript_fixtures.write_bytes(self.files, self.transcript, compact_lines(*said))
 
     def open_repo(self, repo: str) -> None:
         self.cadence.work_product = ({repo: [(word(), False, None)]}, {})
@@ -137,8 +135,8 @@ def moment() -> datetime:
 
 def matrix_request(bench: Bench, requested: datetime) -> str:
     stamp = requested.strftime(gate.MATRIX_STAMP_FORMAT)
-    request = folder(word(), word(), gate.MATRIX_FILE_PREFIX + stamp + session_home.JSON_SUFFIX)
-    bench.records = records_naming(request)
+    request = folder(word(), word(), hook_marks.MATRIX_FILE_PREFIX + stamp + session_home.JSON_SUFFIX)
+    bench.request(request)
     return request
 
 
@@ -163,14 +161,8 @@ def fraction_of_a_second() -> str:
     return os.extsep + str(generated.number())
 
 
-def slot_holder(session: str) -> dict[str, str]:
-    return {claude_temp.GATE_SLOT_OWNER: line(word(), gate.SLOT_OWNER_SESSION + session)}
-
-
-def test_must_build_the_live_reads_from_the_record_fold() -> None:
-    adapters = fake_adapters()
-    fold = gate.process_work_reads(adapters).fold
-    assert bound(fold) == (gate.folded_records, dict(folds=adapters))
+def slot_holder(session_id: str) -> dict[str, str]:
+    return {claude_temp.GATE_SLOT_OWNER: line(word(), gate.SLOT_OWNER_SESSION + session_id)}
 
 
 def test_must_count_a_live_background_gate_as_its_own_gate_running() -> None:
@@ -248,7 +240,7 @@ def test_control_nothing_running_is_no_work_of_its_own() -> None:
 
 def test_must_read_an_unchanged_transcript_once_for_its_work() -> None:
     bench = Bench()
-    bench.files.texts[bench.transcript] = word()
+    transcript_fixtures.write_text(bench.files, bench.transcript, word())
     before = bench.remembered()
     background(bench, word())
     assert (before, bench.remembered()) == (False, False)
@@ -256,9 +248,9 @@ def test_must_read_an_unchanged_transcript_once_for_its_work() -> None:
 
 def test_must_read_a_changed_transcript_again_for_its_work() -> None:
     bench = Bench()
-    bench.files.texts[bench.transcript] = word()
+    transcript_fixtures.write_text(bench.files, bench.transcript, word())
     before = bench.remembered()
-    bench.files.texts[bench.transcript] = word() + word()
+    transcript_fixtures.write_text(bench.files, bench.transcript, word() + word())
     background(bench, word())
     assert (before, bench.remembered()) == (False, True)
 
@@ -339,8 +331,7 @@ def test_must_judge_only_the_newest_matrix_request() -> None:
     bench = Bench()
     older_at = moment()
     older = matrix_request(bench, older_at)
-    newer = matrix_request(bench, older_at + timedelta(seconds=generated.number()))
-    bench.records = records_naming(older, newer)
+    matrix_request(bench, older_at + timedelta(seconds=generated.number()))
     bench.files.texts[older] = word()
     assert bench.matrix_open() is False
 
@@ -414,4 +405,4 @@ def test_control_no_holder_is_no_slot_of_its_own() -> None:
 def test_control_no_transcript_holds_no_slot() -> None:
     bench = Bench()
     bench.cadence.holder = slot_holder(bench.session)
-    assert gate.own_gate_holds_slot(bench.cadence, None) is False
+    assert gate.own_gate_holds_slot(bench.cadence, handle.EMPTY) is False

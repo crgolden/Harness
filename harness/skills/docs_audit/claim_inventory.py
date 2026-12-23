@@ -143,7 +143,6 @@ SLASH = "/"
 BACKSLASH = "\\"
 DOT = "."
 CURRENT = "./"
-SPACE = " "
 HYPHEN = "-"
 EMPTY_QUOTES = '""'
 TAB = "\t"
@@ -205,7 +204,7 @@ class InventoryFiles(FolderChecks, PathChecks, Protocol):
 
 
 def strip_code(text: str) -> str:
-    return CODE_SPAN.sub(SPACE, text)
+    return CODE_SPAN.sub(plain_words.SPACE, text)
 
 
 def strip_quotes(text: str) -> str:
@@ -213,7 +212,7 @@ def strip_quotes(text: str) -> str:
 
 
 def slug(heading: str) -> str:
-    return NOT_A_SLUG_CHARACTER.sub("", heading.strip().lower()).replace(SPACE, HYPHEN)
+    return NOT_A_SLUG_CHARACTER.sub("", heading.strip().lower()).replace(plain_words.SPACE, HYPHEN)
 
 
 def headings_of(path: str, files: InventoryFiles) -> set[str]:
@@ -317,7 +316,7 @@ def add_row(rows: list[ClaimRow], number: int, raw: str, found: list[str]) -> No
             and not indented_code
         ):
             merged = MECH_SEPARATOR.join(part for part in (previous, MECH_SEPARATOR.join(found)) if part)
-            rows[LAST_ROW] = (claim, number, previous_kind, merged, text + SPACE + raw.strip())
+            rows[LAST_ROW] = (claim, number, previous_kind, merged, text + plain_words.SPACE + raw.strip())
             return
     rows.append((CLAIM_ID.format(number=number), number, kind, MECH_SEPARATOR.join(found), raw.strip()))
 
@@ -362,7 +361,9 @@ def write_tsv(rows: list[ClaimRow], out: str, files: InventoryFiles) -> None:
         archived = os.path.join(folder, SUPERSEDED.format(stamp=stamp))
         if not files.exists(archived):
             files.replace(out, archived)
-    body = "".join(TAB.join(str(cell).replace(TAB, SPACE) for cell in row) + text_lines.LINE_END for row in rows)
+    body = "".join(
+        TAB.join(str(cell).replace(TAB, plain_words.SPACE) for cell in row) + text_lines.LINE_END for row in rows
+    )
     files.write_bytes(out, (HEADER + body).encode())
 
 

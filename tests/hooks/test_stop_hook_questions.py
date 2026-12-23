@@ -7,6 +7,7 @@ from harness.hooks import stop_check as gate
 from harness.shared import artifact_db_calls, plain_words, text_lines
 from harness.shared import claude_code_protocol as protocol
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks
 from tests.artifact_results import fetched, listed, tagged, text_block
 from tests.fakes import fake_adapters
@@ -231,7 +232,8 @@ def test_control_a_fenced_ask_relays_nothing() -> None:
 
 def test_control_with_no_page_recorded_nothing_is_relayed() -> None:
     short, _ = question()
-    assert gate.relayed_peer_questions(needed(short), folder(word()), None, adapters=fake_adapters()) == []
+    transcript = handle.named(folder(word()))
+    assert gate.relayed_peer_questions(needed(short), transcript, None, adapters=fake_adapters()) == []
 
 
 def test_control_an_id_run_into_a_word_relays_nothing() -> None:

@@ -1,11 +1,13 @@
-from collections.abc import Callable
-from typing import Any, cast
+from typing import Any
 
-from harness.hooks import parking_lot_fields, transcript_view
+from harness.hooks import parking_lot_fields
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol as protocol
-from harness.transcripts import folding
+from harness.transcripts import handle
 from tests.artifact_results import as_text, fetched, listed
+from tests.fakes import FakeFiles, fake_adapters
+from tests.transcript_records import compact_lines
+from tests.transcripts import transcript_fixtures
 from tests.words import word
 
 
@@ -58,10 +60,10 @@ def result(call_id: str, doc_id: str, error: bool = False) -> dict[str, Any]:
 
 
 def found(records: list[dict[str, Any]], own: str) -> dict[str, str]:
-    state = gate.fresh_peer_reads()
-    for record in records:
-        state = gate.fold_peer_question_reads(state, record)
-    return gate.read_from_peers(state[gate.PEER_FOUND], own)
+    files = FakeFiles()
+    path = transcript_fixtures.placed(files.temp, word())
+    transcript_fixtures.write_bytes(files, path, compact_lines(*records))
+    return gate.peer_page_questions(path, own, adapters=fake_adapters(files))
 
 
 def test_must_name_a_question_read_from_another_page_with_that_page() -> None:
@@ -112,21 +114,8 @@ def test_must_name_the_peer_page_of_a_question_first_read_from_this_sessions_own
     assert found(records, own) == {doc_id.lower(): peer}
 
 
-class KindFold:
-    def __init__(self) -> None:
-        self.kinds: list[str] = []
-
-    def __call__(self, path: str, kind: str, fresh: Callable[[], Any], step: Any) -> Any:
-        self.kinds.append(kind)
-        return fresh()
-
-
-def test_must_fold_the_questions_reads_once_whatever_page_this_session_holds() -> None:
-    fold, path = KindFold(), word()
-    gate.peer_page_questions(path, page(), adapters=cast(Any, fold))
-    gate.peer_page_questions(path, page(), adapters=cast(Any, fold))
-    viewed = transcript_view.VIEW_KIND + folding.KIND_SEPARATOR + gate.PEER_QUESTIONS_KIND
-    assert fold.kinds == [viewed, viewed]
+def test_control_no_transcript_names_no_peer_question() -> None:
+    assert gate.peer_page_questions(handle.EMPTY, page(), adapters=fake_adapters()) == {}
 
 
 def test_control_a_write_to_another_page_names_no_peer_question() -> None:

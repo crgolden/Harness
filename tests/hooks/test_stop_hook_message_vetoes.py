@@ -8,7 +8,7 @@ from harness.hooks import stop_check as gate
 from harness.shared import plain_words, session_home, text_lines
 from harness.testing import generated
 from tests import picks
-from tests.words import SPACE, folder, line, quoted, word
+from tests.words import folder, line, quoted, word
 
 
 class Names:
@@ -91,7 +91,7 @@ def test_must_report_a_name_inside_a_quote_longer_than_its_span() -> None:
 def test_control_a_name_inside_a_quote_at_its_span_is_quoted() -> None:
     names = Names()
     name = names.name()
-    filler = generated.lowercase_token(gate.DOUBLE_QUOTED_SPAN - len(name + SPACE))
+    filler = generated.lowercase_token(gate.DOUBLE_QUOTED_SPAN - len(name + plain_words.SPACE))
     assert names.named(quoted(line(name, filler))) == []
 
 

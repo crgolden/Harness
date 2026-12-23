@@ -22,7 +22,6 @@ OPEN_CALL, CLOSE_CALL, OPEN_KEY, CLOSE_KEY, OPEN_TYPE, CLOSE_TYPE = "(", ")", "[
 OPEN_OBJECT, EXPRESSION_OPEN, EXPRESSION_CLOSE, EMPTY_TEST, NAME_JOIN = "{", " ${{ ", " }}", " != ''", "_"
 WORKFLOW_STEP_ITEM = "- "
 MAPPING_SEPARATOR = ": "
-INDENT = " "
 KEYWORD = "="
 OR = " || "
 
@@ -87,12 +86,20 @@ def shell_export(key: str, value: int) -> str:
 
 def workflow_secret_run(key: str) -> str:
     expression = EXPRESSION_OPEN + member(readers.WORKFLOW_SECRETS, key) + EXPRESSION_CLOSE
-    return INDENT * indent() + token() + MAPPING_SEPARATOR + token() + expression
+    return plain_words.SPACE * indent() + token() + MAPPING_SEPARATOR + token() + expression
 
 
 def workflow_variable_operand(given: str, key: str) -> str:
     operands = member(token(), given) + OR + member(readers.WORKFLOW_VARS, key)
-    return INDENT * indent() + token() + MAPPING_SEPARATOR + token() + EXPRESSION_OPEN + operands + EXPRESSION_CLOSE
+    return (
+        plain_words.SPACE * indent()
+        + token()
+        + MAPPING_SEPARATOR
+        + token()
+        + EXPRESSION_OPEN
+        + operands
+        + EXPRESSION_CLOSE
+    )
 
 
 def workflow_secret_condition(key: str) -> str:
@@ -391,7 +398,7 @@ def indent() -> int:
 
 
 def assignment(spaces: int, name: str) -> str:
-    return INDENT * spaces + name + MAPPING_SEPARATOR + token()
+    return plain_words.SPACE * spaces + name + MAPPING_SEPARATOR + token()
 
 
 def test_a_dedented_line_closes_the_workflow_env_block() -> None:
@@ -407,7 +414,7 @@ def test_a_blank_line_keeps_the_workflow_env_block_open() -> None:
 
 def test_an_indented_line_keeps_the_workflow_env_block_open() -> None:
     block = indent()
-    line = INDENT * (block + generated.count()) + WORKFLOW_STEP_ITEM + token()
+    line = plain_words.SPACE * (block + generated.count()) + WORKFLOW_STEP_ITEM + token()
     assert readers.workflow_env_step(line, block, token(), {}) == block
 
 

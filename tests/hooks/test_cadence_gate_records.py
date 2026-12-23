@@ -6,10 +6,11 @@ from datetime import UTC, datetime
 from harness.hooks import gate_cadence_check as gate
 from harness.shared import claude_temp, exit_codes, git_args, plain_words, text_lines, workspace_names
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import words
 from tests.fakes import FakeFiles
 from tests.hooks.cadence_bench import Bench, powershell_command, python_harness, source
-from tests.words import SPACE, folder, line, word
+from tests.words import folder, line, word
 
 
 class FolderAtTheLock(FakeFiles):
@@ -34,7 +35,7 @@ def holder() -> dict[str, object]:
 
 
 def status_entry(path: str) -> str:
-    return generated.uppercase_token(git_args.STATUS_PATH_START - len(SPACE)) + SPACE + path
+    return generated.uppercase_token(git_args.STATUS_PATH_START - len(plain_words.SPACE)) + plain_words.SPACE + path
 
 
 def test_must_read_the_record_of_the_checkout_whose_gate_a_command_runs() -> None:
@@ -207,7 +208,8 @@ def test_must_refuse_a_gate_while_the_slot_is_held_naming_its_holder() -> None:
     named = holder()
     bench.files.write_text(os.path.join(bench.slot, claude_temp.GATE_SLOT_RECORD), json.dumps(named))
     classifier = functools.partial(gate.classify, cadence=bench.cadence)
-    decision = gate.machine_busy([], word(), generated.number(), word(), classifier, cadence=bench.cadence)
+    own = handle.named(word())
+    decision = gate.machine_busy([], own, generated.number(), word(), classifier, cadence=bench.cadence)
     reason = gate.GATE_PROTOCOL_HEAD + gate.SLOT_REASON.format(
         owner=named[claude_temp.GATE_SLOT_OWNER],
         pid=named[gate.SLOT_PID],

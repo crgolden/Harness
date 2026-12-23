@@ -3,7 +3,8 @@ import string
 import uuid
 from datetime import date
 
-SPACE = " "
+from harness.shared import plain_words
+
 FIRST_MONTH = 1
 FIRST_DAY = 1
 TEXT_TOKENS = 3
@@ -48,7 +49,7 @@ RANDOM = random.SystemRandom()
 
 
 def blank() -> str:
-    return SPACE * RANDOM.randint(SMALLEST_BLANK, LARGEST_BLANK)
+    return plain_words.SPACE * RANDOM.randint(SMALLEST_BLANK, LARGEST_BLANK)
 
 
 def drawn(alphabet: str, length: int) -> str:
@@ -188,4 +189,4 @@ def link_local_address() -> str:
 
 
 def text() -> str:
-    return SPACE.join(lowercase_token() for _ in range(TEXT_TOKENS))
+    return plain_words.SPACE.join(lowercase_token() for _ in range(TEXT_TOKENS))

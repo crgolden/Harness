@@ -2,9 +2,9 @@ import os
 
 from harness.hooks import declaration_fields
 from harness.hooks import work_product_closure as closure
-from harness.shared import claude_code_protocol as protocol
 from harness.shared import exit_codes, session_home, text_lines
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks
 from tests.fakes import FakeFiles
 from tests.hooks.closure_bench import (
@@ -17,17 +17,14 @@ from tests.hooks.closure_bench import (
     status_output,
     status_routes,
 )
-
-
-def transcript_of(session: str) -> str:
-    return os.path.join(folder(), session + protocol.TRANSCRIPT_SUFFIX)
+from tests.transcripts import transcript_fixtures
 
 
 def worktree_of(session: str, repo: str) -> str:
     return os.path.normcase(os.path.join(folder(), session_home.WORKTREES, session, repo))
 
 
-def edited_world(checkout: str, path: str, since: float) -> tuple[FakeCadence, str]:
+def edited_world(checkout: str, path: str, since: float) -> tuple[FakeCadence, handle.Session]:
     repo, session = generated.repo_name(), generated.session_id()
     edited = absolute(checkout, path)
     cadence = FakeCadence(
@@ -35,14 +32,14 @@ def edited_world(checkout: str, path: str, since: float) -> tuple[FakeCadence, s
         repo_edits=[(repo, edited)],
         edit_times={closure.checkout_key(edited): since},
     )
-    return cadence, transcript_of(session)
+    return cadence, transcript_fixtures.placed(folder(), session)
 
 
 def commit(stamp: float, path: str) -> str:
     return closure.COMMIT_MARK + str(int(stamp)) + text_lines.LINE_END + path + text_lines.LINE_END
 
 
-def session_edits(cadence: FakeCadence, transcript: str, bench: Bench) -> list[closure.Edit]:
+def session_edits(cadence: FakeCadence, transcript: handle.Session, bench: Bench) -> list[closure.Edit]:
     return closure.dirty_session_edits(cadence, transcript, folder(), {}, closure=bench.closure())
 
 
@@ -130,7 +127,8 @@ def test_must_keep_a_file_in_the_sessions_own_worktree_a_later_commit_changed() 
         exit_codes.SUCCEEDED,
         commit(since + generated.number(), path),
     )
-    assert session_edits(cadence, transcript_of(session), Bench(git=RoutedGit(routes))) == [(repo, checkout, path)]
+    edits = session_edits(cadence, transcript_fixtures.placed(folder(), session), Bench(git=RoutedGit(routes)))
+    assert edits == [(repo, checkout, path)]
 
 
 def merging(checkout: str, path: str, differs: int) -> Bench:
@@ -158,7 +156,7 @@ def test_must_list_every_dirty_file_a_command_left_in_the_sessions_own_worktree(
     checkout = worktree_of(session, repo)
     cadence = FakeCadence(checkouts=[(checkout, repo)], commanded={checkout})
     bench = Bench(git=RoutedGit(status_routes(checkout, (exit_codes.SUCCEEDED, status_output(path)))))
-    assert session_edits(cadence, transcript_of(session), bench) == [(repo, checkout, path)]
+    assert session_edits(cadence, transcript_fixtures.placed(folder(), session), bench) == [(repo, checkout, path)]
 
 
 def test_must_list_only_the_files_a_command_measurably_wrote_in_a_shared_checkout() -> None:
@@ -174,7 +172,7 @@ def test_must_list_only_the_files_a_command_measurably_wrote_in_a_shared_checkou
         git=RoutedGit(status_routes(checkout, (exit_codes.SUCCEEDED, status_output(written, peers)))),
         written={session: {checkout: {written.upper()}}},
     )
-    assert session_edits(cadence, transcript_of(session), bench) == [(repo, checkout, written)]
+    assert session_edits(cadence, transcript_fixtures.placed(folder(), session), bench) == [(repo, checkout, written)]
 
 
 def test_control_a_checkout_no_command_reached_holds_no_command_written_file() -> None:
@@ -184,7 +182,7 @@ def test_control_a_checkout_no_command_reached_holds_no_command_written_file() -
         git=RoutedGit(status_routes(checkout, (exit_codes.SUCCEEDED, status_output(relative())))),
         written={session: {checkout: {relative()}}},
     )
-    assert session_edits(cadence, transcript_of(session), bench) == []
+    assert session_edits(cadence, transcript_fixtures.placed(folder(), session), bench) == []
 
 
 def test_must_list_a_file_both_edited_and_command_written_once() -> None:
@@ -193,7 +191,7 @@ def test_must_list_a_file_both_edited_and_command_written_once() -> None:
     edited = absolute(checkout, path)
     cadence = FakeCadence(checkouts=[(checkout, repo)], repo_edits=[(repo, edited)], commanded={checkout})
     bench = Bench(git=RoutedGit(status_routes(checkout, (exit_codes.SUCCEEDED, status_output(path)))))
-    assert session_edits(cadence, transcript_of(session), bench) == [(repo, checkout, path)]
+    assert session_edits(cadence, transcript_fixtures.placed(folder(), session), bench) == [(repo, checkout, path)]
 
 
 def declaration(repo: str) -> closure.Record:

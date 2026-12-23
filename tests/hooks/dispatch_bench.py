@@ -6,7 +6,9 @@ from unittest import mock
 from harness.hooks import invoke_hook_dispatcher as dispatcher
 from harness.shared import claude_code_protocol, messages, utc_marks
 from harness.testing import generated
+from harness.transcripts import handle
 from tests.fakes import FakeFiles, fake_adapters
+from tests.transcripts import transcript_fixtures
 
 
 class SteppingClock:
@@ -81,22 +83,29 @@ class Bench:
 def call_payload(
     tool: str, event: str = claude_code_protocol.PRE_TOOL_USE, tool_input: object = None
 ) -> dict[str, Any]:
-    return {
-        claude_code_protocol.HOOK_EVENT_NAME: event,
-        claude_code_protocol.TOOL_NAME: tool,
-        claude_code_protocol.TOOL_INPUT: (
-            {generated.lowercase_token(): generated.text()} if tool_input is None else tool_input
-        ),
-        claude_code_protocol.SESSION_ID: generated.session_id(),
-        claude_code_protocol.TRANSCRIPT_PATH: generated.lowercase_token(),
-        claude_code_protocol.TOOL_USE_ID: generated.hex_token(),
-        dispatcher.CWD: generated.lowercase_token(),
-    }
+    return transcript_fixtures.carrying(
+        handle.named(transcript_fixtures.transcript_name()),
+        {
+            claude_code_protocol.HOOK_EVENT_NAME: event,
+            claude_code_protocol.TOOL_NAME: tool,
+            claude_code_protocol.TOOL_INPUT: (
+                {generated.lowercase_token(): generated.text()} if tool_input is None else tool_input
+            ),
+            claude_code_protocol.SESSION_ID: generated.session_id(),
+            claude_code_protocol.TOOL_USE_ID: generated.hex_token(),
+            dispatcher.CWD: generated.lowercase_token(),
+        },
+    )
+
+
+def transcript() -> handle.Session:
+    return handle.named(transcript_fixtures.transcript_name())
 
 
 def call_of(payload: dict[str, Any], environ: Mapping[str, str] | None = None) -> dispatcher.Call:
     files = FakeFiles()
-    return dispatcher.Call(payload, dict(environ or {}), files, fake_adapters(files))
+    transcript, stripped = handle.split(payload)
+    return dispatcher.Call(stripped, transcript, dict(environ or {}), files, fake_adapters(files))
 
 
 def judged(module: Any, call: dispatcher.Call) -> Any:

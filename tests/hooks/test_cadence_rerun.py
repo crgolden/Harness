@@ -1,12 +1,12 @@
 import os
 from datetime import UTC, datetime
 
+from harness.hooks import command_history
 from harness.hooks import gate_cadence_check as gate
-from harness.hooks import transcript_scan
-from harness.shared import claude_code_protocol, exit_codes
+from harness.shared import exit_codes
 from harness.testing import generated
 from tests import picks
-from tests.hooks.cadence_bench import Bench
+from tests.hooks.cadence_bench import Bench, launched
 from tests.words import folder, word
 
 
@@ -15,12 +15,7 @@ def iso(seconds: float) -> str:
 
 
 def launch(command: str, at: float, stopped: bool = False) -> dict[str, object]:
-    return {
-        claude_code_protocol.BLOCK_ID: generated.hex_token(),
-        claude_code_protocol.TIMESTAMP: iso(at),
-        claude_code_protocol.COMMAND: command,
-        transcript_scan.STOPPED: stopped,
-    }
+    return {**launched(generated.hex_token(), command, iso(at)), command_history.STOPPED: stopped}
 
 
 def later(seconds: float) -> float:

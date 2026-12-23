@@ -5,6 +5,7 @@ from harness.hooks import declaration_fields
 from harness.hooks import work_product_closure as closure
 from harness.shared import exit_codes, messages, safe_names, session_home, text_lines, workspace_names
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks
 from tests.fakes import FakeFiles
 from tests.hooks.closure_bench import (
@@ -80,7 +81,7 @@ class LeftoverWorld:
     def problem_of(self, session: str | None, finishing: bool = False) -> str | None:
         return closure.leftover_problem(
             self.cadence,
-            generated.text(),
+            handle.named(generated.text()),
             self.workspace,
             session,
             finishing=finishing,

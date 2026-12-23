@@ -1,6 +1,7 @@
 from harness.hooks import gate_cadence_check as cadence
 from harness.hooks import master_session
 from harness.shared import messages
+from harness.transcripts import handle
 from tests import picks
 from tests.fakes import narrowed
 from tests.hooks.cadence_bench import Bench
@@ -43,11 +44,13 @@ def test_control_a_deny_in_the_master_session_is_unchanged() -> None:
 def test_must_refuse_the_masters_ask_at_the_dispatcher_entry() -> None:
     bench = Bench()
     bench.environ.update(master())
-    assert picks.first(cadence.timed_decide(word(), None, cadence=bench.cadence, deciding=asking)) == cadence.DENY
+    decided = cadence.timed_decide(word(), handle.EMPTY, cadence=bench.cadence, deciding=asking)
+    assert picks.first(decided) == cadence.DENY
 
 
 def test_control_the_dispatcher_entry_still_asks_another_session() -> None:
-    assert picks.first(cadence.timed_decide(word(), None, cadence=Bench().cadence, deciding=asking)) == cadence.ASK
+    decided = cadence.timed_decide(word(), handle.EMPTY, cadence=Bench().cadence, deciding=asking)
+    assert picks.first(decided) == cadence.ASK
 
 
 def test_must_name_the_exit_of_a_refused_relaunch_of_a_stopped_gate() -> None:

@@ -4,32 +4,33 @@ import os
 from datetime import UTC, datetime
 from typing import Any
 
-from harness.hooks import answer_owed, stop_tokens, workable_now
+from harness.hooks import answer_owed, workable_now
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import claude_temp, plain_words
+from harness.shared import claude_temp, hook_marks, plain_words
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks
 from tests.fakes import FakeFiles, bound, dropped, fake_adapters
 from tests.hooks.stop_bench import written
-from tests.words import SPACE, folder, phrase, word
+from tests.words import folder, phrase, word
 
 
 class Out:
     def __init__(self, items: list[str] | None = None, met: bool = False, ends: bool = False) -> None:
         self.files, self.items, self.met, self.ended = FakeFiles(), list(items or []), met, ends
         self.count, self.marker = generated.number(), word()
-        self.root, self.session, self.path = folder(word()), generated.session_id(), folder(word())
+        self.root, self.session, self.transcript = folder(word()), generated.session_id(), handle.named(folder(word()))
         self.moment = datetime.fromtimestamp(generated.number(), UTC)
         self.final = [gate.ERROR_SIGNAL]
 
     def output(self) -> gate.Output:
         return gate.Output(
             files=self.files,
-            workable=lambda path, session: list(self.items),
-            work_count=lambda path: self.count,
-            operator_marker=lambda path: self.marker,
-            goal_met=lambda path: self.met,
+            workable=lambda transcript, session: list(self.items),
+            work_count=lambda transcript: self.count,
+            operator_marker=lambda transcript: self.marker,
+            goal_met=lambda transcript: self.met,
             ends=lambda *handed: self.ended,
             refused=gate.Refused(files=self.files, clock=lambda: self.moment, record=dropped),
         )
@@ -38,13 +39,21 @@ class Out:
         payload = {protocol.LAST_ASSISTANT_MESSAGE: said or phrase(generated.count())}
         signal, reason = decided
         out = gate.stop_output(
-            payload, self.path, self.root, signal, reason, self.session, answered, self.final, output=self.output()
+            payload,
+            self.transcript,
+            self.root,
+            signal,
+            reason,
+            self.session,
+            answered,
+            self.final,
+            output=self.output(),
         )
         return dict(written(out))
 
 
 def refused() -> tuple[str, str]:
-    reason = stop_tokens.STOP_HOOK_MARK + SPACE + phrase(generated.count()) + plain_words.FULL_STOP
+    reason = hook_marks.STOP_HOOK_MARK + plain_words.SPACE + phrase(generated.count()) + plain_words.FULL_STOP
     return gate.block_signal(gate.DONE_OPEN_TAG, gate.ONE_REFUSAL), reason
 
 
@@ -174,7 +183,7 @@ def test_must_keep_a_refusal_the_goal_decided_over_for_the_next_tool_result() ->
     bench.judged(refused())
     kept = gate.take_deferred_refusal(bench.root, bench.session, bench.marker, bench.files)
     assert kept is not None
-    assert kept.startswith(stop_tokens.STOP_HOOK_MARK)
+    assert kept.startswith(hook_marks.STOP_HOOK_MARK)
 
 
 def test_control_a_refusal_the_goal_did_not_decide_over_keeps_nothing() -> None:
@@ -189,20 +198,22 @@ def test_must_end_the_turn_on_an_earned_stop_the_goal_still_holds() -> None:
 
 
 def test_must_read_a_goal_met_on_this_stop() -> None:
-    assert gate.goal_met_on_this_stop(folder(word()), verdict=lambda path: True, record=dropped) is True
+    transcript = handle.named(folder(word()))
+    assert gate.goal_met_on_this_stop(transcript, verdict=lambda transcript: True, record=dropped) is True
 
 
 def test_control_a_stop_with_no_verdict_is_not_met() -> None:
-    assert gate.goal_met_on_this_stop(folder(word()), verdict=lambda path: None, record=dropped) is False
+    transcript = handle.named(folder(word()))
+    assert gate.goal_met_on_this_stop(transcript, verdict=lambda transcript: None, record=dropped) is False
 
 
-def unreadable_verdict(path: str | None) -> bool | None:
-    raise OSError(path)
+def unreadable_verdict(transcript: handle.Session) -> bool | None:
+    raise OSError(word())
 
 
 def test_must_read_a_verdict_that_cannot_be_read_as_unmet_and_record_why() -> None:
     errors: list[BaseException] = []
-    found = gate.goal_met_on_this_stop(folder(word()), verdict=unreadable_verdict, record=errors.append)
+    found = gate.goal_met_on_this_stop(handle.named(folder(word())), verdict=unreadable_verdict, record=errors.append)
     assert (found, [type(error) for error in errors]) == (False, [OSError])
 
 
@@ -213,14 +224,14 @@ def facts_store(files: FakeFiles, deferred: dict[str, Any]) -> gate.Refused:
 def test_must_hold_the_facts_row_while_a_stop_is_judged() -> None:
     files, root, facts = FakeFiles(), folder(word()), gate.fresh_facts()
     deferred: dict[str, object] = {gate.DEFER_FACTS: True}
-    gate.write_facts(root, generated.session_id(), word(), facts, None, refused=facts_store(files, deferred))
+    gate.write_facts(root, generated.session_id(), word(), facts, handle.EMPTY, refused=facts_store(files, deferred))
     assert (deferred[gate.FACTS_ROW], files.is_file(os.path.join(root, gate.FACTS_LOG))) == (facts, False)
 
 
 def test_control_with_no_stop_being_judged_the_facts_row_is_written() -> None:
     files, root, deferred = FakeFiles(), folder(word()), dict[str, Any]()
     gate.write_facts(
-        root, generated.session_id(), word(), gate.fresh_facts(), None, refused=facts_store(files, deferred)
+        root, generated.session_id(), word(), gate.fresh_facts(), handle.EMPTY, refused=facts_store(files, deferred)
     )
     assert (deferred, files.is_file(os.path.join(root, gate.FACTS_LOG))) == ({}, True)
 
@@ -229,7 +240,8 @@ def test_must_write_the_held_facts_row_once_under_the_settled_signal() -> None:
     files, root, signal = FakeFiles(), folder(word()), word()
     deferred: dict[str, Any] = {gate.FACTS_ROW: gate.fresh_facts()}
     store = facts_store(files, deferred)
-    gate.stop_facts_row(root, generated.session_id(), signal, {}, None, adapters=fake_adapters(files), refused=store)
+    facts_adapters = fake_adapters(files)
+    gate.stop_facts_row(root, generated.session_id(), signal, {}, handle.EMPTY, adapters=facts_adapters, refused=store)
     rows = files.read_text(os.path.join(root, gate.FACTS_LOG)).splitlines()
     assert (rows, signal in picks.first(rows), deferred) == ([picks.first(rows)], True, {})
 

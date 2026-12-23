@@ -9,56 +9,38 @@ from harness.hooks import declared_verdicts as verdicts
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import claude_temp, text_lines, utc_marks
 from harness.testing import generated
-from tests import picks, transcript_records
-from tests.fakes import FakeFiles, fake_adapters, narrowed
+from harness.transcripts import handle
+from tests import picks, words
+from tests.fakes import FakeFiles, fake_adapters
+from tests.transcripts import transcript_fixtures
 
 type Record = dict[str, Any]
 
 
 class Bench:
-    def __init__(self) -> None:
+    def __init__(self, transcribed: bool = True) -> None:
         self.files = FakeFiles()
         self.root = os.path.join(self.files.temp, generated.lowercase_token())
         self.session = generated.session_id()
-        self.kept = generated.lowercase_token()
+        self.config = words.folder(words.word())
+        self.project = os.path.join(self.config, protocol.PROJECTS_FOLDER, generated.lowercase_token())
         self.moment = datetime.fromtimestamp(generated.number(), UTC)
-        self.spellings: dict[str, str] = {}
-        self.folded: list[str] = []
+        if transcribed:
+            self.transcript([], self.session)
 
     def audits(self) -> items.Audits:
-        return items.Audits(
-            self.root,
-            self.files,
-            self.local,
-            (self.kept.encode(),),
-            self.classify,
-            self.fold,
-            self.allowed,
-            self.published,
-        )
+        adapters = fake_adapters(files=self.files, environ={protocol.CONFIG_DIR_ENV: self.config})
+        return items.process_audits(adapters, self.root)
 
-    def published(self, path: str, since: datetime) -> list[Record]:
-        return items.published_since(path, since, adapters=fake_adapters(files=self.files))
+    def path(self, token: str) -> handle.Session:
+        return transcript_fixtures.placed(self.project, token)
 
-    def allowed(self) -> tuple[str, ...]:
-        return (self.files.temp,)
+    def published(self, token: str, since: datetime) -> list[str]:
+        own = self.path(self.session)
+        return [call.id for call in items.timed_publishes([token], own, since, self.audits())]
 
-    def local(self, name: str) -> str:
-        return self.spellings.get(name, name)
-
-    def classify(self, record: Record) -> list[items.Classified]:
-        if record.get(protocol.TYPE) != self.kept:
-            return []
-        return [(protocol.MESSAGE, generated.lowercase_token(), generated.text(), False, None)]
-
-    def fold(self, path: str, initial: Any, step: items.LineStep) -> items.Folded:
-        self.folded.append(path)
-        state = initial()
-        offset = text_lines.FILE_START
-        for line in self.files.byte_lines_from(path, text_lines.FILE_START):
-            state = step(state, line, offset)
-            offset += len(line)
-        return narrowed(state, list)
+    def since(self, token: str, since: str | None) -> list[tuple[str, str]]:
+        return items.messages_since(self.path(token), text_lines.FILE_START, since, self.audits())
 
     def later(self) -> str:
         self.moment += timedelta(seconds=generated.number())
@@ -72,18 +54,26 @@ class Bench:
         self.files.write_text(path, "".join(json.dumps(row) + text_lines.LINE_END for row in rows))
         return path
 
-    def transcript(self, records: list[Record], folder: str | None = None) -> str:
-        path = os.path.join(folder or self.files.temp, generated.file_name(protocol.TRANSCRIPT_SUFFIX))
-        self.files.write_text(
-            path, "".join(json.dumps(record, separators=(",", ":")) + text_lines.LINE_END for record in records)
-        )
-        return path
+    def transcript(self, records: list[Record], token: str | None = None, folder: str | None = None) -> str:
+        named = token or generated.session_id()
+        lines = "".join(json.dumps(record, separators=(",", ":")) + text_lines.LINE_END for record in records)
+        transcript_fixtures.written(self.files, folder or self.project, lines, named)
+        return named
 
-    def message(self, message_id: str, stamp: str) -> Record:
-        return {protocol.TYPE: self.kept, protocol.UUID: message_id, protocol.TIMESTAMP: stamp}
+    def message(self, message_id: str | None, stamp: str | None) -> Record:
+        record: Record = {
+            protocol.TYPE: protocol.USER,
+            protocol.ORIGIN: {protocol.ORIGIN_KIND: protocol.HUMAN},
+            protocol.MESSAGE: {protocol.ROLE: protocol.USER, protocol.CONTENT: generated.text()},
+        }
+        if message_id is not None:
+            record[protocol.UUID] = message_id
+        if stamp is not None:
+            record[protocol.TIMESTAMP] = stamp
+        return record
 
-    def state(self, transcript: str, offset: int, page_url: str | None = None) -> None:
-        state: Record = {items.FILES: {transcript: {goal_clear.MARKER_OFFSET: offset}}}
+    def state(self, token: str, offset: int, page_url: str | None = None) -> None:
+        state: Record = {items.FILES: {token: {goal_clear.MARKER_OFFSET: offset}}}
         if page_url is not None:
             state[items.PAGE_URL] = page_url
         self.files.write_text(os.path.join(self.folder(), parking_lot_fields.STATE_FILE), json.dumps(state))
@@ -207,90 +197,48 @@ def test_control_a_session_never_audited_has_no_verdicts() -> None:
 
 def test_must_read_a_jsonl_file_that_cannot_be_read_as_none() -> None:
     bench = Bench()
-    assert items.read_jsonl(os.path.join(bench.folder(), items.MESSAGES_JSONL), bench.files) is None
-
-
-def test_must_keep_a_line_the_prefilter_keeps() -> None:
-    bench = Bench()
-    record = bench.message(generated.lowercase_token(), bench.later())
-    assert items.prefiltered_record(json.dumps(record).encode(), (bench.kept.encode(),)) == record
-
-
-def test_control_a_line_the_prefilter_drops_is_no_record() -> None:
-    record = {protocol.TYPE: generated.lowercase_token()}
-    assert items.prefiltered_record(json.dumps(record).encode(), (generated.uppercase_token().encode(),)) is None
-
-
-def test_control_an_unreadable_kept_line_is_no_record() -> None:
-    marker = generated.lowercase_token()
-    assert items.prefiltered_record((marker + generated.text()).encode(), (marker.encode(),)) is None
-
-
-def test_control_a_kept_line_holding_no_object_is_no_record() -> None:
-    marker = generated.lowercase_token()
-    assert items.prefiltered_record(json.dumps([marker]).encode(), (marker.encode(),)) is None
+    assert items.read_jsonl(os.path.join(bench.folder(), claude_temp.MESSAGES_JSONL), bench.files) is None
 
 
 def test_must_name_a_message_by_its_uuid_and_time() -> None:
     bench, message = Bench(), generated.lowercase_token()
     stamp = bench.later()
-    line = json.dumps(bench.message(message, stamp)).encode()
-    assert items.classified_messages([line], bench.audits()) == [(stamp, message)]
-
-
-def test_control_the_same_message_opening_as_itself_is_named() -> None:
-    bench, message = Bench(), generated.lowercase_token()
-    stamp = bench.later()
-    line = transcript_records.compact_line(bench.message(message, stamp))
-    assert items.classified_messages([line], bench.audits()) == [(stamp, message)]
+    assert bench.since(bench.transcript([bench.message(message, stamp)]), None) == [(stamp, message)]
 
 
 def test_must_leave_out_a_message_at_or_before_the_time_given() -> None:
     bench = Bench()
     first = bench.later()
     second, message = bench.later(), generated.lowercase_token()
-    lines = [json.dumps(bench.message(generated.lowercase_token(), first)).encode()]
-    lines.append(json.dumps(bench.message(message, second)).encode())
-    assert items.classified_messages(lines, bench.audits(), first) == [(second, message)]
+    token = bench.transcript([bench.message(generated.lowercase_token(), first), bench.message(message, second)])
+    assert bench.since(token, first) == [(second, message)]
 
 
-def test_control_a_record_classify_calls_no_message_is_left_out() -> None:
+def test_control_a_record_the_audit_calls_no_message_is_left_out() -> None:
     bench = Bench()
-    record = {
-        protocol.TYPE: generated.lowercase_token(),
-        protocol.UUID: generated.lowercase_token(),
-        protocol.TIMESTAMP: bench.later(),
-    }
-    line = json.dumps(record).encode() + bench.kept.encode()
-    assert items.classified_messages([line], bench.audits()) == []
+    record = bench.message(generated.lowercase_token(), bench.later())
+    record[protocol.ORIGIN] = {protocol.ORIGIN_KIND: protocol.PEER}
+    assert bench.since(bench.transcript([record]), None) == []
 
 
 def test_must_leave_out_a_message_with_no_time() -> None:
     bench = Bench()
-    record = {protocol.TYPE: bench.kept, protocol.UUID: generated.lowercase_token()}
-    assert items.classified_messages([json.dumps(record).encode()], bench.audits()) == []
+    assert bench.since(bench.transcript([bench.message(generated.lowercase_token(), None)]), None) == []
 
 
 def test_must_leave_out_a_message_with_no_id() -> None:
     bench = Bench()
-    record = {protocol.TYPE: bench.kept, protocol.TIMESTAMP: bench.later()}
-    assert items.classified_messages([json.dumps(record).encode()], bench.audits()) == []
+    assert bench.since(bench.transcript([bench.message(None, bench.later())]), None) == []
 
 
-def test_must_fold_each_message_with_the_offset_of_its_line() -> None:
-    bench = Bench()
-    filler = {protocol.TYPE: generated.lowercase_token()}
-    record = bench.message(generated.lowercase_token(), bench.later())
-    path = bench.transcript([filler, record])
-    offset = len(json.dumps(filler, separators=(",", ":")) + text_lines.LINE_END)
-    expected = [[offset, record[protocol.TIMESTAMP], record[protocol.UUID]]]
-    assert (items.folded_messages(path, bench.audits()), bench.folded) == (expected, [path])
+def test_control_a_transcript_that_cannot_be_read_names_no_message() -> None:
+    assert Bench().since(generated.session_id(), None) == []
 
 
 def test_must_owe_a_verdict_for_a_cataloged_message_that_is_not_the_newest() -> None:
     bench = Bench()
     first, second = generated.lowercase_token(), generated.lowercase_token()
-    bench.write_rows(items.MESSAGES_JSONL, [cataloged(first, bench.later()), cataloged(second, bench.later())])
+    bench.write_rows(claude_temp.MESSAGES_JSONL, [cataloged(first, bench.later()), cataloged(second, bench.later())])
     bench.write_rows(claude_temp.AUDIT_VERDICTS, [verdict(second, verdicts.NO_ACTION)])
     assert bench.unrecorded() == [first]
 
@@ -298,7 +246,7 @@ def test_must_owe_a_verdict_for_a_cataloged_message_that_is_not_the_newest() -> 
 def test_control_the_newest_message_owes_no_verdict() -> None:
     bench = Bench()
     first, second = generated.lowercase_token(), generated.lowercase_token()
-    bench.write_rows(items.MESSAGES_JSONL, [cataloged(first, bench.later()), cataloged(second, bench.later())])
+    bench.write_rows(claude_temp.MESSAGES_JSONL, [cataloged(first, bench.later()), cataloged(second, bench.later())])
     bench.write_rows(claude_temp.AUDIT_VERDICTS, [verdict(first, verdicts.NO_ACTION)])
     assert bench.unrecorded() == []
 
@@ -307,7 +255,7 @@ def test_must_owe_a_verdict_for_the_old_newest_once_messages_follow_the_sync() -
     bench = Bench()
     first, second = generated.lowercase_token(), generated.lowercase_token()
     third, fourth = generated.lowercase_token(), generated.lowercase_token()
-    bench.write_rows(items.MESSAGES_JSONL, [cataloged(first, bench.later()), cataloged(second, bench.later())])
+    bench.write_rows(claude_temp.MESSAGES_JSONL, [cataloged(first, bench.later()), cataloged(second, bench.later())])
     bench.write_rows(claude_temp.AUDIT_VERDICTS, [verdict(first, verdicts.NO_ACTION)])
     bench.state(
         bench.transcript([bench.message(third, bench.later()), bench.message(fourth, bench.later())]),
@@ -319,24 +267,20 @@ def test_must_owe_a_verdict_for_the_old_newest_once_messages_follow_the_sync() -
 def test_control_a_message_before_the_synced_offset_is_no_later_message() -> None:
     bench = Bench()
     first, second, synced = generated.lowercase_token(), generated.lowercase_token(), generated.lowercase_token()
-    bench.write_rows(items.MESSAGES_JSONL, [cataloged(first, bench.later()), cataloged(second, bench.later())])
+    bench.write_rows(claude_temp.MESSAGES_JSONL, [cataloged(first, bench.later()), cataloged(second, bench.later())])
     bench.write_rows(claude_temp.AUDIT_VERDICTS, [verdict(first, verdicts.NO_ACTION)])
     record = bench.message(synced, bench.later())
-    path = bench.transcript([record])
-    bench.state(path, bench.files.size(path))
+    token = bench.transcript([record])
+    bench.state(token, transcript_fixtures.size(bench.files, bench.path(token)))
     assert bench.unrecorded() == []
 
 
-def test_must_read_a_recorded_chain_name_through_its_local_spelling() -> None:
+def test_must_read_a_synced_transcript_that_is_gone_as_holding_no_later_message() -> None:
     bench = Bench()
-    first, later = generated.lowercase_token(), generated.lowercase_token()
-    bench.write_rows(items.MESSAGES_JSONL, [cataloged(first, bench.later())])
-    recorded = generated.lowercase_token()
-    bench.spellings[recorded] = bench.transcript(
-        [bench.message(later, bench.later()), bench.message(generated.lowercase_token(), bench.later())]
-    )
-    bench.state(recorded, text_lines.FILE_START)
-    assert bench.unrecorded() == [first, later]
+    first, second = generated.lowercase_token(), generated.lowercase_token()
+    bench.write_rows(claude_temp.MESSAGES_JSONL, [cataloged(first, bench.later()), cataloged(second, bench.later())])
+    bench.state(generated.session_id(), text_lines.FILE_START)
+    assert bench.unrecorded() == [first]
 
 
 def test_control_a_session_with_no_catalog_and_no_sweep_owes_nothing() -> None:
@@ -344,11 +288,8 @@ def test_control_a_session_with_no_catalog_and_no_sweep_owes_nothing() -> None:
 
 
 def swept(bench: Bench, records: list[Record], offset: int, cleared: str) -> None:
-    marker = {
-        goal_clear.MARKER_TRANSCRIPT: bench.transcript(records),
-        goal_clear.MARKER_OFFSET: offset,
-        goal_clear.MARKER_CLEARED_AT: cleared,
-    }
+    bench.transcript(records, bench.session)
+    marker = {goal_clear.MARKER_OFFSET: offset, goal_clear.MARKER_CLEARED_AT: cleared}
     bench.files.write_text(items.swept_marker_path(bench.session, bench.root), json.dumps(marker))
 
 
@@ -381,18 +322,12 @@ def test_must_read_a_swept_transcript_from_the_marker_offset() -> None:
     assert bench.unrecorded() == [first]
 
 
-def test_control_a_marker_naming_no_transcript_owes_nothing() -> None:
-    bench = Bench()
+def test_control_a_sweep_of_a_session_no_project_folder_holds_owes_nothing() -> None:
+    bench = Bench(transcribed=False)
+    owed = bench.message(generated.lowercase_token(), bench.later())
+    newest = bench.message(generated.lowercase_token(), bench.later())
+    bench.transcript([owed, newest], bench.session, folder=words.folder(words.word()))
     bench.files.write_text(items.swept_marker_path(bench.session, bench.root), json.dumps({}))
-    assert bench.unrecorded() == []
-
-
-def test_control_a_marker_whose_transcript_is_gone_owes_nothing() -> None:
-    bench = Bench()
-    marker = {
-        goal_clear.MARKER_TRANSCRIPT: os.path.join(bench.files.temp, generated.file_name(protocol.TRANSCRIPT_SUFFIX))
-    }
-    bench.files.write_text(items.swept_marker_path(bench.session, bench.root), json.dumps(marker))
     assert bench.unrecorded() == []
 
 
@@ -449,12 +384,13 @@ def test_must_skip_a_request_copy_with_no_timestamp() -> None:
     assert published_bench(lambda bench, url, at: [publish(None, {items.URL: url})]).stale() is not None
 
 
-def test_must_skip_a_chain_file_outside_every_allowed_folder() -> None:
-    bench, url = Bench(), generated.host()
+def test_must_skip_a_chain_token_naming_a_transcript_outside_the_sessions_project_folder() -> None:
+    bench, url, beside = Bench(), generated.host(), generated.lowercase_token()
     at = bench.later()
     bench.write_rows(claude_temp.AUDIT_VERDICTS, [verdict(generated.lowercase_token(), verdicts.ADDRESSED, at=at)])
-    outside = bench.transcript([publish(bench.later(), {items.URL: url})], bench.files.working)
-    bench.state(outside, text_lines.FILE_START, url)
+    outside = os.path.join(os.path.dirname(bench.project), beside)
+    token = bench.transcript([publish(bench.later(), {items.URL: url})], folder=outside)
+    bench.state(os.path.join(os.pardir, beside, token), text_lines.FILE_START, url)
     assert bench.stale() is not None
 
 
@@ -478,11 +414,9 @@ def test_must_read_the_publishes_at_or_after_a_time_in_order() -> None:
     bench = Bench()
     old = publish(bench.later(), {items.URL: generated.host()})
     since = bench.moment + timedelta.resolution
-    kept = [
-        publish(bench.later(), {items.URL: generated.host()}),
-        publish(bench.later(), {items.URL: generated.host()}),
-    ]
-    assert bench.published(bench.transcript([old, *kept]), since) == kept
+    kept = [generated.lowercase_token(), generated.lowercase_token()]
+    later = [publish(bench.later(), {items.URL: generated.host()}, call_id) for call_id in kept]
+    assert bench.published(bench.transcript([old, *later]), since) == kept
 
 
 def test_control_a_record_making_no_artifact_call_is_no_publish() -> None:
@@ -494,8 +428,7 @@ def test_control_a_record_making_no_artifact_call_is_no_publish() -> None:
 
 def test_control_a_missing_transcript_holds_no_publishes() -> None:
     bench = Bench()
-    missing = os.path.join(bench.files.temp, generated.file_name(protocol.TRANSCRIPT_SUFFIX))
-    assert bench.published(missing, bench.moment) == []
+    assert bench.published(generated.session_id(), bench.moment) == []
 
 
 def test_must_parse_a_transcripts_zulu_spelling() -> None:

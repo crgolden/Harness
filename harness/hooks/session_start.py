@@ -6,6 +6,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from harness.hooks import stop_tokens
 from harness.shared import (
     claude_code_protocol,
     env_names,
@@ -16,15 +17,12 @@ from harness.shared import (
     plain_words,
     text_lines,
 )
+from harness.transcripts import handle
 
 DEFAULT_BRANCH_GROUP = 1
 NO_REVISIONS = 0
 
 OPERATOR_ACTION = messages.Fixed("session_start.OPERATOR_ACTION", "OPERATOR ACTION:")
-START_AT = "at"
-START_SAVED = "saved"
-START_READ = "read"
-START_TEXT = "text"
 STALE_TAIL = messages.Message(
     "session_start.STALE_TAIL",
     "Hooks, skills and settings in this session may be older than origin's; a file this checkout lacks is a stale "
@@ -226,7 +224,6 @@ IN_CHECKOUT_WARNING = messages.Message(
 )
 NAME_JOIN = ", "
 SHOWN_UNCOMMITTED = 10
-SPACE = " "
 RENDERER_ON = "1"
 SERVER_INSTALLATION = "Server"
 SERVER_2019_BUILD = "17763"
@@ -275,7 +272,7 @@ def joined(reports: Iterable[Report]) -> Report:
 
 
 def action_line(body: messages.Text) -> messages.Text:
-    return messages.joined(SPACE, [messages.text(OPERATOR_ACTION), body])
+    return messages.joined(plain_words.SPACE, [messages.text(OPERATOR_ACTION), body])
 
 
 def machine_report(machine_type: str | None) -> Report:
@@ -742,7 +739,7 @@ def output(facts: StartFacts, catalog: Mapping[str, object]) -> dict[str, Any]:
     return result
 
 
-RULES_CARD_LABEL = "harness/hooks/stop-hook-rules.txt"
+RULES_CARD_LABEL = "harness/hooks/" + stop_tokens.STOP_HOOK_RULES_TXT
 ARTIFACT_SKILL_LABEL = "skills/artifact-usage/SKILL.md"
 SKILL_DESTINATION = (".claude", "skills")
 ERROR_JOIN = ": "
@@ -808,7 +805,7 @@ class Start:
     user_variable: Callable[[str], str | None]
     set_user_variable: Callable[[str, str | None], None]
     start_quick_edit: Callable[[list[str], str], None]
-    answered_digest: Callable[[str], str | None]
+    answered_digest: Callable[[handle.Session], str | None]
     message_problems: Callable[[str], list[str]]
     library_file: Callable[[str], bool]
     catalog: Callable[[], Mapping[str, object]]
@@ -953,8 +950,8 @@ def source_of(payload: Mapping[str, Any]) -> str:
 
 def answered_step(payload: Mapping[str, Any], start: Start, clock: Spans) -> Report:
     source = source_of(payload)
-    transcript = payload.get(claude_code_protocol.TRANSCRIPT_PATH)
-    if source != COMPACT or not isinstance(transcript, str) or not transcript:
+    transcript = handle.of(payload)
+    if source != COMPACT or not transcript:
         return Report()
     with clock.span(SPAN_ANSWERED_DIGEST):
         try:

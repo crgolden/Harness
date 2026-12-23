@@ -4,10 +4,10 @@ from collections.abc import Callable
 from typing import Any
 
 from harness.hooks import shell_command_rules, triage_check, triage_stop_check
-from harness.shared import env_names, exit_codes, text_lines
+from harness.shared import allowed_paths, env_names, exit_codes, text_lines
 from harness.testing import generated
 from tests import words
-from tests.fakes import FakeFiles, FakeProcesses, unresolvable
+from tests.fakes import FakeFiles, FakeProcesses, fake_adapters, unresolvable
 from tests.hooks import shell_bench
 
 
@@ -36,35 +36,13 @@ class LinkedFiles(FakeFiles):
         for _ in (*self.targets, path):
             folded = os.path.normcase(current)
             prefix = next(
-                (
-                    link
-                    for link in sorted(self.targets, key=len, reverse=True)
-                    if folded == link or folded.startswith(link + os.sep)
-                ),
+                (link for link in sorted(self.targets, key=len, reverse=True) if allowed_paths.within(folded, link)),
                 None,
             )
             if prefix is None:
                 return current
             current = self.targets[prefix] + current[len(prefix) :]
         return current
-
-
-class RecordFold:
-    def __init__(self, files: FakeFiles) -> None:
-        self.files = files
-        self.asked: list[tuple[str, str]] = []
-
-    def __call__(self, path: str, kind: str, needles: Any, initial: Callable[[], Any], step: Callable[..., Any]) -> Any:
-        self.asked.append((path, kind))
-        state = initial()
-        for line in self.files.read_text(path).splitlines():
-            try:
-                record = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(record, dict):
-                state = step(state, record)
-        return state
 
 
 def new_root() -> str:
@@ -105,7 +83,7 @@ def triage_of(
         resolve=resolve,
         environ=environ or {},
         record=record,
-        fold=RecordFold(files),
+        report_calls=triage_check.process_triage(fake_adapters(files)).report_calls,
         shell=shell_bench.Bench(files=files).shell(),
         judge_shell=shell_command_rules.evaluate,
         catalog=dict,
@@ -113,4 +91,5 @@ def triage_of(
 
 
 def stops_of(files: LinkedFiles, environ: dict[str, str]) -> triage_stop_check.Stops:
-    return triage_stop_check.Stops(files=files, environ=environ, fold=RecordFold(files), catalog=dict)
+    handled = triage_stop_check.process_stops(fake_adapters(files))
+    return triage_stop_check.Stops(files, environ, handled.outputs, handled.blocks, dict)

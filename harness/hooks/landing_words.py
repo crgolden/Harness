@@ -1,16 +1,17 @@
 import re
 
+from harness.shared import plain_words
+
 GROUP_OPEN = "(?:"
 OPTIONAL_CLOSE = ")?"
 ALTERNATION = "|"
 LAST_LETTER = -1
 
-WORD_SEPARATOR = " "
 COMMIT = "commit"
 PUSH = "push"
 CHECK = "check"
 IN = "in"
-CHECK_IN = CHECK + WORD_SEPARATOR + IN
+CHECK_IN = CHECK + plain_words.SPACE + IN
 MERGE = "merge"
 LAND = "land"
 LANDING_VERBS = (COMMIT, PUSH, CHECK_IN, MERGE, LAND)
@@ -41,12 +42,12 @@ def phrase(head: str, rest: list[str]) -> str:
 
 
 def base(verb: str) -> str:
-    head, *rest = verb.split(WORD_SEPARATOR)
+    head, *rest = verb.split(plain_words.SPACE)
     return phrase(re.escape(head), rest)
 
 
 def inflected(verb: str) -> str:
-    head, *rest = verb.split(WORD_SEPARATOR)
+    head, *rest = verb.split(plain_words.SPACE)
     if head.endswith(SILENT_E):
         head = re.escape(head.removesuffix(SILENT_E)) + "(?:" + "|".join(SILENT_E_ENDINGS) + ")"
     else:

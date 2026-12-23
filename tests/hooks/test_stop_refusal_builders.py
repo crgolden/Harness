@@ -3,10 +3,10 @@ import types
 import pytest
 
 from harness.hooks import stop_check as gate
-from harness.shared import claude_code_protocol
+from harness.shared import claude_code_protocol, plain_words
 from harness.testing import generated
 from tests import picks
-from tests.words import SPACE, word
+from tests.words import word
 
 
 def decision(**fields: object) -> types.SimpleNamespace:
@@ -14,7 +14,7 @@ def decision(**fields: object) -> types.SimpleNamespace:
 
 
 def padded(text: str) -> str:
-    return SPACE + text + SPACE
+    return plain_words.SPACE + text + plain_words.SPACE
 
 
 @pytest.mark.parametrize("member", [True, False])

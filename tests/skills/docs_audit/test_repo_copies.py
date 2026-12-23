@@ -1,15 +1,15 @@
 import os
 
-from harness.shared import exit_codes, text_lines
+from harness.shared import exit_codes, plain_words, text_lines
 from harness.skills.docs_audit import citers, repo_copies
 from harness.testing import generated
 from tests import picks
 from tests.fakes import FakeFiles
-from tests.words import SPACE, folder
+from tests.words import folder
 
 
 def phrase(words: int = repo_copies.MIN_WORDS) -> str:
-    return SPACE.join(generated.lowercase_token() for _ in range(words))
+    return plain_words.SPACE.join(generated.lowercase_token() for _ in range(words))
 
 
 class Repo:
@@ -28,11 +28,11 @@ class Repo:
 
 
 def test_must_find_a_phrase_whose_spacing_and_case_differ_in_a_top_level_doc() -> None:
-    repo, words = Repo(), phrase().split(SPACE)
-    lines = (generated.text(), (SPACE + generated.blank()).join(words).upper())
+    repo, words = Repo(), phrase().split(plain_words.SPACE)
+    lines = (generated.text(), (plain_words.SPACE + generated.blank()).join(words).upper())
     path = repo.doc(picks.first(citers.REPO_TOP_LEVEL), *lines)
-    _, results = repo_copies.sweep(repo.path, [SPACE.join(words)], repo.files)
-    assert results == {SPACE.join(words): [(path, len(lines), picks.last(lines))]}
+    _, results = repo_copies.sweep(repo.path, [plain_words.SPACE.join(words)], repo.files)
+    assert results == {plain_words.SPACE.join(words): [(path, len(lines), picks.last(lines))]}
 
 
 def test_control_a_phrase_that_appears_nowhere_has_no_hit() -> None:
@@ -58,7 +58,7 @@ def test_must_sweep_the_top_level_docs_in_their_fixed_order() -> None:
 
 def test_must_refuse_a_phrase_under_four_words() -> None:
     *kept, _ = phrase().split()
-    repo, short = Repo(), SPACE.join(kept)
+    repo, short = Repo(), plain_words.SPACE.join(kept)
     assert repo.run(short) == (repo_copies.REFUSED_EXIT, [repo_copies.TOO_SHORT.format(phrase=short)])
 
 
@@ -98,7 +98,7 @@ def test_must_print_none_under_a_phrase_with_no_hit() -> None:
 
 def test_must_cut_a_printed_hit_to_its_width() -> None:
     repo, found = Repo(), phrase()
-    line = found + SPACE + generated.lowercase_token() * repo_copies.HIT_WIDTH
+    line = found + plain_words.SPACE + generated.lowercase_token() * repo_copies.HIT_WIDTH
     path = repo.doc(picks.first(citers.REPO_TOP_LEVEL), line)
     _, lines = repo.run(found)
     printed = picks.last(lines)
@@ -109,4 +109,7 @@ def test_must_cut_a_printed_hit_to_its_width() -> None:
 
 def test_must_collapse_whitespace_and_lowercase_when_normalizing() -> None:
     first, second = generated.lowercase_token(), generated.lowercase_token()
-    assert repo_copies.normalize(SPACE + first.upper() + "\t\n " + second + SPACE) == first + SPACE + second
+    assert (
+        repo_copies.normalize(plain_words.SPACE + first.upper() + "\t\n " + second + plain_words.SPACE)
+        == first + plain_words.SPACE + second
+    )

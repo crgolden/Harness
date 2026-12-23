@@ -8,6 +8,7 @@ from harness.ports import ErrorRecorder
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import claude_temp, json_fields, messages, plain_words, safe_names, session_home
 from harness.shared.adapter_set import Adapters
+from harness.transcripts import handle
 
 LATCH_FOLDER = "gate-turn"
 HANDOVER_LINE = messages.Message(
@@ -48,12 +49,12 @@ class Turns:
     files: TurnFiles
     slot_root: str
     latch_root: str
-    released: Callable[[str, str, str], tuple[str, str] | None]
-    killed: Callable[[str, str, str], list[tuple[str, str]]]
-    expired: Callable[[str, str, str], tuple[str, str] | None]
-    ahead: Callable[[str, str], str | None]
+    released: Callable[[str, handle.Session, str], tuple[str, str] | None]
+    killed: Callable[[str, handle.Session, str], list[tuple[str, str]]]
+    expired: Callable[[str, handle.Session, str], tuple[str, str] | None]
+    ahead: Callable[[handle.Session, str], str | None]
     held: Callable[[str], bool]
-    launched: Callable[[str], bool]
+    launched: Callable[[handle.Session], bool]
     record: ErrorRecorder
 
 
@@ -83,37 +84,39 @@ def own_entry(session_id: str, turns: Turns) -> Record | None:
     )
 
 
-def handover_owed(session_id: object, transcript_path: object, turns: Turns) -> list[messages.Text]:
-    if not isinstance(session_id, str) or not session_id or not isinstance(transcript_path, str):
+def handover_owed(session_id: object, transcript: handle.Session, turns: Turns) -> list[messages.Text]:
+    if not isinstance(session_id, str) or not session_id or not transcript:
         return []
     try:
-        owed = owed_peers(session_id, transcript_path, turns)
+        owed = owed_peers(session_id, transcript, turns)
     except Exception as hook_error:
         turns.record(hook_error)
         return []
     return [messages.text(line, session=session, address=address) for line, (session, address) in owed]
 
 
-def owed_peers(session_id: str, transcript_path: str, turns: Turns) -> list[tuple[messages.Message, tuple[str, str]]]:
-    released = turns.released(session_id, transcript_path, turns.slot_root)
+def owed_peers(
+    session_id: str, transcript: handle.Session, turns: Turns
+) -> list[tuple[messages.Message, tuple[str, str]]]:
+    released = turns.released(session_id, transcript, turns.slot_root)
     if released is not None:
         return [(RELEASED_LINE, released)]
-    killed = turns.killed(session_id, transcript_path, turns.slot_root) if owns_slot_record(session_id, turns) else []
+    killed = turns.killed(session_id, transcript, turns.slot_root) if owns_slot_record(session_id, turns) else []
     if killed:
         return [(HANDOVER_LINE, peer) for peer in killed]
-    expired = turns.expired(session_id, transcript_path, turns.slot_root)
+    expired = turns.expired(session_id, transcript, turns.slot_root)
     return [(EXPIRED_LINE, expired)] if expired is not None else []
 
 
-def open_turn(session_id: str, transcript_path: str, turns: Turns) -> Record | None:
+def open_turn(session_id: str, transcript: handle.Session, turns: Turns) -> Record | None:
     entry = own_entry(session_id, turns)
     if entry is None:
         return None
     try:
         if (
             turns.held(turns.slot_root)
-            or turns.launched(transcript_path)
-            or turns.ahead(transcript_path, turns.slot_root) is not None
+            or turns.launched(transcript)
+            or turns.ahead(transcript, turns.slot_root) is not None
         ):
             return None
     except Exception as hook_error:
@@ -133,10 +136,10 @@ def latch_path(session_id: str, turns: Turns) -> str:
     return os.path.join(turns.latch_root, LATCH_FOLDER, safe_names.safe_name(session_id) + session_home.JSON_SUFFIX)
 
 
-def turn_notice(session_id: object, transcript_path: object, turns: Turns) -> messages.Text | None:
-    if not isinstance(session_id, str) or not session_id or not isinstance(transcript_path, str):
+def turn_notice(session_id: object, transcript: handle.Session, turns: Turns) -> messages.Text | None:
+    if not isinstance(session_id, str) or not session_id or not transcript:
         return None
-    entry = open_turn(session_id, transcript_path, turns)
+    entry = open_turn(session_id, transcript, turns)
     repo = json_fields.text(entry, claude_temp.GATE_QUEUE_REPO)
     if entry is None or repo is None:
         return None
@@ -151,9 +154,9 @@ def turn_notice(session_id: object, transcript_path: object, turns: Turns) -> me
     return messages.text(TURN_NOTICE, repo=repo)
 
 
-def after_tool(payload: Record, *, turns: Turns | Adapters) -> messages.Text | None:
+def after_tool(payload: Record, transcript: handle.Session, *, turns: Turns | Adapters) -> messages.Text | None:
     reads = process_turns(turns) if isinstance(turns, Adapters) else turns
-    return turn_notice(payload.get(protocol.SESSION_ID), payload.get(protocol.TRANSCRIPT_PATH), reads)
+    return turn_notice(payload.get(protocol.SESSION_ID), transcript, reads)
 
 
 def addressed(peer: Record) -> tuple[str, str]:
@@ -174,41 +177,37 @@ def process_turns(adapters: Adapters) -> Turns:
             return None
         return addressed(found[stop_check.NEXT_HEAD])
 
-    def released(session_id: str, transcript_path: str, directory: str) -> tuple[str, str] | None:
+    def released(session_id: str, transcript: handle.Session, directory: str) -> tuple[str, str] | None:
         from harness.hooks import stop_check
 
-        return next_head(stop_check.owed_handover(session_id, transcript_path, directory, handovers=handovers()))
+        return next_head(stop_check.owed_handover(session_id, transcript, directory, handovers=handovers()))
 
-    def killed(session_id: str, transcript_path: str, directory: str) -> list[tuple[str, str]]:
+    def killed(session_id: str, transcript: handle.Session, directory: str) -> list[tuple[str, str]]:
         from harness.hooks import stop_check
 
-        owed = stop_check.killed_gate_broadcast(session_id, transcript_path, directory, handovers=handovers())
+        owed = stop_check.killed_gate_broadcast(session_id, transcript, directory, handovers=handovers())
         return [addressed(peer) for peer in owed]
 
-    def expired(session_id: str, transcript_path: str, directory: str) -> tuple[str, str] | None:
+    def expired(session_id: str, transcript: handle.Session, directory: str) -> tuple[str, str] | None:
         from harness.hooks import stop_check
 
-        return next_head(
-            stop_check.expired_head_handover(session_id, transcript_path, directory, handovers=handovers())
-        )
+        return next_head(stop_check.expired_head_handover(session_id, transcript, directory, handovers=handovers()))
 
-    def ahead(transcript_path: str, directory: str) -> str | None:
+    def ahead(transcript: handle.Session, directory: str) -> str | None:
         from harness.hooks import stop_check
 
         reads = handovers()
-        return stop_check.queue_turn_holder(
-            transcript_path, reads.reachable_peers(transcript_path), directory, handovers=reads
-        )
+        return stop_check.queue_turn_holder(transcript, reads.reachable_peers(transcript), directory, handovers=reads)
 
     def held(directory: str) -> bool:
         return bool(handovers().slot_held(directory))
 
-    def launched(transcript_path: str) -> bool:
+    def launched(transcript: handle.Session) -> bool:
         from harness.hooks import stop_check
 
         reads = stop_check.process_waits(adapters)
         cadence = reads.cadence_module()
-        return cadence is not None and bool(reads.own_gate_running(cadence, transcript_path))
+        return cadence is not None and bool(reads.own_gate_running(cadence, transcript))
 
     return Turns(
         files=adapters.files,

@@ -1,8 +1,8 @@
 import pytest
 
+from harness.hooks import command_history
 from harness.hooks import gate_cadence_check as gate
-from harness.hooks import transcript_scan
-from harness.shared import messages, python_args, text_lines, workspace_names
+from harness.shared import messages, plain_words, python_args, text_lines, workspace_names
 from harness.testing import generated
 from tests import picks, words
 from tests.fakes import narrowed
@@ -20,7 +20,7 @@ from tests.hooks.cadence_bench import (
     single_quoted,
     source,
 )
-from tests.words import SPACE, folder, line, quoted, word
+from tests.words import folder, line, quoted, word
 
 SLASH = "/"
 BACKSLASH = "\\"
@@ -44,11 +44,11 @@ def spec(
 
 
 def full_run() -> str:
-    return line(transcript_scan.DOTNET, gate.TEST_WORD, gate.LONG_LEAD + word(), word())
+    return line(command_history.DOTNET, gate.TEST_WORD, gate.LONG_LEAD + word(), word())
 
 
 def filtered(kind: str, value: str) -> str:
-    return line(transcript_scan.DOTNET, gate.TEST_WORD, gate.LONG_LEAD, gate.FILTER_OPTION + kind, value)
+    return line(command_history.DOTNET, gate.TEST_WORD, gate.LONG_LEAD, gate.FILTER_OPTION + kind, value)
 
 
 def branch(condition: str, *body: str) -> str:
@@ -64,7 +64,7 @@ def only_probe(filter_kind: str = picks.first(gate.FILTER_KINDS)) -> str:
 def test_must_find_each_narrowing_option(member: str) -> None:
     option = member
     command = line(
-        transcript_scan.NPM, transcript_scan.RUN_WORD, gate.E2E_SCRIPT + COLON + word(), gate.LONG_LEAD, option, word()
+        command_history.NPM, command_history.RUN_WORD, gate.E2E_SCRIPT + COLON + word(), gate.LONG_LEAD, option, word()
     )
     assert gate.narrowed_run(command) == option
 
@@ -76,7 +76,7 @@ def test_must_find_each_filter_kind(filter_kind: str) -> None:
 
 
 def test_must_find_a_fully_qualified_name_filter() -> None:
-    command = line(transcript_scan.DOTNET, gate.TEST_WORD, word(), gate.FULLY_QUALIFIED_NAME + TILDE + word())
+    command = line(command_history.DOTNET, gate.TEST_WORD, word(), gate.FULLY_QUALIFIED_NAME + TILDE + word())
     assert gate.narrowed_run(command) == gate.FULLY_QUALIFIED_NAME
 
 
@@ -84,14 +84,14 @@ def test_must_find_a_fully_qualified_name_filter() -> None:
 @pytest.mark.parametrize("script_extension", gate.SCRIPT_EXTENSIONS)
 def test_must_find_a_vitest_run_narrowed_to_a_spec_file(spec_kind: str, script_extension: str) -> None:
     named = spec(spec_kind=spec_kind, script_extension=script_extension)
-    assert gate.narrowed_run(line(gate.NPX, gate.VITEST, transcript_scan.RUN_WORD, named)) == line(
-        gate.VITEST, transcript_scan.RUN_WORD, named
+    assert gate.narrowed_run(line(gate.NPX, gate.VITEST, command_history.RUN_WORD, named)) == line(
+        gate.VITEST, command_history.RUN_WORD, named
     )
 
 
 def test_must_find_a_vitest_run_narrowed_to_a_test_name() -> None:
-    command = line(gate.VITEST, transcript_scan.RUN_WORD, gate.TEST_NAME_OPTION, word())
-    assert gate.narrowed_run(command) == line(gate.VITEST, transcript_scan.RUN_WORD, gate.TEST_NAME_OPTION)
+    command = line(gate.VITEST, command_history.RUN_WORD, gate.TEST_NAME_OPTION, word())
+    assert gate.narrowed_run(command) == line(gate.VITEST, command_history.RUN_WORD, gate.TEST_NAME_OPTION)
 
 
 def test_must_find_a_playwright_run_narrowed_to_a_spec_file() -> None:
@@ -122,12 +122,12 @@ def test_must_find_a_test_executable_narrowed_by_method_or_class(test_exe_select
 def test_must_find_an_inspection_narrowed_by_include_or_project(inspect_narrowing: str) -> None:
     solution = quoted(folder(word(), word()))
     narrowing = gate.LONG_LEAD + inspect_narrowing
-    command = line(transcript_scan.JB, gate.INSPECTCODE, solution, narrowing + EQUALS + word())
+    command = line(command_history.JB, gate.INSPECTCODE, solution, narrowing + EQUALS + word())
     assert gate.narrowed_run(command) == line(gate.INSPECTCODE, solution, narrowing)
 
 
 def test_control_a_full_inspection_is_no_narrowing() -> None:
-    command = line(transcript_scan.JB, gate.INSPECTCODE, quoted(folder(word(), word())), gate.LONG_LEAD + word())
+    command = line(command_history.JB, gate.INSPECTCODE, quoted(folder(word(), word())), gate.LONG_LEAD + word())
     assert gate.narrowed_run(command) is None
 
 
@@ -146,7 +146,7 @@ def test_control_a_dotnet_probe_branch_is_no_narrowing(filter_kind: str) -> None
 
 def test_control_a_vitest_probe_branch_is_no_narrowing() -> None:
     probe = branch(
-        gate.ONLY_PARAMETER, line(gate.NPX, gate.VITEST, transcript_scan.RUN_WORD, gate.TEST_NAME_OPTION, word())
+        gate.ONLY_PARAMETER, line(gate.NPX, gate.VITEST, command_history.RUN_WORD, gate.TEST_NAME_OPTION, word())
     )
     assert gate.narrowed_run(probe + full_run()) is None
 
@@ -193,7 +193,7 @@ def test_must_find_a_filter_in_a_block_another_parameter_guards(filter_kind: str
 @pytest.mark.parametrize("filter_kind", gate.FILTER_KINDS)
 def test_must_find_a_filter_after_a_branch_whose_quotes_and_comments_hold_braces(filter_kind: str) -> None:
     kind = filter_kind
-    quoted_brace = words.QUOTE + word() + SINGLE_QUOTE + word() + SPACE + gate.BLOCK_OPEN + words.QUOTE
+    quoted_brace = words.QUOTE + word() + SINGLE_QUOTE + word() + plain_words.SPACE + gate.BLOCK_OPEN + words.QUOTE
     commented_brace = line(COMMENT, word() + SINGLE_QUOTE + gate.BLOCK_OPEN)
     probe = branch(gate.ONLY_PARAMETER, line(word(), quoted_brace, commented_brace))
     assert gate.narrowed_run(probe + filtered(kind, word())) == gate.FILTER_OPTION + kind
@@ -485,7 +485,7 @@ def test_must_find_a_whole_tier_dotnet_run_in_a_script() -> None:
     bench = Bench()
     path = bench.script(powershell_script(), full_run())
     assert gate.full_test_run(powershell_command(path), cadence=bench.cadence) == line(
-        transcript_scan.DOTNET, gate.TEST_WORD
+        command_history.DOTNET, gate.TEST_WORD
     )
 
 
@@ -505,16 +505,16 @@ def test_control_a_method_filtered_dotnet_run_is_no_whole_tier(filter_kind: str)
 def test_must_find_a_whole_tier_npm_test_script() -> None:
     bench = Bench()
     script = gate.TEST_WORD + COLON + word()
-    path = bench.script(powershell_script(), line(transcript_scan.NPM, transcript_scan.RUN_WORD, script))
+    path = bench.script(powershell_script(), line(command_history.NPM, command_history.RUN_WORD, script))
     assert gate.full_test_run(powershell_command(path), cadence=bench.cadence) == line(
-        transcript_scan.NPM, transcript_scan.RUN_WORD, script
+        command_history.NPM, command_history.RUN_WORD, script
     )
 
 
 def test_control_an_npm_test_script_naming_a_spec_is_no_whole_tier() -> None:
     bench = Bench()
     path = bench.script(
-        powershell_script(), line(transcript_scan.NPM, transcript_scan.RUN_WORD, gate.TEST_WORD, spec())
+        powershell_script(), line(command_history.NPM, command_history.RUN_WORD, gate.TEST_WORD, spec())
     )
     assert gate.full_test_run(powershell_command(path), cadence=bench.cadence) is None
 
@@ -523,22 +523,22 @@ def test_control_an_e2e_script_narrowed_by_grep_is_no_whole_tier() -> None:
     bench = Bench()
     path = bench.script(
         powershell_script(),
-        line(transcript_scan.NPM, transcript_scan.RUN_WORD, gate.E2E_SCRIPT, gate.GREP_OPTION, word()),
+        line(command_history.NPM, command_history.RUN_WORD, gate.E2E_SCRIPT, gate.GREP_OPTION, word()),
     )
     assert gate.full_test_run(powershell_command(path), cadence=bench.cadence) is None
 
 
 def test_must_find_a_whole_tier_vitest_run() -> None:
     bench = Bench()
-    path = bench.script(powershell_script(), line(gate.NPX, gate.VITEST, transcript_scan.RUN_WORD))
+    path = bench.script(powershell_script(), line(gate.NPX, gate.VITEST, command_history.RUN_WORD))
     assert gate.full_test_run(powershell_command(path), cadence=bench.cadence) == line(
-        gate.VITEST, transcript_scan.RUN_WORD
+        gate.VITEST, command_history.RUN_WORD
     )
 
 
 def test_control_a_vitest_run_naming_a_test_is_no_whole_tier() -> None:
     bench = Bench()
-    path = bench.script(powershell_script(), line(gate.VITEST, transcript_scan.RUN_WORD, gate.TEST_NAME_OPTION, word()))
+    path = bench.script(powershell_script(), line(gate.VITEST, command_history.RUN_WORD, gate.TEST_NAME_OPTION, word()))
     assert gate.full_test_run(powershell_command(path), cadence=bench.cadence) is None
 
 
@@ -612,7 +612,7 @@ def test_must_refuse_a_rerun_of_a_test_only_delta_that_still_runs_a_whole_tier()
     declared = gate.GATE_DELTA_NAME + ASSIGN + listed(quoted(spec()))
     path = bench.script(python_script(), declared, full_run())
     reason = gate.GATE_PROTOCOL_HEAD + gate.BLAST_RADIUS_REASON.format(
-        opt_out=gate.OPT_OUT.format(listing=gate.data_listing()), match=line(transcript_scan.DOTNET, gate.TEST_WORD)
+        opt_out=gate.OPT_OUT.format(listing=gate.data_listing()), match=line(command_history.DOTNET, gate.TEST_WORD)
     )
     assert refusal(bench, python_command(path), [], [generated.number()]) == (gate.DENY, reason)
 
@@ -639,7 +639,7 @@ def test_control_a_missing_script_runs_no_whole_tier() -> None:
 def test_control_a_line_break_ends_a_test_run_s_arguments(filter_kind: str) -> None:
     bench = Bench()
     filter_line = line(gate.LONG_LEAD, gate.FILTER_OPTION + filter_kind, word())
-    path = bench.script(powershell_script(), line(transcript_scan.DOTNET, gate.TEST_WORD), filter_line)
+    path = bench.script(powershell_script(), line(command_history.DOTNET, gate.TEST_WORD), filter_line)
     assert gate.full_test_run(powershell_command(path), cadence=bench.cadence) == line(
-        transcript_scan.DOTNET, gate.TEST_WORD
+        command_history.DOTNET, gate.TEST_WORD
     )

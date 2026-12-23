@@ -3,10 +3,12 @@ import os
 from typing import Any
 
 from harness.hooks import count_stop_questions as counter
-from harness.shared import claude_code_protocol, claude_temp, exit_codes, text_lines
+from harness.shared import claude_code_protocol, exit_codes, text_lines
 from harness.testing import generated
+from harness.transcripts import handle, session
 from tests import picks
-from tests.fakes import FakeFiles
+from tests.fakes import FakeFiles, narrowed
+from tests.transcripts import transcript_fixtures
 from tests.words import drive
 
 NOT_JSON = "{"
@@ -26,16 +28,15 @@ def user(content: str | list[dict[str, str]]) -> dict[str, Any]:
     }
 
 
-def transcript(files: FakeFiles, folder: str, *records: dict[str, Any]) -> str:
-    path = os.path.join(folder, generated.file_name(claude_code_protocol.TRANSCRIPT_SUFFIX))
-    files.write_text(
-        path,
+def transcript(files: FakeFiles, folder: str, *records: dict[str, Any]) -> handle.Session:
+    return transcript_fixtures.written(
+        files,
+        folder,
         text_lines.LINE_END.join(json.dumps(record) for record in records)
         + text_lines.LINE_END
         + NOT_JSON
         + text_lines.LINE_END,
     )
-    return path
 
 
 def test_must_keep_the_users_prose_from_a_string_or_text_blocks() -> None:
@@ -112,16 +113,8 @@ def test_must_list_transcripts_oldest_first_and_only_transcripts() -> None:
     files, folder = FakeFiles(), drive_folder()
     newer, older = transcript(files, folder), transcript(files, folder)
     files.write_text(os.path.join(folder, generated.file_name(generated.extension())), generated.text())
-    files.stamps[older] = generated.number()
-    files.stamps[newer] = files.stamps[older] + generated.number()
-    assert counter.transcript_paths(folder, files) == [older, newer]
-
-
-def test_must_name_the_workspaces_project_folder_with_every_other_character_a_hyphen() -> None:
-    home, name = drive_folder(), generated.lowercase_token()
-    workspace = drive_folder() + os.sep + name
-    expected = os.path.join(home, claude_temp.CLAUDE_FOLDER, claude_code_protocol.PROJECTS_FOLDER)
-    found = counter.project_transcripts(home, workspace)
-    assert os.path.dirname(found) == expected
-    assert found.endswith("-" + name)
-    assert os.sep not in os.path.basename(found)
+    first = generated.number()
+    transcript_fixtures.stamp(files, older, first)
+    transcript_fixtures.stamp(files, newer, first + generated.number())
+    listed = narrowed(session.transcripts_in(folder, files=files), list)
+    assert counter.transcripts_by_age(listed) == [older, newer]

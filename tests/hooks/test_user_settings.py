@@ -2,7 +2,7 @@ import json
 import os
 
 from harness.hooks import user_settings
-from harness.shared import claude_code_protocol, claude_temp, env_names
+from harness.shared import claude_code_protocol, claude_temp, env_names, workspace_names
 from harness.testing import generated
 from tests import picks
 from tests.fakes import FakeFiles
@@ -26,7 +26,7 @@ def allowing(*rules: object) -> dict[str, object]:
 
 
 def a_file() -> str:
-    return generated.file_name(picks.second(os.path.splitext(user_settings.SETTINGS_JSON)))
+    return generated.file_name(picks.second(os.path.splitext(workspace_names.SETTINGS_JSON)))
 
 
 def pattern(anchor: str, *segments: str) -> str:
@@ -48,11 +48,11 @@ def reaches(body: str, *parts: str) -> bool:
 def test_the_user_settings_follow_claude_config_dir() -> None:
     folder = os.path.join(HOME, word())
     found = user_settings.user_settings_path({claude_code_protocol.CONFIG_DIR_ENV: folder})
-    assert found == os.path.join(folder, user_settings.SETTINGS_JSON)
+    assert found == os.path.join(folder, workspace_names.SETTINGS_JSON)
 
 
 def test_control_with_no_claude_config_dir_the_settings_are_in_the_home_claude_folder() -> None:
-    home_settings = os.path.join(HOME, claude_temp.CLAUDE_FOLDER, user_settings.SETTINGS_JSON)
+    home_settings = os.path.join(HOME, claude_temp.CLAUDE_FOLDER, workspace_names.SETTINGS_JSON)
     assert user_settings.user_settings_path({env_names.USERPROFILE: HOME}) == home_settings
 
 

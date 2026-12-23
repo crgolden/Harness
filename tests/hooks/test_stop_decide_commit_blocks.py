@@ -8,7 +8,7 @@ from harness.hooks import stop_tokens
 from harness.shared import plain_words, text_lines
 from harness.testing import generated
 from tests import picks
-from tests.words import SPACE, line, word
+from tests.words import line, word
 
 
 def file() -> str:
@@ -21,7 +21,7 @@ def done() -> str:
 
 def listing(*paths: str, files_label: str = picks.first(blocks.FILES_LABELS)) -> str:
     label = files_label + blocks.LABEL_MARK
-    listed = line(label, (blocks.LIST_COMMA + SPACE).join(paths))
+    listed = line(label, (blocks.LIST_COMMA + plain_words.SPACE).join(paths))
     return text_lines.LINE_END.join((plain_words.FENCE, generated.text(), generated.blank(), listed, plain_words.FENCE))
 
 

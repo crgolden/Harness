@@ -1,9 +1,8 @@
-import re
 from collections.abc import Iterable
 from typing import Any
 
 from harness.hooks import parking_lot_fields
-from harness.shared import messages, text_lines
+from harness.shared import messages, plain_words, text_lines
 
 HEADING = messages.Message(
     "answered_questions.HEADING",
@@ -11,14 +10,12 @@ HEADING = messages.Message(
     "work after them; never ask any of these again:",
 )
 ROW = "- {}: {}"
-SPACE = " "
 ANSWER_CHARS = 200
 CUT_MARK = "..."
-RE_SPACES = re.compile(r"\s+")
 
 
 def one_line(answer: str) -> str:
-    flat = RE_SPACES.sub(SPACE, answer).strip()
+    flat = plain_words.spaced(answer)
     return flat if len(flat) <= ANSWER_CHARS else flat[: ANSWER_CHARS - len(CUT_MARK)] + CUT_MARK
 
 

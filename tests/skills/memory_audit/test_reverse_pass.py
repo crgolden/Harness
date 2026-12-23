@@ -2,13 +2,12 @@ import os
 from typing import NamedTuple
 from urllib.parse import quote
 
-from harness.shared import exit_codes, text_lines, workspace_names
+from harness.shared import exit_codes, plain_words, text_lines, workspace_names
 from harness.skills.memory_audit import reverse_pass
 from harness.testing import generated
 from tests import picks
 from tests.fakes import FakeFiles
 
-SPACE = " "
 COLON = ":"
 TICK = "`"
 
@@ -148,21 +147,27 @@ def test_must_name_the_indexes_lowercased_in_name_order() -> None:
 
 
 def test_must_decode_a_link_and_forward_a_ticked_path() -> None:
-    spaced = generated.lowercase_token() + SPACE + doc()
+    spaced = generated.lowercase_token() + plain_words.SPACE + doc()
     folder, name = generated.lowercase_token(), doc()
-    text = link(quote(spaced)) + SPACE + tick(folder + reverse_pass.BACKSLASH + name)
+    text = link(quote(spaced)) + plain_words.SPACE + tick(folder + reverse_pass.BACKSLASH + name)
     assert reverse_pass.md_refs(text) == {spaced, folder + reverse_pass.SLASH + name}
 
 
 def test_must_report_agent_conduct_without_failing() -> None:
-    index, line = doc(), generated.text() + SPACE + picks.first(reverse_pass.CONDUCT_WORDS)
+    index, line = doc(), generated.text() + plain_words.SPACE + picks.first(reverse_pass.CONDUCT_WORDS)
     _, code, lines = sweep({index: line + text_lines.LINE_END}, index)
     assert (code, signal(reverse_pass.AGENT_CONDUCT, index, line) in lines) == (exit_codes.SUCCEEDED, True)
 
 
 def test_must_report_an_operator_preference() -> None:
     index = doc()
-    line = reverse_pass.OPERATOR_SUBJECT + SPACE + picks.first(reverse_pass.OPERATOR_VERBS) + SPACE + generated.text()
+    line = (
+        reverse_pass.OPERATOR_SUBJECT
+        + plain_words.SPACE
+        + picks.first(reverse_pass.OPERATOR_VERBS)
+        + plain_words.SPACE
+        + generated.text()
+    )
     assert signal(reverse_pass.PREFERENCE, index, line) in printed(index, line)
 
 
@@ -181,7 +186,7 @@ def test_control_a_machine_suffix_shorter_than_the_minimum_is_no_signal() -> Non
 
 
 def test_must_report_a_read_first_trap() -> None:
-    index, line = doc(), picks.first(reverse_pass.READ_FIRST_WORDS) + SPACE + generated.text()
+    index, line = doc(), picks.first(reverse_pass.READ_FIRST_WORDS) + plain_words.SPACE + generated.text()
     assert signal(reverse_pass.READ_FIRST_TRAP, index, line) in printed(index, line)
 
 
@@ -190,7 +195,7 @@ def test_must_report_only_the_first_signal_a_line_matches() -> None:
     machine = picks.first(reverse_pass.MACHINE_PREFIXES) + reverse_pass.MACHINE_SEPARATOR
     line = (
         picks.first(reverse_pass.CONDUCT_WORDS)
-        + SPACE
+        + plain_words.SPACE
         + machine
         + generated.uppercase_token(reverse_pass.MACHINE_SUFFIX_MIN)
     )
@@ -199,5 +204,9 @@ def test_must_report_only_the_first_signal_a_line_matches() -> None:
 
 def test_must_cut_a_signal_line_to_its_width() -> None:
     index = doc()
-    line = picks.first(reverse_pass.CONDUCT_WORDS) + SPACE + generated.lowercase_token(reverse_pass.SIGNAL_WIDTH)
+    line = (
+        picks.first(reverse_pass.CONDUCT_WORDS)
+        + plain_words.SPACE
+        + generated.lowercase_token(reverse_pass.SIGNAL_WIDTH)
+    )
     assert signal(reverse_pass.AGENT_CONDUCT, index, line[: reverse_pass.SIGNAL_WIDTH]) in printed(index, line)

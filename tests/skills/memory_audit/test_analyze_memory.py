@@ -7,7 +7,6 @@ from harness.testing import generated
 from tests import picks
 from tests.fakes import FakeFiles
 
-SPACE = " "
 COLON = ":"
 DIGITS = len(string.digits)
 
@@ -68,19 +67,19 @@ def test_must_drop_a_fenced_block_from_the_tokens() -> None:
 def test_must_drop_a_web_address_from_the_tokens() -> None:
     kept = generated.lowercase_token()
     address = picks.last(analyze_memory.URL_SCHEMES) + analyze_memory.SCHEME_END + generated.host()
-    assert analyze_memory.tokens(address + SPACE + kept) == [kept]
+    assert analyze_memory.tokens(address + plain_words.SPACE + kept) == [kept]
 
 
 def test_must_drop_a_stopword_from_the_tokens() -> None:
     stop = next(word for word in sorted(analyze_memory.STOP) if len(word) >= analyze_memory.SHORTEST_TOKEN)
     kept = generated.lowercase_token()
-    assert analyze_memory.tokens(stop + SPACE + kept) == [kept]
+    assert analyze_memory.tokens(stop + plain_words.SPACE + kept) == [kept]
 
 
 def test_must_drop_a_word_shorter_than_the_shortest_token() -> None:
     kept = generated.lowercase_token()
     short = generated.lowercase_token(generated.positive_below(analyze_memory.SHORTEST_TOKEN))
-    assert analyze_memory.tokens(short + SPACE + kept) == [kept]
+    assert analyze_memory.tokens(short + plain_words.SPACE + kept) == [kept]
 
 
 def test_control_a_word_of_the_shortest_length_is_a_token() -> None:
@@ -95,7 +94,7 @@ def test_must_lowercase_a_token_and_strip_its_edges() -> None:
 
 def test_must_count_a_date_in_the_body() -> None:
     dates, quotes, markers = [date()], list[str](), list[str]()
-    load = analyze_memory.anecdote_load(generated.text() + SPACE + picks.first(dates))
+    load = analyze_memory.anecdote_load(generated.text() + plain_words.SPACE + picks.first(dates))
     assert load == (len(dates), len(quotes), len(markers))
 
 
@@ -119,7 +118,7 @@ def test_control_a_shorter_quote_counts_for_nothing() -> None:
 
 def test_must_count_a_narrative_marker_in_any_case() -> None:
     dates, quotes, markers = list[str](), list[str](), [picks.first(analyze_memory.NARRATIVE_WORDS).upper()]
-    load = analyze_memory.anecdote_load(generated.text() + SPACE + picks.first(markers))
+    load = analyze_memory.anecdote_load(generated.text() + plain_words.SPACE + picks.first(markers))
     assert load == (len(dates), len(quotes), len(markers))
 
 
@@ -145,7 +144,7 @@ def test_must_open_with_the_header_and_count_the_files_and_their_bytes() -> None
 
 def test_must_list_the_file_with_the_heavier_anecdote_load_first() -> None:
     plain, dated = doc_name(), doc_name()
-    place, files = corpus({plain: generated.text(), dated: generated.text() + SPACE + date()})
+    place, files = corpus({plain: generated.text(), dated: generated.text() + plain_words.SPACE + date()})
     lines = analyze_memory.report([place], files)
     expected = [dated, plain]
     _, *ranked = lines
@@ -153,7 +152,7 @@ def test_must_list_the_file_with_the_heavier_anecdote_load_first() -> None:
 
 
 def test_must_print_two_themes_one_file_shares() -> None:
-    text = theme_word(analyze_memory.EPISTEMICS) + SPACE + theme_word(git_args.GIT)
+    text = theme_word(analyze_memory.EPISTEMICS) + plain_words.SPACE + theme_word(git_args.GIT)
     notes = {doc_name(): text}
     place, files = corpus(notes)
     lines = analyze_memory.report([place], files)

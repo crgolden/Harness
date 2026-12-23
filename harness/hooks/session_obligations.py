@@ -2,29 +2,19 @@ import functools
 import json
 import os
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
 from harness.hooks import parked_questions, parking_lot_fields, session_start
-from harness.hooks.question_mentions import content_parts, page_artifact_call
 from harness.ports import ErrorRecorder
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import hook_errors, json_fields, path_parts, plain_words, text_lines
+from harness.shared import hook_errors, json_fields, plain_words, text_lines
 from harness.shared.adapter_set import Adapters, built
 from harness.shared.plain_words import normalised_words
-from harness.transcripts import queries
+from harness.transcripts import handle, session
 
-WORD_SPACE = " "
-WITHDRAWN_KIND = "withdrawn ids"
-PUSHES_KIND = "pushed question ids"
-PUSHED = "pushed"
-WITHDRAWN = "withdrawn"
-LANDED = "landed"
 SETTLED_STATUSES = (parking_lot_fields.ANSWERED, parking_lot_fields.WITHDRAWN)
-QUOTE = '"'
-PUSH_NEEDLES = ((QUOTE + protocol.PUSH_NOTIFICATION + QUOTE).encode(),)
-PUSHES = queries.tools(protocol.PUSH_NOTIFICATION)
 RE_START_DECISION = re.compile(r"^\s*" + re.escape(session_start.OPERATOR_ACTION))
 SHORT_ID_OPEN = r"(?<![a-z0-9])"
 SHORT_ID_CLOSE = r"(?![0-9])"
@@ -41,7 +31,7 @@ class Obligations:
     files: ObligationFiles
     parking_dirs: Callable[[str], list[str]]
     parked: parked_questions.Parked
-    newest_start: Callable[[str | None], Record | None]
+    newest_start: Callable[[handle.Session], session.SessionStart | None]
     payload_path: Callable[[str], str | None]
     record: ErrorRecorder
 
@@ -71,16 +61,16 @@ def recorded_parking_url(session_id: str | None, obligations: Obligations | Adap
 
 
 def session_start_context(
-    transcript_path: str | None, obligations: Obligations | Adapters
-) -> tuple[Record | None, str | None]:
+    transcript: handle.Session, obligations: Obligations | Adapters
+) -> tuple[session.SessionStart | None, str | None]:
     try:
         obligations = built(obligations, process_obligations)
-        start = obligations.newest_start(transcript_path)
+        start = obligations.newest_start(transcript)
         if start is None:
             return None, None
-        if not start[session_start.START_SAVED]:
-            return start, start[session_start.START_TEXT]
-        saved = obligations.payload_path(start[session_start.START_SAVED])
+        if not start.saved:
+            return start, start.text
+        saved = obligations.payload_path(start.saved)
         if saved is None:
             return None, None
         return start, read_text(saved, obligations)
@@ -91,12 +81,12 @@ def session_start_context(
 
 def question_words(data: Record) -> str:
     parts = (json_fields.text(data, parking_lot_fields.QUESTION), json_fields.text(data, parking_lot_fields.CONTEXT))
-    return WORD_SPACE.join(part for part in parts if part)
+    return plain_words.SPACE.join(part for part in parts if part)
 
 
 def unparked_start_decision(
     start_text: str | None,
-    transcript_path: str,
+    transcript: handle.Session,
     page_url: str | None = None,
     *,
     obligations: Obligations | Adapters,
@@ -107,7 +97,7 @@ def unparked_start_decision(
     obligations = built(obligations, process_obligations)
     parked = [
         normalised_words(question_words(data))
-        for data, _ in parked_questions.parked_writes(transcript_path, page_url, parked=obligations.parked)
+        for data, _ in parked_questions.parked_writes(transcript, page_url, parked=obligations.parked)
     ]
     for line in lines:
         wanted = normalised_words(line).strip()
@@ -117,35 +107,19 @@ def unparked_start_decision(
 
 
 def session_withdrawn_ids(
-    transcript_path: str | None, page_url: str | None = None, *, obligations: Obligations | Adapters
+    transcript: handle.Session, page_url: str | None = None, *, obligations: Obligations | Adapters
 ) -> set[str]:
     parked = built(obligations, process_obligations).parked
-    if not transcript_path:
+    if not transcript:
         return set()
-
-    def step(state: Record, record: Record) -> Record:
-        for part in content_parts(record):
-            if part.get(protocol.TYPE) == protocol.TOOL_RESULT and not part.get(protocol.IS_ERROR):
-                state[LANDED][str(part.get(protocol.TOOL_USE_ID))] = True
-            call = page_artifact_call(part, page_url)
-            if call is not None:
-                state[WITHDRAWN].setdefault(str(part.get(protocol.BLOCK_ID)), []).extend(sorted(withdrawal_ids(call)))
-        return state
-
-    state = parked.view(
-        transcript_path,
-        WITHDRAWN_KIND + parked_questions.KIND_SEPARATOR + str(page_url),
-        unwithdrawn,
-        step,
-    )
-    return {doc_id for use_id, ids in state[WITHDRAWN].items() if use_id in state[LANDED] for doc_id in ids}
+    return {
+        doc_id
+        for call in parked_questions.landed_page_writes(transcript, page_url, parked)
+        for doc_id in withdrawal_ids(call.input)
+    }
 
 
-def unwithdrawn() -> Record:
-    return {WITHDRAWN: {}, LANDED: {}}
-
-
-def withdrawal_ids(call: Record) -> set[str]:
+def withdrawal_ids(call: Mapping[str, Any]) -> set[str]:
     action = call.get(protocol.ACTION)
     writes = call.get(protocol.WRITES) if action == protocol.ARTIFACT_BATCH else [{**call, protocol.WRITE_OP: action}]
     found = set()
@@ -162,53 +136,29 @@ def withdrawal_ids(call: Record) -> set[str]:
     return found
 
 
-def pushed_messages(record: Record) -> Iterator[str]:
-    content = (record.get(protocol.MESSAGE) or {}).get(protocol.CONTENT)
-    for part in content if isinstance(content, list) else []:
-        if (
-            isinstance(part, dict)
-            and part.get(protocol.TYPE) == protocol.TOOL_USE
-            and part.get(protocol.TOOL_NAME_FIELD) == protocol.PUSH_NOTIFICATION
-            and (message := json_fields.text(part.get(protocol.TOOL_INPUT_FIELD), protocol.MESSAGE)) is not None
-        ):
-            yield message
-
-
-def no_pushes() -> Record:
-    return {PUSHED: []}
-
-
-def kept_pushes(state: Record, record: Record) -> Record:
-    found = list(pushed_messages(record))
-    return {PUSHED: [*state[PUSHED], *found]} if found else state
-
-
-def pushed_text(transcript_path: str | None, obligations: Obligations | Adapters) -> str | None:
+def pushed_text(transcript: handle.Session, obligations: Obligations | Adapters) -> str | None:
     obligations = built(obligations, process_obligations)
-    if not transcript_path:
+    if not transcript:
         return None
     try:
-        folded = obligations.parked.fold(
-            transcript_path, PUSHES_KIND, PUSHES, PUSH_NEEDLES, no_pushes, kept_pushes
-        )
-    except OSError, TypeError:
+        messages = obligations.parked.pushes(transcript)
+    except OSError:
         return None
-    messages = folded[PUSHED]
     return text_lines.LINE_END.join(messages).lower() if messages else None
 
 
 def unpushed_parked_ids(
-    transcript_path: str, page_url: str | None = None, *, obligations: Obligations | Adapters
+    transcript: handle.Session, page_url: str | None = None, *, obligations: Obligations | Adapters
 ) -> list[str]:
     obligations = built(obligations, process_obligations)
-    parked = parked_questions.parked_questions(transcript_path, page_url, parked=obligations.parked)
+    parked = parked_questions.parked_questions(transcript, page_url, parked=obligations.parked)
     if not parked:
         return []
-    withdrawn = session_withdrawn_ids(transcript_path, page_url, obligations=obligations)
-    pushed = pushed_text(transcript_path, obligations)
+    withdrawn = session_withdrawn_ids(transcript, page_url, obligations=obligations)
+    pushed = pushed_text(transcript, obligations)
     if not unpushed_ids(parked, {}, withdrawn, pushed):
         return []
-    _, statuses = parked_questions.page_reads_this_turn(transcript_path, page_url, parked=obligations.parked)
+    _, statuses = parked_questions.page_reads_this_turn(transcript, page_url, parked=obligations.parked)
     return unpushed_ids(parked, statuses, withdrawn, pushed)
 
 
@@ -233,10 +183,9 @@ def process_obligations(adapters: Adapters) -> Obligations:
     from harness.hooks import goal_check
     from harness.shared import allowed_paths, session_home
 
-    def start_of(transcript_path: str | None) -> Record | None:
+    def start_of(transcript: handle.Session) -> session.SessionStart | None:
         goals = goal_check.process_goals(adapters)
-        session_id = path_parts.stem(transcript_path) if transcript_path else None
-        start = goal_check.session_start(transcript_path, goals)
+        start = goal_check.session_start(transcript, goals)
         return start if start is not None and goal_check.started_under_the_rule(start, goals) else None
 
     return Obligations(

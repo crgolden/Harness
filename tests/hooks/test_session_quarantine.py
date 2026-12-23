@@ -1,37 +1,40 @@
-import functools
 import json
 import os
-from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from harness.hooks import session_quarantine as quarantine
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import plain_words, session_home
+from harness.shared import plain_words, text_lines
 from harness.testing import generated
+from harness.transcripts import handle, session
 from tests import picks
-from tests.fakes import CRLF, FakeFiles, RefusingFolders
+from tests.fakes import CRLF, FakeFiles, FakeStores, RefusingFolders, RefusingStores, fake_adapters
+from tests.transcripts import transcript_fixtures
 
 type Record = dict[str, Any]
 
 
 class Bench:
-    def __init__(self, files: FakeFiles | None = None) -> None:
+    def __init__(self, files: FakeFiles | None = None, stores: FakeStores | None = None) -> None:
         self.files = files or FakeFiles()
+        self.stores = stores
         self.transcript: list[Record] = []
         self.errors: list[BaseException] = []
-        self.asked: list[tuple[str | None, tuple[tuple[bytes, ...], ...]]] = []
+        self.asked: list[handle.Session] = []
         self.moment = datetime.fromtimestamp(generated.number(), UTC)
         self.root = os.path.join(self.files.temp, generated.lowercase_token())
-        self.transcript_path = os.path.join(self.files.temp, generated.file_name(session_home.JSON_SUFFIX))
+        self.opened = transcript_fixtures.placed(self.files.temp)
         self.session = generated.session_id()
 
-    def fold(self, path: str | None, _kind: str, needles: Any, initial: Callable[[], Record], step: Any) -> Record:
-        self.asked.append((path, tuple(needles)))
-        return functools.reduce(step, self.transcript, initial())
+    def halts(self, transcript: handle.Session) -> list[session.Halt]:
+        self.asked.append(transcript)
+        written = [json.dumps(record, separators=protocol.RECORD_SEPARATORS) for record in self.transcript]
+        transcript_fixtures.write_text(self.files, self.opened, "".join(text + text_lines.LINE_END for text in written))
+        return quarantine.process_quarantine(fake_adapters(self.files, stores=self.stores), self.root).halts(transcript)
 
     def place(self) -> quarantine.Quarantine:
-        return quarantine.Quarantine(self.root, self.files, self.fold, self.errors.append, lambda: self.moment)
+        return quarantine.Quarantine(self.root, self.files, self.halts, self.errors.append, lambda: self.moment)
 
     def release(self, at: object) -> None:
         released = at.isoformat() if isinstance(at, datetime) else at
@@ -39,7 +42,7 @@ class Bench:
         self.files.write_text(path, json.dumps({quarantine.RELEASED_AT: released}))
 
     def quarantined(self) -> str | None:
-        return quarantine.quarantined(self.session, self.transcript_path, self.place())
+        return quarantine.quarantined(self.session, self.opened, self.place())
 
 
 def later(moment: datetime) -> datetime:
@@ -50,7 +53,7 @@ def halt_record(at: datetime, message: str) -> Record:
     return {
         protocol.TYPE: protocol.ATTACHMENT,
         protocol.TIMESTAMP: at.isoformat(),
-        protocol.ATTACHMENT: {protocol.TYPE: quarantine.HALT_ATTACHMENT, protocol.MESSAGE: message},
+        protocol.ATTACHMENT: {protocol.TYPE: protocol.HALT_ATTACHMENT, protocol.MESSAGE: message},
     }
 
 
@@ -64,15 +67,21 @@ def test_must_halt_a_session_whose_transcript_holds_an_eject_and_no_record() -> 
     assert bench.quarantined() == why
 
 
-def test_must_ask_the_transcript_for_the_eject_needles() -> None:
+def test_must_ask_the_sessions_own_transcript_for_its_halts() -> None:
     bench = Bench()
     bench.quarantined()
-    assert bench.asked == [(bench.transcript_path, quarantine.EJECT_NEEDLES)]
+    assert bench.asked == [bench.opened]
+
+
+def test_control_a_transcript_store_that_cannot_be_read_holds_no_eject() -> None:
+    bench = Bench(stores=RefusingStores())
+    bench.transcript.append(eject_record(bench.moment, generated.lowercase_token()))
+    assert bench.quarantined() is None
 
 
 def test_control_a_record_that_only_quotes_the_reason_halts_nothing() -> None:
     bench = Bench()
-    quoted = quarantine.HALT_ATTACHMENT + generated.blank() + quarantine.STOP_REASON
+    quoted = protocol.HALT_ATTACHMENT + generated.blank() + quarantine.STOP_REASON
     bench.transcript.append(
         {protocol.TYPE: protocol.USER, protocol.TIMESTAMP: bench.moment.isoformat(), protocol.MESSAGE: quoted}
     )
@@ -162,7 +171,7 @@ def test_must_fold_line_breaks_in_the_evidence_into_one_space() -> None:
     bench, first, second = Bench(), generated.lowercase_token(), generated.lowercase_token()
     quarantine.quarantine(bench.session, generated.lowercase_token(), first + CRLF + second, bench.place())
     written = json.loads(bench.files.read_text(quarantine.record_path(bench.session, bench.root)))
-    assert written[quarantine.EVIDENCE] == first + quarantine.EVIDENCE_SPACE + second
+    assert written[quarantine.EVIDENCE] == first + plain_words.SPACE + second
 
 
 def test_must_cut_the_evidence_at_its_limit() -> None:
@@ -233,7 +242,7 @@ def test_control_text_that_is_no_time_is_no_time() -> None:
 def test_must_halt_with_continue_false_and_the_reason_naming_the_release() -> None:
     bench, why = Bench(), generated.lowercase_token()
     quarantine.quarantine(bench.session, why, None, bench.place())
-    assert quarantine.halt_envelope(bench.session, bench.transcript_path, bench.place()) == {
+    assert quarantine.halt_envelope(bench.session, bench.opened, bench.place()) == {
         quarantine.CONTINUE: False,
         protocol.STOP_REASON: quarantine.STOP_REASON.format(
             why=why, release=quarantine.release_path(bench.session, bench.root)
@@ -243,4 +252,4 @@ def test_must_halt_with_continue_false_and_the_reason_naming_the_release() -> No
 
 def test_control_a_session_not_quarantined_gets_no_halt() -> None:
     bench = Bench()
-    assert quarantine.halt_envelope(bench.session, bench.transcript_path, bench.place()) is None
+    assert quarantine.halt_envelope(bench.session, bench.opened, bench.place()) is None

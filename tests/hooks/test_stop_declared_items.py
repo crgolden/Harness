@@ -2,8 +2,9 @@ from typing import Any
 
 from harness.hooks import declaration_fields, parked_questions, parking_lot_fields
 from harness.hooks import stop_check as gate
-from harness.shared import claude_code_protocol
+from harness.shared import claude_code_protocol, plain_words
 from harness.testing import generated
+from harness.transcripts import handle
 from tests.fakes import bound, fake_adapters, original
 from tests.hooks.items_bench import (
     Bench,
@@ -17,7 +18,7 @@ from tests.hooks.items_bench import (
     waiting_on_a_peer,
 )
 from tests.hooks.stop_bench import Raising, Recorder
-from tests.words import SPACE, folder, word
+from tests.words import folder, word
 
 
 def test_must_build_the_live_bundle_from_the_parked_question_readers() -> None:
@@ -93,7 +94,7 @@ def test_control_an_open_item_waiting_on_nothing_holds_no_repo() -> None:
 
 def test_must_map_an_open_item_s_stripped_text_to_the_question_it_waits_on() -> None:
     doc, text = question(), word()
-    entry = {**pending(doc), declaration_fields.ITEM: SPACE + text + SPACE}
+    entry = {**pending(doc), declaration_fields.ITEM: plain_words.SPACE + text + plain_words.SPACE}
     assert gate.question_waits_of({word(): [entry]}, always(True)) == {text: doc}
 
 
@@ -166,7 +167,7 @@ def test_must_read_the_declaration_the_cadence_hook_names_for_this_transcript() 
 
 def test_control_no_transcript_reads_no_declaration() -> None:
     bench = Bench()
-    assert (gate.open_unwaited_items(None, items=bench.items), bench.reads) == ([], [])
+    assert (gate.open_unwaited_items(handle.EMPTY, items=bench.items), bench.reads) == ([], [])
 
 
 def test_control_no_cadence_hook_lists_no_item() -> None:
@@ -341,12 +342,12 @@ def test_must_record_page_answers_that_cannot_be_read_and_keep_the_rest() -> Non
 
 def test_must_hand_back_a_settled_reader_the_caller_holds() -> None:
     reader = Recorder(set())
-    assert gate.settled_lookup(word(), reader, items=Bench().items) is reader
+    assert gate.settled_lookup(handle.named(word()), reader, items=Bench().items) is reader
 
 
 def test_must_read_a_settled_set_the_caller_holds() -> None:
     held = {question()}
-    assert gate.settled_lookup(word(), held, items=Bench().items)() == held
+    assert gate.settled_lookup(handle.named(word()), held, items=Bench().items)() == held
 
 
 def test_must_read_the_settled_ids_once_however_often_asked() -> None:

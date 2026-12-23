@@ -22,7 +22,6 @@ UNRESOLVED = "UNRESOLVED"
 OPEN = "OPEN"
 VERDICTS_FILE = "verdicts.tsv"
 TAB = "\t"
-SPACE = " "
 COMMENT = "#"
 BULK_COLUMNS = 3
 VERDICT_COLUMNS = 4
@@ -80,7 +79,7 @@ def route(arguments: Sequence[str]) -> Request | None:
     name, folder, *rest = arguments
     if name == ADD and len(rest) >= ADD_VALUES:
         row_id, verdict, *evidence = rest
-        return Request(ADD, folder, row_id, verdict, SPACE.join(evidence))
+        return Request(ADD, folder, row_id, verdict, plain_words.SPACE.join(evidence))
     if name == BULK and len(arguments) == BULK_COLUMNS:
         (source,) = rest
         return Request(BULK, folder, source=source)
@@ -150,7 +149,7 @@ class Ledger:
             raise Refused(located(where, UNKNOWN_ID.format(row_id=row_id, noun=self.noun, rows_file=self.rows_file)))
         if not self.names_its_proof(verdict, evidence):
             raise Refused(located(where, NO_PROOF.format(verdict=verdict, evidence=evidence)))
-        return row_id, verdict, evidence.replace(TAB, SPACE)
+        return row_id, verdict, evidence.replace(TAB, plain_words.SPACE)
 
     def append(self, folder: str, rows: Iterable[Row]) -> None:
         stamp = time.strftime(STAMP, self.now())
@@ -196,7 +195,7 @@ class Ledger:
         lines = [summary or NO_ROWS.format(noun=self.noun), *(self.notes(self, folder) if self.notes else [])]
         open_ids = [row_id for row_id in ids if row_id not in verdicts]
         if open_ids:
-            lines.append(OPEN_IDS.format(ids=SPACE.join(open_ids)))
+            lines.append(OPEN_IDS.format(ids=plain_words.SPACE.join(open_ids)))
         return open_ids, lines
 
     def check(self, folder: str) -> list[str]:

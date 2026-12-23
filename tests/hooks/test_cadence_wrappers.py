@@ -2,8 +2,8 @@ import os
 
 import pytest
 
+from harness.hooks import command_history
 from harness.hooks import gate_cadence_check as gate
-from harness.hooks import transcript_scan
 from harness.shared import gates_checkout, git_args, python_args, workspace_names
 from tests import picks
 from tests.hooks.cadence_bench import (
@@ -232,7 +232,7 @@ def test_must_judge_a_script_running_a_gate_step_a_gate(catalog_script: str) -> 
     assert picks.last(gate.script_judgment(powershell_script(), code, data=False))
 
 
-@pytest.mark.parametrize("member", [transcript_scan.DOTNET, line(transcript_scan.NPM, transcript_scan.RUN_WORD)])
+@pytest.mark.parametrize("member", [command_history.DOTNET, line(command_history.NPM, command_history.RUN_WORD)])
 def test_must_judge_a_script_running_steps_through_a_variable_a_gate(member: str) -> None:
     code = line(member, variable())
     assert picks.last(gate.script_judgment(powershell_script(), code, data=False))

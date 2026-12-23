@@ -7,8 +7,9 @@ from harness.hooks.commit_blocks import has_commit_block
 from harness.hooks.question_mentions import RE_FENCE, RE_QUOTED_SPAN
 from harness.hooks.stop_tokens import closing_question, token_line
 from harness.ports import ErrorRecorder
-from harness.shared import claude_code_protocol, git_args, json_fields, path_parts, plain_words, safe_names
+from harness.shared import claude_code_protocol, git_args, json_fields, plain_words, safe_names
 from harness.shared.plain_words import alternation
+from harness.transcripts import handle, session
 
 TEXT_START = 0
 REST_GROUP = "rest"
@@ -17,7 +18,6 @@ ID_AFTER = r"(?![\w])"
 
 NEEDED = stop_tokens.NEEDED + stop_tokens.TOKEN_COLON
 QUEUED = stop_tokens.QUEUED + stop_tokens.TOKEN_COLON
-SPACE = " "
 
 RE_NEEDED_LINE = token_line(stop_tokens.NEEDED)
 RE_REFUSING_LINE = token_line(stop_tokens.REFUSING)
@@ -115,12 +115,12 @@ POINTER_FILE = "COMMIT-MESSAGES"
 POINTER_OTHERS = ("in the scratchpad", "see " + POINTER_FILE, POINTER_FILE + ".md", "from my previous")
 POINTER_PHRASES = (
     tuple(
-        SPACE.join(("in", owner, time, place))
+        plain_words.SPACE.join(("in", owner, time, place))
         for owner in POINTER_OWNERS
         for time in POINTER_TIMES
         for place in POINTER_PLACES
     )
-    + tuple(SPACE.join((verb, where)) for verb in POINTER_VERBS for where in POINTER_WHERE)
+    + tuple(plain_words.SPACE.join((verb, where)) for verb in POINTER_VERBS for where in POINTER_WHERE)
     + POINTER_OTHERS
 )
 RE_COMMIT_POINTER = re.compile(
@@ -194,7 +194,7 @@ def withholds_a_commit_block(text: str | None) -> bool:
         return True
     if not RE_ANY_FENCE.search(text):
         return True
-    prose = RE_QUOTED_SPAN.sub(SPACE, RE_FENCE.sub("", text))
+    prose = RE_QUOTED_SPAN.sub(plain_words.SPACE, RE_FENCE.sub("", text))
     return bool(RE_COMMIT_POINTER.search(prose))
 
 
@@ -235,7 +235,7 @@ def names_session_id(text: str, session_id: str | None) -> bool:
 
 def peer_landing_asked(
     text: str | None,
-    transcript_path: str | None,
+    transcript: handle.Session,
     sessions: Sessions,
     record: ErrorRecorder,
     name_pattern: Callable[[], re.Pattern[str]],
@@ -243,8 +243,7 @@ def peer_landing_asked(
     asks = landing_asks(text)
     if not asks:
         return None
-    own_id = path_parts.stem(transcript_path) if transcript_path else None
-    others, own_names = split_registry(sessions, own_id, record)
+    others, own_names = split_registry(sessions, session.known_session_id(transcript), record)
     pattern = name_pattern()
     return next((peer for peer in (peer_named(ask, others, own_names, pattern) for ask in asks) if peer), None)
 
@@ -268,9 +267,9 @@ def split_registry(sessions: Sessions, own_id: str | None, record: ErrorRecorder
 
 
 def peer_named(ask: str, others: Iterable[str], own_names: set[str], name_pattern: re.Pattern[str]) -> str | None:
-    session = next((session_id for session_id in others if names_session_id(ask, session_id)), None)
-    if session:
-        return session
+    named = next((session_id for session_id in others if names_session_id(ask, session_id)), None)
+    if named:
+        return named
     return next((found.group() for found in name_pattern.finditer(ask) if found.group().lower() not in own_names), None)
 
 

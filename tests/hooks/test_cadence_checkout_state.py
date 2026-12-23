@@ -1,15 +1,15 @@
 from typing import NamedTuple
 
 from harness.hooks import gate_cadence_check as gate
-from harness.shared import exit_codes, git_args
+from harness.shared import exit_codes, git_args, plain_words
 from harness.testing import generated
 from tests import words
 from tests.hooks.cadence_bench import Bench, printed
-from tests.words import SPACE, folder, line, word
+from tests.words import folder, line, word
 
 
 def status_line(path: str) -> str:
-    return generated.uppercase_token(git_args.STATUS_PATH_START - len(SPACE)) + SPACE + path
+    return generated.uppercase_token(git_args.STATUS_PATH_START - len(plain_words.SPACE)) + plain_words.SPACE + path
 
 
 def lists(bench: Bench, *paths: str) -> None:

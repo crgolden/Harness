@@ -7,7 +7,7 @@ from harness.hooks import commit_blocks as blocks
 from harness.shared import git_args, plain_words, text_lines
 from harness.testing import generated
 from tests import picks
-from tests.words import SPACE, line, word
+from tests.words import line, word
 
 
 def file() -> str:
@@ -34,7 +34,7 @@ def message(subject: str, *lines: str) -> str:
 
 def labeled(*paths: str, files_label: str = picks.first(blocks.FILES_LABELS)) -> str:
     label = files_label + blocks.LABEL_MARK
-    return line(label, (blocks.LIST_COMMA + SPACE).join(paths))
+    return line(label, (blocks.LIST_COMMA + plain_words.SPACE).join(paths))
 
 
 def listing(*paths: str) -> str:
@@ -55,7 +55,7 @@ def missing_of(text: str, session: Any, dirty: Any, **options: Any) -> list[str]
 
 
 def porcelain_line(path: str) -> str:
-    return generated.uppercase_token(git_args.STATUS_PATH_START - len(SPACE)) + SPACE + path
+    return generated.uppercase_token(git_args.STATUS_PATH_START - len(plain_words.SPACE)) + plain_words.SPACE + path
 
 
 def test_must_owe_a_dirty_written_file_no_block_names() -> None:

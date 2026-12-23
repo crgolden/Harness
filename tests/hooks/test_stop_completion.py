@@ -1,17 +1,18 @@
 from typing import Any
 
 from harness.hooks import stop_check as gate
-from harness.shared import claude_code_protocol
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks
 from tests.fakes import bound, fake_adapters
 from tests.hooks.stop_bench import FakeCadence, Raising, Recorder
+from tests.transcripts import transcript_fixtures
 from tests.words import folder, line, word
 
 
 class Bench:
     def __init__(self) -> None:
-        self.transcript = folder(word(), generated.session_id() + claude_code_protocol.TRANSCRIPT_SUFFIX)
+        self.transcript = transcript_fixtures.placed(folder(word()), generated.session_id())
         self.cadence: Any = FakeCadence()
         self.declared: Any = Recorder(None)
         self.cache: dict[Any, Any] = {}
@@ -52,7 +53,7 @@ def test_must_build_the_live_bundle_from_the_module_readers() -> None:
 
 def test_control_no_transcript_owes_nothing_and_reads_nothing() -> None:
     bench = Bench()
-    found = gate.completion_work_product_problem(None, completion=bench.completion)
+    found = gate.completion_work_product_problem(handle.EMPTY, completion=bench.completion)
     assert (found, bench.declared.asked) == (None, False)
 
 

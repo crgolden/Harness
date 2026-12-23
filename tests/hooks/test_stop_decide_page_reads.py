@@ -1,15 +1,15 @@
 from harness.hooks import parked_questions, stop_tokens
 from harness.hooks import stop_check as gate
-from harness.shared import claude_code_protocol, plain_words, text_lines
+from harness.shared import claude_code_protocol, hook_marks, plain_words, text_lines
 from tests.hooks.stop_bench import written
-from tests.words import SPACE, phrase, word
+from tests.words import phrase, word
 
 CONTROL = "\x1b"
 BELL = "\x07"
 
 
 def refusal() -> str:
-    return stop_tokens.STOP_HOOK_MARK + SPACE + phrase()
+    return hook_marks.STOP_HOOK_MARK + plain_words.SPACE + phrase()
 
 
 def test_must_halt_the_session_on_an_eject_and_never_say_block() -> None:
@@ -34,12 +34,12 @@ def test_must_show_an_earned_stop_as_a_system_message_marked_earned() -> None:
 def test_must_never_let_a_control_character_reach_a_quoted_item() -> None:
     first, second = word(), word()
     quoted = gate.quotable_line(first + CONTROL + second + BELL)
-    assert (CONTROL in quoted, BELL in quoted, quoted) == (False, False, first + SPACE + second)
+    assert (CONTROL in quoted, BELL in quoted, quoted) == (False, False, first + plain_words.SPACE + second)
 
 
 def test_must_flatten_an_item_of_several_lines_into_one() -> None:
     first, second = word(), word()
-    assert gate.quotable_line(first + text_lines.LINE_END + second) == first + SPACE + second
+    assert gate.quotable_line(first + text_lines.LINE_END + second) == first + plain_words.SPACE + second
 
 
 def test_must_turn_a_double_quote_in_an_item_into_an_apostrophe() -> None:

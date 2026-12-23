@@ -4,6 +4,7 @@ from typing import Any
 
 from harness.hooks import declaration_fields
 from harness.hooks import parking_lot_commits as commits
+from harness.shared import plain_words
 from harness.testing import generated
 from tests.hooks.commits_bench import Bench, later, moment, naming, repo_file
 
@@ -57,7 +58,7 @@ def test_must_name_a_repo_whose_uncommitted_files_cannot_be_read() -> None:
     bench.record(bench.main)
     stderr = generated.lowercase_token()
     bench.failing[bench.main] = stderr
-    command = commits.ARGUMENT_JOIN.join(commits.STATUS_ARGUMENTS)
+    command = plain_words.SPACE.join(commits.STATUS_ARGUMENTS)
     error = commits.GIT_FAILED.format(command=command, path=bench.main, stderr=stderr)
     assert problems(bench, worked={}) == [commits.UNREADABLE_PROBLEM.format(key=bench.repo, error=error)]
 
@@ -140,7 +141,7 @@ def test_must_name_a_held_message_whose_checkout_cannot_be_read_by_its_key() -> 
     bench.card()
     stderr = generated.lowercase_token()
     bench.failing[bench.main] = stderr
-    command = commits.ARGUMENT_JOIN.join(commits.STATUS_ARGUMENTS)
+    command = plain_words.SPACE.join(commits.STATUS_ARGUMENTS)
     error = commits.GIT_FAILED.format(command=command, path=bench.main, stderr=stderr)
     assert problems(bench, worked={}) == [commits.UNREADABLE_PROBLEM.format(key=bench.repo, error=error)]
 

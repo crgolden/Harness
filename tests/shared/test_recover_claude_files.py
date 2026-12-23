@@ -8,8 +8,10 @@ import pytest
 from harness.shared import claude_code_protocol, cli_paths, exit_codes, text_lines, workspace_names
 from harness.shared import recover_claude_files as recovery
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks
 from tests.fakes import FakeFiles
+from tests.transcripts import transcript_fixtures
 from tests.words import drive
 
 TAB = "\t"
@@ -33,7 +35,7 @@ def numbered(lines: list[str]) -> str:
 
 def tool_use(path: str, use_id: str | None = None, **params: str) -> dict[str, Any]:
     return {
-        recovery.TYPE: claude_code_protocol.TOOL_USE,
+        claude_code_protocol.TYPE: claude_code_protocol.TOOL_USE,
         claude_code_protocol.BLOCK_ID: use_id or generated.session_id(),
         claude_code_protocol.TOOL_INPUT_FIELD: {claude_code_protocol.FILE_PATH: path, **params},
     }
@@ -41,7 +43,7 @@ def tool_use(path: str, use_id: str | None = None, **params: str) -> dict[str, A
 
 def tool_result(use_id: str, content: str) -> dict[str, str]:
     return {
-        recovery.TYPE: claude_code_protocol.TOOL_RESULT,
+        claude_code_protocol.TYPE: claude_code_protocol.TOOL_RESULT,
         claude_code_protocol.TOOL_USE_ID: use_id,
         claude_code_protocol.CONTENT: content,
     }
@@ -51,17 +53,11 @@ def wrote(path: str, content: str) -> dict[str, Any]:
     return tool_use(path, **{claude_code_protocol.CONTENT: content})
 
 
-def harvested(*nodes: dict[str, Any]) -> dict[str, str]:
-    found: dict[str, str] = {}
-    recovery.harvest(list(nodes), {}, found)
+def harvested(*nodes: Any) -> dict[str, str]:
+    home = Home()
+    home.transcript(*nodes)
+    found, _ = recovery.build_index(home.projects, home.files)
     return found
-
-
-def nested(node: dict[str, Any], depth: int) -> Any:
-    wrapped: Any = node
-    for _ in range(depth):
-        wrapped = [wrapped]
-    return wrapped
 
 
 class Home:
@@ -69,18 +65,17 @@ class Home:
         self.files = FakeFiles()
         self.profile = drive_folder()
         self.workspace = drive_folder()
-        self.places = recovery.Places(self.profile, self.workspace, [self.profile])
-        self.projects = os.path.join(self.places.home, recovery.PROJECTS)
+        config = os.path.join(self.profile, generated.lowercase_token())
+        self.projects = os.path.join(config, claude_code_protocol.PROJECTS_FOLDER)
+        self.places = recovery.Places(config, self.projects, self.workspace, [self.profile])
         self.now = datetime.fromtimestamp(generated.number(), tz=UTC)
 
-    def transcript(self, *records: dict[str, Any], extra: str | None = None) -> str:
+    def transcript(self, *records: Any, extra: str | None = None) -> handle.Session:
         folder = os.path.join(self.projects, generated.lowercase_token())
-        path = os.path.join(folder, generated.file_name(claude_code_protocol.TRANSCRIPT_SUFFIX))
         lines = [
             json.dumps({claude_code_protocol.MESSAGE: {claude_code_protocol.CONTENT: [record]}}) for record in records
         ]
-        self.files.write_text(path, "\n".join([*lines, extra or generated.text()]))
-        return path
+        return transcript_fixtures.written(self.files, folder, "\n".join([*lines, extra or generated.text()]))
 
     def run(self, *arguments: str) -> tuple[int, list[str]]:
         return recovery.run(list(arguments), self.places, self.files, self.now)
@@ -97,16 +92,6 @@ def test_must_strip_a_read_results_line_number_prefixes() -> None:
 def test_control_text_whose_lines_are_mostly_unnumbered_is_kept_whole() -> None:
     body = "\n".join([numbered([generated.text()]), *(generated.text() for _ in range(recovery.MIN_NUMBERED))])
     assert recovery.strip_line_numbers(body) == body
-
-
-def test_must_join_the_text_blocks_of_a_result_list() -> None:
-    first, second = generated.text(), generated.text()
-    content = [{recovery.TEXT: first}, {recovery.TEXT: second}]
-    assert recovery.result_text({claude_code_protocol.CONTENT: content}) == first + "\n" + second
-
-
-def test_must_read_a_result_with_no_content_as_none() -> None:
-    assert recovery.result_text({claude_code_protocol.CONTENT: None}) is None
 
 
 def test_must_keep_a_writes_content_under_its_path() -> None:
@@ -143,7 +128,7 @@ def test_must_let_the_longest_capture_of_a_path_win() -> None:
 
 def test_must_ignore_a_tool_call_that_names_no_file() -> None:
     call = {
-        recovery.TYPE: claude_code_protocol.TOOL_USE,
+        claude_code_protocol.TYPE: claude_code_protocol.TOOL_USE,
         claude_code_protocol.TOOL_INPUT_FIELD: {claude_code_protocol.CONTENT: generated.text()},
     }
     assert harvested(call) == {}
@@ -151,19 +136,6 @@ def test_must_ignore_a_tool_call_that_names_no_file() -> None:
 
 def test_must_ignore_a_result_whose_call_named_no_file() -> None:
     assert harvested(tool_result(generated.session_id(), generated.text())) == {}
-
-
-def test_must_stop_walking_a_record_nested_past_the_depth_limit() -> None:
-    found: dict[str, str] = {}
-    recovery.harvest(nested(wrote(source_path(), generated.text()), recovery.MAX_DEPTH + generated.count()), {}, found)
-    assert found == {}
-
-
-def test_control_a_record_nested_within_the_depth_limit_is_walked() -> None:
-    path, content = source_path(), generated.text()
-    found: dict[str, str] = {}
-    recovery.harvest(nested(wrote(path, content), generated.positive_below(recovery.MAX_DEPTH)), {}, found)
-    assert found == {path: content}
 
 
 def test_must_drop_the_drive_colon_and_parent_segments_when_flattening() -> None:
@@ -188,7 +160,7 @@ def test_must_read_every_transcript_and_skip_lines_that_are_not_records() -> Non
 
 def test_must_skip_a_line_that_opens_like_a_record_but_does_not_parse() -> None:
     home = Home()
-    transcripts = [home.transcript(extra=recovery.RECORD_OPENING + generated.text())]
+    transcripts = [home.transcript(extra=claude_code_protocol.RECORD_OPEN + generated.text())]
     assert recovery.build_index(home.projects, home.files) == ({}, len(transcripts))
 
 
@@ -202,7 +174,7 @@ def test_must_count_only_transcript_files() -> None:
 
 
 def test_must_read_no_transcript_under_a_root_that_is_no_folder() -> None:
-    home, transcripts = Home(), list[str]()
+    home, transcripts = Home(), list[handle.Session]()
     assert recovery.build_index(home.projects, home.files) == ({}, len(transcripts))
 
 
@@ -288,10 +260,10 @@ def test_must_print_the_usage_when_no_action_is_asked() -> None:
 
 def test_must_count_the_transcripts_under_the_home_it_is_given_and_name_the_oldest() -> None:
     home = Home()
-    path = home.transcript(wrote(source_path(), generated.text()))
-    transcripts = [path]
+    transcript = home.transcript(wrote(source_path(), generated.text()))
+    transcripts = [transcript]
     stamp = home.now.timestamp() - generated.number()
-    home.files.stamps[path] = stamp
+    transcript_fixtures.stamp(home.files, transcript, stamp)
     _, paragraphs = home.run(recovery.SOURCES_OPTION)
     age = recovery.describe_age(datetime.fromtimestamp(stamp, UTC), home.now)
     assert picks.second(paragraphs) == text_lines.LINE_END.join(
@@ -306,7 +278,7 @@ def test_must_count_the_transcripts_under_the_home_it_is_given_and_name_the_olde
 
 
 def test_control_a_home_with_no_transcripts_names_no_oldest() -> None:
-    home, transcripts = Home(), list[str]()
+    home, transcripts = Home(), list[handle.Session]()
     _, paragraphs = home.run(recovery.SOURCES_OPTION)
     assert picks.second(paragraphs) == text_lines.LINE_END.join(
         [
@@ -320,7 +292,7 @@ def test_control_a_home_with_no_transcripts_names_no_oldest() -> None:
 
 def test_must_report_whether_file_history_and_workspace_versions_are_present() -> None:
     home = Home()
-    history = os.path.join(home.places.home, recovery.FILE_HISTORY)
+    history = os.path.join(home.places.config, recovery.FILE_HISTORY)
     versions = os.path.join(home.workspace, workspace_names.SYNC_VERSIONS)
     home.files.make_dirs(history)
     _, paragraphs = home.run(recovery.SOURCES_OPTION)

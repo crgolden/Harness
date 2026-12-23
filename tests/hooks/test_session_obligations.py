@@ -1,13 +1,13 @@
 import dataclasses
 import json
 import os
-from collections.abc import Callable
 from typing import Any
 
 from harness.hooks import parked_questions, parking_lot_fields, session_obligations, session_start
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import plain_words, text_lines
+from harness.shared import plain_words, session_home, text_lines
 from harness.testing import generated
+from harness.transcripts import handle, session
 from tests import picks
 from tests.hooks.parked_bench import (
     Bench,
@@ -31,16 +31,21 @@ class Duties:
     def __init__(self) -> None:
         self.bench = Bench()
         self.folders = [os.path.join(self.bench.files.temp, generated.lowercase_token())]
-        self.start: Record | None = None
+        self.start: session.SessionStart | None = None
         self.allowed: set[str] = set()
         self.errors: list[BaseException] = []
         self.unreadable = False
+        self.pushes_read: list[handle.Session] = []
+        self.pages_read: list[handle.Session] = []
+        self.questions_read: list[handle.Session] = []
 
     def obligations(self) -> session_obligations.Obligations:
         return session_obligations.Obligations(
             files=self.bench.files,
             parking_dirs=self.parking_dirs,
-            parked=dataclasses.replace(self.bench.parked(), fold=self.fold),
+            parked=dataclasses.replace(
+                self.bench.parked(), pushes=self.pushes, page_calls=self.page_calls, question_calls=self.question_calls
+            ),
             newest_start=self.newest_start,
             payload_path=self.payload_path,
             record=self.errors.append,
@@ -49,22 +54,28 @@ class Duties:
     def parking_dirs(self, session_id: str) -> list[str]:
         return self.folders if session_id == self.bench.session else []
 
-    def fold(self, path: str, kind: str, needles: Any, initial: Callable[[], Any], step: Any) -> Any:
+    def pushes(self, transcript: handle.Session) -> list[str]:
+        self.pushes_read.append(transcript)
         if self.unreadable:
-            raise OSError(path)
-        return self.bench.fold(path, kind, needles, initial, step)
+            raise OSError(transcript)
+        return self.bench.parked().pushes(transcript)
 
-    def push_read(self) -> tuple[str, tuple[bytes, ...]]:
-        return session_obligations.PUSHES_KIND, session_obligations.PUSH_NEEDLES
+    def question_calls(self, transcript: handle.Session) -> list[session.ToolCall]:
+        self.questions_read.append(transcript)
+        return self.bench.parked().question_calls(transcript)
 
-    def newest_start(self, path: str | None) -> Record | None:
-        return self.start if path == self.bench.transcript else None
+    def page_calls(self, transcript: handle.Session, page_url: str | None) -> list[session.PageCall]:
+        self.pages_read.append(transcript)
+        return self.bench.parked().page_calls(transcript, page_url)
+
+    def newest_start(self, transcript: handle.Session) -> session.SessionStart | None:
+        return self.start if transcript == self.bench.transcript else None
 
     def payload_path(self, path: str) -> str | None:
         return path if path in self.allowed else None
 
     def saved(self) -> str:
-        return os.path.join(self.bench.files.temp, generated.file_name(protocol.TRANSCRIPT_SUFFIX))
+        return os.path.join(self.bench.files.temp, generated.file_name(session_home.JSON_SUFFIX))
 
     def state(self, folder: str, text: str) -> None:
         self.bench.files.write_text(os.path.join(folder, parking_lot_fields.STATE_FILE), text)
@@ -95,13 +106,8 @@ def state_text(url: Any) -> str:
     return json.dumps({parking_lot_fields.STATE_URL: url})
 
 
-def start_record(saved: str | None, text: str) -> Record:
-    return {
-        session_start.START_AT: generated.text(),
-        session_start.START_SAVED: saved,
-        session_start.START_READ: False,
-        session_start.START_TEXT: text,
-    }
+def start_record(saved: str | None, text: str) -> session.SessionStart:
+    return session.SessionStart(moment(), saved, False, text)
 
 
 def marked_line() -> str:
@@ -130,6 +136,7 @@ def landed(tool_input: Record, is_error: bool = False) -> list[Record]:
 def push(text: str) -> Record:
     part = {
         protocol.TYPE: protocol.TOOL_USE,
+        protocol.BLOCK_ID: generated.lowercase_token(),
         protocol.TOOL_NAME_FIELD: protocol.PUSH_NOTIFICATION,
         protocol.TOOL_INPUT_FIELD: {protocol.MESSAGE: text},
     }
@@ -174,7 +181,7 @@ def test_control_a_state_with_no_url_has_no_page() -> None:
 def test_must_read_a_parked_questions_words_from_its_question_and_context() -> None:
     question, context = generated.text(), generated.text()
     data = {parking_lot_fields.QUESTION: question, parking_lot_fields.CONTEXT: context}
-    assert session_obligations.question_words(data) == session_obligations.WORD_SPACE.join((question, context))
+    assert session_obligations.question_words(data) == plain_words.SPACE.join((question, context))
 
 
 def test_control_a_parked_question_with_no_context_reads_its_question_alone() -> None:
@@ -211,10 +218,11 @@ def test_control_no_session_id_has_no_page() -> None:
 
 def test_must_hand_back_the_start_and_its_own_text_when_nothing_was_saved() -> None:
     duties = Duties()
-    duties.start = start_record(None, generated.text())
+    start = start_record(None, generated.text())
+    duties.start = start
     assert session_obligations.session_start_context(duties.bench.transcript, duties.obligations()) == (
-        duties.start,
-        duties.start[session_start.START_TEXT],
+        start,
+        start.text,
     )
 
 
@@ -286,8 +294,8 @@ def test_control_a_marker_inside_a_line_hands_over_nothing() -> None:
 
 def test_control_a_context_with_no_marked_line_reads_no_parked_question() -> None:
     duties = Duties()
-    assert duties.decision(generated.text()) is None
-    assert duties.bench.folded == []
+    duties.bench.write([typed()])
+    assert (duties.decision(generated.text()), duties.questions_read) == (None, [])
 
 
 def test_must_read_a_landed_withdrawal_as_withdrawn() -> None:
@@ -340,19 +348,10 @@ def test_control_a_withdrawal_on_another_page_withdraws_nothing() -> None:
     assert duties.withdrawn() == set()
 
 
-def test_must_view_the_withdrawals_under_a_kind_naming_the_page() -> None:
-    duties = Duties()
-    duties.bench.write([typed()])
-    duties.withdrawn()
-    kind = session_obligations.WITHDRAWN_KIND + parked_questions.KIND_SEPARATOR + duties.bench.page
-    assert duties.bench.viewed == [kind]
-
-
 def test_control_no_transcript_withdraws_nothing() -> None:
     duties = Duties()
     obligations = duties.obligations()
-    assert session_obligations.session_withdrawn_ids(None, duties.bench.page, obligations=obligations) == set()
-    assert duties.bench.viewed == []
+    assert session_obligations.session_withdrawn_ids(handle.EMPTY, duties.bench.page, obligations=obligations) == set()
 
 
 def test_must_count_only_the_withdrawals_whose_result_landed() -> None:
@@ -373,13 +372,6 @@ def test_must_join_every_push_the_session_sent_in_lower_case() -> None:
     duties, first, second = Duties(), generated.text(), generated.text()
     duties.bench.write([push(first.upper()), typed(), push(second.upper())])
     assert duties.pushed() == first + text_lines.LINE_END + second
-
-
-def test_must_ask_for_the_pushes_by_their_needle() -> None:
-    duties = Duties()
-    duties.bench.write([typed()])
-    duties.pushed()
-    assert duties.bench.folded == [duties.push_read()]
 
 
 def test_control_a_transcript_with_no_push_has_no_pushed_text() -> None:
@@ -453,8 +445,7 @@ def test_must_name_each_short_id_once() -> None:
 def test_control_no_parked_question_owes_nothing_and_reads_nothing() -> None:
     duties = Duties()
     duties.bench.write([typed()])
-    assert duties.unpushed() == []
-    assert duties.push_read() not in duties.bench.folded
+    assert (duties.unpushed(), duties.pushes_read) == ([], [])
 
 
 def test_must_owe_no_read_once_every_open_parked_question_was_pushed() -> None:
@@ -462,5 +453,4 @@ def test_must_owe_no_read_once_every_open_parked_question_was_pushed() -> None:
     named = push(short(document) + generated.blank() + generated.text())
     duties.bench.write([*landed_park(duties.bench.page, document, generated.text()), named])
     duties.unpushed()
-    page_reads = parked_questions.PAGE_READS_KIND + parked_questions.KIND_SEPARATOR + duties.bench.page
-    assert page_reads not in duties.bench.viewed
+    assert duties.pages_read == []

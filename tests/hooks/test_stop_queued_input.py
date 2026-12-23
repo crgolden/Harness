@@ -4,7 +4,8 @@ import types
 from harness.hooks import stop_check as gate
 from harness.hooks import stop_tokens
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import claude_temp
+from harness.shared import claude_temp, hook_marks
+from harness.transcripts import session
 from tests.fakes import FakeFiles, dropped, narrowed
 from tests.hooks.stop_bench import written
 from tests.hooks.test_session_quarantine import Bench
@@ -19,9 +20,9 @@ def deciding(queued: bool) -> tuple[types.SimpleNamespace, FakeFiles, gate.Allow
     stop = types.SimpleNamespace(
         decision=gate.Decision(files=files, refused=refused, allows=allows),
         adapters=None,
-        transcript_path=bench.transcript_path,
+        transcript=bench.opened,
         state_root=folder(word()),
-        safe_id=gate.safe_session_id(bench.session, bench.transcript_path),
+        safe_id=session.safe_id(bench.opened, bench.session),
         facts=gate.fresh_facts(),
     )
     return stop, files, allows
@@ -46,7 +47,7 @@ def test_control_a_refused_stop_with_no_queued_input_is_left_to_be_refused() -> 
 def test_must_read_the_queue_when_the_refused_stop_is_decided() -> None:
     stop, _, allows = deciding(False)
     gate.queued_input_yield(stop, folder(word()))
-    assert narrowed(allows.operator_input_queued, Recorder).asked == [(stop.transcript_path,)]
+    assert narrowed(allows.operator_input_queued, Recorder).asked == [(stop.transcript,)]
 
 
 def test_must_log_the_yield_as_the_stop_s_decision() -> None:
@@ -79,7 +80,7 @@ def test_control_an_earned_stop_that_yields_records_no_ask() -> None:
 
 
 def yielded(text: str) -> dict[str, str]:
-    reason = stop_tokens.STOP_HOOK_MARK + " " + phrase()
+    reason = hook_marks.STOP_HOOK_MARK + " " + phrase()
     shown: dict[str, str] = written(gate.envelope(gate.QUEUED_INPUT_SIGNAL, reason, text=text))
     return shown
 

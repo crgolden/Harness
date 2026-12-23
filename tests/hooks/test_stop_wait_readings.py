@@ -1,23 +1,24 @@
 import dataclasses
-import os
 from typing import Any
 
 from harness.hooks import declaration_fields
 from harness.hooks import stop_check as gate
-from harness.shared import claude_code_protocol, claude_temp, text_lines
+from harness.shared import claude_temp, plain_words, text_lines
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks
 from tests.hooks.stop_bench import FakeCadence, Raising, Recorder
-from tests.words import SPACE, folder, word
+from tests.transcripts import transcript_fixtures
+from tests.words import folder, word
 
 
 class Cadence(FakeCadence):
     def __init__(self, live: object = None, holder: object = None) -> None:
         super().__init__(live, holder)
-        self.peer_reads: list[tuple[str, str | None]] = []
+        self.peer_reads: list[tuple[handle.Session, str | None]] = []
 
-    def live_peer_gate(self, transcript_path: str, temp_root: str | None = None) -> object:
-        self.peer_reads.append((transcript_path, temp_root))
+    def live_peer_gate(self, transcript: handle.Session, temp_root: str | None = None) -> object:
+        self.peer_reads.append((transcript, temp_root))
         return self.live
 
 
@@ -27,13 +28,13 @@ class RefusingSlot(Cadence):
 
 
 class RefusingPeer(Cadence):
-    def live_peer_gate(self, transcript_path: str, temp_root: str | None = None) -> object:
-        raise RuntimeError(transcript_path)
+    def live_peer_gate(self, transcript: handle.Session, temp_root: str | None = None) -> object:
+        raise RuntimeError(transcript)
 
 
 class Bench:
     def __init__(self) -> None:
-        self.transcript = folder(word(), generated.session_id() + claude_code_protocol.TRANSCRIPT_SUFFIX)
+        self.transcript = transcript_fixtures.placed(folder(word()), generated.session_id())
         self.cadence: Any = Cadence()
         self.declaration: Any = Recorder(None)
         self.errors: list[BaseException] = []
@@ -114,7 +115,7 @@ def test_must_name_the_slot_owner() -> None:
 def test_must_turn_a_run_of_line_breaks_and_joins_in_the_owner_into_one_space() -> None:
     bench, first, second = Bench(), word(), word()
     bench.cadence.holder = {claude_temp.GATE_SLOT_OWNER: first + gate.READING_JOIN + text_lines.LINE_END + second}
-    assert bench.read() == readings(NONE_UNPARKED, first + SPACE + second, gate.READING_NONE)
+    assert bench.read() == readings(NONE_UNPARKED, first + plain_words.SPACE + second, gate.READING_NONE)
 
 
 def test_must_ask_the_slot_read_for_the_named_folder() -> None:
@@ -137,10 +138,10 @@ def test_must_skip_the_peer_gate_read_when_told_to() -> None:
     assert (found, bench.cadence.peer_reads) == (readings(NONE_UNPARKED, gate.READING_NONE, gate.READING_SKIPPED), [])
 
 
-def test_must_name_a_live_peer_gate_by_its_transcript_name() -> None:
-    bench, name = Bench(), generated.session_id() + claude_code_protocol.TRANSCRIPT_SUFFIX
-    bench.cadence.live = (word(), os.path.join(folder(word()), name))
-    assert bench.read() == readings(NONE_UNPARKED, gate.READING_NONE, name)
+def test_must_name_a_live_peer_gate_by_its_session_id() -> None:
+    bench, peer = Bench(), generated.session_id()
+    bench.cadence.live = (word(), transcript_fixtures.placed(folder(word()), peer))
+    assert bench.read() == readings(NONE_UNPARKED, gate.READING_NONE, peer)
 
 
 def test_must_hand_the_peer_gate_read_the_transcript_and_the_named_root() -> None:
@@ -159,7 +160,7 @@ def test_must_record_a_peer_gate_read_that_raised_and_read_it_as_an_error() -> N
     bench = Bench()
     bench.cadence = RefusingPeer()
     found = bench.read()
-    assert (found, str(picks.first(bench.errors))) == (
+    assert (found, picks.first(bench.errors).args) == (
         readings(NONE_UNPARKED, gate.READING_NONE, gate.READING_ERROR),
-        bench.transcript,
+        (bench.transcript,),
     )

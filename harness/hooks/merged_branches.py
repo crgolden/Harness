@@ -14,27 +14,22 @@ from harness.shared import (
     messages,
     run_output,
     text_lines,
+    tool_work,
 )
 from harness.shared.adapter_set import Adapters
 from harness.shared.safe_names import safe_name
-from harness.transcripts import folding, store
+from harness.transcripts import handle
 
 BRANCHES_JSON = ".branches.json"
 
 CHERRY = "cherry"
 REFLOG = "reflog"
 MADE = "made"
-BRANCHES_KIND = "branches made"
 
-SHELL_TOOLS = (claude_code_protocol.POWERSHELL, claude_code_protocol.BASH)
 IN_REPO = "-C"
 WORKTREE_ADD = ["worktree", "add"]
 CHECKOUT = "checkout"
 SWITCH = "switch"
-LINE_NEEDLES = (b"worktree add", b"checkout -b", b"checkout -B", b"switch -c", b"switch -C")
-BRANCH_LINES = store.Query(
-    types=frozenset({claude_code_protocol.ASSISTANT}), tool_names=frozenset(SHELL_TOOLS)
-)
 RE_GIT_IN_REPO = re.compile(
     rf"""\b{git_args.GIT}(?:\.exe)?\s+{IN_REPO}\s+(?:"([^"]+)"|'([^']+)'|(\S+))\s+([^\r\n;&|]*)""", re.IGNORECASE
 )
@@ -66,7 +61,7 @@ MERGED_BRANCH_REASON = messages.Message(
 
 type Branch = tuple[str, str, str | None]
 type Landing = Callable[[str], str]
-type BranchFold = Callable[[str], dict[str, Any] | None]
+type BranchesRead = Callable[[handle.Session], dict[str, Any] | None]
 
 
 def arguments(text: str) -> list[str]:
@@ -119,41 +114,45 @@ def latched_branches(state: dict[str, Any] | None) -> list[Branch]:
     return [tuple(made) for made in (state or {}).get(MADE, [])]
 
 
-def no_branches() -> dict[str, Any]:
-    return {MADE: []}
+def made_in(commands: Iterable[str | None]) -> dict[str, Any]:
+    made: list[list[str | None]] = []
+    for command in commands:
+        found = branch_made(command)
+        if found:
+            made += new_branches([found], made)
+    return {MADE: made}
 
 
-def branch_step(state: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
-    found = new_branches(commands_making_branches(record), state[MADE])
-    return {MADE: [*state[MADE], *found]} if found else state
+def process_branches(adapters: Adapters) -> BranchesRead:
+    from harness.transcripts import session
 
+    def made(transcript: handle.Session) -> dict[str, Any] | None:
+        found = session.tool_calls(transcript, tool_work.SHELL_TOOLS, transcripts=adapters)
+        calls = session.otherwise(found, None)
+        if calls is None:
+            return None
+        return made_in(json_fields.text(call.input, claude_code_protocol.COMMAND) for call in calls)
 
-def process_branches(adapters: Adapters) -> BranchFold:
-    def fold(transcript_path: str) -> dict[str, Any] | None:
-        return folding.fold(
-            transcript_path, BRANCHES_KIND, BRANCH_LINES, LINE_NEEDLES, no_branches, branch_step, transcripts=adapters
-        )
-
-    return fold
+    return made
 
 
 def branches_made(
-    transcript_path: str | None,
+    transcript: handle.Session,
     state_root: str,
     session_id: str | None,
     files: LatchFiles,
     *,
     record: ErrorRecorder,
-    fold: BranchFold,
+    made: BranchesRead,
 ) -> list[Branch]:
     path = latch_path(state_root, session_id)
     state = read_latch(path, files)
-    folded = fold(transcript_path) if transcript_path is not None else None
-    if folded is None:
+    found = made(transcript) if transcript else None
+    if found is None:
         return latched_branches(state)
-    if folded != state:
-        write_latch(path, folded, files, record)
-    return latched_branches(folded)
+    if found != state:
+        write_latch(path, found, files, record)
+    return latched_branches(found)
 
 
 def read_latch(path: str, files: LatchFiles) -> dict[str, Any] | None:
@@ -180,26 +179,6 @@ def write_latch(path: str, state: dict[str, Any], files: LatchFiles, record: Err
         )
     except OSError as unwritten:
         record(unwritten)
-
-
-def commands_making_branches(record: object) -> list[Branch]:
-    if not isinstance(record, dict) or record.get(claude_code_protocol.TYPE) != claude_code_protocol.ASSISTANT:
-        return []
-    message = json_fields.mapping(record, claude_code_protocol.MESSAGE)
-    content = json_fields.sequence(message, claude_code_protocol.CONTENT)
-    made = []
-    for block in content:
-        if (
-            isinstance(block, dict)
-            and block.get(claude_code_protocol.TYPE) == claude_code_protocol.TOOL_USE
-            and block.get(claude_code_protocol.TOOL_NAME_FIELD) in SHELL_TOOLS
-        ):
-            found = branch_made(
-                json_fields.mapping(block, claude_code_protocol.TOOL_INPUT_FIELD).get(claude_code_protocol.COMMAND)
-            )
-            if found:
-                made.append(found)
-    return made
 
 
 def git(runner: GitCalls, repo: str, arguments_list: list[str]) -> tuple[int | None, str | None]:
@@ -258,7 +237,7 @@ def own_session_worktree(branch: str, worktree: str | None, session_id: str | No
 
 
 def problems(
-    transcript_path: str | None,
+    transcript: handle.Session,
     state_root: str,
     session_id: str | None,
     files: LatchFiles,
@@ -267,11 +246,11 @@ def problems(
     finishing: bool = True,
     *,
     record: ErrorRecorder,
-    fold: BranchFold,
+    made: BranchesRead,
 ) -> list[str]:
     found = []
-    made = branches_made(transcript_path, state_root, session_id, files, record=record, fold=fold)
-    for repo, branch, worktree in made:
+    branches = branches_made(transcript, state_root, session_id, files, record=record, made=made)
+    for repo, branch, worktree in branches:
         if not finishing and own_session_worktree(branch, worktree, session_id):
             continue
         owed = merged_and_present(repo, branch, worktree, files, runner, landing)

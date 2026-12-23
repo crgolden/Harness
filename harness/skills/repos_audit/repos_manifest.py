@@ -9,8 +9,6 @@ from harness.skills.repos_audit import common, findings_ledger, sync_repos
 
 NO_FILES = 0
 
-Refused = run_manifest.Refused
-
 INIT = "init"
 STATUS = "status"
 START = "start"
@@ -109,14 +107,14 @@ def doc_digests(audit: common.Audit, path: str) -> dict[str, str]:
 
 def in_scope(row: dict[str, Any]) -> None:
     if row[common.MODE_KEY] == common.EXCLUDED:
-        raise Refused(EXCLUDED_REFUSAL.format(name=row[common.NAME_KEY], why=row[WHY_KEY]))
+        raise run_manifest.Refused(EXCLUDED_REFUSAL.format(name=row[common.NAME_KEY], why=row[WHY_KEY]))
 
 
 def start_guard(run: str, row: dict[str, Any], audit: common.Audit) -> None:
     in_scope(row)
     outcome, _ = sync_repos.record(audit, run, row[common.NAME_KEY], row[common.PATH_KEY])
     if outcome[sync_repos.STATE] not in sync_repos.CURRENT:
-        raise Refused(NOT_CURRENT.format(name=row[common.NAME_KEY], reason=outcome[sync_repos.REASON]))
+        raise run_manifest.Refused(NOT_CURRENT.format(name=row[common.NAME_KEY], reason=outcome[sync_repos.REASON]))
 
 
 def ledger_check(folder: str, audit: common.Audit) -> tuple[bool, list[str]]:
@@ -133,14 +131,14 @@ def verified_guard(run: str, row: dict[str, Any], audit: common.Audit, lines: li
     complete, checked = ledger_check(folder, audit)
     lines.extend(checked)
     if not complete:
-        raise Refused(INCOMPLETE.format(name=name))
+        raise run_manifest.Refused(INCOMPLETE.format(name=name))
     receipt = common.load_json(os.path.join(folder, findings_ledger.INVENTORY_JSON), audit.files)
     if not isinstance(receipt, dict):
-        raise Refused(NO_INVENTORY.format(name=name))
+        raise run_manifest.Refused(NO_INVENTORY.format(name=name))
     if receipt.get(common.UNSYNCED_KEY):
-        raise Refused(UNSYNCED_INVENTORY.format(name=name, unsynced=receipt[common.UNSYNCED_KEY]))
+        raise run_manifest.Refused(UNSYNCED_INVENTORY.format(name=name, unsynced=receipt[common.UNSYNCED_KEY]))
     if receipt.get(common.DOCS_KEY) != doc_digests(audit, row[common.PATH_KEY]):
-        raise Refused(DOCS_CHANGED.format(name=name))
+        raise run_manifest.Refused(DOCS_CHANGED.format(name=name))
 
 
 def manifest(audit: common.Audit, lines: list[str]) -> run_manifest.RunManifest:
@@ -174,7 +172,7 @@ def init(workspace: str, run: str, wanted: Collection[str], audit: common.Audit)
         repo_row(audit, name, path) for name, path in checkouts(workspace, audit.files) if not wanted or name in wanted
     ]
     if not rows:
-        raise Refused(EMPTY.format(workspace=workspace))
+        raise run_manifest.Refused(EMPTY.format(workspace=workspace))
     rows.sort(key=lambda row: (row[common.MODE_KEY] == common.EXCLUDED, row[FILES_KEY]))
     data = {common.WORKSPACE_KEY: workspace, CREATED_KEY: common.stamp(audit), common.ROWS_KEY: rows}
     manifest(audit, []).save(run, data, audit.files)
@@ -212,8 +210,8 @@ def transition(run: str, name: str, target: str, audit: common.Audit) -> list[st
     lines: list[str] = []
     try:
         moved = manifest(audit, lines).transition(run, name, target, audit.files)
-    except Refused as refusal:
-        raise Refused(str(refusal), lines=lines) from refusal
+    except run_manifest.Refused as refusal:
+        raise run_manifest.Refused(str(refusal), lines=lines) from refusal
     return [*lines, *moved]
 
 
@@ -231,17 +229,17 @@ def parser() -> argparse.ArgumentParser:
 def run(options: argparse.Namespace, audit: common.Audit) -> tuple[int, list[str]]:
     try:
         if options.run is None:
-            raise Refused(RUN_REQUIRED)
+            raise run_manifest.Refused(RUN_REQUIRED)
         if options.command == INIT:
             if options.workspace is None:
-                raise Refused(WORKSPACE_REQUIRED)
+                raise run_manifest.Refused(WORKSPACE_REQUIRED)
             return exit_codes.SUCCEEDED, init(options.workspace, options.run, options.repo, audit)
         if options.command == STATUS:
             return exit_codes.SUCCEEDED, status(options.run, audit)
         if options.name is None:
-            raise Refused(REPO_REQUIRED)
+            raise run_manifest.Refused(REPO_REQUIRED)
         return exit_codes.SUCCEEDED, transition(options.run, options.name, options.command, audit)
-    except Refused as refusal:
+    except run_manifest.Refused as refusal:
         return REFUSED_EXIT, [*refusal.lines, str(refusal)]
     except ValueError as outside:
         return REFUSED_EXIT, [str(outside)]

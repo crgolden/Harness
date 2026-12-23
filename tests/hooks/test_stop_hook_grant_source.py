@@ -1,15 +1,13 @@
-import json
-
 import pytest
 
-from harness.hooks import peer_message_check
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import text_lines
+from harness.shared import plain_words, text_lines
 from harness.testing import generated
 from tests import picks
-from tests.transcript_records import Record, assistant, tool_result, tool_use, user
-from tests.words import QUOTE, SPACE, phrase, word
+from tests.hooks.test_stop_hook_facts import call, facts
+from tests.transcript_records import Record, assistant, tool_result, user
+from tests.words import QUOTE, phrase, word
 
 EQUALS = "="
 
@@ -27,7 +25,7 @@ def grant(grant_phrase: str = picks.first(gate.GRANT_PHRASES)) -> str:
 
 
 def envelope(text: str) -> str:
-    attribute = SPACE + peer_message_check.FROM_ATTRIBUTE + EQUALS + QUOTE + word() + QUOTE
+    attribute = plain_words.SPACE + protocol.PEER_FROM_ATTRIBUTE + EQUALS + QUOTE + word() + QUOTE
     return protocol.PEER_MESSAGE_OPEN + attribute + protocol.TAG_CLOSE + text + closing(protocol.PEER_MESSAGE_OPEN)
 
 
@@ -74,8 +72,8 @@ def compact_summary(text: str) -> Record:
     }
 
 
-def peer_rider() -> Record:
-    record = tool_result()
+def peer_rider(used: Record) -> Record:
+    record = tool_result(tool_id=used[protocol.MESSAGE][protocol.CONTENT][0][protocol.BLOCK_ID])
     rider = (
         protocol.SYSTEM_REMINDER_OPEN
         + text_lines.LINE_END
@@ -88,47 +86,46 @@ def peer_rider() -> Record:
 
 
 def granted(*records: Record) -> bool:
-    lines = [json.dumps(record).encode() for record in records]
-    facts = gate.facts_from_lines(gate.fresh_facts(), lines, record=list[BaseException]().append)
-    return gate.operator_granted_stop(facts[gate.LAST_USER_TEXT])
+    return gate.operator_granted_stop(facts(*records)[gate.LAST_USER_TEXT])
 
 
 def test_must_grant_no_stop_from_an_old_operator_grant_behind_a_peer_rider() -> None:
-    assert not granted(user(grant()), tool_use(), peer_rider(), assistant(phrase()))
+    used = call()
+    assert not granted(user(grant()), used, peer_rider(used), assistant(phrase()))
 
 
 def test_must_grant_no_stop_from_a_peer_wake() -> None:
-    assert not granted(user(phrase()), tool_use(), peer(word()), assistant(phrase()))
+    assert not granted(user(phrase()), call(), peer(word()), assistant(phrase()))
 
 
 def test_must_grant_no_stop_from_a_task_notification() -> None:
-    assert not granted(user(phrase()), tool_use(), task_done(), assistant(phrase()))
+    assert not granted(user(phrase()), call(), task_done(), assistant(phrase()))
 
 
 def test_must_grant_no_stop_from_a_peer_saying_the_session_can_stop() -> None:
-    assert not granted(user(phrase()), tool_use(), peer(grant()), assistant(phrase()))
+    assert not granted(user(phrase()), call(), peer(grant()), assistant(phrase()))
 
 
 def test_must_grant_no_stop_from_another_stop_hook_s_feedback_saying_the_session_can_stop() -> None:
-    assert not granted(user(phrase()), tool_use(), hook_feedback(grant()), assistant(phrase()))
+    assert not granted(user(phrase()), call(), hook_feedback(grant()), assistant(phrase()))
 
 
 def test_must_grant_no_stop_from_a_compaction_summary_quoting_a_grant() -> None:
-    assert not granted(user(phrase()), compact_summary(grant()), tool_use(), assistant(phrase()))
+    assert not granted(user(phrase()), compact_summary(grant()), call(), assistant(phrase()))
 
 
 def test_control_the_operators_grant_after_a_compaction_summary_grants_the_stop() -> None:
     later = generated.lowercase_token()
-    assert granted(compact_summary(phrase()), tool_use(), user(grant(), later), assistant(phrase()))
+    assert granted(compact_summary(phrase()), call(), user(grant(), later), assistant(phrase()))
 
 
 @pytest.mark.parametrize("grant_phrase", gate.GRANT_PHRASES)
 def test_control_the_operators_own_grant_grants_the_stop(grant_phrase: str) -> None:
     later = generated.lowercase_token()
-    assert granted(user(phrase()), tool_use(), user(grant(grant_phrase=grant_phrase), later), assistant(phrase()))
+    assert granted(user(phrase()), call(), user(grant(grant_phrase=grant_phrase), later), assistant(phrase()))
 
 
 def test_control_the_operator_quoting_a_peers_envelope_still_grants_the_stop() -> None:
     later = generated.lowercase_token()
-    said = envelope(word()) + SPACE + grant()
-    assert granted(user(phrase()), tool_use(), user(said, later), assistant(phrase()))
+    said = envelope(word()) + plain_words.SPACE + grant()
+    assert granted(user(phrase()), call(), user(said, later), assistant(phrase()))

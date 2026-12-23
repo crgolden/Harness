@@ -6,7 +6,16 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from harness.ports import ErrorRecorder
-from harness.shared import claude_temp, env_names, messages, plain_words, text_lines, workspace_names
+from harness.shared import (
+    allowed_paths,
+    claude_code_protocol,
+    claude_temp,
+    env_names,
+    messages,
+    plain_words,
+    text_lines,
+    workspace_names,
+)
 from harness.shared.adapter_set import Adapters, built
 
 FENCE_PAIR = 2
@@ -146,7 +155,13 @@ FINDINGS = {
 
 AUDIT_CATALOGS = "audit-catalogs"
 EXEMPT_PREFIXES = ("changelog", "example-")
-EXEMPT_DIR_PARTS = {"retired", "coverage", AUDIT_CATALOGS, "memory", "scratchpad"}
+EXEMPT_DIR_PARTS = {
+    "retired",
+    "coverage",
+    AUDIT_CATALOGS,
+    claude_code_protocol.MEMORY_FOLDER,
+    claude_code_protocol.SCRATCHPAD_FOLDER,
+}
 
 SESSION_STATE_FOLDERS = (claude_temp.AUDITS, claude_temp.PARKING_LOT, claude_temp.WORK_PRODUCTS)
 
@@ -219,9 +234,7 @@ def process_docs(adapters: Adapters) -> Docs:
 
 def under_root(file_path: str, roots: Iterable[str]) -> bool:
     normalized = os.path.normcase(os.path.normpath(file_path))
-    return any(
-        normalized.startswith(os.path.normcase(os.path.normpath(root)).rstrip(os.sep) + os.sep) for root in roots
-    )
+    return any(allowed_paths.beneath(normalized, os.path.normcase(os.path.normpath(root))) for root in roots)
 
 
 def is_exempt(file_path: str, state_roots: Iterable[str], status_docs: frozenset[str]) -> bool:

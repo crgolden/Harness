@@ -2,6 +2,7 @@ from typing import Any
 
 from harness.hooks import declaration_fields, parking_lot_fields
 from harness.hooks import gate_cadence_check as gate
+from harness.shared import plain_words
 from harness.testing import generated
 from tests.hooks.cadence_bench import Bench
 from tests.words import line, word
@@ -24,7 +25,7 @@ def entry(item: str, done: bool, pending: object) -> dict[str, Any]:
 
 def test_must_await_the_approval_of_a_done_item_pending_on_a_parked_question() -> None:
     item = line(word(), word())
-    assert list(awaiting(entry(gate.WORD_PAD + item, True, parked_id())).values()) == [{item}]
+    assert list(awaiting(entry(plain_words.SPACE + item, True, parked_id())).values()) == [{item}]
 
 
 def test_must_not_await_an_open_item_pending_on_a_question() -> None:

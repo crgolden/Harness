@@ -1,5 +1,4 @@
 import re
-from collections.abc import Iterable
 from typing import Any
 
 from harness.shared import artifact_db_calls, git_args, json_fields, plain_words, workspace_names
@@ -26,7 +25,6 @@ READ_ONLY_ARTIFACT_ACTIONS = frozenset(
     )
 )
 ARTIFACT_TOOLS = (protocol.ARTIFACT, protocol.ARTIFACT_DATA)
-WORK_FLAG = "work"
 SHELL_TOOLS = (protocol.POWERSHELL, protocol.BASH)
 CALL_OPERATOR = "&"
 CMDLET_JOIN = "-"
@@ -58,10 +56,6 @@ PYTHON = "python"
 STATUS_SCRIPTS = ("gate_status_cli", "gate_status", "hook_status")
 
 
-def phrase(words: Iterable[str]) -> str:
-    return plain_words.WHITESPACE_RUN.join(re.escape(word) for word in words)
-
-
 CALLED = r"^\s*(?:" + re.escape(CALL_OPERATOR) + r"\s*)?"
 RE_READ_ONLY_CMDLET = re.compile(
     CALLED
@@ -83,7 +77,7 @@ RE_READ_ONLY_GIT = re.compile(
     + r"\s+(?:\"[^\"]*\"|'[^']*'|\S+)\s+)?(?:"
     + plain_words.either(READ_ONLY_GIT_VERBS)
     + r"|"
-    + r"|".join(phrase(words) for words in READ_ONLY_GIT_PHRASES)
+    + plain_words.ALTERNATIVE.join(plain_words.phrase_pattern(words) for words in READ_ONLY_GIT_PHRASES)
     + r")\b",
     re.IGNORECASE,
 )
@@ -114,10 +108,9 @@ def read_only_command(command: str) -> bool:
     )
 
 
-def tool_use_is_work(block: dict[str, Any]) -> bool:
-    block = artifact_db_calls.translated_part(block)
-    name = block.get(protocol.TOOL_NAME_FIELD)
-    arguments = json_fields.mapping(block, protocol.TOOL_INPUT_FIELD)
+def call_is_work(tool_name: object, tool_input: dict[str, Any]) -> bool:
+    form = artifact_db_calls.artifact_form(tool_name, tool_input)
+    name, arguments = (tool_name, tool_input) if form is None else form
     if name in READ_ONLY_TOOLS:
         return False
     if name in ARTIFACT_TOOLS:
@@ -127,9 +120,3 @@ def tool_use_is_work(block: dict[str, Any]) -> bool:
         command = json_fields.text(arguments, protocol.COMMAND)
         return command is None or not read_only_command(command)
     return True
-
-
-def call_is_work(tool_name: object, tool_input: dict[str, Any]) -> bool:
-    return tool_use_is_work(
-        {protocol.TYPE: protocol.TOOL_USE, protocol.TOOL_NAME_FIELD: tool_name, protocol.TOOL_INPUT_FIELD: tool_input}
-    )

@@ -6,7 +6,7 @@ from harness.shared import claude_code_protocol as protocol
 from harness.shared import plain_words, text_lines
 from harness.testing import generated
 from tests import picks
-from tests.words import QUOTE, SPACE, line, word
+from tests.words import QUOTE, line, word
 
 BULLET = "-"
 BOLD = "**"
@@ -81,7 +81,9 @@ def test_must_earn_the_blocker_for_a_needed_line_naming_something() -> None:
 
 def test_must_earn_the_blocker_for_a_needed_line_in_bold() -> None:
     assert (
-        gate.continuing_is_impossible(BOLD + stop_tokens.NEEDED + stop_tokens.TOKEN_COLON + BOLD + SPACE + word())
+        gate.continuing_is_impossible(
+            BOLD + stop_tokens.NEEDED + stop_tokens.TOKEN_COLON + BOLD + plain_words.SPACE + word()
+        )
         == gate.BLOCKER_TOKEN
     )
 

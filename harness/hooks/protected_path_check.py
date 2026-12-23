@@ -6,6 +6,7 @@ from typing import Protocol
 from harness.hooks import master_session
 from harness.ports import PathProbes, RealPaths
 from harness.shared import claude_code_protocol, claude_temp, messages, session_home, workspace_names
+from harness.transcripts import handle, session
 
 NEXT_PART = 1
 LAST_PART = -1
@@ -76,7 +77,6 @@ PROTECTED_FILES = (
     claude_code_protocol.MCP_JSON,
     CLAUDE_JSON,
 )
-MEMORY_FOLDER = "memory"
 PAIR_JOIN = "\\"
 
 SCRIPT_ROUTE_FOLDERS = (claude_temp.CLAUDE_FOLDER,)
@@ -114,12 +114,10 @@ def parts_of(form: str) -> list[str]:
     return [part for part in os.path.normcase(form).replace("/", "\\").split("\\") if part]
 
 
-def own_memory_folders(transcript_path: str | None, *, files: SpellingFiles) -> list[list[str]]:
-    if not transcript_path:
+def own_memory_folders(transcript: handle.Session, *, files: SpellingFiles) -> list[list[str]]:
+    if not transcript:
         return []
-    return [
-        parts_of(os.path.join(os.path.dirname(form), MEMORY_FOLDER)) for form in spellings(transcript_path, files=files)
-    ]
+    return [parts_of(form) for form in spellings(session.memory_folder(transcript), files=files)]
 
 
 def excepted(parts: list[str], index: int, memory_folders: Collection[list[str]]) -> bool:
@@ -148,8 +146,8 @@ def protected_name(form: str, memory_folders: Collection[list[str]]) -> str | No
     return None
 
 
-def protected_folder(path: str, transcript_path: str | None = None, *, files: SpellingFiles) -> str | None:
-    memory_folders = own_memory_folders(transcript_path, files=files)
+def protected_folder(path: str, transcript: handle.Session, *, files: SpellingFiles) -> str | None:
+    memory_folders = own_memory_folders(transcript, files=files)
     for form in spellings(path, files=files):
         name = protected_name(form, memory_folders)
         if name:
@@ -161,8 +159,8 @@ def evaluate(
     tool_name: object,
     tool_input: object,
     environ: Mapping[str, str],
-    transcript_path: str | None = None,
     *,
+    transcript: handle.Session,
     files: SpellingFiles,
 ) -> tuple[str, messages.Text | None]:
     if tool_name not in WRITE_TOOLS or not isinstance(tool_input, dict):
@@ -173,7 +171,7 @@ def evaluate(
     if not isinstance(target, str) or not target.strip():
         return DEFER, None
     try:
-        folder = protected_folder(target, transcript_path, files=files)
+        folder = protected_folder(target, transcript, files=files)
     except TypeError, ValueError:
         return DEFER, None
     if not folder:

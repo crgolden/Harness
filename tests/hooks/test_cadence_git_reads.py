@@ -3,14 +3,19 @@ import os
 import pytest
 
 from harness.hooks import gate_cadence_check as gate
-from harness.shared import exit_codes, git_args, session_home
+from harness.shared import exit_codes, git_args, plain_words, session_home
 from harness.testing import generated
 from tests.hooks.cadence_bench import Bench, python_script
-from tests.words import SPACE, folder, line, word
+from tests.words import folder, line, word
 
 
 def status_line(path: str) -> str:
-    return generated.uppercase_token(git_args.STATUS_PATH_START - len(SPACE)) + SPACE + path + gate.READING_SEPARATOR
+    return (
+        generated.uppercase_token(git_args.STATUS_PATH_START - len(plain_words.SPACE))
+        + plain_words.SPACE
+        + path
+        + gate.READING_SEPARATOR
+    )
 
 
 def changed(path: str) -> str:

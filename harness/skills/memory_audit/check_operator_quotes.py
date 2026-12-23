@@ -1,12 +1,13 @@
 import argparse
-import json
 import os
 import re
-from collections.abc import Callable, Iterator
-from typing import Any, Protocol
+from collections.abc import Callable
+from typing import Protocol
 
+from harness import ports
 from harness.shared import claude_code_protocol, exit_codes, plain_words, text_lines, utc_marks, workspace_names
 from harness.shared.plain_words import normalised_words
+from harness.transcripts import handle, session
 
 KEY_GROUP = "key"
 VALUE_GROUP = "value"
@@ -19,10 +20,6 @@ PROJECTS_HELP = "the folder whose transcripts hold the operator's words"
 
 MEMORY_ARGUMENT = "memory_dir"
 PROJECTS_ARGUMENT = "projects_dir"
-TYPE = "type"
-TEXT = "text"
-KIND = "kind"
-HUMAN = "human"
 QUOTE_MARKS = plain_words.DOUBLE_QUOTE + plain_words.CURLY_OPEN + plain_words.CURLY_CLOSE
 QUOTE_MARK = re.compile("[" + QUOTE_MARKS + "]")
 MIN_QUOTE_LENGTH = 8
@@ -42,28 +39,22 @@ PASTED = re.compile(
     "<" + claude_code_protocol.PASTED_CONTENT + r"\b[^>]*>.*?</" + claude_code_protocol.PASTED_CONTENT + r"\b[^>]*>",
     re.IGNORECASE | re.DOTALL,
 )
-BLANK = " "
-REJECTION_LEADS = ("The user doesn't want to proceed with this tool use.",)
-REJECTION_TRAILER = "Note: The user's next message"
-ANSWER_LEADS = ("Your questions have been answered", "The user answered", "User has answered")
-TOOL_RESULT_NEEDLE = '"' + claude_code_protocol.TOOL_RESULT + '"'
 YAML_QUOTED = re.compile(r'^(?P<key>\s*[\w-]+:\s*)"(?P<value>.*)"\s*$')
 ESCAPED_QUOTE = '\\"'
-HARNESS_NOTICE = "<"
 
 UNSOURCED = 'UNSOURCED OPERATOR QUOTE: {name}:{number} "{quote}"'
 NO_OPERATOR_TEXT = "NO OPERATOR TEXT: no human-origin record under {projects}; nothing could be checked"
 FLAGGED = "{count} attributed quote(s) found in no human-origin record; ask the operator about each"
 OK = "OK: every attributed operator quote appears in a human-origin transcript record"
+UNREAD = (
+    "UNREAD TRANSCRIPT of session {session}: {why}; its operator words are missing, so no quote could be cleared"
+    " against them"
+)
 
-type OperatorTexts = Callable[[str], list[str]]
+type OperatorTexts = Callable[[handle.Session], list[str] | session.Unavailable]
 
 
-class QuoteFiles(Protocol):
-    def walk(self, root: str) -> Iterator[tuple[str, list[str], list[str]]]: ...
-
-    def stream_lines(self, path: str, errors: str = text_lines.STRICT) -> Iterator[str]: ...
-
+class QuoteFiles(session.WalkedFiles, ports.ByteLines, Protocol):
     def list_dir(self, path: str) -> list[str]: ...
 
     def read_text(self, path: str, *, errors: str) -> str: ...
@@ -110,71 +101,23 @@ def fragments(quote: str) -> list[str]:
     return [part for part in parts if len(part.split()) >= MIN_WORDS]
 
 
-def result_text(block: dict[str, Any]) -> str | None:
-    content = block.get(claude_code_protocol.CONTENT)
-    if isinstance(content, list):
-        return "".join(part[TEXT] for part in content if isinstance(part, dict) and isinstance(part.get(TEXT), str))
-    return content if isinstance(content, str) else None
+def operator_said(transcript: handle.Session, *, files: ports.ByteLines) -> list[str] | session.Unavailable:
+    found = session.swept_operator_messages(transcript, files=files)
+    return found if isinstance(found, session.Unavailable) else [message.text for message in found]
 
 
-def human_origin(record: dict[str, Any]) -> bool:
-    origin = record.get(claude_code_protocol.ORIGIN)
-    return not isinstance(origin, dict) or origin.get(KIND) == HUMAN
-
-
-def tool_result_operator_texts(path: str, files: QuoteFiles) -> list[str]:
-    texts: list[str] = []
-    try:
-        for line in files.stream_lines(path, errors=text_lines.REPLACE):
-            if TOOL_RESULT_NEEDLE in line:
-                texts += line_operator_texts(line)
-    except OSError:
-        return texts
-    return texts
-
-
-def line_operator_texts(line: str) -> list[str]:
-    try:
-        record = json.loads(line)
-    except ValueError:
-        return []
-    message = record.get(claude_code_protocol.MESSAGE)
-    content = message.get(claude_code_protocol.CONTENT) if isinstance(message, dict) else None
-    blocks = [block for block in content if isinstance(block, dict)] if isinstance(content, list) else []
-    if not any(block.get(TYPE) == claude_code_protocol.TOOL_RESULT for block in blocks):
-        return []
-    return [text for text in (block_operator_text(block, record) for block in blocks) if text is not None]
-
-
-def block_operator_text(block: dict[str, Any], record: dict[str, Any]) -> str | None:
-    if block.get(TYPE) == claude_code_protocol.TOOL_RESULT:
-        text = result_text(block)
-        if text is None:
-            return None
-        if (
-            block.get(claude_code_protocol.IS_ERROR)
-            and text.startswith(REJECTION_LEADS)
-            and claude_code_protocol.REJECTION_SAID in text
-        ):
-            return plain_words.before(plain_words.after(text, claude_code_protocol.REJECTION_SAID), REJECTION_TRAILER)
-        if not block.get(claude_code_protocol.IS_ERROR) and text.startswith(ANSWER_LEADS):
-            return text
-        return None
-    if block.get(TYPE) == TEXT and human_origin(record):
-        rider = block.get(TEXT)
-        if isinstance(rider, str) and rider.strip() and not rider.lstrip().startswith(HARNESS_NOTICE):
-            return rider
-    return None
-
-
-def operator_corpus(projects_dir: str, files: QuoteFiles, operator_texts: OperatorTexts) -> str:
+def operator_corpus(projects_dir: str, files: QuoteFiles, operator_texts: OperatorTexts) -> tuple[str, list[str]]:
     said: list[str] = []
-    for root, _, names in files.walk(projects_dir):
-        for name in (name for name in names if name.endswith(claude_code_protocol.TRANSCRIPT_SUFFIX)):
-            path = os.path.join(root, name)
-            said += [PASTED.sub(BLANK, text) for text in operator_texts(path)]
-            said += [PASTED.sub(BLANK, text) for text in tool_result_operator_texts(path, files)]
-    return text_lines.LINE_END.join(normalised_words(text) for text in said)
+    unread: list[str] = []
+    for listed in session.transcripts_under(projects_dir, files=files):
+        found = operator_texts(listed.transcript)
+        if found is session.Unavailable.MISSING:
+            continue
+        if isinstance(found, session.Unavailable):
+            unread.append(UNREAD.format(session=session.session_id(listed.transcript), why=found.value))
+            continue
+        said += [PASTED.sub(plain_words.SPACE, text) for text in found]
+    return text_lines.LINE_END.join(normalised_words(text) for text in said), unread
 
 
 def unsourced(memory_dir: str, corpus: str, files: QuoteFiles) -> list[tuple[str, int, str]]:
@@ -189,9 +132,11 @@ def unsourced(memory_dir: str, corpus: str, files: QuoteFiles) -> list[tuple[str
 
 
 def run(memory_dir: str, projects_dir: str, files: QuoteFiles, operator_texts: OperatorTexts) -> tuple[int, list[str]]:
-    corpus = operator_corpus(projects_dir, files, operator_texts)
+    corpus, unread = operator_corpus(projects_dir, files, operator_texts)
     flags = unsourced(memory_dir, corpus, files)
     lines = [UNSOURCED.format(name=name, number=number, quote=quote) for name, number, quote in flags]
+    if unread:
+        return exit_codes.FAILED, [*lines, *unread]
     if not corpus:
         return exit_codes.FAILED, [*lines, NO_OPERATOR_TEXT.format(projects=projects_dir)]
     if flags:

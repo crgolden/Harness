@@ -1,91 +1,157 @@
 # Transcript reads
 
-Every read of a session transcript in a hook goes through one entry point, `harness/transcripts`. This file lists
-who reads, what each one asks for, and what the rule enforcing it cannot see. The design is in STOP-HOOK.md, "No stop
-re-reads the whole transcript".
+Every read of a session transcript goes through one handler, `harness/transcripts`, and everything outside it asks
+one module, `harness.transcripts.session`, a question and gets typed values back: no raw line, record dict, byte
+offset, store query or boundary crosses out, and no transcript path either. Code outside holds a transcript only as
+an opaque `handle.Session`. This file lists the handler's parts, how its questions read, and what the rules
+enforcing it cannot see. The design is in STOP-HOOK.md, "No stop re-reads the whole transcript".
 
-## The entry point
+## The handler
 
 | Module | Holds |
 |---|---|
-| `harness/transcripts/columns.py` | `row_of(line, start)`: one line's indexed columns and the tool calls it carries |
-| `harness/transcripts/store.py` | All SQL; `Query`, `records`, `since`, `fold`, `Boundary`; the cursor and its fingerprints |
-| `harness/transcripts/folding.py` | `fold`, `fold_lines`, `records_since`, `first_record` and `parsed_records` over the store |
-| `harness/transcripts/queries.py` | The shared queries the readers below compose |
-| `harness/transcripts/transcript_file.py` | The raw primitives the store uses to read lines by offset |
+| `harness/transcripts/session.py` | The handler: every question and its typed answer; every other definition in it opens with an underscore |
+| `harness/transcripts/handle.py` | The one other module reached from outside: `Session`, the opaque handle every question takes first, holding its transcript's path in a private field; `split` gives a hook payload's handle and the payload without its transcript key, `of` the handle alone, `named` one from a command line's path, `EMPTY` the handle of no transcript. It alone spells that key, and it imports no other part, so importing it loads nothing else |
+| `harness/transcripts/store.py` | All SQL: `Query`, `Boundary`, `records`, `since`, `since_stored`, `indexed_rows`, the counts; the cursor and its fingerprints |
+| `harness/transcripts/columns.py` | `row_of(line, start)`: one line's indexed columns and the tool calls it carries, extracted once at append |
+| `harness/transcripts/audit_rows.py` | The session-audit catalog's parsers and its independent recount route |
+| `harness/transcripts/transcript_file.py` | The raw primitives: `placed_lines`, `scan`, the fingerprints |
 | `harness/adapters/store_io.py` | The only `sqlite3` user |
 
-A call costs the bytes appended since the store's cursor, plus the rows its query selects past the state it saved.
-A store is built in one read of its transcript, and only when there is none: a transcript no hook call has indexed
-on this machine, a store `cache_sweep` removed as stale, and a rewritten transcript, whose head or tail differs
-from the fingerprints its store holds. A store that cannot be read answers `None`, records the error, and the reader judges
-as it would with no transcript; a store found corrupt is removed and built again once.
+A place in a transcript crosses out only as a value session handed out: `TranscriptMark` (a byte place, persisted as
+a plain integer), `TranscriptOrder` (a row's order), `InputMarker` (which operator input a deferred refusal was
+made against, persisted as text) or `TranscriptStamp` (the file's size and modified time, telling a caller whether
+the transcript changed since it last asked). A caller may hold, persist and compare them, and reads a persisted mark back
+through `persisted_mark`; only session builds one, sizes a transcript (`end_mark`) or does arithmetic on its bytes.
+A transcript file's path is built only by session too (a caller may name a folder to list): `in_project` resolves a
+session id inside a project folder, refusing one that leaves it, `chain_link` does so in the folder of a transcript in
+hand, and `by_id` finds a session's newest transcript across the project folders. `confined` holds a handle to the
+allowed roots (the empty handle outside them), `transcript_identity` resolves one to the file it names, and
+`projects_folder` and `workspace_projects` name the projects folder and a workspace's project folder in it, and
+`memory_folder` the memory folder beside a transcript, so a caller never spells any of them. Nothing a caller persists or prints
+holds a path: a persisted reference is the session id (`session_id`, or `known_session_id` when a payload may name it
+first), resolved back through `in_project` or `chain_link`, and a message names the session id.
 
-## The hook readers
+Every question takes its subject by position and its port by keyword: `transcripts=` for a question read through the
+store, `files=` for one that reads the file itself.
 
-Each reader names its query as a module constant; the query is what it reads.
+## How a question reads
 
-| Reader | Query |
+A question taking `transcripts` reads through the transcript's store. A call costs the bytes appended since the
+store's cursor, plus the rows its query selects, from the newest boundary row when it names one. A store is built in
+one read of its transcript, and only when there is none: a transcript no hook call has indexed on this machine, a
+store `cache_sweep` removed as stale, a rewritten transcript (its head or tail differs from the fingerprints its
+store holds), and a store whose table layout differs from the code's. A question that cannot answer returns an
+`Unavailable` member saying why: `MISSING` for a transcript never written (only a `FileNotFoundError` on its open)
+or a folder `transcripts_in` is asked to list that does not exist,
+`STORE` for a store that cannot be read, `UNREADABLE` for a transcript `swept_operator_messages` could not read (the
+other store-less questions raise the `OSError`).
+`session.known` raises any of them as `Unreadable`, `session.otherwise` gives the caller's stated default, and
+`session.known_unless_missing` gives the default for `MISSING` alone. A caller judging one answer takes the
+missing case from that answer; only a caller whose own result is the report of a missing transcript, ahead of
+several questions, asks `session.transcript_present`. A store found corrupt is removed and built again once.
+
+A question keeps no state between calls. The one judgment a store keeps is a classifier's verdict on a tool call:
+`session.judged_calls` stores each judge's verdict by the judge's name and the call's id in the `verdicts` table, the
+first verdict standing, and judges only the ids it holds none for. A rewritten transcript drops the verdicts with
+its rows.
+
+These questions read the file itself, with no store, because they serve reports and skills that read every
+transcript in a project folder or a synced copy, where building a store per file would cost a full read each:
+
+| Question | Reads |
 |---|---|
-| `agents_doc_check` | `SUMMARIES`, `DOC_READS` |
-| `answer_owed` | `ANSWER_LINES` |
-| `audit_report` | `REPORT_LINES` |
-| `coordination` | `BOARD_LINES` |
-| `declared_items` | `AUDITED_LINES` |
-| `gate_cadence_check` | `RECENT_LINES`, `RUNNING_LINES` |
-| `goal_check` | `START_LINES`, `OPENING_LINES` |
-| `goal_pin` | `GOAL_LINES`, `VERDICT_LINES` |
-| `held_records` | `WORK_LINES`, `OPERATOR_LINES` |
-| `merged_branches` | `BRANCH_LINES` |
-| `operator_words` | `WORD_LINES` |
-| `peer_message_check` | `PEER_LINES` |
-| `rejection_hold` | `HOLD_LINES`, bounded by `RESTART_LINES` |
-| `session_quarantine` | `EJECTS` |
-| `stop_bugged` | `REVIEWER_LINES`, over the reviewing session's own transcript |
-| `stop_check` | `WORKED_REQUEST_LINES`, `PARK_MARK_LINES`, `HANDOFF_LINES`, `AGENT_LINES`, `MATRIX_REQUEST_LINES`, `OPERATOR_TIME_LINES`, `SOURCE_LINES`, `SENT_MESSAGE_LINES`, `AUTO_REACT_LINES` |
-| `transcript_scan` | `SCAN_LINES` |
-| `transcript_view` | `VIEW_LINES` |
-| `triage_stop_check` | `STOP_LINES` |
-| `folding.first_stamped_record` | `STAMPED`, the oldest rows only |
+| `audit_lines`, `WindowWalk.lines` (one walk per chain, so a failed result names a call an earlier transcript made), `prompt_lines`, `uuid_line`, `first_reply_after`, `question_events`, `recount`, `compacted_from`, `tail_digest` | the session audit's chain, from its persisted marks |
+| `transcript_tail` | the last `_TAIL_BYTES` of a live session's transcript, for hook status |
+| `user_text_chunks`, `hook_activity`, `files_seen` | whole transcripts, for the stop-question report, hook timings and file recovery |
+| `swept_operator_messages` | whole transcripts, through the same classifier as `operator_messages`, for the memory audit's quote check |
+| `write_tail_cut` | the last `_REPLAY_TAIL_BYTES` before a stop, copied out for the misfire replay |
+| `transcripts_in`, `transcripts_under`, `transcripts_beside`, `with_subagents`, `recent_peers`, `by_id`, `transcript_for` | a folder's listing: each transcript's handle and modified time (`transcripts_in` answers `MISSING` for a folder that does not exist), the transcripts beside one in its project folder, a session with its subagents, the peers written within a window, a session's newest transcript across project folders, and the transcript a command line names by path or by session id |
+| `transcript_stamp`, `end_mark` | the transcript's stamp and size, never its bytes |
 
-## Whole-history readers
+## The rules
 
-These read whole transcripts by design: they are reports and skills an operator runs, never a hook on a tool call or
-a stop. Each one is named in `transcript_read_lint.LISTED_READERS`.
+`transcript_read_lint` runs in the `Hook source lint` step. It learns the handler from the source it parses, never
+by importing it: the handler is the one module of `harness/transcripts` that no other module of it imports. From
+that module's source it takes its public names; its marks, every public class whose one base is `int`, `str` or a
+`tuple`; and its mark readers, every public question whose return annotation names a mark and that takes no port (a
+question asking the transcript, such as `end_mark`, takes its port by keyword, and a path is no persisted value).
+The handle module is the one other module of the package, importing no other part, whose public class a public
+question of the handler takes as its first parameter (`handle.Session`). From its source the rules take its public
+names, its classes, their private fields, and the values of its private top-level string constants. A package
+holding no handler or more than one, a handler missing marks or mark readers, or a handler taking no handle module
+or more than one, fails the step.
 
-| Reader | Reads |
-|---|---|
-| `hooks/count_stop_questions.py:user_texts` | every transcript in a project folder, for the stop-question report |
-| `hooks/find_stop_hook_misfires.py:newest_assistant_text_before`, `replay` | one transcript, replayed against the Stop hook |
-| `hooks/hook_latency_report.py:transcript_lines` | every transcript of the last days, for hook timings |
-| `shared/recover_claude_files.py:build_index` | every transcript, for file contents a tool wrote |
-| `skills/hook_status/hook_status.py:tail_records` | each live session's transcript tail |
-| `skills/memory_audit/check_operator_quotes.py:tool_result_operator_texts` | every transcript, for operator quotes |
-| `skills/session_audit/session_audit.py` (ten functions) | the audited session's chain, from its cached byte offsets |
+Over every module under `harness` outside `harness/transcripts`, and every skill script under `skills`, it fails on:
 
-## The rule
+- a store `Query` or `Boundary` built outside the handler;
+- a mark built outside the handler, or a computed value handed to any handler question (in an argument by position or
+  keyword, or in a local the function assigned it to): a place in a transcript is the handler's to compute, and
+  `persisted_mark` reads back only what was persisted. Text joined with `+` is not arithmetic.
 
-`transcript_read_lint` runs in the `Hook source lint` step over every module under `harness`, except
-`harness/transcripts` and `harness/adapters`. It fails on:
+Every source is read with its relative imports resolved to absolute module names first (`from ..transcripts import
+store` is judged as `from harness.transcripts import store`), so each rule below sees one spelling of a module.
 
-- a function that reads a transcript and is not listed above;
-- a listed function that reads none;
-- a store query whose `types` name a bookkeeping line type, which the store never indexes.
+Over those modules and every module under `tests` outside `tests/transcripts` and under `integration`, it fails on:
 
-A path is a transcript's when it starts as one of these: a name or attribute containing `transcript`, a path built
-or tested with `TRANSCRIPT_SUFFIX`, or the value returned by a function that returns such a path. The rule follows it
-through assignments, `for` targets, comprehensions, `with ... as`, the path wrappers in `PATH_KEEPERS`, the last part
-of a `join`, and into the parameters of the function a call names: a bare name in its own module or the module it was
-imported from, or `module.function`. Any file read of such a path is a read, and so is any call of the raw transcript
-primitives or a seek to a file's size. Its planted controls (`transcript_read_lint.control_problems`) fail the step
-if any of these stops being seen.
+- a reach of `session` or `handle` past its public names, through `session.X`, an import under another name, the
+  module imported whole or its full dotted name, or `from harness.transcripts.session import X`; the public names are
+  the module's own top-level definitions without a leading underscore, read from its source, so a name it imports
+  and every module attribute (`__dict__`) are off the surface; a parameter or local that shadows the name is not a
+  reach;
+- `session` or `handle` handed on as a value (assigned, passed, or read through `getattr`), past which no rule can
+  follow it;
+- an import of any other module of `harness.transcripts`, or of the package whole (`from harness import
+  transcripts`, `import harness.transcripts`);
+- a reach of a handler name through another module that imports it (`goal_pin.session.X`, `from harness.hooks.goal_pin
+  import session`), or a dotted `harness.transcripts.<part>` other than the handler's or the handle's own spelling; a
+  name the other module defines itself is its own, not a relay;
+- a string naming the handler package or a module in it, or strings added together that do
+  (`"harness." + "transcripts.store"`), which `importlib` or `sys.modules` would load past every import rule;
+- a handle class named anywhere as a value, which is how one is built or handed on (`handle.Session(path)`,
+  `map(handle.Session, paths)`, `handle.Session.__new__`, `Maker = handle.Session`, a default argument, a return, a
+  list element, a conditional, a walrus, a `for` target's iterable, `a or handle.Session`, through the module under
+  another name, or the class imported under another name), when only a public function of `handle` or a question of
+  the handler builds one; naming the class as a type (an annotation, a `type` alias, a type parameter's bound or
+  default, a subscript such as `Callable[[handle.Session], ...]`) is no build, and a same-named class of another module is not a handle;
+- a read of a private field of a handle class (`transcript._path`);
+- a string, or strings added together, spelling a private value of `handle` (the hook payload's `transcript_path`
+  key), so a payload's transcript is read only through `handle.of`.
 
-The rule cannot see:
+Over every module under `harness`, the handler included, it fails on a store query whose `types` name a bookkeeping
+line type, which the store never indexes.
 
-- a path carried through an object's field or a dictionary value, or bound in an enclosing function under a name
-  that does not say transcript;
-- a call through a function held in a variable, a lambda, or a method on an instance;
-- a path read from a file or a setting under a name that does not say transcript.
+With no path outside the handler, no rule follows one: a transcript crosses out only as a handle, and the rules hold
+every way past it (building one, opening one, spelling the key a payload carries it under, reaching a private name
+of `handle` or `session`, importing another part). Its planted controls (`transcript_read_lint.control_problems`),
+one of each sign per rule, fail the step if any of these stops being seen or starts flagging what it should not.
 
-Two modules with the same file name in different packages share one call key. A reader hidden by any of these is
-still a defect: move it onto the store.
+The rules cannot see:
+
+- a handle built from an instance's own class (`type(transcript)(path)`, `transcript.__class__(path)`);
+- a handle opened without attribute syntax: `getattr` with a computed name, `vars()`, `transcript.__dict__`,
+  `object.__getattribute__`, `dataclasses.replace`, `dataclasses.asdict`, `dataclasses.astuple`;
+- a path composed outside the handler and handed to `handle.named`, which takes a command line's path as given;
+- the payload key spelled by anything but a literal or literals added together (an f-string, a `join`, a
+  `.format`, a value read from a file or a setting);
+- a transcript path a caller reads from a file, a setting or a command line itself and opens without a handle;
+- arithmetic on a mark a caller holds and never hands to a handler question (`mark - 1` compared or persisted), or a
+  computed value carried through anything but a local name into a question.
+
+Any of these is still a defect: ask the handler a question instead. The runtime guard below catches a read the
+rules miss.
+
+## The runtime guard
+
+The unit suite catches at run time what the rule cannot see. `tests/fakes.py` records, for every use of a file in
+`FakeFiles` (`stored`, which every content read goes through, the file probes `exists`, `is_file`, `modified` and
+`attributes`, `real_path`, every write and removal, and both ends of a `replace` or a copy; a folder listing, and
+any use of a path the fake holds as a folder, is no transcript use), the nearest module under `harness` on the call stack, unless a frame under `tests` that is not
+`fakes` itself and not a method of a `FakeFiles` (a subclass a test defines included) comes first (a bench's fake
+that harness code calls is the test's own use), and
+`fakes.reads_held_to_the_handler`, which `tests/conftest.py` wraps around every unit test, fails a test in which a
+path the handler read was also read, written or removed by a module under `harness` outside `harness/transcripts`
+(`reads_outside_handler`). A path counts as a transcript once the handler reads it, so no test names its transcripts;
+a test's own read is no reader. `tests/transcripts/test_transcript_guard.py` holds a planted read of each sign, a
+row of each sign driving `reads_held_to_the_handler` itself, and a row that fails when the conftest fixture stops
+wrapping every test.

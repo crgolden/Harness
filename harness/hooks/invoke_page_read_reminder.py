@@ -10,6 +10,7 @@ from harness.hooks import declaration_fields, hook_timings, parking_lot_fields
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import messages, session_home, text_lines
 from harness.shared.adapter_set import Adapters, built
+from harness.transcripts import handle
 
 PREFIX = messages.Message("invoke_page_read_reminder.PREFIX", "Declaration notice, owing no page read: {notices}.")
 NOTICE_STATE_FOLDER = "page-read-notice"
@@ -50,10 +51,10 @@ class NoticeFiles(Protocol):
 class Notices:
     files: NoticeFiles
     root: str
-    marker: Callable[[str | None], str | None]
+    marker: Callable[[handle.Session], str | None]
     page_url: Callable[[str], str | None]
     view: Callable[[str], View | None]
-    answered: Callable[[str], Iterable[str]]
+    answered: Callable[[handle.Session], Iterable[str]]
     timings: Callable[[str, hook_timings.Clock, Fields], object]
 
 
@@ -64,7 +65,7 @@ def process_notices(adapters: Adapters) -> Notices:
     def view(session: str) -> View | None:
         return declaration.read_view(session_home.declaration_path(session, adapters=adapters), adapters)
 
-    def answered(transcript: str) -> list[str]:
+    def answered(transcript: handle.Session) -> list[str]:
         return [
             str(answer.get(parking_lot_fields.ROW_ID))
             for answer in declaration.page_answers(transcript, adapters=adapters)
@@ -125,24 +126,28 @@ def record_told(session: str, marker: str | None, stores: set[str], notices: Not
     notices.files.write_text(path, json.dumps({MARKER_KEY: marker, STORES_KEY: sorted(stores)}))
 
 
-def after_tool(payload: dict[str, Any], *, notices: Notices | Adapters) -> messages.Text | None:
+def after_tool(
+    payload: dict[str, Any], transcript: handle.Session, *, notices: Notices | Adapters
+) -> messages.Text | None:
     place = built(notices, process_notices)
     clock = hook_timings.Clock()
     try:
-        return notice_after_tool(payload, clock, place)
+        return notice_after_tool(payload, transcript, clock, place)
     finally:
         place.timings(TIMING_HOOK, clock, [(TOOL_FIELD, payload.get(protocol.TOOL_NAME))])
 
 
-def notice_after_tool(payload: dict[str, Any], clock: hook_timings.Clock, notices: Notices) -> messages.Text | None:
+def notice_after_tool(
+    payload: dict[str, Any], transcript: handle.Session, clock: hook_timings.Clock, notices: Notices
+) -> messages.Text | None:
     session = payload.get(protocol.SESSION_ID)
     marker = None
     if isinstance(session, str):
         with clock.span(MARKER_SPAN):
-            marker = notices.marker(payload.get(protocol.TRANSCRIPT_PATH))
+            marker = notices.marker(transcript)
         if stores_told(session, marker, notices) or not claim_notice(session, marker, notices):
             return None
-    owed = owed_reads(payload, notices, clock)
+    owed = owed_reads(payload, transcript, notices, clock)
     if not isinstance(session, str):
         return format_notice(owed)
     if not owed:
@@ -162,16 +167,21 @@ def format_notice(owed: dict[str, messages.Text]) -> messages.Text | None:
     return messages.text(PREFIX, notices=messages.joined(NOTICE_SEPARATOR, owed.values()))
 
 
-def reminder(payload: dict[str, Any], *, notices: Notices | Adapters) -> messages.Text | None:
-    return format_notice(owed_reads(payload, built(notices, process_notices)))
+def reminder(
+    payload: dict[str, Any], transcript: handle.Session, *, notices: Notices | Adapters
+) -> messages.Text | None:
+    return format_notice(owed_reads(payload, transcript, built(notices, process_notices)))
 
 
 def owed_reads(
-    payload: dict[str, Any], notices: Notices, clock: hook_timings.Clock | None = None
+    payload: dict[str, Any],
+    transcript: handle.Session,
+    notices: Notices,
+    clock: hook_timings.Clock | None = None,
 ) -> dict[str, messages.Text]:
     clock = clock if clock is not None else hook_timings.Clock()
-    transcript, session = payload.get(protocol.TRANSCRIPT_PATH), payload.get(protocol.SESSION_ID)
-    if not isinstance(transcript, str) or not isinstance(session, str):
+    session = payload.get(protocol.SESSION_ID)
+    if not transcript or not isinstance(session, str):
         return {}
     with clock.span(PAGE_URL_SPAN):
         page_url = notices.page_url(session)
@@ -182,7 +192,7 @@ def owed_reads(
     return {declaration_fields.PENDING: pending} if pending else {}
 
 
-def answered_pending(session: str, transcript: str, notices: Notices) -> messages.Text | None:
+def answered_pending(session: str, transcript: handle.Session, notices: Notices) -> messages.Text | None:
     data = notices.view(session)
     if data is None:
         return None

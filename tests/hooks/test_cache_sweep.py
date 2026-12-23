@@ -5,7 +5,6 @@ import os
 from harness.hooks import cache_sweep
 from harness.shared import atomic_write, claude_temp
 from harness.testing import generated
-from harness.transcripts import store
 from tests.fakes import FakeStores, fake_adapters
 from tests.words import word
 
@@ -70,7 +69,7 @@ class Roots:
 
 
 def key() -> str:
-    return generated.drawn(generated.SHA_DIGITS, cache_sweep.KEY_DIGITS)
+    return generated.drawn(generated.SHA_DIGITS, claude_temp.CACHE_KEY_DIGITS)
 
 
 def keyed(root: str) -> str:
@@ -255,11 +254,11 @@ def test_control_an_entry_it_cannot_remove_is_not_reported_removed() -> None:
 
 def store_group(root: str) -> tuple[str, str]:
     held = key()
-    return held, os.path.join(root, held + store.STORE_SUFFIX)
+    return held, os.path.join(root, held + claude_temp.STORE_SUFFIX)
 
 
 def member(root: str, held: str) -> str:
-    return os.path.join(root, held + store.STORE_SUFFIX + word())
+    return os.path.join(root, held + claude_temp.STORE_SUFFIX + word())
 
 
 def store_sweep_of(roots: Roots, stores: FakeStores, root: str) -> cache_sweep.Sweep:
@@ -319,14 +318,12 @@ def test_must_resume_counting_every_listed_file_of_a_removed_store() -> None:
     root = word()
     first, later = ordered(root, generated.SMALLEST_COUNT)
     held = os.path.basename(first)
-    group = os.path.join(root, held + store.STORE_SUFFIX)
+    group = os.path.join(root, held + claude_temp.STORE_SUFFIX)
     wal, shm = member(root, held), member(root, held)
     stores = FakeStores()
     stores.changes[group] = STALE_AT
     roots = Roots(folders={later: STALE_AT}, files={group: STALE_AT, wal: STALE_AT, shm: STALE_AT})
-    sweep = dataclasses.replace(
-        store_sweep_of(roots, stores, root), examined=len((group, wal, shm))
-    )
+    sweep = dataclasses.replace(store_sweep_of(roots, stores, root), examined=len((group, wal, shm)))
     assert cache_sweep.swept(sweep) == [group]
     roots.files.clear()
     assert cache_sweep.swept(sweep) == [later]
@@ -354,7 +351,7 @@ def test_control_a_key_named_file_of_another_kind_in_the_store_root_is_swept_alo
 def test_control_a_store_file_outside_the_store_root_is_swept_alone() -> None:
     root, other = word(), word()
     held = key()
-    loose = os.path.join(other, held + store.STORE_SUFFIX)
+    loose = os.path.join(other, held + claude_temp.STORE_SUFFIX)
     stores = FakeStores()
     sweep = dataclasses.replace(
         sweep_of(Roots(files={loose: STALE_AT}), other),
@@ -377,6 +374,6 @@ def test_control_a_store_it_cannot_remove_is_not_reported_removed() -> None:
 def test_must_sweep_the_transcript_store_with_the_handed_stores() -> None:
     adapters = fake_adapters()
     sweep = cache_sweep.process_sweep(adapters)
-    held = claude_temp.transcript_store_root_of(adapters)
+    held = claude_temp.index_stores_root_of(adapters)
     assert sweep.store_root == cache_sweep.StoreRoot(root=held, stores=adapters.stores)
     assert held in sweep.roots

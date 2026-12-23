@@ -2,7 +2,7 @@ import os
 from typing import Any
 
 from harness.hooks import parking_lot_fields
-from harness.shared import claude_code_protocol, exit_codes, workspace_names
+from harness.shared import audit_catalog, claude_code_protocol, exit_codes, plain_words, workspace_names
 from harness.skills.session_audit import session_audit as audit
 from harness.testing import generated
 from tests import picks
@@ -10,6 +10,7 @@ from tests.skills.session_audit.bench import (
     PEER,
     Bench,
     assistant,
+    compact_boundary,
     folder,
     queued,
     said,
@@ -21,6 +22,7 @@ from tests.skills.session_audit.bench import (
     user,
     words,
 )
+from tests.transcripts import transcript_fixtures
 
 
 class Window:
@@ -42,10 +44,10 @@ class Window:
             assistant(
                 self.reply,
                 text_block(self.reply_text),
-                tool_use(self.tool, self.tool_name, {picks.first(audit.SUMMARY_KEYS): self.path}),
+                tool_use(self.tool, self.tool_name, {claude_code_protocol.FILE_PATH: self.path}),
             ),
             user(uid(), [tool_result(self.tool, self.error_text, error=True)]),
-            user(uid(), [text_block(picks.second(audit.INTERRUPT_MARKERS))]),
+            user(uid(), [text_block(picks.second(claude_code_protocol.INTERRUPT_MARKERS))]),
             user(uid(), self.peer_text, peer, claude_code_protocol.SYSTEM),
             queued(uid(), self.queued_text, peer),
             said(self.long, self.long_text),
@@ -81,7 +83,7 @@ def test_must_show_an_error_tool_result_against_its_tool() -> None:
 
 def test_must_show_residue_inside_the_window() -> None:
     seen = Window()
-    assert audit.RESIDUE_LINE.format(text=picks.second(audit.INTERRUPT_MARKERS)) in seen.lines()
+    assert audit.RESIDUE_LINE.format(text=picks.second(claude_code_protocol.INTERRUPT_MARKERS)) in seen.lines()
 
 
 def test_must_show_a_peer_message() -> None:
@@ -148,9 +150,8 @@ def test_must_cut_the_window_at_max_chars() -> None:
 
 def test_must_say_the_transcript_is_missing_and_show_only_the_cached_text() -> None:
     seen = Window()
-    transcript = seen.bench.transcript()
-    seen.bench.files.remove(transcript)
-    assert picks.last(seen.lines()) == audit.CONTEXT_MISSING.format(path=transcript)
+    transcript_fixtures.remove(seen.bench.files, seen.bench.transcript())
+    assert picks.last(seen.lines()) == audit.CONTEXT_MISSING.format(session=seen.bench.session)
 
 
 def test_must_cut_a_long_reply_before_its_late_phrase_in_the_plain_view() -> None:
@@ -182,7 +183,7 @@ def test_control_find_reports_no_match_for_a_tool_input() -> None:
 
 def test_control_find_reports_no_match_for_a_user_record() -> None:
     seen = Window()
-    needle = picks.second(audit.INTERRUPT_MARKERS)
+    needle = picks.second(claude_code_protocol.INTERRUPT_MARKERS)
     assert picks.last(seen.found(needle)) == audit.NO_MATCH.format(needle=needle)
 
 
@@ -209,3 +210,93 @@ def test_must_refuse_answered_citing_a_user_record() -> None:
     seen = Window()
     problem = audit.record_verdict(seen.cache, seen.ask, parking_lot_fields.ANSWERED, f"{words()} {seen.next}", [])
     assert problem == audit.NO_LATER_REPLY
+
+
+def test_must_stop_before_printing_the_next_operator_message() -> None:
+    seen = Window()
+    operator = audit.OPERATOR_LINE.format(
+        id=audit.short_id(seen.next), channel=claude_code_protocol.TYPED_SOURCE, text=seen.next_text
+    )
+    assert operator not in seen.lines()
+
+
+def test_must_refuse_answered_citing_a_reply_at_the_messages_own_position() -> None:
+    bench = Bench()
+    ask, reply = uid(), uid()
+    cache, _ = bench.synced(typed(ask, words()), said(reply, words()))
+    moved = [dict(m, **{audit.START_FIELD: m[audit.END_FIELD]}) for m in cache.messages()]
+    bench.files.write_text(cache.messages_path, audit.jsonl(moved))
+    problem = audit.record_verdict(cache, ask, parking_lot_fields.ANSWERED, f"{words()} {reply}", [])
+    assert problem == audit.NO_LATER_REPLY
+
+
+def test_must_show_the_margin_on_each_side_of_a_found_phrase() -> None:
+    reply, needle = uid(), generated.lowercase_token()
+    before, after = generated.lowercase_token(audit.FOUND_MARGIN), generated.lowercase_token(audit.FOUND_MARGIN)
+    text = generated.lowercase_token(audit.FOUND_MARGIN) + before + needle + after + generated.lowercase_token()
+    ask = uid()
+    cache, _ = Bench().synced(typed(ask, words()), said(reply, text))
+    lines = audit.context(cache, ask, audit.DEFAULT_MAX_CHARS, find=needle.upper())
+    passage = audit.excerpt(before + needle + after, audit.FOUND_TEXT)
+    assert audit.FOUND_LINE.format(uuid=reply, passage=passage) in lines
+
+
+def answered_body() -> str:
+    return picks.second(claude_code_protocol.ANSWER_PREFIXES) + plain_words.SPACE + words()
+
+
+def opening(cache: audit.Cache, message_id: str) -> list[str]:
+    message = {m[claude_code_protocol.BLOCK_ID]: m for m in cache.messages()}[message_id]
+    head = audit.MESSAGE_HEAD.format(
+        id=message_id, seq=message[audit.SEQ_FIELD], ts=message[audit.TS_FIELD], channel=message[audit.CHANNEL_FIELD]
+    )
+    return [head, message[claude_code_protocol.TEXT], audit.RULE]
+
+
+def test_must_stop_at_once_at_a_message_sharing_the_examined_record() -> None:
+    record, tool = uid(), uid()
+    cache, _ = Bench().synced(
+        user(record, [tool_result(tool, answered_body()), text_block(words())]), said(uid(), words())
+    )
+    answer_id = record + audit_catalog.ID_SUFFIX_MARK + tool
+    assert audit.context(cache, answer_id, audit.DEFAULT_MAX_CHARS) == [
+        *opening(cache, answer_id),
+        audit.NEXT_MESSAGE.format(id=audit.short_id(record)),
+    ]
+
+
+class CopiedAnswers:
+    def __init__(self) -> None:
+        self.bench = Bench()
+        fork, fork_text, record = uid(), words(), uid()
+        low_tool, high_tool = sorted((uid(), uid()))
+        self.low_body, self.high_body = answered_body(), answered_body()
+        answers = user(record, [tool_result(low_tool, self.low_body), tool_result(high_tool, self.high_body)])
+        self.bench.write(
+            self.bench.transcript(generated.lowercase_token()), typed(uid(), words()), answers, said(fork, fork_text)
+        )
+        self.bench.write(
+            self.bench.transcript(),
+            compact_boundary(uid(), fork),
+            said(fork, fork_text),
+            answers,
+            typed(uid(), words()),
+        )
+        self.cache = self.bench.cache()
+        audit.sync(self.cache)
+        self.low = record + audit_catalog.ID_SUFFIX_MARK + low_tool
+        self.high = record + audit_catalog.ID_SUFFIX_MARK + high_tool
+
+    def operator(self, message_id: str, body: str) -> str:
+        return audit.OPERATOR_LINE.format(
+            id=audit.short_id(message_id),
+            channel=audit_catalog.ANSWER_CHANNEL,
+            text=audit.excerpt(body, audit.WINDOW_TEXT),
+        )
+
+
+def test_must_show_the_other_rows_of_the_examined_record_where_the_child_copies_it() -> None:
+    seen = CopiedAnswers()
+    lines = audit.context(seen.cache, seen.high, audit.DEFAULT_MAX_CHARS)
+    shown = (seen.operator(seen.low, seen.low_body) in lines, seen.operator(seen.high, seen.high_body) in lines)
+    assert shown == (True, False)

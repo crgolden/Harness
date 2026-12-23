@@ -17,11 +17,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 HOLDS_BACK = "holds back"
 
-
-STOP_HOOK_RULES_TXT = "stop-hook-rules.txt"
-VERIFIED = "VERIFIED:"
-REFUSING = "REFUSING:"
-
 STOP_CHECK = os.path.join(HERE, "stop_check.py")
 OPENING_HELP = "here to help you reach your goal"
 HINDERING_WORDS = ("hold back", HOLDS_BACK, "works against", "work against", "costs the session")

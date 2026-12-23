@@ -9,6 +9,7 @@ from typing import Any, Protocol
 from harness import ports
 from harness.shared import messages, text_lines
 from harness.shared.adapter_set import Adapters, built
+from harness.transcripts import handle
 
 WORKABLE_SUFFIX = ".workable.json"
 LISTING = messages.Message(
@@ -36,12 +37,12 @@ class StateFiles(ports.TextFiles, Protocol):
 
 @dataclass(frozen=True)
 class Workable:
-    item_or_holds: Callable[[str | None], tuple[str | None, str | None, Any]]
+    item_or_holds: Callable[[handle.Session], tuple[str | None, str | None, Any]]
     owed: Callable[[str], Sequence[str]]
     is_master: Callable[[], bool]
-    holds_writes: Callable[[str | None], bool]
-    work_total: Callable[[str | None], int]
-    rejected: Callable[[str | None], Sequence[str]]
+    holds_writes: Callable[[handle.Session], bool]
+    work_total: Callable[[handle.Session], int | None]
+    rejected: Callable[[handle.Session], Sequence[str]]
     files: StateFiles
 
 
@@ -56,22 +57,22 @@ def process_workable(adapters: Adapters) -> Workable:
         owed=functools.partial(card_owed.owed, cards=adapters),
         is_master=is_master,
         holds_writes=functools.partial(turn_origin.holds_writes, turns=adapters),
-        work_total=functools.partial(held_records.work_total, fold=adapters),
+        work_total=functools.partial(held_records.work_total, counted=adapters),
         rejected=functools.partial(rejection_hold.refused_scripts, adapters=adapters),
         files=adapters.files,
     )
 
 
-def workable(transcript_path: str | None, session_id: str, *, place: Workable | Adapters) -> list[messages.Text]:
+def workable(transcript: handle.Session, session_id: str, *, place: Workable | Adapters) -> list[messages.Text]:
     place = built(place, process_workable)
     found: list[messages.Text] = []
-    item, expired, _held = place.item_or_holds(transcript_path)
+    item, expired, _held = place.item_or_holds(transcript)
     if item:
         found.append(messages.text(ITEM_LEAD, item=item))
     if expired:
         found.append(messages.text(EXPIRED_LEAD, wait=expired))
-    held = page_writes_held(transcript_path, place)
-    rejected = place.rejected(transcript_path)
+    held = page_writes_held(transcript, place)
+    rejected = place.rejected(transcript)
     found += [
         messages.text(OWED_LEAD, line=line)
         for line in place.owed(session_id)
@@ -80,16 +81,16 @@ def workable(transcript_path: str | None, session_id: str, *, place: Workable | 
     return found
 
 
-def page_writes_held(transcript_path: str | None, place: Workable) -> bool:
-    return place.is_master() and place.holds_writes(transcript_path)
+def page_writes_held(transcript: handle.Session, place: Workable) -> bool:
+    return place.is_master() and place.holds_writes(transcript)
 
 
 def fingerprint(items: Sequence[str]) -> str:
     return hashlib.sha256(text_lines.LINE_END.join(sorted(items)).encode()).hexdigest()
 
 
-def work_count(transcript_path: str | None, *, place: Workable | Adapters) -> int:
-    return built(place, process_workable).work_total(transcript_path)
+def work_count(transcript: handle.Session, *, place: Workable | Adapters) -> int | None:
+    return built(place, process_workable).work_total(transcript)
 
 
 def state_path(state_root: str, safe_id: str) -> str:
@@ -104,11 +105,13 @@ def repeats(
     state_root: str,
     safe_id: str,
     items: Sequence[str],
-    work: int,
+    work: int | None,
     marker: str | None = None,
     *,
     files: StateFiles,
 ) -> bool:
+    if work is None:
+        return False
     try:
         prior: object = json.loads(files.read_text(state_path(state_root, safe_id)))
     except OSError, ValueError:
@@ -120,11 +123,13 @@ def remember(
     state_root: str,
     safe_id: str,
     items: Sequence[str],
-    work: int,
+    work: int | None,
     marker: str | None = None,
     *,
     files: StateFiles,
 ) -> None:
+    if work is None:
+        return
     try:
         files.make_dirs(state_root)
         files.write_text(state_path(state_root, safe_id), json.dumps(state_of(items, work, marker)))

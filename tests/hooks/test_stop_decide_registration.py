@@ -3,6 +3,7 @@ import os
 from harness.hooks import coordination, master_session
 from harness.hooks import stop_check as gate
 from harness.shared import session_home
+from harness.transcripts import handle
 from tests import picks
 from tests.fakes import FakeFiles
 from tests.hooks.stop_bench import quiet
@@ -10,11 +11,13 @@ from tests.words import folder, phrase, word
 
 
 def held(signal: str | None, board: coordination.Board | None = None) -> tuple[str | None, str | None]:
-    return gate.registration_hold(signal, folder(), word(), folder(), board or unconfigured())
+    return gate.registration_hold(signal, handle.named(folder()), word(), folder(), board or unconfigured())
 
 
 def unconfigured() -> coordination.Board:
-    return coordination.Board(files=FakeFiles(), fold=lambda *_: {}, machine=word(), url=None)
+    return coordination.Board(
+        files=FakeFiles(), calls=lambda *_: [], unprompted=lambda *_: False, machine=word(), url=None
+    )
 
 
 def test_must_hold_no_registration_against_the_operator_s_grant() -> None:

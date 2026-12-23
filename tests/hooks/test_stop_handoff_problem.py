@@ -4,10 +4,12 @@ from typing import Any
 
 from harness.hooks import landing_words, stop_tokens
 from harness.hooks import stop_check as gate
-from harness.shared import claude_code_protocol, pwsh_args, workspace_names
+from harness.shared import pwsh_args, workspace_names
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks
 from tests.hooks.stop_bench import Raising, Recorder
+from tests.transcripts import transcript_fixtures
 from tests.words import DRIVE_MARK, folder, line, word
 
 FORWARD_SLASH = "/"
@@ -34,7 +36,7 @@ class RaisingPeers:
 class Bench:
     def __init__(self) -> None:
         self.session = generated.session_id()
-        self.transcript = folder(word(), self.session + claude_code_protocol.TRANSCRIPT_SUFFIX)
+        self.transcript = transcript_fixtures.placed(folder(word()), self.session)
         self.workspace = folder(word())
         self.repo = generated.repo_name()
         self.main = os.path.join(self.workspace, self.repo)
@@ -77,7 +79,7 @@ def plain_ask(*words: str) -> str:
 
 def test_must_read_nothing_with_no_transcript() -> None:
     bench = Bench()
-    found = gate.handoff_problem(plain_ask(), None, handoffs=bench.handoffs)
+    found = gate.handoff_problem(plain_ask(), handle.EMPTY, handoffs=bench.handoffs)
     assert (found, bench.closure.asked) == (None, False)
 
 

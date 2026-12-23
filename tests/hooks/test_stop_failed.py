@@ -6,6 +6,7 @@ from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import claude_temp, text_lines
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks
 from tests.fakes import FakeFiles, RefusingAppends, bound, fake_adapters
 from tests.words import folder, word
@@ -16,7 +17,7 @@ class Failing:
         self.met = achieved
         self.decisions: list[tuple[str, str, str]] = []
         self.errors: list[tuple[str, str, BaseException]] = []
-        self.asked: list[str | None] = []
+        self.asked: list[handle.Session] = []
 
     def write_decision(self, root: str, session: str, signal: str) -> None:
         self.decisions.append((root, session, signal))
@@ -24,8 +25,8 @@ class Failing:
     def write_error(self, root: str, session: str, error: BaseException) -> None:
         self.errors.append((root, session, error))
 
-    def achieved(self, path: str | None) -> bool:
-        self.asked.append(path)
+    def achieved(self, transcript: handle.Session) -> bool:
+        self.asked.append(transcript)
         return self.met
 
     def failure(self) -> gate.Failure:
@@ -46,38 +47,39 @@ def moment() -> datetime:
 
 def test_must_name_the_error_of_a_stop_the_gate_failed_to_judge() -> None:
     failing, error = Failing(), LookupError(word())
-    out = gate.failed_stop(error, None, None, None, failure=failing.failure())
+    out = gate.failed_stop(error, None, handle.EMPTY, None, failure=failing.failure())
     assert out == gate.envelope(gate.ERROR_SIGNAL, gate.refused(gate.FAILED_REASON, error=gate.error_summary(error)))
 
 
 def test_must_end_the_turn_of_a_failed_stop_whose_goal_was_met() -> None:
     failing, text = Failing(achieved=True), generated.text()
     payload = {protocol.LAST_ASSISTANT_MESSAGE: text}
-    out = gate.failed_stop(LookupError(word()), payload, None, None, failure=failing.failure())
+    out = gate.failed_stop(LookupError(word()), payload, handle.EMPTY, None, failure=failing.failure())
     assert out == gate.envelope(gate.GOAL_ACHIEVED_SIGNAL, None, text=text)
 
 
 def test_must_log_the_failed_decision_and_its_error_under_the_state_root() -> None:
     failing, error, root, session = Failing(), LookupError(word()), folder(word()), word()
-    gate.failed_stop(error, {protocol.SESSION_ID: session}, None, root, failure=failing.failure())
+    gate.failed_stop(error, {protocol.SESSION_ID: session}, handle.EMPTY, root, failure=failing.failure())
     decision = gate.ERROR_DECISION_PREFIX + LookupError.__name__
     assert (failing.decisions, failing.errors) == ([(root, session, decision)], [(root, session, error)])
 
 
 def test_control_a_failed_stop_with_no_state_root_logs_nothing() -> None:
     failing = Failing()
-    gate.failed_stop(LookupError(word()), {protocol.SESSION_ID: word()}, None, None, failure=failing.failure())
+    gate.failed_stop(LookupError(word()), {protocol.SESSION_ID: word()}, handle.EMPTY, None, failure=failing.failure())
     assert (failing.decisions, failing.errors) == ([], [])
 
 
 def test_must_name_the_session_from_the_transcript_when_the_payload_names_none() -> None:
     failing, stem, root = Failing(), word(), folder(word())
-    gate.failed_stop(LookupError(word()), None, folder(stem + os.extsep + word()), root, failure=failing.failure())
+    transcript = handle.named(folder(stem + os.extsep + word()))
+    gate.failed_stop(LookupError(word()), None, transcript, root, failure=failing.failure())
     assert picks.second(picks.first(failing.decisions)) == stem
 
 
 def test_must_ask_the_goal_of_the_transcript_the_stop_failed_on() -> None:
-    failing, path = Failing(), folder(word())
+    failing, path = Failing(), handle.named(folder(word()))
     gate.failed_stop(LookupError(word()), None, path, None, failure=failing.failure())
     assert failing.asked == [path]
 
@@ -100,27 +102,23 @@ def test_must_log_the_live_failures_decision_and_error_through_the_handed_files(
 
 
 def test_must_end_a_failed_stop_whose_goal_was_met() -> None:
-    assert (
-        gate.achieved_despite_error(folder(word()), achieved=lambda _: True, record=list[BaseException]().append)
-        is True
-    )
+    record = list[BaseException]().append
+    assert gate.achieved_despite_error(handle.named(folder(word())), achieved=lambda _: True, record=record) is True
 
 
 def test_control_an_unmet_goal_keeps_a_failed_stop_refused() -> None:
-    assert (
-        gate.achieved_despite_error(folder(word()), achieved=lambda _: False, record=list[BaseException]().append)
-        is False
-    )
+    record = list[BaseException]().append
+    assert gate.achieved_despite_error(handle.named(folder(word())), achieved=lambda _: False, record=record) is False
 
 
 def test_must_keep_a_failed_stop_refused_and_record_when_the_goal_reader_fails() -> None:
     recorded, error = Recorded(), LookupError(word())
 
-    def failing_reader(_: str | None) -> bool:
+    def failing_reader(_: handle.Session) -> bool:
         raise error
 
     assert (
-        gate.achieved_despite_error(folder(word()), achieved=failing_reader, record=recorded.record),
+        gate.achieved_despite_error(handle.named(folder(word())), achieved=failing_reader, record=recorded.record),
         recorded.errors,
     ) == (
         False,
@@ -131,7 +129,7 @@ def test_must_keep_a_failed_stop_refused_and_record_when_the_goal_reader_fails()
 def test_control_no_transcript_asks_no_goal() -> None:
     failing = Failing(achieved=True)
     assert (
-        gate.achieved_despite_error(None, achieved=failing.achieved, record=list[BaseException]().append),
+        gate.achieved_despite_error(handle.EMPTY, achieved=failing.achieved, record=list[BaseException]().append),
         failing.asked,
     ) == (False, [])
 

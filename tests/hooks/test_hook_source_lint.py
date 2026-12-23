@@ -6,7 +6,7 @@ from collections.abc import Callable
 import pytest
 
 from harness.hooks import hook_exit_reach, hook_source_lint, shell_command_rules, stop_tokens
-from harness.shared import adapter_set, messages, text_lines, workspace_names
+from harness.shared import adapter_set, messages, plain_words, text_lines, workspace_names
 from harness.testing import generated
 from tests import picks
 from tests.fakes import FakeFiles
@@ -14,7 +14,6 @@ from tests.words import quoted
 
 MODULE_JOIN = "."
 SLASH = "/"
-SPACE = " "
 SLOT_OPEN = "{"
 SLOT_CLOSE = "}"
 CARET = "^"
@@ -419,7 +418,7 @@ def test_must_report_a_key_two_messages_share() -> None:
 
 def test_must_report_a_message_holding_a_head_a_hook_matches() -> None:
     module, name, head = message_module(), message_name(), picks.first(hook_source_lint.READ_BACK)
-    text = SPACE.join((token(), head, token()))
+    text = plain_words.SPACE.join((token(), head, token()))
     sources = [(module, ast.parse(message_line(name, own_key(module, name), text) + reading(name)))]
     expected = hook_source_lint.READ_BACK_MESSAGE.format(at=message_at(module), name=name, text=head)
     assert hook_source_lint.message_problems(sources) == [expected]
@@ -545,7 +544,7 @@ def test_must_see_the_planted_fragment_handed_to_a_text_slot() -> None:
 
 def test_control_a_fixed_message_holding_a_head_a_hook_matches_is_no_problem() -> None:
     module, name, head = message_module(), message_name(), picks.first(hook_source_lint.READ_BACK)
-    text = SPACE.join((token(), head, token()))
+    text = plain_words.SPACE.join((token(), head, token()))
     line = MESSAGE_LINE.format(
         name=name, kind=messages.Fixed.__name__, key=quoted(own_key(module, name)), text=quoted(text)
     )
@@ -554,61 +553,6 @@ def test_control_a_fixed_message_holding_a_head_a_hook_matches_is_no_problem() -
 
 def test_must_see_the_planted_plain_message_holding_a_matched_head() -> None:
     assert hook_source_lint.READ_BACK_CONTROL not in hook_source_lint.control_problems()
-
-
-def kind_name() -> str:
-    return token().upper() + hook_source_lint.KIND_SUFFIX
-
-
-def kind_module(**kinds: str) -> tuple[types.ModuleType, ast.Module]:
-    made = types.ModuleType(token())
-    vars(made).update(kinds)
-    lines = [hook_source_lint.PLANTED_KIND_LINE.format(name=name, value=value) for name, value in kinds.items()]
-    return made, ast.parse(text_lines.LINE_END.join(lines))
-
-
-def full_name(module: types.ModuleType, name: str) -> str:
-    return hook_source_lint.KIND_NAME.format(module=module.__name__, name=name)
-
-
-def test_must_report_two_kinds_sharing_a_value() -> None:
-    kind, first, second = generated.text(), kind_name(), kind_name()
-    module, tree = kind_module(**{first: kind, second: kind})
-    names = sorted((full_name(module, first), full_name(module, second)))
-    expected = hook_source_lint.SHARED_KIND.format(names=hook_source_lint.KIND_JOIN.join(names), kind=kind)
-    assert hook_source_lint.shared_kinds(hook_source_lint.module_kinds([(module, tree)])) == [expected]
-
-
-def test_control_kinds_of_distinct_values_share_nothing() -> None:
-    planted = kind_module(**{kind_name(): generated.text(), kind_name(): generated.text()})
-    assert hook_source_lint.shared_kinds(hook_source_lint.module_kinds([planted])) == []
-
-
-def test_control_a_kind_a_module_only_imports_is_not_its_own() -> None:
-    name = kind_name()
-    module, _ = kind_module(**{name: generated.text()})
-    assert hook_source_lint.module_kinds([(module, ast.Module(body=[], type_ignores=[]))]) == {}
-
-
-def test_control_a_name_without_the_kind_suffix_is_no_kind() -> None:
-    planted = kind_module(**{token(): generated.text()})
-    assert hook_source_lint.module_kinds([planted]) == {}
-
-
-def no_kind_module(name: str) -> types.ModuleType:
-    module, _ = kind_module()
-    return module
-
-
-def test_must_report_a_tree_holding_no_kind() -> None:
-    module = os.path.join(hook_source_lint.HERE, generated.file_name(workspace_names.PYTHON_SUFFIX))
-    source = hook_source_lint.PLANTED_KIND_LINE.format(name=token(), value=generated.text())
-    files = FakeFiles({module: source})
-    assert hook_source_lint.kind_problems(files, no_kind_module) == [hook_source_lint.NO_KINDS]
-
-
-def test_must_hold_the_shared_kind_control() -> None:
-    assert hook_source_lint.SHARED_KIND_CONTROL not in hook_source_lint.source_controls()
 
 
 def one_hook_file() -> FakeFiles:
@@ -623,7 +567,7 @@ def carrying(text: str) -> Callable[[str], types.ModuleType]:
 
 
 def python_command(separator: str, first: str, second: str) -> str:
-    return shell_command_rules.PYTHON + SPACE + quoted(first) + separator + second
+    return shell_command_rules.PYTHON + plain_words.SPACE + quoted(first) + separator + second
 
 
 def test_must_report_a_hook_message_naming_a_command_the_shell_rule_refuses() -> None:
@@ -634,7 +578,7 @@ def test_must_report_a_hook_message_naming_a_command_the_shell_rule_refuses() ->
 
 
 def test_control_a_hook_message_naming_a_bare_command_is_clean() -> None:
-    text = BACKTICK + python_command(SPACE, slot(token()), slot(token())) + BACKTICK
+    text = BACKTICK + python_command(plain_words.SPACE, slot(token()), slot(token())) + BACKTICK
     assert hook_source_lint.message_command_problems(one_hook_file(), carrying(text)) == []
 
 

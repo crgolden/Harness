@@ -5,7 +5,7 @@ from typing import Any
 
 from harness.hooks import commit_blocks, declaration, declaration_fields
 from harness.hooks import parking_lot_commits as rule
-from harness.shared import exit_codes, git_args, session_home, text_lines
+from harness.shared import exit_codes, git_args, plain_words, session_home, text_lines
 from harness.testing import generated
 from tests import picks
 from tests.fakes import FakeFiles, FakeGit
@@ -229,7 +229,7 @@ class Bench:
         self.files.write_text(os.path.join(common, branch), sha)
         self.files.write_text(os.path.join(common, git_args.ORIGIN_HEAD_REF), git_args.SYMREF_PREFIX + origin)
         self.files.write_text(os.path.join(common, origin), sha if at_origin else generated.hex_token())
-        line = rule.ARGUMENT_JOIN.join(
+        line = plain_words.SPACE.join(
             [
                 generated.hex_token(),
                 sha,

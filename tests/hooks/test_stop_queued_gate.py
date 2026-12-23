@@ -5,10 +5,11 @@ from typing import Any
 from harness.hooks import landing_claims, landing_words
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol, plain_words, safe_names, session_home
+from harness.transcripts import handle
 from tests import picks
 from tests.fakes import FakeFiles, narrowed
 from tests.hooks.stop_bench import FakeCadence, Raising, Recorder, open_item
-from tests.words import SPACE, folder, line, word
+from tests.words import folder, line, word
 
 PARAGRAPH = os.linesep + os.linesep
 
@@ -43,8 +44,8 @@ def bench(
         closure_problem=closure_check,
         queued_behind_a_turn=lambda *args: turn,
         peer_ahead_in_queue=lambda *args: ahead,
-        reachable_peers=lambda transcript_path: list(peers or []),
-        declared_repo_names=lambda transcript_path: set(declared or set()),
+        reachable_peers=lambda transcript: list(peers or []),
+        declared_repo_names=lambda transcript: set(declared or set()),
         checkout_unlanded=lambda checkout: unlanded,
         files=files,
         worktrees=folder(word()),
@@ -73,7 +74,7 @@ def short_id(session: str) -> str:
 
 
 def queued_line(*words: str) -> str:
-    return gate.QUEUED_TOKEN + SPACE + line(*words)
+    return gate.QUEUED_TOKEN + plain_words.SPACE + line(*words)
 
 
 def message(*paragraphs: str) -> str:
@@ -129,7 +130,7 @@ def peer_bench(peer: Peer, unlanded: bool = True, declared: set[str] | None = No
 
 def queued(text: str, found: Bench, messaged: bool = False, messaged_to: tuple[str, ...] = (), **options: Any) -> bool:
     return gate.queued_for_a_gate(
-        text, messaged, folder(word()), messaged_to=messaged_to, queues=found.queues, **options
+        text, messaged, handle.named(folder(word())), messaged_to=messaged_to, queues=found.queues, **options
     )
 
 
@@ -281,7 +282,8 @@ def test_control_a_landing_in_prose_beside_another_queued_line_is_no_landing_wai
 
 
 def named(text: str, messaged_to: tuple[str, ...], peer: Peer) -> str | None:
-    return gate.queued_on_a_messaged_peer(text, messaged_to, folder(word()), queues=bench(peers=[peer.entry]).queues)
+    queues = bench(peers=[peer.entry]).queues
+    return gate.queued_on_a_messaged_peer(text, messaged_to, handle.named(folder(word())), queues=queues)
 
 
 def test_must_name_a_peer_named_by_its_short_id_and_addressed_this_turn() -> None:
@@ -310,7 +312,7 @@ def test_control_no_message_this_turn_names_no_peer() -> None:
 
 
 def unlanded_checkouts(peer: Peer, found: Bench) -> list[str]:
-    return gate.peer_unlanded_checkouts(peer.session, folder(word()), queues=found.queues)
+    return gate.peer_unlanded_checkouts(peer.session, handle.named(folder(word())), queues=found.queues)
 
 
 def test_must_wait_on_a_peer_worktree_of_a_declared_repo_holding_unlanded_work() -> None:
@@ -330,7 +332,7 @@ def test_control_a_landed_peer_worktree_is_not_waited_on() -> None:
 
 
 def blocks(peer: Peer, found: Bench, waited: str, checkout: str | None = None) -> bool:
-    blocked = gate.peer_change_blocks(waited, folder(word()), queues=found.queues)
+    blocked = gate.peer_change_blocks(waited, handle.named(folder(word())), queues=found.queues)
     return blocked(peer.repo, checkout or folder(word(), peer.repo))
 
 
@@ -373,8 +375,9 @@ def waits_of(found: Bench) -> gate.Waits:
 
 
 def rejected(text: str, found: Bench, messaged: bool = False, messaged_to: tuple[str, ...] = ()) -> Any:
+    own = handle.named(folder(word()))
     return gate.unaccepted_wait_claim(
-        text, messaged, folder(word()), messaged_to=messaged_to, queues=found.queues, waits=waits_of(found)
+        text, messaged, own, messaged_to=messaged_to, queues=found.queues, waits=waits_of(found)
     )
 
 
@@ -422,7 +425,7 @@ def test_control_a_named_peer_with_unlanded_work_and_the_work_closed_names_nothi
 
 
 def test_must_judge_a_message_with_both_wait_lines_as_its_queued_line() -> None:
-    text = message(gate.WAITING_TOKEN + SPACE + word(), queued_line(word()))
+    text = message(gate.WAITING_TOKEN + plain_words.SPACE + word(), queued_line(word()))
     assert rejected(text, bench()) == (gate.QUEUED_TOKEN, gate.said(gate.NO_SLOT_NO_MESSAGE_REASON))
 
 

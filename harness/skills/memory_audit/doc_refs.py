@@ -20,7 +20,6 @@ DOCS_ARGUMENT = "docs_dir"
 EXTRA_ARGUMENT = "extra"
 SLASH = "/"
 BACKSLASH = "\\"
-SPACE = " "
 HYPHEN = "-"
 FRAGMENT = "#"
 SENTENCE_END = "."
@@ -97,7 +96,7 @@ class DocRefFiles(Protocol):
 
 
 def slug(text: str) -> str:
-    return NOT_SLUG.sub("", MARKUP.sub("", text).strip().lower()).replace(SPACE, HYPHEN)
+    return NOT_SLUG.sub("", MARKUP.sub("", text).strip().lower()).replace(plain_words.SPACE, HYPHEN)
 
 
 def repo_roots(workspace: str, files: DocRefFiles) -> set[str]:
@@ -197,7 +196,7 @@ class RefCheck:
 
     def check_path(self, relative: str, text: str, doc_repo: str | None, found: re.Match[str]) -> None:
         path = found.group(PATH_GROUP).replace(BACKSLASH, SLASH)
-        unpath = path.startswith(UNPATH_PREFIXES) or SPACE in path or SLASH not in path
+        unpath = path.startswith(UNPATH_PREFIXES) or plain_words.SPACE in path or SLASH not in path
         if unpath or plain_words.before(path, SLASH) not in self.rooted:
             return
         candidates = resolve(path, self.workspace, doc_repo, self.repos)

@@ -1,5 +1,3 @@
-import functools
-from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
 import pytest
@@ -9,43 +7,49 @@ from harness.hooks import push_check as gate
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import messages
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks
+from tests.fakes import FakeFiles, fake_adapters
+from tests.transcript_records import compact_line
+from tests.transcripts import transcript_fixtures
 from tests.words import folder, line, word
 
 
 class Bench:
     def __init__(self, pushes: list[str], parked: list[str] | None = None) -> None:
-        self.transcript = folder(word())
+        self.transcript = handle.named(folder(word()))
         self.ids = [word() for _ in pushes]
         self.pushes = pushes
         self.parked_ids = parked
-        self.asked: list[tuple[str, tuple[bytes, ...]]] = []
+        self.asked: list[handle.Session] = []
         self.errors: list[BaseException] = []
 
-    def records(self, path: str, needles: Iterable[bytes]) -> Iterator[dict[str, Any]]:
-        self.asked.append((path, tuple(needles)))
-        for call_id, message in zip(self.ids, self.pushes, strict=True):
-            block = {
-                protocol.TYPE: protocol.TOOL_USE,
-                protocol.BLOCK_ID: call_id,
-                protocol.TOOL_NAME_FIELD: protocol.PUSH_NOTIFICATION,
-                protocol.TOOL_INPUT_FIELD: {protocol.MESSAGE: message},
-            }
-            yield {protocol.TYPE: protocol.ASSISTANT, protocol.MESSAGE: {protocol.CONTENT: [block]}}
+    def pushed(self, transcript: handle.Session) -> list[tuple[str, str]]:
+        self.asked.append(transcript)
+        return list(zip(self.ids, self.pushes, strict=True))
 
-    def fold(self, path: str, _kind: str, needles: Iterable[bytes], initial: Callable[[], Any], step: Any) -> Any:
-        return functools.reduce(step, self.records(path, needles), initial())
-
-    def parked(self, path: str) -> list[tuple[Any, str]]:
+    def parked(self, transcript: handle.Session) -> list[tuple[Any, str]]:
         if self.parked_ids is None:
-            raise OSError(path)
+            raise OSError(transcript)
         return [(word(), number + gate.ID_JOIN + word()) for number in self.parked_ids]
+
+    def handed(self) -> gate.Pushes:
+        return gate.Pushes(pushed=self.pushed, parked=self.parked, record=self.errors.append)
 
     def judge(
         self, message: str, tool: str = protocol.PUSH_NOTIFICATION, call: str | None = None
     ) -> tuple[str, messages.Text | None]:
-        pushes = gate.Pushes(fold=self.fold, parked=self.parked, record=self.errors.append)
-        return gate.evaluate(tool, {protocol.MESSAGE: message}, self.transcript, call, pushes=pushes)
+        return gate.evaluate(tool, {protocol.MESSAGE: message}, self.transcript, call, pushes=self.handed())
+
+
+def push_record(call_id: str, message: str) -> dict[str, Any]:
+    block = {
+        protocol.TYPE: protocol.TOOL_USE,
+        protocol.BLOCK_ID: call_id,
+        protocol.TOOL_NAME_FIELD: protocol.PUSH_NOTIFICATION,
+        protocol.TOOL_INPUT_FIELD: {protocol.MESSAGE: message},
+    }
+    return {protocol.TYPE: protocol.ASSISTANT, protocol.MESSAGE: {protocol.CONTENT: [block]}}
 
 
 def question() -> tuple[str, str]:
@@ -79,8 +83,9 @@ def test_must_record_a_parked_read_that_failed_and_let_the_push_through() -> Non
 
 
 def test_control_a_push_carrying_no_message_text_defers() -> None:
-    pushes = gate.Pushes(fold=Bench([]).fold, parked=Bench([]).parked, record=Bench([]).errors.append)
-    assert gate.evaluate(protocol.PUSH_NOTIFICATION, {}, folder(word()), None, pushes=pushes) == (gate.DEFER, None)
+    pushes = Bench([]).handed()
+    transcript = handle.named(folder(word()))
+    assert gate.evaluate(protocol.PUSH_NOTIFICATION, {}, transcript, None, pushes=pushes) == (gate.DEFER, None)
 
 
 def test_must_block_a_push_that_asks_nothing() -> None:
@@ -157,11 +162,20 @@ def test_must_read_the_same_text_under_another_call_id_as_a_repeat() -> None:
 def test_must_ask_for_the_pushes_in_this_transcript() -> None:
     bench = Bench([])
     bench.judge(asking(word()))
-    assert bench.asked == [(bench.transcript, gate.PUSH_NEEDLES)]
+    assert bench.asked == [bench.transcript]
 
 
 def test_must_read_no_earlier_push_with_no_transcript() -> None:
     bench = Bench([])
-    pushes = gate.Pushes(fold=bench.fold, parked=bench.parked, record=bench.errors.append)
-    found = gate.evaluate(protocol.PUSH_NOTIFICATION, {protocol.MESSAGE: asking(word())}, None, None, pushes=pushes)
+    found = gate.evaluate(
+        protocol.PUSH_NOTIFICATION, {protocol.MESSAGE: asking(word())}, handle.EMPTY, None, pushes=bench.handed()
+    )
     assert (found, bench.asked) == ((gate.DEFER, None), [])
+
+
+def test_must_read_each_push_the_transcript_holds_with_its_call_id() -> None:
+    files, transcript = FakeFiles(), transcript_fixtures.placed(folder(word()))
+    made = [(word(), word()), (word(), word())]
+    records = b"".join(compact_line(push_record(call_id, said)) for call_id, said in made)
+    transcript_fixtures.write_bytes(files, transcript, records)
+    assert gate.process_pushes(fake_adapters(files)).pushed(transcript) == made

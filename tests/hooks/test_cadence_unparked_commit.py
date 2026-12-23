@@ -6,7 +6,9 @@ from harness.hooks import gate_cadence_check as gate
 from harness.hooks import parking_lot_commits
 from harness.shared import workspace_names
 from harness.testing import generated
+from harness.transcripts import handle
 from tests.hooks.cadence_bench import Bench
+from tests.transcripts import transcript_fixtures
 from tests.words import folder, line, word
 
 
@@ -26,7 +28,7 @@ class EditedGate(NamedTuple):
     command: str
     repo: str
     checkout: str
-    transcript: str
+    transcript: handle.Session
 
 
 def edited_gate(bench: Bench) -> EditedGate:
@@ -157,7 +159,8 @@ def test_control_no_transcript_on_disk_owes_nothing() -> None:
     found = edited_gate(bench)
     command, repo, transcript = found.command, found.repo, found.transcript
     bench.problems.append(owed(repo))
-    bench.files.remove(transcript)
+    del bench.lines[transcript]
+    transcript_fixtures.remove(bench.files, transcript)
     assert gate.unparked_commit_message(command, bench.workspace, transcript, cadence=bench.cadence) is None
 
 
@@ -166,4 +169,4 @@ def test_control_no_transcript_named_owes_nothing() -> None:
     found = edited_gate(bench)
     command, repo = found.command, found.repo
     bench.problems.append(owed(repo))
-    assert gate.unparked_commit_message(command, bench.workspace, None, cadence=bench.cadence) is None
+    assert gate.unparked_commit_message(command, bench.workspace, handle.EMPTY, cadence=bench.cadence) is None

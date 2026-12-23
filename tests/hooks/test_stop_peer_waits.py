@@ -8,19 +8,21 @@ from harness.hooks import stop_check as gate
 from harness.hooks import work_product_closure as closure
 from harness.shared import claude_code_protocol, claude_temp, plain_words, safe_names, session_home
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks
 from tests.fakes import FakeFiles, bound, fake_adapters, narrowed
 from tests.hooks.stop_bench import Raising, Recorder
-from tests.words import SPACE, folder, word
+from tests.transcripts import transcript_fixtures
+from tests.words import folder, word
 
 
 class DeclarationCadence:
     def __init__(self) -> None:
         self.declaration = folder(word(), word())
-        self.asked: list[str] = []
+        self.asked: list[handle.Session] = []
 
-    def work_product_path(self, transcript_path: str) -> str:
-        self.asked.append(transcript_path)
+    def work_product_path(self, transcript: handle.Session) -> str:
+        self.asked.append(transcript)
         return self.declaration
 
 
@@ -52,7 +54,7 @@ class Bench:
         self.worktrees = folder(word())
         self.workspace = folder(word())
         self.session = generated.session_id()
-        self.transcript = folder(word(), self.session + claude_code_protocol.TRANSCRIPT_SUFFIX)
+        self.transcript = transcript_fixtures.placed(folder(word()), self.session)
         self.cadence: DeclarationCadence | None = DeclarationCadence()
         self.repos: dict[str, list[Any]] = {}
         self.data: Any = {declaration_fields.REPOS: self.repos}
@@ -133,11 +135,11 @@ def handoff_call(bench: Bench) -> HandoffCall:
 
 
 def queued_line(name: str) -> str:
-    return gate.QUEUED_TOKEN + SPACE + name
+    return gate.QUEUED_TOKEN + plain_words.SPACE + name
 
 
 def owner(session: str) -> str:
-    return word() + SPACE + gate.SLOT_OWNER_SESSION + session
+    return word() + plain_words.SPACE + gate.SLOT_OWNER_SESSION + session
 
 
 def test_must_read_nothing_when_the_cadence_hook_did_not_load() -> None:
@@ -148,7 +150,7 @@ def test_must_read_nothing_when_the_cadence_hook_did_not_load() -> None:
 
 def test_must_read_nothing_with_no_transcript() -> None:
     bench = Bench()
-    assert (gate.declared_peer_waits(None, peer_waits=bench.waits), bench.read) == (None, [])
+    assert (gate.declared_peer_waits(handle.EMPTY, peer_waits=bench.waits), bench.read) == (None, [])
 
 
 def test_must_read_the_declaration_the_cadence_hook_names_for_the_transcript() -> None:
@@ -223,7 +225,7 @@ def test_must_hand_the_peer_wait_the_budget_and_the_moment() -> None:
 def test_must_read_the_waited_peer_trimmed_and_in_lowercase() -> None:
     bench = Bench()
     peer = generated.session_id()
-    bench.item(generated.repo_name(), **peer_wait(SPACE + peer.upper() + SPACE))
+    bench.item(generated.repo_name(), **peer_wait(plain_words.SPACE + peer.upper() + plain_words.SPACE))
     [measured], _ = bench.found()
     *_, waited = measured
     assert waited == peer
@@ -284,7 +286,7 @@ def test_control_a_slot_another_session_holds_is_no_peer_gate() -> None:
 def test_control_an_owner_naming_no_session_is_no_peer_gate() -> None:
     bench = Bench()
     peer = generated.session_id()
-    bench.holder(word() + SPACE + peer)
+    bench.holder(word() + plain_words.SPACE + peer)
     bench.item(generated.repo_name(), **peer_wait(peer))
     bench.found()
     assert bench.peer_verdict.handed == (False,)
@@ -341,7 +343,10 @@ def test_must_hand_the_handoff_wait_the_row_it_names_trimmed_and_in_lowercase() 
     bench = Bench()
     row, data = word(), {word(): word()}
     bench.rows.answer = {row: data}
-    bench.item(generated.repo_name(), **handoff_wait(generated.session_id(), SPACE + row.upper() + SPACE))
+    bench.item(
+        generated.repo_name(),
+        **handoff_wait(generated.session_id(), plain_words.SPACE + row.upper() + plain_words.SPACE),
+    )
     bench.found()
     assert handoff_call(bench).row == data
 
@@ -417,14 +422,15 @@ def test_must_read_nothing_for_a_stop_with_no_queued_line() -> None:
     bench = Bench()
     peer = generated.session_id()
     bench.item(generated.repo_name(), **peer_wait(peer))
-    assert (bench.queued(gate.WAITING_TOKEN + SPACE + peer), bench.read) == (False, [])
+    assert (bench.queued(gate.WAITING_TOKEN + plain_words.SPACE + peer), bench.read) == (False, [])
 
 
 def test_must_read_nothing_for_a_queued_line_with_no_transcript() -> None:
     bench = Bench()
     peer = generated.session_id()
     bench.item(generated.repo_name(), **peer_wait(peer))
-    assert (gate.queued_on_peer_waits(queued_line(peer), None, peer_waits=bench.waits), bench.read) == (False, [])
+    queued = gate.queued_on_peer_waits(queued_line(peer), handle.EMPTY, peer_waits=bench.waits)
+    assert (queued, bench.read) == (False, [])
 
 
 def test_must_refuse_when_the_cadence_hook_did_not_load() -> None:
@@ -484,7 +490,7 @@ def test_must_build_the_live_bundle_from_the_module_checks() -> None:
         gate.closure_problem,
         dict(items=adapters),
         gate.handoff_rows_read,
-        dict(fold=adapters),
+        dict(results=adapters),
         session_home.worktrees_in(adapters.environ),
         adapters.files,
     )

@@ -5,24 +5,26 @@ import pytest
 
 from harness.hooks import declaration_fields
 from harness.hooks import stop_check as gate
-from harness.shared import claude_code_protocol, exit_codes
+from harness.shared import exit_codes, plain_words
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks
 from tests.fakes import FakeRun, bound, fake_adapters
 from tests.hooks.stop_bench import FakeCadence, Recorder
-from tests.words import SPACE, folder, line, phrase, word
+from tests.transcripts import transcript_fixtures
+from tests.words import folder, line, phrase, word
 
 
 class Cadence(FakeCadence):
     def __init__(self) -> None:
         super().__init__()
         self.said = [phrase(declaration_fields.ACCEPTANCE_APPROVAL_MIN_WORDS)]
-        self.texts_read: list[str] = []
+        self.texts_read: list[handle.Session] = []
         self.approves = True
         self.judged: list[tuple[str, list[str]]] = []
 
-    def said_since(self, transcript_path: str) -> list[str]:
-        self.texts_read.append(transcript_path)
+    def said_since(self, transcript: handle.Session) -> list[str]:
+        self.texts_read.append(transcript)
         return self.said
 
     def operator_approved(self, approval: str, said: list[str]) -> bool:
@@ -40,7 +42,7 @@ class Unreadable:
 
 class Bench:
     def __init__(self) -> None:
-        self.transcript = folder(word(), generated.session_id() + claude_code_protocol.TRANSCRIPT_SUFFIX)
+        self.transcript = transcript_fixtures.placed(folder(word()), generated.session_id())
         self.cadence: Any = Cadence()
         self.said_since = self.cadence.said_since
         self.declaration: Any = Recorder({})
@@ -90,7 +92,7 @@ def test_must_build_the_live_bundle_from_the_module_readers() -> None:
 
 def test_control_no_transcript_owes_nothing_and_loads_no_cadence() -> None:
     bench = Bench()
-    found = gate.acceptance_problem(None, acceptance=bench.acceptance)
+    found = gate.acceptance_problem(handle.EMPTY, acceptance=bench.acceptance)
     assert (found, bench.declaration.asked) == (None, False)
 
 
@@ -161,13 +163,13 @@ def test_must_refuse_an_entry_with_no_check_text() -> None:
 
 def test_must_refuse_an_entry_whose_check_text_is_blank() -> None:
     bench = Bench()
-    bench.declare(bench.check(**{declaration_fields.CHECK: SPACE}))
+    bench.declare(bench.check(**{declaration_fields.CHECK: plain_words.SPACE}))
     assert bench.judge() == gate.said(gate.ACCEPTANCE_INCOMPLETE)
 
 
 def test_must_refuse_an_entry_whose_pattern_is_blank() -> None:
     bench = Bench()
-    bench.declare(bench.check(**{declaration_fields.EXPECT: SPACE}))
+    bench.declare(bench.check(**{declaration_fields.EXPECT: plain_words.SPACE}))
     assert bench.judge() == gate.said(gate.ACCEPTANCE_INCOMPLETE)
 
 

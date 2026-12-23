@@ -1,36 +1,39 @@
-import json
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from typing import Any
 
-from harness.hooks import answer_owed, deferral_check
+import pytest
+
+from harness.hooks import deferral_check
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import text_lines
 from harness.testing import generated
+from harness.transcripts import handle, session
 from tests import picks
-from tests.hooks.test_answer_owed import signed
+from tests.fakes import FakeFiles, fake_adapters
 from tests.hooks.test_deferral import FakeSession, defers, item, view
+from tests.transcript_records import compact_lines, signed
+from tests.transcripts import transcript_fixtures
+from tests.words import folder, word
 
 type Record = dict[str, Any]
 
 
-class ReplayFold:
+class Bench:
     def __init__(self, records: Sequence[Record] = ()) -> None:
-        self.records = list(records)
-        self.asked: list[tuple[str, str, tuple[bytes, ...]]] = []
+        self.files = FakeFiles()
+        self.path = transcript_fixtures.placed(folder(word()), word())
+        if records:
+            transcript_fixtures.write_bytes(self.files, self.path, compact_lines(*records))
+        self.adapters = fake_adapters(self.files)
 
-    def __call__(
-        self,
-        path: str,
-        kind: str,
-        needles: tuple[bytes, ...],
-        initial: Callable[[], Record],
-        step: Callable[[Record, Record], Record],
-    ) -> Record:
-        self.asked.append((path, kind, needles))
-        state = initial()
-        for record in self.records:
-            state = step(state, record)
-        return state
+    def since(self, current: str | None) -> str:
+        return deferral_check.shown_since_last_call(self.path, current, adapters=self.adapters)
+
+    def evaluate(self, fake: FakeSession, current: str | None, agent: str | None = None) -> Any:
+        shown = deferral_check.process_shown(self.adapters)
+        return deferral_check.evaluate(
+            self.path, generated.session_id(), current, agent, adapters=fake.session(), shown=shown
+        )
 
 
 def assistant(*blocks: object) -> Record:
@@ -46,73 +49,51 @@ def called(call_id: str) -> Record:
 
 
 def thought(words: str, label: str) -> Record:
-    return {protocol.TYPE: answer_owed.THINKING, answer_owed.THINKING: words, answer_owed.SIGNATURE: signed(label)}
+    return {protocol.TYPE: protocol.THINKING, protocol.THINKING: words, protocol.SIGNATURE: signed(label)}
 
 
 def since(records: Sequence[Record], current: str) -> str:
-    return deferral_check.text_since_last_call(generated.lowercase_token(), current, ReplayFold(records))
+    return Bench(records).since(current)
 
 
 def test_must_deny_the_tool_call_that_follows_a_deferral() -> None:
-    current, transcript, session = generated.lowercase_token(), generated.lowercase_token(), generated.session_id()
-    fold = ReplayFold([assistant(said(defers()), called(current))])
-    fake = FakeSession(view(item()))
-    decision, reason = deferral_check.evaluate(transcript, session, current, adapters=fake.session(), fold=fold)
-    assert (decision, bool(reason)) == (deferral_check.DENY, True)
-    assert fake.made == [(transcript, session, fake.path)]
-
-
-def test_control_a_subagent_call_after_the_parents_deferral_defers_unfolded() -> None:
     current = generated.lowercase_token()
-    fold = ReplayFold([assistant(said(defers()), called(current))])
+    bench, fake = Bench([assistant(said(defers()), called(current))]), FakeSession(view(item()))
+    decision, reason = bench.evaluate(fake, current)
+    assert (decision, bool(reason)) == (deferral_check.DENY, True)
+
+
+def test_control_a_subagent_call_defers_without_reading_the_transcript() -> None:
     fake = FakeSession(view(item()))
-    found = deferral_check.evaluate(
-        generated.lowercase_token(),
-        generated.session_id(),
-        current,
-        generated.lowercase_token(),
-        adapters=fake.session(),
-        fold=fold,
-    )
-    assert (found, fold.asked, fake.made) == ((deferral_check.DEFER, None), [], [])
+    found = Bench().evaluate(fake, generated.lowercase_token(), generated.lowercase_token())
+    assert (found, fake.made) == ((deferral_check.DEFER, None), [])
 
 
 def test_control_a_tool_call_after_no_deferral_defers() -> None:
     current = generated.lowercase_token()
-    fold = ReplayFold([assistant(said(generated.text()), called(current))])
-    fake = FakeSession(view(item()))
+    bench = Bench([assistant(said(generated.text()), called(current))])
+    assert bench.evaluate(FakeSession(view(item())), current) == (deferral_check.DEFER, None)
+
+
+def test_control_no_transcript_reads_nothing() -> None:
     found = deferral_check.evaluate(
-        generated.lowercase_token(), generated.session_id(), current, adapters=fake.session(), fold=fold
+        handle.EMPTY, generated.session_id(), adapters=FakeSession(None).session(), shown=Bench().adapters
     )
     assert found == (deferral_check.DEFER, None)
 
 
-def test_control_no_transcript_folds_nothing() -> None:
-    fold = ReplayFold()
-    found = deferral_check.evaluate(None, generated.session_id(), adapters=FakeSession(None).session(), fold=fold)
-    assert (found, fold.asked) == ((deferral_check.DEFER, None), [])
+def test_control_no_session_reads_nothing() -> None:
+    bench = Bench()
+    found = deferral_check.evaluate(bench.path, None, adapters=FakeSession(None).session(), shown=bench.adapters)
+    assert found == (deferral_check.DEFER, None)
 
 
-def test_control_no_session_folds_nothing() -> None:
-    fold = ReplayFold()
-    found = deferral_check.evaluate(generated.lowercase_token(), None, adapters=FakeSession(None).session(), fold=fold)
-    assert (found, fold.asked) == ((deferral_check.DEFER, None), [])
+def test_must_raise_when_the_transcript_cannot_be_read() -> None:
+    with pytest.raises(session.Unreadable):
+        Bench().since(generated.lowercase_token())
 
 
-def raw(record: Record) -> bytes:
-    return json.dumps(record).encode()
-
-
-def test_must_restart_a_cold_fold_at_a_record_that_makes_a_call() -> None:
-    assert deferral_check.makes_a_call(raw(assistant(said(generated.text()), called(generated.lowercase_token()))))
-
-
-def test_control_a_record_with_no_call_or_no_json_restarts_nothing() -> None:
-    no_call, no_json = raw(assistant(said(generated.text()))), generated.lowercase_token().encode()
-    assert [deferral_check.makes_a_call(no_call), deferral_check.makes_a_call(no_json)] == [False, False]
-
-
-def test_must_give_the_same_text_folding_from_the_second_newest_call_as_from_the_first_record() -> None:
+def test_must_give_the_same_text_with_earlier_calls_as_without_them() -> None:
     current, words = generated.lowercase_token(), [generated.lowercase_token(), generated.lowercase_token()]
     earlier = [assistant(said(generated.text()), called(generated.lowercase_token()))]
     turn = [
@@ -121,12 +102,6 @@ def test_must_give_the_same_text_folding_from_the_second_newest_call_as_from_the
         assistant(called(current), said(picks.last(words))),
     ]
     assert since([*earlier, *turn], current) == since(turn, current) == text_lines.LINE_END.join(words)
-
-
-def test_must_fold_the_transcript_for_assistant_records() -> None:
-    fold, transcript = ReplayFold(), generated.lowercase_token()
-    deferral_check.text_since_last_call(transcript, generated.lowercase_token(), fold)
-    assert fold.asked == [(transcript, deferral_check.FOLD_KIND, deferral_check.NEEDLES)]
 
 
 def test_must_judge_the_text_written_before_the_current_call() -> None:
@@ -154,12 +129,12 @@ def test_must_judge_text_after_the_last_call_when_the_current_call_is_not_yet_re
 
 def test_must_judge_a_narration_written_before_the_current_call() -> None:
     words, current = generated.text(), generated.lowercase_token()
-    assert since([assistant(thought(words, answer_owed.NARRATION), called(current))], current) == words
+    assert since([assistant(thought(words, protocol.NARRATION), called(current))], current) == words
 
 
 def test_control_reasoning_before_the_current_call_is_not_judged() -> None:
     words, current = generated.text(), generated.lowercase_token()
-    assert since([assistant(thought(words, answer_owed.THINKING), called(current))], current) == ""
+    assert since([assistant(thought(words, protocol.THINKING), called(current))], current) == ""
 
 
 def test_control_a_record_that_is_no_assistant_turn_is_not_judged() -> None:

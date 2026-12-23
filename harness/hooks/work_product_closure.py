@@ -19,19 +19,20 @@ from harness.hooks import (
     stop_tokens,
 )
 from harness.shared import (
+    allowed_paths,
     claude_temp,
     env_names,
     exit_codes,
     git_args,
     json_fields,
     messages,
-    path_parts,
     run_output,
     safe_names,
     session_home,
     text_lines,
 )
 from harness.shared.adapter_set import Adapters, built
+from harness.transcripts import handle, session
 
 COUNT = "--count"
 FORMAT = "--format="
@@ -104,8 +105,6 @@ WAITING = "waiting"
 EXPIRED = "expired"
 INVALID = "invalid"
 
-WORK_PRODUCTS = "work-products"
-STANDING_SUFFIX = ".standing.json"
 
 type Edit = tuple[str, str, str]
 type StatusCache = dict[str, set[str] | None]
@@ -306,7 +305,7 @@ class AuditReads(Protocol):
 
 
 class CommandReads(Protocol):
-    def session_command_checkouts(self, transcript_path: str, workspace: str) -> Collection[str]: ...
+    def session_command_checkouts(self, transcript: handle.Session, workspace: str) -> Collection[str]: ...
 
 
 class CadenceReads(CommandReads, Protocol):
@@ -314,11 +313,11 @@ class CadenceReads(CommandReads, Protocol):
 
     def workspace_checkouts(self, workspace: str) -> list[tuple[str, str]]: ...
 
-    def session_file_edit_times(self, transcript_path: str) -> Mapping[str, float]: ...
+    def session_file_edit_times(self, transcript: handle.Session) -> Mapping[str, float]: ...
 
-    def session_repo_edits(self, transcript_path: str, workspace: str) -> Iterable[tuple[str, str]]: ...
+    def session_repo_edits(self, transcript: handle.Session, workspace: str) -> Iterable[tuple[str, str]]: ...
 
-    def work_product_path(self, transcript_path: str) -> object: ...
+    def work_product_path(self, transcript: handle.Session) -> object: ...
 
 
 @dataclasses.dataclass(frozen=True)
@@ -387,10 +386,6 @@ def process_closure(adapters: Adapters) -> Closure:
 
 def read_declaration(path: str, *, closure: Closure | Adapters) -> Record | None:
     return built(closure, process_closure).read_view(path)
-
-
-def session_of(transcript_path: str) -> str:
-    return path_parts.stem(transcript_path)
 
 
 def declared_items_by_repo(data: Record) -> dict[str, list[str | None]]:
@@ -626,7 +621,7 @@ def merged_in(checkout: str, relative: str, *, closure: Closure) -> bool:
 
 def edit_checkout(checkouts: Iterable[tuple[str, str]], repo: str, file_path: str) -> Located | None:
     absolute = os.path.normcase(os.path.abspath(file_path))
-    matched = [checkout for checkout, name in checkouts if name == repo and absolute.startswith(checkout + os.sep)]
+    matched = [checkout for checkout, name in checkouts if name == repo and allowed_paths.beneath(absolute, checkout)]
     if not matched:
         return None
     checkout = max(matched, key=len)
@@ -660,12 +655,17 @@ def dirty_edits(
 
 
 def dirty_session_edits(
-    cadence: CadenceReads, transcript_path: str, workspace: str, cache: StatusCache, *, closure: Closure | Adapters
+    cadence: CadenceReads,
+    transcript: handle.Session,
+    workspace: str,
+    cache: StatusCache,
+    *,
+    closure: Closure | Adapters,
 ) -> list[Edit]:
     closure = built(closure, process_closure)
-    session_id = session_of(transcript_path)
+    session_id = session.session_id(transcript)
     checkouts = cadence.workspace_checkouts(workspace)
-    edit_times = cadence.session_file_edit_times(transcript_path)
+    edit_times = cadence.session_file_edit_times(transcript)
     found: list[Edit] = []
     seen: set[Located] = set()
     merging: dict[str, bool] = {}
@@ -681,7 +681,7 @@ def dirty_session_edits(
             owned[checkout] = session_home.own_worktree(checkout, session_id)
         return owned[checkout]
 
-    edits = list(dict.fromkeys(cadence.session_repo_edits(transcript_path, workspace)))
+    edits = list(dict.fromkeys(cadence.session_repo_edits(transcript, workspace)))
     dirty = dirty_edits(cadence, edits, checkouts, cache, edit_times, seen, closure=closure)
     landed = landed_by_checkout([entry for entry in dirty if not own(entry[CHECKOUT_PART])], closure=closure)
     for repo, checkout, relative, _ in dirty:
@@ -690,7 +690,7 @@ def dirty_session_edits(
     found += [
         entry
         for entry in command_changed_files(
-            cadence, transcript_path, workspace, cache, session_id, checkouts, seen, closure=closure
+            cadence, transcript, workspace, cache, session_id, checkouts, seen, closure=closure
         )
         if not from_the_merge(entry[CHECKOUT_PART], entry[RELATIVE_PART])
     ]
@@ -699,7 +699,7 @@ def dirty_session_edits(
 
 def command_changed_files(
     cadence: CommandReads,
-    transcript_path: str,
+    transcript: handle.Session,
     workspace: str,
     cache: StatusCache,
     session_id: str,
@@ -708,7 +708,7 @@ def command_changed_files(
     *,
     closure: Closure | Adapters,
 ) -> list[Edit]:
-    targets = cadence.session_command_checkouts(transcript_path, workspace)
+    targets = cadence.session_command_checkouts(transcript, workspace)
     if not targets:
         return []
     closure = built(closure, process_closure)
@@ -828,7 +828,7 @@ def ungated_reason(
 
 
 def standing_ledger_path(root: str, stem: str) -> str:
-    return os.path.join(root, WORK_PRODUCTS, stem + STANDING_SUFFIX)
+    return os.path.join(root, claude_temp.WORK_PRODUCTS, stem + claude_temp.STANDING_SUFFIX)
 
 
 def approved_drops(data: Record) -> set[str]:
@@ -1128,10 +1128,16 @@ def branch_exists(main: str, branch: str, *, closure: Closure) -> bool:
 
 
 def folder_leftovers(
-    cadence: CadenceReads, transcript_path: str, workspace: str, folder: str, cache: StatusCache, *, closure: Closure
+    cadence: CadenceReads,
+    transcript: handle.Session,
+    workspace: str,
+    folder: str,
+    cache: StatusCache,
+    *,
+    closure: Closure,
 ) -> tuple[list[str], list[str]]:
-    edited = [checkout_key(path) for _, path in cadence.session_repo_edits(transcript_path, workspace)]
-    commanded = set(cadence.session_command_checkouts(transcript_path, workspace) or ())
+    edited = [checkout_key(path) for _, path in cadence.session_repo_edits(transcript, workspace)]
+    commanded = set(cadence.session_command_checkouts(transcript, workspace) or ())
     children = sorted(closure.files.list_dir(folder))
     left: list[str] = []
     unlanded: list[str] = []
@@ -1143,7 +1149,7 @@ def folder_leftovers(
         key = checkout_key(child)
         if checkout_unlanded(child, cache, closure=closure):
             unlanded.append(child)
-        elif key in commanded or any(path.startswith(key + os.sep) for path in edited):
+        elif key in commanded or any(allowed_paths.beneath(path, key) for path in edited):
             left.append(messages.text(LANDED_WORKTREE, path=child))
     if not children:
         left.append(messages.text(EMPTY_FOLDER, path=folder))
@@ -1152,7 +1158,7 @@ def folder_leftovers(
 
 def leftover_problem(
     cadence: CadenceReads,
-    transcript_path: str,
+    transcript: handle.Session,
     workspace: str,
     session_id: str | None,
     finishing: bool = False,
@@ -1165,7 +1171,7 @@ def leftover_problem(
     cache = {} if cache is None else cache
     folder = os.path.join(closure.worktrees, session_id)
     left, unlanded = (
-        folder_leftovers(cadence, transcript_path, workspace, folder, cache, closure=closure)
+        folder_leftovers(cadence, transcript, workspace, folder, cache, closure=closure)
         if closure.files.is_dir(folder)
         else (list[str](), list[str]())
     )
@@ -1237,7 +1243,7 @@ def ledger_root_of(cadence: CadenceReads, *, closure: Closure) -> str:
 
 def done_problem(
     cadence: CadenceReads,
-    transcript_path: str,
+    transcript: handle.Session,
     workspace: str,
     cache: StatusCache | None = None,
     *,
@@ -1245,22 +1251,22 @@ def done_problem(
 ) -> str | None:
     closure = built(closure, process_closure)
     cache = {} if cache is None else cache
-    path = str(cadence.work_product_path(transcript_path))
+    path = str(cadence.work_product_path(transcript))
     data = read_declaration(path, closure=closure)
     if data is None:
         return None
-    stem = session_of(transcript_path)
+    stem = session.session_id(transcript)
     standing = open_standing(
         data, standing_ledger_path(ledger_root_of(cadence, closure=closure), stem), closure=closure
     )
     if standing:
         return standing_reason(standing)
     problem = audited_problem(data, stem, path, closure=closure) or leftover_problem(
-        cadence, transcript_path, workspace, stem, finishing=True, cache=cache, closure=closure
+        cadence, transcript, workspace, stem, finishing=True, cache=cache, closure=closure
     )
     if problem:
         return problem
-    edits = dirty_session_edits(cadence, transcript_path, workspace, cache, closure=closure)
+    edits = dirty_session_edits(cadence, transcript, workspace, cache, closure=closure)
     return uncovered_problem(data, edits, path)
 
 
@@ -1289,7 +1295,7 @@ class ClosureJudges:
 
 def closure_problem(
     cadence: CadenceReads,
-    transcript_path: str,
+    transcript: handle.Session,
     workspace: str,
     session_id: str,
     text: str | None,
@@ -1303,11 +1309,11 @@ def closure_problem(
 ) -> str | None:
     closure = built(closure, process_closure)
     judges = judges or ClosureJudges()
-    path = str(cadence.work_product_path(transcript_path))
+    path = str(cadence.work_product_path(transcript))
     data = read_declaration(path, closure=closure)
     if data is None:
         return None
-    stem = session_of(transcript_path)
+    stem = session.session_id(transcript)
     standing = open_standing(
         data, standing_ledger_path(ledger_root_of(cadence, closure=closure), stem), closure=closure
     )
@@ -1316,9 +1322,9 @@ def closure_problem(
     if unapproved:
         return messages.text(STANDING_UNAPPROVED_REASON, items=listed(unapproved, ITEMS_SHOWN))
     cache = {} if cache is None else cache
-    edits = dirty_session_edits(cadence, transcript_path, workspace, cache, closure=closure)
+    edits = dirty_session_edits(cadence, transcript, workspace, cache, closure=closure)
     problem = uncovered_problem(data, edits, path) or leftover_problem(
-        cadence, transcript_path, workspace, session_id, cache=cache, closure=closure
+        cadence, transcript, workspace, session_id, cache=cache, closure=closure
     )
     if problem:
         return problem

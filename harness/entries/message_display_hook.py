@@ -11,15 +11,14 @@ def main() -> None:
     from harness.adapters import console_io
     from harness.entries import live_adapters, live_paths
     from harness.hooks import message_display_check
-    from harness.shared import claude_code_protocol as protocol
     from harness.shared import messages
 
     try:
         event = json.load(sys.stdin)
-        path = event.get(protocol.TRANSCRIPT_PATH) if isinstance(event, dict) else None
+        given = event if isinstance(event, dict) else {}
         adapters = live_adapters.live()
         output = message_display_check.respond(
-            event, live_paths.payload_path(path), adapters, messages.process_catalog(adapters)
+            given, live_paths.confined_transcript(given), adapters, messages.process_catalog(adapters)
         )
         if output is not None:
             console_io.write_out(output)

@@ -8,9 +8,9 @@ from datetime import UTC, datetime
 import pytest
 
 from harness.hooks import review_bugged_stop as bugged
-from harness.hooks import stop_bugged
+from harness.hooks import stop_bugged, stop_tokens
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import env_names, exit_codes, session_home, text_lines
+from harness.shared import env_names, exit_codes, plain_words, session_home, text_lines
 from harness.testing import generated
 from tests import picks
 from tests.fakes import FakeFiles, FakeRun, narrowed
@@ -20,7 +20,7 @@ PROFILE = os.path.join(DRIVE, generated.lowercase_token())
 LOCAL_CLAUDE = os.path.join(PROFILE, *protocol.LOCAL_PROGRAM)
 SCRATCH = os.path.join(DRIVE, generated.lowercase_token())
 STATE = os.path.join(DRIVE, generated.lowercase_token())
-RULES = os.path.join(DRIVE, generated.lowercase_token(), bugged.STOP_HOOK_RULES_TXT)
+RULES = os.path.join(DRIVE, generated.lowercase_token(), stop_tokens.STOP_HOOK_RULES_TXT)
 DECLARATIONS = os.path.join(DRIVE, generated.lowercase_token())
 WORKSPACE = os.path.join(DRIVE, generated.lowercase_token())
 LOG = os.path.join(STATE, stop_bugged.DECISIONS_LOG)
@@ -141,7 +141,7 @@ def test_must_never_put_the_claim_on_the_command_line() -> None:
     launch = Launch(files, FakeRun(exit_codes.SUCCEEDED, answer(stop_bugged.BUGGED_AGREE, generated.session_id())))
     claim = generated.text()
     bugged.review(claim, generated.session_id(), WORKSPACE, place(files, launch))
-    assert claim not in bugged.FIELD_SEPARATOR.join(launch.arguments)
+    assert claim not in plain_words.SPACE.join(launch.arguments)
 
 
 def test_must_fence_the_claim_in_the_prompt() -> None:
@@ -268,7 +268,7 @@ def test_must_collapse_the_claims_whitespace_in_the_record() -> None:
     first, second = generated.lowercase_token(), generated.lowercase_token()
     claim = first + text_lines.LINE_END + generated.blank() + second + generated.blank()
     record, _ = bugged.review(claim, generated.session_id(), WORKSPACE, place(files, launch))
-    assert record[bugged.CLAIM_FIELD] == first + bugged.FIELD_SEPARATOR + second
+    assert record[bugged.CLAIM_FIELD] == first + plain_words.SPACE + second
 
 
 def test_must_record_the_reviewer_the_moment_and_the_claimant() -> None:
@@ -430,7 +430,7 @@ def test_must_refuse_a_reviewer_that_printed_no_json() -> None:
 
 def test_must_refuse_an_answer_marked_an_error() -> None:
     subtype, result = generated.lowercase_token(), generated.text()
-    stdout = json.dumps({protocol.IS_ERROR: True, bugged.SUBTYPE: subtype, bugged.RESULT: result})
+    stdout = json.dumps({protocol.IS_ERROR: True, protocol.SUBTYPE: subtype, bugged.RESULT: result})
     assert failure(FakeRun(exit_codes.SUCCEEDED, stdout)) == bugged.DID_NOT_RUN.format(subtype=subtype, result=result)
 
 

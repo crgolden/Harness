@@ -1,12 +1,11 @@
 import os
 
-from harness.shared import allowed_paths, exit_codes, text_lines
+from harness.shared import allowed_paths, exit_codes, plain_words, text_lines
 from harness.skills.memory_audit import audit_own_edits as audit
 from harness.testing import generated
 from tests import picks
 from tests.fakes import Answer, FakeFiles, FakeGit
 
-SPACE = " "
 COLON = ":"
 OPEN = "("
 CLOSE = ")"
@@ -17,7 +16,7 @@ def field() -> str:
 
 
 def sentence(shape: str) -> str:
-    return generated.lowercase_token() + SPACE + shape + SPACE + generated.lowercase_token()
+    return generated.lowercase_token() + plain_words.SPACE + shape + plain_words.SPACE + generated.lowercase_token()
 
 
 def repo() -> str:
@@ -67,7 +66,10 @@ def test_must_flag_run_narrative_in_any_case() -> None:
 
 
 def test_must_flag_a_present_tense_status() -> None:
-    assert audit.scan(sentence(audit.PRESENT_LEAD + SPACE + picks.first(audit.PRESENT_VERBS))) == audit.PRESENT_STATUS
+    assert (
+        audit.scan(sentence(audit.PRESENT_LEAD + plain_words.SPACE + picks.first(audit.PRESENT_VERBS)))
+        == audit.PRESENT_STATUS
+    )
 
 
 def test_must_flag_a_pending_work_claim() -> None:
@@ -75,23 +77,28 @@ def test_must_flag_a_pending_work_claim() -> None:
 
 
 def test_must_flag_work_not_yet_landed() -> None:
-    assert audit.scan(sentence(audit.NOT_YET + SPACE + picks.first(audit.NOT_YET_STATES))) == audit.PENDING_WORK
+    assert (
+        audit.scan(sentence(audit.NOT_YET + plain_words.SPACE + picks.first(audit.NOT_YET_STATES)))
+        == audit.PENDING_WORK
+    )
 
 
 def test_must_flag_an_incident_count() -> None:
     assert (
-        audit.scan(sentence(picks.first(audit.COUNT_WORDS) + SPACE + picks.first(audit.COUNTED_NOUNS)))
+        audit.scan(sentence(picks.first(audit.COUNT_WORDS) + plain_words.SPACE + picks.first(audit.COUNTED_NOUNS)))
         == audit.INCIDENT_COUNT
     )
 
 
 def test_control_a_word_no_count_names_before_a_counted_noun_stays_quiet() -> None:
-    assert audit.scan(sentence(generated.lowercase_token() + SPACE + picks.first(audit.COUNTED_NOUNS))) is None
+    assert (
+        audit.scan(sentence(generated.lowercase_token() + plain_words.SPACE + picks.first(audit.COUNTED_NOUNS))) is None
+    )
 
 
 def test_must_flag_a_measured_share() -> None:
     assert (
-        audit.scan(sentence(generated.digits(audit.SHARE_DIGITS) + audit.PERCENT + SPACE + audit.SHARE_OF))
+        audit.scan(sentence(generated.digits(audit.SHARE_DIGITS) + audit.PERCENT + plain_words.SPACE + audit.SHARE_OF))
         == audit.MEASURED_FIGURE
     )
 
@@ -102,26 +109,29 @@ def test_must_flag_a_measured_length() -> None:
 
 
 def test_must_flag_a_measured_size() -> None:
-    size = str(generated.number()) + picks.first(audit.SIZE_UNITS) + SPACE + picks.first(audit.SIZE_NOUNS)
+    size = str(generated.number()) + picks.first(audit.SIZE_UNITS) + plain_words.SPACE + picks.first(audit.SIZE_NOUNS)
     assert audit.scan(sentence(size)) == audit.MEASURED_FIGURE
 
 
 def test_must_flag_first_person() -> None:
     assert (
-        audit.scan(sentence(audit.FIRST_PERSON_SUBJECT + SPACE + picks.first(audit.FIRST_PERSON_VERBS)))
+        audit.scan(sentence(audit.FIRST_PERSON_SUBJECT + plain_words.SPACE + picks.first(audit.FIRST_PERSON_VERBS)))
         == audit.FIRST_PERSON
     )
 
 
 def test_control_a_lowercase_subject_is_no_first_person() -> None:
     assert (
-        audit.scan(sentence(audit.FIRST_PERSON_SUBJECT.lower() + SPACE + picks.first(audit.FIRST_PERSON_VERBS))) is None
+        audit.scan(
+            sentence(audit.FIRST_PERSON_SUBJECT.lower() + plain_words.SPACE + picks.first(audit.FIRST_PERSON_VERBS))
+        )
+        is None
     )
 
 
 def test_control_the_subject_ending_a_word_is_no_first_person() -> None:
     word = generated.uppercase_token() + audit.FIRST_PERSON_SUBJECT
-    assert audit.scan(sentence(word + SPACE + picks.first(audit.FIRST_PERSON_VERBS))) is None
+    assert audit.scan(sentence(word + plain_words.SPACE + picks.first(audit.FIRST_PERSON_VERBS))) is None
 
 
 def test_must_flag_a_recurrence_word() -> None:
@@ -163,7 +173,9 @@ def test_must_fail_a_banned_shape_in_an_added_line() -> None:
 
 
 def test_must_cut_a_flagged_line_to_its_width() -> None:
-    line = sentence(picks.first(audit.RECURRENCE_WORDS)) + SPACE + generated.lowercase_token(audit.HIT_WIDTH)
+    line = (
+        sentence(picks.first(audit.RECURRENCE_WORDS)) + plain_words.SPACE + generated.lowercase_token(audit.HIT_WIDTH)
+    )
     _, lines = audit.run(options(repo()), FakeFiles(), answering(added(line)))
     assert audit.HIT.format(label=audit.RECURRENCE_TALLY, line=line[: audit.HIT_WIDTH]) in lines
 

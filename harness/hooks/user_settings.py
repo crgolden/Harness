@@ -5,15 +5,14 @@ import re
 from collections.abc import Mapping, Sequence
 
 from harness.ports import TextFiles
-from harness.shared import claude_code_protocol, claude_temp, env_names, os_names
+from harness.shared import claude_temp, env_names, os_names, workspace_names
 
 FIRST_PART = 0
 DRIVE_LETTER_LENGTH = 1
 INCLUSIVE_END = 1
 
-SETTINGS_JSON = "settings.json"
 SETTINGS_LOCAL_JSON = "settings.local.json"
-PROJECT_SETTINGS_FILES = (SETTINGS_JSON, SETTINGS_LOCAL_JSON)
+PROJECT_SETTINGS_FILES = (workspace_names.SETTINGS_JSON, SETTINGS_LOCAL_JSON)
 PERMISSIONS = "permissions"
 ALLOW = "allow"
 HOME_ANCHOR = "~/"
@@ -40,10 +39,7 @@ RE_TOOL_RULE = re.compile(
 
 
 def user_settings_path(environ: Mapping[str, str]) -> str:
-    folder = environ.get(claude_code_protocol.CONFIG_DIR_ENV) or os.path.join(
-        claude_temp.home_in(environ), claude_temp.CLAUDE_FOLDER
-    )
-    return os.path.join(folder, SETTINGS_JSON)
+    return os.path.join(claude_temp.config_folder(environ), workspace_names.SETTINGS_JSON)
 
 
 def settings_paths(environ: Mapping[str, str]) -> tuple[str, ...]:

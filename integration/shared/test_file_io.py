@@ -12,28 +12,30 @@ from typing import Protocol
 import pytest
 
 from harness.adapters import file_io
-from harness.shared import claude_temp, text_lines
+from harness.shared import claude_temp, os_names, python_args, text_lines
 from harness.testing import generated
 from integration.checked_in import LAYOUT, ROOT
 from tests.contracts import file_reads
 
 NUL = "\0"
-PYTHON_SOURCE_OPTION = "-c"
 HOLDER_READY = b"."
-HOLDER_PATH_ARGUMENT = 1
-HOLDER_OPEN_MODE = "r+b"
-HOLDER_LOCK = (
-    "fcntl.flock(handle.fileno(), fcntl.LOCK_EX)\n"
-    if sys.platform == "darwin"
-    else f"fcntl.lockf(handle.fileno(), fcntl.LOCK_EX, {file_io.FIRST_BYTE_LENGTH})\n"
-)
-HOLDER_SOURCE = (
-    "import fcntl, sys\n"
-    f"handle = open(sys.argv[{HOLDER_PATH_ARGUMENT}], {HOLDER_OPEN_MODE!r})\n"
-    + HOLDER_LOCK
-    + f"sys.stdout.buffer.write({HOLDER_READY!r})\n"
-    "sys.stdout.buffer.flush()\n"
-    "sys.stdin.buffer.read()\n"
+WHOLE_FILE_LOCK = """{locks}.flock(handle, {locks}.LOCK_EX)
+"""
+RANGE_LOCK = """{locks}.lockf(handle, {locks}.LOCK_EX, {length})
+"""
+HOLDER_PROGRAM = """import os, sys, {locks}
+handle = os.open(sys.argv[{argument}], os.O_RDWR)
+{lock}sys.stdout.buffer.write({ready!r})
+sys.stdout.buffer.flush()
+sys.stdin.buffer.read()
+"""
+HOLDER_SOURCE = HOLDER_PROGRAM.format(
+    locks=os_names.POSIX_LOCKS,
+    argument=python_args.ARGUMENTS_START,
+    lock=(WHOLE_FILE_LOCK if sys.platform == os_names.MACOS else RANGE_LOCK).format(
+        locks=os_names.POSIX_LOCKS, length=file_io.FIRST_BYTE_LENGTH
+    ),
+    ready=HOLDER_READY,
 )
 
 
@@ -304,32 +306,33 @@ def test_file_io_reads_an_unheld_files_first_byte() -> None:
     file_reads.an_unheld_file_reads_its_first_byte(file_io, ROOT, LAYOUT)
 
 
-if sys.platform == "win32":
+@contextlib.contextmanager
+def windows_range_held(path: str) -> Iterator[None]:
+    import msvcrt
 
-    @contextlib.contextmanager
-    def byte_range_held(path: str) -> Iterator[None]:
-        import msvcrt
+    with open(path, file_io.READ_BYTES) as handle:
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, file_io.FIRST_BYTE_LENGTH)
+        try:
+            yield
+        finally:
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, file_io.FIRST_BYTE_LENGTH)
 
-        with open(path, file_io.READ_BYTES) as handle:
-            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, file_io.FIRST_BYTE_LENGTH)
-            try:
-                yield
-            finally:
-                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, file_io.FIRST_BYTE_LENGTH)
 
-else:
+@contextlib.contextmanager
+def posix_range_held(path: str) -> Iterator[None]:
+    with subprocess.Popen(
+        [sys.executable, python_args.INLINE_OPTION, HOLDER_SOURCE, path], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+    ) as holder:
+        assert holder.stdin is not None
+        assert holder.stdout is not None
+        holder.stdout.read(len(HOLDER_READY))
+        try:
+            yield
+        finally:
+            holder.stdin.close()
 
-    @contextlib.contextmanager
-    def byte_range_held(path: str) -> Iterator[None]:
-        with subprocess.Popen(
-            [sys.executable, PYTHON_SOURCE_OPTION, HOLDER_SOURCE, path], stdin=subprocess.PIPE, stdout=subprocess.PIPE
-        ) as holder:
-            assert holder.stdin is not None and holder.stdout is not None
-            holder.stdout.read(len(HOLDER_READY))
-            try:
-                yield
-            finally:
-                holder.stdin.close()
+
+byte_range_held = windows_range_held if os.name == os_names.WINDOWS else posix_range_held
 
 
 def test_file_io_refuses_the_read_of_a_byte_another_handle_holds() -> None:

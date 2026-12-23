@@ -6,11 +6,10 @@ from harness.hooks import declaration_fields as fields
 from harness.hooks import deferral, stop_tokens
 from harness.shared import claude_temp, plain_words, text_lines
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks
 from tests.fakes import FakeFiles
 from tests.hooks.parked_bench import later, moment, words
-
-SPACE = " "
 
 
 class FakeBlocks:
@@ -55,7 +54,7 @@ def view(*items: dict[str, Any], standing: list[dict[str, Any]] | None = None) -
 
 
 def defers() -> str:
-    return SPACE.join([generated.text(), picks.first(deferral.DEFERRAL_PHRASES), generated.text()])
+    return plain_words.SPACE.join([generated.text(), picks.first(deferral.DEFERRAL_PHRASES), generated.text()])
 
 
 def asks() -> str:
@@ -67,7 +66,7 @@ def refused(text: str, *items: dict[str, Any], blocks: FakeBlocks | None = None)
 
 
 def phrase_of(text: str) -> tuple[str, str] | None:
-    return deferral.deferral_phrase(SPACE.join([generated.text(), text, generated.text()]))
+    return deferral.deferral_phrase(plain_words.SPACE.join([generated.text(), text, generated.text()]))
 
 
 def wrapped(opening: str, closing: str) -> str:
@@ -104,7 +103,7 @@ def test_must_read_still_open_as_a_deferral() -> None:
 
 
 def test_must_read_once_a_named_run_ends_as_a_deferral() -> None:
-    phrase = SPACE.join(
+    phrase = plain_words.SPACE.join(
         [
             deferral.ONCE,
             picks.first(deferral.ONCE_SUBJECTS),
@@ -117,7 +116,9 @@ def test_must_read_once_a_named_run_ends_as_a_deferral() -> None:
 
 def test_must_read_once_an_owners_run_ends_as_a_deferral() -> None:
     owner = generated.lowercase_token() + deferral.POSSESSIVE
-    phrase = SPACE.join([deferral.ONCE, owner, picks.last(deferral.ONCE_OBJECTS), picks.first(deferral.ONCE_VERBS)])
+    phrase = plain_words.SPACE.join(
+        [deferral.ONCE, owner, picks.last(deferral.ONCE_OBJECTS), picks.first(deferral.ONCE_VERBS)]
+    )
     assert phrase_of(phrase) == (deferral.HOW_DEFERS, phrase)
 
 
@@ -131,7 +132,7 @@ def test_control_a_deferral_word_running_into_another_is_none() -> None:
 
 
 def test_control_once_with_no_run_named_is_none() -> None:
-    phrase = SPACE.join(
+    phrase = plain_words.SPACE.join(
         [
             deferral.ONCE,
             picks.first(deferral.ONCE_SUBJECTS),
@@ -182,12 +183,17 @@ def test_control_a_question_before_the_last_line_is_none() -> None:
 
 def test_control_a_question_in_quotes_on_the_last_line_is_none() -> None:
     quoted = plain_words.DOUBLE_QUOTE + generated.text() + stop_tokens.QUESTION_MARK + plain_words.DOUBLE_QUOTE
-    assert deferral.deferral_phrase(generated.text() + SPACE + quoted) is None
+    assert deferral.deferral_phrase(generated.text() + plain_words.SPACE + quoted) is None
 
 
 def test_must_name_the_deferral_before_a_closing_question() -> None:
     phrase = picks.first(deferral.DEFERRAL_PHRASES)
-    text = SPACE.join([generated.text(), phrase]) + text_lines.LINE_END + generated.text() + stop_tokens.QUESTION_MARK
+    text = (
+        plain_words.SPACE.join([generated.text(), phrase])
+        + text_lines.LINE_END
+        + generated.text()
+        + stop_tokens.QUESTION_MARK
+    )
     assert deferral.deferral_phrase(text) == (deferral.HOW_DEFERS, phrase)
 
 
@@ -266,7 +272,7 @@ def test_must_find_the_item_a_link_quotes_in_full() -> None:
 def test_control_a_link_one_word_short_quotes_nothing() -> None:
     quoted = item()
     _, *rest = str(quoted[fields.ITEM]).split()
-    link = SPACE.join(rest)
+    link = plain_words.SPACE.join(rest)
     assert deferral.quoted_item(link, [quoted]) is None
 
 
@@ -348,7 +354,9 @@ def test_control_an_until_link_to_a_done_item_passes() -> None:
 
 
 def test_control_the_phrase_inside_double_quotes_passes() -> None:
-    assert not refused(generated.text() + SPACE + wrapped(plain_words.DOUBLE_QUOTE, plain_words.DOUBLE_QUOTE), item())
+    assert not refused(
+        generated.text() + plain_words.SPACE + wrapped(plain_words.DOUBLE_QUOTE, plain_words.DOUBLE_QUOTE), item()
+    )
 
 
 def test_control_no_open_item_passes() -> None:
@@ -390,7 +398,7 @@ class FakeSession:
         self.path = os.path.join(FakeFiles().temp, generated.lowercase_token())
         self.found = found
         self.asked: list[str] = []
-        self.made: list[tuple[str, str, str]] = []
+        self.made: list[tuple[handle.Session, str, str]] = []
 
     def session(self) -> deferral.Session:
         return deferral.Session(declaration_path=self.declaration_path, view=self.view, blocks=self.blocks)
@@ -402,31 +410,33 @@ class FakeSession:
     def view(self, path: str) -> dict[str, Any] | None:
         return self.found if path == self.path else None
 
-    def blocks(self, transcript: str, session_id: str, path: str) -> FakeBlocks:
+    def blocks(self, transcript: handle.Session, session_id: str, path: str) -> FakeBlocks:
         self.made.append((transcript, session_id, path))
         return FakeBlocks()
 
 
 def test_must_judge_the_sessions_own_declaration_and_blocks() -> None:
-    fake, transcript, session = FakeSession(view(item())), generated.lowercase_token(), generated.session_id()
+    fake, session = FakeSession(view(item())), generated.session_id()
+    transcript = handle.named(generated.lowercase_token())
     assert deferral.session_problem(defers(), transcript, session, fake.session()) is not None
     assert [fake.asked, fake.made] == [[session], [(transcript, session, fake.path)]]
 
 
 def test_control_no_transcript_reads_no_declaration() -> None:
     fake = FakeSession(view(item()))
-    assert deferral.session_problem(defers(), None, generated.session_id(), fake.session()) is None
+    assert deferral.session_problem(defers(), handle.EMPTY, generated.session_id(), fake.session()) is None
     assert fake.asked == []
 
 
 def test_control_no_session_reads_no_declaration() -> None:
     fake = FakeSession(view(item()))
-    assert deferral.session_problem(defers(), generated.lowercase_token(), None, fake.session()) is None
+    assert deferral.session_problem(defers(), handle.named(generated.lowercase_token()), None, fake.session()) is None
     assert fake.asked == []
 
 
 def test_control_text_deferring_nothing_reads_no_declaration() -> None:
     fake = FakeSession(view(item()))
     session = generated.session_id()
-    assert deferral.session_problem(generated.text(), generated.lowercase_token(), session, fake.session()) is None
+    transcript = handle.named(generated.lowercase_token())
+    assert deferral.session_problem(generated.text(), transcript, session, fake.session()) is None
     assert fake.asked == []

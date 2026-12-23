@@ -4,10 +4,12 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Self
 
 from harness.hooks import declaration, declaration_fields, parking_lot_fields
-from harness.shared import exit_codes, workspace_names
+from harness.shared import cli_paths, exit_codes, plain_words, workspace_names
 from harness.testing import generated
+from harness.transcripts import handle, session
 from tests import picks
 from tests.fakes import FakeFiles
+from tests.transcripts import transcript_fixtures
 
 
 def span() -> timedelta:
@@ -15,18 +17,28 @@ def span() -> timedelta:
 
 
 def words(count: int) -> str:
-    return declaration.SPACE.join(generated.lowercase_token() for _ in range(count))
+    return plain_words.SPACE.join(generated.lowercase_token() for _ in range(count))
 
 
 def sentence() -> str:
-    return declaration.SPACE.join(
+    return plain_words.SPACE.join(
         [generated.lowercase_token(), words(declaration.SLUG_WORDS), generated.lowercase_token()]
     )
 
 
+def withdrawal(removal_word: str = picks.first(sorted(declaration.REMOVAL_WORDS))) -> str:
+    return plain_words.SPACE.join(
+        [generated.lowercase_token(), removal_word, words(declaration.SLUG_WORDS), generated.lowercase_token()]
+    )
+
+
+def extended(text: str) -> str:
+    return plain_words.SPACE.join((text, generated.text()))
+
+
 def quote_of(said: str) -> str:
-    _, *quoted, _ = said.split(declaration.SPACE)
-    return declaration.SPACE.join(quoted)
+    _, *quoted, _ = said.split(plain_words.SPACE)
+    return plain_words.SPACE.join(quoted)
 
 
 def question_id() -> str:
@@ -73,13 +85,15 @@ class Bench:
     registered: list[tuple[str, str, list[str]]] = field(default_factory=list)
     allowed: list[str] = field(default_factory=list)
     session_paths: dict[str, str] = field(default_factory=dict)
-    consulted: list[str] = field(default_factory=list)
+    consulted: list[handle.Session] = field(default_factory=list)
     judged: list[str] = field(default_factory=list)
+    adding: list[bool] = field(default_factory=list)
+    advice: session.AdvisorCall | session.Unavailable | None = None
 
     def __post_init__(self) -> None:
         self.folder = os.path.join(self.files.temp, generated.lowercase_token())
         self.path = os.path.join(self.folder, generated.lowercase_token())
-        self.transcript = os.path.join(self.folder, generated.lowercase_token())
+        self.transcript = transcript_fixtures.placed(self.folder)
         self.home = os.path.join(self.files.working, generated.lowercase_token())
         self.store = declaration.Store(self.files, lambda: self.now)
 
@@ -94,12 +108,13 @@ class Bench:
         self.said.append((message_id, self.later() if at is None else at, text))
         return message_id
 
-    def records(self, transcript: str) -> list[declaration.OperatorRecord]:
+    def records(self, transcript: handle.Session) -> list[declaration.OperatorRecord]:
         self.consulted.append(transcript)
         return list(self.said)
 
-    def judge(self, text: str, approval: str, message: str) -> str | None:
+    def judge(self, text: str, approval: str, message: str, adding: bool) -> str | None:
         self.judged.append(text)
+        self.adding.append(adding)
         return self.refusal
 
     def shape_problem(self, repo: str, named: list[str], new_files: set[str]) -> str | None:
@@ -123,11 +138,18 @@ class Bench:
             landed_for=lambda: self.landed.__contains__,
             clear_wait=self.cleared.append,
             register_wait=lambda waiter, peer, named: self.registered.append((waiter, peer, named)),
+            advised_for=lambda transcript: self.advice,
             exclusive=self.files.exclusive,
         )
 
     def run(self, *arguments: str) -> tuple[int, str]:
-        given = [declaration.PATH, self.path, declaration.TRANSCRIPT, self.transcript, *arguments]
+        given = [
+            declaration.PATH,
+            self.path,
+            cli_paths.TRANSCRIPT_FLAG,
+            transcript_fixtures.cli_path(self.transcript),
+            *arguments,
+        ]
         return declaration.run(given, self.cli())
 
     def bare(self, *arguments: str) -> tuple[int, str]:
@@ -136,7 +158,7 @@ class Bench:
     def ok(self, *arguments: str) -> str:
         code, text = self.run(*arguments)
         assert code == exit_codes.SUCCEEDED, text
-        return picks.second(text.split(declaration.SPACE))
+        return picks.second(text.split(plain_words.SPACE))
 
     def declared(self) -> Self:
         self.ok(declaration.DECLARE)

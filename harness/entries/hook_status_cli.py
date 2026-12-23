@@ -18,6 +18,7 @@ from harness.shared import (
     text_lines,
 )
 from harness.skills.hook_status import hook_status
+from harness.transcripts import session
 
 DATA_FOLDER = os.path.join(harness_root.PACKAGE, "skills", "hook_status")
 HOOK_TABLE = os.path.join(DATA_FOLDER, hook_status.HOOK_TABLE_FILE)
@@ -51,6 +52,7 @@ def status() -> hook_status.Status:
         parking_url=lambda session_id: session_obligations.recorded_parking_url(session_id, obligations),
         ejected=lambda session_id, transcript: session_quarantine.quarantined(session_id, transcript, quarantine),
         peer_decision=lambda transcript: peer_message_check.decide(transcript, claude_code_protocol.READ, peers=peers),
+        transcript_by_id=functools.partial(session.by_id, environ=adapters.environ, files=file_io),
         record_error=adapters.record,
         now=datetime.now(UTC),
     )

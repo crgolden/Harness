@@ -26,12 +26,15 @@ SDK_SOURCE = "sdk"
 QUEUED_COMMAND = "queued_command"
 TOOL_RESULT = "tool_result"
 TOOL_USE = "tool_use"
+SERVER_TOOL_USE = "server_tool_use"
+ADVISOR_TOOL = "advisor"
 TOOL_USE_ID = "tool_use_id"
 TYPE = "type"
 HANDLER_ARGS = "args"
 HANDLER_URL = "url"
 POLICY_SETTINGS = "policy_settings"
 SUBTYPE = "subtype"
+LOCAL_COMMAND = "local_command"
 UUID = "uuid"
 PARENT_UUID = "parentUuid"
 LOGICAL_PARENT_UUID = "logicalParentUuid"
@@ -60,7 +63,6 @@ TOOL_CALLS = "tool_calls"
 TOOL_INPUT = "tool_input"
 TOOL_NAME = "tool_name"
 TOOL_RESPONSE = "tool_response"
-TRANSCRIPT_PATH = "transcript_path"
 
 HOOK_EVENT_NAME_OUTPUT = "hookEventName"
 HOOK_SPECIFIC_OUTPUT = "hookSpecificOutput"
@@ -69,7 +71,10 @@ SYSTEM_MESSAGE = "systemMessage"
 
 COMMAND = "command"
 PROMPT = "prompt"
+FETCHED_URL = "url"
 FILE_PATH = "file_path"
+READ_LIMIT = "limit"
+READ_OFFSET = "offset"
 NEW_STRING = "new_string"
 NOTEBOOK_PATH = "notebook_path"
 NEW_SOURCE = "new_source"
@@ -91,7 +96,6 @@ API_REQUEST_SHAPE = "api-request-shape"
 DATA_FLOW_RECORDS = "data-flow-records"
 FILE_HISTORY_SNAPSHOT = "file-history-snapshot"
 BOOKKEEPING_TYPES = (DATA_FLOW_RECORDS, FILE_HISTORY_SNAPSHOT)
-BOOKKEEPING_LINE_STARTS = tuple(b'{"type":"' + kind.encode() + b'"' for kind in BOOKKEEPING_TYPES)
 QUERY_SOURCE = "querySource"
 MAIN_THREAD_QUERY = "repl_main_thread"
 IS_SIDECHAIN = "isSidechain"
@@ -100,6 +104,28 @@ POP_ALL = "popAll"
 GOAL_STATUS = "goal_status"
 HOOK_ADDITIONAL_CONTEXT = "hook_additional_context"
 HOOK_EVENT = "hookEvent"
+THINKING = "thinking"
+SIGNATURE = "signature"
+NARRATION = "narration"
+SIGNATURE_LABEL_TAG = 0x42
+CROSS_SESSION_NOTICE_OPEN = "[Cross-session"
+IDLE_NOTICE = CROSS_SESSION_NOTICE_OPEN + " idle notice]"
+PEER_SESSION_SENT = "Another Claude session sent a message"
+SKILL_BASE_DIRECTORY = "Base directory for this skill"
+PEER_FROM_ATTRIBUTE = "from"
+PEER_NAME_ATTRIBUTE = "from-name"
+HALT_ATTACHMENT = "hook_stopped_continuation"
+TURN_END_SUBTYPE = "turn_duration"
+STOP_SUMMARY_SUBTYPE = "stop_hook_summary"
+HOOK_CANCELLED = "hook_cancelled"
+TOOL_DENIAL_KIND = "toolDenialKind"
+USER_REJECTED = "user-rejected"
+HOOK_ERRORS = "hookErrors"
+HOOK_COUNT = "hookCount"
+HOOK_ATTACHMENT_PREFIX = "hook_"
+TIMED_OUT = "timedOut"
+TIMEOUT_MS = "timeoutMs"
+DURATION_MS = "durationMs"
 LAST_PROMPT = "lastPrompt"
 LAST_PROMPT_RECORD = "last-prompt"
 QUEUE_OPERATION = "queue-operation"
@@ -126,7 +152,6 @@ ORIGIN = "origin"
 DECISION = "decision"
 DECISION_BLOCK = "block"
 DECISION_REASON = "reason"
-PEER_MESSAGE_OPEN = "<cross-session-message"
 SYSTEM_REMINDER_OPEN = "<system-reminder>"
 PERSISTED_OPEN = "<persisted-output>"
 SAVED_TO = "Full output saved to: "
@@ -138,6 +163,9 @@ PASTED_CONTENT = "pasted_content"
 TAG_OPEN = "<"
 CLOSING_TAG_OPEN = "</"
 TAG_CLOSE = ">"
+PEER_MESSAGE_TAG = "cross-session-message"
+PEER_MESSAGE_OPEN = TAG_OPEN + PEER_MESSAGE_TAG
+NOT_OPERATOR_QUEUE_OPENS = (PEER_MESSAGE_OPEN, TAG_OPEN + TASK_NOTIFICATION)
 COMMAND_NAME_TAG = "command-name"
 COMMAND_SLASH = "/"
 SKILL_NAMESPACE_MARK = ":"
@@ -162,7 +190,6 @@ RESULT_STATUS = "status"
 ASYNC_LAUNCHED = "async_launched"
 RESUMED_AGENT_ID = "resumedAgentId"
 RESULT_SUCCESS = "success"
-TASK_ID_TAG = "task-id"
 STATUS_TAG = "status"
 TASK_RUNNING = "running"
 IS_ASYNC = "isAsync"
@@ -176,6 +203,60 @@ HOOK_ERROR = " hook error:"
 EVENT_SEPARATOR = ":"
 PID_DOMAIN = "pidDomain"
 REJECTION_SAID = "the user said:"
+REJECTION_NOTE = "\n\nNote: The user's next message"
+ERROR_LEAD = "Error: "
+REJECTION_SENTENCE = "The user doesn't want to proceed with this tool use."
+REJECTION_RESULT = ERROR_LEAD + REJECTION_SENTENCE
+MID_TURN_PREFIX = "The user sent a new message while you were working:\n"
+INTERRUPT_MARK = "[Request interrupted by user"
+ANSWER_PREFIXES = ("Your questions have been answered", "The user answered", "User has answered")
+LOCAL_COMMANDS = {
+    "add-dir",
+    "agents",
+    "artifacts",
+    "bashes",
+    "clear",
+    "compact",
+    "config",
+    "context",
+    "cost",
+    "doctor",
+    "exit",
+    "export",
+    "fast",
+    "feedback",
+    "help",
+    "hooks",
+    "ide",
+    "login",
+    "logout",
+    "mcp",
+    "model",
+    "output-style",
+    "permissions",
+    "plugin",
+    "privacy-settings",
+    "quit",
+    "release-notes",
+    "resume",
+    "rewind",
+    "stats",
+    "status",
+    "statusline",
+    "tasks",
+    "terminal-setup",
+    "theme",
+    "upgrade",
+    "usage",
+    "vim",
+    "workflows",
+}
+INTERRUPT_MARKERS = (
+    INTERRUPT_MARK + "]",
+    INTERRUPT_MARK + " for tool use]",
+)
+MID_TURN_SUFFIX = "\n\nThis is how Claude Code surfaces messages the user sends mid-turn"
+ABSORBED_MID_TURN = "absorbed_mid_turn"
 STOP_FEEDBACK_PREFIX = "Stop hook feedback:"
 
 HOOK_TIMEOUT = "timeout"
@@ -194,12 +275,13 @@ NEW_STR = "new_str"
 STR_REPLACE = "str_replace"
 WRITES = "writes"
 
-TRANSCRIPT_SUFFIX = ".jsonl"
 RECORD_ITEM_SEPARATOR = ","
 RECORD_KEY_SEPARATOR = ":"
 RECORD_SEPARATORS = (RECORD_ITEM_SEPARATOR, RECORD_KEY_SEPARATOR)
 RECORD_OPEN = "{"
+RECORD_QUOTE = '"'
 SESSIONS_FOLDER = "sessions"
+MEMORY_FOLDER = "memory"
 PROGRAM = "claude"
 LOCAL_PROGRAM = (".local", "bin", "claude.exe")
 PROJECTS_FOLDER = "projects"
@@ -257,7 +339,6 @@ ASSET_TOOLS = (
     ARTIFACTS_SERVER + "copy_file",
 )
 PAGE_TOOLS = (*PUBLISH_TOOLS, DELETE_ARTIFACT, *ASSET_TOOLS)
-ARTIFACTS_SERVER_NEEDLE = ('"' + ARTIFACTS_SERVER).encode()
 DB_SLUG = "slug"
 DB_OPS = "ops"
 DB_PATH = "path"
@@ -323,3 +404,25 @@ def opening(tag: str) -> str:
 
 def closing(tag: str) -> str:
     return CLOSING_TAG_OPEN + tag + TAG_CLOSE
+
+
+def quoted(word: str) -> bytes:
+    return (RECORD_QUOTE + word + RECORD_QUOTE).encode()
+
+
+def keyed(key: str, value: str) -> bytes:
+    return quoted(key) + RECORD_KEY_SEPARATOR.encode() + quoted(value)
+
+
+def typed_as(kind: str) -> bytes:
+    return keyed(TYPE, kind)
+
+
+BOOKKEEPING_LINE_STARTS = tuple(RECORD_OPEN.encode() + typed_as(kind) for kind in BOOKKEEPING_TYPES)
+GOAL_COMMAND_LINE = opening(COMMAND_NAME_TAG) + GOAL_COMMAND + closing(COMMAND_NAME_TAG)
+GOAL_MESSAGE_LINE = opening(COMMAND_MESSAGE_TAG) + GOAL_COMMAND_NAME + closing(COMMAND_MESSAGE_TAG)
+COMMAND_ARGS_OPEN = opening(COMMAND_ARGS_TAG)
+SHELL_INPUT_OPEN = opening(BASH_INPUT_TAG)
+SHELL_INPUT_CLOSE = closing(BASH_INPUT_TAG)
+COMMAND_ARGS_CLOSE = closing(COMMAND_ARGS_TAG)
+GOAL_CLEAR_ARGUMENT = "clear"

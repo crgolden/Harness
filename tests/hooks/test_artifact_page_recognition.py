@@ -4,7 +4,7 @@ import uuid
 
 from harness.hooks import artifact_check as gate
 from harness.hooks import parking_lot_fields
-from harness.shared import artifact_db_calls, messages, text_lines
+from harness.shared import artifact_db_calls, messages, session_home, text_lines
 from harness.shared import claude_code_protocol as protocol
 from harness.testing import generated
 from tests import picks
@@ -157,7 +157,7 @@ def published(bench: Bench, url: str | None, content: str, **fields: object) -> 
 
 def test_control_a_publish_of_no_page_is_not_judged() -> None:
     bench = Bench()
-    path = generated.file_name(protocol.TRANSCRIPT_SUFFIX)
+    path = generated.file_name(session_home.JSON_SUFFIX)
     tool_input = {protocol.ACTION: protocol.PUBLISH_ACTION, protocol.ARTIFACT_URL: page_url(), protocol.FILE_PATH: path}
     assert gate.publish_problem(tool_input, set(), bench.page()) is None
 

@@ -4,7 +4,7 @@ import os
 import pytest
 
 from harness.hooks import parking_lot_commits as commits
-from harness.shared import git_args, session_home
+from harness.shared import git_args, plain_words, session_home
 from harness.testing import generated
 from tests.fakes import FakeGit
 from tests.hooks.commits_bench import Bench, blank_lead, later, moment, repo_file, status_text
@@ -22,7 +22,7 @@ def test_must_list_every_uncommitted_path_once_sorted() -> None:
 
 
 def test_must_advise_the_status_options_the_check_lists_paths_by() -> None:
-    options = commits.ARGUMENT_JOIN.join((git_args.NO_RENAMES, commits.UNTRACKED_ALL))
+    options = plain_words.SPACE.join((git_args.NO_RENAMES, commits.UNTRACKED_ALL))
     assert (options in commits.STATUS_COMMAND, commits.UNTRACKED_ALL in commits.STATUS_ARGUMENTS) == (True, True)
 
 
@@ -46,7 +46,7 @@ def test_must_raise_naming_the_command_the_checkout_and_its_error_when_git_fails
     given = bench.commits()
     with pytest.raises(RuntimeError) as raised:
         commits.dirty_files(bench.main, commits=given)
-    command = commits.ARGUMENT_JOIN.join(commits.STATUS_ARGUMENTS)
+    command = plain_words.SPACE.join(commits.STATUS_ARGUMENTS)
     assert str(raised.value) == commits.GIT_FAILED.format(command=command, path=bench.main, stderr=stderr)
 
 
@@ -55,7 +55,7 @@ def test_must_raise_naming_the_command_when_git_does_not_start() -> None:
     unstarted = dataclasses.replace(bench.commits(), git=FakeGit(lambda checkout, arguments: (None, None)))
     with pytest.raises(RuntimeError) as raised:
         commits.git_output(bench.main, *commits.FETCH, commits=unstarted)
-    command = commits.ARGUMENT_JOIN.join(commits.FETCH)
+    command = plain_words.SPACE.join(commits.FETCH)
     assert str(raised.value) == commits.GIT_DID_NOT_START.format(command=command, path=bench.main)
 
 
@@ -134,7 +134,7 @@ def test_must_read_no_git_folder_from_a_git_file_that_points_nowhere() -> None:
 def test_must_read_a_ref_from_packed_refs_when_it_has_no_loose_file() -> None:
     bench = Bench()
     common, ref, sha = bench.root, generated.lowercase_token(), generated.hex_token()
-    packed = commits.PACKED_REF_SEPARATOR.join([sha, ref])
+    packed = plain_words.SPACE.join([sha, ref])
     bench.files.write_text(os.path.join(common, commits.PACKED_REFS), packed)
     assert commits.ref_sha(common, common, ref, commits=bench.commits()) == sha
 

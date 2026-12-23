@@ -6,6 +6,7 @@ from harness.hooks import declaration, peer_message_check
 from harness.shared import claude_temp, session_home, text_lines
 from harness.skills.hook_status import hook_status as status
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks
 from tests.fakes import FakeFiles
 from tests.skills.hook_status.hook_status_bench import (
@@ -351,16 +352,16 @@ def test_must_read_a_turn_end_with_no_assistant_record_as_ended() -> None:
 
 
 def test_must_owe_the_reply_the_peer_message_gate_denies_for() -> None:
-    bench, transcript, reason = Bench(), place(), generated.text()
+    bench, transcript, reason = Bench(), handle.named(place()), generated.text()
     bench.decision = (peer_message_check.DENY, reason)
     assert (status.peer_reply_owed(transcript, bench.status()), bench.peer_transcripts) == (reason, [transcript])
 
 
 def test_control_a_peer_message_gate_that_allows_owes_nothing() -> None:
-    assert status.peer_reply_owed(place(), Bench().status()) is None
+    assert status.peer_reply_owed(handle.named(place()), Bench().status()) is None
 
 
 def test_must_record_a_peer_message_gate_that_cannot_judge_and_owe_nothing() -> None:
     bench, failure = Bench(), OSError(generated.text())
     bench.peer_failure = failure
-    assert (status.peer_reply_owed(place(), bench.status()), bench.errors) == (None, [failure])
+    assert (status.peer_reply_owed(handle.named(place()), bench.status()), bench.errors) == (None, [failure])

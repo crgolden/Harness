@@ -1,19 +1,16 @@
-import dataclasses
-import functools
-import json
 import os
 from datetime import UTC, datetime
 
 import pytest
 
+from harness.hooks import command_history
 from harness.hooks import gate_cadence_check as gate
-from harness.hooks import transcript_scan
-from harness.shared import claude_code_protocol, git_args, text_lines
-from harness.shared.adapter_set import Adapters
+from harness.shared import claude_code_protocol, git_args
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks
-from tests.fakes import FakeFiles, fake_adapters
 from tests.hooks.cadence_bench import Bench, python_script
+from tests.transcripts import transcript_fixtures
 from tests.words import folder, line, quoted, word
 
 
@@ -25,13 +22,15 @@ def target() -> str:
     return folder(word(), python_script())
 
 
-def landed(bench: Bench, transcript: str, tool: str, tool_input: dict[str, str], at: str | None = None) -> str:
+def landed(
+    bench: Bench, transcript: handle.Session, tool: str, tool_input: dict[str, str], at: str | None = None
+) -> str:
     call = bench.called(transcript, tool, tool_input, at)
     answer(bench, transcript, call, word())
     return call
 
 
-def answer(bench: Bench, transcript: str, call: str, content: str) -> None:
+def answer(bench: Bench, transcript: handle.Session, call: str, content: str) -> None:
     block = {
         claude_code_protocol.TYPE: claude_code_protocol.TOOL_RESULT,
         claude_code_protocol.TOOL_USE_ID: call,
@@ -40,7 +39,20 @@ def answer(bench: Bench, transcript: str, call: str, content: str) -> None:
     bench.recorded(transcript, claude_code_protocol.USER, block, word())
 
 
-def edited(bench: Bench, transcript: str, path: str, at: str | None = None) -> str:
+def rejection_block(call: str) -> dict[str, object]:
+    return {
+        claude_code_protocol.TYPE: claude_code_protocol.TOOL_RESULT,
+        claude_code_protocol.TOOL_USE_ID: call,
+        claude_code_protocol.CONTENT: line(claude_code_protocol.REJECTION_RESULT, word()),
+        claude_code_protocol.IS_ERROR: True,
+    }
+
+
+def rejected(bench: Bench, transcript: handle.Session, call: str) -> None:
+    bench.recorded(transcript, claude_code_protocol.USER, rejection_block(call), word())
+
+
+def edited(bench: Bench, transcript: handle.Session, path: str, at: str | None = None) -> str:
     return landed(bench, transcript, claude_code_protocol.EDIT, {claude_code_protocol.FILE_PATH: path}, at)
 
 
@@ -48,7 +60,7 @@ def git_changing(checkout: str, git_changing_verb: str = picks.first(gate.GIT_CH
     return line(git_args.GIT, gate.GIT_DIRECTORY_OPTION, quoted(checkout), git_changing_verb, word())
 
 
-def ran(bench: Bench, transcript: str, command: str) -> str:
+def ran(bench: Bench, transcript: handle.Session, command: str) -> str:
     return landed(bench, transcript, claude_code_protocol.POWERSHELL, {claude_code_protocol.COMMAND: command})
 
 
@@ -80,51 +92,39 @@ def test_control_an_edit_whose_result_is_an_error_is_not_listed() -> None:
     assert gate.session_file_edits(transcript, cadence=bench.cadence) == []
 
 
-def stored_edits(bench: Bench, transcript: str, adapters: Adapters) -> list[str]:
-    adapters.files.write_text(
-        transcript, "".join(json.dumps(record) + text_lines.LINE_END for record in bench.lines[transcript])
-    )
-    live = dataclasses.replace(bench.cadence, fold=functools.partial(gate.live_fold, adapters=adapters))
-    return gate.session_file_edits(transcript, cadence=live)
-
-
-def test_must_drop_an_edit_whose_failed_result_lands_after_a_saved_fold() -> None:
-    bench, path, adapters = Bench(), target(), fake_adapters(FakeFiles())
+def test_must_drop_an_edit_whose_failed_result_lands_after_an_earlier_read() -> None:
+    bench, path = Bench(), target()
     transcript = bench.transcript()
     call = bench.wrote(transcript, path, word())
-    assert stored_edits(bench, transcript, adapters) == [path]
+    assert gate.session_file_edits(transcript, cadence=bench.cadence) == [path]
     bench.refused(transcript, call, word())
-    assert stored_edits(bench, transcript, adapters) == []
+    assert gate.session_file_edits(transcript, cadence=bench.cadence) == []
 
 
-def test_control_an_edit_whose_result_succeeds_after_a_saved_fold_stays_listed() -> None:
-    bench, path, adapters = Bench(), target(), fake_adapters(FakeFiles())
+def test_control_an_edit_whose_result_succeeds_after_an_earlier_read_stays_listed() -> None:
+    bench, path = Bench(), target()
     transcript = bench.transcript()
     call = bench.wrote(transcript, path, word())
-    assert stored_edits(bench, transcript, adapters) == [path]
+    assert gate.session_file_edits(transcript, cadence=bench.cadence) == [path]
     answer(bench, transcript, call, word())
-    assert stored_edits(bench, transcript, adapters) == [path]
+    assert gate.session_file_edits(transcript, cadence=bench.cadence) == [path]
 
 
 def test_control_an_edit_the_operator_rejected_is_not_listed() -> None:
     bench = Bench()
     transcript = bench.transcript()
     call = bench.wrote(transcript, target(), word())
-    answer(bench, transcript, call, line(word(), gate.TOOL_USE_REJECTED, word()))
+    rejected(bench, transcript, call)
     assert gate.session_file_edits(transcript, cadence=bench.cadence) == []
 
 
 def test_must_read_a_result_with_no_content_beside_a_rejected_one_without_failing() -> None:
     bench, path = Bench(), target()
     transcript = bench.transcript()
-    kept, rejected = bench.wrote(transcript, path, word()), bench.wrote(transcript, target(), word())
+    kept, refused = bench.wrote(transcript, path, word()), bench.wrote(transcript, target(), word())
     blocks = [
         {claude_code_protocol.TYPE: claude_code_protocol.TOOL_RESULT, claude_code_protocol.TOOL_USE_ID: kept},
-        {
-            claude_code_protocol.TYPE: claude_code_protocol.TOOL_RESULT,
-            claude_code_protocol.TOOL_USE_ID: rejected,
-            claude_code_protocol.CONTENT: gate.TOOL_USE_REJECTED,
-        },
+        rejection_block(refused),
     ]
     bench.lines[transcript].append(
         {
@@ -153,21 +153,9 @@ def test_control_an_edit_naming_a_blank_path_is_not_listed() -> None:
 def test_must_list_a_subagent_s_landed_edit() -> None:
     bench, path = Bench(), target()
     transcript = bench.transcript()
-    subagent = os.path.join(
-        picks.first(os.path.splitext(transcript)),
-        claude_code_protocol.SUBAGENTS,
-        word() + claude_code_protocol.TRANSCRIPT_SUFFIX,
-    )
-    bench.files.write_bytes(subagent, b"")
+    subagent = transcript_fixtures.write_bytes(bench.files, transcript_fixtures.subagent(transcript), b"")
     edited(bench, subagent, path)
     assert gate.session_file_edits(transcript, cadence=bench.cadence) == [path]
-
-
-def test_must_fold_each_transcript_for_its_calls_and_failed_results() -> None:
-    bench = Bench()
-    transcript = bench.transcript()
-    gate.session_file_edits(transcript, cadence=bench.cadence)
-    assert [path for path, _ in bench.folds] == [transcript]
 
 
 def test_must_keep_the_latest_landed_edit_time_of_a_file() -> None:
@@ -186,7 +174,7 @@ def test_control_a_rejected_later_edit_keeps_the_earlier_time() -> None:
     transcript = bench.transcript()
     edited(bench, transcript, path, first.isoformat())
     call = bench.wrote(transcript, path, later.isoformat())
-    answer(bench, transcript, call, gate.TOOL_USE_REJECTED)
+    rejected(bench, transcript, call)
     expected = {os.path.normcase(os.path.abspath(path)): first.timestamp()}
     assert gate.session_file_edit_times(transcript, cadence=bench.cadence) == expected
 
@@ -236,11 +224,13 @@ def test_control_an_edit_outside_every_checkout_is_no_repo_edit() -> None:
     assert gate.session_repo_edits(transcript, bench.workspace, cadence=bench.cadence) == []
 
 
+def missing_transcript() -> handle.Session:
+    return transcript_fixtures.placed(folder(word()), word())
+
+
 def test_control_a_workspace_holding_no_repo_reads_no_transcript() -> None:
     bench = Bench()
-    transcript = bench.transcript()
-    edited(bench, transcript, os.path.join(bench.workspace, word(), python_script()))
-    assert (gate.session_repo_edits(transcript, bench.workspace, cadence=bench.cadence), bench.folds) == ([], [])
+    assert gate.session_repo_edits(missing_transcript(), bench.workspace, cadence=bench.cadence) == []
 
 
 def test_must_refuse_an_empty_declaration_naming_the_repo_and_file_a_session_edited() -> None:
@@ -365,12 +355,7 @@ def test_control_a_command_changing_a_folder_outside_every_checkout_names_none()
 
 def test_control_a_workspace_holding_no_repo_has_no_command_checkout() -> None:
     bench = Bench()
-    transcript = bench.transcript()
-    ran(bench, transcript, git_changing(os.path.join(bench.workspace, word())))
-    assert (gate.session_command_checkouts(transcript, bench.workspace, cadence=bench.cadence), bench.folds) == (
-        set(),
-        [],
-    )
+    assert gate.session_command_checkouts(missing_transcript(), bench.workspace, cadence=bench.cadence) == set()
 
 
 def test_must_take_a_quoted_checkout_from_a_changing_git_command() -> None:
@@ -426,13 +411,13 @@ def test_control_a_git_query_changes_no_checkout() -> None:
 def test_must_take_the_prefix_of_a_changing_npm_command(npm_changing_verb: str) -> None:
     checkout = folder(word(), line(word(), word()))
     verb = npm_changing_verb
-    command = line(transcript_scan.NPM, verb, transcript_scan.PREFIX_OPTION, quoted(checkout))
+    command = line(command_history.NPM, verb, command_history.PREFIX_OPTION, quoted(checkout))
     assert gate.command_changed_checkout(command) == checkout
 
 
 @pytest.mark.parametrize("npm_changing_verb", gate.NPM_CHANGING_VERBS)
 def test_control_an_npm_command_with_no_prefix_changes_no_checkout(npm_changing_verb: str) -> None:
-    command = line(transcript_scan.NPM, npm_changing_verb, word())
+    command = line(command_history.NPM, npm_changing_verb, word())
     assert gate.command_changed_checkout(command) is None
 
 

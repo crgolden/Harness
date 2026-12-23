@@ -14,7 +14,6 @@ CHECK_SUFFIX = "_check" + workspace_names.PYTHON_SUFFIX
 LAUNCHER_PREFIX = "launch_"
 ARROW = " -> "
 CODE_MARK = "`"
-SPACE = " "
 MODULE_FIELD = "module"
 HARNESS_FIELD = "harness"
 LIST_SEPARATOR = ","
@@ -55,7 +54,10 @@ def table_parts(rows: Iterable[Mapping[str, Any]]) -> list[str]:
         {
             part
             for row in rows
-            for part in str(row[MODULE_FIELD]).replace(ARROW, SPACE).replace(CODE_MARK, SPACE).split()
+            for part in str(row[MODULE_FIELD])
+            .replace(ARROW, plain_words.SPACE)
+            .replace(CODE_MARK, plain_words.SPACE)
+            .split()
             if part.endswith(MODULE_SUFFIXES)
         }
     )
@@ -69,8 +71,8 @@ def table_problems(
     files: FileChecks,
 ) -> list[str]:
     parts = table_parts(rows)
-    problems = missing(SPACE.join(parts), [module_file(gate) for gate in gates], NO_DISPATCHER_CHECK)
-    problems += missing(SPACE.join(parts), hooks, NO_HOOK)
+    problems = missing(plain_words.SPACE.join(parts), [module_file(gate) for gate in gates], NO_DISPATCHER_CHECK)
+    problems += missing(plain_words.SPACE.join(parts), hooks, NO_HOOK)
     problems += [
         GONE_MODULE.format(part=part)
         for part in parts
@@ -86,7 +88,10 @@ def harness_parts(rows: Iterable[Mapping[str, Any]]) -> list[str]:
             os.path.basename(part)
             for row in rows
             if row.get(HARNESS_FIELD)
-            for part in str(row[HARNESS_FIELD]).replace(LIST_SEPARATOR, SPACE).replace(CODE_MARK, SPACE).split()
+            for part in str(row[HARNESS_FIELD])
+            .replace(LIST_SEPARATOR, plain_words.SPACE)
+            .replace(CODE_MARK, plain_words.SPACE)
+            .split()
             if part.endswith(workspace_names.PYTHON_SUFFIX)
         }
     )

@@ -60,7 +60,6 @@ CONCRETE = "concrete value, not a placeholder"
 RULE_LABEL = "rule {rule}"
 VERDICT_LINE = "{status:<10} {rule:<7} {scope:<{width}}  {target}  [{key}]"
 REASON_LINE = "{gap:<10} {gap:<7} {reason}"
-GAP = " "
 MALFORMED = "{status:<10} {rule:<7} line {number} is not scope<TAB>target<TAB>key: {line!r}"
 SCOPE_WIDTH = 10
 SUMMARY = "{blocked} blocked, {unresolved} unresolved, {allowed} allowed, {rows} rows"
@@ -199,7 +198,7 @@ def report_lines(verdicts: list[Verdict], malformed: list[tuple[int, str]]) -> l
         rule = RULE_LABEL.format(rule=verdict.rule) if verdict.rule != NO_RULE else NO_RULE
         found += [
             VERDICT_LINE.format(status=verdict.status, rule=rule, scope=scope, width=width, target=target, key=key),
-            REASON_LINE.format(gap=GAP, reason=verdict.reason),
+            REASON_LINE.format(gap=plain_words.SPACE, reason=verdict.reason),
         ]
     found += [MALFORMED.format(status=UNRESOLVED, rule=NO_RULE, number=number, line=line) for number, line in malformed]
     return found

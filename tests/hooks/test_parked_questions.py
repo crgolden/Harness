@@ -1,11 +1,12 @@
+import dataclasses
 from datetime import timedelta
+from typing import Any
 
 from harness.hooks import (
     landing_words,
     parked_questions,
     parking_lot_fields,
     question_mentions,
-    stop_tokens,
 )
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import plain_words, text_lines
@@ -18,7 +19,6 @@ from tests.hooks.parked_bench import (
     call,
     doc_id,
     documents,
-    feedback,
     full_read,
     gate_feedback,
     incremental_read,
@@ -34,7 +34,6 @@ from tests.hooks.parked_bench import (
     short,
     typed,
     use_id,
-    user,
     words,
 )
 
@@ -118,85 +117,6 @@ def test_must_name_a_parked_question_by_its_short_id() -> None:
 def test_must_name_a_parked_question_asked_again_in_its_words() -> None:
     question, document = generated.text(), doc_id()
     assert parked_questions.parked_ids_named(question, [(question, document)]) == {document.lower()}
-
-
-def test_must_read_a_typed_record_as_the_operators() -> None:
-    assert parked_questions.is_human_record(typed())
-
-
-def test_must_read_a_mid_turn_message_as_the_operators() -> None:
-    assert parked_questions.is_human_record(rider())
-
-
-def test_control_a_peer_record_is_not_the_operators() -> None:
-    assert not parked_questions.is_human_record(peer_turn())
-
-
-def test_must_read_a_typed_record_as_a_typed_turn() -> None:
-    assert parked_questions.is_typed_turn(typed())
-
-
-def test_control_a_mid_turn_message_starts_no_typed_turn() -> None:
-    assert not parked_questions.is_typed_turn(rider())
-
-
-def test_must_read_a_peer_origin_as_a_machine_wake() -> None:
-    assert parked_questions.is_machine_wake(peer_turn(), generated.text())
-
-
-def test_control_an_operator_record_is_no_machine_wake() -> None:
-    assert not parked_questions.is_machine_wake(typed(), generated.text())
-
-
-def test_must_read_an_idle_notice_with_no_origin_as_a_machine_wake() -> None:
-    text = parked_questions.IDLE_NOTICE + generated.blank() + generated.text()
-    assert parked_questions.is_machine_wake(user(text, None, **{protocol.IS_META: True}), text)
-
-
-def test_control_an_idle_notice_outside_a_meta_record_is_no_machine_wake() -> None:
-    text = parked_questions.IDLE_NOTICE + generated.blank() + generated.text()
-    assert not parked_questions.is_machine_wake(user(text), text)
-
-
-def test_must_read_a_peer_message_tag_as_a_machine_wake() -> None:
-    text = protocol.PEER_MESSAGE_OPEN + generated.blank() + generated.text()
-    assert parked_questions.is_machine_wake(user(text), text)
-
-
-def test_must_read_a_task_notification_as_a_machine_wake() -> None:
-    text = protocol.NOTIFICATION_OPEN + generated.text()
-    assert parked_questions.is_machine_wake(user(text), text)
-
-
-def test_must_read_a_peer_message_record_as_a_woken_turn() -> None:
-    assert parked_questions.starts_a_woken_turn(user(protocol.PEER_MESSAGE_OPEN + generated.blank() + generated.text()))
-
-
-def test_control_a_tool_result_record_starts_no_woken_turn() -> None:
-    assert not parked_questions.starts_a_woken_turn(result(use_id(), generated.text()))
-
-
-def test_must_read_a_refused_stop_as_a_new_attempt() -> None:
-    assert parked_questions.is_stop_feedback(gate_feedback())
-
-
-def test_control_the_goal_hooks_own_refusal_is_no_new_attempt() -> None:
-    assert not parked_questions.is_stop_feedback(feedback(parked_questions.GOAL_FEEDBACK_OPENER + generated.text()))
-
-
-def test_must_read_a_goal_refusal_carrying_this_gates_line_as_a_new_attempt() -> None:
-    body = (
-        parked_questions.GOAL_FEEDBACK_OPENER
-        + generated.text()
-        + text_lines.LINE_END
-        + stop_tokens.STOP_HOOK_MARK
-        + generated.text()
-    )
-    assert parked_questions.is_stop_feedback(feedback(body))
-
-
-def test_control_a_typed_record_is_no_refused_stop() -> None:
-    assert not parked_questions.is_stop_feedback(typed())
 
 
 def test_must_cut_the_goal_restated_out_of_a_line() -> None:
@@ -295,15 +215,6 @@ def test_control_a_missing_transcript_never_widens_the_limit() -> None:
     )
 
 
-def test_must_count_operator_records_over_the_human_lines_alone() -> None:
-    bench = Bench()
-    bench.write([typed()])
-    parked_questions.operator_records_at_most(
-        bench.transcript, parked_questions.OPENING_OPERATOR_RECORDS, parked=bench.parked()
-    )
-    assert bench.folded == [(parked_questions.OPERATOR_RECORDS_KIND, (parked_questions.HUMAN_NEEDLE,))]
-
-
 def test_must_read_a_landed_park_as_a_parked_question() -> None:
     bench = Bench()
     question, document = generated.text(), doc_id()
@@ -369,15 +280,6 @@ def test_control_a_write_to_another_collection_parks_nothing() -> None:
 
 def test_control_a_missing_transcript_parks_nothing() -> None:
     assert Bench().questions() == []
-
-
-def test_must_fold_parked_writes_over_the_artifact_and_result_lines_for_the_page() -> None:
-    bench = Bench()
-    bench.write(landed_park(bench.page, doc_id(), generated.text()))
-    bench.writes()
-    kind = parked_questions.PARKED_WRITES_KIND + parked_questions.KIND_SEPARATOR + bench.page
-    needles = (parked_questions.ARTIFACT_NEEDLE, protocol.ARTIFACTS_SERVER_NEEDLE, parked_questions.RESULT_NEEDLE)
-    assert bench.folded == [(kind, needles)]
 
 
 def test_must_read_a_closing_question_naming_a_parked_short_id_with_most_of_its_words_as_parked() -> None:
@@ -576,13 +478,6 @@ def test_control_an_unreadable_transcript_tells_nothing() -> None:
     assert not parked_questions.told_to_end_on_needed(bench.transcript, parked=bench.parked())
 
 
-def test_must_fold_the_denial_over_the_result_lines() -> None:
-    bench = Bench()
-    bench.write([told(True)])
-    parked_questions.told_to_end_on_needed(bench.transcript, parked=bench.parked())
-    assert bench.folded == [(parked_questions.TOLD_KIND, (parked_questions.RESULT_NEEDLE,))]
-
-
 def test_must_report_the_status_a_read_this_turn_shows() -> None:
     bench = Bench()
     document, at = doc_id(), moment()
@@ -666,6 +561,34 @@ def test_control_a_read_cut_short_by_a_next_cursor_covers_nothing() -> None:
     assert bench.reads() == (False, {document.lower(): parking_lot_fields.ANSWERED})
 
 
+def test_must_start_the_window_at_the_newest_complete_read_behind_one_cut_short() -> None:
+    bench = Bench()
+    dropped, kept, cut = doc_id(), doc_id(), doc_id()
+    oldest = moment()
+    complete = later(oldest)
+    newest = later(complete)
+    bench.write(
+        [
+            typed(),
+            *read_records(
+                use_id(), full_read(bench.page), documents(dropped, parking_lot_fields.ANSWERED), oldest, oldest
+            ),
+            *read_records(
+                use_id(), full_read(bench.page), documents(kept, parking_lot_fields.OPEN), complete, complete
+            ),
+            *read_records(
+                use_id(),
+                full_read(bench.page),
+                documents(cut, parking_lot_fields.ANSWERED, generated.lowercase_token()),
+                newest,
+                newest,
+            ),
+        ]
+    )
+    _, statuses = bench.reads()
+    assert statuses == {kept.lower(): parking_lot_fields.OPEN, cut.lower(): parking_lot_fields.ANSWERED}
+
+
 def test_control_a_get_shows_its_one_status_and_covers_nothing_else() -> None:
     bench = Bench()
     document = doc_id()
@@ -731,13 +654,6 @@ def test_must_read_a_resumed_fold_the_same_when_the_park_follows_the_operator() 
     records = [typed(), peer_turn(), *landed_park(bench.page, doc_id(), generated.text())]
     resumed, whole = resumed_and_whole(records, bench)
     assert resumed == whole
-
-
-def test_must_view_the_page_reads_under_a_kind_naming_the_page() -> None:
-    bench = Bench()
-    bench.write([typed()])
-    bench.reads()
-    assert bench.viewed == [parked_questions.PAGE_READS_KIND + parked_questions.KIND_SEPARATOR + bench.page]
 
 
 def test_must_count_a_read_since_the_newest_typed_turn() -> None:
@@ -856,6 +772,12 @@ def test_control_an_ask_a_full_read_shows_still_open_is_neither() -> None:
 
 
 def test_control_no_asks_read_nothing() -> None:
-    bench = Bench()
-    assert ask_states(bench, []) == ([], [])
-    assert (bench.folded, bench.viewed) == ([], [])
+    bench, asked = Bench(), list[tuple[object, ...]]()
+
+    def reading(*given: object) -> Any:
+        asked.append(given)
+        return []
+
+    parked = dataclasses.replace(bench.parked(), question_calls=reading, page_calls=reading, pushes=reading)
+    found = parked_questions.parked_ask_states([], bench.transcript, bench.page, parked=parked)
+    assert (found, asked) == (([], []), [])

@@ -196,13 +196,12 @@ def test_must_read_the_sessions_tail_and_last_activity() -> None:
     bench, text = Bench(), generated.text()
     said = before(bench.now, generated.number())
     session_id = live_session(bench)
-    transcript = bench.transcript(session_id, [assistant_text(said, text)])
+    bench.transcript(session_id, [assistant_text(said, text)])
     session = picks.first(status.collect(bench.status())[status.SESSIONS])
     assert (
-        session[status.TRANSCRIPT],
         session[status.TAIL][status.LAST_ASSISTANT_TEXT],
         session[status.LAST_ACTIVITY],
-    ) == (transcript, text, said)
+    ) == (text, said)
 
 
 def test_control_a_session_with_no_transcript_reads_no_records() -> None:
@@ -210,7 +209,6 @@ def test_control_a_session_with_no_transcript_reads_no_records() -> None:
     live_session(bench)
     session = picks.first(status.collect(bench.status())[status.SESSIONS])
     assert (
-        session[status.TRANSCRIPT],
         session[status.TAIL],
         session[status.GOAL],
         session[status.LAST_ACTIVITY],
@@ -219,7 +217,7 @@ def test_control_a_session_with_no_transcript_reads_no_records() -> None:
             session[status.STUCK][status.LABEL],
             session[status.STUCK][status.DETAIL],
         ),
-    ) == (None, {}, None, None, status.NO_RECORDS)
+    ) == ({}, None, None, status.NO_RECORDS)
 
 
 def test_must_carry_the_newest_stop_decision() -> None:

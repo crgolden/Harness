@@ -9,7 +9,7 @@ from tests.words import word
 def judged(bench: Bench, sessionless: bool = False) -> types.SimpleNamespace:
     return types.SimpleNamespace(
         session_id=None if sessionless else bench.session,
-        transcript_path=bench.transcript,
+        transcript=bench.transcript,
         decision=gate.Decision(turns=bench.turns()),
         adapters=None,
     )

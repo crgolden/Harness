@@ -15,7 +15,6 @@ from tests import picks
 from tests.skills.hook_status.hook_status_bench import (
     REFUSED,
     Bench,
-    assistant_text,
     exited,
     moment,
     peer_tag,
@@ -47,6 +46,20 @@ def test_must_read_the_profile_and_machine_from_the_environment() -> None:
         slot=slot,
         quarantine=quarantine,
     )
+
+
+def test_must_show_the_projects_folder_under_the_configured_folder() -> None:
+    config = place()
+    environ = {env_names.USERPROFILE: place(), protocol.CONFIG_DIR_ENV: config}
+    places = hook_status.places(environ, place(), place(), place(), place())
+    assert places.projects == os.path.join(config, protocol.PROJECTS_FOLDER)
+
+
+def test_must_read_the_registry_under_the_configured_folder() -> None:
+    config = place()
+    environ = {env_names.USERPROFILE: place(), protocol.CONFIG_DIR_ENV: config}
+    places = hook_status.places(environ, place(), place(), place(), place())
+    assert places.registry == os.path.join(config, protocol.SESSIONS_FOLDER)
 
 
 def test_must_name_the_machine_unknown_when_the_environment_names_a_blank_one() -> None:
@@ -237,92 +250,6 @@ def test_must_drop_a_registry_entry_whose_session_id_names_a_path() -> None:
     bench = Bench()
     bench.register(os.path.join(os.pardir, os.pardir, generated.session_id()), generated.number())
     assert hook_status.registry_entries(bench.status()) == []
-
-
-def test_must_find_no_transcript_when_the_projects_folder_is_missing() -> None:
-    assert hook_status.transcript_for(generated.session_id(), Bench().status()) is None
-
-
-def test_must_find_no_transcript_for_a_session_with_none() -> None:
-    bench = Bench()
-    bench.transcript(generated.session_id(), [])
-    assert hook_status.transcript_for(generated.session_id(), bench.status()) is None
-
-
-def test_must_find_the_sessions_transcript() -> None:
-    bench, session_id = Bench(), generated.session_id()
-    path = bench.transcript(session_id, [])
-    assert hook_status.transcript_for(session_id, bench.status()) == path
-
-
-def test_must_find_the_newest_of_a_sessions_transcripts() -> None:
-    bench, session_id = Bench(), generated.session_id()
-    older, newer = bench.transcript(session_id, []), bench.transcript(session_id, [])
-    bench.files.stamps[os.path.normpath(older)] = generated.number()
-    bench.files.stamps[os.path.normpath(newer)] = bench.files.stamps[os.path.normpath(older)] + generated.number()
-    assert hook_status.transcript_for(session_id, bench.status()) == newer
-
-
-def test_must_drop_the_first_line_of_a_tail_that_starts_past_the_file_start() -> None:
-    first, second = generated.text().encode(), generated.text().encode()
-    assert hook_status.tail_lines(first + hook_status.LINE_END + second, generated.number()) == [second]
-
-
-def test_control_a_tail_from_the_file_start_keeps_its_first_line() -> None:
-    first, second = generated.text().encode(), generated.text().encode()
-    assert hook_status.tail_lines(first + hook_status.LINE_END + second, text_lines.FILE_START) == [first, second]
-
-
-def test_must_read_the_records_of_a_tail_dropping_a_partial_first_line() -> None:
-    bench, path, prefix = Bench(), place(), generated.text()
-    inner, second = assistant_text(moment(), generated.text()), assistant_text(moment(), generated.text())
-    bench.files.write_text(
-        path, prefix + json.dumps(inner) + text_lines.LINE_END + json.dumps(second) + text_lines.LINE_END
-    )
-    cut = bench.files.size(path) - len(prefix.encode())
-    assert hook_status.tail_records(path, bench.status(), cut) == [second]
-
-
-def test_control_a_tail_covering_the_whole_file_reads_every_record() -> None:
-    bench, first, second = (
-        Bench(),
-        assistant_text(moment(), generated.text()),
-        assistant_text(moment(), generated.text()),
-    )
-    path = bench.transcript(generated.session_id(), [first, second])
-    assert hook_status.tail_records(path, bench.status()) == [first, second]
-
-
-def test_must_read_a_missing_transcript_as_no_records() -> None:
-    assert hook_status.tail_records(place(), Bench().status()) == []
-
-
-def test_must_skip_tail_lines_that_are_unparsable_blank_or_no_object() -> None:
-    bench, path, record = Bench(), place(), assistant_text(moment(), generated.text())
-    lines = [generated.text(), generated.blank(), json.dumps([generated.lowercase_token()]), json.dumps(record)]
-    bench.files.write_text(path, text_lines.LINE_END.join(lines) + text_lines.LINE_END)
-    assert hook_status.tail_records(path, bench.status()) == [record]
-
-
-def test_must_read_a_tool_results_text_parts_joined_by_lines() -> None:
-    first, second = generated.text(), generated.text()
-    content = [{protocol.TEXT: first}, generated.text(), {protocol.TEXT: second}]
-    assert hook_status.result_text({protocol.CONTENT: content}) == first + text_lines.LINE_END + second
-
-
-def test_must_read_a_tool_result_with_no_content_as_no_text() -> None:
-    assert hook_status.result_text({protocol.CONTENT: None}) is None
-
-
-def test_must_skip_a_tool_result_part_holding_no_text() -> None:
-    first, second = generated.text(), generated.text()
-    content = [{protocol.TEXT: first}, {protocol.TYPE: generated.text()}, {protocol.TEXT: second}]
-    assert hook_status.result_text({protocol.CONTENT: content}) == first + text_lines.LINE_END + second
-
-
-def test_must_read_a_tool_results_string_whole() -> None:
-    text = generated.text()
-    assert hook_status.result_text({protocol.CONTENT: text}) == text
 
 
 def test_must_read_the_first_line_that_holds_text_stripped() -> None:

@@ -114,7 +114,6 @@ REV_PARSE = "rev-parse"
 HEAD_COMMIT_TIME = ("log", "-1", "--format=%cI", HEAD)
 STATUS_ARGUMENTS = (git_args.STATUS, git_args.PORCELAIN, UNTRACKED_FILES_ALL)
 TREE_SCRATCH_PREFIX = "gate-tree-"
-ARGUMENT_JOIN = " "
 
 MAGIC_OPEN = ":("
 MAGIC_CLOSE = ")"
@@ -381,7 +380,7 @@ def git_checked(
     done = statuses.run(git_command(checkout, arguments), env=env)
     printed = run_output.succeeded_stripped(done)
     if printed is None:
-        joined = ARGUMENT_JOIN.join(arguments)
+        joined = plain_words.SPACE.join(arguments)
         raise GitFailed(GIT_FAILED.format(arguments=joined, code=done.returncode, checkout=checkout, error=done.stderr))
     return printed
 

@@ -3,7 +3,7 @@ import time
 
 import pytest
 
-from harness.shared import text_lines, verdict_ledger, workspace_names
+from harness.shared import plain_words, text_lines, verdict_ledger, workspace_names
 from harness.skills.docs_audit import claim_ledger
 from harness.testing import generated
 from tests import picks
@@ -11,7 +11,6 @@ from tests.fakes import FakeFiles
 from tests.words import drive, word
 
 TAB = "\t"
-SPACE = " "
 SLASH = "/"
 COLON = ":"
 DOT = "."
@@ -76,11 +75,13 @@ def test_must_refuse_a_markdown_file_line_alone_as_proof() -> None:
 
 
 def test_must_refuse_false_citing_only_a_doc() -> None:
-    refused(Case(), claim_ledger.FALSE, doc_cite() + SPACE + word())
+    refused(Case(), claim_ledger.FALSE, doc_cite() + plain_words.SPACE + word())
 
 
 def test_must_refuse_a_dollar_amount_as_a_command() -> None:
-    refused(Case(), claim_ledger.VERIFIED, word() + SPACE + claim_ledger.COMMAND_MARK + str(generated.number()))
+    refused(
+        Case(), claim_ledger.VERIFIED, word() + plain_words.SPACE + claim_ledger.COMMAND_MARK + str(generated.number())
+    )
 
 
 def test_must_refuse_migrate_naming_no_markdown_destination() -> None:
@@ -106,7 +107,7 @@ def test_control_must_accept_a_code_file_line() -> None:
 
 
 def test_control_must_accept_a_doc_beside_a_code_file_line() -> None:
-    accepted(Case(), claim_ledger.VERIFIED, doc_cite() + SPACE + code_cite())
+    accepted(Case(), claim_ledger.VERIFIED, doc_cite() + plain_words.SPACE + code_cite())
 
 
 def test_control_must_accept_an_explicit_doc_pointer() -> None:
@@ -118,15 +119,15 @@ def test_control_must_accept_a_dotfile_line() -> None:
 
 
 def test_control_must_accept_a_command() -> None:
-    accepted(Case(), claim_ledger.VERIFIED, word() + SPACE + claim_ledger.COMMAND_MARK + generated.text())
+    accepted(Case(), claim_ledger.VERIFIED, word() + plain_words.SPACE + claim_ledger.COMMAND_MARK + generated.text())
 
 
 def test_control_must_accept_a_vendor_source() -> None:
-    accepted(Case(), claim_ledger.VERIFIED, claim_ledger.VENDOR_PREFIX + SPACE + generated.text())
+    accepted(Case(), claim_ledger.VERIFIED, claim_ledger.VENDOR_PREFIX + plain_words.SPACE + generated.text())
 
 
 def test_control_must_accept_delete_with_its_criterion() -> None:
-    accepted(Case(), claim_ledger.DELETE, picks.last(claim_ledger.CRITERIA) + SPACE + word())
+    accepted(Case(), claim_ledger.DELETE, picks.last(claim_ledger.CRITERIA) + plain_words.SPACE + word())
 
 
 def test_control_must_accept_migrate_with_its_destination() -> None:
@@ -134,7 +135,7 @@ def test_control_must_accept_migrate_with_its_destination() -> None:
 
 
 def test_control_must_accept_unresolved_with_its_probe() -> None:
-    accepted(Case(), verdict_ledger.UNRESOLVED, claim_ledger.SETTLE + SPACE + generated.text())
+    accepted(Case(), verdict_ledger.UNRESOLVED, claim_ledger.SETTLE + plain_words.SPACE + generated.text())
 
 
 def test_must_keep_a_disproved_claim_in_the_yield_after_its_later_verdict() -> None:

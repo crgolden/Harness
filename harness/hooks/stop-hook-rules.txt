@@ -309,6 +309,16 @@ While your work-product declaration has an open item, a `NEEDED:` or question ea
 that item (four consecutive words of it, or the whole item when shorter). A pending peer, gate or operator answer
 is not a reason to stop working on your own items, and an order you chose yourself is not a dependency.
 
+Before you consult the advisor, quote every open item of your declaration verbatim, standing items included, in the
+text of the same response. While your newest advisor call is newer than the operator's newest message, a hand-off, a
+wait or a `DONE:` is refused (`block:advice-unquoted`) naming each item that text left out: quote them and consult
+again.
+
+A defect you report is work. A hand-off, a wait or a `DONE:` with a line naming a declared repo and a defect or
+finding, not negated and outside quotes and fences (the goal's own words aside), is refused (`block:finding-unnamed`)
+unless that line names an open item of the repo, an open standing item or an open item tied to no repo (four
+consecutive words) or a standing item's peer: add the item and fix it this turn, or name the open item that holds it.
+
 ## Commit message blocks
 
 A `NEEDED:`, `REFUSING:`, `QUEUED:` or `WAITING:` line or closing question that asks the operator for a landing

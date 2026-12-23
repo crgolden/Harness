@@ -300,28 +300,6 @@ def test_control_another_tool_or_an_input_that_is_no_mapping_has_no_artifact_for
     assert calls.artifact_form(protocol.DB_WRITE, generated.text()) is None
 
 
-def test_must_translate_a_db_tool_use_part_keeping_its_id() -> None:
-    block_id, folder = generated.lowercase_token(), collection()
-    part = {
-        protocol.TYPE: protocol.TOOL_USE,
-        protocol.BLOCK_ID: block_id,
-        protocol.TOOL_NAME_FIELD: protocol.DB_LIST,
-        protocol.TOOL_INPUT_FIELD: {protocol.DB_SLUG: short(), protocol.COLLECTION: folder},
-    }
-    translated = calls.translated_part(part)
-    assert (translated[protocol.BLOCK_ID], translated[protocol.TOOL_NAME_FIELD]) == (block_id, protocol.ARTIFACT_DATA)
-
-
-def test_control_a_tool_result_part_is_returned_unchanged() -> None:
-    part = {protocol.TYPE: protocol.TOOL_RESULT, protocol.TOOL_USE_ID: generated.lowercase_token()}
-    assert calls.translated_part(part) is part
-
-
-def test_control_a_part_of_another_tool_is_returned_unchanged() -> None:
-    part = {protocol.TYPE: protocol.TOOL_USE, protocol.TOOL_NAME_FIELD: protocol.READ, protocol.TOOL_INPUT_FIELD: {}}
-    assert calls.translated_part(part) is part
-
-
 def test_must_translate_a_pre_tool_use_payload() -> None:
     payload = {
         protocol.SESSION_ID: generated.lowercase_token(),
@@ -352,6 +330,17 @@ def test_must_join_a_results_text_blocks() -> None:
 def test_must_read_a_response_holding_its_content() -> None:
     said = generated.text()
     assert calls.result_text({protocol.CONTENT: [text_block(said)]}) == said
+
+
+def test_must_join_every_part_holding_text_and_skip_parts_that_are_no_object() -> None:
+    first, second = generated.text(), generated.text()
+    content = [{protocol.TEXT: first}, generated.text(), {protocol.TEXT: second}]
+    assert calls.result_text(content) == first + text_lines.LINE_END + second
+
+
+def test_must_read_a_response_whose_content_is_text_whole() -> None:
+    said = generated.text()
+    assert calls.result_text({protocol.CONTENT: said}) == said
 
 
 def test_control_content_with_no_text_reads_as_none() -> None:

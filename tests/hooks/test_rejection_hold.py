@@ -1,13 +1,15 @@
 import json
-from functools import reduce
 from typing import Any
 
 from harness.hooks import card_owed, goal_check, rejection_hold
+from harness.shared import artifact_db_calls, messages, plain_words, text_lines
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import messages
 from harness.skills.parking_lot import parking_lot
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks
+from tests.fakes import FakeFiles, fake_adapters
+from tests.transcripts import transcript_fixtures
 from tests.words import folder, line, word
 
 
@@ -37,7 +39,7 @@ def result(tool_id: str, said: str, error: bool = False) -> dict[str, Any]:
 
 
 def rejected(call: Call, feedback: str | None = None) -> dict[str, Any]:
-    said = line(rejection_hold.REJECTION_SENTENCE, word())
+    said = line(protocol.REJECTION_SENTENCE, word())
     if feedback is not None:
         said = line(said, protocol.REJECTION_SAID, feedback)
     return result(call.id, said, error=True)
@@ -73,10 +75,24 @@ def goal_set() -> dict[str, Any]:
     return {protocol.TYPE: protocol.ATTACHMENT, protocol.ATTACHMENT: attachment}
 
 
+class Bench:
+    def __init__(self, records: list[dict[str, Any]], lead: str | None = None) -> None:
+        self.files = FakeFiles()
+        self.path = transcript_fixtures.placed(self.files.temp)
+        written = [json.dumps(record, separators=protocol.RECORD_SEPARATORS) for record in records]
+        leading = [] if lead is None else [lead]
+        text = text_lines.LINE_END.join([*leading, *written]) + text_lines.LINE_END
+        transcript_fixtures.write_text(self.files, self.path, text)
+
+    def evaluate(self, name: str, tool_input: dict[str, Any]) -> tuple[str, messages.Text | None]:
+        return rejection_hold.evaluate(name, tool_input, self.path, held=fake_adapters(self.files))
+
+    def scripts(self) -> list[str]:
+        return rejection_hold.refused_scripts(self.path, adapters=fake_adapters(self.files))
+
+
 def refused(records: list[dict[str, Any]], name: str, tool_input: dict[str, Any]) -> bool:
-    state = reduce(rejection_hold.fold_record, records, rejection_hold.initial())
-    path = folder(word())
-    verdict, _ = rejection_hold.evaluate(name, tool_input, path, held=lambda asked: state if asked == path else {})
+    verdict, _ = Bench(records).evaluate(name, tool_input)
     return verdict == rejection_hold.DENY
 
 
@@ -86,26 +102,23 @@ def again(call: Call, records: list[dict[str, Any]]) -> bool:
 
 def script_call(script: str, words: str) -> Call:
     call = Call()
-    call.input = {protocol.COMMAND: rejection_hold.WORD_JOIN.join((word(), folder(script), words))}
+    call.input = {protocol.COMMAND: plain_words.SPACE.join((word(), folder(script), words))}
     return call
 
 
 def refused_scripts(records: list[dict[str, Any]]) -> list[str]:
-    state = reduce(rejection_hold.fold_record, records, rejection_hold.initial())
-    return list(state[rejection_hold.REFUSED_SCRIPTS])
+    return Bench(records).scripts()
 
 
 def test_must_name_the_script_and_its_words_a_rejection_with_no_word_refused() -> None:
     script, words = word() + picks.first(rejection_hold.SCRIPT_SUFFIXES), word()
     call = script_call(script, words)
-    assert refused_scripts([typed(word()), called(call), rejected(call)]) == [
-        rejection_hold.WORD_JOIN.join((script, words))
-    ]
+    assert refused_scripts([typed(word()), called(call), rejected(call)]) == [plain_words.SPACE.join((script, words))]
 
 
 def test_must_name_a_rejected_landed_card_command_in_the_words_its_owed_line_quotes() -> None:
     repo = word()
-    command = rejection_hold.WORD_JOIN.join(
+    command = plain_words.SPACE.join(
         (word(), json.dumps(folder(word(), goal_check.PARKING_LOT_SCRIPT)), parking_lot.COMMITTED, repo)
     )
     owed = card_owed.LANDED_LINE.format(key=word(), repo=repo, checkout=folder(word()))
@@ -118,7 +131,7 @@ def test_must_name_a_rejected_card_refresh_command_in_the_words_its_owed_line_qu
     repo, checkout = word(), folder(word())
     script_path = json.dumps(folder(word(), goal_check.PARKING_LOT_SCRIPT))
     message_file = json.dumps(folder(word(), word()))
-    command = rejection_hold.WORD_JOIN.join(
+    command = plain_words.SPACE.join(
         (word(), script_path, parking_lot.COMMIT, repo, message_file, parking_lot.CHECKOUT_OPTION, json.dumps(checkout))
     )
     owed = card_owed.REFRESH.format(repo=repo, checkout=checkout, key=word())
@@ -129,7 +142,7 @@ def test_must_name_a_rejected_card_refresh_command_in_the_words_its_owed_line_qu
 
 def test_control_a_rejected_call_of_another_repo_is_not_in_the_refresh_line() -> None:
     script_path = json.dumps(folder(word(), goal_check.PARKING_LOT_SCRIPT))
-    command = rejection_hold.WORD_JOIN.join((word(), script_path, parking_lot.COMMIT, word()))
+    command = plain_words.SPACE.join((word(), script_path, parking_lot.COMMIT, word()))
     owed = card_owed.REFRESH.format(repo=word(), checkout=folder(word()), key=word())
     script = rejection_hold.script_call({protocol.COMMAND: command})
     assert script is not None
@@ -196,7 +209,7 @@ def test_control_feedback_typed_with_the_rejection_holds_nothing() -> None:
 
 def test_control_a_tool_result_quoting_the_rejection_sentence_holds_nothing() -> None:
     call = Call()
-    quoted = result(call.id, line(word(), rejection_hold.REJECTION_SENTENCE))
+    quoted = result(call.id, line(word(), protocol.REJECTION_SENTENCE))
     assert not again(call, [typed(word()), called(call), quoted])
 
 
@@ -240,48 +253,37 @@ def test_control_a_result_holding_no_text_is_no_rejection() -> None:
 
 
 def test_must_defer_with_no_transcript() -> None:
-    assert rejection_hold.evaluate(word(), {}, None, held=lambda path: {}) == (rejection_hold.DEFER, None)
+    held = fake_adapters(FakeFiles())
+    assert rejection_hold.evaluate(word(), {}, handle.EMPTY, held=held) == (rejection_hold.DEFER, None)
 
 
 def test_must_name_the_reason_when_it_blocks() -> None:
     call = Call()
-    state = {rejection_hold.REFUSED: [rejection_hold.signature(call.name, call.input)]}
-    verdict = rejection_hold.evaluate(call.name, call.input, folder(word()), held=lambda path: state)
+    verdict = Bench([typed(word()), called(call), rejected(call)]).evaluate(call.name, call.input)
     assert verdict == (rejection_hold.DENY, messages.text(rejection_hold.REASON))
 
 
 def test_must_skip_a_line_that_is_no_json_record() -> None:
-    state = rejection_hold.initial()
-    assert rejection_hold.fold_line(state, word().encode(), generated.number()) is state
+    call = Call()
+    bench = Bench([typed(word()), called(call), rejected(call)], lead=word())
+    assert picks.first(bench.evaluate(call.name, call.input)) == rejection_hold.DENY
 
 
-def raw(record: dict[str, Any]) -> bytes:
-    return json.dumps(record).encode()
-
-
-def test_must_restart_a_cold_hold_at_a_line_the_operator_wrote() -> None:
-    assert [rejection_hold.restarts(raw(typed(word()))), rejection_hold.restarts(raw(goal_set()))] == [True, True]
-
-
-def test_control_a_goal_reprompt_or_a_line_that_is_no_record_restarts_nothing() -> None:
-    assert [rejection_hold.restarts(raw(goal_reprompt())), rejection_hold.restarts(word().encode())] == [False, False]
-
-
-def test_must_refuse_the_same_calls_folding_from_the_newest_operator_line_as_from_the_first() -> None:
+def test_must_hold_only_the_calls_rejected_since_the_newest_operator_line() -> None:
     first, second = Call(), Call()
-    earlier = [typed(word()), called(first), rejected(first)]
-    turn = [typed(word()), called(second), rejected(second), goal_reprompt()]
-    whole = reduce(rejection_hold.fold_record, [*earlier, *turn], rejection_hold.initial())
-    tail = reduce(rejection_hold.fold_record, turn, rejection_hold.initial())
-    assert (
-        whole[rejection_hold.REFUSED]
-        == tail[rejection_hold.REFUSED]
-        == [rejection_hold.signature(second.name, second.input)]
-    )
+    records = [typed(word()), called(first), rejected(first), typed(word()), called(second), rejected(second)]
+    assert [again(first, records), again(second, [*records, goal_reprompt()])] == [False, True]
 
 
-def test_must_keep_only_the_newest_open_calls() -> None:
-    calls = [Call() for _ in range(rejection_hold.OPEN_CALLS_KEPT + generated.count())]
-    state = reduce(rejection_hold.fold_record, [called(each) for each in calls], rejection_hold.initial())
-    kept = calls[len(calls) - rejection_hold.OPEN_CALLS_KEPT :]
-    assert [call_id for call_id, _ in state[rejection_hold.OPEN]] == [each.id for each in kept]
+def test_must_hold_a_rejected_db_call_in_the_form_the_dispatcher_judges() -> None:
+    call = Call()
+    call.name, call.input = protocol.DB_LIST, {protocol.DB_SLUG: word(), protocol.COLLECTION: word()}
+    judged = artifact_db_calls.translated_payload({protocol.TOOL_NAME: call.name, protocol.TOOL_INPUT: call.input})
+    records = [typed(word()), called(call), rejected(call)]
+    assert refused(records, judged[protocol.TOOL_NAME], judged[protocol.TOOL_INPUT])
+
+
+def test_must_hold_a_rejected_call_made_behind_many_other_calls() -> None:
+    calls = [Call() for _ in range(generated.count())]
+    held = Call()
+    assert again(held, [typed(word()), *(called(each) for each in calls), called(held), rejected(held)])

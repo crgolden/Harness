@@ -242,7 +242,7 @@ def test_must_print_each_verdict_with_its_rule_and_reason() -> None:
     width = len(guard.REPO_FILE)
     assert guard.report_lines([verdict], []) == [
         guard.VERDICT_LINE.format(status=guard.BLOCK, rule=rule, scope=scope, width=width, target=target, key=key),
-        guard.REASON_LINE.format(gap=guard.GAP, reason=guard.NULL_PLACEHOLDER),
+        guard.REASON_LINE.format(gap=plain_words.SPACE, reason=guard.NULL_PLACEHOLDER),
     ]
 
 

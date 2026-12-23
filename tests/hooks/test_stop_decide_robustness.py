@@ -1,7 +1,7 @@
 import types
 
 from harness.hooks import stop_check as gate
-from harness.hooks import stop_hook_card_lint
+from harness.hooks import stop_tokens
 from harness.shared import claude_code_protocol
 from tests import picks
 from tests.fakes import FakeFiles
@@ -57,7 +57,7 @@ def test_must_refuse_a_missing_workspace_naming_its_path() -> None:
 
 
 def test_must_advise_the_refusal_that_earns_the_stop_for_a_missing_workspace() -> None:
-    assert stop_hook_card_lint.REFUSING in gate.refused(gate.WORKSPACE_MISSING_REASON, path=folder())
+    assert stop_tokens.REFUSING + stop_tokens.TOKEN_COLON in gate.refused(gate.WORKSPACE_MISSING_REASON, path=folder())
 
 
 def test_must_earn_nothing_for_a_stop_that_echoes_the_gate_s_reason() -> None:

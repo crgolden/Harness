@@ -6,17 +6,19 @@ from typing import Any
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol, session_home
 from harness.testing import generated
+from harness.transcripts import handle
 from tests.fakes import FakeFiles, dropped
-from tests.words import word
+from tests.transcripts import transcript_fixtures
+from tests.words import folder, word
 
 
 def home() -> str:
-    return os.path.join(word(), word())
+    return folder(word(), word())
 
 
-def transcript_under(root: str) -> str:
+def transcript_under(root: str) -> handle.Session:
     folder = os.path.join(root, claude_code_protocol.PROJECTS_FOLDER, word())
-    return os.path.join(folder, word() + claude_code_protocol.TRANSCRIPT_SUFFIX)
+    return transcript_fixtures.placed(folder, word())
 
 
 def registered(files: FakeFiles, root: str, entry: object) -> None:
@@ -71,10 +73,9 @@ class World:
         registered(self.files, self.root, entry)
         return entry
 
-    def transcript(self) -> str:
-        return os.path.join(
-            self.root, claude_code_protocol.PROJECTS_FOLDER, word(), self.own + claude_code_protocol.TRANSCRIPT_SUFFIX
-        )
+    def transcript(self) -> handle.Session:
+        project = os.path.join(self.root, claude_code_protocol.PROJECTS_FOLDER, word())
+        return transcript_fixtures.placed(project, self.own)
 
     def peers(self) -> list[str]:
         reachable = gate.Reachable(

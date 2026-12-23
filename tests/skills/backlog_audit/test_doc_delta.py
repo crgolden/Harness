@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from harness.shared import exit_codes, text_lines, workspace_names
+from harness.shared import exit_codes, plain_words, text_lines, workspace_names
 from harness.skills.backlog_audit import doc_delta
 from harness.testing import generated
 from tests import picks
@@ -10,7 +10,6 @@ from tests.fakes import FakeFiles
 from tests.words import drive
 
 REPORT_FILE = generated.extension()
-SPACE = " "
 HEADING_MARK = "##"
 
 
@@ -19,11 +18,11 @@ def drive_folder() -> str:
 
 
 def heading(title: str) -> str:
-    return HEADING_MARK + SPACE + title
+    return HEADING_MARK + plain_words.SPACE + title
 
 
 def marked() -> str:
-    return generated.text() + SPACE + picks.first(doc_delta.COMPLETION_TOKENS)
+    return generated.text() + plain_words.SPACE + picks.first(doc_delta.COMPLETION_TOKENS)
 
 
 class Versions:
@@ -127,7 +126,7 @@ def test_must_own_a_line_by_the_nearest_heading_above_and_the_preamble_before_an
 
 def test_must_own_a_line_under_a_heading_with_no_title_by_the_untitled_section() -> None:
     line = generated.text()
-    lines = [HEADING_MARK + SPACE, line]
+    lines = [HEADING_MARK + plain_words.SPACE, line]
     assert doc_delta.owning_section(lines, lines.index(line)) == doc_delta.UNTITLED
 
 

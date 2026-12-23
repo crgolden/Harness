@@ -13,11 +13,13 @@ from harness.shared import (
     claude_temp,
     harness_root,
     messages,
+    plain_words,
     python_args,
     session_home,
     text_lines,
 )
 from harness.shared.adapter_set import Adapters
+from harness.transcripts import handle
 
 RULES_CARD = os.path.normpath(os.path.join(harness_root.ROOT, session_start.RULES_CARD_LABEL))
 ARTIFACT_SKILL = os.path.normpath(os.path.join(harness_root.ROOT, session_start.ARTIFACT_SKILL_LABEL))
@@ -56,7 +58,6 @@ GIT = "git"
 CHECKOUT_OPTION = "-C"
 REPLACING_DECODING = "replace"
 GH_CREDENTIAL_HELPER = ("-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential")
-WORD_JOIN = " "
 HASH_OBJECT = "hash-object"
 END_OF_OPTIONS = "--"
 SKILLS_FOLDER = "skills"
@@ -64,8 +65,8 @@ SKILLS_FOLDER = "skills"
 
 def read_text(path: str) -> str | None:
     try:
-        with open(path, encoding=UTF8_WITH_BOM) as handle:
-            return handle.read()
+        with open(path, encoding=UTF8_WITH_BOM) as opened:
+            return opened.read()
     except OSError:
         return None
 
@@ -325,7 +326,7 @@ class CheckoutGit:
 
     def remote(self, *arguments: str) -> GitRun:
         done = self._git(GH_CREDENTIAL_HELPER + arguments, merge_errors=True)
-        return GitRun(done.code, WORD_JOIN.join(done.output.split()))
+        return GitRun(done.code, plain_words.spaced(done.output))
 
     def file_blob(self, path: str) -> str:
         return self.run(HASH_OBJECT, END_OF_OPTIONS, path).output.strip()
@@ -354,20 +355,21 @@ def gate_holder(*, adapters: Adapters) -> str | None:
     return str(owner) if owner else None
 
 
-def answered_digest(transcript: str, *, adapters: Adapters) -> str | None:
+def answered_digest(transcript: handle.Session, *, adapters: Adapters) -> str | None:
     from harness.hooks import answered_questions, artifact_check
     from harness.shared import allowed_paths
+    from harness.transcripts import session
 
-    path = allowed_paths.payload_path_of(transcript, adapters)
-    questions = artifact_check.page_questions(path, adapters) if path else []
+    held = session.confined(transcript, allowed_paths.roots_of(adapters), files=adapters.files)
+    questions = artifact_check.page_questions(held, adapters) if held else []
     return answered_questions.render(questions) if questions else None
 
 
 def message_problems(path: str) -> list[str]:
     from harness.adapters import module_io
 
-    with open(path, encoding=text_lines.UTF8) as handle:
-        text = handle.read()
+    with open(path, encoding=text_lines.UTF8) as opened:
+        text = opened.read()
     names = messages.module_names(messages.HOOKS_PACKAGE, os.listdir(harness_root.HOOKS))
     return messages.check(text, [module_io.imported(name) for name in names])
 

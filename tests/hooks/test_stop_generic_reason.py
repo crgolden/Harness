@@ -2,13 +2,14 @@ import types
 
 from harness.hooks import landing_claims, stop_tokens
 from harness.hooks import stop_check as gate
+from harness.shared import plain_words
 from harness.testing import generated
 from tests import picks
 from tests.fakes import narrowed
 from tests.hooks import items_bench
 from tests.hooks import test_stop_queued_gate as queued
 from tests.hooks.stop_bench import FakeCadence, Recorder, open_item
-from tests.words import SPACE, folder, word
+from tests.words import folder, word
 
 
 def pending(held: list[str]) -> str:
@@ -64,7 +65,7 @@ def test_control_nothing_workable_and_nothing_held_keeps_the_plain_reason() -> N
 
 
 def test_must_note_a_near_miss_in_the_head() -> None:
-    text = stop_tokens.DONE + stop_tokens.TOKEN_COLON + SPACE + word()
+    text = stop_tokens.DONE + stop_tokens.TOKEN_COLON + plain_words.SPACE + word()
     reason, _ = gate.generic_reason(text, None, None, [])
     assert narrowed(gate.near_miss_note(text), str) in narrowed(reason, str)
 
@@ -90,7 +91,7 @@ class Refusing:
         )
         return types.SimpleNamespace(
             facts={gate.ASSISTANT_TEXT: text, gate.MESSAGED: False, gate.MESSAGED_TO: ()},
-            transcript_path=self.items.transcript,
+            transcript=self.items.transcript,
             temp_root=folder(word()),
             gate_workspace=folder(word()),
             slot_directory=folder(word()),

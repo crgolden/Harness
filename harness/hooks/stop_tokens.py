@@ -14,6 +14,7 @@ DONE = "DONE"
 VERIFIED = "VERIFIED"
 BUGGED = "BUGGED"
 IDLE = "IDLE"
+STOP_HOOK_RULES_TXT = "stop-hook-rules.txt"
 
 
 def token_line(token: str) -> re.Pattern[str]:
@@ -26,7 +27,6 @@ RE_TRAILING_QUESTION = re.compile(re.escape(QUESTION_MARK) + r"[\"')\]]*\s*$")
 GOAL_TOKEN = "GOAL"
 RE_GOAL_LINE = token_line(GOAL_TOKEN)
 HANDOFF_TOKENS = (QUEUED, WAITING, NEEDED)
-STOP_HOOK_MARK = "STOP HOOK:"
 REASON_SUFFIX = "_REASON"
 
 

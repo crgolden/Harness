@@ -14,7 +14,10 @@ BYTE_ORDER_MARK = chr(0xFEFF)
 FENCE = "```"
 TILDE_FENCE = "~~~"
 FENCE_MARKS = (FENCE, TILDE_FENCE)
-FENCE_ALTERNATION = "(?:" + "|".join(re.escape(mark) for mark in FENCE_MARKS) + ")"
+GROUP_OPEN = "(?:"
+GROUP_CLOSE = ")"
+ALTERNATIVE = "|"
+FENCE_ALTERNATION = GROUP_OPEN + ALTERNATIVE.join(re.escape(mark) for mark in FENCE_MARKS) + GROUP_CLOSE
 OPTIONAL = "?"
 FULL_STOP = "."
 WORD = re.compile(r"[a-z0-9']+")
@@ -30,16 +33,24 @@ def command_words(command: str) -> list[str]:
 
 
 def alternation(words: Iterable[str]) -> str:
-    return "|".join(re.escape(word) for word in words)
+    return ALTERNATIVE.join(re.escape(word) for word in words)
 
 
 def either(words: Iterable[str]) -> str:
-    return "(?:" + alternation(words) + ")"
+    return GROUP_OPEN + alternation(words) + GROUP_CLOSE
+
+
+def phrase_pattern(words: Iterable[str]) -> str:
+    return WHITESPACE_RUN.join(re.escape(word) for word in words)
+
+
+def spaced_phrase(phrase: str) -> str:
+    return phrase_pattern(phrase.split())
 
 
 def phrase_alternation(phrases: tuple[str, ...]) -> str:
     pieces = (re.escape(phrase).replace(APOSTROPHE, APOSTROPHE + OPTIONAL) for phrase in phrases)
-    return r"\b(?:" + "|".join(pieces) + r")\b"
+    return WORD_GROUP + ALTERNATIVE.join(pieces) + GROUP_CLOSE + WORD_EDGE
 
 
 def folded_words(text: str | None) -> list[str]:
@@ -53,6 +64,10 @@ def folded_words(text: str | None) -> list[str]:
 
 def normalised_words(text: str | None) -> str:
     return SPACE.join(folded_words(text))
+
+
+def spaced(text: str) -> str:
+    return SPACE.join(text.split())
 
 
 def before(text: str, separator: str) -> str:

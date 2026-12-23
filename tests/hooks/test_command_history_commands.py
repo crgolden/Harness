@@ -1,10 +1,13 @@
 import os
+from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 
-from harness.hooks import transcript_scan as scan
-from harness.shared import claude_code_protocol
+from harness.hooks import command_history as scan
+from harness.shared import claude_code_protocol, utc_marks
 from harness.testing import generated
+from harness.transcripts import session
 from tests.words import folder, line, quoted, word
 
 EQUALS = "="
@@ -120,37 +123,57 @@ def test_control_no_command_is_no_plain_build() -> None:
     assert scan.plain_build_target(None) is None
 
 
-def shell_scan(command: str, moment: int) -> dict[str, object]:
-    found = scan.empty_scan()
-    scan.absorb_shell(found, {claude_code_protocol.COMMAND: command}, word(), moment)
+def moment() -> datetime:
+    return datetime.fromtimestamp(generated.number(), UTC)
+
+
+def shell_call(command: str, at: datetime | None, call: str | None = None) -> session.ToolCall:
+    return session.ToolCall(
+        call or word(),
+        claude_code_protocol.POWERSHELL,
+        {claude_code_protocol.COMMAND: command},
+        at,
+        None,
+        session.TranscriptOrder(generated.number()),
+    )
+
+
+def shell_launches(command: str, at: datetime | None, call: str | None = None) -> tuple[Any, scan.Launches]:
+    found: Any = scan.empty_scan()
+    launches: scan.Launches = {}
+    scan.absorb_call(found, shell_call(command, at, call), launches)
+    return found, launches
+
+
+def shell_scan(command: str, at: datetime | None) -> Any:
+    found, _ = shell_launches(command, at)
     return found
 
 
 def test_must_count_a_format_run_only_against_the_paths_it_names() -> None:
-    named, moment = path(), generated.number()
-    found = shell_scan(line(scan.RUFF, scan.FORMAT_WORD, quoted(named)), moment)
-    assert found[scan.EDITS] == [[moment, named]]
+    named, at = path(), moment()
+    found = shell_scan(line(scan.RUFF, scan.FORMAT_WORD, quoted(named)), at)
+    assert found[scan.EDITS] == [[utc_marks.record_stamp(at), named]]
 
 
 def test_must_count_a_cleanup_run_against_the_solution_it_names() -> None:
-    solution, moment = path(), generated.number()
-    found = shell_scan(line(scan.JB, scan.CLEANUP_WORD, solution), moment)
-    assert found[scan.EDITS] == [[moment, solution]]
+    solution, at = path(), moment()
+    found = shell_scan(line(scan.JB, scan.CLEANUP_WORD, solution), at)
+    assert found[scan.EDITS] == [[utc_marks.record_stamp(at), solution]]
 
 
 def test_control_a_format_run_naming_no_absolute_path_counts_against_every_checkout() -> None:
-    moment = generated.number()
-    found = shell_scan(line(scan.RUFF, scan.FORMAT_WORD, word()), moment)
-    assert found[scan.EDITS] == [[moment, None]]
+    at = moment()
+    found = shell_scan(line(scan.RUFF, scan.FORMAT_WORD, word()), at)
+    assert found[scan.EDITS] == [[utc_marks.record_stamp(at), None]]
 
 
 def test_must_track_a_shell_command_that_edits_nothing_as_a_gate_candidate() -> None:
-    found, command, call = scan.empty_scan(), line(word(), word()), word()
-    scan.absorb_shell(found, {claude_code_protocol.COMMAND: command}, call, generated.number())
-    assert found[scan.GATES][call][claude_code_protocol.COMMAND] == command
+    command, call = line(word(), word()), word()
+    _, launches = shell_launches(command, moment(), call)
+    assert [(found.id, given) for found, given in launches.values()] == [(call, command)]
 
 
 def test_control_an_editing_command_is_no_gate_candidate() -> None:
-    found = scan.empty_scan()
-    scan.absorb_shell(found, {claude_code_protocol.COMMAND: line(scan.RUFF, scan.FORMAT_WORD)}, word(), None)
-    assert found[scan.GATES] == {}
+    _, launches = shell_launches(line(scan.RUFF, scan.FORMAT_WORD), None)
+    assert launches == {}

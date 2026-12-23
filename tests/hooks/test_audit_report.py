@@ -1,11 +1,13 @@
-import functools
-from collections.abc import Callable, Collection
 from typing import Any
 
 import pytest
 
 from harness.hooks import audit_report, parking_lot_fields
 from harness.shared import claude_code_protocol as protocol
+from harness.transcripts import handle
+from tests.fakes import FakeFiles, fake_adapters
+from tests.transcript_records import compact_lines
+from tests.transcripts import transcript_fixtures
 from tests.words import folder, line, phrase, word
 
 type Record = dict[str, Any]
@@ -26,29 +28,22 @@ def publish(call_id: str, **given: object) -> Record:
         protocol.TOOL_NAME_FIELD: protocol.ARTIFACT,
         protocol.TOOL_INPUT_FIELD: tool_input,
     }
-    return {protocol.MESSAGE: {protocol.CONTENT: [block]}}
+    return {protocol.TYPE: protocol.ASSISTANT, protocol.MESSAGE: {protocol.CONTENT: [block]}}
 
 
 def result(call_id: str, failed: bool = False) -> Record:
     block = {protocol.TYPE: protocol.TOOL_RESULT, protocol.TOOL_USE_ID: call_id, protocol.IS_ERROR: failed}
-    return {protocol.MESSAGE: {protocol.CONTENT: [block]}}
+    return {protocol.TYPE: protocol.USER, protocol.MESSAGE: {protocol.CONTENT: [block]}}
 
 
 class Transcript:
     def __init__(self, records: list[Record], results: list[Record]) -> None:
-        self.records_held, self.results_held = records, results
-        self.asked: list[object] = []
-
-    def fold(self, path: str, _kind: str, needles: object, initial: Callable[[], Record], step: Any) -> Record:
-        self.asked.append(needles)
-        return functools.reduce(step, self.records_held, initial())
-
-    def results(self, path: str, ids: Collection[str]) -> list[Record]:
-        self.asked.append(sorted(ids))
-        return self.results_held
+        self.files, self.transcript = FakeFiles(), handle.named(folder(word(), word()))
+        transcript_fixtures.write_bytes(self.files, self.transcript, compact_lines(*records, *results))
+        self.reports = audit_report.process_reports(fake_adapters(self.files))
 
     def published(self, goal: str, parking_url: str | None = None) -> bool:
-        return audit_report.published_report(folder(word()), goal, parking_url, fold=self.fold, results=self.results)
+        return audit_report.published_report(self.transcript, goal, parking_url, reports=self.reports)
 
 
 @pytest.mark.parametrize("audit_stem", audit_report.AUDIT_STEMS)
@@ -119,17 +114,3 @@ def test_must_count_a_report_made_from_a_type() -> None:
     goal, call = phrase(), word()
     typed = publish(call, **{protocol.FILE_PATH: None, protocol.ARTIFACT_TYPE_URL: word()})
     assert Transcript([pin(goal), typed], [result(call)]).published(goal) is True
-
-
-def test_must_ask_the_index_for_goal_and_artifact_lines_then_the_publishes_results() -> None:
-    goal, call = phrase(), word()
-    transcript = Transcript([pin(goal), publish(call)], [result(call)])
-    transcript.published(goal)
-    assert transcript.asked == [audit_report.CANDIDATE_NEEDLES, [call]]
-
-
-def test_control_no_publish_asks_for_no_results() -> None:
-    goal = phrase()
-    transcript = Transcript([pin(goal)], [])
-    transcript.published(goal)
-    assert transcript.asked == [audit_report.CANDIDATE_NEEDLES]

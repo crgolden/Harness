@@ -7,7 +7,9 @@ from harness.shared import claude_code_protocol as protocol
 from harness.testing import generated
 from tests import picks
 from tests.hooks.stop_bench import written
-from tests.words import line, word
+from tests.hooks.test_stop_hook_facts import call, facts, meta
+from tests.transcript_records import assistant, user
+from tests.words import phrase, word
 
 
 def stopping(marker: str, work_since: int, since_block: int = gate.NO_COUNT) -> types.SimpleNamespace:
@@ -115,18 +117,10 @@ def test_control_a_count_short_of_every_limit_ends_nothing() -> None:
     assert gate.turn_ending(word(), idle, generated.number(), run) is None
 
 
-def facts() -> dict[str, object]:
-    return {gate.TOOL_USES: generated.number(), gate.WORK_USES: generated.number(), gate.TOOL_USES_SINCE_BLOCK: None}
-
-
 def test_must_latch_goal_feedback_as_a_refused_stop() -> None:
-    found = facts()
-    latched = gate.latch_refusal(found, protocol.STOP_FEEDBACK_PREFIX + word())
-    assert (latched, found[gate.WORK_USES_SINCE_BLOCK]) == (True, found[gate.WORK_USES])
-
-
-def test_control_operator_text_is_no_refused_stop() -> None:
-    assert gate.latch_refusal(facts(), line(word(), word())) is False
+    after = [call()]
+    found = facts(user(phrase()), call(), meta(protocol.STOP_FEEDBACK_PREFIX + word()), *after, assistant(phrase()))
+    assert (found[gate.TOOL_USES_SINCE_BLOCK], found[gate.WORK_USES_SINCE_BLOCK]) == (len(after), len(after))
 
 
 def test_must_count_on_a_run_with_no_work_since_the_last_block() -> None:

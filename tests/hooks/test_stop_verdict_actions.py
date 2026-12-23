@@ -4,9 +4,11 @@ from typing import Any
 
 from harness.hooks import stop_check as gate
 from harness.hooks import stop_tokens
+from harness.shared import plain_words
+from harness.transcripts import handle
 from tests.fakes import fake_adapters
 from tests.hooks.stop_bench import Recorder
-from tests.words import SPACE, word
+from tests.words import word
 
 
 @dataclasses.dataclass
@@ -29,7 +31,7 @@ def stop_view(debts: Debts, text: str) -> types.SimpleNamespace:
         claimed=gate.OWN_GATE_SIGNAL,
         goal_ask=False,
         facts={gate.ASSISTANT_TEXT: text},
-        transcript_path=word(),
+        transcript=handle.named(word()),
         session_id=word(),
         state_root=word(),
         safe_id=word(),
@@ -38,7 +40,7 @@ def stop_view(debts: Debts, text: str) -> types.SimpleNamespace:
 
 
 def waiting_line() -> str:
-    return stop_tokens.WAITING + stop_tokens.TOKEN_COLON + SPACE + word()
+    return stop_tokens.WAITING + stop_tokens.TOKEN_COLON + plain_words.SPACE + word()
 
 
 def found_for(debts: Debts) -> dict[str, Any]:

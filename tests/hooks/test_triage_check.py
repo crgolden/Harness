@@ -20,10 +20,12 @@ from harness.shared import (
     workspace_names,
 )
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import fakes, picks, words
 from tests.fakes import narrowed
 from tests.hooks import triage_bench
-from tests.hooks.triage_bench import LinkedFiles, RecordFold
+from tests.hooks.triage_bench import LinkedFiles
+from tests.transcripts import transcript_fixtures
 
 SCRIPT_SUFFIX = picks.second(os.path.splitext(workspace_names.GATE_PS1))
 DEVICE_MARK = "?"
@@ -212,7 +214,7 @@ def test_must_find_a_trailing_dot_hostile() -> None:
 
 
 def test_must_find_a_trailing_space_hostile() -> None:
-    assert gate.hostile_component(words.folder(new_name(), new_name() + words.SPACE)) is True
+    assert gate.hostile_component(words.folder(new_name(), new_name() + plain_words.SPACE)) is True
 
 
 def test_must_find_a_data_stream_past_the_drive_hostile() -> None:
@@ -268,29 +270,9 @@ def test_control_a_local_path_is_resolved(tree: Tree, files: LinkedFiles) -> Non
     assert tree.editable in files.resolved
 
 
-def test_must_hold_the_root_itself_under_it(tree: Tree) -> None:
-    root = gate.normalize(tree.worktrees)
-    assert gate.is_under(root, root) is True
-
-
-def test_must_hold_a_path_below_the_root_under_it(tree: Tree) -> None:
-    root = gate.normalize(tree.worktrees)
-    assert gate.is_under(gate.normalize(os.path.join(root, new_name())), root) is True
-
-
 def test_control_a_sibling_reached_through_dot_dot_is_not_under_the_root(tree: Tree) -> None:
     root = gate.normalize(tree.worktrees)
-    assert gate.is_under(gate.normalize(os.path.join(root, gate.DOT_DOT, new_name())), root) is False
-
-
-def test_control_a_sibling_sharing_the_roots_letters_is_not_under_it(tree: Tree) -> None:
-    root = gate.normalize(tree.worktrees)
-    assert not gate.is_under(root + new_name(), root)
-
-
-def test_a_root_spelled_with_a_trailing_separator_still_holds_its_children(tree: Tree) -> None:
-    root = gate.normalize(tree.worktrees)
-    assert gate.is_under(os.path.join(root, new_name()), root + os.sep)
+    assert gate.under_any(gate.normalize(os.path.join(root, gate.DOT_DOT, new_name())), [root]) is False
 
 
 def allowed_path(path: str, config: gate.Config) -> bool:
@@ -508,7 +490,10 @@ def test_must_refuse_get_date_with_an_expression() -> None:
 def test_literal_tokens_split_on_any_run_of_spaces() -> None:
     first, second = new_name(), new_name()
     spaced = generated.blank()
-    assert gate.literal_tokens(spaced + first + spaced + words.SPACE + second + words.SPACE) == [first, second]
+    assert gate.literal_tokens(spaced + first + spaced + plain_words.SPACE + second + plain_words.SPACE) == [
+        first,
+        second,
+    ]
 
 
 def test_literal_tokens_of_nothing_are_none_found() -> None:
@@ -2002,7 +1987,7 @@ def assistant_line(*blocks: object) -> str:
 def report_call(tool_use_id: str) -> dict[str, str]:
     return {
         claude_code_protocol.TYPE: claude_code_protocol.TOOL_USE,
-        gate.BLOCK_NAME: claude_code_protocol.STRUCTURED_OUTPUT,
+        claude_code_protocol.TOOL_NAME_FIELD: claude_code_protocol.STRUCTURED_OUTPUT,
         claude_code_protocol.BLOCK_ID: tool_use_id,
     }
 
@@ -2014,51 +1999,9 @@ def assistant_record(*blocks: object) -> dict[str, Any]:
     }
 
 
-def test_control_a_user_record_adds_no_report_call() -> None:
-    ids = [new_name()]
-    record = {
-        claude_code_protocol.TYPE: claude_code_protocol.USER,
-        claude_code_protocol.MESSAGE: {claude_code_protocol.CONTENT: [report_call(new_name())]},
-    }
-    assert gate.report_call_ids(ids, record) == ids
-
-
-def test_control_an_assistant_record_with_no_message_adds_no_report_call() -> None:
-    ids = [new_name()]
-    assert (
-        gate.report_call_ids(
-            ids, {claude_code_protocol.TYPE: claude_code_protocol.ASSISTANT, claude_code_protocol.MESSAGE: None}
-        )
-        == ids
-    )
-
-
-def test_control_content_that_is_no_list_adds_no_report_call() -> None:
-    ids = [new_name()]
-    record = {
-        claude_code_protocol.TYPE: claude_code_protocol.ASSISTANT,
-        claude_code_protocol.MESSAGE: {claude_code_protocol.CONTENT: new_name()},
-    }
-    assert gate.report_call_ids(ids, record) == ids
-
-
-def test_control_blocks_that_are_no_report_call_add_none() -> None:
-    ids = [new_name()]
-    other = {claude_code_protocol.TYPE: claude_code_protocol.TOOL_USE, gate.BLOCK_NAME: claude_code_protocol.READ}
-    assert (
-        gate.report_call_ids(ids, assistant_record(new_name(), {claude_code_protocol.TYPE: new_name()}, other)) == ids
-    )
-
-
-def test_a_record_adds_the_id_of_every_report_call_it_makes() -> None:
-    ids, first, second = [new_name()], new_name(), new_name()
-    assert gate.report_call_ids(ids, assistant_record(report_call(first), report_call(second))) == [*ids, first, second]
-
-
-def write_transcript(files: LinkedFiles, lines: list[str]) -> str:
-    path = os.path.join(triage_bench.new_root(), generated.file_name(claude_code_protocol.TRANSCRIPT_SUFFIX))
-    files.write_text(path, "".join(line + text_lines.LINE_END for line in lines))
-    return path
+def write_transcript(files: LinkedFiles, lines: list[str]) -> handle.Session:
+    text = "".join(line + text_lines.LINE_END for line in lines)
+    return transcript_fixtures.written(files, triage_bench.new_root(), text)
 
 
 def test_earlier_report_calls_count_every_report_call_but_this_one(files: LinkedFiles, triage: gate.Triage) -> None:
@@ -2072,31 +2015,23 @@ def test_earlier_report_calls_count_every_report_call_but_this_one(files: Linked
     assert gate.earlier_report_calls(transcript, current, triage) == len(others)
 
 
-def test_earlier_report_calls_fold_the_transcript_under_their_own_kind(files: LinkedFiles, triage: gate.Triage) -> None:
-    transcript = write_transcript(files, [])
-    gate.earlier_report_calls(transcript, new_name(), triage)
-    assert narrowed(triage.fold, RecordFold).asked == [(transcript, gate.REPORT_CALLS_KIND)]
-
-
-def test_control_no_transcript_path_counts_nothing(triage: gate.Triage) -> None:
-    assert gate.earlier_report_calls(None, new_name(), triage) is None
-
-
-def test_control_a_transcript_path_that_is_no_string_counts_nothing(triage: gate.Triage) -> None:
-    assert gate.earlier_report_calls(generated.number(), new_name(), triage) is None
+def test_control_no_transcript_counts_nothing(triage: gate.Triage) -> None:
+    assert gate.earlier_report_calls(handle.EMPTY, new_name(), triage) is None
 
 
 def test_control_a_missing_transcript_counts_nothing(triage: gate.Triage) -> None:
-    assert gate.earlier_report_calls(os.path.join(new_name(), new_name()), new_name(), triage) is None
+    assert gate.earlier_report_calls(transcript_fixtures.placed(new_name()), new_name(), triage) is None
 
 
-def report_payload(transcript: str, output: dict[str, Any], tool_use_id: str) -> dict[str, Any]:
-    return {
-        claude_code_protocol.TOOL_NAME: claude_code_protocol.STRUCTURED_OUTPUT,
-        claude_code_protocol.TOOL_INPUT: output,
-        claude_code_protocol.TOOL_USE_ID: tool_use_id,
-        claude_code_protocol.TRANSCRIPT_PATH: transcript,
-    }
+def report_payload(transcript: handle.Session, output: dict[str, Any], tool_use_id: str) -> dict[str, Any]:
+    return transcript_fixtures.carrying(
+        transcript,
+        {
+            claude_code_protocol.TOOL_NAME: claude_code_protocol.STRUCTURED_OUTPUT,
+            claude_code_protocol.TOOL_INPUT: output,
+            claude_code_protocol.TOOL_USE_ID: tool_use_id,
+        },
+    )
 
 
 def earlier_reports(count: int) -> list[str]:

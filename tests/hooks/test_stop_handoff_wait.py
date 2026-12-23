@@ -1,24 +1,30 @@
 import json
+from collections.abc import Collection
 from typing import Any
 
-from harness.hooks import audit_findings, parking_lot_fields, stop_tokens
+from harness.hooks import audit_findings, parking_lot_fields
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol as protocol
+from harness.shared import hook_marks
 from harness.testing import generated
+from harness.transcripts import handle, session
 from tests import picks
 from tests.artifact_results import as_text, fetched, listed, tagged, text_block
-from tests.hooks.closure_bench import ReplayFold
-from tests.words import folder, line, word
+from tests.fakes import FakeFiles, fake_adapters
+from tests.transcript_records import compact_lines
+from tests.transcripts import transcript_fixtures
+from tests.words import line, word
 
 Record = dict[str, Any]
 
 
 class Reads:
     def __init__(self) -> None:
+        self.files = FakeFiles()
         self.board = word()
-        self.transcript = folder(word())
+        self.transcript = transcript_fixtures.placed(self.files.temp, word())
         self.records: list[Record] = []
-        self.fold = ReplayFold()
+        self.asked: list[handle.Session] = []
 
     def read(self, url: str | None = None, action: str = protocol.ARTIFACT_GET, **call: Any) -> tuple[str, Record]:
         doc, data = word(), {word(): word()}
@@ -28,9 +34,15 @@ class Reads:
     def add(self, *records: Record) -> None:
         self.records.extend(records)
 
+    def results(
+        self, transcript: handle.Session, names: Collection[str], wanted: session.InputTest
+    ) -> list[session.CallResult]:
+        self.asked.append(transcript)
+        transcript_fixtures.write_bytes(self.files, transcript, compact_lines(*self.records))
+        return gate.process_turn_results(fake_adapters(self.files))(transcript, names, wanted)
+
     def rows(self) -> dict[str, Any]:
-        self.fold.records[self.transcript] = self.records
-        return gate.handoff_rows_read(self.transcript, self.board, fold=self.fold)
+        return gate.handoff_rows_read(self.transcript, self.board, results=self.results)
 
 
 def call_id(doc: str) -> str:
@@ -80,7 +92,7 @@ def refused_stop() -> Record:
         protocol.ATTACHMENT: {
             protocol.TYPE: protocol.HOOK_ADDITIONAL_CONTEXT,
             protocol.HOOK_EVENT: protocol.STOP_EVENT,
-            protocol.CONTENT: [line(stop_tokens.STOP_HOOK_MARK, word())],
+            protocol.CONTENT: [line(hook_marks.STOP_HOOK_MARK, word())],
         },
     }
 
@@ -251,24 +263,20 @@ def test_must_find_a_read_made_after_a_new_turn_started() -> None:
     assert reads.rows() == {doc: data}
 
 
-def test_must_hand_the_fold_the_kind_naming_the_board_and_the_type_needle() -> None:
+def test_must_ask_the_sessions_own_transcript_for_the_reads() -> None:
     reads = Reads()
     reads.rows()
-    assert picks.last(reads.fold.calls) == (
-        reads.transcript,
-        gate.HANDOFF_ROWS_KIND + gate.HANDOFF_KIND_SEPARATOR + reads.board,
-        gate.HANDOFF_NEEDLES,
-    )
+    assert reads.asked == [reads.transcript]
 
 
 def test_must_read_nothing_with_no_board() -> None:
     reads = Reads()
-    assert (gate.handoff_rows_read(reads.transcript, None, fold=reads.fold), reads.fold.calls) == ({}, [])
+    assert (gate.handoff_rows_read(reads.transcript, None, results=reads.results), reads.asked) == ({}, [])
 
 
 def test_must_read_nothing_with_no_transcript() -> None:
     reads = Reads()
-    assert (gate.handoff_rows_read(None, reads.board, fold=reads.fold), reads.fold.calls) == ({}, [])
+    assert (gate.handoff_rows_read(handle.EMPTY, reads.board, results=reads.results), reads.asked) == ({}, [])
 
 
 def unreadable(*_: Any) -> Any:
@@ -277,7 +285,7 @@ def unreadable(*_: Any) -> Any:
 
 def test_must_read_no_rows_from_a_transcript_that_cannot_be_read() -> None:
     reads = Reads()
-    assert gate.handoff_rows_read(reads.transcript, reads.board, fold=unreadable) == {}
+    assert gate.handoff_rows_read(reads.transcript, reads.board, results=unreadable) == {}
 
 
 def test_control_a_closed_row_holds_no_deferral() -> None:

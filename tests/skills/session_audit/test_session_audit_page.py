@@ -8,7 +8,6 @@ from harness.skills.session_audit import session_audit as audit
 from harness.testing import generated
 from tests import picks
 from tests.skills.session_audit.bench import Bench, refused_stop, said, typed, uid, words
-from tests.words import drive
 
 LOWEST_WIDE, HIGHEST_WIDE = 0x100, 0x2000
 TAG_OPEN, TAG_CLOSE = "<", ">"
@@ -174,154 +173,85 @@ def test_must_record_a_page_url_and_offer_it_on_the_next_run() -> None:
     )
 
 
-def profile_path(*parts: str) -> str:
-    return os.path.join(drive(), audit.PROFILES_FOLDER, generated.lowercase_token(), *parts)
-
-
-def test_must_spell_a_profile_path_portably() -> None:
-    rest = os.path.join(audit.CONFIG_FOLDER, generated.file_name(claude_code_protocol.TRANSCRIPT_SUFFIX))
-    assert audit.portable(profile_path(rest)) == os.path.join(audit.PROFILE_TOKEN, rest)
-
-
-def test_control_a_portable_path_is_kept() -> None:
-    path = os.path.join(audit.PROFILE_TOKEN, generated.file_name(claude_code_protocol.TRANSCRIPT_SUFFIX))
-    assert audit.portable(path) == path
-
-
-def test_control_a_path_outside_every_profile_is_kept() -> None:
-    path = os.path.join(
-        drive(), generated.lowercase_token(), generated.file_name(claude_code_protocol.TRANSCRIPT_SUFFIX)
-    )
-    assert audit.portable(path) == path
-
-
-def test_control_a_folder_named_like_the_profiles_folder_is_kept() -> None:
-    lookalike = audit.PROFILES_FOLDER + generated.lowercase_token()
-    path = os.path.join(
-        drive(), lookalike, generated.lowercase_token(), generated.file_name(claude_code_protocol.TRANSCRIPT_SUFFIX)
-    )
-    assert audit.portable(path) == path
-
-
-class Moved:
+class Synced:
     def __init__(self) -> None:
         self.bench = Bench()
-        self.project = generated.lowercase_token()
-        self.name = generated.file_name(claude_code_protocol.TRANSCRIPT_SUFFIX)
-        self.rest = os.path.join(audit.CONFIG_FOLDER, claude_code_protocol.PROJECTS_FOLDER, self.project, self.name)
-        self.foreign = profile_path(self.rest)
-        self.local = os.path.join(self.bench.home, self.rest)
         self.ask, self.reply, self.reply_text = uid(), uid(), words()
-        self.bench.write(self.local, typed(self.ask, words()), said(self.reply, self.reply_text))
+        self.transcript = self.bench.write(
+            self.bench.transcript(), typed(self.ask, words()), said(self.reply, self.reply_text)
+        )
         self.cache = self.bench.cache()
-        self.result = audit.sync(self.foreign, self.cache)
-
-    def portable(self) -> str:
-        return os.path.join(audit.PROFILE_TOKEN, self.rest)
+        self.result = audit.sync(self.cache)
 
     def leave_one_behind(self) -> str:
-        behind = os.path.join(
-            audit.PROFILE_TOKEN,
-            audit.CONFIG_FOLDER,
-            claude_code_protocol.PROJECTS_FOLDER,
-            self.project,
-            generated.file_name(claude_code_protocol.TRANSCRIPT_SUFFIX),
-        )
+        behind = generated.session_id()
         state = self.cache.state()
         state[audit.FILES_FIELD][behind] = {audit.OFFSET_FIELD: generated.number()}
         self.cache.write_state(state)
-        audit.sync(self.foreign, self.cache)
+        audit.sync(self.cache)
         audit.reconcile(self.cache)
         return behind
 
 
-def test_must_resolve_another_profiles_path_through_this_ones() -> None:
-    seen = Moved()
-    assert seen.bench.audit.resolve(audit.portable(seen.foreign)) == seen.local
-
-
-def test_must_catalog_a_transcript_synced_from_another_profile() -> None:
-    seen = Moved()
+def test_must_catalog_the_transcript_the_cache_root_names() -> None:
+    seen = Synced()
     assert [m[claude_code_protocol.BLOCK_ID] for m in seen.result[audit.NEW_FIELD]] == [seen.ask]
 
 
-def test_must_key_the_synced_transcript_by_its_portable_path() -> None:
-    seen = Moved()
+def test_must_key_the_synced_transcript_by_its_session_id() -> None:
+    seen = Synced()
     state = seen.cache.state()
-    files = [m[audit.FILE_FIELD] for m in seen.cache.messages()]
-    assert (state[audit.TRANSCRIPT_FIELD], list(state[audit.FILES_FIELD]), files) == (
-        seen.portable(),
-        [seen.portable()],
-        [seen.portable()],
+    sessions = [m[audit.SESSION_FIELD] for m in seen.cache.messages()]
+    assert (state[audit.TRANSCRIPT_FIELD], list(state[audit.FILES_FIELD]), sessions) == (
+        seen.bench.session,
+        [seen.bench.session],
+        [seen.bench.session],
     )
 
 
-def test_must_read_the_moved_transcript_in_the_context_window() -> None:
-    seen = Moved()
+def test_must_read_the_synced_transcript_in_the_context_window() -> None:
+    seen = Synced()
     lines = audit.context(seen.cache, seen.ask, audit.DEFAULT_MAX_CHARS)
     assert audit.ASSISTANT_LINE.format(uuid=seen.reply, text=seen.reply_text) in lines
 
 
-def test_must_accept_answered_citing_a_reply_in_the_moved_transcript() -> None:
-    seen = Moved()
+def test_must_accept_answered_citing_a_reply_in_the_synced_transcript() -> None:
+    seen = Synced()
     assert (
         audit.record_verdict(seen.cache, seen.ask, parking_lot_fields.ANSWERED, f"{words()} {seen.reply}", []) is None
     )
 
 
 def test_must_not_let_a_transcript_that_left_the_chain_block_the_reconcile_check() -> None:
-    seen = Moved()
+    seen = Synced()
     behind = seen.leave_one_behind()
     state = seen.cache.state()
-    assert (list(state[audit.FILES_FIELD]), audit.reconciled_now(state)) == ([seen.portable(), behind], True)
+    assert (list(state[audit.FILES_FIELD]), audit.reconciled_now(state)) == ([seen.bench.session, behind], True)
 
 
 def test_must_unmatch_the_reconcile_check_once_bytes_sync_after_its_stamp() -> None:
-    seen = Moved()
+    seen = Synced()
     seen.leave_one_behind()
-    seen.bench.append(seen.local, typed(uid(), words()))
-    audit.sync(seen.foreign, seen.cache)
+    seen.bench.append(seen.transcript, typed(uid(), words()))
+    audit.sync(seen.cache)
     assert audit.reconciled_now(seen.cache.state()) is False
 
 
-def test_control_a_profile_path_naming_no_file_here_stays_missing() -> None:
-    seen = Moved()
-    gone = profile_path(
-        audit.CONFIG_FOLDER,
-        claude_code_protocol.PROJECTS_FOLDER,
-        seen.project,
-        generated.file_name(claude_code_protocol.TRANSCRIPT_SUFFIX),
-    )
-    assert seen.bench.files.is_file(seen.bench.audit.resolve(audit.portable(gone))) is False
+def chain_state(*tokens: str) -> dict[str, Any]:
+    return {audit.CHAIN_FIELD: [{audit.SESSION_FIELD: token, audit.LIMIT_FIELD: None} for token in tokens]}
 
 
-def chain_state(*paths: str) -> dict[str, Any]:
-    return {audit.CHAIN_FIELD: [{audit.PATH_FIELD: path, audit.LIMIT_FIELD: None} for path in paths]}
+def test_must_order_rows_by_their_chain_link_before_their_byte_offset() -> None:
+    parent, child = generated.session_id(), generated.session_id()
+    key = audit.position_key(chain_state(parent, child))
+    start = generated.number()
+    early = {audit.SESSION_FIELD: child, audit.START_FIELD: start}
+    late = {audit.SESSION_FIELD: parent, audit.START_FIELD: start + generated.number()}
+    assert key(late) < key(early)
 
 
-def test_must_order_a_row_cataloged_under_another_profile_by_its_byte_offset() -> None:
-    name = generated.file_name(claude_code_protocol.TRANSCRIPT_SUFFIX)
-    link = os.path.join(audit.PROFILE_TOKEN, generated.lowercase_token(), name)
+def test_control_a_row_from_a_session_no_chain_link_names_sorts_after_the_chain() -> None:
+    link = generated.session_id()
     key = audit.position_key(chain_state(link))
-    early: dict[str, Any] = {
-        audit.FILE_FIELD: os.path.join(drive(), generated.lowercase_token(), name),
-        audit.START_FIELD: generated.number(),
-    }
-    assert key(early) < key({audit.FILE_FIELD: link, audit.START_FIELD: early[audit.START_FIELD] + generated.number()})
-
-
-def test_control_a_row_from_a_transcript_no_chain_link_names_sorts_after_the_chain() -> None:
-    link = os.path.join(audit.PROFILE_TOKEN, generated.file_name(claude_code_protocol.TRANSCRIPT_SUFFIX))
-    key = audit.position_key(chain_state(link))
-    stranger = {
-        audit.FILE_FIELD: os.path.join(drive(), generated.file_name(claude_code_protocol.TRANSCRIPT_SUFFIX)),
-        audit.START_FIELD: generated.number(),
-    }
-    assert key(stranger) > key({audit.FILE_FIELD: link, audit.START_FIELD: generated.number()})
-
-
-def test_must_match_a_row_from_another_machine_by_its_file_name_in_any_case() -> None:
-    name = generated.file_name(claude_code_protocol.TRANSCRIPT_SUFFIX)
-    own = os.path.join(drive(), name)
-    paths = [os.path.join(drive(), generated.file_name(claude_code_protocol.TRANSCRIPT_SUFFIX)), own]
-    assert audit.chain_index(os.path.join(drive(), name.upper()), paths) == paths.index(own)
+    stranger = {audit.SESSION_FIELD: generated.session_id(), audit.START_FIELD: generated.number()}
+    assert key(stranger) > key({audit.SESSION_FIELD: link, audit.START_FIELD: generated.number()})

@@ -3,6 +3,7 @@ import types
 from typing import Any
 
 from harness.hooks import stop_check as gate
+from harness.transcripts import handle
 from tests.words import folder, word
 
 REFUSAL_NAMES = [name for name, _ in gate.REFUSALS]
@@ -66,10 +67,10 @@ class FakeCadence:
     def hook_state_root(self) -> str:
         return self.state_root
 
-    def work_product_path(self, transcript_path: str) -> str:
+    def work_product_path(self, transcript: handle.Session) -> str:
         return self.declaration
 
-    def live_peer_gate(self, transcript_path: str, temp_root: str | None = None) -> object:
+    def live_peer_gate(self, transcript: handle.Session, temp_root: str | None = None) -> object:
         return self.live
 
     def gate_slot_holder(self, directory: str | None = None) -> object:

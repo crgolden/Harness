@@ -6,10 +6,10 @@ from dataclasses import dataclass, field
 from harness.hooks import session_start
 from harness.hooks.session_start import GitRun, RendererFacts, Report, SkillEntry, SkillSource, SyncResult
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import env_names, exit_codes, git_args, messages, text_lines
+from harness.shared import env_names, exit_codes, git_args, messages, plain_words, text_lines
 from harness.testing import generated
 from tests import picks
-from tests.words import SPACE, folder, line, word
+from tests.words import folder, line, word
 
 
 @dataclass
@@ -57,7 +57,7 @@ def symref(branch: str) -> str:
 
 
 def modified(path: str) -> str:
-    return generated.uppercase_token(git_args.STATUS_PATH_START - len(SPACE)) + SPACE + path
+    return generated.uppercase_token(git_args.STATUS_PATH_START - len(plain_words.SPACE)) + plain_words.SPACE + path
 
 
 def revisions(template: str, default: str) -> tuple[str, ...]:
@@ -500,7 +500,7 @@ def test_must_report_a_clean_checkout_on_another_branch_unmoved() -> None:
 
 
 def test_control_a_status_line_naming_no_path_is_no_uncommitted_file() -> None:
-    status = SPACE * git_args.STATUS_PATH_START + generated.blank()
+    status = plain_words.SPACE * git_args.STATUS_PATH_START + generated.blank()
     result = session_start.sync(behind_git(word(), commits(), [], status=status, branch=word()), None)
     assert result.state == session_start.OTHER_BRANCH
 
