@@ -42,10 +42,14 @@ store's cursor, plus the candidate rows its query's indexes name, from the newes
 seek costs the candidates it passes before its match, and a question for a set costs the rows of its answer
 (`tests/transcripts/test_store_plans.py` holds each flag's seek to the same SQLite steps over a grown
 transcript). A store is built in one read of its transcript, and only when there is none: a transcript no hook call
-has indexed on this machine, a store `cache_sweep` removed as stale, a rewritten transcript (its head or tail
+has indexed on this machine (a build a killed process left goes on from its last saved chunk), a corrupt store, a
+store `cache_sweep` removed (one unused for `STALE_AFTER_SECONDS` whose transcript no longer exists: a store names
+its transcript, and one whose transcript exists is kept), a rewritten transcript (its head or tail
 differs from the fingerprints its store holds, and every table's rows are deleted), or a store whose `records` or
 cursor table is missing or differs from the code's definition (`store.KEPT_TABLES`). Every read compares each stored
-table's definition with the code's, so a changed column is never missed. A derived table that is missing or differs
+table's definition with the code's, so a changed column is never missed. `harness/transcripts/landed-tables.json` holds
+every table's definition as it landed, and the `Hook source lint` step fails when the code's differs: changing `records` or the
+cursor table would read every transcript again on every machine. A derived table that is missing or differs
 (`store.REFILLED_TABLES`) is laid out again with every other derived table and refilled from the stored `records`
 bodies, reading no transcript byte; a progress row in the cursor table lets a refill a killed process left resume
 where it stopped. A changed rule or index set reads no transcript byte: every read
@@ -64,14 +68,26 @@ several questions, asks `session.transcript_present`. A store found corrupt is r
 
 Every question asked inside one `session.one_read()` (the dispatcher's whole call, its quarantine check and goal
 sweep included, the Stop hook's sweep and judgment, the prompt and triage Stop hooks) shares one read of each store: the first question takes the store's lock, opens the transcript,
-appends its new lines, pins a read snapshot, keeps the unended tail line's bytes and lets the lock and the transcript
+appends its new lines, pins a read snapshot, keeps the unended tail line's bytes (the ones that same read found after
+the last line end, since Claude Code writes the transcript while a hook reads it) and lets the lock and the transcript
 go; every later question, from any thread, reads that snapshot, so one hook call costs one advance and its questions
 agree on one transcript state. A question asked outside one is its own scope. A write (a judge's verdict) takes the
 lock on a connection of its own and reads its result back there, since the snapshot cannot see it; the pin keeps the
 verdicts written in its scope, so a later question in that scope reads them too. The snapshot is
 closed under its turn and the lock when the scope ends. A question reads only through its pin's own snapshot: one that
 finds that snapshot closed or replaced (`StoreError.stale`) drops that pin and takes a new one, keeping the store, where a corrupt
-store is removed and built again.
+store is removed and built again. Where a transcript's store is, and which subagents a session has, are worked out once
+in that scope.
+
+A caller asks about a session, never about its files: the questions whose answer spans a session's work
+(`edited_files` and its narrower forms, `judged_targets`, `judged_targets_since`, `edits_named`, `edits_since`,
+`running_tasks`, `open_launches`, `task_launch`, `known_uses`, `newest_history_gates`, `matrix_requests`) cover its
+subagents themselves, and one that can be asked about the session alone takes `alone=True`. A session's store keeps
+what each subagent answered, in `answers`, by the statement and its values under the stored layout, beside the
+subagent file's size and modified time in `subagents`. While that file is unchanged its answers come from the
+session's store, and a name, call or task it never held is ruled out from a kept listing, so a finished subagent's store
+is not opened again. A changed file drops its answers and it is asked again; a judge's verdicts written to a
+subagent's store drop them too, under a generation number, so an answer read before the write is never kept after it.
 
 A question keeps no state between calls. A store keeps four kinds of judgment, each by the judge's name
 (`judge_names.judge_name`: its module and qualified name), so a renamed rule starts a new judge:

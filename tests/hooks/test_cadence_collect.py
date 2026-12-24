@@ -21,19 +21,19 @@ def no_call(command: object) -> None:
 
 
 def collected(
-    transcripts: list[handle.Session], classifier: gate.Classifier, *, cadence: gate.Cadence
+    transcript: handle.Session, classifier: gate.Classifier, *, cadence: gate.Cadence
 ) -> list[dict[str, Any]]:
     ask = gate.history_ask(word(), folder(word()), None, cadence=cadence)
-    return session.known(gate.history_gates(transcripts, classifier, ask, cadence=cadence))
+    return session.known(gate.history_gates(transcript, classifier, ask, cadence=cadence))
 
 
 def states(bench: Bench, transcript: handle.Session) -> list[tuple[str, str]]:
-    gates = collected([transcript], every_call, cadence=bench.cadence)
+    gates = collected(transcript, every_call, cadence=bench.cadence)
     return [(found[command_history.GATE_ID], found[gate.STATE]) for found in gates]
 
 
-def open_states(bench: Bench, *held: handle.Session) -> list[tuple[str, str]]:
-    gates = session.known(gate.open_gates(list(held), every_call, cadence=bench.cadence))
+def open_states(bench: Bench, transcript: handle.Session) -> list[tuple[str, str]]:
+    gates = session.known(gate.open_gates(transcript, every_call, cadence=bench.cadence))
     return [(found[command_history.GATE_ID], found[gate.STATE]) for found in gates]
 
 
@@ -73,7 +73,7 @@ def test_must_read_a_stopped_task_as_finished_and_stopped() -> None:
     call = bench.launch(transcript, bench.gate_command())
     task = bench.background(transcript, call)
     bench.stop(transcript, task)
-    gates = collected([transcript], every_call, cadence=bench.cadence)
+    gates = collected(transcript, every_call, cadence=bench.cadence)
     assert (
         picks.first(gates)[gate.STATE],
         picks.first(gates)[command_history.STOPPED],
@@ -91,17 +91,17 @@ def test_must_keep_each_launch_with_its_output_file() -> None:
     call = bench.launch(transcript, bench.gate_command())
     output = folder(word(), word())
     bench.background(transcript, call, output)
-    gates = collected([transcript], every_call, cadence=bench.cadence)
+    gates = collected(transcript, every_call, cadence=bench.cadence)
     assert picks.first(gates)[gate.OUTPUT_FILE] == output
 
 
-def test_must_finish_a_task_whose_finish_another_transcript_of_the_session_holds() -> None:
+def test_must_finish_a_task_whose_finish_a_subagent_of_the_session_holds() -> None:
     bench = Bench()
     transcript = bench.transcript()
-    other = bench.transcript()
+    other = bench.subagent(transcript)
     call = bench.launch(transcript, bench.gate_command())
     bench.finish(other, bench.background(transcript, call))
-    gates = collected([transcript, other], every_call, cadence=bench.cadence)
+    gates = collected(transcript, every_call, cadence=bench.cadence)
     assert picks.first(gates)[gate.STATE] == gate.FINISHED
 
 
@@ -109,7 +109,7 @@ def test_must_leave_out_a_launch_the_classifier_calls_no_gate() -> None:
     bench = Bench()
     transcript = bench.transcript()
     bench.launch(transcript, line(word(), word()))
-    assert collected([transcript], no_call, cadence=bench.cadence) == []
+    assert collected(transcript, no_call, cadence=bench.cadence) == []
 
 
 def test_must_leave_out_finished_history_when_only_open_gates_are_asked() -> None:
@@ -129,12 +129,12 @@ def test_must_read_an_open_launch_with_no_result_as_pending() -> None:
     assert open_states(bench, transcript) == [(call, declaration_fields.PENDING)]
 
 
-def test_must_leave_out_an_open_gate_whose_finish_another_transcript_of_the_session_holds() -> None:
+def test_must_leave_out_an_open_gate_whose_finish_a_subagent_of_the_session_holds() -> None:
     bench = Bench()
     transcript = bench.transcript()
-    other = bench.transcript()
+    other = bench.subagent(transcript)
     bench.finish(other, bench.background(transcript, bench.launch(transcript, bench.gate_command())))
-    assert open_states(bench, transcript, other) == []
+    assert open_states(bench, transcript) == []
 
 
 def test_must_leave_out_an_open_gate_a_stop_ended() -> None:
@@ -201,7 +201,7 @@ def test_must_drop_a_finished_call_the_history_judge_calls_no_gate() -> None:
     bench = Bench()
     transcript = bench.transcript()
     finished_call(bench, transcript, judged_no_gate(bench))
-    assert collected([transcript], every_call, cadence=bench.cadence) == []
+    assert collected(transcript, every_call, cadence=bench.cadence) == []
 
 
 def test_control_a_running_call_the_history_judge_calls_no_gate_is_kept() -> None:
@@ -221,8 +221,8 @@ def test_must_fold_apart_for_each_history_judge() -> None:
     transcript = bench.transcript()
     call = finished_call(bench, transcript, judged_no_gate(bench))
     other = dataclasses.replace(bench.cadence, history_judge=history_of_every_call)
-    dropped = collected([transcript], every_call, cadence=bench.cadence)
-    kept = collected([transcript], every_call, cadence=other)
+    dropped = collected(transcript, every_call, cadence=bench.cadence)
+    kept = collected(transcript, every_call, cadence=other)
     assert (dropped, [found[command_history.GATE_ID] for found in kept]) == ([], [call])
 
 
@@ -233,6 +233,6 @@ def test_must_keep_two_callers_classifiers_apart_over_one_transcript_in_either_o
     bench = Bench()
     transcript = bench.transcript()
     bench.launch(transcript, bench.gate_command())
-    first_seen = collected([transcript], first, cadence=bench.cadence)
-    second_seen = collected([transcript], second, cadence=bench.cadence)
+    first_seen = collected(transcript, first, cadence=bench.cadence)
+    second_seen = collected(transcript, second, cadence=bench.cadence)
     assert (bool(first_seen), bool(second_seen)) == (first is every_call, second is every_call)

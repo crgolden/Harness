@@ -299,7 +299,7 @@ def turn_end() -> list[Record]:
 
 def registered() -> list[Record]:
     row = artifact_bench.write(BOARD_URL, protocol.SESSIONS_FOLDER, SESSION_ID, {coordination.SESSIONID: SESSION_ID})
-    identifier = artifact_bench.use_id()
+    identifier = last_sorting()
     landed = artifact_bench.result(identifier, as_text(written(BOARD_URL)))
     accepted = {**landed, protocol.PERMISSION_DECISION: {protocol.DECISION: protocol.DECISION_ACCEPT}}
     return [artifact_bench.call(identifier, protocol.ARTIFACT_DATA, row), accepted]

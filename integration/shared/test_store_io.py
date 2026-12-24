@@ -41,12 +41,27 @@ def test_control_a_new_store_opens_with_its_page_size_and_journal_mode(store: st
     assert (page_size, journal) == (sqlite_words.PAGE_BYTES, sqlite_words.WAL)
 
 
+def test_must_count_a_refreshed_store_changed_now(store: str) -> None:
+    store_contract.created_table(store_io, store)
+    os.utime(store, (text_lines.FILE_START, text_lines.FILE_START))
+    before = store_io.newest_change(store)
+    store_io.refresh(store)
+    after = store_io.newest_change(store)
+    assert before is not None
+    assert after is not None
+    assert before < after
+
+
 def test_must_read_back_a_written_row(store: str) -> None:
     store_contract.a_written_row_reads_back(store_io, store)
 
 
 def test_must_keep_a_snapshot_on_its_pinned_state_while_the_lock_holder_reads_a_later_write(store: str) -> None:
     store_contract.a_snapshot_keeps_its_pinned_state_while_the_lock_holder_reads_a_later_write(store_io, store)
+
+
+def test_must_keep_a_snapshot_its_lock_holder_took_open_after_the_lock_and_blind_to_a_later_write(store: str) -> None:
+    store_contract.a_snapshot_the_lock_holder_took_outlives_the_lock_and_misses_a_later_write(store_io, store)
 
 
 def test_must_raise_a_stale_store_error_from_a_snapshot_read_after_it_closed(store: str) -> None:

@@ -128,8 +128,9 @@ entry judges the shipped files:
   Claude Code's own file bookkeeping (`transcript_read_lint`, whose rules are in [TRANSCRIPT-READS.md](TRANSCRIPT-READS.md)); every `python` or `pwsh -File`
   command a hook message backticks for the agent to run passes the shell rule where its program is allowed
   (`shell_command_rules.refused_message_commands`, each template slot filled first); no hook handler catches
-  `Exception` and discards it; and no module the dispatcher reaches in process exits (`sys.exit`, `raise SystemExit`,
-  a parser's `error`) outside its `__main__` block.
+  `Exception` and discards it; no module the dispatcher reaches in process exits (`sys.exit`, `raise SystemExit`,
+  a parser's `error`) outside its `__main__` block; and every table of the transcript store is defined as
+  `harness/transcripts/landed-tables.json` holds it, since a changed one is laid out again on every machine.
 - **`Stop hook card lint`** (`stop_hook_card_lint`): judges the Stop hook's code, never a document: every refusal
   and help line `stop_check.py` defines says the gate helps and names `BUGGED:`, no refusal runs past its line
   limit, and the consent reason assumes no turn.

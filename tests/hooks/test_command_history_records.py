@@ -88,10 +88,10 @@ def copied_call(block: Record) -> Record:
     }
 
 
-def written(*records: Record) -> tuple[list[handle.Session], Adapters]:
+def written(*records: Record) -> tuple[handle.Session, Adapters]:
     files, path = FakeFiles(), transcript_fixtures.placed(folder(word()), word())
     transcript_fixtures.write_bytes(files, path, compact_lines(*records))
-    return [path], fake_adapters(files)
+    return path, fake_adapters(files)
 
 
 def no_checkout(command: str) -> None:
@@ -106,7 +106,7 @@ ANY_CHECKOUT = scan.HistoryAsk(no_checkout, refused, None, None)
 
 
 def history_by(
-    given: scan.Judges, held: list[handle.Session], adapters: Adapters, ask: scan.HistoryAsk = ANY_CHECKOUT
+    given: scan.Judges, held: handle.Session, adapters: Adapters, ask: scan.HistoryAsk = ANY_CHECKOUT
 ) -> dict[str, Any]:
     found = scan.history_scan(held, given, ask, transcripts=adapters)
     assert isinstance(found, dict)

@@ -1,9 +1,10 @@
 import concurrent.futures
 import dataclasses
 import itertools
+import json
 import re
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, time
 from typing import Any
 
@@ -15,7 +16,7 @@ from harness.shared import plain_words, text_lines
 from harness.testing import generated, sql_words
 from harness.transcripts import columns, store
 from tests import picks
-from tests.fakes import FakeSnapshot, FakeStores, RecordedFiles, RefusingOpens
+from tests.fakes import FakeSnapshot, FakeStores, GrowingFiles, RecordedFiles, RefusingOpens
 from tests.transcript_records import (
     Record,
     assistant,
@@ -121,8 +122,16 @@ class Bench:
         self.files.chunks.clear()
 
 
-def bench(data: bytes, page_rows: int = store.PAGE_ROWS) -> Bench:
-    files, stores, path = RecordedFiles(CHUNK), FakeStores(), folder(word())
+def bench(
+    data: bytes,
+    page_rows: int = store.PAGE_ROWS,
+    files: RecordedFiles | None = None,
+    stores: FakeStores | None = None,
+    path: str | None = None,
+) -> Bench:
+    files = RecordedFiles(CHUNK) if files is None else files
+    stores = FakeStores() if stores is None else stores
+    path = folder(word()) if path is None else path
     errors: list[BaseException] = []
     files.write_bytes(path, data)
     held = store.Transcripts(
@@ -550,6 +559,45 @@ def test_must_index_a_line_once_its_writing_ends() -> None:
     assert held.lines(USERS) == [line]
 
 
+def grown_during_the_first_read(data: bytes, growth: bytes) -> Bench:
+    files = GrowingFiles(CHUNK)
+    held = bench(data, files=files)
+    files.growth.append(growth)
+    return held
+
+
+def test_must_answer_a_line_written_while_the_transcript_is_read() -> None:
+    before, during = user(word()), user(word())
+    held = grown_during_the_first_read(compact_lines(before), compact_lines(during))
+    assert held.lines(USERS) == [compact_line(before), compact_line(during)]
+
+
+def test_must_answer_a_line_whose_writing_ends_while_the_transcript_is_read() -> None:
+    line = compact_line(user(word()))
+    *writing, end = line
+    held = grown_during_the_first_read(compact_lines(assistant(word())) + bytes(writing), bytes([end]))
+    assert held.lines(USERS) == [line]
+
+
+def test_must_answer_a_line_written_while_a_kept_store_reads_the_transcript_again() -> None:
+    before, during = user(word()), user(word())
+    files = GrowingFiles(CHUNK)
+    held = bench(compact_lines(before), files=files)
+    held.lines(USERS)
+    files.growth.append(compact_lines(during))
+    assert held.lines(USERS) == [compact_line(before), compact_line(during)]
+
+
+def test_must_hand_over_whole_an_unended_tail_written_while_the_transcript_is_read() -> None:
+    mark = word()
+    marked = hook_context(mark)
+    *writing, _ = compact_line(user(word()))
+    held = grown_during_the_first_read(compact_lines(marked), bytes(writing))
+    turn = turn_of(mark, ASSISTANTS)
+    found = lines_since(held.path, boundary_of(mark), turn, held.transcripts, include_partial=True)
+    assert found == [compact_line(marked), bytes(writing)]
+
+
 def chunk_long_user() -> Record:
     return user(generated.lowercase_token(CHUNK + generated.count()))
 
@@ -878,9 +926,97 @@ def test_must_keep_no_row_of_a_rewritten_transcript_in_any_table() -> None:
     tally(held, word(), Weighing())
     held.files.write_bytes(held.path, rewritten)
     held.lines(USERS)
-    fresh = bench(rewritten)
+    fresh = bench(rewritten, path=held.path)
     fresh.lines(USERS)
     assert held.every_row() == fresh.every_row()
+
+
+@pytest.mark.parametrize(
+    "landed",
+    [
+        {**store.TABLES, store.RECORDS: word()},
+        {name: sql for name, sql in store.TABLES.items() if name != store.RECORDS},
+    ],
+)
+def test_must_name_a_table_whose_definition_is_not_the_landed_one(landed: dict[str, str]) -> None:
+    path = word()
+    found = store.changed_tables(path, json.dumps(landed))
+    assert found == [store.CHANGED_TABLE.format(name=store.RECORDS, path=path)]
+
+
+def test_must_name_a_landed_table_the_code_no_longer_has() -> None:
+    path, dropped = word(), word()
+    found = store.changed_tables(path, json.dumps({**store.TABLES, dropped: word()}))
+    assert found == [store.CHANGED_TABLE.format(name=dropped, path=path)]
+
+
+def test_control_tables_as_landed_name_nothing() -> None:
+    assert store.changed_tables(word(), json.dumps(store.TABLES)) == []
+
+
+def test_must_name_the_transcript_a_store_was_built_from() -> None:
+    held = bench(compact_lines(user(word())))
+    held.lines(USERS)
+    assert store.named_transcript(held.store_file(), held.stores) == held.path
+
+
+def test_must_name_the_transcript_in_a_store_that_never_did_without_reading_it() -> None:
+    held = bench(compact_lines(user(word())))
+    held.lines(USERS)
+    held.lost(store.TRANSCRIPT_TABLE)
+    held.lines(USERS)
+    named = store.named_transcript(held.store_file(), held.stores)
+    assert (named, any(held.files.chunks)) == (held.path, False)
+
+
+def test_control_a_store_naming_no_transcript_answers_none() -> None:
+    held = bench(compact_lines(user(word())))
+    held.lines(USERS)
+    held.lost(store.TRANSCRIPT_TABLE)
+    assert store.named_transcript(held.store_file(), held.stores) is None
+
+
+def test_must_answer_no_transcript_for_a_corrupt_store() -> None:
+    held = bench(compact_lines(user(word())))
+    held.stores.fail(held.store_file(), store.STORED_SCHEMA, StoreError(word(), corrupt=True))
+    assert store.named_transcript(held.store_file(), held.stores) is None
+
+
+def test_control_a_store_that_cannot_be_read_names_no_transcript_and_says_so() -> None:
+    held = bench(compact_lines(user(word())))
+    reason, path = word(), held.store_file()
+    held.stores.fail(path, store.STORED_SCHEMA, StoreError(reason, corrupt=False))
+    with pytest.raises(StoreError, match=reason):
+        store.named_transcript(path, held.stores)
+
+
+def cursor_saved(stores: FakeStores, path: str) -> bool:
+    return path in stores.live and store.saved_cursor(path, stores) is not None
+
+
+class StoppedStores(FakeStores):
+    def __init__(self) -> None:
+        super().__init__()
+        self.stopping = True
+
+    def write(self, store: str, statements: Sequence[tuple[str, Sequence[object]]]) -> None:
+        if self.stopping and cursor_saved(self, store):
+            raise StoreError(word(), corrupt=False)
+        super().write(store, statements)
+
+
+def test_must_go_on_from_where_a_killed_first_build_stopped() -> None:
+    data = compact_lines(user(word() * CHUNK), user(word() * CHUNK))
+    stopped_stores = StoppedStores()
+    held = bench(data, stores=stopped_stores)
+    assert held.lines(USERS) is None
+    saved = store.saved_cursor(held.store_file(), held.stores)
+    assert saved is not None
+    reached = saved.offset
+    stopped_stores.stopping = False
+    held.restarted()
+    held.lines(USERS)
+    assert (b"".join(held.files.chunks), reached) == (data[reached:], len(picks.first(data.splitlines(keepends=True))))
 
 
 @pytest.mark.parametrize("table", sorted(store.REFILLED_TABLES))

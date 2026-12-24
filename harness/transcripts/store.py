@@ -2,6 +2,7 @@ import contextlib
 import copy
 import dataclasses
 import enum
+import functools
 import hashlib
 import heapq
 import itertools
@@ -33,6 +34,7 @@ FURTHEST = 1 << 62
 PAGE_ROWS = 256
 PAGE_GROWTH = 2
 CURSOR_ID = 1
+FIRST_GENERATION = 1
 NO_VALUES: tuple[Any, ...] = ()
 NEWEST = 1
 PREVIOUS = NEWEST + 1
@@ -43,6 +45,7 @@ UNNARROWED_SINCE = (
     "since() with no boundary answers only a query the index narrows past the line type, which would read most of "
     "the transcript"
 )
+GONE_SUBAGENT = "the subagent's transcript was removed while this read held it"
 LONG_PREFIX = "a literal prefix longer than columns.LEAD_CHARS can never match a stored lead"
 
 RECORDS = "records"
@@ -58,6 +61,17 @@ TALLIES = "tallies"
 TALLY = "tally"
 THROUGH = "through"
 CURSOR_TABLE = "cursor"
+TRANSCRIPT_TABLE = "transcript"
+TRANSCRIPT_PATH = "path"
+SUBAGENTS = "subagents"
+SUBAGENT = "subagent"
+SIZE = "size"
+CHANGED = "changed"
+GENERATION = "generation"
+ANSWERS = "answers"
+ANSWER_COLUMNS = (SUBAGENT, "statement", "asked", "found")
+ANSWER_KEY = ANSWER_COLUMNS[: len(ANSWER_COLUMNS) - 1]
+FOUND_ROWS = ANSWER_COLUMNS[len(ANSWER_KEY)]
 VERDICTS = "verdicts"
 START = "start"
 LENGTH = "length"
@@ -277,7 +291,20 @@ JUDGED_TABLES = tables(
 CURSOR_TABLES = tables(
     created_table(CURSOR_TABLE, f"{CURSOR_KEY} INTEGER PRIMARY KEY, {REACHED} INTEGER NOT NULL, {HEAD}, {TAIL}")
 )
-TABLES: dict[str, str] = {**DERIVED_TABLES, **JUDGED_TABLES, **CURSOR_TABLES}
+NAMING_TABLES = tables(created_table(TRANSCRIPT_TABLE, f"{TRANSCRIPT_PATH} TEXT NOT NULL"))
+SUBAGENT_TABLES = tables(
+    created_table(
+        SUBAGENTS,
+        f"{SUBAGENT} PRIMARY KEY, {SIZE} INTEGER NOT NULL, {CHANGED} INTEGER NOT NULL, {GENERATION} INTEGER NOT NULL",
+        WITHOUT_ROWID,
+    ),
+    created_table(
+        ANSWERS,
+        f"{COLUMN_JOIN.join(ANSWER_COLUMNS)}, PRIMARY KEY({COLUMN_JOIN.join(ANSWER_KEY)})",
+        WITHOUT_ROWID,
+    ),
+)
+TABLES: dict[str, str] = {**DERIVED_TABLES, **JUDGED_TABLES, **CURSOR_TABLES, **NAMING_TABLES, **SUBAGENT_TABLES}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -833,6 +860,8 @@ CLOSE_TAKEN_BEFORE = (
 CLOSE_MATCH = f"UPDATE {QUEUE} SET {CLOSED_BY} = ? WHERE {ENTRY} = ({OPEN_EQUAL})"
 SAVE_CURSOR = insert(CURSOR_TABLE, CURSOR_COLUMNS, "INSERT OR REPLACE")
 READ_CURSOR = f"SELECT {REACHED}, {HEAD}, {TAIL} FROM {CURSOR_TABLE} WHERE {CURSOR_KEY} = ?"
+NAME_TRANSCRIPT = insert(TRANSCRIPT_TABLE, (TRANSCRIPT_PATH,))
+READ_TRANSCRIPT = f"SELECT {TRANSCRIPT_PATH} FROM {TRANSCRIPT_TABLE}"
 SAVE_VERDICT = insert(VERDICTS, VERDICT_COLUMNS, KEEP_FIRST)
 READ_VERDICTS = (
     f"SELECT {TOOL_USE_ID}, verdict FROM {VERDICTS} WHERE {JUDGE} = ? "
@@ -872,6 +901,21 @@ OPEN_COPIED_USE = (
     f"{KEEP_FIRST} INTO {USES}({COLUMN_JOIN.join(USE_COLUMNS)}) SELECT ?, {COPIED}.{START}, ?, {ANSWERING_RESULT}, "
     f"CASE WHEN {ANSWERING_RESULT} IS NULL THEN NULL ELSE {COPIED}.{START} END FROM {RECORDS} AS {COPIED} "
     f"WHERE {COPIED}.{START} = ? AND NOT EXISTS ({resend_opened(REQUEST_BEFORE_COPY, f'{COPIED}.{START}')})"
+)
+NEWEST_STAMP = f"SELECT MAX({TIMESTAMP}) FROM {RECORDS} INDEXED BY {STAMP_INDEX[0]} WHERE {TIMESTAMP}{IS_NOT_NULL}"
+READ_SUBAGENT = f"SELECT {SIZE}, {CHANGED}, {GENERATION} FROM {SUBAGENTS} WHERE {SUBAGENT} = ?"
+READ_ANSWER = f"SELECT {FOUND_ROWS} FROM {ANSWERS} WHERE " + all_of(*(f"{key} = ?" for key in ANSWER_KEY))
+SAVE_SUBAGENT = (
+    f"INSERT INTO {SUBAGENTS}({SUBAGENT}, {SIZE}, {CHANGED}, {GENERATION}) VALUES (?, ?, ?, {FIRST_GENERATION}) "
+    f"ON CONFLICT({SUBAGENT}) DO UPDATE SET {SIZE} = excluded.{SIZE}, {CHANGED} = excluded.{CHANGED}, "
+    f"{GENERATION} = {GENERATION} + 1"
+)
+NEXT_GENERATION = f"UPDATE {SUBAGENTS} SET {GENERATION} = {GENERATION} + 1 WHERE {SUBAGENT} = ?"
+DROP_ANSWERS = f"DELETE FROM {ANSWERS} WHERE {SUBAGENT} = ?"
+SAVE_ANSWER = insert(ANSWERS, ANSWER_COLUMNS, KEEP_FIRST)
+ADD_ANSWER = (
+    f"{KEEP_FIRST} INTO {ANSWERS}({COLUMN_JOIN.join(ANSWER_COLUMNS)}) SELECT {marks(len(ANSWER_COLUMNS))} "
+    f"WHERE EXISTS (SELECT 1 FROM {SUBAGENTS} WHERE {SUBAGENT} = ? AND {GENERATION} = ?)"
 )
 SINCE_FLOOR = f"SELECT MIN({START}) FROM {RECORDS} INDEXED BY {STAMP_INDEX[0]} WHERE {TIMESTAMP} >= ?"
 
@@ -975,7 +1019,8 @@ class Query:
         )
 
 
-class StoreFiles(ports.OpenedFiles, ports.RealPaths, Protocol): ...
+class StoreFiles(ports.OpenedFiles, ports.RealPaths, Protocol):
+    def stamp(self, path: str) -> tuple[int, int] | None: ...
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1332,11 +1377,23 @@ STORED_BODIES = f"SELECT {START}, {BODY} FROM {RECORDS} WHERE {START} > ? ORDER 
 DROP_REFILL = f"DELETE FROM {CURSOR_TABLE} WHERE {CURSOR_KEY} = ?"
 
 
+CHANGED_TABLE = (
+    "the store table {name} differs from its landed definition, so every store on every machine lays it out again: "
+    "keep the landed definition, or change {path} with it and say in the commit message what is read again"
+)
+
+
+def changed_tables(path: str, landed: str) -> list[str]:
+    held = json.loads(landed)
+    changed = sorted(name for name in {*held, *TABLES} if held.get(name) != TABLES.get(name))
+    return [CHANGED_TABLE.format(name=name, path=path) for name in changed]
+
+
 def table_group(present: frozenset[str]) -> frozenset[str]:
     if not present >= KEPT_TABLES:
         return frozenset(TABLES)
-    refilled = frozenset() if present >= REFILLED_TABLES else REFILLED_TABLES
-    return refilled | (frozenset() if JUDGED_TABLES.keys() <= present else frozenset(JUDGED_TABLES))
+    groups = (REFILLED_TABLES, frozenset(JUDGED_TABLES), frozenset(NAMING_TABLES), frozenset(SUBAGENT_TABLES))
+    return frozenset(name for group in groups if not group <= present for name in group)
 
 
 def table_statements(present: frozenset[str], replaced: frozenset[str]) -> list[Statement]:
@@ -1352,17 +1409,35 @@ def index_statements(found: list[tuple[Any, ...]], replaced: frozenset[str]) -> 
     ]
 
 
-def laid_out(store: str, stores: Stores) -> None:
+def laid_out(path: str, store: str, stores: Stores) -> None:
     found = stores.read(store, STORED_SCHEMA, NO_VALUES)
     existing = {str(name): str(sql) for kind, name, _, sql in found if kind == TABLE_KIND}
     present = frozenset(name for name, sql in existing.items() if TABLES.get(name) == sql)
     replaced = table_group(present)
     rereads = bool(replaced & KEPT_TABLES)
     refilling = [] if rereads or not replaced & REFILLED_TABLES else [(SAVE_CURSOR, (REFILL_ID, NO_ROW, None, None))]
-    statements = [*table_statements(frozenset(existing), replaced), *index_statements(found, replaced), *refilling]
+    naming = [(NAME_TRANSCRIPT, (path,))] if TRANSCRIPT_TABLE in replaced else []
+    statements = [
+        *table_statements(frozenset(existing), replaced),
+        *index_statements(found, replaced),
+        *refilling,
+        *naming,
+    ]
     if statements:
         stores.write(store, statements)
     refilled(store, stores)
+
+
+def named_transcript(store: str, stores: ports.StoreReads) -> str | None:
+    try:
+        if not any(name == TRANSCRIPT_TABLE for _, name, _, _ in stores.read(store, STORED_SCHEMA, NO_VALUES)):
+            return None
+        found = stores.read(store, READ_TRANSCRIPT, NO_VALUES)
+    except StoreError as error:
+        if not error.corrupt:
+            raise
+        return None
+    return str(found[0][0]) if found else None
 
 
 def refilled(store: str, stores: Stores) -> None:
@@ -1543,7 +1618,7 @@ def native_statements(start: int, native: columns.Native, ended: tuple[str, ...]
     ]
 
 
-def appended(handle: BinaryIO, held: Cursor, store: str, transcripts: Transcripts) -> None:
+def appended(handle: BinaryIO, held: Cursor, store: str, transcripts: Transcripts) -> bytes | None:
     pending: list[Statement] = []
     saved = [held.offset]
 
@@ -1559,18 +1634,17 @@ def appended(handle: BinaryIO, held: Cursor, store: str, transcripts: Transcript
             saved[0] = position
         pending.clear()
 
-    _, reached = transcript_file.scan(handle, held.offset, select, transcripts.chunk_bytes, flush)
-    flush(reached)
+    return transcript_file.scan(handle, held.offset, select, transcripts.chunk_bytes, flush)
 
 
-def indexed(handle: BinaryIO, size: int, store: str, transcripts: Transcripts) -> None:
+def indexed(handle: BinaryIO, path: str, store: str, transcripts: Transcripts) -> bytes | None:
     stores = transcripts.stores
-    laid_out(store, stores)
+    laid_out(path, store, stores)
     held = saved_cursor(store, stores)
-    if held is not None and not transcript_file.still_holds(held.offset, held.head, held.tail, handle, size):
-        stores.write(store, DROPPED)
+    if held is not None and not transcript_file.still_holds(held.offset, held.head, held.tail, handle):
+        stores.write(store, [*DROPPED, (NAME_TRANSCRIPT, (path,))])
         held = None
-    appended(handle, held or Cursor(text_lines.FILE_START, None, None), store, transcripts)
+    return appended(handle, held or Cursor(text_lines.FILE_START, None, None), store, transcripts)
 
 
 class Missing(enum.Enum):
@@ -1580,21 +1654,51 @@ class Missing(enum.Enum):
 @dataclasses.dataclass(frozen=True)
 class Pin:
     reached: int
-    partial: bytes
+    partial: bytes | None
     snapshot: object = dataclasses.field(compare=False, repr=False)
     closing: contextlib.ExitStack = dataclasses.field(compare=False, repr=False)
     written: dict[str, dict[str, bool]] = dataclasses.field(default_factory=dict, compare=False, repr=False)
 
 
 @dataclasses.dataclass
+class Places:
+    sources: dict[int, tuple[Source, Transcripts]] = dataclasses.field(default_factory=dict)
+    stores: dict[tuple[int, str], str] = dataclasses.field(default_factory=dict)
+
+    def of(self, path: str, source: Source) -> tuple[Transcripts, str]:
+        asked = id(source)
+        if asked not in self.sources:
+            self.sources[asked] = (source, built(source, process_transcripts))
+        _, transcripts = self.sources[asked]
+        if (asked, path) not in self.stores:
+            self.stores[asked, path] = store_file(transcripts.root, path, transcripts.files)
+        return transcripts, self.stores[asked, path]
+
+
+@dataclasses.dataclass
 class Scope:
+    places: Places = dataclasses.field(default_factory=Places)
     pins: dict[tuple[Stores, str], Pin | Missing] = dataclasses.field(default_factory=dict)
+    subagents: dict[tuple[Stores, str], Subagent | None] = dataclasses.field(default_factory=dict)
+    once: dict[tuple[int, str], tuple[object, Any]] = dataclasses.field(default_factory=dict)
     turn: threading.Lock = dataclasses.field(default_factory=threading.Lock)
     users: int = 0
 
 
 SCOPES: list[Scope] = []
 SCOPE_TURN = threading.Lock()
+
+
+def once_per_read[R](owner: object, asked: str, found: Callable[[], R]) -> R:
+    scope = next(iter(SCOPES), None)
+    if scope is None:
+        return found()
+    key = (id(owner), asked)
+    if key not in scope.once:
+        scope.once[key] = (owner, found())
+    _, held = scope.once[key]
+    kept: R = held
+    return kept
 
 
 def closed_pins(scope: Scope) -> None:
@@ -1619,18 +1723,20 @@ def one_read() -> Iterator[None]:
             if last:
                 SCOPES.clear()
         if last:
-            closed_pins(scope)
+            try:
+                saved_answers(scope)
+            finally:
+                closed_pins(scope)
 
 
-def advanced(handle: BinaryIO, size: int, store: str, transcripts: Transcripts) -> None:
+def advanced(handle: BinaryIO, path: str, store: str, transcripts: Transcripts) -> bytes | None:
     try:
-        indexed(handle, size, store, transcripts)
-        return
+        return indexed(handle, path, store, transcripts)
     except StoreError as error:
         if not error.corrupt:
             raise
     transcripts.stores.remove(store)
-    indexed(handle, size, store, transcripts)
+    return indexed(handle, path, store, transcripts)
 
 
 def opened_pin(path: str, store: str, transcripts: Transcripts) -> Pin | Missing:
@@ -1639,15 +1745,13 @@ def opened_pin(path: str, store: str, transcripts: Transcripts) -> Pin | Missing
     try:
         with stores.locked(store), contextlib.ExitStack() as reading:
             try:
-                handle, size, _ = reading.enter_context(transcript_file.opened_file(path, transcripts.files))
+                handle = reading.enter_context(transcript_file.opened_file(path, transcripts.files))
             except FileNotFoundError:
                 return Missing.TRANSCRIPT
-            advanced(handle, size, store, transcripts)
+            partial = advanced(handle, path, store, transcripts)
             snapshot = closing.enter_context(stores.snapshot(store))
-            found = stores.read(store, READ_CURSOR, (CURSOR_ID,))
+            found = stores.pinned_read(store, snapshot, READ_CURSOR, (CURSOR_ID,))
             reached = int(found[0][0]) if found else text_lines.FILE_START
-            handle.seek(reached)
-            partial = handle.read(size - reached)
     except BaseException:
         closing.close()
         raise
@@ -1681,17 +1785,228 @@ def unpinned(pin: Pin, store: str, transcripts: Transcripts, *, removing: bool) 
             transcripts.stores.remove(store)
 
 
+class Opening(Protocol):
+    def pin(self) -> Pin: ...
+
+    def reached(self) -> int: ...
+
+    def written(self) -> dict[str, dict[str, bool]]: ...
+
+    def read(self, statement: str, values: Sequence[Any]) -> list[tuple[Any, ...]]: ...
+
+    def wrote(self) -> None: ...
+
+
+@dataclasses.dataclass(frozen=True)
+class Opened:
+    store: str
+    transcripts: Transcripts
+    held: Pin
+
+    def pin(self) -> Pin:
+        return self.held
+
+    def reached(self) -> int:
+        return self.held.reached
+
+    def written(self) -> dict[str, dict[str, bool]]:
+        return self.held.written
+
+    def read(self, statement: str, values: Sequence[Any]) -> list[tuple[Any, ...]]:
+        return self.transcripts.stores.pinned_read(self.store, self.held.snapshot, statement, values)
+
+    def wrote(self) -> None:
+        return None
+
+
+type AnswerKey = tuple[str, str]
+LAID_OUT = json.dumps([TABLES, INDEXES], sort_keys=True)
+
+
+@functools.cache
+def statement_key(statement: str) -> str:
+    return hashlib.sha256((LAID_OUT + statement).encode(text_lines.UTF8)).hexdigest()
+
+
+def found_rows(kept: str) -> list[tuple[Any, ...]]:
+    return [tuple(row) for row in json.loads(kept)]
+
+
+@dataclasses.dataclass(frozen=True)
+class Listed:
+    listing: str
+    place: int
+
+
+LISTING = "SELECT DISTINCT {lead}, {column} FROM {table} INDEXED BY {index} WHERE {column}" + IS_NOT_NULL
+TOOL_TARGET_NAMES = LISTING.format(lead=NAME, column=TARGET_NAME, table=BLOCKS, index=TARGET_NAME_INDEX[0])
+SHELL_TARGET_NAMES = LISTING.format(lead=JUDGE, column=TARGET_NAME, table=SHELL_EDITS, index=SHELL_EDIT_NAME_INDEX[0])
+TOOL_TARGET_PATHS = LISTING.format(lead=NAME, column=TARGET, table=BLOCKS, index=TARGET_INDEX[0])
+SHELL_TARGET_PATHS = LISTING.format(lead=JUDGE, column=TARGET, table=SHELL_EDITS, index=SHELL_EDIT_TARGET_INDEX[0])
+TASKS_NAMED = f"SELECT {TASK} FROM {TASKS}"
+TASKS_ENDED = f"SELECT {TASK} FROM {ENDS}"
+USES_NAMED = f"SELECT {TOOL_USE_ID} FROM {USES}"
+
+
+@functools.cache
+def listed_reads() -> dict[str, Listed]:
+    return {
+        NAMED_TASK: Listed(TASKS_NAMED, 0),
+        ENDED_TASK: Listed(TASKS_ENDED, 0),
+        KNOWN_USE: Listed(USES_NAMED, 0),
+        TOOL_EDITS_NAMED: Listed(TOOL_TARGET_NAMES, 1),
+        TOOL_USES_NAMED_AFTER: Listed(TOOL_TARGET_NAMES, 1),
+        NAMED_TOOL_TARGETS.first: Listed(TOOL_TARGET_NAMES, 1),
+        SHELL_EDITS_NAMED: Listed(SHELL_TARGET_NAMES, 1),
+        TOOL_TARGETS.newest: Listed(TOOL_TARGET_PATHS, 1),
+        SHELL_TARGETS.newest: Listed(SHELL_TARGET_PATHS, 1),
+    }
+
+
+NO_FLOOR: tuple[Any, ...] = (None,)
+
+
+@dataclasses.dataclass
+class Subagent:
+    path: str
+    store: str
+    transcripts: Transcripts
+    session: Opened
+    stamp: tuple[int, int]
+    generation: int | None
+    gathered: dict[AnswerKey, str] = dataclasses.field(default_factory=dict)
+    opened: bool = False
+    changed: bool = False
+    listings: dict[str, frozenset[Any]] = dataclasses.field(default_factory=dict)
+    verdicts: dict[str, dict[str, bool]] = dataclasses.field(default_factory=dict)
+
+    def pin(self) -> Pin:
+        pin = pinned(self.path, self.store, self.transcripts)
+        if isinstance(pin, Missing):
+            raise StoreError(GONE_SUBAGENT, corrupt=False, stale=True)
+        self.opened = True
+        return pin
+
+    def reached(self) -> int:
+        found = self.read(READ_CURSOR, (CURSOR_ID,))
+        return int(found[0][0]) if found else text_lines.FILE_START
+
+    def written(self) -> dict[str, dict[str, bool]]:
+        return self.verdicts
+
+    def listed(self, listing: str) -> frozenset[Any]:
+        if listing not in self.listings:
+            self.listings[listing] = frozenset(value for *_, value in self.read(listing, NO_VALUES))
+        return self.listings[listing]
+
+    def ruled_out(self, statement: str, values: Sequence[Any]) -> list[tuple[Any, ...]] | None:
+        keyed = listed_reads().get(statement)
+        if keyed is not None and values[keyed.place] not in self.listed(keyed.listing):
+            return []
+        if statement == SINCE_FLOOR and not any(
+            newest is not None and newest >= values[0] for newest in self.listed(NEWEST_STAMP)
+        ):
+            return [NO_FLOOR]
+        return None
+
+    def read(self, statement: str, values: Sequence[Any]) -> list[tuple[Any, ...]]:
+        key = (statement_key(statement), json.dumps(list(values)))
+        if key in self.gathered:
+            return found_rows(self.gathered[key])
+        ruled_out = self.ruled_out(statement, values)
+        if ruled_out is not None:
+            return ruled_out
+        if self.generation is not None and not self.opened:
+            kept = self.session.read(READ_ANSWER, (self.store, *key))
+            if kept:
+                return found_rows(kept[0][0])
+        rows = self.transcripts.stores.pinned_read(self.store, self.pin().snapshot, statement, values)
+        self.gathered[key] = json.dumps(rows)
+        return rows
+
+    def saving(self, statements: Sequence[Statement]) -> None:
+        stores = self.transcripts.stores
+        with stores.locked(self.session.store):
+            stores.write(self.session.store, statements)
+
+    def wrote(self) -> None:
+        self.changed = True
+        self.saving([(NEXT_GENERATION, (self.store,)), (DROP_ANSWERS, (self.store,))])
+
+    def saved(self) -> list[Statement]:
+        if self.changed or not self.gathered:
+            return []
+        answers = [(self.store, *key, rows) for key, rows in self.gathered.items()]
+        if self.generation is not None:
+            return [(ADD_ANSWER, (*answer, self.store, self.generation)) for answer in answers]
+        return [
+            (SAVE_SUBAGENT, (self.store, *self.stamp)),
+            (DROP_ANSWERS, (self.store,)),
+            *((SAVE_ANSWER, answer) for answer in answers),
+        ]
+
+
+def known_generation(session: Opened, store: str, stamp: tuple[int, int]) -> int | None:
+    for size, changed, generation in session.read(READ_SUBAGENT, (store,)):
+        if (size, changed) == stamp:
+            return int(generation)
+    return None
+
+
+def found_subagent(path: str, store: str, source: Source, transcripts: Transcripts) -> Subagent | None:
+    parent = transcript_file.session_transcript(path)
+    if parent is None:
+        return None
+    stamp = transcripts.files.stamp(path)
+    _, session_store = SCOPES[0].places.of(parent, source)
+    try:
+        pin = pinned(parent, session_store, transcripts)
+        if stamp is None or isinstance(pin, Missing):
+            return None
+        session = Opened(session_store, transcripts, pin)
+        return Subagent(path, store, transcripts, session, stamp, known_generation(session, store, stamp))
+    except OSError as error:
+        transcripts.record(error)
+        return None
+
+
+def subagent_of(path: str, store: str, source: Source, transcripts: Transcripts) -> Subagent | None:
+    subagents, key = SCOPES[0].subagents, scope_key(store, transcripts)
+    if key not in subagents:
+        subagents.setdefault(key, found_subagent(path, store, source, transcripts))
+    return subagents[key]
+
+
+def saved_answers(scope: Scope) -> None:
+    by_session: dict[tuple[Stores, str], tuple[Transcripts, list[Statement]]] = {}
+    for subagent in scope.subagents.values():
+        statements = [] if subagent is None else subagent.saved()
+        if subagent is not None and statements:
+            key = scope_key(subagent.session.store, subagent.transcripts)
+            by_session.setdefault(key, (subagent.transcripts, []))[1].extend(statements)
+    for (stores, store), (transcripts, statements) in by_session.items():
+        try:
+            with stores.locked(store):
+                stores.write(store, statements)
+        except OSError as error:
+            transcripts.record(error)
+
+
 @dataclasses.dataclass(frozen=True)
 class Held:
     store: str
     transcripts: Transcripts
-    pin: Pin
+    opening: Opening
+
+    @property
+    def pin(self) -> Pin:
+        return self.opening.pin()
 
     def read(self, statement: str, values: Sequence[Any]) -> list[tuple[Any, ...]]:
-        return self.transcripts.stores.pinned_read(self.store, self.pin.snapshot, statement, values)
+        return self.opening.read(statement, values)
 
     def reached(self) -> int:
-        return self.pin.reached
+        return self.opening.reached()
 
     def selected(self, query: Query) -> list[tuple[Stored, bytes]]:
         return selected(self.read, query, self.transcripts.page_rows)
@@ -1702,15 +2017,21 @@ class Held:
         stores = self.transcripts.stores
         with stores.locked(self.store):
             stores.write(self.store, statements)
-            return stores.read(self.store, statement, values)
+            rows = stores.read(self.store, statement, values)
+        self.opening.wrote()
+        return rows
 
 
 type Work[R] = Callable[[Held], R]
 
 
+def opened_held(store: str, transcripts: Transcripts, pin: Pin) -> Held:
+    return Held(store, transcripts, Opened(store, transcripts, pin))
+
+
 def held_work[R](path: str, store: str, transcripts: Transcripts, work: Work[R]) -> R | Missing:
     pin = pinned(path, store, transcripts)
-    return pin if isinstance(pin, Missing) else work(Held(store, transcripts, pin))
+    return pin if isinstance(pin, Missing) else work(opened_held(store, transcripts, pin))
 
 
 def worked[R](path: str, store: str, transcripts: Transcripts, work: Work[R]) -> R | Missing:
@@ -1718,7 +2039,7 @@ def worked[R](path: str, store: str, transcripts: Transcripts, work: Work[R]) ->
     if isinstance(pin, Missing):
         return pin
     try:
-        return work(Held(store, transcripts, pin))
+        return work(opened_held(store, transcripts, pin))
     except StoreError as error:
         if not error.corrupt and not error.stale:
             raise
@@ -1726,13 +2047,25 @@ def worked[R](path: str, store: str, transcripts: Transcripts, work: Work[R]) ->
     return held_work(path, store, transcripts, work)
 
 
+def subagent_worked[R](subagent: Subagent, work: Work[R]) -> R | Missing:
+    try:
+        return work(Held(subagent.store, subagent.transcripts, subagent))
+    except StoreError as error:
+        if not error.corrupt and not error.stale:
+            raise
+        SCOPES[0].subagents[scope_key(subagent.store, subagent.transcripts)] = None
+    return worked(subagent.path, subagent.store, subagent.transcripts, work)
+
+
 def in_snapshot[R](path: str | None, source: Source, work: Work[R], nothing: R) -> R | Missing | None:
     if path is None:
         return nothing
-    transcripts = built(source, process_transcripts)
-    store = store_file(transcripts.root, path, transcripts.files)
+    transcripts, store = next(iter(SCOPES), Scope()).places.of(path, source)
     try:
         with one_read():
+            subagent = subagent_of(path, store, source, transcripts)
+            if subagent is not None:
+                return subagent_worked(subagent, work)
             return worked(path, store, transcripts, work)
     except OSError as error:
         transcripts.record(error)
@@ -2672,7 +3005,7 @@ def stored_verdicts(
     path: str | None, judge: str, ids: Collection[str], *, transcripts: Source
 ) -> dict[str, bool] | Missing | None:
     def read(held: Held) -> dict[str, bool]:
-        written = held.pin.written.get(judge, {})
+        written = held.opening.written().get(judge, {})
         return judged(held.read(READ_VERDICTS, verdicts_asked(judge, ids))) | {
             tool_use_id: verdict for tool_use_id, verdict in written.items() if tool_use_id in ids
         }
@@ -2687,7 +3020,7 @@ def kept_verdicts(
 
     def write(held: Held) -> dict[str, bool]:
         found = judged(held.written_then_read(saved, READ_VERDICTS, verdicts_asked(judge, verdicts)))
-        held.pin.written.setdefault(judge, {}).update(verdicts)
+        held.opening.written().setdefault(judge, {}).update(verdicts)
         return found
 
     return in_snapshot(path, transcripts, write, dict(verdicts))

@@ -15,12 +15,14 @@ class StoreError(OSError):
         self.stale = stale
 
 
-class Stores(Protocol):
+class StoreReads(Protocol):
+    def read(self, store: str, statement: str, values: Sequence[Any]) -> list[tuple[Any, ...]]: ...
+
+
+class Stores(StoreReads, Protocol):
     def locked(self, store: str) -> AbstractContextManager[None]: ...
 
     def snapshot(self, store: str) -> AbstractContextManager[object]: ...
-
-    def read(self, store: str, statement: str, values: Sequence[Any]) -> list[tuple[Any, ...]]: ...
 
     def pinned_read(
         self, store: str, snapshot: object, statement: str, values: Sequence[Any]
@@ -78,7 +80,7 @@ class GrowingFiles(Protocol):
 
 
 class OpenedFiles(Protocol):
-    def opened(self, path: str) -> AbstractContextManager[tuple[BinaryIO, int, int]]: ...
+    def opened(self, path: str) -> AbstractContextManager[BinaryIO]: ...
 
 
 class ByteLines(Protocol):

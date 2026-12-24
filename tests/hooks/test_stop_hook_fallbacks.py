@@ -57,7 +57,7 @@ def test_must_owe_no_peer_reply_with_no_transcript() -> None:
 
 
 def test_must_skip_a_transcript_the_index_cannot_read() -> None:
-    assert gate.newest_matrix_request([handle.named(word())], raise_os) is None
+    assert gate.newest_matrix_request(handle.named(word()), raise_os) is None
 
 
 def test_must_read_no_parked_subjects_when_the_store_cannot_be_read() -> None:

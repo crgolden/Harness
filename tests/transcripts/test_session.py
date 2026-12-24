@@ -52,9 +52,8 @@ def calls(path: str, transcripts: Adapters, *names: str) -> list[session.ToolCal
     return found
 
 
-def work(path: str, transcripts: Adapters, *others: str) -> dict[str, str | None]:
-    held_files = [handle.named(found) for found in (path, *others)]
-    return session.known(session.running_tasks(held_files, transcripts=transcripts))
+def work(path: str, transcripts: Adapters) -> dict[str, str | None]:
+    return session.known(session.running_tasks(handle.named(path), transcripts=transcripts))
 
 
 def test_control_a_tool_use_quoted_inside_a_user_record_is_no_call() -> None:
@@ -235,12 +234,12 @@ def test_control_a_request_copy_of_a_finished_launch_leaves_it_finished() -> Non
     assert work(path, transcripts) == {}
 
 
-def test_must_drop_a_task_another_file_of_the_session_ended() -> None:
+def test_must_drop_a_task_a_subagent_of_the_session_heard_end() -> None:
     records, task_id, _ = background_launch(folder(word()), word())
     path, transcripts, _ = held(*records)
-    other = folder(word())
-    transcripts.files.write_bytes(other, compact_line(task_notification(task_id)))
-    assert work(path, transcripts, other) == {}
+    helper = transcript_fixtures.subagent(handle.named(path))
+    transcript_fixtures.write_bytes(transcripts.files, helper, compact_line(task_notification(task_id)))
+    assert work(path, transcripts) == {}
 
 
 def test_control_a_launched_task_stopped_by_a_landed_stop_is_not_running() -> None:

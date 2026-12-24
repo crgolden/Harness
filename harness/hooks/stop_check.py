@@ -3413,7 +3413,7 @@ def process_work_reads(adapters: Adapters) -> WorkReads:
 def live_scripts(
     cadence: Any, transcript: handle.Session, reads: WorkReads, launches: Callable[..., Any]
 ) -> list[dict[str, Any]]:
-    found: list[dict[str, Any]] = session.otherwise(cadence.open_gates(cadence.session_files(transcript), launches), [])
+    found: list[dict[str, Any]] = session.otherwise(cadence.open_gates(transcript, launches), [])
     now = reads.clock()
     return [task for task in found if task[cadence.STATE] == cadence.BACKGROUND and cadence.is_live(task, now)]
 
@@ -3525,7 +3525,7 @@ def own_work_reading(
         return True
     if reads.running_agents(transcript):
         return True
-    return own_matrix_open(cadence.session_files(transcript), reads=reads)
+    return own_matrix_open(transcript, reads=reads)
 
 
 type AgentWork = Callable[[handle.Session], list[str]]
@@ -3544,9 +3544,9 @@ def running_agents(transcript: handle.Session, *, agents: AgentWork | Adapters) 
     return built(agents, process_agent_work)(transcript)
 
 
-def own_matrix_open(transcripts: Iterable[handle.Session], *, reads: WorkReads | Adapters) -> bool:
+def own_matrix_open(transcript: handle.Session, *, reads: WorkReads | Adapters) -> bool:
     reads = built(reads, process_work_reads)
-    newest = newest_matrix_request(transcripts, reads.matrix_requests)
+    newest = newest_matrix_request(transcript, reads.matrix_requests)
     if newest is None:
         return False
     if reads.files.is_file(newest.path):
@@ -3563,15 +3563,13 @@ def process_matrix_requests(adapters: Adapters) -> Callable[[handle.Session], li
 
 
 def newest_matrix_request(
-    transcripts: Iterable[handle.Session], requests: Callable[[handle.Session], list[session.MatrixRequest]]
+    transcript: handle.Session, requests: Callable[[handle.Session], list[session.MatrixRequest]]
 ) -> session.MatrixRequest | None:
-    found: list[session.MatrixRequest] = []
-    for transcript in transcripts:
-        try:
-            found.extend(requests(transcript))
-        except OSError:
-            continue
-    return max(found, key=lambda request: request.stamp) if found else None
+    try:
+        found = requests(transcript)
+    except OSError:
+        return None
+    return max(found, key=lambda request: request.stamp, default=None)
 
 
 SLOT_OWNER_SESSION = "session "
@@ -4242,7 +4240,7 @@ def own_gating_repos(
     try:
         workspace = workspace_root()
         gates: list[dict[str, Any]] = session.otherwise(
-            cadence.open_gates(cadence.session_files(transcript), cadence.caching_classifier()), []
+            cadence.open_gates(transcript, cadence.caching_classifier()), []
         )
     except Exception as hook_error:
         record(hook_error)

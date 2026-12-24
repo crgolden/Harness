@@ -27,6 +27,7 @@ CRLF = CR + text_lines.LINE_END
 EVERY_INSTRUCTION = 1
 CONTINUE_STATEMENT = 0
 NOTHING_COUNTED = 0
+READ_TO_END = -1
 
 
 class StampedTexts(dict[str, str]):
@@ -306,12 +307,11 @@ class FakeFiles:
         return self.read_bytes(path)[begin:end]
 
     @contextlib.contextmanager
-    def opened(self, path: str) -> Iterator[tuple[BinaryIO, int, int]]:
-        data = self.read_bytes(path)
-        yield self.handle(path, data), len(data), hash(self.stored(path))
+    def opened(self, path: str) -> Iterator[BinaryIO]:
+        yield self.handle(path, self.read_bytes(path))
 
     def handle(self, path: str, data: bytes) -> BinaryIO:
-        return io.BytesIO(data)
+        return FileHandle(data)
 
     @contextlib.contextmanager
     def exclusive(self, path: str) -> Iterator[None]:
@@ -435,7 +435,7 @@ class RefusingByteReads(FakeFiles):
         return super().read_bytes_from(path, offset)
 
     @contextlib.contextmanager
-    def opened(self, path: str) -> Iterator[tuple[BinaryIO, int, int]]:
+    def opened(self, path: str) -> Iterator[BinaryIO]:
         self.refuse(path)
         with super().opened(path) as found:
             yield found
@@ -464,7 +464,14 @@ class RefusingListings(FakeFiles):
 type ReadSpan = tuple[str, int, int]
 
 
-class ChunkHandle(io.BytesIO):
+class FileHandle(io.BytesIO):
+    def read(self, size: int | None = None) -> bytes:
+        if size is not None and size < READ_TO_END:
+            raise ValueError(READ_TO_END)
+        return super().read(size)
+
+
+class ChunkHandle(FileHandle):
     def __init__(
         self,
         path: str,
@@ -533,27 +540,27 @@ class RecordedFiles(FakeFiles):
         )
 
 
+class GrowingHandle(ChunkHandle):
+    def __init__(self, files: GrowingFiles, path: str, data: bytes) -> None:
+        super().__init__(path, data, files.chunk_bytes, files.chunks, files.offsets, files.spans)
+        self.files = files
+
+    def read(self, size: int | None = None) -> bytes:
+        data = super().read(size)
+        if self.files.growth:
+            grown = self.files.growth.popleft()
+            self.files.write_bytes(self.path, self.files.read_bytes(self.path) + grown)
+            appended(self, grown)
+        return data
+
+
 class GrowingFiles(RecordedFiles):
-    def __init__(self, growth: str, plan: Sequence[bool] = (), *, grows_store: bool = True) -> None:
-        super().__init__()
-        self.growth, self.plan, self.grows_store = growth, collections.deque(plan), grows_store
-        self.live: list[BinaryIO] = []
+    def __init__(self, chunk_bytes: int | None = None) -> None:
+        super().__init__(chunk_bytes)
+        self.growth: collections.deque[bytes] = collections.deque()
 
-    @contextlib.contextmanager
-    def opened(self, path: str) -> Iterator[tuple[BinaryIO, int, int]]:
-        grows_here = bool(self.plan) and self.plan.popleft()
-        if grows_here and self.grows_store:
-            self.grow(path)
-        with super().opened(path) as (handle, size, modified):
-            if grows_here and not self.grows_store:
-                appended(handle, self.growth.encode())
-            self.live.append(handle)
-            yield handle, size, modified
-
-    def grow(self, path: str) -> None:
-        self.append_text(path, self.growth)
-        for handle in self.live:
-            appended(handle, self.growth.encode())
+    def handle(self, path: str, data: bytes) -> BinaryIO:
+        return GrowingHandle(self, path, data)
 
 
 def appended(handle: BinaryIO, data: bytes) -> None:
@@ -682,6 +689,7 @@ class FakeStores:
         self.holding: set[str] = set()
         self.lock_files: set[str] = set()
         self.lock_removals: list[str] = []
+        self.refreshed: list[str] = []
         self.snapshots: list[str] = []
         self.pinned: dict[str, FakeSnapshot] = {}
         self.counting = False
@@ -822,6 +830,9 @@ class FakeStores:
         if store in self.holding and store in self.changes_under_lock:
             return self.changes_under_lock[store]
         return self.changes.get(store)
+
+    def refresh(self, store: str) -> None:
+        self.refreshed.append(store)
 
     def remove_lock(self, store: str) -> None:
         self.lock_removals.append(store)

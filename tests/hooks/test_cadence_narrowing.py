@@ -568,11 +568,11 @@ def test_control_a_playwright_run_naming_a_spec_is_no_whole_tier() -> None:
     assert gate.full_test_run(powershell_command(path), cadence=bench.cadence) is None
 
 
-def held_with(bench: Bench, edits: list[gate.Edit]) -> list[handle.Session]:
+def held_with(bench: Bench, edits: list[gate.Edit]) -> handle.Session:
     transcript = bench.transcript()
     for at, target in edits:
         bench.edit(transcript, datetime.fromtimestamp(at, UTC).isoformat(), target)
-    return [transcript]
+    return transcript
 
 
 def refusal(

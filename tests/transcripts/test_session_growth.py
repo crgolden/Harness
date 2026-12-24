@@ -39,6 +39,7 @@ QUESTION_KEY = session.DocKey(parking_lot_fields.QUESTIONS, QUESTION_ID, PAGE_KE
 JUDGE = generated.lowercase_token()
 HISTORY_JUDGE = generated.lowercase_token()
 EDIT_JUDGE = generated.lowercase_token()
+EVERY_SHELL_JUDGE = generated.uppercase_token()
 JUDGED_COMMAND = generated.text()
 UNPLANTED_MARK = generated.lowercase_token()
 
@@ -107,11 +108,16 @@ def planted_target(call: session.ToolCall) -> tuple[str, ...]:
     return (EDITED_FILE,) if call.id == RUNNING_CALL else ()
 
 
+def edited_target(_call: session.ToolCall) -> tuple[str, ...]:
+    return (EDITED_FILE,)
+
+
 HISTORY_JUDGING = session.HistoryJudging(
     tuple(CALLED_TOOLS), launched_command, JUDGE, judged, HISTORY_JUDGE, judged, keyed_nowhere, unjudged
 )
 NEWEST_OF_ANY = session.HistoryAsk(None, None)
 EDIT_JUDGING = session.EditJudging((protocol.EDIT,), (protocol.POWERSHELL,), planted_target, EDIT_JUDGE)
+EVERY_SHELL_JUDGING = session.EditJudging((), (protocol.POWERSHELL,), edited_target, EVERY_SHELL_JUDGE)
 
 
 QUESTIONS: dict[Callable[..., object], Question] = {
@@ -197,6 +203,9 @@ QUESTIONS: dict[Callable[..., object], Question] = {
     ),
     session.store_sweep: lambda t, a, m: session.store_sweep(transcripts=a),
     session.judged_targets: lambda t, a, m: session.judged_targets(t, EDIT_JUDGING, transcripts=a),
+    session.judged_targets_since: lambda t, a, m: session.judged_targets_since(
+        t, m.at, EVERY_SHELL_JUDGING, transcripts=a
+    ),
     session.said_before: lambda t, a, m: session.said_before(
         t, protocol.PUSH_NOTIFICATION, generated.text(), None, transcripts=a
     ),
@@ -215,20 +224,19 @@ QUESTIONS: dict[Callable[..., object], Question] = {
     session.work_since: lambda t, a, m: session.work_since(t, session.WorkMark(m.offset), transcripts=a),
     session.silently_rejected: lambda t, a, m: session.silently_rejected(t, transcripts=a),
     session.calls_since_input: lambda t, a, m: session.calls_since_input(t, transcripts=a),
-    session.landed_calls: lambda t, a, m: session.landed_calls(t, NAMES, session.NewestCalls(TIMES), transcripts=a),
     session.newest_said_before: lambda t, a, m: session.newest_said_before(
         t, session.TranscriptMark(m.offset), transcripts=a
     ),
-    session.running_tasks: lambda t, a, m: session.running_tasks([t], transcripts=a),
+    session.running_tasks: lambda t, a, m: session.running_tasks(t, transcripts=a),
     session.running_agents: lambda t, a, m: session.running_agents(t, transcripts=a),
-    session.open_launches: lambda t, a, m: session.open_launches([t], NAMES, transcripts=a),
-    session.task_launch: lambda t, a, m: session.task_launch([t], RUNNING_TASK, NAMES, transcripts=a),
+    session.open_launches: lambda t, a, m: session.open_launches(t, NAMES, transcripts=a),
+    session.task_launch: lambda t, a, m: session.task_launch(t, RUNNING_TASK, NAMES, transcripts=a),
     session.known_uses: lambda t, a, m: session.known_uses(t, {PLANTED_ID}, transcripts=a),
     session.newest_history_gates: lambda t, a, m: session.newest_history_gates(
         t, HISTORY_JUDGING, NEWEST_OF_ANY, transcripts=a
     ),
-    session.edits_named: lambda t, a, m: session.edits_named([t], EDITED_FILE, EDIT_JUDGING, transcripts=a),
-    session.edits_since: lambda t, a, m: session.edits_since([t], m.at, EDIT_JUDGING, transcripts=a),
+    session.edits_named: lambda t, a, m: session.edits_named(t, EDITED_FILE, EDIT_JUDGING, transcripts=a),
+    session.edits_since: lambda t, a, m: session.edits_since(t, m.at, EDIT_JUDGING, transcripts=a),
 }
 
 

@@ -37,19 +37,16 @@ class ScanCadence(FakeCadence):
         self.gates: set[str] = set()
         self.ended: list[dict[str, Any]] = []
         self.moments: list[float] = []
-        self.opened: list[list[handle.Session]] = []
+        self.opened: list[handle.Session] = []
         self.work_product: Any = None
         self.unreadable = False
         self.recorded: dict[str, list[str]] = {}
 
-    def session_files(self, transcript: handle.Session) -> list[handle.Session]:
-        return [transcript]
-
     def classify(self, command: str | None) -> bool:
         return command in self.gates
 
-    def open_gates(self, held: list[handle.Session], launches: Any) -> list[dict[str, Any]]:
-        self.opened.append(held)
+    def open_gates(self, transcript: handle.Session, launches: Any) -> list[dict[str, Any]]:
+        self.opened.append(transcript)
         return [task for task in self.tasks if launches(task[claude_code_protocol.COMMAND])]
 
     def is_live(self, task: dict[str, Any], now: float) -> bool:
@@ -114,7 +111,7 @@ class Bench:
         return gate.own_gate_covers_open_items(self.cadence, self.transcript, self.workspace, reads=self.reads)
 
     def matrix_open(self) -> bool:
-        return gate.own_matrix_open([self.transcript], reads=self.reads)
+        return gate.own_matrix_open(self.transcript, reads=self.reads)
 
 
 def background(bench: Bench, command: str) -> dict[str, Any]:
@@ -196,10 +193,10 @@ def test_must_judge_a_launch_live_at_the_clock_it_is_handed() -> None:
     assert bench.cadence.moments == [bench.clock.answer]
 
 
-def test_must_read_only_the_open_launches_of_the_session_files() -> None:
+def test_must_ask_once_for_the_open_launches_of_the_session() -> None:
     bench = Bench()
     bench.running()
-    assert bench.cadence.opened == [[bench.transcript]]
+    assert bench.cadence.opened == [bench.transcript]
 
 
 def test_must_count_any_live_background_task_as_its_own_work() -> None:

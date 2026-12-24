@@ -10,7 +10,7 @@ from harness.ports import ByteLines, GrowingFiles, ListedTextFiles, OpenedFiles,
 from harness.shared import text_lines
 from harness.testing import generated
 from tests import picks
-from tests.fakes import FakeFiles
+from tests.fakes import READ_TO_END, FakeFiles
 
 BYTE_ORDER_MARK = "﻿"
 CRLF = "\r\n"
@@ -225,9 +225,18 @@ def an_opened_file_reads_its_bytes_untranslated_from_an_offset(files: OpenedFile
     path = os.path.join(root, layout.crlf, layout.crlf_file)
     first, *rest = (line.replace("\n", CRLF).encode() for line in layout.crlf_lines)
     tail = b"".join(rest)
-    with files.opened(path) as (handle, size, _):
+    with files.opened(path) as handle:
         handle.seek(len(first))
-        assert (size, handle.read()) == (len(first) + len(tail), tail)
+        assert handle.read() == tail
+
+
+def an_opened_file_refuses_a_length_below_the_one_that_reads_to_its_end(
+    files: OpenedFiles, root: str, layout: Layout
+) -> None:
+    path = os.path.join(root, layout.lines, layout.lines_file)
+    below = READ_TO_END - generated.count()
+    with files.opened(path) as handle, pytest.raises(ValueError, match=str(READ_TO_END)):
+        handle.read(below)
 
 
 class FirstByte(Protocol):

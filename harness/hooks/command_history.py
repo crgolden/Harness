@@ -277,10 +277,10 @@ def history_judging(judges: Judges, ask: HistoryAsk) -> session.HistoryJudging:
 
 
 def gate_launch(
-    held: list[handle.Session], found: session.HistoryGate, transcripts: Adapters
+    transcript: handle.Session, found: session.HistoryGate, transcripts: Adapters
 ) -> session.OpenTask | session.Unavailable | None:
     task = found.call.result.launched if found.call.result is not None else None
-    return None if task is None else session.task_launch(held, task, LAUNCH_TOOLS, transcripts=transcripts)
+    return None if task is None else session.task_launch(transcript, task, LAUNCH_TOOLS, transcripts=transcripts)
 
 
 def keep_ending(scan: dict[str, Any], launched: session.OpenTask) -> None:
@@ -291,24 +291,23 @@ def keep_ending(scan: dict[str, Any], launched: session.OpenTask) -> None:
 
 
 def history_scan(
-    held: list[handle.Session], judges: Judges, ask: HistoryAsk, *, transcripts: Adapters
+    transcript: handle.Session, judges: Judges, ask: HistoryAsk, *, transcripts: Adapters
 ) -> dict[str, Any] | session.Unavailable:
     judging = history_judging(judges, ask)
     before = None if ask.before is None else datetime.fromtimestamp(ask.before, UTC)
+    walked = session.newest_history_gates(
+        transcript, judging, session.HistoryAsk(ask.checkout, before), transcripts=transcripts
+    )
+    if isinstance(walked, session.Unavailable):
+        return walked
     scan = empty_scan()
-    for transcript in held:
-        walked = session.newest_history_gates(
-            transcript, judging, session.HistoryAsk(ask.checkout, before), transcripts=transcripts
-        )
-        if isinstance(walked, session.Unavailable):
-            return walked
-        for found in walked:
-            keep_call(scan, found.call, found.command, True)
-            launched = gate_launch(held, found, transcripts)
-            if isinstance(launched, session.Unavailable):
-                return launched
-            if launched is not None:
-                keep_ending(scan, launched)
+    for found in walked:
+        keep_call(scan, found.call, found.command, True)
+        launched = gate_launch(transcript, found, transcripts)
+        if isinstance(launched, session.Unavailable):
+            return launched
+        if launched is not None:
+            keep_ending(scan, launched)
     return scan
 
 
@@ -337,23 +336,23 @@ def kept_edits(found: list[session.FileEdit]) -> list[Edit]:
     ]
 
 
-def edits_named(held: list[handle.Session], path: str, *, transcripts: Adapters) -> list[Edit] | session.Unavailable:
-    found = session.edits_named(held, path, EDIT_JUDGING, transcripts=transcripts)
+def edits_named(transcript: handle.Session, path: str, *, transcripts: Adapters) -> list[Edit] | session.Unavailable:
+    found = session.edits_named(transcript, path, EDIT_JUDGING, transcripts=transcripts)
     return found if isinstance(found, session.Unavailable) else kept_edits(found)
 
 
-def edits_since(held: list[handle.Session], since: float, *, transcripts: Adapters) -> list[Edit] | session.Unavailable:
+def edits_since(transcript: handle.Session, since: float, *, transcripts: Adapters) -> list[Edit] | session.Unavailable:
     moment = datetime.fromtimestamp(since, UTC)
-    found = session.edits_since(held, moment, EDIT_JUDGING, transcripts=transcripts)
+    found = session.edits_since(transcript, moment, EDIT_JUDGING, transcripts=transcripts)
     if isinstance(found, session.Unavailable):
         return found
     return [edit for edit in kept_edits(found) if edit[0] > since]
 
 
 def task_gate_scan(
-    held: list[handle.Session], task: str, judges: Judges, *, transcripts: Adapters
+    transcript: handle.Session, task: str, judges: Judges, *, transcripts: Adapters
 ) -> dict[str, Any] | session.Unavailable:
-    found = session.task_launch(held, task, LAUNCH_TOOLS, transcripts=transcripts)
+    found = session.task_launch(transcript, task, LAUNCH_TOOLS, transcripts=transcripts)
     if isinstance(found, session.Unavailable):
         return found
     scan = empty_scan()
@@ -361,8 +360,7 @@ def task_gate_scan(
         return scan
     launches: Launches = {}
     absorb_launch(found.call, launches)
-    owner = next(iter(held), handle.EMPTY)
-    kept = gated_commands(owner, judges, launches, transcripts)
+    kept = gated_commands(transcript, judges, launches, transcripts)
     if isinstance(kept, session.Unavailable):
         return kept
     for call_id, command in kept.items():
@@ -373,30 +371,24 @@ def task_gate_scan(
 
 
 def known_launches(
-    held: list[handle.Session], ids: set[str], *, transcripts: Adapters
+    transcript: handle.Session, ids: set[str], *, transcripts: Adapters
 ) -> set[str] | session.Unavailable:
-    known: set[str] = set()
-    for transcript in held:
-        found = session.known_uses(transcript, ids, transcripts=transcripts)
-        if isinstance(found, session.Unavailable):
-            return found
-        known |= found
-    return known
+    return session.known_uses(transcript, ids, transcripts=transcripts)
 
 
 def open_gate_scan(
-    held: list[handle.Session], judges: Judges, *, transcripts: Adapters
+    transcript: handle.Session, judges: Judges, alone: bool = False, *, transcripts: Adapters
 ) -> dict[str, Any] | session.Unavailable:
-    found = session.open_launches(held, LAUNCH_TOOLS, transcripts=transcripts)
+    found = session.open_launches(transcript, LAUNCH_TOOLS, transcripts=transcripts, alone=alone)
     if isinstance(found, session.Unavailable):
         return found
     scan = empty_scan()
-    for transcript, launched in found.items():
+    for owner, launched in found.items():
         launches: Launches = {}
         calls = [*launched.pending, *(task.call for task in launched.running if task.call is not None)]
         for call in calls:
             absorb_launch(call, launches)
-        kept = gated_commands(transcript, judges, launches, transcripts)
+        kept = gated_commands(owner, judges, launches, transcripts)
         if isinstance(kept, session.Unavailable):
             return kept
         for call_id in kept:

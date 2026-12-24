@@ -1,3 +1,4 @@
+import contextlib
 from typing import Any
 
 import pytest
@@ -37,6 +38,17 @@ def a_snapshot_keeps_its_pinned_state_while_the_lock_holder_reads_a_later_write(
         with stores.locked(path):
             latest = selected(stores, path)
     assert (pinned, latest, selected(stores, path)) == ([], rows, rows)
+
+
+def a_snapshot_the_lock_holder_took_outlives_the_lock_and_misses_a_later_write(stores: Stores, path: str) -> None:
+    created_table(stores, path)
+    with contextlib.ExitStack() as closing:
+        with stores.locked(path):
+            rows = written(stores, path)
+            snapshot = closing.enter_context(stores.snapshot(path))
+        later = written(stores, path)
+        pinned = stores.pinned_read(path, snapshot, store.READ_CURSOR, KEY)
+    assert (pinned, selected(stores, path)) == (rows, later)
 
 
 def a_snapshot_read_after_it_closed_raises_a_stale_store_error(stores: Stores, path: str) -> None:

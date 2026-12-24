@@ -1029,28 +1029,22 @@ type GitRun = Callable[[str, list[str]], Ran]
 
 
 type HistoryScan = Callable[
-    [list[handle.Session], command_history.Judges, command_history.HistoryAsk],
+    [handle.Session, command_history.Judges, command_history.HistoryAsk],
     dict[str, Any] | session.Unavailable,
 ]
-type EditsNamed = Callable[[list[handle.Session], str], list[Edit] | session.Unavailable]
-type EditsSince = Callable[[list[handle.Session], float], list[Edit] | session.Unavailable]
-type OpenScan = Callable[[list[handle.Session], command_history.Judges], dict[str, Any] | session.Unavailable]
-type TaskScan = Callable[[list[handle.Session], str, command_history.Judges], dict[str, Any] | session.Unavailable]
-type KnownLaunches = Callable[[list[handle.Session], set[str]], set[str] | session.Unavailable]
-type LandedCalls = Callable[[handle.Session, Collection[str], session.CallWindow], list[session.ToolCall]]
+type EditsNamed = Callable[[handle.Session, str], list[Edit] | session.Unavailable]
+type EditsSince = Callable[[handle.Session, float], list[Edit] | session.Unavailable]
+type OpenScan = Callable[[handle.Session, command_history.Judges, bool], dict[str, Any] | session.Unavailable]
+type TaskScan = Callable[[handle.Session, str, command_history.Judges], dict[str, Any] | session.Unavailable]
+type KnownLaunches = Callable[[handle.Session, set[str]], set[str] | session.Unavailable]
 type EditedFiles = Callable[[handle.Session, Collection[str]], dict[str, session.EditedFile]]
 type EditedNamed = Callable[[handle.Session, Collection[str], Collection[str]], dict[str, session.EditedFile]]
 type EditedPaths = Callable[[handle.Session, Collection[str]], list[str]]
 type JudgedTargets = Callable[[handle.Session, session.EditJudging], dict[str, session.EditedFile]]
+type JudgedSince = Callable[[handle.Session, datetime, session.EditJudging], dict[str, session.EditedFile]]
 type RecentCalls = Callable[[handle.Session], list[session.CalledWith]]
-type RunningWork = Callable[[list[handle.Session]], dict[str, str]]
+type RunningWork = Callable[[handle.Session], dict[str, str]]
 type ParkedWrites = Callable[[handle.Session, Collection[str]], list[session.DocCall]]
-
-
-def live_landed(
-    transcript: handle.Session, names: Collection[str], window: session.CallWindow, *, adapters: Adapters
-) -> list[session.ToolCall]:
-    return session.known_unless_missing(session.landed_calls(transcript, names, window, transcripts=adapters), [])
 
 
 def live_edited(
@@ -1081,12 +1075,20 @@ def live_judged(
     return session.known_unless_missing(session.judged_targets(transcript, judging, transcripts=adapters), {})
 
 
+def live_judged_since(
+    transcript: handle.Session, since: datetime, judging: session.EditJudging, *, adapters: Adapters
+) -> dict[str, session.EditedFile]:
+    return session.known_unless_missing(
+        session.judged_targets_since(transcript, since, judging, transcripts=adapters), {}
+    )
+
+
 def live_recent(transcript: handle.Session, *, adapters: Adapters) -> list[session.CalledWith]:
     return session.known(session.calls_since_input(transcript, transcripts=adapters))
 
 
-def live_running(held: list[handle.Session], *, adapters: Adapters) -> dict[str, str]:
-    running = session.known(session.running_tasks(held, transcripts=adapters))
+def live_running(transcript: handle.Session, *, adapters: Adapters) -> dict[str, str]:
+    running = session.known(session.running_tasks(transcript, transcripts=adapters))
     return {task: written for task, written in running.items() if written}
 
 
@@ -1172,12 +1174,12 @@ class Cadence:
     full_read: Callable[[handle.Session, str], bool]
     declarations: DeclarationReads
     spoken: OperatorReads
-    landed: LandedCalls
     edited: EditedFiles
     edited_named: EditedNamed
     edited_paths: EditedPaths
     edited_at: EditedNamed
     judged: JudgedTargets
+    judged_since: JudgedSince
     recent: RecentCalls
     running: RunningWork
     parked_writes: ParkedWrites
@@ -1240,12 +1242,12 @@ def process_cadence(adapters: Adapters) -> Cadence:
         full_read=functools.partial(live_full_read, adapters=adapters),
         declarations=live_declaration_reads(adapters),
         spoken=live_operator_reads(adapters),
-        landed=functools.partial(live_landed, adapters=adapters),
         edited=functools.partial(live_edited, adapters=adapters),
         edited_named=functools.partial(live_edited_named, adapters=adapters),
         edited_paths=functools.partial(live_edited_paths, adapters=adapters),
         edited_at=functools.partial(live_edited_at, adapters=adapters),
         judged=functools.partial(live_judged, adapters=adapters),
+        judged_since=functools.partial(live_judged_since, adapters=adapters),
         recent=functools.partial(live_recent, adapters=adapters),
         running=functools.partial(live_running, adapters=adapters),
         parked_writes=functools.partial(live_parked_writes, adapters=adapters),
@@ -2829,7 +2831,7 @@ def output_live(written: str, now: float, *, cadence: Cadence) -> bool:
 
 def running_outputs(transcript: handle.Session, now: float | None = None, *, cadence: Cadence) -> list[str]:
     now = time.time() if now is None else now
-    running = cadence.running(session_files(transcript, cadence=cadence))
+    running = cadence.running(transcript)
     return [written for written in running.values() if output_live(written, now, cadence=cadence)]
 
 
@@ -3752,32 +3754,8 @@ def session_repo_edits(transcript: handle.Session, workspace: str, *, cadence: C
     return edits
 
 
-def landed_tool_calls[T](
-    transcript: handle.Session,
-    names: Collection[str],
-    window: session.CallWindow,
-    pick: Callable[[session.ToolCall], T | None],
-    *,
-    cadence: Cadence,
-) -> dict[str, T]:
-    picked: dict[str, T] = {}
-    for held in session_files(transcript, cadence=cadence):
-        for call in cadence.landed(held, names, window):
-            if call.id not in picked and (found := pick(call)) is not None:
-                picked[call.id] = found
-    return picked
-
-
-def edited_place(edited: session.EditedFile) -> int:
-    return edited.position
-
-
 def session_edited_files(transcript: handle.Session, *, cadence: Cadence) -> list[session.EditedFile]:
-    return [
-        edited
-        for held in session_files(transcript, cadence=cadence)
-        for edited in sorted(cadence.edited(held, REPO_WRITE_TOOLS).values(), key=edited_place)
-    ]
+    return list(cadence.edited(transcript, REPO_WRITE_TOOLS).values())
 
 
 def session_file_edits(transcript: handle.Session, *, cadence: Cadence) -> list[str]:
@@ -3801,10 +3779,7 @@ def item_edit_times(transcript: handle.Session, items: Iterable[str | None], *, 
     files = {path for item in items for path in work_product_items.item_paths(item)}
     if not files:
         return {}
-    held = session_files(transcript, cadence=cadence)
-    return edit_times(
-        edited for each in held for edited in cadence.edited_named(each, REPO_WRITE_TOOLS, files).values()
-    )
+    return edit_times(cadence.edited_named(transcript, REPO_WRITE_TOOLS, files).values())
 
 
 GIT_CHANGING_VERBS = ("apply", "checkout", "restore", "merge", "pull", "reset", "am", "cherry-pick", "revert", "stash")
@@ -3862,9 +3837,11 @@ def changed_checkouts(call: session.ToolCall) -> list[str | None] | None:
     return None if changed is None else [changed]
 
 
-CHECKOUT_CHANGES = session.EditJudging(
-    (), tuple(sorted(tool_work.SHELL_TOOLS)), changed_checkouts, judge_names.judge_name(changed_checkouts)
-)
+def shell_judging(targets_of: session.EditTargets) -> session.EditJudging:
+    return session.EditJudging((), tuple(sorted(tool_work.SHELL_TOOLS)), targets_of, judge_names.judge_name(targets_of))
+
+
+CHECKOUT_CHANGES = shell_judging(changed_checkouts)
 
 
 def session_command_checkouts(transcript: handle.Session, workspace: str, *, cadence: Cadence) -> set[str]:
@@ -3872,10 +3849,9 @@ def session_command_checkouts(transcript: handle.Session, workspace: str, *, cad
     if not checkouts:
         return set()
     found: set[str] = set()
-    for held in session_files(transcript, cadence=cadence):
-        for target in cadence.judged(held, CHECKOUT_CHANGES):
-            absolute = os.path.normcase(os.path.abspath(target))
-            found.update(checkout for checkout, _ in checkouts if allowed_paths.within(absolute, checkout))
+    for target in cadence.judged(transcript, CHECKOUT_CHANGES):
+        absolute = os.path.normcase(os.path.abspath(target))
+        found.update(checkout for checkout, _ in checkouts if allowed_paths.within(absolute, checkout))
     return found
 
 
@@ -3920,39 +3896,40 @@ def manifest_runs_ruff(checkout: str, *, cadence: Cadence) -> bool:
     return text is not None and bool(RE_MANIFEST_RUFF.search(text))
 
 
-def ruff_run(call: session.ToolCall) -> tuple[str, list[str], float] | None:
-    if call.name not in tool_work.SHELL_TOOLS:
-        return None
+def ruff_targets(call: session.ToolCall, kind: str) -> list[str | None] | None:
     command = json_fields.text(call.input, claude_code_protocol.COMMAND)
-    kind = command_history.ruff_run_kind(command) if command else None
-    targets = [target for target in command_history.editing_targets(command) if target] if command else []
-    if kind is None or call.at is None or not targets:
+    if command is None or command_history.ruff_run_kind(command) != kind:
         return None
-    return kind, targets, call.at.timestamp()
+    return command_history.editing_targets(command)
 
 
-def ruffed(path: str, edited_at: float, kind: str, runs: Sequence[Sequence[Any]], *, cadence: Cadence) -> bool:
-    return any(
-        run_kind == kind and at >= edited_at and any(is_under(path, target, cadence=cadence) for target in targets)
-        for run_kind, targets, at in runs
-    )
+def format_targets(call: session.ToolCall) -> list[str | None] | None:
+    return ruff_targets(call, command_history.FORMAT_WORD)
+
+
+def import_fix_targets(call: session.ToolCall) -> list[str | None] | None:
+    return ruff_targets(call, command_history.CHECK_WORD)
+
+
+RUFF_RUNS = (shell_judging(format_targets), shell_judging(import_fix_targets))
+
+
+def ruffed(path: str, edited_at: float, runs: Mapping[str, float], *, cadence: Cadence) -> bool:
+    return any(at >= edited_at and is_under(path, target, cadence=cadence) for target, at in runs.items())
 
 
 def unruffed_files(checkout: str, transcript: handle.Session, *, cadence: Cadence) -> list[str]:
-    dirty = {checkout_file(checkout, relative) for relative in uncommitted_paths(checkout, cadence=cadence)}
-    edited = {
-        path: at
-        for path, at in session_file_edit_times(transcript, cadence=cadence).items()
-        if path.endswith(workspace_names.PYTHON_SUFFIX) and path in dirty
-    }
+    uncommitted = {checkout_file(checkout, relative) for relative in uncommitted_paths(checkout, cadence=cadence)}
+    dirty = [path for path in uncommitted if path.endswith(workspace_names.PYTHON_SUFFIX)]
+    if not dirty:
+        return []
+    edited = edit_times(cadence.edited_at(transcript, REPO_WRITE_TOOLS, dirty).values())
     if not edited:
         return []
-    window = session.CallsSince(datetime.fromtimestamp(min(edited.values()), UTC))
-    runs = list(landed_tool_calls(transcript, tool_work.SHELL_TOOLS, window, ruff_run, cadence=cadence).values())
+    since = datetime.fromtimestamp(min(edited.values()), UTC)
+    runs = [edit_times(cadence.judged_since(transcript, since, judging).values()) for judging in RUFF_RUNS]
     return sorted(
-        path
-        for path, at in edited.items()
-        if not all(ruffed(path, at, kind, runs, cadence=cadence) for kind in RUFF_STEPS)
+        path for path, at in edited.items() if not all(ruffed(path, at, times, cadence=cadence) for times in runs)
     )
 
 
@@ -4160,13 +4137,12 @@ def live_peer_gate(
     now = time.time() if now is None else now
     temp_root = cadence.state_root if temp_root is None else temp_root
     classifier = functools.partial(classify, cadence=cadence) if classifier is None else classifier
-    own_files = session_files(transcript, cadence=cadence)
     for peer in peer_files(transcript, now, cadence=cadence):
-        peer_gates = open_gates([peer], classifier, cadence=cadence)
+        peer_gates = open_gates(peer, classifier, cadence=cadence, alone=True)
         if isinstance(peer_gates, session.Unavailable):
             continue
         own_ids = session.otherwise(
-            cadence.known_launches(own_files, {gate[command_history.GATE_ID] for gate in peer_gates}), set()
+            cadence.known_launches(transcript, {gate[command_history.GATE_ID] for gate in peer_gates}), set()
         )
         live = [
             gate
@@ -4377,15 +4353,15 @@ def evaluate_probe(
     if clean:
         return DENY, protocol_reason(CLEAN_PROBE_REASON, checkout=clean, cli=cadence.records.cli())
     with timed(SPAN_PROBE_COLLECT):
-        held = session_files(transcript, cadence=cadence)
-        own_gates = open_gates(held, classifier, cadence=cadence)
+        own_gates = open_gates(transcript, classifier, cadence=cadence)
     if isinstance(own_gates, session.Unavailable):
         return ASK, protocol_reason(ONLY_PROBE_REASON, problem=TRANSCRIPT_UNREADABLE)
     checkout = gated_checkout(command, workspace, cadence=cadence)
     if checkout is None:
         return DENY, protocol_reason(ONLY_PROBE_REASON, problem=NO_CHECKED_IN_GATE)
     with timed(SPAN_PROBE_FILE):
-        problem = unverified_file_probe(test, checkout, functools.partial(cadence.edits_named, held), cadence=cadence)
+        named = functools.partial(cadence.edits_named, transcript)
+        problem = unverified_file_probe(test, checkout, named, cadence=cadence)
     if isinstance(problem, session.Unavailable):
         return ASK, protocol_reason(ONLY_PROBE_REASON, problem=TRANSCRIPT_UNREADABLE)
     if problem:
@@ -4654,9 +4630,9 @@ def mark_gate_states(
 
 
 def open_gates(
-    held: list[handle.Session], classifier: Classifier, *, cadence: Cadence
+    transcript: handle.Session, classifier: Classifier, *, cadence: Cadence, alone: bool = False
 ) -> list[dict[str, Any]] | session.Unavailable:
-    scan = cadence.open_scan(held, scan_judges(classifier, cadence))
+    scan = cadence.open_scan(transcript, scan_judges(classifier, cadence), alone)
     if isinstance(scan, session.Unavailable):
         return scan
     gates = {gate_id: dict(gate) for gate_id, gate in scan[command_history.GATES].items()}
@@ -4665,10 +4641,10 @@ def open_gates(
 
 
 def history_gates(
-    held: list[handle.Session], classifier: Classifier, ask: command_history.HistoryAsk, *, cadence: Cadence
+    transcript: handle.Session, classifier: Classifier, ask: command_history.HistoryAsk, *, cadence: Cadence
 ) -> list[dict[str, Any]] | session.Unavailable:
     with timed(SPAN_HISTORY_READ):
-        scan = cadence.history_scan(held, scan_judges(classifier, cadence), ask)
+        scan = cadence.history_scan(transcript, scan_judges(classifier, cadence), ask)
     if isinstance(scan, session.Unavailable):
         return scan
     gates = {gate_id: dict(gate) for gate_id, gate in scan[command_history.GATES].items()}
@@ -4701,10 +4677,6 @@ def is_live(gate: dict[str, Any], now: float, local_session_dir: str | None = No
         output_file = json_fields.text(gate, OUTPUT_FILE)
         return output_file is not None and output_live(output_file, now, cadence=cadence)
     return False
-
-
-def session_files(transcript: handle.Session, *, cadence: Cadence) -> list[handle.Session]:
-    return session.with_subagents(transcript, files=cadence.files)
 
 
 def peer_files(transcript: handle.Session, now: float, *, cadence: Cadence) -> list[handle.Session]:
@@ -4889,9 +4861,8 @@ def session_history_decision(
     shape: GateShape,
 ) -> Decision:
     cadence = shape.cadence
-    held = session_files(transcript, cadence=cadence)
     with timed(SPAN_HISTORY_COLLECT):
-        own_gates = open_gates(held, classifier, cadence=cadence)
+        own_gates = open_gates(transcript, classifier, cadence=cadence)
     if isinstance(own_gates, session.Unavailable):
         return DEFER, None
     with timed(SPAN_HISTORY_DECLARATION):
@@ -4906,7 +4877,7 @@ def session_history_decision(
     running_anything = [gate for gate in own_gates if gate[command_history.GATE_ID] != current]
     started = gate_started_at(command, cadence=cadence) if gate_checkout(command, workspace, cadence=cadence) else None
     history = history_gates(
-        held, classifier, history_ask(command, workspace, started, cadence=cadence), cadence=cadence
+        transcript, classifier, history_ask(command, workspace, started, cadence=cadence), cadence=cadence
     )
     if isinstance(history, session.Unavailable):
         return DEFER, None
@@ -4917,7 +4888,7 @@ def session_history_decision(
         stamp for stamp in (parse_timestamp(gate[command_history.LAUNCHED_AT]) for gate in prior) if stamp is not None
     ]
     with timed(SPAN_HISTORY_NARROWING):
-        refusal = narrowing_refusal(command, shape, held, launched, cadence=cadence)
+        refusal = narrowing_refusal(command, shape, transcript, launched, cadence=cadence)
     if refusal:
         return refusal
     with timed(SPAN_HISTORY_MACHINE_BUSY):
@@ -4926,7 +4897,7 @@ def session_history_decision(
         return busy
     with timed(SPAN_HISTORY_RERUN):
         wrote = functools.cache(functools.partial(timed_operator_wrote, transcript, cadence))
-        return rerun_decision(command, workspace, prior, held, wrote, cadence=cadence)
+        return rerun_decision(command, workspace, prior, transcript, wrote, cadence=cadence)
 
 
 def timed_operator_wrote(transcript: handle.Session, cadence: Cadence, at: float) -> bool:
@@ -4967,9 +4938,9 @@ def declaration_refusal(
 
 
 def narrowing_refusal(
-    command: str, shape: GateShape, held: list[handle.Session], launched: list[float], *, cadence: Cadence
+    command: str, shape: GateShape, transcript: handle.Session, launched: list[float], *, cadence: Cadence
 ) -> Decision | None:
-    named = functools.partial(cadence.edits_named, held)
+    named = functools.partial(cadence.edits_named, transcript)
     if shape.narrowed and shape.selection is not None:
         problem = unverified_harness_selection(command, shape.selection, named, cadence=cadence)
         if isinstance(problem, session.Unavailable):
@@ -4999,7 +4970,7 @@ def rerun_decision(
     command: str,
     workspace: str,
     prior: list[dict[str, Any]],
-    held: list[handle.Session],
+    transcript: handle.Session,
     wrote: Callable[[float], bool] = never_wrote,
     *,
     cadence: Cadence,
@@ -5022,7 +4993,7 @@ def rerun_decision(
     if not checkout_launched or (started is not None and gate_never_finished(command, cadence=cadence)):
         return DEFER, None
     last_gate = max(checkout_launched)
-    edits = cadence.edits_since(held, last_gate)
+    edits = cadence.edits_since(transcript, last_gate)
     if isinstance(edits, session.Unavailable):
         return DEFER, None
     if inside_checkout(command, workspace, edits, cadence=cadence) or checkout_changed_since(
@@ -5144,13 +5115,12 @@ def unparked_commit_message(
 
 
 def edited_under(transcript: handle.Session, checkout: str, *, cadence: Cadence) -> bool:
-    for held in session_files(transcript, cadence=cadence):
-        under = [
-            path for path in cadence.edited_paths(held, REPO_WRITE_TOOLS) if is_under(path, checkout, cadence=cadence)
-        ]
-        if under and any(edited.at is not None for edited in cadence.edited_at(held, REPO_WRITE_TOOLS, under).values()):
-            return True
-    return False
+    return any(
+        edited.at is not None
+        for path in cadence.edited_paths(transcript, REPO_WRITE_TOOLS)
+        if is_under(path, checkout, cadence=cadence)
+        for edited in cadence.edited_at(transcript, REPO_WRITE_TOOLS, [path]).values()
+    )
 
 
 def is_under(path: str, folder: str, *, cadence: Cadence) -> bool:
@@ -5423,7 +5393,7 @@ def master_gate_stop_decision(
     if not isinstance(task_id, str) or not transcript:
         return DEFER, None
     judges = scan_judges(caching_classifier(cadence=cadence), cadence)
-    scan = cadence.task_scan(session_files(transcript, cadence=cadence), task_id, judges)
+    scan = cadence.task_scan(transcript, task_id, judges)
     if isinstance(scan, session.Unavailable):
         return DEFER, None
     gates = {gate_id: dict(gate) for gate_id, gate in scan[command_history.GATES].items()}

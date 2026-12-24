@@ -33,11 +33,11 @@ class OperatorTimes:
         return any(moment > at for moment in self.times)
 
 
-def planted(bench: Bench, *edits: gate.Edit) -> list[handle.Session]:
+def planted(bench: Bench, *edits: gate.Edit) -> handle.Session:
     transcript = bench.transcript()
     for at, target in edits:
         bench.edit(transcript, iso(at), target)
-    return [transcript]
+    return transcript
 
 
 def checkout_gate(bench: Bench) -> tuple[str, str]:
@@ -55,7 +55,9 @@ def test_must_ask_before_repeating_a_gate_that_ran_on_the_unchanged_tree() -> No
     command, checkout = checkout_gate(bench)
     launched = generated.number()
     finished(bench, checkout, later(launched))
-    assert gate.rerun_decision(command, bench.workspace, [launch(command, launched)], [], cadence=bench.cadence) == (
+    assert gate.rerun_decision(
+        command, bench.workspace, [launch(command, launched)], planted(bench), cadence=bench.cadence
+    ) == (
         gate.ASK,
         gate.GATE_PROTOCOL_ASK_HEAD + gate.UNCHANGED_REASON.format(timestamp=gate.launch_moment(launched)),
     )
@@ -65,7 +67,9 @@ def test_must_ask_before_repeating_a_launch_when_no_record_says_whether_it_ran()
     bench = Bench()
     command, _ = checkout_gate(bench)
     launched = generated.number()
-    assert gate.rerun_decision(command, bench.workspace, [launch(command, launched)], [], cadence=bench.cadence) == (
+    assert gate.rerun_decision(
+        command, bench.workspace, [launch(command, launched)], planted(bench), cadence=bench.cadence
+    ) == (
         gate.ASK,
         gate.GATE_PROTOCOL_ASK_HEAD + gate.UNCHANGED_REASON.format(timestamp=gate.launch_moment(launched)),
     )
@@ -77,7 +81,7 @@ def test_must_name_the_newest_launch_of_the_checkout_in_the_ask() -> None:
     first = generated.number()
     second = later(first)
     prior = [launch(command, second), launch(command, first)]
-    assert gate.rerun_decision(command, bench.workspace, prior, [], cadence=bench.cadence) == (
+    assert gate.rerun_decision(command, bench.workspace, prior, planted(bench), cadence=bench.cadence) == (
         gate.ASK,
         gate.GATE_PROTOCOL_ASK_HEAD + gate.UNCHANGED_REASON.format(timestamp=gate.launch_moment(second)),
     )
@@ -89,7 +93,10 @@ def test_control_a_launch_that_never_took_the_gate_slot_is_no_gate_to_repeat() -
     started = generated.number()
     finished(bench, checkout, started)
     prior = [launch(command, later(started))]
-    assert picks.first(gate.rerun_decision(command, bench.workspace, prior, [], cadence=bench.cadence)) == gate.DEFER
+    assert (
+        picks.first(gate.rerun_decision(command, bench.workspace, prior, planted(bench), cadence=bench.cadence))
+        == gate.DEFER
+    )
 
 
 def test_control_a_gate_that_started_and_never_finished_is_finished_by_a_launch() -> None:
@@ -97,7 +104,9 @@ def test_control_a_gate_that_started_and_never_finished_is_finished_by_a_launch(
     command, checkout = checkout_gate(bench)
     launched = generated.number()
     bench.record(checkout, {gate.STARTED_AT: iso(later(launched))})
-    assert gate.rerun_decision(command, bench.workspace, [launch(command, launched)], [], cadence=bench.cadence) == (
+    assert gate.rerun_decision(
+        command, bench.workspace, [launch(command, launched)], planted(bench), cadence=bench.cadence
+    ) == (
         gate.DEFER,
         None,
     )
@@ -158,7 +167,9 @@ def test_control_a_head_git_committed_after_the_last_gate_lets_it_run() -> None:
     launched = generated.number()
     bench.replies[gate.LOG] = (exit_codes.SUCCEEDED, str(int(later(launched))))
     assert picks.first(
-        gate.rerun_decision(command, bench.workspace, [launch(command, launched)], [], cadence=bench.cadence)
+        gate.rerun_decision(
+            command, bench.workspace, [launch(command, launched)], planted(bench), cadence=bench.cadence
+        )
     ) == (gate.DEFER)
 
 
@@ -170,7 +181,7 @@ def test_control_an_operator_message_after_the_last_gate_lets_it_run() -> None:
     assert (
         picks.first(
             gate.rerun_decision(
-                command, bench.workspace, prior, [], OperatorTimes(later(launched)), cadence=bench.cadence
+                command, bench.workspace, prior, planted(bench), OperatorTimes(later(launched)), cadence=bench.cadence
             )
         )
         == gate.DEFER
@@ -195,7 +206,7 @@ def test_control_an_unchanged_tree_reads_the_operator_times_once() -> None:
     launched = generated.number()
     times = OperatorTimes(later(launched))
     decided = gate.rerun_decision(
-        command, bench.workspace, [launch(command, launched)], [], times, cadence=bench.cadence
+        command, bench.workspace, [launch(command, launched)], planted(bench), times, cadence=bench.cadence
     )
     assert (picks.first(decided), times.asks) == (gate.DEFER, [launched])
 
@@ -205,7 +216,10 @@ def test_control_a_first_gate_of_a_checkout_after_a_gate_of_another_is_no_rerun(
     command, _ = checkout_gate(bench)
     other, _ = checkout_gate(bench)
     prior = [launch(other, generated.number())]
-    assert picks.first(gate.rerun_decision(command, bench.workspace, prior, [], cadence=bench.cadence)) == gate.DEFER
+    assert (
+        picks.first(gate.rerun_decision(command, bench.workspace, prior, planted(bench), cadence=bench.cadence))
+        == gate.DEFER
+    )
 
 
 def test_control_a_first_worktree_gate_after_a_gate_of_its_main_checkout_is_no_rerun() -> None:
@@ -213,7 +227,10 @@ def test_control_a_first_worktree_gate_after_a_gate_of_its_main_checkout_is_no_r
     main_command, main = checkout_gate(bench)
     command, _ = bench.worktree_gate(main)
     prior = [launch(main_command, generated.number())]
-    assert picks.first(gate.rerun_decision(command, bench.workspace, prior, [], cadence=bench.cadence)) == gate.DEFER
+    assert (
+        picks.first(gate.rerun_decision(command, bench.workspace, prior, planted(bench), cadence=bench.cadence))
+        == gate.DEFER
+    )
 
 
 def test_must_ask_before_repeating_the_worktrees_own_gate_on_its_unchanged_tree() -> None:
@@ -221,7 +238,9 @@ def test_must_ask_before_repeating_the_worktrees_own_gate_on_its_unchanged_tree(
     _, main = checkout_gate(bench)
     command, _ = bench.worktree_gate(main)
     launched = generated.number()
-    assert gate.rerun_decision(command, bench.workspace, [launch(command, launched)], [], cadence=bench.cadence) == (
+    assert gate.rerun_decision(
+        command, bench.workspace, [launch(command, launched)], planted(bench), cadence=bench.cadence
+    ) == (
         gate.ASK,
         gate.GATE_PROTOCOL_ASK_HEAD + gate.UNCHANGED_REASON.format(timestamp=gate.launch_moment(launched)),
     )
@@ -242,7 +261,7 @@ def test_must_ask_before_relaunching_the_checkout_whose_gate_this_session_stoppe
     bench = Bench()
     command, _ = checkout_gate(bench)
     stopped = launch(command, generated.number(), stopped=True)
-    assert gate.rerun_decision(command, bench.workspace, [stopped], [], cadence=bench.cadence) == (
+    assert gate.rerun_decision(command, bench.workspace, [stopped], planted(bench), cadence=bench.cadence) == (
         gate.ASK,
         gate.GATE_PROTOCOL_ASK_HEAD + gate.STOPPED_REASON.format(command=command),
     )
@@ -254,7 +273,7 @@ def test_must_still_ask_when_the_operator_wrote_only_before_the_stopped_launch()
     wrote = generated.number()
     stopped = launch(command, later(wrote), stopped=True)
     assert gate.rerun_decision(
-        command, bench.workspace, [stopped], [], OperatorTimes(wrote), cadence=bench.cadence
+        command, bench.workspace, [stopped], planted(bench), OperatorTimes(wrote), cadence=bench.cadence
     ) == (
         gate.ASK,
         gate.GATE_PROTOCOL_ASK_HEAD + gate.STOPPED_REASON.format(command=command),
@@ -268,7 +287,7 @@ def test_control_a_stopped_gate_the_operator_wrote_after_the_launch_of_relaunche
     stopped = launch(command, launched, stopped=True)
     assert picks.first(
         gate.rerun_decision(
-            command, bench.workspace, [stopped], [], OperatorTimes(later(launched)), cadence=bench.cadence
+            command, bench.workspace, [stopped], planted(bench), OperatorTimes(later(launched)), cadence=bench.cadence
         )
     ) == (gate.DEFER)
 
@@ -279,7 +298,8 @@ def test_control_a_stopped_gate_of_another_checkout_holds_nothing_this_one_could
     other, _ = checkout_gate(bench)
     stopped = launch(other, generated.number(), stopped=True)
     assert (
-        picks.first(gate.rerun_decision(command, bench.workspace, [stopped], [], cadence=bench.cadence)) == gate.DEFER
+        picks.first(gate.rerun_decision(command, bench.workspace, [stopped], planted(bench), cadence=bench.cadence))
+        == gate.DEFER
     )
 
 
@@ -300,7 +320,7 @@ def test_must_ask_before_relaunching_a_stopped_gate_script_outside_the_workspace
     bench = Bench()
     command = bench.gate_command()
     stopped = launch(command, generated.number(), stopped=True)
-    assert gate.rerun_decision(command, bench.workspace, [stopped], [], cadence=bench.cadence) == (
+    assert gate.rerun_decision(command, bench.workspace, [stopped], planted(bench), cadence=bench.cadence) == (
         gate.ASK,
         gate.GATE_PROTOCOL_ASK_HEAD + gate.STOPPED_REASON.format(command=command),
     )

@@ -23,6 +23,12 @@ def test_fake_stores_keeps_a_snapshot_on_its_pinned_state_while_the_lock_holder_
     )
 
 
+def test_fake_stores_keeps_a_snapshot_its_lock_holder_took_open_after_the_lock_and_blind_to_a_later_write() -> None:
+    store_contract.a_snapshot_the_lock_holder_took_outlives_the_lock_and_misses_a_later_write(
+        FakeStores(), generated.lowercase_token()
+    )
+
+
 def test_fake_stores_raises_a_stale_store_error_from_a_snapshot_read_after_it_closed() -> None:
     store_contract.a_snapshot_read_after_it_closed_raises_a_stale_store_error(FakeStores(), generated.lowercase_token())
 
@@ -112,6 +118,10 @@ def test_fake_files_reads_byte_lines_keeping_crlf_and_ending_only_at_lf() -> Non
 
 def test_fake_files_reads_an_opened_files_bytes_untranslated_from_an_offset() -> None:
     file_reads.an_opened_file_reads_its_bytes_untranslated_from_an_offset(*tree())
+
+
+def test_fake_files_refuses_a_length_below_the_one_that_reads_an_opened_file_to_its_end() -> None:
+    file_reads.an_opened_file_refuses_a_length_below_the_one_that_reads_to_its_end(*tree())
 
 
 def test_fake_files_reads_an_unheld_files_first_byte() -> None:

@@ -56,11 +56,13 @@ def test_must_copy_a_file_keeping_its_modified_time(directory: str) -> None:
     assert (file_io.read_bytes(target), file_io.modified(target)) == (data, moment)
 
 
-def test_must_open_a_file_with_the_size_and_time_its_stamp_reads(directory: str) -> None:
-    path = os.path.join(directory, generated.lowercase_token())
-    file_io.write_text(path, generated.text())
-    with file_io.opened(path) as (handle, size, modified):
-        assert (handle.read(), (size, modified)) == (file_io.read_bytes(path), file_io.stamp(path))
+def test_must_read_the_bytes_written_after_a_file_was_opened_and_read_to_its_end(directory: str) -> None:
+    path, grown = os.path.join(directory, generated.lowercase_token()), generated.lowercase_token()
+    file_io.write_text(path, generated.lowercase_token())
+    with file_io.opened(path) as handle:
+        handle.read()
+        file_io.append_text(path, grown)
+        assert handle.read() == grown.encode(text_lines.UTF8)
 
 
 def lock_taken(path: str) -> bool:
@@ -296,6 +298,10 @@ def test_file_io_keeps_a_form_feed_and_a_line_separator_inside_their_line() -> N
 
 def test_file_io_reads_byte_lines_keeping_crlf_and_ending_only_at_lf() -> None:
     file_reads.byte_lines_keep_crlf_and_end_only_at_lf(file_io, ROOT, LAYOUT)
+
+
+def test_file_io_refuses_a_length_below_the_one_that_reads_an_opened_file_to_its_end() -> None:
+    file_reads.an_opened_file_refuses_a_length_below_the_one_that_reads_to_its_end(file_io, ROOT, LAYOUT)
 
 
 def test_file_io_reads_an_opened_files_bytes_untranslated_from_an_offset() -> None:

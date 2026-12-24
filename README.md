@@ -84,7 +84,7 @@ terminal or a scheduled task reads no settings file, so that process sets `GATE_
 | `HARNESS_PEER_WAIT_MAX_SECONDS` | no wait on a peer session measures true | how recently a peer must have changed the files a session waits on |
 | `HARNESS_QUEUE_HEAD_EXPIRY_SECONDS` | no gate-queue head expires | how long the first session in the gate queue may leave a free slot untaken |
 | `HARNESS_STOP_BUDGET_MILLISECONDS` | no latency alarm | the Stop hook's budget; a slower judgment is reported |
-| `HARNESS_HOOK_BUDGET_MILLISECONDS` | 2000 | every dispatched hook call's budget; a slower call shows a system message naming its slowest check |
+| `HARNESS_HOOK_BUDGET_MILLISECONDS` | 2000 | every dispatched hook call's budget; a slower call shows a system message naming its slowest check, or reading the input or setting up when that took longest |
 | `HARNESS_SKILL_COMMANDS` | a fleet stub refuses, naming this variable | a JSON file mapping each stub skill and action to its command line ([sample](skills/skill-commands.sample.json), [schema](skills/skill-commands.schema.json)) |
 | `HARNESS_FLEET_MANIFEST` | the docs-audit repository checks refuse, naming this variable | a workspace-relative JSON file whose `repos` rows each carry a repository `name` |
 | `HARNESS_MASTER_WAKE_TASK` | a master session's `IDLE:` is refused, since no wake task is known | the scheduled task that wakes a master session |

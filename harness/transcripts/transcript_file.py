@@ -3,12 +3,12 @@ import dataclasses
 import hashlib
 import os
 from collections.abc import Callable, Iterator
-from typing import Any, BinaryIO, Protocol
+from typing import BinaryIO, Protocol
 
 from harness import ports
-from harness.shared import text_lines
+from harness.shared import claude_code_protocol, text_lines
 
-type Select = Callable[[bytes, int], Any]
+type Select = Callable[[bytes, int], None]
 
 CHECK_BYTES = 4096
 CHUNK_BYTES = 8 * 1024 * 1024
@@ -44,6 +44,13 @@ def transcript_identity(path: str, files: ports.RealPaths) -> str:
     return os.path.normcase(os.path.abspath(files.real_path(path)))
 
 
+def session_transcript(path: str) -> str | None:
+    folder = os.path.dirname(os.path.abspath(path))
+    if os.path.basename(folder).lower() != claude_code_protocol.SUBAGENTS:
+        return None
+    return os.path.dirname(folder) + os.path.splitext(path)[1]
+
+
 def fingerprint(handle: BinaryIO, start: int, length: int) -> str | None:
     if start < text_lines.FILE_START or length <= NO_BYTES:
         return None
@@ -73,8 +80,8 @@ def tail_print(handle: BinaryIO, reached: int) -> str | None:
     return fingerprint(handle, start, reached - start)
 
 
-def still_holds(reached: int, head: str | None, tail: str | None, handle: BinaryIO, size: int) -> bool:
-    return reached <= size and head == head_print(handle, reached) and tail == tail_print(handle, reached)
+def still_holds(reached: int, head: str | None, tail: str | None, handle: BinaryIO) -> bool:
+    return head == head_print(handle, reached) and tail == tail_print(handle, reached)
 
 
 def no_progress(_position: int) -> None:
@@ -87,9 +94,8 @@ def scan(
     select: Select,
     chunk_bytes: int = CHUNK_BYTES,
     progress: Callable[[int], None] = no_progress,
-) -> tuple[list[Any], int]:
+) -> bytes | None:
     handle.seek(start)
-    entries: list[Any] = []
     position = start
     carry: bytes | None = None
     while chunk := handle.read(chunk_bytes):
@@ -98,17 +104,15 @@ def scan(
         cursor = DATA_START
         while cursor < end:
             line_end = data.index(LF, cursor) + LF_LENGTH
-            entry = select(data[cursor:line_end], position + cursor)
-            if entry is not None:
-                entries.append(entry)
+            select(data[cursor:line_end], position + cursor)
             cursor = line_end
         position += end
         carry = data[end:]
         progress(position)
-    return entries, position
+    return carry
 
 
 @contextlib.contextmanager
-def opened_file(path: str, files: ports.OpenedFiles) -> Iterator[tuple[BinaryIO, int, int]]:
+def opened_file(path: str, files: ports.OpenedFiles) -> Iterator[BinaryIO]:
     with files.opened(path) as opened:
         yield opened

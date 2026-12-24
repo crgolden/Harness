@@ -75,10 +75,9 @@ def stamp(path: str) -> tuple[int, int] | None:
 
 
 @contextlib.contextmanager
-def opened(path: str) -> Iterator[tuple[BinaryIO, int, int]]:
+def opened(path: str) -> Iterator[BinaryIO]:
     with open(path, READ_BYTES, opener=READER) as handle:
-        status = os.fstat(handle.fileno())
-        yield handle, status.st_size, status.st_mtime_ns
+        yield handle
 
 
 def write_temp_bytes(folder: str, suffix: str, data: bytes) -> str:

@@ -60,9 +60,17 @@ def connect(store: str) -> sqlite3.Connection:
     return connection
 
 
+def taken_connection(store: str) -> sqlite3.Connection:
+    held = HELD_CONNECTIONS.get(held_key(store))
+    if held is None:
+        return connect(store)
+    HELD_CONNECTIONS[held_key(store)] = None
+    return held
+
+
 def pinned_connection(store: str) -> sqlite3.Connection:
     with raised_as_os_error():
-        connection = connect(store)
+        connection = taken_connection(store)
         try:
             connection.execute(sqlite_words.BEGIN_READ)
             connection.execute(sqlite_words.PIN_READ).fetchall()
@@ -171,6 +179,10 @@ def newest_change(store: str) -> float | None:
         with contextlib.suppress(FileNotFoundError):
             stamps.append(os.path.getmtime(member))
     return max(stamps, default=None)
+
+
+def refresh(store: str) -> None:
+    os.utime(store)
 
 
 def remove_lock(store: str) -> None:

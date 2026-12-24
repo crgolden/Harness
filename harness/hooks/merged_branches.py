@@ -133,7 +133,7 @@ def process_branches(adapters: Adapters) -> BranchesRead:
     )
 
     def made(transcript: handle.Session) -> dict[str, Any] | None:
-        found = session.otherwise(session.judged_targets(transcript, judging, transcripts=adapters), None)
+        found = session.otherwise(session.judged_targets(transcript, judging, transcripts=adapters, alone=True), None)
         if found is None:
             return None
         ordered = sorted(found.values(), key=lambda judged: judged.position)

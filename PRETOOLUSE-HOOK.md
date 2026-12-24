@@ -854,7 +854,8 @@ own `main()` calls, so every gate keeps its harness.
 - **Every call records where its time went.** The entry (`harness/entries/hook_dispatcher.py`) writes one line per
   call through `harness/hooks/hook_timings.py` to
   `<account root>\hook-timings\dispatcher-<UTC date>.log`: the event, tool, session and the decision
-  printed, the total, then every span slowest first: the quarantine check's import
+  printed, the total, then every span slowest first: the setup (`setup`), the wait for Claude Code's payload
+  (`reading-input`), the quarantine check's import
   (`import:harness.hooks.session_quarantine`, the first load of the transcripts package) and the stages before the
   gates (`quarantine`, `eject`, `sweep`), each gate's import (`import:<gate>`) and judgment (`gate:<gate>`, noted with
   its decision, or `failed`).

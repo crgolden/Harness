@@ -19,9 +19,8 @@ def cadence(gates: list[dict[str, Any]], checkouts: dict[str, str]) -> Any:
         collected=[],
         asked=[],
     )
-    hook.session_files = lambda transcript: [transcript]
     hook.caching_classifier = lambda: str
-    hook.open_gates = lambda files, classifier: hook.collected.append(files) or gates
+    hook.open_gates = lambda transcript, classifier: hook.collected.append(transcript) or gates
     hook.gate_checkout = lambda command, workspace: (
         hook.asked.append(workspace)
         or (
@@ -47,11 +46,11 @@ def gating(hook: Any, workspace: str, transcript: handle.Session | None = None) 
     return gate.own_gating_repos(held, hook, lambda: workspace, errors.append)
 
 
-def test_must_read_the_open_gates_of_the_session_files() -> None:
+def test_must_ask_once_for_the_open_gates_of_the_session() -> None:
     hook = cadence([], {})
     transcript = handle.named(folder(word()))
     gating(hook, folder(word()), transcript)
-    assert hook.collected == [[transcript]]
+    assert hook.collected == [transcript]
 
 
 def test_must_name_the_repo_a_background_gate_checks_in_the_workspace_handed_in() -> None:

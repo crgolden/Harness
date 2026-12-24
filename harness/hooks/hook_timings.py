@@ -23,6 +23,8 @@ TOTAL = "total"
 TOTAL_FIELD = TOTAL + FIELD_MARK + "{total:.0f}ms"
 FIELD_JOIN = "\t"
 ADAPTERS_SPAN = "adapters"
+SETUP_SPAN = "setup"
+INPUT_SPAN = "reading-input"
 STAGE = "stage"
 STARTED = "started"
 

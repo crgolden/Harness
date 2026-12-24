@@ -32,8 +32,11 @@ def live_dispatch(clock: hook_timings.Clock, adapters: Adapters) -> dispatcher.D
 def main() -> int:
     clock = hook_timings.Clock()
     adapters = clock.timed_adapters(live_adapters.live)
-    dispatch = live_dispatch(clock, adapters)
-    payload = dispatcher.parse_payload(sys.stdin.buffer.read())
+    with clock.span(hook_timings.SETUP_SPAN):
+        dispatch = live_dispatch(clock, adapters)
+    with clock.span(hook_timings.INPUT_SPAN):
+        raw = sys.stdin.buffer.read()
+    payload = dispatcher.parse_payload(raw)
     output = dispatcher.unreadable_output(dispatch) if payload is None else dispatcher.respond(payload, dispatch)
     output = dispatcher.with_budget(payload or {}, output, dispatch)
     if output is not None:

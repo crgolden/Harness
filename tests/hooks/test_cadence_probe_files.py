@@ -9,7 +9,7 @@ from typing import NamedTuple
 from harness.hooks import gate_cadence_check as gate
 from harness.shared import plain_words, pwsh_args, pytest_args, workspace_names
 from harness.testing import generated
-from harness.transcripts import handle
+from harness.transcripts import handle, session
 from tests.hooks.cadence_bench import ASSIGN, COMMA, Bench, python_harness, single_quoted, source
 from tests.transcripts import transcript_fixtures
 from tests.words import folder, line, quoted, word
@@ -67,7 +67,7 @@ def verdict(bench: Bench, test: str, edits: list[gate.Edit]) -> object:
     transcript = bench.transcript()
     for at, target in edits:
         bench.edit(transcript, datetime.fromtimestamp(at, UTC).isoformat(), target)
-    named = functools.partial(bench.edits_named, [transcript])
+    named = functools.partial(bench.edits_named, transcript)
     return gate.unverified_file_probe(test, bench.checkout, named, cadence=bench.cadence)
 
 
@@ -346,12 +346,12 @@ def test_must_list_a_session_transcript_then_its_subagents_in_order() -> None:
     transcript_fixtures.write_bytes(bench.files, second, word().encode())
     transcript_fixtures.write_bytes(bench.files, first, word().encode())
     transcript_fixtures.write_beside_subagents(bench.files, transcript, word(), word())
-    assert gate.session_files(transcript, cadence=bench.cadence) == [transcript, first, second]
+    assert session.with_subagents(transcript, files=bench.files) == [transcript, first, second]
 
 
 def test_control_a_session_with_no_subagents_is_its_transcript_alone() -> None:
     transcript = transcript_fixtures.placed(folder(word()), word())
-    assert gate.session_files(transcript, cadence=Bench().cadence) == [transcript]
+    assert session.with_subagents(transcript, files=Bench().files) == [transcript]
 
 
 class PeerWorld(NamedTuple):

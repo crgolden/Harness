@@ -855,6 +855,32 @@ def with_subagents(transcript: handle.Session, *, files: ListedFiles) -> list[ha
     return [transcript, *(found.transcript for found in _found_in(folder, files))]
 
 
+def _covered(transcript: handle.Session, transcripts: Adapters, *, alone: bool = False) -> list[handle.Session]:
+    path = _path_of(transcript)
+    if path is None or alone:
+        return [transcript]
+    files = transcripts.files
+    return store.once_per_read(files, path, lambda: with_subagents(transcript, files=files))
+
+
+def _across[R](
+    transcript: handle.Session,
+    transcripts: Adapters,
+    ask: Callable[[handle.Session], R | Unavailable],
+    *,
+    alone: bool = False,
+) -> list[R] | Unavailable:
+    found: list[R] = []
+    for held in _covered(transcript, transcripts, alone=alone):
+        answer = ask(held)
+        if answer is Unavailable.MISSING and held != transcript:
+            continue
+        if isinstance(answer, Unavailable):
+            return answer
+        found.append(answer)
+    return found
+
+
 def _subfolders(folder: str, files: ListedFiles) -> list[str]:
     return [path for path in (os.path.join(folder, name) for name in _listed(folder, files)) if files.is_dir(path)]
 
@@ -1050,6 +1076,8 @@ def judged_calls(
     *,
     transcripts: Adapters,
 ) -> dict[str, bool] | Unavailable:
+    if not commands:
+        return {}
     path = _path_of(transcript)
     stored = _asked(store.stored_verdicts(path, judge, commands.keys(), transcripts=transcripts))
     if isinstance(stored, Unavailable):
@@ -1775,6 +1803,11 @@ class MatrixRequest:
 
 
 def matrix_requests(transcript: handle.Session, *, transcripts: Adapters) -> list[MatrixRequest] | Unavailable:
+    found = _across(transcript, transcripts, lambda held: _matrix_requests_of(held, transcripts))
+    return found if isinstance(found, Unavailable) else [request for requests in found for request in requests]
+
+
+def _matrix_requests_of(transcript: handle.Session, transcripts: Adapters) -> list[MatrixRequest] | Unavailable:
     path = _path_of(transcript)
     placed = _asked(store.since_stored(path, None, _MATRIX_LINES, transcripts=transcripts))
     if isinstance(placed, Unavailable):
@@ -2590,15 +2623,6 @@ def _landed(call: ToolCall) -> bool:
     return call.result is None or call.result.landed
 
 
-def landed_calls(
-    transcript: handle.Session, names: Collection[str], window: CallWindow, *, transcripts: Adapters
-) -> list[ToolCall] | Unavailable:
-    calls = tool_calls(transcript, names, window, transcripts=transcripts)
-    if isinstance(calls, Unavailable):
-        return calls
-    return [call for call in calls if _landed(call)]
-
-
 @dataclasses.dataclass(frozen=True)
 class EditedFile:
     path: str
@@ -2666,13 +2690,36 @@ def _tool_edited(newest_by_ask: Iterable[dict[str, ToolCall] | Unavailable]) -> 
     return found
 
 
+def _edited_place(edited: tuple[str, EditedFile]) -> TranscriptOrder:
+    _, file = edited
+    return file.position
+
+
+def _edited_later(edited: EditedFile, kept: EditedFile) -> bool:
+    return edited.at is not None and (kept.at is None or edited.at > kept.at)
+
+
+def _newest_edited(found: list[dict[str, EditedFile]] | Unavailable) -> dict[str, EditedFile] | Unavailable:
+    if isinstance(found, Unavailable):
+        return found
+    newest: dict[str, EditedFile] = {}
+    for edits in found:
+        for target, edited in sorted(edits.items(), key=_edited_place):
+            if target not in newest or _edited_later(edited, newest[target]):
+                newest[target] = edited
+    return newest
+
+
 def edited_files(
     transcript: handle.Session, tools: Collection[str], *, transcripts: Adapters
 ) -> dict[str, EditedFile] | Unavailable:
-    path = _path_of(transcript)
-    return _tool_edited(
-        _newest_landed_targets(path, store.TOOL_TARGETS, (tool,), (tool,), transcripts) for tool in sorted(tools)
-    )
+    def ask(held: handle.Session) -> dict[str, EditedFile] | Unavailable:
+        path = _path_of(held)
+        return _tool_edited(
+            _newest_landed_targets(path, store.TOOL_TARGETS, (tool,), (tool,), transcripts) for tool in sorted(tools)
+        )
+
+    return _newest_edited(_across(transcript, transcripts, ask))
 
 
 def _file_names(files: Collection[str]) -> list[str]:
@@ -2682,35 +2729,44 @@ def _file_names(files: Collection[str]) -> list[str]:
 def edited_files_named(
     transcript: handle.Session, tools: Collection[str], files: Collection[str], *, transcripts: Adapters
 ) -> dict[str, EditedFile] | Unavailable:
-    path = _path_of(transcript)
-    return _tool_edited(
-        _newest_landed_targets(path, store.NAMED_TOOL_TARGETS, (tool, name), (tool,), transcripts)
-        for tool in sorted(tools)
-        for name in _file_names(files)
-    )
+    def ask(held: handle.Session) -> dict[str, EditedFile] | Unavailable:
+        path = _path_of(held)
+        return _tool_edited(
+            _newest_landed_targets(path, store.NAMED_TOOL_TARGETS, (tool, name), (tool,), transcripts)
+            for tool in sorted(tools)
+            for name in _file_names(files)
+        )
+
+    return _newest_edited(_across(transcript, transcripts, ask))
 
 
 def edited_paths(
     transcript: handle.Session, tools: Collection[str], *, transcripts: Adapters
 ) -> list[str] | Unavailable:
-    path = _path_of(transcript)
-    found: set[str] = set()
-    for tool in sorted(tools):
-        targets = _asked(store.edited_targets(path, store.TOOL_TARGETS, (tool,), transcripts=transcripts))
-        if isinstance(targets, Unavailable):
-            return targets
-        found.update(targets)
-    return sorted(found)
+    def ask(held: handle.Session) -> set[str] | Unavailable:
+        named: set[str] = set()
+        for tool in sorted(tools):
+            targets = _asked(store.edited_targets(_path_of(held), store.TOOL_TARGETS, (tool,), transcripts=transcripts))
+            if isinstance(targets, Unavailable):
+                return targets
+            named.update(targets)
+        return named
+
+    found = _across(transcript, transcripts, ask)
+    return found if isinstance(found, Unavailable) else sorted(set[str]().union(*found))
 
 
 def edited_files_at(
     transcript: handle.Session, tools: Collection[str], targets: Collection[str], *, transcripts: Adapters
 ) -> dict[str, EditedFile] | Unavailable:
-    path = _path_of(transcript)
-    return _tool_edited(
-        _newest_landed_of(path, store.TOOL_TARGETS, (tool,), (tool,), sorted(targets), transcripts)
-        for tool in sorted(tools)
-    )
+    def ask(held: handle.Session) -> dict[str, EditedFile] | Unavailable:
+        path = _path_of(held)
+        return _tool_edited(
+            _newest_landed_of(path, store.TOOL_TARGETS, (tool,), (tool,), sorted(targets), transcripts)
+            for tool in sorted(tools)
+        )
+
+    return _newest_edited(_across(transcript, transcripts, ask))
 
 
 def _keep_newest(found: dict[str, EditedFile], target: str, edited: EditedFile) -> None:
@@ -2719,8 +2775,54 @@ def _keep_newest(found: dict[str, EditedFile], target: str, edited: EditedFile) 
         found[target] = edited
 
 
+def _keep_judged(found: dict[str, EditedFile], edits: Iterable[_JudgedEdit]) -> None:
+    for judged in edits:
+        if judged.target is not None and _landed(judged.call):
+            _keep_newest(found, judged.target, EditedFile(judged.target, judged.call.at, judged.call.position))
+
+
+def judged_targets_since(
+    transcript: handle.Session, since: datetime, judging: EditJudging, *, transcripts: Adapters
+) -> dict[str, EditedFile] | Unavailable:
+    return _newest_edited(
+        _across(transcript, transcripts, lambda held: _judged_since(held, since, judging, transcripts))
+    )
+
+
+def _judged_since(
+    transcript: handle.Session, since: datetime, judging: EditJudging, transcripts: Adapters
+) -> dict[str, EditedFile] | Unavailable:
+    fresh = _judged_edits(transcript, judging, transcripts)
+    if isinstance(fresh, Unavailable):
+        return fresh
+    path = _path_of(transcript)
+    floor = _asked(store.floor_since(path, since, transcripts=transcripts))
+    if isinstance(floor, Unavailable):
+        return floor
+    rows = _asked(
+        store.edit_rows(path, [(store.SHELL_EDITS_FROM, (judging.judge_name, floor))], transcripts=transcripts)
+    )
+    if isinstance(rows, Unavailable):
+        return rows
+    calls = _calls_by_id(path, {used for _, _, used in rows}, judging.shell_tools, transcripts)
+    if isinstance(calls, Unavailable):
+        return calls
+    found: dict[str, EditedFile] = {}
+    _keep_judged(found, (_JudgedEdit(calls[used], target) for _, target, used in rows if used in calls))
+    _keep_judged(found, (judged for judged in fresh if judged.call.position >= floor))
+    return found
+
+
 def judged_targets(
-    transcript: handle.Session, judging: EditJudging, *, transcripts: Adapters
+    transcript: handle.Session, judging: EditJudging, *, transcripts: Adapters, alone: bool = False
+) -> dict[str, EditedFile] | Unavailable:
+    return _newest_edited(
+        _across(transcript, transcripts, lambda held: _judged_in(held, judging, transcripts), alone=alone)
+    )
+
+
+def _judged_in(
+    transcript: handle.Session, judging: EditJudging, transcripts: Adapters
 ) -> dict[str, EditedFile] | Unavailable:
     fresh = _judged_edits(transcript, judging, transcripts)
     if isinstance(fresh, Unavailable):
@@ -2731,9 +2833,7 @@ def judged_targets(
     if isinstance(newest, Unavailable):
         return newest
     found = {target: EditedFile(target, call.at, call.position) for target, call in newest.items()}
-    for judged in fresh:
-        if judged.target is not None and _landed(judged.call):
-            _keep_newest(found, judged.target, EditedFile(judged.target, judged.call.at, judged.call.position))
+    _keep_judged(found, fresh)
     return found
 
 
@@ -3325,10 +3425,12 @@ def _store_group(name: str) -> str | None:
     return key + claude_temp.STORE_SUFFIX
 
 
-class SweptStores(Protocol):
+class SweptStores(ports.StoreReads, Protocol):
     def try_locked(self, store: str) -> contextlib.AbstractContextManager[bool]: ...
 
     def newest_change(self, store: str) -> float | None: ...
+
+    def refresh(self, store: str) -> None: ...
 
     def remove(self, store: str) -> None: ...
 
@@ -3339,6 +3441,7 @@ class SweptStores(Protocol):
 class StoreSweep:
     root: str
     _stores: SweptStores
+    _files: ports.FileChecks
 
     def group(self, root: str, name: str) -> str | None:
         member = _store_group(name)
@@ -3353,6 +3456,10 @@ class StoreSweep:
                 newest = self._stores.newest_change(group)
                 if not held or (newest is not None and moment - newest <= stale_after):
                     return False
+                path = store.named_transcript(group, self._stores)
+                if path is not None and self._files.is_file(path):
+                    self._stores.refresh(group)
+                    return False
                 self._stores.remove(group)
         except OSError:
             return False
@@ -3361,8 +3468,12 @@ class StoreSweep:
         return True
 
 
+def changed_tables(path: str, landed: str) -> list[str]:
+    return store.changed_tables(path, landed)
+
+
 def store_sweep(*, transcripts: Adapters) -> StoreSweep:
-    return StoreSweep(claude_temp.index_stores_root_of(transcripts), transcripts.stores)
+    return StoreSweep(claude_temp.index_stores_root_of(transcripts), transcripts.stores, transcripts.files)
 
 
 class WindowWalk:
@@ -3660,6 +3771,8 @@ def _open_task_rows(
     ended: dict[handle.Session, set[str]] = {}
     for transcript in held:
         elsewhere = {row.task for owner, row in found if owner != transcript}
+        if not elsewhere:
+            continue
         among = _asked(store.ended_among(_path_of(transcript), elsewhere, transcripts=transcripts))
         if isinstance(among, Unavailable):
             return among
@@ -3671,8 +3784,8 @@ def _open_task_rows(
     ]
 
 
-def running_tasks(held: Sequence[handle.Session], *, transcripts: Adapters) -> dict[str, str | None] | Unavailable:
-    rows = _open_task_rows(held, transcripts)
+def running_tasks(transcript: handle.Session, *, transcripts: Adapters) -> dict[str, str | None] | Unavailable:
+    rows = _open_task_rows(_covered(transcript, transcripts), transcripts)
     return rows if isinstance(rows, Unavailable) else {row.task: row.output_file for _, row in rows}
 
 
@@ -3724,31 +3837,32 @@ def _pending_calls(
 
 
 def open_launches(
-    held: Sequence[handle.Session], names: Collection[str], *, transcripts: Adapters
+    transcript: handle.Session, names: Collection[str], *, transcripts: Adapters, alone: bool = False
 ) -> dict[handle.Session, OpenLaunches] | Unavailable:
-    rows = _open_task_rows(held, transcripts)
+    covered = _covered(transcript, transcripts, alone=alone)
+    rows = _open_task_rows(covered, transcripts)
     if isinstance(rows, Unavailable):
         return rows
     found: dict[handle.Session, OpenLaunches] = {}
-    for transcript in held:
-        pending = _pending_calls(transcript, names, transcripts)
+    for held in covered:
+        pending = _pending_calls(held, names, transcripts)
         if isinstance(pending, Unavailable):
             return pending
-        owned = [row for owner, row in rows if owner == transcript]
-        launches = _calls_by_id(_path_of(transcript), [row.tool_use_id for row in owned], names, transcripts)
+        owned = [row for owner, row in rows if owner == held]
+        launches = _calls_by_id(_path_of(held), [row.tool_use_id for row in owned], names, transcripts)
         if isinstance(launches, Unavailable):
             return launches
-        found[transcript] = OpenLaunches(pending, [_open_task(row, launches) for row in owned])
+        found[held] = OpenLaunches(pending, [_open_task(row, launches) for row in owned])
     return found
 
 
 def task_launch(
-    held: Sequence[handle.Session], task: str, names: Collection[str], *, transcripts: Adapters
+    transcript: handle.Session, task: str, names: Collection[str], *, transcripts: Adapters
 ) -> OpenTask | Unavailable | None:
     launched: OpenTask | None = None
     ended_elsewhere = False
-    for transcript in held:
-        path = _path_of(transcript)
+    for held in _covered(transcript, transcripts):
+        path = _path_of(held)
         rows = _asked(store.named_task(path, task, transcripts=transcripts))
         if isinstance(rows, Unavailable):
             return rows
@@ -3768,7 +3882,10 @@ def task_launch(
 
 
 def known_uses(transcript: handle.Session, ids: Collection[str], *, transcripts: Adapters) -> set[str] | Unavailable:
-    return _asked(store.known_uses(_path_of(transcript), ids, transcripts=transcripts))
+    found = _across(
+        transcript, transcripts, lambda held: _asked(store.known_uses(_path_of(held), ids, transcripts=transcripts))
+    )
+    return found if isinstance(found, Unavailable) else set[str]().union(*found)
 
 
 type LaunchOf = Callable[[ToolCall], str | None]
@@ -3923,6 +4040,13 @@ def _newest_settling(
 def newest_history_gates(
     transcript: handle.Session, judging: HistoryJudging, ask: HistoryAsk, *, transcripts: Adapters
 ) -> list[HistoryGate] | Unavailable:
+    found = _across(transcript, transcripts, lambda held: _history_gates_in(held, judging, ask, transcripts))
+    return found if isinstance(found, Unavailable) else [gate for gates in found for gate in gates]
+
+
+def _history_gates_in(
+    transcript: handle.Session, judging: HistoryJudging, ask: HistoryAsk, transcripts: Adapters
+) -> list[HistoryGate] | Unavailable:
     fresh = _judged_history(transcript, judging, transcripts)
     if isinstance(fresh, Unavailable):
         return fresh
@@ -4038,12 +4162,12 @@ def _placed_edits(
 
 
 def edits_named(
-    held: Sequence[handle.Session], path: str, judging: EditJudging, *, transcripts: Adapters
+    transcript: handle.Session, path: str, judging: EditJudging, *, transcripts: Adapters
 ) -> list[FileEdit] | Unavailable:
     name = columns.spelled_name(path)
     found: list[FileEdit] = []
-    for transcript in held:
-        fresh = _judged_edits(transcript, judging, transcripts)
+    for held in _covered(transcript, transcripts):
+        fresh = _judged_edits(held, judging, transcripts)
         if isinstance(fresh, Unavailable):
             return fresh
         tools = [(store.TOOL_EDITS_NAMED, (tool, name)) for tool in judging.edit_tools]
@@ -4051,7 +4175,7 @@ def edits_named(
         named = [
             judged for judged in fresh if judged.target is not None and columns.spelled_name(judged.target) == name
         ]
-        placed = _placed_edits(transcript, judging, tools, shell, named, transcripts)
+        placed = _placed_edits(held, judging, tools, shell, named, transcripts)
         if isinstance(placed, Unavailable):
             return placed
         found.extend(placed)
@@ -4082,20 +4206,20 @@ def file_edit_calls(
 
 
 def edits_since(
-    held: Sequence[handle.Session], since: datetime, judging: EditJudging, *, transcripts: Adapters
+    transcript: handle.Session, since: datetime, judging: EditJudging, *, transcripts: Adapters
 ) -> list[FileEdit] | Unavailable:
     found: list[FileEdit] = []
-    for transcript in held:
-        fresh = _judged_edits(transcript, judging, transcripts)
+    for held in _covered(transcript, transcripts):
+        fresh = _judged_edits(held, judging, transcripts)
         if isinstance(fresh, Unavailable):
             return fresh
-        floor = _asked(store.floor_since(_path_of(transcript), since, transcripts=transcripts))
+        floor = _asked(store.floor_since(_path_of(held), since, transcripts=transcripts))
         if isinstance(floor, Unavailable):
             return floor
         tools = [(store.TOOL_EDITS_FROM, (tool, floor)) for tool in judging.edit_tools]
         shell = (store.SHELL_EDITS_FROM, (judging.judge_name, floor))
         since_floor = [judged for judged in fresh if judged.call.position >= floor]
-        placed = _placed_edits(transcript, judging, tools, shell, since_floor, transcripts)
+        placed = _placed_edits(held, judging, tools, shell, since_floor, transcripts)
         if isinstance(placed, Unavailable):
             return placed
         found.extend(placed)
