@@ -3,9 +3,10 @@ import hashlib
 from datetime import UTC, datetime
 from typing import Any
 
-from harness.hooks import declaration_fields, stop_bugged, stop_tokens, work_product_closure
+from harness.hooks import declaration_fields, stop_bugged, work_product_closure
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol as protocol
+from harness.shared import stop_tokens
 from harness.testing import generated
 from harness.transcripts import handle, session
 from tests import picks

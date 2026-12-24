@@ -8,8 +8,7 @@ from typing import Any
 import pytest
 
 from harness.hooks import find_stop_hook_misfires as finder
-from harness.hooks import stop_tokens
-from harness.shared import claude_code_protocol, plain_words, text_lines
+from harness.shared import claude_code_protocol, plain_words, stop_tokens, text_lines
 from harness.testing import generated
 from harness.transcripts import handle, session
 from tests import picks

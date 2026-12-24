@@ -1,4 +1,5 @@
 import dataclasses
+from collections.abc import Mapping
 from datetime import timedelta
 from typing import Any
 
@@ -11,6 +12,7 @@ from harness.hooks import (
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import plain_words, text_lines
 from harness.testing import generated
+from harness.transcripts import session
 from tests.artifact_results import as_text, fetched
 from tests.hooks.parked_bench import (
     NEEDED,
@@ -36,6 +38,7 @@ from tests.hooks.parked_bench import (
     use_id,
     words,
 )
+from tests.transcripts.growth_traffic import main_request
 
 
 def test_must_read_a_needed_line_as_an_ask_the_stop_makes() -> None:
@@ -87,12 +90,48 @@ def test_control_a_different_question_is_not_asked_again() -> None:
 
 
 def test_control_a_question_write_naming_no_document_parks_nothing() -> None:
-    call = {
-        protocol.ACTION: protocol.ARTIFACT_SET,
+    bench, identifier = Bench(), use_id()
+    nameless = park_input(bench.page, doc_id(), generated.text())
+    del nameless[protocol.DOC_ID]
+    bench.write([typed(), call(identifier, nameless), result(identifier, generated.text())])
+    assert bench.writes() == []
+
+
+def test_must_keep_only_the_newest_wording_of_a_reworded_question() -> None:
+    bench, document, newest = Bench(), doc_id(), generated.text()
+    parks = [*landed_park(bench.page, document, generated.text()), *landed_park(bench.page, document, newest)]
+    bench.write([typed(), *parks])
+    assert bench.questions() == [(newest, document)]
+
+
+def test_must_keep_the_newest_landed_wording_when_a_later_rewording_failed() -> None:
+    bench, document, landed, identifier = Bench(), doc_id(), generated.text(), use_id()
+    refused = [
+        call(identifier, park_input(bench.page, document, generated.text())),
+        result(identifier, generated.text(), is_error=True),
+    ]
+    bench.write([typed(), *landed_park(bench.page, document, landed), *refused])
+    assert bench.questions() == [(landed, document)]
+
+
+def test_control_a_question_parked_on_another_page_is_not_on_this_one() -> None:
+    bench = Bench()
+    bench.write([typed(), *landed_park(generated.host(), doc_id(), generated.text())])
+    assert bench.questions() == []
+
+
+def test_must_keep_a_question_whose_status_was_updated_later() -> None:
+    bench, document, question, identifier = Bench(), doc_id(), generated.text(), use_id()
+    withdrawal = {
+        protocol.ACTION: protocol.ARTIFACT_UPDATE,
+        protocol.ARTIFACT_URL: bench.page,
         protocol.COLLECTION: parking_lot_fields.QUESTIONS,
-        protocol.DOCUMENT_DATA: {parking_lot_fields.QUESTION: generated.text()},
+        protocol.DOC_ID: document,
+        protocol.DOCUMENT_DATA: {parking_lot_fields.STATUS: parking_lot_fields.WITHDRAWN},
     }
-    assert parked_questions.question_writes(call) == []
+    later_write = [call(identifier, withdrawal), result(identifier, generated.text())]
+    bench.write([typed(), *landed_park(bench.page, document, question), *later_write])
+    assert bench.questions() == [(question, document)]
 
 
 def test_control_a_missing_question_is_never_asked_again() -> None:
@@ -251,6 +290,66 @@ def test_control_a_park_with_no_landed_result_parks_nothing() -> None:
     bench = Bench()
     bench.write([call(use_id(), park_input(bench.page, doc_id(), generated.text()))])
     assert bench.questions() == []
+
+
+def test_must_read_a_park_whose_result_landed_after_an_earlier_ask() -> None:
+    bench = Bench()
+    identifier, question, document = use_id(), generated.text(), doc_id()
+    parking = call(identifier, park_input(bench.page, document, question))
+    bench.write([parking])
+    bench.questions()
+    bench.write([parking, result(identifier, generated.text())])
+    assert bench.questions() == [(question, document)]
+
+
+def test_must_read_a_later_park_past_a_call_a_later_request_left_without_a_result() -> None:
+    bench = Bench()
+    question, document = generated.text(), doc_id()
+    lost = call(use_id(), park_input(bench.page, doc_id(), generated.text()))
+    bench.write([lost, main_request(), *landed_park(bench.page, document, question)])
+    assert bench.questions() == [(question, document)]
+
+
+def test_must_read_a_landed_park_beside_an_earlier_call_still_waiting() -> None:
+    bench = Bench()
+    question, document = generated.text(), doc_id()
+    waiting = call(use_id(), park_input(bench.page, doc_id(), generated.text()))
+    bench.write([main_request(), waiting, *landed_park(bench.page, document, question)])
+    assert bench.questions() == [(question, document)]
+
+
+def test_must_read_a_park_whose_result_landed_after_a_later_request_and_an_ask() -> None:
+    bench = Bench()
+    identifier, question, document = use_id(), generated.text(), doc_id()
+    opened = [call(identifier, park_input(bench.page, document, question)), main_request()]
+    bench.write(opened)
+    bench.questions()
+    bench.write([*opened, result(identifier, generated.text())])
+    assert bench.questions() == [(question, document)]
+
+
+def test_must_keep_the_newest_wording_when_an_earlier_park_is_written_again_as_a_copy() -> None:
+    bench, document, newest = Bench(), doc_id(), generated.text()
+    earlier = landed_park(bench.page, document, generated.text())
+    records = [*earlier, *landed_park(bench.page, document, newest)]
+    bench.write(records)
+    bench.questions()
+    bench.write([*records, *earlier])
+    assert bench.questions() == [(newest, document)]
+
+
+def any_read(_call: Mapping[str, Any], _content: str | None) -> bool:
+    return True
+
+
+def test_must_read_a_page_read_made_through_a_store_tool() -> None:
+    bench, identifier, document = Bench(), use_id(), doc_id()
+    asked = call(identifier, {**full_read(bench.page), protocol.DB_SLUG: bench.page})
+    asked[protocol.MESSAGE][protocol.CONTENT][0][protocol.TOOL_NAME_FIELD] = protocol.DB_QUERY
+    bench.write([typed(), asked, result(identifier, documents(document, parking_lot_fields.ANSWERED))])
+    adapters = bench.adapters
+    found = session.page_calls(bench.transcript, None, parking_lot_fields.QUESTIONS, any_read, transcripts=adapters)
+    assert [read.id for read in session.known(found)] == [identifier]
 
 
 def test_must_read_every_question_a_landed_batch_writes() -> None:
@@ -733,6 +832,29 @@ def test_must_cover_an_incremental_read_from_before_the_newest_full_read() -> No
     assert bench.reads() == (True, {document.lower(): parking_lot_fields.ANSWERED})
 
 
+def test_must_cover_an_incremental_read_from_a_full_read_whose_result_landed_after_an_earlier_ask() -> None:
+    bench = Bench()
+    skew = timedelta(seconds=question_mentions.INCREMENTAL_SKEW_SECONDS)
+    since = moment()
+    full_landed = later(since + skew)
+    next_turn = later(full_landed)
+    later_landed = later(next_turn)
+    document, full = doc_id(), use_id()
+    answered = documents(document, parking_lot_fields.ANSWERED)
+    opened = [typed(since), call(full, full_read(bench.page), full_landed)]
+    bench.write(opened)
+    bench.reads()
+    bench.write(
+        [
+            *opened,
+            result(full, answered, full_landed),
+            typed(next_turn),
+            *read_records(use_id(), incremental_read(bench.page, since), generated.text(), later_landed, later_landed),
+        ]
+    )
+    assert bench.reads() == (True, {document.lower(): parking_lot_fields.ANSWERED})
+
+
 def test_must_read_a_transcript_with_no_typed_turn_as_one_turn() -> None:
     bench = Bench()
     document, called = doc_id(), moment()
@@ -778,6 +900,27 @@ def test_control_no_asks_read_nothing() -> None:
         asked.append(given)
         return []
 
-    parked = dataclasses.replace(bench.parked(), question_calls=reading, page_calls=reading, pushes=reading)
+    parked = dataclasses.replace(bench.parked(), question_docs=reading, page_calls=reading, pushed=reading)
     found = parked_questions.parked_ask_states([], bench.transcript, bench.page, parked=parked)
     assert (found, asked) == (([], []), [])
+
+
+def numbered() -> str:
+    return parking_lot_fields.QUESTION_LETTER + str(generated.number())
+
+
+def test_must_name_every_question_id_a_text_holds_in_either_case() -> None:
+    first, second = numbered(), numbered()
+    text = plain_words.SPACE.join((generated.text(), first.upper(), generated.text(), second))
+    assert parked_questions.named_questions(text) == sorted({first, second})
+
+
+def test_must_take_every_digit_of_an_id_up_to_the_letter_after_it() -> None:
+    named = numbered()
+    assert parked_questions.named_questions(named + generated.lowercase_token()) == [named]
+
+
+def test_control_an_id_inside_a_word_or_without_digits_names_nothing() -> None:
+    inside = generated.lowercase_token() + numbered()
+    bare = parking_lot_fields.QUESTION_LETTER + generated.lowercase_token()
+    assert parked_questions.named_questions(plain_words.SPACE.join((inside, bare))) == []

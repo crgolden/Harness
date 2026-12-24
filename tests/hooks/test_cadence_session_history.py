@@ -92,7 +92,7 @@ def test_control_an_operator_message_since_the_last_gate_lets_it_run() -> None:
     bench = Bench()
     history = History(bench)
     history.ran(history.command, history.earlier)
-    bench.timed_said.append((history.earlier + generated.number(), word()))
+    bench.written.append(history.earlier + generated.number())
     assert history.decision() == (gate.DEFER, None)
 
 
@@ -106,19 +106,9 @@ def test_must_refuse_a_gate_beside_this_session_s_own_live_gate() -> None:
     assert history.decision(current) == (gate.DENY, reason)
 
 
-def test_must_read_every_operator_turn_and_page_answer_in_order() -> None:
+def test_must_ask_whether_the_operator_wrote_after_the_last_gate_launch() -> None:
     bench = Bench()
-    first = float(generated.number())
-    second = first + generated.number()
-    third = second + generated.number()
-    bench.timed_said.extend([(third, word()), (first, word())])
-    bench.timed_answered.append((second, word()))
-    assert gate.operator_message_times(bench.transcript(), cadence=bench.cadence) == [first, second, third]
-
-
-def test_control_a_pinned_goal_and_an_untimed_message_are_no_operator_moment() -> None:
-    bench = Bench()
-    at = float(generated.number())
-    bench.timed_said.extend([(None, word()), (at, word())])
-    bench.timed_pinned.append((float(generated.number()), word()))
-    assert gate.operator_message_times(bench.transcript(), cadence=bench.cadence) == [at]
+    history = History(bench)
+    history.ran(history.command, history.earlier)
+    history.decision()
+    assert bench.wrote_asks == [(history.transcript, history.earlier)]

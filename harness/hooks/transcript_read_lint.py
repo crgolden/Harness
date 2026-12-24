@@ -58,8 +58,8 @@ ESCAPED = (
     "ask its public questions by name"
 )
 BOOKKEEPING_QUERY = (
-    "{at} asks the store for a bookkeeping type ({names}), whose lines the store never indexes, so the query "
-    "matches nothing: ask for the rows it does keep"
+    "{at} asks the store for a bookkeeping type ({names}), whose lines are Claude Code's own file bookkeeping and "
+    "never part of the session's conversation: ask for the conversation's rows"
 )
 PART_IMPORT = (
     "{at} imports "
@@ -222,7 +222,9 @@ PLANTED_TWO_ROOTS = ((PLANTED_ASKED, PLANTED_QUESTIONS), (PLANTED_SERVED, PLANTE
 PLANTED_ASKED_MODULE = HANDLER_PACKAGE_IMPORT + "." + PLANTED_ASKED
 PLANTED_BOOKKEEPING = "WANTED = store.Query(types=frozenset({protocol.FILE_HISTORY_SNAPSHOT}))\n"
 PLANTED_KEPT = "WANTED = store.Query(types=frozenset({protocol.USER}))\n"
-PLANTED_REACH = f"def reach(path):\n    return {PLANTED_ASKED}.store.since(path, None, {PLANTED_ASKED}.store.Query())\n"
+PLANTED_REACH = (
+    f"def reach(path):\n    return {PLANTED_ASKED}.store.since_stored(path, None,{PLANTED_ASKED}.store.Query())\n"
+)
 PLANTED_QUESTION = (
     f"def ask(path, adapters):\n    return {PLANTED_ASKED}.{PLANTED_QUESTION_NAME}(path, transcripts=adapters)\n"
 )

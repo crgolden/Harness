@@ -1,8 +1,8 @@
 import pytest
 
-from harness.hooks import count_answers, stop_tokens
+from harness.hooks import count_answers
 from harness.hooks import stop_check as gate
-from harness.shared import plain_words, text_lines
+from harness.shared import plain_words, stop_tokens, text_lines
 from harness.testing import generated
 from tests import picks
 from tests.words import line, phrase, word

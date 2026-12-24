@@ -2,9 +2,9 @@ import json
 
 import pytest
 
-from harness.hooks import parking_lot_fields, question_mentions, stop_tokens
+from harness.hooks import parking_lot_fields, question_mentions
 from harness.hooks import stop_check as gate
-from harness.shared import artifact_db_calls, plain_words, text_lines
+from harness.shared import artifact_db_calls, plain_words, stop_tokens, text_lines
 from harness.shared import claude_code_protocol as protocol
 from harness.testing import generated
 from harness.transcripts import handle
@@ -239,6 +239,22 @@ def test_control_with_no_page_recorded_nothing_is_relayed() -> None:
 def test_control_an_id_run_into_a_word_relays_nothing() -> None:
     short, doc_id = question()
     assert relayed(needed(word() + short), doc_id) == []
+
+
+def test_must_seek_the_short_ids_the_asking_lines_name() -> None:
+    (first, _), (second, _) = two_questions()
+    text = text_lines.LINE_END.join((needed(word(), first), line(word(), second, word())))
+    assert gate.asked_shorts(text) == {first}
+
+
+def test_must_seek_a_short_id_a_whole_doc_id_names() -> None:
+    short, doc_id = question()
+    assert gate.asked_shorts(needed(word(), doc_id)) == {short}
+
+
+def test_control_a_fenced_ask_seeks_no_short_id() -> None:
+    short, _ = question()
+    assert gate.asked_shorts(fenced(needed(word(), short))) == set()
 
 
 def test_must_relay_each_peer_question_named_once_in_order() -> None:

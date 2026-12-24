@@ -35,6 +35,7 @@ class Stops:
 
 
 OUTPUT_TOOLS = (claude_code_protocol.STRUCTURED_OUTPUT,)
+NEWEST_OUTPUT = session.NewestCalls(1)
 NO_BLOCKS = 0
 NO_OUTPUTS: list[session.ToolCall] = []
 
@@ -43,8 +44,8 @@ def process_stops(adapters: Adapters) -> Stops:
     return Stops(
         files=adapters.files,
         environ=adapters.environ,
-        outputs=lambda transcript: session.tool_calls(transcript, OUTPUT_TOOLS, transcripts=adapters),
-        blocks=lambda transcript: session.marked_feedback_count(transcript, MARKER, transcripts=adapters),
+        outputs=lambda transcript: session.tool_calls(transcript, OUTPUT_TOOLS, NEWEST_OUTPUT, transcripts=adapters),
+        blocks=lambda transcript: session.marked_feedback_count(transcript, MARKER, MAX_BLOCKS, transcripts=adapters),
         catalog=functools.partial(messages.process_catalog, adapters),
     )
 
@@ -58,10 +59,11 @@ def decide(payload: dict[str, Any], *, stops: Stops | Adapters) -> messages.Text
     transcript = session.confined(handle.of(payload), triage_root.roots_in(place.environ), files=place.files)
     if not transcript:
         return None
-    blocks = place.blocks(transcript)
-    if blocks is session.Unavailable.MISSING or session.otherwise(blocks, NO_BLOCKS) >= MAX_BLOCKS:
-        return None
-    reason = problem(bool(session.otherwise(place.outputs(transcript), NO_OUTPUTS)))
+    with session.one_read():
+        blocks = place.blocks(transcript)
+        if blocks is session.Unavailable.MISSING or session.otherwise(blocks, NO_BLOCKS) >= MAX_BLOCKS:
+            return None
+        reason = problem(bool(session.otherwise(place.outputs(transcript), NO_OUTPUTS)))
     return messages.concatenated(messages.Text(MARKER + plain_words.SPACE), reason) if reason else None
 
 

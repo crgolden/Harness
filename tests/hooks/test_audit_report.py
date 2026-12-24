@@ -4,6 +4,7 @@ import pytest
 
 from harness.hooks import audit_report, parking_lot_fields
 from harness.shared import claude_code_protocol as protocol
+from harness.shared import plain_words
 from harness.transcripts import handle
 from tests.fakes import FakeFiles, fake_adapters
 from tests.transcript_records import compact_lines
@@ -74,6 +75,17 @@ def test_must_judge_each_goal_from_one_folded_transcript() -> None:
     goal, later_goal, call = phrase(), phrase(), word()
     transcript = Transcript([pin(goal), publish(call), pin(later_goal)], [result(call)])
     assert (transcript.published(goal), transcript.published(later_goal)) == (True, False)
+
+
+def test_must_count_a_report_published_before_the_same_goal_was_pinned_again() -> None:
+    goal, call = phrase(), word()
+    assert Transcript([pin(goal), publish(call), pin(goal)], [result(call)]).published(goal) is True
+
+
+def test_must_find_the_pin_of_a_goal_spelled_with_padding() -> None:
+    goal, call = phrase(), word()
+    padded = pin(goal + plain_words.SPACE)
+    assert Transcript([padded, publish(call)], [result(call)]).published(plain_words.SPACE + goal) is True
 
 
 def test_control_a_pin_of_another_goal_counts_nothing() -> None:

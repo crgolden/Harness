@@ -1,7 +1,7 @@
 import functools
 import os
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol
@@ -60,8 +60,6 @@ UNREADABLE_REASON = messages.Message(
     "and none is latched from an earlier read. This is a defect in the hooks, not a missing goal: the hook error log "
     "names the store error. Report it to the operator in plain words; never ask them to set a goal again for it.",
 )
-
-OPENING_MESSAGES = 2
 
 PAGE_SETUP_TOOLS = (
     protocol.READ,
@@ -144,8 +142,9 @@ class Goals:
     account_root: str
     registration: Registration
     rule_in_force: bool
-    goal_in_force: Callable[[handle.Session, str, str, Sequence[session.GoalEvent] | None], str | None]
-    goal_events: Callable[[handle.Session], list[session.GoalEvent] | session.Unavailable]
+    goal_in_force: Callable[[handle.Session, str, str, session.PinnedGoal | None], str | None]
+    opening: Callable[[handle.Session], session.OpeningGoal | session.Unavailable]
+    pinned: Callable[[handle.Session], session.PinnedGoal | session.Unavailable]
     start: Callable[[handle.Session], session.SessionStart | None]
     first_stamped: Callable[[handle.Session], datetime | None]
     recorded_page: Callable[[str | None], str | None]
@@ -163,9 +162,9 @@ def process_goals(adapters: Adapters) -> Goals:
     pins = goal_pin.process_pins(adapters)
 
     def in_force(
-        transcript: handle.Session, state_root: str, session_id: str, events: Sequence[session.GoalEvent] | None
+        transcript: handle.Session, state_root: str, session_id: str, pinned: session.PinnedGoal | None
     ) -> str | None:
-        return goal_pin.in_force_of(events, goal_pin.latch_path(state_root, session_id, transcript), pins.files)
+        return goal_pin.in_force_of(pinned, goal_pin.latch_path(state_root, session_id, transcript), pins.files)
 
     return Goals(
         files=adapters.files,
@@ -187,7 +186,8 @@ def process_goals(adapters: Adapters) -> Goals:
         ),
         rule_in_force=coordination.in_force(board),
         goal_in_force=in_force,
-        goal_events=lambda transcript: session.goal_events(transcript, transcripts=adapters),
+        opening=lambda transcript: session.opening_goal(transcript, transcripts=adapters),
+        pinned=lambda transcript: session.pinned_goal(transcript, transcripts=adapters),
         start=functools.partial(available, session.session_start, adapters),
         first_stamped=functools.partial(available, session.first_stamp, adapters),
         recorded_page=functools.partial(session_obligations.recorded_parking_url, obligations=adapters),
@@ -259,35 +259,24 @@ def cleared_state_read(tool_name: object, tool_input: object, session_id: str | 
     return goals.files.is_file(latch) and under_claude_state(target, goals)
 
 
-def opening_goal_of(events: Sequence[session.GoalEvent]) -> str | None:
-    seen = 0
-    for event in events:
-        if isinstance(event, session.GoalStatus):
-            if event.met is False and event.condition is not None:
-                return event.condition
-            continue
-        pinned = goal_pin.goal_pin(event.text)
-        if pinned:
-            return pinned
-        seen += 1
-        if seen >= OPENING_MESSAGES:
-            return None
-    return None
-
-
-def transcript_goal_events(
-    transcript: handle.Session, goals: Goals
-) -> list[session.GoalEvent] | session.Unavailable | None:
+def transcript_opening(transcript: handle.Session, goals: Goals) -> session.OpeningGoal | session.Unavailable | None:
     if not transcript:
         return None
-    events = goals.goal_events(transcript)
-    return None if events is session.Unavailable.MISSING else events
+    opening = goals.opening(transcript)
+    return None if opening is session.Unavailable.MISSING else opening
 
 
-def opening_goal(events: list[session.GoalEvent] | session.Unavailable | None) -> str | session.Unavailable | None:
-    if events is None or isinstance(events, session.Unavailable):
-        return events
-    return opening_goal_of(events)
+def transcript_pinned(transcript: handle.Session, goals: Goals) -> session.PinnedGoal | session.Unavailable | None:
+    if not transcript:
+        return None
+    pinned = goals.pinned(transcript)
+    return None if pinned is session.Unavailable.MISSING else pinned
+
+
+def opening_goal(opening: session.OpeningGoal | session.Unavailable | None) -> str | session.Unavailable | None:
+    if opening is None or isinstance(opening, session.Unavailable):
+        return opening
+    return opening.goal
 
 
 def rule_effective_at(goals: Goals) -> datetime | None:
@@ -370,16 +359,16 @@ def evaluate(
     goals = built(goals, process_goals)
     if is_registration_call(tool_name, tool_input, session_id, goals):
         return DEFER, None
-    events = transcript_goal_events(transcript, goals)
     under_rule = opened_under_the_rule(transcript, goals)
-    opening = opening_goal(events) if under_rule else None
+    opening = opening_goal(transcript_opening(transcript, goals)) if under_rule else None
     if under_rule and opening is None:
         return DENY, messages.text(OPENING_REASON)
-    read = None if isinstance(events, session.Unavailable) else events
+    pinned = transcript_pinned(transcript, goals)
+    read = None if isinstance(pinned, session.Unavailable) else pinned
     if not goals.goal_in_force(transcript, goals.state_root, session_id or safe_names.UNKNOWN, read):
         if cleared_state_read(tool_name, tool_input, session_id, goals):
             return DEFER, None
-        return DENY, messages.text(UNREADABLE_REASON if isinstance(opening, session.Unavailable) else REASON)
+        return DENY, messages.text(UNREADABLE_REASON if isinstance(pinned, session.Unavailable) else REASON)
     problem = unregistered_problem(transcript, session_id, tool_name, goals)
     if problem:
         return DENY, problem

@@ -1,4 +1,5 @@
 import re
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -19,16 +20,16 @@ class Cadence(FakeCadence):
     def __init__(self) -> None:
         super().__init__()
         self.said = [phrase(declaration_fields.ACCEPTANCE_APPROVAL_MIN_WORDS)]
-        self.texts_read: list[handle.Session] = []
+        self.texts_read: list[tuple[handle.Session, float | None, str]] = []
         self.approves = True
         self.judged: list[tuple[str, list[str]]] = []
 
-    def said_since(self, transcript: handle.Session) -> list[str]:
-        self.texts_read.append(transcript)
+    def said_since(self, transcript: handle.Session, since: float | None, key: str) -> list[str]:
+        self.texts_read.append((transcript, since, key))
         return self.said
 
-    def operator_approved(self, approval: str, said: list[str]) -> bool:
-        self.judged.append((approval, said))
+    def operator_approved(self, approval: str, said: Callable[[str], list[str]]) -> bool:
+        self.judged.append((approval, said(approval)))
         return self.approves
 
 
@@ -236,11 +237,12 @@ def test_must_hand_the_operator_judge_the_approval_and_the_operator_texts() -> N
     assert bench.cadence.judged == [(entry[declaration_fields.APPROVAL], bench.cadence.said)]
 
 
-def test_must_read_the_operator_texts_once_for_every_check() -> None:
+def test_must_read_the_operator_texts_once_for_every_approval() -> None:
     bench = Bench()
-    bench.declare(bench.check(), bench.check())
+    entry = bench.check()
+    bench.declare(entry, bench.check())
     bench.judge()
-    assert bench.cadence.texts_read == [bench.transcript]
+    assert bench.cadence.texts_read == [(bench.transcript, None, entry[declaration_fields.APPROVAL])]
 
 
 @pytest.mark.parametrize("member", ["(", "[", "*"])

@@ -16,6 +16,13 @@ NUL_BYTE = b"\0"
 BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 URL_SLASH = "/"
 URL_SCHEME = "://"
+ARTIFACT_ID_GROUP = 1
+CODE_SEGMENT = "code/"
+ARTIFACT_PREFIX = (
+    re.escape(protocol.ARTIFACT_HOST) + "(?:" + re.escape(CODE_SEGMENT) + ")?" + re.escape(protocol.ARTIFACT_SEGMENT)
+)
+RE_ARTIFACT_URL = re.compile(ARTIFACT_PREFIX + "[A-Za-z0-9-]+")
+RE_ARTIFACT_ID = re.compile(ARTIFACT_PREFIX + "([A-Z0-9-]+)", re.IGNORECASE)
 EQUALS = "=="
 NOT_EQUALS = "!="
 BEFORE = "<"
@@ -70,6 +77,14 @@ def short_id(segment: str) -> str:
     return next(iter(BASE58_ALPHABET)) * leading + "".join(reversed(digits))
 
 
+def page_key(url: object) -> str | None:
+    if not isinstance(url, str) or not url.strip():
+        return None
+    stripped = url.strip().rstrip(URL_SLASH)
+    match = RE_ARTIFACT_ID.match(stripped)
+    return short_id(match.group(ARTIFACT_ID_GROUP)) if match else stripped
+
+
 def page_url(slug: object) -> str | None:
     if not isinstance(slug, str) or not slug.strip():
         return None
@@ -103,6 +118,22 @@ def write_entry(op: dict[str, Any]) -> dict[str, Any]:
             protocol.DOCUMENT_DATA: op.get(protocol.DOCUMENT_DATA),
         }
     )
+
+
+def write_entries(tool_input: dict[str, Any]) -> list[dict[str, Any]]:
+    action = tool_input.get(protocol.ACTION)
+    if action == protocol.ARTIFACT_BATCH:
+        writes = tool_input.get(protocol.WRITES)
+        return [write for write in writes if isinstance(write, dict)] if isinstance(writes, list) else []
+    kept = (
+        protocol.COLLECTION,
+        protocol.DOC_ID,
+        protocol.DOCUMENT_DATA,
+        protocol.FILE_PATH,
+        protocol.ARTIFACT_FIELD,
+        protocol.NEW_STR,
+    )
+    return [{protocol.WRITE_OP: action, **{name: tool_input.get(name) for name in kept}}]
 
 
 def write_input(url: str | None, tool_input: dict[str, Any]) -> dict[str, Any]:
@@ -212,19 +243,36 @@ def publish_input(tool_name: str, tool_input: dict[str, Any]) -> dict[str, Any]:
     )
 
 
-def artifact_form(tool_name: object, tool_input: object) -> tuple[str, dict[str, Any]] | None:
-    if not isinstance(tool_input, dict):
-        return None
+def form_name(tool_name: object) -> str | None:
     if tool_name in protocol.PAGE_TOOLS:
-        return protocol.ARTIFACT, publish_input(str(tool_name), tool_input)
-    if tool_name not in protocol.DB_TOOLS:
+        return protocol.ARTIFACT
+    if tool_name in protocol.DB_TOOLS:
+        return protocol.ARTIFACT_DATA
+    return None
+
+
+def called_name(tool_name: str) -> str:
+    return form_name(tool_name) or tool_name
+
+
+def artifact_form(tool_name: object, tool_input: object) -> tuple[str, dict[str, Any]] | None:
+    name = form_name(tool_name)
+    if not isinstance(tool_input, dict) or name is None:
         return None
+    if name == protocol.ARTIFACT:
+        return name, publish_input(str(tool_name), tool_input)
     url = page_url(tool_input.get(protocol.DB_SLUG))
     if tool_name == protocol.DB_WRITE:
-        return protocol.ARTIFACT_DATA, write_input(url, tool_input)
+        return name, write_input(url, tool_input)
     if tool_name == protocol.DB_STR_REPLACE:
-        return protocol.ARTIFACT_DATA, replace_input(url, tool_input)
-    return protocol.ARTIFACT_DATA, read_input(str(tool_name), url, tool_input)
+        return name, replace_input(url, tool_input)
+    return name, read_input(str(tool_name), url, tool_input)
+
+
+def raw_names(names: frozenset[str]) -> frozenset[str]:
+    page = protocol.PAGE_TOOLS if protocol.ARTIFACT in names else ()
+    data = protocol.DB_TOOLS if protocol.ARTIFACT_DATA in names else ()
+    return frozenset((*names, *page, *data))
 
 
 def translated(call: dict[str, Any], name_key: str, input_key: str) -> dict[str, Any]:
@@ -287,19 +335,28 @@ def complete(content: object) -> bool:
     return not (isinstance(cursor, str) and cursor.strip())
 
 
-def documents(content: object, doc_id: object = None) -> dict[str, dict[str, Any]]:
+def document_pairs(content: object) -> list[tuple[str | None, dict[str, Any]]]:
     text = result_text(content)
     if text is None:
-        return {}
+        return []
     single = protocol.DB_EXISTS in summary(content)
-    found: dict[str, dict[str, Any]] = {}
+    pairs: list[tuple[str | None, dict[str, Any]]] = []
     for document in document_lines(text):
-        if not single:
-            key, data = document.get(protocol.BLOCK_ID), document.get(protocol.DOCUMENT_DATA)
-            if isinstance(key, str) and isinstance(data, dict):
-                found[key] = data
-        elif isinstance(doc_id, str):
-            found[doc_id] = document
+        if single:
+            pairs.append((None, document))
+            continue
+        key, data = document.get(protocol.BLOCK_ID), document.get(protocol.DOCUMENT_DATA)
+        if isinstance(key, str) and isinstance(data, dict):
+            pairs.append((key, data))
+    return pairs
+
+
+def documents(content: object, doc_id: object = None) -> dict[str, dict[str, Any]]:
+    found: dict[str, dict[str, Any]] = {}
+    for key, data in document_pairs(content):
+        named = doc_id if key is None else key
+        if isinstance(named, str):
+            found[named] = data
     return found
 
 

@@ -1,5 +1,6 @@
 import re
-from collections.abc import Callable, Iterable, Mapping
+import string
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -13,12 +14,11 @@ from harness.hooks.question_mentions import (
     PageReads,
     ReadHistory,
     full_read,
-    on_page,
 )
-from harness.hooks.stop_tokens import closing_question, token_line
+from harness.shared import artifact_db_calls, json_fields, judge_names, plain_words
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import json_fields, plain_words
 from harness.shared.adapter_set import Adapters, built
+from harness.shared.stop_tokens import closing_question, token_line
 from harness.transcripts import handle, session
 
 ARTIFACT_TOOLS = (protocol.ARTIFACT_DATA,)
@@ -49,17 +49,18 @@ PARKED_ID_SIMILARITY = 0.5
 PARKED_NEEDED_MIN_WORDS = 4
 OPENING_OPERATOR_RECORDS = 1
 TOLD_TO_END_ON_NEEDED = "end the turn with a needed:"
+ASCII_WORD = frozenset(string.ascii_lowercase + string.digits)
 
 type Record = dict[str, Any]
 
 
 @dataclass(frozen=True)
 class Parked:
-    question_calls: Callable[[handle.Session], list[session.ToolCall]]
+    question_docs: Callable[[handle.Session, str | None, session.DocTest], list[session.DocCall]]
     page_calls: Callable[[handle.Session, str | None], list[session.PageCall]]
     operator_lines_at_most: Callable[[handle.Session, int], bool]
     newest_result: Callable[[handle.Session], session.NewestResult | None]
-    pushes: Callable[[handle.Session], list[str]]
+    pushed: Callable[[handle.Session, str, str | None], bool]
 
 
 def question_words(text: str | None) -> set[str]:
@@ -113,42 +114,19 @@ def parked_writes(
     if not transcript:
         return []
     return [
-        (data, doc_id)
-        for call in landed_page_writes(transcript, page_url, parked)
-        for data, doc_id in question_writes(call.input)
+        (dict(data), call.row.doc)
+        for call in parked.question_docs(transcript, page_url, parks_question)
+        if (data := call.data) is not None and call.row.doc is not None
     ]
 
 
-def landed_page_writes(transcript: handle.Session, page_url: str | None, parked: Parked) -> list[session.ToolCall]:
-    return [
-        call
-        for call in parked.question_calls(transcript)
-        if on_page(call.input, page_url) and call.result is not None and not call.result.is_error
-    ]
+def landed(call: session.DocCall) -> bool:
+    return call.result is not None and not call.result.is_error
 
 
-def writes_questions(_name: str, given: Mapping[str, Any]) -> bool:
-    action = given.get(protocol.ACTION)
-    return action == protocol.ARTIFACT_BATCH or (
-        given.get(protocol.COLLECTION) == parking_lot_fields.QUESTIONS
-        and action in (protocol.ARTIFACT_SET, protocol.ARTIFACT_UPDATE)
-    )
-
-
-def question_writes(call: Mapping[str, Any]) -> list[tuple[Record, str]]:
-    writes = call.get(protocol.WRITES) if call.get(protocol.ACTION) == protocol.ARTIFACT_BATCH else [call]
-    found: list[tuple[Record, str]] = []
-    for write in writes if isinstance(writes, list) else []:
-        data = write.get(protocol.DOCUMENT_DATA) if isinstance(write, dict) else None
-        doc_id = json_fields.text(write, protocol.DOC_ID)
-        if (
-            write.get(protocol.COLLECTION) == parking_lot_fields.QUESTIONS
-            and isinstance(data, dict)
-            and isinstance(data.get(parking_lot_fields.QUESTION), str)
-            and doc_id
-        ):
-            found.append((data, doc_id))
-    return found
+def parks_question(call: session.DocCall) -> bool:
+    data = call.data
+    return landed(call) and data is not None and isinstance(data.get(parking_lot_fields.QUESTION), str)
 
 
 def short_id(doc_id: str) -> str:
@@ -273,13 +251,42 @@ def earning_asks(text: str, signal: str) -> list[str]:
     return []
 
 
-def wants_message(_name: str, _given: Mapping[str, Any]) -> bool:
-    return True
+def digits_from(text: str, start: int) -> str:
+    end = start
+    while end < len(text) and text[end].isdecimal():
+        end += 1
+    return text[start:end]
+
+
+def opens_question_id(text: str, place: int) -> bool:
+    return text[place].lower() == parking_lot_fields.QUESTION_LETTER and not (
+        place and text[place - 1].lower() in ASCII_WORD
+    )
+
+
+def named_questions(text: str) -> list[str]:
+    found = {
+        parking_lot_fields.QUESTION_LETTER + digits
+        for place in range(len(text))
+        if opens_question_id(text, place) and (digits := digits_from(text, place + 1))
+    }
+    return sorted(found)
+
+
+def pushed_questions(call: session.ToolCall) -> list[str]:
+    text = json_fields.text(call.input, protocol.MESSAGE)
+    return named_questions(text) if text else []
+
+
+PUSHED_QUESTIONS = session.EditJudging((), PUSH_TOOLS, pushed_questions, judge_names.judge_name(pushed_questions))
 
 
 def process_parked(adapters: Adapters) -> Parked:
-    def question_calls(transcript: handle.Session) -> list[session.ToolCall]:
-        found = session.tool_calls(transcript, ARTIFACT_TOOLS, transcripts=adapters, whole=writes_questions)
+    def question_docs(
+        transcript: handle.Session, page_url: str | None, decides: session.DocTest
+    ) -> list[session.DocCall]:
+        page = artifact_db_calls.page_key(page_url) if page_url else None
+        found = session.newest_doc_writes(transcript, parking_lot_fields.QUESTIONS, page, decides, transcripts=adapters)
         return session.known_unless_missing(found, [])
 
     def page_calls(transcript: handle.Session, page_url: str | None) -> list[session.PageCall]:
@@ -294,14 +301,14 @@ def process_parked(adapters: Adapters) -> Parked:
     def newest(transcript: handle.Session) -> session.NewestResult | None:
         return session.known(session.newest_result(transcript, transcripts=adapters))
 
-    def pushes(transcript: handle.Session) -> list[str]:
-        calls = session.known(session.tool_calls(transcript, PUSH_TOOLS, transcripts=adapters, whole=wants_message))
-        return [text for call in calls if (text := json_fields.text(call.input, protocol.MESSAGE)) is not None]
+    def pushed(transcript: handle.Session, short: str, current: str | None) -> bool:
+        found = session.judged_before(transcript, PUSHED_QUESTIONS, short, current, transcripts=adapters)
+        return session.known(found)
 
     return Parked(
-        question_calls=question_calls,
+        question_docs=question_docs,
         page_calls=page_calls,
         operator_lines_at_most=at_most,
         newest_result=newest,
-        pushes=pushes,
+        pushed=pushed,
     )

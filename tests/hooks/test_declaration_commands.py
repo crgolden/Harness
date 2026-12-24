@@ -3,12 +3,10 @@ import os
 from dataclasses import dataclass
 from datetime import datetime
 
-import pytest
-
-from harness.hooks import declaration, declaration_fields, operator_approval, parking_lot_fields
+from harness.hooks import declaration, declaration_fields, parking_lot_fields
 from harness.shared import allowed_paths, claude_code_protocol, exit_codes, plain_words, text_lines, workspace_names
 from harness.testing import generated
-from harness.transcripts import handle, session
+from harness.transcripts import handle
 from tests import picks
 from tests.hooks.declaration_bench import (
     Bench,
@@ -21,18 +19,9 @@ from tests.hooks.declaration_bench import (
     repo_file,
     sentence,
     span,
-    withdrawal,
     words,
 )
 from tests.transcripts import transcript_fixtures
-
-
-def removal(removal_word: str = picks.first(sorted(declaration.REMOVAL_WORDS))) -> str:
-    return removal_word
-
-
-def negation(negation_word: str = picks.first(sorted(operator_approval.NEGATION_WORDS))) -> str:
-    return negation_word
 
 
 @dataclass(frozen=True)
@@ -197,7 +186,7 @@ def test_must_refuse_a_drop_whose_message_does_not_direct_it() -> None:
 def test_control_a_drop_whose_message_directs_it_drops_the_item() -> None:
     place = bench().declared()
     item_id = place.added(generated.repo_name(), generated.text())
-    said = withdrawal()
+    said = sentence()
     place.says(said)
     assert place.run(declaration_fields.DROP, item_id, declaration.APPROVAL, quote_of(said)) == (
         exit_codes.SUCCEEDED,
@@ -215,68 +204,10 @@ def test_must_refuse_a_drop_quoting_the_message_that_added_the_item() -> None:
 def test_control_a_newer_message_withdrawing_an_added_item_drops_it() -> None:
     place = bench().declared()
     added = approved(place)
-    said = withdrawal()
+    said = sentence()
     place.says(said, (datetime.fromisoformat(added.said_at) + span()).isoformat())
     place.ok(declaration_fields.DROP, added.item_id, declaration.APPROVAL, quote_of(said))
     assert added.item_id in place.doc()[declaration_fields.DROPPED]
-
-
-def advised(place: Bench, at: datetime) -> datetime:
-    place.advice = session.AdvisorCall(at, generated.text())
-    return at
-
-
-def test_must_refuse_a_done_after_an_advisor_call_with_no_newer_operator_message() -> None:
-    place = bench().declared()
-    item_id = place.added(generated.repo_name(), generated.text())
-    called = advised(place, place.now + span())
-    refused = declaration.ADVICE_NEEDS_OPERATOR.format(declaration.DONE_COMMAND, called.isoformat())
-    assert place.run(declaration.DONE_COMMAND, item_id) == refusal(refused)
-
-
-def test_must_refuse_a_reword_after_an_advisor_call_with_no_newer_operator_message() -> None:
-    place, old = bench().declared(), generated.text()
-    item_id = place.added(generated.repo_name(), old)
-    called = advised(place, place.now + span())
-    refused = declaration.ADVICE_NEEDS_OPERATOR.format(declaration.REWORD, called.isoformat())
-    assert place.run(declaration.REWORD, item_id, extended(old)) == refusal(refused)
-
-
-def test_control_a_done_after_an_operator_message_newer_than_the_advisor_call_is_marked() -> None:
-    place = bench().declared()
-    item_id = place.added(generated.repo_name(), generated.text())
-    advised(place, place.now)
-    place.says(generated.text())
-    place.ok(declaration.DONE_COMMAND, item_id)
-    assert place.item(item_id)[declaration_fields.DONE] is True
-
-
-def test_control_an_undo_after_an_advisor_call_needs_no_operator_message() -> None:
-    place = bench().declared()
-    item_id = place.added(generated.repo_name(), generated.text())
-    place.ok(declaration.DONE_COMMAND, item_id)
-    advised(place, place.now + span())
-    place.ok(declaration.DONE_COMMAND, item_id, declaration.UNDO)
-    assert place.item(item_id)[declaration_fields.DONE] is False
-
-
-def test_must_refuse_a_done_when_the_transcript_cannot_be_read_for_advice() -> None:
-    place = bench().declared()
-    item_id = place.added(generated.repo_name(), generated.text())
-    place.advice = session.Unavailable.STORE
-    refused = declaration.ADVICE_UNREAD.format(declaration.DONE_COMMAND, session.Unavailable.STORE.value)
-    assert place.run(declaration.DONE_COMMAND, item_id) == refusal(refused)
-
-
-def test_must_refuse_a_drop_whose_withdrawal_predates_the_advisor_call() -> None:
-    place = bench().declared()
-    item_id = place.added(generated.repo_name(), generated.text())
-    said, said_at = withdrawal(), place.now + span()
-    place.says(said, said_at.isoformat())
-    called = advised(place, said_at + span())
-    place.says(generated.text(), (called + span()).isoformat())
-    refused = declaration.DROP_BEFORE_ADVICE.format(called.isoformat(), said_at.isoformat())
-    assert place.run(declaration_fields.DROP, item_id, declaration.APPROVAL, quote_of(said)) == refusal(refused)
 
 
 def test_must_refuse_a_reword_whose_message_does_not_direct_it() -> None:
@@ -302,7 +233,7 @@ def test_must_judge_a_drop_by_the_dropped_item_s_text_not_its_id() -> None:
     place = bench().declared()
     text = generated.text()
     item_id = place.added(generated.repo_name(), text)
-    said = withdrawal()
+    said = sentence()
     place.says(said)
     place.ok(declaration_fields.DROP, item_id, declaration.APPROVAL, quote_of(said))
     assert set(place.judged) == {text}
@@ -346,49 +277,34 @@ def pinned(place: Bench, goal: str) -> None:
     place.goals.append((declaration.GOAL_MESSAGE_ID, place.later(), goal))
 
 
-@pytest.mark.parametrize("removal_word", sorted(declaration.REMOVAL_WORDS))
-def test_must_bind_a_drop_to_a_pinned_goal_that_directs_the_removal(removal_word: str) -> None:
+def test_must_bind_a_drop_to_a_newer_pinned_goal_whatever_its_words() -> None:
     place = bench().declared()
     item_id = place.added(generated.repo_name(), generated.text())
-    quote = removal(removal_word=removal_word) + plain_words.SPACE + generated.text()
+    quote = generated.text()
     pinned(place, generated.text() + plain_words.SPACE + quote)
     place.ok(declaration_fields.DROP, item_id, declaration.APPROVAL, quote)
     drop_approval = place.doc()[declaration_fields.DROPPED][item_id][declaration.DROP_APPROVAL]
     assert drop_approval[declaration.MESSAGEID] == declaration.GOAL_MESSAGE_ID
 
 
-def test_must_refuse_a_drop_quoting_a_pinned_goal_that_restates_the_work() -> None:
-    place = bench().declared()
-    item_id = place.added(generated.repo_name(), generated.text())
-    quote = generated.text()
-    pinned(place, quote)
-    refused = declaration.GOAL_DROP_REFUSAL.format(declaration.LIST_JOIN.join(sorted(declaration.REMOVAL_WORDS)))
-    assert place.run(declaration_fields.DROP, item_id, declaration.APPROVAL, quote) == refusal(
-        declaration.NOT_DIRECTED.format(quote, refused)
-    )
-
-
-@pytest.mark.parametrize("negation_word", sorted(operator_approval.NEGATION_WORDS))
-def test_must_refuse_a_drop_quoting_a_pinned_goal_s_negated_removal(negation_word: str) -> None:
-    place = bench().declared()
-    item_id = place.added(generated.repo_name(), generated.text())
-    quote = negation(negation_word=negation_word) + plain_words.SPACE + removal() + plain_words.SPACE + generated.text()
-    pinned(place, quote)
-    refused = declaration.GOAL_DROP_REFUSAL.format(declaration.LIST_JOIN.join(sorted(declaration.REMOVAL_WORDS)))
-    assert place.run(declaration_fields.DROP, item_id, declaration.APPROVAL, quote) == refusal(
-        declaration.NOT_DIRECTED.format(quote, refused)
-    )
-
-
 def test_control_a_drop_an_operator_message_holds_binds_to_the_message_over_the_goal() -> None:
     place = bench().declared()
     item_id = place.added(generated.repo_name(), generated.text())
-    quote = removal() + plain_words.SPACE + generated.text()
+    quote = generated.text()
     pinned(place, quote)
     message_id = place.says(quote)
     place.ok(declaration_fields.DROP, item_id, declaration.APPROVAL, quote)
     drop_approval = place.doc()[declaration_fields.DROPPED][item_id][declaration.DROP_APPROVAL]
     assert drop_approval[declaration.MESSAGEID] == message_id
+
+
+def test_must_refuse_a_drop_quoting_the_pinned_goal_that_added_the_item() -> None:
+    place = bench().declared()
+    said = sentence()
+    pinned(place, said)
+    item_id = place.added(generated.repo_name(), generated.text(), declaration.APPROVAL, quote_of(said))
+    actual = place.run(declaration_fields.DROP, item_id, declaration.APPROVAL, quote_of(said))
+    assert actual == refusal(declaration.DROP_SAME_MESSAGE.format(declaration.GOAL_MESSAGE_ID))
 
 
 def test_must_bind_an_add_to_a_pinned_goal_whose_sentence_directs_it() -> None:
@@ -740,7 +656,7 @@ def test_must_defer_and_undefer_a_finding() -> None:
 def test_must_never_reuse_a_dropped_item_s_id() -> None:
     place, repo, text = bench().declared(), generated.repo_name(), generated.text()
     item_id = place.added(repo, text)
-    said = withdrawal()
+    said = sentence()
     place.says(said)
     place.ok(declaration_fields.DROP, item_id, declaration.APPROVAL, quote_of(said))
     assert place.ok(declaration_fields.ADD, repo, text, declaration.APPROVAL, quote_of(said)) != item_id
@@ -889,7 +805,7 @@ def test_must_bind_an_approval_through_the_session_s_own_transcript() -> None:
     place.consulted.clear()
     place.bare(declaration_fields.ADD, generated.repo_name(), generated.text(), declaration.APPROVAL, quote_of(said))
     items = place.doc()[declaration_fields.ITEMS]
-    assert (place.consulted, [*items]) == ([transcript], [picks.first(items)])
+    assert (place.consulted, place.keys, [*items]) == ([transcript], [quote_of(said)], [picks.first(items)])
 
 
 def test_must_refuse_an_approval_with_no_transcript_as_that_never_as_missing_words() -> None:

@@ -11,10 +11,9 @@ from harness.hooks import (
     landing_words,
     parking_lot_fields,
     question_authority,
-    stop_tokens,
 )
+from harness.shared import artifact_db_calls, plain_words, session_home, stop_tokens, text_lines
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import plain_words, session_home, text_lines
 from harness.testing import generated
 from harness.transcripts import handle
 from tests import picks
@@ -53,7 +52,7 @@ def short_url(key: str | None) -> str:
 
 
 def uuid_url(identifier: str) -> str:
-    return protocol.ARTIFACT_HOST + gate.CODE_SEGMENT + protocol.ARTIFACT_SEGMENT + identifier
+    return protocol.ARTIFACT_HOST + artifact_db_calls.CODE_SEGMENT + protocol.ARTIFACT_SEGMENT + identifier
 
 
 def page_url() -> str:
@@ -207,6 +206,7 @@ class Cadence:
         self.changes = [generated.lowercase_token()]
         self.seen = float(generated.number())
         self.asked: list[tuple[str, str]] = []
+        self.items_asked: list[list[str | None]] = []
 
     def work_product_path(self, transcript: handle.Session) -> str:
         if self.failure is not None:
@@ -216,7 +216,8 @@ class Cadence:
     def declaration_view(self, path: str) -> dict[str, Any]:
         return {declaration_fields.REPOS: self.repos} if path == self.path else {}
 
-    def session_file_edit_times(self, transcript: handle.Session) -> dict[str, float]:
+    def item_edit_times(self, transcript: handle.Session, items: Iterable[str | None]) -> dict[str, float]:
+        self.items_asked.append(list(items))
         return self.edit_times
 
     def declaration_changes(self, path: str) -> list[Any]:
@@ -259,7 +260,7 @@ class Bench:
             made_work_item=lambda named, edit_times, since: named in self.made and since == self.cadence.seen,
             environ=self.environ,
             holds_writes=lambda transcript: self.holds and transcript == self.transcript,
-            artifact_calls=self.handled.artifact_calls,
+            reads=self.handled.reads,
             record=self.errors.append,
             timings=self.timings,
         )

@@ -119,6 +119,7 @@ class Dispatch:
     files: Any
     adapters: Any
     catalog: Callable[[], Mapping[str, object]]
+    reading: Callable[[], AbstractContextManager[None]]
 
 
 @dataclass(frozen=True)
@@ -400,6 +401,7 @@ def answer_owed_gate(module: Any, call: Call) -> Any:
         text_or_none(call.payload.get(claude_code_protocol.SESSION_ID)),
         text_or_none(call.payload.get(claude_code_protocol.TOOL_USE_ID)),
         owed=call.adapters,
+        agent_id=text_or_none(call.payload.get(claude_code_protocol.AGENT_ID)),
     )
 
 
@@ -610,7 +612,10 @@ def ended(name: str, what: messages.Message, record: ErrorRecorder) -> messages.
     return messages.text(what)
 
 
-def guarded(call: Callable[[], Any], record: ErrorRecorder) -> tuple[Any, messages.Text | str | None]:
+type Guarded = tuple[Any, messages.Text | str | None]
+
+
+def guarded(call: Callable[[], Any], record: ErrorRecorder) -> Guarded:
     outcome: dict[str, Any] = {}
 
     def work() -> None:
@@ -725,16 +730,21 @@ def decision_output(decision: str, reason: str | None) -> dict[str, Any]:
     return output
 
 
-def quarantine_halt(payload: Payload, transcript: handle.Session, dispatch: Dispatch) -> dict[str, Any] | None:
+def quarantine_halt(
+    payload: Payload, transcript: handle.Session, loaded: Guarded, dispatch: Dispatch
+) -> dict[str, Any] | None:
+    module, failure = loaded
+
     def session_quarantine() -> Any:
-        module = dispatch.importer(SESSION_QUARANTINE)
         return module.halt_envelope(
             payload.get(claude_code_protocol.SESSION_ID),
             transcript,
             module.process_quarantine(dispatch.adapters),
         )
 
-    halt, failure = guarded(session_quarantine, dispatch.record)
+    halt = None
+    if not failure:
+        halt, failure = guarded(session_quarantine, dispatch.record)
     if failure:
         crashed = [describe([(SESSION_QUARANTINE, failure)])]
         if payload.get(claude_code_protocol.HOOK_EVENT_NAME) == claude_code_protocol.PRE_TOOL_USE:
@@ -788,6 +798,11 @@ def sweep_stale_caches(dispatch: Dispatch) -> None:
 
 
 def respond(payload: Payload, dispatch: Dispatch) -> dict[str, Any] | None:
+    with dispatch.reading():
+        return responded(payload, dispatch)
+
+
+def responded(payload: Payload, dispatch: Dispatch) -> dict[str, Any] | None:
     clock = dispatch.clock
     transcript, stripped = handle.split(payload)
     payload = artifact_db_calls.translated_payload(stripped)
@@ -795,8 +810,10 @@ def respond(payload: Payload, dispatch: Dispatch) -> dict[str, Any] | None:
         with clock.span(CACHE_SWEEP_SPAN):
             sweep_stale_caches(dispatch)
         return None
+    with clock.span(IMPORT + SESSION_QUARANTINE):
+        loaded = guarded(lambda: dispatch.importer(SESSION_QUARANTINE), dispatch.record)
     with clock.span(QUARANTINE_SPAN):
-        halted = quarantine_halt(payload, transcript, dispatch)
+        halted = quarantine_halt(payload, transcript, loaded, dispatch)
     if halted is None:
         with clock.span(EJECT_SPAN):
             halted = eject_on_gate_change(payload, dispatch)

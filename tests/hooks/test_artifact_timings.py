@@ -1,6 +1,7 @@
 import dataclasses
 import os
-from typing import Any
+from collections.abc import Callable
+from typing import Any, cast
 
 import pytest
 
@@ -29,9 +30,14 @@ def broken_read(*_: Any) -> Any:
     raise ReadBroke
 
 
+class BrokenReads:
+    def __getattr__(self, _name: str) -> Callable[..., Any]:
+        return broken_read
+
+
 class BrokenReadBench(Bench):
     def page(self) -> gate.Page:
-        return dataclasses.replace(super().page(), artifact_calls=broken_read)
+        return dataclasses.replace(super().page(), reads=cast(gate.PageReads, BrokenReads()))
 
 
 def judged(bench: Bench, tool: str, tool_input: object) -> None:

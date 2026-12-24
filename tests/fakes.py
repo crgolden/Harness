@@ -8,7 +8,9 @@ import os
 import re
 import sqlite3
 import stat
+import threading
 import types
+import weakref
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import BinaryIO, NoReturn
@@ -22,6 +24,9 @@ from tests.words import folder, word
 
 CR = "\r"
 CRLF = CR + text_lines.LINE_END
+EVERY_INSTRUCTION = 1
+CONTINUE_STATEMENT = 0
+NOTHING_COUNTED = 0
 
 
 class StampedTexts(dict[str, str]):
@@ -303,9 +308,9 @@ class FakeFiles:
     @contextlib.contextmanager
     def opened(self, path: str) -> Iterator[tuple[BinaryIO, int, int]]:
         data = self.read_bytes(path)
-        yield self.handle(data), len(data), hash(self.stored(path))
+        yield self.handle(path, data), len(data), hash(self.stored(path))
 
-    def handle(self, data: bytes) -> BinaryIO:
+    def handle(self, path: str, data: bytes) -> BinaryIO:
         return io.BytesIO(data)
 
     @contextlib.contextmanager
@@ -456,17 +461,32 @@ class RefusingListings(FakeFiles):
         raise OSError(path)
 
 
+type ReadSpan = tuple[str, int, int]
+
+
 class ChunkHandle(io.BytesIO):
-    def __init__(self, data: bytes, chunk_bytes: int | None, chunks: list[bytes], offsets: list[int]) -> None:
+    def __init__(
+        self,
+        path: str,
+        data: bytes,
+        chunk_bytes: int | None,
+        chunks: list[bytes],
+        offsets: list[int],
+        spans: list[ReadSpan],
+    ) -> None:
         super().__init__(data)
+        self.path = path
         self.chunk_bytes = chunk_bytes
         self.chunks = chunks
         self.offsets = offsets
+        self.spans = spans
 
     def read(self, size: int | None = None) -> bytes:
+        start = self.tell()
         if size is None:
-            self.offsets.append(self.tell())
+            self.offsets.append(start)
         data = super().read(size)
+        self.spans.append((self.path, start, len(data)))
         if size == self.chunk_bytes:
             self.chunks.append(data)
         return data
@@ -480,17 +500,37 @@ class RecordedFiles(FakeFiles):
         self.saves: list[str] = []
         self.offsets: list[int] = []
         self.chunks: list[bytes] = []
+        self.spans: list[ReadSpan] = []
 
     def read_text(self, path: str, errors: str = text_lines.STRICT) -> str:
         self.loads.append(path)
         return super().read_text(path, errors)
 
+    def stream_lines(self, path: str, errors: str = text_lines.STRICT) -> Iterator[str]:
+        self.spans.append((path, text_lines.FILE_START, self.size(path)))
+        return super().stream_lines(path, errors)
+
+    def byte_lines_from(self, path: str, offset: int) -> Iterator[bytes]:
+        self.spans.append((path, offset, self.size(path) - offset))
+        return super().byte_lines_from(path, offset)
+
+    def read_byte_range(self, path: str, begin: int, end: int) -> bytes:
+        self.spans.append((path, begin, end - begin))
+        return super().read_byte_range(path, begin, end)
+
     def write_temp_bytes(self, folder: str, suffix: str, data: bytes) -> str:
         self.saves.append(folder)
         return super().write_temp_bytes(folder, suffix, data)
 
-    def handle(self, data: bytes) -> BinaryIO:
-        return ChunkHandle(data, self.chunk_bytes, self.chunks, self.offsets)
+    def handle(self, path: str, data: bytes) -> BinaryIO:
+        return ChunkHandle(path, data, self.chunk_bytes, self.chunks, self.offsets, self.spans)
+
+    def bytes_read_before(self, path: str, end: int, since: int) -> int:
+        return sum(
+            min(start + length, end) - start
+            for read, start, length in self.spans[since:]
+            if read == path and start < end
+        )
 
 
 class GrowingFiles(RecordedFiles):
@@ -605,9 +645,31 @@ def narrowed[T](value: object, kind: type[T]) -> T:
     return value
 
 
+@dataclass(frozen=True, eq=False)
+class FakeSnapshot:
+    image: bytes | None
+
+
+def opened_image(image: bytes | None) -> sqlite3.Connection:
+    connection = sqlite3.connect(sqlite_words.MEMORY_DATABASE, isolation_level=None, check_same_thread=False)
+    if image is not None:
+        connection.deserialize(image)
+    return connection
+
+
+def closed_all(live: dict[str, sqlite3.Connection], views: dict[str, tuple[FakeSnapshot, sqlite3.Connection]]) -> None:
+    for connection in [*live.values(), *(viewed for _, viewed in views.values())]:
+        connection.close()
+    live.clear()
+    views.clear()
+
+
 class FakeStores:
     def __init__(self) -> None:
-        self.held: dict[str, bytes] = {}
+        self.live: dict[str, sqlite3.Connection] = {}
+        self.views: dict[str, tuple[FakeSnapshot, sqlite3.Connection]] = {}
+        self.turn = threading.Lock()
+        weakref.finalize(self, closed_all, self.live, self.views)
         self.locks: list[str] = []
         self.writes: list[str] = []
         self.reads: list[str] = []
@@ -620,6 +682,16 @@ class FakeStores:
         self.holding: set[str] = set()
         self.lock_files: set[str] = set()
         self.lock_removals: list[str] = []
+        self.snapshots: list[str] = []
+        self.pinned: dict[str, FakeSnapshot] = {}
+        self.counting = False
+        self.steps = NOTHING_COUNTED
+        self.statement_steps: collections.Counter[str] = collections.Counter()
+        self.returned = NOTHING_COUNTED
+
+    def stepped(self) -> int:
+        self.steps += 1
+        return CONTINUE_STATEMENT
 
     def fail(self, store: str, statement_start: str, *errors: OSError) -> None:
         self.failures[(store, statement_start)] = collections.deque(errors)
@@ -629,37 +701,104 @@ class FakeStores:
             if failing == store and statement.startswith(start) and errors:
                 raise errors.popleft()
 
-    @contextlib.contextmanager
-    def connection(self, store: str, keep: bool) -> Iterator[sqlite3.Connection]:
-        with contextlib.closing(sqlite3.connect(sqlite_words.MEMORY_DATABASE, isolation_level=None)) as connection:
-            if store in self.held:
-                connection.deserialize(self.held[store])
-            yield connection
-            if keep:
-                self.held[store] = connection.serialize()
+    def image(self, store: str) -> bytes | None:
+        with self.turn:
+            return self.live[store].serialize() if store in self.live else None
+
+    def images(self) -> dict[str, bytes]:
+        with self.turn:
+            return {store: connection.serialize() for store, connection in self.live.items()}
+
+    def restore(self, images: Mapping[str, bytes]) -> None:
+        with self.turn:
+            for store, image in images.items():
+                self.dropped(store)
+                self.live[store] = opened_image(image)
+
+    def dropped(self, store: str) -> None:
+        connection = self.live.pop(store, None)
+        if connection is not None:
+            connection.close()
+
+    def viewed(self, store: str) -> sqlite3.Connection:
+        snapshot = self.pinned[store]
+        viewed = self.views.get(store)
+        if viewed is None or viewed[0] is not snapshot:
+            if viewed is not None:
+                viewed[1].close()
+            viewed = self.views[store] = (snapshot, opened_image(snapshot.image))
+        return viewed[1]
+
+    def counted(
+        self, connection: sqlite3.Connection, statement: str, values: Sequence[object]
+    ) -> list[tuple[object, ...]]:
+        if not self.counting:
+            return connection.execute(statement, values).fetchall()
+        before = self.steps
+        connection.set_progress_handler(self.stepped, EVERY_INSTRUCTION)
+        try:
+            rows = connection.execute(statement, values).fetchall()
+        finally:
+            connection.set_progress_handler(None, EVERY_INSTRUCTION)
+        self.statement_steps[statement] += self.steps - before
+        self.returned += len(rows)
+        return rows
 
     @contextlib.contextmanager
     def locked(self, store: str) -> Iterator[None]:
         self.locks.append(store)
         yield
 
+    @contextlib.contextmanager
+    def snapshot(self, store: str) -> Iterator[object]:
+        self.snapshots.append(store)
+        pinned = self.pinned[store] = FakeSnapshot(self.image(store))
+        try:
+            yield pinned
+        finally:
+            if self.pinned.get(store) is pinned:
+                del self.pinned[store]
+
     def read(self, store: str, statement: str, values: Sequence[object]) -> list[tuple[object, ...]]:
+        return self.answered(store, statement, values, pinned=False)
+
+    def pinned_read(
+        self, store: str, snapshot: object, statement: str, values: Sequence[object]
+    ) -> list[tuple[object, ...]]:
+        if self.pinned.get(store) is not snapshot:
+            raise StoreError(generated.text(), corrupt=False, stale=True)
+        return self.answered(store, statement, values, pinned=True)
+
+    def answered(
+        self, store: str, statement: str, values: Sequence[object], *, pinned: bool
+    ) -> list[tuple[object, ...]]:
         self.raise_planted(store, statement)
         self.reads.append(statement)
-        with self.connection(store, keep=False) as connection:
-            return connection.execute(statement, values).fetchall()
+        with self.turn:
+            if pinned:
+                return self.counted(self.viewed(store), statement, values)
+            if store in self.live:
+                return self.counted(self.live[store], statement, values)
+            with contextlib.closing(opened_image(None)) as unwritten:
+                return self.counted(unwritten, statement, values)
 
     def write(self, store: str, statements: Sequence[tuple[str, Sequence[object]]]) -> None:
         for statement, _ in statements:
             self.raise_planted(store, statement)
         self.writes.append(store)
-        with self.connection(store, keep=True) as connection:
+        with self.turn:
+            fresh = store not in self.live
+            if fresh:
+                self.live[store] = opened_image(None)
+            connection = self.live[store]
             connection.execute(sqlite_words.BEGIN_WRITE)
             try:
                 for statement, values in statements:
-                    connection.execute(statement, values)
+                    self.counted(connection, statement, values)
             except BaseException:
                 connection.execute(sqlite_words.ROLLBACK_WRITE)
+                if fresh:
+                    self.dropped(store)
                 raise
             connection.execute(sqlite_words.COMMIT_WRITE)
 
@@ -667,7 +806,8 @@ class FakeStores:
         if self.remove_refusals:
             raise self.remove_refusals.popleft()
         self.removed.append(store)
-        self.held.pop(store, None)
+        with self.turn:
+            self.dropped(store)
 
     @contextlib.contextmanager
     def try_locked(self, store: str) -> Iterator[bool]:

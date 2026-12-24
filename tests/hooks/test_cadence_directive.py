@@ -1,6 +1,6 @@
 from harness.hooks import gate_cadence_check as gate
-from harness.hooks import operator_approval, parking_lot_fields, stop_tokens
-from harness.shared import claude_code_protocol, messages, plain_words, text_lines
+from harness.hooks import operator_approval, parking_lot_fields
+from harness.shared import claude_code_protocol, messages, plain_words, stop_tokens, text_lines
 from harness.testing import generated
 from harness.transcripts import handle
 from tests.hooks.cadence_bench import Bench, python_script
@@ -52,11 +52,12 @@ def batch(doc: str, data: dict[str, object]) -> dict[str, object]:
     return {claude_code_protocol.ACTION: claude_code_protocol.ARTIFACT_BATCH, claude_code_protocol.WRITES: [write]}
 
 
-def parked(tool_input: dict[str, object]) -> dict[str, str]:
+def parked(approval: str, *tool_inputs: dict[str, object]) -> dict[str, str]:
     bench = Bench()
     transcript = bench.transcript()
-    bench.called(transcript, claude_code_protocol.ARTIFACT_DATA, tool_input)
-    return gate.parked_question_texts(transcript, cadence=bench.cadence)
+    for tool_input in tool_inputs:
+        bench.called(transcript, claude_code_protocol.ARTIFACT_DATA, tool_input)
+    return gate.parked_question_texts(transcript, approval, cadence=bench.cadence)
 
 
 def test_must_refuse_a_quote_from_a_sentence_that_asks() -> None:
@@ -148,28 +149,55 @@ def test_must_share_a_run_of_words_with_the_question_not_fewer() -> None:
 
 def test_must_read_a_question_parked_with_a_plain_set() -> None:
     question, text = question_id(), phrase()
-    assert parked(parked_set(doc_id(question), question_data(text))) == {question: text}
+    assert parked(approved(question), parked_set(doc_id(question), question_data(text))) == {question: text}
 
 
 def test_must_read_a_question_parked_in_a_batch() -> None:
     question, text = question_id(), phrase()
-    assert parked(batch(doc_id(question), question_data(text))) == {question: text}
+    assert parked(approved(question), batch(doc_id(question), question_data(text))) == {question: text}
 
 
 def test_must_read_a_parked_question_with_its_recommendation_and_options() -> None:
     question, text, advice, options = question_id(), phrase(), phrase(), [phrase(), phrase()]
     data = question_data(text, **{parking_lot_fields.RECOMMENDATION: advice, parking_lot_fields.OPTIONS: options})
-    assert parked(parked_set(doc_id(question), data)) == {question: line(text, advice, *options)}
+    assert parked(approved(question), parked_set(doc_id(question), data)) == {question: line(text, advice, *options)}
+
+
+def test_must_read_the_newest_wording_of_the_approved_question() -> None:
+    question, first, newest = question_id(), phrase(), phrase()
+    found = parked(
+        approved(question),
+        parked_set(doc_id(question), question_data(first)),
+        parked_set(doc_id(question), question_data(newest)),
+    )
+    assert found == {question: newest}
+
+
+def test_must_read_a_question_whose_id_was_written_in_capitals() -> None:
+    question, text = question_id(), phrase()
+    assert parked(approved(question), parked_set(doc_id(question).upper(), question_data(text))) == {question: text}
+
+
+def test_control_another_parked_question_is_not_the_approved_one() -> None:
+    question = question_id()
+    longer = question + str(generated.number())
+    assert parked(approved(question), parked_set(doc_id(longer), question_data(phrase()))) == {}
+
+
+def test_control_an_approval_naming_no_question_reads_no_parked_question() -> None:
+    question = question_id()
+    assert parked(phrase(), parked_set(doc_id(question), question_data(phrase()))) == {}
 
 
 def test_control_a_set_in_another_collection_is_no_parked_question() -> None:
-    assert parked(parked_set(doc_id(question_id()), question_data(phrase()), word())) == {}
+    question = question_id()
+    assert parked(approved(question), parked_set(doc_id(question), question_data(phrase()), word())) == {}
 
 
 def test_control_a_document_whose_id_names_no_question_is_no_parked_question() -> None:
-    assert parked(parked_set(word(), question_data(phrase()))) == {}
+    assert parked(approved(question_id()), parked_set(word(), question_data(phrase()))) == {}
 
 
 def test_control_a_missing_transcript_holds_no_parked_question() -> None:
-    bench = Bench()
-    assert gate.parked_question_texts(handle.named(folder(word(), python_script())), cadence=bench.cadence) == {}
+    bench, transcript = Bench(), handle.named(folder(word(), python_script()))
+    assert gate.parked_question_texts(transcript, approved(question_id()), cadence=bench.cadence) == {}

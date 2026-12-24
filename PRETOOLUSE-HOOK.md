@@ -280,8 +280,9 @@ name; with the setting unset the check defers.
   reads, and only the **agent's own** `Read` tool_use blocks count: a read the operator issues on the agent's
   behalf does not.
 - **Only the reads since the newest compaction count.** A compaction drops every earlier read, so
-  `session.file_reads_since_compaction` reads from the newest record whose `isCompactSummary` is true and never
-  steps through the history before it. A line that merely quotes the field starts nothing.
+  `session.file_reads_since_compaction` takes the guide's path and seeks only the `Read` calls naming that file
+  after the newest record whose `isCompactSummary` is true, so it reads neither the history before it nor any other
+  file's reads. A line that merely quotes the field starts nothing.
 - **Scope is narrow by construction.** Only `<workspace>/<Repo>/...` whose guide exists is judged, so a repo with
   no guide, the scratchpad and everything outside the workspace defer.
 - **A missing transcript defers; an unreadable one refuses.** With no transcript file there is nothing to judge, so
@@ -358,27 +359,32 @@ what belongs here is the wiring, the state model and the gaps.
   `artifact_check.page_answers` ask `harness.transcripts.session` (STOP-HOOK.md, "No stop re-reads the whole
   transcript"), whose store indexes only the bytes appended since its last call and answers from columns: a record's
   type, origin and meta flag, and the tool calls a line carries with each one's tool name, so a reader finds a call by
-  its tool and the call's result by id, never by what the result text happens to say. The store holds offsets and
-  columns, never content, and every line is read back from the transcript by its offset, so a tampered store can hide
-  a line but never invent one. A transcript whose first or last indexed bytes changed drops its store's rows, which
-  are indexed again from the start.
-- **Each call is judged once.** `gate_cadence_check.collect()` reads each file through `command_history.gate_scan()`,
-  which asks the handler for the session's shell, edit, agent and `TaskStop` calls with their results
-  (`session.tool_calls`) and the task ids a notice finished (`session.notified_tasks`), and builds the gate launches,
-  their results, the stopped and finished task ids and the edits from them on every call; it keeps nothing between
-  calls. Classifying a shell call is what costs (a call that runs a script reads the script's whole body), so the
-  gate judge and the history judge each judge a call once: `session.judged_calls` keeps each judge's verdict on a call
-  id in the transcript's store, keyed by the judge's module and qualified name (`classifier_name`), and judges only
-  the ids it holds no verdict for. A changed setting or skill map that keeps the judge's name judges only the calls
-  made after it; a judge of another name judges every call afresh. A call the hook refused is no launch. Edits keep
-  each file's newest edit only, which is all a reader asks: whether a file was edited at all, or after a launch.
-  `stop_check.py` reads through the same scan. The rows are in `tests/hooks/test_cadence_collect.py`;
-  `tests/hooks/test_command_history_records.py` holds what a call adds to a scan and the verdicts each judge keeps,
-  `tests/hooks/test_command_history_commands.py` which shell commands edit and which name a plain build, and
-  `tests/transcripts/test_session.py` the verdict store.
+  its tool and the call's result by id, never by what the result text happens to say. The store holds each record's
+  own fields and its line, so no question reads the transcript again; the protected-path gate denies every write to
+  the store's folder (below), the only guard against a tampered store. A transcript whose first or last indexed bytes
+  changed drops its store's rows, which are indexed again from the start.
+- **Each call is judged once.** A gate launch asks `gate_cadence_check.history_gates()` for the gates it could
+  repeat, through `command_history.history_scan()` and `session.newest_history_gates`: the handler judges only the
+  launches settled since its last answer (a result came back), with the gate judge, then the history judge, then the
+  launch's checkout and whether it is a probe, and keeps the launches both judges accept as rows keyed by those two
+  judges' names, the checkout and the probe flag. The answer is three seeks over those rows: the newest gate that is
+  no probe, the newest of the asked checkout, and the newest of that checkout launched by the time the running gate
+  started. So a gate launch costs the launches settled since the last one plus a seek, never the session's length. A
+  shell edit is a verdict of the same kind (`session.edits_named`, `session.edits_since`): a shell call is judged once
+  for the paths it edits, kept by the judge's name; an `Edit`, `Write` or `NotebookEdit` call is read from its own
+  input, by the edited file's name or from the first record stamped at or after the moment asked. Classifying a shell
+  call is what costs (a call that runs a script reads the script's whole body), so `session.judged_calls` keeps each
+  judge's verdict on a call id in the transcript's store, keyed by the judge's module and qualified name
+  (`judge_names.judge_name`), and judges only the ids it holds no verdict for. A changed setting or skill map that
+  keeps the judge's name judges only the calls made after it; a judge of another name judges every call afresh. A
+  call the hook refused is no launch. The rows are in `tests/hooks/test_cadence_collect.py`;
+  `tests/hooks/test_command_history_records.py` holds what a call adds to the history and the edits, and the verdicts
+  each judge keeps, `tests/hooks/test_command_history_commands.py` which shell commands edit and which name a plain
+  build, and `tests/transcripts/test_session.py` the verdict store.
 - **The peer check reads only what is live.** A gate launch reads this session's transcripts and every peer's; the
-  peer check passes `unfinished_only=True`, which drops every finished call because `is_live()` rejects it whatever
-  it is. The gate-step patterns run as one merged regex (`RE_GATE_STEP`), and `script_body` reads each script once
+  peer check, the probe check, the master's stop check and the Stop hook's own-gate reads ask `open_gates()`, which
+  judges only the calls with no result yet and the launches whose task is still open (`session.open_launches`,
+  `session.task_launch`), never a finished call. The gate-step patterns run as one merged regex (`RE_GATE_STEP`), and `script_body` reads each script once
   per file version within a call.
 - **Classification.** *Inline*: a gate-step verb in the command itself (`dotnet test`, `npm run lint`,
   `pytest`, `jb inspectcode`, a `*.Tests.*.exe` ...). A plain build is not inline: one `dotnet build <path>`
@@ -632,15 +638,11 @@ what belongs here is the wiring, the state model and the gaps.
   `declaration_cli.py` holds every add, reword and drop to the same rule (`bound_words`), and a change that names an
   item by its id is judged by that item's stored text, never the id (`changed_text`), so a bare `qN approved` drop
   matches the question that quoted the item. Judged only when an item is changed, never at gate time.
-- **Scope never narrows without the operator.** `declaration_cli.py` refuses three narrowings. A drop's approval
-  must come from an operator message newer than the one that directed the item, and must withdraw it in words
-  (`withdrawal_problem`): the message that asked for the work never also drops it. A reword keeps every word of the
-  old item (`REWORD_LOSES_WORDS`), so it can add to an item but never cut from it. A `done`, `drop` or `reword`
-  after an advisor call needs an operator message newer than the call (`ADVICE_NEEDS_OPERATOR`), and a drop's
-  approval must be newer than the call too; a store that cannot be read refuses the change. So an item is marked
-  done with its evidence before consulting, and undone (`done --undo`) when the advice finds a defect in it. The
-  Stop hook holds the call itself to quoting every open item (STOP-HOOK.md, "An advisor call quotes every open
-  item first").
+- **Scope never narrows without the operator.** `declaration_cli.py` refuses two narrowings. A drop's approval
+  must quote, verbatim, an operator message newer than the one that directed the item (`withdrawal_problem`): the
+  message that asked for the work never also drops it. No list of words decides whether a message withdraws the item:
+  the quote proves only that the operator wrote those words, and reading what they meant is the session's. A reword
+  keeps every word of the old item (`REWORD_LOSES_WORDS`), so it can add to an item but never cut from it.
 - **The declaration itself.** `work_product_edit_problem` denies every Edit or Write of a declaration or its
   event log, naming `harness/entries/declaration_cli.py` as their only writer. An item is the deliverable in the operator's
   words and names no file: an edit is covered while its repo has an item, or while any item tied to no repo is
@@ -656,15 +658,18 @@ what belongs here is the wiring, the state model and the gaps.
   in-flight count.
 
 **An `api-request-blob` record is a copy, never a second launch or result.** Claude Code writes one per API
-request: the request's `tool_use` and `tool_result` blocks again, with no `timestamp` and no `toolUseResult`. The
-store indexes a call once by its tool-use id, the first row naming it, so a copy never replaces the real launch's
-time or the real result's `backgroundTaskId`, and a running background gate never reads as finished from a copy.
+request: the request's `tool_use` and `tool_result` blocks again, with no `timestamp` and no `toolUseResult`. A
+question takes a call from the first row naming its tool-use id (`session._assembled`), so a copy never replaces the
+real launch's time or the real result's `backgroundTaskId`, and a running background gate never reads as finished from a copy.
 
-Running tasks are read through `session.background_work` (behind `running_outputs`), keyed by task id: a task is
-running from the first result that starts it (the store's `starts_task` and `starts_agent` call flags, whatever tool's
-result carries the launch) until a notice or a successful `TaskStop` after that launch. A session's
-ordinary records can reach the transcript minutes after the copies, even after the task's own notice, so a launch
-held only in a copy still counts as running, and a late record read after the notice never brings it back.
+Running tasks are read through `session.running_tasks` (behind `running_outputs`) and `session.running_agents`, from
+the store's `tasks` table, keyed by task id: a result that starts a task (the `starts_task` and `starts_agent` call
+flags, whatever tool's result carries the launch, a request copy included) opens its row, and a notice or a successful
+`TaskStop` ends it; the questions read only the open rows. A launch is ordered by the first record that showed its
+result (the `launches` table), so a later launch of the same task id opens the row again, while a copy or a late
+ordinary record of a launch already seen never does: a session's ordinary records can reach the transcript minutes
+after the copies, even after the task's own notice. Ends are kept per file too (`ends`), so a task launched in one
+file of the session and ended in another (a subagent's launch, the main transcript's notice) reads as ended.
 
 **The gate slot is the one state this hook reads that no transcript carries.** `machine_busy` also
 denies while the gate library's `GateSlot.ps1` lock file (the account's own
@@ -684,7 +689,7 @@ sharing on Windows (`delete_sharing_reader`).
 `python -m ruff` (`manifest_runs_ruff`), the launch is denied (`ruff_refusal`) while a dirty `.py` file this session
 edited has not had both a `ruff format` and an import-only `ruff check --fix --select I,F401` name it, or a folder
 above it, after its newest Edit or Write: the gate's ruff steps would fail its fast tier on what the two edits fix.
-Edit times come from `session_file_edit_times`; ruff runs from `command_history.ruff_run_kind` over each landed shell
+Edit times come from `session_edited_files`, the newest landed edit of each file; ruff runs from `command_history.ruff_run_kind` over each landed shell
 call (`ruff_run`); a run naming no absolute path covers nothing.
 
 Claude Code can hold a turn's own records back and write them later in one batch; until then a call exists only as
@@ -695,8 +700,8 @@ transcript scan the same way, so a probe of a test edited in the same turn is ve
 launched in the turn counts as running from its copied result, whose launch text names its task. The ruff format and
 import fix a refused launch names run while a card is owed (`card_owed_check.discharges`), since the card that shows
 the launch starting is owed back until the gate runs. A new request shape (`api-request-shape`) or a compaction
-resends the whole context as copies of calls already recorded, so the store indexes no call from a copy after either
-until the next main-thread request (`columns.opens_resend`).
+resends the whole context as copies of calls already recorded, so a copy after either carries no call until the next
+main-thread request (`store.RESEND_OPENED`, `columns.blob_row`).
 
 The rows are `tests/hooks/test_cadence_readiness.py`.
 
@@ -791,9 +796,14 @@ natural break, and the peers sit idle with the machine free.
   and can never lock a session out. An operator turn answers nothing.
 - **The Stop hook's `block:peer-owed` veto is the other half**: a turn cannot end while a reply is owed,
   so ending it is not a way around answering.
-- **The scan is one handler question** (`session.unanswered_peer_messages`): it reads only the rows the store
-  indexes as a peer delivery (a peer origin, or a queue removal absorbed mid-turn) and the `SendMessage` calls, in
-  transcript order, keeps no state between calls, and never sees a half-written line.
+- **The scan is one handler question** (`session.unanswered_peer_messages`): the store keeps, per address, the
+  newest delivery from it and the newest `SendMessage` to it that is no copy, written when the line is appended, and
+  an index holds only the addresses delivered to since that send; for each of those it judges only the deliveries
+  newer than both the send and the last one the same classifier judged, keeps the ones it found asking, and reads
+  only the oldest and newest kept one (`store.pending_peer_asks`), never seeing a half-written line. The kept
+  verdicts are keyed by the classifier's module and qualified name (`judge_names.judge_name`), as the gate history's
+  are, so the classifier is a named function of the message body alone. Its cost grows with the peers owed a reply
+  and what they sent since the last question, never with answered peers, answered traffic or older messages.
 - **Ports.** The transcript, the session registry, the cache and the gate slot's holder are a `Peers`;
   `process_peers()` builds the live one, so the dispatcher, the Stop hook and hook-status keep their calls.
 
@@ -844,8 +854,10 @@ own `main()` calls, so every gate keeps its harness.
 - **Every call records where its time went.** The entry (`harness/entries/hook_dispatcher.py`) writes one line per
   call through `harness/hooks/hook_timings.py` to
   `<account root>\hook-timings\dispatcher-<UTC date>.log`: the event, tool, session and the decision
-  printed, the total, then every span slowest first: the stages before the gates (`quarantine`, `eject`,
-  `sweep`), each gate's import (`import:<gate>`) and judgment (`gate:<gate>`, noted with its decision, or `failed`).
+  printed, the total, then every span slowest first: the quarantine check's import
+  (`import:harness.hooks.session_quarantine`, the first load of the transcripts package) and the stages before the
+  gates (`quarantine`, `eject`, `sweep`), each gate's import (`import:<gate>`) and judgment (`gate:<gate>`, noted with
+  its decision, or `failed`).
   A slow call is read from that line, never reconstructed. The log is on the local disk, so
   recording costs one local append, and timing bounds nothing. The gate-cadence hook, the one gate whose own checks
   can run long, writes a line of its own per dispatched call (`timed_decide`; a test calling `decide` writes none) to
@@ -918,7 +930,7 @@ own `main()` calls, so every gate keeps its harness.
   skills junction counts), pointing to the session's branch worktree, and an `Edit` or
   `Write` after which `settings.json`'s `hooks` block differs or the file no longer parses, and, as a gate change
   that ejects, a file-tool write under the Stop hook's state directory (`claude_temp.stop_gate_state_root_of`) or
-  the hooks' transcript store (`claude_temp.index_stores_under`), whose edited offsets would hide a line from
+  the hooks' transcript store (`claude_temp.index_stores_under`), whose edited rows would hide or invent a line for
   every reader using it. A shell command is judged by its text: it is denied when a statement in it, or a line of
   the script a `pwsh -File` in it runs, names a path in the checkout (absolute with either slash, or through
   `%USERPROFILE%`, `$env:USERPROFILE` or `~`) beside a writing git verb (`apply`, `checkout`, `switch`, `restore`,
@@ -1077,8 +1089,8 @@ the SessionStart hook puts in every session's context.
 
 **Wiring and rows.** Every read reaches the machine through a frozen `Page` (the files, every session's parking-lot
 folder and this session's, the page template, the commit messages written for a checkout, the cadence hook's
-declaration readers and the made-work judge, the environment, whether the turn holds page writes, the session's
-artifact calls, the error recorder and the timings); `process_page()` is the live hooks' `Page`,
+declaration readers and the made-work judge, the environment, whether the turn holds page writes, the keyed page
+questions (`PageReads`), the error recorder and the timings); `process_page()` is the live hooks' `Page`,
 so the dispatcher's `evaluate(tool, input, session_id=, transcript=)` keeps its call. The rows run on
 `FakeFiles` and transcripts written there (`tests/hooks/artifact_bench.py`): `test_artifact_question_rules.py`, `test_artifact_entry_rules.py`,
 `test_artifact_page_recognition.py`, `test_artifact_transcript_reads.py` and `test_artifact_evaluate.py`.
@@ -1129,6 +1141,15 @@ Code stores the words written between tool calls as a `thinking` block whose `si
 and shows them as a progress update, while it stores reasoning as an empty `thinking` block whose signature names
 `thinking`; `session._signature_label` reads that kind. A harness notice (an idle check-in, a task notification, a goal
 re-prompt) carries no human origin and arms nothing, and a rejection with no typed words is the rejection hold's.
+A call whose hook input carries an `agent_id` is a subagent's and is never held: a subagent cannot reply to the
+operator, and the parent that owes the answer is held to it.
+
+**A turn the store cannot read is judged from the prompt.** The prompt hook writes every prompt's words and the
+transcript's size at submit to `<session>.prompted-at.json` beside the stop marker (`mark_prompted`), with no store
+read. When `session.current_turn` answers `Unavailable`, the gate judges those words as the turn's: an ask in them
+holds every call until a Stop's size passes the prompt's. The Stop hook writes its marker at every stop from the file's
+size alone, so the answering stop clears the hold whether or not the store reads. A mid-turn message reaches no prompt
+hook, so an unreadable turn holds only a typed prompt's ask.
 
 **A mid-turn call is judged only once its own tool_use is on disk.** Claude Code writes a reply's text blocks to the
 transcript before its tool_use blocks, so once the turn the gate reads (`session.current_turn`) holds the payload's

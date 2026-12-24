@@ -3,7 +3,7 @@ from typing import Any
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import hook_marks, plain_words, text_lines
 from harness.testing import generated
-from harness.transcripts import session
+from harness.transcripts import columns, session
 from tests.words import line, word
 
 
@@ -41,25 +41,25 @@ def feedback_record(text: str) -> dict[str, Any]:
 
 def test_must_fire_the_feedback_record_hands_back_its_reason() -> None:
     reason = refusal()
-    assert session._feedback_text(feedback_record(reason)) == reason
+    assert columns.feedback_text(feedback_record(reason)) == reason
 
 
 def test_must_fire_a_stop_context_attachment_hands_back_its_reason() -> None:
     reason = refusal()
-    assert session._feedback_text(context_attachment(reason)) == reason
+    assert columns.feedback_text(context_attachment(reason)) == reason
 
 
 def test_control_a_session_start_context_is_no_refusal() -> None:
-    assert session._feedback_text(context_attachment(refusal(), event=protocol.SESSION_START)) is None
+    assert columns.feedback_text(context_attachment(refusal(), event=protocol.SESSION_START)) is None
 
 
 def test_control_another_attachment_is_no_refusal() -> None:
     attachment = {protocol.TYPE: word(), protocol.HOOK_EVENT: protocol.STOP_EVENT, protocol.STDOUT: refusal()}
-    assert session._feedback_text({protocol.TYPE: protocol.ATTACHMENT, protocol.ATTACHMENT: attachment}) is None
+    assert columns.feedback_text({protocol.TYPE: protocol.ATTACHMENT, protocol.ATTACHMENT: attachment}) is None
 
 
 def test_control_an_operator_message_is_no_refusal() -> None:
-    assert session._feedback_text(user_message(refusal())) is None
+    assert columns.feedback_text(user_message(refusal())) is None
 
 
 def uses_of(tools: int, work: int) -> tuple[session.Used, ...]:

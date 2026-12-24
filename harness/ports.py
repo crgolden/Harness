@@ -9,15 +9,22 @@ type Statement = tuple[str, Sequence[Any]]
 
 
 class StoreError(OSError):
-    def __init__(self, message: str, *, corrupt: bool) -> None:
+    def __init__(self, message: str, *, corrupt: bool, stale: bool = False) -> None:
         super().__init__(message)
         self.corrupt = corrupt
+        self.stale = stale
 
 
 class Stores(Protocol):
     def locked(self, store: str) -> AbstractContextManager[None]: ...
 
+    def snapshot(self, store: str) -> AbstractContextManager[object]: ...
+
     def read(self, store: str, statement: str, values: Sequence[Any]) -> list[tuple[Any, ...]]: ...
+
+    def pinned_read(
+        self, store: str, snapshot: object, statement: str, values: Sequence[Any]
+    ) -> list[tuple[Any, ...]]: ...
 
     def write(self, store: str, statements: Sequence[Statement]) -> None: ...
 

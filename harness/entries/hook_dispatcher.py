@@ -9,6 +9,7 @@ from harness.hooks import hook_timings
 from harness.hooks import invoke_hook_dispatcher as dispatcher
 from harness.shared import claude_temp, exit_codes, harness_root, json_fields, messages, python_args, session_home
 from harness.shared.adapter_set import Adapters
+from harness.transcripts import session
 
 TIMINGS_HOOK = "dispatcher"
 
@@ -24,6 +25,7 @@ def live_dispatch(clock: hook_timings.Clock, adapters: Adapters) -> dispatcher.D
         files=file_io,
         adapters=adapters,
         catalog=functools.cache(functools.partial(messages.process_catalog, adapters)),
+        reading=session.one_read,
     )
 
 

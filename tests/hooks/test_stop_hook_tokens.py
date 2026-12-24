@@ -1,9 +1,9 @@
 import pytest
 
-from harness.hooks import parked_questions, parking_lot_fields, stop_tokens
+from harness.hooks import parked_questions, parking_lot_fields
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import plain_words, text_lines
+from harness.shared import plain_words, stop_tokens, text_lines
 from harness.testing import generated
 from tests import picks
 from tests.words import QUOTE, line, word

@@ -1,8 +1,8 @@
 import json
 import os
 import re
-from collections.abc import Callable, Iterable
-from typing import Any
+from collections.abc import Callable, Iterable, Mapping
+from typing import Any, Protocol
 
 from harness.ports import ErrorRecorder, GitCalls, LatchFiles
 from harness.shared import (
@@ -11,6 +11,7 @@ from harness.shared import (
     exit_codes,
     git_args,
     json_fields,
+    judge_names,
     messages,
     run_output,
     text_lines,
@@ -114,24 +115,29 @@ def latched_branches(state: dict[str, Any] | None) -> list[Branch]:
     return [tuple(made) for made in (state or {}).get(MADE, [])]
 
 
-def made_in(commands: Iterable[str | None]) -> dict[str, Any]:
-    made: list[list[str | None]] = []
-    for command in commands:
-        found = branch_made(command)
-        if found:
-            made += new_branches([found], made)
-    return {MADE: made}
+class CalledWith(Protocol):
+    @property
+    def input(self) -> Mapping[str, Any]: ...
+
+
+def made_target(call: CalledWith) -> list[str | None] | None:
+    found = branch_made(json_fields.text(call.input, claude_code_protocol.COMMAND))
+    return None if found is None else [json.dumps(list(found), separators=json_fields.COMPACT_SEPARATORS)]
 
 
 def process_branches(adapters: Adapters) -> BranchesRead:
     from harness.transcripts import session
 
+    judging = session.EditJudging(
+        (), tuple(sorted(tool_work.SHELL_TOOLS)), made_target, judge_names.judge_name(made_target)
+    )
+
     def made(transcript: handle.Session) -> dict[str, Any] | None:
-        found = session.tool_calls(transcript, tool_work.SHELL_TOOLS, transcripts=adapters)
-        calls = session.otherwise(found, None)
-        if calls is None:
+        found = session.otherwise(session.judged_targets(transcript, judging, transcripts=adapters), None)
+        if found is None:
             return None
-        return made_in(json_fields.text(call.input, claude_code_protocol.COMMAND) for call in calls)
+        ordered = sorted(found.values(), key=lambda judged: judged.position)
+        return {MADE: new_branches((tuple(json.loads(judged.path)) for judged in ordered), [])}
 
     return made
 

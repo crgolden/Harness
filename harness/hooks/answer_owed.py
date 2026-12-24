@@ -6,9 +6,8 @@ from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from harness.hooks import stop_tokens
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import messages, plain_words
+from harness.shared import messages, plain_words, stop_tokens
 from harness.shared.adapter_set import Adapters, built
 from harness.shared.safe_names import safe_name
 from harness.transcripts import handle, session
@@ -32,6 +31,8 @@ MID_TURN_REASON = messages.Message(
 )
 CHECKPOINT = messages.Message("answer_owed.CHECKPOINT", "Answer delivered; continue with the work.")
 STOPPED_SUFFIX = ".stopped-at.json"
+PROMPTED_SUFFIX = ".prompted-at.json"
+SAID = "said"
 ASK = "ask"
 OFFSET = "offset"
 MID_TURN = "mid_turn"
@@ -105,7 +106,7 @@ class MarkFiles(Protocol):
 @dataclass(frozen=True)
 class Owed:
     files: MarkFiles
-    turn: Callable[[handle.Session], session.Turn]
+    turn: Callable[[handle.Session], session.Turn | session.Unavailable]
     judge: Callable[[], WorkJudge]
     state_root: Callable[[], str]
 
@@ -119,12 +120,9 @@ def stop_gate_judge() -> WorkJudge:
 def process_owed(adapters: Adapters) -> Owed:
     from harness.shared import claude_temp
 
-    def turn(transcript: handle.Session) -> session.Turn:
-        return session.otherwise(session.current_turn(transcript, transcripts=adapters), session.NO_TURN)
-
     return Owed(
         files=adapters.files,
-        turn=turn,
+        turn=functools.partial(session.current_turn, transcripts=adapters),
         judge=stop_gate_judge,
         state_root=functools.partial(claude_temp.stop_gate_state_root_of, adapters),
     )
@@ -175,12 +173,47 @@ def state_of(turn: session.Turn, judge: Callable[[], WorkJudge]) -> State:
     }
 
 
-def ask_state(transcript: handle.Session, owed: Owed) -> State:
-    return state_of(owed.turn(transcript), owed.judge)
+def ask_state(transcript: handle.Session, owed: Owed, state_root: str, safe_id: str) -> State:
+    turn = owed.turn(transcript)
+    if isinstance(turn, session.Unavailable):
+        turn = prompted_turn(state_root, safe_id, owed.files)
+    return state_of(turn, owed.judge)
 
 
 def stopped_path(state_root: str, safe_id: str) -> str:
     return os.path.join(state_root, safe_id + STOPPED_SUFFIX)
+
+
+def prompted_path(state_root: str, safe_id: str) -> str:
+    return os.path.join(state_root, safe_id + PROMPTED_SUFFIX)
+
+
+def mark_prompted(transcript: handle.Session, session_id: object, prompt: object, owed: Owed | Adapters) -> None:
+    if not transcript or not isinstance(prompt, str) or not prompt.strip():
+        return
+    place = built(owed, process_owed)
+    try:
+        size = session.end_mark(transcript, files=place.files)
+        if isinstance(size, session.Unavailable):
+            return
+        state_root = place.state_root()
+        given = session_id if isinstance(session_id, str) else None
+        place.files.make_dirs(state_root)
+        place.files.write_text(
+            prompted_path(state_root, session.safe_id(transcript, given)), json.dumps({SIZE: size, SAID: prompt})
+        )
+    except OSError:
+        return
+
+
+def prompted_turn(state_root: str, safe_id: str, files: MarkFiles) -> session.Turn:
+    try:
+        found = json.loads(files.read_text(prompted_path(state_root, safe_id)))
+    except OSError, ValueError:
+        return session.NO_TURN
+    if not isinstance(found, dict) or not isinstance(found.get(SAID), str):
+        return session.NO_TURN
+    return session.Turn(found[SAID], session.persisted_mark(found.get(SIZE)), False, False, ())
 
 
 def mark_stopped(state_root: str, safe_id: str, transcript: handle.Session, owed: Owed | Adapters) -> None:
@@ -225,7 +258,7 @@ def answering_stop(
 
 
 def ask_owed(transcript: handle.Session, state_root: str, safe_id: str, owed: Owed) -> bool:
-    state = ask_state(transcript, owed)
+    state = ask_state(transcript, owed, state_root, safe_id)
     return state.get(ASK) is not None and since_stop(state.get(OFFSET), stopped_at(state_root, safe_id, owed.files))
 
 
@@ -261,13 +294,18 @@ def problem(state: State, stopped: session.TranscriptMark | None) -> messages.Te
 
 
 def evaluate(
-    transcript: handle.Session, session_id: str | None, tool_use_id: str | None, owed: Owed | Adapters
+    transcript: handle.Session,
+    session_id: str | None,
+    tool_use_id: str | None,
+    owed: Owed | Adapters,
+    agent_id: str | None = None,
 ) -> tuple[str, messages.Text | None]:
-    if not transcript or not session_id:
+    if not transcript or not session_id or (agent_id is not None and agent_id.strip()):
         return DEFER, None
     owed = built(owed, process_owed)
-    stopped = stopped_at(owed.state_root(), safe_name(session_id), owed.files)
-    now = ask_state(transcript, owed)
+    state_root, safe_id = owed.state_root(), safe_name(session_id)
+    stopped = stopped_at(state_root, safe_id, owed.files)
+    now = ask_state(transcript, owed, state_root, safe_id)
     found = problem(now, stopped)
     if not found:
         return DEFER, None

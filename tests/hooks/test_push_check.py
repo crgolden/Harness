@@ -2,7 +2,7 @@ from typing import Any
 
 import pytest
 
-from harness.hooks import landing_words
+from harness.hooks import landing_words, parked_questions, parking_lot_fields
 from harness.hooks import push_check as gate
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import messages
@@ -17,24 +17,31 @@ from tests.words import folder, line, word
 
 class Bench:
     def __init__(self, pushes: list[str], parked: list[str] | None = None) -> None:
-        self.transcript = handle.named(folder(word()))
+        self.files = FakeFiles()
+        self.transcript = transcript_fixtures.placed(self.files.temp)
         self.ids = [word() for _ in pushes]
-        self.pushes = pushes
+        records = b"".join(
+            compact_line(push_record(call_id, said)) for call_id, said in zip(self.ids, pushes, strict=True)
+        )
+        transcript_fixtures.write_bytes(self.files, self.transcript, records)
         self.parked_ids = parked
         self.asked: list[handle.Session] = []
         self.errors: list[BaseException] = []
+        self.real = gate.process_pushes(fake_adapters(self.files))
 
-    def pushed(self, transcript: handle.Session) -> list[tuple[str, str]]:
+    def repeated(self, transcript: handle.Session, message: str, current: str | None) -> bool:
         self.asked.append(transcript)
-        return list(zip(self.ids, self.pushes, strict=True))
+        return self.real.repeated(transcript, message, current)
 
     def parked(self, transcript: handle.Session) -> list[tuple[Any, str]]:
         if self.parked_ids is None:
             raise OSError(transcript)
-        return [(word(), number + gate.ID_JOIN + word()) for number in self.parked_ids]
+        return [(word(), number + parked_questions.ID_SEPARATOR + word()) for number in self.parked_ids]
 
     def handed(self) -> gate.Pushes:
-        return gate.Pushes(pushed=self.pushed, parked=self.parked, record=self.errors.append)
+        return gate.Pushes(
+            repeated=self.repeated, named_before=self.real.named_before, parked=self.parked, record=self.errors.append
+        )
 
     def judge(
         self, message: str, tool: str = protocol.PUSH_NOTIFICATION, call: str | None = None
@@ -54,7 +61,7 @@ def push_record(call_id: str, message: str) -> dict[str, Any]:
 
 def question() -> tuple[str, str]:
     number = str(generated.number())
-    return number, gate.QUESTION_PREFIX + number
+    return number, parking_lot_fields.QUESTION_LETTER + number
 
 
 def asking(name: str, decision_word: str = picks.first(gate.DECISION_WORDS)) -> str:
@@ -64,7 +71,7 @@ def asking(name: str, decision_word: str = picks.first(gate.DECISION_WORDS)) -> 
 def test_must_block_a_push_naming_a_question_the_session_never_parked() -> None:
     number, name = question()
     other = str(int(number) + generated.number())
-    assert Bench([], [gate.QUESTION_PREFIX + other]).judge(asking(name)) == (
+    assert Bench([], [parking_lot_fields.QUESTION_LETTER + other]).judge(asking(name)) == (
         gate.DENY,
         gate.UNPARKED_REASON.format(ids=name),
     )
@@ -137,7 +144,7 @@ def test_control_a_landing_ask_after_the_question_reaches_the_operator(landing_v
 
 def test_control_a_new_question_reaches_the_operator() -> None:
     number, name = question()
-    newer = gate.QUESTION_PREFIX + str(int(number) + generated.number())
+    newer = parking_lot_fields.QUESTION_LETTER + str(int(number) + generated.number())
     assert Bench([asking(name)], [newer]).judge(asking(newer)) == (gate.DEFER, None)
 
 
@@ -173,9 +180,18 @@ def test_must_read_no_earlier_push_with_no_transcript() -> None:
     assert (found, bench.asked) == ((gate.DEFER, None), [])
 
 
-def test_must_read_each_push_the_transcript_holds_with_its_call_id() -> None:
-    files, transcript = FakeFiles(), transcript_fixtures.placed(folder(word()))
-    made = [(word(), word()), (word(), word())]
-    records = b"".join(compact_line(push_record(call_id, said)) for call_id, said in made)
-    transcript_fixtures.write_bytes(files, transcript, records)
-    assert gate.process_pushes(fake_adapters(files)).pushed(transcript) == made
+def test_control_an_earlier_push_naming_a_longer_question_id_names_no_shorter_one() -> None:
+    _, name = question()
+    longer = name + str(generated.number())
+    assert Bench([asking(longer)], [name]).judge(asking(name)) == (gate.DEFER, None)
+
+
+def test_must_read_a_question_an_earlier_push_named_in_capitals_as_named() -> None:
+    _, name = question()
+    assert Bench([asking(name.upper())]).judge(asking(name)) == (gate.DENY, gate.REPEATED_IDS_REASON.format(ids=name))
+
+
+def test_control_text_differing_from_an_earlier_push_is_no_repeat() -> None:
+    _, name = question()
+    found = Bench([asking(name)], [name]).judge(asking(name) + generated.blank() + word())
+    assert found == (gate.DENY, gate.REPEATED_IDS_REASON.format(ids=name))

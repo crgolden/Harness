@@ -17,8 +17,8 @@ ARTIFACT_TOOLS = (protocol.ARTIFACT,)
 
 @dataclass(frozen=True)
 class Reports:
-    pins: Callable[[handle.Session], list[session.GoalPin]]
-    publishes: Callable[[handle.Session], list[session.ToolCall]]
+    first_pin: Callable[[handle.Session, str], session.TranscriptOrder | None]
+    publishes: Callable[[handle.Session, session.TranscriptOrder], list[session.ToolCall]]
 
 
 def audit_goal(goal: str | None) -> bool:
@@ -50,26 +50,26 @@ def inline_publish(_name: str, given: Mapping[str, Any]) -> bool:
 
 
 def process_reports(adapters: Adapters) -> Reports:
-    def pins(transcript: handle.Session) -> list[session.GoalPin]:
-        return session.known(session.goal_pins(transcript, transcripts=adapters))
+    def first_pin(transcript: handle.Session, goal: str) -> session.TranscriptOrder | None:
+        return session.known(session.first_goal_pin(transcript, goal, transcripts=adapters))
 
-    def publishes(transcript: handle.Session) -> list[session.ToolCall]:
-        return session.known(session.tool_calls(transcript, ARTIFACT_TOOLS, transcripts=adapters, whole=inline_publish))
+    def publishes(transcript: handle.Session, pin: session.TranscriptOrder) -> list[session.ToolCall]:
+        window = session.CallsAfter(pin)
+        return session.known(
+            session.tool_calls(transcript, ARTIFACT_TOOLS, window, transcripts=adapters, whole=inline_publish)
+        )
 
-    return Reports(pins, publishes)
+    return Reports(first_pin, publishes)
 
 
 def published_report(
     transcript: handle.Session, goal: str, parking_url: str | None, *, reports: Reports | Adapters
 ) -> bool:
     reads = built(reports, process_reports)
-    pin = next((found.position for found in reads.pins(transcript) if found.condition == goal.strip()), None)
+    pin = reads.first_pin(transcript, goal)
     if pin is None:
         return False
     return any(
-        call.position > pin
-        and report_publish(call.input, parking_url)
-        and call.result is not None
-        and not call.result.is_error
-        for call in reads.publishes(transcript)
+        report_publish(call.input, parking_url) and call.result is not None and not call.result.is_error
+        for call in reads.publishes(transcript, pin)
     )

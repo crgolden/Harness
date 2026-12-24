@@ -4,9 +4,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from harness.hooks import stop_tokens
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import claude_temp, hook_marks, os_names, session_home, text_lines, workspace_names
+from harness.shared import claude_temp, hook_marks, os_names, session_home, stop_tokens, text_lines, workspace_names
 from harness.skills.hook_status import hook_status
 from harness.testing import generated
 from harness.transcripts import handle

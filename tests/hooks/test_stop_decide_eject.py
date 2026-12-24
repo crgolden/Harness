@@ -68,7 +68,7 @@ def test_control_a_stop_refused_under_its_budget_keeps_its_tag() -> None:
 
 def stopping(owed_eject: bool = False) -> types.SimpleNamespace:
     return types.SimpleNamespace(
-        operator_marker=word(), stop_made=word(), owed_eject=owed_eject, work_total=generated.number()
+        operator_marker=word(), stop_made=word(), owed_eject=owed_eject, work_mark=[generated.number()]
     )
 
 
@@ -94,7 +94,7 @@ def test_must_save_the_counts_the_next_stop_reads() -> None:
         gate.EJECTED: False,
         gate.EJECTMARKER: stop.operator_marker,
         gate.IDLE_RUN: run,
-        gate.WORK_TOTAL: stop.work_total,
+        gate.WORK_MARK: stop.work_mark,
     }
     assert state == expected
 

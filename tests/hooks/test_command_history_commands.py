@@ -1,11 +1,10 @@
 import os
 from datetime import UTC, datetime
-from typing import Any
 
 import pytest
 
 from harness.hooks import command_history as scan
-from harness.shared import claude_code_protocol, utc_marks
+from harness.shared import claude_code_protocol, workspace_names
 from harness.testing import generated
 from harness.transcripts import session
 from tests.words import folder, line, quoted, word
@@ -138,42 +137,58 @@ def shell_call(command: str, at: datetime | None, call: str | None = None) -> se
     )
 
 
-def shell_launches(command: str, at: datetime | None, call: str | None = None) -> tuple[Any, scan.Launches]:
-    found: Any = scan.empty_scan()
+def shell_launches(command: str, at: datetime | None, call: str | None = None) -> scan.Launches:
     launches: scan.Launches = {}
-    scan.absorb_call(found, shell_call(command, at, call), launches)
-    return found, launches
+    scan.absorb_launch(shell_call(command, at, call), launches)
+    return launches
 
 
-def shell_scan(command: str, at: datetime | None) -> Any:
-    found, _ = shell_launches(command, at)
-    return found
+def shell_targets(command: str) -> list[str | None] | None:
+    return scan.shell_edit_targets(shell_call(command, moment()))
 
 
 def test_must_count_a_format_run_only_against_the_paths_it_names() -> None:
-    named, at = path(), moment()
-    found = shell_scan(line(scan.RUFF, scan.FORMAT_WORD, quoted(named)), at)
-    assert found[scan.EDITS] == [[utc_marks.record_stamp(at), named]]
+    named = path()
+    assert shell_targets(line(scan.RUFF, scan.FORMAT_WORD, quoted(named))) == [named]
 
 
 def test_must_count_a_cleanup_run_against_the_solution_it_names() -> None:
-    solution, at = path(), moment()
-    found = shell_scan(line(scan.JB, scan.CLEANUP_WORD, solution), at)
-    assert found[scan.EDITS] == [[utc_marks.record_stamp(at), solution]]
+    solution = path()
+    assert shell_targets(line(scan.JB, scan.CLEANUP_WORD, solution)) == [solution]
 
 
 def test_control_a_format_run_naming_no_absolute_path_counts_against_every_checkout() -> None:
-    at = moment()
-    found = shell_scan(line(scan.RUFF, scan.FORMAT_WORD, word()), at)
-    assert found[scan.EDITS] == [[utc_marks.record_stamp(at), None]]
+    assert shell_targets(line(scan.RUFF, scan.FORMAT_WORD, word())) == [None]
+
+
+def test_control_a_command_that_edits_nothing_names_no_edit_target() -> None:
+    assert shell_targets(line(word(), word())) is None
 
 
 def test_must_track_a_shell_command_that_edits_nothing_as_a_gate_candidate() -> None:
     command, call = line(word(), word()), word()
-    _, launches = shell_launches(command, moment(), call)
+    launches = shell_launches(command, moment(), call)
     assert [(found.id, given) for found, given in launches.values()] == [(call, command)]
 
 
 def test_control_an_editing_command_is_no_gate_candidate() -> None:
-    _, launches = shell_launches(line(scan.RUFF, scan.FORMAT_WORD), None)
-    assert launches == {}
+    assert shell_launches(line(scan.RUFF, scan.FORMAT_WORD), None) == {}
+
+
+def test_must_stamp_each_kept_edit_with_its_recorded_time() -> None:
+    at, target = moment(), path()
+    assert scan.kept_edits([session.FileEdit(at, target, False)]) == [(at.timestamp(), target)]
+
+
+def test_must_drop_an_edit_whose_time_cannot_be_read() -> None:
+    assert scan.kept_edits([session.FileEdit(None, path(), False)]) == []
+
+
+def test_must_drop_a_markdown_edit_made_by_an_edit_tool() -> None:
+    markdown = path() + workspace_names.MARKDOWN_SUFFIX
+    assert scan.kept_edits([session.FileEdit(moment(), markdown, False)]) == []
+
+
+def test_control_a_markdown_target_of_a_shell_edit_is_kept() -> None:
+    at, markdown = moment(), path() + workspace_names.MARKDOWN_SUFFIX
+    assert scan.kept_edits([session.FileEdit(at, markdown, True)]) == [(at.timestamp(), markdown)]

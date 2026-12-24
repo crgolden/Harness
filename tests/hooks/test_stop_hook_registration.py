@@ -18,17 +18,22 @@ class Desk:
         self.url = generated.lowercase_token()
         self.machine = generated.lowercase_token()
 
-    def calls(self, transcript: handle.Session, names: Sequence[str], whole: object) -> list[session.ToolCall]:
+    def row_writes(self, transcript: handle.Session, key: session.DocKey) -> list[session.ToolCall]:
+        return []
+
+    def calls(
+        self, transcript: handle.Session, names: Sequence[str], window: session.CallWindow
+    ) -> list[session.ToolCall]:
         return []
 
     def unprompted(self, transcript: handle.Session, position: int) -> bool:
         return False
 
     def board(self) -> coordination.Board:
-        return coordination.Board(self.files, self.calls, self.unprompted, self.machine, self.url)
+        return coordination.Board(self.files, self.row_writes, self.calls, self.unprompted, self.machine, self.url)
 
     def unconfigured(self) -> coordination.Board:
-        return coordination.Board(self.files, self.calls, self.unprompted, self.machine, None)
+        return coordination.Board(self.files, self.row_writes, self.calls, self.unprompted, self.machine, None)
 
     def latch(self, suffix: str) -> None:
         self.files.write_text(coordination.latch_path(self.state, self.session, suffix), self.session)

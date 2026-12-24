@@ -287,7 +287,7 @@ def test_must_let_a_resource_sample_through_once_the_operator_asked_for_monitori
     bench.said.append(line(gate.MONITOR_WORD, word(), resource_word))
     sample = line(resource_sampler, word())
     assert judged(bench, transcript, claude_code_protocol.POWERSHELL, shell_input(sample), [output_file()]) is None
-    assert bench.spoken_asks == [(transcript, None, False)]
+    assert bench.spoken_asks == [(transcript, gate.MONITOR_WORD, None, False)]
 
 
 @pytest.mark.parametrize("monitored_resource", gate.MONITORED_RESOURCES)

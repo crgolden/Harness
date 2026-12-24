@@ -12,10 +12,8 @@ from typing import Any, Protocol
 from harness import ports
 from harness.hooks import (
     declaration,
-    goal_pin,
     peer_message_check,
     session_name_check,
-    stop_tokens,
 )
 from harness.ports import ErrorRecorder
 from harness.shared import (
@@ -31,6 +29,7 @@ from harness.shared import (
     process_liveness,
     safe_names,
     session_home,
+    stop_tokens,
     text_lines,
     utc_marks,
     workspace_names,
@@ -791,7 +790,7 @@ class TailScan:
     def fold_operator(self, text: str, at: datetime | None) -> None:
         self.state[LAST_OPERATOR_AT] = at
         self.event(OPERATOR_MESSAGE, at)
-        pin = goal_pin.goal_pin(text)
+        pin = stop_tokens.goal_pin(text)
         if pin and (self.state[GOAL] is None or self.state[GOAL].get(SOURCE) != claude_code_protocol.GOAL_COMMAND):
             self.state[GOAL] = {
                 TEXT: pin,

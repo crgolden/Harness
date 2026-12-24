@@ -3,8 +3,7 @@ import types
 from typing import Any
 
 from harness.hooks import stop_check as gate
-from harness.hooks import stop_tokens
-from harness.shared import plain_words
+from harness.shared import plain_words, stop_tokens
 from harness.transcripts import handle
 from tests.fakes import fake_adapters
 from tests.hooks.stop_bench import Recorder

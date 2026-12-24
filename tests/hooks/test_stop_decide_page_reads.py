@@ -1,6 +1,6 @@
-from harness.hooks import parked_questions, stop_tokens
+from harness.hooks import parked_questions
 from harness.hooks import stop_check as gate
-from harness.shared import claude_code_protocol, hook_marks, plain_words, text_lines
+from harness.shared import claude_code_protocol, hook_marks, plain_words, stop_tokens, text_lines
 from tests.hooks.stop_bench import written
 from tests.words import phrase, word
 

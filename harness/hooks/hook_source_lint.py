@@ -13,7 +13,6 @@ from harness.hooks import (
     session_quarantine,
     shell_command_rules,
     stop_check,
-    stop_tokens,
     transcript_read_lint,
     triage_check,
 )
@@ -25,6 +24,7 @@ from harness.shared import (
     hook_marks,
     messages,
     plain_words,
+    stop_tokens,
     text_lines,
     workspace_names,
 )
@@ -153,7 +153,6 @@ PLANTED_UNSCOPED = (
 )
 PLANTED_UNSCOPED_LINE = 6
 UNSCOPED_CONTROL = "control: the bundle-scope rule no longer sees a planted bundle built above its broad try"
-TOKENS_OWNER = os.path.basename(stop_tokens.__file__)
 HAND_ROLLED_WORDS = (
     stop_tokens.GOAL_TOKEN,
     stop_tokens.NEEDED,
@@ -326,9 +325,7 @@ def hand_rolled_tokens(text: str, module: str) -> list[str]:
 
 
 def token_pattern_problems(files: ListedTextFiles, folder: str) -> list[str]:
-    names = sorted(
-        name for name in files.list_dir(folder) if name.endswith(workspace_names.PYTHON_SUFFIX) and name != TOKENS_OWNER
-    )
+    names = sorted(name for name in files.list_dir(folder) if name.endswith(workspace_names.PYTHON_SUFFIX))
     return [
         HAND_ROLLED_TOKEN.format(at=at)
         for name in names

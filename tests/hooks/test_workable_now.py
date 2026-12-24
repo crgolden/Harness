@@ -19,7 +19,7 @@ class Place:
         self.rejected_scripts: list[str] = []
         self.master = False
         self.held = False
-        self.total = generated.number()
+        self.mark: workable_now.Work = [generated.number(), generated.text()]
         self.files = files or FakeFiles()
         self.asked: list[Any] = []
         self.transcript = transcript_fixtures.placed(self.files.temp)
@@ -32,7 +32,7 @@ class Place:
             owed=self.owed,
             is_master=self.is_master,
             holds_writes=self.holds_writes,
-            work_total=self.work_total,
+            work_mark=self.work_mark,
             rejected=self.rejected,
             files=self.files,
         )
@@ -54,17 +54,17 @@ class Place:
     def holds_writes(self, transcript: handle.Session) -> bool:
         return self.held
 
-    def work_total(self, transcript: handle.Session) -> int:
+    def work_mark(self, transcript: handle.Session) -> workable_now.Work:
         self.asked.append(transcript)
-        return self.total
+        return self.mark
 
     def found(self) -> Sequence[str]:
         return workable_now.workable(self.transcript, self.session, place=self.workable())
 
-    def remember(self, items: list[str], work: int, marker: str | None = None) -> None:
+    def remember(self, items: list[str], work: workable_now.Work, marker: str | None = None) -> None:
         workable_now.remember(self.root, self.session, items, work, marker, files=self.files)
 
-    def repeats(self, items: list[str], work: int, marker: str | None = None) -> bool:
+    def repeats(self, items: list[str], work: workable_now.Work, marker: str | None = None) -> bool:
         return workable_now.repeats(self.root, self.session, items, work, marker, files=self.files)
 
 
@@ -136,9 +136,9 @@ def test_must_read_the_rejected_calls_through_the_handed_adapters() -> None:
     assert bound(rejected) == (rejection_hold.refused_scripts, dict(adapters=adapters))
 
 
-def test_must_count_the_work_the_held_records_total() -> None:
+def test_must_mark_the_work_the_held_records_mark() -> None:
     place = Place()
-    assert workable_now.work_count(place.transcript, place=place.workable()) == place.total
+    assert workable_now.work_mark(place.transcript, place=place.workable()) == place.mark
     assert place.asked == [place.transcript]
 
 
@@ -161,50 +161,50 @@ def test_must_read_the_turns_page_writes_through_the_handed_adapters() -> None:
 
 def test_must_read_the_same_list_and_count_in_any_order_as_a_repeat() -> None:
     place, items = Place(), [generated.text(), generated.text()]
-    place.remember(items, place.total)
-    assert place.repeats(list(reversed(items)), place.total) is True
+    place.remember(items, place.mark)
+    assert place.repeats(list(reversed(items)), place.mark) is True
 
 
 def test_must_read_the_same_list_under_the_same_operator_message_as_a_repeat() -> None:
     place, items, marker = Place(), [generated.text()], generated.text()
-    place.remember(items, place.total, marker)
-    assert place.repeats(items, place.total, marker) is True
+    place.remember(items, place.mark, marker)
+    assert place.repeats(items, place.mark, marker) is True
 
 
 def test_control_a_changed_list_is_no_repeat() -> None:
     place = Place()
-    place.remember([generated.text()], place.total)
-    assert place.repeats([generated.text()], place.total) is False
+    place.remember([generated.text()], place.mark)
+    assert place.repeats([generated.text()], place.mark) is False
 
 
 def test_control_a_working_call_since_is_no_repeat() -> None:
     place, items = Place(), [generated.text()]
-    place.remember(items, place.total)
-    assert place.repeats(items, place.total + generated.count()) is False
+    place.remember(items, place.mark)
+    assert place.repeats(items, [*place.mark, generated.text()]) is False
 
 
 def test_control_an_operator_message_between_two_stops_is_no_repeat() -> None:
     place, items = Place(), [generated.text()]
-    place.remember(items, place.total, generated.text())
-    assert place.repeats(items, place.total, generated.text()) is False
+    place.remember(items, place.mark, generated.text())
+    assert place.repeats(items, place.mark, generated.text()) is False
 
 
 def test_control_no_state_is_no_repeat() -> None:
     place = Place()
-    assert place.repeats([generated.text()], place.total) is False
+    assert place.repeats([generated.text()], place.mark) is False
 
 
 def test_control_a_state_that_is_no_json_is_no_repeat() -> None:
     place, items = Place(), [generated.text()]
     place.files.write_text(workable_now.state_path(place.root, place.session), generated.text())
-    assert place.repeats(items, place.total) is False
+    assert place.repeats(items, place.mark) is False
 
 
 def test_must_write_the_state_under_the_sessions_name() -> None:
     place, items, marker = Place(), [generated.text()], generated.text()
-    place.remember(items, place.total, marker)
+    place.remember(items, place.mark, marker)
     written = place.files.read_text(workable_now.state_path(place.root, place.session))
-    assert json.loads(written) == workable_now.state_of(items, place.total, marker)
+    assert json.loads(written) == workable_now.state_of(items, place.mark, marker)
 
 
 def test_must_name_the_state_file_for_the_session() -> None:
@@ -215,7 +215,7 @@ def test_must_name_the_state_file_for_the_session() -> None:
 
 def test_control_a_state_that_cannot_be_written_is_left_unwritten() -> None:
     place = Place(RefusingFolders())
-    place.remember([generated.text()], place.total)
+    place.remember([generated.text()], place.mark)
     assert place.files.file_paths() == set()
 
 

@@ -1,8 +1,7 @@
 import types
 
 from harness.hooks import stop_check as gate
-from harness.hooks import stop_tokens
-from harness.shared import claude_code_protocol
+from harness.shared import claude_code_protocol, stop_tokens
 from tests import picks
 from tests.fakes import FakeFiles
 from tests.hooks.stop_bench import quiet

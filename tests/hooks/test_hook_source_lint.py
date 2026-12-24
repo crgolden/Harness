@@ -5,8 +5,8 @@ from collections.abc import Callable
 
 import pytest
 
-from harness.hooks import hook_exit_reach, hook_source_lint, shell_command_rules, stop_tokens
-from harness.shared import adapter_set, messages, plain_words, text_lines, workspace_names
+from harness.hooks import hook_exit_reach, hook_source_lint, shell_command_rules
+from harness.shared import adapter_set, messages, plain_words, stop_tokens, text_lines, workspace_names
 from harness.testing import generated
 from tests import picks
 from tests.fakes import FakeFiles
@@ -193,14 +193,6 @@ def test_must_report_a_raw_pattern_spelling_a_stop_token(hand_rolled_word: str) 
     files = FakeFiles({os.path.join(folder, name): text})
     at = hook_source_lint.AT.format(module=name, line=len(text.splitlines()))
     assert hook_source_lint.token_pattern_problems(files, folder) == [hook_source_lint.HAND_ROLLED_TOKEN.format(at=at)]
-
-
-@pytest.mark.parametrize("hand_rolled_word", hook_source_lint.HAND_ROLLED_WORDS)
-def test_control_the_tokens_own_module_may_spell_them(hand_rolled_word: str) -> None:
-    folder = token()
-    owned = raw_token_pattern(hand_rolled_word)
-    files = FakeFiles({os.path.join(folder, hook_source_lint.TOKENS_OWNER): owned})
-    assert hook_source_lint.token_pattern_problems(files, folder) == []
 
 
 def test_control_a_pattern_built_from_the_token_names_is_no_problem() -> None:

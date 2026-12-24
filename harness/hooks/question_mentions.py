@@ -3,8 +3,8 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
-from harness.hooks import parking_lot_fields, stop_tokens
-from harness.shared import artifact_db_calls, claude_code_protocol, json_fields, plain_words
+from harness.hooks import parking_lot_fields
+from harness.shared import artifact_db_calls, claude_code_protocol, json_fields, plain_words, stop_tokens
 from harness.shared.plain_words import phrase_alternation
 
 FIRST_WORD = 0

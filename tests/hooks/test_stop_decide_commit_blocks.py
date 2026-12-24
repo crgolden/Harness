@@ -4,8 +4,7 @@ from typing import Any
 
 from harness.hooks import commit_blocks as blocks
 from harness.hooks import stop_check as gate
-from harness.hooks import stop_tokens
-from harness.shared import plain_words, text_lines
+from harness.shared import plain_words, stop_tokens, text_lines
 from harness.testing import generated
 from tests import picks
 from tests.words import line, word

@@ -1,3 +1,5 @@
+from collections.abc import Callable
+
 import pytest
 
 from harness.hooks import held_records
@@ -21,9 +23,16 @@ def written(*records: Record) -> tuple[handle.Session, Adapters]:
     return transcript_fixtures.write_bytes(files, transcript, compact_lines(*records)), fake_adapters(files)
 
 
-def work(*records: Record) -> int | None:
+def work(*records: Record, after: session.WorkMark = session.NO_WORK) -> int | None:
     path, adapters = written(*records)
-    return held_records.work_total(path, counted=adapters)
+    found = held_records.work_since(path, after, counted=adapters)
+    return None if found is None else found.count
+
+
+def mark(*records: Record) -> session.WorkMark | None:
+    path, adapters = written(*records)
+    found = held_records.work_since(path, None, counted=adapters)
+    return None if found is None else found.mark
 
 
 def held(*records: Record) -> list[session.HeldCall]:
@@ -158,11 +167,36 @@ def test_must_not_hold_the_blob_of_a_call_its_record_already_carries() -> None:
     assert held(made(block), blob(block), request()) == []
 
 
-def test_must_keep_the_work_total_across_the_flush() -> None:
+def test_must_count_no_work_when_a_held_call_flushes_into_its_record() -> None:
     block = call(word())
-    before = work(request(), blob(block))
+    before = mark(request(), blob(block))
+    assert before is not None
     after = (request(), blob(block), made(block))
-    assert (work(*after), held(*after)) == (before, [])
+    assert (work(*after, after=before), held(*after)) == (gate.NO_COUNT, [])
+
+
+def test_control_a_call_made_after_the_mark_counts_as_work() -> None:
+    turn, made_records = [request(), blob(call(word()))], [made(call(word()))]
+    before = mark(*turn)
+    assert before is not None
+    assert work(*turn, *made_records, after=before) == len(made_records)
+
+
+def test_control_an_unmoved_transcript_counts_no_work_since_its_mark() -> None:
+    turn = [made(call(word())), request(), blob(call(word()))]
+    before = mark(*turn)
+    assert before is not None
+    assert work(*turn, after=before) == 0
+
+
+def test_must_round_trip_a_saved_work_mark() -> None:
+    found = session.WorkMark(generated.number(), (word(), word()))
+    assert session.saved_work_mark(found.saved()) == found
+
+
+@pytest.mark.parametrize("saved", [None, [], [True], [word()], [len(word()), len(word())]])
+def test_control_a_saved_value_that_is_no_mark_reads_as_none(saved: object) -> None:
+    assert session.saved_work_mark(saved) is None
 
 
 def test_must_not_clear_held_calls_at_a_sidechain_record() -> None:
@@ -185,7 +219,9 @@ def test_must_hand_the_held_calls_the_input_they_were_made_with() -> None:
 
 
 def test_control_no_transcript_counts_no_work() -> None:
-    assert held_records.work_total(handle.EMPTY, counted=fake_adapters()) == held_records.NO_WORK
+    assert held_records.work_since(handle.EMPTY, None, counted=fake_adapters()) == session.WorkSince(
+        session.NO_WORK, gate.NO_COUNT
+    )
 
 
 def test_must_note_a_held_edit_as_edited() -> None:
@@ -210,26 +246,30 @@ def test_must_count_a_held_call_among_the_tool_and_work_uses() -> None:
     )
 
 
-def test_must_count_work_since_the_saved_total_when_the_transcript_shows_none() -> None:
-    saved = len(word())
+def saved_mark() -> session.WorkMark:
+    return session.WorkMark(generated.number())
+
+
+def test_must_count_work_since_the_saved_mark_when_the_transcript_shows_none() -> None:
     moved = generated.number()
-    assert gate.work_since_saved_total((gate.NO_COUNT, gate.NO_COUNT), saved, saved + moved) == (moved, moved)
+    found = session.WorkSince(saved_mark(), moved)
+    assert gate.work_since_saved_mark((gate.NO_COUNT, gate.NO_COUNT), saved_mark(), found) == (moved, moved)
 
 
-def test_control_an_unmoved_total_leaves_the_transcript_count() -> None:
-    saved = len(word())
-    assert gate.work_since_saved_total((gate.NO_COUNT, gate.NO_COUNT), saved, saved) == (gate.NO_COUNT, gate.NO_COUNT)
+def test_control_no_work_since_the_mark_leaves_the_transcript_count() -> None:
+    unmoved = (gate.NO_COUNT, gate.NO_COUNT)
+    assert gate.work_since_saved_mark(unmoved, saved_mark(), session.WorkSince(saved_mark(), gate.NO_COUNT)) == unmoved
 
 
 def test_must_keep_the_transcript_count_when_it_shows_work() -> None:
     since = len(word())
-    saved = len(word())
-    assert gate.work_since_saved_total((since, since), saved, saved + since + generated.number()) == (since, since)
+    found = session.WorkSince(saved_mark(), since + generated.number())
+    assert gate.work_since_saved_mark((since, since), saved_mark(), found) == (since, since)
 
 
-def test_must_ignore_a_saved_total_that_is_no_number() -> None:
+def test_must_ignore_work_when_no_mark_was_saved() -> None:
     unmoved = (gate.NO_COUNT, gate.NO_COUNT)
-    assert gate.work_since_saved_total(unmoved, word(), len(word())) == unmoved
+    assert gate.work_since_saved_mark(unmoved, None, session.WorkSince(saved_mark(), generated.number())) == unmoved
 
 
 def test_must_take_a_message_riding_a_tool_result_as_the_operator_s_newest() -> None:
@@ -328,6 +368,89 @@ def test_must_keep_the_newer_queued_message_when_an_older_one_flushes() -> None:
     found = operator(*records, carried(older))
     assert found is not None
     assert (found.marker, found.text) == (marker(before), newer)
+
+
+type Seen = tuple[str | None, str, int] | None
+
+
+def seen(found: session.OperatorInput | None) -> Seen:
+    return None if found is None else (found.text, found.marker, found.start)
+
+
+def grown(records: list[Record]) -> list[Seen]:
+    files, transcript = FakeFiles(), handle.named(folder(word()))
+    adapters = fake_adapters(files)
+    answers = []
+    for count in range(1, len(records) + 1):
+        transcript_fixtures.write_bytes(files, transcript, compact_lines(*records[:count]))
+        answers.append(seen(session.known(session.newest_operator_input(transcript, transcripts=adapters))))
+    return answers
+
+
+def built_whole(records: list[Record]) -> list[Seen]:
+    return [seen(operator(*records[:count])) for count in range(1, len(records) + 1)]
+
+
+def pulled_back_then_edited() -> list[Record]:
+    pulled = word()
+    return [
+        typed(word()),
+        queued(protocol.ENQUEUE, pulled),
+        queued(protocol.POP_ALL, pulled),
+        queued(protocol.ENQUEUE, word()),
+        queued(protocol.DEQUEUE),
+    ]
+
+
+def notice_ahead_of_a_message() -> list[Record]:
+    notice = picks.first(protocol.NOT_OPERATOR_QUEUE_OPENS) + word()
+    return [typed(word()), queued(protocol.ENQUEUE, notice), queued(protocol.ENQUEUE, word()), queued(protocol.DEQUEUE)]
+
+
+def older_flushed_after_newer() -> list[Record]:
+    older, newer = word(), word()
+    return [
+        queued(protocol.ENQUEUE, older),
+        queued(protocol.REMOVE, older),
+        queued(protocol.ENQUEUE, newer),
+        queued(protocol.REMOVE, newer),
+        carried(older),
+        carried(newer),
+    ]
+
+
+def rider_between_messages() -> list[Record]:
+    text = word()
+    return [typed(word()), ridden(word()), queued(protocol.ENQUEUE, text), queued(protocol.REMOVE, text), typed(text)]
+
+
+def same_text_queued_twice() -> list[Record]:
+    text = word()
+    return [
+        queued(protocol.ENQUEUE, text),
+        queued(protocol.ENQUEUE, text),
+        queued(protocol.REMOVE, text),
+        carried(text),
+        queued(protocol.REMOVE, text),
+        queued(protocol.POP_ALL),
+    ]
+
+
+QUEUE_CASES = (
+    pulled_back_then_edited,
+    notice_ahead_of_a_message,
+    older_flushed_after_newer,
+    rider_between_messages,
+    same_text_queued_twice,
+)
+
+
+@pytest.mark.parametrize("case", QUEUE_CASES)
+def test_must_answer_the_same_newest_input_whether_the_store_grew_or_was_built_whole(
+    case: Callable[[], list[Record]],
+) -> None:
+    records = case()
+    assert grown(records) == built_whole(records)
 
 
 def test_control_no_transcript_has_no_newest_input() -> None:

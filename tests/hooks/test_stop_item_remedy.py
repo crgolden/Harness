@@ -1,9 +1,9 @@
 from typing import Any
 
-from harness.hooks import declaration_fields, parking_lot_fields, stop_tokens
+from harness.hooks import declaration_fields, parking_lot_fields
 from harness.hooks import stop_check as gate
 from harness.hooks import work_product_closure as closure
-from harness.shared import plain_words, text_lines
+from harness.shared import plain_words, stop_tokens, text_lines
 from harness.testing import generated
 from harness.transcripts import handle
 from tests.hooks.items_bench import Bench, Refusing, Unloadable, declaration, item, question

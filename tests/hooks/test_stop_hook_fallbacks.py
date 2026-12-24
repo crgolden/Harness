@@ -4,9 +4,9 @@ import types
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from harness.hooks import commit_blocks, gate_cadence_check, parking_lot_commits, stop_tokens
+from harness.hooks import commit_blocks, gate_cadence_check, parking_lot_commits
 from harness.hooks import stop_check as gate
-from harness.shared import claude_code_protocol, gate_status, messages, plain_words, text_lines
+from harness.shared import claude_code_protocol, gate_status, messages, plain_words, stop_tokens, text_lines
 from harness.testing import generated
 from harness.transcripts import handle, session
 from tests import picks

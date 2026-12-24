@@ -81,7 +81,7 @@ def main() -> None:
         return
     reason = LOAD_FAILED.format(error=type(failure).__name__, detail=str(failure)[:ERROR_WIDTH])
     try:
-        from harness.hooks import stop_tokens
+        from harness.shared import stop_tokens
 
         pins = token_pins(prompt, stop_tokens.token_line)
     except Exception as error:

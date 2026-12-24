@@ -4,8 +4,8 @@ from typing import Any
 
 import pytest
 
-from harness.hooks import parking_lot_fields, question_mentions, stop_tokens
-from harness.shared import artifact_db_calls, plain_words
+from harness.hooks import parking_lot_fields, question_mentions
+from harness.shared import artifact_db_calls, plain_words, stop_tokens
 from harness.shared import claude_code_protocol as protocol
 from harness.testing import generated
 from tests import picks

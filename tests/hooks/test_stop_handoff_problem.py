@@ -2,9 +2,9 @@ import dataclasses
 import os
 from typing import Any
 
-from harness.hooks import landing_words, stop_tokens
+from harness.hooks import landing_words
 from harness.hooks import stop_check as gate
-from harness.shared import pwsh_args, workspace_names
+from harness.shared import pwsh_args, stop_tokens, workspace_names
 from harness.testing import generated
 from harness.transcripts import handle
 from tests import picks

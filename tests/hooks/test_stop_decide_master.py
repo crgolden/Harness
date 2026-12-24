@@ -1,8 +1,8 @@
 import types
 
-from harness.hooks import master_session, stop_tokens
+from harness.hooks import master_session
 from harness.hooks import stop_check as gate
-from harness.shared import plain_words, text_lines
+from harness.shared import plain_words, stop_tokens, text_lines
 from tests.words import line, phrase, word
 
 MASTER = {master_session.MASTER_SESSION_VARIABLE: master_session.SET}

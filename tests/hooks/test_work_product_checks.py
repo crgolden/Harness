@@ -2,9 +2,9 @@ import dataclasses
 import os
 from collections.abc import Callable, Mapping
 
-from harness.hooks import goal_pin, stop_tokens, work_product_checks
+from harness.hooks import goal_pin, work_product_checks
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import claude_temp, env_names, gates_checkout, plain_words, text_lines, workspace_names
+from harness.shared import claude_temp, env_names, gates_checkout, plain_words, stop_tokens, text_lines, workspace_names
 from harness.testing import generated
 from harness.transcripts import handle, session
 from tests import picks
@@ -35,21 +35,32 @@ class Workbench:
         self.asked: list[handle.Session] = []
         self.refusal: Exception | None = None
 
-    def checks(self) -> work_product_checks.Checks:
-        live = work_product_checks.process_checks(fake_adapters(self.files))
-        return dataclasses.replace(live, messages=self.messages, environ=self.environ, record=self.errors.append)
+    def live(self) -> work_product_checks.Checks:
+        return work_product_checks.process_checks(fake_adapters(self.files))
 
-    def messages(self, transcript: handle.Session) -> list[session.OperatorMessage]:
+    def checks(self) -> work_product_checks.Checks:
+        return dataclasses.replace(
+            self.live(), saying=self.saying, newest=self.newest, environ=self.environ, record=self.errors.append
+        )
+
+    def read(self, transcript: handle.Session) -> None:
         self.asked.append(transcript)
         if self.refusal is not None:
             raise self.refusal
-        return work_product_checks.process_checks(fake_adapters(self.files)).messages(transcript)
+
+    def saying(self, transcript: handle.Session, says: session.Says, key: str) -> list[session.OperatorMessage]:
+        self.read(transcript)
+        return self.live().saying(transcript, says, key)
+
+    def newest(self, transcript: handle.Session) -> session.OperatorMessage | None:
+        self.read(transcript)
+        return self.live().newest(transcript)
 
     def said(self, *records: Record) -> None:
         self.bench.write(list(records))
 
-    def corpus(self) -> list[str]:
-        return work_product_checks.operator_corpus(self.bench.transcript, checks=self.checks())
+    def corpus(self, quote: str) -> list[str]:
+        return work_product_checks.operator_corpus(self.bench.transcript, quote, checks=self.checks())
 
     def folder(self) -> str:
         return os.path.join(self.files.temp, generated.lowercase_token())
@@ -153,63 +164,85 @@ def gates_environ(gates: str) -> Mapping[str, str]:
     return {gates_checkout.GATE_LIBRARY: os.path.join(gates, generated.lowercase_token())}
 
 
-def test_must_hold_every_operator_shape_in_file_order() -> None:
-    bench, typed, mid, rider, refusal = (
-        Workbench(),
-        generated.text(),
-        generated.text(),
-        generated.text(),
-        generated.text(),
-    )
+MARK = generated.lowercase_token()
+
+
+def marked() -> str:
+    return phrase(generated.text(), MARK, generated.text())
+
+
+def test_must_hold_every_operator_shape_saying_the_quote_in_file_order() -> None:
+    bench, typed, mid, rider, refusal = Workbench(), marked(), marked(), marked(), marked()
     bench.said(human(typed), queued(mid), riding(rider), rejected(refusal.upper()))
-    assert bench.corpus() == [normal(typed), normal(mid), normal(rider), normal(refusal)]
+    assert bench.corpus(MARK) == [normal(typed), normal(mid), normal(rider), normal(refusal)]
+
+
+def test_control_an_operator_message_not_saying_the_quote_is_left_out() -> None:
+    bench, typed = Workbench(), marked()
+    bench.said(human(generated.text()), human(typed))
+    assert bench.corpus(MARK) == [normal(typed)]
 
 
 def test_control_a_peer_message_is_not_the_operators() -> None:
     bench = Workbench()
-    bench.said(peer(generated.text()))
-    assert bench.corpus() == []
+    bench.said(peer(marked()))
+    assert bench.corpus(MARK) == []
 
 
 def test_control_stop_feedback_is_not_the_operators() -> None:
     bench = Workbench()
-    bench.said(feedback(generated.text()))
-    assert bench.corpus() == []
+    bench.said(feedback(marked()))
+    assert bench.corpus(MARK) == []
 
 
 def test_control_a_compaction_summary_is_not_the_operators() -> None:
     bench = Workbench()
-    bench.said(summary(generated.text()))
-    assert bench.corpus() == []
+    bench.said(summary(marked()))
+    assert bench.corpus(MARK) == []
 
 
 def test_control_a_tool_result_with_no_rider_is_not_the_operators() -> None:
     bench = Workbench()
-    bench.said(user([{protocol.TYPE: protocol.TOOL_RESULT, protocol.CONTENT: generated.text()}]))
-    assert bench.corpus() == []
+    bench.said(user([{protocol.TYPE: protocol.TOOL_RESULT, protocol.CONTENT: marked()}]))
+    assert bench.corpus(MARK) == []
 
 
 def test_control_a_rejection_with_no_feedback_adds_nothing() -> None:
-    bench, typed = Workbench(), generated.text()
+    bench, typed = Workbench(), marked()
     bench.said(human(typed), rejected(generated.blank()))
-    assert bench.corpus() == [normal(typed)]
+    assert bench.corpus(MARK) == [normal(typed)]
 
 
 def test_must_read_the_corpus_from_the_transcript_it_was_handed() -> None:
     bench = Workbench()
-    bench.said(human(generated.text()))
-    bench.corpus()
+    bench.said(human(marked()))
+    bench.corpus(MARK)
     assert bench.asked == [bench.bench.transcript]
 
 
 def test_control_a_missing_transcript_gives_no_operator_words() -> None:
-    assert Workbench().corpus() == []
+    assert Workbench().corpus(MARK) == []
 
 
 def test_control_no_transcript_reads_nothing() -> None:
     bench = Workbench()
-    assert work_product_checks.operator_corpus(handle.EMPTY, checks=bench.checks()) == []
+    assert work_product_checks.operator_corpus(handle.EMPTY, MARK, checks=bench.checks()) == []
     assert bench.asked == []
+
+
+def test_must_read_the_corpus_once_for_a_quote_two_claims_repeat() -> None:
+    bench, request = Workbench(), words(work_product_checks.REFUSAL_QUOTE_WORDS)
+    bench.said(human(request))
+    claims = text_lines.LINE_END.join([claim_line(quoted(request)), claim_line(quoted(request))])
+    bench.claim(claims)
+    assert bench.asked == [bench.bench.transcript]
+
+
+def test_must_read_only_the_newest_operator_message_for_a_refusal_quoting_the_request() -> None:
+    request = words(work_product_checks.REFUSAL_QUOTE_WORDS)
+    bench, _newest = asked(request)
+    bench.refusal_of(refusing(quoted(request)))
+    assert bench.asked == [bench.bench.transcript]
 
 
 def test_must_name_every_markdown_doc_at_the_gates_root_in_name_order() -> None:
@@ -467,7 +500,7 @@ def test_must_record_the_error_a_claim_check_raised_and_pass_the_claim() -> None
     bench = Workbench()
     bench.said(human(generated.text()))
     bench.refusal = OSError(generated.text())
-    assert bench.claim(claim_line()) is None
+    assert bench.claim(claim_line(quoted(words(work_product_checks.REFUSAL_QUOTE_WORDS)))) is None
     assert bench.errors == [bench.refusal]
 
 

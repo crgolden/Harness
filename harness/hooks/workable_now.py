@@ -30,6 +30,8 @@ FINGERPRINT = "fingerprint"
 WORK = "work"
 MARKER = "marker"
 
+type Work = list[int | str]
+
 
 class StateFiles(ports.TextFiles, Protocol):
     def make_dirs(self, path: str) -> None: ...
@@ -41,7 +43,7 @@ class Workable:
     owed: Callable[[str], Sequence[str]]
     is_master: Callable[[], bool]
     holds_writes: Callable[[handle.Session], bool]
-    work_total: Callable[[handle.Session], int | None]
+    work_mark: Callable[[handle.Session], Work | None]
     rejected: Callable[[handle.Session], Sequence[str]]
     files: StateFiles
 
@@ -57,7 +59,7 @@ def process_workable(adapters: Adapters) -> Workable:
         owed=functools.partial(card_owed.owed, cards=adapters),
         is_master=is_master,
         holds_writes=functools.partial(turn_origin.holds_writes, turns=adapters),
-        work_total=functools.partial(held_records.work_total, counted=adapters),
+        work_mark=functools.partial(held_records.work_mark, counted=adapters),
         rejected=functools.partial(rejection_hold.refused_scripts, adapters=adapters),
         files=adapters.files,
     )
@@ -89,15 +91,15 @@ def fingerprint(items: Sequence[str]) -> str:
     return hashlib.sha256(text_lines.LINE_END.join(sorted(items)).encode()).hexdigest()
 
 
-def work_count(transcript: handle.Session, *, place: Workable | Adapters) -> int | None:
-    return built(place, process_workable).work_total(transcript)
+def work_mark(transcript: handle.Session, *, place: Workable | Adapters) -> Work | None:
+    return built(place, process_workable).work_mark(transcript)
 
 
 def state_path(state_root: str, safe_id: str) -> str:
     return os.path.join(state_root, safe_id + WORKABLE_SUFFIX)
 
 
-def state_of(items: Sequence[str], work: int, marker: str | None) -> dict[str, Any]:
+def state_of(items: Sequence[str], work: Work, marker: str | None) -> dict[str, Any]:
     return {FINGERPRINT: fingerprint(items), WORK: work, MARKER: marker}
 
 
@@ -105,7 +107,7 @@ def repeats(
     state_root: str,
     safe_id: str,
     items: Sequence[str],
-    work: int | None,
+    work: Work | None,
     marker: str | None = None,
     *,
     files: StateFiles,
@@ -123,7 +125,7 @@ def remember(
     state_root: str,
     safe_id: str,
     items: Sequence[str],
-    work: int | None,
+    work: Work | None,
     marker: str | None = None,
     *,
     files: StateFiles,

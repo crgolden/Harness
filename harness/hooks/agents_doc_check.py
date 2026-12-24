@@ -100,10 +100,6 @@ def count_lines(path: str, reads: Reads) -> int:
         return NO_LINES
 
 
-def is_doc(read: str, agents_doc: str) -> bool:
-    return os.path.normcase(os.path.abspath(read)) == os.path.normcase(agents_doc)
-
-
 def read_ranges(found: list[session.FileRead]) -> list[Range]:
     return [shown_span(read.shown) or read_range(read.limit, read.offset) for read in found]
 
@@ -169,9 +165,7 @@ def evaluate(
 
 def process_reads(adapters: Adapters) -> Reads:
     def doc_reads(transcript: handle.Session, agents_doc: str) -> list[session.FileRead] | session.Unavailable:
-        return session.file_reads_since_compaction(
-            transcript, lambda read: is_doc(read, agents_doc), transcripts=adapters
-        )
+        return session.file_reads_since_compaction(transcript, agents_doc, transcripts=adapters)
 
     return Reads(files=adapters.files, doc_reads=doc_reads, record_error=adapters.record)
 

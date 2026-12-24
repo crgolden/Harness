@@ -1,7 +1,7 @@
 import types
 
 from harness.hooks import stop_check as gate
-from harness.hooks import stop_tokens
+from harness.shared import stop_tokens
 from tests import picks
 from tests.hooks.stop_bench import quiet
 from tests.words import phrase, word

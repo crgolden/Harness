@@ -162,10 +162,28 @@ def test_must_keep_the_latest_landed_edit_time_of_a_file() -> None:
     bench, path, first = Bench(), target(), moment()
     later = datetime.fromtimestamp(first.timestamp() + generated.number(), UTC)
     transcript = bench.transcript()
-    edited(bench, transcript, path, later.isoformat())
     edited(bench, transcript, path, first.isoformat())
+    edited(bench, transcript, path, later.isoformat())
     expected = {os.path.normcase(os.path.abspath(path)): later.timestamp()}
     assert gate.session_file_edit_times(transcript, cadence=bench.cadence) == expected
+
+
+def test_must_take_the_time_of_the_newest_landed_edit_of_a_file_whatever_an_older_one_is_stamped() -> None:
+    bench, path, first = Bench(), target(), moment()
+    later = datetime.fromtimestamp(first.timestamp() + generated.number(), UTC)
+    transcript = bench.transcript()
+    edited(bench, transcript, path, later.isoformat())
+    edited(bench, transcript, path, first.isoformat())
+    expected = {os.path.normcase(os.path.abspath(path)): first.timestamp()}
+    assert gate.session_file_edit_times(transcript, cadence=bench.cadence) == expected
+
+
+def test_must_list_a_file_edited_twice_once() -> None:
+    bench, path = Bench(), target()
+    transcript = bench.transcript()
+    edited(bench, transcript, path)
+    edited(bench, transcript, path)
+    assert gate.session_file_edits(transcript, cadence=bench.cadence) == [path]
 
 
 def test_control_a_rejected_later_edit_keeps_the_earlier_time() -> None:
@@ -184,6 +202,32 @@ def test_control_an_edit_with_no_time_has_no_edit_time() -> None:
     transcript = bench.transcript()
     edited(bench, transcript, target(), word())
     assert gate.session_file_edit_times(transcript, cadence=bench.cadence) == {}
+
+
+def test_must_give_the_newest_landed_edit_time_of_a_file_an_item_names() -> None:
+    bench, path, first = Bench(), target(), moment()
+    later = datetime.fromtimestamp(first.timestamp() + generated.number(), UTC)
+    transcript = bench.transcript()
+    edited(bench, transcript, path, first.isoformat())
+    edited(bench, transcript, path, later.isoformat())
+    expected = {os.path.normcase(os.path.abspath(path)): later.timestamp()}
+    assert gate.item_edit_times(transcript, [os.path.basename(path)], cadence=bench.cadence) == expected
+
+
+def test_control_a_file_no_item_names_has_no_edit_time() -> None:
+    bench, named, other, at = Bench(), target(), target(), moment()
+    transcript = bench.transcript()
+    edited(bench, transcript, named, at.isoformat())
+    edited(bench, transcript, other, at.isoformat())
+    expected = {os.path.normcase(os.path.abspath(named)): at.timestamp()}
+    assert gate.item_edit_times(transcript, [os.path.basename(named)], cadence=bench.cadence) == expected
+
+
+def test_control_items_naming_no_file_have_no_edit_times() -> None:
+    bench = Bench()
+    transcript = bench.transcript()
+    edited(bench, transcript, target(), moment().isoformat())
+    assert gate.item_edit_times(transcript, [word(), None], cadence=bench.cadence) == {}
 
 
 def test_must_name_a_workspace_repo_an_edit_lies_in() -> None:
@@ -333,6 +377,18 @@ def test_control_a_changing_command_whose_result_is_an_error_names_no_checkout()
     main = workspace_repo(bench)
     transcript = bench.transcript()
     call = bench.called(transcript, claude_code_protocol.POWERSHELL, {claude_code_protocol.COMMAND: git_changing(main)})
+    bench.refused(transcript, call, word())
+    assert gate.session_command_checkouts(transcript, bench.workspace, cadence=bench.cadence) == set()
+
+
+def test_must_drop_a_changing_command_whose_failed_result_lands_after_an_earlier_read() -> None:
+    bench = Bench()
+    main = workspace_repo(bench)
+    transcript = bench.transcript()
+    call = bench.called(transcript, claude_code_protocol.POWERSHELL, {claude_code_protocol.COMMAND: git_changing(main)})
+    assert gate.session_command_checkouts(transcript, bench.workspace, cadence=bench.cadence) == {
+        os.path.normcase(main)
+    }
     bench.refused(transcript, call, word())
     assert gate.session_command_checkouts(transcript, bench.workspace, cadence=bench.cadence) == set()
 

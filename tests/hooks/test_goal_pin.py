@@ -1,12 +1,15 @@
 import dataclasses
 import json
 import os
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
-from harness.hooks import goal_pin, stop_tokens
+import pytest
+
+from harness.hooks import goal_pin
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import hook_marks, json_fields, safe_names, text_lines, utc_marks
+from harness.shared import hook_marks, json_fields, safe_names, stop_tokens, text_lines, utc_marks
 from harness.testing import generated
 from harness.transcripts import handle, session
 from tests import picks
@@ -28,10 +31,21 @@ class Bench:
 
     def pins(self) -> goal_pin.Pins:
         handled = goal_pin.process_pins(fake_adapters(self.files))
-        return dataclasses.replace(handled, events=self.unreadable) if self.unavailable else handled
+        if not self.unavailable:
+            return handled
+        return dataclasses.replace(handled, set_at=self.unset, pinned=self.unpinned)
 
-    def unreadable(self, transcript: handle.Session) -> list[session.GoalEvent] | None:
+    def unset(self, transcript: handle.Session) -> datetime | None:
         return None
+
+    def unpinned(self, transcript: handle.Session) -> session.PinnedGoal | None:
+        return None
+
+    def achieved(self, records: list[Record]) -> bool:
+        self.write(records)
+        pinned = goal_pin.pinned_read(self.transcript, self.pins())
+        assert pinned is not None
+        return goal_pin.goal_achieved(pinned)
 
     def write(self, records: list[Record]) -> None:
         transcript_fixtures.write_text(self.files, self.transcript, "".join(line(record) for record in records))
@@ -176,7 +190,7 @@ def test_control_a_skill_injection_pins_nothing() -> None:
 
 
 def test_control_a_goal_line_inside_a_quoted_span_pins_nothing() -> None:
-    mark = picks.first(goal_pin.QUOTE_MARKS)
+    mark = picks.first(stop_tokens.QUOTE_MARKS)
     quoted = (
         mark
         + generated.text()
@@ -191,7 +205,7 @@ def test_control_a_goal_line_inside_a_quoted_span_pins_nothing() -> None:
 
 def test_must_pin_past_a_stray_quote_mark_before_the_line() -> None:
     goal = generated.text()
-    stray = generated.text() + picks.first(goal_pin.QUOTE_MARKS) + text_lines.LINE_END + pin(goal)
+    stray = generated.text() + picks.first(stop_tokens.QUOTE_MARKS) + text_lines.LINE_END + pin(goal)
     assert Bench().goal([operator(stray)]) == goal
 
 
@@ -269,6 +283,146 @@ def test_must_pin_a_goal_absorbed_mid_turn_once_the_request_surfaces_it() -> Non
     goal = generated.text()
     pinned = pin(goal)
     assert Bench().goal([queue_removal(pinned), surfaced_request(pinned)]) == goal
+
+
+def surfaced_together(*texts: str) -> Record:
+    blocks = [
+        {protocol.TYPE: protocol.TEXT, protocol.TEXT: protocol.MID_TURN_PREFIX + text + protocol.MID_TURN_SUFFIX}
+        for text in texts
+    ]
+    return {
+        protocol.TYPE: protocol.API_REQUEST_BLOB,
+        protocol.MESSAGE: {protocol.ROLE: protocol.USER, protocol.CONTENT: blocks},
+    }
+
+
+type Case = tuple[list[Record], str | None]
+
+
+def peer_surfaced_first() -> Case:
+    goal = generated.text()
+    pinned = pin(goal)
+    return [queue_removal(pinned), surfaced_request(generated.text()), surfaced_request(pinned)], goal
+
+
+def typed_between_absorb_and_surface() -> Case:
+    goal = generated.text()
+    pinned = pin(goal)
+    return [queue_removal(pinned), operator(pin(generated.text())), surfaced_request(pinned)], goal
+
+
+def unsurfaced_absorb_then_its_attachment() -> Case:
+    goal = generated.text()
+    pinned = pin(goal)
+    return [operator(pin(generated.text())), queue_removal(pinned), queued(pinned, protocol.HUMAN)], goal
+
+
+def pin_then_retired() -> Case:
+    return [operator(pin(generated.text())), operator(pin(picks.first(goal_pin.RETIRING_WORDS)))], None
+
+
+def met_after_unmet() -> Case:
+    goal = generated.text()
+    return [status(generated.text(), False), status(generated.text(), True), status(goal, False)], goal
+
+
+def rows_past_a_page() -> Case:
+    goal = generated.text()
+    pinned = pin(goal)
+    filler = [assistant() for _ in range(session.WALK_ROWS + session.WALK_ROWS)]
+    pins = [operator(pin(generated.text())) for _ in range(session.WALK_ROWS + session.WALK_ROWS)]
+    return [queue_removal(pinned), *pins, *filler, surfaced_request(pinned)], goal
+
+
+def one_text_absorbed_twice() -> Case:
+    goal = generated.text()
+    pinned = pin(goal)
+    records = [
+        queue_removal(pinned),
+        queue_removal(pinned),
+        surfaced_request(pinned),
+        operator(pin(generated.text())),
+        surfaced_request(pinned),
+    ]
+    return records, goal
+
+
+def one_text_absorbed_three_times() -> Case:
+    goal = generated.text()
+    pinned = pin(goal)
+    records = [
+        queue_removal(pinned),
+        queue_removal(pinned),
+        queue_removal(pinned),
+        surfaced_request(pinned),
+        surfaced_request(pinned),
+        operator(pin(generated.text())),
+        surfaced_request(pinned),
+    ]
+    return records, goal
+
+
+def two_absorbs_surfaced_in_one_request() -> Case:
+    goal = generated.text()
+    first, second = pin(goal), pin(generated.text())
+    return [queue_removal(first), queue_removal(second), surfaced_together(second, first)], goal
+
+
+def rider_surfacing_two_absorbs() -> Case:
+    goal = generated.text()
+    first, second = pin(generated.text()), pin(goal)
+    result = {
+        protocol.TYPE: protocol.TOOL_RESULT,
+        protocol.TOOL_USE_ID: generated.lowercase_token(),
+        protocol.CONTENT: generated.text(),
+    }
+    texts = [
+        {protocol.TYPE: protocol.TEXT, protocol.TEXT: protocol.MID_TURN_PREFIX + text + protocol.MID_TURN_SUFFIX}
+        for text in (first, second)
+    ]
+    carrier = {
+        protocol.TYPE: protocol.USER,
+        protocol.MESSAGE: {protocol.ROLE: protocol.USER, protocol.CONTENT: [result, *texts]},
+    }
+    return [queue_removal(first), queue_removal(second), carrier], goal
+
+
+PIN_CASES = (
+    rider_surfacing_two_absorbs,
+    peer_surfaced_first,
+    typed_between_absorb_and_surface,
+    unsurfaced_absorb_then_its_attachment,
+    pin_then_retired,
+    met_after_unmet,
+    rows_past_a_page,
+    one_text_absorbed_twice,
+    one_text_absorbed_three_times,
+    two_absorbs_surfaced_in_one_request,
+)
+
+
+@pytest.mark.parametrize("case", PIN_CASES)
+def test_must_pin_the_goal_the_newest_operator_event_names(case: Callable[[], Case]) -> None:
+    records, goal = case()
+    assert Bench().goal(records) == goal
+
+
+def test_must_read_a_met_goal_as_achieved() -> None:
+    goal = generated.text()
+    assert Bench().achieved([status(goal, False), status(goal, True)]) is True
+
+
+def test_control_a_met_goal_with_a_goal_line_still_pinned_is_not_achieved() -> None:
+    goal = generated.text()
+    assert Bench().achieved([operator(pin(generated.text())), status(goal, False), status(goal, True)]) is False
+
+
+def test_control_an_unmet_goal_is_not_achieved() -> None:
+    assert Bench().achieved([status(generated.text(), False)]) is False
+
+
+def test_control_a_session_with_no_goal_record_is_not_achieved() -> None:
+    assert Bench().achieved([operator(generated.text())]) is False
 
 
 def test_control_a_goal_absorbed_mid_turn_and_never_surfaced_pins_nothing() -> None:
@@ -388,6 +542,30 @@ def test_must_keep_the_time_when_a_stop_restates_the_goal_command() -> None:
     bench, at, goal = Bench(), moment(), generated.text()
     bench.write([stamped(status(goal, False), at), stamped(status(goal, False), moment())])
     assert goal_pin.goal_set_time(bench.transcript, bench.pins()) == at.timestamp()
+
+
+def test_must_time_a_goal_line_a_met_goal_command_hands_back_to_by_the_met_record() -> None:
+    bench, goal, met = Bench(), generated.text(), moment()
+    bench.write(
+        [
+            stamped(operator(pin(generated.text())), moment()),
+            stamped(status(goal, False), moment()),
+            stamped(status(goal, True), met),
+        ]
+    )
+    assert goal_pin.goal_set_time(bench.transcript, bench.pins()) == met.timestamp()
+
+
+def test_must_time_a_goal_command_run_after_another_condition_by_the_first_of_its_run() -> None:
+    bench, goal, first = Bench(), generated.text(), moment()
+    bench.write(
+        [
+            stamped(status(generated.text(), False), moment()),
+            stamped(status(goal, False), first),
+            stamped(status(goal, False), moment()),
+        ]
+    )
+    assert goal_pin.goal_set_time(bench.transcript, bench.pins()) == first.timestamp()
 
 
 def test_control_a_session_with_no_goal_has_no_set_time() -> None:

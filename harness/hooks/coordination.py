@@ -1,11 +1,11 @@
 import os
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Protocol
 
 from harness import ports
+from harness.shared import artifact_db_calls, env_names, messages, tool_work
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import env_names, messages, tool_work
 from harness.shared.adapter_set import Adapters
 from harness.shared.safe_names import safe_name
 from harness.transcripts import handle, session
@@ -51,7 +51,8 @@ class BoardFiles(ports.FileChecks, Protocol):
 @dataclass(frozen=True)
 class Board:
     files: BoardFiles
-    calls: Callable[[handle.Session, Sequence[str], session.InputTest | None], list[session.ToolCall]]
+    row_writes: Callable[[handle.Session, session.DocKey], list[session.ToolCall]]
+    calls: Callable[[handle.Session, Sequence[str], session.CallWindow], list[session.ToolCall]]
     unprompted: Callable[[handle.Session, session.TranscriptOrder], bool]
     machine: str
     url: str | None
@@ -107,7 +108,14 @@ def registered_latched(transcript: handle.Session, session_id: str | None, state
 
 
 def consented_latched(transcript: handle.Session, session_id: str | None, state_root: str, board: Board) -> bool:
-    return latched(transcript, session_id, state_root, CONSENTED_SUFFIX, lambda paths: consented(paths, board), board)
+    return latched(
+        transcript,
+        session_id,
+        state_root,
+        CONSENTED_SUFFIX,
+        lambda paths: consented(paths, session_id, board),
+        board,
+    )
 
 
 def latched(
@@ -157,19 +165,18 @@ def landed(call: session.ToolCall) -> bool:
     return call.result is not None and not call.result.is_error
 
 
+def own_row(board: Board, session_id: str) -> session.DocKey:
+    board_url, collection = config(board)
+    return session.DocKey(collection, session_id, artifact_db_calls.page_key(board_url))
+
+
 def registered(transcripts: Iterable[handle.Session], session_id: str | None, board: Board) -> bool:
     board_url, collection = config(board)
     if not board_url or not session_id:
         return False
-
-    def row_write(_name: str, given: Mapping[str, Any]) -> bool:
-        return given.get(protocol.ACTION) == protocol.ARTIFACT_BATCH or own_row_writes(
-            dict(given), board_url, collection, session_id
-        )
-
     for transcript in transcripts:
         try:
-            calls = board.calls(transcript, BOARD_WRITE_TOOLS, row_write)
+            calls = board.row_writes(transcript, own_row(board, session_id))
         except OSError:
             continue
         if any(
@@ -180,12 +187,18 @@ def registered(transcripts: Iterable[handle.Session], session_id: str | None, bo
     return False
 
 
-def consented(transcripts: Iterable[handle.Session], board: Board) -> bool:
+def consented(transcripts: Iterable[handle.Session], session_id: str | None, board: Board) -> bool:
+    if not board.url or not session_id:
+        return False
     for transcript in transcripts:
         try:
+            first_row = next(iter(board.row_writes(transcript, own_row(board, session_id))), None)
+            if first_row is None:
+                continue
+            window = session.CallsFrom(first_row.position)
             writes = [
                 call
-                for call in board.calls(transcript, tool_work.ARTIFACT_TOOLS, None)
+                for call in board.calls(transcript, tool_work.ARTIFACT_TOOLS, window)
                 if landed(call) and is_artifact_write(call.name, dict(call.input))
             ]
             if any(call.result is not None and call.result.decision == protocol.DECISION_ACCEPT for call in writes):
@@ -206,16 +219,18 @@ BOARD_WRITE_TOOLS = (protocol.ARTIFACT_DATA,)
 
 
 def process_board(adapters: Adapters) -> Board:
-    def calls(
-        transcript: handle.Session, names: Sequence[str], whole: session.InputTest | None
-    ) -> list[session.ToolCall]:
-        return session.known(session.tool_calls(transcript, names, transcripts=adapters, whole=whole))
+    def row_writes(transcript: handle.Session, key: session.DocKey) -> list[session.ToolCall]:
+        return session.known(session.doc_write_calls(transcript, key, BOARD_WRITE_TOOLS, transcripts=adapters))
+
+    def calls(transcript: handle.Session, names: Sequence[str], window: session.CallWindow) -> list[session.ToolCall]:
+        return session.known(session.tool_calls(transcript, names, window, transcripts=adapters))
 
     def unprompted(transcript: handle.Session, position: session.TranscriptOrder) -> bool:
         return session.known(session.opened_unprompted(transcript, position, transcripts=adapters))
 
     return Board(
         files=adapters.files,
+        row_writes=row_writes,
         calls=calls,
         unprompted=unprompted,
         machine=adapters.environ.get(env_names.COMPUTERNAME, UNKNOWN_MACHINE),

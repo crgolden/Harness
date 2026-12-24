@@ -4,8 +4,9 @@ import os
 from collections.abc import Iterable, Mapping
 from typing import Final
 
-from harness.hooks import coordination, stop_tokens
+from harness.hooks import coordination
 from harness.ports import TextFiles
+from harness.shared import stop_tokens
 
 FIRST_TARGET: Final = 0
 TEXT_ARGUMENT: Final = 1

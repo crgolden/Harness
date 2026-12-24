@@ -12,7 +12,6 @@ from datetime import UTC, datetime
 from typing import Any, Protocol
 
 from harness.hooks import (
-    advice_scope,
     declaration_fields,
     operator_approval,
     operator_words,
@@ -20,7 +19,6 @@ from harness.hooks import (
     shell_command_rules,
     work_product_items,
 )
-from harness.hooks.stop_tokens import RE_GOAL_LINE
 from harness.ports import GitCalls
 from harness.shared import (
     allowed_paths,
@@ -37,6 +35,7 @@ from harness.shared import (
     workspace_names,
 )
 from harness.shared.adapter_set import Adapters, built
+from harness.shared.stop_tokens import RE_GOAL_LINE
 from harness.transcripts import handle, session
 
 HELD_STAMP = 0
@@ -122,7 +121,6 @@ CURLY_APOSTROPHES = (chr(0x2019), chr(0x2018))
 RE_WORD = re.compile(r"[a-z0-9']+")
 RE_GOAL_COMMAND = re.compile(r"^\s*" + re.escape(claude_code_protocol.GOAL_COMMAND) + r"\b")
 RE_PARKED_ID = re.compile("^" + parking_lot_fields.QUESTION_LETTER + r"\d+(-[a-z0-9-]+)?$")
-REMOVAL_WORDS = frozenset({"forget", "drop", "skip", "abandon", "cancel", "scrap", "stop"})
 LINK_FIELDS = (declaration_fields.AFTER, declaration_fields.UNTIL, declaration_fields.PLANT)
 VIEW_FIELDS = (
     declaration_fields.PENDING,
@@ -196,21 +194,7 @@ DROP_SAME_MESSAGE = (
 DROP_NOT_NEWER = (
     "a drop needs an operator message newer than the item's last direction at {}, and the words quoted are from {}"
 )
-DROP_NOT_WITHDRAWN = (
-    "a drop's approval is the operator withdrawing the item in words holding one of ({}) with no negation, and '{}' "
-    "withdraws nothing"
-)
 NO_MOMENT = "no recorded time"
-ADVICE_UNREAD = "a {} needs the transcript read for an advisor call before it, and it was not: {}"
-ADVICE_NEEDS_OPERATOR = (
-    "a {} after an advisor call needs an operator message newer than the call at {}, and none came: mark an item "
-    "done with its evidence before consulting, and undo it (done --undo) when the advice finds a defect in it"
-)
-DROP_BEFORE_ADVICE = (
-    "a drop after an advisor call quotes an operator message newer than the call at {}, and the words quoted are "
-    "from {}"
-)
-NO_TRANSCRIPT_NAMED = "no transcript was named"
 REWORD_LOSES_WORDS = "a reword keeps every word of the old item, and the new text loses: {}"
 DEFER_INCOMPLETE = "a deferred finding needs its key and a reason naming where it waits"
 NO_DEFERRAL = "'{}' has no deferral to remove"
@@ -230,10 +214,6 @@ ANSWER_DECLINES = (
     "the answer to {} was read back from this session's page and declines its proposal: '{}'; it approves no change"
 )
 NO_ANSWER = "no answer to {} was read back from this session's page"
-GOAL_DROP_REFUSAL = (
-    "the operator's words are only in a pinned /goal, which approves a drop only when the quoted words direct the "
-    "removal (one of: {}) with no negation"
-)
 GOAL_APPROVES_NO_OTHER = (
     "the operator's words are only in a pinned /goal, which approves an added item its sentence directs or a drop, "
     "never a {}"
@@ -769,6 +749,11 @@ def in_baseline(path: str, records: Iterable[OperatorRecord], store: Store | Ada
     return started is not None and not any(after(at, started) for _, at, _ in records)
 
 
+def baseline_records(options: argparse.Namespace, cli: Cli, store: Store | Adapters) -> list[OperatorRecord]:
+    started = parse_at(declared_at(options.path, store))
+    return [] if started is None or not options.transcript else cli.records_since(options.transcript, started)
+
+
 def approval_fields(approval: object) -> dict[str, Any]:
     if not isinstance(approval, dict):
         return {}
@@ -867,36 +852,44 @@ def read_view(path: str, store: Store | Adapters) -> dict[str, Any] | None:
     return copy.deepcopy(value)
 
 
+TYPED_KINDS = frozenset({session.Said.TYPED, session.Said.REJECTED})
+ANSWERED_KINDS = frozenset({session.Said.ANSWERED})
+
+
 @dataclass(frozen=True)
 class Spoken:
-    typed: Callable[[handle.Session], list[OperatorRecord]]
-    answered: Callable[[handle.Session], list[OperatorRecord]]
-    timed: Callable[[handle.Session], operator_words.Scan | session.Unavailable]
+    saying: operator_words.Saying
+    since: operator_words.Since
 
 
 def process_spoken(adapters: Adapters) -> Spoken:
-    return Spoken(
-        functools.partial(operator_words.typed_records, words=adapters),
-        functools.partial(operator_words.answered_records, words=adapters),
-        functools.partial(operator_words.timed_operator_texts, words=adapters),
-    )
+    words = operator_words.process_words(adapters)
+    return Spoken(words.saying, words.since)
 
 
 def moment_of(at: float) -> str:
     return datetime.fromtimestamp(at, UTC).isoformat()
 
 
-def records_of(transcript: handle.Session, spoken: Spoken, answers: Iterable[Answer]) -> list[OperatorRecord]:
+def said_record(message: session.OperatorMessage) -> OperatorRecord:
+    return message.uuid, None if message.at is None else utc_marks.record_stamp(message.at), message.text
+
+
+def says_quoted(text: str, approval: str) -> bool:
+    return quoted(approval, text) or quoted(approval, without_goal(text))
+
+
+def records_of(messages: list[session.OperatorMessage], answers: Iterable[Answer]) -> list[OperatorRecord]:
     records: list[OperatorRecord] = [
         (uuid, at, kept)
-        for uuid, at, text in spoken.typed(transcript)
+        for uuid, at, text in (said_record(message) for message in messages if message.said in TYPED_KINDS)
         for kept in [without_goal(text)]
         if kept is not None
     ]
-    records += spoken.answered(transcript)
-    said, _, _ = session.otherwise(spoken.timed(transcript), operator_words.silent_scan())
+    records += [said_record(message) for message in messages if message.said in ANSWERED_KINDS]
+    said = operator_words.timed(messages, operator_words.SAID_KINDS)
     timed = {text for at, text in said if at is not None}
-    carried = {text for _, _, text in records}
+    carried = {text for _, _, text in records} | {message.text for message in messages if message.said in TYPED_KINDS}
     records += [
         (QUEUED_MESSAGE_ID, moment_of(at), kept)
         for at, text in said
@@ -918,12 +911,34 @@ def records_of(transcript: handle.Session, spoken: Spoken, answers: Iterable[Ans
     return records
 
 
-def operator_records(transcript: handle.Session, *, adapters: Adapters) -> list[OperatorRecord]:
-    return records_of(transcript, process_spoken(adapters), page_answers(transcript, adapters=adapters))
+def approval_seek(approval: str) -> str:
+    wanted = words(approval)
+    if len(wanted) >= operator_approval.MIN_QUOTED_WORDS:
+        return approval
+    return next((word for word in wanted if operator_approval.RE_QUESTION_ID_WORD.match(word)), approval)
 
 
-def goals_of(transcript: handle.Session, spoken: Spoken) -> list[OperatorRecord]:
-    _, pinned, _ = session.otherwise(spoken.timed(transcript), operator_words.silent_scan())
+def approval_said(
+    transcript: handle.Session, approval: str, adapters: Adapters
+) -> list[session.OperatorMessage] | session.Unavailable:
+    def says(text: str, _seek: str) -> bool:
+        return says_quoted(text, approval)
+
+    return process_spoken(adapters).saying(transcript, says, approval_seek(approval))
+
+
+def operator_records(transcript: handle.Session, approval: str, *, adapters: Adapters) -> list[OperatorRecord]:
+    said = approval_said(transcript, approval, adapters)
+    return records_of(session.otherwise(said, []), page_answers(transcript, adapters=adapters))
+
+
+def records_since(transcript: handle.Session, at: datetime, *, adapters: Adapters) -> list[OperatorRecord]:
+    said = process_spoken(adapters).since(transcript, at)
+    return records_of(session.otherwise(said, []), page_answers(transcript, adapters=adapters))
+
+
+def goals_of(messages: list[session.OperatorMessage]) -> list[OperatorRecord]:
+    pinned = operator_words.timed(messages, operator_words.GOAL_KINDS)
     first: dict[str, float | None] = {}
     for at, condition in pinned:
         held = first.get(condition)
@@ -932,19 +947,8 @@ def goals_of(transcript: handle.Session, spoken: Spoken) -> list[OperatorRecord]
     return [(GOAL_MESSAGE_ID, None if at is None else moment_of(at), condition) for condition, at in first.items()]
 
 
-def goal_records(transcript: handle.Session, *, adapters: Adapters) -> list[OperatorRecord]:
-    return goals_of(transcript, process_spoken(adapters))
-
-
-def withdraws(text: str | None) -> bool:
-    quoted_words = set(words(text))
-    return bool(quoted_words & REMOVAL_WORDS) and not quoted_words & operator_approval.NEGATION_WORDS
-
-
-def removal_refusal(approval: str) -> str | None:
-    if withdraws(approval):
-        return None
-    return GOAL_DROP_REFUSAL.format(LIST_JOIN.join(sorted(REMOVAL_WORDS)))
+def goal_records(transcript: handle.Session, approval: str, *, adapters: Adapters) -> list[OperatorRecord]:
+    return goals_of(session.otherwise(approval_said(transcript, approval, adapters), []))
 
 
 DIRECTING_COMMANDS = frozenset({declaration_fields.ADD, ASK, REWORD})
@@ -975,55 +979,20 @@ def directed_at(found: dict[str, Any], item_id: str, logged: Iterable[dict[str, 
     return max((moment for moment in moments if moment is not None), default=None)
 
 
-def withdrawal_problem(
-    found: dict[str, Any], approval: Approval, directed: datetime | None, said: str | None
-) -> str | None:
+def same_message(approval: object, directing: object) -> bool:
     source = approval_source(approval)
-    if source is not None and source == approval_source(found.get(declaration_fields.APPROVAL)):
-        return DROP_SAME_MESSAGE.format(source)
+    if source is None or source != approval_source(directing):
+        return False
+    return source != GOAL_MESSAGE_ID or approval_moment(approval) == approval_moment(directing)
+
+
+def withdrawal_problem(found: dict[str, Any], approval: Approval, directed: datetime | None) -> str | None:
+    if same_message(approval, found.get(declaration_fields.APPROVAL)):
+        return DROP_SAME_MESSAGE.format(approval_source(approval))
     at = approval_moment(approval)
     if directed is not None and (at is None or at <= directed):
         return DROP_NOT_NEWER.format(directed.isoformat(), NO_MOMENT if at is None else at.isoformat())
-    if not withdraws(said):
-        return DROP_NOT_WITHDRAWN.format(LIST_JOIN.join(sorted(REMOVAL_WORDS)), said)
     return None
-
-
-ADVISED_COMMANDS = frozenset({DONE_COMMAND, declaration_fields.DROP, REWORD})
-
-
-def newest_said(records: Iterable[OperatorRecord]) -> datetime | None:
-    moments = (parse_at(at) for _, at, _ in records)
-    return max((moment for moment in moments if moment is not None), default=None)
-
-
-def advice_check(options: argparse.Namespace, cli: Cli, approval: Approval | None) -> None:
-    if options.command not in ADVISED_COMMANDS or getattr(options, UNDO_DEST, False):
-        return
-    if not options.transcript:
-        raise DeclarationError(ADVICE_UNREAD.format(options.command, NO_TRANSCRIPT_NAMED))
-    call = cli.advised_for(options.transcript)
-    if isinstance(call, session.Unavailable):
-        raise DeclarationError(ADVICE_UNREAD.format(options.command, call.value))
-    if call is None:
-        return
-    called = NO_MOMENT if call.at is None else call.at.isoformat()
-    if advice_scope.since_operator(call, newest_said(cli.records_for(options.transcript))):
-        raise DeclarationError(ADVICE_NEEDS_OPERATOR.format(options.command, called))
-    at = approval_moment(approval)
-    if options.command == declaration_fields.DROP and (call.at is None or at is None or at <= call.at):
-        raise DeclarationError(DROP_BEFORE_ADVICE.format(called, NO_MOMENT if at is None else at.isoformat()))
-
-
-def withdrawn_words(approval: Approval, answers: Iterable[Answer]) -> str | None:
-    said = approval.get(declaration_fields.WORDS)
-    if isinstance(said, str):
-        return said
-    question = approval.get(parking_lot_fields.QUESTION)
-    return next(
-        (str(answer[parking_lot_fields.ANSWER]) for answer in answers if answer[declaration_fields.ID] == question),
-        None,
-    )
 
 
 def page_answers(transcript: handle.Session, *, adapters: Adapters) -> list[Answer]:
@@ -1045,7 +1014,7 @@ class CadenceGate:
     workspace_repo: Callable[[str], bool]
     workspace_checkouts: Callable[[str], list[tuple[str, str]]]
     tracked_at_head: Callable[[str, str], bool]
-    parked_question_texts: Callable[[handle.Session], dict[str, str]]
+    parked_question_texts: Callable[[handle.Session, str], dict[str, str]]
     directive_problem: Callable[[str, str, list[str], dict[str, str], bool], str | None]
     refuses: Callable[[str, Iterable[str]], bool]
 
@@ -1105,11 +1074,11 @@ def shape_judge(gate: CadenceGate, files: DeclarationFiles) -> ShapeProblem:
 
 def directive_judge(transcript: handle.Session, gate: CadenceGate) -> DirectiveProblem:
     @functools.cache
-    def questions() -> dict[str, str]:
-        return gate.parked_question_texts(transcript) if transcript else {}
+    def questions(approval: str) -> dict[str, str]:
+        return gate.parked_question_texts(transcript, approval) if transcript else {}
 
     def problem(text: str, approval: str, message: str, adding: bool) -> str | None:
-        parked = questions() if operator_approval.question_approval(words(approval)) else {}
+        parked = questions(approval) if operator_approval.question_approval(words(approval)) else {}
         found = gate.directive_problem(text, approval, [message], parked, adding)
         return None if found is None else str(found)
 
@@ -1146,9 +1115,10 @@ class Cli:
     home: str
     declaration_path: Callable[[str], str]
     allowed: Callable[[], Iterable[str]]
-    records_for: Callable[[handle.Session], list[OperatorRecord]]
+    records_for: Callable[[handle.Session, str], list[OperatorRecord]]
+    records_since: Callable[[handle.Session, datetime], list[OperatorRecord]]
     answers_for: Callable[[handle.Session], list[Answer]]
-    goals_for: Callable[[handle.Session], list[OperatorRecord]]
+    goals_for: Callable[[handle.Session, str], list[OperatorRecord]]
     parked_for: Callable[[handle.Session], set[str]]
     judge_for: Callable[[handle.Session], DirectiveProblem]
     declines_for: Callable[[], Declines]
@@ -1156,7 +1126,6 @@ class Cli:
     landed_for: Callable[[], Callable[[str], bool]]
     clear_wait: Callable[[str], None]
     register_wait: Callable[[str, str, list[str]], None]
-    advised_for: Callable[[handle.Session], session.AdvisorCall | session.Unavailable | None]
     exclusive: Callable[[str], contextlib.AbstractContextManager[None]] = field(default=unheld)
 
 
@@ -1169,6 +1138,7 @@ def process_cli(adapters: Adapters) -> Cli:
         declaration_path=functools.partial(session_home.declaration_path, adapters=adapters),
         allowed=functools.partial(allowed_paths.roots_of, adapters),
         records_for=functools.partial(operator_records, adapters=adapters),
+        records_since=functools.partial(records_since, adapters=adapters),
         answers_for=functools.partial(page_answers, adapters=adapters),
         goals_for=functools.partial(goal_records, adapters=adapters),
         parked_for=functools.partial(parked_question_ids, adapters=adapters),
@@ -1178,7 +1148,6 @@ def process_cli(adapters: Adapters) -> Cli:
         landed_for=lambda: landed_judge(session_home.workspace_root(adapters.environ), store.files, adapters.git),
         clear_wait=functools.partial(clear_wait, adapters=adapters),
         register_wait=functools.partial(register_wait, adapters=adapters),
-        advised_for=functools.partial(session.newest_advisor_call, transcripts=adapters),
         exclusive=adapters.files.exclusive,
     )
 
@@ -1341,9 +1310,9 @@ def bound_words(options: argparse.Namespace, cli: Cli, doc: Doc) -> Approval:
     def directs(message: str) -> str | None:
         return judge(changed, options.approval, message, adding)
 
-    records = cli.records_for(options.transcript) if options.transcript else []
+    records = cli.records_for(options.transcript, options.approval) if options.transcript else []
     if not any(quoted(options.approval, text) for _, _, text in records):
-        goals = cli.goals_for(options.transcript) if options.transcript else []
+        goals = cli.goals_for(options.transcript, options.approval) if options.transcript else []
         if any(quoted(options.approval, text) for _, _, text in goals):
             return bind_approval(options.approval, goals, goal_directive(options, cli, changed))
     return bind_approval(options.approval, records, directs)
@@ -1352,7 +1321,7 @@ def bound_words(options: argparse.Namespace, cli: Cli, doc: Doc) -> Approval:
 def goal_directive(options: argparse.Namespace, cli: Cli, changed: str) -> Callable[[str], str | None]:
     approval: str = options.approval
     if options.command == declaration_fields.DROP:
-        return lambda _message: removal_refusal(approval)
+        return lambda _message: None
     if options.command in (declaration_fields.ADD, ASK):
         judge = cli.judge_for(options.transcript)
         return lambda message: judge(changed, approval, message, True)
@@ -1437,8 +1406,7 @@ def apply_drop(doc: Doc, options: argparse.Namespace, approval: Approval | None,
     if approval is not None:
         found = item(doc, options.id)
         directed = directed_at(found, options.id, events(options.path, cli.store))
-        said = withdrawn_words(approval, cli.answers_for(options.transcript))
-        problem = withdrawal_problem(found, approval, directed, said)
+        problem = withdrawal_problem(found, approval, directed)
         if problem is not None:
             raise DeclarationError(problem)
     drop(doc, options.id, approval)
@@ -1533,11 +1501,10 @@ def run_held(options: argparse.Namespace, cli: Cli) -> tuple[int, str]:
         pending_check(options, cli.parked_for)
         shape_check(doc, options, cli.shape_for)
         approval = bound(options, cli, doc)
-        advice_check(options, cli, approval)
         baseline = (
             options.command in (declaration_fields.ADD, ASK)
             and approval is None
-            and in_baseline(options.path, cli.records_for(options.transcript) if options.transcript else [], store)
+            and in_baseline(options.path, baseline_records(options, cli, store), store)
         )
         item_id = apply(doc, options, approval, cli, baseline)
     except DeclarationError as refusal:

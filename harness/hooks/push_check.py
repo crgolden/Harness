@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from harness.hooks import landing_words, parked_questions
+from harness.hooks import landing_words, parked_questions, parking_lot_fields
 from harness.ports import ErrorRecorder
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import json_fields, messages, plain_words
@@ -25,10 +25,7 @@ RE_NEGATED_ASK = re.compile(
     re.IGNORECASE,
 )
 
-QUESTION_PREFIX = "q"
-ID_JOIN = "-"
 LIST_JOIN = ", "
-RE_QUESTION_ID = re.compile(r"(?<![a-z0-9])" + QUESTION_PREFIX + r"(\d+)(?!\d)", re.IGNORECASE)
 RE_OPERATOR_ASK = re.compile(r"\b(" + OPERATOR_VERBS + r")\b", re.IGNORECASE)
 
 REPEAT_REASON = messages.Message(
@@ -56,7 +53,8 @@ REPEATED_IDS_REASON = messages.Message(
 
 @dataclass(frozen=True)
 class Pushes:
-    pushed: Callable[[handle.Session], list[tuple[str, str]]]
+    repeated: Callable[[handle.Session, str, str | None], bool]
+    named_before: Callable[[handle.Session, str, str | None], bool]
     parked: Callable[[handle.Session], list[tuple[Any, str]]]
     record: ErrorRecorder
 
@@ -64,31 +62,20 @@ class Pushes:
 def process_pushes(adapters: Adapters) -> Pushes:
     from harness.transcripts import session
 
-    def pushed(transcript: handle.Session) -> list[tuple[str, str]]:
-        found = session.known(
-            session.tool_calls(
-                transcript, parked_questions.PUSH_TOOLS, transcripts=adapters, whole=parked_questions.wants_message
-            )
-        )
-        return [
-            (call.id, message)
-            for call in found
-            if (message := json_fields.text(call.input, protocol.MESSAGE)) is not None
-        ]
+    def repeated(transcript: handle.Session, message: str, current: str | None) -> bool:
+        found = session.said_before(transcript, protocol.PUSH_NOTIFICATION, message, current, transcripts=adapters)
+        return session.known(found)
 
     return Pushes(
-        pushed=pushed,
+        repeated=repeated,
+        named_before=parked_questions.process_parked(adapters).pushed,
         parked=functools.partial(parked_questions.parked_questions, parked=adapters),
         record=adapters.record,
     )
 
 
-def normalized(text: str) -> str:
-    return " ".join(text.lower().split())
-
-
-def earlier_pushes(transcript: handle.Session, current: str | None, pushes: Pushes) -> list[str]:
-    return [message for block_id, message in pushes.pushed(transcript) if current is None or block_id != current]
+def question_numbers(text: str) -> set[str]:
+    return {short[len(parking_lot_fields.QUESTION_LETTER) :] for short in parked_questions.named_questions(text)}
 
 
 def parked_numbers(transcript: handle.Session, pushes: Pushes) -> set[str] | None:
@@ -100,12 +87,14 @@ def parked_numbers(transcript: handle.Session, pushes: Pushes) -> set[str] | Non
         pushes.record(hook_error)
         return None
     return {
-        match.lower() for _, doc_id in writes for match in RE_QUESTION_ID.findall(plain_words.before(doc_id, ID_JOIN))
+        number
+        for _, doc_id in writes
+        for number in question_numbers(plain_words.before(doc_id, parked_questions.ID_SEPARATOR))
     }
 
 
 def question_list(numbers: set[str]) -> str:
-    return LIST_JOIN.join(QUESTION_PREFIX + number for number in sorted(numbers, key=int))
+    return LIST_JOIN.join(parking_lot_fields.QUESTION_LETTER + number for number in sorted(numbers, key=int))
 
 
 def unparked_decision(new: set[str], known: set[str] | None) -> tuple[str, messages.Text | None]:
@@ -127,13 +116,15 @@ def evaluate(
     if tool_name != protocol.PUSH_NOTIFICATION or raw is None:
         return DEFER, None
     found = built(pushes, process_pushes)
-    before = earlier_pushes(transcript, tool_use_id, found) if transcript else []
-    if normalized(raw) in {normalized(text) for text in before}:
+    if transcript and found.repeated(transcript, raw, tool_use_id):
         return DENY, messages.text(REPEAT_REASON)
     message = RE_NEGATED_ASK.sub(" ", raw)
-    named = {match.lower() for match in RE_QUESTION_ID.findall(message)}
-    pushed = {match.lower() for text in before for match in RE_QUESTION_ID.findall(text)}
-    new = named - pushed
+    named = question_numbers(message)
+    new = {
+        number
+        for number in named
+        if not (transcript and found.named_before(transcript, parking_lot_fields.QUESTION_LETTER + number, tool_use_id))
+    }
     if new:
         return unparked_decision(new, parked_numbers(transcript, found))
     if named:

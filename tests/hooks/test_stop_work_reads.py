@@ -37,7 +37,7 @@ class ScanCadence(FakeCadence):
         self.gates: set[str] = set()
         self.ended: list[dict[str, Any]] = []
         self.moments: list[float] = []
-        self.scans: list[bool] = []
+        self.opened: list[list[handle.Session]] = []
         self.work_product: Any = None
         self.unreadable = False
         self.recorded: dict[str, list[str]] = {}
@@ -48,9 +48,9 @@ class ScanCadence(FakeCadence):
     def classify(self, command: str | None) -> bool:
         return command in self.gates
 
-    def collect(self, paths: list[str], launches: Any, *, unfinished_only: bool) -> tuple[list[dict[str, Any]], None]:
-        self.scans.append(unfinished_only)
-        return [task for task in self.tasks if launches(task[claude_code_protocol.COMMAND])], None
+    def open_gates(self, held: list[handle.Session], launches: Any) -> list[dict[str, Any]]:
+        self.opened.append(held)
+        return [task for task in self.tasks if launches(task[claude_code_protocol.COMMAND])]
 
     def is_live(self, task: dict[str, Any], now: float) -> bool:
         self.moments.append(now)
@@ -196,10 +196,10 @@ def test_must_judge_a_launch_live_at_the_clock_it_is_handed() -> None:
     assert bench.cadence.moments == [bench.clock.answer]
 
 
-def test_must_scan_only_unfinished_launches() -> None:
+def test_must_read_only_the_open_launches_of_the_session_files() -> None:
     bench = Bench()
     bench.running()
-    assert bench.cadence.scans == [True]
+    assert bench.cadence.opened == [[bench.transcript]]
 
 
 def test_must_count_any_live_background_task_as_its_own_work() -> None:

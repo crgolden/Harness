@@ -1,10 +1,11 @@
 import json
+from collections.abc import Iterable
 from typing import Any
 
-from harness.hooks import declaration_fields, parked_questions, parking_lot_fields, question_mentions, stop_tokens
+from harness.hooks import declaration_fields, parked_questions, parking_lot_fields, question_mentions
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import claude_temp, plain_words, session_home, text_lines
+from harness.shared import claude_temp, plain_words, session_home, stop_tokens, text_lines
 from harness.testing import generated
 from harness.transcripts import handle, session
 from tests import picks
@@ -49,20 +50,29 @@ class Refusing:
         raise self.error(word())
 
 
-class Parks:
+class Planted:
     def __init__(self, files: FakeFiles) -> None:
         self.files = files
         self.lines: list[bytes] = []
         self.results: list[dict[str, Any]] = []
-        self.args: tuple[Any, ...] = ()
+        self.park_args: tuple[Any, ...] = ()
+        self.mark_args: tuple[Any, ...] = ()
 
-    def __call__(self, transcript: handle.Session) -> list[session.ToolCall]:
-        self.args = (transcript,)
+    def plant(self, transcript: handle.Session) -> None:
         written = [*self.lines, *(raw_record(found) for found in self.results)]
         transcript_fixtures.write_bytes(
             self.files, transcript, b"".join(line + text_lines.LINE_END.encode() for line in written)
         )
-        return gate.live_parks(transcript, adapters=fake_adapters(self.files))
+
+    def parks(self, transcript: handle.Session, wanted: set[str]) -> list[session.DocCall]:
+        self.park_args = (transcript, set(wanted))
+        self.plant(transcript)
+        return gate.question_writes(transcript, wanted, adapters=fake_adapters(self.files))
+
+    def marks(self, transcript: handle.Session, declaration: str) -> list[session.ToolCall]:
+        self.mark_args = (transcript, declaration)
+        self.plant(transcript)
+        return gate.declaration_edits(transcript, declaration, adapters=fake_adapters(self.files))
 
 
 class DeclaredCadence:
@@ -73,6 +83,7 @@ class DeclaredCadence:
         self.seen = float(generated.number())
         self.path_reads: list[handle.Session] = []
         self.edit_reads: list[handle.Session] = []
+        self.item_reads: list[list[str | None]] = []
         self.change_reads: list[str] = []
         self.first_seen_reads: list[tuple[str, str, list[str]]] = []
 
@@ -80,8 +91,9 @@ class DeclaredCadence:
         self.path_reads.append(transcript)
         return self.path
 
-    def session_file_edit_times(self, transcript: handle.Session) -> dict[str, float]:
+    def item_edit_times(self, transcript: handle.Session, items: Iterable[str | None]) -> dict[str, float]:
         self.edit_reads.append(transcript)
+        self.item_reads.append(list(items))
         return self.edits
 
     def declaration_changes(self, path: str) -> list[str]:
@@ -111,7 +123,9 @@ class Bench:
         self.reads: list[str] = []
         self.reader: Any = self.declaration_data
         self.made_work = Recorder(False)
-        self.entries: Any = Parks(self.files)
+        self.planted = Planted(self.files)
+        self.parks: Any = self.planted.parks
+        self.marks: Any = self.planted.marks
         self.unrecorded = Recorder([])
         self.stale = Recorder(None)
 
@@ -125,7 +139,8 @@ class Bench:
             cadence_module=lambda: self.cadence,
             declaration_data=self.reader,
             made_work_item=self.made_work,
-            parks=self.entries,
+            parks=self.parks,
+            marks=self.marks,
             unrecorded_messages=self.unrecorded,
             stale_page=self.stale,
         )
@@ -262,6 +277,14 @@ def test_must_judge_made_work_by_the_item_s_files_the_edits_and_when_it_appeared
     assert bench.made_work.args == (entry[declaration_fields.NAMED], bench.cadence.edits, bench.cadence.seen)
 
 
+def test_must_read_the_edit_times_of_only_the_files_the_waiting_items_name() -> None:
+    bench, (doc, _) = Bench(), question()
+    entry = pending_item(doc)
+    bench.data = declaration([entry, done_item()])
+    bench.blocking()
+    assert bench.cadence.item_reads == [[entry[declaration_fields.NAMED]]]
+
+
 def test_must_ask_when_the_item_first_appeared_by_its_repo_and_its_stripped_text() -> None:
     bench, (doc, _), repo, text = Bench(), question(), word(), word()
     entry = {**pending_item(doc), declaration_fields.ITEM: plain_words.SPACE + text + plain_words.SPACE}
@@ -357,8 +380,8 @@ def declaration_path() -> str:
     return folder(word(), claude_temp.WORK_PRODUCTS, word() + session_home.JSON_SUFFIX)
 
 
-def mark(doc_id: str) -> dict[str, Any]:
-    data = {protocol.FILE_PATH: declaration_path(), protocol.NEW_STRING: line(word(), doc_id)}
+def mark(bench: Bench, doc_id: str) -> dict[str, Any]:
+    data = {protocol.FILE_PATH: bench.cadence.path, protocol.NEW_STRING: line(word(), doc_id)}
     return tool_call(protocol.EDIT, word(), data)
 
 
@@ -368,13 +391,13 @@ def result(use_id: str, *, error: bool = False) -> dict[str, Any]:
 
 
 def in_order(bench: Bench, *lines: bytes) -> None:
-    bench.entries.lines = list(lines)
+    bench.planted.lines = list(lines)
 
 
 def parked_then_marked(bench: Bench, page: str) -> str:
     use_id, (doc, _) = word(), question()
-    in_order(bench, raw(park(use_id, doc, page)), raw(mark(doc)))
-    bench.entries.results = [result(use_id)]
+    in_order(bench, raw(park(use_id, doc, page)), raw(mark(bench, doc)))
+    bench.planted.results = [result(use_id)]
     return doc
 
 
@@ -385,35 +408,35 @@ def test_must_count_a_question_parked_before_its_item_was_marked() -> None:
 
 def test_control_a_question_parked_after_its_item_was_marked_does_not_count() -> None:
     bench, use_id, (doc, _), page = Bench(), word(), question(), word()
-    in_order(bench, raw(mark(doc)), raw(park(use_id, doc, page)))
-    bench.entries.results = [result(use_id)]
+    in_order(bench, raw(mark(bench, doc)), raw(park(use_id, doc, page)))
+    bench.planted.results = [result(use_id)]
     assert bench.marked([doc], page) is False
 
 
 def test_control_a_park_in_the_same_line_as_its_mark_does_not_count() -> None:
     bench, use_id, (doc, _), page = Bench(), word(), question(), word()
-    in_order(bench, raw(park(use_id, doc, page), mark(doc)))
-    bench.entries.results = [result(use_id)]
+    in_order(bench, raw(park(use_id, doc, page), mark(bench, doc)))
+    bench.planted.results = [result(use_id)]
     assert bench.marked([doc], page) is False
 
 
 def test_control_a_question_never_parked_does_not_count() -> None:
     bench, (doc, _), page = Bench(), question(), word()
-    in_order(bench, raw(mark(doc)))
+    in_order(bench, raw(mark(bench, doc)))
     assert bench.marked([doc], page) is False
 
 
 def test_control_an_item_never_marked_does_not_count() -> None:
     bench, use_id, (doc, _), page = Bench(), word(), question(), word()
     in_order(bench, raw(park(use_id, doc, page)))
-    bench.entries.results = [result(use_id)]
+    bench.planted.results = [result(use_id)]
     assert bench.marked([doc], page) is False
 
 
 def test_control_a_park_on_another_page_does_not_count() -> None:
     bench, use_id, (doc, _) = Bench(), word(), question()
-    in_order(bench, raw(park(use_id, doc, word())), raw(mark(doc)))
-    bench.entries.results = [result(use_id)]
+    in_order(bench, raw(park(use_id, doc, word())), raw(mark(bench, doc)))
+    bench.planted.results = [result(use_id)]
     assert bench.marked([doc], word()) is False
 
 
@@ -424,45 +447,83 @@ def test_must_count_a_park_on_any_page_while_none_is_recorded() -> None:
 
 def test_control_a_park_whose_write_failed_does_not_count() -> None:
     bench, use_id, (doc, _), page = Bench(), word(), question(), word()
-    in_order(bench, raw(park(use_id, doc, page)), raw(mark(doc)))
-    bench.entries.results = [result(use_id, error=True)]
+    in_order(bench, raw(park(use_id, doc, page)), raw(mark(bench, doc)))
+    bench.planted.results = [result(use_id, error=True)]
     assert bench.marked([doc], page) is False
 
 
 def test_control_a_park_with_no_result_does_not_count() -> None:
     bench, use_id, (doc, _), page = Bench(), word(), question(), word()
-    in_order(bench, raw(park(use_id, doc, page)), raw(mark(doc)))
+    in_order(bench, raw(park(use_id, doc, page)), raw(mark(bench, doc)))
     assert bench.marked([doc], page) is False
 
 
 def test_must_count_a_question_parked_in_a_batch() -> None:
     bench, use_id, (doc, _), page = Bench(), word(), question(), word()
-    in_order(bench, raw(batch_park(use_id, doc, page)), raw(mark(doc)))
-    bench.entries.results = [result(use_id)]
+    in_order(bench, raw(batch_park(use_id, doc, page)), raw(mark(bench, doc)))
+    bench.planted.results = [result(use_id)]
     assert bench.marked([doc], page) is True
+
+
+def test_must_count_a_question_parked_under_its_id_in_capitals() -> None:
+    bench, use_id, (doc, _), page = Bench(), word(), question(), word()
+    in_order(bench, raw(park(use_id, doc.upper(), page)), raw(mark(bench, doc)))
+    bench.planted.results = [result(use_id)]
+    assert bench.marked([doc], page) is True
+
+
+def test_control_a_read_of_the_question_parks_nothing() -> None:
+    bench, use_id, (doc, _), page = Bench(), word(), question(), word()
+    read = {**parking(doc), protocol.ACTION: protocol.ARTIFACT_GET, protocol.ARTIFACT_URL: page}
+    in_order(bench, raw(tool_call(protocol.ARTIFACT_DATA, use_id, read)), raw(mark(bench, doc)))
+    bench.planted.results = [result(use_id)]
+    assert bench.marked([doc], page) is False
+
+
+def test_control_a_question_whose_number_only_starts_the_pending_one_parks_nothing() -> None:
+    bench, use_id, (doc, short), page = Bench(), word(), question(), word()
+    longer = short + str(generated.number()) + parking_lot_fields.ID_JOIN + word()
+    in_order(bench, raw(park(use_id, longer, page)), raw(mark(bench, doc)))
+    bench.planted.results = [result(use_id)]
+    assert bench.marked([doc], page) is False
 
 
 def test_control_a_write_to_another_collection_parks_nothing() -> None:
     bench, use_id, (doc, _), page = Bench(), word(), question(), word()
     elsewhere = {**parking(doc), protocol.COLLECTION: word(), protocol.ARTIFACT_URL: page}
-    in_order(bench, raw(tool_call(protocol.ARTIFACT_DATA, use_id, elsewhere)), raw(mark(doc)))
-    bench.entries.results = [result(use_id)]
+    in_order(bench, raw(tool_call(protocol.ARTIFACT_DATA, use_id, elsewhere)), raw(mark(bench, doc)))
+    bench.planted.results = [result(use_id)]
     assert bench.marked([doc], page) is False
 
 
 def test_must_count_a_mark_a_write_of_the_declaration_made() -> None:
     bench, use_id, (doc, _), page = Bench(), word(), question(), word()
-    written = tool_call(protocol.WRITE, word(), {protocol.FILE_PATH: declaration_path(), protocol.CONTENT: doc})
+    written = tool_call(protocol.WRITE, word(), {protocol.FILE_PATH: bench.cadence.path, protocol.CONTENT: doc})
     in_order(bench, raw(park(use_id, doc, page)), raw(written))
-    bench.entries.results = [result(use_id)]
+    bench.planted.results = [result(use_id)]
     assert bench.marked([doc], page) is True
 
 
-def test_control_an_edit_outside_the_declarations_folder_marks_nothing() -> None:
+def test_control_an_edit_of_another_file_marks_nothing() -> None:
     bench, use_id, (doc, _), page = Bench(), word(), question(), word()
     elsewhere = {protocol.FILE_PATH: folder(word(), word() + session_home.JSON_SUFFIX), protocol.NEW_STRING: doc}
     in_order(bench, raw(park(use_id, doc, page)), raw(tool_call(protocol.EDIT, word(), elsewhere)))
-    bench.entries.results = [result(use_id)]
+    bench.planted.results = [result(use_id)]
+    assert bench.marked([doc], page) is False
+
+
+def test_control_an_edit_of_another_sessions_declaration_marks_nothing() -> None:
+    bench, use_id, (doc, _), page = Bench(), word(), question(), word()
+    peers = {protocol.FILE_PATH: declaration_path(), protocol.NEW_STRING: doc}
+    in_order(bench, raw(park(use_id, doc, page)), raw(tool_call(protocol.EDIT, word(), peers)))
+    bench.planted.results = [result(use_id)]
+    assert bench.marked([doc], page) is False
+
+
+def test_control_no_declaration_path_marks_nothing() -> None:
+    bench, page = Bench(), word()
+    doc = parked_then_marked(bench, page)
+    bench.cadence = None
     assert bench.marked([doc], page) is False
 
 
@@ -473,41 +534,42 @@ def test_must_match_a_pending_id_in_any_case() -> None:
 
 def test_control_every_pending_id_needs_its_own_park() -> None:
     bench, use_id, (first, _), (second, _), page = Bench(), word(), question(), question(), word()
-    in_order(bench, raw(park(use_id, first, page)), raw(mark(first)), raw(mark(second)))
-    bench.entries.results = [result(use_id)]
+    in_order(bench, raw(park(use_id, first, page)), raw(mark(bench, first)), raw(mark(bench, second)))
+    bench.planted.results = [result(use_id)]
     assert bench.marked([first, second], page) is False
 
 
 def test_control_an_index_that_cannot_be_read_counts_nothing() -> None:
     bench = Bench()
-    bench.entries = Refusing(OSError)
+    bench.parks = Refusing(OSError)
     assert bench.marked([picks.first(question())], word()) is False
 
 
 def test_control_an_index_handed_no_transcript_counts_nothing() -> None:
     bench = Bench()
-    bench.entries = Refusing(TypeError)
+    bench.marks = Refusing(TypeError)
     assert bench.marked([picks.first(question())], word()) is False
 
 
 def test_must_ask_the_store_for_the_parks_and_marks_of_the_stop_s_transcript() -> None:
-    bench = Bench()
-    bench.marked([picks.first(question())], word())
-    assert bench.entries.args == (bench.transcript,)
+    bench, (doc, _) = Bench(), question()
+    bench.marked([doc], word())
+    assert bench.planted.park_args == (bench.transcript, {doc.lower()})
+    assert bench.planted.mark_args == (bench.transcript, bench.cadence.path)
 
 
 def test_control_a_line_that_is_no_record_is_passed_over() -> None:
     bench, use_id, (doc, _), page = Bench(), word(), question(), word()
-    in_order(bench, raw(park(use_id, doc, page)), word().encode(), raw(mark(doc)))
-    bench.entries.results = [result(use_id)]
+    in_order(bench, raw(park(use_id, doc, page)), word().encode(), raw(mark(bench, doc)))
+    bench.planted.results = [result(use_id)]
     assert bench.marked([doc], page) is True
 
 
 def test_control_a_tool_call_with_no_input_is_passed_over() -> None:
     bench, use_id, (doc, _), page = Bench(), word(), question(), word()
     no_input = {**tool_call(protocol.ARTIFACT_DATA, use_id, {}), protocol.TOOL_INPUT_FIELD: word()}
-    in_order(bench, raw(no_input), raw(mark(doc)))
-    bench.entries.results = [result(use_id)]
+    in_order(bench, raw(no_input), raw(mark(bench, doc)))
+    bench.planted.results = [result(use_id)]
     assert bench.marked([doc], page) is False
 
 

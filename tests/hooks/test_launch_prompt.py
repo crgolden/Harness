@@ -1,6 +1,5 @@
 from harness import launch_prompt
-from harness.hooks import stop_tokens
-from harness.shared import plain_words, text_lines
+from harness.shared import plain_words, stop_tokens, text_lines
 from harness.testing import generated
 
 BOLD = launch_prompt.BOLD + launch_prompt.BOLD

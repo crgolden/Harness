@@ -6,7 +6,6 @@ from typing import Any
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import text_lines
 from harness.testing import generated
-from tests import picks
 
 type Record = dict[str, Any]
 
@@ -51,8 +50,10 @@ def tool_result(content: str = OK, tool_id: str = TOOL_ID, **marks: Any) -> Reco
     return {protocol.TYPE: protocol.USER, protocol.PROMPT_ID: P_TURN, protocol.MESSAGE: message, **marks}
 
 
-def background_launch(tasks: str, command: str, tool_id: str = BACKGROUND_ID) -> tuple[list[Record], str, str]:
-    task_id = generated.lowercase_token()
+def background_launch(
+    tasks: str, command: str, tool_id: str = BACKGROUND_ID, task_id: str | None = None
+) -> tuple[list[Record], str, str]:
+    task_id = generated.lowercase_token() if task_id is None else task_id
     output_file = os.path.join(tasks, task_id + protocol.OUTPUT_SUFFIX)
     arguments = {protocol.COMMAND: command, protocol.RUN_IN_BACKGROUND: True}
     text = protocol.BACKGROUND_LAUNCH_TEXT.format(task_id, output_file)
@@ -76,11 +77,6 @@ def compact_lines(*records: Record) -> bytes:
     return b"".join(compact_line(record) for record in records)
 
 
-def bookkeeping_opened_where_json_loads_keeps_the_last_type(record: Record) -> bytes:
-    body = compact_line(record).removeprefix(protocol.RECORD_OPEN.encode())
-    return picks.first(protocol.BOOKKEEPING_LINE_STARTS) + protocol.RECORD_ITEM_SEPARATOR.encode() + body
-
-
 def task_notification(task_id: str) -> Record:
     lines = (
         protocol.NOTIFICATION_OPEN,
@@ -93,6 +89,12 @@ def task_notification(task_id: str) -> Record:
         protocol.OPERATION: protocol.ENQUEUE,
         protocol.CONTENT: text_lines.LINE_END.join(lines),
     }
+
+
+def goal_status(condition: str | None = None, met: bool = False) -> Record:
+    said = generated.text() if condition is None else condition
+    attachment = {protocol.TYPE: protocol.GOAL_STATUS, protocol.GOAL_MET: met, protocol.GOAL_CONDITION: said}
+    return {protocol.TYPE: protocol.ATTACHMENT, protocol.ATTACHMENT: attachment}
 
 
 def signed(label: str) -> str:

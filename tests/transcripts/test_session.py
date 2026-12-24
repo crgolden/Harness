@@ -1,18 +1,19 @@
 import json
 import os
 import re
+import string
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from harness.ports import StoreError
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import claude_temp, plain_words, safe_names, text_lines
+from harness.shared import claude_temp, hook_marks, plain_words, safe_names, session_home, text_lines
 from harness.shared import recover_claude_files as recovery
 from harness.shared.adapter_set import Adapters
 from harness.testing import generated
-from harness.transcripts import handle, session, store, transcript_file
+from harness.transcripts import columns, handle, session, store, transcript_file
 from tests import picks
 from tests.fakes import FakeFiles, FakeStores, RecordedFiles, RefusingLines, fake_adapters, generated_environ
 from tests.transcript_records import (
@@ -28,11 +29,7 @@ from tests.transcript_records import (
     user,
 )
 from tests.transcripts import transcript_fixtures
-from tests.transcripts.store_reads import SELECTION_START
 from tests.words import folder, word
-
-STARTED = frozenset({session.Started.TASK})
-STOPPERS = frozenset({protocol.TASK_STOP})
 
 
 def held(*records: Record) -> tuple[str, Adapters, FakeStores]:
@@ -43,19 +40,21 @@ def held(*records: Record) -> tuple[str, Adapters, FakeStores]:
 
 def refused(path: str, transcripts: Adapters, stores: FakeStores) -> None:
     held_store = store.store_file(store.process_transcripts(transcripts).root, path, transcripts.files)
-    stores.fail(held_store, SELECTION_START, StoreError(word(), corrupt=False))
+    stores.fail(held_store, store.SELECT_CANDIDATES, StoreError(word(), corrupt=False))
+
+
+EVERY_CALL = session.CallsAfter(session.TranscriptOrder(store.NO_ROW))
 
 
 def calls(path: str, transcripts: Adapters, *names: str) -> list[session.ToolCall]:
-    found = session.tool_calls(handle.named(path), frozenset(names), transcripts=transcripts)
+    found = session.tool_calls(handle.named(path), frozenset(names), EVERY_CALL, transcripts=transcripts)
     assert not isinstance(found, session.Unavailable)
     return found
 
 
-def work(path: str, transcripts: Adapters) -> session.BackgroundWork:
-    found = session.background_work(handle.named(path), STARTED, STOPPERS, transcripts=transcripts)
-    assert not isinstance(found, session.Unavailable)
-    return found
+def work(path: str, transcripts: Adapters, *others: str) -> dict[str, str | None]:
+    held_files = [handle.named(found) for found in (path, *others)]
+    return session.known(session.running_tasks(held_files, transcripts=transcripts))
 
 
 def test_control_a_tool_use_quoted_inside_a_user_record_is_no_call() -> None:
@@ -117,55 +116,12 @@ def test_must_answer_a_failed_result_as_not_landed() -> None:
     assert not call.result.landed
 
 
-def every_call(_name: str, _given: object) -> bool:
-    return True
-
-
-def kept_input_only(_name: str, given: object) -> bool:
-    return given == {}
-
-
-def line_selections(stores: FakeStores) -> int:
-    return len([read for read in stores.reads if read.startswith(SELECTION_START)])
-
-
-def whole_call(name: str, tool_id: str, bulk: str, text: str) -> tuple[str, Adapters, FakeStores]:
-    path, transcripts, stores = held(tool_use(name, {protocol.CONTENT: bulk}, tool_id), tool_result(text, tool_id))
-    calls(path, transcripts, name)
-    stores.reads.clear()
-    return path, transcripts, stores
-
-
-def test_must_answer_a_whole_input_and_its_result_text_in_the_selections_the_input_alone_takes() -> None:
-    name, tool_id, bulk, text = word(), generated.lowercase_token(), word(), word()
-    path, transcripts, stores = whole_call(name, tool_id, bulk, text)
-    session.tool_calls(handle.named(path), frozenset({name}), transcripts=transcripts, whole=every_call)
-    alone = line_selections(stores)
-    stores.reads.clear()
-    found = session.calls_and_results(
-        handle.named(path), frozenset({name}), whole=every_call, read=every_call, transcripts=transcripts
-    )
-    assert not isinstance(found, session.Unavailable)
-    [answered] = found
-    assert (answered.call.input, answered.text, line_selections(stores)) == ({protocol.CONTENT: bulk}, text, alone)
-
-
-def test_control_a_call_whose_whole_input_fails_the_read_test_carries_no_text() -> None:
-    name, tool_id, bulk, text = word(), generated.lowercase_token(), word(), word()
-    path, transcripts, _ = whole_call(name, tool_id, bulk, text)
-    found = session.calls_and_results(
-        handle.named(path), frozenset({name}), whole=every_call, read=kept_input_only, transcripts=transcripts
-    )
-    assert not isinstance(found, session.Unavailable)
-    assert [answered.text for answered in found] == [None]
-
-
 def test_must_answer_unavailable_when_the_store_cannot_be_read() -> None:
     name = word()
     path, transcripts, stores = held(tool_use(name, tool_id=generated.lowercase_token()))
     calls(path, transcripts, name)
     refused(path, transcripts, stores)
-    found = session.tool_calls(handle.named(path), frozenset({name}), transcripts=transcripts)
+    found = session.tool_calls(handle.named(path), frozenset({name}), EVERY_CALL, transcripts=transcripts)
     assert found is session.Unavailable.STORE
 
 
@@ -207,6 +163,37 @@ def test_control_another_judge_judges_a_call_afresh() -> None:
     assert judged(path, transcripts, word(), [call_id], decline) == {call_id: False}
 
 
+def shell_judging(target: str) -> session.EditJudging:
+    return session.EditJudging((), (protocol.POWERSHELL,), lambda _call: (target,), word())
+
+
+def test_must_answer_a_judged_target_twice_inside_one_read() -> None:
+    target = folder(word())
+    path, transcripts, _ = held(tool_use(), tool_result())
+    judging = shell_judging(target)
+    with session.one_read():
+        session.judged_targets(handle.named(path), judging, transcripts=transcripts)
+        found = session.known(session.judged_targets(handle.named(path), judging, transcripts=transcripts))
+    assert list(found) == [target]
+
+
+def test_must_find_an_earlier_judged_call_twice_inside_one_read() -> None:
+    target = folder(word())
+    path, transcripts, _ = held(tool_use(), tool_result())
+    judging = shell_judging(target)
+    with session.one_read():
+        session.judged_before(handle.named(path), judging, target, None, transcripts=transcripts)
+        assert session.judged_before(handle.named(path), judging, target, None, transcripts=transcripts) is True
+
+
+def test_control_the_current_call_is_no_earlier_judged_call_inside_one_read() -> None:
+    target = folder(word())
+    path, transcripts, _ = held(tool_use(), tool_result())
+    judging = shell_judging(target)
+    with session.one_read():
+        assert session.judged_before(handle.named(path), judging, target, TOOL_ID, transcripts=transcripts) is False
+
+
 def test_must_judge_a_call_again_once_its_transcript_was_rewritten() -> None:
     path, transcripts, _ = held(tool_use(word(), tool_id=generated.lowercase_token()))
     judge, call_id = word(), generated.lowercase_token()
@@ -218,13 +205,42 @@ def test_must_judge_a_call_again_once_its_transcript_was_rewritten() -> None:
 def test_must_answer_a_launched_task_with_no_notice_as_running() -> None:
     records, task_id, output_file = background_launch(folder(word()), word())
     path, transcripts, _ = held(*records)
-    assert work(path, transcripts).running == {task_id: output_file}
+    assert work(path, transcripts) == {task_id: output_file}
 
 
 def test_control_a_launched_task_whose_notice_arrived_is_not_running() -> None:
     records, task_id, _ = background_launch(folder(word()), word())
     path, transcripts, _ = held(*records, task_notification(task_id))
-    assert work(path, transcripts).running == {}
+    assert work(path, transcripts) == {}
+
+
+def launched_again(task_id: str, output_file: str) -> list[Record]:
+    tool_id = generated.lowercase_token()
+    text = protocol.BACKGROUND_LAUNCH_TEXT.format(task_id, output_file)
+    result = tool_result(text, tool_id, **{protocol.TOOL_USE_RESULT: {protocol.BACKGROUND_TASK_ID: task_id}})
+    return [tool_use(protocol.POWERSHELL, {protocol.RUN_IN_BACKGROUND: True}, tool_id), result]
+
+
+def test_must_answer_a_task_launched_again_after_its_notice_as_running() -> None:
+    first, task_id, _ = background_launch(folder(word()), word())
+    output_file = folder(word(), word() + protocol.OUTPUT_SUFFIX)
+    path, transcripts, _ = held(*first, task_notification(task_id), *launched_again(task_id, output_file))
+    assert work(path, transcripts) == {task_id: output_file}
+
+
+def test_control_a_request_copy_of_a_finished_launch_leaves_it_finished() -> None:
+    records, task_id, _ = background_launch(folder(word()), word())
+    copy = {**picks.last(records), protocol.TYPE: protocol.API_REQUEST_BLOB}
+    path, transcripts, _ = held(*records, task_notification(task_id), copy)
+    assert work(path, transcripts) == {}
+
+
+def test_must_drop_a_task_another_file_of_the_session_ended() -> None:
+    records, task_id, _ = background_launch(folder(word()), word())
+    path, transcripts, _ = held(*records)
+    other = folder(word())
+    transcripts.files.write_bytes(other, compact_line(task_notification(task_id)))
+    assert work(path, transcripts, other) == {}
 
 
 def test_control_a_launched_task_stopped_by_a_landed_stop_is_not_running() -> None:
@@ -232,7 +248,7 @@ def test_control_a_launched_task_stopped_by_a_landed_stop_is_not_running() -> No
     stop_id = generated.lowercase_token()
     stop = tool_use(protocol.TASK_STOP, {protocol.TASK_ID: task_id}, stop_id)
     path, transcripts, _ = held(*records, stop, tool_result(tool_id=stop_id))
-    assert work(path, transcripts).running == {}
+    assert work(path, transcripts) == {}
 
 
 def test_must_answer_a_task_whose_stop_failed_as_still_running() -> None:
@@ -242,7 +258,7 @@ def test_must_answer_a_task_whose_stop_failed_as_still_running() -> None:
     failed[protocol.MESSAGE][protocol.CONTENT][0][protocol.IS_ERROR] = True
     stop = tool_use(protocol.TASK_STOP, {protocol.TASK_ID: task_id}, stop_id)
     path, transcripts, _ = held(*records, stop, failed)
-    assert work(path, transcripts).running == {task_id: output_file}
+    assert work(path, transcripts) == {task_id: output_file}
 
 
 def test_must_read_no_line_when_answering_background_work_warm() -> None:
@@ -254,6 +270,52 @@ def test_must_read_no_line_when_answering_background_work_warm() -> None:
     recorded.chunks.clear()
     work(path, transcripts)
     assert not any(recorded.chunks)
+
+
+def edit_of(path: str, tool_id: str) -> list[Record]:
+    return [tool_use(protocol.EDIT, {protocol.FILE_PATH: path}, tool_id), tool_result(word(), tool_id)]
+
+
+def file_edit_ids(file: str, *records: Record) -> list[str] | session.Unavailable:
+    path, transcripts, _ = held(*records)
+    found = session.file_edit_calls(handle.named(path), file, (protocol.EDIT,), transcripts=transcripts)
+    return found if isinstance(found, session.Unavailable) else [call.id for call in found]
+
+
+def test_must_find_every_edit_of_the_named_file_in_order() -> None:
+    file, first, second = folder(word(), word()), generated.lowercase_token(), generated.lowercase_token()
+    assert file_edit_ids(file, *edit_of(file, first), *edit_of(file, second)) == [first, second]
+
+
+def test_control_an_edit_of_a_file_of_the_same_name_in_another_folder_is_no_edit_of_it() -> None:
+    name = word()
+    file, other = folder(word(), name), folder(word(), name)
+    assert file_edit_ids(file, *edit_of(other, generated.lowercase_token())) == []
+
+
+def matrix_file(stamp: str) -> str:
+    return folder(word(), hook_marks.MATRIX_FILE_PREFIX + stamp + session_home.JSON_SUFFIX)
+
+
+def matrix_asked(said: str) -> list[tuple[str, str]] | session.Unavailable:
+    path, transcripts, _ = held(user(hook_marks.MATRIX_REQUEST_WORDS + plain_words.SPACE + said))
+    found = session.matrix_requests(handle.named(path), transcripts=transcripts)
+    return found if isinstance(found, session.Unavailable) else [(request.stamp, request.path) for request in found]
+
+
+def test_must_read_the_stamp_and_path_of_a_matrix_request() -> None:
+    stamp = generated.drawn(string.digits, session.MATRIX_STAMP_DIGITS)
+    requested = matrix_file(stamp)
+    assert matrix_asked(requested + plain_words.SPACE + word()) == [(stamp, requested)]
+
+
+def test_control_a_request_cut_before_its_file_names_no_matrix() -> None:
+    stamp = generated.drawn(string.digits, session.MATRIX_STAMP_DIGITS)
+    assert matrix_asked(word() + session.MATRIX_PATH_END + matrix_file(stamp)) == []
+
+
+def test_control_a_matrix_file_whose_stamp_is_not_digits_names_no_matrix() -> None:
+    assert matrix_asked(matrix_file(generated.lowercase_token(session.MATRIX_STAMP_DIGITS))) == []
 
 
 def worked(*records: Record) -> bool | session.Unavailable:
@@ -297,10 +359,30 @@ def test_control_an_answer_the_store_gave_outranks_the_default() -> None:
     assert session.otherwise(found, word()) == found
 
 
-def said(path: str, transcripts: Adapters) -> list[tuple[session.Said, str]]:
-    found = session.operator_messages(handle.named(path), transcripts=transcripts)
-    assert not isinstance(found, session.Unavailable)
+KEY = generated.lowercase_token()
+
+
+def spoken() -> str:
+    return plain_words.SPACE.join((KEY, word()))
+
+
+def says_anything(text: str, key: str) -> bool:
+    return True
+
+
+def ends_saying(text: str, key: str) -> bool:
+    return text.endswith(key)
+
+
+def saying(
+    path: str, transcripts: Adapters, says: session.Says = says_anything, key: str = KEY
+) -> list[tuple[session.Said, str]]:
+    found = session.known(session.operator_messages_saying(handle.named(path), says, key, transcripts=transcripts))
     return [(message.said, message.text) for message in found]
+
+
+def said(path: str, transcripts: Adapters) -> list[tuple[session.Said, str]]:
+    return saying(path, transcripts)
 
 
 def peer(text: str) -> Record:
@@ -339,10 +421,10 @@ def absorbed(text: str, command: str | None = None) -> Record:
     }
 
 
-def queued(text: str, source: str) -> Record:
+def queued(text: str, source: str, origin: str = protocol.HUMAN) -> Record:
     attachment = {
         protocol.TYPE: protocol.QUEUED_COMMAND,
-        protocol.ORIGIN: {protocol.ORIGIN_KIND: protocol.HUMAN},
+        protocol.ORIGIN: {protocol.ORIGIN_KIND: origin},
         protocol.PROMPT: text,
         protocol.SOURCE_UUID: source,
     }
@@ -360,7 +442,7 @@ def last_prompt(text: str) -> Record:
 
 
 def test_must_answer_each_kind_of_operator_message_in_transcript_order() -> None:
-    typed, refused, answered, pinned, mid = word(), word(), word(), word(), word()
+    typed, refused, answered, pinned, mid = spoken(), spoken(), spoken(), spoken(), spoken()
     path, transcripts, _ = held(
         user(typed), rejection(refused), *answer(answered), goal_pin(pinned), absorbed(mid), surfaced(mid)
     )
@@ -374,45 +456,200 @@ def test_must_answer_each_kind_of_operator_message_in_transcript_order() -> None
 
 
 def test_must_place_a_mid_turn_message_between_the_typed_messages_around_it() -> None:
-    before, mid, after = word(), word(), word()
+    before, mid, after = spoken(), spoken(), spoken()
     path, transcripts, _ = held(user(before), absorbed(mid), surfaced(mid), user(after))
     assert [text for _, text in said(path, transcripts)] == [before, mid, after]
 
 
 def test_control_a_peer_message_and_an_assistant_line_are_no_operator_message() -> None:
-    path, transcripts, _ = held(peer(word()), tool_use(word(), tool_id=generated.lowercase_token()))
+    path, transcripts, _ = held(peer(spoken()), tool_use(spoken(), tool_id=generated.lowercase_token()))
     assert said(path, transcripts) == []
 
 
 def test_control_an_absorbed_message_never_surfaced_as_the_operator_s_is_none() -> None:
-    path, transcripts, _ = held(absorbed(word()))
+    path, transcripts, _ = held(absorbed(spoken()))
     assert said(path, transcripts) == []
 
 
 def test_must_answer_once_an_absorbed_message_whose_attachment_lands_later_in_other_words() -> None:
-    absorbed_text, attached_text, command = word(), word(), generated.lowercase_token()
+    absorbed_text, attached_text, command = spoken(), spoken(), generated.lowercase_token()
     records = (absorbed(absorbed_text, command), surfaced(absorbed_text), queued(attached_text, command))
     path, transcripts, _ = held(*records)
     assert [text for _, text in said(path, transcripts)] == [attached_text]
 
 
 def test_control_an_absorbed_message_also_typed_is_answered_once() -> None:
-    text = word()
+    text = spoken()
     path, transcripts, _ = held(user(text), absorbed(text), surfaced(text))
     assert said(path, transcripts) == [(session.Said.TYPED, text)]
 
 
 def test_must_answer_a_prompt_recorded_only_as_the_last_prompt() -> None:
-    text = word()
+    text = spoken()
     path, transcripts, _ = held(last_prompt(text))
     assert said(path, transcripts) == [(session.Said.PROMPT_ONLY, text)]
 
 
 def test_control_a_last_prompt_that_opens_a_typed_message_is_not_answered_again() -> None:
-    opening = word()
-    typed = plain_words.SPACE.join((opening, word()))
+    opening = spoken()
+    typed = plain_words.SPACE.join((opening, spoken()))
     path, transcripts, _ = held(user(typed), last_prompt(opening))
     assert said(path, transcripts) == [(session.Said.TYPED, typed)]
+
+
+def keyed() -> str:
+    return plain_words.SPACE.join((word(), KEY))
+
+
+def test_control_a_message_not_saying_the_key_is_left_out() -> None:
+    text = keyed()
+    path, transcripts, _ = held(user(word()), user(text))
+    assert saying(path, transcripts, ends_saying) == [(session.Said.TYPED, text)]
+
+
+def test_must_answer_an_absorbed_message_by_the_attachment_saying_the_key() -> None:
+    attached, command = keyed(), generated.lowercase_token()
+    absorbed_text = word()
+    path, transcripts, _ = held(absorbed(absorbed_text, command), surfaced(absorbed_text), queued(attached, command))
+    assert [text for _, text in saying(path, transcripts, ends_saying)] == [attached]
+
+
+def test_control_an_absorbed_message_saying_the_key_answers_nothing_once_its_attachment_does_not() -> None:
+    absorbed_text, command = keyed(), generated.lowercase_token()
+    path, transcripts, _ = held(absorbed(absorbed_text, command), surfaced(absorbed_text), queued(word(), command))
+    assert saying(path, transcripts, ends_saying) == []
+
+
+def test_must_answer_a_last_prompt_saying_the_key_that_opens_no_message() -> None:
+    opening = keyed()
+    path, transcripts, _ = held(user(word()), last_prompt(opening))
+    assert saying(path, transcripts, ends_saying) == [(session.Said.PROMPT_ONLY, opening)]
+
+
+def test_control_a_last_prompt_saying_the_key_that_opens_a_typed_message_not_saying_it_answers_nothing() -> None:
+    opening = keyed()
+    path, transcripts, _ = held(user(plain_words.SPACE.join((opening, word()))), last_prompt(opening))
+    assert saying(path, transcripts, ends_saying) == []
+
+
+def test_control_a_last_prompt_that_opens_a_harness_continuation_is_no_operator_message() -> None:
+    opening = keyed()
+    continuation = queued(
+        plain_words.SPACE.join((opening, word())), generated.lowercase_token(), protocol.AUTO_CONTINUATION
+    )
+    path, transcripts, _ = held(continuation, last_prompt(opening))
+    assert saying(path, transcripts, ends_saying) == []
+
+
+def holds_phrase(text: str, key: str) -> bool:
+    return key in plain_words.normalised_words(text)
+
+
+def phrase_said(text: str, key: str) -> list[str]:
+    path, transcripts, _ = held(user(word()), user(text))
+    return [said_text for _, said_text in saying(path, transcripts, holds_phrase, key)]
+
+
+def test_must_answer_a_phrase_written_across_punctuation_and_a_line_break() -> None:
+    first, second = word(), word()
+    text = first.upper() + plain_words.FULL_STOP + text_lines.LINE_END + second
+    assert phrase_said(text, plain_words.SPACE.join((first, second))) == [text]
+
+
+def test_must_answer_a_phrase_quoted_in_apostrophes() -> None:
+    phrase = plain_words.SPACE.join((word(), word()))
+    text = plain_words.SPACE.join((word(), plain_words.APOSTROPHE + phrase + plain_words.APOSTROPHE))
+    assert phrase_said(text, phrase) == [text]
+
+
+def test_control_a_phrase_found_only_inside_a_longer_word_is_not_answered() -> None:
+    key = word()
+    assert phrase_said(word() + key, key) == []
+
+
+def cut_lead() -> str:
+    return plain_words.SPACE.join(word() for _ in range(columns.LEAD_CHARS))
+
+
+def test_control_a_key_sharing_the_cut_lead_and_differing_after_it_is_not_answered() -> None:
+    lead = cut_lead()
+    assert phrase_said(plain_words.SPACE.join((lead, word())), plain_words.SPACE.join((lead, word()))) == []
+
+
+def test_must_answer_a_key_longer_than_the_cut_lead_that_the_message_holds() -> None:
+    text = plain_words.SPACE.join((cut_lead(), word()))
+    assert phrase_said(text, text) == [text]
+
+
+def stamped_user(text: str, at: datetime) -> Record:
+    return {**user(text), protocol.TIMESTAMP: at.isoformat()}
+
+
+def said_since(since: datetime, *records: Record) -> list[str]:
+    path, transcripts, _ = held(*records)
+    found = session.known(session.operator_messages_since(handle.named(path), since, transcripts=transcripts))
+    return [message.text for message in found]
+
+
+def test_must_answer_the_operator_messages_stamped_at_or_after_the_moment() -> None:
+    since, at, later = moment(), word(), word()
+    before = since - timedelta(seconds=generated.count())
+    after = since + timedelta(seconds=generated.count())
+    records = (stamped_user(word(), before), stamped_user(at, since), stamped_user(later, after))
+    assert said_since(since, *records) == [at, later]
+
+
+def test_control_operator_messages_stamped_before_the_moment_answer_nothing() -> None:
+    since = moment()
+    assert said_since(since, stamped_user(word(), since - timedelta(seconds=generated.count()))) == []
+
+
+def newest_of(kinds: frozenset[session.Said], *records: Record) -> tuple[session.Said, str] | None:
+    path, transcripts, _ = held(*records)
+    found = session.known(session.newest_said(handle.named(path), kinds, transcripts=transcripts))
+    return None if found is None else (found.said, found.text)
+
+
+def test_must_answer_the_newest_operator_message_of_an_asked_kind() -> None:
+    typed = word()
+    assert newest_of(frozenset({session.Said.TYPED}), user(typed), rider(word())) == (session.Said.TYPED, typed)
+
+
+def test_must_answer_the_newest_operator_message_of_any_asked_kind() -> None:
+    text = word()
+    kinds = frozenset({session.Said.TYPED, session.Said.RIDER})
+    assert newest_of(kinds, user(word()), rider(text)) == (session.Said.RIDER, text)
+
+
+def test_control_no_operator_message_of_an_asked_kind_answers_none() -> None:
+    assert newest_of(frozenset({session.Said.TYPED}), rider(word())) is None
+
+
+def stop_feedback(text: str) -> Record:
+    said = protocol.STOP_FEEDBACK_PREFIX + text_lines.LINE_END + text
+    message = {protocol.ROLE: protocol.USER, protocol.CONTENT: said}
+    return {protocol.TYPE: protocol.USER, protocol.IS_META: True, protocol.MESSAGE: message}
+
+
+def marked_count(marker: str, most: int, *records: Record) -> int:
+    path, transcripts, _ = held(*records)
+    return session.known(session.marked_feedback_count(handle.named(path), marker, most, transcripts=transcripts))
+
+
+def test_must_count_the_stop_feedback_carrying_the_marker() -> None:
+    marker = generated.lowercase_token()
+    marked = (stop_feedback(marker), stop_feedback(marker))
+    records = (marked[0], stop_feedback(word()), marked[1])
+    assert marked_count(marker, len(records), *records) == len(marked)
+
+
+def test_must_count_no_more_marked_feedback_than_asked() -> None:
+    marker = generated.lowercase_token()
+    assert marked_count(marker, store.NEWEST, stop_feedback(marker), stop_feedback(marker)) == store.NEWEST
+
+
+def test_control_feedback_without_the_marker_counts_nothing() -> None:
+    assert marked_count(generated.lowercase_token(), store.NEWEST, stop_feedback(word())) == 0
 
 
 def test_control_a_rejection_with_nothing_typed_is_no_operator_message() -> None:
@@ -421,7 +658,7 @@ def test_control_a_rejection_with_nothing_typed_is_no_operator_message() -> None
 
 
 def rider(text: str, origin: str | None = None) -> Record:
-    found = tool_result(word(), generated.lowercase_token())
+    found = tool_result(spoken(), generated.lowercase_token())
     found[protocol.MESSAGE][protocol.CONTENT].append({protocol.TYPE: protocol.TEXT, protocol.TEXT: text})
     if origin is not None:
         found[protocol.ORIGIN] = {protocol.ORIGIN_KIND: origin}
@@ -429,29 +666,29 @@ def rider(text: str, origin: str | None = None) -> Record:
 
 
 def test_must_answer_words_sent_while_a_tool_ran_as_a_rider() -> None:
-    text = word()
+    text = spoken()
     path, transcripts, _ = held(rider(text))
     assert said(path, transcripts) == [(session.Said.RIDER, text)]
 
 
 def test_must_answer_a_rider_of_human_origin() -> None:
-    text = word()
+    text = spoken()
     path, transcripts, _ = held(rider(text, protocol.HUMAN))
     assert said(path, transcripts) == [(session.Said.RIDER, text)]
 
 
 def test_control_a_rider_that_opens_as_a_harness_notice_is_no_operator_message() -> None:
-    path, transcripts, _ = held(rider(protocol.TAG_OPEN + word()))
+    path, transcripts, _ = held(rider(protocol.TAG_OPEN + spoken()))
     assert said(path, transcripts) == []
 
 
 def test_control_a_rider_in_a_record_of_another_origin_is_no_operator_message() -> None:
-    path, transcripts, _ = held(rider(word(), word()))
+    path, transcripts, _ = held(rider(spoken(), spoken()))
     assert said(path, transcripts) == []
 
 
 def test_control_a_result_quoting_the_rejection_phrase_mid_text_is_no_operator_message() -> None:
-    quoted = plain_words.SPACE.join((word(), protocol.REJECTION_SAID, word()))
+    quoted = plain_words.SPACE.join((spoken(), protocol.REJECTION_SAID, spoken()))
     failed = tool_result(quoted, generated.lowercase_token())
     failed[protocol.MESSAGE][protocol.CONTENT][0][protocol.IS_ERROR] = True
     path, transcripts, _ = held(failed)
@@ -459,15 +696,16 @@ def test_control_a_result_quoting_the_rejection_phrase_mid_text_is_no_operator_m
 
 
 def test_control_a_bare_tool_result_is_no_operator_message() -> None:
-    path, transcripts, _ = held(tool_result(word(), generated.lowercase_token()))
+    path, transcripts, _ = held(tool_result(spoken(), generated.lowercase_token()))
     assert said(path, transcripts) == []
 
 
 def test_must_answer_operator_messages_unavailable_when_the_store_cannot_be_read() -> None:
-    path, transcripts, stores = held(user(word()))
+    path, transcripts, stores = held(user(spoken()))
     said(path, transcripts)
     refused(path, transcripts, stores)
-    assert session.operator_messages(handle.named(path), transcripts=transcripts) is session.Unavailable.STORE
+    found = session.operator_messages_saying(handle.named(path), says_anything, KEY, transcripts=transcripts)
+    assert found is session.Unavailable.STORE
 
 
 def test_control_a_cold_answer_reads_the_transcript() -> None:
@@ -522,7 +760,7 @@ def test_must_answer_missing_for_a_reply_in_a_transcript_never_written() -> None
 def test_must_answer_missing_for_a_question_about_a_transcript_never_written() -> None:
     files = FakeFiles()
     path = os.path.join(files.temp, transcript_fixtures.transcript_name())
-    found = session.operator_messages(handle.named(path), transcripts=fake_adapters(files))
+    found = session.operator_messages_saying(handle.named(path), says_anything, KEY, transcripts=fake_adapters(files))
     assert found is session.Unavailable.MISSING
 
 
@@ -618,10 +856,10 @@ def test_must_skip_tail_lines_that_are_unparsable_blank_or_no_object() -> None:
 
 def asked_twice(first: Adapters, second: Adapters, files: RecordedFiles, path: str) -> tuple[bytes, bytes]:
     added = compact_line(user(word()))
-    session.goal_events(handle.named(path), transcripts=first)
+    session.pinned_goal(handle.named(path), transcripts=first)
     files.write_bytes(path, files.read_bytes(path) + added)
     files.chunks.clear()
-    session.goal_events(handle.named(path), transcripts=second)
+    session.pinned_goal(handle.named(path), transcripts=second)
     return b"".join(files.chunks), added
 
 
@@ -896,76 +1134,3 @@ def test_control_a_record_nested_within_the_depth_limit_is_walked() -> None:
 
 def moment() -> datetime:
     return datetime.fromtimestamp(generated.number(), UTC)
-
-
-def text_block(text: str) -> Record:
-    return {protocol.TYPE: protocol.TEXT, protocol.TEXT: text}
-
-
-def advisor_use() -> Record:
-    return {
-        protocol.TYPE: protocol.SERVER_TOOL_USE,
-        protocol.BLOCK_ID: generated.lowercase_token(),
-        protocol.TOOL_NAME_FIELD: protocol.ADVISOR_TOOL,
-    }
-
-
-def responding(response: str, at: datetime, *blocks: Record) -> Record:
-    return {
-        protocol.TYPE: protocol.ASSISTANT,
-        protocol.TIMESTAMP: at.isoformat(),
-        protocol.MESSAGE: {protocol.BLOCK_ID: response, protocol.CONTENT: list(blocks)},
-    }
-
-
-def advisor_call(*records: Record) -> session.AdvisorCall | session.Unavailable | None:
-    path, transcripts, _ = held(*records)
-    return session.newest_advisor_call(handle.named(path), transcripts=transcripts)
-
-
-def test_must_answer_an_advisor_call_with_its_time_and_the_text_its_response_wrote_before_it() -> None:
-    response, at, first, second = generated.lowercase_token(), moment(), word(), word()
-    found = advisor_call(
-        user(word()),
-        responding(response, at, text_block(first)),
-        responding(response, at, text_block(second), advisor_use()),
-    )
-    assert found == session.AdvisorCall(at, first + text_lines.LINE_END + second)
-
-
-def test_must_walk_back_past_a_tool_result_within_the_same_response() -> None:
-    response, at, first = generated.lowercase_token(), moment(), word()
-    found = advisor_call(
-        responding(response, at, text_block(first)), tool_result(), responding(response, at, advisor_use())
-    )
-    assert found == session.AdvisorCall(at, first)
-
-
-def test_control_text_of_another_response_is_not_before_the_call() -> None:
-    at, kept = moment(), word()
-    found = advisor_call(
-        responding(generated.lowercase_token(), at, text_block(word())),
-        responding(generated.lowercase_token(), at, text_block(kept), advisor_use()),
-    )
-    assert found == session.AdvisorCall(at, kept)
-
-
-def test_control_text_after_the_call_in_its_own_record_is_not_before_it() -> None:
-    at, kept = moment(), word()
-    found = advisor_call(
-        responding(generated.lowercase_token(), at, text_block(kept), advisor_use(), text_block(word()))
-    )
-    assert found == session.AdvisorCall(at, kept)
-
-
-def test_must_answer_the_advisor_call_written_last() -> None:
-    first_at, last_at, kept = moment(), moment(), word()
-    found = advisor_call(
-        responding(generated.lowercase_token(), first_at, text_block(word()), advisor_use()),
-        responding(generated.lowercase_token(), last_at, text_block(kept), advisor_use()),
-    )
-    assert found == session.AdvisorCall(last_at, kept)
-
-
-def test_control_a_transcript_with_no_advisor_call_has_none() -> None:
-    assert advisor_call(user(word()), responding(generated.lowercase_token(), moment(), text_block(word()))) is None

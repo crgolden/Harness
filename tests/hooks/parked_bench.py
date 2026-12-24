@@ -5,9 +5,8 @@ from harness.hooks import (
     parked_questions,
     parking_lot_fields,
     question_mentions,
-    stop_tokens,
 )
-from harness.shared import artifact_db_calls, hook_marks, text_lines
+from harness.shared import artifact_db_calls, hook_marks, stop_tokens, text_lines
 from harness.shared import claude_code_protocol as protocol
 from harness.testing import generated
 from tests.artifact_results import as_text, listed

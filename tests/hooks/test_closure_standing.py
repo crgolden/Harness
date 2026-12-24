@@ -1,9 +1,9 @@
 import json
 import os
 
-from harness.hooks import declaration_fields, landing_claims, parking_lot_fields, stop_tokens
+from harness.hooks import declaration_fields, landing_claims, parking_lot_fields
 from harness.hooks import work_product_closure as closure
-from harness.shared import claude_temp, safe_names, text_lines
+from harness.shared import claude_temp, safe_names, stop_tokens, text_lines
 from harness.testing import generated
 from tests import picks
 from tests.fakes import FakeFiles

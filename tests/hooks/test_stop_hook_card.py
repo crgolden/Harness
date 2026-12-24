@@ -1,9 +1,9 @@
 import pytest
 
-from harness.hooks import landing_claims, stop_tokens
+from harness.hooks import landing_claims
 from harness.hooks import stop_check as gate
 from harness.hooks import stop_hook_card_lint as lint
-from harness.shared import plain_words, text_lines
+from harness.shared import plain_words, stop_tokens, text_lines
 from harness.testing import generated
 from tests.words import phrase, word
 

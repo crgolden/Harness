@@ -2,9 +2,8 @@ import os
 import types
 
 from harness.hooks import stop_check as gate
-from harness.hooks import stop_tokens
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import claude_temp, hook_marks
+from harness.shared import claude_temp, hook_marks, stop_tokens
 from harness.transcripts import session
 from tests.fakes import FakeFiles, dropped, narrowed
 from tests.hooks.stop_bench import written

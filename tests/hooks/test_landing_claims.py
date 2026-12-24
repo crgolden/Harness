@@ -2,8 +2,16 @@ from collections.abc import Iterator
 
 import pytest
 
-from harness.hooks import landing_claims, landing_words, stop_tokens
-from harness.shared import claude_code_protocol, git_args, plain_words, safe_names, session_home, text_lines
+from harness.hooks import landing_claims, landing_words
+from harness.shared import (
+    claude_code_protocol,
+    git_args,
+    plain_words,
+    safe_names,
+    session_home,
+    stop_tokens,
+    text_lines,
+)
 from harness.testing import generated
 from harness.transcripts import handle
 from tests import picks

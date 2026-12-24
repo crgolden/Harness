@@ -1,8 +1,8 @@
 import pytest
 
 from harness.hooks import artifact_check as gate
-from harness.hooks import landing_words, parking_lot_fields, question_authority, stop_tokens
-from harness.shared import claude_code_protocol, messages, plain_words
+from harness.hooks import landing_words, parking_lot_fields, question_authority
+from harness.shared import claude_code_protocol, messages, plain_words, stop_tokens
 from harness.testing import generated
 from tests import picks
 from tests.hooks.artifact_bench import (

@@ -85,14 +85,14 @@ def test_must_read_the_operators_words_since_the_declarations_last_change_withou
     bench.declare(session, generated.repo_name(), word(), earlier.isoformat())
     bench.declare(session, generated.repo_name(), word(), later.isoformat())
     gate.audit_in_flight(audit_command(), transcript, cadence=bench.cadence)
-    assert bench.spoken_asks == [(transcript, later.timestamp(), False)]
+    assert bench.spoken_asks == [(transcript, gate.AUDIT_WORD, later.timestamp(), False)]
 
 
 def test_must_read_every_operator_word_when_the_declaration_never_changed() -> None:
     bench = Bench()
     transcript = editing(bench, generated.repo_name(), word())
     gate.audit_in_flight(audit_command(), transcript, cadence=bench.cadence)
-    assert bench.spoken_asks == [(transcript, None, False)]
+    assert bench.spoken_asks == [(transcript, gate.AUDIT_WORD, None, False)]
 
 
 def test_control_a_command_that_is_no_session_audit_is_not_judged() -> None:

@@ -1,8 +1,8 @@
 import types
 
-from harness.hooks import landing_claims, stop_tokens
+from harness.hooks import landing_claims
 from harness.hooks import stop_check as gate
-from harness.shared import plain_words
+from harness.shared import plain_words, stop_tokens
 from harness.testing import generated
 from tests import picks
 from tests.fakes import narrowed

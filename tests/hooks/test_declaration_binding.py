@@ -3,8 +3,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from harness.hooks import declaration, declaration_fields, operator_approval, parking_lot_fields, shell_command_rules
-from harness.hooks.stop_tokens import GOAL_TOKEN, TOKEN_COLON
 from harness.shared import claude_code_protocol, claude_temp, plain_words, text_lines, utc_marks
+from harness.shared.stop_tokens import GOAL_TOKEN, TOKEN_COLON
 from harness.testing import generated
 from tests import picks
 from tests.hooks.declaration_bench import moment, question_id, quote_of, sentence, words
@@ -20,10 +20,6 @@ def approve_word(approve_word_member: str = picks.first(sorted(operator_approval
 
 def negation(negation_word: str = picks.first(sorted(operator_approval.NEGATION_WORDS))) -> str:
     return negation_word
-
-
-def removal(removal_word: str = picks.first(sorted(declaration.REMOVAL_WORDS))) -> str:
-    return removal_word
 
 
 def goal_line() -> str:
@@ -241,29 +237,6 @@ def test_control_a_question_with_no_answer_read_back_is_refused_as_unanswered() 
     with pytest.raises(declaration.DeclarationError) as refused:
         declaration.bind_question(asked, [], {})
     assert str(refused.value) == declaration.NO_ANSWER.format(asked)
-
-
-def test_must_refuse_a_negated_removal_as_a_goal_s_approval() -> None:
-    refusal = declaration.removal_refusal(
-        negation() + plain_words.SPACE + removal() + plain_words.SPACE + generated.text()
-    )
-    assert refusal == declaration.GOAL_DROP_REFUSAL.format(
-        declaration.LIST_JOIN.join(sorted(declaration.REMOVAL_WORDS))
-    )
-
-
-def test_must_refuse_words_with_no_removal_as_a_goal_s_approval() -> None:
-    refusal = declaration.removal_refusal(words(declaration.SLUG_WORDS))
-    assert refusal == declaration.GOAL_DROP_REFUSAL.format(
-        declaration.LIST_JOIN.join(sorted(declaration.REMOVAL_WORDS))
-    )
-
-
-@pytest.mark.parametrize("removal_word", sorted(declaration.REMOVAL_WORDS))
-def test_control_a_removal_word_lets_a_goal_approve_the_drop(removal_word: str) -> None:
-    assert (
-        declaration.removal_refusal(removal(removal_word=removal_word) + plain_words.SPACE + generated.text()) is None
-    )
 
 
 def test_must_number_a_new_id_past_one_a_dropped_item_holds() -> None:

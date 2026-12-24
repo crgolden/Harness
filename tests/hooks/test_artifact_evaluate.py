@@ -4,7 +4,7 @@ import pytest
 
 from harness.hooks import artifact_check as gate
 from harness.hooks import master_session, parking_lot_fields
-from harness.shared import claude_code_protocol, messages
+from harness.shared import artifact_db_calls, claude_code_protocol, messages
 from harness.testing import generated
 from harness.transcripts import handle
 from tests.hooks.artifact_bench import (
@@ -140,14 +140,14 @@ def test_must_deny_a_well_formed_ledger_entry_written_to_a_peers_page() -> None:
 def test_must_deny_a_peers_page_written_through_its_uuid_spelling() -> None:
     bench, spelling = Bench(), uuid_url(generated.session_id())
     mine = bench.own()
-    bench.record_page(generated.session_id(), short_url(gate.page_key(spelling)))
+    bench.record_page(generated.session_id(), short_url(artifact_db_calls.page_key(spelling)))
     expected = denied(gate.FOREIGN_PAGE.format(url=spelling, mine=mine))
     assert judge(bench, claude_code_protocol.ARTIFACT_DATA, write(spelling, gate.LOG, log_id(), log_data())) == expected
 
 
 def test_must_deny_an_answer_written_through_the_uuid_spelling_of_this_sessions_page() -> None:
     bench, spelling = Bench(), uuid_url(generated.session_id())
-    bench.record_page(bench.session, short_url(gate.page_key(spelling)))
+    bench.record_page(bench.session, short_url(artifact_db_calls.page_key(spelling)))
     tool_input = write(
         spelling,
         parking_lot_fields.QUESTIONS,

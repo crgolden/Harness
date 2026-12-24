@@ -1,72 +1,61 @@
 import os
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 
 import pytest
 
-from harness.hooks import declaration, declaration_fields, operator_approval, operator_words, parking_lot_fields
-from harness.hooks.stop_tokens import GOAL_TOKEN, TOKEN_COLON
-from harness.shared import claude_code_protocol, plain_words, text_lines, workspace_names
+from harness.hooks import declaration, declaration_fields, operator_approval, parking_lot_fields
+from harness.shared import claude_code_protocol, plain_words, text_lines, utc_marks, workspace_names
+from harness.shared.stop_tokens import GOAL_TOKEN, TOKEN_COLON
 from harness.testing import generated
-from harness.transcripts import handle
+from harness.transcripts import handle, session
 from tests import picks
 from tests.fakes import FakeFiles
 from tests.hooks.declaration_bench import moment, repo_file
+from tests.words import line, word
 
 
-@dataclass
-class Transcript:
-    typed: list[declaration.OperatorRecord] = field(default_factory=list)
-    rejected: list[declaration.OperatorRecord] = field(default_factory=list)
-    answered: list[declaration.OperatorRecord] = field(default_factory=list)
-    said: operator_words.Timed = field(default_factory=list)
-    pinned: operator_words.Timed = field(default_factory=list)
-
-    def spoken(self) -> declaration.Spoken:
-        return declaration.Spoken(
-            typed=lambda transcript: self.typed + self.rejected,
-            answered=lambda transcript: self.answered,
-            timed=lambda transcript: (self.said, self.pinned, []),
-        )
+def instant() -> datetime:
+    return datetime.fromtimestamp(generated.number(), UTC)
 
 
-def record(text: str) -> declaration.OperatorRecord:
-    return generated.lowercase_token(), moment(), text
+def message(said: session.Said, text: str, at: datetime | None = None) -> session.OperatorMessage:
+    return session.OperatorMessage(said=said, text=text, uuid=generated.lowercase_token(), at=at)
 
 
-def as_operator_record(found: declaration.OperatorRecord, text: str) -> declaration.OperatorRecord:
-    uuid, at, _ = found
-    return uuid, at, text
+TIMED = instant()
 
 
-def records_of(transcript: Transcript, answers: Iterable[declaration.Answer] = ()) -> list[declaration.OperatorRecord]:
-    return declaration.records_of(handle.named(generated.lowercase_token()), transcript.spoken(), answers)
+def typed(text: str) -> session.OperatorMessage:
+    return message(session.Said.TYPED, text, TIMED)
 
 
-def instant() -> float:
-    return float(generated.number())
+def stamped(found: session.OperatorMessage, text: str) -> declaration.OperatorRecord:
+    return found.uuid, utc_marks.record_stamp(TIMED), text
+
+
+def records_of(
+    *messages: session.OperatorMessage, answers: Iterable[declaration.Answer] = ()
+) -> list[declaration.OperatorRecord]:
+    return declaration.records_of(list(messages), answers)
 
 
 def test_must_gather_typed_rejected_answered_queued_and_last_prompt_words_then_page_answers_in_order() -> None:
-    typed, rejected, answer = generated.text(), generated.text(), generated.text()
-    queued, prompt, at = generated.text(), generated.text(), instant()
-    transcript = Transcript(
-        typed=[record(typed)],
-        rejected=[record(rejected)],
-        answered=[record(answer)],
-        said=[(at, queued), (None, prompt)],
-    )
+    written, rejected = typed(generated.text()), message(session.Said.REJECTED, generated.text(), TIMED)
+    answered, at = message(session.Said.ANSWERED, generated.text(), TIMED), instant()
+    queued, prompt = message(session.Said.MID_TURN, generated.text(), at), message(session.Said.PROMPT_ONLY, word())
     page = {
         declaration_fields.ID: generated.lowercase_token(),
         parking_lot_fields.ANSWERED_AT: moment(),
         parking_lot_fields.ANSWER: generated.text(),
     }
-    assert records_of(transcript, [page]) == [
-        as_operator_record(picks.first(transcript.typed), typed),
-        as_operator_record(picks.first(transcript.rejected), rejected),
-        as_operator_record(picks.first(transcript.answered), answer),
-        (declaration.QUEUED_MESSAGE_ID, declaration.moment_of(at), queued),
-        (claude_code_protocol.LAST_PROMPT, None, prompt),
+    assert records_of(written, rejected, answered, queued, prompt, answers=[page]) == [
+        stamped(written, written.text),
+        stamped(rejected, rejected.text),
+        stamped(answered, answered.text),
+        (declaration.QUEUED_MESSAGE_ID, declaration.moment_of(at.timestamp()), queued.text),
+        (claude_code_protocol.LAST_PROMPT, None, prompt.text),
         (page[declaration_fields.ID], page[parking_lot_fields.ANSWERED_AT], page[parking_lot_fields.ANSWER]),
     ]
 
@@ -76,68 +65,82 @@ def goal_line() -> str:
 
 
 def test_must_drop_a_typed_message_holding_only_its_goal_line() -> None:
-    assert records_of(Transcript(typed=[record(goal_line())])) == []
+    assert records_of(typed(goal_line())) == []
 
 
 def test_must_keep_a_typed_message_s_words_beside_its_goal_line() -> None:
     other = generated.text()
-    transcript = Transcript(typed=[record(goal_line() + text_lines.LINE_END + other)])
-    assert records_of(transcript) == [as_operator_record(picks.first(transcript.typed), other)]
+    written = typed(goal_line() + text_lines.LINE_END + other)
+    assert records_of(written) == [stamped(written, other)]
 
 
 def test_must_drop_a_rejection_holding_only_its_goal_line() -> None:
-    assert records_of(Transcript(rejected=[record(goal_line())])) == []
+    assert records_of(message(session.Said.REJECTED, goal_line(), instant())) == []
 
 
 def test_must_skip_a_timed_message_a_record_already_carries() -> None:
-    typed = generated.text()
-    transcript = Transcript(typed=[record(typed)], said=[(instant(), typed)])
-    assert records_of(transcript) == [as_operator_record(picks.first(transcript.typed), typed)]
+    written = typed(generated.text())
+    assert records_of(written, message(session.Said.MID_TURN, written.text, instant())) == [
+        stamped(written, written.text)
+    ]
 
 
 def test_must_skip_a_last_prompt_a_timed_message_already_holds() -> None:
     said, at = generated.text(), instant()
-    transcript = Transcript(said=[(at, said), (None, said)])
-    assert records_of(transcript) == [(declaration.QUEUED_MESSAGE_ID, declaration.moment_of(at), said)]
+    found = records_of(message(session.Said.MID_TURN, said, at), message(session.Said.PROMPT_ONLY, said))
+    assert found == [(declaration.QUEUED_MESSAGE_ID, declaration.moment_of(at.timestamp()), said)]
 
 
 def test_must_drop_a_queued_message_holding_only_its_goal_line() -> None:
-    assert records_of(Transcript(said=[(instant(), goal_line())])) == []
+    assert records_of(message(session.Said.MID_TURN, goal_line(), instant())) == []
 
 
 def test_must_drop_a_last_prompt_holding_only_its_goal_line() -> None:
-    assert records_of(Transcript(said=[(None, goal_line())])) == []
+    assert records_of(message(session.Said.PROMPT_ONLY, goal_line())) == []
+
+
+def goal(condition: str, at: datetime | None) -> session.OperatorMessage:
+    return message(session.Said.GOAL, condition, at)
 
 
 def test_must_read_each_pinned_goal_at_its_earliest_record() -> None:
     condition, earlier = generated.text(), instant()
-    transcript = Transcript(pinned=[(earlier + generated.number(), condition), (earlier, condition)])
-    assert declaration.goals_of(handle.named(generated.lowercase_token()), transcript.spoken()) == [
-        (declaration.GOAL_MESSAGE_ID, declaration.moment_of(earlier), condition)
+    later = datetime.fromtimestamp(earlier.timestamp() + generated.number(), UTC)
+    assert declaration.goals_of([goal(condition, later), goal(condition, earlier)]) == [
+        (declaration.GOAL_MESSAGE_ID, declaration.moment_of(earlier.timestamp()), condition)
     ]
 
 
 def test_must_take_a_timed_record_of_a_goal_first_seen_with_no_time() -> None:
     condition, at = generated.text(), instant()
-    transcript = Transcript(pinned=[(None, condition), (at, condition)])
-    assert declaration.goals_of(handle.named(generated.lowercase_token()), transcript.spoken()) == [
-        (declaration.GOAL_MESSAGE_ID, declaration.moment_of(at), condition)
+    assert declaration.goals_of([goal(condition, None), goal(condition, at)]) == [
+        (declaration.GOAL_MESSAGE_ID, declaration.moment_of(at.timestamp()), condition)
     ]
 
 
 def test_control_a_goal_with_no_timed_record_carries_no_time() -> None:
     condition = generated.text()
-    transcript = Transcript(pinned=[(None, condition)])
-    assert declaration.goals_of(handle.named(generated.lowercase_token()), transcript.spoken()) == [
-        (declaration.GOAL_MESSAGE_ID, None, condition)
-    ]
+    assert declaration.goals_of([goal(condition, None)]) == [(declaration.GOAL_MESSAGE_ID, None, condition)]
 
 
 def test_must_keep_each_distinct_goal() -> None:
     first, second, at = generated.text(), generated.text(), instant()
-    transcript = Transcript(pinned=[(at, first), (at, second)])
-    goals = declaration.goals_of(handle.named(generated.lowercase_token()), transcript.spoken())
+    goals = declaration.goals_of([goal(first, at), goal(second, at)])
     assert [condition for _, _, condition in goals] == [first, second]
+
+
+def test_control_an_operator_message_is_no_goal() -> None:
+    assert declaration.goals_of([typed(generated.text())]) == []
+
+
+def test_must_judge_a_short_approval_without_the_goal_line_beside_it() -> None:
+    approval = line(operator_approval.APPROVE, parking_lot_fields.QUESTION_LETTER + str(generated.number()))
+    negated_goal = GOAL_TOKEN + TOKEN_COLON + plain_words.SPACE + line(operator_approval.NOT, word())
+    assert declaration.says_quoted(negated_goal + text_lines.LINE_END + approval, approval)
+
+
+def test_control_a_message_not_quoting_the_approval_says_nothing() -> None:
+    assert not declaration.says_quoted(generated.text(), generated.text())
 
 
 @dataclass
@@ -171,7 +174,7 @@ class Gate:
             workspace_repo=self.repos.__contains__,
             workspace_checkouts=lambda workspace: list(self.checkouts),
             tracked_at_head=lambda checkout, name: (checkout, name) in self.tracked,
-            parked_question_texts=lambda transcript: self.questions,
+            parked_question_texts=lambda transcript, approval: self.questions,
             directive_problem=self.directive,
             refuses=self.refuses,
         )

@@ -5,6 +5,7 @@ import os
 from harness.hooks import cache_sweep
 from harness.shared import atomic_write, claude_temp
 from harness.testing import generated
+from harness.transcripts import session
 from tests.fakes import FakeStores, fake_adapters
 from tests.words import word
 
@@ -262,7 +263,7 @@ def member(root: str, held: str) -> str:
 
 
 def store_sweep_of(roots: Roots, stores: FakeStores, root: str) -> cache_sweep.Sweep:
-    return dataclasses.replace(sweep_of(roots, root), store_root=cache_sweep.StoreRoot(root=root, stores=stores))
+    return dataclasses.replace(sweep_of(roots, root), store_root=session.StoreSweep(root, stores))
 
 
 def test_must_remove_a_stale_store_whole_and_then_its_lock() -> None:
@@ -355,7 +356,7 @@ def test_control_a_store_file_outside_the_store_root_is_swept_alone() -> None:
     stores = FakeStores()
     sweep = dataclasses.replace(
         sweep_of(Roots(files={loose: STALE_AT}), other),
-        store_root=cache_sweep.StoreRoot(root=root, stores=stores),
+        store_root=session.StoreSweep(root, stores),
     )
     assert cache_sweep.swept(sweep) == [loose]
     assert stores.removed == []
@@ -375,5 +376,5 @@ def test_must_sweep_the_transcript_store_with_the_handed_stores() -> None:
     adapters = fake_adapters()
     sweep = cache_sweep.process_sweep(adapters)
     held = claude_temp.index_stores_root_of(adapters)
-    assert sweep.store_root == cache_sweep.StoreRoot(root=held, stores=adapters.stores)
+    assert sweep.store_root == session.StoreSweep(held, adapters.stores)
     assert held in sweep.roots

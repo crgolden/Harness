@@ -7,7 +7,7 @@ from harness.hooks import parking_lot_commits
 from harness.shared import workspace_names
 from harness.testing import generated
 from harness.transcripts import handle
-from tests.hooks.cadence_bench import Bench
+from tests.hooks.cadence_bench import Bench, LinkedFiles
 from tests.transcripts import transcript_fixtures
 from tests.words import folder, line, word
 
@@ -115,6 +115,22 @@ def test_control_no_edit_in_the_checkout_never_asks_the_parking_lot() -> None:
     bench.problems.append(owed(word()))
     assert gate.unparked_commit_message(command, bench.workspace, transcript, cadence=bench.cadence) is None
     assert bench.problem_asks == []
+
+
+def test_must_count_an_edit_through_a_link_that_resolves_into_the_checkout() -> None:
+    link = folder(word())
+    files = LinkedFiles(link, folder(word()))
+    bench = Bench(files=files)
+    repo = generated.repo_name()
+    command, checkout = bench.workspace_gate(repo)
+    files.target = checkout
+    transcript = bench.transcript()
+    bench.wrote(transcript, os.path.join(link, generated.file_name(workspace_names.PYTHON_SUFFIX)), moment())
+    problem = owed(repo)
+    bench.problems.append(problem)
+    assert gate.unparked_commit_message(
+        command, bench.workspace, transcript, cadence=bench.cadence
+    ) == gate.GATE_PROTOCOL_HEAD + gate.UNPARKED_COMMIT_REASON.format(checkout=checkout, problems=problem)
 
 
 def test_control_an_edit_in_a_sibling_whose_name_the_checkout_prefixes_is_not_in_it() -> None:

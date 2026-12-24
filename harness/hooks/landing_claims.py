@@ -2,13 +2,13 @@ import re
 from collections.abc import Callable, Iterable
 from typing import Any
 
-from harness.hooks import landing_words, stop_tokens
+from harness.hooks import landing_words
 from harness.hooks.commit_blocks import has_commit_block
 from harness.hooks.question_mentions import RE_FENCE, RE_QUOTED_SPAN
-from harness.hooks.stop_tokens import closing_question, token_line
 from harness.ports import ErrorRecorder
-from harness.shared import claude_code_protocol, git_args, json_fields, plain_words, safe_names
+from harness.shared import claude_code_protocol, git_args, json_fields, plain_words, safe_names, stop_tokens
 from harness.shared.plain_words import alternation
+from harness.shared.stop_tokens import closing_question, token_line
 from harness.transcripts import handle, session
 
 TEXT_START = 0

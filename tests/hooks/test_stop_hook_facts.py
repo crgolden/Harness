@@ -1,9 +1,8 @@
 from typing import Any
 
 from harness.hooks import stop_check as gate
-from harness.hooks import stop_tokens
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import text_lines
+from harness.shared import stop_tokens, text_lines
 from harness.testing import generated
 from harness.transcripts import handle, session
 from tests.fakes import FakeFiles, fake_adapters

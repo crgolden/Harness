@@ -1,6 +1,6 @@
-from harness.hooks import parking_lot_fields, stop_tokens
+from harness.hooks import parking_lot_fields
 from harness.hooks import stop_check as gate
-from harness.shared import plain_words
+from harness.shared import plain_words, stop_tokens
 from harness.testing import generated
 from tests.words import line, word
 

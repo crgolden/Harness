@@ -10,6 +10,8 @@ from harness.testing import generated
 from tests import picks
 from tests.fakes import narrowed
 from tests.hooks.dispatch_bench import (
+    READ_CLOSED,
+    READ_OPENED,
     Bench,
     answering,
     call_payload,
@@ -23,6 +25,7 @@ from tests.hooks.dispatch_bench import (
 from tests.transcripts import transcript_fixtures
 
 NON_ASCII = "é"
+QUARANTINE_IMPORT = dispatcher.IMPORT + dispatcher.SESSION_QUARANTINE
 
 
 def tool() -> str:
@@ -285,26 +288,45 @@ def test_must_halt_a_quarantined_session_with_its_records_reason() -> None:
     stages[dispatcher.SESSION_QUARANTINE].halt_envelope.return_value = {protocol.STOP_REASON: reason}
     payload, session = call_payload(tool()), transcript()
     dispatch = Bench(stages).dispatch()
-    assert dispatcher.quarantine_halt(payload, session, dispatch) == dispatcher.halt_output(payload, reason, {})
     module = stages[dispatcher.SESSION_QUARANTINE]
+    assert dispatcher.quarantine_halt(payload, session, loaded(module), dispatch) == dispatcher.halt_output(
+        payload, reason, {}
+    )
     module.process_quarantine.assert_called_once_with(dispatch.adapters)
     module.halt_envelope.assert_called_once_with(
         payload[protocol.SESSION_ID], session, module.process_quarantine.return_value
     )
 
 
+def loaded(module: object) -> dispatcher.Guarded:
+    return module, None
+
+
 def test_control_a_session_with_no_quarantine_record_is_not_halted() -> None:
-    assert dispatcher.quarantine_halt(call_payload(tool()), transcript(), Bench(quiet_stages()).dispatch()) is None
+    stages = quiet_stages()
+    module = loaded(stages[dispatcher.SESSION_QUARANTINE])
+    assert dispatcher.quarantine_halt(call_payload(tool()), transcript(), module, Bench(stages).dispatch()) is None
 
 
 def test_must_halt_a_session_whose_quarantine_record_cannot_be_judged() -> None:
     stages = quiet_stages()
     stages[dispatcher.SESSION_QUARANTINE].halt_envelope.side_effect = LookupError()
     bench = Bench(stages)
-    halt = dispatcher.quarantine_halt(call_payload(tool()), transcript(), bench.dispatch())
+    module = loaded(stages[dispatcher.SESSION_QUARANTINE])
+    halt = dispatcher.quarantine_halt(call_payload(tool()), transcript(), module, bench.dispatch())
     assert halt is not None
     assert (halt[dispatcher.CONTINUE], bench.error_types()) == (False, [LookupError])
     assert dispatcher.SESSION_QUARANTINE in halt[protocol.STOP_REASON]
+
+
+def test_must_halt_a_session_whose_quarantine_check_could_not_be_loaded() -> None:
+    stages = quiet_stages()
+    halt = dispatcher.quarantine_halt(
+        call_payload(tool()), transcript(), (None, generated.text()), Bench(stages).dispatch()
+    )
+    assert halt is not None
+    assert halt[dispatcher.CONTINUE] is False
+    stages[dispatcher.SESSION_QUARANTINE].halt_envelope.assert_not_called()
 
 
 def test_must_name_the_call_a_crashed_quarantine_check_could_not_judge() -> None:
@@ -312,7 +334,8 @@ def test_must_name_the_call_a_crashed_quarantine_check_could_not_judge() -> None
     stages = quiet_stages()
     stages[dispatcher.SESSION_QUARANTINE].halt_envelope.side_effect = LookupError()
     payload = call_payload(name, tool_input={protocol.COMMAND: command})
-    halt = dispatcher.quarantine_halt(payload, transcript(), Bench(stages).dispatch())
+    module = loaded(stages[dispatcher.SESSION_QUARANTINE])
+    halt = dispatcher.quarantine_halt(payload, transcript(), module, Bench(stages).dispatch())
     assert halt is not None
     assert dispatcher.UNJUDGED_CALL.format(tool=name, target=command) in halt[protocol.STOP_REASON]
 
@@ -322,7 +345,8 @@ def test_control_a_crashed_quarantine_check_outside_a_tool_call_names_no_call() 
     stages = quiet_stages()
     stages[dispatcher.SESSION_QUARANTINE].halt_envelope.side_effect = LookupError()
     payload = call_payload(tool(), event=protocol.POST_TOOL_USE, tool_input={protocol.COMMAND: command})
-    halt = dispatcher.quarantine_halt(payload, transcript(), Bench(stages).dispatch())
+    module = loaded(stages[dispatcher.SESSION_QUARANTINE])
+    halt = dispatcher.quarantine_halt(payload, transcript(), module, Bench(stages).dispatch())
     assert halt is not None
     assert command not in halt[protocol.STOP_REASON]
 
@@ -427,6 +451,16 @@ def test_must_record_a_tool_batch_that_cannot_be_swept() -> None:
     assert bench.error_types() == [KeyError]
 
 
+def test_must_ask_the_quarantine_and_the_goal_sweep_inside_one_read_of_the_dispatch() -> None:
+    stages = quiet_stages()
+    bench = Bench(stages)
+    quarantined, swept = generated.lowercase_token(), generated.lowercase_token()
+    stages[dispatcher.SESSION_QUARANTINE].halt_envelope.side_effect = lambda *_: bench.events.append(quarantined)
+    stages[dispatcher.GOAL_CLEAR].sweep.side_effect = lambda *_: bench.events.append(swept)
+    dispatcher.respond(call_payload(tool(), event=protocol.POST_TOOL_USE), bench.dispatch())
+    assert bench.events == [READ_OPENED, quarantined, swept, READ_CLOSED]
+
+
 def test_must_answer_a_quarantined_session_before_any_other_stage() -> None:
     reason = said()
     stages = quiet_stages()
@@ -434,7 +468,7 @@ def test_must_answer_a_quarantined_session_before_any_other_stage() -> None:
     bench = Bench(stages)
     payload = call_payload(tool())
     assert dispatcher.respond(payload, bench.dispatch()) == dispatcher.halt_output(payload, reason, {})
-    assert bench.clock.spans == [dispatcher.QUARANTINE_SPAN]
+    assert bench.clock.spans == [QUARANTINE_IMPORT, dispatcher.QUARANTINE_SPAN]
     stages[dispatcher.GOAL_CLEAR].sweep.assert_not_called()
 
 
@@ -444,7 +478,7 @@ def test_must_answer_an_ejected_session_before_the_sweep() -> None:
     stages[dispatcher.SESSION_QUARANTINE].quarantine.return_value = said()
     bench = Bench(stages)
     assert dispatcher.respond(call_payload(protocol.EDIT), bench.dispatch()) is not None
-    assert bench.clock.spans == [dispatcher.QUARANTINE_SPAN, dispatcher.EJECT_SPAN]
+    assert bench.clock.spans == [QUARANTINE_IMPORT, dispatcher.QUARANTINE_SPAN, dispatcher.EJECT_SPAN]
 
 
 def test_must_print_nothing_when_every_gate_defers_after_timing_each_stage() -> None:
@@ -452,6 +486,7 @@ def test_must_print_nothing_when_every_gate_defers_after_timing_each_stage() -> 
     bench = Bench({**modules_for(dispatcher.PRE_GATES, name, verdict(dispatcher.DEFER)), **quiet_stages()})
     assert dispatcher.respond(call_payload(name), bench.dispatch()) is None
     assert bench.clock.spans == [
+        QUARANTINE_IMPORT,
         dispatcher.QUARANTINE_SPAN,
         dispatcher.EJECT_SPAN,
         dispatcher.SWEEP_SPAN,

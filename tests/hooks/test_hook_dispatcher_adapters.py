@@ -392,9 +392,9 @@ def test_control_a_main_session_call_hands_the_deferral_gate_no_agent() -> None:
     )
 
 
-def test_must_hand_the_answer_owed_gate_the_transcript_session_and_use_id() -> None:
+def test_must_hand_the_answer_owed_gate_the_transcript_session_use_id_and_agent() -> None:
     gate = mock.Mock()
-    payload = call_payload(tool())
+    payload = {**call_payload(tool()), protocol.AGENT_ID: generated.hex_token()}
     call = call_of(payload)
     assert dispatcher.answer_owed_gate(gate, call) is gate.evaluate.return_value
     gate.evaluate.assert_called_once_with(
@@ -402,6 +402,21 @@ def test_must_hand_the_answer_owed_gate_the_transcript_session_and_use_id() -> N
         payload[protocol.SESSION_ID],
         payload[protocol.TOOL_USE_ID],
         owed=call.adapters,
+        agent_id=payload[protocol.AGENT_ID],
+    )
+
+
+def test_control_a_main_session_call_hands_the_answer_owed_gate_no_agent() -> None:
+    gate = mock.Mock()
+    payload = call_payload(tool())
+    call = call_of(payload)
+    dispatcher.answer_owed_gate(gate, call)
+    gate.evaluate.assert_called_once_with(
+        call.transcript,
+        payload[protocol.SESSION_ID],
+        payload[protocol.TOOL_USE_ID],
+        owed=call.adapters,
+        agent_id=None,
     )
 
 

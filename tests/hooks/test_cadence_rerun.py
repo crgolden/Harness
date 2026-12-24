@@ -5,6 +5,7 @@ from harness.hooks import command_history
 from harness.hooks import gate_cadence_check as gate
 from harness.shared import exit_codes
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks
 from tests.hooks.cadence_bench import Bench, launched
 from tests.words import folder, word
@@ -25,11 +26,18 @@ def later(seconds: float) -> float:
 class OperatorTimes:
     def __init__(self, *times: float) -> None:
         self.times = list(times)
-        self.reads: list[list[float]] = []
+        self.asks: list[float] = []
 
-    def __call__(self) -> list[float]:
-        self.reads.append(self.times)
-        return self.times
+    def __call__(self, at: float) -> bool:
+        self.asks.append(at)
+        return any(moment > at for moment in self.times)
+
+
+def planted(bench: Bench, *edits: gate.Edit) -> list[handle.Session]:
+    transcript = bench.transcript()
+    for at, target in edits:
+        bench.edit(transcript, iso(at), target)
+    return [transcript]
 
 
 def checkout_gate(bench: Bench) -> tuple[str, str]:
@@ -99,7 +107,7 @@ def test_control_an_edit_in_the_checkout_after_the_last_gate_lets_it_run() -> No
     bench = Bench()
     command, checkout = checkout_gate(bench)
     launched = generated.number()
-    edits: list[gate.Edit] = [(later(launched), os.path.join(checkout, word()))]
+    edits = planted(bench, (later(launched), os.path.join(checkout, word())))
     assert picks.first(
         gate.rerun_decision(command, bench.workspace, [launch(command, launched)], edits, cadence=bench.cadence)
     ) == (gate.DEFER)
@@ -109,7 +117,7 @@ def test_must_ask_when_the_only_later_edit_is_outside_the_checkout() -> None:
     bench = Bench()
     command, _ = checkout_gate(bench)
     launched = generated.number()
-    edits: list[gate.Edit] = [(later(launched), folder(word(), word()))]
+    edits = planted(bench, (later(launched), folder(word(), word())))
     assert picks.first(
         gate.rerun_decision(command, bench.workspace, [launch(command, launched)], edits, cadence=bench.cadence)
     ) == (gate.ASK)
@@ -119,7 +127,7 @@ def test_control_an_edit_naming_no_absolute_path_after_the_last_gate_lets_it_run
     bench = Bench()
     command, _ = checkout_gate(bench)
     launched = generated.number()
-    edits: list[gate.Edit] = [(later(launched), word())]
+    edits = planted(bench, (later(launched), word()))
     assert picks.first(
         gate.rerun_decision(command, bench.workspace, [launch(command, launched)], edits, cadence=bench.cadence)
     ) == (gate.DEFER)
@@ -129,7 +137,7 @@ def test_control_an_edit_naming_no_path_after_the_last_gate_lets_it_run() -> Non
     bench = Bench()
     command, _ = checkout_gate(bench)
     launched = generated.number()
-    edits: list[gate.Edit] = [(later(launched), None)]
+    edits = planted(bench, (later(launched), None))
     assert picks.first(
         gate.rerun_decision(command, bench.workspace, [launch(command, launched)], edits, cadence=bench.cadence)
     ) == (gate.DEFER)
@@ -140,7 +148,7 @@ def test_control_an_edit_before_the_last_gate_changes_nothing() -> None:
     command, checkout = checkout_gate(bench)
     edited = generated.number()
     prior = [launch(command, later(edited))]
-    edits: list[gate.Edit] = [(edited, os.path.join(checkout, word()))]
+    edits = planted(bench, (edited, os.path.join(checkout, word())))
     assert picks.first(gate.rerun_decision(command, bench.workspace, prior, edits, cadence=bench.cadence)) == gate.ASK
 
 
@@ -173,12 +181,12 @@ def test_must_not_read_the_operator_times_when_an_edit_after_the_last_launch_let
     bench = Bench()
     command, checkout = checkout_gate(bench)
     launched = generated.number()
-    edits: list[gate.Edit] = [(later(launched), os.path.join(checkout, word()))]
+    edits = planted(bench, (later(launched), os.path.join(checkout, word())))
     times = OperatorTimes(later(launched))
     decided = gate.rerun_decision(
         command, bench.workspace, [launch(command, launched)], edits, times, cadence=bench.cadence
     )
-    assert (picks.first(decided), times.reads) == (gate.DEFER, [])
+    assert (picks.first(decided), times.asks) == (gate.DEFER, [])
 
 
 def test_control_an_unchanged_tree_reads_the_operator_times_once() -> None:
@@ -189,7 +197,7 @@ def test_control_an_unchanged_tree_reads_the_operator_times_once() -> None:
     decided = gate.rerun_decision(
         command, bench.workspace, [launch(command, launched)], [], times, cadence=bench.cadence
     )
-    assert (picks.first(decided), times.reads) == (gate.DEFER, [times.times])
+    assert (picks.first(decided), times.asks) == (gate.DEFER, [launched])
 
 
 def test_control_a_first_gate_of_a_checkout_after_a_gate_of_another_is_no_rerun() -> None:
@@ -224,7 +232,7 @@ def test_control_an_edit_in_the_main_checkout_is_no_change_to_its_worktree() -> 
     _, main = checkout_gate(bench)
     command, _ = bench.worktree_gate(main)
     launched = generated.number()
-    edits: list[gate.Edit] = [(later(launched), os.path.join(main, word()))]
+    edits = planted(bench, (later(launched), os.path.join(main, word())))
     assert picks.first(
         gate.rerun_decision(command, bench.workspace, [launch(command, launched)], edits, cadence=bench.cadence)
     ) == (gate.ASK)
@@ -281,7 +289,7 @@ def test_control_a_finished_gate_after_a_stopped_one_is_the_relaunch_judged() ->
     stopped_at = generated.number()
     relaunched_at = later(stopped_at)
     prior = [launch(command, relaunched_at), launch(command, stopped_at, stopped=True)]
-    edits: list[gate.Edit] = [(later(relaunched_at), os.path.join(checkout, word()))]
+    edits = planted(bench, (later(relaunched_at), os.path.join(checkout, word())))
     assert gate.rerun_decision(command, bench.workspace, prior, edits, cadence=bench.cadence) == (
         gate.DEFER,
         None,

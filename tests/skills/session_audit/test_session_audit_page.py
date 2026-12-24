@@ -2,8 +2,8 @@ import json
 import os
 from typing import Any
 
-from harness.hooks import declared_verdicts, parking_lot_fields, stop_tokens
-from harness.shared import claude_code_protocol, exit_codes, page_markup, text_lines
+from harness.hooks import declared_verdicts, parking_lot_fields
+from harness.shared import claude_code_protocol, exit_codes, page_markup, stop_tokens, text_lines
 from harness.skills.session_audit import session_audit as audit
 from harness.testing import generated
 from tests import picks

@@ -1,13 +1,13 @@
+import functools
 import os
 import re
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
 from harness import ports
 from harness.hooks.goal_pin import normalised_words
 from harness.hooks.question_mentions import RE_FENCE
-from harness.hooks.stop_tokens import REFUSING, token_line
 from harness.ports import ErrorRecorder
 from harness.shared import (
     claude_temp,
@@ -20,9 +20,8 @@ from harness.shared import (
     workspace_names,
 )
 from harness.shared.adapter_set import Adapters, built
+from harness.shared.stop_tokens import REFUSING, token_line
 from harness.transcripts import handle, session
-
-NEWEST_SOURCE = -1
 
 type Record = dict[str, Any]
 BLOCKQUOTE = ">"
@@ -164,24 +163,38 @@ class RuleFiles(ports.FileChecks, ports.PathChecks, Protocol):
 @dataclass(frozen=True)
 class Checks:
     files: RuleFiles
-    messages: Callable[[handle.Session], list[session.OperatorMessage]]
+    saying: Callable[[handle.Session, session.Says, str], list[session.OperatorMessage]]
+    newest: Callable[[handle.Session], session.OperatorMessage | None]
     environ: Mapping[str, str]
     record: ErrorRecorder
 
 
 def process_checks(adapters: Adapters) -> Checks:
-    def messages(transcript: handle.Session) -> list[session.OperatorMessage]:
-        return session.otherwise(session.operator_messages(transcript, transcripts=adapters), [])
+    def saying(transcript: handle.Session, says: session.Says, key: str) -> list[session.OperatorMessage]:
+        return session.otherwise(session.operator_messages_saying(transcript, says, key, transcripts=adapters), [])
 
-    return Checks(files=adapters.files, messages=messages, environ=adapters.environ, record=adapters.record)
+    def newest(transcript: handle.Session) -> session.OperatorMessage | None:
+        return session.otherwise(session.newest_said(transcript, CORPUS_KINDS, transcripts=adapters), None)
+
+    return Checks(files=adapters.files, saying=saying, newest=newest, environ=adapters.environ, record=adapters.record)
 
 
-def operator_corpus(transcript: handle.Session, *, checks: Checks | Adapters) -> list[str]:
+def quote_said(text: str, quote: str) -> bool:
+    return quote in normalised_words(text)
+
+
+def operator_corpus(transcript: handle.Session, quote: str, *, checks: Checks | Adapters) -> list[str]:
     checks = built(checks, process_checks)
     if not transcript:
         return []
-    said = checks.messages(transcript)
+    said = checks.saying(transcript, quote_said, quote)
     return [normalised_words(message.text) for message in said if message.said in CORPUS_KINDS]
+
+
+def newest_source(transcript: handle.Session, *, checks: Checks | Adapters) -> list[str]:
+    checks = built(checks, process_checks)
+    newest = checks.newest(transcript) if transcript else None
+    return [] if newest is None else [normalised_words(newest.text)]
 
 
 def gates_rule_docs(gates: str | None, *, checks: Checks | Adapters) -> list[str]:
@@ -238,11 +251,18 @@ def long_quotes(spans: Sequence[str]) -> list[str]:
     return [quote for quote in spans if len(normalised_words(quote).split()) >= REFUSAL_QUOTE_WORDS]
 
 
-def unquoted_claim(line: str, corpus: Collection[str]) -> str | None:
+type Corpus = Callable[[str], list[str]]
+
+
+def said_quote(quotes: Sequence[str], corpus: Corpus) -> bool:
+    return any(corpus(normalised_words(quote)) for quote in quotes)
+
+
+def unquoted_claim(line: str, corpus: Corpus) -> str | None:
     quotes = long_quotes(RE_QUOTE_SPAN.findall(line))
     if not quotes:
         return messages.text(UNQUOTED_CLAIM, line=line.strip()[:CLAIM_WIDTH])
-    if any(normalised_words(quote) in source for quote in quotes for source in corpus):
+    if said_quote(quotes, corpus):
         return None
     return messages.text(NOT_THEIR_WORDS, quote=next(iter(quotes))[:QUOTE_WIDTH])
 
@@ -253,7 +273,7 @@ def operator_claim_problem(text: str | None, transcript: handle.Session, *, chec
         claims = claim_lines(text)
         if not claims:
             return None
-        corpus = operator_corpus(transcript, checks=checks)
+        corpus = functools.cache(functools.partial(operator_corpus, transcript, checks=checks))
         return next((problem for problem in (unquoted_claim(line, corpus) for line in claims) if problem), None)
     except Exception as hook_error:
         hook_errors.record_through(checks, hook_error)
@@ -284,14 +304,14 @@ def refusal_basis_problem(
         checks = built(checks, process_checks)
         lines = RE_REFUSING_LINE.findall(RE_FENCE.sub("", text)) if text else []
         spans = [normalised_words(quote) for line in lines for quote in RE_ANY_QUOTE_SPAN.findall(line)]
-        sources = operator_corpus(transcript, checks=checks)
-        if any(quotes_the_request(span, source) for span in spans for source in sources[NEWEST_SOURCE:]):
+        newest = newest_source(transcript, checks=checks) if spans else []
+        if any(quotes_the_request(span, source) for span in spans for source in newest):
             return messages.text(REQUEST_WORKED_PROBLEM) if worked is not None and worked() else None
         quotes = long_quotes([quote for line in lines for quote in RE_QUOTE_SPAN.findall(line)])
         if not quotes:
             return messages.text(QUOTES_NOTHING_IT_RESTS_ON)
         shown = next(iter(quotes))[:QUOTE_WIDTH]
-        if any(normalised_words(quote) in source for quote in quotes for source in sources):
+        if said_quote(quotes, functools.partial(operator_corpus, transcript, checks=checks)):
             return messages.text(EARLIER_MESSAGE, quote=shown)
         rules = rule_corpus(workspace, home, gates, checks=checks)
         if any(normalised_words(quote) in source for quote in quotes for source in rules):

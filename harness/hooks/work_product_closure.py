@@ -16,7 +16,6 @@ from harness.hooks import (
     landing_claims,
     parking_lot_fields,
     stop_timings,
-    stop_tokens,
 )
 from harness.shared import (
     allowed_paths,
@@ -29,6 +28,7 @@ from harness.shared import (
     run_output,
     safe_names,
     session_home,
+    stop_tokens,
     text_lines,
 )
 from harness.shared.adapter_set import Adapters, built

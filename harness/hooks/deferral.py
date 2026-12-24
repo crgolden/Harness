@@ -9,8 +9,7 @@ from typing import Any, Protocol
 
 from harness import ports
 from harness.hooks import declaration_fields as fields
-from harness.hooks import stop_tokens
-from harness.shared import claude_code_protocol, claude_temp, json_fields, messages, plain_words
+from harness.shared import claude_code_protocol, claude_temp, json_fields, messages, plain_words, stop_tokens
 from harness.shared.adapter_set import Adapters, built
 from harness.transcripts import handle
 
@@ -150,10 +149,7 @@ class Blocks:
             ),
             {claude_code_protocol.REGISTRY_SESSION_ID: peer},
         )
-        return any(
-            (since is None or stamp >= since) and stop_check.names_head(to, head)
-            for to, stamp in stop_check.sent_messages(self.transcript, adapters=self.adapters).items()
-        )
+        return stop_check.messaged(stop_check.sent_messages(self.transcript, since, adapters=self.adapters), head)
 
     def own_gate_active(self) -> bool:
         from harness.hooks import stop_check

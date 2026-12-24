@@ -2,9 +2,10 @@ import ast
 
 import pytest
 
-from harness.hooks import stop_bugged, stop_tokens
+from harness.hooks import stop_bugged
 from harness.hooks import stop_check as gate
 from harness.hooks import stop_hook_card_lint as lint
+from harness.shared import stop_tokens
 from harness.testing import generated
 from tests import picks
 from tests.words import line, word

@@ -2,11 +2,13 @@ import dataclasses
 import os
 import re
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any
 
 from harness.shared import (
     claude_code_protocol,
     json_fields,
+    judge_names,
     plain_words,
     tool_work,
     utc_marks,
@@ -23,7 +25,6 @@ GATES = "gates"
 RESULTS = "results"
 FINISHED = "finished"
 STOPPED = "stopped"
-EDITS = "edits"
 HISTORY = "history"
 GATE_ID = "gateId"
 LAUNCHED_AT = "launchedAt"
@@ -146,12 +147,6 @@ EDIT_TOOLS = {
     claude_code_protocol.MULTI_EDIT,
 }
 AGENT_TOOLS = {claude_code_protocol.AGENT, claude_code_protocol.TASK}
-SCAN_TOOLS = (
-    claude_code_protocol.TASK_STOP,
-    *sorted(EDIT_TOOLS),
-    *sorted(tool_work.SHELL_TOOLS),
-    *sorted(AGENT_TOOLS),
-)
 
 type Judge = Callable[[str], object]
 
@@ -185,7 +180,7 @@ def ruff_run_kind(command: str) -> str | None:
 
 
 def empty_scan() -> dict[str, Any]:
-    return {GATES: {}, RESULTS: {}, FINISHED: [], STOPPED: [], EDITS: []}
+    return {GATES: {}, RESULTS: {}, FINISHED: [], STOPPED: []}
 
 
 def stamp_of(call: session.ToolCall) -> str | None:
@@ -211,86 +206,200 @@ def keep_call(scan: dict[str, Any], call: session.ToolCall, command: str, histor
         scan[RESULTS][call.id] = [call.result.launched, call.result.output_file]
 
 
-def record_edit(scan: dict[str, Any], timestamp: str | None, target: str | None) -> None:
-    scan[EDITS] = [[at, edited] for at, edited in scan[EDITS] if edited != target] + [[timestamp, target]]
-
-
 def editing_targets(command: str) -> list[str | None]:
     paths: list[str | None] = [quoted or bare for quoted, bare in RE_ABSOLUTE_ARGUMENT.findall(command)]
     return paths or [None]
 
 
-def absorb_stop(scan: dict[str, Any], call: session.ToolCall) -> None:
-    stopped = json_fields.text(call.input, claude_code_protocol.TASK_ID)
-    if stopped is not None and call.result is not None and not call.result.is_error:
-        scan[STOPPED].append(stopped)
-
-
-def absorb_edit(scan: dict[str, Any], call: session.ToolCall) -> None:
-    target = json_fields.text(call.input, claude_code_protocol.FILE_PATH) or json_fields.text(
-        call.input, claude_code_protocol.NOTEBOOK_PATH
-    )
-    if target is not None and not target.lower().endswith(workspace_names.MARKDOWN_SUFFIX):
-        record_edit(scan, stamp_of(call), target)
-
-
-def absorb_shell(scan: dict[str, Any], call: session.ToolCall, launches: Launches) -> None:
-    command = json_fields.text(call.input, claude_code_protocol.COMMAND)
-    if command is None:
-        return
-    if not is_editing_command(command):
-        note_launch(launches, call, command)
-        return
-    for target in editing_targets(command):
-        record_edit(scan, stamp_of(call), target)
-
-
-def absorb_agent(call: session.ToolCall, launches: Launches) -> None:
+def agent_command(call: session.ToolCall) -> str | None:
     if not call.input.get(claude_code_protocol.RUN_IN_BACKGROUND):
-        return
+        return None
     description = json_fields.text(call.input, claude_code_protocol.DESCRIPTION)
-    command = (
+    return (
         AGENT_COMMAND.format(tool=claude_code_protocol.AGENT, description=description)
         if description
         else claude_code_protocol.AGENT
     )
-    note_launch(launches, call, command)
 
 
-def absorb_call(scan: dict[str, Any], call: session.ToolCall, launches: Launches) -> None:
-    if call.name == claude_code_protocol.TASK_STOP:
-        absorb_stop(scan, call)
-    elif call.name in EDIT_TOOLS:
-        absorb_edit(scan, call)
-    elif call.name in tool_work.SHELL_TOOLS:
-        absorb_shell(scan, call, launches)
-    elif call.name in AGENT_TOOLS:
-        absorb_agent(call, launches)
+def launch_command(call: session.ToolCall) -> str | None:
+    if call.name in AGENT_TOOLS:
+        return agent_command(call)
+    command = json_fields.text(call.input, claude_code_protocol.COMMAND)
+    return None if command is None or is_editing_command(command) else command
 
 
-def gate_scan(
-    transcript: handle.Session, judges: Judges, *, transcripts: Adapters
-) -> dict[str, Any] | session.Unavailable:
-    calls = session.tool_calls(transcript, SCAN_TOOLS, transcripts=transcripts)
-    if isinstance(calls, session.Unavailable):
-        return calls
-    finished = session.notified_tasks(transcript, transcripts=transcripts)
-    if isinstance(finished, session.Unavailable):
-        return finished
-    scan = empty_scan()
-    scan[FINISHED] = list(finished)
-    launches: Launches = {}
-    for call in calls:
-        absorb_call(scan, call, launches)
+def absorb_launch(call: session.ToolCall, launches: Launches) -> None:
+    command = launch_command(call)
+    if command is not None:
+        note_launch(launches, call, command)
+
+
+LAUNCH_TOOLS = (*sorted(tool_work.SHELL_TOOLS), *sorted(AGENT_TOOLS))
+
+
+def gated_commands(
+    transcript: handle.Session, judges: Judges, launches: Launches, transcripts: Adapters
+) -> dict[str, str] | session.Unavailable:
     commands = {call_id: command for call_id, (_, command) in launches.items()}
     gated = session.judged_calls(transcript, judges.gate_name, commands, judges.gate, transcripts=transcripts)
     if isinstance(gated, session.Unavailable):
         return gated
-    kept = {call_id: command for call_id, command in commands.items() if gated[call_id]}
-    history = session.judged_calls(transcript, judges.history_name, kept, judges.history, transcripts=transcripts)
-    if isinstance(history, session.Unavailable):
-        return history
-    for call_id in kept:
-        call, command = launches[call_id]
-        keep_call(scan, call, command, history[call_id])
+    return {call_id: command for call_id, command in commands.items() if gated[call_id]}
+
+
+def history_launch(call: session.ToolCall) -> str | None:
+    if call.result is not None and call.result.hook_refused:
+        return None
+    return launch_command(call)
+
+
+@dataclasses.dataclass(frozen=True)
+class HistoryAsk:
+    checkout_of: session.CheckoutOf
+    probe: Judge
+    checkout: str | None
+    before: float | None
+
+
+def history_judging(judges: Judges, ask: HistoryAsk) -> session.HistoryJudging:
+    rules = (judges.history_name, judge_names.judge_name(ask.checkout_of), judge_names.judge_name(ask.probe))
+    return session.HistoryJudging(
+        LAUNCH_TOOLS,
+        history_launch,
+        judges.gate_name,
+        judges.gate,
+        plain_words.SPACE.join(rules),
+        judges.history,
+        ask.checkout_of,
+        ask.probe,
+    )
+
+
+def gate_launch(
+    held: list[handle.Session], found: session.HistoryGate, transcripts: Adapters
+) -> session.OpenTask | session.Unavailable | None:
+    task = found.call.result.launched if found.call.result is not None else None
+    return None if task is None else session.task_launch(held, task, LAUNCH_TOOLS, transcripts=transcripts)
+
+
+def keep_ending(scan: dict[str, Any], launched: session.OpenTask) -> None:
+    if launched.ended:
+        scan[FINISHED].append(launched.task)
+    if launched.stopped:
+        scan[STOPPED].append(launched.task)
+
+
+def history_scan(
+    held: list[handle.Session], judges: Judges, ask: HistoryAsk, *, transcripts: Adapters
+) -> dict[str, Any] | session.Unavailable:
+    judging = history_judging(judges, ask)
+    before = None if ask.before is None else datetime.fromtimestamp(ask.before, UTC)
+    scan = empty_scan()
+    for transcript in held:
+        walked = session.newest_history_gates(
+            transcript, judging, session.HistoryAsk(ask.checkout, before), transcripts=transcripts
+        )
+        if isinstance(walked, session.Unavailable):
+            return walked
+        for found in walked:
+            keep_call(scan, found.call, found.command, True)
+            launched = gate_launch(held, found, transcripts)
+            if isinstance(launched, session.Unavailable):
+                return launched
+            if launched is not None:
+                keep_ending(scan, launched)
+    return scan
+
+
+def shell_edit_targets(call: session.ToolCall) -> list[str | None] | None:
+    command = json_fields.text(call.input, claude_code_protocol.COMMAND)
+    return editing_targets(command) if command is not None and is_editing_command(command) else None
+
+
+EDIT_JUDGING = session.EditJudging(
+    tuple(sorted(EDIT_TOOLS)),
+    tuple(sorted(tool_work.SHELL_TOOLS)),
+    shell_edit_targets,
+    judge_names.judge_name(shell_edit_targets),
+)
+
+
+type Edit = tuple[float, str | None]
+
+
+def kept_edits(found: list[session.FileEdit]) -> list[Edit]:
+    return [
+        (edit.at.timestamp(), edit.target)
+        for edit in found
+        if edit.at is not None
+        and (edit.shell or edit.target is None or not edit.target.lower().endswith(workspace_names.MARKDOWN_SUFFIX))
+    ]
+
+
+def edits_named(held: list[handle.Session], path: str, *, transcripts: Adapters) -> list[Edit] | session.Unavailable:
+    found = session.edits_named(held, path, EDIT_JUDGING, transcripts=transcripts)
+    return found if isinstance(found, session.Unavailable) else kept_edits(found)
+
+
+def edits_since(held: list[handle.Session], since: float, *, transcripts: Adapters) -> list[Edit] | session.Unavailable:
+    moment = datetime.fromtimestamp(since, UTC)
+    found = session.edits_since(held, moment, EDIT_JUDGING, transcripts=transcripts)
+    if isinstance(found, session.Unavailable):
+        return found
+    return [edit for edit in kept_edits(found) if edit[0] > since]
+
+
+def task_gate_scan(
+    held: list[handle.Session], task: str, judges: Judges, *, transcripts: Adapters
+) -> dict[str, Any] | session.Unavailable:
+    found = session.task_launch(held, task, LAUNCH_TOOLS, transcripts=transcripts)
+    if isinstance(found, session.Unavailable):
+        return found
+    scan = empty_scan()
+    if found is None or found.call is None:
+        return scan
+    launches: Launches = {}
+    absorb_launch(found.call, launches)
+    owner = next(iter(held), handle.EMPTY)
+    kept = gated_commands(owner, judges, launches, transcripts)
+    if isinstance(kept, session.Unavailable):
+        return kept
+    for call_id, command in kept.items():
+        keep_call(scan, launches[call_id][0], command, False)
+    scan[FINISHED] = [task] if found.ended else []
+    scan[STOPPED] = [task] if found.stopped else []
+    return scan
+
+
+def known_launches(
+    held: list[handle.Session], ids: set[str], *, transcripts: Adapters
+) -> set[str] | session.Unavailable:
+    known: set[str] = set()
+    for transcript in held:
+        found = session.known_uses(transcript, ids, transcripts=transcripts)
+        if isinstance(found, session.Unavailable):
+            return found
+        known |= found
+    return known
+
+
+def open_gate_scan(
+    held: list[handle.Session], judges: Judges, *, transcripts: Adapters
+) -> dict[str, Any] | session.Unavailable:
+    found = session.open_launches(held, LAUNCH_TOOLS, transcripts=transcripts)
+    if isinstance(found, session.Unavailable):
+        return found
+    scan = empty_scan()
+    for transcript, launched in found.items():
+        launches: Launches = {}
+        calls = [*launched.pending, *(task.call for task in launched.running if task.call is not None)]
+        for call in calls:
+            absorb_launch(call, launches)
+        kept = gated_commands(transcript, judges, launches, transcripts)
+        if isinstance(kept, session.Unavailable):
+            return kept
+        for call_id in kept:
+            call, command = launches[call_id]
+            keep_call(scan, call, command, False)
     return scan

@@ -3,9 +3,9 @@ import os
 from typing import Any
 
 from harness.hooks import invoke_hook_dispatcher as dispatcher
-from harness.hooks import prompt_check, stop_tokens
+from harness.hooks import prompt_check
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import messages, plain_words, safe_names, session_home, text_lines
+from harness.shared import messages, plain_words, safe_names, session_home, stop_tokens, text_lines
 from harness.shared.adapter_set import Adapters
 from harness.testing import generated
 from harness.transcripts import handle
@@ -23,12 +23,14 @@ class Desk:
         self.failure: Exception | None = None
         self.swept: list[tuple[object, handle.Session]] = []
         self.noticed: list[dict[str, Any]] = []
+        self.marked: list[tuple[dict[str, Any], handle.Session]] = []
         self.errors: list[BaseException] = []
 
     def prompts(self) -> prompt_check.Prompts:
         return prompt_check.Prompts(
             sweep=self.sweep,
             reminder=self.reminder,
+            prompted=self.prompted,
             record=self.errors.append,
             catalog=self.catalog_read,
         )
@@ -38,6 +40,11 @@ class Desk:
 
     def sweep(self, session: object, transcript: handle.Session) -> None:
         self.swept.append((session, transcript))
+        if self.failure is not None:
+            raise self.failure
+
+    def prompted(self, payload: dict[str, Any], transcript: handle.Session) -> None:
+        self.marked.append((payload, transcript))
         if self.failure is not None:
             raise self.failure
 
@@ -110,6 +117,20 @@ def test_must_record_a_sweep_that_raised() -> None:
     desk = Desk()
     desk.failure = OSError(generated.text())
     prompt_check.sweep_cleared_goal(desk.payload(generated.text()), desk.transcript, prompts=desk.prompts())
+    assert desk.errors == [desk.failure]
+
+
+def test_must_mark_every_prompt_with_the_confined_transcript() -> None:
+    desk = new_session(Desk())
+    prompt = generated.text()
+    desk.respond(prompt, desk.transcript)
+    assert desk.marked == [(desk.payload(prompt), desk.transcript)]
+
+
+def test_must_record_a_mark_that_raised() -> None:
+    desk = Desk()
+    desk.failure = OSError(generated.text())
+    prompt_check.mark_prompted(desk.payload(generated.text()), desk.transcript, prompts=desk.prompts())
     assert desk.errors == [desk.failure]
 
 

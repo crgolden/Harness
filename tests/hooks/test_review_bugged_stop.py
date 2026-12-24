@@ -8,9 +8,9 @@ from datetime import UTC, datetime
 import pytest
 
 from harness.hooks import review_bugged_stop as bugged
-from harness.hooks import stop_bugged, stop_tokens
+from harness.hooks import stop_bugged
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import env_names, exit_codes, plain_words, session_home, text_lines
+from harness.shared import env_names, exit_codes, plain_words, session_home, stop_tokens, text_lines
 from harness.testing import generated
 from tests import picks
 from tests.fakes import FakeFiles, FakeRun, narrowed

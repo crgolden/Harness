@@ -47,7 +47,10 @@ class Bench:
         return coordination.registered([self.transcript(records)], self.session, self.board())
 
     def consented(self, records: list[Record]) -> bool:
-        return coordination.consented([self.transcript(records)], self.board())
+        return self.consented_without_row([typed(), *data_call(self.row()), *records])
+
+    def consented_without_row(self, records: list[Record]) -> bool:
+        return coordination.consented([self.transcript(records)], self.session, self.board())
 
     def row(self, **changes: Any) -> Record:
         write = {
@@ -277,6 +280,22 @@ def test_must_consent_on_a_publish_whose_result_records_it_accepted_in_a_typed_t
     assert Bench().consented([typed(), *call(protocol.ARTIFACT, publish, decision=accepted())]) is True
 
 
+def test_must_consent_on_its_own_row_write_whose_result_records_it_accepted() -> None:
+    bench = Bench()
+    assert bench.consented_without_row([typed(), *data_call(bench.row(), decision=accepted())]) is True
+
+
+def test_control_a_consenting_write_before_the_sessions_first_row_write_gives_no_consent() -> None:
+    bench = Bench()
+    records = [typed(), *data_call(page_write(), decision=accepted()), typed(), *data_call(bench.row())]
+    assert bench.consented_without_row(records) is False
+
+
+def test_control_a_session_that_never_wrote_its_row_gives_no_consent() -> None:
+    bench = Bench()
+    assert bench.consented_without_row([typed(), *data_call(page_write(), decision=accepted())]) is False
+
+
 def test_control_a_write_in_a_typed_turn_recording_no_decision_gives_no_consent() -> None:
     assert Bench().consented([typed(), *data_call(page_write())]) is False
 
@@ -362,7 +381,7 @@ def test_control_no_session_id_is_never_latched() -> None:
 
 def test_must_latch_consent_under_its_own_suffix() -> None:
     bench = Bench()
-    transcript = bench.transcript([typed(), *data_call(page_write(), decision=accepted())])
+    transcript = bench.transcript([typed(), *data_call(bench.row(), decision=accepted())])
     coordination.consented_latched(transcript, bench.session, bench.state, bench.board())
     latch = coordination.latch_path(bench.state, bench.session, coordination.CONSENTED_SUFFIX)
     assert bench.files.read_text(latch) == bench.session

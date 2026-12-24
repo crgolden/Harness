@@ -29,7 +29,6 @@ from harness.shared.adapter_set import Adapters, built
 from harness.shared.plain_words import alternation
 from harness.transcripts import handle, session
 
-ARTIFACT_ID_GROUP = 1
 ONE_SPLIT = 1
 INCLUSIVE_END = 1
 SEGMENT_KINDS = 2
@@ -175,16 +174,6 @@ RE_LOG_ID = re.compile(r"^\d{" + str(LOG_ID_DIGITS) + ",}" + ID_SEPARATOR + SLUG
 RE_INSTANT = re.compile(
     r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:" + alternation((utc_marks.ZULU, utc_marks.UTC_OFFSET)) + ")$"
 )
-CODE_SEGMENT = "code/"
-ARTIFACT_PREFIX = (
-    re.escape(claude_code_protocol.ARTIFACT_HOST)
-    + "(?:"
-    + re.escape(CODE_SEGMENT)
-    + ")?"
-    + re.escape(claude_code_protocol.ARTIFACT_SEGMENT)
-)
-RE_ARTIFACT_URL = re.compile(ARTIFACT_PREFIX + "[A-Za-z0-9-]+")
-RE_ARTIFACT_ID = re.compile(ARTIFACT_PREFIX + "([A-Z0-9-]+)", re.IGNORECASE)
 WRITE_ACTIONS = (
     claude_code_protocol.ARTIFACT_SET,
     claude_code_protocol.ARTIFACT_UPDATE,
@@ -207,7 +196,6 @@ RENDER_ACTION = messages.Message(
     "path it prints, unchanged",
 )
 FIELD_PHRASE = messages.Message("artifact_check.FIELD_PHRASE", "the {field} field")
-KEY_SEPARATOR = "\0"
 CRLF = "\r\n"
 FILLS = {SESSION: r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}", SESSION_ID: r"[0-9a-f-]{36}"}
 RE_PLACEHOLDER = re.compile("(" + alternation((SESSION_ID, SESSION)) + ")")
@@ -386,17 +374,10 @@ REFUSED_RESEND_PROBLEM = messages.Message(
 DOCUMENT_NAME = "{}/{}"
 
 WRITE_KEY_ACTIONS = (claude_code_protocol.ARTIFACT_SET, claude_code_protocol.ARTIFACT_UPDATE)
-WRITE_KIND = "write"
-READ_KIND = "read"
-WRITTEN = "written"
-OWN_PAGES = "ownPages"
-ROWS = "rows"
 REPEAT_RUN_WORDS = 8
 RE_PLAIN_WORD = re.compile(r"[a-z0-9]+")
 
 type AnsweredRows = Iterable[tuple[str, dict[str, Any]]]
-USE_EVENT = 0
-RESULT_EVENT = 1
 
 
 class PageFiles(Protocol):
@@ -412,11 +393,79 @@ class CadenceReads(Protocol):
 
     def declaration_view(self, path: str) -> dict[str, Any]: ...
 
-    def session_file_edit_times(self, transcript: handle.Session) -> dict[str, float]: ...
+    def item_edit_times(self, transcript: handle.Session, items: Iterable[str | None]) -> dict[str, float]: ...
 
     def declaration_changes(self, path: str) -> list[Any]: ...
 
     def item_first_seen(self, repo: str, item: str, changes: Any) -> float | None: ...
+
+
+class PageReads(Protocol):
+    def newest_write(
+        self, transcript: handle.Session, key: session.DocKey, decides: session.DocTest
+    ) -> session.DocCall | None: ...
+
+    def newest_write_on_any_page(
+        self, transcript: handle.Session, collection: str, doc_id: str, decides: session.DocTest
+    ) -> session.DocCall | None: ...
+
+    def read_done_after(
+        self, transcript: handle.Session, page: str | None, collection: str, after: session.TranscriptOrder
+    ) -> bool: ...
+
+    def field_writes(
+        self, transcript: handle.Session, field: str, collection: str, op: str | None
+    ) -> list[session.DocCall]: ...
+
+    def bare_writes(self, transcript: handle.Session, collection: str) -> list[session.DocCall]: ...
+
+    def found_versions(
+        self, transcript: handle.Session, collection: str, page: str | None
+    ) -> list[session.DocCall]: ...
+
+    def published_pages(self, transcript: handle.Session, publishes: Callable[[str], bool]) -> set[str]: ...
+
+
+@dataclass(frozen=True)
+class SessionPageReads:
+    adapters: Adapters
+
+    def newest_write(
+        self, transcript: handle.Session, key: session.DocKey, decides: session.DocTest
+    ) -> session.DocCall | None:
+        found = session.newest_write(transcript, key, decides, transcripts=self.adapters)
+        return session.known_unless_missing(found, None)
+
+    def newest_write_on_any_page(
+        self, transcript: handle.Session, collection: str, doc_id: str, decides: session.DocTest
+    ) -> session.DocCall | None:
+        found = session.newest_write_on_any_page(transcript, collection, doc_id, decides, transcripts=self.adapters)
+        return session.known_unless_missing(found, None)
+
+    def read_done_after(
+        self, transcript: handle.Session, page: str | None, collection: str, after: session.TranscriptOrder
+    ) -> bool:
+        found = session.read_done_after(transcript, page, collection, after, transcripts=self.adapters)
+        return session.known_unless_missing(found, False)
+
+    def field_writes(
+        self, transcript: handle.Session, field: str, collection: str, op: str | None
+    ) -> list[session.DocCall]:
+        found = session.field_doc_calls(transcript, field, collection, op=op, transcripts=self.adapters)
+        return session.known_unless_missing(found, [])
+
+    def bare_writes(self, transcript: handle.Session, collection: str) -> list[session.DocCall]:
+        return session.known_unless_missing(
+            session.bare_doc_calls(transcript, collection, transcripts=self.adapters), []
+        )
+
+    def found_versions(self, transcript: handle.Session, collection: str, page: str | None) -> list[session.DocCall]:
+        found = session.found_versions(transcript, collection, page, transcripts=self.adapters)
+        return session.known_unless_missing(found, [])
+
+    def published_pages(self, transcript: handle.Session, publishes: Callable[[str], bool]) -> set[str]:
+        found = session.published_pages(transcript, publishes, transcripts=self.adapters)
+        return session.known_unless_missing(found, set())
 
 
 @dataclass(frozen=True)
@@ -431,7 +480,7 @@ class Page:
     made_work_item: Callable[[Any, Mapping[str, float | None], float | None], bool]
     environ: Mapping[str, str]
     holds_writes: Callable[[handle.Session], bool]
-    artifact_calls: Callable[[handle.Session], list[session.Answered]]
+    reads: PageReads
     record: ErrorRecorder
     timings: Callable[[str, hook_timings.Clock, Iterable[tuple[str, object]]], object]
 
@@ -439,14 +488,6 @@ class Page:
 def url_of(tool_input: Mapping[str, Any]) -> str | None:
     url = json_fields.text(tool_input, claude_code_protocol.ARTIFACT_URL)
     return url.rstrip(artifact_db_calls.URL_SLASH) if url else None
-
-
-def page_key(url: object) -> str | None:
-    if not isinstance(url, str) or not url.strip():
-        return None
-    stripped = url.strip().rstrip(artifact_db_calls.URL_SLASH)
-    match = RE_ARTIFACT_ID.match(stripped)
-    return artifact_db_calls.short_id(match.group(ARTIFACT_ID_GROUP)) if match else stripped
 
 
 def read_json_file(path: str, files: PageFiles) -> Any:
@@ -464,7 +505,7 @@ def recorded_url(directory: str, files: PageFiles) -> str | None:
 
 def parking_pages(page: Page) -> set[str]:
     urls = (recorded_url(folder, page.files) for folder in page.parking_dirs())
-    return {key for key in (page_key(url) for url in urls) if key is not None}
+    return {key for key in (artifact_db_calls.page_key(url) for url in urls) if key is not None}
 
 
 def own_page(session_id: str | None, page: Page | Adapters) -> str | None:
@@ -477,7 +518,7 @@ def own_page(session_id: str | None, page: Page | Adapters) -> str | None:
 
 def foreign_page_problem(url: str, session_id: str | None, page: Page) -> messages.Text | None:
     mine = own_page(session_id, page)
-    if mine and page_key(mine) == page_key(url):
+    if mine and artifact_db_calls.page_key(mine) == artifact_db_calls.page_key(url):
         return None
     return messages.text(FOREIGN_PAGE, url=url, mine=mine or messages.text(NO_OWN_PAGE))
 
@@ -608,7 +649,9 @@ def made_work_items(transcript: handle.Session, page: Page) -> list[str]:
         repos = cadence.declaration_view(path).get(declaration_fields.REPOS) or {}
         if not repos:
             return []
-        edit_times = cadence.session_file_edit_times(transcript)
+        edit_times = cadence.item_edit_times(
+            transcript, [entry.get(declaration_fields.NAMED) for entries in repos.values() for entry in entries]
+        )
         changes = cadence.declaration_changes(path)
         return [
             entry[declaration_fields.ITEM].strip()
@@ -836,28 +879,6 @@ def entry_problem(
     return session_problem(op, doc_id, None if op == claude_code_protocol.ARTIFACT_DELETE else document(entry))
 
 
-def write_entries(tool_input: dict[str, Any]) -> list[dict[str, Any]]:
-    action = tool_input.get(claude_code_protocol.ACTION)
-    if action == claude_code_protocol.ARTIFACT_BATCH:
-        writes = tool_input.get(claude_code_protocol.WRITES)
-        return [write for write in writes if isinstance(write, dict)] if isinstance(writes, list) else []
-    entry = {
-        claude_code_protocol.WRITE_OP: action,
-        **{
-            name: tool_input.get(name)
-            for name in (
-                claude_code_protocol.COLLECTION,
-                claude_code_protocol.DOC_ID,
-                claude_code_protocol.DOCUMENT_DATA,
-                claude_code_protocol.FILE_PATH,
-                claude_code_protocol.ARTIFACT_FIELD,
-                claude_code_protocol.NEW_STR,
-            )
-        },
-    }
-    return [entry]
-
-
 def rendered_template(content: str, template: str) -> bool:
     pattern = "".join(
         re.escape(part) if index % SEGMENT_KINDS == TEXT_SEGMENT else FILLS[part]
@@ -874,7 +895,7 @@ def publish_problem(tool_input: dict[str, Any], pages: set[str], page: Page) -> 
     action = tool_input.get(claude_code_protocol.ACTION) or claude_code_protocol.PUBLISH_ACTION
     path = tool_input.get(claude_code_protocol.FILE_PATH)
     is_page_file = isinstance(path, str) and os.path.basename(path) == parking_lot_fields.PAGE_FILE
-    if page_key(url_of(tool_input)) not in pages and not is_page_file:
+    if artifact_db_calls.page_key(url_of(tool_input)) not in pages and not is_page_file:
         return None
     if action == claude_code_protocol.ARTIFACT_DELETE:
         return messages.text(DELETED_PAGE)
@@ -958,62 +979,46 @@ def first_problem(
     return problem or page_write_problem(tool_input, session_id, transcript, page, clock)
 
 
-def write_key(tool_input: dict[str, Any]) -> str | None:
-    if tool_input.get(claude_code_protocol.ACTION) not in WRITE_KEY_ACTIONS or not tool_input.get(
-        claude_code_protocol.DOC_ID
-    ):
+def write_key(tool_input: dict[str, Any]) -> session.DocKey | None:
+    collection = json_fields.text(tool_input, claude_code_protocol.COLLECTION)
+    doc_id = json_fields.text(tool_input, claude_code_protocol.DOC_ID)
+    if tool_input.get(claude_code_protocol.ACTION) not in WRITE_KEY_ACTIONS or not collection or not doc_id:
         return None
-    return KEY_SEPARATOR.join(
-        str(tool_input.get(name))
-        for name in (claude_code_protocol.ARTIFACT_URL, claude_code_protocol.COLLECTION, claude_code_protocol.DOC_ID)
+    return session.DocKey(
+        collection, doc_id, artifact_db_calls.page_key(tool_input.get(claude_code_protocol.ARTIFACT_URL))
     )
 
 
-def write_fingerprint(tool_input: dict[str, Any]) -> str:
-    return (
-        str(tool_input.get(claude_code_protocol.ACTION))
-        + KEY_SEPARATOR
-        + json.dumps(tool_input.get(claude_code_protocol.DOCUMENT_DATA), sort_keys=True)
-    )
+def fingerprint(data: object) -> str:
+    return json.dumps(data, sort_keys=True)
 
 
-def needs_whole_input(name: str, given: Mapping[str, Any]) -> bool:
-    return name == claude_code_protocol.ARTIFACT_DATA and given.get(claude_code_protocol.ACTION) in WRITE_ACTIONS
+def landed(call: session.DocCall) -> bool:
+    return call.result is not None and call.result.landed
 
 
-def needs_result_text(name: str, given: Mapping[str, Any]) -> bool:
-    if name == claude_code_protocol.ARTIFACT:
-        path = json_fields.text(given, claude_code_protocol.FILE_PATH)
-        return path is not None and os.path.basename(path) == parking_lot_fields.PAGE_FILE
-    action = given.get(claude_code_protocol.ACTION)
-    return action in WRITE_ACTIONS or (
-        action in READ_ACTIONS and given.get(claude_code_protocol.COLLECTION) == parking_lot_fields.QUESTIONS
-    )
+def landed_keyed_write(call: session.DocCall) -> bool:
+    return call.row.action in WRITE_KEY_ACTIONS and landed(call)
 
 
-def data_calls(transcript: handle.Session, page: Page) -> list[session.Answered]:
-    return [found for found in page.artifact_calls(transcript) if found.call.name == claude_code_protocol.ARTIFACT_DATA]
-
-
-def landed_write_fingerprints(transcript: handle.Session, page: Page) -> dict[str, str]:
-    landed: dict[str, str] = {}
-    for found in data_calls(transcript, page):
-        given = dict(found.call.input)
-        key = write_key(given)
-        if key is not None and found.call.result is not None and found.call.result.landed:
-            landed[key] = write_fingerprint(given)
-    return landed
-
-
-def unchanged_write_problem(tool_input: dict[str, Any], landed: Mapping[str, str]) -> messages.Text | None:
+def unchanged_write_problem(tool_input: dict[str, Any], transcript: handle.Session, page: Page) -> messages.Text | None:
     key = write_key(tool_input)
-    if key is None or landed.get(key) != write_fingerprint(tool_input):
+    given = tool_input.get(claude_code_protocol.DOCUMENT_DATA)
+    if key is None or not isinstance(given, dict):
+        return None
+    newest = page.reads.newest_write(transcript, key, landed_keyed_write)
+    if (
+        newest is None
+        or newest.row.action != tool_input.get(claude_code_protocol.ACTION)
+        or newest.data is None
+        or fingerprint(newest.data) != fingerprint(given)
+    ):
         return None
     return messages.text(
         UNCHANGED_WRITE_PROBLEM,
         action=tool_input.get(claude_code_protocol.ACTION),
-        collection=tool_input.get(claude_code_protocol.COLLECTION),
-        doc_id=tool_input.get(claude_code_protocol.DOC_ID),
+        collection=key.collection,
+        doc_id=key.doc,
     )
 
 
@@ -1028,65 +1033,41 @@ def master_turn_problem(
     return messages.text(MASTER_TURN_PROBLEM) if page.holds_writes(transcript) else None
 
 
-def document_keys(tool_input: dict[str, Any]) -> list[str]:
-    url = page_key(tool_input.get(claude_code_protocol.ARTIFACT_URL))
+def document_keys(tool_input: dict[str, Any]) -> list[session.DocKey]:
+    url = artifact_db_calls.page_key(tool_input.get(claude_code_protocol.ARTIFACT_URL))
     if url is None:
         return []
-    return [
-        KEY_SEPARATOR.join(
-            (url, str(entry.get(claude_code_protocol.COLLECTION)), str(entry.get(claude_code_protocol.DOC_ID)))
-        )
-        for entry in write_entries(tool_input)
-        if entry.get(claude_code_protocol.COLLECTION) and entry.get(claude_code_protocol.DOC_ID)
-    ]
+    keys = []
+    for entry in artifact_db_calls.write_entries(tool_input):
+        collection = json_fields.text(entry, claude_code_protocol.COLLECTION)
+        doc_id = json_fields.text(entry, claude_code_protocol.DOC_ID)
+        if collection and doc_id:
+            keys.append(session.DocKey(collection, doc_id, url))
+    return keys
 
 
-def collection_keys(tool_input: dict[str, Any]) -> list[str]:
-    url = page_key(tool_input.get(claude_code_protocol.ARTIFACT_URL))
-    if url is None:
-        return []
-    return [KEY_SEPARATOR.join((url, str(tool_input.get(claude_code_protocol.COLLECTION))))]
+def refused_in_dont_ask_mode(call: session.DocCall) -> bool:
+    return call.text is not None and DONT_ASK_MARKER in call.text
 
 
-def pending_artifact_call(tool_input: dict[str, Any]) -> list[Any] | None:
-    action = tool_input.get(claude_code_protocol.ACTION)
-    if action in WRITE_ACTIONS:
-        return [WRITE_KIND, document_keys(tool_input)]
-    if action in READ_ACTIONS and tool_input.get(claude_code_protocol.COLLECTION):
-        return [READ_KIND, collection_keys(tool_input)]
-    return None
+def settles_document(call: session.DocCall) -> bool:
+    return call.row.action in WRITE_ACTIONS and (refused_in_dont_ask_mode(call) or landed(call))
 
 
-def cleared_documents(refused: list[str], kind: str, keys: list[str]) -> set[str]:
-    if kind == WRITE_KIND:
-        return set(keys)
-    return {key for key in refused if plain_words.before_last(key, KEY_SEPARATOR) in keys}
-
-
-def refused_documents(transcript: handle.Session, page: Page) -> set[str]:
-    refused: list[str] = []
-    answered = [(found, result) for found in data_calls(transcript, page) if (result := found.call.result)]
-    for found, result in sorted(answered, key=lambda pair: pair[1].position):
-        pending = pending_artifact_call(dict(found.call.input))
-        if pending is None:
-            continue
-        kind, keys = pending
-        if kind == WRITE_KIND and found.text is not None and DONT_ASK_MARKER in found.text:
-            refused = sorted(set(refused) | set(keys))
-        elif result.landed:
-            refused = sorted(set(refused) - cleared_documents(refused, kind, keys))
-    return set(refused)
+def refused_document(key: session.DocKey, transcript: handle.Session, page: Page) -> bool:
+    settled = page.reads.newest_write(transcript, key, settles_document)
+    if settled is None or settled.result is None or not refused_in_dont_ask_mode(settled):
+        return False
+    return not page.reads.read_done_after(transcript, key.page, key.collection, settled.result.position)
 
 
 def refused_resend_problem(tool_input: dict[str, Any], transcript: handle.Session, page: Page) -> messages.Text | None:
     if not transcript:
         return None
-    known = refused_documents(transcript, page)
-    hit = next((key for key in document_keys(tool_input) if key in known), None)
+    hit = next((key for key in document_keys(tool_input) if refused_document(key, transcript, page)), None)
     if hit is None:
         return None
-    _, collection, doc_id = hit.split(KEY_SEPARATOR)
-    return messages.text(REFUSED_RESEND_PROBLEM, document=DOCUMENT_NAME.format(collection, doc_id))
+    return messages.text(REFUSED_RESEND_PROBLEM, document=DOCUMENT_NAME.format(hit.collection, hit.doc))
 
 
 def page_write_problem(
@@ -1097,7 +1078,7 @@ def page_write_problem(
     clock: hook_timings.Clock,
 ) -> messages.Text | None:
     url = url_of(tool_input)
-    if url is None or page_key(url) not in parking_pages(page):
+    if url is None or artifact_db_calls.page_key(url) not in parking_pages(page):
         return None
     with clock.span(FOREIGN_PAGE_SPAN):
         problem = foreign_page_problem(url, session_id, page) if session_id else None
@@ -1105,10 +1086,10 @@ def page_write_problem(
         return problem
     if transcript:
         with clock.span(LANDED_WRITES_SPAN):
-            problem = unchanged_write_problem(tool_input, landed_write_fingerprints(transcript, page))
+            problem = unchanged_write_problem(tool_input, transcript, page)
         if problem:
             return problem
-    entries = write_entries(tool_input)
+    entries = artifact_db_calls.write_entries(tool_input)
     asks = any(
         entry.get(claude_code_protocol.COLLECTION) == parking_lot_fields.QUESTIONS
         and entry.get(claude_code_protocol.WRITE_OP) == claude_code_protocol.ARTIFACT_SET
@@ -1146,178 +1127,130 @@ def page_questions(transcript: handle.Session, page: Page | Adapters) -> list[di
     return list(questions.values())
 
 
+def publishes_page(target: str) -> bool:
+    return os.path.basename(target) == os.path.normcase(parking_lot_fields.PAGE_FILE)
+
+
+def answered_document(data: Mapping[str, Any]) -> bool:
+    return (
+        data.get(parking_lot_fields.STATUS) == parking_lot_fields.ANSWERED
+        and text(data.get(parking_lot_fields.ANSWER))
+        and text(data.get(parking_lot_fields.ANSWERED_AT))
+    )
+
+
+@dataclass
+class AnswerVersions:
+    transcript: handle.Session
+    page: Page
+    found: dict[str | None, list[session.DocCall]]
+
+    def on(self, key: str | None) -> list[session.DocCall]:
+        if key not in self.found:
+            self.found[key] = self.page.reads.found_versions(self.transcript, parking_lot_fields.QUESTIONS, key)
+        return self.found[key]
+
+
+def answer_of(data: Mapping[str, Any]) -> str:
+    return fingerprint(data.get(parking_lot_fields.ANSWER))
+
+
+def restates_a_read_answer(call: session.DocCall, versions: AnswerVersions) -> bool:
+    data = call.data
+    if call.row.op == claude_code_protocol.STR_REPLACE or data is None or parking_lot_fields.ANSWER not in data:
+        return False
+    return any(
+        found.row.doc == call.row.doc
+        and found.row.rowid < call.row.rowid
+        and (read := found.data) is not None
+        and answered_document(read)
+        and answer_of(read) == answer_of(data)
+        for found in versions.on(call.row.page)
+    )
+
+
+def answering_writes(transcript: handle.Session, page: Page) -> list[session.DocCall]:
+    reads = page.reads
+    return [
+        *(
+            call
+            for field in ANSWER_FIELDS
+            for call in reads.field_writes(transcript, field, parking_lot_fields.QUESTIONS, None)
+        ),
+        *reads.field_writes(
+            transcript, parking_lot_fields.STATUS, parking_lot_fields.QUESTIONS, claude_code_protocol.STR_REPLACE
+        ),
+        *reads.bare_writes(transcript, parking_lot_fields.QUESTIONS),
+    ]
+
+
+def answers_written(transcript: handle.Session, page: Page, versions: AnswerVersions) -> set[str]:
+    return {
+        call.row.doc
+        for call in answering_writes(transcript, page)
+        if call.row.action in WRITE_ACTIONS and call.row.doc is not None and not restates_a_read_answer(call, versions)
+    }
+
+
 def answered_rows(transcript: handle.Session, page: Page | Adapters) -> list[tuple[str, dict[str, Any]]]:
     if not transcript:
         return []
     page = built(page, process_page)
-    session_id = session.session_id(transcript)
-    state: dict[str, Any] = {WRITTEN: [], OWN_PAGES: [], ROWS: []}
-    events: list[tuple[int, int, session.Answered]] = [
-        (found.call.position, USE_EVENT, found) for found in page.artifact_calls(transcript)
-    ]
-    events += [(result.position, RESULT_EVENT, found) for _, _, found in events if (result := found.call.result)]
-    for _, event, found in sorted(events, key=lambda placed: (placed[0], placed[1])):
-        given = dict(found.call.input)
-        if event == USE_EVENT:
-            state[WRITTEN] += sorted(str(doc_id) for doc_id in answers_written(state, found.call.name, given))
-        elif found.call.result is not None and found.call.result.landed:
-            fold_answered_result(state, found.call.name, given, found.text)
-    written, own = set(state[WRITTEN]), set(state[OWN_PAGES])
-    recorded = page_key(own_page(session_id, page))
+    own = page.reads.published_pages(transcript, publishes_page)
+    recorded = artifact_db_calls.page_key(own_page(session.session_id(transcript), page))
     if recorded is not None:
         own.add(recorded)
-    return [(doc_id, data) for key, doc_id, data in state[ROWS] if key in own and doc_id not in written]
+    versions = AnswerVersions(transcript, page, {})
+    written = answers_written(transcript, page, versions)
+    found = sorted(((call, key) for key in own for call in versions.on(key)), key=lambda pair: pair[0].row.rowid)
+    rows: list[tuple[str, dict[str, Any]]] = []
+    held: set[tuple[str, str, object, str]] = set()
+    for call, key in found:
+        data, doc_id = call.data, call.row.doc
+        if data is None or doc_id is None or doc_id in written or not answered_document(data):
+            continue
+        version = (key, doc_id, data.get(parking_lot_fields.ANSWERED_AT), answer_of(data))
+        if version not in held:
+            held.add(version)
+            rows.append((doc_id, dict(data)))
+    return rows
 
 
-def fold_answered_result(state: dict[str, Any], name: object, tool_input: dict[str, Any], body: str | None) -> None:
-    if body is None:
-        return
-    path = json_fields.text(tool_input, claude_code_protocol.FILE_PATH)
-    if (
-        name == claude_code_protocol.ARTIFACT
-        and path is not None
-        and os.path.basename(path) == parking_lot_fields.PAGE_FILE
-    ):
-        urls = [*RE_ARTIFACT_URL.findall(body), tool_input.get(claude_code_protocol.ARTIFACT_URL)]
-        found = {key for key in (page_key(url) for url in urls) if key is not None}
-        state[OWN_PAGES] = sorted(set(state[OWN_PAGES]) | found)
-        return
-    if (
-        name != claude_code_protocol.ARTIFACT_DATA
-        or tool_input.get(claude_code_protocol.ACTION) not in READ_ACTIONS
-        or tool_input.get(claude_code_protocol.COLLECTION) != parking_lot_fields.QUESTIONS
-    ):
-        return
-    key = page_key(tool_input.get(claude_code_protocol.ARTIFACT_URL))
-    if key is None:
-        return
-    held = {answer_version(*row) for row in state[ROWS]}
-    for doc_id, data in answered_store_rows(body, tool_input.get(claude_code_protocol.DOC_ID)):
-        if answer_version(key, doc_id, data) not in held:
-            held.add(answer_version(key, doc_id, data))
-            state[ROWS].append([key, doc_id, data])
-
-
-def answer_version(key: str, doc_id: str, data: dict[str, Any]) -> tuple[str, str, object, str]:
+def parks_question(call: session.DocCall) -> bool:
+    data = call.data
     return (
-        key,
-        doc_id,
-        data.get(parking_lot_fields.ANSWERED_AT),
-        json.dumps(data.get(parking_lot_fields.ANSWER), sort_keys=True),
+        call.row.action in WRITE_ACTIONS
+        and call.row.op == claude_code_protocol.ARTIFACT_SET
+        and data is not None
+        and text(data.get(parking_lot_fields.QUESTION))
     )
 
 
 def withdrawn_rows(transcript: handle.Session, page: Page) -> list[tuple[str, dict[str, Any]]]:
     if not transcript:
         return []
-    parked: dict[str, dict[str, Any]] = {}
     reasons: dict[str, str] = {}
-    for found in data_calls(transcript, page):
-        for doc_id, data, op in question_writes(dict(found.call.input)):
-            if op == claude_code_protocol.ARTIFACT_SET and text(data.get(parking_lot_fields.QUESTION)):
-                parked[doc_id] = data
-            if data.get(parking_lot_fields.STATUS) == parking_lot_fields.WITHDRAWN and text(
-                data.get(parking_lot_fields.WITHDRAWN_REASON)
-            ):
-                reasons[doc_id] = str(data[parking_lot_fields.WITHDRAWN_REASON])
-    return [
-        (doc_id, {**parked[doc_id], parking_lot_fields.ANSWER: reason})
-        for doc_id, reason in reasons.items()
-        if doc_id in parked
-    ]
-
-
-def question_writes(tool_input: dict[str, Any]) -> Iterator[tuple[str, dict[str, Any], object]]:
-    if tool_input.get(claude_code_protocol.ACTION) in WRITE_ACTIONS:
-        for entry in write_entries(tool_input):
-            data = entry.get(claude_code_protocol.DOCUMENT_DATA)
-            doc_id = json_fields.text(entry, claude_code_protocol.DOC_ID)
-            if (
-                entry.get(claude_code_protocol.COLLECTION) == parking_lot_fields.QUESTIONS
-                and isinstance(data, dict)
-                and doc_id
-            ):
-                yield doc_id, data, entry.get(claude_code_protocol.WRITE_OP)
-
-
-def answered_by_write(name: object, tool_input: dict[str, Any]) -> set[Any]:
-    if name != claude_code_protocol.ARTIFACT_DATA or tool_input.get(claude_code_protocol.ACTION) not in WRITE_ACTIONS:
-        return set()
-    answered = set()
-    for entry in write_entries(tool_input):
-        if entry.get(claude_code_protocol.COLLECTION) != parking_lot_fields.QUESTIONS:
+    withdrawing = page.reads.field_writes(
+        transcript, parking_lot_fields.WITHDRAWN_REASON, parking_lot_fields.QUESTIONS, None
+    )
+    for call in withdrawing:
+        data, doc_id = call.data, call.row.doc
+        if call.row.action not in WRITE_ACTIONS or data is None or not doc_id:
             continue
-        data = entry.get(claude_code_protocol.DOCUMENT_DATA)
-        if entry.get(claude_code_protocol.WRITE_OP) == claude_code_protocol.STR_REPLACE:
-            answering = entry.get(claude_code_protocol.ARTIFACT_FIELD) in (*ANSWER_FIELDS, parking_lot_fields.STATUS)
-        else:
-            answering = bool(
-                entry.get(claude_code_protocol.FILE_PATH)
-                or not isinstance(data, dict)
-                or any(field in data for field in ANSWER_FIELDS)
-            )
-        if answering:
-            answered.add(entry.get(claude_code_protocol.DOC_ID))
-    return answered
-
-
-def answers_written(state: dict[str, Any], name: object, tool_input: dict[str, Any]) -> set[Any]:
-    return answered_by_write(name, tool_input) - restated_answers(state[ROWS], name, tool_input)
-
-
-def restated_answers(rows: list[list[Any]], name: object, tool_input: dict[str, Any]) -> set[Any]:
-    if name != claude_code_protocol.ARTIFACT_DATA:
-        return set()
-    page = page_key(tool_input.get(claude_code_protocol.ARTIFACT_URL))
-    read = {
-        (str(doc_id), json.dumps(data.get(parking_lot_fields.ANSWER), sort_keys=True))
-        for key, doc_id, data in rows
-        if key == page
-    }
-    restated = set()
-    for entry in write_entries(tool_input):
-        data = entry.get(claude_code_protocol.DOCUMENT_DATA)
-        if (
-            entry.get(claude_code_protocol.COLLECTION) == parking_lot_fields.QUESTIONS
-            and entry.get(claude_code_protocol.WRITE_OP) != claude_code_protocol.STR_REPLACE
-            and not entry.get(claude_code_protocol.FILE_PATH)
-            and isinstance(data, dict)
-            and parking_lot_fields.ANSWER in data
-            and (
-                str(entry.get(claude_code_protocol.DOC_ID)),
-                json.dumps(data.get(parking_lot_fields.ANSWER), sort_keys=True),
-            )
-            in read
-        ):
-            restated.add(entry.get(claude_code_protocol.DOC_ID))
-    return restated
-
-
-def answered_store_rows(body: str, doc_id: object) -> list[tuple[str, dict[str, Any]]]:
-    return [
-        (found, data)
-        for found, data in artifact_db_calls.documents(body, doc_id).items()
-        if data.get(parking_lot_fields.STATUS) == parking_lot_fields.ANSWERED
-        and text(data.get(parking_lot_fields.ANSWER))
-        and text(data.get(parking_lot_fields.ANSWERED_AT))
-    ]
+        reason = data.get(parking_lot_fields.WITHDRAWN_REASON)
+        if data.get(parking_lot_fields.STATUS) == parking_lot_fields.WITHDRAWN and text(reason):
+            reasons[doc_id] = str(reason)
+    rows = []
+    for doc_id, reason in reasons.items():
+        parked = page.reads.newest_write_on_any_page(transcript, parking_lot_fields.QUESTIONS, doc_id, parks_question)
+        if parked is not None and parked.data is not None:
+            rows.append((doc_id, {**parked.data, parking_lot_fields.ANSWER: reason}))
+    return rows
 
 
 def process_page(adapters: Adapters) -> Page:
     from harness.hooks import turn_origin
     from harness.shared import claude_temp, harness_root, session_home
-
-    def read_calls(transcript: handle.Session) -> list[session.Answered]:
-        return session.known_unless_missing(
-            session.calls_and_results(
-                transcript,
-                (claude_code_protocol.ARTIFACT, claude_code_protocol.ARTIFACT_DATA),
-                whole=needs_whole_input,
-                read=needs_result_text,
-                transcripts=adapters,
-            ),
-            [],
-        )
 
     def written_messages(key: str) -> list[str]:
         from harness.hooks import parking_lot_commits
@@ -1348,7 +1281,7 @@ def process_page(adapters: Adapters) -> Page:
         made_work_item=made_work_item,
         environ=adapters.environ,
         holds_writes=functools.partial(turn_origin.holds_writes, turns=adapters),
-        artifact_calls=read_calls,
+        reads=SessionPageReads(adapters),
         record=adapters.record,
         timings=lambda hook, clock, fields: hook_timings.write(
             hook,

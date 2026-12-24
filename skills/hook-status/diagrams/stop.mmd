@@ -32,8 +32,6 @@ flowchart TD
   VETO -- DONE: with dirty files and no or a stale commit block --> V7[block:commitblock / stale]
   VETO -- a SessionStart context and no parking-lot page --> V8[block:no-page]
   VETO -- DONE: past an unparked SessionStart decision --> V9[block:unparked-start-decision]
-  VETO -- an advisor call since the operator's newest message<br/>that quoted not every open item --> V10[block:advice-unquoted]
-  VETO -- a reported defect in a declared repo<br/>that names no item --> V11[block:finding-unnamed]
   VETO -- none --> ALLOW[allow: the stop is earned]
   ALLOW --> G{/goal active?}
   G -- no --> END([Turn ends])
@@ -41,7 +39,7 @@ flowchart TD
   G -- yes, DONE: --> E{/goal evaluator: met?}
   E -- yes --> END
   E -- no --> CONT[Turn continues]
-  B1 & B2 & B3 & B4 & B5 & B6 & B7 & V0 & V1 & V2 & V3 & V4 & V5 & V6 & V7 & V8 & V9 & V10 & V11 --> FIL
+  B1 & B2 & B3 & B4 & B5 & B6 & B7 & V0 & V1 & V2 & V3 & V4 & V5 & V6 & V7 & V8 & V9 --> FIL
   FIL{Fourth refusal in a row<br/>with no working tool call between?} -- yes --> FILL([eject:filler-streak<br/>continue:false, the reason shown])
   FIL -- no --> CONT
   CONT --> CAP{Nine consecutive blocks?}

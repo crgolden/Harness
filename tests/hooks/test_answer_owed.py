@@ -5,9 +5,8 @@ from typing import Any
 import pytest
 
 from harness.hooks import answer_owed as owed_module
-from harness.hooks import stop_tokens
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import messages, plain_words, text_lines
+from harness.shared import messages, plain_words, stop_tokens, text_lines
 from harness.testing import generated
 from harness.transcripts import handle, session
 from tests import picks
@@ -41,10 +40,14 @@ class Bench:
         self.transcript = transcript_fixtures.placed(DRIVE)
         self.session = generated.session_id()
         self.handled = owed_module.process_owed(fake_adapters(self.files))
+        self.unreadable = False
 
-    def turn(self, transcript: handle.Session) -> session.Turn:
+    def turn(self, transcript: handle.Session) -> session.Turn | session.Unavailable:
         self.turns.append(transcript)
-        return self.handled.turn(transcript)
+        return session.Unavailable.STORE if self.unreadable else self.handled.turn(transcript)
+
+    def prompted(self, said: object) -> None:
+        owed_module.mark_prompted(self.transcript, self.session, said, self.owed())
 
     def owed(self) -> owed_module.Owed:
         return owed_module.Owed(
@@ -65,8 +68,8 @@ class Bench:
     def answers(self, said: str) -> bool:
         return owed_module.answering_stop(self.transcript, ROOT, self.session, said, self.owed())
 
-    def judged(self, call_id: str | None) -> tuple[str, messages.Text | None]:
-        return owed_module.evaluate(self.transcript, self.session, call_id, self.owed())
+    def judged(self, call_id: str | None, agent_id: str | None = None) -> tuple[str, messages.Text | None]:
+        return owed_module.evaluate(self.transcript, self.session, call_id, self.owed(), agent_id)
 
 
 def typed(said: str) -> dict[str, Any]:
@@ -106,6 +109,66 @@ def test_must_owe_the_answer_to_the_newest_operator_ask_only() -> None:
     earlier = [typed(question()), assistant(call(generated.lowercase_token()))]
     bench.write(*earlier, typed(asked), assistant(text(generated.text()), call(called)))
     assert bench.judged(called) == (owed_module.DENY, owed_module.REASON.format(ask=asked))
+
+
+def test_must_let_a_subagent_s_call_through_while_its_parent_owes_an_answer() -> None:
+    bench, called = Bench(), generated.lowercase_token()
+    bench.write(typed(question()), assistant(call(called)))
+    assert bench.judged(called, generated.lowercase_token()) == (owed_module.DEFER, None)
+
+
+def test_control_a_blank_agent_id_is_the_parent_s_own_call() -> None:
+    bench, asked, called = Bench(), question(), generated.lowercase_token()
+    bench.write(typed(asked), assistant(call(called)))
+    blank = generated.blank()
+    assert bench.judged(called, blank) == (owed_module.DENY, owed_module.REASON.format(ask=asked))
+
+
+def test_must_deny_a_call_while_an_unreadable_turn_s_prompted_ask_is_owed() -> None:
+    bench, asked = Bench(), question()
+    bench.write(typed(asked))
+    bench.prompted(asked)
+    bench.unreadable = True
+    assert bench.judged(generated.lowercase_token()) == (owed_module.DENY, owed_module.REASON.format(ask=asked))
+
+
+def test_control_the_answering_stop_clears_an_unreadable_turn_s_prompted_ask() -> None:
+    bench, asked = Bench(), question()
+    bench.write(typed(asked))
+    bench.prompted(asked)
+    bench.write(assistant(text(generated.text())))
+    bench.stop()
+    bench.unreadable = True
+    assert bench.judged(generated.lowercase_token()) == (owed_module.DEFER, None)
+
+
+def test_control_an_unreadable_turn_s_prompted_directive_owes_no_answer() -> None:
+    bench, said = Bench(), directive()
+    bench.write(typed(said))
+    bench.prompted(said)
+    bench.unreadable = True
+    assert bench.judged(generated.lowercase_token()) == (owed_module.DEFER, None)
+
+
+def test_control_an_unreadable_turn_with_no_prompt_marked_owes_no_answer() -> None:
+    bench = Bench()
+    bench.write(typed(question()))
+    bench.unreadable = True
+    assert bench.judged(generated.lowercase_token()) == (owed_module.DEFER, None)
+
+
+def test_must_mark_no_prompt_that_carries_no_words() -> None:
+    bench = Bench()
+    bench.write(typed(question()))
+    bench.prompted(generated.blank())
+    assert bench.files.exists(owed_module.prompted_path(ROOT, bench.session)) is False
+
+
+def test_control_a_prompt_with_words_is_marked() -> None:
+    bench = Bench()
+    bench.write(typed(question()))
+    bench.prompted(question())
+    assert bench.files.exists(owed_module.prompted_path(ROOT, bench.session)) is True
 
 
 def thinking(said: str, label: str = protocol.NARRATION) -> dict[str, Any]:

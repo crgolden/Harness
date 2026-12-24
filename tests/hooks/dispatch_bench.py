@@ -10,6 +10,9 @@ from harness.transcripts import handle
 from tests.fakes import FakeFiles, fake_adapters
 from tests.transcripts import transcript_fixtures
 
+READ_OPENED = generated.lowercase_token()
+READ_CLOSED = generated.lowercase_token()
+
 
 class SteppingClock:
     def __init__(self) -> None:
@@ -53,6 +56,13 @@ class Bench:
         self.files = FakeFiles()
         self.adapters = fake_adapters(self.files)
         self.catalog: dict[str, object] = {}
+        self.events: list[str] = []
+
+    @contextmanager
+    def reading(self) -> Iterator[None]:
+        self.events.append(READ_OPENED)
+        yield
+        self.events.append(READ_CLOSED)
 
     def imported(self, name: str) -> Any:
         found = self.modules[name]
@@ -71,6 +81,7 @@ class Bench:
             self.files,
             self.adapters,
             self.catalog_read,
+            self.reading,
         )
 
     def catalog_read(self) -> Mapping[str, object]:

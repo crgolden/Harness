@@ -4,14 +4,30 @@ import os
 from typing import Any
 
 from harness.hooks import peer_message_check as gate
-from harness.hooks import stop_tokens
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import claude_temp, env_names, messages, plain_words, session_home, text_lines
+from harness.shared import (
+    claude_temp,
+    env_names,
+    messages,
+    plain_words,
+    session_home,
+    stop_tokens,
+    text_lines,
+)
 from harness.testing import generated
 from harness.transcripts import handle, session
 from tests import picks
-from tests.fakes import FakeFiles, RefusingOpens, fake_adapters, generated_environ, narrowed
+from tests.fakes import (
+    NOTHING_COUNTED,
+    FakeFiles,
+    FakeStores,
+    RefusingOpens,
+    fake_adapters,
+    generated_environ,
+    narrowed,
+)
 from tests.transcripts import transcript_fixtures
+from tests.transcripts.growth_traffic import last_sorting
 
 type Record = dict[str, Any]
 
@@ -77,6 +93,22 @@ def block(name: str, tool_input: object) -> Record:
     }
 
 
+def absorbed(text: str, command: str) -> Record:
+    return {
+        protocol.TYPE: protocol.QUEUE_OPERATION,
+        protocol.OPERATION: protocol.REMOVE,
+        protocol.OPERATION_REASON: protocol.ABSORBED_MID_TURN,
+        protocol.CONTENT: text,
+        protocol.COMMAND_UUID: command,
+    }
+
+
+def echoed(text: str, source: str) -> Record:
+    record = queued(text)
+    record[protocol.ATTACHMENT][protocol.SOURCE_UUID] = source
+    return record
+
+
 def assistant(*blocks: object, kind: str = protocol.ASSISTANT) -> Record:
     return {protocol.TYPE: kind, protocol.MESSAGE: {protocol.CONTENT: list(blocks)}}
 
@@ -112,7 +144,8 @@ class Bench:
         self.files = FakeFiles() if files is None else files
         self.transcript = transcript_fixtures.placed(self.files.temp)
         self.registry = os.path.join(self.files.temp, generated.lowercase_token())
-        self.adapters = fake_adapters(files=self.files)
+        self.stores = FakeStores()
+        self.adapters = fake_adapters(files=self.files, stores=self.stores)
         self.holder: Record | None = None
 
     def slot(self) -> Record | None:
@@ -214,7 +247,11 @@ def test_control_a_question_saying_no_reply_is_needed_asks_nothing() -> None:
 
 def test_control_no_reply_is_needed_with_its_verb_also_waives_it() -> None:
     waiver = plain_words.SPACE.join(
-        (picks.first(gate.NO_REPLY_WORDS), gate.NO_REPLY_VERB, picks.second(gate.NO_REPLY_WORDS))
+        (
+            picks.first(gate.NO_REPLY_WORDS),
+            gate.NO_REPLY_VERB,
+            picks.second(gate.NO_REPLY_WORDS),
+        )
     )
     assert replay(said(address(), question() + generated.blank() + waiver)) == {}
 
@@ -276,9 +313,73 @@ def test_must_clear_a_question_on_a_reply_to_its_address() -> None:
     assert replay(asked(sender), sent(sender)) == {}
 
 
+ONE_EXCHANGE = 1
+
+
+def answered_traffic(sender: str, times: int) -> list[Record]:
+    return [record for _ in range(times) for record in (asked(sender), sent(sender))]
+
+
+def steps_to_scan(*records: Record) -> int:
+    bench = Bench()
+    bench.write(*records)
+    bench.scan()
+    bench.stores.steps, bench.stores.counting = NOTHING_COUNTED, True
+    bench.scan()
+    return bench.stores.steps
+
+
+def test_must_scan_grown_answered_peer_traffic_in_the_same_steps() -> None:
+    sender, times = address(), generated.count()
+    small = steps_to_scan(*answered_traffic(sender, times), asked(sender))
+    assert steps_to_scan(*answered_traffic(sender, times * session.WALK_ROWS), asked(sender)) == small
+
+
+def answered_peers(times: int) -> list[Record]:
+    sorted_last = answered_traffic(protocol.UDS_SCHEME + last_sorting(), ONE_EXCHANGE)
+    return [*sorted_last, *(record for _ in range(times) for record in answered_traffic(address(), ONE_EXCHANGE))]
+
+
+def test_must_scan_grown_answered_peers_in_the_same_steps() -> None:
+    sender, times = address(), generated.count()
+    small = steps_to_scan(*answered_peers(times), asked(sender))
+    assert steps_to_scan(*answered_peers(times * session.WALK_ROWS), asked(sender)) == small
+
+
+def resent_traffic(sender: str, times: int) -> list[Record]:
+    records: list[Record] = []
+    for _ in range(times):
+        send = sent(sender)
+        records.extend((asked(sender), send, send))
+    return records
+
+
+def test_must_scan_grown_answered_traffic_with_resent_copies_in_the_same_steps() -> None:
+    sender, times = address(), generated.count()
+    small = steps_to_scan(*resent_traffic(sender, times), asked(sender))
+    assert steps_to_scan(*resent_traffic(sender, times * session.WALK_ROWS), asked(sender)) == small
+
+
+def test_control_grown_unanswered_peers_cost_more_steps() -> None:
+    times = generated.count()
+    small = steps_to_scan(*(asked(address()) for _ in range(times)))
+    assert steps_to_scan(*(asked(address()) for _ in range(times * session.WALK_ROWS))) > small
+
+
+def test_must_scan_grown_open_questions_of_one_peer_in_the_same_steps() -> None:
+    sender, times = address(), generated.count()
+    small = steps_to_scan(*(asked(sender) for _ in range(times)))
+    assert steps_to_scan(*(asked(sender) for _ in range(times * session.WALK_ROWS))) == small
+
+
 def test_must_clear_a_question_on_a_reply_whose_address_has_whitespace_around() -> None:
     sender = address()
     assert replay(asked(sender), sent(generated.blank() + sender + generated.blank())) == {}
+
+
+def test_control_a_send_naming_no_text_address_answers_nothing() -> None:
+    sender = address()
+    assert sender in replay(asked(sender), sent([sender]))
 
 
 def test_control_a_reply_to_another_address_leaves_it_owed() -> None:
@@ -299,6 +400,48 @@ def test_must_track_two_senders_apart() -> None:
 def test_must_clear_every_earlier_question_from_one_sender_with_one_reply() -> None:
     sender = address()
     assert replay(asked(sender), asked(sender), sent(sender)) == {}
+
+
+def test_must_owe_a_reply_to_a_peer_question_absorbed_mid_turn() -> None:
+    sender = address()
+    assert sender in replay(absorbed(tag(sender, question(), generated.lowercase_token()), generated.hex_token()))
+
+
+def test_control_the_attachment_echoing_an_answered_absorbed_question_owes_nothing() -> None:
+    sender, command = address(), generated.hex_token()
+    text = tag(sender, question(), generated.lowercase_token())
+    assert replay(absorbed(text, command), sent(sender), echoed(text, command)) == {}
+
+
+def test_must_owe_a_reply_to_a_second_echo_of_one_absorbed_question() -> None:
+    sender, command = address(), generated.hex_token()
+    text = tag(sender, question(), generated.lowercase_token())
+    assert sender in replay(absorbed(text, command), sent(sender), echoed(text, command), echoed(text, command))
+
+
+def test_control_an_absorbed_peer_record_with_no_block_still_skips_its_echo() -> None:
+    sender, command = address(), generated.hex_token()
+    unread = protocol.PEER_MESSAGE_OPEN + generated.text()
+    assert (
+        replay(absorbed(unread, command), echoed(tag(sender, question(), generated.lowercase_token()), command)) == {}
+    )
+
+
+def test_must_owe_a_reply_to_an_unrelated_attachment_after_an_absorbed_question() -> None:
+    sender, command = address(), generated.hex_token()
+    text = tag(sender, question(), generated.lowercase_token())
+    assert sender in replay(absorbed(text, command), sent(sender), echoed(text, generated.hex_token()))
+
+
+def test_control_a_copy_of_an_earlier_send_after_the_question_is_no_reply() -> None:
+    sender = address()
+    send = assistant(block(protocol.SEND_MESSAGE, {gate.TO: sender}))
+    assert sender in replay(send, asked(sender), send)
+
+
+def test_must_list_owed_peers_in_the_order_of_their_first_unanswered_question() -> None:
+    first, second = address(), address()
+    assert list(replay(asked(first), asked(second), sent(first), asked(first))) == [second, first]
 
 
 def test_must_clear_every_send_one_record_makes() -> None:

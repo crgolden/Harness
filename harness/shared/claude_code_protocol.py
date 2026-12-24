@@ -26,8 +26,6 @@ SDK_SOURCE = "sdk"
 QUEUED_COMMAND = "queued_command"
 TOOL_RESULT = "tool_result"
 TOOL_USE = "tool_use"
-SERVER_TOOL_USE = "server_tool_use"
-ADVISOR_TOOL = "advisor"
 TOOL_USE_ID = "tool_use_id"
 TYPE = "type"
 HANDLER_ARGS = "args"
@@ -114,6 +112,7 @@ PEER_SESSION_SENT = "Another Claude session sent a message"
 SKILL_BASE_DIRECTORY = "Base directory for this skill"
 PEER_FROM_ATTRIBUTE = "from"
 PEER_NAME_ATTRIBUTE = "from-name"
+TAG_ATTRIBUTE = '{}="{}"'
 HALT_ATTACHMENT = "hook_stopped_continuation"
 TURN_END_SUBTYPE = "turn_duration"
 STOP_SUMMARY_SUBTYPE = "stop_hook_summary"
@@ -418,7 +417,6 @@ def typed_as(kind: str) -> bytes:
     return keyed(TYPE, kind)
 
 
-BOOKKEEPING_LINE_STARTS = tuple(RECORD_OPEN.encode() + typed_as(kind) for kind in BOOKKEEPING_TYPES)
 GOAL_COMMAND_LINE = opening(COMMAND_NAME_TAG) + GOAL_COMMAND + closing(COMMAND_NAME_TAG)
 GOAL_MESSAGE_LINE = opening(COMMAND_MESSAGE_TAG) + GOAL_COMMAND_NAME + closing(COMMAND_MESSAGE_TAG)
 COMMAND_ARGS_OPEN = opening(COMMAND_ARGS_TAG)

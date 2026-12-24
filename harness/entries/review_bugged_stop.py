@@ -14,8 +14,7 @@ def main(arguments: list[str]) -> int:
     from harness.adapters.session_start_io import user_variable
     from harness.entries import live_adapters, live_paths
     from harness.hooks import review_bugged_stop as bugged
-    from harness.hooks import stop_tokens
-    from harness.shared import claude_temp, session_home
+    from harness.shared import claude_temp, session_home, stop_tokens
 
     adapters = live_adapters.live()
     parser = bugged.parser(os.environ)

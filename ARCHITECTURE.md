@@ -108,10 +108,13 @@ reader turns the tool-use parts it reads. A page named by its UUID, bare id or U
 the slug forms compare equal. The same module parses a result: its JSON summary, and the documents one per line
 inside the `untrusted-document-*` tag (a `db_get` result holds the bare document, keyed by the path it asked for).
 
-Every hook that judges page reads and writes asks `harness.transcripts.session` for the artifact calls and their
-results (`calls_and_results`). The transcript's store indexes each call's tool name and id, so the question reads the
-bytes appended since the store's cursor and the rows of those calls only. A call counts as landed only when its result
-has a success shape (`landed`).
+Every hook that judges page reads and writes asks `harness.transcripts.session` a keyed question about the page's
+documents: the newest write of one document, whether a read of a collection succeeded after a point, the distinct
+versions of the documents a read returned, the writes naming a field, the pages this session published. When a line is
+appended, the transcript's store keeps one row per document a call writes, reads, publishes or gets back. Each
+question is one index seek, or one step per distinct key, so its cost follows the rows and keys it asks about, never
+the transcript's length. Every rule (an answered status, an unchanged write, a refusal's marker) runs on those rows at
+read time. A call counts as landed only when its result has a success shape (`landed`).
 
 ## Docs checks
 
@@ -121,8 +124,8 @@ entry judges the shipped files:
 - **`Hook source lint`** (`hook_source_lint`): the modules the Stop hook loads first import no part of it; the Stop
   hook binds no module-level name twice; every row of its refusal table names a value a decide phase assigns; no function outside `harness/transcripts` reads a session
   transcript, builds a store query, boundary or transcript mark, reaches `harness.transcripts.session` past its
-  public names or imports another part of the package, and no store query asks for a bookkeeping line type the store
-  never indexes (`transcript_read_lint`, whose rules are in [TRANSCRIPT-READS.md](TRANSCRIPT-READS.md)); every `python` or `pwsh -File`
+  public names or imports another part of the package, and no store query asks for a bookkeeping line type, which is
+  Claude Code's own file bookkeeping (`transcript_read_lint`, whose rules are in [TRANSCRIPT-READS.md](TRANSCRIPT-READS.md)); every `python` or `pwsh -File`
   command a hook message backticks for the agent to run passes the shell rule where its program is allowed
   (`shell_command_rules.refused_message_commands`, each template slot filled first); no hook handler catches
   `Exception` and discards it; and no module the dispatcher reaches in process exits (`sys.exit`, `raise SystemExit`,

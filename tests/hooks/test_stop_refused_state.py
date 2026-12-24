@@ -4,9 +4,9 @@ import uuid
 from datetime import UTC, datetime
 
 from harness.hooks import find_stop_hook_misfires as finder
-from harness.hooks import parking_lot_fields, stop_tokens
+from harness.hooks import parking_lot_fields
 from harness.hooks import stop_check as gate
-from harness.shared import hook_marks, plain_words, session_home, text_lines
+from harness.shared import hook_marks, plain_words, session_home, stop_tokens, text_lines
 from harness.testing import generated
 from harness.transcripts import handle
 from tests import picks, words

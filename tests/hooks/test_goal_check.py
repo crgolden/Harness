@@ -1,15 +1,14 @@
 import dataclasses
 import json
 import os
-from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 
-from harness.hooks import coordination, goal_check, goal_clear, stop_tokens
+from harness.hooks import coordination, goal_check, goal_clear
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import claude_temp, messages, safe_names, session_home, text_lines, workspace_names
+from harness.shared import claude_temp, messages, safe_names, session_home, stop_tokens, text_lines, workspace_names
 from harness.shared.safe_names import safe_name
 from harness.testing import generated
 from harness.transcripts import handle, session
@@ -41,8 +40,8 @@ class Bench:
         self.unregistered = generated.text()
         self.unconsented = generated.text()
         self.asked: list[tuple[Any, ...]] = []
-        self.handed: list[Sequence[session.GoalEvent] | None] = []
-        self.events_read: list[list[session.GoalEvent] | session.Unavailable] = []
+        self.handed: list[session.PinnedGoal | None] = []
+        self.pinned_read: list[session.PinnedGoal | session.Unavailable] = []
         environ = generated_environ(self.files) | {session_home.WORKSPACE_VARIABLE: self.workspace}
         self.handled = goal_check.process_goals(fake_adapters(self.files, environ=environ, stores=stores))
         self.write([status(generated.text())])
@@ -71,7 +70,7 @@ class Bench:
             ),
             rule_in_force=self.under_rule,
             goal_in_force=self.in_force,
-            goal_events=self.goal_events,
+            pinned=self.pinned,
             recorded_page=self.recorded_page,
         )
 
@@ -93,22 +92,22 @@ class Bench:
         return messages.Text(self.unconsented)
 
     def in_force(
-        self, transcript: handle.Session, root: str, session: str, events: Sequence[session.GoalEvent] | None
+        self, transcript: handle.Session, root: str, session: str, pinned: session.PinnedGoal | None
     ) -> str | None:
         self.asked.append((self.in_force, transcript, root, session))
-        self.handed.append(events)
+        self.handed.append(pinned)
         return self.goal
 
-    def goal_events(self, transcript: handle.Session) -> list[session.GoalEvent] | session.Unavailable:
-        found = self.handled.goal_events(transcript)
-        self.events_read.append(found)
+    def pinned(self, transcript: handle.Session) -> session.PinnedGoal | session.Unavailable:
+        found = self.handled.pinned(transcript)
+        self.pinned_read.append(found)
         return found
 
     def opening(self) -> str | session.Unavailable | None:
         return self.opening_of(self.transcript)
 
     def opening_of(self, transcript: handle.Session) -> str | session.Unavailable | None:
-        return goal_check.opening_goal(goal_check.transcript_goal_events(transcript, self.goals()))
+        return goal_check.opening_goal(goal_check.transcript_opening(transcript, self.goals()))
 
     def recorded_page(self, session: str | None) -> str | None:
         return self.page
@@ -283,16 +282,16 @@ def test_must_ask_the_goal_pin_with_the_stop_gate_state_and_the_session() -> Non
     assert (bench.in_force, bench.transcript, bench.state_root, bench.session) in bench.asked
 
 
-def test_must_hand_the_goal_pin_the_one_read_of_the_goal_events() -> None:
+def test_must_hand_the_goal_pin_the_one_read_of_the_pinned_goal() -> None:
     bench = Bench()
     bench.judge(generated.uppercase_token())
-    assert bench.handed == bench.events_read
+    assert bench.handed == bench.pinned_read
 
 
-def test_must_hand_the_goal_pin_no_events_while_the_store_is_unreadable() -> None:
+def test_must_hand_the_goal_pin_no_pinned_goal_while_the_store_is_unreadable() -> None:
     bench = Bench(stores=RefusingStores())
     bench.judge(generated.uppercase_token())
-    assert (bench.handed, bench.events_read) == ([None], [session.Unavailable.STORE])
+    assert (bench.handed, bench.pinned_read) == ([None], [session.Unavailable.STORE])
 
 
 def test_must_ask_the_goal_pin_for_an_unknown_session_when_none_is_named() -> None:

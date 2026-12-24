@@ -1,7 +1,7 @@
 import json
 import os
 import time
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Sequence
 from typing import Any, NamedTuple
 
 from harness.hooks import command_history, declaration_fields, operator_words
@@ -119,6 +119,19 @@ class CountingFiles(FakeFiles):
         return super().real_path(path)
 
 
+class LinkedFiles(FakeFiles):
+    def __init__(self, link: str, target: str) -> None:
+        super().__init__()
+        self.link = os.path.normcase(link)
+        self.target = target
+
+    def real_path(self, path: str) -> str:
+        resolved = os.path.normcase(super().real_path(path))
+        if resolved.startswith(self.link + os.sep):
+            return os.path.join(self.target, os.path.relpath(resolved, self.link))
+        return resolved
+
+
 class Bench:
     def __init__(
         self,
@@ -139,6 +152,7 @@ class Bench:
         self.replies: dict[str, tuple[int, str]] = {}
         self.worktrees: dict[str, list[str]] = {}
         self.scans: dict[handle.Session, dict[str, Any]] = {}
+        self.edits: dict[handle.Session, list[tuple[str, str | None]]] = {}
         self.not_gates: set[str] = set()
         self.full_reads: set[tuple[handle.Session, str]] = set()
         self.read_asks: list[tuple[handle.Session, str]] = []
@@ -148,10 +162,9 @@ class Bench:
         self.views: dict[str, dict[str, Any]] = {}
         self.editing: dict[str, dict[str, list[str]]] = {}
         self.said: list[str] = []
-        self.spoken_asks: list[tuple[handle.Session, float | None, bool]] = []
-        self.timed_said: list[tuple[float | None, str]] = []
-        self.timed_pinned: list[tuple[float | None, str]] = []
-        self.timed_answered: list[tuple[float | None, str]] = []
+        self.spoken_asks: list[tuple[handle.Session, str, float | None, bool]] = []
+        self.written: list[float] = []
+        self.wrote_asks: list[tuple[handle.Session, float]] = []
         self.sessions: dict[handle.Session, str] = {}
         self.lines: dict[handle.Session, list[dict[str, Any]]] = {}
         self.problems: list[str] = []
@@ -180,7 +193,12 @@ class Bench:
             slot_root=self.slot_root,
             record_file=self.record_file,
             checkouts=self.listed_checkouts,
-            scan=self.scan,
+            history_scan=self.history_scan,
+            edits_named=self.edits_named,
+            edits_since=self.edits_since,
+            open_scan=self.open_scan,
+            task_scan=self.task_scan,
+            known_launches=self.known_launches,
             full_read=self.full_read,
             declarations=gate.DeclarationReads(
                 path=self.declaration_path,
@@ -190,11 +208,16 @@ class Bench:
                 in_flight=self.in_flight,
                 error=BrokenDeclaration,
             ),
-            spoken=gate.OperatorReads(texts=self.operator_texts, timed=self.timed_operator_texts),
+            spoken=gate.OperatorReads(texts=self.operator_texts, wrote=self.operator_wrote),
             landed=self.landed,
+            edited=self.edited,
+            edited_named=self.edited_named,
+            edited_paths=self.edited_paths,
+            edited_at=self.edited_at,
+            judged=self.judged,
             recent=self.recent,
             running=self.running,
-            artifact_writes=self.artifact_writes,
+            parked_writes=self.parked_writes,
             commit_problems=self.commit_problems,
             records=gate.RecordReads(
                 leftover=self.is_leftover,
@@ -236,17 +259,38 @@ class Bench:
             transcript_fixtures.write_bytes(self.files, transcript, compact_lines(*self.lines[transcript]))
         return transcript
 
-    def landed(self, transcript: handle.Session, names: Collection[str]) -> list[session.ToolCall]:
-        return gate.live_landed(self.flushed(transcript), names, adapters=self.adapters)
+    def landed(
+        self, transcript: handle.Session, names: Collection[str], window: session.CallWindow
+    ) -> list[session.ToolCall]:
+        return gate.live_landed(self.flushed(transcript), names, window, adapters=self.adapters)
+
+    def edited(self, transcript: handle.Session, names: Collection[str]) -> dict[str, session.EditedFile]:
+        return gate.live_edited(self.flushed(transcript), names, adapters=self.adapters)
+
+    def edited_named(
+        self, transcript: handle.Session, names: Collection[str], files: Collection[str]
+    ) -> dict[str, session.EditedFile]:
+        return gate.live_edited_named(self.flushed(transcript), names, files, adapters=self.adapters)
+
+    def edited_paths(self, transcript: handle.Session, names: Collection[str]) -> list[str]:
+        return gate.live_edited_paths(self.flushed(transcript), names, adapters=self.adapters)
+
+    def edited_at(
+        self, transcript: handle.Session, names: Collection[str], targets: Collection[str]
+    ) -> dict[str, session.EditedFile]:
+        return gate.live_edited_at(self.flushed(transcript), names, targets, adapters=self.adapters)
+
+    def judged(self, transcript: handle.Session, judging: session.EditJudging) -> dict[str, session.EditedFile]:
+        return gate.live_judged(self.flushed(transcript), judging, adapters=self.adapters)
 
     def recent(self, transcript: handle.Session) -> list[session.CalledWith]:
         return gate.live_recent(self.flushed(transcript), adapters=self.adapters)
 
-    def running(self, transcript: handle.Session) -> tuple[dict[str, str], frozenset[str]]:
-        return gate.live_running(self.flushed(transcript), adapters=self.adapters)
+    def running(self, held: list[handle.Session]) -> dict[str, str]:
+        return gate.live_running([self.flushed(transcript) for transcript in held], adapters=self.adapters)
 
-    def artifact_writes(self, transcript: handle.Session) -> list[Mapping[str, Any]]:
-        return gate.live_artifact_writes(self.flushed(transcript), adapters=self.adapters)
+    def parked_writes(self, transcript: handle.Session, prefixes: Collection[str]) -> list[session.DocCall]:
+        return gate.live_parked_writes(self.flushed(transcript), prefixes, adapters=self.adapters)
 
     def commit_problems(self, workspace: str, session: str, repo: str, checkout: str) -> list[str]:
         self.problem_asks.append((workspace, session, repo, checkout))
@@ -331,19 +375,53 @@ class Bench:
         return dict(self.editing.get(session, {}))
 
     def operator_texts(
-        self, transcript: handle.Session, since: float | None, goals: bool
+        self, transcript: handle.Session, says: session.Says, key: str, since: float | None, goals: bool
     ) -> list[str] | session.Unavailable:
-        self.spoken_asks.append((transcript, since, goals))
+        self.spoken_asks.append((transcript, key, since, goals))
         if not transcript_fixtures.present(self.files, transcript):
             return session.Unavailable.MISSING
-        return list(self.said)
+        return [text for text in self.said if says(text, key)]
 
-    def timed_operator_texts(self, transcript: handle.Session) -> operator_words.Scan:
-        return list(self.timed_said), list(self.timed_pinned), list(self.timed_answered)
+    def operator_wrote(self, transcript: handle.Session, at: float) -> bool:
+        self.wrote_asks.append((transcript, at))
+        return any(moment > at for moment in self.written)
 
     def full_read(self, transcript: handle.Session, doc: str) -> bool:
         self.read_asks.append((transcript, doc))
         return (transcript, doc) in self.full_reads or not transcript_fixtures.present(self.files, transcript)
+
+    def history_scan(
+        self, held: list[handle.Session], judges: command_history.Judges, _ask: command_history.HistoryAsk
+    ) -> dict[str, Any] | session.Unavailable:
+        merged = self.merged(held, judges)
+        if isinstance(merged, session.Unavailable):
+            return merged
+        kept = {call: found for call, found in merged[command_history.GATES].items() if found[command_history.HISTORY]}
+        return {**merged, command_history.GATES: kept}
+
+    def planted_edits(self, held: list[handle.Session]) -> list[gate.Edit] | session.Unavailable:
+        if any(
+            transcript not in self.scans and not transcript_fixtures.present(self.files, transcript)
+            for transcript in held
+        ):
+            return session.Unavailable.MISSING
+        return [
+            (stamp, target)
+            for transcript in held
+            for at, target in self.edits.get(transcript, [])
+            if (stamp := operator_words.parse_timestamp(at)) is not None
+        ]
+
+    def edits_named(self, held: list[handle.Session], path: str) -> list[gate.Edit] | session.Unavailable:
+        planted = self.planted_edits(held)
+        if isinstance(planted, session.Unavailable):
+            return planted
+        name = os.path.normcase(os.path.basename(path))
+        return [edit for edit in planted if edit[1] is not None and os.path.normcase(os.path.basename(edit[1])) == name]
+
+    def edits_since(self, held: list[handle.Session], since: float) -> list[gate.Edit] | session.Unavailable:
+        planted = self.planted_edits(held)
+        return planted if isinstance(planted, session.Unavailable) else [edit for edit in planted if edit[0] > since]
 
     def scan(self, transcript: handle.Session, judges: command_history.Judges) -> dict[str, Any] | session.Unavailable:
         if transcript not in self.scans and not transcript_fixtures.present(self.files, transcript):
@@ -356,6 +434,67 @@ class Bench:
         }
         scanned: dict[str, Any] = json.loads(json.dumps({**facts, command_history.GATES: gates}))
         return scanned
+
+    def merged(
+        self, held: list[handle.Session], judges: command_history.Judges
+    ) -> dict[str, Any] | session.Unavailable:
+        merged = empty_scan()
+        for transcript in held:
+            scan = self.scan(transcript, judges)
+            if isinstance(scan, session.Unavailable):
+                return scan
+            merged[command_history.GATES].update(scan[command_history.GATES])
+            merged[command_history.RESULTS].update(scan[command_history.RESULTS])
+            merged[command_history.FINISHED].extend(scan[command_history.FINISHED])
+            merged[command_history.STOPPED].extend(scan[command_history.STOPPED])
+        return merged
+
+    def open_scan(
+        self, held: list[handle.Session], judges: command_history.Judges
+    ) -> dict[str, Any] | session.Unavailable:
+        merged = self.merged(held, judges)
+        if isinstance(merged, session.Unavailable):
+            return merged
+        results = merged[command_history.RESULTS]
+        marked = {call: dict(launch) for call, launch in merged[command_history.GATES].items()}
+        gate.mark_gate_states(
+            marked, results, set(merged[command_history.FINISHED]), set(merged[command_history.STOPPED])
+        )
+        kept = {
+            call: merged[command_history.GATES][call]
+            for call, held in marked.items()
+            if held[gate.STATE] != gate.FINISHED
+        }
+        return {
+            **empty_scan(),
+            command_history.GATES: kept,
+            command_history.RESULTS: {call: results[call] for call in kept if call in results},
+        }
+
+    def task_scan(
+        self, held: list[handle.Session], task: str, judges: command_history.Judges
+    ) -> dict[str, Any] | session.Unavailable:
+        merged = self.merged(held, judges)
+        if isinstance(merged, session.Unavailable):
+            return merged
+        results = merged[command_history.RESULTS]
+        launches = [call for call, (picked, _) in results.items() if picked == task]
+        return {
+            command_history.GATES: {
+                call: gate for call, gate in merged[command_history.GATES].items() if call in launches
+            },
+            command_history.RESULTS: {call: results[call] for call in launches},
+            command_history.FINISHED: [found for found in merged[command_history.FINISHED] if found == task],
+            command_history.STOPPED: [found for found in merged[command_history.STOPPED] if found == task],
+        }
+
+    def known_launches(self, held: list[handle.Session], ids: set[str]) -> set[str]:
+        return {
+            call
+            for transcript in held
+            for call in self.scans.get(transcript, empty_scan())[command_history.GATES]
+            if call in ids
+        }
 
     def transcript(self) -> handle.Session:
         session = generated.session_id()
@@ -431,8 +570,8 @@ class Bench:
     def stop(self, transcript: handle.Session, task: str) -> None:
         self.scans[transcript][command_history.STOPPED].append(task)
 
-    def edit(self, transcript: handle.Session, at: str, target: str) -> None:
-        self.scans[transcript][command_history.EDITS].append([at, target])
+    def edit(self, transcript: handle.Session, at: str, target: str | None) -> None:
+        self.edits.setdefault(transcript, []).append((at, target))
 
     def listed_checkouts(self, repo: str, workspace: str) -> list[str]:
         return list(self.worktrees.get(repo, []))

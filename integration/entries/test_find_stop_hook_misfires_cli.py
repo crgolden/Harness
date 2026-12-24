@@ -9,10 +9,19 @@ import pytest
 
 from harness.adapters import file_io
 from harness.entries import find_stop_hook_misfires_cli as entry
-from harness.hooks import declaration_fields, master_session, stop_tokens
+from harness.hooks import declaration_fields, master_session
 from harness.hooks import find_stop_hook_misfires as finder
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import claude_temp, env_names, exit_codes, json_fields, plain_words, session_home, text_lines
+from harness.shared import (
+    claude_temp,
+    env_names,
+    exit_codes,
+    json_fields,
+    plain_words,
+    session_home,
+    stop_tokens,
+    text_lines,
+)
 from harness.testing import generated
 from tests import declaration_fixtures
 from tests.transcripts import transcript_fixtures

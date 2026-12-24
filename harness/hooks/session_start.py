@@ -6,7 +6,6 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from harness.hooks import stop_tokens
 from harness.shared import (
     claude_code_protocol,
     env_names,
@@ -15,6 +14,7 @@ from harness.shared import (
     git_args,
     messages,
     plain_words,
+    stop_tokens,
     text_lines,
 )
 from harness.transcripts import handle

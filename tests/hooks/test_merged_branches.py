@@ -121,15 +121,38 @@ def made_in(
 
 
 def test_must_add_the_branch_a_shell_command_makes() -> None:
+    files, transcript = FakeFiles(), handle.named(folder())
     repo, branch = generated.lowercase_token(), generated.lowercase_token()
-    found = merged.made_in([git_in(repo, merged.CHECKOUT, git_args.NEW_BRANCH, branch)])
-    assert found == {merged.MADE: [[repo, branch, None]]}
+    append(files, transcript, checkout_call(repo, branch))
+    assert made_in(files, transcript, folder(), generated.session_id()) == [(repo, branch, None)]
 
 
 def test_control_a_branch_already_made_is_not_added_again() -> None:
+    files, transcript = FakeFiles(), handle.named(folder())
     repo, branch = generated.lowercase_token(), generated.lowercase_token()
-    command = git_in(repo, merged.CHECKOUT, git_args.NEW_BRANCH, branch)
-    assert merged.made_in([command, command]) == {merged.MADE: [[repo, branch, None]]}
+    append(files, transcript, checkout_call(repo, branch), checkout_call(repo, branch))
+    assert made_in(files, transcript, folder(), generated.session_id()) == [(repo, branch, None)]
+
+
+def test_control_a_branch_command_whose_result_failed_makes_no_branch() -> None:
+    files, transcript = FakeFiles(), handle.named(folder())
+    made = checkout_call(generated.lowercase_token(), generated.lowercase_token())
+    used = made[claude_code_protocol.MESSAGE][claude_code_protocol.CONTENT][0][claude_code_protocol.BLOCK_ID]
+    failed = {
+        claude_code_protocol.TYPE: claude_code_protocol.USER,
+        claude_code_protocol.MESSAGE: {
+            claude_code_protocol.CONTENT: [
+                {
+                    claude_code_protocol.TYPE: claude_code_protocol.TOOL_RESULT,
+                    claude_code_protocol.TOOL_USE_ID: used,
+                    claude_code_protocol.CONTENT: generated.text(),
+                    claude_code_protocol.IS_ERROR: True,
+                }
+            ]
+        },
+    }
+    append(files, transcript, made, failed)
+    assert made_in(files, transcript, folder(), generated.session_id()) == []
 
 
 def test_branches_made_reads_the_sessions_shell_calls_and_latches_them() -> None:

@@ -6,11 +6,10 @@ from harness.hooks import (
     parked_questions,
     parking_lot_fields,
     question_mentions,
-    stop_tokens,
 )
 from harness.hooks import stop_check as gate
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import hook_marks, plain_words, text_lines
+from harness.shared import hook_marks, plain_words, stop_tokens, text_lines
 from harness.testing import generated
 from harness.transcripts import handle, session
 from tests import picks

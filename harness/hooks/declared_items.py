@@ -54,7 +54,7 @@ class Audits:
     link: Callable[[handle.Session, str], handle.Session]
     by_id: Callable[[str], handle.Session]
     messages: Callable[[handle.Session, session.TranscriptMark], list[session.AuditedMessage]]
-    published: Callable[[handle.Session], list[session.ToolCall]]
+    published: Callable[[handle.Session, datetime.datetime], list[session.ToolCall]]
 
 
 def audit_verdicts_path(session_id: str, root: str) -> str:
@@ -189,7 +189,7 @@ def timed_publishes(
         found = audits.link(root, token)
         if not found:
             continue
-        yield from (call for call in audits.published(found) if call.at is not None and call.at >= since)
+        yield from (call for call in audits.published(found, since) if call.at is not None and call.at >= since)
 
 
 def publishes_the_page(args: Mapping[str, Any], url: object, page: str) -> bool:
@@ -248,8 +248,11 @@ def process_audits(adapters: Adapters, root: str | None = None) -> Audits:
     def messages(transcript: handle.Session, mark: session.TranscriptMark) -> list[session.AuditedMessage]:
         return session.known_unless_missing(session.audited_messages(transcript, mark, transcripts=adapters), [])
 
-    def published(transcript: handle.Session) -> list[session.ToolCall]:
-        return session.known_unless_missing(session.tool_calls(transcript, PUBLISH_TOOLS, transcripts=adapters), [])
+    def published(transcript: handle.Session, since: datetime.datetime) -> list[session.ToolCall]:
+        window = session.CallsSince(since)
+        return session.known_unless_missing(
+            session.tool_calls(transcript, PUBLISH_TOOLS, window, transcripts=adapters), []
+        )
 
     return Audits(
         root=root or os.path.join(claude_temp.audits_root_of(adapters), claude_temp.SESSION_AUDIT),

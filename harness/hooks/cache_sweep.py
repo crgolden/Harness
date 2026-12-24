@@ -4,7 +4,6 @@ import json
 import os
 import time
 from collections.abc import Callable, Sequence
-from contextlib import AbstractContextManager
 from typing import Protocol
 
 from harness.shared import atomic_write, claude_temp
@@ -33,28 +32,12 @@ class SweepFiles(Protocol):
     def write_text(self, path: str, text: str) -> None: ...
 
 
-class SweptStores(Protocol):
-    def try_locked(self, store: str) -> AbstractContextManager[bool]: ...
-
-    def newest_change(self, store: str) -> float | None: ...
-
-    def remove(self, store: str) -> None: ...
-
-    def remove_lock(self, store: str) -> None: ...
-
-
-@dataclasses.dataclass(frozen=True)
-class StoreRoot:
-    root: str
-    stores: SweptStores
-
-
 @dataclasses.dataclass(frozen=True)
 class Sweep:
     files: SweepFiles
     roots: Sequence[str]
     stamp: str
-    store_root: StoreRoot | None = None
+    store_root: session.StoreSweep | None = None
     clock: Callable[[], float] = time.time
     batch: int = SWEEP_BATCH
     examined: int = EXAMINED_PER_ROOT
@@ -77,7 +60,7 @@ class Window:
 
 def process_sweep(adapters: Adapters) -> Sweep:
     account = claude_temp.account_root_of(adapters)
-    stores = StoreRoot(root=claude_temp.index_stores_root_of(adapters), stores=adapters.stores)
+    stores = session.store_sweep(transcripts=adapters)
     roots = (stores.root, os.path.join(account, claude_temp.GATE_CADENCE_CACHE))
     return Sweep(files=adapters.files, roots=roots, stamp=os.path.join(account, STAMP_FILE), store_root=stores)
 
@@ -96,11 +79,10 @@ def starts(sweep: Sweep) -> dict[str, int]:
 
 def judged(root: str, name: str, folder: bool, stamp: float, sweep: Sweep) -> tuple[Stale, float]:
     held = sweep.store_root
-    member = session.store_group(name)
-    if held is None or held.root != root or member is None:
+    group = None if held is None else held.group(root, name)
+    if held is None or group is None:
         return Stale(os.path.join(root, name), folder), stamp
-    group = os.path.join(root, member)
-    newest = held.stores.newest_change(group)
+    newest = held.newest(group)
     return Stale(group, folder=False, store=True), stamp if newest is None else max(stamp, newest)
 
 
@@ -130,27 +112,9 @@ def window(root: str, start: int, sweep: Sweep, moment: float) -> Window:
     return Window(stale=stale, following=TOP_OF_ROOT if reached_end else start + examined - covered)
 
 
-def changed_since(group: str, stores: SweptStores, moment: float, stale_after: float) -> bool:
-    newest = stores.newest_change(group)
-    return newest is not None and moment - newest <= stale_after
-
-
-def store_removed(group: str, stores: SweptStores, moment: float, stale_after: float) -> bool:
-    try:
-        with stores.try_locked(group) as held:
-            if not held or changed_since(group, stores, moment, stale_after):
-                return False
-            stores.remove(group)
-    except OSError:
-        return False
-    with contextlib.suppress(OSError):
-        stores.remove_lock(group)
-    return True
-
-
 def removed(entry: Stale, sweep: Sweep, moment: float) -> bool:
     if entry.store and sweep.store_root is not None:
-        return store_removed(entry.path, sweep.store_root.stores, moment, sweep.stale_after)
+        return sweep.store_root.removed(entry.path, moment, sweep.stale_after)
     files = sweep.files
     remove = files.remove_tree if entry.folder else files.remove
     try:

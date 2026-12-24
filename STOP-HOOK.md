@@ -227,16 +227,21 @@ re-parses it on every stop grows without bound. A byte prefilter is no bound eit
 and `"user"` admit nearly every line.
 
 Every check asks `harness.transcripts.session` a question and gets typed values back ("No stop re-reads the whole
-transcript", below). A question names the store rows it needs by their indexed columns (a tool name, a tool-use id,
-a line type, an origin, a flag the append extracted), never scans, and keeps no state of its own between calls. One
+transcript", below). The store keeps each record once: its own fields as indexed columns and its line as its body.
+No rule's conclusion is stored. Each rule flag names the rows that can hold it, one partial index per branch
+(`store.LINE_FLAG_BRANCHES`, `store.CALL_FLAG_BRANCHES`), and the record's own predicate in `columns` judges each of
+those rows when a question reads it, so a changed rule or a new question reads no transcript byte and rewrites no
+row; the indexes are reconciled with the ones the code names once per process, from the stored rows. A question
+never scans and keeps no state of its own between calls. A seek costs the candidates it passes before its match, a
+question for a set costs the rows of its answer, and a question since a time costs the rows written since then. One
 whose answer only the current turn holds starts at the newest boundary row (`store.Boundary`): `answer_owed` and
 `rejection_hold` at the newest operator record, `deferral_check` at the second-newest record making a tool call. A
 boundary absent from the transcript reads from its first row, so its cost is the turn, never the transcript, in
 every session that has one.
 
 **A question reads every row its query selects, and judges on the whole transcript.** No question stops short at a
-byte budget, and no verdict waits on one. Lines that open with a bookkeeping type
-(`claude_code_protocol.BOOKKEEPING_LINE_STARTS`) are never indexed, so no query can select one.
+byte budget, and no verdict waits on one. Bookkeeping records are stored like any other, and a query naming no line
+type leaves them out (`store.UNTYPED`).
 
 The stores live under the account root (`transcript-store`), on the account's own disk, since each holds only what any
 machine rebuilds from its transcript. A dispatched hook call sweeps that root and the cadence scan cache
@@ -244,7 +249,8 @@ machine rebuilds from its transcript. A dispatched hook call sweeps that root an
 (the time of `cache_sweep.STAMP_FILE` in the account root, one stat a call), removing each cache entry no write has
 touched for `cache_sweep.STALE_AFTER_SECONDS`. A store's files (its database, write-ahead log, shared memory and
 lock) are judged by the newest of them and removed together, only under the store's lock and only while that newest
-file is still that old, so a store a hook writes between the judgment and the lock is kept. An entry is cache by its
+file is still that old, so a store a hook writes between the judgment and the lock is kept; the transcript handler
+answers each of those (`session.store_sweep`), so the sweep never holds a store's lock or files. An entry is cache by its
 name alone (`cache_sweep.cache_entry`), so the scan cache's `work-products` ledger is never touched. A sweep dates at
 most `cache_sweep.EXAMINED_PER_ROOT` entries of a root in directory order, with each one's time from the listing
 itself, and removes at most `cache_sweep.SWEEP_BATCH` of them, so no call stats a whole root. A full batch ends the
@@ -273,12 +279,14 @@ The handler reads the real-time records instead (`session.held_calls`, `session.
 
 - **Held calls.** The tool_use blocks of assistant-role blobs that no assistant record carries yet. A main-thread
   assistant record clears them, and the blobs between an `api-request-shape` record and the next main-thread
-  `api-request` are a re-send of older messages after a compaction, never new calls. The work total
-  (`workable_now.work_count`) counts the working calls of assistant records and of the held ones, so it moves while the
-  transcript is held and keeps its value across the flush. `read_facts` counts and notes each held call as a call of
-  this turn (its edits, commands and messages). The work since the last refusal is the transcript's count, unless that
-  reads none while the work total moved since the total saved with the last refusal (`workTotal` in the stop state),
-  since a refusal still held back leaves the scan reading an older one.
+  `api-request` are a re-send of older messages after a compaction, never new calls. The work mark
+  (`session.WorkMark`, saved as `workMark` in the stop state) is the offset of the newest record making a working call
+  plus the ids of the held working calls, so it moves while the transcript is held. The work since a saved mark
+  (`session.work_since`) reads only the records after its offset and counts the working call ids, stored or held, that
+  the saved mark did not hold, so a held call that flushes into its record counts once. `read_facts` counts and notes
+  each held call as a call of this turn (its edits, commands and messages). The work since the last refusal is the
+  transcript's count, unless that reads none while work was made since the mark saved with the last refusal, since a
+  refusal still held back leaves the scan reading an older one.
 - **Queued operator messages.** A message the operator queues is their newest message from the `remove` or `dequeue`
   that delivers it (`last_operator_marker`, `last_operator_text`), never from its enqueue: a stop made while it still
   waits was made before the session could read it, so the reply to it is never judged a repeat of that stop. The queue
@@ -382,9 +390,11 @@ parked question.
 **Another session's question is never relayed** (`relayed_peer_questions`, `block:peer-question:`). Every check above
 reads only the session's own page, so without this one a session that read another session's page can put that
 session's open question to the operator as its own wait ("once you answer q18 on its page"). That asks the operator
-twice, once from a page whose answers never reach the relaying session's hooks. `peer_page_questions` collects the doc ids
-of every question the session read, without an error, from a `questions` store other than its recorded page: it asks the handler for the page reads and their result
-texts, and takes each question's page from the read that returned it (`read_from_peers`). A
+twice, once from a page whose answers never reach the relaying session's hooks. `peer_page_questions` takes the short
+ids the stop's asking lines name (`asked_shorts`) and asks the handler for the `questions` docs whose ids open with
+one of them, in either case, that the session read without an error (`session.found_docs`); a doc read from a page
+other than its recorded page is a peer's, named by that page's canonical url (`read_from_peers`). Only a doc id
+shaped `qN-...` can be relayed, since the seek is by that prefix. A
 `NEEDED:`, `QUEUED:` or `WAITING:` line or the closing question naming one by its short id or its whole doc id is
 refused, and so is any other line that names one with an asking cue (`RE_PROSE_ASK_CUE`) and reports no answer
 (`RE_PROSE_REPORT`). A short id the session parked on its own page is its own question, so a collision is told apart
@@ -473,7 +483,8 @@ re-examines.
 blockquotes, not only its stop lines, and refuses (`block:operator-claim:`) a line matching `RE_OPERATOR_CLAIM`
 ("you asked", "as you said", "at your request", "your rejection asked") unless it carries a double-quoted span of four
 or more words found verbatim in `operator_corpus`. The corpus holds every typed turn, queued message, tool result's
-rider and the feedback typed with a rejection (`session.operator_messages`). A tool rejection's own sentence and a hook's refusal are written by
+rider and the feedback typed with a rejection that says the quoted words, looked up by those words
+(`session.operator_messages_saying`), so a quote costs a lookup of the records judged since its last ask. A tool rejection's own sentence and a hook's refusal are written by
 Claude Code and the hooks, not the operator, so quoting them as an instruction is refused as a quote in no operator
 message. The check runs on every stop, since a false attribution in a reply's body reaches the operator as surely as
 one in its stop line. Every read goes through a `Checks` of ports (`process_checks()` for the live hooks: the files,
@@ -927,7 +938,7 @@ no error notice. The refusal text is for the session, so it takes the quiet chan
 failure, an eject and a goal-held end keep their visible forms (`envelope()`). The transcript shape differs too: a
 `decision: block` leaves a `Stop hook feedback:` user record, while `additionalContext` leaves only an attachment
 `{"type": "hook_additional_context", "hookEvent": "Stop", "content": [<text>]}`. Claude Code's own `/goal` hook keeps
-the first shape. Every reader that finds refusals goes through `session._feedback_text`, which reads both, so
+the first shape. Every reader that finds refusals goes through `columns.feedback_text`, which reads both, so
 none of them goes blind to either; `tests/transcripts/test_session_records.py` pins each one.
 
 **Every stop tells the operator at a glance whether it was earned.** `envelope()` writes the verdict and the stop the
@@ -973,15 +984,18 @@ transcript, builds a store query or a transcript mark, or reaches the handler pa
 **Every question's growth is held by the store's rows.** `tests/transcripts/test_store.py` holds a call to the bytes
 appended since the cursor, a boundary query to the rows from the newest boundary, a rebuilt store to one read of the
 transcript and later calls to the bytes past it, and a half-written line to never being indexed;
-`tests/transcripts/test_session.py` holds each question to its answer.
+`tests/transcripts/test_store_plans.py` holds every flag, set and name query to a search on its own index and each
+seek to the same SQLite steps over a transcript grown many times over; `tests/transcripts/test_session.py` holds each question
+to its answer.
 
 **A store is keyed by the transcript it indexes, never by the code that reads it.** It holds the transcript's head
-and tail fingerprints, and a transcript that does not match them (a rewind, a replaced file) drops every row; a
-store whose tables differ from the code's layout is rebuilt once. A Harness change that keeps the layout, a landing
-or a switch between checkouts rebuilds nothing. The one judgment it keeps is a classifier's verdict on a call
+and tail fingerprints, and a transcript that does not match them (a rewind, a replaced file) drops every row. It
+stores each record's own fields and line and no rule's conclusion, so a Harness change, a landing or a switch between
+checkouts rebuilds nothing: the first call of a process drops each index the code does not name and builds each one
+it names that the store lacks from the stored rows, reading no transcript byte. The one judgment it keeps is a classifier's verdict on a call
 (`session.judged_calls`, the `verdicts` table): keyed by the classifier's module and name and the call's id, so a
 call keeps the verdict it was first judged with, and a changed setting or skill map judges only the calls made after
-it. `cache_sweep` removes a store whose newest file aged out, its database, write-ahead log, shared memory and lock
+it. `cache_sweep`, through `session.store_sweep`, removes a store whose newest file aged out, its database, write-ahead log, shared memory and lock
 together, and only while it holds the store's lock and the store is still that old.
 
 ### The operator's `/goal clear` sweeps the cleared goal's local state
@@ -1128,11 +1142,11 @@ notice plays the part the peer's reply plays for `QUEUED:`. Logged as `allow:wai
 
 1. **A line beginning `WAITING:`**, fences stripped (`waiting_claims`). The payload names what it waits on.
 2. **Something this session started still running** (`own_work_running`), any one of:
-   - a background shell call, gate or not, judged by the cadence hook's own `collect()` and `is_live()`, so
+   - a background shell call, gate or not, judged by the cadence hook's own `open_gates()` and `is_live()`, so
      the two hooks cannot disagree on when it has finished: launched in the background, with no
      task-notification for its task id, no `TaskStop`, and an output file modified within
-     `BACKGROUND_STALE_SECONDS`. The walk runs over the main transcript and its subagent transcripts and
-     resumes from the cadence hook's scan cache, and only when a `WAITING:` line is present;
+     `BACKGROUND_STALE_SECONDS`. It reads only the launches whose task is still open, over the main transcript
+     and its subagent transcripts, and only when a `WAITING:` line is present;
    - its own gate holding this account's gate slot under this session's id (`own_gate_holds_slot`), which
      covers a gate whose launching tool call came back rejected after the process had started, since the
      slot's file lock is held only while that process lives;
@@ -1367,40 +1381,6 @@ open way, because a `DONE:` rests on the check having passed. The commands run o
 stops pay nothing. A declaration with no `acceptance` key owes none.
 
 Rows: `tests/hooks/test_stop_acceptance.py`.
-
-### An advisor call quotes every open item first
-
-A session that consults the advisor with only part of its work in view gets advice that narrows the work to that
-part, and then drops or rewords the rest on the strength of it. So the newest advisor call (an assistant
-`server_tool_use` block named `advisor`, which no PreToolUse hook sees) must come after text, in the same response,
-quoting every open item of the session's declaration verbatim, standing items included, whitespace aside
-(`advice_scope.unquoted`). It is judged only while no operator message is newer than the call
-(`advice_scope.since_operator`): an operator message after the call outranks the advice.
-A hand-off, a wait, a `DONE:`, an `IDLE:` or a quiet ending on a wake after such a call is refused as
-`block:advice-unquoted:<n>` naming every item left unquoted (`unquoted_advice`, `advice_problem`;
-`REPORTING_SIGNALS` lists the stops judged). The operator's grant, a `REFUSING:`, a `BUGGED:`, an ask for the goal
-and a `NEEDED:` a crashed check ordered are not judged: each is an exit that must stay open when tools are refused
-or the gate itself is wrong. A store
-that cannot be read refuses the stop with its own reason (`ADVICE_UNREAD`), whose remedy is `BUGGED:`. The remedy
-for unquoted items is to quote them and consult again. The declaration CLI holds the other half: a `done`, `drop` or
-`reword` after an advisor call needs an operator message newer than the call (PRETOOLUSE-HOOK.md).
-
-Rows: `tests/hooks/test_stop_advice.py` and the advice rows in `tests/hooks/test_stop_closure_vetoes.py`.
-
-### A reported defect is declared work
-
-A defect or finding the session reports and leaves undeclared is invisible to every check that holds the session to
-its items, so it can be named in a report and then dropped. The same stops are judged (`unnamed_findings`), with
-the pinned goal's words taken out first (`without_goal_text`), since a stop line carries the goal verbatim: each
-line of the reply outside a fence names a declared repo (its name as written in the declaration, case and word edges
-kept) and a defect noun (`FINDING_NOUNS`), both outside a quote, with no negation (`FINDING_NEGATIONS`) within
-`FINDING_NEGATION_REACH` words before the noun. Such a line is held when it names an open item of that repo, an
-open standing item or an open item tied to no repo, by four consecutive words of its text (`names_item`, a quote counting), or an open
-standing item's peer by the first `safe_names.SHORT_ID_LENGTH` characters of its id. Any other is refused as
-`block:finding-unnamed:<n>` listing the lines; the remedy is an item for the defect, fixed in the same turn, or the
-holding item named in the line.
-
-Rows: `tests/hooks/test_stop_findings.py` and the finding rows in `tests/hooks/test_stop_closure_vetoes.py`.
 
 ### A merged branch is cleaned up before the turn ends
 

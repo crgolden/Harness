@@ -22,7 +22,7 @@ class Bench:
         self.session = generated.session_id()
         self.transcript = transcript_fixtures.placed(folder(word()), self.session)
         self.peers = Recorder([])
-        self.sent = Recorder({})
+        self.sent = Recorder([])
         self.held = Recorder(False)
         self.expiry = Recorder(None)
         self.now = seconds()
@@ -101,19 +101,17 @@ def test_control_no_address_names_no_head() -> None:
     assert gate.names_head(None, head(generated.session_id(), word())) is False
 
 
-def test_must_count_a_message_sent_at_the_moment_since() -> None:
-    session, since = generated.session_id(), seconds()
-    assert gate.messaged_since({session: since}, since, head(session, word())) is True
+def test_must_count_a_message_to_the_head() -> None:
+    session = generated.session_id()
+    assert gate.messaged([word(), session], head(session, word())) is True
 
 
-def test_control_a_message_sent_before_since_counts_nothing() -> None:
-    session, since = generated.session_id(), seconds()
-    assert gate.messaged_since({session: since - generated.number()}, since, head(session, word())) is False
+def test_control_no_message_counts_nothing() -> None:
+    assert gate.messaged([], head(generated.session_id(), word())) is False
 
 
 def test_control_a_message_to_another_session_counts_nothing() -> None:
-    since = seconds()
-    assert gate.messaged_since({generated.session_id(): since}, since, head(generated.session_id(), word())) is False
+    assert gate.messaged([generated.session_id()], head(generated.session_id(), word())) is False
 
 
 def test_must_take_the_head_s_socket_from_its_peer_entry() -> None:
@@ -309,15 +307,17 @@ def test_must_owe_a_head_with_no_peer_entry_by_its_session_id_alone() -> None:
     }
 
 
-def test_must_still_owe_a_handover_whose_only_message_came_before_it() -> None:
+def test_must_ask_for_the_messages_sent_since_the_handover() -> None:
     bench, ahead = Bench(), generated.session_id()
-    bench.sent.answer = {ahead: released(bench, ahead) - generated.number()}
-    assert owed(bench) is not None
+    since = released(bench, ahead)
+    owed(bench)
+    assert bench.sent.args == (bench.transcript, since)
 
 
 def test_control_a_message_to_the_head_since_the_handover_settles_it() -> None:
     bench, ahead = Bench(), generated.session_id()
-    bench.sent.answer = {ahead: released(bench, ahead)}
+    released(bench, ahead)
+    bench.sent.answer = [ahead]
     assert owed(bench) is None
 
 
@@ -454,9 +454,17 @@ def test_must_owe_every_running_session_a_message_when_a_killed_gate_left_nobody
 
 def test_control_a_running_session_messaged_since_the_kill_is_owed_nothing_more() -> None:
     bench, first, second = Bench(), generated.session_id(), generated.session_id()
-    bench.sent.answer = {first: killed_unqueued(bench, first, second)}
+    killed_unqueued(bench, first, second)
+    bench.sent.answer = [first]
     _, second_peer = bench.peers.answer
     assert killed_broadcast(bench) == [head(second, second_peer[claude_code_protocol.REGISTRY_SOCKET])]
+
+
+def test_must_ask_for_the_messages_sent_since_the_kill() -> None:
+    bench, first, second = Bench(), generated.session_id(), generated.session_id()
+    moment = killed_unqueued(bench, first, second)
+    killed_broadcast(bench)
+    assert bench.sent.args == (bench.transcript, moment)
 
 
 def test_must_name_a_running_session_the_handover_owes_when_nobody_is_queued() -> None:
@@ -471,14 +479,15 @@ def test_must_name_a_running_session_the_handover_owes_when_nobody_is_queued() -
 
 def test_control_a_killed_gate_whose_head_was_messaged_since_owes_nothing() -> None:
     bench, ahead = Bench(), generated.session_id()
-    bench.sent.answer = {ahead: killed(bench, ahead)}
+    killed(bench, ahead)
+    bench.sent.answer = [ahead]
     assert killed_owed(bench) is None
 
 
 def test_control_a_killed_gate_whose_head_was_messaged_at_its_socket_owes_nothing() -> None:
     bench, ahead = Bench(), generated.session_id()
-    since = killed(bench, ahead)
-    bench.sent.answer = {address(picks.first(bench.peers.answer)[claude_code_protocol.REGISTRY_SOCKET]): since}
+    killed(bench, ahead)
+    bench.sent.answer = [address(picks.first(bench.peers.answer)[claude_code_protocol.REGISTRY_SOCKET])]
     assert killed_owed(bench) is None
 
 
@@ -553,8 +562,16 @@ def test_control_an_expired_session_that_is_not_first_owes_nothing() -> None:
 
 def test_control_an_expired_head_that_messaged_the_next_since_owes_nothing() -> None:
     bench, behind = Bench(), generated.session_id()
-    bench.sent.answer = {behind: expired(bench, behind)}
+    expired(bench, behind)
+    bench.sent.answer = [behind]
     assert expired_owed(bench) is None
+
+
+def test_must_ask_for_the_messages_sent_since_the_head_s_turn_began() -> None:
+    bench, behind = Bench(), generated.session_id()
+    since = expired(bench, behind)
+    expired_owed(bench)
+    assert bench.sent.args == (bench.transcript, since)
 
 
 def test_control_an_expired_head_while_the_slot_is_held_owes_nothing() -> None:

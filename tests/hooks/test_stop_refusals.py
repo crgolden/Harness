@@ -3,9 +3,9 @@ import types
 
 import pytest
 
-from harness.hooks import coordination, parking_lot_fields, stop_tokens, work_product_closure
+from harness.hooks import coordination, parking_lot_fields, work_product_closure
 from harness.hooks import stop_check as gate
-from harness.shared import hook_marks, messages, plain_words, text_lines
+from harness.shared import hook_marks, messages, plain_words, stop_tokens, text_lines
 from harness.shared.adapter_set import Adapters
 from harness.testing import generated
 from harness.transcripts import handle

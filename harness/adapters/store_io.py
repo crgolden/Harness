@@ -1,6 +1,8 @@
 import contextlib
+import dataclasses
 import os
 import sqlite3
+import threading
 from collections.abc import Iterator, Sequence
 from typing import Any, Final
 
@@ -14,6 +16,7 @@ SHARED_MEMORY_SUFFIX: Final = "-shm"
 CORRUPT_PREFIX: Final = "SQLITE_CORRUPT"
 NOT_A_DATABASE: Final = "SQLITE_NOTADB"
 ERROR_NAME: Final = "sqlite_errorname"
+STALE_SNAPSHOT: Final = "the store's read snapshot closed before this read"
 
 
 def is_corrupt(error: sqlite3.Error) -> bool:
@@ -29,35 +32,122 @@ def raised_as_os_error() -> Iterator[None]:
         raise StoreError(str(error), corrupt=is_corrupt(error)) from error
 
 
-def locked(store: str) -> contextlib.AbstractContextManager[None]:
-    return file_io.exclusive(store)
+HELD_CONNECTIONS: dict[tuple[str, int], sqlite3.Connection | None] = {}
+
+
+@dataclasses.dataclass(frozen=True)
+class Shared:
+    connection: sqlite3.Connection
+    turn: threading.Lock
+
+
+SNAPSHOTS: dict[str, Shared] = {}
+
+
+def held_key(store: str) -> tuple[str, int]:
+    return store, threading.get_ident()
+
+
+def connect(store: str) -> sqlite3.Connection:
+    os.makedirs(os.path.dirname(os.path.abspath(store)), exist_ok=True)
+    connection = sqlite3.connect(store, timeout=NO_BUSY_WAIT, isolation_level=None, check_same_thread=False)
+    try:
+        for pragma in sqlite_words.CONNECTION_PRAGMAS:
+            connection.execute(pragma)
+    except sqlite3.Error:
+        connection.close()
+        raise
+    return connection
+
+
+def pinned_connection(store: str) -> sqlite3.Connection:
+    with raised_as_os_error():
+        connection = connect(store)
+        try:
+            connection.execute(sqlite_words.BEGIN_READ)
+            connection.execute(sqlite_words.PIN_READ).fetchall()
+        except sqlite3.Error:
+            connection.close()
+            raise
+    return connection
+
+
+@contextlib.contextmanager
+def snapshot(store: str) -> Iterator[Shared]:
+    shared = SNAPSHOTS[store] = Shared(pinned_connection(store), threading.Lock())
+    try:
+        yield shared
+    finally:
+        with shared.turn:
+            if SNAPSHOTS.get(store) is shared:
+                del SNAPSHOTS[store]
+            with file_io.exclusive(store):
+                shared.connection.close()
+
+
+def closed_held(store: str) -> None:
+    connection = HELD_CONNECTIONS.get(held_key(store))
+    if connection is not None:
+        connection.close()
+        HELD_CONNECTIONS[held_key(store)] = None
+
+
+@contextlib.contextmanager
+def locked(store: str) -> Iterator[None]:
+    with file_io.exclusive(store):
+        HELD_CONNECTIONS[held_key(store)] = None
+        try:
+            yield
+        finally:
+            closed_held(store)
+            del HELD_CONNECTIONS[held_key(store)]
+
+
+@contextlib.contextmanager
+def connected(store: str) -> Iterator[sqlite3.Connection]:
+    key = held_key(store)
+    if key not in HELD_CONNECTIONS:
+        with contextlib.closing(connect(store)) as connection:
+            yield connection
+        return
+    held = HELD_CONNECTIONS[key]
+    if held is None:
+        held = HELD_CONNECTIONS[key] = connect(store)
+    yield held
+
+
+def stale_snapshot() -> StoreError:
+    return StoreError(STALE_SNAPSHOT, corrupt=False, stale=True)
+
+
+def snapshot_read(shared: Shared, store: str, statement: str, values: Sequence[Any]) -> list[tuple[Any, ...]]:
+    with raised_as_os_error(), shared.turn:
+        if SNAPSHOTS.get(store) is not shared:
+            raise stale_snapshot()
+        return shared.connection.execute(statement, values).fetchall()
+
+
+def pinned_read(store: str, snapshot: object, statement: str, values: Sequence[Any]) -> list[tuple[Any, ...]]:
+    if not isinstance(snapshot, Shared):
+        raise stale_snapshot()
+    return snapshot_read(snapshot, store, statement, values)
 
 
 def read(store: str, statement: str, values: Sequence[Any]) -> list[tuple[Any, ...]]:
-    with raised_as_os_error():
-        connection = sqlite3.connect(store, timeout=NO_BUSY_WAIT, isolation_level=None)
-        try:
-            return connection.execute(statement, values).fetchall()
-        finally:
-            connection.close()
+    with raised_as_os_error(), connected(store) as connection:
+        return connection.execute(statement, values).fetchall()
 
 
 def write(store: str, statements: Sequence[tuple[str, Sequence[Any]]]) -> None:
-    os.makedirs(os.path.dirname(os.path.abspath(store)), exist_ok=True)
-    with raised_as_os_error():
-        connection = sqlite3.connect(store, timeout=NO_BUSY_WAIT, isolation_level=None)
+    with raised_as_os_error(), connected(store) as connection:
+        connection.execute(sqlite_words.BEGIN_WRITE)
         try:
-            connection.execute(sqlite_words.WAL_MODE)
-            connection.execute(sqlite_words.BEGIN_WRITE)
-            try:
-                for statement, values in statements:
-                    connection.execute(statement, values)
-            except BaseException:
-                connection.execute(sqlite_words.ROLLBACK_WRITE)
-                raise
-            connection.execute(sqlite_words.COMMIT_WRITE)
-        finally:
-            connection.close()
+            for statement, values in statements:
+                connection.execute(statement, values)
+        except BaseException:
+            connection.execute(sqlite_words.ROLLBACK_WRITE)
+            raise
+        connection.execute(sqlite_words.COMMIT_WRITE)
 
 
 def group_files(store: str) -> tuple[str, ...]:
@@ -65,6 +155,7 @@ def group_files(store: str) -> tuple[str, ...]:
 
 
 def remove(store: str) -> None:
+    closed_held(store)
     for member in group_files(store):
         with contextlib.suppress(FileNotFoundError):
             os.remove(member)

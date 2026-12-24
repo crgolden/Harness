@@ -1,13 +1,12 @@
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import pytest
 
 from harness.hooks import artifact_check as gate
 from harness.hooks import declaration_fields, master_session, parking_lot_fields
-from harness.shared import claude_code_protocol, messages
+from harness.shared import artifact_db_calls, claude_code_protocol, messages
 from harness.testing import generated
-from harness.transcripts import handle
-from tests.fakes import narrowed
+from harness.transcripts import handle, session
 from tests.hooks.artifact_bench import (
     Bench,
     Cadence,
@@ -27,41 +26,53 @@ from tests.hooks.artifact_bench import (
 )
 
 
+def unchanged(tool_input: dict[str, Any]) -> str:
+    return gate.UNCHANGED_WRITE_PROBLEM.format(
+        action=tool_input[claude_code_protocol.ACTION],
+        collection=tool_input[claude_code_protocol.COLLECTION],
+        doc_id=tool_input[claude_code_protocol.DOC_ID],
+    )
+
+
 def test_must_refuse_a_write_the_page_already_holds() -> None:
     bench = Bench()
     tool_input = write(bench.own(), gate.LOG, log_id(), log_data())
     bench.write(data_call(tool_input))
-    expected = gate.UNCHANGED_WRITE_PROBLEM.format(
-        action=claude_code_protocol.ARTIFACT_SET, collection=gate.LOG, doc_id=tool_input[claude_code_protocol.DOC_ID]
-    )
-    assert (
-        gate.unchanged_write_problem(tool_input, gate.landed_write_fingerprints(bench.transcript, bench.page()))
-        == expected
-    )
+    assert gate.unchanged_write_problem(tool_input, bench.transcript, bench.page()) == unchanged(tool_input)
 
 
 def test_control_a_write_whose_result_was_an_error_never_landed() -> None:
     bench = Bench()
     tool_input = write(bench.own(), gate.LOG, log_id(), log_data())
     bench.write(data_call(tool_input, is_error=True))
-    assert gate.landed_write_fingerprints(bench.transcript, bench.page()) == {}
+    assert gate.unchanged_write_problem(tool_input, bench.transcript, bench.page()) is None
 
 
 def test_control_a_changed_write_of_the_same_document_is_accepted() -> None:
     bench = Bench()
     url, doc = bench.own(), log_id()
     bench.write(data_call(write(url, gate.LOG, doc, log_data())))
-    landed = gate.landed_write_fingerprints(bench.transcript, bench.page())
-    assert gate.unchanged_write_problem(write(url, gate.LOG, doc, log_data()), landed) is None
+    assert gate.unchanged_write_problem(write(url, gate.LOG, doc, log_data()), bench.transcript, bench.page()) is None
 
 
-def test_must_keep_the_newest_landed_write_of_a_document() -> None:
+def test_must_judge_a_write_against_the_newest_landed_write_of_its_document() -> None:
     bench = Bench()
     url, doc = bench.own(), log_id()
+    first = write(url, gate.LOG, doc, log_data())
     newest = write(url, gate.LOG, doc, log_data(), claude_code_protocol.ARTIFACT_UPDATE)
-    bench.write(data_call(write(url, gate.LOG, doc, log_data())) + data_call(newest))
-    landed = gate.landed_write_fingerprints(bench.transcript, bench.page())
-    assert landed == {gate.write_key(newest): gate.write_fingerprint(newest)}
+    bench.write(data_call(first) + data_call(newest))
+    assert [gate.unchanged_write_problem(sent, bench.transcript, bench.page()) for sent in (first, newest)] == [
+        None,
+        unchanged(newest),
+    ]
+
+
+def test_control_a_landed_write_on_another_page_holds_nothing_here() -> None:
+    bench = Bench()
+    doc, data = log_id(), log_data()
+    bench.write(data_call(write(page_url(), gate.LOG, doc, data)))
+    resent = write(bench.own(), gate.LOG, doc, data)
+    assert gate.unchanged_write_problem(resent, bench.transcript, bench.page()) is None
 
 
 def test_control_a_write_with_no_doc_id_is_never_keyed() -> None:
@@ -81,15 +92,17 @@ def test_control_a_delete_is_never_keyed() -> None:
     assert gate.write_key(write(page_url(), gate.LOG, log_id(), None, claude_code_protocol.ARTIFACT_DELETE)) is None
 
 
-def test_must_fingerprint_a_write_without_its_version_pin() -> None:
-    tool_input = write(page_url(), gate.LOG, log_id(), log_data())
+def test_must_refuse_a_resent_write_that_only_adds_a_version_pin() -> None:
+    bench = Bench()
+    tool_input = write(bench.own(), gate.LOG, log_id(), log_data())
+    bench.write(data_call(tool_input))
     pinned = {**tool_input, generated.lowercase_token(): generated.number()}
-    assert gate.write_fingerprint(pinned) == gate.write_fingerprint(tool_input)
+    assert gate.unchanged_write_problem(pinned, bench.transcript, bench.page()) == unchanged(tool_input)
 
 
 def test_control_no_transcript_holds_no_landed_writes() -> None:
-    bench = Bench()
-    assert gate.landed_write_fingerprints(bench.transcript, bench.page()) == {}
+    tool_input = write(page_url(), gate.LOG, log_id(), log_data())
+    assert gate.unchanged_write_problem(tool_input, handle.EMPTY, Bench().page()) is None
 
 
 def test_must_refuse_resending_a_write_refused_in_dont_ask_mode() -> None:
@@ -110,6 +123,16 @@ def test_control_a_read_of_the_collection_clears_the_refusal() -> None:
     assert gate.refused_resend_problem(tool_input, bench.transcript, bench.page()) is None
 
 
+def test_must_keep_a_refusal_whose_only_read_of_the_collection_came_before_it() -> None:
+    bench = Bench()
+    url = bench.own()
+    tool_input = write(url, gate.LOG, log_id(), log_data())
+    bench.write(data_call(read(url, gate.LOG)) + data_call(tool_input, gate.DONT_ASK_MARKER, True))
+    document = gate.DOCUMENT_NAME.format(gate.LOG, tool_input[claude_code_protocol.DOC_ID])
+    expected = gate.REFUSED_RESEND_PROBLEM.format(document=document)
+    assert gate.refused_resend_problem(tool_input, bench.transcript, bench.page()) == expected
+
+
 def test_control_a_landed_write_of_the_document_clears_the_refusal() -> None:
     bench = Bench()
     tool_input = write(bench.own(), gate.LOG, log_id(), log_data())
@@ -122,7 +145,20 @@ def test_control_a_read_of_another_collection_keeps_the_refusal() -> None:
     url = bench.own()
     tool_input = write(url, gate.LOG, log_id(), log_data())
     bench.write(data_call(tool_input, gate.DONT_ASK_MARKER, True) + data_call(read(url, gate.ASKS)))
-    assert gate.refused_documents(bench.transcript, bench.page()) == set(gate.document_keys(tool_input))
+    document = gate.DOCUMENT_NAME.format(gate.LOG, tool_input[claude_code_protocol.DOC_ID])
+    expected = gate.REFUSED_RESEND_PROBLEM.format(document=document)
+    assert gate.refused_resend_problem(tool_input, bench.transcript, bench.page()) == expected
+
+
+def test_control_a_read_whose_result_was_an_error_keeps_the_refusal() -> None:
+    bench = Bench()
+    url = bench.own()
+    tool_input = write(url, gate.LOG, log_id(), log_data())
+    failed_read = data_call(read(url, gate.LOG), generated.text(), True)
+    bench.write(data_call(tool_input, gate.DONT_ASK_MARKER, True) + failed_read)
+    document = gate.DOCUMENT_NAME.format(gate.LOG, tool_input[claude_code_protocol.DOC_ID])
+    expected = gate.REFUSED_RESEND_PROBLEM.format(document=document)
+    assert gate.refused_resend_problem(tool_input, bench.transcript, bench.page()) == expected
 
 
 def test_control_another_error_is_no_dont_ask_refusal() -> None:
@@ -145,9 +181,10 @@ def test_must_key_each_document_of_a_batch() -> None:
             claude_code_protocol.WRITES: writes,
         }
     )
+    page = artifact_db_calls.page_key(url)
     assert keys == [
-        gate.KEY_SEPARATOR.join((narrowed(gate.page_key(url), str), gate.LOG, first)),
-        gate.KEY_SEPARATOR.join((narrowed(gate.page_key(url), str), parking_lot_fields.QUESTIONS, second)),
+        session.DocKey(gate.LOG, first, page),
+        session.DocKey(parking_lot_fields.QUESTIONS, second, page),
     ]
 
 
@@ -217,7 +254,7 @@ def test_control_no_recorded_page_and_no_publish_settles_nothing() -> None:
 def test_must_read_the_uuid_spelling_of_the_published_page_as_that_page() -> None:
     bench, doc, identifier = Bench(), question_id(), generated.session_id()
     row = answered()
-    read_url = short_url(gate.page_key(uuid_url(identifier)))
+    read_url = short_url(artifact_db_calls.page_key(uuid_url(identifier)))
     bench.write(bench.published(uuid_url(identifier)) + data_call(read(read_url), store_rows((doc, row))))
     assert gate.answered_rows(bench.transcript, bench.page()) == [(doc, row)]
 
@@ -489,6 +526,13 @@ def test_must_ask_when_each_item_first_appeared() -> None:
     bench, repo, item = made_work_bench()
     gate.made_work_items(bench.transcript, bench.page())
     assert bench.cadence.asked == [(repo, item)]
+
+
+def test_must_read_the_edit_times_of_only_the_files_the_items_name() -> None:
+    found = made_work_bench()
+    bench = found.bench
+    gate.made_work_items(bench.transcript, bench.page())
+    assert bench.cadence.items_asked == [list(bench.made)]
 
 
 def test_control_an_item_the_judge_finds_unmade_is_no_made_work() -> None:

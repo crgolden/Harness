@@ -7,7 +7,9 @@ import pytest
 from harness.hooks import command_history as scan
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import plain_words, utc_marks, workspace_names
+from harness.shared.adapter_set import Adapters
 from harness.testing import generated
+from harness.transcripts import handle, session
 from tests.fakes import FakeFiles, fake_adapters
 from tests.transcript_records import compact_lines
 from tests.transcripts import transcript_fixtures
@@ -86,51 +88,134 @@ def copied_call(block: Record) -> Record:
     }
 
 
-def scanned_by(given: scan.Judges, *records: Record) -> dict[str, Any]:
+def written(*records: Record) -> tuple[list[handle.Session], Adapters]:
     files, path = FakeFiles(), transcript_fixtures.placed(folder(word()), word())
     transcript_fixtures.write_bytes(files, path, compact_lines(*records))
-    found = scan.gate_scan(path, given, transcripts=fake_adapters(files))
+    return [path], fake_adapters(files)
+
+
+def no_checkout(command: str) -> None:
+    return None
+
+
+def keyed_by_command(command: str) -> str:
+    return command
+
+
+ANY_CHECKOUT = scan.HistoryAsk(no_checkout, refused, None, None)
+
+
+def history_by(
+    given: scan.Judges, held: list[handle.Session], adapters: Adapters, ask: scan.HistoryAsk = ANY_CHECKOUT
+) -> dict[str, Any]:
+    found = scan.history_scan(held, given, ask, transcripts=adapters)
     assert isinstance(found, dict)
     return found
+
+
+def history(given: scan.Judges, *records: Record) -> dict[str, Any]:
+    return history_by(given, *written(*records))
+
+
+def scanned_by(given: scan.Judges, *records: Record) -> dict[str, Any]:
+    held, adapters = written(*records)
+    settled = history_by(given, held, adapters)
+    running = scan.open_gate_scan(held, given, transcripts=adapters)
+    assert isinstance(running, dict)
+    return {
+        scan.GATES: {**settled[scan.GATES], **running[scan.GATES]},
+        scan.RESULTS: {**settled[scan.RESULTS], **running[scan.RESULTS]},
+    }
 
 
 def scanned(*records: Record) -> dict[str, Any]:
     return scanned_by(judges(), *records)
 
 
+def edits_of(target: str, *records: Record) -> list[scan.Edit] | session.Unavailable:
+    held, adapters = written(*records)
+    return scan.edits_named(held, target, transcripts=adapters)
+
+
+def instant() -> datetime:
+    return datetime.fromtimestamp(generated.number(), UTC)
+
+
+def stamped(at: datetime) -> str:
+    return utc_marks.record_stamp(at)
+
+
 def test_must_record_an_edit_held_only_in_a_request_copy_at_the_main_request_before_it() -> None:
-    at, target = moment(), folder(word(), word())
+    at, target = instant(), folder(word(), word())
     edit = call_block(protocol.EDIT, word(), {protocol.FILE_PATH: target})
-    found = scanned(request_line(at, protocol.MAIN_THREAD_QUERY), copied_call(edit))
-    assert found[scan.EDITS] == [[at, target]]
+    found = edits_of(target, request_line(stamped(at), protocol.MAIN_THREAD_QUERY), copied_call(edit))
+    assert found == [(at.timestamp(), target)]
 
 
 def test_control_a_request_copy_of_an_edit_already_recorded_keeps_its_recorded_time() -> None:
-    first, target = moment(), folder(word(), word())
+    first, target = instant(), folder(word(), word())
     edit = call_block(protocol.EDIT, word(), {protocol.FILE_PATH: target})
-    found = scanned(call_line(first, edit), request_line(moment(), protocol.MAIN_THREAD_QUERY), copied_call(edit))
-    assert found[scan.EDITS] == [[first, target]]
+    records = call_line(stamped(first), edit), request_line(moment(), protocol.MAIN_THREAD_QUERY), copied_call(edit)
+    assert edits_of(target, *records) == [(first.timestamp(), target)]
 
 
-def test_must_retime_a_file_whose_second_edit_is_held_only_in_a_request_copy() -> None:
-    first, second, target = moment(), moment(), folder(word(), word())
+def test_must_time_a_second_edit_held_only_in_a_request_copy_at_its_main_request() -> None:
+    first, second, target = instant(), instant(), folder(word(), word())
     edit = call_block(protocol.EDIT, word(), {protocol.FILE_PATH: target})
     again = call_block(protocol.EDIT, word(), {protocol.FILE_PATH: target})
-    found = scanned(call_line(first, edit), request_line(second, protocol.MAIN_THREAD_QUERY), copied_call(again))
-    assert found[scan.EDITS] == [[second, target]]
+    records = call_line(stamped(first), edit), request_line(stamped(second), protocol.MAIN_THREAD_QUERY)
+    found = edits_of(target, *records, copied_call(again))
+    assert found == [(first.timestamp(), target), (second.timestamp(), target)]
 
 
 def test_control_a_request_from_another_thread_times_no_copied_edit() -> None:
     target = folder(word(), word())
     edit = call_block(protocol.EDIT, word(), {protocol.FILE_PATH: target})
-    found = scanned(request_line(moment(), word()), copied_call(edit))
-    assert found[scan.EDITS] == [[None, target]]
+    assert edits_of(target, request_line(moment(), word()), copied_call(edit)) == []
 
 
 def test_control_a_request_copy_of_a_read_records_no_edit() -> None:
-    read = call_block(protocol.READ, word(), {protocol.FILE_PATH: folder(word(), word())})
-    found = scanned(request_line(moment(), protocol.MAIN_THREAD_QUERY), copied_call(read))
-    assert found[scan.EDITS] == []
+    target = folder(word(), word())
+    read = call_block(protocol.READ, word(), {protocol.FILE_PATH: target})
+    assert edits_of(target, request_line(moment(), protocol.MAIN_THREAD_QUERY), copied_call(read)) == []
+
+
+def test_must_answer_only_the_edits_after_the_moment_asked() -> None:
+    earlier = generated.number()
+    later, target = earlier + generated.number(), folder(word(), word())
+    first = call_line(stamped(datetime.fromtimestamp(earlier, UTC)), edit_block(target))
+    second = call_line(stamped(datetime.fromtimestamp(later, UTC)), edit_block(target))
+    held, adapters = written(first, second)
+    assert scan.edits_since(held, earlier, transcripts=adapters) == [(later, target)]
+
+
+def edit_block(target: str) -> Record:
+    return call_block(protocol.EDIT, word(), {protocol.FILE_PATH: target})
+
+
+def format_call(target: str, at: datetime) -> Record:
+    command = plain_words.SPACE.join((scan.RUFF, scan.FORMAT_WORD, target))
+    return call_line(stamped(at), call_block(protocol.POWERSHELL, word(), {protocol.COMMAND: command}))
+
+
+def test_must_count_a_format_run_as_an_edit_of_the_path_it_names() -> None:
+    at, target = instant(), folder(word(), word())
+    assert edits_of(target, format_call(target, at)) == [(at.timestamp(), target)]
+
+
+def test_must_answer_a_shell_edit_again_from_its_stored_verdict() -> None:
+    at, target = instant(), folder(word(), word())
+    held, adapters = written(format_call(target, at))
+    scan.edits_named(held, target, transcripts=adapters)
+    assert scan.edits_named(held, target, transcripts=adapters) == [(at.timestamp(), target)]
+
+
+def test_must_answer_a_shell_edit_once_when_asked_twice_inside_one_read() -> None:
+    at, target = instant(), folder(word(), word())
+    held, adapters = written(format_call(target, at))
+    with session.one_read():
+        scan.edits_named(held, target, transcripts=adapters)
+        assert scan.edits_named(held, target, transcripts=adapters) == [(at.timestamp(), target)]
 
 
 def shell_launch(call: str) -> Record:
@@ -193,7 +278,7 @@ def test_must_record_a_background_agent_as_running_work() -> None:
         scan.GATE_ID: call,
         scan.LAUNCHED_AT: at,
         scan.GATE_COMMAND: scan.AGENT_COMMAND.format(tool=protocol.AGENT, description=description),
-        scan.HISTORY: True,
+        scan.HISTORY: False,
     }
 
 
@@ -260,14 +345,27 @@ def notice_of(task: str) -> str:
     return protocol.NOTIFICATION_OPEN + protocol.NOTIFICATION_TASK_ID.format(task) + protocol.NOTIFICATION_CLOSE
 
 
+def launched_task(task: str) -> tuple[Record, Record]:
+    call = word()
+    return shell_call(call), own_result(call, task)
+
+
+def task_scanned(task: str, *records: Record) -> dict[str, Any]:
+    held, adapters = written(*launched_task(task), *records)
+    found = scan.task_gate_scan(held, task, judges(), transcripts=adapters)
+    assert isinstance(found, dict)
+    return found
+
+
 def test_must_name_the_task_a_notification_finishes() -> None:
     task = word()
     record = {protocol.TYPE: protocol.USER, protocol.MESSAGE: {protocol.CONTENT: notice_of(task)}}
-    assert scanned(record)[scan.FINISHED] == [task]
+    assert task_scanned(task, record)[scan.FINISHED] == [task]
 
 
 def test_must_finish_no_task_for_a_tool_result_quoting_its_notification() -> None:
-    assert scanned(result_line(result_block(word(), notice_of(word()), False), word()))[scan.FINISHED] == []
+    task = word()
+    assert task_scanned(task, result_line(result_block(word(), notice_of(task), False), word()))[scan.FINISHED] == []
 
 
 def task_stop(call: str, tool_input: Record) -> Record:
@@ -277,23 +375,24 @@ def task_stop(call: str, tool_input: Record) -> Record:
 def test_must_name_the_task_a_task_stop_stops_once_its_result_succeeded() -> None:
     task, call = word(), word()
     stopped = result_line(result_block(call, word(), False), word())
-    assert scanned(task_stop(call, {protocol.TASK_ID: task}), stopped)[scan.STOPPED] == [task]
+    assert task_scanned(task, task_stop(call, {protocol.TASK_ID: task}), stopped)[scan.STOPPED] == [task]
 
 
 def test_must_leave_running_a_task_whose_stop_is_still_being_judged() -> None:
-    assert scanned(task_stop(word(), {protocol.TASK_ID: word()}))[scan.STOPPED] == []
+    task = word()
+    assert task_scanned(task, task_stop(word(), {protocol.TASK_ID: task}))[scan.STOPPED] == []
 
 
 def test_must_leave_running_a_task_whose_stop_a_hook_refused() -> None:
-    call = word()
+    task, call = word(), word()
     refused_stop = result_line(result_block(call, refusal(protocol.TASK_STOP), True), word())
-    assert scanned(task_stop(call, {protocol.TASK_ID: word()}), refused_stop)[scan.STOPPED] == []
+    assert task_scanned(task, task_stop(call, {protocol.TASK_ID: task}), refused_stop)[scan.STOPPED] == []
 
 
 def test_control_a_task_stop_naming_no_task_stops_nothing() -> None:
-    call = word()
+    task, call = word(), word()
     stopped = result_line(result_block(call, word(), False), word())
-    assert scanned(task_stop(call, {}), stopped)[scan.STOPPED] == []
+    assert task_scanned(task, task_stop(call, {}), stopped)[scan.STOPPED] == []
 
 
 def test_must_finish_a_call_whose_result_only_a_request_copy_holds() -> None:
@@ -361,33 +460,29 @@ def test_control_a_request_copy_keeps_the_result_its_own_record_gave() -> None:
 
 
 def test_must_count_an_edit_of_a_file_that_is_not_markdown() -> None:
-    at, path = moment(), folder(word(), word())
-    edit = call_line(at, call_block(protocol.EDIT, word(), {protocol.FILE_PATH: path}))
-    assert scanned(edit)[scan.EDITS] == [[at, path]]
+    at, path = instant(), folder(word(), word())
+    assert edits_of(path, call_line(stamped(at), edit_block(path))) == [(at.timestamp(), path)]
 
 
-def test_must_keep_only_the_newest_edit_of_a_file() -> None:
-    earlier, later, path = moment(), moment(), folder(word(), word())
-    first = call_line(earlier, call_block(protocol.EDIT, word(), {protocol.FILE_PATH: path}))
-    second = call_line(later, call_block(protocol.EDIT, word(), {protocol.FILE_PATH: path}))
-    assert scanned(first, second)[scan.EDITS] == [[later, path]]
+def test_must_keep_every_edit_of_a_file() -> None:
+    earlier, later, path = instant(), instant(), folder(word(), word())
+    first, second = call_line(stamped(earlier), edit_block(path)), call_line(stamped(later), edit_block(path))
+    assert edits_of(path, first, second) == [(earlier.timestamp(), path), (later.timestamp(), path)]
 
 
-def test_control_edits_of_two_files_are_both_kept() -> None:
-    at, path, other = moment(), folder(word(), word()), folder(word(), word())
-    first = call_line(at, call_block(protocol.EDIT, word(), {protocol.FILE_PATH: path}))
-    second = call_line(at, call_block(protocol.EDIT, word(), {protocol.FILE_PATH: other}))
-    assert scanned(first, second)[scan.EDITS] == [[at, path], [at, other]]
+def test_control_an_edit_of_another_file_is_no_edit_of_the_file_asked() -> None:
+    path, other = folder(word(), word()), folder(word(), word())
+    assert edits_of(path, call_line(moment(), edit_block(other))) == []
 
 
 def shell_call(call: str) -> Record:
     return call_line(moment(), call_block(protocol.POWERSHELL, call, {protocol.COMMAND: word()}))
 
 
-def own_result(call: str) -> Record:
-    task = word()
-    block = result_block(call, background_text(task, output_path()), False)
-    return result_line(block, {protocol.BACKGROUND_TASK_ID: task})
+def own_result(call: str, task: str | None = None) -> Record:
+    named = task or word()
+    block = result_block(call, background_text(named, output_path()), False)
+    return result_line(block, {protocol.BACKGROUND_TASK_ID: named})
 
 
 def test_must_keep_no_call_its_gate_judge_refuses() -> None:
@@ -402,45 +497,85 @@ def test_control_a_call_its_gate_judge_accepts_is_kept_with_its_result() -> None
     assert (call in found[scan.GATES], call in found[scan.RESULTS]) == (True, True)
 
 
-def test_must_mark_a_kept_call_the_history_judge_refuses_as_no_history() -> None:
+def test_must_leave_out_of_history_a_call_the_history_judge_refuses() -> None:
     call = word()
-    found = scanned_by(judges(history=refused), shell_call(call))
-    assert found[scan.GATES][call][scan.HISTORY] is False
+    assert history(judges(history=refused), shell_call(call), own_result(call))[scan.GATES] == {}
 
 
-def test_control_a_kept_call_the_history_judge_accepts_is_history() -> None:
+def test_control_a_call_the_history_judge_accepts_is_history() -> None:
     call = word()
-    found = scanned_by(judges(), shell_call(call))
+    found = history(judges(), shell_call(call), own_result(call))
     assert found[scan.GATES][call][scan.HISTORY] is True
 
 
 def judged_twice(first: scan.Judges, second: scan.Judges, *records: Record) -> dict[str, Any]:
-    files, path = FakeFiles(), transcript_fixtures.placed(folder(word()), word())
-    transcript_fixtures.write_bytes(files, path, compact_lines(*records))
-    adapters = fake_adapters(files)
-    scan.gate_scan(path, first, transcripts=adapters)
-    found = scan.gate_scan(path, second, transcripts=adapters)
-    assert isinstance(found, dict)
-    return found
+    held, adapters = written(*records)
+    history_by(first, held, adapters)
+    return history_by(second, held, adapters)
 
 
 def test_must_keep_the_verdicts_each_judge_gave_a_launch_when_its_code_changes_under_its_name() -> None:
     call, first = word(), judges()
     second = dataclasses.replace(first, gate=refused, history=refused)
-    found = judged_twice(first, second, shell_call(call))
-    assert found[scan.GATES][call][scan.HISTORY] is True
+    assert call in judged_twice(first, second, shell_call(call), own_result(call))[scan.GATES]
 
 
 def test_control_a_gate_judge_of_another_name_judges_a_launch_again() -> None:
     call, first = word(), judges()
-    found = judged_twice(first, dataclasses.replace(first, gate=refused, gate_name=word()), shell_call(call))
-    assert found[scan.GATES] == {}
+    second = dataclasses.replace(first, gate=refused, gate_name=word())
+    assert judged_twice(first, second, shell_call(call), own_result(call))[scan.GATES] == {}
 
 
 def test_control_a_history_judge_of_another_name_judges_a_kept_launch_again() -> None:
     call, first = word(), judges()
-    found = judged_twice(first, dataclasses.replace(first, history=refused, history_name=word()), shell_call(call))
-    assert found[scan.GATES][call][scan.HISTORY] is False
+    second = dataclasses.replace(first, history=refused, history_name=word())
+    assert judged_twice(first, second, shell_call(call), own_result(call))[scan.GATES] == {}
+
+
+def test_must_answer_only_the_newest_settled_gate_when_no_checkout_is_asked() -> None:
+    newer, older = word(), word()
+    held, adapters = written(shell_call(older), own_result(older), shell_call(newer), own_result(newer))
+    assert list(history_by(judges(), held, adapters)[scan.GATES]) == [newer]
+
+
+def test_must_settle_no_history_with_a_probe() -> None:
+    call = word()
+    held, adapters = written(shell_call(call), own_result(call))
+    probes = scan.HistoryAsk(no_checkout, accepted, None, None)
+    assert history_by(judges(), held, adapters, probes)[scan.GATES] == {}
+
+
+def command_call(call: str, command: str) -> Record:
+    return call_line(moment(), call_block(protocol.POWERSHELL, call, {protocol.COMMAND: command}))
+
+
+def test_must_answer_the_newest_gate_of_the_asked_checkout_beside_the_newest_of_any() -> None:
+    asked, other, command = word(), word(), word()
+    records = command_call(asked, command), own_result(asked), command_call(other, word()), own_result(other)
+    held, adapters = written(*records)
+    ask = scan.HistoryAsk(keyed_by_command, refused, command, None)
+    assert set(history_by(judges(), held, adapters, ask)[scan.GATES]) == {asked, other}
+
+
+def test_control_a_checkout_no_gate_ran_adds_only_the_newest_of_any() -> None:
+    call = word()
+    held, adapters = written(command_call(call, word()), own_result(call))
+    ask = scan.HistoryAsk(keyed_by_command, refused, word(), None)
+    assert list(history_by(judges(), held, adapters, ask)[scan.GATES]) == [call]
+
+
+def timed_call(call: str, command: str, at: datetime) -> Record:
+    return call_line(stamped(at), call_block(protocol.POWERSHELL, call, {protocol.COMMAND: command}))
+
+
+def test_must_answer_the_newest_gate_of_the_checkout_launched_by_the_moment_asked() -> None:
+    earlier, launched, command = word(), word(), word()
+    started = generated.number()
+    first = timed_call(earlier, command, datetime.fromtimestamp(started, UTC))
+    second = timed_call(launched, command, datetime.fromtimestamp(started + generated.number(), UTC))
+    held, adapters = written(first, own_result(earlier), second, own_result(launched))
+    ask = scan.HistoryAsk(keyed_by_command, refused, command, float(started))
+    assert set(history_by(judges(), held, adapters, ask)[scan.GATES]) == {earlier, launched}
 
 
 def test_must_not_keep_the_result_of_a_call_the_scan_does_not_track() -> None:
@@ -450,18 +585,18 @@ def test_must_not_keep_the_result_of_a_call_the_scan_does_not_track() -> None:
 
 
 def test_must_count_a_notebook_edit_by_its_notebook_path() -> None:
-    at, path = moment(), folder(word(), word())
-    edit = call_line(at, call_block(protocol.NOTEBOOK_EDIT, word(), {protocol.NOTEBOOK_PATH: path}))
-    assert scanned(edit)[scan.EDITS] == [[at, path]]
+    at, path = instant(), folder(word(), word())
+    edit = call_line(stamped(at), call_block(protocol.NOTEBOOK_EDIT, word(), {protocol.NOTEBOOK_PATH: path}))
+    assert edits_of(path, edit) == [(at.timestamp(), path)]
 
 
 @pytest.mark.parametrize("member", [workspace_names.MARKDOWN_SUFFIX, MARKDOWN_UPPER])
 def test_control_an_edit_of_a_markdown_file_in_any_case_is_no_edit(member: str) -> None:
     path = folder(word(), word() + member)
     edit = call_line(moment(), call_block(protocol.WRITE, word(), {protocol.FILE_PATH: path}))
-    assert scanned(edit)[scan.EDITS] == []
+    assert edits_of(path, edit) == []
 
 
 def test_control_a_record_making_no_call_scans_nothing() -> None:
     record = {protocol.TYPE: protocol.ASSISTANT, protocol.MESSAGE: {protocol.CONTENT: [{protocol.TYPE: protocol.TEXT}]}}
-    assert scanned(record) == scan.empty_scan()
+    assert scanned(record) == {scan.GATES: {}, scan.RESULTS: {}}

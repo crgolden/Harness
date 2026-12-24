@@ -4,12 +4,31 @@ from collections.abc import Iterator
 
 from harness.testing import generated
 from tests.contracts import file_reads
-from tests.fakes import FakeFiles
+from tests.fakes import FakeFiles, FakeStores
+from tests.transcripts import store_contract
 
 
 def tree() -> tuple[FakeFiles, str, file_reads.Layout]:
     root, layout = os.path.join(generated.lowercase_token(), generated.lowercase_token()), file_reads.generated_layout()
     return file_reads.fake_tree(root, layout), root, layout
+
+
+def test_fake_stores_reads_back_a_written_row() -> None:
+    store_contract.a_written_row_reads_back(FakeStores(), generated.lowercase_token())
+
+
+def test_fake_stores_keeps_a_snapshot_on_its_pinned_state_while_the_lock_holder_reads_a_later_write() -> None:
+    store_contract.a_snapshot_keeps_its_pinned_state_while_the_lock_holder_reads_a_later_write(
+        FakeStores(), generated.lowercase_token()
+    )
+
+
+def test_fake_stores_raises_a_stale_store_error_from_a_snapshot_read_after_it_closed() -> None:
+    store_contract.a_snapshot_read_after_it_closed_raises_a_stale_store_error(FakeStores(), generated.lowercase_token())
+
+
+def test_fake_stores_raises_a_stale_store_error_from_a_snapshot_another_one_replaced() -> None:
+    store_contract.a_snapshot_another_one_replaced_raises_a_stale_store_error(FakeStores(), generated.lowercase_token())
 
 
 def test_fake_files_raises_file_not_found_replacing_a_missing_target_and_keeps_the_source() -> None:

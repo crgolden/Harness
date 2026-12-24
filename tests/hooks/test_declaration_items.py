@@ -16,7 +16,6 @@ from tests.hooks.declaration_bench import (
     question_id,
     repo_file,
     span,
-    withdrawal,
     words,
 )
 
@@ -516,41 +515,42 @@ def logged_event(item_id: str, command: str, at: datetime) -> dict[str, Any]:
 def test_must_refuse_a_drop_replaying_the_dropped_pester_unit_item_s_own_message() -> None:
     message_id, at = generated.lowercase_token(), datetime.now(UTC)
     found = directed_by(message_id, at)
-    said = generated.text()
-    problem = declaration.withdrawal_problem(found, quoted_at(said, message_id, at), at, said)
+    problem = declaration.withdrawal_problem(found, quoted_at(generated.text(), message_id, at), at)
     assert problem == declaration.DROP_SAME_MESSAGE.format(message_id)
 
 
-def test_must_refuse_a_drop_quoting_the_directing_message_even_where_it_withdraws() -> None:
-    message_id, at = generated.lowercase_token(), datetime.now(UTC)
-    said = withdrawal()
-    problem = declaration.withdrawal_problem(directed_by(message_id, at), quoted_at(said, message_id, at), at, said)
+def test_must_refuse_a_drop_quoting_the_directing_message_under_a_later_moment() -> None:
+    message_id, at, later = generated.lowercase_token(), datetime.now(UTC), datetime.now(UTC) + span()
+    problem = declaration.withdrawal_problem(
+        directed_by(message_id, at), quoted_at(generated.text(), message_id, later), at
+    )
     assert problem == declaration.DROP_SAME_MESSAGE.format(message_id)
+
+
+def test_control_a_newer_pinned_goal_drops_an_item_an_earlier_goal_approved() -> None:
+    at, newer = datetime.now(UTC), datetime.now(UTC) + span()
+    found = directed_by(declaration.GOAL_MESSAGE_ID, at)
+    approval = quoted_at(generated.text(), declaration.GOAL_MESSAGE_ID, newer)
+    assert declaration.withdrawal_problem(found, approval, at) is None
 
 
 def test_must_refuse_a_drop_quoting_a_message_older_than_the_direction() -> None:
     at, older = datetime.now(UTC), datetime.now(UTC) - span()
-    said = withdrawal()
-    approval = quoted_at(said, generated.lowercase_token(), older)
-    problem = declaration.withdrawal_problem(directed_by(generated.lowercase_token(), at), approval, at, said)
+    approval = quoted_at(generated.text(), generated.lowercase_token(), older)
+    problem = declaration.withdrawal_problem(directed_by(generated.lowercase_token(), at), approval, at)
     assert problem == declaration.DROP_NOT_NEWER.format(at.isoformat(), older.isoformat())
 
 
-def test_must_refuse_a_newer_drop_whose_words_withdraw_nothing() -> None:
+def test_control_a_newer_message_drops_the_item_whatever_its_words() -> None:
     at, newer = datetime.now(UTC), datetime.now(UTC) + span()
-    said = generated.text()
-    approval = quoted_at(said, generated.lowercase_token(), newer)
-    problem = declaration.withdrawal_problem(directed_by(generated.lowercase_token(), at), approval, at, said)
-    assert problem == declaration.DROP_NOT_WITHDRAWN.format(
-        declaration.LIST_JOIN.join(sorted(declaration.REMOVAL_WORDS)), said
-    )
+    approval = quoted_at(generated.text(), generated.lowercase_token(), newer)
+    assert declaration.withdrawal_problem(directed_by(generated.lowercase_token(), at), approval, at) is None
 
 
 def test_control_a_newer_answer_withdrawing_the_item_drops_it() -> None:
     at, newer = datetime.now(UTC), datetime.now(UTC) + span()
     approval = {parking_lot_fields.QUESTION: parked_id(), parking_lot_fields.ANSWERED_AT: newer.isoformat()}
-    problem = declaration.withdrawal_problem(directed_by(generated.lowercase_token(), at), approval, at, withdrawal())
-    assert problem is None
+    assert declaration.withdrawal_problem(directed_by(generated.lowercase_token(), at), approval, at) is None
 
 
 def test_must_take_a_baseline_item_s_direction_from_its_newest_add_or_reword() -> None:
@@ -563,15 +563,6 @@ def test_must_take_a_baseline_item_s_direction_from_its_newest_add_or_reword() -
     ]
     found = {declaration_fields.TEXT: generated.text(), declaration_fields.APPROVAL: None}
     assert declaration.directed_at(found, item_id, logged) == reworded
-
-
-def test_must_read_a_drop_answer_s_words_from_the_answer_it_names() -> None:
-    asked, said = parked_id(), withdrawal()
-    answers = [
-        {declaration_fields.ID: parked_id(), parking_lot_fields.ANSWER: generated.text()},
-        {declaration_fields.ID: asked, parking_lot_fields.ANSWER: said},
-    ]
-    assert declaration.withdrawn_words({parking_lot_fields.QUESTION: asked}, answers) == said
 
 
 def test_must_move_a_dropped_item_with_its_approval() -> None:

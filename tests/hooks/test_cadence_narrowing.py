@@ -1,9 +1,12 @@
+from datetime import UTC, datetime
+
 import pytest
 
 from harness.hooks import command_history
 from harness.hooks import gate_cadence_check as gate
 from harness.shared import messages, plain_words, python_args, text_lines, workspace_names
 from harness.testing import generated
+from harness.transcripts import handle
 from tests import picks, words
 from tests.fakes import narrowed
 from tests.hooks.cadence_bench import (
@@ -34,6 +37,13 @@ ARRAY_CLOSE = ")"
 
 def path_of(*parts: str) -> str:
     return SLASH.join(parts)
+
+
+def named(*edits: gate.Edit) -> gate.NamedEdits:
+    def found(path: str) -> list[gate.Edit]:
+        return list(edits)
+
+    return found
 
 
 def spec(
@@ -232,13 +242,13 @@ def test_must_read_an_unbalanced_selection_as_selecting_nothing(harness_selector
 
 
 def test_must_refuse_a_selection_that_runs_no_harness() -> None:
-    refused = gate.unverified_harness_selection(word(), [word()], [], cadence=Bench().cadence)
+    refused = gate.unverified_harness_selection(word(), [word()], named(), cadence=Bench().cadence)
     assert messages.holds(narrowed(refused, messages.Text), gate.RUNS_NO_HARNESS)
 
 
 def test_must_refuse_a_selection_of_no_terms() -> None:
     command = python_command(folder(word(), python_harness()))
-    assert gate.unverified_harness_selection(command, [], [], cadence=Bench().cadence) == messages.text(
+    assert gate.unverified_harness_selection(command, [], named(), cadence=Bench().cadence) == messages.text(
         gate.SELECTS_NOTHING
     )
 
@@ -247,7 +257,7 @@ def test_must_refuse_a_selection_of_a_harness_the_session_never_edited() -> None
     bench = Bench()
     term = word()
     path = bench.script(python_harness(), term)
-    reason = gate.unverified_harness_selection(python_command(path), [term], [], cadence=bench.cadence)
+    reason = gate.unverified_harness_selection(python_command(path), [term], named(), cadence=bench.cadence)
     assert reason == messages.text(gate.HARNESS_NOT_EDITED)
 
 
@@ -255,7 +265,7 @@ def test_control_an_edit_naming_no_path_is_no_edit_to_the_harness() -> None:
     bench = Bench()
     term = word()
     path = bench.script(python_harness(), term)
-    edits: list[gate.Edit] = [(generated.number(), None)]
+    edits = named((generated.number(), None))
     reason = gate.unverified_harness_selection(python_command(path), [term], edits, cadence=bench.cadence)
     assert reason == messages.text(gate.HARNESS_NOT_EDITED)
 
@@ -264,7 +274,7 @@ def test_must_refuse_a_term_the_harness_names_no_case_for() -> None:
     bench = Bench()
     term = word()
     path = bench.script(python_harness(), word())
-    edits: list[gate.Edit] = [(generated.number(), path)]
+    edits = named((generated.number(), path))
     reason = gate.unverified_harness_selection(python_command(path), [term], edits, cadence=bench.cadence)
     assert reason == messages.text(gate.NO_CASE_NAMED, term=term)
 
@@ -273,7 +283,7 @@ def test_control_a_selection_of_an_edited_harness_naming_each_term_passes() -> N
     bench = Bench()
     term = word()
     path = bench.script(python_harness(), line(word(), term.upper()))
-    edits: list[gate.Edit] = [(generated.number(), path)]
+    edits = named((generated.number(), path))
     assert gate.unverified_harness_selection(python_command(path), [term], edits, cadence=bench.cadence) is None
 
 
@@ -397,7 +407,7 @@ def test_control_a_script_writing_another_file_plants_nothing() -> None:
 
 
 def test_must_refuse_an_empty_delta() -> None:
-    refused = gate.unverified_delta(word(), [], [], None, cadence=Bench().cadence)
+    refused = gate.unverified_delta(word(), [], named(), None, cadence=Bench().cadence)
     assert messages.holds(narrowed(refused, messages.Text), gate.EMPTY_DELTA)
 
 
@@ -405,7 +415,9 @@ def test_must_refuse_a_plant_the_script_never_writes() -> None:
     bench = Bench()
     planted = path_of(word(), word())
     path = bench.script(python_script(), full_run())
-    reason = gate.unverified_delta(python_command(path), [gate.PLANT_PREFIX + planted], [], None, cadence=bench.cadence)
+    reason = gate.unverified_delta(
+        python_command(path), [gate.PLANT_PREFIX + planted], named(), None, cadence=bench.cadence
+    )
     assert reason == messages.text(gate.PLANT_NOT_WRITTEN, planted=planted)
 
 
@@ -414,7 +426,7 @@ def test_control_a_plant_the_script_writes_and_restores_is_verified() -> None:
     planted = path_of(word(), word() + DOT + word())
     path = bench.script(python_script(), line(picks.first(gate.PATH_WRITES), quoted(planted)))
     assert (
-        gate.unverified_delta(python_command(path), [gate.PLANT_PREFIX + planted], [], None, cadence=bench.cadence)
+        gate.unverified_delta(python_command(path), [gate.PLANT_PREFIX + planted], named(), None, cadence=bench.cadence)
         is None
     )
 
@@ -422,14 +434,14 @@ def test_control_a_plant_the_script_writes_and_restores_is_verified() -> None:
 def test_control_an_entry_edited_after_the_previous_gate_is_verified() -> None:
     entry = path_of(word(), word())
     since = generated.number()
-    edits: list[gate.Edit] = [(since + generated.number(), folder(word(), entry))]
+    edits = named((since + generated.number(), folder(word(), entry)))
     assert gate.unverified_delta(word(), [entry], edits, since, cadence=Bench().cadence) is None
 
 
 def test_must_refuse_an_entry_edited_only_before_the_previous_gate() -> None:
     entry = path_of(word(), word())
     since = generated.number()
-    edits: list[gate.Edit] = [(generated.natural_below(since), folder(word(), entry))]
+    edits = named((generated.natural_below(since), folder(word(), entry)))
     reason = gate.unverified_delta(word(), [entry], edits, since, cadence=Bench().cadence)
     assert reason == gate.DELTA_NOT_EDITED.format(entry=entry)
 
@@ -437,19 +449,21 @@ def test_must_refuse_an_entry_edited_only_before_the_previous_gate() -> None:
 def test_must_refuse_an_entry_edited_at_the_previous_gate_s_own_moment() -> None:
     entry = path_of(word(), word())
     since = generated.number()
-    reason = gate.unverified_delta(word(), [entry], [(since, folder(word(), entry))], since, cadence=Bench().cadence)
+    reason = gate.unverified_delta(
+        word(), [entry], named((since, folder(word(), entry))), since, cadence=Bench().cadence
+    )
     assert reason == gate.DELTA_NOT_EDITED.format(entry=entry)
 
 
 def test_control_with_no_previous_gate_any_edit_verifies_an_entry() -> None:
     entry = path_of(word(), word())
-    edits: list[gate.Edit] = [(generated.number(), folder(word(), entry))]
+    edits = named((generated.number(), folder(word(), entry)))
     assert gate.unverified_delta(word(), [entry], edits, None, cadence=Bench().cadence) is None
 
 
 def test_must_refuse_an_entry_the_session_never_edited() -> None:
     entry = path_of(word(), word())
-    edits: list[gate.Edit] = [(generated.number(), folder(word(), word()))]
+    edits = named((generated.number(), folder(word(), word())))
     assert gate.unverified_delta(word(), [entry], edits, None, cadence=Bench().cadence) == gate.DELTA_NOT_EDITED.format(
         entry=entry
     )
@@ -457,7 +471,7 @@ def test_must_refuse_an_entry_the_session_never_edited() -> None:
 
 def test_control_an_edit_naming_no_path_verifies_no_entry() -> None:
     entry = path_of(word(), word())
-    edits: list[gate.Edit] = [(generated.number(), None)]
+    edits = named((generated.number(), None))
     assert gate.unverified_delta(word(), [entry], edits, None, cadence=Bench().cadence) == gate.DELTA_NOT_EDITED.format(
         entry=entry
     )
@@ -554,11 +568,18 @@ def test_control_a_playwright_run_naming_a_spec_is_no_whole_tier() -> None:
     assert gate.full_test_run(powershell_command(path), cadence=bench.cadence) is None
 
 
+def held_with(bench: Bench, edits: list[gate.Edit]) -> list[handle.Session]:
+    transcript = bench.transcript()
+    for at, target in edits:
+        bench.edit(transcript, datetime.fromtimestamp(at, UTC).isoformat(), target)
+    return [transcript]
+
+
 def refusal(
     bench: Bench, command: str, edits: list[gate.Edit], launched: list[float]
 ) -> tuple[str, messages.Text | None] | None:
     return gate.narrowing_refusal(
-        command, gate.GateShape(command, bench.cadence), edits, launched, cadence=bench.cadence
+        command, gate.GateShape(command, bench.cadence), held_with(bench, edits), launched, cadence=bench.cadence
     )
 
 

@@ -44,7 +44,7 @@ class Duties:
             files=self.bench.files,
             parking_dirs=self.parking_dirs,
             parked=dataclasses.replace(
-                self.bench.parked(), pushes=self.pushes, page_calls=self.page_calls, question_calls=self.question_calls
+                self.bench.parked(), pushed=self.pushes, page_calls=self.page_calls, question_docs=self.question_docs
             ),
             newest_start=self.newest_start,
             payload_path=self.payload_path,
@@ -54,15 +54,17 @@ class Duties:
     def parking_dirs(self, session_id: str) -> list[str]:
         return self.folders if session_id == self.bench.session else []
 
-    def pushes(self, transcript: handle.Session) -> list[str]:
+    def pushes(self, transcript: handle.Session, short_id: str, current: str | None) -> bool:
         self.pushes_read.append(transcript)
         if self.unreadable:
             raise OSError(transcript)
-        return self.bench.parked().pushes(transcript)
+        return self.bench.parked().pushed(transcript, short_id, current)
 
-    def question_calls(self, transcript: handle.Session) -> list[session.ToolCall]:
+    def question_docs(
+        self, transcript: handle.Session, page_url: str | None, decides: session.DocTest
+    ) -> list[session.DocCall]:
         self.questions_read.append(transcript)
-        return self.bench.parked().question_calls(transcript)
+        return self.bench.parked().question_docs(transcript, page_url, decides)
 
     def page_calls(self, transcript: handle.Session, page_url: str | None) -> list[session.PageCall]:
         self.pages_read.append(transcript)
@@ -93,8 +95,8 @@ class Duties:
             self.bench.transcript, self.bench.page, obligations=self.obligations()
         )
 
-    def pushed(self) -> str | None:
-        return session_obligations.pushed_text(self.bench.transcript, self.obligations())
+    def pushed(self, short_id: str) -> bool:
+        return session_obligations.pushed_question(self.bench.transcript, self.obligations())(short_id)
 
     def unpushed(self) -> list[str]:
         return session_obligations.unpushed_parked_ids(
@@ -190,12 +192,18 @@ def test_control_a_parked_question_with_no_context_reads_its_question_alone() ->
 
 
 def test_control_a_withdrawal_naming_no_document_withdraws_nothing() -> None:
-    call = {
-        protocol.ACTION: protocol.ARTIFACT_UPDATE,
-        protocol.COLLECTION: parking_lot_fields.QUESTIONS,
-        protocol.DOCUMENT_DATA: {parking_lot_fields.STATUS: parking_lot_fields.WITHDRAWN},
-    }
-    assert session_obligations.withdrawal_ids(call) == set()
+    duties = Duties()
+    nameless = withdrawal(duties.bench.page, doc_id())
+    del nameless[protocol.DOC_ID]
+    duties.bench.write([typed(), *landed(nameless)])
+    assert duties.withdrawn() == set()
+
+
+def test_must_count_a_withdrawal_a_later_question_write_follows() -> None:
+    duties, document = Duties(), doc_id()
+    reworded = landed_park(duties.bench.page, document, generated.text())
+    duties.bench.write([typed(), *landed(withdrawal(duties.bench.page, document)), *reworded])
+    assert duties.withdrawn() == {document}
 
 
 def test_control_no_start_text_owes_no_parked_decision() -> None:
@@ -368,30 +376,30 @@ def test_must_count_only_the_withdrawals_whose_result_landed() -> None:
     assert duties.withdrawn() == {kept}
 
 
-def test_must_join_every_push_the_session_sent_in_lower_case() -> None:
-    duties, first, second = Duties(), generated.text(), generated.text()
-    duties.bench.write([push(first.upper()), typed(), push(second.upper())])
-    assert duties.pushed() == first + text_lines.LINE_END + second
+def test_must_read_a_question_a_push_named_in_capitals_as_pushed() -> None:
+    duties, document = Duties(), doc_id()
+    duties.bench.write([push(short(document).upper() + generated.blank() + generated.text())])
+    assert duties.pushed(short(document)) is True
 
 
-def test_control_a_transcript_with_no_push_has_no_pushed_text() -> None:
+def test_control_a_transcript_with_no_push_pushed_no_question() -> None:
     duties = Duties()
     duties.bench.write([typed()])
-    assert duties.pushed() is None
+    assert duties.pushed(short(doc_id())) is False
 
 
-def test_control_an_unreadable_transcript_has_no_pushed_text() -> None:
+def test_control_an_unreadable_transcript_pushed_no_question() -> None:
     duties = Duties()
     duties.unreadable = True
-    assert duties.pushed() is None
+    assert duties.pushed(short(doc_id())) is False
 
 
-def test_control_a_push_whose_input_is_no_mapping_adds_nothing() -> None:
-    duties = Duties()
-    pushed = push(generated.text())
+def test_control_a_push_whose_input_is_no_mapping_pushed_no_question() -> None:
+    duties, document = Duties(), doc_id()
+    pushed = push(short(document) + generated.blank() + generated.text())
     picks.first(pushed[protocol.MESSAGE][protocol.CONTENT])[protocol.TOOL_INPUT_FIELD] = generated.text()
     duties.bench.write([pushed])
-    assert duties.pushed() is None
+    assert duties.pushed(short(document)) is False
 
 
 def test_must_owe_a_push_for_an_open_parked_question_no_push_named() -> None:

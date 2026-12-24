@@ -3,8 +3,8 @@ import os
 from typing import Any
 
 from harness.hooks import declaration_fields as fields
-from harness.hooks import deferral, stop_tokens
-from harness.shared import claude_temp, plain_words, text_lines
+from harness.hooks import deferral
+from harness.shared import claude_temp, plain_words, stop_tokens, text_lines
 from harness.testing import generated
 from harness.transcripts import handle
 from tests import picks

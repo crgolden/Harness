@@ -3,9 +3,8 @@ from typing import Any
 import pytest
 
 from harness.hooks import stop_check as gate
-from harness.hooks import stop_tokens
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import claude_temp
+from harness.shared import claude_temp, stop_tokens
 from harness.testing import generated
 from harness.transcripts import session
 from tests.hooks.items_bench import Bench as ItemsBench

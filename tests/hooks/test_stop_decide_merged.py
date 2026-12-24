@@ -1,8 +1,8 @@
 import types
 
-from harness.hooks import merged_branches, stop_tokens
+from harness.hooks import merged_branches
 from harness.hooks import stop_check as gate
-from harness.shared import text_lines
+from harness.shared import stop_tokens, text_lines
 from tests.words import line, phrase, word
 
 

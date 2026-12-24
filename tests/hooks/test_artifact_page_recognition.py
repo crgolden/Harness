@@ -13,22 +13,22 @@ from tests.hooks.artifact_bench import Bench, page_url, short_url, uuid_url
 
 
 def test_must_key_the_uuid_spelling_as_its_short_id() -> None:
-    key = gate.page_key(uuid_url(generated.session_id()))
-    assert gate.page_key(short_url(key)) == key
+    key = artifact_db_calls.page_key(uuid_url(generated.session_id()))
+    assert artifact_db_calls.page_key(short_url(key)) == key
 
 
 def test_must_key_a_uuid_in_either_case_alike() -> None:
     identifier = generated.session_id()
-    assert gate.page_key(uuid_url(identifier.upper())) == gate.page_key(uuid_url(identifier))
+    assert artifact_db_calls.page_key(uuid_url(identifier.upper())) == artifact_db_calls.page_key(uuid_url(identifier))
 
 
 def test_control_two_uuids_are_two_pages() -> None:
     first, second = uuid_url(generated.session_id()), uuid_url(generated.session_id())
-    assert gate.page_key(first) != gate.page_key(second)
+    assert artifact_db_calls.page_key(first) != artifact_db_calls.page_key(second)
 
 
 def test_must_keep_each_leading_zero_byte_as_the_alphabets_first_letter() -> None:
-    key = gate.page_key(uuid_url(str(uuid.UUID(int=generated.number()))))
+    key = artifact_db_calls.page_key(uuid_url(str(uuid.UUID(int=generated.number()))))
     assert narrowed(key, str).startswith(
         picks.first(artifact_db_calls.BASE58_ALPHABET) + picks.first(artifact_db_calls.BASE58_ALPHABET)
     )
@@ -36,22 +36,22 @@ def test_must_keep_each_leading_zero_byte_as_the_alphabets_first_letter() -> Non
 
 def test_must_key_a_short_id_as_its_segment() -> None:
     segment = generated.lowercase_token()
-    assert gate.page_key(short_url(segment) + artifact_db_calls.URL_SLASH) == segment
+    assert artifact_db_calls.page_key(short_url(segment) + artifact_db_calls.URL_SLASH) == segment
 
 
 def test_must_key_a_url_that_is_no_artifact_as_itself_without_its_slash() -> None:
     url = generated.host()
-    assert gate.page_key(url + artifact_db_calls.URL_SLASH) == url
+    assert artifact_db_calls.page_key(url + artifact_db_calls.URL_SLASH) == url
 
 
 def test_control_no_url_keys_as_nothing() -> None:
-    assert (gate.page_key(None), gate.page_key(generated.blank())) == (None, None)
+    assert (artifact_db_calls.page_key(None), artifact_db_calls.page_key(generated.blank())) == (None, None)
 
 
 def test_must_find_every_page_a_session_recorded() -> None:
     bench = Bench()
     mine, peer = bench.own(), bench.peer()
-    assert gate.parking_pages(bench.page()) == {gate.page_key(mine), gate.page_key(peer)}
+    assert gate.parking_pages(bench.page()) == {artifact_db_calls.page_key(mine), artifact_db_calls.page_key(peer)}
 
 
 def test_control_a_folder_with_no_state_records_no_page() -> None:
@@ -103,7 +103,7 @@ def test_control_this_sessions_page_is_no_foreign_page() -> None:
 def test_control_the_uuid_spelling_of_this_sessions_page_is_no_foreign_page() -> None:
     bench = Bench()
     identifier = generated.session_id()
-    bench.record_page(bench.session, short_url(gate.page_key(uuid_url(identifier))))
+    bench.record_page(bench.session, short_url(artifact_db_calls.page_key(uuid_url(identifier))))
     assert gate.foreign_page_problem(uuid_url(identifier), bench.session, bench.page()) is None
 
 

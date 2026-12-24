@@ -2,13 +2,12 @@ import functools
 import json
 import os
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
 from harness.hooks import parked_questions, parking_lot_fields, session_start
 from harness.ports import ErrorRecorder
-from harness.shared import claude_code_protocol as protocol
 from harness.shared import hook_errors, json_fields, plain_words, text_lines
 from harness.shared.adapter_set import Adapters, built
 from harness.shared.plain_words import normalised_words
@@ -16,8 +15,6 @@ from harness.transcripts import handle, session
 
 SETTLED_STATUSES = (parking_lot_fields.ANSWERED, parking_lot_fields.WITHDRAWN)
 RE_START_DECISION = re.compile(r"^\s*" + re.escape(session_start.OPERATOR_ACTION))
-SHORT_ID_OPEN = r"(?<![a-z0-9])"
-SHORT_ID_CLOSE = r"(?![0-9])"
 
 type Record = dict[str, Any]
 
@@ -112,39 +109,30 @@ def session_withdrawn_ids(
     parked = built(obligations, process_obligations).parked
     if not transcript:
         return set()
-    return {
-        doc_id
-        for call in parked_questions.landed_page_writes(transcript, page_url, parked)
-        for doc_id in withdrawal_ids(call.input)
-    }
+    return {call.row.doc for call in parked.question_docs(transcript, page_url, withdraws) if call.row.doc is not None}
 
 
-def withdrawal_ids(call: Mapping[str, Any]) -> set[str]:
-    action = call.get(protocol.ACTION)
-    writes = call.get(protocol.WRITES) if action == protocol.ARTIFACT_BATCH else [{**call, protocol.WRITE_OP: action}]
-    found = set()
-    for write in writes if isinstance(writes, list) else []:
-        data = write.get(protocol.DOCUMENT_DATA) if isinstance(write, dict) else None
-        doc_id = json_fields.text(write, protocol.DOC_ID)
-        if (
-            write.get(protocol.COLLECTION) == parking_lot_fields.QUESTIONS
-            and isinstance(data, dict)
-            and data.get(parking_lot_fields.STATUS) == parking_lot_fields.WITHDRAWN
-            and doc_id
-        ):
-            found.add(doc_id)
-    return found
+def withdraws(call: session.DocCall) -> bool:
+    data = call.data
+    return (
+        parked_questions.landed(call)
+        and data is not None
+        and data.get(parking_lot_fields.STATUS) == parking_lot_fields.WITHDRAWN
+    )
 
 
-def pushed_text(transcript: handle.Session, obligations: Obligations | Adapters) -> str | None:
-    obligations = built(obligations, process_obligations)
-    if not transcript:
-        return None
-    try:
-        messages = obligations.parked.pushes(transcript)
-    except OSError:
-        return None
-    return text_lines.LINE_END.join(messages).lower() if messages else None
+def pushed_question(transcript: handle.Session, obligations: Obligations | Adapters) -> Callable[[str], bool]:
+    found = built(obligations, process_obligations)
+
+    def pushed(short: str) -> bool:
+        if not transcript:
+            return False
+        try:
+            return found.parked.pushed(transcript, short, None)
+        except OSError:
+            return False
+
+    return pushed
 
 
 def unpushed_parked_ids(
@@ -155,7 +143,7 @@ def unpushed_parked_ids(
     if not parked:
         return []
     withdrawn = session_withdrawn_ids(transcript, page_url, obligations=obligations)
-    pushed = pushed_text(transcript, obligations)
+    pushed = pushed_question(transcript, obligations)
     if not unpushed_ids(parked, {}, withdrawn, pushed):
         return []
     _, statuses = parked_questions.page_reads_this_turn(transcript, page_url, parked=obligations.parked)
@@ -163,20 +151,19 @@ def unpushed_parked_ids(
 
 
 def unpushed_ids(
-    parked: list[tuple[str, str]], statuses: dict[str, str | None], withdrawn: set[str], pushed: str | None
+    parked: list[tuple[str, str]],
+    statuses: dict[str, str | None],
+    withdrawn: set[str],
+    pushed: Callable[[str], bool],
 ) -> list[str]:
     missing: list[str] = []
     for _, doc_id in parked:
         if statuses.get(doc_id) in SETTLED_STATUSES or doc_id in withdrawn:
             continue
         short = plain_words.before(doc_id, parked_questions.ID_SEPARATOR).lower()
-        if short and short not in missing and not names_short_id(pushed, short):
+        if short and short not in missing and not pushed(short):
             missing.append(short)
     return missing
-
-
-def names_short_id(pushed: str | None, short: str) -> bool:
-    return pushed is not None and bool(re.search(SHORT_ID_OPEN + re.escape(short) + SHORT_ID_CLOSE, pushed))
 
 
 def process_obligations(adapters: Adapters) -> Obligations:

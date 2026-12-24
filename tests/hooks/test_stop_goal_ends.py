@@ -1,11 +1,12 @@
 import json
+from collections.abc import Callable
 from typing import Any
 
 import pytest
 
-from harness.hooks import goal_pin, parked_questions, stop_tokens
+from harness.hooks import goal_pin, parked_questions
 from harness.hooks import stop_check as gate
-from harness.shared import claude_code_protocol, plain_words, text_lines
+from harness.shared import claude_code_protocol, plain_words, stop_tokens, text_lines
 from harness.testing import generated
 from harness.transcripts import handle
 from tests import picks
@@ -19,16 +20,16 @@ class Cadence(FakeCadence):
     def __init__(self) -> None:
         super().__init__()
         self.said = [word()]
-        self.reads: list[tuple[handle.Session, object]] = []
+        self.reads: list[tuple[handle.Session, object, str]] = []
         self.approves = True
         self.judged: list[tuple[str, list[str]]] = []
 
-    def said_since(self, transcript: handle.Session, since: object) -> list[str]:
-        self.reads.append((transcript, since))
+    def said_since(self, transcript: handle.Session, since: object, key: str) -> list[str]:
+        self.reads.append((transcript, since, key))
         return self.said
 
-    def operator_approved(self, quote: str, said: list[str]) -> bool:
-        self.judged.append((quote, said))
+    def operator_approved(self, quote: str, said: Callable[[str], list[str]]) -> bool:
+        self.judged.append((quote, said(quote)))
         return self.approves
 
 
@@ -173,17 +174,19 @@ def test_must_hand_the_operator_judge_the_quote_and_the_operator_words() -> None
 
 
 def test_must_read_the_operator_words_since_the_goal_was_pinned() -> None:
-    bench = Bench()
-    bench.retired(done_line(quoted(retiring())))
-    assert (bench.since.args, bench.cadence.reads) == ((bench.transcript,), [(bench.transcript, bench.since.answer)])
+    bench, quote = Bench(), retiring()
+    bench.retired(done_line(quoted(quote)))
+    assert bench.since.args == (bench.transcript,)
+    assert bench.cadence.reads == [(bench.transcript, bench.since.answer, quote)]
 
 
 def test_must_read_the_operator_words_once_for_every_quote() -> None:
     bench, first, second = Bench(), retiring(), retiring()
     bench.cadence.approves = False
-    bench.retired(done_line(quoted(first), word(), quoted(second)))
+    bench.retired(done_line(quoted(first), word(), quoted(second), word(), quoted(first)))
     said = bench.cadence.said
-    expected = ([(bench.transcript, bench.since.answer)], [(first, said), (second, said)])
+    reads = [(bench.transcript, bench.since.answer, first), (bench.transcript, bench.since.answer, second)]
+    expected = (reads, [(first, said), (second, said), (first, said)])
     actual = (bench.cadence.reads, bench.cadence.judged)
     assert actual == expected
 

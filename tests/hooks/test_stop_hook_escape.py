@@ -1,8 +1,8 @@
 from collections.abc import Callable, Sequence
 
-from harness.hooks import goal_pin, parking_lot_fields, question_mentions, stop_tokens
+from harness.hooks import goal_pin, parking_lot_fields, question_mentions
 from harness.hooks import stop_check as gate
-from harness.shared import hook_marks, plain_words, text_lines
+from harness.shared import hook_marks, plain_words, stop_tokens, text_lines
 from harness.testing import generated
 from tests import picks
 from tests.words import QUOTE, folder, line, word
@@ -20,12 +20,15 @@ def quoted(text: str) -> str:
     return QUOTE + text + QUOTE
 
 
-def operator_said() -> list[str]:
-    return [goal_pin.normalised_words(OPERATOR_ASK)]
+SAYING = {goal_pin.normalised_words(OPERATOR_ASK): [goal_pin.normalised_words(OPERATOR_ASK)]}
+
+
+def operator_said(quote: str) -> list[str]:
+    return SAYING.get(quote, [])
 
 
 def claims(
-    text: str, operator_words: Callable[[], list[str]] | None = None, sources: Sequence[str] = ()
+    text: str, operator_words: Callable[[str], list[str]] | None = None, sources: Sequence[str] = ()
 ) -> list[tuple[str, str, str]]:
     return gate.answered_question_claimed_open([(gate.YOUR_MESSAGE, text)], answered, sources, None, operator_words)
 
@@ -58,14 +61,25 @@ def test_must_block_an_unquoted_claim_is_charged_whatever_the_operator_wrote() -
 
 
 def test_control_the_operator_corpus_is_not_read_when_the_turn_sources_cover_the_quote() -> None:
-    calls: list[bool] = []
+    calls: list[str] = []
 
-    def operator_words() -> list[str]:
-        calls.append(True)
+    def operator_words(quote: str) -> list[str]:
+        calls.append(quote)
         return []
 
     text = line(word(), quoted(OPERATOR_ASK))
     assert (claims(text, operator_words, sources=[OPERATOR_ASK]), calls) == ([], [])
+
+
+def test_must_ask_the_operator_corpus_for_the_quote_the_turn_sources_lack() -> None:
+    calls: list[str] = []
+
+    def operator_words(quote: str) -> list[str]:
+        calls.append(quote)
+        return SAYING.get(quote, [])
+
+    claims(line(word(), quoted(OPERATOR_ASK)), operator_words)
+    assert calls == [goal_pin.normalised_words(OPERATOR_ASK)]
 
 
 def test_control_a_new_token_after_an_answered_claim_refusal_is_no_switch() -> None:

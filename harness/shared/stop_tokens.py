@@ -1,6 +1,6 @@
 import re
 
-from harness.shared import text_lines
+from harness.shared import plain_words, text_lines
 
 TOKEN_LEAD = r"^[ \t]*(?:\*\*)?"
 TOKEN_PAYLOAD = r"(?:\*\*)?[ \t]*(\S[^\r\n]*?)[ \t]*\r?$"
@@ -28,6 +28,24 @@ GOAL_TOKEN = "GOAL"
 RE_GOAL_LINE = token_line(GOAL_TOKEN)
 HANDOFF_TOKENS = (QUEUED, WAITING, NEEDED)
 REASON_SUFFIX = "_REASON"
+
+
+TEXT_START = 0
+QUOTE_PAIR = 2
+UNPAIRED_QUOTE = 1
+GOAL_GROUP = 1
+QUOTE_MARKS = (plain_words.DOUBLE_QUOTE, plain_words.CURLY_OPEN, plain_words.CURLY_CLOSE)
+RE_QUOTE_MARK = re.compile("[" + "".join(QUOTE_MARKS) + "]")
+
+
+def goal_pin(text: str | None) -> str | None:
+    if text is None:
+        return None
+    for match in RE_GOAL_LINE.finditer(text):
+        opened = len(RE_QUOTE_MARK.findall(text, TEXT_START, match.start())) % QUOTE_PAIR == UNPAIRED_QUOTE
+        if not (opened and RE_QUOTE_MARK.search(text, match.start(GOAL_GROUP))):
+            return match.group(GOAL_GROUP)
+    return None
 
 
 def is_question_line(line: str) -> bool:

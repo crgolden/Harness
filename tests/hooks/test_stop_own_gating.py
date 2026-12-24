@@ -21,7 +21,7 @@ def cadence(gates: list[dict[str, Any]], checkouts: dict[str, str]) -> Any:
     )
     hook.session_files = lambda transcript: [transcript]
     hook.caching_classifier = lambda: str
-    hook.collect = lambda files, classifier, **options: hook.collected.extend(options.values()) or (gates, None)
+    hook.open_gates = lambda files, classifier: hook.collected.append(files) or gates
     hook.gate_checkout = lambda command, workspace: (
         hook.asked.append(workspace)
         or (
@@ -41,15 +41,17 @@ def unknown_workspace() -> str:
     raise session_home.WorkspaceUnknown(word())
 
 
-def gating(hook: Any, workspace: str) -> set[str]:
+def gating(hook: Any, workspace: str, transcript: handle.Session | None = None) -> set[str]:
     errors: list[BaseException] = []
-    return gate.own_gating_repos(handle.named(folder(word())), hook, lambda: workspace, errors.append)
+    held = handle.named(folder(word())) if transcript is None else transcript
+    return gate.own_gating_repos(held, hook, lambda: workspace, errors.append)
 
 
-def test_must_collect_every_gate_not_only_the_unfinished_ones() -> None:
+def test_must_read_the_open_gates_of_the_session_files() -> None:
     hook = cadence([], {})
-    gating(hook, folder(word()))
-    assert hook.collected == []
+    transcript = handle.named(folder(word()))
+    gating(hook, folder(word()), transcript)
+    assert hook.collected == [[transcript]]
 
 
 def test_must_name_the_repo_a_background_gate_checks_in_the_workspace_handed_in() -> None:

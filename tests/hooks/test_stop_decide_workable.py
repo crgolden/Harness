@@ -19,7 +19,8 @@ from tests.words import folder, phrase, word
 class Out:
     def __init__(self, items: list[str] | None = None, met: bool = False, ends: bool = False) -> None:
         self.files, self.items, self.met, self.ended = FakeFiles(), list(items or []), met, ends
-        self.count, self.marker = generated.number(), word()
+        self.mark: workable_now.Work = [generated.number()]
+        self.marker = word()
         self.root, self.session, self.transcript = folder(word()), generated.session_id(), handle.named(folder(word()))
         self.moment = datetime.fromtimestamp(generated.number(), UTC)
         self.final = [gate.ERROR_SIGNAL]
@@ -28,7 +29,7 @@ class Out:
         return gate.Output(
             files=self.files,
             workable=lambda transcript, session: list(self.items),
-            work_count=lambda transcript: self.count,
+            work_mark=lambda transcript: self.mark,
             operator_marker=lambda transcript: self.marker,
             goal_met=lambda transcript: self.met,
             ends=lambda *handed: self.ended,
@@ -120,7 +121,7 @@ def test_control_a_refusal_with_its_listing_logs_no_settled_signal() -> None:
 def test_control_a_working_call_between_two_stops_is_no_repeat() -> None:
     bench = Out([word()])
     bench.judged(refused())
-    bench.count += generated.count()
+    bench.mark = [*bench.mark, word()]
     assert protocol.HOOK_SPECIFIC_OUTPUT in bench.judged(refused())
 
 

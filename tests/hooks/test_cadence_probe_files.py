@@ -1,7 +1,9 @@
 import ast
 import dataclasses
+import functools
 import os
 from collections import Counter
+from datetime import UTC, datetime
 from typing import NamedTuple
 
 from harness.hooks import gate_cadence_check as gate
@@ -61,8 +63,12 @@ def python_test(bench: Bench) -> tuple[str, str]:
     return suite(bench, workspace_names.PYTHON_SUFFIX, function_source(name)), name
 
 
-def verdict(bench: Bench, test: str, edits: list[gate.Edit]) -> str | None:
-    return gate.unverified_file_probe(test, bench.checkout, edits, cadence=bench.cadence)
+def verdict(bench: Bench, test: str, edits: list[gate.Edit]) -> object:
+    transcript = bench.transcript()
+    for at, target in edits:
+        bench.edit(transcript, datetime.fromtimestamp(at, UTC).isoformat(), target)
+    named = functools.partial(bench.edits_named, [transcript])
+    return gate.unverified_file_probe(test, bench.checkout, named, cadence=bench.cadence)
 
 
 def relative(bench: Bench, path: str) -> str:

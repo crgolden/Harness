@@ -1,7 +1,6 @@
 from typing import Any
 
-from harness.hooks import stop_tokens
-from harness.shared import claude_code_protocol, text_lines
+from harness.shared import claude_code_protocol, stop_tokens, text_lines
 from harness.skills.session_audit import session_audit as audit
 from harness.testing import generated
 from tests import picks

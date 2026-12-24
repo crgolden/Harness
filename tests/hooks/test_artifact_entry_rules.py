@@ -2,8 +2,8 @@ import pytest
 
 from harness.hooks import artifact_check as gate
 from harness.hooks import parking_lot_fields
+from harness.shared import artifact_db_calls, messages, session_home, utc_marks
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import messages, session_home, utc_marks
 from harness.testing import generated
 from tests import picks
 from tests.hooks.artifact_bench import (
@@ -323,11 +323,14 @@ def test_must_list_each_object_write_of_a_batch() -> None:
         entry(protocol.ARTIFACT_DELETE, gate.ASKS, chat_ask_id()),
     )
     tool_input = {protocol.ACTION: protocol.ARTIFACT_BATCH, protocol.WRITES: [first, generated.text(), second]}
-    assert gate.write_entries(tool_input) == [first, second]
+    assert artifact_db_calls.write_entries(tool_input) == [first, second]
 
 
 def test_control_a_batch_with_no_list_holds_no_writes() -> None:
-    assert gate.write_entries({protocol.ACTION: protocol.ARTIFACT_BATCH, protocol.WRITES: generated.text()}) == []
+    assert (
+        artifact_db_calls.write_entries({protocol.ACTION: protocol.ARTIFACT_BATCH, protocol.WRITES: generated.text()})
+        == []
+    )
 
 
 def test_must_read_a_single_write_from_its_own_fields() -> None:
@@ -349,4 +352,4 @@ def test_must_read_a_single_write_from_its_own_fields() -> None:
         protocol.ARTIFACT_FIELD: None,
         protocol.NEW_STR: None,
     }
-    assert gate.write_entries(tool_input) == [expected]
+    assert artifact_db_calls.write_entries(tool_input) == [expected]

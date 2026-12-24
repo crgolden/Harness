@@ -6,9 +6,8 @@ from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
-from harness.hooks import stop_tokens
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import claude_temp, env_names, messages, text_lines, utc_marks
+from harness.shared import claude_temp, env_names, messages, stop_tokens, text_lines, utc_marks
 from harness.skills.hook_status import hook_status
 from harness.testing import generated
 from tests import picks

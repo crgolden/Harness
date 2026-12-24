@@ -100,7 +100,10 @@ def process_triage(adapters: Adapters) -> Triage:
     from harness.transcripts import session
 
     def report_calls(transcript: handle.Session) -> list[str] | None:
-        found = session.known_unless_missing(session.tool_calls(transcript, REPORT_TOOLS, transcripts=adapters), None)
+        window = session.NewestCalls(REPORT_CALLS_READ)
+        found = session.known_unless_missing(
+            session.tool_calls(transcript, REPORT_TOOLS, window, transcripts=adapters), None
+        )
         return None if found is None else [call.id for call in found]
 
     return Triage(
@@ -1242,6 +1245,7 @@ def resolves_public(host: str, resolve: Resolve) -> bool:
 SESSION_TOOLS = {claude_code_protocol.TOOL_SEARCH, claude_code_protocol.STRUCTURED_OUTPUT}
 REPORT_MARKER = "TRIAGE REPORT GATE:"
 MAX_REPORT_DENIALS = 3
+REPORT_CALLS_READ = MAX_REPORT_DENIALS + ONE_CALL
 NO_DRAFT = "no draft"
 NO_DRAFT_PHRASE = re.compile(r"\b" + NO_DRAFT + r"\b", re.IGNORECASE)
 NO_DRAFT_REASON_WORDS = 5

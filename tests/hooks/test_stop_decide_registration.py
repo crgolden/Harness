@@ -16,7 +16,12 @@ def held(signal: str | None, board: coordination.Board | None = None) -> tuple[s
 
 def unconfigured() -> coordination.Board:
     return coordination.Board(
-        files=FakeFiles(), calls=lambda *_: [], unprompted=lambda *_: False, machine=word(), url=None
+        files=FakeFiles(),
+        row_writes=lambda *_: [],
+        calls=lambda *_: [],
+        unprompted=lambda *_: False,
+        machine=word(),
+        url=None,
     )
 
 

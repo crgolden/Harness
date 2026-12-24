@@ -29,6 +29,7 @@ except OSError:
 class Prompts:
     sweep: Callable[[object, handle.Session], object]
     reminder: Callable[[dict[str, Any], handle.Session], messages.Text | None]
+    prompted: Callable[[dict[str, Any], handle.Session], None]
     record: ErrorRecorder
     catalog: Callable[[], Mapping[str, object]]
 
@@ -44,9 +45,15 @@ def process_prompts(adapters: Adapters) -> Prompts:
 
         return invoke_page_read_reminder.reminder(payload, transcript, notices=adapters)
 
+    def prompted(payload: dict[str, Any], transcript: handle.Session) -> None:
+        from harness.hooks import answer_owed
+
+        answer_owed.mark_prompted(transcript, payload.get(protocol.SESSION_ID), payload.get(protocol.PROMPT), adapters)
+
     return Prompts(
         sweep=sweep,
         reminder=reminder,
+        prompted=prompted,
         record=adapters.record,
         catalog=functools.cache(functools.partial(messages.process_catalog, adapters)),
     )
@@ -56,6 +63,14 @@ def sweep_cleared_goal(payload: dict[str, Any], transcript: handle.Session, *, p
     try:
         place = built(prompts, process_prompts)
         place.sweep(payload.get(protocol.SESSION_ID), transcript)
+    except Exception as hook_error:
+        hook_errors.record_through(prompts, hook_error)
+
+
+def mark_prompted(payload: dict[str, Any], transcript: handle.Session, *, prompts: Prompts | Adapters) -> None:
+    try:
+        place = built(prompts, process_prompts)
+        place.prompted(payload, transcript)
     except Exception as hook_error:
         hook_errors.record_through(prompts, hook_error)
 
@@ -82,8 +97,10 @@ def read_payload(text: str | None) -> dict[str, Any]:
 def respond(text: str | None, prompts: Prompts, confine: Callable[[handle.Session], handle.Session]) -> str | None:
     carried, payload = handle.split(read_payload(text))
     transcript = confine(carried)
-    sweep_cleared_goal(payload, transcript, prompts=prompts)
-    notice = page_read_notice(payload, transcript, prompts=prompts)
+    with session.one_read():
+        sweep_cleared_goal(payload, transcript, prompts=prompts)
+        mark_prompted(payload, transcript, prompts=prompts)
+        notice = page_read_notice(payload, transcript, prompts=prompts)
     if not notice:
         return None
     output = {
