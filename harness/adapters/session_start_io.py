@@ -24,8 +24,6 @@ from harness.shared import (
 from harness.shared.adapter_set import Adapters
 from harness.transcripts import handle
 
-RULES_CARD = os.path.normpath(os.path.join(harness_root.ROOT, session_start.RULES_CARD_LABEL))
-ARTIFACT_SKILL = os.path.normpath(os.path.join(harness_root.ROOT, session_start.ARTIFACT_SKILL_LABEL))
 LEGACY_SKILLS = os.path.join(os.path.expanduser("~"), *session_start.SKILL_DESTINATION)
 WINDOWS_VERSION_KEY = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"
 USER_ENVIRONMENT_KEY = "Environment"
@@ -44,7 +42,6 @@ TOKEN_USER = 1
 HWND_BROADCAST = 0xFFFF
 WM_SETTINGCHANGE = 0x001A
 SMTO_ABORTIFHUNG = 0x2
-UTF8_WITH_BOM = "utf-8-sig"
 REGISTRY_RESERVED = 0
 NO_WPARAM = 0
 SETTING_BROADCAST_TIMEOUT_MS = 5000
@@ -64,14 +61,6 @@ GH_CREDENTIAL_HELPER = ("-c", "credential.helper=", "-c", "credential.helper=!gh
 HASH_OBJECT = "hash-object"
 END_OF_OPTIONS = "--"
 SKILLS_FOLDER = "skills"
-
-
-def read_text(path: str) -> str | None:
-    try:
-        with open(path, encoding=UTF8_WITH_BOM) as opened:
-            return opened.read()
-    except OSError:
-        return None
 
 
 def user_variable(name: str) -> str | None:
@@ -428,13 +417,10 @@ def process_start(adapters: Adapters) -> session_start.Start:
         environ=os.environ,
         checkout=harness_root.ROOT,
         workspace=session_home.workspace_root(adapters.environ),
-        rules_card=RULES_CARD,
-        artifact_skill=ARTIFACT_SKILL,
         skill_source=harness_root.SKILLS,
         legacy_skills=LEGACY_SKILLS,
         scratch_root=claude_temp.scratch_root_of(adapters),
         account_root=claude_temp.account_root_of(adapters),
-        read_text=read_text,
         git=CheckoutGit,
         sync=session_start.sync,
         gate_holder=functools.partial(gate_holder, adapters=adapters),

@@ -52,9 +52,6 @@ class Desk:
         self.environ = {env_names.AGENT_MACHINE_TYPE: self.machine, env_names.HARNESS_BOARD_URL: self.board}
         self.checkout = folder(word())
         self.workspace = folder(word())
-        self.rules = folder(word())
-        self.skill = folder(word())
-        self.texts = {self.rules: generated.text(), self.skill: generated.text()}
         self.source = folder(word())
         self.legacy = folder(word())
         self.scratch = folder(word())
@@ -74,7 +71,6 @@ class Desk:
         self.user_value: str | None = None
         self.digest: str | None = generated.text()
         self.digest_raises: Exception | None = None
-        self.read: list[str] = []
         self.gits: list[str] = []
         self.synced: list[tuple[object, str | None]] = []
         self.listed_sources: list[str] = []
@@ -91,10 +87,6 @@ class Desk:
         self.library_present = False
         self.library_paths: list[str] = []
         self.spans = Spans()
-
-    def read_text(self, path: str) -> str | None:
-        self.read.append(path)
-        return self.texts.get(path)
 
     def git(self, checkout: str) -> Repo:
         self.gits.append(checkout)
@@ -171,13 +163,10 @@ class Desk:
             environ=self.environ,
             checkout=self.checkout,
             workspace=self.workspace,
-            rules_card=self.rules,
-            artifact_skill=self.skill,
             skill_source=self.source,
             legacy_skills=self.legacy,
             scratch_root=self.scratch,
             account_root=self.account,
-            read_text=self.read_text,
             git=self.git,
             sync=self.sync,
             gate_holder=self.gate_holder,
@@ -211,16 +200,15 @@ def test_must_time_every_step_under_its_own_span_in_order() -> None:
     desk.gather()
     order = [
         session_start.SPAN_MACHINE_TYPE,
-        session_start.SPAN_CHECKOUT_SYNC,
         session_start.SPAN_BOARD,
         session_start.SPAN_RULES_CARD,
-        session_start.SPAN_ARTIFACT_SKILL,
-        session_start.SPAN_SKILL_LINKS,
-        session_start.SPAN_LEGACY_SKILLS,
+        session_start.SPAN_CHECKOUT_SYNC,
         session_start.SPAN_TEMP_ROOT,
         session_start.SPAN_RENDERER,
-        session_start.SPAN_MESSAGES,
         session_start.SPAN_GATE_LIBRARY,
+        session_start.SPAN_MESSAGES,
+        session_start.SPAN_LEGACY_SKILLS,
+        session_start.SPAN_SKILL_LINKS,
     ]
     assert desk.spans.names == order
 
@@ -348,17 +336,33 @@ def test_must_report_the_board_the_environment_names() -> None:
     assert picks.first(session_start.board_report(desk.board).context) in desk.context()
 
 
-def test_must_read_the_rules_card_and_the_skill_from_their_paths() -> None:
+def test_must_point_the_rules_card_at_the_checkouts_own_files() -> None:
     desk = Desk()
-    carried = desk.texts[desk.rules] in desk.context()
-    assert (desk.read, carried) == ([desk.rules, desk.skill], True)
+    rules = os.path.normpath(os.path.join(desk.checkout, session_start.RULES_CARD_LABEL))
+    skill = os.path.normpath(os.path.join(desk.checkout, session_start.ARTIFACT_SKILL_LABEL))
+    assert picks.first(session_start.rules_card_report(rules, skill).context) in desk.context()
 
 
-def test_must_tell_the_operator_a_rules_card_that_did_not_load() -> None:
+def compacted() -> dict[str, Any]:
+    return transcript_fixtures.carrying(handle.named(folder(word())), {protocol.SOURCE: session_start.COMPACT})
+
+
+def test_control_an_ordinary_start_is_shown_whole() -> None:
     desk = Desk()
-    del desk.texts[desk.rules]
-    missing = picks.first(session_start.rules_card_report(None, session_start.RULES_CARD_LABEL).told)
-    assert missing in desk.gather()[protocol.SYSTEM_MESSAGE]
+    context = desk.context(compacted())
+    assert (session_start.CONTEXT_CUT in context, session_start.ANSWERS_CUT in context) == (False, False)
+
+
+def test_must_show_the_board_and_the_card_inline_however_long_every_other_step_runs() -> None:
+    desk = Desk()
+    long = generated.lowercase_token(protocol.ADDITIONAL_CONTEXT_LIMIT)
+    desk.environ[env_names.HARNESS_MESSAGES] = word()
+    desk.message_found, desk.legacy_names, desk.digest = [long], [long], long
+    desk.sources = [SkillSource(long, folder(word()), True)]
+    context = desk.context(compacted())
+    board = picks.first(session_start.board_report(desk.board).context)
+    card = picks.first(session_start.rules_card_step(desk.start()).context)
+    assert (len(context) <= protocol.ADDITIONAL_CONTEXT_LIMIT, board in context, card in context) == (True, True, True)
 
 
 def test_must_list_skills_from_the_source_and_into_the_workspace() -> None:

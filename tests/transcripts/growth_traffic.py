@@ -58,7 +58,6 @@ PLANTED_ID = generated.lowercase_token()
 EDITED_FILE = folder(generated.lowercase_token(), generated.lowercase_token())
 TURN_QUESTION_ID = artifact_bench.question_id()
 TURN_EDITED = folder(generated.lowercase_token(), generated.lowercase_token())
-READ_FILE = folder(generated.lowercase_token(), generated.lowercase_token())
 FEEDBACK_MARK = generated.lowercase_token()
 PLANTED_SAID = generated.text()
 PLANTED_GOAL = generated.text()
@@ -246,18 +245,14 @@ def matrix_request() -> Record:
     return text_message(protocol.USER, hook_marks.MATRIX_REQUEST_WORDS + generated.blank() + matrix)
 
 
-def session_started() -> list[Record]:
-    saved = folder(word())
-    content = protocol.PERSISTED_OPEN + text_lines.LINE_END + protocol.SAVED_TO + saved
+def session_started() -> Record:
+    content = protocol.PERSISTED_OPEN + text_lines.LINE_END + protocol.SAVED_TO + folder(word())
     attachment = {
         protocol.TYPE: protocol.HOOK_ADDITIONAL_CONTEXT,
         protocol.HOOK_EVENT: protocol.SESSION_START,
         protocol.CONTENT: content,
     }
-    return [
-        stamped({protocol.TYPE: protocol.ATTACHMENT, protocol.ATTACHMENT: attachment}),
-        *answered_call(protocol.READ, {protocol.FILE_PATH: saved}),
-    ]
+    return stamped({protocol.TYPE: protocol.ATTACHMENT, protocol.ATTACHMENT: attachment})
 
 
 def silent_rejection() -> list[Record]:
@@ -340,7 +335,7 @@ def planted() -> list[Record]:
         *index_ends(),
         *running_work(),
         goal_status(PLANTED_GOAL),
-        *session_started(),
+        session_started(),
         *registered(),
         *page_planted(),
         compaction(),
@@ -348,7 +343,7 @@ def planted() -> list[Record]:
         halt(),
         goal_clear(),
         matrix_request(),
-        tool_use(protocol.READ, {protocol.FILE_PATH: READ_FILE}, PLANTED_ID),
+        tool_use(protocol.READ, {protocol.FILE_PATH: folder(word())}, PLANTED_ID),
         tool_result(word(), PLANTED_ID),
         *answered_call(protocol.EDIT, {protocol.FILE_PATH: EDITED_FILE}),
         user(PLANTED_SAID),

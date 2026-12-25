@@ -4,10 +4,12 @@ import stat
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
+import pytest
+
 from harness.hooks import session_start
 from harness.hooks.session_start import GitRun, RendererFacts, Report, SkillEntry, SkillSource, SyncResult
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import env_names, exit_codes, git_args, messages, plain_words, text_lines
+from harness.shared import env_names, exit_codes, git_args, messages, plain_words, stop_tokens, text_lines
 from harness.testing import generated
 from tests import picks
 from tests.words import folder, line, word
@@ -107,39 +109,27 @@ def behind_git(
     )
 
 
-def test_must_carry_the_rules_card_whole() -> None:
-    card, label = generated.text(), word()
-    report = session_start.rules_card_report(card, label)
-    assert (report.context, report.told) == ((session_start.RULES_CARD_LINE.format(label=label, text=card),), ())
+STOP_TOKENS = (
+    stop_tokens.NEEDED,
+    stop_tokens.REFUSING,
+    stop_tokens.QUEUED,
+    stop_tokens.WAITING,
+    stop_tokens.DONE,
+    stop_tokens.VERIFIED,
+    stop_tokens.BUGGED,
+    stop_tokens.IDLE,
+)
 
 
-def test_must_warn_the_operator_and_the_agent_when_the_rules_card_is_missing() -> None:
-    label = word()
-    report = session_start.rules_card_report(None, label)
-    expected = (
-        (session_start.RULES_CARD_MISSING.format(label=label),),
-        (session_start.RULES_CARD_MISSING_MESSAGE.format(label=label),),
-    )
-    actual = (report.context, report.told)
-    assert actual == expected
+@pytest.mark.parametrize("token", STOP_TOKENS)
+def test_must_name_every_stop_token_on_the_rules_card(token: str) -> None:
+    assert token + stop_tokens.TOKEN_COLON in session_start.RULES_CARD_LINE
 
 
-def test_must_carry_the_artifact_skill_without_its_frontmatter() -> None:
-    body, label = generated.text(), word()
-    skill = f"---\n{word()}: {word()}\n---\n{body}"
-    report = session_start.artifact_skill_report(skill, label)
-    assert report.context == (session_start.ARTIFACT_SKILL_LINE.format(label=label, text=body),)
-
-
-def test_must_warn_when_the_artifact_skill_is_missing() -> None:
-    label = word()
-    report = session_start.artifact_skill_report(None, label)
-    expected = (
-        (session_start.ARTIFACT_SKILL_MISSING.format(label=label),),
-        (session_start.ARTIFACT_SKILL_MISSING_MESSAGE.format(label=label),),
-    )
-    actual = (report.context, report.told)
-    assert actual == expected
+def test_must_name_where_the_whole_rules_and_the_artifact_skill_are() -> None:
+    rules, skill = folder(word()), folder(word())
+    card = picks.first(session_start.rules_card_report(rules, skill).context)
+    assert (rules in card, skill in card) == (True, True)
 
 
 def test_must_carry_the_machine_type() -> None:
@@ -691,6 +681,39 @@ def test_must_carry_the_restored_answers_after_the_other_lines() -> None:
     facts = session_start.StartFacts([Report((text_of(card),))], folder(word()), session_start.IN_WORKSPACE, answered)
     context = session_start.output(facts, {})[protocol.HOOK_SPECIFIC_OUTPUT][protocol.ADDITIONAL_CONTEXT]
     assert context == text_lines.LINE_END.join((card, digest))
+
+
+def shown_context(facts: session_start.StartFacts) -> str:
+    return str(session_start.output(facts, {})[protocol.HOOK_SPECIFIC_OUTPUT][protocol.ADDITIONAL_CONTEXT])
+
+
+def too_long() -> str:
+    return generated.lowercase_token(protocol.ADDITIONAL_CONTEXT_LIMIT)
+
+
+def test_must_cut_answers_too_long_to_show_and_say_so() -> None:
+    card, digest = word(), too_long()
+    answered = Report((text_of(digest),))
+    facts = session_start.StartFacts([Report((text_of(card),))], folder(word()), session_start.IN_WORKSPACE, answered)
+    context = shown_context(facts)
+    kept = context.removeprefix(card + text_lines.LINE_END).removesuffix(
+        text_lines.LINE_END + session_start.ANSWERS_CUT
+    )
+    assert (len(context), digest.startswith(kept)) == (session_start.CONTEXT_ROOM, True)
+
+
+def test_must_cut_lines_too_long_to_show_and_keep_the_answers_after_them() -> None:
+    lines, digest = too_long(), word()
+    answered = Report((text_of(digest),))
+    facts = session_start.StartFacts([Report((text_of(lines),))], folder(word()), session_start.IN_WORKSPACE, answered)
+    shown, rest = shown_context(facts)[: session_start.LINES_ROOM], shown_context(facts)[session_start.LINES_ROOM :]
+    assert (shown.endswith(session_start.CONTEXT_CUT), rest) == (True, text_lines.LINE_END + digest)
+
+
+def test_must_show_a_session_outside_the_workspace_no_answers() -> None:
+    cwd, digest = folder(word()), word()
+    facts = session_start.StartFacts([], cwd, session_start.OUTSIDE, Report((text_of(digest),)))
+    assert shown_context(facts) == session_start.OUTSIDE_WORKSPACE.format(cwd=cwd)
 
 
 def test_must_render_every_line_under_the_catalog() -> None:

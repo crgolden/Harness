@@ -3,7 +3,7 @@
     "event": "SessionStart",
     "tools": "startup, resume, clear, compact",
     "module": "`launch_session_start.py` -> `session_start_io.py`",
-    "judges": "Fast-forwards this Harness checkout on its default branch, puts the Stop-hook rules card, the artifact-usage skill and the board URL in context, links every skill under this checkout's `skills` folder into `<workspace>\\.claude\\skills` (never `~/.claude/skills`, whose leftovers it only reports), secures the Claude temp root's ACL, and on Windows Server 2019 keeps the console usable",
+    "judges": "Fast-forwards this Harness checkout on its default branch, puts a short card of the Stop-hook rules and the board URL in context, under the size Claude Code shows inline, links every skill under this checkout's `skills` folder into `<workspace>\\.claude\\skills` (never `~/.claude/skills`, whose leftovers it only reports), secures the Claude temp root's ACL, and on Windows Server 2019 keeps the console usable",
     "decisions": "context only; it cannot block",
     "harness": "`test_session_start.py`, `test_session_start_gather.py`"
   },
@@ -35,7 +35,7 @@
     "event": "PreToolUse",
     "tools": "every tool",
     "module": "`goal_check.py`",
-    "judges": "No tool runs until the operator pinned a goal (`/goal`, else a `GOAL:` line before their third message); the reply tools, `AskUserQuestion` and the coordination-board registration calls stay open so the session can register and ask for one. Then a SessionStart output saved to a file is read before any other call, and only the parking-lot setup calls run until the page URL is recorded",
+    "judges": "No tool runs until the operator pinned a goal (`/goal`, else a `GOAL:` line before their third message); the reply tools, `AskUserQuestion` and the coordination-board registration calls stay open so the session can register and ask for one. Then only the parking-lot setup calls run until the page URL is recorded",
     "decisions": "deny, defer",
     "harness": "`tests/hooks/test_goal_check.py`"
   },
@@ -62,14 +62,6 @@
     "judges": "The gate protocol: a gate step outside a gate, a scratch gate beside a checked-in one, a gate with an open work-product item, a narrowed run with no declared delta, a gate beside a live one or a held slot, a re-run with nothing changed, a wrapper or wait script, a status poll repeated with nothing changed, a third measuring call in a row while the session's own background run goes, a gate that does not restate the goal, a launch over Python files ruff has not formatted and import-fixed since their last edit, a third launch after two failed gates in a row until the session has read its whole change (the full list: `PRETOOLUSE-HOOK.md`, the gate-cadence section)",
     "decisions": "deny, ask, defer",
     "harness": "`test_cadence_*.py`, `test_command_history_*.py`"
-  },
-  {
-    "event": "PreToolUse",
-    "tools": "Edit, Write",
-    "module": "`agents_doc_check.py`",
-    "judges": "The first edit in a workspace repo waits until the session has read that repo's agent guide (`HARNESS_REPO_GUIDE`) end to end",
-    "decisions": "deny, defer",
-    "harness": "`test_agents_doc_check.py`"
   },
   {
     "event": "PreToolUse",

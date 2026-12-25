@@ -254,11 +254,10 @@ values. Then every such stop is refused until an artifact write succeeded and it
 permission decision as accepted, in any turn: update your row's `lastSeen`, and the operator is asked at session
 start, never later in an unattended turn. Reads (Read, Grep, Glob) run meanwhile.
 
-When the SessionStart context was too large to show, Claude Code saved it to a file and named it ("Full output
-saved to:"). Once the goal is set, no tool but a Read of that file runs until it is read, and a compaction or resume
-saves a new one to read again. Then no work runs, and no stop is earned but the ask for the goal, the operator's
-grant or a `REFUSING:`, until your parking-lot page exists: render it, publish it, record its URL and write the
-goal (the parking-lot skill). A `DONE:` owes a parked question quoting, in full, every line of that context that
+The SessionStart context is a short card of these rules and the lines the hook hands you, and no check owes a read of
+this file or of any other document. Once the goal is set, no work runs, and no stop is earned but the ask for the goal,
+the operator's grant or a `REFUSING:`, until your parking-lot page exists: render it, publish it, record its URL
+and write the goal (the parking-lot skill). A `DONE:` owes a parked question quoting, in full, every line of that context that
 hands the operator a decision or an action, each opening with the hook's marker for one; withdraw it with their
 words if they answer in chat.
 

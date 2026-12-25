@@ -85,12 +85,6 @@ PAGE_SETUP_COMMAND = re.compile(
     re.IGNORECASE,
 )
 
-UNREAD_START_REASON = messages.Message(
-    "goal_check.UNREAD_START_REASON",
-    "Blocked: this session has not read its session-start instructions. The SessionStart hook's output was too "
-    "large to show and was saved to {path}. Read that file in full with the Read tool before any other call: it "
-    "holds the Stop-hook rules, the artifact-usage rules and any decision the hook hands the operator.",
-)
 NO_PAGE_REASON = messages.Message(
     "goal_check.NO_PAGE_REASON",
     "Blocked: this session has no parking-lot page yet, and no work runs before it does. Set it up with the "
@@ -297,10 +291,6 @@ def opened_under_the_rule(transcript: handle.Session, goals: Goals) -> bool:
     return effective_at is None or stamped_since(goals.first_stamped(transcript), effective_at)
 
 
-def same_path(left: str, right: str) -> bool:
-    return spelled(left.strip()) == spelled(right.strip())
-
-
 def session_start(transcript: handle.Session, goals: Goals) -> session.SessionStart | None:
     if not transcript:
         return None
@@ -324,10 +314,6 @@ def session_start_problem(
     start = session_start(transcript, goals)
     if start is None or not started_under_the_rule(start, goals):
         return None
-    if start.saved and not start.read:
-        path = (tool_input or {}).get(protocol.FILE_PATH)
-        read_of_it = tool_name == protocol.READ and isinstance(path, str) and same_path(path, start.saved)
-        return None if read_of_it else messages.text(UNREAD_START_REASON, path=start.saved)
     if goals.recorded_page(session_id) or is_page_setup(tool_name, tool_input):
         return None
     return messages.text(NO_PAGE_REASON)

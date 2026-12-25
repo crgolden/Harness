@@ -77,8 +77,7 @@ terminal or a scheduled task reads no settings file, so that process sets `GATE_
 | `HARNESS_WORKSPACE` | a skill script run from a tool call refuses (`set HARNESS_WORKSPACE`); hooks use `CLAUDE_PROJECT_DIR` | the workspace folder, for skill scripts (Claude Code gives `CLAUDE_PROJECT_DIR` to hooks only): `.` when sessions start in the workspace, since a relative value resolves against the tool call's working folder, or absolute |
 | `HARNESS_BOARD_URL` | no registration rule | an artifact used as a coordination board; every session registers a row on it before taking a goal |
 | `HARNESS_MESSAGES` | the built-in messages | a message override file, relative to the workspace or absolute |
-| `HARNESS_GATE_PROTOCOL_DOC` | no read owed before a gate | a workspace-relative doc a session reads in full before running a gate |
-| `HARNESS_REPO_GUIDE` | the guide check defers | a workspace-relative template naming `{repo}`, the guide a session reads before editing that repo |
+| `HARNESS_REPO_GUIDE` | the audits know no guide folder | a workspace-relative template naming `{repo}`, each repo's agent guide; the docs, memory and repos audits take the guide folder from it, and no hook makes a session read one |
 | `HARNESS_DOCS_FOLDER` | no workspace docs folder | the workspace-relative folder holding the workspace's private docs |
 | `HARNESS_STATUS_DOCS` | no doc is status-bearing by name | the file names of status-bearing docs (a backlog, an audit ledger), separated by the platform's path separator, which the doc-state check and the prose reminder leave alone |
 | `HARNESS_GATE_STEP_DATA` | every script a command runs is judged for gate steps | workspace-relative scripts, separated by the platform's path separator, whose gate-step strings are data, so running one is no gate |

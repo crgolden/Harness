@@ -276,7 +276,6 @@ CHECK_MODULES = {
     "harness.hooks.main_checkout_check": "the main-checkout check",
     "harness.hooks.shell_command_rules": "the shell check",
     "harness.hooks.gate_cadence_check": "the gate-cadence check",
-    "harness.hooks.agents_doc_check": "the agent-guide check",
     "harness.hooks.doc_state_check": "the doc-state check",
     "harness.hooks.read_scope_check": "the read-scope check",
     "harness.hooks.artifact_check": "the artifact check",

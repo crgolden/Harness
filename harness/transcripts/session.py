@@ -1916,7 +1916,6 @@ def first_stamp(transcript: handle.Session, *, transcripts: Adapters) -> datetim
 class SessionStart:
     at: datetime | None
     saved: str | None
-    read: bool
     text: str
 
 
@@ -1926,23 +1925,11 @@ def _start_context(record: dict[str, Any]) -> SessionStart | None:
         return None
     found = protocol.SAVED_OUTPUT.search(text)
     saved = found.group(protocol.SAVED_PATH_GROUP).strip() if found else None
-    return SessionStart(columns.record_at(record), saved, False, text)
+    return SessionStart(columns.record_at(record), saved, text)
 
 
 _START_CONTEXT_LINES = copy.replace(_HOOK_CONTEXT_LINES, hook_events=frozenset({protocol.SESSION_START}))
 _NEWEST_START_CONTEXT = copy.replace(_START_CONTEXT_LINES, newest=store.NEWEST)
-_FILE_READ_TOOLS = (protocol.READ,)
-
-
-def _read_since(path: str | None, file: str, after: int, transcripts: Adapters) -> list[str] | Unavailable:
-    spelled = columns.spelled_path(file)
-    asks = [
-        (store.TOOL_USES_NAMED_AFTER, (tool, os.path.basename(spelled), after)) for tool in sorted(_FILE_READ_TOOLS)
-    ]
-    rows = _asked(store.edit_rows(path, asks, transcripts=transcripts))
-    if isinstance(rows, Unavailable):
-        return rows
-    return [used for _, target, used in sorted(rows) if target == spelled]
 
 
 def session_start(transcript: handle.Session, *, transcripts: Adapters) -> SessionStart | Unavailable | None:
@@ -1951,17 +1938,7 @@ def session_start(transcript: handle.Session, *, transcripts: Adapters) -> Sessi
     if isinstance(found, Unavailable):
         return found
     record = found[0].row.record if found else None
-    start = _start_context(record) if record is not None else None
-    if start is None or start.saved is None:
-        return start
-    used = _read_since(path, start.saved, found[0].rowid, transcripts)
-    if isinstance(used, Unavailable):
-        return used
-    calls = _calls_by_id(path, used, _FILE_READ_TOOLS, transcripts)
-    if isinstance(calls, Unavailable):
-        return calls
-    read = any(call.result is not None and not call.result.is_error for call in calls.values())
-    return copy.replace(start, read=True) if read else start
+    return _start_context(record) if record is not None else None
 
 
 UNKNOWN_LABEL = "?"
@@ -2062,48 +2039,6 @@ def unanswered_peer_messages(
     if isinstance(found, Unavailable):
         return found
     return {address: ask for address, record in found if (ask := _newest_ask(address, record, asks_reply)) is not None}
-
-
-_NEWEST_SUMMARY = store.Query(is_compact_summary=True, newest=1)
-
-
-@dataclasses.dataclass(frozen=True)
-class FileRead:
-    limit: int | None
-    offset: int | None
-    shown: str | None
-
-
-def _whole_number(value: object) -> int | None:
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
-
-
-def file_reads_since_compaction(
-    transcript: handle.Session, file: str, *, transcripts: Adapters
-) -> list[FileRead] | Unavailable:
-    path = _path_of(transcript)
-    summary = _asked(store.indexed_rows(path, _NEWEST_SUMMARY, transcripts=transcripts))
-    if isinstance(summary, Unavailable):
-        return summary
-    after = summary[0].rowid if summary else store.NO_ROW
-    wanted = _read_since(path, file, after, transcripts)
-    if isinstance(wanted, Unavailable):
-        return wanted
-    calls = _calls_by_id(path, wanted, _FILE_READ_TOOLS, transcripts)
-    if isinstance(calls, Unavailable):
-        return calls
-    found = _call_lines(path, wanted, transcripts)
-    if isinstance(found, Unavailable):
-        return found
-    return [
-        _file_read(found.inputs.get(used, calls[used].input), found.texts.get(used)) for used in wanted if used in calls
-    ]
-
-
-def _file_read(given: Mapping[str, Any], text: str | None) -> FileRead:
-    limit = _whole_number(given.get(protocol.READ_LIMIT))
-    offset = _whole_number(given.get(protocol.READ_OFFSET))
-    return FileRead(limit, offset, text if limit is None and offset is None else None)
 
 
 _HALT_LINES = store.Query(attachment_types=frozenset({protocol.HALT_ATTACHMENT}))

@@ -340,9 +340,9 @@ only the rule leaves the agent to guess the fix, and a guess is a second refused
 when nothing earned the stop, names the nearest miss it saw (`near_miss_note()`): a `DONE:` without
 `VERIFIED:`, a token mid-line, in lowercase, after a list marker or with no payload, a `NEEDED:` saying nothing
 is needed, a question above the last six lines, a closing question that promises a next step, or a bare tag
-question under a promise. The card holds every rule behind the blocks, and the SessionStart
-hook injects it into context on startup, resume, clear and compact, so shortening a reason removes no rule from
-the agent's context. The `Stop hook card lint` step (`stop_hook_card_lint.py`) holds that every refusal carries the
+question under a promise. `stop-hook-rules.txt` holds every rule behind the blocks, and the
+SessionStart hook puts a short card of them, naming that file, in context on startup, resume, clear and compact, so a
+reason must carry the step it owes itself: the agent opens the file only when that step is unclear. The `Stop hook card lint` step (`stop_hook_card_lint.py`) holds that every refusal carries the
 help line; `tests/hooks/test_stop_refusal_builders.py` and
 `tests/hooks/test_stop_hook_tokens.py` hold the reasons and the named misses.
 
@@ -498,9 +498,9 @@ always be made first. Only the operator's grant, a `REFUSING:`, the ask for a go
 session to end on are exempt. A `DONE:` with the page recorded is `block:unparked-start-decision:` while a line of
 that context handing the operator a decision or an action is quoted in full by no parked question's question or
 context (`parked_writes`). `session_start.py` opens each such line with `OPERATOR ACTION:` (`OPERATOR_ACTION`) and
-`RE_START_DECISION`, built from that constant, matches only the marker at a line's start: the same context carries the rules card and the
-artifact-usage skill, which describe such lines, so matching on wording would refuse every `DONE:` of every session.
-The context is read from the file Claude Code saved it to when it was too large to show. Rows:
+`RE_START_DECISION`, built from that constant, matches only the marker at a line's start: the same context carries the rules card and
+the operator's restored answers, so matching on wording would refuse a `DONE:` for text that hands the operator nothing.
+The context is read from the file Claude Code saved it to when an older hook's output was too large to show. Rows:
 `tests/hooks/test_session_obligations.py`.
 
 **The grant is the operator's text alone.** A record whose `origin.kind` is `peer` or `task-notification`, or
@@ -949,8 +949,8 @@ sentence> <next step> Full reason: <file>`. The next step (`next_step_text`) is 
 mechanical move: the next declared item with the operator's words that directed it (`next_item_action`,
 `item_approval`), or the exact line a wording remedy asks for (`WRITE_THIS_LINE`, such as a hand-off line naming a
 standing item's peer by session id), so the line a session sees always carries its step, never only a file to read. The file is `<session>.refusal.txt` in the hook's state folder and holds the whole
-reason, with the token menu, the help and `BUGGED:` paragraphs and the rules pointer taken out, since the rules card
-already sits in the session's context; a refused stop's first step is to read it. When the file cannot be written,
+reason, with the token menu, the help and `BUGGED:` paragraphs and the rules pointer taken out, since the card in
+the session's context already names the rules file; a refused stop's first step is to read it. When the file cannot be written,
 the feedback carries that whole reason instead. The verdict is marked with emoji. `STOP HOOK:` stays first, because every refusal reader matches that prefix. Only `envelope()`
 shortens the text: `decide()` and the `*_REASON` constants carry it in full, so a row judging a reason judges
 what the hook decided. A stop the hook allows without a token names the rule that allows it (`🟢 EARNED (woken-with-ask-pending)`).

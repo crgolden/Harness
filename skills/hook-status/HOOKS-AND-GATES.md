@@ -3,7 +3,7 @@
 Every Claude Code hook this workspace registers, every check those hooks run, the gate run they judge, and the order a message meets them in,
 drawn as Mermaid flowcharts. This file is the map; the reasons behind each hook stay with their owners:
 `PRETOOLUSE-HOOK.md` (the dispatcher and every PreToolUse check), `STOP-HOOK.md` (the Stop hook),
-`harness/hooks/stop-hook-rules.txt` (what earns a stop, the card every session starts with) and the gate protocol
+`harness/hooks/stop-hook-rules.txt` (what earns a stop, the detail behind the short card every session starts with) and the gate protocol
 the workspace keeps beside its repositories. Each diagram is one file in `diagrams/`, the only copy:
 `scripts/hook_status.py` reads them to render the page with the live state of every session.
 

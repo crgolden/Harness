@@ -66,7 +66,6 @@ SPAN_CHECKOUT_CLEAN = "checkout.clean"
 SPAN_CHECKOUT_GREEN = "checkout.green"
 SPAN_HISTORY_READ = "history.read"
 SPAN_COMMAND_REFUSAL = "command_refusal"
-SPAN_DOCS_READ = "docs_read"
 SPAN_EVALUATE = "evaluate"
 SPAN_HISTORY_COLLECT = "history.collect"
 SPAN_HISTORY_DECLARATION = "history.declaration"
@@ -1171,7 +1170,6 @@ class Cadence:
     open_scan: OpenScan
     task_scan: TaskScan
     known_launches: KnownLaunches
-    full_read: Callable[[handle.Session, str], bool]
     declarations: DeclarationReads
     spoken: OperatorReads
     edited: EditedFiles
@@ -1239,7 +1237,6 @@ def process_cadence(adapters: Adapters) -> Cadence:
         open_scan=functools.partial(command_history.open_gate_scan, transcripts=adapters),
         task_scan=functools.partial(command_history.task_gate_scan, transcripts=adapters),
         known_launches=functools.partial(command_history.known_launches, transcripts=adapters),
-        full_read=functools.partial(live_full_read, adapters=adapters),
         declarations=live_declaration_reads(adapters),
         spoken=live_operator_reads(adapters),
         edited=functools.partial(live_edited, adapters=adapters),
@@ -4557,42 +4554,6 @@ def script_body(command: str | None, *, cadence: Cadence) -> str | None:
     return read_text(path, cadence=cadence) if path and cadence.files.is_file(path) else None
 
 
-GATES_DOC_UNREAD_REASON = messages.Message(
-    "gate_cadence_check.GATES_DOC_UNREAD_REASON",
-    ": this session has not read {doc} in full since its last compaction. Every gate and "
-    "probe runs under its rules (the slot and queue, the work-product declaration, dropped and corrected items, "
-    "approvals), and a gate launched without them is trial and error against these refusals. Read the whole file "
-    "(no limit and no offset, or ranges that cover it end to end), then retry this command.",
-)
-
-
-def agents_doc_check_module() -> ModuleType:
-    from harness.hooks import agents_doc_check
-
-    return agents_doc_check
-
-
-def gates_doc_paths(workspace: str, *, cadence: Cadence) -> list[str]:
-    named = cadence.environ.get(env_names.HARNESS_GATE_PROTOCOL_DOC)
-    if not named:
-        return []
-    found = session_home.workspace_path(named, workspace)
-    return [os.path.normpath(found)] if found and cadence.files.is_file(found) else []
-
-
-def gates_doc_unread(transcript: handle.Session, docs: list[str], *, cadence: Cadence) -> messages.Text | None:
-    if not docs or not transcript:
-        return None
-    if any(cadence.full_read(transcript, doc) for doc in docs):
-        return None
-    return protocol_reason(GATES_DOC_UNREAD_REASON, doc=next(iter(docs)))
-
-
-def live_full_read(transcript: handle.Session, doc: str, *, adapters: Adapters) -> bool:
-    reader = agents_doc_check_module()
-    return bool(reader.has_full_read(transcript, doc, reader.process_reads(adapters)))
-
-
 def file_age(path: str, now: float, *, cadence: Cadence) -> float | None:
     try:
         return now - cadence.files.modified(path)
@@ -5351,14 +5312,6 @@ def timed_decision(
         kind = classify(command, cadence=cadence)
     if kind is None or command is None:
         return DEFER, None
-    with timed(SPAN_DOCS_READ):
-        unread = (
-            None
-            if kind == INLINE
-            else gates_doc_unread(transcript, gates_doc_paths(workspace, cadence=cadence), cadence=cadence)
-        )
-    if unread:
-        return DENY, unread
     with timed(SPAN_EVALUATE):
         return evaluator(command, transcript, tool_use_id)
 

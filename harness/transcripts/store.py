@@ -1855,7 +1855,6 @@ def listed_reads() -> dict[str, Listed]:
         ENDED_TASK: Listed(TASKS_ENDED, 0),
         KNOWN_USE: Listed(USES_NAMED, 0),
         TOOL_EDITS_NAMED: Listed(TOOL_TARGET_NAMES, 1),
-        TOOL_USES_NAMED_AFTER: Listed(TOOL_TARGET_NAMES, 1),
         NAMED_TOOL_TARGETS.first: Listed(TOOL_TARGET_NAMES, 1),
         SHELL_EDITS_NAMED: Listed(SHELL_TARGET_NAMES, 1),
         TOOL_TARGETS.newest: Listed(TOOL_TARGET_PATHS, 1),
@@ -2821,9 +2820,6 @@ def edit_select(table: str, index: tuple[str, str], terms: str) -> str:
 
 TOOL_EDITS_NAMED = edit_select(BLOCKS, TARGET_NAME_INDEX, all_of(f"{NAME} = ?", f"{TARGET_NAME} = ?", USE_BLOCK))
 TOOL_EDITS_FROM = edit_select(BLOCKS, NAME_INDEX, all_of(f"{NAME} = ?", f"{RECORD} >= ?", USE_BLOCK))
-TOOL_USES_NAMED_AFTER = edit_select(
-    BLOCKS, TARGET_NAME_INDEX, all_of(f"{NAME} = ?", f"{TARGET_NAME} = ?", f"{RECORD} > ?", USE_BLOCK)
-)
 
 
 @dataclasses.dataclass(frozen=True)

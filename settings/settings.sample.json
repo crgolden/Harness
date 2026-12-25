@@ -4,7 +4,6 @@
     "HARNESS_WORKSPACE": ".",
     "HARNESS_BOARD_URL": "https://claude.ai/artifact/<board id>",
     "HARNESS_MESSAGES": "config/messages.json",
-    "HARNESS_GATE_PROTOCOL_DOC": "docs/GATES.md",
     "HARNESS_REPO_GUIDE": "docs/repos/{repo}.md",
     "HARNESS_DOCS_FOLDER": "docs",
     "HARNESS_STATUS_DOCS": "BACKLOG.md;AUDIT_LEDGER.md",

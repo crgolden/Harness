@@ -148,7 +148,6 @@ document with code. The `Tree source lint` step (`markdown_read_lint`) enforces 
 `integration/`, no step entry `gate.steps.psd1` names and no module such an entry imports joins the repository's own
 root (`harness_root`, `__file__`) with a markdown file name, following module constants and imports to find either;
 its planted readers prove each run that the rule still finds both shapes and passes a JSON file and a fixture root.
-A hook that shows a doc to the session (the SessionStart hook's artifact-usage skill) is no test and no step.
 
 ## Verdict ledgers
 

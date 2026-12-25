@@ -12,11 +12,10 @@ are one check each:
 | Tools | Check | Rows |
 |---|---|---|
 | every tool | `peer_message_check.py`: a peer's question waits for its `SendMessage` reply | `test_peer_message_check.py` |
-| every tool | `goal_check.py`: no goal, no registration, no consent, SessionStart context unread, no parking-lot page | `tests/hooks/test_goal_check.py` |
+| every tool | `goal_check.py`: no goal, no registration, no consent, no parking-lot page | `tests/hooks/test_goal_check.py` |
 | `Edit`, `Write`, `NotebookEdit` | `main_checkout_check.py`: no file-tool write in the hooks' own checkout on its default branch; a hook change ejects | `test_main_checkout_check.py` |
 | `PowerShell`, `Monitor` | `shell_command_rules.py`: shell-command deny branches plus the allow tail | `test_shell_command_rules.py`, `test_shell_command_scripts.py`, `test_shell_command_worktrees.py`, `test_stash_rule.py` |
 | `PowerShell`, `Monitor` | `gate_cadence_check.py`: hold every quality-check command to the gate protocol | `test_cadence_*.py`, `test_command_history_*.py` |
-| `Edit`, `Write` | `agents_doc_check.py`: refuse the first edit in a repo until its agent guide (`HARNESS_REPO_GUIDE`) is read | `test_agents_doc_check.py` |
 | `Edit`, `Write` | `doc_state_check.py`: refuse to write operational state into a permanent markdown doc, or any edit of a work-product declaration | `test_doc_state_check.py` |
 | `Read`, `Grep`, `Glob` | `read_scope_check.py`: no read a permission prompt would freeze the session on | `test_read_scope_check.py` |
 | the claude-artifacts db and publish tools, `Edit`, `Write` | `artifact_check.py`: the parking-lot page's shape; an agent never answers a question | `test_artifact_*.py` |
@@ -266,36 +265,6 @@ Legitimate commands denied by design, because they contain `;` or `|` and would 
    must strip, an em-dash `prose_lint.py` must flag. An in-process row cannot see it; the discriminating row runs the
    entry in a child with `PYTHONUTF8=0` (`integration/hooks/test_hook_dispatcher_process.py`).
 
-## `Edit|Write` -> `agents_doc_check.py`
-
-Denies the first `Edit`/`Write` in a repo until that session has read the repo's agent guide end to end. The
-guide is the workspace-relative path `HARNESS_REPO_GUIDE` names, its `{repo}` slot filled with the repo's folder
-name; with the setting unset the check defers.
-
-- **The dispatcher calls `evaluate` in process** for `Edit` and `Write`; the module has no entry of its own.
-  `evaluate` takes a `DocCheck` (the workspace and a `Reads` of the files, the guide's reads and the error
-  recorder); `process_check` builds the live one, and the gate-cadence check's `GATES.md` read uses the same
-  `has_full_read` over `process_reads`.
-- **The transcript is the record**, read from the hook payload's `transcript_path`, so no second hook tracks
-  reads, and only the **agent's own** `Read` tool_use blocks count: a read the operator issues on the agent's
-  behalf does not.
-- **Only the reads since the newest compaction count.** A compaction drops every earlier read, so
-  `session.file_reads_since_compaction` takes the guide's path and seeks only the `Read` calls naming that file
-  after the newest record whose `isCompactSummary` is true, so it reads neither the history before it nor any other
-  file's reads. A line that merely quotes the field starts nothing.
-- **Scope is narrow by construction.** Only `<workspace>/<Repo>/...` whose guide exists is judged, so a repo with
-  no guide, the scratchpad and everything outside the workspace defer.
-- **A missing transcript defers; an unreadable one refuses.** With no transcript file there is nothing to judge, so
-  the edit goes ahead. A transcript the handler cannot read holds no read of the guide it can count, so the edit is
-  refused as unread, and so is a gate while the gate guide cannot be shown read, since both share
-  `has_full_read`.
-- **It cannot tell reading from skimming.** It checks that the line ranges were requested, not that anything
-  was understood.
-
-`tests/hooks/test_agents_doc_check.py` holds the rows, both directions, on `FakeFiles` and a transcript written there.
-They encode the record shape the check reads, which is Claude Code's: `Read` blocks carry `limit` and `offset`
-as integers, a cut-short result says so in its text, and a compaction is a top-level `isCompactSummary` flag.
-
 ## The doc-state check: `Edit|Write` -> `doc_state_check.py`
 
 Denies a markdown edit that writes operational state into a permanent doc, and any Edit or Write of a
@@ -303,8 +272,7 @@ work-product declaration. The dispatcher calls `evaluate(file_path, new_text, ol
 
 **It enforces a mechanical tell, not a motive, and a pass is not evidence the motive is handled.**
 It matches a shouted status word beside a date, a heading asserting a present condition, a pasted HTTP
-header, and a phrase naming the writer's own git or deploy state. Treat it as a floor, like the
-reading-coverage check.
+header, and a phrase naming the writer's own git or deploy state. Treat it as a floor.
 
 - **A date only counts beside a status word.** Dating a durable finding is provenance; dating a *status*
   is the defect, and no regex separates the two, so both signals must sit on one line.
@@ -340,9 +308,8 @@ not simply denying every markdown write. Delete the file afterwards.
 
 ## The gate-cadence check: `PowerShell` -> `gate_cadence_check.py`
 
-Enforces the gate protocol. The rules and why they exist live in the workspace's gate protocol doc
-(`HARNESS_GATE_PROTOCOL_DOC`, which a session reads in full before its first gate);
-what belongs here is the wiring, the state model and the gaps.
+Enforces the gate protocol. The rules and why they exist live in the workspace's gate protocol doc,
+a reference no check makes a session read; what belongs here is the wiring, the state model and the gaps.
 
 - **A second hook inside the `PowerShell` matcher entry**, beside the shell check, one concern each. Claude
   Code runs every matching hook to completion and merges `PreToolUse` decisions most restrictive first,
@@ -836,7 +803,7 @@ own `main()` calls, so every check keeps its harness.
   the harness caps the bootstrap's length.
 - **Routing reproduces the matchers.** The peer check and the goal check judge every tool; the shell and cadence checks judge
   `PowerShell` and `Monitor` (`SHELL_TOOLS`), since a Monitor runs a shell command of its own, which otherwise
-  reaches the operator as a permission prompt instead of a refusal; the agents-doc and doc-state checks judge `Edit` and `Write`; the main-checkout check judges
+  reaches the operator as a permission prompt instead of a refusal; the doc-state check judges `Edit` and `Write`; the main-checkout check judges
   `Edit`, `Write` and `NotebookEdit`; the read-scope check judges `Read`, `Grep` and `Glob`, so the dispatcher's
   `PreToolUse` registration matches every tool. The dispatcher owns checks and hooks only, and the harness pins
   its list to exactly these, so a check is added only by an approved change to that row. `Edit|Write` is an exact-name
@@ -865,7 +832,7 @@ own `main()` calls, so every check keeps its harness.
   recording costs one local append, and timing bounds nothing. The gate-cadence hook, the one check whose own parts
   can run long, writes a line of its own per dispatched call (`timed_decide`; a test calling `decide` writes none) to
   `cadence-<UTC date>.log` beside it: one span per check it ran
-  (`script_abuse`, `in_turn_poll`, `classify`, `docs_read`, `command_refusal`, `evaluate_probe`,
+  (`script_abuse`, `in_turn_poll`, `classify`, `command_refusal`, `evaluate_probe`,
   `script_and_checkout_refusal`, `session_history`), so a slow `check:harness.hooks.gate_cadence_check`
   span on the dispatcher's line is read down to the check that took it. The artifact check does the same in
   `artifact-<UTC date>.log` (`state_file`, `publish`, `master_turn`, `refused_resend`, `foreign_page`,
@@ -905,14 +872,16 @@ own `main()` calls, so every check keeps its harness.
   and their composition are `session_start.py`: `gather` runs each step over the frozen `Start` the entry builds
   (`session_start_io.process_start`), each step timed under its own span, and `respond` reads the payload text, a
   payload that is no JSON or no mapping read as empty. The decisions' rows are in `tests/hooks/test_session_start.py`,
-  the composition's and the framing's in `tests/hooks/test_session_start_gather.py`. The Stop-hook rules card
-  (`stop-hook-rules.txt`) in full, since a Stop block names only
-  the check that failed, and the artifact-usage skill's `SKILL.md` without its front matter; a missing one is reported
-  to the operator and the agent, never skipped. `AGENT_MACHINE_TYPE` is read from the environment, which the
-  account's configuration step sets; unset, it is reported. `GATE_LIBRARY` is read the same way and resolved against
+  the composition's and the framing's in `tests/hooks/test_session_start_gather.py`. A short card of the Stop-hook
+  rules (`RULES_CARD_LINE`) names every stop token and points to `stop-hook-rules.txt` and the artifact-usage skill's
+  `SKILL.md`, which a session opens only when it needs the detail. **The whole output stays under
+  `claude_code_protocol.ADDITIONAL_CONTEXT_LIMIT`**, past which Claude Code saves a hook's context to a file and shows
+  only a preview: `context_text` cuts the lines at `LINES_ROOM` and the restored answers at the room left, each cut
+  ending in a note that says so, and the steps that can run long come last. `AGENT_MACHINE_TYPE` is read from the
+  environment, which the account's configuration step sets; unset, it is reported. `GATE_LIBRARY` is read the same way and resolved against
   the workspace, where a session's `gate.ps1` resolves it: unset, it is a warning; naming no file, it is an
   `OPERATOR ACTION:` line, since every gate stops at its first line (`gate_library_step`); a value naming a file is
-  only shown. Before anything is read from it, the checkout the hook
+  only shown. Before a skill is linked from it, the checkout the hook
   runs from is fast-forwarded to origin's default branch (`session_start.sync`), only on that branch with no local
   commits, no uncommitted file that differs from origin and no gate holding the account's slot; a checkout left
   behind is reported to both readers, and so is a missing board URL (`HARNESS_BOARD_URL`), whose value goes in
@@ -923,11 +892,10 @@ own `main()` calls, so every check keeps its harness.
   replaced and reported. On Windows Server 2019 the classic console renderer is set and QuickEdit restored, a
   platform difference read from the Windows version. A session whose working directory is the checkout gets a
   `systemMessage` to start Claude Code in the workspace, since a session there keeps a project folder no other
-  session or hook reads. A session outside the workspace gets one short line and none of the context, since Claude
-  Code saves a hook output too large to show inline into `~/.claude/projects/<that directory>` and OneDrive carries
-  that stray folder to every machine. After a compaction, the operator's answers read back from the session's
-  parking-lot page (`answered_questions.py`) go back in context verbatim, since the summary paraphrases or drops
-  them; a failure to read them is reported, never fatal.
+  session or hook reads. A session outside the workspace gets one short line and none of the context, since the
+  board and the rules are the workspace's. After a compaction, the operator's answers read back from the session's
+  parking-lot page (`answered_questions.py`) go back in context, each cut to one line, since the summary
+  paraphrases or drops them; a failure to read them is reported, never fatal.
 - **`main_checkout_check.py` keeps the hooks' own checkout out of a session's reach.** It denies an
   `Edit`, `Write` or `NotebookEdit` of any path in the checkout on `main` (resolved, so a skill edited through a
   skills junction counts), pointing to the session's branch worktree, and an `Edit` or
@@ -951,15 +919,13 @@ own `main()` calls, so every check keeps its harness.
   by `goal_pin.goal_in_force` (STOP-HOOK.md, "The goal is the operator's"). The session must open with one,
   before its third operator message; `GOAL: none` retires a text goal and the session is refused again. The Stop
   hook holds every earned stop to restating the goal (`stop-hook-rules.txt`, "The goal").
-- **With a goal in force, the session-start steps come before any work.** `goal_check.session_start` reads
-  the newest `hook_additional_context` attachment whose `hookEvent` is `SessionStart`. When its content names the
-  file Claude Code saved it to ("Full output saved to: <path>"), every call but the reply tools and a `Read` of
-  exactly that path is denied until a `Read` of it, made after that attachment, comes back without `is_error`; a
-  compaction or resume adds a new attachment whose file is read again. Then, until
+- **With a goal in force, the session's page comes before any work, and no document does.** No check makes a session
+  read a file first: a guide or a rules file is a reference it opens when it needs one. Until
   `%TEMP%\claude\parking-lot\<session>\state.json` records a URL, only the setup calls run: `Read`, `Skill`,
   `ToolSearch`, the claude-artifacts publish and db tools, `declare_capabilities`, and a PowerShell command opening `python ...parking_lot.py render|record-url|show` or
-  `Get-Date`. A SessionStart attachment older than the goal check file's modification time is held to neither step,
-  and a transcript with none (a fixture, the triage runner, which has its own hooks) is unaffected. The dispatcher
+  `Get-Date`. The rule holds a session whose newest `hook_additional_context` attachment for `SessionStart`
+  (`goal_check.session_start`) is no older than the goal check file's modification time; a transcript with none
+  (a fixture, the triage runner, which has its own hooks) is unaffected. The dispatcher
   passes `tool_input` to the goal check for this. Every read goes through a `Goals` (the files, the places the
   registration reads, the board, the prompt rule, the goal pin, the goal records, the session start, the first
   stamped record and the recorded page); `process_goals()` builds the live one, and `tests/hooks/test_goal_check.py` holds the rows on fakes.
@@ -1088,7 +1054,7 @@ back from a page it published itself (the URL comes from Claude Code's own publi
 writes), leaving out any question this session ever wrote an answer to. `operator_words.operator_texts`
 adds them to the operator's chat messages, so a work-product approval, an acceptance check or a dropped item can
 quote a page answer exactly as it quotes a chat message. The rules for agents are the artifact-usage skill, which
-the SessionStart hook puts in every session's context.
+the SessionStart hook's card points to.
 
 **Wiring and rows.** Every read reaches the machine through a frozen `Page` (the files, every session's parking-lot
 folder and this session's, the page template, the commit messages written for a checkout, the cadence hook's
@@ -1197,8 +1163,8 @@ fallback. Rows: `tests/hooks/test_command_writes.py`, on `FakeFiles` and a recor
 1. Every suite named here runs as its gate step, and a test of one as a probe
    (`pwsh -File "<checkout>\gate.ps1" -Only '<file>::<test>'`), never by running the file. A change to the
    shell check reaches the four `shell_command_rules` files in the harness table above. A change to the dispatcher or to how any check is called reaches
-   the dispatcher's suites. A change to either `Edit|Write` check reaches `test_agents_doc_check.py` **and**
-   `test_doc_state_check.py` as well as the shell check's suite, since any `settings.json` edit touches all three.
+   the dispatcher's suites. A change to the doc-state check reaches `test_doc_state_check.py`
+   as well as the shell check's suite, since any `settings.json` edit touches both.
    A change to the gate-cadence check reaches the `test_cadence_*.py` files, and one to the comment reminder
    `test_comment_reminder.py`. The doc-prose reminder imports from both the comment reminder and the doc-state
    check, so a change to either also reaches `test_doc_prose_reminder.py`.

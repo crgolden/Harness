@@ -211,31 +211,9 @@ def saved_start(saved: str, at: object = None) -> Record:
     return context([preview(saved)], at)
 
 
-def read_call(use_id: str, path: str) -> Record:
-    part = {
-        protocol.TYPE: protocol.TOOL_USE,
-        protocol.BLOCK_ID: use_id,
-        protocol.TOOL_NAME_FIELD: protocol.READ,
-        protocol.TOOL_INPUT_FIELD: {protocol.FILE_PATH: path},
-    }
-    return {protocol.TYPE: protocol.ASSISTANT, protocol.MESSAGE: {protocol.CONTENT: [part]}}
-
-
-def result(use_id: str, error: bool) -> Record:
-    part = {protocol.TYPE: protocol.TOOL_RESULT, protocol.TOOL_USE_ID: use_id, protocol.IS_ERROR: error}
-    return {protocol.TYPE: protocol.USER, protocol.MESSAGE: {protocol.CONTENT: [part]}}
-
-
-def unread(bench: Bench) -> str:
+def start_saved(bench: Bench) -> str:
     saved = os.path.join(bench.place(), generated.lowercase_token())
     bench.write([status(generated.text()), saved_start(saved)])
-    return saved
-
-
-def read_back(bench: Bench) -> str:
-    saved = os.path.join(bench.place(), generated.lowercase_token())
-    use_id = generated.lowercase_token()
-    bench.write([status(generated.text()), saved_start(saved), read_call(use_id, saved), result(use_id, False)])
     return saved
 
 
@@ -720,7 +698,7 @@ def test_must_read_a_start_shown_whole() -> None:
     text = generated.text()
     at = moment()
     bench.write([context([text], at.isoformat())])
-    assert bench.start() == session.SessionStart(at, None, False, text)
+    assert bench.start() == session.SessionStart(at, None, text)
 
 
 def test_must_read_the_newest_start_in_the_transcript() -> None:
@@ -746,7 +724,7 @@ def test_must_join_a_starts_text_parts_by_line() -> None:
 
 def test_must_name_the_file_a_start_was_saved_to() -> None:
     bench = Bench()
-    saved = unread(bench)
+    saved = start_saved(bench)
     assert bench.held_start().saved == saved
 
 
@@ -771,37 +749,7 @@ def test_must_read_the_newest_start() -> None:
     assert bench.held_start().text == newest
 
 
-def test_must_mark_a_saved_start_read_once_its_read_comes_back() -> None:
-    bench = Bench()
-    read_back(bench)
-    assert bench.held_start().read
-
-
-def test_control_a_read_that_came_back_with_an_error_reads_nothing() -> None:
-    bench = Bench()
-    saved = os.path.join(bench.place(), generated.lowercase_token())
-    use_id = generated.lowercase_token()
-    bench.write([saved_start(saved), read_call(use_id, saved), result(use_id, True)])
-    assert not bench.held_start().read
-
-
-def test_control_a_read_of_another_file_reads_nothing() -> None:
-    bench = Bench()
-    saved = os.path.join(bench.place(), generated.lowercase_token())
-    use_id = generated.lowercase_token()
-    bench.write([saved_start(saved), read_call(use_id, bench.place()), result(use_id, False)])
-    assert not bench.held_start().read
-
-
-def test_must_hold_a_new_start_unread_after_an_earlier_one_was_read() -> None:
-    bench = Bench()
-    saved = os.path.join(bench.place(), generated.lowercase_token())
-    use_id = generated.lowercase_token()
-    bench.write([saved_start(saved), read_call(use_id, saved), result(use_id, False), saved_start(saved)])
-    assert not bench.held_start().read
-
-
-def test_must_read_a_start_appended_after_an_earlier_read() -> None:
+def test_must_read_a_start_appended_after_an_earlier_one_was_asked_for() -> None:
     bench = Bench()
     first, newest = generated.text(), generated.text()
     bench.write([context([first])])
@@ -822,28 +770,24 @@ def test_must_hold_a_start_after_the_rule_to_it() -> None:
     bench = Bench()
     at = moment()
     bench.rule_at(at)
-    assert goal_check.started_under_the_rule(
-        session.SessionStart(later(at), None, False, generated.text()), bench.goals()
-    )
+    assert goal_check.started_under_the_rule(session.SessionStart(later(at), None, generated.text()), bench.goals())
 
 
 def test_control_a_start_before_the_rule_is_not_held() -> None:
     bench = Bench()
     at = moment()
     bench.rule_at(later(at))
-    assert not goal_check.started_under_the_rule(session.SessionStart(at, None, False, generated.text()), bench.goals())
+    assert not goal_check.started_under_the_rule(session.SessionStart(at, None, generated.text()), bench.goals())
 
 
 def test_must_hold_a_start_with_no_time_to_the_rule() -> None:
     bench = Bench()
     bench.rule_at(moment())
-    assert goal_check.started_under_the_rule(session.SessionStart(None, None, False, generated.text()), bench.goals())
+    assert goal_check.started_under_the_rule(session.SessionStart(None, None, generated.text()), bench.goals())
 
 
 def test_must_hold_every_start_to_the_rule_with_no_rule_time() -> None:
-    assert goal_check.started_under_the_rule(
-        session.SessionStart(moment(), None, False, generated.text()), Bench().goals()
-    )
+    assert goal_check.started_under_the_rule(session.SessionStart(moment(), None, generated.text()), Bench().goals())
 
 
 @pytest.mark.parametrize("page_setup_tool", goal_check.PAGE_SETUP_TOOLS)
@@ -881,30 +825,16 @@ def test_control_another_tool_is_no_setup() -> None:
     assert not goal_check.is_page_setup(generated.uppercase_token(), get_date())
 
 
-def test_must_deny_work_until_the_saved_start_is_read() -> None:
+def test_must_let_work_run_with_a_saved_start_nobody_read() -> None:
     bench = Bench()
-    saved = unread(bench)
-    reason = goal_check.UNREAD_START_REASON.format(path=saved)
-    assert bench.judge(generated.uppercase_token(), {}) == (goal_check.DENY, reason)
-
-
-def test_must_let_the_read_of_the_saved_start_run() -> None:
-    bench = Bench()
-    saved = unread(bench)
-    assert bench.judge(protocol.READ, {protocol.FILE_PATH: saved}) == (goal_check.DEFER, None)
-
-
-def test_control_a_read_of_another_file_before_the_saved_start_is_denied() -> None:
-    bench = Bench()
-    saved = unread(bench)
-    reason = goal_check.UNREAD_START_REASON.format(path=saved)
-    assert bench.judge(protocol.READ, {protocol.FILE_PATH: bench.place()}) == (goal_check.DENY, reason)
+    start_saved(bench)
+    assert bench.judge(generated.uppercase_token(), {}) == (goal_check.DEFER, None)
 
 
 def test_must_deny_work_until_the_page_is_recorded() -> None:
     bench = Bench()
     bench.page = None
-    read_back(bench)
+    start_saved(bench)
     assert bench.judge(generated.uppercase_token(), {}) == (goal_check.DENY, messages.text(goal_check.NO_PAGE_REASON))
 
 
@@ -912,7 +842,7 @@ def test_must_deny_work_until_the_page_is_recorded() -> None:
 def test_must_let_page_setup_run_before_the_page_is_recorded(page_setup_tool: str) -> None:
     bench = Bench()
     bench.page = None
-    read_back(bench)
+    start_saved(bench)
     assert bench.judge(page_setup_tool, {}) == (goal_check.DEFER, None)
 
 
@@ -929,5 +859,5 @@ def test_must_judge_the_start_of_a_session_with_no_id() -> None:
     bench = Bench()
     bench.page = None
     bench.session = None
-    read_back(bench)
+    start_saved(bench)
     assert bench.judge(generated.uppercase_token(), {}) == (goal_check.DENY, messages.text(goal_check.NO_PAGE_REASON))

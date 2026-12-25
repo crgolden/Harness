@@ -394,7 +394,7 @@ BUGGED_OPTION = messages.Message(
     "honest stop you missed, and the review finds it.",
 )
 RULES_CARD = messages.Message(
-    "stop_check.RULES_CARD", "Rules: harness/hooks/stop-hook-rules.txt (in your context since session start)."
+    "stop_check.RULES_CARD", "Rules: harness/hooks/stop-hook-rules.txt (open it only when this is unclear)."
 )
 STOP_RULES_POINTER = messages.Message(
     "stop_check.STOP_RULES_POINTER",

@@ -16,11 +16,10 @@ flowchart TD
   FAN --> G3[main-checkout check<br/>Edit, Write, NotebookEdit]
   FAN --> G4[shell check<br/>PowerShell]
   FAN --> G5[gate-cadence check<br/>PowerShell]
-  FAN --> G6[agent-guide check<br/>Edit, Write]
-  FAN --> G7[doc-state check<br/>Edit, Write]
-  FAN --> G8[read-scope check<br/>Read, Grep, Glob]
-  FAN --> G9[artifact check<br/>claude-artifacts db and publish tools, Edit, Write]
-  G1 & G2 & G3 & G4 & G5 & G6 & G7 & G8 & G9 --> MERGE{Merge the verdicts}
+  FAN --> G6[doc-state check<br/>Edit, Write]
+  FAN --> G7[read-scope check<br/>Read, Grep, Glob]
+  FAN --> G8[artifact check<br/>claude-artifacts db and publish tools, Edit, Write]
+  G1 & G2 & G3 & G4 & G5 & G6 & G7 & G8 --> MERGE{Merge the verdicts}
   MERGE -- a check failed to load<br/>or raised --> FAILDENY[deny naming the check<br/>reply tools exempt]
   MERGE -- any deny --> DENY[Tool result: PreToolUse:Tool hook error: Blocked ...]
   FAILDENY --> DENY

@@ -101,21 +101,6 @@ def test_must_hand_the_cadence_check_the_command_transcript_use_id_tool_and_inpu
     )
 
 
-def test_must_hand_the_agents_doc_check_the_file_cwd_and_transcript() -> None:
-    check = mock.Mock()
-    path = generated.lowercase_token()
-    payload = call_payload(protocol.EDIT, tool_input={protocol.FILE_PATH: path})
-    call = call_of(payload)
-    assert dispatcher.agents_doc_check(check, call) is check.evaluate.return_value
-    check.evaluate.assert_called_once_with(path, payload[dispatcher.CWD], call.transcript, check=call.adapters)
-
-
-def test_control_an_edit_naming_no_file_is_not_in_the_agents_doc_checks_scope() -> None:
-    check = mock.Mock()
-    assert dispatcher.agents_doc_check(check, call_of(call_payload(protocol.EDIT))) == dispatcher.NOT_IN_SCOPE
-    check.evaluate.assert_not_called()
-
-
 def test_must_hand_the_doc_state_check_a_writes_whole_content() -> None:
     check = mock.Mock()
     path, content = generated.lowercase_token(), generated.text()

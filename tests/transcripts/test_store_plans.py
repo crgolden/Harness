@@ -69,7 +69,6 @@ FIXED_READS = (
     (store.NEWEST_REACHED, marked(store.NEWEST_REACHED)),
     (store.RUN_OF, (text_lines.FILE_START,)),
     (store.NEWEST_USES, marked(store.NEWEST_USES, store.FURTHEST, store.NEWEST)),
-    (store.TOOL_USES_NAMED_AFTER, marked(store.TOOL_USES_NAMED_AFTER, store.NO_ROW)),
     (store.OPEN_USES, marked(store.OPEN_USES)),
     (store.OPEN_TASKS, store.NO_VALUES),
     (store.OPEN_AGENTS, store.NO_VALUES),

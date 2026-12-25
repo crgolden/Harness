@@ -155,8 +155,6 @@ class Bench:
         self.scans: dict[handle.Session, dict[str, Any]] = {}
         self.edits: dict[handle.Session, list[tuple[str, str | None]]] = {}
         self.not_gates: set[str] = set()
-        self.full_reads: set[tuple[handle.Session, str]] = set()
-        self.read_asks: list[tuple[handle.Session, str]] = []
         self.declared = folder(word())
         self.docs: dict[str, dict[str, Any]] = {}
         self.logs: dict[str, list[dict[str, Any]]] = {}
@@ -200,7 +198,6 @@ class Bench:
             open_scan=self.open_scan,
             task_scan=self.task_scan,
             known_launches=self.known_launches,
-            full_read=self.full_read,
             declarations=check.DeclarationReads(
                 path=self.declaration_path,
                 load=self.docs.get,
@@ -389,10 +386,6 @@ class Bench:
     def operator_wrote(self, transcript: handle.Session, at: float) -> bool:
         self.wrote_asks.append((transcript, at))
         return any(moment > at for moment in self.written)
-
-    def full_read(self, transcript: handle.Session, doc: str) -> bool:
-        self.read_asks.append((transcript, doc))
-        return (transcript, doc) in self.full_reads or not transcript_fixtures.present(self.files, transcript)
 
     def history_scan(
         self, transcript: handle.Session, judges: command_history.Judges, _ask: command_history.HistoryAsk

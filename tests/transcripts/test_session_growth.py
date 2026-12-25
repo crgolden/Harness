@@ -22,7 +22,6 @@ from tests.transcripts.growth_traffic import (
     PLANTED_ID,
     PLANTED_SAID,
     QUESTION_ID,
-    READ_FILE,
     REREAD_BYTES,
     RUNNING_CALL,
     RUNNING_TASK,
@@ -175,9 +174,6 @@ QUESTIONS: dict[Callable[..., object], Question] = {
         t, session.TranscriptOrder(m.offset), transcripts=a
     ),
     session.unanswered_peer_messages: lambda t, a, m: session.unanswered_peer_messages(t, every_body, transcripts=a),
-    session.file_reads_since_compaction: lambda t, a, m: session.file_reads_since_compaction(
-        t, READ_FILE, transcripts=a
-    ),
     session.halts: lambda t, a, m: session.halts(t, transcripts=a),
     session.newest_goal_clear: lambda t, a, m: session.newest_goal_clear(t, transcripts=a),
     session.marked_feedback_count: lambda t, a, m: session.marked_feedback_count(

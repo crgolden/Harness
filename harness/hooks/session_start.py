@@ -47,27 +47,30 @@ BOARD_UNSET = messages.Message(
 )
 RULES_CARD_LINE = messages.Message(
     "session_start.RULES_CARD_LINE",
-    "Stop-hook rules, in force for every turn of this session ({label}):\n{text}",
-)
-RULES_CARD_MISSING = messages.Message(
-    "session_start.RULES_CARD_MISSING",
-    "WARNING: the Stop-hook rules card did not load. Read {label} in full before ending any turn.",
-)
-RULES_CARD_MISSING_MESSAGE = messages.Message(
-    "session_start.RULES_CARD_MISSING_MESSAGE",
-    "The Stop-hook rules card is missing at {label}, so this session started without it. Redeploy the hooks.",
-)
-ARTIFACT_SKILL_LINE = messages.Message(
-    "session_start.ARTIFACT_SKILL_LINE",
-    "The artifact-usage skill, in force for every write to a parking-lot page ({label}):\n{text}",
-)
-ARTIFACT_SKILL_MISSING = messages.Message(
-    "session_start.ARTIFACT_SKILL_MISSING",
-    "WARNING: the artifact-usage skill did not load. Read {label} in full before writing to any parking-lot page.",
-)
-ARTIFACT_SKILL_MISSING_MESSAGE = messages.Message(
-    "session_start.ARTIFACT_SKILL_MISSING_MESSAGE",
-    "The artifact-usage skill is missing at {label}, so this session started without it. Pull the checkout.",
+    "Stop-hook rules, in force for every turn of this session. This card is enough to work from: no check owes a "
+    "read of a document. Open {rules} only when a refusal or an unusual stop needs the detail.\n"
+    "- Every turn ends on an earned stop. With none, keep working with a tool call: a status report or an announced "
+    "next step earns nothing.\n"
+    "- A stop token counts only in capitals and opening its own line, and the goal's words go with it verbatim "
+    "(`REFUSING:` owes none).\n"
+    "- A closing question or `NEEDED:` asks for what only the operator can give. Park it on the parking-lot page "
+    "first, name its id (such as q6) and the declared item it blocks, and ask it once per operator message.\n"
+    "- `WAITING:` names a run you started that is still going. `QUEUED:` names the peer session, the gate slot or "
+    "the landing you wait on once your own items are done.\n"
+    "- `REFUSING:` declines the request, quoting at least four words of the operator's newest message in double "
+    "quotes.\n"
+    "- `DONE:` is for the whole ask finished, with a `VERIFIED:` line naming the command you ran and what it "
+    "printed.\n"
+    "- `BUGGED:` is for a defect in the hook that refuses every honest token, and stands only once "
+    "harness/entries/review_bugged_stop.py agrees. `IDLE:` is the master session's alone.\n"
+    "- When the operator asks something, answer it before any other call, in a reply with no tool call and no stop "
+    "token.\n"
+    "- An ask to commit or push carries the drafted message in the reply, with no attribution trailer, and the same "
+    "message is parked on the page.\n"
+    "- A refusal names the step it owes: take that step before the next stop.\n"
+    "- Name every session by its session id, never by its name.\n"
+    "- On a parking-lot page, write only your own page, never an answer to a question, pin each write with "
+    "ifVersion and measure each time. {skill} holds the rest: open it when a write is refused or unclear.",
 )
 SKILL_LINKED = messages.Message("session_start.SKILL_LINKED", "Linked the new skill {name}: {link} -> {target}")
 SKILL_REPOINTED = messages.Message(
@@ -182,8 +185,7 @@ SYNC_CURRENT = messages.Message(
 )
 SYNC_ADVANCED = messages.Message(
     "session_start.SYNC_ADVANCED",
-    "Fast-forwarded the checkout at {checkout} from {head} to {target} (origin/{branch}) before reading the rules "
-    "card and the skills.",
+    "Fast-forwarded the checkout at {checkout} from {head} to {target} (origin/{branch}) before linking the skills.",
 )
 SYNC_STATE = messages.Message(
     "session_start.SYNC_STATE",
@@ -208,10 +210,19 @@ ANSWERS_UNRESTORED = messages.Message(
     "WARNING: the operator's parking-lot answers were not restored after the compaction ({error}). Read the page's "
     "answered questions before asking anything.",
 )
+ANSWERS_CUT = messages.Message(
+    "session_start.ANSWERS_CUT",
+    "The answers were cut here to fit, so the last one shown may be incomplete. The page's questions with status "
+    "answered hold them all: query it before asking anything or relying on a cut answer.",
+)
+CONTEXT_CUT = messages.Message(
+    "session_start.CONTEXT_CUT",
+    "The session-start lines were cut here to fit; the operator was told each one that needs them.",
+)
 OUTSIDE_WORKSPACE = messages.Message(
     "session_start.OUTSIDE_WORKSPACE",
     "This session started outside the workspace ({cwd}), so the session context (the Stop-hook rules card, the "
-    "artifact-usage skill, the coordination board) was not loaded.",
+    "coordination board) was not loaded.",
 )
 IN_CHECKOUT_MESSAGE = messages.Message(
     "session_start.IN_CHECKOUT_MESSAGE",
@@ -232,7 +243,6 @@ SKILL_FILE = "SKILL.md"
 LEGACY_KEPT = "synced"
 COMPACT = "compact"
 UNKNOWN_SOURCE = "unknown"
-FRONTMATTER = re.compile(r"\A---\r?\n.*?\r?\n---\r?\n", re.DOTALL)
 SDDL_ACE = re.compile(r"\(([^)]*)\)")
 SDDL_PROTECTED = "P"
 SYMREF_PREFIX = "ref: refs/heads/"
@@ -288,22 +298,8 @@ def board_report(url: str | None) -> Report:
     return Report((messages.text(BOARD_UNSET, variable=env_names.HARNESS_BOARD_URL),))
 
 
-def rules_card_report(text: str | None, label: str) -> Report:
-    if text is not None:
-        return Report((messages.text(RULES_CARD_LINE, label=label, text=text),))
-    return Report(
-        (messages.text(RULES_CARD_MISSING, label=label),),
-        (messages.text(RULES_CARD_MISSING_MESSAGE, label=label),),
-    )
-
-
-def artifact_skill_report(text: str | None, label: str) -> Report:
-    if text is not None:
-        return Report((messages.text(ARTIFACT_SKILL_LINE, label=label, text=without_frontmatter(text)),))
-    return Report(
-        (messages.text(ARTIFACT_SKILL_MISSING, label=label),),
-        (messages.text(ARTIFACT_SKILL_MISSING_MESSAGE, label=label),),
-    )
+def rules_card_report(rules: str, skill: str) -> Report:
+    return Report((messages.text(RULES_CARD_LINE, rules=rules, skill=skill),))
 
 
 @dataclass(frozen=True)
@@ -554,11 +550,6 @@ def dirty_paths(git: SyncGit) -> list[str]:
     return [path for path in named if path]
 
 
-def without_frontmatter(text: str) -> str:
-    found = FRONTMATTER.match(text)
-    return text[found.end() :] if found else text
-
-
 def origin_default(git: SyncGit) -> tuple[str | None, str | None, messages.Text | None]:
     remote = git.remote(*LS_REMOTE_HEAD)
     found = ORIGIN_DEFAULT.search(remote.output)
@@ -723,21 +714,44 @@ def rendered_lines(texts: Sequence[messages.Text], catalog: Mapping[str, object]
     return text_lines.LINE_END.join(messages.render(text, catalog) for text in texts)
 
 
+CONTEXT_MARGIN = 500
+CONTEXT_ROOM = claude_code_protocol.ADDITIONAL_CONTEXT_LIMIT - CONTEXT_MARGIN
+ANSWERS_ROOM = 2_000
+LINES_ROOM = CONTEXT_ROOM - ANSWERS_ROOM
+
+
+def fitted(text: str, room: int, note: str) -> str:
+    if len(text) <= room:
+        return text
+    tail = text_lines.LINE_END + note
+    return text[: room - len(tail)] + tail
+
+
+def context_text(context: Sequence[messages.Text], answered: Report, catalog: Mapping[str, object]) -> str:
+    lines = fitted(rendered_lines(context, catalog), LINES_ROOM, messages.render(messages.text(CONTEXT_CUT), catalog))
+    if not answered.context:
+        return lines
+    shown = lines + text_lines.LINE_END
+    note = messages.render(messages.text(ANSWERS_CUT), catalog)
+    return shown + fitted(rendered_lines(answered.context, catalog), CONTEXT_ROOM - len(shown), note)
+
+
 def output(facts: StartFacts, catalog: Mapping[str, object]) -> dict[str, Any]:
     whole = joined(facts.reports)
     told = list(whole.told)
+    answered = facts.answered
     if facts.verdict == OUTSIDE:
+        answered = Report()
         context = [messages.text(OUTSIDE_WORKSPACE, cwd=facts.cwd)]
     else:
         context = list(whole.context)
         if facts.verdict == IN_CHECKOUT:
             told.append(messages.text(IN_CHECKOUT_MESSAGE, cwd=facts.cwd))
             context.append(messages.text(IN_CHECKOUT_WARNING))
-        context.extend(facts.answered.context)
     result: dict[str, Any] = {
         claude_code_protocol.HOOK_SPECIFIC_OUTPUT: {
             claude_code_protocol.HOOK_EVENT_NAME_OUTPUT: claude_code_protocol.SESSION_START,
-            claude_code_protocol.ADDITIONAL_CONTEXT: rendered_lines(context, catalog),
+            claude_code_protocol.ADDITIONAL_CONTEXT: context_text(context, answered, catalog),
         }
     }
     if told:
@@ -753,7 +767,6 @@ SPAN_MACHINE_TYPE = "machine_type"
 SPAN_CHECKOUT_SYNC = "checkout_sync"
 SPAN_BOARD = "board"
 SPAN_RULES_CARD = "rules_card"
-SPAN_ARTIFACT_SKILL = "artifact_skill"
 SPAN_SKILL_LINKS = "skill_links"
 SPAN_LEGACY_SKILLS = "legacy_skills"
 SPAN_TEMP_ROOT = "temp_root"
@@ -792,13 +805,10 @@ class Start:
     environ: Mapping[str, str]
     checkout: str
     workspace: str
-    rules_card: str
-    artifact_skill: str
     skill_source: str
     legacy_skills: str
     scratch_root: str
     account_root: str
-    read_text: Callable[[str], str | None]
     git: Callable[[str], SyncGit]
     sync: Callable[[SyncGit, str | None], SyncResult]
     gate_holder: Callable[[], str | None]
@@ -846,11 +856,10 @@ def board_step(start: Start) -> Report:
 
 
 def rules_card_step(start: Start) -> Report:
-    return rules_card_report(start.read_text(start.rules_card), RULES_CARD_LABEL)
-
-
-def artifact_skill_step(start: Start) -> Report:
-    return artifact_skill_report(start.read_text(start.artifact_skill), ARTIFACT_SKILL_LABEL)
+    rules, skill = (
+        os.path.normpath(os.path.join(start.checkout, label)) for label in (RULES_CARD_LABEL, ARTIFACT_SKILL_LABEL)
+    )
+    return rules_card_report(rules, skill)
 
 
 def skill_links_step(start: Start) -> Report:
@@ -940,16 +949,15 @@ def gate_library_step(start: Start) -> Report:
 
 STEPS: tuple[tuple[str, Callable[[Start], Report]], ...] = (
     (SPAN_MACHINE_TYPE, machine_step),
-    (SPAN_CHECKOUT_SYNC, checkout_step),
     (SPAN_BOARD, board_step),
     (SPAN_RULES_CARD, rules_card_step),
-    (SPAN_ARTIFACT_SKILL, artifact_skill_step),
-    (SPAN_SKILL_LINKS, skill_links_step),
-    (SPAN_LEGACY_SKILLS, legacy_skills_step),
+    (SPAN_CHECKOUT_SYNC, checkout_step),
     (SPAN_TEMP_ROOT, temp_root_step),
     (SPAN_RENDERER, renderer_step),
-    (SPAN_MESSAGES, messages_step),
     (SPAN_GATE_LIBRARY, gate_library_step),
+    (SPAN_MESSAGES, messages_step),
+    (SPAN_LEGACY_SKILLS, legacy_skills_step),
+    (SPAN_SKILL_LINKS, skill_links_step),
 )
 
 

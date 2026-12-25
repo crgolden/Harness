@@ -2,7 +2,7 @@ import os
 
 from harness.hooks import gate_cadence_check as check
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import env_names, messages, workspace_names
+from harness.shared import messages, workspace_names
 from harness.testing import generated
 from harness.transcripts import handle
 from tests.hooks.cadence_bench import Bench, powershell_command
@@ -108,29 +108,9 @@ def test_must_refuse_a_third_poll_of_a_running_task_before_classifying_the_comma
     assert (decision, evaluations.commands) == ((check.DENY, refusal(item)), [])
 
 
-def test_must_refuse_a_gate_before_this_session_read_the_gate_protocol() -> None:
+def test_must_hand_a_gate_after_a_compaction_to_the_evaluator_with_nothing_read() -> None:
     bench = Bench()
     command = workspace_gate(bench)
-    relative = generated.lowercase_token()
-    bench.environ[env_names.HARNESS_GATE_PROTOCOL_DOC] = relative
-    doc = os.path.normpath(os.path.join(bench.workspace, relative))
-    bench.files.write_text(doc, word())
-    transcript = bench.transcript()
-    evaluations = Evaluations((check.ASK, messages.Text(word())))
-    decision = decided(bench, command, evaluations, transcript)
-    assert (decision, evaluations.commands) == (
-        (check.DENY, check.GATE_PROTOCOL_HEAD + check.GATES_DOC_UNREAD_REASON.format(doc=doc)),
-        [],
-    )
-
-
-def test_must_owe_no_page_read_for_a_gate_after_a_compaction() -> None:
-    bench = Bench()
-    command = workspace_gate(bench)
-    relative = generated.lowercase_token()
-    bench.environ[env_names.HARNESS_GATE_PROTOCOL_DOC] = relative
-    doc = os.path.normpath(os.path.join(bench.workspace, relative))
-    bench.files.write_text(doc, word())
     transcript = bench.transcript()
     summary = {
         protocol.TYPE: protocol.USER,
@@ -138,6 +118,5 @@ def test_must_owe_no_page_read_for_a_gate_after_a_compaction() -> None:
         protocol.MESSAGE: {protocol.CONTENT: word()},
     }
     bench.lines.setdefault(transcript, []).append(summary)
-    bench.full_reads.add((transcript, doc))
     evaluations = Evaluations((check.ASK, messages.Text(word())))
     assert (decided(bench, command, evaluations, transcript), evaluations.commands) == (evaluations.decision, [command])

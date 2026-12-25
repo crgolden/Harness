@@ -76,7 +76,6 @@ INVOKE_PROTECTED_PATH_CHECK = "harness.hooks.protected_path_check"
 INVOKE_SHORT_PATH_CHECK = "harness.hooks.short_path_check"
 INVOKE_ARTIFACT_CHECK = "harness.hooks.artifact_check"
 INVOKE_READ_SCOPE_CHECK = "harness.hooks.read_scope_check"
-INVOKE_AGENTS_DOC_CHECK = "harness.hooks.agents_doc_check"
 INVOKE_MAIN_CHECKOUT_CHECK = "harness.hooks.main_checkout_check"
 INVOKE_GOAL_CHECK = "harness.hooks.goal_check"
 SESSION_QUARANTINE = "harness.hooks.session_quarantine"
@@ -240,13 +239,6 @@ def cadence_check(module: Any, call: Call) -> Any:
         tool_input=tool_input(call.payload),
         cadence=module.process_cadence(call.adapters),
     )
-
-
-def agents_doc_check(module: Any, call: Call) -> Any:
-    file_path = text_or_none(tool_input(call.payload).get(claude_code_protocol.FILE_PATH))
-    if file_path is None:
-        return NOT_IN_SCOPE
-    return module.evaluate(file_path, call.payload.get(CWD), call.transcript, check=call.adapters)
 
 
 def doc_state_check(module: Any, call: Call) -> Any:
@@ -435,7 +427,6 @@ PRE_CHECKS: Checks = (
         ),
         cadence_check,
     ),
-    (INVOKE_AGENTS_DOC_CHECK, EDIT_TOOLS, agents_doc_check),
     (INVOKE_DOC_STATE_CHECK, EDIT_TOOLS, doc_state_check),
     (
         INVOKE_READ_SCOPE_CHECK,

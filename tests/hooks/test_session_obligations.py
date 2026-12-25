@@ -109,7 +109,7 @@ def state_text(url: Any) -> str:
 
 
 def start_record(saved: str | None, text: str) -> session.SessionStart:
-    return session.SessionStart(moment(), saved, False, text)
+    return session.SessionStart(moment(), saved, text)
 
 
 def marked_line() -> str:
