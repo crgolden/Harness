@@ -1,7 +1,8 @@
 import os
+import statistics
 from datetime import UTC, datetime, timedelta
 
-from harness.hooks import hook_timings, span_report, stop_timings
+from harness.hooks import hook_timings, span_report
 from harness.shared import exit_codes, text_lines, workspace_names
 from harness.testing import generated
 from tests import picks
@@ -36,12 +37,8 @@ def scripted_log(commits: list[tuple[datetime, list[str]]], code: int = exit_cod
 
 def log_line(at: datetime, spans: dict[str, float]) -> str:
     total = hook_timings.TOTAL_FIELD.format(total=generated.number())
-    fields = [at.isoformat(), total, stop_timings.SETUP_FIELD.format(setup=generated.number())]
-    checks = [
-        stop_timings.CHECK_FIELD.format(name=name, spent=spent, calls=generated.number())
-        for name, spent in spans.items()
-    ]
-    return hook_timings.FIELD_JOIN.join(fields + checks) + text_lines.LINE_END
+    checks = [hook_timings.span_field(name, spent, None, generated.number()) for name, spent in spans.items()]
+    return hook_timings.FIELD_JOIN.join([at.isoformat(), total, *checks]) + text_lines.LINE_END
 
 
 def test_must_take_the_newest_commit_that_added_the_file() -> None:
@@ -66,12 +63,9 @@ def test_control_a_failed_log_has_not_landed() -> None:
     assert span_report.landed_at(wanted, drive_folder(), git.git) is None
 
 
-def test_must_read_a_line_s_spans_but_not_its_total_or_setup() -> None:
-    at, name, spent, own = start(), generated.lowercase_token(), float(generated.number()), float(generated.number())
-    assert span_report.line_spans(log_line(at, {name: spent, stop_timings.OWN_SPAN: own})) == (
-        at,
-        {name: spent, stop_timings.OWN_SPAN: own},
-    )
+def test_must_read_a_line_s_spans_but_not_its_total() -> None:
+    at, name, spent = start(), generated.lowercase_token(), float(generated.number())
+    assert span_report.line_spans(log_line(at, {name: spent})) == (at, {name: spent})
 
 
 def test_must_read_no_spans_from_a_hook_s_started_line() -> None:
@@ -118,41 +112,96 @@ def test_must_end_the_report_with_the_count_of_slow_spans() -> None:
     assert picks.last(span_report.report_lines(stats)) == span_report.SLOW_SPANS_LINE.format(len(stats))
 
 
-def test_must_read_every_day_log_by_hook_and_the_stop_log() -> None:
-    files, account, stop = FakeFiles(), drive_folder(), drive_folder()
-    hook, day_line, stop_line = (
-        generated.lowercase_token(),
-        generated.text() + text_lines.LINE_END,
-        generated.text() + text_lines.LINE_END,
-    )
+def test_must_read_every_day_log_by_hook() -> None:
+    files, account = FakeFiles(), drive_folder()
+    hook, day_line = generated.lowercase_token(), generated.text() + text_lines.LINE_END
     files.write_text(hook_timings.log_path(hook, start(), account), day_line)
     files.write_text(
         os.path.join(account, hook_timings.FOLDER, generated.file_name(generated.extension())), generated.text()
     )
-    files.write_text(os.path.join(stop, stop_timings.TIMINGS_FILE), stop_line)
-    assert span_report.hook_logs(account, stop, files) == [(hook, [day_line]), (span_report.STOP_HOOK, [stop_line])]
+    assert span_report.hook_logs(account, files) == [(hook, [day_line])]
 
 
-def test_control_no_timing_folder_and_no_stop_log_read_as_no_lines() -> None:
-    assert span_report.hook_logs(drive_folder(), drive_folder(), FakeFiles()) == [(span_report.STOP_HOOK, [])]
+def test_control_no_timing_folder_reads_as_no_logs() -> None:
+    assert span_report.hook_logs(drive_folder(), FakeFiles()) == []
+
+
+def run_line(at: datetime, event: str, total: float) -> str:
+    named = hook_timings.FIELD.format(key=hook_timings.EVENT_FIELD, value=event)
+    fields = [at.isoformat(), named, hook_timings.TOTAL_FIELD.format(total=total)]
+    return hook_timings.FIELD_JOIN.join(fields) + text_lines.LINE_END
+
+
+def run_log(at: datetime, events: list[str], total: float) -> tuple[FakeFiles, str]:
+    files, account = FakeFiles(), drive_folder()
+    lines = "".join(run_line(at, event, total) for event in events)
+    files.write_text(hook_timings.log_path(generated.lowercase_token(), at, account), lines)
+    return files, account
+
+
+def report_since(at: datetime, files: FakeFiles, account: str, budget: float) -> tuple[int, list[str]]:
+    arguments = [span_report.SINCE, at.isoformat()]
+    return span_report.run(arguments, drive_folder(), account, budget, files, scripted_log([]).git)
+
+
+def test_must_report_every_registered_event_s_times_and_its_runs_over_budget() -> None:
+    at, budget = start(), threshold()
+    total, events = budget + generated.number(), span_report.registered_events()
+    files, account = run_log(at, events, total)
+    code, lines = report_since(at, files, account, budget)
+    expected = [span_report.event_line(event, [total], budget) for event in events]
+    assert (code, [line for line in expected if line not in lines]) == (exit_codes.SUCCEEDED, [])
+
+
+def test_must_count_only_the_runs_over_the_budget() -> None:
+    event, budget = generated.lowercase_token(), threshold()
+    slow = budget + generated.number()
+    totals, over = [budget, slow], [slow]
+    assert span_report.event_line(event, totals, budget) == span_report.EVENT_LINE.format(
+        event=event,
+        tail=slow,
+        median=statistics.median(totals),
+        peak=slow,
+        runs=len(totals),
+        over=len(over),
+        budget=budget,
+    )
+
+
+def test_must_fail_naming_a_registered_event_with_no_timed_run() -> None:
+    at, budget = start(), threshold()
+    untimed, *timed = span_report.registered_events()
+    files, account = run_log(at, timed, budget)
+    code, lines = report_since(at, files, account, budget)
+    assert (code, span_report.NO_TIMINGS_LINE.format(event=untimed) in lines) == (span_report.UNTIMED_EVENT, True)
+
+
+def test_control_a_run_before_the_window_does_not_time_its_event() -> None:
+    at, event = start(), generated.lowercase_token()
+    early = run_line(at - timedelta(seconds=generated.number()), event, threshold())
+    assert span_report.event_runs([(generated.lowercase_token(), [early])], at) == {}
+
+
+def test_control_a_started_line_is_no_timed_run() -> None:
+    event = (hook_timings.EVENT_FIELD, generated.lowercase_token())
+    assert span_report.line_run(hook_timings.started_line([event], start())) is None
+
+
+def test_must_report_the_slow_spans_since_a_given_moment() -> None:
+    files, account, at, limit = FakeFiles(), drive_folder(), start(), threshold()
+    slow = [generated.lowercase_token()]
+    line = log_line(at, {picks.first(slow): limit + generated.number()})
+    files.write_text(hook_timings.log_path(generated.lowercase_token(), at, account), line)
+    arguments = [span_report.SINCE, at.isoformat(), span_report.THRESHOLD_MS, str(limit)]
+    _, lines = span_report.run(arguments, drive_folder(), account, threshold(), files, scripted_log([]).git)
+    assert picks.last(lines) == span_report.SLOW_SPANS_LINE.format(len(slow))
 
 
 def test_must_report_a_file_no_commit_added_as_not_landed() -> None:
     checkout, wanted = drive_folder(), generated.file_name(workspace_names.PYTHON_SUFFIX)
     git = scripted_log([(start(), [generated.file_name(workspace_names.PYTHON_SUFFIX)])])
-    roots = (drive_folder(), drive_folder())
-    assert span_report.run([span_report.SINCE_LANDED, wanted], checkout, roots, FakeFiles(), git.git) == (
+    account, budget = drive_folder(), threshold()
+    assert span_report.run([span_report.SINCE_LANDED, wanted], checkout, account, budget, FakeFiles(), git.git) == (
         span_report.NOT_LANDED,
         [span_report.NOT_LANDED_LINE.format(checkout=checkout, path=wanted)],
     )
-
-
-def test_must_report_the_slow_spans_since_a_given_moment() -> None:
-    files, account, stop, at, limit = FakeFiles(), drive_folder(), drive_folder(), start(), threshold()
-    slow = [generated.lowercase_token()]
-    files.write_text(
-        os.path.join(stop, stop_timings.TIMINGS_FILE), log_line(at, {picks.first(slow): limit + generated.number()})
-    )
-    arguments = [span_report.SINCE, at.isoformat(), span_report.THRESHOLD_MS, str(limit)]
-    code, lines = span_report.run(arguments, drive_folder(), (account, stop), files, scripted_log([]).git)
-    assert (code, picks.last(lines)) == (exit_codes.SUCCEEDED, span_report.SLOW_SPANS_LINE.format(len(slow)))

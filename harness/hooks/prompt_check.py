@@ -4,8 +4,9 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from harness.hooks import hook_timings
 from harness.ports import ErrorRecorder
-from harness.shared import allowed_paths, hook_errors, messages, safe_names
+from harness.shared import allowed_paths, hook_errors, messages
 from harness.shared import claude_code_protocol as protocol
 from harness.shared.adapter_set import Adapters, built
 from harness.transcripts import handle, session
@@ -111,15 +112,10 @@ def respond(text: str | None, prompts: Prompts, confine: Callable[[handle.Sessio
 
 
 TIMINGS_HOOK = "prompt"
-RESPOND_SPAN = "respond"
 
 
 def session_fields(text: str | None) -> list[tuple[str, object]]:
-    from harness.hooks import invoke_hook_dispatcher as dispatcher
-
-    session = read_payload(text).get(protocol.SESSION_ID)
-    shown = session[: safe_names.SHORT_ID_LENGTH] if isinstance(session, str) and session else None
-    return [(dispatcher.EVENT_FIELD, protocol.USER_PROMPT_SUBMIT), (dispatcher.SESSION_FIELD, shown)]
+    return hook_timings.run_fields(protocol.USER_PROMPT_SUBMIT, read_payload(text).get(protocol.SESSION_ID))
 
 
 def timing_fields(text: str | None, output: str | None) -> list[tuple[str, object]]:

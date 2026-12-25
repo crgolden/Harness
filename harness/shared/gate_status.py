@@ -559,17 +559,22 @@ def is_green(entry: dict[str, Any] | None) -> bool:
     return entry is not None and entry.get(STATUS_STATE) in GREEN_STATES
 
 
+def checkout_status(repo: str, workspace: str, checkout: str, *, statuses: Statuses | Adapters) -> dict[str, Any]:
+    found = chosen(statuses)
+    entry = {
+        **status(repo, workspace, checkout_state_dir(checkout, statuses=found), statuses=statuses),
+        CHECKOUT: checkout,
+    }
+    return with_implicit(entry, checkout, statuses=found)
+
+
 def latest_status(
     repo: str, workspace: str | None = None, session_id: str | None = None, *, statuses: Statuses | Adapters
 ) -> dict[str, Any]:
     found = chosen(statuses)
     workspace = workspace_or_root(workspace, statuses=found)
     checkout, _ = latest_checkout(repo, workspace, session_id, statuses=found)
-    entry = {
-        **status(repo, workspace, checkout_state_dir(checkout, statuses=found), statuses=statuses),
-        CHECKOUT: checkout,
-    }
-    return with_implicit(entry, checkout, statuses=found)
+    return checkout_status(repo, workspace, checkout, statuses=statuses)
 
 
 def checkout_statuses(
@@ -580,11 +585,7 @@ def checkout_statuses(
     entries = []
     for checkout in checkouts(repo, workspace, statuses=found):
         try:
-            entry = {
-                **status(repo, workspace, checkout_state_dir(checkout, statuses=found), statuses=statuses),
-                CHECKOUT: checkout,
-            }
-            entries.append(with_implicit(entry, checkout, statuses=found))
+            entries.append(checkout_status(repo, workspace, checkout, statuses=statuses))
         except (OSError, ValueError) as error:
             entries.append({REPO: repo, STATUS_STATE: UNREADABLE, CHECKOUT: checkout, ERROR: str(error)})
     return sorted(

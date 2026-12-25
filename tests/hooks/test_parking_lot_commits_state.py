@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 
 from harness.hooks import commit_blocks, declaration, declaration_fields, parking_lot_fields
 from harness.hooks import parking_lot_commits as commits
-from harness.shared import safe_names, session_home
+from harness.shared import gate_status, safe_names, session_home
 from harness.testing import generated
 from tests import picks
 from tests.fakes import FakeFiles, RefusingFolders
@@ -617,6 +617,31 @@ def test_must_keep_a_landed_copy_beside_the_cards_under_a_name_no_card_reader_re
     folder = commits.commits_dir(bench.session, commits=bench.commits())
     found = commits.landed_path(bench.session, bench.repo, None, commits=bench.commits())
     assert found == os.path.join(folder, bench.repo + commits.LANDED_SUFFIX)
+
+
+def test_must_judge_a_landed_change_in_the_checkout_it_was_made_in() -> None:
+    bench, state = Bench(), generated.lowercase_token()
+    checkout = os.path.join(bench.workspace, generated.lowercase_token())
+    bench.files.make_dirs(checkout)
+    bench.gates.states = {checkout: state}
+    assert commits.landed_state(bench.repo, bench.workspace, checkout, commits=bench.commits()) == state
+
+
+def test_must_count_a_removed_worktree_s_change_as_landed_whatever_the_main_checkout_holds() -> None:
+    bench = Bench()
+    removed = os.path.join(bench.workspace, generated.lowercase_token())
+    bench.gates.states = {os.path.join(bench.workspace, bench.repo): gate_status.RED}
+    found = commits.landed_state(bench.repo, bench.workspace, removed, commits=bench.commits())
+    assert found == gate_status.CURRENT_IMPLICIT
+
+
+def test_must_call_a_landed_state_it_cannot_read_unreadable() -> None:
+    bench = Bench()
+    checkout = os.path.join(bench.workspace, generated.lowercase_token())
+    bench.files.make_dirs(checkout)
+    bench.gates.unreadable = {checkout}
+    found = commits.landed_state(bench.repo, bench.workspace, checkout, commits=bench.commits())
+    assert found == gate_status.UNREADABLE
 
 
 def test_must_read_a_cards_repo_from_the_card() -> None:

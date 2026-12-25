@@ -75,6 +75,11 @@ class FakeGates:
             raise OSError(checkout)
         return self.states.get(checkout)
 
+    def landed_state(self, repo: str, workspace: str, checkout: str) -> str:
+        if checkout in self.unreadable:
+            raise OSError(checkout)
+        return self.states[checkout]
+
 
 class Bench:
     def __init__(self) -> None:

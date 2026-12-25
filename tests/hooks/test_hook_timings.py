@@ -1,14 +1,26 @@
+import json
 import os
 import threading
 from collections.abc import Callable
 from datetime import UTC, datetime
 
 from harness.hooks import gate_cadence_check, hook_timings
-from harness.shared import claude_code_protocol, git_args, hook_errors, text_lines, utc_marks
+from harness.shared import (
+    claude_code_protocol,
+    claude_temp,
+    env_names,
+    git_args,
+    hook_errors,
+    messages,
+    safe_names,
+    text_lines,
+    utc_marks,
+)
 from harness.testing import generated
 from tests import picks
-from tests.fakes import FakeFiles, RefusingAppends, RefusingFolders
+from tests.fakes import FakeFiles, RefusingAppends, RefusingFolders, fake_adapters, generated_environ
 from tests.hooks.cadence_bench import Bench
+from tests.hooks.stop_bench import written
 from tests.words import folder, line, word
 
 
@@ -170,6 +182,148 @@ def test_must_record_a_started_line_it_cannot_write() -> None:
     errors, root, refusing = list[BaseException](), folder(word()), RefusingFolders()
     refused = hook_timings.write_started(word(), [], moment(), root=root, files=refusing, record=errors.append)
     assert (refused, [type(error) for error in errors]) == (False, [NotADirectoryError])
+
+
+def test_must_count_the_calls_a_span_adds_up() -> None:
+    clock, name, calls = hook_timings.Clock(now=ticking(spent())), word(), generated.number()
+    clock.add(name, spent())
+    clock.add(name, spent(), calls=calls)
+    assert clock.calls == {name: hook_timings.ONE_CALL + calls}
+
+
+def test_must_write_the_calls_of_a_span_that_ran_more_than_once() -> None:
+    name, time_spent, calls = word(), generated.number(), hook_timings.ONE_CALL + generated.number()
+    expected = hook_timings.SPAN_FIELD.format(name=name, spent=time_spent) + hook_timings.CALLS_FIELD.format(
+        calls=calls
+    )
+    assert hook_timings.span_field(name, time_spent, None, calls) == expected
+
+
+def test_must_count_the_launcher_s_loading_as_setup_and_as_part_of_the_total() -> None:
+    began, loading, elapsed = spent(), spent(), spent()
+    entered = began + loading
+    clock = hook_timings.Clock(now=ticking(entered, entered + elapsed))
+    clock.loaded_from(began)
+    assert (clock.spans, clock.total()) == (
+        {hook_timings.SETUP_SPAN: milliseconds(loading)},
+        milliseconds(loading + elapsed),
+    )
+
+
+def test_must_name_a_run_by_its_event_and_short_session() -> None:
+    event, session = word(), generated.session_id()
+    assert hook_timings.run_fields(event, session) == [
+        (hook_timings.EVENT_FIELD, event),
+        (hook_timings.SESSION_FIELD, session[: safe_names.SHORT_ID_LENGTH]),
+    ]
+
+
+def test_control_a_run_with_no_session_names_none() -> None:
+    assert (hook_timings.SESSION_FIELD, None) in hook_timings.run_fields(word(), None)
+
+
+def test_must_hold_every_hook_to_the_default_budget_with_no_setting() -> None:
+    assert hook_timings.budget_in({}) == hook_timings.HOOK_BUDGET_MILLISECONDS
+
+
+def test_must_read_the_budget_setting() -> None:
+    budget = spent()
+    assert hook_timings.budget_in({env_names.HARNESS_HOOK_BUDGET_MILLISECONDS: str(budget)}) == budget
+
+
+def test_control_an_unreadable_budget_setting_keeps_the_default() -> None:
+    environ = {env_names.HARNESS_HOOK_BUDGET_MILLISECONDS: word()}
+    assert hook_timings.budget_in(environ) == hook_timings.HOOK_BUDGET_MILLISECONDS
+
+
+def test_control_a_budget_of_no_time_keeps_the_default() -> None:
+    environ = {env_names.HARNESS_HOOK_BUDGET_MILLISECONDS: str(-generated.number())}
+    assert hook_timings.budget_in(environ) == hook_timings.HOOK_BUDGET_MILLISECONDS
+
+
+def ran_for(elapsed: float) -> hook_timings.Clock:
+    return hook_timings.Clock(now=ticking(hook_timings.NO_TIME, elapsed, elapsed))
+
+
+def budgeted(milliseconds_allowed: float) -> dict[str, str]:
+    return {env_names.HARNESS_HOOK_BUDGET_MILLISECONDS: str(milliseconds_allowed)}
+
+
+def alarm_text(event: str, total: float, budget: float, check: str, slowest: float) -> str:
+    said = messages.text(hook_timings.OVER_BUDGET, event=event, total=total, budget=budget, check=check, spent=slowest)
+    return messages.render(said, {})
+
+
+def over_budget() -> tuple[float, float, float]:
+    elapsed = spent()
+    total = milliseconds(elapsed)
+    return elapsed, total, total - generated.count()
+
+
+def test_must_name_the_slowest_check_of_a_run_over_its_budget() -> None:
+    elapsed, total, budget = over_budget()
+    clock, event, fast, slow, quick = ran_for(elapsed), word(), word(), word(), spent()
+    heavy = quick + spent()
+    clock.add(fast, quick)
+    clock.add(slow, heavy)
+    assert hook_timings.alarm(clock, event, budgeted(budget), dict) == alarm_text(event, total, budget, slow, heavy)
+
+
+def test_must_name_no_timed_check_when_none_was_timed() -> None:
+    elapsed, total, budget = over_budget()
+    event = word()
+    expected = alarm_text(event, total, budget, hook_timings.UNTIMED_CHECK, total)
+    assert hook_timings.alarm(ran_for(elapsed), event, budgeted(budget), dict) == expected
+
+
+def test_control_a_run_exactly_at_its_budget_raises_no_alarm() -> None:
+    elapsed = spent()
+    assert hook_timings.alarm(ran_for(elapsed), word(), budgeted(milliseconds(elapsed)), dict) is None
+
+
+def test_must_show_the_alarm_as_the_only_message_of_no_output() -> None:
+    said = generated.text()
+    assert written(hook_timings.with_alarm(None, said)) == {claude_code_protocol.SYSTEM_MESSAGE: said}
+
+
+def test_must_append_the_alarm_to_the_output_s_own_message_and_keep_its_other_fields() -> None:
+    said, held, key, value = generated.text(), generated.text(), word(), generated.text()
+    shown = written(hook_timings.with_alarm(json.dumps({key: value, claude_code_protocol.SYSTEM_MESSAGE: held}), said))
+    assert shown == {key: value, claude_code_protocol.SYSTEM_MESSAGE: held + text_lines.LINE_END + said}
+
+
+def test_control_no_alarm_leaves_the_output_unchanged() -> None:
+    output = json.dumps({word(): generated.text()})
+    assert hook_timings.with_alarm(output, None) is output
+
+
+def finished(clock: hook_timings.Clock, event: str, output: str | None, budget: float) -> tuple[list[str], list[str]]:
+    files, hook, shown = FakeFiles(), word(), list[str]()
+    adapters = fake_adapters(files, environ={**generated_environ(files), **budgeted(budget)})
+    fields = hook_timings.run_fields(event, generated.session_id())
+    hook_timings.finish(hook, clock, fields, output, adapters=adapters, show=shown.append)
+    log = hook_timings.log_path(hook, None, claude_temp.account_root_of(adapters))
+    return shown, files.read_text(log).splitlines()
+
+
+def test_must_show_the_output_and_log_the_run_with_its_event() -> None:
+    elapsed, event, output = spent(), word(), json.dumps({word(): generated.text()})
+    shown, logged = finished(ran_for(elapsed), event, output, milliseconds(elapsed))
+    assert (shown, [field(hook_timings.EVENT_FIELD, event) in entry for entry in logged]) == ([output], [True])
+
+
+def test_control_a_run_within_its_budget_with_no_output_shows_nothing_and_is_still_logged() -> None:
+    elapsed = spent()
+    shown, logged = finished(ran_for(elapsed), word(), None, milliseconds(elapsed))
+    assert (shown, len(logged)) == ([], hook_timings.ONE_CALL)
+
+
+def test_must_show_the_alarm_of_a_run_over_its_budget_that_had_no_output() -> None:
+    elapsed, total, budget = over_budget()
+    event = word()
+    shown, _ = finished(ran_for(elapsed), event, None, budget)
+    said = alarm_text(event, total, budget, hook_timings.UNTIMED_CHECK, total)
+    assert [written(output) for output in shown] == [{claude_code_protocol.SYSTEM_MESSAGE: said}]
 
 
 def bound(bench: Bench) -> gate_cadence_check.BoundCadence:

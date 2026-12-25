@@ -653,6 +653,10 @@ def test_must_take_each_text_a_request_surfaces_in_its_order() -> None:
     assert columns.surfaced_said(record) == [first, second]
 
 
+def test_control_the_surfacing_words_in_a_user_record_surface_nothing() -> None:
+    assert row(user(protocol.MID_TURN_PREFIX + word() + protocol.MID_TURN_SUFFIX)).surfaces_mid_turn is False
+
+
 def data_use(tool_input: Record) -> Record:
     return tool_use(protocol.ARTIFACT_DATA, tool_input, generated.lowercase_token())
 

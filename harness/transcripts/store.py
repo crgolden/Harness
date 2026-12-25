@@ -395,7 +395,11 @@ LINE_FLAG_BRANCHES: dict[str, tuple[Branch, ...]] = {
         ),
     ),
     "surfaces_mid_turn": (
-        Branch("mid_turn_text", blocks=all_of(TEXT_BLOCK, opens(LEAD, claude_code_protocol.MID_TURN_PREFIX))),
+        Branch(
+            "mid_turn_text",
+            blocks=all_of(TEXT_BLOCK, opens(LEAD, claude_code_protocol.MID_TURN_PREFIX)),
+            types=frozenset({claude_code_protocol.API_REQUEST_BLOB}),
+        ),
     ),
     "answers_question": (
         Branch("question_answer", blocks=all_of(RESULT_BLOCK, equals(NAME, claude_code_protocol.ASK_USER_QUESTION))),
@@ -1345,15 +1349,16 @@ def row_matches(query: Query, row: columns.Row, rows: Rows) -> bool:
     return not query.either or any(row_matches(alternative, row, rows) for alternative in query.either)
 
 
-def walked(read: Reader, query: Query, page: int, limit: int | None, order: str) -> list[tuple[Stored, bytes]]:
+def matching(read: Reader, query: Query, paged: Paging) -> Iterator[tuple[Stored, bytes]]:
     rows = Rows(read)
-    found: list[tuple[Stored, bytes]] = []
-    for candidate in candidates(read, query, paging(order, page, limit)):
+    for candidate in candidates(read, query, paged):
         stored, line = rows.stored(candidate)
         if row_matches(query, stored.row, rows):
-            found.append((stored, line))
-            if len(found) == limit:
-                break
+            yield stored, line
+
+
+def walked(read: Reader, query: Query, page: int, limit: int | None, order: str) -> list[tuple[Stored, bytes]]:
+    found = list(itertools.islice(matching(read, query, paging(order, page, limit)), limit))
     return found if order == ASCENDING else found[::-1]
 
 
@@ -2143,6 +2148,7 @@ PINNED_REMOVES = Query(
     pins_goal=True,
 )
 SURFACING = Query(surfaces_mid_turn=True)
+SURFACED_PINS = "surfaced_pins"
 
 
 def newest_line(held: Held, query: Query) -> NewestLine:
@@ -2161,18 +2167,39 @@ def absorbed_before(held: Held, said: str, before: int) -> bool:
     return False
 
 
-def surfaced_pin(held: Held, floor: int, before: int | None = None) -> SurfacedPin | None:
-    rows = Rows(held.read)
-    query = copy.replace(SURFACING, after=floor, before=before)
-    for candidate in candidates(held.read, query, paging(DESCENDING, held.transcripts.page_rows, NEWEST)):
-        stored, _ = rows.stored(candidate)
-        record = stored.row.record
-        texts = columns.surfaced_said(record) if record is not None else []
-        for place in reversed(range(len(texts))):
-            said = texts[place]
-            if columns.goal_pinned(said) is not None and absorbed_before(held, said, stored.rowid):
-                return SurfacedPin(stored.rowid, place, said)
+def absorbed_pin(held: Held, stored: Stored) -> SurfacedPin | None:
+    record = stored.row.record
+    texts = columns.surfaced_said(record) if record is not None else []
+    for place, said in reversed(list(enumerate(texts))):
+        if columns.goal_pinned(said) is not None and absorbed_before(held, said, stored.rowid):
+            return SurfacedPin(stored.rowid, place, said)
     return None
+
+
+def judged_surfacing(held: Held, after: int) -> dict[int, bool]:
+    query = copy.replace(SURFACING, after=after)
+    paged = paging(ASCENDING, held.transcripts.page_rows)
+    return {stored.rowid: absorbed_pin(held, stored) is not None for stored, _ in matching(held.read, query, paged)}
+
+
+def surfaced_pin(held: Held, floor: int, before: int | None = None) -> SurfacedPin | None:
+    judge = judge_names.judge_name(absorbed_pin)
+    through = held.read(JUDGED_THROUGH, (judge, SURFACED_PINS))
+    judged = judged_surfacing(held, int(through[0][0]) if through else NO_ROW)
+    asked = (judge, SURFACED_PINS, floor, held.reached() if before is None else before) * len(ASK_ENDS)
+    if judged:
+        saved: list[Statement] = [
+            (SAVE_ASK, (judge, SURFACED_PINS, rowid)) for rowid, pinned_goal in judged.items() if pinned_goal
+        ]
+        saved.append((SAVE_JUDGED, (judge, SURFACED_PINS, max(judged))))
+        bounds = ask_bounds(held.written_then_read(saved, ASK_BOUNDS, asked))
+    else:
+        bounds = ask_bounds(held.read(ASK_BOUNDS, asked))
+    if bounds is None:
+        return None
+    _, newest = bounds
+    stored, _ = Rows(held.read).at(newest)
+    return absorbed_pin(held, stored)
 
 
 def pins_of(held: Held, typed: Query, before: int | None = None) -> tuple[NewestLine, SurfacedPin | None]:

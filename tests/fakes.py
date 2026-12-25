@@ -20,7 +20,7 @@ from harness.ports import StoreError
 from harness.shared import allowed_paths, claude_temp, env_names, harness_root, sqlite_words, text_lines
 from harness.shared.adapter_set import Adapters
 from harness.testing import generated
-from tests.words import folder, word
+from tests.words import DRIVE_MARK, folder, word
 
 CR = "\r"
 CRLF = CR + text_lines.LINE_END
@@ -50,6 +50,15 @@ class StampedTexts(dict[str, str]):
     def __delitem__(self, path: str) -> None:
         super().__delitem__(path)
         self.touch(os.path.dirname(path), True)
+
+
+class WholeDriveListedError(Exception):
+    pass
+
+
+def is_whole_drive(path: str) -> bool:
+    name = os.path.basename(os.path.normpath(path))
+    return not name or name.endswith(DRIVE_MARK)
 
 
 class FakeFiles:
@@ -106,6 +115,8 @@ class FakeFiles:
         return os.path.normpath(path) in self.links
 
     def subfolders_and_files(self, path: str) -> list[tuple[str, bool]]:
+        if is_whole_drive(path):
+            raise WholeDriveListedError(path)
         entries = [os.path.join(path, name) for name in self.list_dir(path)]
         return [(entry, self.is_dir(entry) and not self.is_junction(entry)) for entry in entries]
 
@@ -118,7 +129,7 @@ class FakeFiles:
             del self.links[entry]
             self.folders.discard(entry)
         elif entry in self.file_paths():
-            for name in [name for name in self.texts if os.path.normpath(name) == entry]:
+            for name in [name for name in list(self.texts) if os.path.normpath(name) == entry]:
                 del self.texts[name]
         elif entry in self.known():
             if any(allowed_paths.beneath(name, entry) for name in self.known()):
@@ -129,11 +140,11 @@ class FakeFiles:
 
     def remove_tree(self, path: str) -> None:
         top = os.path.normpath(path)
-        for name in [name for name in self.texts if within(name, top)]:
+        for name in [name for name in list(self.texts) if within(name, top)]:
             self.noted(name)
             del self.texts[name]
-        self.folders = {name for name in self.folders if not within(name, top)}
-        self.links = {name: data for name, data in self.links.items() if not within(name, top)}
+        self.folders = {name for name in list(self.folders) if not within(name, top)}
+        self.links = {name: data for name, data in list(self.links.items()) if not within(name, top)}
 
     def files_under(self, folder: str) -> list[str]:
         top = os.path.normpath(folder)
@@ -144,7 +155,7 @@ class FakeFiles:
         if path in self.texts:
             return self.texts[path]
         wanted = os.path.normpath(path)
-        for name, text in self.texts.items():
+        for name, text in list(self.texts.items()):
             if os.path.normpath(name) == wanted:
                 return text
         raise FileNotFoundError(path)
@@ -398,7 +409,7 @@ class FakeFiles:
             yield from self.walk(os.path.join(root, child))
 
     def file_paths(self) -> set[str]:
-        return {os.path.normpath(name) for name in self.texts} | set(self.zips) | self.created
+        return {os.path.normpath(name) for name in list(self.texts)} | set(self.zips) | self.created
 
     def known(self) -> set[str]:
         found = self.file_paths() | self.folders

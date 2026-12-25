@@ -492,7 +492,7 @@ class Bench:
 
     def transcript(self) -> handle.Session:
         session = generated.session_id()
-        transcript = transcript_fixtures.placed(folder(word()), session)
+        transcript = transcript_fixtures.placed(transcript_fixtures.project_folder(), session)
         transcript_fixtures.write_bytes(self.files, transcript, b"")
         self.scans[transcript] = empty_scan()
         self.sessions[transcript] = session

@@ -10,18 +10,26 @@ def main() -> None:
     sys.path.insert(FIRST_SEARCH_PATH, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
     from harness.adapters import console_io
     from harness.entries import live_adapters, live_paths
-    from harness.hooks import message_display_check
+    from harness.hooks import hook_timings, message_display_check
     from harness.shared import messages
 
     try:
+        clock = hook_timings.Clock()
+        adapters = clock.timed_adapters(live_adapters.live)
         event = json.load(sys.stdin)
         given = event if isinstance(event, dict) else {}
-        adapters = live_adapters.live()
-        output = message_display_check.respond(
-            given, live_paths.confined_transcript(given), adapters, messages.process_catalog(adapters)
+        with clock.span(hook_timings.RESPOND_SPAN):
+            output = message_display_check.respond(
+                given, live_paths.confined_transcript(given), adapters, messages.process_catalog(adapters)
+            )
+        hook_timings.finish(
+            message_display_check.TIMINGS_HOOK,
+            clock,
+            message_display_check.timing_fields(given),
+            output,
+            adapters=adapters,
+            show=console_io.write_out,
         )
-        if output is not None:
-            console_io.write_out(output)
     except Exception as hook_error:
         live_adapters.record(hook_error)
 

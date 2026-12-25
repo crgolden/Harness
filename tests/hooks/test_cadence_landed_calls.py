@@ -60,6 +60,11 @@ def git_changing(checkout: str, git_changing_verb: str = picks.first(check.GIT_C
     return line(git_args.GIT, check.GIT_DIRECTORY_OPTION, quoted(checkout), git_changing_verb, word())
 
 
+def landed_times(bench: Bench, transcript: handle.Session) -> dict[str, float | None]:
+    paths = check.session_edited_paths(transcript, cadence=bench.cadence)
+    return check.session_landed_edits(transcript, paths, cadence=bench.cadence)
+
+
 def ran(bench: Bench, transcript: handle.Session, command: str) -> str:
     return landed(bench, transcript, claude_code_protocol.POWERSHELL, {claude_code_protocol.COMMAND: command})
 
@@ -164,8 +169,7 @@ def test_must_keep_the_latest_landed_edit_time_of_a_file() -> None:
     transcript = bench.transcript()
     edited(bench, transcript, path, first.isoformat())
     edited(bench, transcript, path, later.isoformat())
-    expected = {os.path.normcase(os.path.abspath(path)): later.timestamp()}
-    assert check.session_file_edit_times(transcript, cadence=bench.cadence) == expected
+    assert landed_times(bench, transcript) == {path: later.timestamp()}
 
 
 def test_must_take_the_time_of_the_newest_landed_edit_of_a_file_whatever_an_older_one_is_stamped() -> None:
@@ -174,8 +178,7 @@ def test_must_take_the_time_of_the_newest_landed_edit_of_a_file_whatever_an_olde
     transcript = bench.transcript()
     edited(bench, transcript, path, later.isoformat())
     edited(bench, transcript, path, first.isoformat())
-    expected = {os.path.normcase(os.path.abspath(path)): first.timestamp()}
-    assert check.session_file_edit_times(transcript, cadence=bench.cadence) == expected
+    assert landed_times(bench, transcript) == {path: first.timestamp()}
 
 
 def test_must_list_a_file_edited_twice_once() -> None:
@@ -193,15 +196,14 @@ def test_control_a_rejected_later_edit_keeps_the_earlier_time() -> None:
     edited(bench, transcript, path, first.isoformat())
     call = bench.wrote(transcript, path, later.isoformat())
     rejected(bench, transcript, call)
-    expected = {os.path.normcase(os.path.abspath(path)): first.timestamp()}
-    assert check.session_file_edit_times(transcript, cadence=bench.cadence) == expected
+    assert landed_times(bench, transcript) == {path: first.timestamp()}
 
 
-def test_control_an_edit_with_no_time_has_no_edit_time() -> None:
-    bench = Bench()
+def test_must_list_a_landed_edit_with_no_time_as_timed_none() -> None:
+    bench, path = Bench(), target()
     transcript = bench.transcript()
-    edited(bench, transcript, target(), word())
-    assert check.session_file_edit_times(transcript, cadence=bench.cadence) == {}
+    edited(bench, transcript, path, word())
+    assert landed_times(bench, transcript) == {path: None}
 
 
 def test_must_give_the_newest_landed_edit_time_of_a_file_an_item_names() -> None:
@@ -479,3 +481,38 @@ def test_control_an_npm_command_with_no_prefix_changes_no_checkout(npm_changing_
 
 def test_control_no_command_changes_no_checkout() -> None:
     assert check.command_changed_checkout(None) is None
+
+
+def test_must_target_the_checkout_a_changing_git_command_names() -> None:
+    checkout = folder(word())
+    assert check.written_targets(git_changing(checkout)) == [checkout]
+
+
+def test_must_target_each_full_path_a_python_script_is_given() -> None:
+    first, second = folder(word(), line(word(), word())), folder(word())
+    command = line(check.PYTHON, quoted(target()), quoted(first), word(), second)
+    assert check.written_targets(command) == [first, second]
+
+
+def test_must_target_the_full_path_a_powershell_script_is_given() -> None:
+    checkout = folder(word())
+    command = line(check.PWSH, check.FILE_OPTION, quoted(target()), quoted(checkout))
+    assert check.written_targets(command) == [checkout]
+
+
+def test_must_target_the_full_path_a_formatter_run_rewrites() -> None:
+    checkout = folder(word())
+    command = line(command_history.RUFF, command_history.FORMAT_WORD, quoted(checkout))
+    assert check.written_targets(command) == [checkout]
+
+
+def test_control_a_script_given_no_full_path_targets_nothing() -> None:
+    assert check.written_targets(line(check.PYTHON, quoted(target()), word())) == []
+
+
+def test_control_a_command_that_runs_no_script_targets_nothing() -> None:
+    assert check.written_targets(line(word(), quoted(folder(word())))) == []
+
+
+def test_control_no_command_targets_nothing() -> None:
+    assert check.written_targets(None) == []

@@ -2,6 +2,7 @@ import dataclasses
 import functools
 import importlib
 import json
+import os
 import string
 import types
 from typing import Any
@@ -22,10 +23,12 @@ from harness.shared import messages, plain_words, session_home, stop_tokens, tex
 from harness.shared.adapter_set import Adapters
 from harness.testing import generated
 from harness.transcripts import handle, session
+from tests.fakes import top_part
 from tests.hooks import artifact_bench
 from tests.hooks.dispatch_bench import SteppingClock
 from tests.transcripts import transcript_fixtures
 from tests.transcripts.growth_traffic import (
+    EDITED_FILE,
     PAGE_URL,
     QUESTION_ID,
     SESSION_ID,
@@ -136,7 +139,11 @@ def hook_call(event: str, tool: str) -> Any:
     return asked
 
 
-def stop_call(text: str) -> Any:
+def on_the_drive_of(path: str) -> str:
+    return os.path.join(top_part(path) + os.sep, word())
+
+
+def stop_call(text: str, state_root: str = STATE_ROOT) -> Any:
     def asked(transcript: handle.Session, held: Adapters, _mark: Mark) -> object:
         payload = transcript_fixtures.carrying(
             transcript,
@@ -147,7 +154,7 @@ def stop_call(text: str) -> Any:
             },
         )
         with session.one_read():
-            return stop_check.judged_stop(payload, transcript, STATE_ROOT, protocol.STOP_BLOCK_CAP, stop=loading(held))
+            return stop_check.judged_stop(payload, transcript, state_root, protocol.STOP_BLOCK_CAP, stop=loading(held))
 
     return asked
 
@@ -200,9 +207,42 @@ def edits_call(transcript: handle.Session, held: Adapters, _mark: Mark) -> objec
         )
 
 
+def edited_paths_call(transcript: handle.Session, held: Adapters, _mark: Mark) -> object:
+    with session.one_read():
+        return gate_cadence_check.session_edited_paths(
+            transcript, cadence=gate_cadence_check.process_cadence(loading(held))
+        )
+
+
+def landed_edits_call(transcript: handle.Session, held: Adapters, _mark: Mark) -> object:
+    with session.one_read():
+        return gate_cadence_check.session_landed_edits(
+            transcript, [EDITED_FILE], cadence=gate_cadence_check.process_cadence(loading(held))
+        )
+
+
+def checkout_changes_call(transcript: handle.Session, held: Adapters, _mark: Mark) -> object:
+    cadence = gate_cadence_check.process_cadence(loading(held))
+    with session.one_read():
+        return list(cadence.judged(transcript, gate_cadence_check.CHECKOUT_CHANGES))
+
+
+def ruff_runs_call(transcript: handle.Session, held: Adapters, mark: Mark) -> object:
+    cadence = gate_cadence_check.process_cadence(loading(held))
+    with session.one_read():
+        return [
+            list(cadence.judged_since(transcript, mark.at, judging).values())
+            for judging in gate_cadence_check.RUFF_RUNS
+        ]
+
+
 CADENCE_QUESTIONS = {
     gate_cadence_check.session_history_decision.__name__: history_call,
     gate_cadence_check.session_file_edits.__name__: edits_call,
+    gate_cadence_check.session_edited_paths.__name__: edited_paths_call,
+    gate_cadence_check.session_landed_edits.__name__: landed_edits_call,
+    gate_cadence_check.session_command_checkouts.__name__: checkout_changes_call,
+    gate_cadence_check.unruffed_files.__name__: ruff_runs_call,
 }
 
 
@@ -236,6 +276,14 @@ def test_must_judge_every_applicable_check_of_a_hook_call_over_the_traffic(event
 def test_must_judge_a_stop_over_the_traffic_without_an_error(token: str) -> None:
     errors: list[BaseException] = []
     sized(TIMES, errors, SETTINGS).asked(stop_call(STOPS[token]))
+    assert errors == []
+
+
+@pytest.mark.parametrize("token", STOPS)
+def test_must_judge_a_repeated_stop_whose_state_folder_shares_the_transcripts_drive(token: str) -> None:
+    errors: list[BaseException] = []
+    held = sized(TIMES, errors, SETTINGS)
+    held.asked_again(stop_call(STOPS[token], on_the_drive_of(held.path)))
     assert errors == []
 
 

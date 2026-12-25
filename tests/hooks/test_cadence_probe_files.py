@@ -6,10 +6,13 @@ from collections import Counter
 from datetime import UTC, datetime
 from typing import NamedTuple
 
+import pytest
+
 from harness.hooks import gate_cadence_check as check
 from harness.shared import plain_words, pwsh_args, pytest_args, workspace_names
 from harness.testing import generated
 from harness.transcripts import handle, session
+from tests.fakes import WholeDriveListedError
 from tests.hooks.cadence_bench import ASSIGN, COMMA, Bench, python_harness, single_quoted, source
 from tests.transcripts import transcript_fixtures
 from tests.words import folder, line, quoted, word
@@ -391,6 +394,26 @@ def test_control_a_peer_written_at_the_window_edge_is_still_a_peer() -> None:
     own, peer, helper, old = peer_world(bench, now)
     transcript_fixtures.stamp(bench.files, old, now - check.PEER_WINDOW_SECONDS)
     assert Counter(check.peer_files(own, now, cadence=bench.cadence)) == Counter([peer, helper, old])
+
+
+def test_control_this_sessions_own_transcript_under_another_project_folder_is_no_peer() -> None:
+    bench = Bench()
+    now = float(generated.number())
+    projects, own_id = folder(word()), word()
+    own = transcript_fixtures.placed(os.path.join(projects, word()), own_id)
+    linked = transcript_fixtures.placed(os.path.join(projects, word()), own_id)
+    peer = transcript_fixtures.placed(os.path.join(projects, word()), word())
+    transcript_fixtures.stamp(bench.files, transcript_fixtures.write_text(bench.files, own, word()), now)
+    transcript_fixtures.stamp(bench.files, transcript_fixtures.write_text(bench.files, linked, word()), now)
+    transcript_fixtures.stamp(bench.files, transcript_fixtures.write_text(bench.files, peer, word()), now)
+    assert check.peer_files(own, now, cadence=bench.cadence) == [peer]
+
+
+def test_control_a_transcript_whose_project_sits_straight_under_a_drive_lists_the_whole_drive() -> None:
+    bench, now = Bench(), float(generated.number())
+    own = transcript_fixtures.placed(folder(word()), word())
+    with pytest.raises(WholeDriveListedError):
+        check.peer_files(own, now, cadence=bench.cadence)
 
 
 def test_must_read_a_files_age_from_its_modified_time() -> None:

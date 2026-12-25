@@ -6,7 +6,7 @@ from typing import Any
 from harness.hooks import declaration_fields
 from harness.hooks import stop_check as check
 from harness.hooks import work_product_closure as closure
-from harness.shared import claude_code_protocol, claude_temp, plain_words, safe_names, session_home
+from harness.shared import claude_code_protocol, claude_temp, plain_words, safe_names
 from harness.testing import generated
 from harness.transcripts import handle
 from tests import picks
@@ -32,7 +32,7 @@ class PeerCall:
     entry: dict[str, Any]
     live: list[str]
     declaration: Any
-    checkout: str | None
+    workspace: str
     max_age: Any
     moment: Any
 
@@ -51,7 +51,6 @@ class Bench:
     def __init__(self) -> None:
         self.files = FakeFiles()
         self.slot = folder(word())
-        self.worktrees = folder(word())
         self.workspace = folder(word())
         self.session = generated.session_id()
         self.transcript = transcript_fixtures.placed(folder(word()), self.session)
@@ -89,7 +88,6 @@ class Bench:
             board_url=lambda: self.board,
             files=self.files,
             slot_root=lambda: self.slot,
-            worktrees=self.worktrees,
             workspace_root=lambda: self.workspace,
             clock=lambda: self.now,
             record=self.errors.append,
@@ -99,9 +97,6 @@ class Bench:
         text = generated.text()
         self.repos.setdefault(repo, []).append({declaration_fields.ITEM: text, **fields})
         return text
-
-    def checkout(self, peer: str, repo: str) -> str:
-        return os.path.join(self.worktrees, peer, repo)
 
     def holder(self, owner: str, mark: str | None = None) -> None:
         record = json.dumps({claude_temp.GATE_SLOT_OWNER: owner})
@@ -198,12 +193,11 @@ def test_must_judge_a_peer_wait_by_the_peer_verdict() -> None:
     assert bench.found() == ([(repo, text, state, detail, peer)], [])
 
 
-def test_must_hand_the_peer_wait_the_peer_checkout_under_the_worktrees() -> None:
+def test_must_hand_the_peer_wait_the_workspace_holding_the_main_checkouts() -> None:
     bench = Bench()
-    repo, peer = generated.repo_name(), generated.session_id()
-    bench.item(repo, **peer_wait(peer))
+    bench.item(generated.repo_name(), **peer_wait(generated.session_id()))
     bench.found()
-    assert peer_call(bench).checkout == bench.checkout(peer, repo)
+    assert peer_call(bench).workspace == bench.workspace
 
 
 def test_must_hand_the_peer_wait_the_peer_declaration() -> None:
@@ -486,11 +480,10 @@ def test_must_build_the_live_bundle_from_the_module_checks() -> None:
     adapters = fake_adapters()
     waits = check.process_peer_waits(adapters)
     closure, rows = waits.closure_problem, waits.handoff_rows_read
-    assert (*bound(closure), *bound(rows), waits.worktrees, waits.files) == (
+    assert (*bound(closure), *bound(rows), waits.files) == (
         check.closure_problem,
         dict(items=adapters),
         check.handoff_rows_read,
         dict(results=adapters),
-        session_home.worktrees_in(adapters.environ),
         adapters.files,
     )

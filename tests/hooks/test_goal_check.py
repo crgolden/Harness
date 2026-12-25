@@ -1,12 +1,13 @@
 import dataclasses
 import json
 import os
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 
-from harness.hooks import coordination, goal_check, goal_clear
+from harness.hooks import coordination, goal_check, goal_clear, hook_timings
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import (
     claude_temp,
@@ -59,6 +60,7 @@ class Bench:
         self.asked: list[tuple[Any, ...]] = []
         self.handed: list[session.PinnedGoal | None] = []
         self.pinned_read: list[session.PinnedGoal | session.Unavailable] = []
+        self.timed: list[tuple[str, set[str], list[tuple[str, object]]]] = []
         environ = generated_environ(self.files) | {session_home.WORKSPACE_VARIABLE: self.workspace}
         self.handled = goal_check.process_goals(fake_adapters(self.files, environ=environ, stores=stores))
         self.write([status(generated.text())])
@@ -89,7 +91,11 @@ class Bench:
             goal_in_force=self.in_force,
             pinned=self.pinned,
             recorded_page=self.recorded_page,
+            timings=self.timings,
         )
+
+    def timings(self, hook: str, clock: hook_timings.Clock, fields: Iterable[tuple[str, object]]) -> None:
+        self.timed.append((hook, set(clock.spans), list(fields)))
 
     def config(self) -> tuple[str | None, str | None]:
         return self.board
@@ -861,3 +867,25 @@ def test_must_judge_the_start_of_a_session_with_no_id() -> None:
     bench.session = None
     start_saved(bench)
     assert bench.judge(generated.uppercase_token(), {}) == (goal_check.DENY, messages.text(goal_check.NO_PAGE_REASON))
+
+
+def test_must_time_each_question_a_judged_call_asks_the_transcript() -> None:
+    bench, tool = Bench(), generated.lowercase_token()
+    bench.rule_at(moment())
+    verdict, _ = bench.judge(tool)
+    asked = {
+        goal_check.SPAN_FIRST_STAMP,
+        goal_check.SPAN_OPENING,
+        goal_check.SPAN_PINNED,
+        goal_check.SPAN_REGISTERED,
+        goal_check.SPAN_CONSENTED,
+        goal_check.SPAN_START,
+    }
+    fields = [(goal_check.TIMING_TOOL, tool), (goal_check.TIMING_DECISION, verdict)]
+    assert bench.timed == [(goal_check.TIMING_HOOK, asked, fields)]
+
+
+def test_control_an_exempt_tool_asks_nothing_and_writes_no_timing() -> None:
+    bench = Bench()
+    bench.judge(picks.first(goal_check.EXEMPT_TOOLS))
+    assert bench.timed == []

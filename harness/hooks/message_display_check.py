@@ -3,7 +3,7 @@ import json
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
-from harness.hooks import question_mentions
+from harness.hooks import hook_timings, question_mentions
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import messages, plain_words, text_lines
 from harness.shared.adapter_set import Adapters, built
@@ -11,6 +11,7 @@ from harness.transcripts import handle, session
 
 DISPLAYCONTENT = "displayContent"
 DELTA = "delta"
+TIMINGS_HOOK = "display"
 MARK = messages.Message("message_display_check.MARK", " [{ids}: its status is not verified by a read this turn]")
 MARK_JOIN = ", "
 ID_JOIN = "-"
@@ -80,6 +81,10 @@ def displayed(delta: str, calls: Iterable[session.CallResult]) -> messages.Text 
     if not any(named for _, named in lines):
         return None
     return messages.joined(text_lines.LINE_END, [marked(line, named) for line, named in lines])
+
+
+def timing_fields(event: Mapping[str, Any]) -> list[tuple[str, object]]:
+    return hook_timings.run_fields(protocol.MESSAGE_DISPLAY, event.get(protocol.SESSION_ID))
 
 
 def respond(

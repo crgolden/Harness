@@ -9,7 +9,15 @@ from typing import Any, Protocol
 
 from harness.hooks import parking_lot_fields
 from harness.ports import RealPaths
-from harness.shared import allowed_paths, claude_code_protocol, session_home, text_lines, utc_marks, workspace_names
+from harness.shared import (
+    allowed_paths,
+    claude_code_protocol,
+    gate_status,
+    session_home,
+    text_lines,
+    utc_marks,
+    workspace_names,
+)
 
 SKILL = "parking-lot"
 TEMPLATE_PARTS = ("assets", "parking-lot.html")
@@ -36,7 +44,6 @@ CHECK = "check"
 
 GATE_RUNNING = "RUNNING"
 GREEN_CURRENT = "GREEN-CURRENT"
-GREEN_STATES = (GREEN_CURRENT, "CURRENT-IMPLICIT")
 
 REPO = "repo"
 CHECKOUT = "checkout"
@@ -53,6 +60,8 @@ READY = "ready"
 NOT_READY_REASON = "notReadyReason"
 WRITTEN_AT = "writtenAt"
 LANDED_AT = "landedAt"
+RUN_FIELDS = (GATE_VERDICT, GATE_COMPLETED, GATE_TREE, GATE_UNPROVEN)
+NOTHING_COVERED = 0
 VERDICT = "verdict"
 COMPLETED_AT = "completedAt"
 TREE = "tree"
@@ -170,6 +179,8 @@ class CommitRule(Protocol):
     def commit_path(self, session_id: str, repo: str, key: str | None = None) -> str: ...
 
     def landed_path(self, session_id: str, repo: str, key: str | None = None) -> str: ...
+
+    def landed_state(self, repo: str, workspace: str, checkout: str) -> str: ...
 
     def mark_pending(self, card: str, written_at: str) -> None: ...
 
@@ -313,7 +324,7 @@ def readiness(editing: list[str], state: str, covered: int, not_ready: str | Non
         reasons.append(EDITING_REASON.format(items=REASON_SEPARATOR.join(item[:ITEM_WIDTH] for item in editing)))
     if state == GATE_RUNNING:
         reasons.append(RUNNING_REASON)
-    elif covered and state not in GREEN_STATES:
+    elif covered and state not in gate_status.GREEN_STATES:
         reasons.append(UNGATED_REASON.format(covered=covered, state=state))
     if not_ready:
         reasons.append(not_ready)
@@ -391,6 +402,20 @@ def commit(lot: Lot, request: CommitRequest) -> Outcome:
     return Outcome(SUCCEEDED_EXIT, [*lines, COMMIT_LINE.format(path=out), PUBLISH.format(key=key), json.dumps(entry)])
 
 
+def landed_card(lot: Lot, repo: str, path: str, entry: Record) -> Record:
+    state = lot.rule.landed_state(repo, lot.workspace, path)
+    superseded = RUN_FIELDS if state == gate_status.CURRENT_IMPLICIT else ()
+    reasons = readiness([], state, entry.get(COVERED_COUNT) or NOTHING_COVERED, None)
+    return {
+        **entry,
+        **dict.fromkeys(superseded),
+        GATE_STATE: state,
+        READY: not reasons,
+        NOT_READY_REASON: REASON_SEPARATOR.join(reasons) or None,
+        LANDED_AT: stamp(lot),
+    }
+
+
 def committed(lot: Lot, repo: str) -> Outcome:
     check_repo(repo, lot)
     rule = lot.rule
@@ -412,13 +437,13 @@ def committed(lot: Lot, repo: str) -> Outcome:
             kept.append(STILL_DIRTY.format(key=key, count=len(files), path=path, files=shown))
             continue
         out = rule.commit_path(lot.session, repo, key)
+        landed = landed_card(lot, repo, path, entry) if entry else None
         if lot.files.is_file(out):
             lot.files.remove(out)
         rule.clear_pending(out)
-        if not entry:
+        if landed is None:
             lines.append(NO_MESSAGE.format(repo=repo, key=key))
             continue
-        landed = dict(entry, **{LANDED_AT: stamp(lot)})
         lot.files.write_text(rule.landed_path(lot.session, repo, key), json.dumps(landed, indent=JSON_INDENT))
         lines += [FOLD.format(key=key), json.dumps(landed)]
     return refused(text_lines.LINE_END.join(kept), lines) if kept else Outcome(SUCCEEDED_EXIT, lines)

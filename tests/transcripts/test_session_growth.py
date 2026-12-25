@@ -313,6 +313,16 @@ def test_must_find_an_answer_to_every_question_in_the_traffic() -> None:
     assert not unanswered, plain_words.SPACE.join(unanswered)
 
 
+def surfaced_messages(times: int) -> int:
+    held = sized(times)
+    found = session.known(session.swept_operator_messages(held.transcript(), files=held.adapters.files))
+    return [message.said for message in found].count(session.Said.MID_TURN)
+
+
+def test_must_surface_more_mid_turn_messages_as_the_traffic_grows() -> None:
+    assert surfaced_messages(TIMES * session.WALK_ROWS) > surfaced_messages(TIMES)
+
+
 def test_control_an_empty_list_holds_no_answer() -> None:
     assert holds_answer([]) is False
 

@@ -7,7 +7,7 @@ from harness.shared import exit_codes
 from harness.testing import generated
 from harness.transcripts import handle
 from tests import picks
-from tests.hooks.cadence_bench import Bench, launched
+from tests.hooks.cadence_bench import Bench, CountingFiles, launched
 from tests.words import folder, word
 
 
@@ -130,6 +130,40 @@ def test_must_ask_when_the_only_later_edit_is_outside_the_checkout() -> None:
     assert picks.first(
         check.rerun_decision(command, bench.workspace, [launch(command, launched)], edits, cadence=bench.cadence)
     ) == (check.ASK)
+
+
+def test_control_an_edit_outside_an_unchanged_checkout_is_resolved_before_the_ask() -> None:
+    files = CountingFiles()
+    bench = Bench(files)
+    command, _ = checkout_gate(bench)
+    launched = generated.number()
+    outside = folder(word(), word())
+    edits = planted(bench, (later(launched), outside))
+    decided = check.rerun_decision(command, bench.workspace, [launch(command, launched)], edits, cadence=bench.cadence)
+    assert (picks.first(decided), outside in files.resolutions) == (check.ASK, True)
+
+
+def test_must_settle_on_a_newer_commit_without_resolving_the_later_edits() -> None:
+    files = CountingFiles()
+    bench = Bench(files)
+    command, _ = checkout_gate(bench)
+    launched = generated.number()
+    outside = folder(word(), word())
+    edits = planted(bench, (later(launched), outside))
+    bench.replies[check.LOG] = (exit_codes.SUCCEEDED, str(int(later(launched))))
+    decided = check.rerun_decision(command, bench.workspace, [launch(command, launched)], edits, cadence=bench.cadence)
+    assert (picks.first(decided), outside in files.resolutions) == (check.DEFER, False)
+
+
+def test_must_settle_on_an_edit_spelled_in_the_checkout_without_resolving_the_others() -> None:
+    files = CountingFiles()
+    bench = Bench(files)
+    command, checkout = checkout_gate(bench)
+    launched = generated.number()
+    outside = folder(word(), word())
+    edits = planted(bench, (later(launched), outside), (later(launched), os.path.join(checkout, word())))
+    decided = check.rerun_decision(command, bench.workspace, [launch(command, launched)], edits, cadence=bench.cadence)
+    assert (picks.first(decided), outside in files.resolutions) == (check.DEFER, False)
 
 
 def test_control_an_edit_naming_no_absolute_path_after_the_last_gate_lets_it_run() -> None:

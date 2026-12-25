@@ -172,6 +172,56 @@ def test_must_ask_the_card_s_own_checkout_whether_it_holds_uncommitted_files() -
     assert (bench.uncommitted.__name__, bench.checkout) in bench.asked
 
 
+def edited_bench() -> tuple[Bench, str]:
+    bench = Bench()
+    bench.card(None, None)
+    return bench, bench.edited_file(bench.now - generated.number())
+
+
+def test_must_ask_git_once_while_the_uncommitted_file_it_found_stays_as_it_was() -> None:
+    bench, _ = edited_bench()
+    owed = [bench.owed_now(), bench.owed_now()]
+    assert (owed, bench.statuses()) == ([[], []], [(bench.uncommitted.__name__, bench.checkout)])
+
+
+def test_control_a_moved_head_is_asked_again_and_owes_the_landed_fold() -> None:
+    bench, _ = edited_bench()
+    bench.owed_now()
+    bench.commit, bench.dirty = generated.commit_sha(), []
+    assert bench.owed_now() == [card_owed.LANDED_LINE.format(key=bench.repo, repo=bench.repo)]
+
+
+def test_control_a_changed_file_is_asked_again_and_owes_the_landed_fold() -> None:
+    bench, path = edited_bench()
+    bench.owed_now()
+    bench.files.write_text(path, generated.lowercase_token())
+    bench.dirty = []
+    assert bench.owed_now() == [card_owed.LANDED_LINE.format(key=bench.repo, repo=bench.repo)]
+
+
+def test_control_a_removed_file_is_asked_again_and_owes_the_landed_fold() -> None:
+    bench, path = edited_bench()
+    bench.owed_now()
+    bench.files.remove(path)
+    bench.dirty = []
+    assert bench.owed_now() == [card_owed.LANDED_LINE.format(key=bench.repo, repo=bench.repo)]
+
+
+def test_control_a_file_written_while_git_answered_is_no_witness() -> None:
+    bench = Bench()
+    bench.card(None, None)
+    bench.edited_file(bench.now)
+    asked = [bench.owed_now(), bench.owed_now()]
+    assert len(bench.statuses()) == len(asked)
+
+
+def test_control_a_checkout_whose_head_cannot_be_read_is_asked_each_time() -> None:
+    bench, _ = edited_bench()
+    bench.commit = None
+    asked = [bench.owed_now(), bench.owed_now()]
+    assert len(bench.statuses()) == len(asked)
+
+
 def test_control_a_card_reading_not_ready_while_an_item_is_being_edited_owes_nothing() -> None:
     bench, completed = Bench(), generated.lowercase_token()
     bench.record(gate_status.VERDICT_PASSED, completed)
@@ -543,6 +593,24 @@ def test_must_owe_an_item_for_this_sessions_red_gate_when_none_is_open() -> None
     assert bench.owed_now() == [
         card_owed.RED_LINE.format(repo=bench.repo, verdict=gate_status.VERDICT_FAILED, at=completed)
     ]
+
+
+def test_must_owe_only_the_landed_fold_once_a_red_gates_change_has_landed() -> None:
+    bench, completed = Bench(), generated.lowercase_token()
+    bench.record(gate_status.VERDICT_FAILED, completed)
+    bench.card(gate_status.VERDICT_FAILED, completed)
+    bench.dirty = []
+    assert bench.owed_now() == [card_owed.LANDED_LINE.format(key=bench.repo, repo=bench.repo)]
+
+
+def test_control_a_red_gate_whose_change_is_set_aside_still_owes_its_item() -> None:
+    bench, completed = Bench(), generated.lowercase_token()
+    bench.record(gate_status.VERDICT_FAILED, completed)
+    bench.card(gate_status.VERDICT_FAILED, completed)
+    bench.dirty = []
+    bench.stashed = {(bench.checkout, bench.session)}
+    red = card_owed.RED_LINE.format(repo=bench.repo, verdict=gate_status.VERDICT_FAILED, at=completed)
+    assert red in bench.owed_now()
 
 
 def test_control_a_red_gate_with_an_open_item_of_its_repo_owes_nothing() -> None:

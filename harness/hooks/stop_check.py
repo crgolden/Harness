@@ -2378,7 +2378,6 @@ class PeerWaits:
     board_url: Callable[[], str | None]
     files: SlotFiles
     slot_root: Callable[[], str]
-    worktrees: str
     workspace_root: Callable[[], str]
     clock: Callable[[], float]
     record: ErrorRecorder
@@ -2400,7 +2399,6 @@ def process_peer_waits(adapters: Adapters) -> PeerWaits:
         board_url=functools.partial(coordination.board_url_in, adapters.environ),
         files=adapters.files,
         slot_root=functools.partial(claude_temp.gate_slot_root_of, adapters),
-        worktrees=session_home.worktrees_in(adapters.environ),
         workspace_root=functools.partial(session_home.workspace_root, adapters.environ),
         clock=time.time,
         record=adapters.record,
@@ -2475,7 +2473,7 @@ class PeerWaitJudge:
                 entry,
                 self.live,
                 self.waits.peer_declaration(peer) if peer else None,
-                os.path.join(self.waits.worktrees, peer, repo) if peer else None,
+                self.waits.workspace_root(),
                 self.max_age,
                 self.moment,
                 peer_gating=bool(peer) and self.gating_session == peer,
@@ -8061,10 +8059,11 @@ USAGE_EXIT = 2
 @dataclasses.dataclass(frozen=True)
 class StopEntry:
     read_stdin: Callable[[], bytes]
-    judge: Callable[[dict[str, Any], handle.Session, str, int, float | None], str | None]
+    judge: Callable[[dict[str, Any], handle.Session, str, int], str | None]
     fail: Callable[[BaseException, dict[str, Any] | None, handle.Session, str | None], str | None]
     live_root: Callable[[], str]
     sweep: Callable[[str | None, handle.Session], None]
+    loaded: Callable[[float], None]
 
 
 def run(argv: Sequence[str], entry: StopEntry) -> tuple[int, str | None, str | None]:
@@ -8072,6 +8071,8 @@ def run(argv: Sequence[str], entry: StopEntry) -> tuple[int, str | None, str | N
         args = stop_arguments(argv)
     except StopUsageError:
         return USAGE_EXIT, None, STOP_ARGUMENT_USAGE + text_lines.LINE_END
+    if args.load_started is not None:
+        entry.loaded(args.load_started)
     state_root = None
     payload = None
     transcript = handle.named(args.transcript)
@@ -8087,7 +8088,7 @@ def run(argv: Sequence[str], entry: StopEntry) -> tuple[int, str | None, str | N
         with session.one_read():
             if not args.state_directory:
                 entry.sweep(payload.get(claude_code_protocol.SESSION_ID), transcript)
-            judged = entry.judge(payload, transcript, state_root, args.max_blocks, args.load_started)
+            judged = entry.judge(payload, transcript, state_root, args.max_blocks)
         return ALLOW_STOP, judged, None
     except Exception as exc:
         return ALLOW_STOP, entry.fail(exc, payload, transcript, state_root), None
@@ -8109,7 +8110,6 @@ def judged_stop(
     transcript: handle.Session,
     state_root: str,
     max_blocks: int,
-    load_started: float | None = None,
     *,
     load_cadence: Callable[[], types.ModuleType | None] | None = None,
     decision: Decision | None = None,
@@ -8135,7 +8135,6 @@ def judged_stop(
                 transcript,
                 state_root,
                 max_blocks,
-                load_started,
                 answered,
                 final,
                 load_cadence=load_cadence,
@@ -8144,6 +8143,7 @@ def judged_stop(
                 token_answer=token_answer,
             )
     finally:
+        stop_timings.settled(stopping_id, next(iter(final)))
         stop.facts_row(state_root, stopping_id, next(iter(final)), payload, transcript)
 
 
@@ -8243,7 +8243,6 @@ def stop_envelope(
     transcript: handle.Session,
     state_root: str,
     max_blocks: int,
-    load_started: float | None,
     answered: bool,
     final: list[str],
     *,
@@ -8254,7 +8253,6 @@ def stop_envelope(
     token_answer: bool = False,
     report: Callable[[handle.Session, str, str | None], str | None] | None = None,
 ) -> str | None:
-    started = time.perf_counter()
     decided = deciding(
         payload, transcript, state_root, max_blocks, answer_stop=answered, load_cadence=load_cadence, decision=decision
     )
@@ -8272,13 +8270,7 @@ def stop_envelope(
     )
     final[:] = [signal]
     session_id = session.safe_id(transcript, payload.get(claude_code_protocol.SESSION_ID))
-    setup_ms = None if load_started is None else (started - load_started) * utc_marks.MILLISECONDS_PER_SECOND
-    total_ms = (time.perf_counter() - started) * utc_marks.MILLISECONDS_PER_SECOND
-    stop_timings.write(state_root, session_id, signal, total_ms, setup_ms, files=adapters.files, record=adapters.record)
-    output = stop_output(payload, transcript, state_root, signal, reason, session_id, answered, final, output=adapters)
-    return stop_timings.alarmed(
-        output, total_ms, adapters.environ, functools.partial(messages.process_catalog, adapters)
-    )
+    return stop_output(payload, transcript, state_root, signal, reason, session_id, answered, final, output=adapters)
 
 
 def log_settled(state_root: str, session_id: str, signal: str, refused: Refused) -> None:

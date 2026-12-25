@@ -39,6 +39,7 @@ from tests.transcript_records import (
     tool_use,
     user,
 )
+from tests.transcripts import transcript_fixtures
 from tests.words import folder, word
 
 TIMES = session.WALK_ROWS + session.WALK_ROWS
@@ -74,8 +75,9 @@ CALLED_TOOLS = (
 )
 
 
-def blob(text: str) -> Record:
-    content = [{protocol.TYPE: protocol.TEXT, protocol.TEXT: text}]
+def blob(text: str, *answers: Record) -> Record:
+    results = [block for answer in answers for block in answer[protocol.MESSAGE][protocol.CONTENT]]
+    content = [*results, {protocol.TYPE: protocol.TEXT, protocol.TEXT: text}]
     return {
         protocol.TYPE: protocol.API_REQUEST_BLOB,
         protocol.MESSAGE: {protocol.ROLE: protocol.USER, protocol.CONTENT: content},
@@ -127,9 +129,18 @@ def absorbed(text: str) -> Record:
     return queue_operation(protocol.REMOVE, **fields)
 
 
+def surfaced_mid_turn(text: str, *answers: Record) -> tuple[Record, Record]:
+    return absorbed(text), blob(protocol.MID_TURN_PREFIX + text + protocol.MID_TURN_SUFFIX, *answers)
+
+
 def answered_call(name: str, arguments: Record) -> tuple[Record, Record]:
     tool_id = generated.lowercase_token()
     return tool_use(name, arguments, tool_id), tool_result(word(), tool_id)
+
+
+def surfaced_beside_a_result(text: str) -> tuple[Record, Record, Record, Record]:
+    call, answer = answered_call(protocol.READ, {protocol.FILE_PATH: word()})
+    return call, answer, *surfaced_mid_turn(text, answer)
 
 
 def called_tools() -> list[Record]:
@@ -363,9 +374,8 @@ def traffic_unanswered_by(times: int, silent: str) -> list[Record]:
         records.extend((assistant(word()), read, tool_result(word(), tool_id), blob(word())))
         records.extend((missed, failed(failing), from_peer(word())))
         records.extend((delivery(peer), *reply(peer), delivery(silent)))
-        records.extend(
-            (notified(), queue_operation(protocol.DEQUEUE), absorbed(word()), blob(word()), goal_status(word()))
-        )
+        records.extend((notified(), queue_operation(protocol.DEQUEUE), *surfaced_mid_turn(word()), blob(word())))
+        records.extend((*surfaced_beside_a_result(word()), goal_status(word())))
         records.extend(called_tools())
     return records
 
@@ -461,8 +471,8 @@ class Warm:
 
 
 def warm(times: int, errors: list[BaseException] | None = None, settings: Mapping[str, str] | None = None) -> Warm:
-    files, stores, path = RecordedFiles(transcript_file.CHUNK_BYTES), FakeStores(), folder(word())
-    silent = peer_address()
+    files, stores = RecordedFiles(transcript_file.CHUNK_BYTES), FakeStores()
+    path, silent = os.path.join(transcript_fixtures.project_folder(), word()), peer_address()
     opening = compact_lines(*planted(), *turns(store.NEWEST, silent))
     first_turn = Mark(len(opening), datetime.now(UTC))
     files.write_bytes(path, opening + compact_lines(*turns(times, silent)))

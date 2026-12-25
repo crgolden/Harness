@@ -180,6 +180,8 @@ class GateRecords(Protocol):
 
     def state(self, repo: str, workspace: str, checkout: str) -> str | None: ...
 
+    def landed_state(self, repo: str, workspace: str, checkout: str) -> str: ...
+
 
 @dataclasses.dataclass(frozen=True)
 class Commits:
@@ -236,6 +238,11 @@ class LiveGates:
         found = gate_status.status(repo, workspace, state_dir, statuses=self.adapters).get(gate_status.STATUS_STATE)
         return None if found is None else str(found)
 
+    def landed_state(self, repo: str, workspace: str, checkout: str) -> str:
+        gate_status = gate_status_module()
+        found = gate_status.checkout_status(repo, workspace, checkout, statuses=self.adapters)
+        return str(found[gate_status.STATUS_STATE])
+
 
 def process_commits(adapters: Adapters) -> Commits:
     import time
@@ -273,6 +280,7 @@ class Rule:
     commit_key: Callable[..., str]
     commit_path: Callable[..., str]
     landed_path: Callable[..., str]
+    landed_state: Callable[..., str]
     mark_pending: Callable[..., None]
     clear_pending: Callable[..., None]
     held_messages: Callable[..., list[tuple[str, Record]]]
@@ -297,6 +305,7 @@ def process_rule(adapters: Adapters) -> Rule:
         commit_key=functools.partial(commit_key, commits=commits),
         commit_path=functools.partial(commit_path, commits=commits),
         landed_path=functools.partial(landed_path, commits=commits),
+        landed_state=functools.partial(landed_state, commits=commits),
         mark_pending=functools.partial(mark_pending, commits=commits),
         clear_pending=functools.partial(clear_pending, commits=commits),
         held_messages=functools.partial(held_messages, commits=commits),
@@ -559,13 +568,19 @@ def resolve_checkout(
     return own or os.path.join(workspace, repo)
 
 
-def green_owned_checkout(repo: str, workspace: str, session_id: str, *, commits: Commits) -> str | None:
+def any_checkout(_checkout: str) -> bool:
+    return True
+
+
+def green_owned_checkout(
+    repo: str, workspace: str, session_id: str, ours: Callable[[str], bool] = any_checkout, *, commits: Commits
+) -> str | None:
     c = commits
     try:
         main = canonical_path(os.path.join(workspace, repo), commits=c)
         for checkout in c.gates.checkouts(repo, workspace):
             owned = canonical_path(checkout, commits=c) == main or session_id in checkout
-            if owned and c.gates.state(repo, workspace, checkout) == GREEN_CURRENT:
+            if owned and ours(checkout) and c.gates.state(repo, workspace, checkout) == GREEN_CURRENT:
                 return checkout
     except OSError, ValueError, RuntimeError:
         return None
@@ -635,8 +650,16 @@ def owed_files(
     if not files or str(session_id) in os.path.normcase(os.path.normpath(checkout)):
         return files
     named = declared_items(session_id, commits=c).get(repo, []) if items is None else items
-    own = session_paths(session_id, repo, state_root, commits=c) | set(command_written(session_id, checkout, commits=c))
+    own = session_written(session_id, repo, checkout, state_root, commits=c)
     return [name for name in files if name in own or any(work_product_items.names_path(item, [name]) for item in named)]
+
+
+def session_written(
+    session_id: str, repo: str, checkout: str, state_root: str | None = None, *, commits: Commits | Adapters
+) -> set[str]:
+    c = built(commits, process_commits)
+    commanded = set(command_written(session_id, checkout, commits=c))
+    return session_paths(session_id, repo, state_root, commits=c) | commanded
 
 
 def command_written(session_id: str, checkout: str, *, commits: Commits) -> dict[str, float]:
@@ -725,6 +748,15 @@ def ref_sha(git_dir: str, common: str, ref: str, *, commits: Commits) -> str | N
             return text
         ref = text.removeprefix(git_args.SYMREF_PREFIX).strip()
     return None
+
+
+def head_sha(checkout: str, *, commits: Commits | Adapters) -> str | None:
+    c = built(commits, process_commits)
+    dirs = git_dirs(checkout, commits=c)
+    if dirs is None:
+        return None
+    git_dir, common_dir = dirs
+    return ref_sha(git_dir, common_dir, git_args.HEAD, commits=c)
 
 
 def session_stash_ref(session_id: str) -> str:
@@ -914,6 +946,16 @@ def key_repo(key: str, entry: object) -> str:
 
 def landed_path(session_id: str, repo: str, key: str | None = None, *, commits: Commits) -> str:
     return os.path.join(commits_dir(session_id, commits=commits), (key or repo) + LANDED_SUFFIX)
+
+
+def landed_state(repo: str, workspace: str, checkout: str, *, commits: Commits) -> str:
+    gate_status = gate_status_module()
+    if not commits.files.is_dir(checkout):
+        return str(gate_status.CURRENT_IMPLICIT)
+    try:
+        return commits.gates.landed_state(repo, workspace, checkout)
+    except OSError, ValueError:
+        return str(gate_status.UNREADABLE)
 
 
 def written_messages(key: str, *, commits: Commits | Adapters) -> list[str]:
@@ -1134,9 +1176,13 @@ def green_checkout_of(
     )
     if green_here or not declared:
         return green_here, gated_checkout, None
-    green_checkout = green_owned_checkout(repo, workspace, session_id, commits=c)
-    if green_checkout is not None and not peer_green_is_ours(green_checkout, repo, session_id, state_root, commits=c):
-        green_checkout = None
+    green_checkout = green_owned_checkout(
+        repo,
+        workspace,
+        session_id,
+        lambda checkout: peer_green_is_ours(checkout, repo, session_id, state_root, commits=c),
+        commits=c,
+    )
     return green_checkout is not None, gated_checkout, green_checkout
 
 

@@ -921,7 +921,7 @@ def carries_rider(record: dict[str, Any]) -> bool:
 
 
 def mid_turn_texts(record: dict[str, Any]) -> list[str]:
-    if message_role(record) != protocol.USER:
+    if record.get(protocol.TYPE) != protocol.API_REQUEST_BLOB or message_role(record) != protocol.USER:
         return []
     return [
         text.removeprefix(protocol.MID_TURN_PREFIX).partition(protocol.MID_TURN_SUFFIX)[0].strip()

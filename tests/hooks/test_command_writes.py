@@ -26,7 +26,7 @@ class Bench:
         self.checkout = os.path.normcase(os.path.join(self.workspace, generated.repo_name()))
         self.root = os.path.join(self.files.temp, generated.lowercase_token())
         self.command = generated.text()
-        self.targets: dict[str | None, str] = {self.command: self.checkout}
+        self.targets: dict[str | None, list[str]] = {self.command: [self.checkout]}
         self.held = [(self.checkout, generated.repo_name())]
         self.dirty: list[str] = []
         self.code: int | None = exit_codes.SUCCEEDED
@@ -48,7 +48,7 @@ class Bench:
             files=self.files,
             status=self.status,
             checkouts=self.checkouts,
-            changed=self.targets.get,
+            targets=lambda command: self.targets.get(command, []),
             home=self.home,
             root=self.root,
             workspace=self.workspace,
@@ -141,7 +141,7 @@ def test_must_keep_the_snapshot_of_the_dirty_digests_with_its_checkout_and_momen
     bench, name, text = Bench(), file_name(), generated.text()
     bench.write(name, text)
     writes.evaluate(bench.payload(), writes=bench.writes())
-    expected = {writes.CHECKOUT: bench.checkout, writes.BEFORE: {name: digest(text)}, writes.AT: bench.clock}
+    expected = [{writes.CHECKOUT: bench.checkout, writes.BEFORE: {name: digest(text)}, writes.AT: bench.clock}]
     assert json.loads(bench.files.read_text(bench.before())) == expected
 
 
@@ -166,7 +166,7 @@ def test_control_a_snapshot_that_is_no_json_journals_nothing() -> None:
 
 def test_must_record_a_snapshot_missing_its_checkout() -> None:
     bench = Bench()
-    bench.files.write_text(bench.before(), json.dumps({writes.BEFORE: {}}))
+    bench.files.write_text(bench.before(), json.dumps([{writes.BEFORE: {}}]))
     bench.after()
     assert [type(error) for error in bench.errors] == [KeyError]
 
@@ -209,24 +209,43 @@ def test_must_take_the_longest_workspace_checkout_holding_the_target() -> None:
     bench = Bench()
     nested = os.path.join(bench.checkout, generated.lowercase_token())
     bench.held = [(bench.checkout, generated.repo_name()), (nested, generated.repo_name())]
-    bench.targets[bench.command] = os.path.join(nested, generated.lowercase_token())
-    assert writes.target_checkout(bench.command, writes=bench.writes()) == nested
+    bench.targets[bench.command] = [os.path.join(nested, generated.lowercase_token())]
+    assert writes.target_checkouts(bench.command, writes=bench.writes()) == [nested]
 
 
 def test_must_take_a_checkout_the_target_names_exactly() -> None:
     bench = Bench()
-    assert writes.target_checkout(bench.command, writes=bench.writes()) == bench.checkout
+    assert writes.target_checkouts(bench.command, writes=bench.writes()) == [bench.checkout]
+
+
+def test_must_take_each_checkout_the_targets_name_once() -> None:
+    bench = Bench()
+    other = os.path.normcase(os.path.join(bench.workspace, generated.lowercase_token()))
+    bench.held.append((other, generated.repo_name()))
+    bench.targets[bench.command] = [bench.checkout, os.path.join(bench.checkout, file_name()), other]
+    assert writes.target_checkouts(bench.command, writes=bench.writes()) == [bench.checkout, other]
+
+
+def test_must_record_what_a_command_wrote_in_each_checkout_it_names() -> None:
+    bench, name = Bench(), file_name()
+    other = os.path.normcase(os.path.join(bench.workspace, generated.lowercase_token()))
+    bench.held.append((other, generated.repo_name()))
+    bench.targets[bench.command] = [bench.checkout, other]
+    writes.evaluate(bench.payload(), writes=bench.writes())
+    bench.files.write_text(os.path.join(other, name), generated.text())
+    bench.write(name, generated.text())
+    assert bench.after() == {bench.checkout: {name}, other: {name}}
 
 
 def test_control_a_target_sharing_only_a_name_prefix_is_no_checkout() -> None:
     bench = Bench()
-    bench.targets[bench.command] = bench.checkout + generated.lowercase_token()
-    assert writes.target_checkout(bench.command, writes=bench.writes()) is None
+    bench.targets[bench.command] = [bench.checkout + generated.lowercase_token()]
+    assert writes.target_checkouts(bench.command, writes=bench.writes()) == []
 
 
 def test_control_a_command_changing_nothing_has_no_target() -> None:
     bench = Bench()
-    assert writes.target_checkout(generated.text(), writes=bench.writes()) is None
+    assert writes.target_checkouts(generated.text(), writes=bench.writes()) == []
 
 
 def test_must_locate_a_dirty_path_inside_its_checkout() -> None:

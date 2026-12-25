@@ -10,10 +10,10 @@ from harness.transcripts import session
 
 def main(arguments: list[str]) -> int:
     adapters = live_adapters.live()
-    roots = (claude_temp.account_root_of(adapters), claude_temp.stop_hook_state_root_of(adapters))
+    account_root = claude_temp.account_root_of(adapters)
     projects = session.projects_folder(adapters.environ)
     code, paragraphs = hook_latency_report.run(
-        arguments, projects, roots, hook_latency_report.BUDGETS_FILE, file_io, time.time()
+        arguments, projects, account_root, hook_latency_report.BUDGETS_FILE, file_io, time.time()
     )
     console_io.write_out(text_lines.printed(paragraphs))
     return code

@@ -51,12 +51,24 @@ class Bench:
         self.now = float(generated.number())
         self.errors: list[BaseException] = []
         self.asked: list[tuple[Any, ...]] = []
+        self.commit: str | None = generated.commit_sha()
         self.dirty: list[str] = [generated.lowercase_token()]
         self.stashed: set[tuple[str, str]] = set()
 
     def uncommitted(self, checkout: str) -> list[str]:
         self.asked.append((self.uncommitted.__name__, checkout))
         return list(self.dirty)
+
+    def statuses(self) -> list[Any]:
+        return [call for call in self.asked if picks.first(call) == self.uncommitted.__name__]
+
+    def edited_file(self, at: float) -> str:
+        name = generated.lowercase_token()
+        path = os.path.join(self.checkout, name)
+        self.files.write_text(path, generated.text())
+        self.files.stamps[os.path.normpath(path)] = at
+        self.dirty = [name]
+        return path
 
     def set_aside(self, checkout: str, session: str) -> bool:
         return (checkout, session) in self.stashed
@@ -68,6 +80,7 @@ class Bench:
             held_messages=self.held_messages,
             items_in_flight=lambda session: self.in_flight,
             repos_with_open_items=lambda session: self.open_repos,
+            head=lambda checkout: self.commit,
             uncommitted=self.uncommitted,
             set_aside=self.set_aside,
             record_path=self.record_path,

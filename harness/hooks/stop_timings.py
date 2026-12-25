@@ -1,43 +1,28 @@
 import functools
 import inspect
-import json
-import os
 import time
 import types
-from collections.abc import Callable, Iterable, Mapping
-from datetime import UTC, datetime
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from harness.hooks import hook_timings
-from harness.ports import ErrorRecorder, LogAppends
-from harness.shared import claude_code_protocol, env_names, json_fields, messages, text_lines, utc_marks
+from harness.shared import claude_code_protocol, utc_marks
 
 INNERMOST = -1
-NO_BUDGET = 0
 
-TIMINGS_FILE = "timings.log"
-LATENCY_ALARM = messages.Message(
-    "stop_timings.LATENCY_ALARM", "The Stop hook took {total:.0f}ms, over its {budget:.0f}ms budget; {check}."
-)
-SLOWEST_CHECK = messages.Message("stop_timings.SLOWEST_CHECK", "its slowest check was {name} at {spent:.0f}ms")
-NO_CHECK = messages.Message("stop_timings.NO_CHECK", "no check was timed")
+HOOK = "stop"
+SIGNAL_FIELD = "signal"
+UNTIMED_SPAN = "untimed"
 TIMINGS: dict[Any, Any] = {}
 CHILD_TIME: list[Any] = []
+SETTLED: dict[str, str] = {}
 GENERATOR_FLAGS = inspect.CO_GENERATOR | inspect.CO_ASYNC_GENERATOR | inspect.CO_ITERABLE_COROUTINE
-CHECK_FIELD = "{name}={spent:.0f}ms/{calls}"
-SETUP = "setup"
-UNKNOWN_SETUP = SETUP + hook_timings.FIELD_MARK + "?"
-SETUP_FIELD = SETUP + hook_timings.FIELD_MARK + "{setup:.0f}ms"
-OWN_SPAN = "decide-self"
-OWN_FIELD = OWN_SPAN + "={own:.0f}ms"
-NO_TIME = 0.0
-NO_CALLS = 0
-ONE_CALL = 1
 
 
 def reset() -> None:
     TIMINGS.clear()
     del CHILD_TIME[:]
+    SETTLED.clear()
 
 
 def timed(
@@ -46,7 +31,7 @@ def timed(
     @functools.wraps(function)
     def run(*args: Any, **kwargs: Any) -> Any:
         started = clock()
-        CHILD_TIME.append(NO_TIME)
+        CHILD_TIME.append(hook_timings.NO_TIME)
         try:
             return function(*args, **kwargs)
         finally:
@@ -54,8 +39,9 @@ def timed(
             inside = CHILD_TIME.pop()
             if CHILD_TIME:
                 CHILD_TIME[INNERMOST] += elapsed
-            spent, calls = TIMINGS.get(name, (NO_TIME, NO_CALLS))
-            TIMINGS[name] = (spent + (elapsed - inside) * utc_marks.MILLISECONDS_PER_SECOND, calls + ONE_CALL)
+            spent, calls = TIMINGS.get(name, (hook_timings.NO_TIME, hook_timings.NO_CALLS))
+            own = (elapsed - inside) * utc_marks.MILLISECONDS_PER_SECOND
+            TIMINGS[name] = (spent + own, calls + hook_timings.ONE_CALL)
 
     return run
 
@@ -100,92 +86,16 @@ def two_levels(
     return sorted(set(first) | set(second))
 
 
-def timings_line(
-    session_id: str,
-    signal: str,
-    total_ms: float,
-    setup_ms: float | None = None,
-    now: datetime | None = None,
-    timings: Mapping[Any, tuple[float, int]] | None = None,
-) -> str:
-    held = TIMINGS if timings is None else timings
-    stamp = (now or datetime.now(UTC)).isoformat()
-    checked = sum(spent for spent, _ in held.values())
-    checks = [
-        CHECK_FIELD.format(name=name, spent=spent, calls=calls)
-        for name, (spent, calls) in sorted(held.items(), key=spent_of, reverse=True)
-    ]
-    head = [stamp, str(session_id), str(signal)]
-    head += [UNKNOWN_SETUP if setup_ms is None else SETUP_FIELD.format(setup=setup_ms)]
-    head += [hook_timings.TOTAL_FIELD.format(total=total_ms), OWN_FIELD.format(own=total_ms - checked)]
-    return hook_timings.FIELD_JOIN.join(head + checks) + text_lines.LINE_END
+def settled(session_id: str, signal: str) -> None:
+    SETTLED[hook_timings.SESSION_FIELD], SETTLED[SIGNAL_FIELD] = session_id, signal
 
 
-def budget_in(environ: Mapping[str, str]) -> float | None:
-    setting = environ.get(env_names.HARNESS_STOP_BUDGET_MILLISECONDS)
-    if setting is None:
-        return None
-    try:
-        value = float(setting)
-    except ValueError:
-        return None
-    return value if value > NO_BUDGET else None
+def run_fields() -> list[tuple[str, object]]:
+    ran = hook_timings.run_fields(claude_code_protocol.STOP_EVENT, SETTLED.get(hook_timings.SESSION_FIELD))
+    return [*ran, (SIGNAL_FIELD, SETTLED.get(SIGNAL_FIELD))]
 
 
-def spent_of(entry: tuple[Any, tuple[float, int]]) -> float:
-    _, (spent, _) = entry
-    return spent
-
-
-def slowest(timings: Mapping[Any, tuple[float, int]]) -> tuple[str, float] | None:
-    if not timings:
-        return None
-    name, (spent, _) = max(timings.items(), key=spent_of)
-    return str(name), spent
-
-
-def latency_alarm(
-    total_ms: float, budget_ms: float | None, timings: Mapping[Any, tuple[float, int]]
-) -> messages.Text | None:
-    if budget_ms is None or total_ms <= budget_ms:
-        return None
-    found = slowest(timings)
-    if found is None:
-        check = messages.text(NO_CHECK)
-    else:
-        name, spent = found
-        check = messages.text(SLOWEST_CHECK, name=name, spent=spent)
-    return messages.text(LATENCY_ALARM, total=total_ms, budget=budget_ms, check=check)
-
-
-def with_alarm(output: str | None, alarm: str | None) -> str | None:
-    if alarm is None:
-        return output
-    shown = json.loads(output) if output else {}
-    held = shown.get(claude_code_protocol.SYSTEM_MESSAGE)
-    shown[claude_code_protocol.SYSTEM_MESSAGE] = alarm if not held else held + text_lines.LINE_END + alarm
-    return json.dumps(shown, separators=json_fields.COMPACT_SEPARATORS)
-
-
-def alarmed(
-    output: str | None, total_ms: float, environ: Mapping[str, str], catalog: Callable[[], Mapping[str, object]]
-) -> str | None:
-    alarm = latency_alarm(total_ms, budget_in(environ), TIMINGS)
-    return with_alarm(output, None if alarm is None else messages.render(alarm, catalog()))
-
-
-def write(
-    root: str,
-    session_id: str,
-    signal: str,
-    total_ms: float,
-    setup_ms: float | None = None,
-    *,
-    files: LogAppends,
-    record: ErrorRecorder,
-    now: datetime | None = None,
-) -> None:
-    try:
-        files.append_text(os.path.join(root, TIMINGS_FILE), timings_line(session_id, signal, total_ms, setup_ms, now))
-    except Exception as hook_error:
-        record(hook_error)
+def fold(clock: hook_timings.Clock) -> None:
+    for name, (spent, calls) in TIMINGS.items():
+        clock.add(name, spent, calls=calls)
+    clock.add(UNTIMED_SPAN, clock.total() - sum(clock.spans.values()))

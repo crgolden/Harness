@@ -8,6 +8,7 @@ from harness.shared import (
     allowed_paths,
     claude_code_protocol,
     exit_codes,
+    gate_status,
     session_home,
     text_lines,
     utc_marks,
@@ -34,6 +35,8 @@ class FakeRule:
         self.dirty: list[str] = []
         self.answered: list[str] = []
         self.state: tuple[str, dict[str, Any] | None] = (lot_cli.GREEN_CURRENT, {lot_cli.VERDICT: generated.text()})
+        self.landed = gate_status.CURRENT_IMPLICIT
+        self.judged: list[str] = []
         self.machine = generated.host()
         self.key: str | None = None
         self.refusal: str | None = None
@@ -79,6 +82,10 @@ class FakeRule:
 
     def landed_path(self, session_id: str, repo: str, key: str | None = None) -> str:
         return os.path.join(self.folder, key or repo) + workspace_names.PYTHON_SUFFIX
+
+    def landed_state(self, repo: str, workspace: str, checkout: str) -> str:
+        self.judged.append(checkout)
+        return self.landed
 
     def mark_pending(self, card: str, written_at: str) -> None:
         self.pending.append((card, written_at))
@@ -446,10 +453,65 @@ def test_must_fold_a_clean_repos_message_as_a_landed_copy() -> None:
     path = hold(store, store.repo, entry)
     store.rule.answered = []
     outcome = store.run(lot_cli.COMMITTED, store.repo)
-    landed = {**entry, lot_cli.LANDED_AT: store.stamp()}
+    landed = {
+        **entry,
+        **dict.fromkeys(lot_cli.RUN_FIELDS),
+        lot_cli.GATE_STATE: gate_status.CURRENT_IMPLICIT,
+        lot_cli.READY: True,
+        lot_cli.NOT_READY_REASON: None,
+        lot_cli.LANDED_AT: store.stamp(),
+    }
     stored = json.loads(store.files.read_text(store.rule.landed_path(store.session, store.repo, store.repo)))
     assert (store.files.is_file(path), stored, store.rule.cleared) == (False, landed, [path])
     assert outcome.lines == [lot_cli.FOLD.format(key=store.repo), json.dumps(landed)]
+
+
+def failed_run(store: Store) -> dict[str, Any]:
+    return {
+        **held_entry(store),
+        lot_cli.COVERED_COUNT: generated.count(),
+        lot_cli.GATE_VERDICT: gate_status.VERDICT_FAILED,
+        lot_cli.GATE_STATE: lot_cli.GATE_RUNNING,
+        lot_cli.GATE_COMPLETED: generated.text(),
+        lot_cli.GATE_TREE: generated.lowercase_token(),
+        lot_cli.GATE_UNPROVEN: [generated.lowercase_token()],
+        lot_cli.READY: False,
+        lot_cli.NOT_READY_REASON: lot_cli.RUNNING_REASON,
+    }
+
+
+def landed_copy(store: Store) -> Any:
+    store.rule.answered = []
+    store.run(lot_cli.COMMITTED, store.repo)
+    return json.loads(store.files.read_text(store.rule.landed_path(store.session, store.repo, store.repo)))
+
+
+def test_must_show_the_landed_trees_state_and_nothing_of_the_failed_run_before_it() -> None:
+    store = Store()
+    hold(store, store.repo, failed_run(store))
+    landed = landed_copy(store)
+    assert (landed[lot_cli.GATE_STATE], landed[lot_cli.READY], landed[lot_cli.NOT_READY_REASON]) == (
+        gate_status.CURRENT_IMPLICIT,
+        True,
+        None,
+    )
+    assert {name: landed[name] for name in lot_cli.RUN_FIELDS} == dict.fromkeys(lot_cli.RUN_FIELDS)
+    assert store.rule.judged == [os.path.join(store.workspace, store.repo)]
+
+
+def test_control_a_committed_tree_origin_lacks_keeps_its_red_run_and_reads_not_ready() -> None:
+    store = Store()
+    entry = failed_run(store)
+    hold(store, store.repo, entry)
+    store.rule.landed = gate_status.RED
+    landed = landed_copy(store)
+    reason = lot_cli.UNGATED_REASON.format(covered=entry[lot_cli.COVERED_COUNT], state=gate_status.RED)
+    assert (landed[lot_cli.GATE_STATE], landed[lot_cli.READY], landed[lot_cli.NOT_READY_REASON]) == (
+        gate_status.RED,
+        False,
+        reason,
+    )
+    assert [landed[name] for name in lot_cli.RUN_FIELDS] == [entry[name] for name in lot_cli.RUN_FIELDS]
 
 
 def test_must_keep_a_message_whose_checkout_is_still_dirty() -> None:

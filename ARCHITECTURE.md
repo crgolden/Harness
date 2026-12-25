@@ -159,8 +159,9 @@ count, and `bulk` validates every row before appending any, so one bad row leave
 
 ## Operator tools
 
-- **`python -m harness.entries.span_report_cli`** reads every hook's day logs and the Stop hook's `timings.log`, takes
-  each span's median, 95th percentile and maximum over the lines stamped at or after the start, prints every span whose
+- **`python -m harness.entries.span_report_cli`** reads every hook's day logs, prints each registered event's times and
+  its runs over budget, and exits 1 naming any registered event with no timed run since the start. It then takes each
+  span's median, 95th percentile and maximum over the lines stamped at or after the start, prints every span whose
   95th percentile is over `--threshold-ms`, then a line counting them. `--since-landed <file>` starts at the commit
   that added that file, and fails in a checkout that has not landed it.
 - **`python -m harness.entries.recover_claude_files_cli`** (`--sources`, `--list [--filter]`, `--recover <substring>

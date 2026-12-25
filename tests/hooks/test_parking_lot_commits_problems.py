@@ -217,6 +217,24 @@ def test_control_a_peers_green_checkout_this_session_declared_but_never_wrote_in
     assert problems(bench, worked={}) == []
 
 
+def test_must_ask_no_gate_state_of_a_declared_checkout_holding_no_file_this_session_wrote() -> None:
+    bench = Bench()
+    bench.record(bench.main, session=generated.session_id())
+    bench.dirty(bench.main, repo_file())
+    bench.items({declaration_fields.NAMED: generated.text(), declaration_fields.DONE: True})
+    problems(bench, worked={})
+    assert bench.gates.asked == []
+
+
+def test_control_a_declared_checkout_holding_a_file_this_session_wrote_has_its_gate_state_asked() -> None:
+    bench = Bench()
+    bench.record(bench.main, session=generated.session_id())
+    mine(bench, bench.main)
+    bench.items({declaration_fields.NAMED: generated.text(), declaration_fields.DONE: True})
+    problems(bench, worked={})
+    assert bench.gates.asked == [bench.main]
+
+
 def test_control_a_message_written_on_another_machine_is_never_judged_here() -> None:
     bench = Bench()
     bench.card(**{commits.MACHINE: generated.uppercase_token()})

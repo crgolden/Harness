@@ -524,6 +524,51 @@ def test_must_show_only_the_first_uncommitted_files() -> None:
     assert result.detail.endswith(session_start.UNCOMMITTED_NOTE.format(count=len(paths), files=shown))
 
 
+def advertised(default: str, commit: str) -> GitRun:
+    listed = text_lines.LINE_END.join((symref(default), line(commit, session_start.HEAD)))
+    return GitRun(exit_codes.SUCCEEDED, listed)
+
+
+def standing_git(default: str, head: str, tracked: str, at_origin: str, behind: Sequence[str]) -> FakeGit:
+    git = behind_git(default, behind, [])
+    git.answers[session_start.LS_REMOTE_HEAD] = advertised(default, at_origin)
+    names = text_lines.LINE_END.join((head, tracked))
+    git.answers[(*session_start.COMMIT_NAMES, origin(default))] = GitRun(exit_codes.SUCCEEDED, names)
+    return git
+
+
+def test_must_fetch_nothing_while_the_checkout_already_holds_origin_s_commit() -> None:
+    default, commit = word(), generated.commit_sha()
+    git = standing_git(default, commit, commit, commit, [])
+    result = session_start.sync(git, None)
+    asked = [
+        session_start.INSIDE_WORK_TREE,
+        session_start.SHOW_BRANCH,
+        session_start.LS_REMOTE_HEAD,
+        (*session_start.COMMIT_NAMES, origin(default)),
+    ]
+    assert (result.state, result.head, git.calls) == (
+        session_start.CURRENT,
+        session_start.short_name(commit),
+        asked,
+    )
+
+
+def test_control_an_origin_that_moved_past_the_commit_held_is_fetched() -> None:
+    default, commit = word(), generated.commit_sha()
+    git = standing_git(default, commit, commit, generated.commit_sha(), [])
+    session_start.sync(git, None)
+    assert (*session_start.FETCH, default) in git.calls
+
+
+def test_control_a_checkout_behind_a_commit_already_fetched_is_advanced_without_a_fetch() -> None:
+    default, commit = word(), generated.commit_sha()
+    git = standing_git(default, generated.commit_sha(), commit, commit, commits())
+    result = session_start.sync(git, None)
+    fetched = (*session_start.FETCH, default) in git.calls
+    assert (result.state, fetched) == (session_start.ADVANCED, False)
+
+
 def test_control_a_current_checkout_is_left_current() -> None:
     default = word()
     git = behind_git(default, [], [])

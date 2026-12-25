@@ -1,12 +1,12 @@
 import os
 from datetime import UTC, datetime
 
-from harness.hooks import declaration, declaration_fields, parking_lot_fields
+from harness.hooks import declaration, declaration_fields, parking_lot_commits, parking_lot_fields
 from harness.hooks import work_product_closure as closure
 from harness.shared import env_names, exit_codes, safe_names, text_lines
 from harness.testing import generated
 from tests import picks
-from tests.fakes import FakeFiles
+from tests.fakes import FakeFiles, bound, fake_adapters
 from tests.hooks.closure_bench import CLEAN, Answer, Bench, RoutedGit, folder, relative
 from tests.words import status_code
 
@@ -18,7 +18,9 @@ def spoken(*words: str) -> str:
 class PeerWorld:
     def __init__(self) -> None:
         self.repo, self.peer, self.waited = generated.repo_name(), generated.session_id(), relative()
-        self.checkout, self.declaration = folder(), folder()
+        self.worktrees, self.workspace, self.declaration = folder(), folder(), folder()
+        self.checkout = os.path.join(self.worktrees, self.peer, self.repo)
+        self.writer = self.peer
         self.now, self.budget = float(generated.number()), float(generated.number())
         self.age = float(generated.natural_below(int(self.budget)))
         self.entry: closure.Record = {
@@ -38,6 +40,10 @@ class PeerWorld:
             {declaration_fields.ITEM: generated.text(), declaration_fields.NAMED: named, declaration_fields.DONE: done}
         ]
 
+    def in_the_main_checkout(self) -> None:
+        self.checkout = os.path.join(self.workspace, self.repo)
+        self.peer_item(done=False, names_waited=False)
+
     def bench(self) -> Bench:
         waited = os.path.join(self.checkout, self.waited)
         files = FakeFiles({waited: generated.text()})
@@ -49,7 +55,8 @@ class PeerWorld:
             }
         )
         views = {self.declaration: {declaration_fields.REPOS: {self.repo: self.items}}}
-        return Bench(files=files, git=git, views=views)
+        written = {(self.writer, self.repo, self.checkout): {self.waited}}
+        return Bench(files=files, git=git, views=views, session_written=written, worktrees=self.worktrees)
 
     def judge(
         self, live: bool = True, budget: float | None = None, gating: bool = True, bench: Bench | None = None
@@ -59,7 +66,7 @@ class PeerWorld:
             self.entry,
             [self.peer.upper()] if live else [],
             self.declaration,
-            self.checkout,
+            self.workspace,
             self.budget if budget is None else budget,
             self.now,
             gating,
@@ -122,7 +129,7 @@ def test_must_refuse_a_wait_with_no_budget() -> None:
         world.entry,
         [world.peer],
         world.declaration,
-        world.checkout,
+        world.workspace,
         None,
         world.now,
         closure=world.bench().closure(),
@@ -130,14 +137,14 @@ def test_must_refuse_a_wait_with_no_budget() -> None:
     assert found == (closure.INVALID, closure.NO_PEER_WAIT_MAX.format(setting=env_names.HARNESS_PEER_WAIT_MAX_SECONDS))
 
 
-def test_must_refuse_a_wait_handed_no_peer_checkout() -> None:
+def test_must_refuse_a_wait_handed_no_peer_declaration() -> None:
     world = PeerWorld()
     found = closure.verify_peer_wait(
         world.repo,
         world.entry,
         [world.peer],
-        world.declaration,
         None,
+        world.workspace,
         world.budget,
         world.now,
         closure=world.bench().closure(),
@@ -161,6 +168,34 @@ def test_must_expire_when_the_peer_names_none_of_the_files_and_holds_no_change_t
 def test_must_wait_on_a_peer_whose_items_name_no_file_while_its_worktree_holds_the_change() -> None:
     world = PeerWorld()
     world.peer_item(done=False, names_waited=False)
+    assert picks.first(world.judge()) == closure.WAITING
+
+
+def test_must_wait_on_a_change_the_peer_wrote_in_the_main_checkout() -> None:
+    world = PeerWorld()
+    world.in_the_main_checkout()
+    expected = closure.PEER_HOLDS.format(peer=world.short(), files=world.waited)
+    assert world.judge() == (closure.WAITING, expected)
+
+
+def test_must_expire_a_wait_on_a_main_checkout_change_another_session_wrote() -> None:
+    world = PeerWorld()
+    world.in_the_main_checkout()
+    world.writer = generated.session_id()
+    expected = closure.PEER_NOTHING_UNLANDED.format(peer=world.short(), files=world.waited)
+    assert world.judge() == (closure.EXPIRED, expected)
+
+
+def test_must_read_a_peers_writes_from_the_records_the_hooks_keep() -> None:
+    adapters = fake_adapters()
+    written = closure.process_closure(adapters).session_written
+    assert bound(written) == (parking_lot_commits.session_written, dict(commits=adapters))
+
+
+def test_must_wait_on_a_change_in_the_peers_worktree_no_write_record_names() -> None:
+    world = PeerWorld()
+    world.peer_item(done=False, names_waited=False)
+    world.writer = generated.session_id()
     assert picks.first(world.judge()) == closure.WAITING
 
 

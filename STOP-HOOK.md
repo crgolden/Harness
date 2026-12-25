@@ -751,15 +751,16 @@ the refused stops of the current turn. `--max-blocks` (default `DEFAULT_MAX_BLOC
 the hook keeps blocking and tags the block `past-budget:` (`budget_tag`) in `decisions.log`, so a forged count
 earns nothing. What ends a run of refusals is the filler streak, the idle run and Claude Code's own cap, below.
 
-### Where a stop's time goes: timings.log
+### Where a stop's time goes: the shared timing log
 
-Every stop appends one line to `timings.log` beside `facts.log`: when, the session, the signal, `setup` (the hook's
-import and `main()`'s reads before `decide()`), `decide()`'s whole time, `decide-self` (its own body), then
-`name=ms/calls` for every timed check that ran, slowest first. `TIMED_CHECKS` is derived at import, never listed:
+Every stop appends one line to `hook-timings\stop-<UTC date>.log` under the account root through
+`hook_timings.finish`, which every registered hook ends with: when, the event, the session, the signal, the whole
+run's time, then `name=ms/calls` for `setup` (the launcher's start to the entry's), building the adapters and every
+timed check that ran, slowest first, with `untimed` for what no check covers. `TIMED_CHECKS` is derived at import, never listed:
 every plain function `decide()` and the `ALLOW_SIGNALS` checks call by name, and every function those call, generator
 functions aside (`stop_timings.callees`). `stop_timings.wrap` rebinds them to timed copies, so no call site changes and
-a test that patches a name replaces the timed copy. A check's time leaves out the timed checks it calls, so the checks
-and `decide-self` add up to `total`. The work-product closure sits below those two levels, so `work_product_closure`
+a test that patches a name replaces the timed copy. A check's time leaves out the timed checks it calls, so the
+spans add up to `total`. The work-product closure sits below those two levels, so `work_product_closure`
 times its own steps the same way: every function `closure_problem`, `done_problem` and `command_changed_files` call,
 and every function those call (`stop_timings.two_levels`), each entry named with a `closure.` prefix
 (`closure.dirty_session_edits=...`). The gate-record reads behind a landing state (`gate_status.status`, its
@@ -767,12 +768,11 @@ and every function those call (`stop_timings.two_levels`), each entry named with
 once when `parking_lot_commits.gate_status_module()` first loads the module. `test_stop_timings.py` fails when a
 function `decide()` or `closure_problem` calls directly is not timed. The lines never feed a decision.
 
-A stop whose `decide()` runs longer than `HARNESS_STOP_BUDGET_MILLISECONDS` (the Harness setting in settings.json's
-`env`; unset, unparsable or not positive means no budget) says so to the operator: its output carries a
-`systemMessage` naming the time, the budget and the slowest timed check, beside whatever the decision returned
-(`stop_timings.alarmed`). A slow check is seen at the stop it slowed, never only in a log nobody reads. The rows are
-in `tests/hooks/test_stop_timings.py`, and `integration/hooks/test_stop_hook_process.py` runs the real entry over a
-budget it cannot meet.
+A stop that runs longer than `HARNESS_HOOK_BUDGET_MILLISECONDS`, the one budget every hook shares, says so to the
+operator: its output carries a `systemMessage` naming the time, the budget and the slowest span, beside whatever the
+decision returned (`hook_timings.with_alarm`). A slow check is seen at the stop it slowed, never only in a log nobody
+reads. The rows are in `tests/hooks/test_hook_timings.py`, and `integration/hooks/test_registered_hooks_are_timed.py`
+runs every registered hook and requires a timed run of each.
 
 ### One decision reads each checkout once
 
@@ -787,7 +787,7 @@ with no process. `test_closure_git_calls.py` counts the git calls through a fake
 
 ### The state lives under the account root, out of every session's tools
 
-The state directory and its `decisions.log`, `facts.log` and `timings.log` sit under the account root
+The state directory and its `decisions.log` and `facts.log` sit under the account root
 (`claude_temp.stop_hook_state_root_of`), beside the quarantine records. A session runs as the same account and its file tools
 treat that root as scratch space, so the folder's ACL cannot keep it out; the hooks do. `main_checkout_check.py` treats a file-tool write under it as a hook
 change, so the dispatcher quarantines the session that tried it, and `shell_command_rules.py` denies any shell
@@ -1091,7 +1091,9 @@ are about making sure that message comes, and about the work really being finish
    open item may carry `"waitsOn": {"peer": "<session id>", "files": [...]}`. `work_product_closure.verify_peer_wait`
    reads it as WAITING only when every part is measured: the item names no files, as every item does, or names a
    waited one; the peer runs here (`reachable_peers`) and its gate holds the slot; the peer's own declaration (`session_home.declaration_path`) holds an item naming one of those
-   files, open, or done with a waited file still uncommitted or unpushed in its worktree (`peer_changed_files`); and a
+   files that is open, or a waited file is still uncommitted or unpushed where the peer works: in its worktree
+   (`peer_changed_files`), or, when it has none for that repo, in the main checkout, counting only the files the
+   hooks recorded that peer writing (`peer_held_files`), so another session's edit there holds nothing; and a
    waited file changed within `HARNESS_PEER_WAIT_MAX_SECONDS`, the Harness setting in settings.json's
    `env` (`work_product_closure.peer_wait_max_in`). A peer's unrelated edit holds nothing, since its declaration must
    name the files, and a missing or non-positive setting verifies nothing. A wait whose
@@ -1459,7 +1461,7 @@ signal or the reason, never only that the hook returned.
 The Stop hook is registered by the project settings file the sample (`settings/settings.sample.json`) shows, with
 the `STOP_LAUNCHER` constant, a `python -c` bootstrap that finds the clone through
 `CLAUDE_PROJECT_DIR` and `HARNESS_ROOT`, so no profile path is written into a synced file. The plugin form
-(`hooks/hooks.json`) runs `harness/launch_stop.py` by path. A hook's cost is read from `timings.log` and from the
+(`hooks/hooks.json`) runs `harness/launch_stop.py` by path. A hook's cost is read from the shared timing log and the
 latency report (`python -m harness.entries.hook_latency_report_cli`), which takes timings over successful runs only
 and charges a timed-out run its budget, since a timed-out record logs wall-clock until the cancellation was
 recorded. A timed-out Stop hook emits nothing, so the stop proceeds: a read path that grows with the session fails

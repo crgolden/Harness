@@ -1,15 +1,31 @@
+import functools
+import json
 import os
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import AbstractContextManager
 from datetime import UTC, datetime
 from typing import Literal
 
 from harness.ports import ErrorRecorder, LogAppends
-from harness.shared import hook_errors, text_lines, utc_marks
+from harness.shared import (
+    claude_code_protocol,
+    claude_temp,
+    env_names,
+    hook_errors,
+    json_fields,
+    messages,
+    safe_names,
+    text_lines,
+    utc_marks,
+)
+from harness.shared.adapter_set import Adapters
 
 NO_TIME = 0.0
+NO_CALLS = 0
+ONE_CALL = 1
+NO_BUDGET = 0
 SPENT_PART = 1
 
 FOLDER = "hook-timings"
@@ -17,6 +33,7 @@ HOOK_DAY_JOIN = "-"
 LOG_NAME = "{hook}" + HOOK_DAY_JOIN + "{day}.log"
 FIELD_MARK = "="
 SPAN_FIELD = "{name}" + FIELD_MARK + "{spent:.0f}ms"
+CALLS_FIELD = "/{calls}"
 NOTE_MARK = ":"
 FIELD = "{key}" + FIELD_MARK + "{value}"
 TOTAL = "total"
@@ -25,8 +42,18 @@ FIELD_JOIN = "\t"
 ADAPTERS_SPAN = "adapters"
 SETUP_SPAN = "setup"
 INPUT_SPAN = "reading-input"
+RESPOND_SPAN = "respond"
+EVENT_FIELD = "event"
+SESSION_FIELD = "session"
 STAGE = "stage"
 STARTED = "started"
+HOOK_BUDGET_MILLISECONDS = 2000.0
+UNTIMED_CHECK = "no timed check"
+OVER_BUDGET = messages.Message(
+    "hook_timings.OVER_BUDGET",
+    "Hook latency: this {event} call took {total:.0f} ms against its {budget:.0f} ms budget; "
+    "the slowest check was {check} at {spent:.0f} ms (the hook-timings log holds every check's time).",
+)
 
 
 class Clock:
@@ -35,11 +62,13 @@ class Clock:
         self.started = now()
         self.spans: dict[str, float] = {}
         self.notes: dict[str, str] = {}
+        self.calls: dict[str, int] = {}
         self.lock = threading.Lock()
 
-    def add(self, name: str, milliseconds: float, note: str | None = None) -> None:
+    def add(self, name: str, milliseconds: float, note: str | None = None, calls: int = ONE_CALL) -> None:
         with self.lock:
             self.spans[name] = self.spans.get(name, NO_TIME) + milliseconds
+            self.calls[name] = self.calls.get(name, NO_CALLS) + calls
             if note is not None:
                 self.notes[name] = note
 
@@ -60,6 +89,10 @@ class Clock:
     def total(self) -> float:
         return (self.now() - self.started) * utc_marks.MILLISECONDS_PER_SECOND
 
+    def loaded_from(self, started: float) -> None:
+        self.add(SETUP_SPAN, (self.started - started) * utc_marks.MILLISECONDS_PER_SECOND)
+        self.started = started
+
     def timed_adapters[T](self, build: Callable[[], T]) -> T:
         with self.span(ADAPTERS_SPAN):
             return build()
@@ -74,8 +107,10 @@ def log_path(hook: str, now: datetime | None, root: str) -> str:
     return os.path.join(root, FOLDER, LOG_NAME.format(hook=hook, day=moment.strftime(hook_errors.Y_M_D)))
 
 
-def span_field(name: str, spent: float, note: str | None) -> str:
+def span_field(name: str, spent: float, note: str | None, calls: int = ONE_CALL) -> str:
     field = SPAN_FIELD.format(name=name, spent=spent)
+    if calls != ONE_CALL:
+        field += CALLS_FIELD.format(calls=calls)
     return field + NOTE_MARK + note if note is not None else field
 
 
@@ -84,7 +119,7 @@ def line(clock: Clock, fields: Iterable[tuple[str, object]], now: datetime | Non
     head = [stamp] + [FIELD.format(key=key, value=value) for key, value in fields]
     head.append(TOTAL_FIELD.format(total=clock.total()))
     ordered = sorted(clock.spans.items(), key=lambda entry: entry[SPENT_PART], reverse=True)
-    spans = [span_field(name, spent, clock.notes.get(name)) for name, spent in ordered]
+    spans = [span_field(name, spent, clock.notes.get(name), clock.calls[name]) for name, spent in ordered]
     return FIELD_JOIN.join(head + spans) + text_lines.LINE_END
 
 
@@ -127,3 +162,54 @@ def write_started(
     record: ErrorRecorder,
 ) -> bool:
     return appended(log_path(hook, now, root), started_line(fields, now), files=files, record=record)
+
+
+def run_fields(event: object, session: object) -> list[tuple[str, object]]:
+    shown = session[: safe_names.SHORT_ID_LENGTH] if isinstance(session, str) and session else None
+    return [(EVENT_FIELD, event), (SESSION_FIELD, shown)]
+
+
+def budget_in(environ: Mapping[str, str]) -> float:
+    try:
+        value = float(environ.get(env_names.HARNESS_HOOK_BUDGET_MILLISECONDS, HOOK_BUDGET_MILLISECONDS))
+    except ValueError:
+        return HOOK_BUDGET_MILLISECONDS
+    return value if value > NO_BUDGET else HOOK_BUDGET_MILLISECONDS
+
+
+def alarm(
+    clock: Clock, event: object, environ: Mapping[str, str], catalog: Callable[[], Mapping[str, object]]
+) -> str | None:
+    budget, total = budget_in(environ), clock.total()
+    if total <= budget:
+        return None
+    check, spent = clock.slowest() or (UNTIMED_CHECK, total)
+    said = messages.text(OVER_BUDGET, event=event, total=total, budget=budget, check=check, spent=spent)
+    return messages.render(said, catalog())
+
+
+def with_alarm(output: str | None, said: str | None) -> str | None:
+    if said is None:
+        return output
+    shown = {} if output is None else json.loads(output)
+    held = shown.get(claude_code_protocol.SYSTEM_MESSAGE)
+    shown[claude_code_protocol.SYSTEM_MESSAGE] = said if held is None else held + text_lines.LINE_END + said
+    return json.dumps(shown, separators=json_fields.COMPACT_SEPARATORS)
+
+
+def finish(
+    hook: str,
+    clock: Clock,
+    fields: Iterable[tuple[str, object]],
+    output: str | None,
+    *,
+    adapters: Adapters,
+    show: Callable[[str], object],
+) -> None:
+    ran = list(fields)
+    catalog = functools.partial(messages.process_catalog, adapters)
+    shown = with_alarm(output, alarm(clock, dict(ran).get(EVENT_FIELD), adapters.environ, catalog))
+    if shown is not None:
+        show(shown)
+    root = claude_temp.account_root_of(adapters)
+    write(hook, clock, ran, root=root, files=adapters.files, record=adapters.record)

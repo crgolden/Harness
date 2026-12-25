@@ -216,8 +216,9 @@ behavior below). A hook's cost comes from two tools, which answer different ques
 - **The latency report** aggregates what the hooks cost in production, from the `hook_success`/`hook_cancelled`
   attachment records in session transcripts, keyed on `timedOut` to separate a blown budget from a user Esc:
   `python -m harness.entries.hook_latency_report_cli --days 8`. With `--checks N` it reads the hooks' own timing logs
-  (every `hook-timings\<hook>-<date>.log` and the Stop hook's `timings.log`) and lists the N
+  (every `hook-timings\<hook>-<date>.log`, the Stop hook's among them) and lists the N
   slowest runs with each one's slowest checks, the time inside a hook that the transcript's records cannot show.
+  With `--budgets` it exits 1 when an event's p95 is over its budget or a registered event has none.
 
 **`durationMs` on a timed-out record is not execution time.** It logs wall-clock until the cancellation was recorded,
 which can be far above the budget (a machine suspend) or below it. The report takes timings over successful runs and
@@ -1148,14 +1149,16 @@ transcript written to `FakeFiles`.
 ## The command write set: PowerShell, Monitor -> `invoke_command_writes.py`
 
 **A file a session's own repo-changing command left dirty in a shared checkout is the session's only by measurement.**
-Before a command `command_changed_checkout` names (git apply, checkout, merge, stash, npm ci and the like) runs, this
-check hashes its target checkout's dirty files and always defers. Once its result lands, the PostToolUse half
+Before a command `written_targets` names runs, this check hashes the dirty files of every checkout it targets and
+always defers. Those commands are a repo-changing git or npm command (apply, checkout, merge, stash, npm ci and the
+like), a formatter run, and a script given a full path in a checkout; a script naming its checkout only in its own
+body is not measured, nor is what a background command writes after it returns. Once the result lands, the PostToolUse half
 (`record_after`) hashes them again and journals every file left dirty with bytes it did not hold
 before. `work_product_closure.command_changed_files` and `parking_lot_commits.reclaimed_files` read that journal, so a
 peer's dirty file the command never touched hashes the same and is never the session's. A snapshot whose command
 another check denied never reaches PostToolUse, and the next snapshot removes it once it is a day old. Every read and
 write goes through a `Writes` of ports (the files, git status run in the checkout, the workspace's checkouts, the
-command's target, the profile, the state root, the error recorder and the clock), `process_writes()` the live hooks'
+command's targets, the profile, the state root, the error recorder and the clock), `process_writes()` the live hooks'
 fallback. Rows: `tests/hooks/test_command_writes.py`, on `FakeFiles` and a recording git status.
 
 ## Checklist when changing the hook

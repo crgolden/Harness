@@ -313,9 +313,11 @@ class CadenceReads(CommandReads, Protocol):
 
     def workspace_checkouts(self, workspace: str) -> list[tuple[str, str]]: ...
 
-    def session_file_edit_times(self, transcript: handle.Session) -> Mapping[str, float]: ...
+    def session_edited_paths(self, transcript: handle.Session) -> Iterable[str]: ...
 
-    def session_repo_edits(self, transcript: handle.Session, workspace: str) -> Iterable[tuple[str, str]]: ...
+    def session_landed_edits(
+        self, transcript: handle.Session, paths: Collection[str]
+    ) -> Mapping[str, float | None]: ...
 
     def work_product_path(self, transcript: handle.Session) -> object: ...
 
@@ -326,6 +328,7 @@ class Closure:
     git: ports.GitCalls
     read_view: Callable[[str], Record | None]
     written: Callable[[str], Mapping[str, set[str]]]
+    session_written: Callable[[str, str, str], Collection[str]]
     audit: AuditReads
     master: bool
     worktrees: str
@@ -371,13 +374,14 @@ def peer_wait_max_in(environ: Mapping[str, str]) -> float | None:
 
 
 def process_closure(adapters: Adapters) -> Closure:
-    from harness.hooks import invoke_command_writes, master_session
+    from harness.hooks import invoke_command_writes, master_session, parking_lot_commits
 
     return Closure(
         files=adapters.files,
         git=adapters.git,
         read_view=functools.partial(declaration.read_view, store=adapters),
         written=functools.partial(invoke_command_writes.written_files, writes=adapters),
+        session_written=functools.partial(parking_lot_commits.session_written, commits=adapters),
         audit=LiveAudits(adapters),
         master=master_session.runs_as(master_session.MASTER_SESSION_VARIABLE, adapters.environ),
         worktrees=session_home.worktrees_in(adapters.environ),
@@ -619,38 +623,51 @@ def merged_in(checkout: str, relative: str, *, closure: Closure) -> bool:
     return closure.git.git(checkout, DIFF, QUIET, MERGE_HEAD, PATHS_FOLLOW, relative).returncode == exit_codes.SUCCEEDED
 
 
-def edit_checkout(checkouts: Iterable[tuple[str, str]], repo: str, file_path: str) -> Located | None:
-    absolute = os.path.normcase(os.path.abspath(file_path))
-    matched = [checkout for checkout, name in checkouts if name == repo and allowed_paths.beneath(absolute, checkout)]
+def edit_place(checkouts: Iterable[tuple[str, str]], file_path: str) -> Edit | None:
+    absolute = checkout_key(file_path)
+    matched = {checkout: repo for checkout, repo in checkouts if allowed_paths.beneath(absolute, checkout)}
     if not matched:
         return None
     checkout = max(matched, key=len)
-    return checkout, os.path.abspath(file_path)[len(checkout) + SEPARATOR_LENGTH :].replace(BACKSLASH, SLASH)
+    relative = os.path.abspath(file_path)[len(checkout) + SEPARATOR_LENGTH :].replace(BACKSLASH, SLASH)
+    return matched[checkout], checkout, relative
 
 
-def is_dirty(dirty: Iterable[str] | None, relative: str) -> bool:
-    return dirty is not None and any(os.path.normcase(path) == os.path.normcase(relative) for path in dirty)
+def paths_now_dirty(
+    cadence: object,
+    paths: Iterable[str],
+    checkouts: list[tuple[str, str]],
+    cache: StatusCache,
+    *,
+    closure: Closure,
+) -> list[str]:
+    dirty: dict[str, set[str]] = {}
+    found: list[str] = []
+    for file_path in paths:
+        place = edit_place(checkouts, file_path)
+        if place is None:
+            continue
+        _, checkout, relative = place
+        if checkout not in dirty:
+            read = dirty_paths(checkout, cache, shared_status_reader(cadence), closure=closure)
+            dirty[checkout] = {path_case(path) for path in read or ()}
+        if path_case(relative) in dirty[checkout]:
+            found.append(file_path)
+    return found
 
 
 def dirty_edits(
-    cadence: object,
-    edits: Sequence[tuple[str, str]],
-    checkouts: list[tuple[str, str]],
-    cache: StatusCache,
-    edit_times: Mapping[str, float],
-    seen: set[Located],
-    *,
-    closure: Closure,
+    landed: Mapping[str, float | None], checkouts: list[tuple[str, str]], seen: set[Located]
 ) -> list[Dirty]:
     dirty: list[Dirty] = []
-    for repo, file_path in edits:
-        located = edit_checkout(checkouts, repo, file_path)
-        if located is None or located in seen:
+    for file_path, since in landed.items():
+        place = edit_place(checkouts, file_path)
+        if place is None:
             continue
-        seen.add(located)
-        checkout, relative = located
-        if is_dirty(dirty_paths(checkout, cache, shared_status_reader(cadence), closure=closure), relative):
-            dirty.append((repo, checkout, relative, edit_times.get(checkout_key(file_path))))
+        repo, checkout, relative = place
+        if (checkout, relative) not in seen:
+            seen.add((checkout, relative))
+            dirty.append((repo, checkout, relative, since))
     return dirty
 
 
@@ -665,7 +682,6 @@ def dirty_session_edits(
     closure = built(closure, process_closure)
     session_id = session.session_id(transcript)
     checkouts = cadence.workspace_checkouts(workspace)
-    edit_times = cadence.session_file_edit_times(transcript)
     found: list[Edit] = []
     seen: set[Located] = set()
     merging: dict[str, bool] = {}
@@ -681,8 +697,8 @@ def dirty_session_edits(
             owned[checkout] = session_home.own_worktree(checkout, session_id)
         return owned[checkout]
 
-    edits = list(dict.fromkeys(cadence.session_repo_edits(transcript, workspace)))
-    dirty = dirty_edits(cadence, edits, checkouts, cache, edit_times, seen, closure=closure)
+    now_dirty = paths_now_dirty(cadence, cadence.session_edited_paths(transcript), checkouts, cache, closure=closure)
+    dirty = dirty_edits(cadence.session_landed_edits(transcript, now_dirty) if now_dirty else {}, checkouts, seen)
     landed = landed_by_checkout([entry for entry in dirty if not own(entry[CHECKOUT_PART])], closure=closure)
     for repo, checkout, relative, _ in dirty:
         if relative not in landed.get(checkout, set()) and not from_the_merge(checkout, relative):
@@ -690,7 +706,15 @@ def dirty_session_edits(
     found += [
         entry
         for entry in command_changed_files(
-            cadence, transcript, workspace, cache, session_id, checkouts, seen, closure=closure
+            cadence,
+            transcript,
+            workspace,
+            cache,
+            session_id,
+            checkouts,
+            seen,
+            closure.written(session_id),
+            closure=closure,
         )
         if not from_the_merge(entry[CHECKOUT_PART], entry[RELATIVE_PART])
     ]
@@ -705,10 +729,11 @@ def command_changed_files(
     session_id: str,
     checkouts: list[tuple[str, str]],
     seen: set[Located],
+    journaled: Iterable[str] = (),
     *,
     closure: Closure | Adapters,
 ) -> list[Edit]:
-    targets = cadence.session_command_checkouts(transcript, workspace)
+    targets = {*cadence.session_command_checkouts(transcript, workspace), *journaled}
     if not targets:
         return []
     closure = built(closure, process_closure)
@@ -982,6 +1007,19 @@ def peer_changed_files(checkout: str, files: list[str], *, closure: Closure) -> 
     return {name for name in files if path_key(name) in changed}
 
 
+def peer_checkout_of(repo: str, peer: str, workspace: str, *, closure: Closure) -> str:
+    own = os.path.join(closure.worktrees, peer, repo)
+    return own if closure.files.is_dir(own) else os.path.join(workspace, repo)
+
+
+def peer_held_files(repo: str, peer: str, checkout: str, files: list[str], *, closure: Closure) -> set[str] | None:
+    changed = peer_changed_files(checkout, files, closure=closure)
+    if changed is None or checkout == os.path.join(closure.worktrees, peer, repo):
+        return changed
+    wrote = {path_key(name) for name in closure.session_written(peer, repo, checkout)}
+    return {name for name in changed if path_key(name) in wrote}
+
+
 def newest_change(checkout: str, files: list[str], fallback: str | None, *, closure: Closure) -> float | None:
     paths = [os.path.join(checkout, name) for name in files] + ([fallback] if fallback else [])
     stamps: list[float] = []
@@ -1022,7 +1060,7 @@ def verify_peer_wait(
     entry: Record,
     live_peers: Iterable[str],
     peer_declaration: str | None,
-    peer_checkout: str | None,
+    workspace: str,
     max_age: float | None,
     now: float,
     peer_gating: bool = True,
@@ -1031,13 +1069,7 @@ def verify_peer_wait(
 ) -> tuple[str, str]:
     closure = built(closure, process_closure)
     peer, files = waited_peer_and_files(entry.get(declaration_fields.WAITS_ON))
-    if (
-        peer is None
-        or peer_declaration is None
-        or peer_checkout is None
-        or not RE_SESSION_ID.fullmatch(peer)
-        or not files
-    ):
+    if peer is None or peer_declaration is None or not RE_SESSION_ID.fullmatch(peer) or not files:
         return INVALID, messages.text(WAIT_NEEDS_PEER)
     named = entry.get(declaration_fields.NAMED)
     if named and not names_file(named, files):
@@ -1049,6 +1081,7 @@ def verify_peer_wait(
         return INVALID, messages.text(PEER_NOT_RUNNING, peer=short)
     if not peer_gating:
         return EXPIRED, messages.text(PEER_NOT_GATING, peer=short)
+    peer_checkout = peer_checkout_of(repo, peer, workspace, closure=closure)
     released = peer_released_work(repo, peer, files, peer_declaration, peer_checkout, closure=closure)
     if released is not None:
         return released
@@ -1064,7 +1097,7 @@ def peer_released_work(
     theirs = peer_items_naming(peer_declaration, files, closure=closure)
     if theirs and any(item.get(declaration_fields.DONE) is not True for item in theirs):
         return None
-    changed = peer_changed_files(peer_checkout, files, closure=closure)
+    changed = peer_held_files(repo, peer, peer_checkout, files, closure=closure)
     short = peer[: safe_names.SHORT_ID_LENGTH]
     if changed is None:
         return INVALID, messages.text(PEER_UNREADABLE, peer=short, repo=repo)
@@ -1127,6 +1160,17 @@ def branch_exists(main: str, branch: str, *, closure: Closure) -> bool:
         return False
 
 
+def worked_in(cadence: CadenceReads, transcript: handle.Session, workspace: str, key: str) -> bool:
+    if key in cadence.session_command_checkouts(transcript, workspace):
+        return True
+    if key not in {checkout for checkout, _ in cadence.workspace_checkouts(workspace)}:
+        return False
+    paths = [
+        path for path in cadence.session_edited_paths(transcript) if allowed_paths.beneath(checkout_key(path), key)
+    ]
+    return bool(paths and cadence.session_landed_edits(transcript, paths))
+
+
 def folder_leftovers(
     cadence: CadenceReads,
     transcript: handle.Session,
@@ -1136,8 +1180,6 @@ def folder_leftovers(
     *,
     closure: Closure,
 ) -> tuple[list[str], list[str]]:
-    edited = [checkout_key(path) for _, path in cadence.session_repo_edits(transcript, workspace)]
-    commanded = set(cadence.session_command_checkouts(transcript, workspace) or ())
     children = sorted(closure.files.list_dir(folder))
     left: list[str] = []
     unlanded: list[str] = []
@@ -1146,10 +1188,9 @@ def folder_leftovers(
         if not closure.files.exists(os.path.join(child, session_home.DOT_GIT)):
             left.append(child)
             continue
-        key = checkout_key(child)
         if checkout_unlanded(child, cache, closure=closure):
             unlanded.append(child)
-        elif key in commanded or any(allowed_paths.beneath(path, key) for path in edited):
+        elif worked_in(cadence, transcript, workspace, checkout_key(child)):
             left.append(messages.text(LANDED_WORKTREE, path=child))
     if not children:
         left.append(messages.text(EMPTY_FOLDER, path=folder))

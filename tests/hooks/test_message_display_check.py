@@ -3,8 +3,8 @@ from typing import Any
 
 import pytest
 
+from harness.hooks import hook_timings, parking_lot_fields, question_mentions
 from harness.hooks import message_display_check as display
-from harness.hooks import parking_lot_fields, question_mentions
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import text_lines
 from harness.testing import generated
@@ -25,6 +25,12 @@ def human(text: str) -> dict[str, Any]:
         protocol.ORIGIN: {protocol.ORIGIN_KIND: protocol.HUMAN},
         protocol.MESSAGE: {protocol.ROLE: protocol.USER, protocol.CONTENT: text},
     }
+
+
+def test_must_time_a_display_under_its_event_and_session() -> None:
+    session_id = generated.session_id()
+    expected = hook_timings.run_fields(protocol.MESSAGE_DISPLAY, session_id)
+    assert display.timing_fields({protocol.SESSION_ID: session_id}) == expected
 
 
 def read_of(doc_id: str, status: str) -> list[dict[str, Any]]:

@@ -1,6 +1,6 @@
 import dataclasses
 import os
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from datetime import datetime
 from typing import Any
 
@@ -47,6 +47,9 @@ class FakeCadence:
     edit_times: dict[str, float] = dataclasses.field(default_factory=dict)
     repo_edits: list[tuple[str, str]] = dataclasses.field(default_factory=list)
     commanded: set[str] = dataclasses.field(default_factory=set)
+    failed: set[str] = dataclasses.field(default_factory=set)
+    landed_asks: list[list[str]] = dataclasses.field(default_factory=list)
+    path_asks: list[handle.Session] = dataclasses.field(default_factory=list)
 
     def hook_state_root(self) -> str:
         return self.state_root
@@ -54,11 +57,13 @@ class FakeCadence:
     def workspace_checkouts(self, workspace: str) -> list[tuple[str, str]]:
         return list(self.checkouts)
 
-    def session_file_edit_times(self, transcript: handle.Session) -> Mapping[str, float]:
-        return dict(self.edit_times)
+    def session_edited_paths(self, transcript: handle.Session) -> list[str]:
+        self.path_asks.append(transcript)
+        return [path for _, path in self.repo_edits]
 
-    def session_repo_edits(self, transcript: handle.Session, workspace: str) -> list[tuple[str, str]]:
-        return list(self.repo_edits)
+    def session_landed_edits(self, transcript: handle.Session, paths: Collection[str]) -> dict[str, float | None]:
+        self.landed_asks.append(list(paths))
+        return {path: self.edit_times.get(closure.checkout_key(path)) for path in paths if path not in self.failed}
 
     def session_command_checkouts(self, transcript: handle.Session, workspace: str) -> set[str]:
         return set(self.commanded)
@@ -97,6 +102,7 @@ class Bench:
     git: RoutedGit = dataclasses.field(default_factory=RoutedGit)
     views: dict[str, Record] = dataclasses.field(default_factory=dict)
     written: dict[str, dict[str, set[str]]] = dataclasses.field(default_factory=dict)
+    session_written: dict[tuple[str, str, str], set[str]] = dataclasses.field(default_factory=dict)
     audit: FakeAudits = dataclasses.field(default_factory=FakeAudits)
     master: bool = False
     worktrees: str = dataclasses.field(default_factory=folder)
@@ -108,6 +114,7 @@ class Bench:
             git=self.git,
             read_view=self.views.get,
             written=lambda session: self.written.get(session, {}),
+            session_written=lambda session, repo, checkout: self.session_written.get((session, repo, checkout), set()),
             audit=self.audit,
             master=self.master,
             worktrees=self.worktrees,

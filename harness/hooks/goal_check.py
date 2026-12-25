@@ -1,12 +1,13 @@
+import copy
 import functools
 import os
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
-from harness.hooks import coordination, goal_clear, goal_pin
+from harness.hooks import coordination, goal_clear, goal_pin, hook_timings
 from harness.ports import FileChecks, OpenedFiles, PathProbes, RealPaths
 from harness.shared import allowed_paths, claude_temp, messages, safe_names, workspace_names
 from harness.shared import claude_code_protocol as protocol
@@ -96,6 +97,16 @@ NO_PAGE_REASON = messages.Message(
 
 CONSENT_FREE_TOOLS = (protocol.READ, protocol.GREP, protocol.GLOB)
 
+TIMING_HOOK = "goal"
+TIMING_TOOL = "tool"
+TIMING_DECISION = "decision"
+SPAN_FIRST_STAMP = "first_stamp"
+SPAN_OPENING = "opening"
+SPAN_PINNED = "pinned"
+SPAN_REGISTERED = "registered"
+SPAN_CONSENTED = "consented"
+SPAN_START = "session_start"
+
 type Record = dict[str, Any]
 
 
@@ -142,6 +153,7 @@ class Goals:
     start: Callable[[handle.Session], session.SessionStart | None]
     first_stamped: Callable[[handle.Session], datetime | None]
     recorded_page: Callable[[str | None], str | None]
+    timings: Callable[[str, hook_timings.Clock, Iterable[tuple[str, object]]], object]
 
     @property
     def state_root(self) -> str:
@@ -185,6 +197,38 @@ def process_goals(adapters: Adapters) -> Goals:
         start=functools.partial(available, session.session_start, adapters),
         first_stamped=functools.partial(available, session.first_stamp, adapters),
         recorded_page=functools.partial(session_obligations.recorded_parking_url, obligations=adapters),
+        timings=lambda hook, clock, fields: hook_timings.write(
+            hook,
+            clock,
+            fields,
+            root=claude_temp.account_root_of(adapters),
+            files=adapters.files,
+            record=adapters.record,
+        ),
+    )
+
+
+def spanned[**P, R](clock: hook_timings.Clock, name: str, ask: Callable[P, R]) -> Callable[P, R]:
+    def asked(*args: P.args, **kwargs: P.kwargs) -> R:
+        with clock.span(name):
+            return ask(*args, **kwargs)
+
+    return asked
+
+
+def clocked(goals: Goals, clock: hook_timings.Clock) -> Goals:
+    board = goals.registration
+    return copy.replace(
+        goals,
+        first_stamped=spanned(clock, SPAN_FIRST_STAMP, goals.first_stamped),
+        opening=spanned(clock, SPAN_OPENING, goals.opening),
+        pinned=spanned(clock, SPAN_PINNED, goals.pinned),
+        start=spanned(clock, SPAN_START, goals.start),
+        registration=copy.replace(
+            board,
+            registered=spanned(clock, SPAN_REGISTERED, board.registered),
+            consented=spanned(clock, SPAN_CONSENTED, board.consented),
+        ),
     )
 
 
@@ -342,7 +386,15 @@ def evaluate(
 ) -> tuple[str, messages.Text | None]:
     if tool_name in EXEMPT_TOOLS:
         return DEFER, None
-    goals = built(goals, process_goals)
+    goals, clock = built(goals, process_goals), hook_timings.Clock()
+    verdict, reason = decided(tool_name, transcript, session_id, tool_input, clocked(goals, clock))
+    goals.timings(TIMING_HOOK, clock, [(TIMING_TOOL, tool_name), (TIMING_DECISION, verdict)])
+    return verdict, reason
+
+
+def decided(
+    tool_name: object, transcript: handle.Session, session_id: str | None, tool_input: Record | None, goals: Goals
+) -> tuple[str, messages.Text | None]:
     if is_registration_call(tool_name, tool_input, session_id, goals):
         return DEFER, None
     under_rule = opened_under_the_rule(transcript, goals)

@@ -84,8 +84,9 @@ line except the question:
   that names files must name a waited one. The hook measures it: the peer runs on this machine, its gate holds the
   slot, it holds the work (its own declaration holds an item
   naming those files that is open or done and unlanded, or, since items name no files, its worktree holds a waited
-  file changed or in a commit origin lacks), and a waited file changed within `HARNESS_PEER_WAIT_MAX_SECONDS`
-  (a Harness setting in settings.json's env).
+  file changed or in a commit origin lacks, or, when it has no worktree of that repo, the main checkout holds one the
+  hooks recorded that peer writing), and a waited file changed within `HARNESS_PEER_WAIT_MAX_SECONDS` (a Harness
+  setting in settings.json's env).
   An item that waits on a peer's answer instead names the board row you asked it on:
   `"waitsOn": {"peer": "<its session id>", "handoff": "<handoffs row id>"}`. That wait measures true only while a read
   of the row in this turn (one read holds for every stop in it) shows it open, from you to that peer, written within `HARNESS_PEER_WAIT_MAX_SECONDS`, and the

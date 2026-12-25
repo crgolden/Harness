@@ -1,21 +1,16 @@
 import inspect
-import json
-import os
 import types
 from collections.abc import Callable, Iterable, Iterator
-from datetime import UTC, datetime
 from typing import Any, NoReturn
 
 import pytest
 
 from harness.hooks import hook_timings, stop_timings, work_product_closure
 from harness.hooks import stop_check as check
-from harness.shared import claude_code_protocol, env_names, text_lines, utc_marks
+from harness.shared import claude_code_protocol, utc_marks
 from harness.testing import generated
 from tests import picks
-from tests.fakes import FakeFiles, RefusingAppends, dropped
-from tests.hooks.stop_bench import written
-from tests.words import folder, word
+from tests.words import word
 
 SKIPPED = {check.DECIDE, check.DECIDED}
 
@@ -47,7 +42,7 @@ def own_and_inner(moments: tuple[float, float, float, float]) -> tuple[float, fl
 def test_must_record_a_spanned_step_under_its_name_and_return_its_result() -> None:
     name, result = word(), word()
     assert stop_timings.spanned(name, lambda: result) == result
-    assert picks.second(stop_timings.TIMINGS[name]) == stop_timings.ONE_CALL
+    assert picks.second(stop_timings.TIMINGS[name]) == hook_timings.ONE_CALL
 
 
 def test_control_a_spanned_step_inside_a_timed_check_leaves_the_check_s_own_time() -> None:
@@ -65,7 +60,7 @@ def test_a_checks_time_leaves_out_the_timed_checks_it_calls() -> None:
     stop_timings.timed(outer, lambda: nested(), clock)()
     own, spent = own_and_inner(moments)
     timings = stop_timings.TIMINGS
-    assert timings == {inner: (spent, stop_timings.ONE_CALL), outer: (own, stop_timings.ONE_CALL)}
+    assert timings == {inner: (spent, hook_timings.ONE_CALL), outer: (own, hook_timings.ONE_CALL)}
 
 
 def unwrapped(name: str) -> types.FunctionType:
@@ -168,67 +163,11 @@ def test_control_the_derivation_skips_a_generator_function() -> None:
     assert stop_timings.callees([generator_caller.__code__], namespace_of(rows, generator_caller)) == []
 
 
-def two_spans() -> tuple[str, float, str, float]:
-    fast = float(generated.number())
-    return word(), fast, word(), fast + generated.number()
-
-
-def moment() -> datetime:
-    return datetime.fromtimestamp(generated.number(), UTC)
-
-
-def fields(line: str) -> list[str]:
-    return line.removesuffix(text_lines.LINE_END).split(hook_timings.FIELD_JOIN)
-
-
-def check_field(name: str, spent: float, calls: int) -> str:
-    return stop_timings.CHECK_FIELD.format(name=name, spent=spent, calls=calls)
-
-
-def timing(spent: float) -> tuple[float, int]:
-    return spent, generated.number()
-
-
-def own_field(total: float, *spent: float) -> str:
-    return stop_timings.OWN_FIELD.format(own=total - sum(spent))
-
-
-def test_the_checks_and_decides_own_body_add_up_to_the_whole() -> None:
-    fast_name, fast, slow_name, slow = two_spans()
-    total, setup = fast + slow + generated.number(), float(generated.number())
-    stop_timings.TIMINGS.update({fast_name: timing(fast), slow_name: timing(slow)})
-    shown = fields(stop_timings.timings_line(check.SESSION, word(), total, setup, moment()))
-    expected = [
-        stop_timings.SETUP_FIELD.format(setup=setup),
-        hook_timings.TOTAL_FIELD.format(total=total),
-        own_field(total, fast, slow),
-    ]
-    assert [field for field in expected if field not in shown] == []
-
-
-def test_the_line_lists_each_check_slowest_first() -> None:
-    fast_name, fast, slow_name, slow = two_spans()
-    fast_calls, slow_calls = generated.number(), generated.number()
-    stop_timings.TIMINGS.update({fast_name: (fast, fast_calls), slow_name: (slow, slow_calls)})
-    total, signal, when = fast + slow + generated.number(), word(), moment()
-    shown = fields(stop_timings.timings_line(check.SESSION, signal, total, None, when))
-    assert shown == [
-        when.isoformat(),
-        check.SESSION,
-        signal,
-        stop_timings.UNKNOWN_SETUP,
-        hook_timings.TOTAL_FIELD.format(total=total),
-        own_field(total, fast, slow),
-        check_field(slow_name, slow, slow_calls),
-        check_field(fast_name, fast, fast_calls),
-    ]
-
-
 def test_a_timed_copy_returns_what_the_check_returned_and_counts_the_call() -> None:
     name, answer = word(), word()
     copy = stop_timings.timed(name, lambda value: value)
     assert copy(answer) == answer
-    assert picks.second(stop_timings.TIMINGS[name]) == stop_timings.ONE_CALL
+    assert picks.second(stop_timings.TIMINGS[name]) == hook_timings.ONE_CALL
 
 
 class Planted(LookupError):
@@ -244,118 +183,37 @@ def test_a_timed_copy_raises_what_the_check_raised_and_still_counts_the_call() -
     timed = stop_timings.timed(name, failing)
     with pytest.raises(Planted):
         timed()
-    assert picks.second(stop_timings.TIMINGS[name]) == stop_timings.ONE_CALL
+    assert picks.second(stop_timings.TIMINGS[name]) == hook_timings.ONE_CALL
+
+
+def test_must_fold_each_timed_check_and_the_time_none_covers_into_the_run_s_clock() -> None:
+    name, spent, calls = word(), float(generated.number()), generated.number()
+    elapsed = float(generated.number())
+    clock = hook_timings.Clock(now=readings(hook_timings.NO_TIME, elapsed))
+    stop_timings.TIMINGS[name] = (spent, calls)
+    stop_timings.fold(clock)
+    untimed_spent = elapsed * utc_marks.MILLISECONDS_PER_SECOND - spent
+    assert (clock.spans, clock.calls) == (
+        {name: spent, stop_timings.UNTIMED_SPAN: untimed_spent},
+        {name: calls, stop_timings.UNTIMED_SPAN: hook_timings.ONE_CALL},
+    )
+
+
+def test_must_name_the_stop_s_event_session_and_settled_signal() -> None:
+    session, signal = generated.session_id(), word()
+    stop_timings.settled(session, signal)
+    named = hook_timings.run_fields(claude_code_protocol.STOP_EVENT, session)
+    assert stop_timings.run_fields() == [*named, (stop_timings.SIGNAL_FIELD, signal)]
+
+
+def test_control_a_reset_forgets_the_last_stop_s_session_and_signal() -> None:
+    stop_timings.settled(generated.session_id(), word())
+    stop_timings.reset()
+    named = hook_timings.run_fields(claude_code_protocol.STOP_EVENT, None)
+    assert stop_timings.run_fields() == [*named, (stop_timings.SIGNAL_FIELD, None)]
 
 
 def test_wrap_leaves_a_name_the_namespace_lacks_alone() -> None:
     namespace: dict[Any, Any] = {}
     stop_timings.wrap(namespace, [word()])
     assert namespace == {}
-
-
-def test_write_appends_the_line_to_timings_log() -> None:
-    files, root_folder = FakeFiles(), folder(word())
-    session, signal, total = generated.session_id(), word(), float(generated.number())
-    when = moment()
-    stop_timings.write(root_folder, session, signal, total, files=files, record=dropped, now=when)
-    expected = stop_timings.timings_line(session, signal, total, None, when)
-    assert files.read_text(os.path.join(root_folder, stop_timings.TIMINGS_FILE)) == expected
-
-
-def test_write_to_a_missing_folder_writes_nothing_and_records_why() -> None:
-    files, root_folder, errors = RefusingAppends(), folder(word()), list[BaseException]()
-    stop_timings.write(
-        root_folder, generated.session_id(), word(), float(generated.number()), files=files, record=errors.append
-    )
-    assert (files.exists(root_folder), [type(error) for error in errors]) == (False, [FileNotFoundError])
-
-
-def over_budget() -> tuple[float, float, str, float]:
-    budget = float(generated.number())
-    return budget, budget + generated.number(), word(), float(generated.number())
-
-
-def test_must_name_the_slowest_check_when_a_stop_runs_over_its_budget() -> None:
-    budget, total, _, _ = over_budget()
-    fast_name, fast, slow_name, slow = two_spans()
-    expected = stop_timings.LATENCY_ALARM.format(
-        total=total, budget=budget, check=stop_timings.SLOWEST_CHECK.format(name=slow_name, spent=slow)
-    )
-    timings = {fast_name: timing(fast), slow_name: timing(slow)}
-    assert stop_timings.latency_alarm(total, budget, timings) == expected
-
-
-def test_control_a_stop_exactly_at_its_budget_raises_no_alarm() -> None:
-    budget, _, slow, spent = over_budget()
-    assert stop_timings.latency_alarm(budget, budget, {slow: timing(spent)}) is None
-
-
-def test_control_no_budget_raises_no_alarm() -> None:
-    _, total, slow, spent = over_budget()
-    assert stop_timings.latency_alarm(total, None, {slow: timing(spent)}) is None
-
-
-def test_must_say_no_check_was_timed_when_an_over_budget_stop_timed_none() -> None:
-    budget, total, _, _ = over_budget()
-    expected = stop_timings.LATENCY_ALARM.format(total=total, budget=budget, check=stop_timings.NO_CHECK)
-    assert stop_timings.latency_alarm(total, budget, {}) == expected
-
-
-def test_must_read_the_budget_from_its_setting() -> None:
-    budget = float(generated.number())
-    assert stop_timings.budget_in({env_names.HARNESS_STOP_BUDGET_MILLISECONDS: str(budget)}) == budget
-
-
-def test_control_an_unset_budget_is_none() -> None:
-    assert stop_timings.budget_in({}) is None
-
-
-def test_control_an_unparsable_budget_is_none() -> None:
-    assert stop_timings.budget_in({env_names.HARNESS_STOP_BUDGET_MILLISECONDS: word()}) is None
-
-
-def test_control_a_non_positive_budget_is_none() -> None:
-    setting = {env_names.HARNESS_STOP_BUDGET_MILLISECONDS: str(-generated.number())}
-    assert stop_timings.budget_in(setting) is None
-
-
-def test_must_show_the_alarm_as_the_only_message_of_no_output() -> None:
-    alarm = generated.text()
-    assert written(stop_timings.with_alarm(None, alarm)) == {claude_code_protocol.SYSTEM_MESSAGE: alarm}
-
-
-def test_must_keep_every_field_of_an_output_beside_the_alarm() -> None:
-    alarm, key, value = generated.text(), word(), generated.text()
-    shown = written(stop_timings.with_alarm(json.dumps({key: value}), alarm))
-    assert shown == {key: value, claude_code_protocol.SYSTEM_MESSAGE: alarm}
-
-
-def test_must_append_the_alarm_to_a_message_the_output_already_shows() -> None:
-    alarm, held = generated.text(), generated.text()
-    shown = written(stop_timings.with_alarm(json.dumps({claude_code_protocol.SYSTEM_MESSAGE: held}), alarm))
-    assert shown[claude_code_protocol.SYSTEM_MESSAGE] == held + text_lines.LINE_END + alarm
-
-
-def test_must_alarm_an_output_from_the_budget_its_settings_name() -> None:
-    budget, total, slow, spent = over_budget()
-    stop_timings.TIMINGS[slow] = timing(spent)
-    budgeted = {env_names.HARNESS_STOP_BUDGET_MILLISECONDS: str(budget)}
-    shown = written(stop_timings.alarmed(None, total, budgeted, dict))
-    assert shown == {
-        claude_code_protocol.SYSTEM_MESSAGE: stop_timings.latency_alarm(total, budget, stop_timings.TIMINGS)
-    }
-
-
-def test_must_render_the_alarm_through_the_messages_override() -> None:
-    budget, total, slow, spent = over_budget()
-    stop_timings.TIMINGS[slow] = timing(spent)
-    override = word() + stop_timings.LATENCY_ALARM
-    budgeted = {env_names.HARNESS_STOP_BUDGET_MILLISECONDS: str(budget)}
-    shown = written(stop_timings.alarmed(None, total, budgeted, lambda: {stop_timings.LATENCY_ALARM.key: override}))
-    slowest = stop_timings.SLOWEST_CHECK.format(name=slow, spent=spent)
-    assert shown == {claude_code_protocol.SYSTEM_MESSAGE: override.format(total=total, budget=budget, check=slowest)}
-
-
-def test_control_no_alarm_leaves_the_output_unchanged() -> None:
-    output = json.dumps({word(): generated.text()})
-    assert stop_timings.with_alarm(output, None) is output

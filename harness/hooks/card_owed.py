@@ -25,6 +25,7 @@ TOLD_FILE = "verdicts.told"
 GATE_QUEUE_FILE = "gate-queue.json"
 MEMO_FOLDER = "card-owed"
 LAUNCHES_FOLDER = "card-launches"
+WITNESS_FOLDER = "card-witnesses"
 MEMO_SECONDS = 60
 
 FINISHED_FIELDS = (
@@ -49,6 +50,8 @@ MEMO_AT = "at"
 MEMO_RECORDS = "records"
 MEMO_FINGERPRINT = "fingerprint"
 MEMO_OWED = "owed"
+WITNESS_HEAD = "head"
+WITNESS_FILE = "file"
 
 VERDICT_OWED = messages.Message(
     "card_owed.VERDICT_OWED",
@@ -155,6 +158,7 @@ class Cards:
     held_messages: Callable[[str], list[tuple[str, Record]]]
     items_in_flight: Callable[[str], dict[str, list[str]]]
     repos_with_open_items: Callable[[str], set[str]]
+    head: Callable[[str], str | None]
     uncommitted: Callable[[str], list[str]]
     set_aside: Callable[[str, str], bool]
     record_path: Callable[[str, str], str]
@@ -377,6 +381,58 @@ def rerun_started(session_id: str, repo: str, checkout: str | None, watched: lis
     return bool(starting)
 
 
+def witness_path(session_id: str, cards: Cards) -> str:
+    return os.path.join(cards.account_root, WITNESS_FOLDER, session_id + session_home.JSON_SUFFIX)
+
+
+def witness_rows(session_id: str, cards: Cards) -> Record:
+    rows = read_json(witness_path(session_id, cards), cards.files)
+    return rows if isinstance(rows, dict) else {}
+
+
+def still_uncommitted(session_id: str, checkout: str, head: str, cards: Cards) -> bool:
+    row = json_fields.mapping(witness_rows(session_id, cards), checkout_key(checkout))
+    path = json_fields.text(row, WITNESS_FILE)
+    if path is None or not json_fields.same_text(row, WITNESS_HEAD, head):
+        return False
+    stamp = stamp_of(path, cards.files)
+    return stamp is not None and stamp == row.get(STAMP)
+
+
+def settled_stamp(path: str, before: float, cards: Cards) -> list[int] | None:
+    stamp = stamp_of(path, cards.files)
+    try:
+        return stamp if stamp is not None and cards.files.modified(path) < before else None
+    except OSError:
+        return None
+
+
+def keep_witness(session_id: str, checkout: str, head: str, found: Sequence[str], before: float, cards: Cards) -> None:
+    for name in found:
+        path = os.path.join(checkout, name)
+        stamp = settled_stamp(path, before, cards)
+        if stamp is not None:
+            row = {WITNESS_HEAD: head, WITNESS_FILE: path, STAMP: stamp}
+            rows = {**witness_rows(session_id, cards), checkout_key(checkout): row}
+            write_json(witness_path(session_id, cards), rows, cards)
+            return
+
+
+def holds_uncommitted(session_id: str, checkout: str, cards: Cards) -> bool:
+    head = cards.head(checkout)
+    if head is not None and still_uncommitted(session_id, checkout, head, cards):
+        return True
+    before = cards.clock()
+    found = cards.uncommitted(checkout)
+    if head is not None:
+        keep_witness(session_id, checkout, head, found, before, cards)
+    return bool(found)
+
+
+def nothing_uncommitted(session_id: str, checkout: str, cards: Cards) -> bool:
+    return not holds_uncommitted(session_id, checkout, cards) and not cards.set_aside(checkout, session_id)
+
+
 def red_owed(session_id: str, newest: Record | None, watched: list[str], cards: Cards) -> list[messages.Text]:
     if newest is None or newest.get(gate_status.FIELD_VERDICT) not in RED_VERDICTS:
         return []
@@ -384,6 +440,8 @@ def red_owed(session_id: str, newest: Record | None, watched: list[str], cards: 
     if repo is None or repo in cards.repos_with_open_items(session_id):
         return []
     checkout = json_fields.text(newest, CHECKOUT)
+    if checkout is not None and nothing_uncommitted(session_id, checkout, cards):
+        return []
     at = newest.get(gate_status.COMPLETEDAT)
     if newest.get(gate_status.FIELD_VERDICT) == gate_status.VERDICT_DRIFTED:
         if rerun_started(session_id, repo, checkout, watched, cards):
@@ -508,7 +566,7 @@ def card_line(
     entry, key, repo, checkout = held.entry, held.key, held.repo, held.checkout
     finish = record_finish(repo, checkout, held.card + SEEN_SUFFIX, cards)
     refresh = messages.text(REFRESH, repo=repo, checkout=checkout, key=key)
-    if not cards.uncommitted(checkout):
+    if not holds_uncommitted(session_id, checkout, cards):
         if cards.set_aside(checkout, session_id):
             ref = parking_lot_commits.session_stash_ref(session_id)
             return messages.text(SET_ASIDE_LINE, key=key, ref=ref, checkout=checkout)
@@ -719,6 +777,7 @@ def process_cards(adapters: Adapters) -> Cards:
         held_messages=lambda session: parking_lot_commits.held_messages(session, commits=lot()),
         items_in_flight=lambda session: parking_lot_commits.items_in_flight(session, commits=lot()),
         repos_with_open_items=lambda session: parking_lot_commits.repos_with_open_items(session, commits=lot()),
+        head=lambda checkout: parking_lot_commits.head_sha(checkout, commits=lot()),
         uncommitted=lambda checkout: parking_lot_commits.landed_files(checkout, commits=lot()),
         set_aside=lambda checkout, session: parking_lot_commits.set_aside(checkout, session, commits=lot()),
         record_path=lambda repo, checkout: gate_status.record_path(

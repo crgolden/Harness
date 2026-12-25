@@ -66,8 +66,9 @@ class LeftoverWorld:
         return child
 
     def edited_worktree(self) -> str:
-        child = self.worktree()
-        self.cadence.repo_edits.append((generated.repo_name(), os.path.join(child, generated.lowercase_token())))
+        child, repo = self.worktree(), generated.repo_name()
+        self.cadence.checkouts.append((closure.checkout_key(child), repo))
+        self.cadence.repo_edits.append((repo, os.path.join(child, generated.lowercase_token())))
         return child
 
     def dirty(self, child: str) -> None:
@@ -116,6 +117,20 @@ def test_control_a_landed_worktree_the_session_never_worked_in_is_live() -> None
 def test_control_a_worktree_holding_unlanded_work_is_live() -> None:
     world = LeftoverWorld()
     world.dirty(world.edited_worktree())
+    assert world.problem() is None
+
+
+def test_must_ask_no_edit_while_no_worktree_has_landed() -> None:
+    world = LeftoverWorld()
+    world.dirty(world.edited_worktree())
+    world.problem()
+    assert (world.cadence.path_asks, world.cadence.landed_asks) == ([], [])
+
+
+def test_control_a_landed_worktree_whose_every_edit_failed_is_live() -> None:
+    world = LeftoverWorld()
+    world.edited_worktree()
+    world.cadence.failed.update(path for _, path in world.cadence.repo_edits)
     assert world.problem() is None
 
 

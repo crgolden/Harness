@@ -9,6 +9,7 @@ from harness.transcripts import handle
 from tests import picks
 from tests.fakes import narrowed
 from tests.hooks.cadence_bench import Bench, powershell_command, printed, single_quoted
+from tests.transcripts import transcript_fixtures
 from tests.words import folder, line, word
 
 
@@ -165,7 +166,8 @@ def test_must_refuse_a_gate_of_a_clean_checkout_not_at_origin() -> None:
 
 def test_control_an_unreadable_transcript_leaves_the_launch_to_the_other_rules() -> None:
     launch = Launch(Bench())
-    assert launch.judged(transcript=handle.named(folder(word()))) == (check.DEFER, None)
+    missing = transcript_fixtures.placed(transcript_fixtures.project_folder())
+    assert launch.judged(transcript=missing) == (check.DEFER, None)
 
 
 def test_must_reach_the_session_s_own_history_for_a_full_gate() -> None:

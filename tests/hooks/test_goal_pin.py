@@ -13,7 +13,7 @@ from harness.shared import hook_marks, json_fields, safe_names, stop_tokens, tex
 from harness.testing import generated
 from harness.transcripts import handle, session
 from tests import picks
-from tests.fakes import CRLF, FakeFiles, RefusingFolders, fake_adapters
+from tests.fakes import CRLF, FakeFiles, FakeStores, RefusingFolders, fake_adapters
 from tests.transcripts import transcript_fixtures
 
 type Record = dict[str, Any]
@@ -368,7 +368,7 @@ def two_absorbs_surfaced_in_one_request() -> Case:
     return [queue_removal(first), queue_removal(second), surfaced_together(second, first)], goal
 
 
-def rider_surfacing_two_absorbs() -> Case:
+def request_surfacing_two_absorbs_beside_a_result() -> Case:
     goal = generated.text()
     first, second = pin(generated.text()), pin(goal)
     result = {
@@ -381,14 +381,14 @@ def rider_surfacing_two_absorbs() -> Case:
         for text in (first, second)
     ]
     carrier = {
-        protocol.TYPE: protocol.USER,
+        protocol.TYPE: protocol.API_REQUEST_BLOB,
         protocol.MESSAGE: {protocol.ROLE: protocol.USER, protocol.CONTENT: [result, *texts]},
     }
     return [queue_removal(first), queue_removal(second), carrier], goal
 
 
 PIN_CASES = (
-    rider_surfacing_two_absorbs,
+    request_surfacing_two_absorbs_beside_a_result,
     peer_surfaced_first,
     typed_between_absorb_and_surface,
     unsurfaced_absorb_then_its_attachment,
@@ -405,6 +405,50 @@ PIN_CASES = (
 def test_must_pin_the_goal_the_newest_operator_event_names(case: Callable[[], Case]) -> None:
     records, goal = case()
     assert Bench().goal(records) == goal
+
+
+def typed_goal() -> list[Record]:
+    return [operator(pin(generated.text()))]
+
+
+def absorbed_goal() -> list[Record]:
+    pinned = pin(generated.text())
+    return [queue_removal(pinned), surfaced_request(pinned)]
+
+
+def rows_returned(goal: list[Record], surfaced: int) -> int:
+    bench, stores = Bench(), FakeStores()
+    bench.write([*goal, *(surfaced_request(pin(generated.text())) for _ in range(surfaced))])
+    pins = goal_pin.process_pins(fake_adapters(bench.files, stores=stores))
+    goal_pin.pinned_read(bench.transcript, pins)
+    stores.counting = True
+    goal_pin.pinned_read(bench.transcript, pins)
+    return stores.returned
+
+
+@pytest.mark.parametrize("goal", [typed_goal, absorbed_goal])
+def test_must_read_no_more_rows_however_many_messages_surfaced_since_the_goal(
+    goal: Callable[[], list[Record]],
+) -> None:
+    few = generated.count()
+    assert rows_returned(goal(), few + generated.count()) == rows_returned(goal(), few)
+
+
+def test_must_judge_a_message_surfaced_after_the_goal_was_first_read() -> None:
+    bench, stores, goal = Bench(), FakeStores(), generated.text()
+    pins, pinned = goal_pin.process_pins(fake_adapters(bench.files, stores=stores)), pin(goal)
+    bench.write([*absorbed_goal(), queue_removal(pinned)])
+    goal_pin.goal_in_force(bench.transcript, pins=pins)
+    bench.append(surfaced_request(pinned))
+    assert goal_pin.goal_in_force(bench.transcript, pins=pins) == goal
+
+
+def test_must_find_the_newest_surfaced_goal_across_pages_of_surfaced_messages() -> None:
+    goal = generated.text()
+    earlier, newest = pin(generated.text()), pin(goal)
+    chatter = [surfaced_request(generated.text()) for _ in range(session.WALK_ROWS)]
+    records = [queue_removal(earlier), surfaced_request(earlier), *chatter]
+    assert Bench().goal([*records, queue_removal(newest), surfaced_request(newest), *chatter]) == goal
 
 
 def test_must_read_a_met_goal_as_achieved() -> None:

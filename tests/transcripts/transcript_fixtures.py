@@ -2,13 +2,19 @@ import os
 from collections.abc import Mapping
 from typing import Any, Protocol
 
+from harness.shared import claude_code_protocol as protocol
 from harness.testing import generated
 from harness.transcripts import handle, session
+from tests import words
 from tests.fakes import FakeFiles
 
 
 def transcript_name(stem: str | None = None) -> str:
     return (stem or generated.session_id()) + session._TRANSCRIPT_SUFFIX
+
+
+def project_folder() -> str:
+    return words.folder(words.word(), protocol.PROJECTS_FOLDER, words.word())
 
 
 def placed(folder: str, session_id: str | None = None) -> handle.Session:

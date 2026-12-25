@@ -85,6 +85,8 @@ SPAN_PROBE_MACHINE_BUSY = "probe_machine_busy"
 SPAN_SCRIPT_BYPASSED = "script.bypassed"
 SPAN_SCRIPT_MISSING_STEPS = "script.missing_steps"
 SPAN_SCRIPT_UNPARKED_MESSAGE = "script.unparked_message"
+SPAN_SCRIPT_UNPARKED_MESSAGE_EDITED = "script.unparked_message.edited"
+SPAN_SCRIPT_UNPARKED_MESSAGE_PROBLEMS = "script.unparked_message.problems"
 SPAN_SCRIPT_AND_CHECKOUT_REFUSAL = "script_and_checkout_refusal"
 AMOUNT_GROUP = "amount"
 BODY_GROUP = "body"
@@ -1018,6 +1020,8 @@ class CadenceFiles(FileChecks, PathChecks, FirstLines, RealPaths, FolderListing,
     def stamp(self, path: str) -> tuple[int, int] | None: ...
 
     def modified(self, path: str) -> float: ...
+
+    def subfolders_and_files(self, path: str) -> list[tuple[str, bool]]: ...
 
     def read_first_byte(self, path: str) -> bytes: ...
 
@@ -3768,8 +3772,17 @@ def edit_times(edits: Iterable[session.EditedFile]) -> dict[str, float]:
     return latest
 
 
-def session_file_edit_times(transcript: handle.Session, *, cadence: Cadence) -> dict[str, float]:
-    return edit_times(session_edited_files(transcript, cadence=cadence))
+def session_edited_paths(transcript: handle.Session, *, cadence: Cadence) -> list[str]:
+    return list(cadence.edited_paths(transcript, REPO_WRITE_TOOLS))
+
+
+def session_landed_edits(
+    transcript: handle.Session, paths: Collection[str], *, cadence: Cadence
+) -> dict[str, float | None]:
+    return {
+        edited.path: None if edited.at is None else edited.at.timestamp()
+        for edited in cadence.edited_at(transcript, REPO_WRITE_TOOLS, paths).values()
+    }
 
 
 def item_edit_times(transcript: handle.Session, items: Iterable[str | None], *, cadence: Cadence) -> dict[str, float]:
@@ -3827,6 +3840,17 @@ def command_changed_checkout(command: str | None) -> str | None:
     if npm:
         return npm.group(QUOTED_GROUP) or npm.group(BARE_GROUP)
     return None
+
+
+def written_targets(command: str | None) -> list[str]:
+    changed = command_changed_checkout(command)
+    if command is None or changed is not None:
+        return [] if changed is None else [changed]
+    script = script_call(command)
+    if script is None and not command_history.is_editing_command(command):
+        return []
+    given = command if script is None else command[script.end() :]
+    return [word for word in plain_words.command_words(given) if os.path.isabs(word)]
 
 
 def changed_checkouts(call: session.ToolCall) -> list[str | None] | None:
@@ -3912,7 +3936,10 @@ RUFF_RUNS = (shell_judging(format_targets), shell_judging(import_fix_targets))
 
 
 def ruffed(path: str, edited_at: float, runs: Mapping[str, float], *, cadence: Cadence) -> bool:
-    return any(at >= edited_at and is_under(path, target, cadence=cadence) for target, at in runs.items())
+    later = [target for target, at in runs.items() if at >= edited_at]
+    return any(spelled_under(path, target) for target in later) or any(
+        is_under(path, target, cadence=cadence) for target in later
+    )
 
 
 def unruffed_files(checkout: str, transcript: handle.Session, *, cadence: Cadence) -> list[str]:
@@ -4954,12 +4981,10 @@ def rerun_decision(
     if not checkout_launched or (started is not None and gate_never_finished(command, cadence=cadence)):
         return DEFER, None
     last_gate = max(checkout_launched)
-    edits = cadence.edits_since(transcript, last_gate)
-    if isinstance(edits, session.Unavailable):
+    if checkout_changed_since(command, last_gate, cadence=cadence):
         return DEFER, None
-    if inside_checkout(command, workspace, edits, cadence=cadence) or checkout_changed_since(
-        command, last_gate, cadence=cadence
-    ):
+    edits = cadence.edits_since(transcript, last_gate)
+    if isinstance(edits, session.Unavailable) or inside_checkout(command, workspace, edits, cadence=cadence):
         return DEFER, None
     if wrote(last_gate):
         return DEFER, None
@@ -4999,11 +5024,12 @@ def same_checkout_history(
 
 def inside_checkout(command: str, workspace: str, edits: list[Edit], *, cadence: Cadence) -> bool:
     checkout = gated_checkout(command, workspace, cadence=cadence)
-    return any(
-        checkout is None
-        or not (isinstance(target, str) and os.path.isabs(target))
-        or is_under(target, checkout, cadence=cadence)
-        for _, target in edits
+    targets = {target for _, target in edits}
+    placed = [target for target in targets if isinstance(target, str) and os.path.isabs(target)]
+    if checkout is None or len(placed) < len(targets):
+        return bool(targets)
+    return any(spelled_under(target, checkout) for target in placed) or any(
+        is_under(target, checkout, cadence=cadence) for target in placed
     )
 
 
@@ -5056,13 +5082,16 @@ def unparked_commit_message(
     if found is None or not transcript:
         return None
     repo, checkout = found
-    if not edited_under(transcript, checkout, cadence=cadence):
+    with timed(SPAN_SCRIPT_UNPARKED_MESSAGE_EDITED):
+        edited = edited_under(transcript, checkout, cadence=cadence)
+    if not edited:
         return None
     try:
-        found_problems = [
-            problem if isinstance(problem, messages.Text) else messages.Text(problem)
-            for problem in cadence.commit_problems(workspace, session.owner_id(transcript), repo, checkout)
-        ]
+        with timed(SPAN_SCRIPT_UNPARKED_MESSAGE_PROBLEMS):
+            found_problems = [
+                problem if isinstance(problem, messages.Text) else messages.Text(problem)
+                for problem in cadence.commit_problems(workspace, session.owner_id(transcript), repo, checkout)
+            ]
     except Exception as error:
         found_problems = [messages.text(UNRUN_PARKING_CHECK, repo=repo, error=error)]
     mine = [
@@ -5075,10 +5104,15 @@ def unparked_commit_message(
     return protocol_reason(UNPARKED_COMMIT_REASON, checkout=checkout, problems=messages.joined(PROBLEM_SEPARATOR, mine))
 
 
+def spelled_under(path: str, folder: str) -> bool:
+    return allowed_paths.within(os.path.normcase(path), os.path.normcase(folder))
+
+
 def edited_under(transcript: handle.Session, checkout: str, *, cadence: Cadence) -> bool:
+    paths = cadence.edited_paths(transcript, REPO_WRITE_TOOLS)
     return any(
         edited.at is not None
-        for path in cadence.edited_paths(transcript, REPO_WRITE_TOOLS)
+        for path in sorted(paths, key=lambda path: not spelled_under(path, checkout))
         if is_under(path, checkout, cadence=cadence)
         for edited in cadence.edited_at(transcript, REPO_WRITE_TOOLS, [path]).values()
     )

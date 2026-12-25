@@ -4,14 +4,14 @@ import os
 from contextlib import AbstractContextManager
 from typing import Any
 
-from harness.hooks import session_start
+from harness.hooks import hook_timings, session_start, span_report
 from harness.hooks.session_start import GitRun, SkillAction, SkillEntry, SkillSource, SyncResult
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import env_names, exit_codes, gates_checkout, plain_words
+from harness.shared import claude_temp, env_names, exit_codes, gates_checkout, plain_words
 from harness.testing import generated
 from harness.transcripts import handle
 from tests import picks
-from tests.fakes import narrowed
+from tests.fakes import FakeFiles, fake_adapters, narrowed
 from tests.transcripts import transcript_fixtures
 from tests.words import folder, line, word
 
@@ -548,6 +548,18 @@ def test_must_read_a_payload_that_is_no_mapping_as_empty() -> None:
 def test_must_read_text_that_is_no_json_as_empty() -> None:
     desk = Desk()
     assert picks.second(session_start.respond(word(), desk.spans, desk.start())) == session_start.UNKNOWN_SOURCE
+
+
+def test_must_answer_a_start_and_log_it_as_a_timed_session_start() -> None:
+    desk, files, shown = Desk(), FakeFiles(), list[str]()
+    adapters, given = fake_adapters(files), json.dumps({protocol.SOURCE: word(), protocol.SESSION_ID: word()})
+    session_start.run(given, hook_timings.Clock(), desk.start(), adapters, shown.append)
+    log = hook_timings.log_path(session_start.TIMING_HOOK, None, claude_temp.account_root_of(adapters))
+    runs = [span_report.line_run(entry) for entry in files.read_text(log).splitlines()]
+    assert [event for event, _ in filter(None, runs)] == [protocol.SESSION_START]
+    assert [json.loads(output)[protocol.HOOK_SPECIFIC_OUTPUT][protocol.HOOK_EVENT_NAME_OUTPUT] for output in shown] == [
+        protocol.SESSION_START
+    ]
 
 
 def test_must_name_an_error_by_its_type_and_its_text() -> None:

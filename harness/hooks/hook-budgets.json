@@ -2,7 +2,10 @@
   "p95Ms": {
     "PreToolUse": 1500,
     "PostToolUse": 500,
-    "Stop": 5000,
-    "SessionStart": 5000
+    "PostToolBatch": 2000,
+    "SessionStart": 2000,
+    "Stop": 2000,
+    "UserPromptSubmit": 2000,
+    "MessageDisplay": 2000
   }
 }

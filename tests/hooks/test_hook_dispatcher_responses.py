@@ -3,9 +3,10 @@ import json
 import pytest
 
 from harness import launch_dispatcher
+from harness.hooks import hook_timings
 from harness.hooks import invoke_hook_dispatcher as dispatcher
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import env_names, messages, safe_names, text_lines
+from harness.shared import messages, safe_names
 from harness.testing import generated
 from tests import picks
 from tests.fakes import narrowed
@@ -34,77 +35,6 @@ def tool() -> str:
 
 def denied(reason: str) -> dict[str, object]:
     return {protocol.HOOK_SPECIFIC_OUTPUT: dispatcher.decision_output(dispatcher.DENY, reason)}
-
-
-def over_budget(heaviest: tuple[str, float] | None) -> tuple[Bench, float, dict[str, object]]:
-    budget = float(generated.number())
-    bench = Bench(environ={env_names.HARNESS_HOOK_BUDGET_MILLISECONDS: str(budget)})
-    bench.clock.spent = budget + generated.number()
-    bench.clock.heaviest = heaviest
-    return bench, budget, {protocol.HOOK_EVENT_NAME: tool()}
-
-
-def alarm(bench: Bench, budget: float, payload: dict[str, object], check: str, spent: float) -> str:
-    return messages.render(
-        messages.text(
-            dispatcher.OVER_BUDGET,
-            event=payload[protocol.HOOK_EVENT_NAME],
-            total=bench.clock.spent,
-            budget=budget,
-            check=check,
-            spent=spent,
-        ),
-        bench.catalog,
-    )
-
-
-def test_must_name_the_slowest_check_of_a_call_over_its_budget() -> None:
-    heaviest = (tool(), float(generated.number()))
-    bench, budget, payload = over_budget(heaviest)
-    found = dispatcher.with_budget(payload, None, bench.dispatch())
-    assert found == {protocol.SYSTEM_MESSAGE: alarm(bench, budget, payload, *heaviest)}
-
-
-def test_must_keep_the_output_and_add_the_alarm_after_its_own_message() -> None:
-    heaviest = (tool(), float(generated.number()))
-    bench, budget, payload = over_budget(heaviest)
-    held, decided = generated.text(), denied(generated.text())
-    found = dispatcher.with_budget(payload, {**decided, protocol.SYSTEM_MESSAGE: held}, bench.dispatch())
-    expected = held + text_lines.LINE_END + alarm(bench, budget, payload, *heaviest)
-    assert found == {**decided, protocol.SYSTEM_MESSAGE: expected}
-
-
-def test_must_name_no_timed_check_when_none_was_timed() -> None:
-    bench, budget, payload = over_budget(None)
-    found = dispatcher.with_budget(payload, None, bench.dispatch())
-    expected = alarm(bench, budget, payload, dispatcher.UNTIMED_CHECK, bench.clock.spent)
-    assert found == {protocol.SYSTEM_MESSAGE: expected}
-
-
-def test_control_a_call_within_its_budget_keeps_its_output_unchanged() -> None:
-    bench, budget, payload = over_budget((tool(), float(generated.number())))
-    bench.clock.spent = budget
-    decided = denied(generated.text())
-    assert dispatcher.with_budget(payload, decided, bench.dispatch()) is decided
-
-
-def test_must_hold_every_hook_to_the_default_budget_with_no_setting() -> None:
-    assert dispatcher.budget_in({}) == dispatcher.HOOK_BUDGET_MILLISECONDS
-
-
-def test_must_read_the_budget_setting() -> None:
-    budget = float(generated.number())
-    assert dispatcher.budget_in({env_names.HARNESS_HOOK_BUDGET_MILLISECONDS: str(budget)}) == budget
-
-
-def test_control_an_unreadable_budget_setting_keeps_the_default() -> None:
-    environ = {env_names.HARNESS_HOOK_BUDGET_MILLISECONDS: generated.lowercase_token()}
-    assert dispatcher.budget_in(environ) == dispatcher.HOOK_BUDGET_MILLISECONDS
-
-
-def test_control_a_budget_of_no_time_keeps_the_default() -> None:
-    environ = {env_names.HARNESS_HOOK_BUDGET_MILLISECONDS: str(-generated.number())}
-    assert dispatcher.budget_in(environ) == dispatcher.HOOK_BUDGET_MILLISECONDS
 
 
 def test_must_let_a_deny_win_over_an_allow() -> None:
@@ -611,16 +541,16 @@ def test_must_time_a_message_alone_as_a_message() -> None:
 def test_must_put_the_event_tool_short_session_and_decision_on_the_timings_line() -> None:
     payload = call_payload(tool())
     assert dispatcher.timing_fields(payload, None) == [
-        (dispatcher.EVENT_FIELD, payload[protocol.HOOK_EVENT_NAME]),
+        (hook_timings.EVENT_FIELD, payload[protocol.HOOK_EVENT_NAME]),
+        (hook_timings.SESSION_FIELD, payload[protocol.SESSION_ID][: safe_names.SHORT_ID_LENGTH]),
         (dispatcher.TOOL_FIELD, payload[protocol.TOOL_NAME]),
-        (dispatcher.SESSION_FIELD, payload[protocol.SESSION_ID][: safe_names.SHORT_ID_LENGTH]),
         (protocol.DECISION, dispatcher.DEFER),
     ]
 
 
 def test_must_time_a_call_with_no_session_as_naming_none() -> None:
     payload = {protocol.HOOK_EVENT_NAME: protocol.PRE_TOOL_USE, protocol.TOOL_NAME: tool()}
-    assert (dispatcher.SESSION_FIELD, None) in dispatcher.timing_fields(payload, None)
+    assert (hook_timings.SESSION_FIELD, None) in dispatcher.timing_fields(payload, None)
 
 
 def test_must_keep_the_launcher_a_short_bootstrap_since_a_long_program_is_scanned_on_every_start() -> None:

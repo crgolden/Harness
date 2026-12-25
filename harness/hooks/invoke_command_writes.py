@@ -50,7 +50,7 @@ class Writes:
     files: WriteFiles
     status: Callable[[str, Sequence[str]], ports.Ran]
     checkouts: Callable[[str], list[tuple[str, str]]]
-    changed: Callable[[str | None], str | None]
+    targets: Callable[[str | None], Sequence[str]]
     home: str
     root: str
     workspace: str
@@ -76,7 +76,7 @@ def process_writes(adapters: Adapters) -> Writes:
         checkouts=functools.partial(
             gate_cadence_check.workspace_checkouts, cadence=gate_cadence_check.process_cadence(adapters)
         ),
-        changed=gate_cadence_check.command_changed_checkout,
+        targets=gate_cadence_check.written_targets,
         home=claude_temp.home_in(adapters.environ),
         root=claude_temp.account_root_of(adapters),
         workspace=session_home.workspace_root(adapters.environ),
@@ -125,14 +125,18 @@ def dirty_digests(checkout: str, *, writes: Writes) -> dict[str, str | None] | N
     return digests
 
 
-def target_checkout(command: str | None, *, writes: Writes) -> str | None:
-    target = writes.changed(command)
-    if not target:
-        return None
-    absolute = os.path.normcase(os.path.abspath(target))
+def target_checkouts(command: str | None, *, writes: Writes) -> list[str]:
+    targets = writes.targets(command)
+    if not targets:
+        return []
     held = [checkout for checkout, _ in writes.checkouts(writes.workspace)]
-    matched = [checkout for checkout in held if allowed_paths.within(absolute, checkout)]
-    return max(matched, key=len) if matched else None
+    found: list[str] = []
+    for target in targets:
+        absolute = os.path.normcase(os.path.abspath(target))
+        matched = [checkout for checkout in held if allowed_paths.within(absolute, checkout)]
+        if matched:
+            found.append(max(matched, key=len))
+    return list(dict.fromkeys(found))
 
 
 def evaluate(payload: dict[str, Any], *, writes: Writes | Adapters) -> tuple[str, messages.Text | None]:
@@ -141,16 +145,18 @@ def evaluate(payload: dict[str, Any], *, writes: Writes | Adapters) -> tuple[str
         given = payload.get(protocol.TOOL_INPUT)
         tool_input: dict[str, Any] = given if isinstance(given, dict) else {}
         command = tool_input.get(COMMAND)
-        checkout = target_checkout(command if isinstance(command, str) else None, writes=writes)
-        if checkout is None:
-            return DEFER, None
-        digests = dirty_digests(checkout, writes=writes)
-        if digests is None:
+        checkouts = target_checkouts(command if isinstance(command, str) else None, writes=writes)
+        taken = [
+            {CHECKOUT: checkout, BEFORE: digests, AT: writes.now()}
+            for checkout in checkouts
+            if (digests := dirty_digests(checkout, writes=writes)) is not None
+        ]
+        if not taken:
             return DEFER, None
         path = before_path(payload.get(protocol.SESSION_ID), payload.get(protocol.TOOL_USE_ID), writes.root)
         writes.files.make_dirs(os.path.dirname(path))
         drop_stale_befores(os.path.dirname(path), writes=writes)
-        writes.files.write_text(path, json.dumps({CHECKOUT: checkout, BEFORE: digests, AT: writes.now()}))
+        writes.files.write_text(path, json.dumps(taken))
     except Exception as hook_error:
         hook_errors.record_through(writes, hook_error)
     return DEFER, None
@@ -165,19 +171,22 @@ def record_after(payload: dict[str, Any], *, writes: Writes | Adapters) -> None:
             writes.files.remove(path)
         except OSError, ValueError:
             return None
-        checkout, before = str(taken[CHECKOUT]), dict(taken[BEFORE])
-        after = dirty_digests(checkout, writes=writes) or {}
-        written = sorted(
-            relative for relative, digest in after.items() if relative not in before or before[relative] != digest
-        )
-        if written:
-            entry = json.dumps({CHECKOUT: checkout, PATHS: written, AT: writes.now()})
-            writes.files.append_text(
-                journal_path(payload.get(protocol.SESSION_ID), writes.root), entry + text_lines.LINE_END
-            )
+        for snapshot in taken:
+            journal_written(payload.get(protocol.SESSION_ID), snapshot, writes=writes)
     except Exception as hook_error:
         hook_errors.record_through(writes, hook_error)
     return None
+
+
+def journal_written(session_id: object, snapshot: dict[str, Any], *, writes: Writes) -> None:
+    checkout, before = str(snapshot[CHECKOUT]), dict(snapshot[BEFORE])
+    after = dirty_digests(checkout, writes=writes) or {}
+    written = sorted(
+        relative for relative, digest in after.items() if relative not in before or before[relative] != digest
+    )
+    if written:
+        entry = json.dumps({CHECKOUT: checkout, PATHS: written, AT: writes.now()})
+        writes.files.append_text(journal_path(session_id, writes.root), entry + text_lines.LINE_END)
 
 
 def drop_stale_befores(folder: str, *, writes: Writes) -> None:

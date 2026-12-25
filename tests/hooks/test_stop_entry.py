@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from harness.hooks import answer_owed
+from harness.hooks import answer_owed, stop_timings
 from harness.hooks import stop_check as check
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import cli_paths, gate_status, plain_words, text_lines
@@ -23,7 +23,6 @@ class Judged:
     transcript: handle.Session
     root: str
     blocks: int
-    started: float | None
 
 
 Failed = tuple[BaseException, dict[str, Any] | None, handle.Session, str | None]
@@ -39,15 +38,14 @@ class Entry:
         self.judged: list[Judged] = []
         self.failed: list[Failed] = []
         self.swept: list[tuple[str | None, handle.Session]] = []
+        self.loads: list[float] = []
 
     def read(self) -> bytes:
         self.reads.append(self.stdin)
         return self.stdin
 
-    def judge(
-        self, payload: dict[str, Any], transcript: handle.Session, root: str, blocks: int, started: float | None
-    ) -> str:
-        self.judged.append(Judged(payload, transcript, root, blocks, started))
+    def judge(self, payload: dict[str, Any], transcript: handle.Session, root: str, blocks: int) -> str:
+        self.judged.append(Judged(payload, transcript, root, blocks))
         if self.raises is not None:
             raise self.raises
         return self.out
@@ -66,7 +64,12 @@ class Entry:
 
     def entry(self) -> check.StopEntry:
         return check.StopEntry(
-            read_stdin=self.read, judge=self.judge, fail=self.fail, live_root=self.live, sweep=self.sweep
+            read_stdin=self.read,
+            judge=self.judge,
+            fail=self.fail,
+            live_root=self.live,
+            sweep=self.sweep,
+            loaded=self.loads.append,
         )
 
     def run(self, argv: list[str]) -> tuple[int, str | None, str | None]:
@@ -154,7 +157,6 @@ class Stop:
         path: Any,
         state_root: Any,
         max_blocks: Any,
-        load_started: Any,
         answered: bool,
         final: list[str],
         *,
@@ -222,6 +224,12 @@ def test_must_record_the_signal_the_envelope_settled_on() -> None:
     stop = Stop()
     stop.judge()
     assert stop.signals == [stop.signal]
+
+
+def test_must_settle_the_stop_s_timing_on_the_signal_the_envelope_settled_on() -> None:
+    stop = Stop()
+    stop.judge()
+    assert (stop_timings.SIGNAL_FIELD, stop.signal) in stop_timings.run_fields()
 
 
 def test_must_end_the_memo_and_record_an_error_when_judging_raises() -> None:
@@ -341,10 +349,16 @@ def test_must_judge_with_the_default_block_limit_when_none_is_given() -> None:
     assert picks.first(entry.judged).blocks == check.DEFAULT_MAX_BLOCKS
 
 
-def test_must_hand_the_judge_the_time_the_launcher_started_loading() -> None:
+def test_must_report_the_time_the_launcher_started_loading() -> None:
     entry, started = Entry(), float(generated.number())
     entry.run([check.LOAD_STARTED, str(started)])
-    assert picks.first(entry.judged).started == started
+    assert entry.loads == [started]
+
+
+def test_control_a_run_with_no_launcher_time_reports_no_loading() -> None:
+    entry = Entry()
+    entry.run([])
+    assert entry.loads == []
 
 
 def test_must_never_read_stdin_when_told_to_skip_it() -> None:

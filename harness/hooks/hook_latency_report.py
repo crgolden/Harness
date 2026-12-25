@@ -8,7 +8,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from typing import Final, NotRequired, Protocol, TypedDict
 
-from harness.hooks import hook_timings, stop_timings
+from harness.hooks import hook_timings, span_report
 from harness.shared import claude_code_protocol, exit_codes, text_lines, utc_marks
 from harness.transcripts import handle, session
 
@@ -20,7 +20,6 @@ DURATIONS: Final = "durations"
 TIMEOUTS: Final = "timeouts"
 BUDGET: Final = "budget"
 RUNS: Final = "runs"
-TIMINGS_LOG = "timings.log"
 NO_HOOK_RECORDS_FOUND = "no hook records found"
 BY_DAY = "--by-day"
 DAYS = "--days"
@@ -62,6 +61,7 @@ CHECK_ROW = "{total:>8}ms  {log:<28} {leading:<60}  {checks}"
 CHECK_ENTRY = "{name} {ms}"
 CHECKS_JOIN = ", "
 OVER_BUDGET_LINE = "OVER BUDGET {event}: p95 {tail:.0f} ms over {runs} run(s), budget {budget:.0f} ms"
+UNBUDGETED_LINE = "NO BUDGET: {event} is registered and hook-budgets.json names none for it"
 EVENTS_OVER_LINE = "EVENTS OVER BUDGET: {count}"
 OVER = 1
 MILLISECONDS_SHOWN = "{:.0f}ms"
@@ -98,7 +98,7 @@ STORE_TRUE = "store_true"
 PROJECT_HELP = "project slug under ~/.claude/projects (default: all)"
 BY_DAY_HELP = "also print each day's recorded runs, timeouts and blocked minutes per hook"
 CHECKS_HELP = "print the N slowest hook runs from the hooks' own timing logs, each with its slowest checks"
-BUDGETS_HELP = "print each budgeted event's p95 against hook-budgets.json and exit 1 when any is over"
+BUDGETS_HELP = "print each budgeted event's p95 against hook-budgets.json and exit 1 when any is over or has none"
 
 
 class LatencyFiles(Protocol):
@@ -231,24 +231,21 @@ def daily_lines(daily: dict[tuple[str, ...], HookStats]) -> list[str]:
     return lines
 
 
-RE_SPAN = re.compile(r"^(?P<name>[^=\s]+)=(?P<ms>\d+)ms(?:/(?P<calls>\d+))?(?::\w+)?$")
-RE_DAILY_LOG = re.compile(r"[\w.]+-(?P<date>\d{4}-\d{2}-\d{2})\.log")
+RE_SPAN = re.compile(r"^(?P<name>[^=\t]+)=(?P<ms>\d+)ms(?:/(?P<calls>\d+))?(?::\w+)?$")
+RE_DAILY_LOG = re.compile(r"[\w.-]+-(?P<date>\d{4}-\d{2}-\d{2})\.log")
 
 
-def timing_logs(since: str, roots: tuple[str, str], files: LatencyFiles) -> list[str]:
-    account, stop_root = roots
-    folder = os.path.join(account, hook_timings.FOLDER)
-    daily = [
+def timing_logs(since: str, account_root: str, files: LatencyFiles) -> list[str]:
+    folder = os.path.join(account_root, hook_timings.FOLDER)
+    return [
         os.path.join(folder, name)
         for name in sorted(files.list_dir(folder) if files.is_dir(folder) else [])
         if (match := RE_DAILY_LOG.fullmatch(name)) and match.group(DATE_GROUP) >= since
     ]
-    stop = os.path.join(stop_root, TIMINGS_LOG)
-    return [*daily, *([stop] if files.is_file(stop) else [])]
 
 
 def span_label(name: str, calls: str | None) -> str:
-    return name + CALLS_MARK.format(calls=calls) if calls and int(calls) != stop_timings.ONE_CALL else name
+    return name + CALLS_MARK.format(calls=calls) if calls and int(calls) != hook_timings.ONE_CALL else name
 
 
 def run_spans(line: str) -> tuple[str, int, list[tuple[int, str]]] | None:
@@ -285,9 +282,9 @@ def slowest_runs(
     return sorted(found, reverse=True)[:limit]
 
 
-def check_lines(since: str, limit: int, roots: tuple[str, str], files: LatencyFiles) -> list[str]:
+def check_lines(since: str, limit: int, account_root: str, files: LatencyFiles) -> list[str]:
     lines = [CHECKS_TITLE.format(since=since)]
-    for total, log, leading, spans in slowest_runs(timing_logs(since, roots, files), since, limit, files):
+    for total, log, leading, spans in slowest_runs(timing_logs(since, account_root, files), since, limit, files):
         checks = CHECKS_JOIN.join(CHECK_ENTRY.format(name=name, ms=ms) for ms, name in spans[:CHECKS_SHOWN])
         lines.append(CHECK_ROW.format(total=total, log=log, leading=leading[:LEADING_WIDTH], checks=checks))
     return lines
@@ -340,19 +337,23 @@ def table_lines(stats: dict[tuple[str, ...], HookStats]) -> list[list[str]]:
 
 
 def run(
-    argv: Sequence[str], projects: str, roots: tuple[str, str], budgets_path: str, files: LatencyFiles, now: float
+    argv: Sequence[str], projects: str, account_root: str, budgets_path: str, files: LatencyFiles, now: float
 ) -> tuple[int, list[str]]:
     args = parser().parse_args(argv)
     if args.checks:
         since = time.strftime(DAY_FORMAT, time.gmtime(now - args.days * SECONDS_PER_DAY))
-        return exit_codes.SUCCEEDED, text_lines.paragraphs(check_lines(since, args.checks, roots, files))
+        return exit_codes.SUCCEEDED, text_lines.paragraphs(check_lines(since, args.checks, account_root, files))
     transcripts = list(transcript_files(projects, args.project, args.days, files, now))
     daily: defaultdict[tuple[str, ...], HookStats] | None = defaultdict(new_stats) if args.by_day else None
     stats = collect(transcripts, files, daily)
     if args.budgets:
-        over = over_budget(stats, load_budgets(budgets_path, files))
-        lines = [OVER_BUDGET_LINE.format(event=e, tail=t, runs=r, budget=b) for e, t, b, r in over]
-        return (OVER if over else exit_codes.SUCCEEDED), text_lines.paragraphs(
+        budgets = load_budgets(budgets_path, files)
+        over = over_budget(stats, budgets)
+        lines = [
+            *(OVER_BUDGET_LINE.format(event=e, tail=t, runs=r, budget=b) for e, t, b, r in over),
+            *(UNBUDGETED_LINE.format(event=e) for e in span_report.registered_events() if e not in budgets),
+        ]
+        return (OVER if lines else exit_codes.SUCCEEDED), text_lines.paragraphs(
             [*lines, EVENTS_OVER_LINE.format(count=len(over))]
         )
     scanned = [SCANNED_LINE.format(count=len(transcripts), days=args.days)]

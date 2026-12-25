@@ -7,6 +7,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from harness.hooks import hook_timings
 from harness.shared import (
     claude_code_protocol,
     env_names,
@@ -18,6 +19,7 @@ from harness.shared import (
     stop_tokens,
     text_lines,
 )
+from harness.shared.adapter_set import Adapters
 from harness.transcripts import handle
 
 DEFAULT_BRANCH_GROUP = 1
@@ -529,7 +531,10 @@ INSIDE_WORK_TREE = ("rev-parse", "--is-inside-work-tree")
 SHOW_BRANCH = ("branch", "--show-current")
 LS_REMOTE_HEAD = ("ls-remote", "--symref", "origin", HEAD)
 FETCH = ("fetch", "--quiet", "origin")
-SHORT_NAME = ("rev-parse", "--short")
+COMMIT_NAMES = ("rev-parse", HEAD)
+SHORT_NAME_LENGTH = 7
+ORIGIN_COMMIT = re.compile(r"^([0-9a-f]+)\s+" + HEAD + "$", re.MULTILINE)
+ORIGIN_COMMIT_GROUP = 1
 REVISION_COUNT = ("rev-list", "--count")
 BEHIND_RANGE = "HEAD..{target}"
 AHEAD_RANGE = "{target}..HEAD"
@@ -550,14 +555,30 @@ def dirty_paths(git: SyncGit) -> list[str]:
     return [path for path in named if path]
 
 
-def origin_default(git: SyncGit) -> tuple[str | None, str | None, messages.Text | None]:
-    remote = git.remote(*LS_REMOTE_HEAD)
+def origin_default(remote: GitRun) -> tuple[str | None, str | None, messages.Text | None]:
     found = ORIGIN_DEFAULT.search(remote.output)
     if remote.code == exit_codes.SUCCEEDED and found:
         return found.group(DEFAULT_BRANCH_GROUP), None, None
     if remote.code == exit_codes.SUCCEEDED:
         return None, EMPTY_ORIGIN, messages.text(NO_ORIGIN_DEFAULT)
     return None, FETCH_FAILED, messages.text(LS_REMOTE_FAILED, code=remote.code, output=remote.output)
+
+
+def origin_commit(remote: GitRun) -> str | None:
+    found = ORIGIN_COMMIT.search(remote.output)
+    return found.group(ORIGIN_COMMIT_GROUP) if found else None
+
+
+def known_commits(git: SyncGit, target: str) -> tuple[str | None, str | None]:
+    asked = git.run(*COMMIT_NAMES, target)
+    match asked.output.split():
+        case [head, tracked] if asked.code == exit_codes.SUCCEEDED:
+            return head, tracked
+    return None, None
+
+
+def short_name(commit: str | None) -> str | None:
+    return commit[:SHORT_NAME_LENGTH] if commit is not None else None
 
 
 def count(git: SyncGit, revisions: str) -> int:
@@ -613,32 +634,35 @@ def sync(git: SyncGit, gate_holder: str | None) -> SyncResult:
         result.detail = messages.text(REV_PARSE_FAILED, code=readable.code, output=readable.output)
         return result
     result.branch = git.run(*SHOW_BRANCH).output.strip() or None
-    default, state, detail = origin_default(git)
+    remote = git.remote(*LS_REMOTE_HEAD)
+    default, state, detail = origin_default(remote)
     if default is None:
         result.state, result.detail = state or UNREADABLE, detail
         return result
     result.default = default
-    fetched = git.remote(*FETCH, default)
-    if fetched.code != exit_codes.SUCCEEDED:
-        result.state = FETCH_FAILED
-        result.detail = messages.text(FETCH_FAILED_DETAIL, branch=default, code=fetched.code, output=fetched.output)
-        return result
     target = ORIGIN_BRANCH.format(branch=default)
-    result.head = git.run(*SHORT_NAME, HEAD).output.strip()
-    result.target = git.run(*SHORT_NAME, target).output.strip()
-    modified = dirty_paths(git)
-    note = uncommitted_note(modified)
+    head, tracked = known_commits(git, target)
+    if tracked is None or tracked != origin_commit(remote):
+        fetched = git.remote(*FETCH, default)
+        if fetched.code != exit_codes.SUCCEEDED:
+            result.state = FETCH_FAILED
+            result.detail = messages.text(FETCH_FAILED_DETAIL, branch=default, code=fetched.code, output=fetched.output)
+            return result
+        head, tracked = known_commits(git, target)
+    result.head, result.target = short_name(head), short_name(tracked)
     if result.branch != default:
+        modified = dirty_paths(git)
+        note = uncommitted_note(modified)
         result.state = BLOCKED if modified else OTHER_BRANCH
         branch = result.branch if result.branch is not None else messages.text(DETACHED_HEAD)
         result.detail = messages.concatenated(messages.text(OTHER_BRANCH_DETAIL, branch=branch, default=default), note)
         return result
-    return position(git, result, target, gate_holder, note)
+    if head is not None and head == tracked:
+        return result
+    return position(git, result, target, gate_holder)
 
 
-def position(
-    git: SyncGit, result: SyncResult, target: str, gate_holder: str | None, note: messages.Text | None
-) -> SyncResult:
+def position(git: SyncGit, result: SyncResult, target: str, gate_holder: str | None) -> SyncResult:
     behind = count(git, BEHIND_RANGE.format(target=target))
     ahead = count(git, AHEAD_RANGE.format(target=target))
     if not behind:
@@ -653,7 +677,7 @@ def position(
     else:
         advance(git, result, target, behind)
     if result.state == BEHIND and result.detail is not None:
-        result.detail = messages.concatenated(result.detail, note)
+        result.detail = messages.concatenated(result.detail, uncommitted_note(dirty_paths(git)))
     return result
 
 
@@ -1000,3 +1024,19 @@ def payload_of(text: str) -> dict[str, Any]:
 def respond(text: str, clock: Spans, start: Start) -> tuple[str, str]:
     payload = payload_of(text)
     return json.dumps(gather(payload, clock, start)), source_of(payload)
+
+
+TIMING_HOOK = "session-start"
+
+
+def timing_fields(text: str, source: str) -> list[tuple[str, object]]:
+    session = payload_of(text).get(claude_code_protocol.SESSION_ID)
+    return [
+        *hook_timings.run_fields(claude_code_protocol.SESSION_START, session),
+        (claude_code_protocol.SOURCE, source),
+    ]
+
+
+def run(text: str, clock: hook_timings.Clock, start: Start, adapters: Adapters, show: Callable[[str], object]) -> None:
+    answer, source = respond(text, clock, start)
+    hook_timings.finish(TIMING_HOOK, clock, timing_fields(text, source), answer, adapters=adapters, show=show)

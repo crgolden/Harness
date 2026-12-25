@@ -2,10 +2,13 @@ import contextlib
 import os
 from collections.abc import Iterator
 
+import pytest
+
 from harness.testing import generated
 from tests.contracts import file_reads
-from tests.fakes import FakeFiles, FakeStores
+from tests.fakes import FakeFiles, FakeStores, WholeDriveListedError
 from tests.transcripts import store_contract
+from tests.words import drive, folder, word
 
 
 def tree() -> tuple[FakeFiles, str, file_reads.Layout]:
@@ -82,6 +85,19 @@ def test_fake_files_lists_each_file_and_folder_once() -> None:
 
 def test_fake_files_raises_file_not_found_listing_a_missing_folder() -> None:
     file_reads.a_listing_of_a_missing_folder_raises_file_not_found(*tree())
+
+
+def test_fake_files_refuses_to_list_a_whole_drive_where_any_other_generated_path_can_land() -> None:
+    files, root = FakeFiles(), drive()
+    with pytest.raises(WholeDriveListedError):
+        files.subfolders_and_files(root)
+
+
+def test_control_fake_files_lists_a_folder_on_a_drive() -> None:
+    files, parent = FakeFiles(), folder(word())
+    path = os.path.join(parent, word())
+    files.write_text(path, word())
+    assert files.subfolders_and_files(parent) == [(path, False)]
 
 
 def test_fake_files_walks_every_folder_with_its_files() -> None:

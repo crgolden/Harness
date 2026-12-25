@@ -209,6 +209,19 @@ def test_control_a_card_with_no_readable_time_has_not_landed() -> None:
     assert commits.landed_since(checkout, generated.lowercase_token(), commits=bench.commits()) is False
 
 
+def test_must_read_a_worktree_s_head_commit_from_its_own_git_folder() -> None:
+    bench, sha = Bench(), generated.commit_sha()
+    checkout = bench.own_worktree()
+    own, _ = bench.git_layout(checkout, moment(), commit_subject())
+    bench.files.write_text(os.path.join(own, git_args.HEAD), sha)
+    assert commits.head_sha(checkout, commits=bench.commits()) == sha
+
+
+def test_control_a_checkout_with_no_git_files_has_no_head_commit() -> None:
+    bench = Bench()
+    assert commits.head_sha(bench.own_worktree(), commits=bench.commits()) is None
+
+
 def test_must_find_the_session_s_work_set_aside_under_its_stash_ref() -> None:
     bench, session = Bench(), generated.session_id()
     checkout = bench.own_worktree()

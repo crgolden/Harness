@@ -11,7 +11,6 @@ from harness.adapters import file_io
 from harness.hooks import hook_timings, session_start
 from harness.hooks.session_start import GitRun, SkillAction, SkillEntry, SkillSource
 from harness.shared import (
-    claude_code_protocol,
     claude_temp,
     harness_root,
     messages,
@@ -27,7 +26,6 @@ from harness.transcripts import handle
 LEGACY_SKILLS = os.path.join(os.path.expanduser("~"), *session_start.SKILL_DESTINATION)
 WINDOWS_VERSION_KEY = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"
 USER_ENVIRONMENT_KEY = "Environment"
-TIMING_HOOK = "session-start"
 TOKEN_VARIABLE = "GITHUB_PERSONAL_ACCESS_TOKEN"
 GH_TOKEN = "GH_TOKEN"
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -445,16 +443,7 @@ def main() -> None:
     from harness.entries import live_adapters
 
     adapters = live_adapters.live()
-    text, source = session_start.respond(sys.stdin.read(), clock, process_start(adapters))
-    hook_timings.write(
-        TIMING_HOOK,
-        clock,
-        [(claude_code_protocol.SOURCE, source)],
-        root=claude_temp.account_root_of(adapters),
-        files=file_io,
-        record=adapters.record,
-    )
-    sys.stdout.write(text)
+    session_start.run(sys.stdin.read(), clock, process_start(adapters), adapters, sys.stdout.write)
 
 
 if __name__ == python_args.SCRIPT_RUN_NAME:

@@ -6,15 +6,14 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from harness.hooks import hook_timings
 from harness.ports import ErrorRecorder
 from harness.shared import (
     artifact_db_calls,
     claude_code_protocol,
     claude_temp,
-    env_names,
     json_fields,
     messages,
-    safe_names,
     session_home,
     text_lines,
     utc_marks,
@@ -23,7 +22,6 @@ from harness.transcripts import handle
 
 VERDICT_PARTS = 2
 DECISION_PART = 0
-NO_BUDGET = 0
 
 ENDED_WITHOUT_A_VERDICT = messages.Message("invoke_hook_dispatcher.ENDED_WITHOUT_A_VERDICT", "ended without a verdict")
 ENDED_WITHOUT_BEING_IMPORTED = messages.Message(
@@ -52,9 +50,7 @@ EJECT_SPAN = "eject"
 SWEEP_SPAN = "sweep"
 CACHE_SWEEP_SPAN = "cache sweep"
 
-EVENT_FIELD = "event"
 TOOL_FIELD = "tool"
-SESSION_FIELD = "session"
 HALT = "halt"
 
 GOAL_CLEAR = "harness.hooks.goal_clear"
@@ -102,10 +98,6 @@ class Clock(Protocol):
     def add(self, name: str, milliseconds: float, note: str | None = None) -> None: ...
 
     def span(self, name: str) -> AbstractContextManager[object]: ...
-
-    def total(self) -> float: ...
-
-    def slowest(self) -> tuple[str, float] | None: ...
 
 
 @dataclass(frozen=True)
@@ -828,45 +820,6 @@ def responded(payload: Payload, dispatch: Dispatch) -> dict[str, Any] | None:
     return {claude_code_protocol.SYSTEM_MESSAGE: messages.render(unknown, dispatch.catalog())}
 
 
-HOOK_BUDGET_MILLISECONDS = 2000.0
-UNTIMED_CHECK = "no timed check"
-OVER_BUDGET = messages.Message(
-    "invoke_hook_dispatcher.OVER_BUDGET",
-    "Hook latency: this {event} call took {total:.0f} ms against its {budget:.0f} ms budget; "
-    "the slowest check was {check} at {spent:.0f} ms (the hook-timings log holds every check's time).",
-)
-
-
-def budget_in(environ: Mapping[str, str]) -> float:
-    try:
-        value = float(environ.get(env_names.HARNESS_HOOK_BUDGET_MILLISECONDS, HOOK_BUDGET_MILLISECONDS))
-    except ValueError:
-        return HOOK_BUDGET_MILLISECONDS
-    return value if value > NO_BUDGET else HOOK_BUDGET_MILLISECONDS
-
-
-def with_budget(payload: Payload, output: dict[str, Any] | None, dispatch: Dispatch) -> dict[str, Any] | None:
-    budget, total = budget_in(dispatch.environ), dispatch.clock.total()
-    if total <= budget:
-        return output
-    check, spent = dispatch.clock.slowest() or (UNTIMED_CHECK, total)
-    alarm = messages.render(
-        messages.text(
-            OVER_BUDGET,
-            event=payload.get(claude_code_protocol.HOOK_EVENT_NAME),
-            total=total,
-            budget=budget,
-            check=check,
-            spent=spent,
-        ),
-        dispatch.catalog(),
-    )
-    shown = dict(output or {})
-    held = shown.get(claude_code_protocol.SYSTEM_MESSAGE)
-    shown[claude_code_protocol.SYSTEM_MESSAGE] = alarm if held is None else held + text_lines.LINE_END + alarm
-    return shown
-
-
 def parse_payload(raw: bytes) -> Payload | None:
     try:
         payload = json.loads(raw.decode(text_lines.UTF8, errors=text_lines.REPLACE))
@@ -895,8 +848,7 @@ def decision_of(output: dict[str, Any] | None) -> str:
 def timing_fields(payload: Payload, output: dict[str, Any] | None) -> list[tuple[str, object]]:
     session = json_fields.text(payload, claude_code_protocol.SESSION_ID)
     return [
-        (EVENT_FIELD, payload.get(claude_code_protocol.HOOK_EVENT_NAME)),
+        *hook_timings.run_fields(payload.get(claude_code_protocol.HOOK_EVENT_NAME), session),
         (TOOL_FIELD, payload.get(claude_code_protocol.TOOL_NAME)),
-        (SESSION_FIELD, session[: safe_names.SHORT_ID_LENGTH] if session else None),
         (claude_code_protocol.DECISION, decision_of(output)),
     ]

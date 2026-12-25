@@ -104,6 +104,32 @@ def test_must_list_an_edit_made_twice_once() -> None:
     assert session_edits(cadence, transcript, bench) == [(picks.second(picks.first(cadence.checkouts)), checkout, path)]
 
 
+def test_must_ask_the_landed_edits_of_only_the_paths_now_dirty() -> None:
+    checkout, path, clean = folder(), relative(), relative()
+    cadence, transcript = edited_world(checkout, path, float(generated.number()))
+    cadence.repo_edits.append((picks.second(picks.first(cadence.checkouts)), absolute(checkout, clean)))
+    session_edits(
+        cadence,
+        transcript,
+        Bench(git=RoutedGit(status_routes(checkout, (exit_codes.SUCCEEDED, status_output(path))))),
+    )
+    assert cadence.landed_asks == [[absolute(checkout, path)]]
+
+
+def test_must_ask_no_landed_edit_while_nothing_edited_is_dirty() -> None:
+    cadence, transcript = edited_world(folder(), relative(), float(generated.number()))
+    session_edits(cadence, transcript, Bench())
+    assert cadence.landed_asks == []
+
+
+def test_control_a_dirty_file_whose_every_edit_failed_is_no_edit() -> None:
+    checkout, path = folder(), relative()
+    cadence, transcript = edited_world(checkout, path, float(generated.number()))
+    cadence.failed.add(absolute(checkout, path))
+    bench = Bench(git=RoutedGit(status_routes(checkout, (exit_codes.SUCCEEDED, status_output(path)))))
+    assert session_edits(cadence, transcript, bench) == []
+
+
 def test_must_leave_out_a_file_a_commit_changed_after_the_edit() -> None:
     checkout, path, since = folder(), relative(), float(generated.number())
     cadence, transcript = edited_world(checkout, path, since)
@@ -172,6 +198,16 @@ def test_must_list_only_the_files_a_command_measurably_wrote_in_a_shared_checkou
         git=RoutedGit(status_routes(checkout, (exit_codes.SUCCEEDED, status_output(written, peers)))),
         written={session: {checkout: {written.upper()}}},
     )
+    assert session_edits(cadence, transcript_fixtures.placed(folder(), session), bench) == [(repo, checkout, written)]
+
+
+def test_must_list_a_file_the_journal_holds_in_a_checkout_no_git_command_reached() -> None:
+    session, repo, checkout, written = generated.session_id(), generated.repo_name(), folder(), relative()
+    bench = Bench(
+        git=RoutedGit(status_routes(checkout, (exit_codes.SUCCEEDED, status_output(written, relative())))),
+        written={session: {checkout: {written}}},
+    )
+    cadence = FakeCadence(checkouts=[(checkout, repo)])
     assert session_edits(cadence, transcript_fixtures.placed(folder(), session), bench) == [(repo, checkout, written)]
 
 

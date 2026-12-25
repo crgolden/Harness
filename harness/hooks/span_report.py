@@ -3,13 +3,13 @@ import math
 import os
 import re
 import statistics
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime
 from typing import Protocol
 
-from harness.hooks import hook_timings, stop_timings
+from harness.hooks import hook_timings
 from harness.ports import Ran
-from harness.shared import exit_codes, run_output, text_lines
+from harness.shared import exit_codes, plugin_hooks, run_output, text_lines
 
 NAME_GROUP = "name"
 MS_GROUP = "ms"
@@ -31,10 +31,16 @@ LOG_SUFFIX = ".log"
 DATE_PARTS = 3
 NOT_LANDED_LINE = "NOT LANDED: no commit in {checkout} added {path}"
 RE_SPAN = re.compile(r"^(?P<name>[^=\t]+)=(?P<ms>\d+(?:\.\d+)?)ms")
-HEAD_KEYS = frozenset({hook_timings.TOTAL, stop_timings.SETUP})
+HEAD_KEYS = frozenset({hook_timings.TOTAL})
 SLOW_SPANS_LINE = "SLOW SPANS: {}"
-STOP_HOOK = "stop"
+EVENT_MARK = hook_timings.EVENT_FIELD + hook_timings.FIELD_MARK
+EVENT_LINE = (
+    "EVENT {event} p95 {tail:.0f} ms, median {median:.0f} ms, max {peak:.0f} ms over {runs} run(s), "
+    "{over} over the {budget:.0f} ms budget"
+)
+NO_TIMINGS_LINE = "NO TIMINGS: {event}"
 NOT_LANDED = 1
+UNTIMED_EVENT = 1
 COMMIT_MARK = "COMMIT "
 
 
@@ -50,6 +56,48 @@ def line_spans(line: str) -> tuple[datetime | None, dict[str, float]]:
         if match and match[NAME_GROUP] not in HEAD_KEYS:
             spans[match[NAME_GROUP]] = float(match[MS_GROUP])
     return stamp, spans
+
+
+def line_run(line: str) -> tuple[str, float] | None:
+    fields = line.rstrip("\n").split("\t")
+    event = next((field.removeprefix(EVENT_MARK) for field in fields if field.startswith(EVENT_MARK)), None)
+    timed = [match for match in map(RE_SPAN.match, fields) if match and match[NAME_GROUP] == hook_timings.TOTAL]
+    return (event, float(timed[FIRST_INDEX][MS_GROUP])) if event is not None and timed else None
+
+
+def event_runs(logs: Iterable[tuple[str, Iterable[str]]], since: datetime) -> dict[str, list[float]]:
+    found: dict[str, list[float]] = {}
+    for _, lines in logs:
+        for line in lines:
+            stamp, _ = line_spans(line)
+            ran = line_run(line)
+            if stamp is not None and stamp >= since and ran is not None:
+                event, total = ran
+                found.setdefault(event, []).append(total)
+    return found
+
+
+def registered_events() -> list[str]:
+    return [event for event, *_ in plugin_hooks.LAUNCHERS]
+
+
+def event_line(event: str, totals: Sequence[float], budget: float) -> str:
+    return EVENT_LINE.format(
+        event=event,
+        tail=p95(totals),
+        median=statistics.median(totals),
+        peak=max(totals),
+        runs=len(totals),
+        over=sum(total > budget for total in totals),
+        budget=budget,
+    )
+
+
+def event_lines(runs: Mapping[str, Sequence[float]], budget: float) -> list[str]:
+    return [
+        event_line(event, runs[event], budget) if event in runs else NO_TIMINGS_LINE.format(event=event)
+        for event in registered_events()
+    ]
 
 
 type SpanStat = tuple[str, float, float, float, int]
@@ -86,14 +134,10 @@ class TimingLogs(Protocol):
     def read_text(self, path: str, *, errors: str = text_lines.STRICT) -> str: ...
 
 
-def hook_logs(account_root: str, stop_root: str, files: TimingLogs) -> list[tuple[str, list[str]]]:
+def hook_logs(account_root: str, files: TimingLogs) -> list[tuple[str, list[str]]]:
     folder = os.path.join(account_root, hook_timings.FOLDER)
     names = sorted(name for name in files.list_dir(folder) if name.endswith(LOG_SUFFIX)) if files.is_dir(folder) else []
-    found = [
-        (next(iter(name.rsplit("-", DATE_PARTS))), read_lines(os.path.join(folder, name), files)) for name in names
-    ]
-    found.append((STOP_HOOK, read_lines(os.path.join(stop_root, stop_timings.TIMINGS_FILE), files)))
-    return found
+    return [(next(iter(name.rsplit("-", DATE_PARTS))), read_lines(os.path.join(folder, name), files)) for name in names]
 
 
 def read_lines(path: str, files: TimingLogs) -> list[str]:
@@ -137,7 +181,8 @@ def parser() -> argparse.ArgumentParser:
 def run(
     argv: Sequence[str],
     checkout: str,
-    roots: tuple[str, str],
+    account_root: str,
+    budget: float,
     files: TimingLogs,
     git: Callable[..., Ran],
 ) -> tuple[int, list[str]]:
@@ -145,5 +190,8 @@ def run(
     since = datetime.fromisoformat(args.since) if args.since else landed_at(args.since_landed, checkout, git)
     if since is None:
         return NOT_LANDED, [NOT_LANDED_LINE.format(checkout=checkout, path=args.since_landed)]
-    logs = hook_logs(*roots, files)
-    return exit_codes.SUCCEEDED, report_lines(slow_spans(logs, since, args.threshold_ms))
+    logs = hook_logs(account_root, files)
+    runs = event_runs(logs, since)
+    timed = all(event in runs for event in registered_events())
+    lines = [*event_lines(runs, budget), *report_lines(slow_spans(logs, since, args.threshold_ms))]
+    return exit_codes.SUCCEEDED if timed else UNTIMED_EVENT, lines

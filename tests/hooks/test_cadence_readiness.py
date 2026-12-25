@@ -13,8 +13,9 @@ from harness.shared import (
 )
 from harness.testing import generated
 from harness.transcripts import handle
-from tests.hooks.cadence_bench import COMMA, Bench, single_quoted
-from tests.words import line, quoted, status_code, word
+from tests.fakes import FakeFiles
+from tests.hooks.cadence_bench import COMMA, Bench, CountingFiles, LinkedFiles, single_quoted
+from tests.words import folder, line, quoted, status_code, word
 
 
 def moment() -> datetime:
@@ -88,8 +89,8 @@ def dirty(bench: Bench, checkout: str, *paths: str) -> None:
     bench.replies[git_args.STATUS] = (exit_codes.SUCCEEDED, check.READING_SEPARATOR.join(entries))
 
 
-def ruff_world() -> tuple[Bench, handle.Session, str, str]:
-    bench = Bench()
+def ruff_world(files: FakeFiles | None = None) -> tuple[Bench, handle.Session, str, str]:
+    bench = Bench(files=files)
     transcript = bench.transcript()
     command, checkout = bench.workspace_gate(generated.repo_name())
     ruffed_manifest(bench, checkout)
@@ -192,6 +193,32 @@ def test_control_ruff_runs_over_the_files_folder_clear_it() -> None:
     edited(bench, transcript, path, at)
     ran(bench, transcript, formatted(os.path.dirname(path)), later(at))
     ran(bench, transcript, imports_fixed(os.path.dirname(path)), later(at))
+    assert check.unruffed_files(checkout, transcript, cadence=bench.cadence) == []
+
+
+def test_must_clear_a_file_its_ruff_runs_spell_without_resolving_it() -> None:
+    files = CountingFiles()
+    bench, transcript, _, checkout = ruff_world(files)
+    path, at = python_file(checkout), moment()
+    dirty(bench, checkout, path)
+    edited(bench, transcript, path, at)
+    ran(bench, transcript, formatted(path), later(at))
+    ran(bench, transcript, imports_fixed(path), later(at))
+    assert check.unruffed_files(checkout, transcript, cadence=bench.cadence) == []
+    assert os.path.normcase(path) not in map(os.path.normcase, files.resolutions)
+
+
+def test_control_ruff_runs_through_a_link_to_the_checkout_clear_the_file() -> None:
+    link = folder(word())
+    files = LinkedFiles(link, folder(word()))
+    bench, transcript, _, checkout = ruff_world(files)
+    files.target = checkout
+    path, at = python_file(checkout), moment()
+    linked = os.path.join(link, os.path.relpath(path, checkout))
+    dirty(bench, checkout, path)
+    edited(bench, transcript, path, at)
+    ran(bench, transcript, formatted(linked), later(at))
+    ran(bench, transcript, imports_fixed(linked), later(at))
     assert check.unruffed_files(checkout, transcript, cadence=bench.cadence) == []
 
 

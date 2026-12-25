@@ -7,7 +7,7 @@ from harness.adapters import console_io, file_io, module_io
 from harness.entries import live_adapters
 from harness.hooks import hook_timings
 from harness.hooks import invoke_hook_dispatcher as dispatcher
-from harness.shared import claude_temp, exit_codes, harness_root, json_fields, messages, python_args, session_home
+from harness.shared import exit_codes, harness_root, json_fields, messages, python_args, session_home
 from harness.shared.adapter_set import Adapters
 from harness.transcripts import session
 
@@ -38,16 +38,13 @@ def main() -> int:
         raw = sys.stdin.buffer.read()
     payload = dispatcher.parse_payload(raw)
     output = dispatcher.unreadable_output(dispatch) if payload is None else dispatcher.respond(payload, dispatch)
-    output = dispatcher.with_budget(payload or {}, output, dispatch)
-    if output is not None:
-        console_io.write_out(json.dumps(output, separators=json_fields.COMPACT_SEPARATORS))
-    hook_timings.write(
+    hook_timings.finish(
         TIMINGS_HOOK,
         clock,
         dispatcher.timing_fields(payload or {}, output),
-        root=claude_temp.account_root_of(adapters),
-        files=file_io,
-        record=adapters.record,
+        None if output is None else json.dumps(output, separators=json_fields.COMPACT_SEPARATORS),
+        adapters=adapters,
+        show=console_io.write_out,
     )
     return exit_codes.SUCCEEDED
 

@@ -14,17 +14,15 @@ def main() -> None:
     fields = prompt_check.session_fields(text)
     hook_timings.write_started(prompt_check.TIMINGS_HOOK, fields, root=root, files=file_io, record=adapters.record)
     prompts = prompt_check.process_prompts(adapters)
-    with clock.span(prompt_check.RESPOND_SPAN):
+    with clock.span(hook_timings.RESPOND_SPAN):
         output = prompt_check.respond(text, prompts, prompt_check.confiner(adapters))
-    if output is not None:
-        console_io.write_out(output)
-    hook_timings.write(
+    hook_timings.finish(
         prompt_check.TIMINGS_HOOK,
         clock,
         prompt_check.timing_fields(text, output),
-        root=root,
-        files=file_io,
-        record=adapters.record,
+        output,
+        adapters=adapters,
+        show=console_io.write_out,
     )
 
 

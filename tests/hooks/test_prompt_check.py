@@ -2,8 +2,8 @@ import json
 import os
 from typing import Any
 
+from harness.hooks import hook_timings, prompt_check
 from harness.hooks import invoke_hook_dispatcher as dispatcher
-from harness.hooks import prompt_check
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import messages, plain_words, safe_names, session_home, stop_tokens, text_lines
 from harness.shared.adapter_set import Adapters
@@ -226,7 +226,7 @@ def timed(output: str | None) -> tuple[dict[str, object], str]:
 
 def test_must_time_a_held_prompt_with_its_event_session_and_block() -> None:
     fields, session = timed(json.dumps({protocol.DECISION: protocol.DECISION_BLOCK}))
-    timing = (fields[dispatcher.EVENT_FIELD], fields[dispatcher.SESSION_FIELD], fields[protocol.DECISION])
+    timing = (fields[hook_timings.EVENT_FIELD], fields[hook_timings.SESSION_FIELD], fields[protocol.DECISION])
     assert timing == (protocol.USER_PROMPT_SUBMIT, session[: safe_names.SHORT_ID_LENGTH], protocol.DECISION_BLOCK)
 
 
@@ -243,10 +243,10 @@ def test_control_a_prompt_given_context_is_timed_as_hook_output() -> None:
 def test_must_start_a_prompt_s_timing_with_its_event_and_short_session_and_no_decision() -> None:
     session = generated.session_id()
     assert prompt_check.session_fields(json.dumps({protocol.SESSION_ID: session})) == [
-        (dispatcher.EVENT_FIELD, protocol.USER_PROMPT_SUBMIT),
-        (dispatcher.SESSION_FIELD, session[: safe_names.SHORT_ID_LENGTH]),
+        (hook_timings.EVENT_FIELD, protocol.USER_PROMPT_SUBMIT),
+        (hook_timings.SESSION_FIELD, session[: safe_names.SHORT_ID_LENGTH]),
     ]
 
 
 def test_control_a_prompt_with_no_session_starts_its_timing_naming_none() -> None:
-    assert (dispatcher.SESSION_FIELD, None) in prompt_check.session_fields(json.dumps({}))
+    assert (hook_timings.SESSION_FIELD, None) in prompt_check.session_fields(json.dumps({}))
