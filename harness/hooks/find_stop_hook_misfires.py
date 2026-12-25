@@ -12,8 +12,8 @@ from harness.transcripts import handle, session
 
 ONE_TRANSCRIPT = 1
 
-INVOKE_STOP_GATE_PY = "stop_check.py"
-GATE_MODULE = "stop_gate"
+STOP_CHECK_PY = "stop_check.py"
+STOP_MODULE = "stop_check"
 WORK_PREFIX = "misfire-"
 FACTS_LOG = "facts.log"
 
@@ -54,16 +54,16 @@ TRANSCRIPTS_LINE = "transcripts    : {projects}"
 DECISION_LINE = "{at}  {session}  {signal}"
 REPLAY_LINE = "    replay now says : {signal}"
 MISFIRE_MARK = "   <<< MISFIRE"
-JUDGED_LINE = "    gate judged     : {judged!r}"
+JUDGED_LINE = "    hook judged     : {judged!r}"
 HOLDS_LINE = "    file now holds  : {latched!r}"
-DRIFT_LINE = "    <<< DRIFT: the record at that offset is not what the gate read"
+DRIFT_LINE = "    <<< DRIFT: the record at that offset is not what the hook read"
 TRANSCRIPT_LINE = "    transcript      : {file} at {size} bytes"
 AGE_LINE = "    age at decision : {age}"
 CHECKED_LINE = "checked {checked} blocked decision(s), skipped {skipped}"
 MISFIRES_LINE = "  replay as allow (misfires): {misfires}"
 DRIFTED_LINE = "  judged text drifted       : {drifted}"
 NOTHING_CHECKED = "  NOTHING CHECKED -- every blocked decision was skipped; is --projects the right folder?"
-ALL_CLEAR = "  nothing to report -- every block still blocks, on the bytes the gate actually read."
+ALL_CLEAR = "  nothing to report -- every block still blocks, on the bytes the hook actually read."
 
 
 class MisfireFiles(RealPaths, OpenedFiles, Protocol):
@@ -149,7 +149,7 @@ def replay_source(
 
 @dataclass(frozen=True)
 class Replay:
-    gate: types.ModuleType
+    hook: types.ModuleType
     files: MisfireFiles
     work: str
     workspace: str | None
@@ -162,12 +162,12 @@ def replay(run: Replay, transcript: handle.Session, size: session.TranscriptMark
     state = os.path.join(run.work, STATE_FOLDER)
     if run.files.exists(state):
         run.files.remove_tree(state)
-    signal, output = run.gate.decide(
+    signal, output = run.hook.decide(
         {claude_code_protocol.SESSION_ID: REPLAY_SESSION},
         cut,
         state,
         REPLAY_BUDGET,
-        machine=run.gate.MachineState(gate_workspace=run.workspace, temp_root=os.path.join(run.work, TEMP_FOLDER)),
+        machine=run.hook.MachineState(hook_workspace=run.workspace, temp_root=os.path.join(run.work, TEMP_FOLDER)),
         acceptance_runner=refuse_acceptance_checks,
         adapters=run.adapters,
     )

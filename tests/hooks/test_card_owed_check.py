@@ -439,7 +439,7 @@ def test_control_another_tool_is_never_elsewhere() -> None:
     assert not card_owed_check.elsewhere(claude_code_protocol.READ, edit(folder(word())), [folder(word())])
 
 
-def test_must_read_a_shell_gate_launch_as_its_checkout() -> None:
+def test_must_read_a_shell_check_launch_as_its_checkout() -> None:
     checkout = folder(word())
     assert card_owed_check.launched_checkout(claude_code_protocol.POWERSHELL, gate_launch(checkout)) == checkout
 

@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Any, NamedTuple
 
 from harness.hooks import command_history, declaration_fields, operator_words
-from harness.hooks import gate_cadence_check as gate
+from harness.hooks import gate_cadence_check as check
 from harness.shared import (
     claude_code_protocol,
     claude_temp,
@@ -55,7 +55,7 @@ def python_harness() -> str:
 
 
 def powershell_harness() -> str:
-    return gate.HARNESS_PS_PREFIX + generated.repo_name() + workspace_names.POWERSHELL_SUFFIX
+    return check.HARNESS_PS_PREFIX + generated.repo_name() + workspace_names.POWERSHELL_SUFFIX
 
 
 def python_script() -> str:
@@ -79,19 +79,19 @@ def listed(*items: str) -> str:
 
 
 def launch(*arguments: str) -> str:
-    return call(gate.SUBPROCESS + DOT + word(), listed(*arguments))
+    return call(check.SUBPROCESS + DOT + word(), listed(*arguments))
 
 
 def import_line(module: str) -> str:
-    return line(gate.IMPORT, module)
+    return line(check.IMPORT, module)
 
 
 def python_command(path: str, *arguments: str) -> str:
-    return line(gate.PYTHON, quoted(path), *arguments)
+    return line(check.PYTHON, quoted(path), *arguments)
 
 
 def powershell_command(path: str, *arguments: str) -> str:
-    return line(gate.PWSH, gate.FILE_OPTION, quoted(path), *arguments)
+    return line(check.PWSH, check.FILE_OPTION, quoted(path), *arguments)
 
 
 class WorkspaceGate(NamedTuple):
@@ -183,7 +183,7 @@ class Bench:
         self.reader = folder(word(), python_script())
         self.git = FakeGit(self.reply)
         self.adapters = fake_adapters(self.files)
-        self.cadence = gate.Cadence(
+        self.cadence = check.Cadence(
             files=self.files,
             git=self.run_git,
             reviewed=self.judge,
@@ -201,7 +201,7 @@ class Bench:
             task_scan=self.task_scan,
             known_launches=self.known_launches,
             full_read=self.full_read,
-            declarations=gate.DeclarationReads(
+            declarations=check.DeclarationReads(
                 path=self.declaration_path,
                 load=self.docs.get,
                 events=self.events,
@@ -209,7 +209,7 @@ class Bench:
                 in_flight=self.in_flight,
                 error=BrokenDeclaration,
             ),
-            spoken=gate.OperatorReads(texts=self.operator_texts, wrote=self.operator_wrote),
+            spoken=check.OperatorReads(texts=self.operator_texts, wrote=self.operator_wrote),
             edited=self.edited,
             edited_named=self.edited_named,
             edited_paths=self.edited_paths,
@@ -220,7 +220,7 @@ class Bench:
             running=self.running,
             parked_writes=self.parked_writes,
             commit_problems=self.commit_problems,
-            records=gate.RecordReads(
+            records=check.RecordReads(
                 leftover=self.is_leftover,
                 pushed=self.is_pushed,
                 read=self.gate_record,
@@ -264,37 +264,37 @@ class Bench:
         return [transcript] if alone else session.with_subagents(transcript, files=self.files)
 
     def edited(self, transcript: handle.Session, names: Collection[str]) -> dict[str, session.EditedFile]:
-        return gate.live_edited(self.flushed(transcript), names, adapters=self.adapters)
+        return check.live_edited(self.flushed(transcript), names, adapters=self.adapters)
 
     def edited_named(
         self, transcript: handle.Session, names: Collection[str], files: Collection[str]
     ) -> dict[str, session.EditedFile]:
-        return gate.live_edited_named(self.flushed(transcript), names, files, adapters=self.adapters)
+        return check.live_edited_named(self.flushed(transcript), names, files, adapters=self.adapters)
 
     def edited_paths(self, transcript: handle.Session, names: Collection[str]) -> list[str]:
-        return gate.live_edited_paths(self.flushed(transcript), names, adapters=self.adapters)
+        return check.live_edited_paths(self.flushed(transcript), names, adapters=self.adapters)
 
     def edited_at(
         self, transcript: handle.Session, names: Collection[str], targets: Collection[str]
     ) -> dict[str, session.EditedFile]:
-        return gate.live_edited_at(self.flushed(transcript), names, targets, adapters=self.adapters)
+        return check.live_edited_at(self.flushed(transcript), names, targets, adapters=self.adapters)
 
     def judged(self, transcript: handle.Session, judging: session.EditJudging) -> dict[str, session.EditedFile]:
-        return gate.live_judged(self.flushed(transcript), judging, adapters=self.adapters)
+        return check.live_judged(self.flushed(transcript), judging, adapters=self.adapters)
 
     def judged_since(
         self, transcript: handle.Session, since: datetime, judging: session.EditJudging
     ) -> dict[str, session.EditedFile]:
-        return gate.live_judged_since(self.flushed(transcript), since, judging, adapters=self.adapters)
+        return check.live_judged_since(self.flushed(transcript), since, judging, adapters=self.adapters)
 
     def recent(self, transcript: handle.Session) -> list[session.CalledWith]:
-        return gate.live_recent(self.flushed(transcript), adapters=self.adapters)
+        return check.live_recent(self.flushed(transcript), adapters=self.adapters)
 
     def running(self, transcript: handle.Session) -> dict[str, str]:
-        return gate.live_running(self.flushed(transcript), adapters=self.adapters)
+        return check.live_running(self.flushed(transcript), adapters=self.adapters)
 
     def parked_writes(self, transcript: handle.Session, prefixes: Collection[str]) -> list[session.DocCall]:
-        return gate.live_parked_writes(self.flushed(transcript), prefixes, adapters=self.adapters)
+        return check.live_parked_writes(self.flushed(transcript), prefixes, adapters=self.adapters)
 
     def commit_problems(self, workspace: str, session: str, repo: str, checkout: str) -> list[str]:
         self.problem_asks.append((workspace, session, repo, checkout))
@@ -403,7 +403,7 @@ class Bench:
         kept = {call: found for call, found in merged[command_history.GATES].items() if found[command_history.HISTORY]}
         return {**merged, command_history.GATES: kept}
 
-    def planted_edits(self, transcript: handle.Session) -> list[gate.Edit] | session.Unavailable:
+    def planted_edits(self, transcript: handle.Session) -> list[check.Edit] | session.Unavailable:
         if transcript not in self.scans and not transcript_fixtures.present(self.files, transcript):
             return session.Unavailable.MISSING
         return [
@@ -413,14 +413,14 @@ class Bench:
             if (stamp := operator_words.parse_timestamp(at)) is not None
         ]
 
-    def edits_named(self, transcript: handle.Session, path: str) -> list[gate.Edit] | session.Unavailable:
+    def edits_named(self, transcript: handle.Session, path: str) -> list[check.Edit] | session.Unavailable:
         planted = self.planted_edits(transcript)
         if isinstance(planted, session.Unavailable):
             return planted
         name = os.path.normcase(os.path.basename(path))
         return [edit for edit in planted if edit[1] is not None and os.path.normcase(os.path.basename(edit[1])) == name]
 
-    def edits_since(self, transcript: handle.Session, since: float) -> list[gate.Edit] | session.Unavailable:
+    def edits_since(self, transcript: handle.Session, since: float) -> list[check.Edit] | session.Unavailable:
         planted = self.planted_edits(transcript)
         return planted if isinstance(planted, session.Unavailable) else [edit for edit in planted if edit[0] > since]
 
@@ -458,13 +458,13 @@ class Bench:
             return merged
         results = merged[command_history.RESULTS]
         marked = {call: dict(launch) for call, launch in merged[command_history.GATES].items()}
-        gate.mark_gate_states(
+        check.mark_gate_states(
             marked, results, set(merged[command_history.FINISHED]), set(merged[command_history.STOPPED])
         )
         kept = {
             call: merged[command_history.GATES][call]
             for call, held in marked.items()
-            if held[gate.STATE] != gate.FINISHED
+            if held[check.STATE] != check.FINISHED
         }
         return {
             **empty_scan(),
@@ -482,7 +482,7 @@ class Bench:
         launches = [call for call, (picked, _) in results.items() if picked == task]
         return {
             command_history.GATES: {
-                call: gate for call, gate in merged[command_history.GATES].items() if call in launches
+                call: judged for call, judged in merged[command_history.GATES].items() if call in launches
             },
             command_history.RESULTS: {call: results[call] for call in launches},
             command_history.FINISHED: [found for found in merged[command_history.FINISHED] if found == task],
@@ -599,7 +599,7 @@ class Bench:
         return lock
 
     def reply(self, checkout: str | None, arguments: tuple[str, ...]) -> tuple[int, str]:
-        subcommand = gate.git_subcommand(list(arguments))
+        subcommand = check.git_subcommand(list(arguments))
         return (
             self.replies.get(subcommand, (exit_codes.SUCCEEDED, printed()))
             if subcommand is not None
@@ -647,7 +647,7 @@ class Bench:
         )
         self.files.write_text(bootstrap, source(line(word(), quoted(word()))))
         commands = generated.file_name(session_home.JSON_SUFFIX)
-        mapping = {skill: {action: [gate.PWSH, gate.FILE_OPTION, relative]}}
+        mapping = {skill: {action: [check.PWSH, check.FILE_OPTION, relative]}}
         self.files.write_text(os.path.join(self.workspace, commands), json.dumps(mapping))
         self.environ[session_home.WORKSPACE_VARIABLE] = self.workspace
         self.environ[env_names.HARNESS_SKILL_COMMANDS] = commands

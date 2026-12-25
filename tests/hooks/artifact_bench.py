@@ -4,7 +4,7 @@ from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
-from harness.hooks import artifact_check as gate
+from harness.hooks import artifact_check as check
 from harness.hooks import (
     declaration_fields,
     hook_timings,
@@ -35,16 +35,16 @@ def instant() -> str:
 
 def question_id() -> str:
     return (
-        parking_lot_fields.QUESTION_LETTER + str(generated.number()) + gate.ID_SEPARATOR + generated.lowercase_token()
+        parking_lot_fields.QUESTION_LETTER + str(generated.number()) + check.ID_SEPARATOR + generated.lowercase_token()
     )
 
 
 def chat_ask_id() -> str:
-    return gate.CHAT_ASK_LETTER + str(generated.number()) + gate.ID_SEPARATOR + generated.lowercase_token()
+    return check.CHAT_ASK_LETTER + str(generated.number()) + check.ID_SEPARATOR + generated.lowercase_token()
 
 
 def log_id() -> str:
-    return str(generated.number()).zfill(gate.LOG_ID_DIGITS) + gate.ID_SEPARATOR + generated.lowercase_token()
+    return str(generated.number()).zfill(check.LOG_ID_DIGITS) + check.ID_SEPARATOR + generated.lowercase_token()
 
 
 def short_url(key: str | None) -> str:
@@ -68,17 +68,17 @@ def defect_word(plain_defect_word: str = picks.first(question_authority.PLAIN_DE
 
 
 def not_settled(document: str) -> str:
-    return gate.NOT_SETTLED + plain_words.SPACE + gate.short_id(document) + stop_tokens.TOKEN_COLON
+    return check.NOT_SETTLED + plain_words.SPACE + check.short_id(document) + stop_tokens.TOKEN_COLON
 
 
 def question_data(**changes: Any) -> Record:
     data: Record = {
-        parking_lot_fields.QUESTION: words(gate.REPEAT_RUN_WORDS) + stop_tokens.QUESTION_MARK,
+        parking_lot_fields.QUESTION: words(check.REPEAT_RUN_WORDS) + stop_tokens.QUESTION_MARK,
         parking_lot_fields.CONTEXT: generated.text(),
-        gate.RECOMMENDATION: generated.text(),
-        gate.OPTIONS: [generated.text()],
-        gate.ASKEDBY: generated.lowercase_token(),
-        gate.ASKEDAT: instant(),
+        check.RECOMMENDATION: generated.text(),
+        check.OPTIONS: [generated.text()],
+        check.ASKEDBY: generated.lowercase_token(),
+        check.ASKEDAT: instant(),
         parking_lot_fields.STATUS: parking_lot_fields.OPEN,
         parking_lot_fields.AUTHORITY: picks.first(question_authority.AUTHORITIES),
     }
@@ -87,8 +87,8 @@ def question_data(**changes: Any) -> Record:
 
 def reply_data(**changes: Any) -> Record:
     data: Record = {
-        gate.REPLY: generated.text(),
-        gate.REPLIEDAT: instant(),
+        check.REPLY: generated.text(),
+        check.REPLIEDAT: instant(),
         parking_lot_fields.STATUS: parking_lot_fields.REPLIED,
     }
     return {**data, **changes}
@@ -96,22 +96,22 @@ def reply_data(**changes: Any) -> Record:
 
 def chat_ask_data(**changes: Any) -> Record:
     data = reply_data(
-        **{gate.SOURCE: gate.CHAT_SOURCE, parking_lot_fields.QUESTION: generated.text(), gate.ASKEDAT: instant()}
+        **{check.SOURCE: check.CHAT_SOURCE, parking_lot_fields.QUESTION: generated.text(), check.ASKEDAT: instant()}
     )
     return {**data, **changes}
 
 
 def log_data(**changes: Any) -> Record:
-    data: Record = {gate.SUMMARY: generated.text(), gate.EVIDENCE: generated.text(), gate.LOG_AT: instant()}
+    data: Record = {check.SUMMARY: generated.text(), check.EVIDENCE: generated.text(), check.LOG_AT: instant()}
     return {**data, **changes}
 
 
 def goal_data(**changes: Any) -> Record:
     data: Record = {
-        gate.GOAL_DOC: generated.text(),
-        gate.SESSION_COLLECTION: generated.text(),
+        check.GOAL_DOC: generated.text(),
+        check.SESSION_COLLECTION: generated.text(),
         parking_lot_fields.STATUS: generated.text(),
-        gate.SET_AT: instant(),
+        check.SET_AT: instant(),
     }
     return {**data, **changes}
 
@@ -139,7 +139,7 @@ def write(url: str, collection: str, doc_id: str | None, data: Any, action: str 
 def read(
     url: str | None,
     collection: str = parking_lot_fields.QUESTIONS,
-    read_action: str = picks.first(gate.READ_ACTIONS),
+    read_action: str = picks.first(check.READ_ACTIONS),
     **fields: Any,
 ) -> Record:
     return {
@@ -241,15 +241,15 @@ class Bench:
         self.made: set[str] = set()
         self.environ: dict[str, str] = {}
         self.holds = False
-        self.handled = gate.process_page(fake_adapters(self.files))
+        self.handled = check.process_page(fake_adapters(self.files))
         self.errors: list[BaseException] = []
         self.timed: list[tuple[str, dict[str, float], list[tuple[str, object]]]] = []
 
     def timings(self, hook: str, clock: hook_timings.Clock, fields: Iterable[tuple[str, object]]) -> None:
         self.timed.append((hook, dict(clock.spans), list(fields)))
 
-    def page(self) -> gate.Page:
-        return gate.Page(
+    def page(self) -> check.Page:
+        return check.Page(
             files=self.files,
             parking_dirs=lambda: list(self.lots),
             session_dir=self.session_dir,
@@ -284,14 +284,14 @@ class Bench:
 
     def write_template(self) -> str:
         body = text_lines.LINE_END.join(
-            (words(gate.MADE_WORK_WORDS), gate.SESSION, words(gate.MADE_WORK_WORDS), gate.SESSION_ID)
+            (words(check.MADE_WORK_WORDS), check.SESSION, words(check.MADE_WORK_WORDS), check.SESSION_ID)
         )
         self.files.write_text(self.template, body + text_lines.LINE_END)
         return body + text_lines.LINE_END
 
     def rendered(self, template: str) -> str:
-        return template.replace(gate.SESSION, generated.lowercase_token()).replace(
-            gate.SESSION_ID, generated.session_id()
+        return template.replace(check.SESSION, generated.lowercase_token()).replace(
+            check.SESSION_ID, generated.session_id()
         )
 
     def write(self, records: list[Record]) -> None:

@@ -1,6 +1,6 @@
 import pytest
 
-from harness.hooks import stop_check as gate
+from harness.hooks import stop_check as check
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import plain_words, text_lines
 from harness.testing import generated
@@ -20,7 +20,7 @@ def closing(opening: str) -> str:
     )
 
 
-def grant(grant_phrase: str = picks.first(gate.GRANT_PHRASES)) -> str:
+def grant(grant_phrase: str = picks.first(check.GRANT_PHRASES)) -> str:
     return grant_phrase
 
 
@@ -86,7 +86,7 @@ def peer_rider(used: Record) -> Record:
 
 
 def granted(*records: Record) -> bool:
-    return gate.operator_granted_stop(facts(*records)[gate.LAST_USER_TEXT])
+    return check.operator_granted_stop(facts(*records)[check.LAST_USER_TEXT])
 
 
 def test_must_grant_no_stop_from_an_old_operator_grant_behind_a_peer_rider() -> None:
@@ -119,7 +119,7 @@ def test_control_the_operators_grant_after_a_compaction_summary_grants_the_stop(
     assert granted(compact_summary(phrase()), call(), user(grant(), later), assistant(phrase()))
 
 
-@pytest.mark.parametrize("grant_phrase", gate.GRANT_PHRASES)
+@pytest.mark.parametrize("grant_phrase", check.GRANT_PHRASES)
 def test_control_the_operators_own_grant_grants_the_stop(grant_phrase: str) -> None:
     later = generated.lowercase_token()
     assert granted(user(phrase()), call(), user(grant(grant_phrase=grant_phrase), later), assistant(phrase()))

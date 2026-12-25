@@ -665,7 +665,7 @@ WATCHED_STATE_WORDS = (
     claude_temp.GATE_SLOT_LOCK,
     claude_temp.GATE_QUEUE_RECORD,
     "GateSlot",
-    claude_temp.CLAUDE_STOPGATE,
+    claude_temp.CLAUDE_STOP_HOOK,
     "gateresults",
     "gatejobs",
     ".gate.log",
@@ -1296,7 +1296,7 @@ DATA_LISTING = messages.Message(
 )
 OPT_OUT = messages.Message(
     "gate_cadence_check.OPT_OUT",
-    "A script that runs no gate step and only quotes runner strings as data is taken out of this gate by {listing}.",
+    "A script that runs no gate step and only quotes runner strings as data is taken out of this check by {listing}.",
 )
 
 GATE_PROTOCOL_HEAD = "Blocked by the gate protocol"
@@ -1308,13 +1308,13 @@ INLINE_REASON = messages.Message(
     "Before the work product is finished the number of checks is zero. A targeted, cheap or single-spec run is "
     "still a gate step, and so is a run to exercise test "
     "code you just wrote. When every edit in the work product is made, run the repo's checked-in gate as one bare "
-    'command: pwsh -File "<workspace>\\<Repo>\\gate.ps1". Do not write a '
+    'command: pwsh -File "<workspace>/<Repo>/gate.ps1". Do not write a '
     "script of gate steps instead: one that names a repo with its own gate.ps1 is refused too. If you ran this to "
     "find what your change broke, that is a search done with a compiler: find references with Grep across every "
     "project, test projects included, and the gate reports whatever the search missed. If this command runs no "
     "check and only names a step as data (a step name quoted in a probe, or a harness path it reads), put it in a "
     "script, give that script {listing} and run it with pwsh -File or python: the listing takes it out of this "
-    "gate.",
+    "check.",
 )
 
 MISSING_REASON = messages.Message(
@@ -1325,7 +1325,7 @@ MISSING_REASON = messages.Message(
     "fit stays in the script and is reported NOT RUN, so the gate reads INCOMPLETE: it is never finished "
     "later by a script of its own, and its skip threshold is never lowered so that it runs. Name every step "
     "in the script's code, not only in a comment. A script that runs no gate step and only quotes runner "
-    "strings as data is taken out of this gate by {listing}.",
+    "strings as data is taken out of this check by {listing}.",
 )
 
 
@@ -1402,7 +1402,7 @@ WRAPPER_REASON = messages.Message(
     " (PRETOOLUSE-HOOK.md): {script} "
     "runs a gate or a harness ({target}) from inside a script. A wrapper hides the gate from the peers and "
     "hooks that coordinate gates by its command line, and from the transcript. Run the repo's checked-in gate "
-    'as one bare command: pwsh -File "<workspace>\\<Repo>\\gate.ps1", announced to peers. No listing exempts a '
+    'as one bare command: pwsh -File "<workspace>/<Repo>/gate.ps1", announced to peers. No listing exempts a '
     "script that invokes a gate.",
 )
 
@@ -1605,7 +1605,7 @@ HARNESS_SELECTION_REASON = messages.Message(
     " (PRETOOLUSE-HOOK.md): this harness run "
     "is narrowed ({match}) but {problem}. A harness narrows to the cases this session wrote or changed: the "
     "session must have edited the harness, and every selection term must name a case in it. Otherwise run "
-    'the harness whole as a step of its repo\'s gate: pwsh -File "<checkout or worktree>\\gate.ps1".',
+    'the harness whole as a step of its repo\'s gate: pwsh -File "<checkout or worktree>/gate.ps1".',
 )
 
 DELTA_REASON = messages.Message(
@@ -1619,7 +1619,7 @@ DELTA_REASON = messages.Message(
 PROBE_PARAMETER_REASON = messages.Message(
     "gate_cadence_check.PROBE_PARAMETER_REASON",
     " (PRETOOLUSE-HOOK.md): gate.ps1 takes no -Probe. A probe "
-    'runs one test definition, named by the file it lives in: pwsh -File "<checkout>\\gate.ps1" -Only '
+    'runs one test definition, named by the file it lives in: pwsh -File "<checkout>/gate.ps1" -Only '
     "'<file>::<test>', the file one this session edited that names the test; the gate finds what runs that file.",
 )
 
@@ -4224,7 +4224,7 @@ RE_ADJACENT_LITERAL_BREAK = re.compile(r"([\"'])[ \t]*\r?\n[ \t]*\1")
 ONLY_PROBE_REASON = messages.Message(
     "gate_cadence_check.ONLY_PROBE_REASON",
     " (PRETOOLUSE-HOOK.md): this probe cannot be verified: "
-    '{problem}. A probe runs one test definition and holds no gate slot: pwsh -File "<checkout>\\gate.ps1" -Only '
+    '{problem}. A probe runs one test definition and holds no gate slot: pwsh -File "<checkout>/gate.ps1" -Only '
     "'<file>::<test>', the file one this session edited that names the test. It writes no gate record and no verdict. "
     "More than one test definition is the full gate's work, which holds the slot.",
 )
@@ -4566,7 +4566,7 @@ GATES_DOC_UNREAD_REASON = messages.Message(
 )
 
 
-def agents_doc_gate_module() -> ModuleType:
+def agents_doc_check_module() -> ModuleType:
     from harness.hooks import agents_doc_check
 
     return agents_doc_check
@@ -4589,7 +4589,7 @@ def gates_doc_unread(transcript: handle.Session, docs: list[str], *, cadence: Ca
 
 
 def live_full_read(transcript: handle.Session, doc: str, *, adapters: Adapters) -> bool:
-    reader = agents_doc_gate_module()
+    reader = agents_doc_check_module()
     return bool(reader.has_full_read(transcript, doc, reader.process_reads(adapters)))
 
 

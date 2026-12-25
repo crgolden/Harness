@@ -118,7 +118,7 @@ def feedback(body: str) -> Record:
     return user([part], None, **{protocol.IS_META: True})
 
 
-def gate_feedback() -> Record:
+def hook_feedback() -> Record:
     return feedback(hook_marks.STOP_HOOK_MARK + generated.blank() + generated.text())
 
 

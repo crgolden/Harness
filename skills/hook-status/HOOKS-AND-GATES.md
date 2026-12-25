@@ -1,8 +1,8 @@
 # Hooks and gates: the map
 
-Every Claude Code hook this workspace registers, every gate those hooks run, and the order a message meets them in,
+Every Claude Code hook this workspace registers, every check those hooks run, the gate run they judge, and the order a message meets them in,
 drawn as Mermaid flowcharts. This file is the map; the reasons behind each hook stay with their owners:
-`PRETOOLUSE-HOOK.md` (the dispatcher and every PreToolUse gate), `STOP-HOOK.md` (the Stop hook),
+`PRETOOLUSE-HOOK.md` (the dispatcher and every PreToolUse check), `STOP-HOOK.md` (the Stop hook),
 `harness/hooks/stop-hook-rules.txt` (what earns a stop, the card every session starts with) and the gate protocol
 the workspace keeps beside its repositories. Each diagram is one file in `diagrams/`, the only copy:
 `scripts/hook_status.py` reads them to render the page with the live state of every session.
@@ -25,11 +25,11 @@ cannot load fails closed.
 Claude Code's own `/goal` registers a second `Stop` hook while a goal is active. It is the platform's, not this
 repository's, and the charts show where it sits.
 
-## A message through every hook and gate
+## A message through every hook and check
 
-The PreToolUse dispatcher imports every gate registered for the tool, judges them all at once and waits for every one, and
+The PreToolUse dispatcher imports every check registered for the tool, judges them all at once and waits for every one, and
 merges the verdicts the way the host merges separate hooks: a failure to judge is a deny, then deny beats ask beats
-allow, and a defer from every gate hands the call to `permissions.allow` and the permission mode. A `PostToolUse`
+allow, and a defer from every check hands the call to `permissions.allow` and the permission mode. A `PostToolUse`
 reminder can only add context, because the edit is already on disk.
 
 The chart: [diagrams/message.mmd](diagrams/message.mmd).
@@ -47,7 +47,7 @@ carved out. The block reason names only the check that failed; `stop-hook-rules.
 
 The chart: [diagrams/stop.mmd](diagrams/stop.mmd).
 
-Every decision lands in `claude-stopgate\decisions.log` as `<time>\t<session>\t<signal>`, and the facts it was
+Every decision lands in `claude-stop-hook\decisions.log` as `<time>\t<session>\t<signal>`, and the facts it was
 judged on in `facts.log` beside it; the per-turn block count is `<session>.json` in the same folder and the asks
 delivered since the operator last wrote are `<session>.question.json`.
 
@@ -64,16 +64,16 @@ The chart: [diagrams/gate.mmd](diagrams/gate.mmd).
 | State | Path | Written by | Read by |
 |---|---|---|---|
 | Session registry | `~/.claude/sessions/<pid>.json` (name, status, `waitingFor`, pid, `procStart`, `pidDomain`) | Claude Code | the Stop hook's peer check, `hook_status.py` |
-| Transcript | `~/.claude/projects/<slug>/<session>.jsonl` | Claude Code | every gate that needs the session's history |
-| Stop hook decisions and facts | `<account root>\claude-stopgate\decisions.log`, `facts.log` | `stop_check.py` | `find_stop_hook_misfires_cli.py`, `hook_status.py` |
-| Stop hook per-session state | `<account root>\claude-stopgate\<session>.json` (block count and the run of refusals with no tool call), `.question.json` (delivered asks), `.goal.json` (goal latch), `.repos.json` and `.written.json` (files the session wrote), `.branches.json` (branches it made) | `stop_check.py`, `goal_pin.py` | the same |
+| Transcript | `~/.claude/projects/<slug>/<session>.jsonl` | Claude Code | every check that needs the session's history |
+| Stop hook decisions and facts | `<account root>\claude-stop-hook\decisions.log`, `facts.log` | `stop_check.py` | `find_stop_hook_misfires_cli.py`, `hook_status.py` |
+| Stop hook per-session state | `<account root>\claude-stop-hook\<session>.json` (block count and the run of refusals with no tool call), `.question.json` (delivered asks), `.goal.json` (goal latch), `.repos.json` and `.written.json` (files the session wrote), `.branches.json` (branches it made) | `stop_check.py`, `goal_pin.py` | the same |
 | Transcript store | `<account root>\transcript-store\<key>.sqlite` (an index of each transcript's lines and calls, and the classifiers' verdicts on its calls) | `harness.transcripts.session`, for every hook that asks it | the same |
 | Gate-cadence ledger | `<account root>\gate-cadence-cache\work-products\` (the work-product ledger) | `work_product_closure.py` | the cadence hook, the Stop hook's gate checks |
 | Work-product declaration | `<account root>\work-products\<session>.json` | the session | the cadence hook, the Stop hook, `hook_status.py` |
 | Gate record and per-step carry | `<Gates state root>\records\<checkout key>\<Repo>.<MACHINE>.last.json`, `<Repo>.<MACHINE>.json`, one folder per checkout on this account's local disk (`claude_temp.gate_records_dir_of`); a file-tool write there denies and ejects | `GateCommon.ps1` | `gate_status.py`, the cadence hook, the Stop hook, `hook_status.py` |
 | Gate slot | `<Gates state root>\gate-slot.lock` (`Get-GateStateRoot`) (per account, the same for every logon session; byte 0 locked for the gate's life, so a read of it fails while a gate holds the slot) and `gate-slot.json` (the holder) | `GateSlot.ps1` | the cadence hook, `hook_status.py` |
 | Quarantine record | `<account root>\claude-hooks.quarantine\<session>.json` | `session_quarantine.py` through the dispatcher | the dispatcher, the Stop hook, `hook_status.py` |
-| Parking-lot page state | `<account root>\parking-lot\<session>\state.json` | `parking_lot.py` | the artifact gate, the Stop hook, `hook_status.py` |
+| Parking-lot page state | `<account root>\parking-lot\<session>\state.json` | `parking_lot.py` | the artifact check, the Stop hook, `hook_status.py` |
 
 `<account root>` is what `claude_temp.account_root_of` and `Get-ClaudeAccountRoot` return: the account's `claude` temp
 folder, in its long spelling, the same for every logon even where Remote Desktop gives each session a numbered temp

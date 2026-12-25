@@ -53,7 +53,7 @@ class Call:
     state_existed: bool
 
 
-class Gate:
+class Hook:
     def __init__(self, files: FakeFiles, output: str | None) -> None:
         self.files, self.output, self.signal = files, output, word()
         self.calls: list[Call] = []
@@ -81,11 +81,11 @@ class Place:
         self.projects, self.work = drive_folder(), drive_folder()
         self.workspace = drive_folder()
         self.errors: list[BaseException] = []
-        self.gate = Gate(self.files, None if allows else word())
+        self.hook = Hook(self.files, None if allows else word())
         self.adapters = fake_adapters(self.files)
 
     def replay(self) -> finder.Replay:
-        return finder.Replay(self.gate.module, self.files, self.work, self.workspace, self.errors.append, self.adapters)
+        return finder.Replay(self.hook.module, self.files, self.work, self.workspace, self.errors.append, self.adapters)
 
     def transcript(self, text: str) -> tuple[str, handle.Session, session.TranscriptMark]:
         session_id = generated.session_id()
@@ -125,8 +125,8 @@ def junk_lines() -> list[str]:
     ]
 
 
-def states_existed(gate: Gate) -> list[bool]:
-    return [call.state_existed for call in gate.calls]
+def states_existed(hook: Hook) -> list[bool]:
+    return [call.state_existed for call in hook.calls]
 
 
 def shown(blocks: list[list[str]]) -> list[str]:
@@ -221,10 +221,10 @@ def test_must_clear_a_state_folder_the_previous_replay_left() -> None:
     place.files.make_dirs(os.path.join(place.work, finder.STATE_FOLDER))
     _, transcript, size = place.transcript(word())
     finder.replay(place.replay(), transcript, size)
-    assert states_existed(place.gate) == [False]
+    assert states_existed(place.hook) == [False]
 
 
-def test_control_a_replay_cuts_the_transcript_at_the_size_the_gate_read() -> None:
+def test_control_a_replay_cuts_the_transcript_at_the_size_the_hook_read() -> None:
     place = Place()
     session_id, transcript, size = place.transcript(word())
     cut = session.TranscriptMark(generated.positive_below(size))
@@ -233,28 +233,28 @@ def test_control_a_replay_cuts_the_transcript_at_the_size_the_gate_read() -> Non
     assert transcript_fixtures.read_bytes(place.files, place.cut(session_id)) == whole[:cut]
 
 
-def test_must_hand_the_gate_the_cut_its_state_its_workspace_and_the_refusing_runner() -> None:
+def test_must_hand_the_hook_the_cut_its_state_its_workspace_and_the_refusing_runner() -> None:
     place = Place()
     session_id, transcript, size = place.transcript(word())
     finder.replay(place.replay(), transcript, size)
-    [call] = place.gate.calls
+    [call] = place.hook.calls
     assert (call.cut, call.state, call.budget, call.runner) == (
         place.cut(session_id),
         os.path.join(place.work, finder.STATE_FOLDER),
         finder.REPLAY_BUDGET,
         finder.refuse_acceptance_checks,
     )
-    assert (call.machine.gate_workspace, call.machine.temp_root) == (
+    assert (call.machine.hook_workspace, call.machine.temp_root) == (
         place.workspace,
         os.path.join(place.work, finder.TEMP_FOLDER),
     )
 
 
-def test_must_hand_the_gate_the_replays_adapters() -> None:
+def test_must_hand_the_hook_the_replays_adapters() -> None:
     place = Place()
     _, transcript, size = place.transcript(word())
     finder.replay(place.replay(), transcript, size)
-    [call] = place.gate.calls
+    [call] = place.hook.calls
     assert call.adapters is place.adapters
 
 
@@ -263,7 +263,7 @@ def test_must_count_a_skipped_block_a_misfire_and_a_drift() -> None:
     session_id, _, size = place.transcript(word())
     skipped, replayed = [block_row(word(), size, word())], [block_row(session_id, size, word())]
     counts, found = finder.replay_blocks(place.replay(), [*skipped, *replayed], place.projects)
-    marked = finder.REPLAY_LINE.format(signal=place.gate.signal) + finder.MISFIRE_MARK
+    marked = finder.REPLAY_LINE.format(signal=place.hook.signal) + finder.MISFIRE_MARK
     expected = (len(replayed), len(skipped), len(replayed), len(replayed))
     assert (counts, marked in shown(found), finder.DRIFT_LINE in shown(found)) == (expected, True, True)
 
@@ -280,9 +280,9 @@ def test_control_a_replay_that_still_blocks_carries_no_misfire_mark() -> None:
 
 def test_must_read_a_blank_replay_output_as_an_allow() -> None:
     place = Place()
-    place.gate.output = generated.blank()
+    place.hook.output = generated.blank()
     _, transcript, size = place.transcript(word())
-    assert finder.replay(place.replay(), transcript, size) == (place.gate.signal, None)
+    assert finder.replay(place.replay(), transcript, size) == (place.hook.signal, None)
 
 
 def test_must_skip_a_row_naming_no_transcript() -> None:

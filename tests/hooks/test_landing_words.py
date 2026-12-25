@@ -25,7 +25,7 @@ def test_must_catch_the_verb_as_a_word_in_a_parked_question(verb: str) -> None:
 
 
 @pytest.mark.parametrize("verb", landing_words.LANDING_VERBS)
-def test_consumer_the_push_gates_operator_asks_hold_every_landing_verb(verb: str) -> None:
+def test_consumer_the_push_checks_operator_asks_hold_every_landing_verb(verb: str) -> None:
     assert push_check.RE_OPERATOR_ASK.search(line(word(), verb, word()))
 
 

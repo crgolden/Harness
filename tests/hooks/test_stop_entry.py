@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 
 from harness.hooks import answer_owed
-from harness.hooks import stop_check as gate
+from harness.hooks import stop_check as check
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import cli_paths, gate_status, plain_words, text_lines
 from harness.testing import generated
@@ -64,13 +64,13 @@ class Entry:
     def sweep(self, session: str | None, transcript: handle.Session) -> None:
         self.swept.append((session, transcript))
 
-    def entry(self) -> gate.StopEntry:
-        return gate.StopEntry(
+    def entry(self) -> check.StopEntry:
+        return check.StopEntry(
             read_stdin=self.read, judge=self.judge, fail=self.fail, live_root=self.live, sweep=self.sweep
         )
 
     def run(self, argv: list[str]) -> tuple[int, str | None, str | None]:
-        return gate.run(argv, self.entry())
+        return check.run(argv, self.entry())
 
 
 class Statuses:
@@ -78,29 +78,29 @@ class Statuses:
         self.calls: list[str] = []
 
     def begin_decision(self) -> None:
-        self.calls.append(gate.DecisionStatuses.begin_decision.__name__)
+        self.calls.append(check.DecisionStatuses.begin_decision.__name__)
 
     def end_decision(self) -> None:
-        self.calls.append(gate.DecisionStatuses.end_decision.__name__)
+        self.calls.append(check.DecisionStatuses.end_decision.__name__)
 
 
 def test_must_end_the_decision_memo_when_the_decision_raises() -> None:
     statuses, failure = Statuses(), LookupError(word())
-    with pytest.raises(LookupError), gate.decision_statuses(statuses):
+    with pytest.raises(LookupError), check.decision_statuses(statuses):
         raise failure
     assert statuses.calls == [
-        gate.DecisionStatuses.begin_decision.__name__,
-        gate.DecisionStatuses.end_decision.__name__,
+        check.DecisionStatuses.begin_decision.__name__,
+        check.DecisionStatuses.end_decision.__name__,
     ]
 
 
 def test_must_hold_the_decision_memo_open_while_the_decision_runs() -> None:
     statuses = Statuses()
-    with gate.decision_statuses(statuses):
+    with check.decision_statuses(statuses):
         held = list(statuses.calls)
     assert (held, statuses.calls) == (
-        [gate.DecisionStatuses.begin_decision.__name__],
-        [gate.DecisionStatuses.begin_decision.__name__, gate.DecisionStatuses.end_decision.__name__],
+        [check.DecisionStatuses.begin_decision.__name__],
+        [check.DecisionStatuses.begin_decision.__name__, check.DecisionStatuses.end_decision.__name__],
     )
 
 
@@ -119,7 +119,7 @@ class Stop:
         self.answer = False
         self.handed_answer: bool | None = None
         self.cadence = types.ModuleType(word())
-        setattr(self.cadence, gate.DecisionStatuses.begin_decision.__name__, self.begin_cadence)
+        setattr(self.cadence, check.DecisionStatuses.begin_decision.__name__, self.begin_cadence)
 
     def load(self) -> types.ModuleType | None:
         self.log.append(self.load)
@@ -180,8 +180,8 @@ class Stop:
         self.log.append(self.facts)
         self.signals.append(signal)
 
-    def judging(self) -> gate.Judging:
-        return gate.Judging(
+    def judging(self) -> check.Judging:
+        return check.Judging(
             load_cadence=self.load,
             statuses=self,
             reset_timings=self.reset,
@@ -194,7 +194,7 @@ class Stop:
         )
 
     def judge(self) -> str | None:
-        return gate.judged_stop({}, handle.EMPTY, word(), gate.DEFAULT_MAX_BLOCKS, stop=self.judging())
+        return check.judged_stop({}, handle.EMPTY, word(), check.DEFAULT_MAX_BLOCKS, stop=self.judging())
 
 
 def order(stop: Stop) -> list[object]:
@@ -229,7 +229,7 @@ def test_must_end_the_memo_and_record_an_error_when_judging_raises() -> None:
     stop.raises = LookupError(word())
     with pytest.raises(LookupError):
         stop.judge()
-    assert (stop.log, stop.signals) == (order(stop), [gate.ERROR_SIGNAL])
+    assert (stop.log, stop.signals) == (order(stop), [check.ERROR_SIGNAL])
 
 
 def test_must_hand_the_envelope_the_judgings_decision() -> None:
@@ -239,10 +239,10 @@ def test_must_hand_the_envelope_the_judgings_decision() -> None:
 
 
 def test_must_hand_the_envelope_the_loader_and_decision_the_stop_was_given() -> None:
-    stop, decision = Stop(), gate.Decision()
+    stop, decision = Stop(), check.Decision()
     judging = stop.judging()
-    gate.judged_stop(
-        {}, handle.EMPTY, word(), gate.DEFAULT_MAX_BLOCKS, load_cadence=stop.load, decision=decision, stop=judging
+    check.judged_stop(
+        {}, handle.EMPTY, word(), check.DEFAULT_MAX_BLOCKS, load_cadence=stop.load, decision=decision, stop=judging
     )
     assert (stop.handed_loader, stop.handed_decision) == (stop.load, decision)
 
@@ -262,40 +262,40 @@ def test_must_hand_the_envelope_the_token_check_read_before_the_marker_moves() -
 
 
 def test_must_build_the_live_judging_from_the_modules_own_functions() -> None:
-    assert gate.process_judging(fake_adapters()).statuses == gate_status
+    assert check.process_judging(fake_adapters()).statuses == gate_status
 
 
 def test_must_bind_the_handed_adapters_to_every_judging_step_that_reads() -> None:
     adapters = fake_adapters()
-    live = gate.process_judging(adapters)
+    live = check.process_judging(adapters)
     steps = (live.load_cadence, live.envelope, live.facts_row, live.decide, live.answering, live.answering_token)
     functions = (
-        gate.cadence_module,
-        gate.stop_envelope,
-        gate.stop_facts_row,
-        gate.decide,
-        gate.answered_ask,
-        gate.answered_token,
+        check.cadence_module,
+        check.stop_envelope,
+        check.stop_facts_row,
+        check.decide,
+        check.answered_ask,
+        check.answered_token,
     )
     assert [bound(step) for step in steps] == [(function, dict(adapters=adapters)) for function in functions]
 
 
 def test_must_bind_the_handed_adapters_to_marking_the_stop() -> None:
     adapters = fake_adapters()
-    marking = gate.process_judging(adapters).mark_stopped
+    marking = check.process_judging(adapters).mark_stopped
     assert bound(marking) == (answer_owed.mark_stopped, dict(owed=adapters))
 
 
 def test_must_owe_a_checkpoint_for_an_answer_refused_as_routine() -> None:
-    assert gate.checkpoint_owed(True, True, False) is True
+    assert check.checkpoint_owed(True, True, False) is True
 
 
 def test_control_a_refusal_deferred_to_a_met_goal_owes_no_checkpoint() -> None:
-    assert gate.checkpoint_owed(True, True, True) is False
+    assert check.checkpoint_owed(True, True, True) is False
 
 
 def test_control_a_stop_that_answered_nothing_owes_no_checkpoint() -> None:
-    assert gate.checkpoint_owed(False, True, False) is False
+    assert check.checkpoint_owed(False, True, False) is False
 
 
 def sent(payload: Any) -> bytes:
@@ -304,52 +304,52 @@ def sent(payload: Any) -> bytes:
 
 def test_must_exit_with_the_usage_on_an_unknown_flag() -> None:
     entry = Entry()
-    usage = (gate.USAGE_EXIT, None, gate.STOP_ARGUMENT_USAGE + text_lines.LINE_END)
-    assert (entry.run([gate.INLINE_VALUE + word()]), entry.reads) == (usage, [])
+    usage = (check.USAGE_EXIT, None, check.STOP_ARGUMENT_USAGE + text_lines.LINE_END)
+    assert (entry.run([check.INLINE_VALUE + word()]), entry.reads) == (usage, [])
 
 
 def test_must_exit_with_the_usage_on_a_flag_with_no_value() -> None:
     entry = Entry()
-    assert picks.first(entry.run([cli_paths.TRANSCRIPT_FLAG])) == gate.USAGE_EXIT
+    assert picks.first(entry.run([cli_paths.TRANSCRIPT_FLAG])) == check.USAGE_EXIT
 
 
 def test_must_exit_with_the_usage_on_a_block_limit_that_is_no_number() -> None:
     entry = Entry()
-    assert picks.first(entry.run([gate.MAX_BLOCKS, word()])) == gate.USAGE_EXIT
+    assert picks.first(entry.run([check.MAX_BLOCKS, word()])) == check.USAGE_EXIT
 
 
 def test_must_exit_with_the_usage_on_a_load_time_that_is_no_number() -> None:
     entry = Entry()
-    assert picks.first(entry.run([gate.LOAD_STARTED, word()])) == gate.USAGE_EXIT
+    assert picks.first(entry.run([check.LOAD_STARTED, word()])) == check.USAGE_EXIT
 
 
 def test_must_read_a_value_given_inline() -> None:
     entry, blocks = Entry(), generated.number()
-    entry.run([gate.MAX_BLOCKS + gate.INLINE_VALUE + str(blocks)])
+    entry.run([check.MAX_BLOCKS + check.INLINE_VALUE + str(blocks)])
     assert picks.first(entry.judged).blocks == blocks
 
 
 def test_must_read_a_value_given_after_its_flag() -> None:
     entry, blocks = Entry(), generated.number()
-    entry.run([gate.MAX_BLOCKS, str(blocks)])
+    entry.run([check.MAX_BLOCKS, str(blocks)])
     assert picks.first(entry.judged).blocks == blocks
 
 
 def test_must_judge_with_the_default_block_limit_when_none_is_given() -> None:
     entry = Entry()
     entry.run([])
-    assert picks.first(entry.judged).blocks == gate.DEFAULT_MAX_BLOCKS
+    assert picks.first(entry.judged).blocks == check.DEFAULT_MAX_BLOCKS
 
 
 def test_must_hand_the_judge_the_time_the_launcher_started_loading() -> None:
     entry, started = Entry(), float(generated.number())
-    entry.run([gate.LOAD_STARTED, str(started)])
+    entry.run([check.LOAD_STARTED, str(started)])
     assert picks.first(entry.judged).started == started
 
 
 def test_must_never_read_stdin_when_told_to_skip_it() -> None:
     entry = Entry(sent({word(): word()}))
-    entry.run([gate.SKIP_STDIN])
+    entry.run([check.SKIP_STDIN])
     assert (entry.reads, picks.first(entry.judged).payload) == ([], {})
 
 
@@ -391,7 +391,7 @@ def test_must_judge_the_transcript_the_flag_names_over_the_payloads() -> None:
 
 def test_must_judge_under_a_handed_state_directory_and_sweep_nothing() -> None:
     entry, root = Entry(), word()
-    entry.run([gate.STATE_DIRECTORY, root])
+    entry.run([check.STATE_DIRECTORY, root])
     assert (picks.first(entry.judged).root, entry.swept) == (root, [])
 
 
@@ -404,16 +404,16 @@ def test_must_judge_under_the_live_root_and_sweep_the_cleared_goal() -> None:
 
 def test_must_write_the_judged_envelope_and_allow_the_stop() -> None:
     entry = Entry()
-    assert entry.run([]) == (gate.ALLOW_STOP, entry.out, None)
+    assert entry.run([]) == (check.ALLOW_STOP, entry.out, None)
 
 
 def test_must_answer_a_raise_while_judging_with_the_failed_stops_envelope() -> None:
     root, transcript = word(), handle.named(word())
     entry = Entry(sent(transcript_fixtures.carrying(transcript)))
     entry.raises = OSError(word())
-    outcome = entry.run([gate.STATE_DIRECTORY, root])
+    outcome = entry.run([check.STATE_DIRECTORY, root])
     failure: Failed = (entry.raises, {}, transcript, root)
-    assert (outcome, entry.failed) == ((gate.ALLOW_STOP, entry.out, None), [failure])
+    assert (outcome, entry.failed) == ((check.ALLOW_STOP, entry.out, None), [failure])
 
 
 def test_must_answer_stdin_that_is_no_json_with_the_failed_stops_envelope() -> None:

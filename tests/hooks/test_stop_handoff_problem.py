@@ -3,7 +3,7 @@ import os
 from typing import Any
 
 from harness.hooks import landing_words
-from harness.hooks import stop_check as gate
+from harness.hooks import stop_check as check
 from harness.shared import pwsh_args, stop_tokens, workspace_names
 from harness.testing import generated
 from harness.transcripts import handle
@@ -50,8 +50,8 @@ class Bench:
         self.errors: list[BaseException] = []
 
     @property
-    def handoffs(self) -> gate.Handoffs:
-        return gate.Handoffs(
+    def handoffs(self) -> check.Handoffs:
+        return check.Handoffs(
             cadence_module=lambda: self.cadence,
             closure_problem=self.closure,
             repos_waiting_on_answers=self.waiting,
@@ -62,10 +62,10 @@ class Bench:
         )
 
     def problem(self, text: str, workspace: str | None = None, settled: Any = None) -> str | None:
-        return gate.handoff_problem(text, self.transcript, workspace, settled, handoffs=self.handoffs)
+        return check.handoff_problem(text, self.transcript, workspace, settled, handoffs=self.handoffs)
 
     def blocked(self, text: str, repo: str, checkout: str) -> bool:
-        judge = gate.gate_blocked(self.cadence, self.transcript, self.workspace, text, handoffs=self.handoffs)
+        judge = check.gate_blocked(self.cadence, self.transcript, self.workspace, text, handoffs=self.handoffs)
         return judge(repo, checkout)
 
 
@@ -79,7 +79,7 @@ def plain_ask(*words: str) -> str:
 
 def test_must_read_nothing_with_no_transcript() -> None:
     bench = Bench()
-    found = gate.handoff_problem(plain_ask(), handle.EMPTY, handoffs=bench.handoffs)
+    found = check.handoff_problem(plain_ask(), handle.EMPTY, handoffs=bench.handoffs)
     assert (found, bench.closure.asked) == (None, False)
 
 
@@ -92,7 +92,7 @@ def test_control_no_cadence_hook_is_no_problem() -> None:
 def test_must_record_a_cadence_load_that_raised_and_find_no_problem() -> None:
     bench, loader = Bench(), Raising()
     handoffs = dataclasses.replace(bench.handoffs, cadence_module=loader)
-    found = gate.handoff_problem(plain_ask(), bench.transcript, handoffs=handoffs)
+    found = check.handoff_problem(plain_ask(), bench.transcript, handoffs=handoffs)
     assert (found, str(picks.first(bench.errors))) == (None, loader.message)
 
 
@@ -225,20 +225,20 @@ def test_must_record_a_peer_green_read_that_raised_and_leave_the_checkout_unbloc
 
 def test_must_find_a_path_named_in_the_text() -> None:
     path = folder(word(), word())
-    assert gate.names_path(line(word(), path, word()), path) is True
+    assert check.names_path(line(word(), path, word()), path) is True
 
 
 def test_must_find_a_path_named_with_forward_slashes() -> None:
     letter, parent, child = generated.upper_letter() + DRIVE_MARK, word(), word()
     path = os.path.join(letter + os.sep, parent, child)
-    assert gate.names_path(line(word(), FORWARD_SLASH.join((letter, parent, child))), path) is True
+    assert check.names_path(line(word(), FORWARD_SLASH.join((letter, parent, child))), path) is True
 
 
 def test_control_a_longer_name_does_not_name_the_path() -> None:
     path = folder(word(), word())
-    assert gate.names_path(line(word(), path + word()), path) is False
+    assert check.names_path(line(word(), path + word()), path) is False
 
 
 def test_control_a_path_beneath_it_does_not_name_the_path() -> None:
     path = folder(word(), word())
-    assert gate.names_path(line(word(), os.path.join(path, word())), path) is False
+    assert check.names_path(line(word(), os.path.join(path, word())), path) is False

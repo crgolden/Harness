@@ -132,10 +132,10 @@ entry judges the shipped files:
   a parser's `error`) outside its `__main__` block; and every table of the transcript store is defined as
   `harness/transcripts/landed-tables.json` holds it, since a changed one is laid out again on every machine.
 - **`Stop hook card lint`** (`stop_hook_card_lint`): judges the Stop hook's code, never a document: every refusal
-  and help line `stop_check.py` defines says the gate helps and names `BUGGED:`, no refusal runs past its line
+  and help line `stop_check.py` defines says the hook helps and names `BUGGED:`, no refusal runs past its line
   limit, and the consent reason assumes no turn.
 - **`Hook-status data lint`** (`hook_status_data_lint`): `hooks.json` names every dispatcher check and hook module,
-  only modules that exist and only test files some test file matches, with a Stop and a SessionStart row; every gate
+  only modules that exist and only test files some test file matches, with a Stop and a SessionStart row; every check
   the report names a denial by carries a reason long enough to find it by; each flowchart is a top-down `.mmd`;
   `page.html` carries its title and its dark tokens both ways.
 - **`Parking-lot page lint`** (`parking_lot_page_lint`): the page template carries the session's name in its title and

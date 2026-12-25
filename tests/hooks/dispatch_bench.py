@@ -123,7 +123,7 @@ def judged(module: Any, call: dispatcher.Call) -> Any:
     return module.judge(call)
 
 
-def gates(*names: str) -> dispatcher.Gates:
+def checks(*names: str) -> dispatcher.Checks:
     return tuple((name, dispatcher.ALL_TOOLS, judged) for name in names)
 
 
@@ -143,12 +143,12 @@ def answering(outcome: object) -> mock.Mock:
     return module
 
 
-def modules_for(gate_table: dispatcher.Gates, tool: str, outcome: object) -> dict[str, Any]:
-    return {name: answering(outcome) for name, _ in dispatcher.applicable(gate_table, tool)}
+def modules_for(check_table: dispatcher.Checks, tool: str, outcome: object) -> dict[str, Any]:
+    return {name: answering(outcome) for name, _ in dispatcher.applicable(check_table, tool)}
 
 
-def routed(gate_table: dispatcher.Gates, tool: str) -> list[str]:
-    return [name for name, _ in dispatcher.applicable(gate_table, tool)]
+def routed(check_table: dispatcher.Checks, tool: str) -> list[str]:
+    return [name for name, _ in dispatcher.applicable(check_table, tool)]
 
 
 def said() -> messages.Text:
@@ -163,10 +163,10 @@ def quiet_stages() -> dict[str, Any]:
     quarantine = mock.Mock()
     quarantine.halt_envelope.return_value = None
     checkout = mock.Mock()
-    checkout.gate_change.return_value = None
+    checkout.hook_change.return_value = None
     return {
         dispatcher.SESSION_QUARANTINE: quarantine,
-        dispatcher.INVOKE_MAIN_CHECKOUT_GATE: checkout,
+        dispatcher.INVOKE_MAIN_CHECKOUT_CHECK: checkout,
         dispatcher.GOAL_CLEAR: mock.Mock(),
         dispatcher.CACHE_SWEEP: mock.Mock(),
     }

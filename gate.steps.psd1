@@ -8,7 +8,8 @@
         @{ Name = 'Install dependencies'; Delivery = $true }
         @{ Name = 'Ruff lint'; Tier = 'Fast'; Run = @('python', '-m', 'ruff', 'check', '.'); Inputs = @('*.py', 'pyproject.toml') }
         @{ Name = 'Ruff format check'; Tier = 'Fast'; Run = @('python', '-m', 'ruff', 'format', '--check', '.'); Inputs = @('*.py', 'pyproject.toml') }
-        @{ Name = 'Mypy'; Tier = 'Fast'; Run = @('python', '-m', 'mypy'); Inputs = @('*.py', 'stubs/*', 'pyproject.toml') }
+        @{ Name = 'Mypy'; Tier = 'Fast'; Run = @('python', '-m', 'mypy', '--always-true', 'ON_WINDOWS'); Inputs = @('*.py', 'stubs/*', 'pyproject.toml') }
+        @{ Name = 'Mypy for Linux'; Tier = 'Fast'; Run = @('python', '-m', 'mypy', '--platform', 'linux', '--always-false', 'ON_WINDOWS', '--cache-dir', '.mypy_cache/linux'); Inputs = @('*.py', 'stubs/*', 'pyproject.toml') }
         @{ Name = 'Import contracts'; Tier = 'Fast'; Run = @('lint-imports'); Inputs = @('*.py', 'pyproject.toml') }
         @{ Name = 'Hook source lint'; Tier = 'Fast'; Run = @('python', '-m', 'harness.entries.hook_source_lint'); Inputs = @('harness/*') }
         @{ Name = 'Stop hook card lint'; Tier = 'Fast'; Volatile = $true; Run = @('python', '-m', 'harness.entries.stop_hook_card_lint'); Inputs = @('harness/*', 'skills/*') }

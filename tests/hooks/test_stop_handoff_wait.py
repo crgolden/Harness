@@ -3,7 +3,7 @@ from collections.abc import Collection
 from typing import Any
 
 from harness.hooks import audit_findings, parking_lot_fields
-from harness.hooks import stop_check as gate
+from harness.hooks import stop_check as check
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import hook_marks
 from harness.testing import generated
@@ -39,10 +39,10 @@ class Reads:
     ) -> list[session.CallResult]:
         self.asked.append(transcript)
         transcript_fixtures.write_bytes(self.files, transcript, compact_lines(*self.records))
-        return gate.process_turn_results(fake_adapters(self.files))(transcript, names, wanted)
+        return check.process_turn_results(fake_adapters(self.files))(transcript, names, wanted)
 
     def rows(self) -> dict[str, Any]:
-        return gate.handoff_rows_read(self.transcript, self.board, results=self.results)
+        return check.handoff_rows_read(self.transcript, self.board, results=self.results)
 
 
 def call_id(doc: str) -> str:
@@ -61,7 +61,7 @@ def call_record(doc: str, url: str, action: str, **call: Any) -> Record:
                     protocol.TOOL_INPUT_FIELD: {
                         protocol.ACTION: action,
                         protocol.ARTIFACT_URL: url,
-                        protocol.COLLECTION: gate.HANDOFFS_COLLECTION,
+                        protocol.COLLECTION: check.HANDOFFS_COLLECTION,
                         protocol.DOC_ID: doc,
                         **call,
                     },
@@ -162,7 +162,7 @@ def test_control_a_read_of_another_collection_is_no_board_read() -> None:
 
 def test_must_read_a_board_url_ending_in_a_slash_as_the_board() -> None:
     reads = Reads()
-    doc, data = reads.read(url=reads.board + gate.URL_END)
+    doc, data = reads.read(url=reads.board + check.URL_END)
     assert reads.rows() == {doc: data}
 
 
@@ -271,12 +271,12 @@ def test_must_ask_the_sessions_own_transcript_for_the_reads() -> None:
 
 def test_must_read_nothing_with_no_board() -> None:
     reads = Reads()
-    assert (gate.handoff_rows_read(reads.transcript, None, results=reads.results), reads.asked) == ({}, [])
+    assert (check.handoff_rows_read(reads.transcript, None, results=reads.results), reads.asked) == ({}, [])
 
 
 def test_must_read_nothing_with_no_transcript() -> None:
     reads = Reads()
-    assert (gate.handoff_rows_read(handle.EMPTY, reads.board, results=reads.results), reads.asked) == ({}, [])
+    assert (check.handoff_rows_read(handle.EMPTY, reads.board, results=reads.results), reads.asked) == ({}, [])
 
 
 def unreadable(*_: Any) -> Any:
@@ -285,7 +285,7 @@ def unreadable(*_: Any) -> Any:
 
 def test_must_read_no_rows_from_a_transcript_that_cannot_be_read() -> None:
     reads = Reads()
-    assert gate.handoff_rows_read(reads.transcript, reads.board, results=unreadable) == {}
+    assert check.handoff_rows_read(reads.transcript, reads.board, results=unreadable) == {}
 
 
 def test_control_a_closed_row_holds_no_deferral() -> None:
@@ -295,7 +295,7 @@ def test_control_a_closed_row_holds_no_deferral() -> None:
         call_record(doc, reads.board, protocol.ARTIFACT_GET),
         result_record(call_id(doc), document(doc, {parking_lot_fields.STATUS: word()})),
     )
-    assert not gate.deferral_holder_check(reads.rows(), {})(audit_findings.HANDOFF_PREFIX + doc)
+    assert not check.deferral_holder_check(reads.rows(), {})(audit_findings.HANDOFF_PREFIX + doc)
 
 
 def test_must_hold_a_deferral_on_an_open_row() -> None:
@@ -305,13 +305,13 @@ def test_must_hold_a_deferral_on_an_open_row() -> None:
         call_record(doc, reads.board, protocol.ARTIFACT_GET),
         result_record(call_id(doc), document(doc, {parking_lot_fields.STATUS: parking_lot_fields.OPEN})),
     )
-    assert gate.deferral_holder_check(reads.rows(), {})(audit_findings.HANDOFF_PREFIX + doc)
+    assert check.deferral_holder_check(reads.rows(), {})(audit_findings.HANDOFF_PREFIX + doc)
 
 
 def test_must_pass_a_deferral_held_by_an_unsettled_parked_question_with_no_page_read() -> None:
     short = short_question()
-    assert gate.deferral_holder_check({}, {}, {short})(short)
+    assert check.deferral_holder_check({}, {}, {short})(short)
 
 
 def test_control_a_deferral_naming_no_parked_question_and_no_read_holds_nothing() -> None:
-    assert not gate.deferral_holder_check({}, {}, set())(short_question())
+    assert not check.deferral_holder_check({}, {}, set())(short_question())

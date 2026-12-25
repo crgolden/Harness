@@ -25,12 +25,12 @@ def suite_file_names() -> list[str]:
 
 def main() -> int:
     page = hook_status_cli.page()
-    gates = [name for name, _, _ in invoke_hook_dispatcher.PRE_GATES + invoke_hook_dispatcher.POST_REMINDERS]
+    checks = [name for name, _, _ in invoke_hook_dispatcher.PRE_CHECKS + invoke_hook_dispatcher.POST_REMINDERS]
     hooks = lint.hook_modules(file_io.list_dir(HOOKS) + file_io.list_dir(harness_root.PACKAGE))
-    modules = {name: module_io.imported(name) for name in hook_status.GATE_MODULES}
-    problems = lint.table_problems(page.rows, gates, hooks, HOOK_FOLDERS, file_io)
+    modules = {name: module_io.imported(name) for name in hook_status.CHECK_MODULES}
+    problems = lint.table_problems(page.rows, checks, hooks, HOOK_FOLDERS, file_io)
     problems += lint.harness_problems(page.rows, suite_file_names())
-    problems += lint.signature_problems(hook_status.GATE_MODULES.values(), hook_status.load_signatures(modules, {}))
+    problems += lint.signature_problems(hook_status.CHECK_MODULES.values(), hook_status.load_signatures(modules, {}))
     problems += lint.diagram_problems(page.charts)
     problems += lint.missing(page.template, lint.PAGE_NEEDLES, lint.PAGE_NEVER_HOLDS)
     console_io.write_out("".join(problem + "\n" for problem in problems))

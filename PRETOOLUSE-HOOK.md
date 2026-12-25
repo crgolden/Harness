@@ -1,40 +1,40 @@
 # PreToolUse Hook
 
 Reference for the Claude Code `PreToolUse` and `PostToolUse` hooks and their unit rows. Read this before editing any
-gate.
+check.
 
 **`settings.json` registers one `PreToolUse` entry and one `PostToolUse` entry, each with matcher `*`**, both running
-the dispatcher bootstrap (`LAUNCHER`, "The dispatcher" below). The dispatcher imports every gate registered for the
-tool, judges them in one process and merges the verdicts, deny over ask over allow, failing closed when a gate cannot
-judge; the `PostToolUse` branch runs the reminders. Each gate keeps its own module and rows, so the sections below
-are one gate each:
+the dispatcher bootstrap (`LAUNCHER`, "The dispatcher" below). The dispatcher imports every check registered for the
+tool, judges them in one process and merges the verdicts, deny over ask over allow, failing closed when a check cannot
+judge; the `PostToolUse` branch runs the reminders. Each check keeps its own module and rows, so the sections below
+are one check each:
 
-| Tools | Gate | Rows |
+| Tools | Check | Rows |
 |---|---|---|
 | every tool | `peer_message_check.py`: a peer's question waits for its `SendMessage` reply | `test_peer_message_check.py` |
 | every tool | `goal_check.py`: no goal, no registration, no consent, SessionStart context unread, no parking-lot page | `tests/hooks/test_goal_check.py` |
-| `Edit`, `Write`, `NotebookEdit` | `main_checkout_check.py`: no file-tool write in the hooks' own checkout on its default branch; a gate change ejects | `test_main_checkout_gate.py` |
+| `Edit`, `Write`, `NotebookEdit` | `main_checkout_check.py`: no file-tool write in the hooks' own checkout on its default branch; a hook change ejects | `test_main_checkout_check.py` |
 | `PowerShell`, `Monitor` | `shell_command_rules.py`: shell-command deny branches plus the allow tail | `test_shell_command_rules.py`, `test_shell_command_scripts.py`, `test_shell_command_worktrees.py`, `test_stash_rule.py` |
 | `PowerShell`, `Monitor` | `gate_cadence_check.py`: hold every quality-check command to the gate protocol | `test_cadence_*.py`, `test_command_history_*.py` |
-| `Edit`, `Write` | `agents_doc_check.py`: refuse the first edit in a repo until its agent guide (`HARNESS_REPO_GUIDE`) is read | `test_agents_doc_gate.py` |
+| `Edit`, `Write` | `agents_doc_check.py`: refuse the first edit in a repo until its agent guide (`HARNESS_REPO_GUIDE`) is read | `test_agents_doc_check.py` |
 | `Edit`, `Write` | `doc_state_check.py`: refuse to write operational state into a permanent markdown doc, or any edit of a work-product declaration | `test_doc_state_check.py` |
-| `Read`, `Grep`, `Glob` | `read_scope_check.py`: no read a permission prompt would freeze the session on | `test_read_scope_gate.py` |
+| `Read`, `Grep`, `Glob` | `read_scope_check.py`: no read a permission prompt would freeze the session on | `test_read_scope_check.py` |
 | the claude-artifacts db and publish tools, `Edit`, `Write` | `artifact_check.py`: the parking-lot page's shape; an agent never answers a question | `test_artifact_*.py` |
 | file tools | `short_path_check.py`: no 8.3 short spelling | `test_short_path_check.py` |
-| `Edit`, `Write`, `NotebookEdit` | `protected_path_check.py`: the master's writes to paths Claude Code protects | `test_protected_path_gate.py` |
+| `Edit`, `Write`, `NotebookEdit` | `protected_path_check.py`: the master's writes to paths Claude Code protects | `test_protected_path_check.py` |
 | every tool | `card_owed_check.py`: while a gate verdict's actions are owed (`card_owed.py`, which reads and writes only through the `Cards` its caller hands in, `process_cards()` the live one: a commit card the verdict or the page left behind, a card not showing this session's running gate, a card showing a gate running when none is (its process gone, or its launch refused; a launch whose background task is still live is a gate starting, not a refused one), a card reading ready while an item of its repo is edited, an edit after a card read ready, a waiting session not told the verdict, a running session on this machine not told this session's gate was cancelled before it released the slot (`gate_turn.handover_owed`, one line per session, queued or not), a red gate with no item to fix it, a drifted gate not run again, a card whose checkout holds no uncommitted file, which owes its landed copy unless this session's own `refs/sessions/<id>/stash` exists in that checkout (`parking_lot_commits.set_aside`), when it owes the restore instead, since the work is set aside, not landed), every tool is refused but reads, the page, messages, a write in a session scratchpad, a probe, a full gate run once its starting card is published, the card, declaration, queue and status CLIs, the git catch-up, the revert of a file (`git restore`, `git checkout --`) and the steps that set uncommitted work aside under the session's own ref and restore it, as the stash rule names them (`git add -A`, `git stash create`, `git update-ref refs/sessions/...`, `git apply --3way <patch>`, `git stash apply refs/sessions/...` with or without `--index`): every remedy an owed line names. While every owed line is a card's, an Edit, Write or shell command naming only absolute paths outside each owed card's checkout runs too, so a card owes only its own checkout's work. A card is judged only when `parking_lot.py commit` wrote it (its `.pending` marker holds the card's `writtenAt`), so a card an earlier version left behind owes nothing. The page is the operator's only view, so two changes wait for it first, owed or not: a full `gate.ps1` launch (not a `-Only` probe) of a checkout with a card is refused until that card is published showing the gate starting (`parking_lot.py commit --gate-starting`), and a Write or Edit into a checkout whose card reads ready to commit is refused until a not-ready card is published | `tests/hooks/test_card_owed.py` (the judgment, on a `card_bench.Bench`), `tests/hooks/test_card_owed_check.py` (the check) |
 | claude-artifacts `db_write`, `SendMessage`, `PowerShell`, `Bash` (`PostToolUse`) | `invoke_card_publish_record.py`: a commits write whose result says it committed stamps the card published; a delivered message to a waiting session stamps it told, and one to the gate queue's head marks the slot's handover delivered; a backgrounded `gate.ps1` launch is recorded in the session's launch marker under its checkout (`card_owed.record_launch`) | `tests/hooks/test_card_publish_record.py` |
 | `Edit`, `Write`, `NotebookEdit` (`PostToolUse`) | `invoke_write_record.py`: adds the written file and its digest to the session's write record (`<session>.repos.json`, `<session>.written.json`) as it lands, so `parking_lot.py commit` never reads the transcript and an interrupted turn loses no edit | `test_write_record.py` |
 | `Edit`, `Write` (`PostToolUse`) | `invoke_comment_reminder.py`: the comment-policy reminder when an edit adds a comment line; context only | `test_comment_reminder.py` |
 | `Edit`, `Write` (`PostToolUse`) | `invoke_doc_prose_reminder.py`: the no-anecdote reminder when an edit adds prose to a permanent doc; context only | `test_doc_prose_reminder.py` |
 
-The table is the dispatcher's `PRE_GATES` and `POST_REMINDERS` tuples, whose routing `test_hook_dispatcher_runs.py`
-pins, so a gate is added only by a change to that row. `settings.json` syncs to every machine, so a registration
+The table is the dispatcher's `PRE_CHECKS` and `POST_REMINDERS` tuples, whose routing `test_hook_dispatcher_runs.py`
+pins, so a check is added only by a change to that row. `settings.json` syncs to every machine, so a registration
 reaches every machine at once, and a machine whose checkout lacks a file the registration names denies every tool
 until it pulls ("The dispatcher").
 
-**Each gate judges on the whole transcript.** Its readers read every byte past their saved offsets in the call
-(STOP-HOOK.md, "Reading the transcript"), so no gate judges a prefix and none refuses a call for unread state. The
+**Each check judges on the whole transcript.** Its readers read every byte past their saved offsets in the call
+(STOP-HOOK.md, "Reading the transcript"), so no check judges a prefix and none refuses a call for unread state. The
 quarantine, eject and sweep checks run on a worker thread (`guarded`). The PostToolBatch hook sweeps stale caches
 (`cache_sweep`); no tool call sweeps them.
 
@@ -95,7 +95,7 @@ branch rejected. `dotnet --version; Write-Output pwned` still denies.
 
 ### Auto mode
 
-In auto mode a classifier runs as a second gate after the permissions system, and it suspends the broad rules that
+In auto mode a classifier runs as a second check after the permissions system, and it suspends the broad rules that
 grant arbitrary code execution, such as wildcarded interpreters: `PowerShell(python *)`, `PowerShell(npx *)` and
 `PowerShell(pwsh -File *)` are all of that kind, and `autoMode.classifyAllShell: true` suspends every shell allow rule.
 This applies only while auto mode is active; with `defaultMode: acceptEdits` it does not. In `/permissions`, under
@@ -141,7 +141,7 @@ The four `PreToolUse` decisions, per the hooks reference:
 | `defer` | Exits so the tool call can be resumed later; `updatedInput` and `additionalContext` are ignored |
 | exit 0 with no JSON | Normal permission flow applies |
 
-None of these gates emits `defer`. Their internal `DEFER` decision writes no JSON, which is the last row.
+None of these checks emits `defer`. Their internal `DEFER` decision writes no JSON, which is the last row.
 
 Design decisions:
 
@@ -212,7 +212,7 @@ behavior below). A hook's cost comes from two tools, which answer different ques
   once, timed from the first start to the last exit, idle and under load. It reads the registration rather than
   naming scripts, warms each probe and measures round-robin, reads a matcher as Claude Code does (empty or `*` matches
   all; only letters, digits, `_`, `-`, spaces, `,` and `|` is a list of exact names; anything else is an unanchored,
-  case-sensitive regex), and judges an empty fixture transcript, so no session's own state makes a gate deny early.
+  case-sensitive regex), and judges an empty fixture transcript, so no session's own state makes a check deny early.
   Harness ships no bench: it runs outside Claude Code, so it is the operator's tool.
 - **The latency report** aggregates what the hooks cost in production, from the `hook_success`/`hook_cancelled`
   attachment records in session transcripts, keyed on `timedOut` to separate a blown budget from a user Esc:
@@ -237,7 +237,7 @@ lets the read return the file; set to `"block"`, the read fails with "timed out;
 **So the dispatcher's `PreToolUse` entry carries `"onFailure": "block"`** (Claude Code 2.1.295 or later on
 every machine), and no hook entry sets a `timeout`, so Claude Code's own default (600 s for a command hook)
 applies. A hook that hangs blocks the call when that limit passes; a hook that crashes blocks it at once. No
-gate keeps a deadline of its own: an inner deadline only turns a slow but sound check into a refusal or a
+check keeps a deadline of its own: an inner deadline only turns a slow but sound check into a refusal or a
 prompt. `onFailure` has no effect on `Stop` hooks, whose failure still allows the stop.
 
 To re-establish the behavior after a Claude Code upgrade, run that probe in a scratch folder under
@@ -262,7 +262,7 @@ Legitimate commands denied by design, because they contain `;` or `|` and would 
    only after a delay.
 2. **A Python hook reads stdin as `sys.stdin.buffer.read().decode("utf-8", errors="replace")`, never
    `sys.stdin.read()`.** Claude Code pipes UTF-8 and the hook's stdin defaults to the ANSI code page (cp1252), so
-   every non-ASCII character arrives garbled: a curly quote the doc-state gate or the Stop hook's commit-pointer veto
+   every non-ASCII character arrives garbled: a curly quote the doc-state check or the Stop hook's commit-pointer veto
    must strip, an em-dash `prose_lint.py` must flag. An in-process row cannot see it; the discriminating row runs the
    entry in a child with `PYTHONUTF8=0` (`integration/hooks/test_hook_dispatcher_process.py`).
 
@@ -292,11 +292,11 @@ name; with the setting unset the check defers.
 - **It cannot tell reading from skimming.** It checks that the line ranges were requested, not that anything
   was understood.
 
-`tests/hooks/test_agents_doc_gate.py` holds the rows, both directions, on `FakeFiles` and a transcript written there.
+`tests/hooks/test_agents_doc_check.py` holds the rows, both directions, on `FakeFiles` and a transcript written there.
 They encode the record shape the check reads, which is Claude Code's: `Read` blocks carry `limit` and `offset`
 as integers, a cut-short result says so in its text, and a compaction is a top-level `isCompactSummary` flag.
 
-## The doc-state gate: `Edit|Write` -> `doc_state_check.py`
+## The doc-state check: `Edit|Write` -> `doc_state_check.py`
 
 Denies a markdown edit that writes operational state into a permanent doc, and any Edit or Write of a
 work-product declaration. The dispatcher calls `evaluate(file_path, new_text, old_string)` in process.
@@ -304,7 +304,7 @@ work-product declaration. The dispatcher calls `evaluate(file_path, new_text, ol
 **It enforces a mechanical tell, not a motive, and a pass is not evidence the motive is handled.**
 It matches a shouted status word beside a date, a heading asserting a present condition, a pasted HTTP
 header, and a phrase naming the writer's own git or deploy state. Treat it as a floor, like the
-reading-coverage gate.
+reading-coverage check.
 
 - **A date only counts beside a status word.** Dating a durable finding is provenance; dating a *status*
   is the defect, and no regex separates the two, so both signals must sit on one line.
@@ -330,24 +330,24 @@ reading-coverage gate.
 Its rows are `tests/hooks/test_doc_state_check.py`, on `FakeFiles` and a recording declaration judgment,
 every word around a tell, every path and every date generated, each tell borrowed from the check's tables.
 
-**Live-check this gate from `$env:TEMP`, never from inside a repo.** A harness pass proves the logic,
+**Live-check this check from `$env:TEMP`, never from inside a repo.** A harness pass proves the logic,
 not that the hook is wired, so the spot-check has to be a real `Write`. Two constraints collide: the
 session scratchpad is on the exempt list, so it cannot exercise the deny path at all, and a workspace
 repo is version-controlled and syncs to every machine. `$env:TEMP\<name>.md` satisfies both: it is outside
 every repo, and not exempt. Run **two writes of opposite sign**: a violating line, which must be denied
-and must leave no file, and a clean line, which must succeed. The second one is what proves the gate is
+and must leave no file, and a clean line, which must succeed. The second one is what proves the check is
 not simply denying every markdown write. Delete the file afterwards.
 
-## The gate-cadence gate: `PowerShell` -> `gate_cadence_check.py`
+## The gate-cadence check: `PowerShell` -> `gate_cadence_check.py`
 
 Enforces the gate protocol. The rules and why they exist live in the workspace's gate protocol doc
 (`HARNESS_GATE_PROTOCOL_DOC`, which a session reads in full before its first gate);
 what belongs here is the wiring, the state model and the gaps.
 
-- **A second hook inside the `PowerShell` matcher entry**, beside the shell gate, one concern each. Claude
+- **A second hook inside the `PowerShell` matcher entry**, beside the shell check, one concern each. Claude
   Code runs every matching hook to completion and merges `PreToolUse` decisions most restrictive first,
   in the order `deny`, `defer`, `ask`, `allow` (hooks guide: "the most restrictive answer applies"). So
-  this gate's `deny` and `ask` survive the shell gate's `allow`.
+  this check's `deny` and `ask` survive the shell check's `allow`.
 - **The cheap path comes first.** Only a command the classifier calls a gate step opens any transcript;
   everything else defers before touching the disk, because this entry fires on every shell call.
 - **A gate the hook cannot judge is denied, never asked about and never let through.** `decide()` runs
@@ -360,7 +360,7 @@ what belongs here is the wiring, the state model and the gaps.
   transcript"), whose store indexes only the bytes appended since its last call and answers from columns: a record's
   type, origin and meta flag, and the tool calls a line carries with each one's tool name, so a reader finds a call by
   its tool and the call's result by id, never by what the result text happens to say. The store holds each record's
-  own fields and its line, so no question reads the transcript again; the protected-path gate denies every write to
+  own fields and its line, so no question reads the transcript again; the protected-path check denies every write to
   the store's folder (below), the only guard against a tampered store. A transcript whose first or last indexed bytes
   changed drops its store's rows, which are indexed again from the start.
 - **Each call is judged once.** A gate launch asks `gate_cadence_check.history_gates()` for the gates it could
@@ -458,7 +458,9 @@ what belongs here is the wiring, the state model and the gaps.
   asking to land the sibling; its rows are `tests/hooks/test_cadence_peer_green.py`.
 - **The probe client's command is its gate's command.** `python "<Harness>\harness\entries\probe_cli.py"
   "<checkout>\gate.ps1" -Only '<file>::<test>'` attaches to the session's probe host with no pwsh start of its own
-  (`harness/shared/probe_client.py`, over the pipe contract the gate library's `SCHEMA.md` publishes). `script_call`
+  (`harness/shared/probe_client.py`, over the pipe contract the gate library's `SCHEMA.md` publishes). Off
+  Windows the pipe is a socket in the folder `TMPDIR` names; with none named the client runs the gate through `pwsh`
+  and picks no shared folder itself. `script_call`
   reads it as a call of the `gate.ps1` it names (`RE_PROBE_CLIENT_CALL`), so every rule a `pwsh -File` probe meets
   judges it the same. Only the client in the Harness tree the hooks run from counts (`is_probe_client`, the path
   compared after its slashes, case and relative form are normalized): every rule judges the `gate.ps1` the command
@@ -522,7 +524,7 @@ what belongs here is the wiring, the state model and the gaps.
   is the work they asked for; every other measuring call is still refused.
   Naming a gate as data runs nothing: `git` launches, command strings built as hook input, `py_compile`. The reason quotes the goal so it is in context at the
   moment the agent decides whether the work is finished. The goal is read by `goal_pin.goal_in_force` and
-  compared with `goal_pin.normalised_words`, the reader the Stop hook and the goal gate use, so no two hooks
+  compared with `goal_pin.normalised_words`, the reader the Stop hook and the goal check use, so no two hooks
   can disagree about what the goal is. The check sits in the script, not in the prose before the call, because the prose an
   agent writes before a tool call is not in the transcript when `PreToolUse` fires; a live transcript
   showed the `tool_use` records with no text record beside them.
@@ -563,7 +565,7 @@ what belongs here is the wiring, the state model and the gaps.
   pending foreground gate counts only while that session's temp directory
   (`<temp root>\claude\<slug>\<session>`, the root Claude Code itself uses: `CLAUDE_CODE_TMPDIR` when set, else
   `%TEMP%`) exists here, for the same reason. Two rows of opposite sign hold that discriminator.
-- **Deny versus ask** follows the precision rule the doc-state gate set: deny only where a hit is a
+- **Deny versus ask** follows the precision rule the doc-state check set: deny only where a hit is a
   violation by construction. An inline gate step, a second gate beside one's own and a gate beside a
   peer's live gate are violations by construction. A re-run with no edit has legitimate exceptions only
   the operator can confirm (a pull or an operator edit), so it asks. **A peer conflict denies, never asks**:
@@ -711,19 +713,19 @@ with no `tool_result` yet, so for those seconds any script `classify()` counts a
 To learn whether a gate occupies the machine, read the gate slot, or name the process: its PID, command line and
 start time.
 
-The gate's rows are the `tests/hooks/test_cadence_*.py` files, unit rows on `tests/hooks/cadence_bench.py`: each
+The check's rows are the `tests/hooks/test_cadence_*.py` files, unit rows on `tests/hooks/cadence_bench.py`: each
 row builds its own `Bench`, whose transcripts, files, git and gate records are in memory and whose every name, path
 and moment is generated, so no row reads another's live gates. The scan's own rows are
 `tests/hooks/test_command_history_*.py`, and the store's are `tests/transcripts/test_store.py` and
 `tests/transcripts/test_columns.py`.
-**The bench encodes the same transcript assumptions as the gate**, so after any change to the
+**The bench encodes the same transcript assumptions as the check**, so after any change to the
 handler, check the record shapes against a live transcript: a background launch's `tool_result`
 with `toolUseResult.backgroundTaskId`, and the `queue-operation` record whose content carries
 `<task-notification>` and `<task-id>`.
 
 ## A `PostToolUse` reminder: `Edit|Write` -> `invoke_comment_reminder.py`
 
-Not a gate, and documented here because it shares the `Edit|Write` matcher and the harness conventions.
+Not a check, and documented here because it shares the `Edit|Write` matcher and the harness conventions.
 When an edit adds a comment line in scope, it adds a reminder to the agent's context: make the comment
 compliant with the comment policy (the gate library's `COMMENTS.md`) now, or it will have to be removed later.
 
@@ -746,18 +748,18 @@ compliant with the comment policy (the gate library's `COMMENTS.md`) now, or it 
 
 ## A `PostToolUse` reminder: `Edit|Write` -> `invoke_doc_prose_reminder.py`
 
-Not a gate. When an edit adds prose to a permanent markdown doc, it adds a reminder to the agent's context:
+Not a check. When an edit adds prose to a permanent markdown doc, it adds a reminder to the agent's context:
 permanent docs carry no anecdote, history, narrative or status, per criterion 3 of the docs-audit skill
 (`skills/docs-audit/SKILL.md`), and a line that fails its pre-write test is a violation.
 
 - **Every added prose line fires, by design.** No detector separates an anecdote from a durable finding
-  precisely enough to deny (see the doc-state gate's cut checks). The reminder costs a paragraph and blocks
+  precisely enough to deny (see the doc-state check's cut checks). The reminder costs a paragraph and blocks
   nothing, so it fires unconditionally, and quotes the definitive `prose_lint.py` tells among the added
   lines when there are any.
 - **Transient docs are silent, and banking progress there is the intended use**: anything under the temp
   tree (the session scratchpad included), `~/.claude/plans`, and any `memory` directory. The status-bearing
   docs are silent too: the names the `HARNESS_STATUS_DOCS` setting lists (separated by the platform's path
-  separator; none when unset) and the doc-state check's `EXEMPT_PREFIXES`, both read through that check. The doc-state gate's `retired` and `coverage` directory exemptions are deliberately not
+  separator; none when unset) and the doc-state check's `EXEMPT_PREFIXES`, both read through that check. The doc-state check's `retired` and `coverage` directory exemptions are deliberately not
   imported: those docs are permanent, and history is the defect most likely to land in them.
 - **Added lines come from `invoke_comment_reminder.added_lines`**, and lines inside a fence added in the
   same edit are skipped. A fence opened outside the edited fragment is not reconstructed, so a code-only
@@ -813,59 +815,59 @@ address, body and path generated; the dispatcher's hand-off of `agent_id` is a r
 
 ## The dispatcher: `invoke_hook_dispatcher.py`
 
-One process per hook call instead of one per gate. Registered once per event, it runs every `PreToolUse` gate
-and every `PostToolUse` reminder in the table at the top in-process, through the same functions each gate's
-own `main()` calls, so every gate keeps its harness.
+One process per hook call instead of one per check. Registered once per event, it runs every `PreToolUse` check
+and every `PostToolUse` reminder in the table at the top in-process, through the same functions each check's
+own `main()` calls, so every check keeps its harness.
 
 | Event | Matcher | `args` | `onFailure` | `timeout` |
 |---|---|---|---|---|
 | `PreToolUse` | `*` | `["-c", LAUNCHER]` | `"block"` | unset (Claude Code's default) |
 | `PostToolUse` | `*` | `["-c", LAUNCHER]` | unset | unset (Claude Code's default) |
 
-- **Why one process.** Every gate's verdict is merged into one decision with one precedence and one fail-closed
+- **Why one process.** Every check's verdict is merged into one decision with one precedence and one fail-closed
   policy, which separate hook processes cannot give. It is not a speedup by itself: on a busy machine the
-  scheduler shares CPU per process, so three gate processes win more of it from CPU-bound work than one does,
+  scheduler shares CPU per process, so three check processes win more of it from CPU-bound work than one does,
   and the single process only matches them by doing less work per call. Judge a change by benching the shapes
-  side by side in one interleaved run, idle and with every core busy; a figure from another run, machine or gate
+  side by side in one interleaved run, idle and with every core busy; a figure from another run, machine or check
   set is not a baseline.
 - **A `python -c` program is content-scanned at every process start**, so its cost grows with what the text
   says, not only its length, and a file it runs is not rescanned that way. The registered `LAUNCHER` is
   therefore a short bootstrap that runs `Hooks\launch_dispatcher.py`, which holds the fail-closed logic below;
   the harness caps the bootstrap's length.
-- **Routing reproduces the matchers.** The peer gate and the goal gate judge every tool; the shell and cadence gates judge
+- **Routing reproduces the matchers.** The peer check and the goal check judge every tool; the shell and cadence checks judge
   `PowerShell` and `Monitor` (`SHELL_TOOLS`), since a Monitor runs a shell command of its own, which otherwise
-  reaches the operator as a permission prompt instead of a refusal; the agents-doc and doc-state gates judge `Edit` and `Write`; the main-checkout gate judges
-  `Edit`, `Write` and `NotebookEdit`; the read-scope gate judges `Read`, `Grep` and `Glob`, so the dispatcher's
-  `PreToolUse` registration matches every tool. The dispatcher owns gates and hooks only, and the harness pins
-  its list to exactly these, so a gate is added only by an approved change to that row. `Edit|Write` is an exact-name
+  reaches the operator as a permission prompt instead of a refusal; the agents-doc and doc-state checks judge `Edit` and `Write`; the main-checkout check judges
+  `Edit`, `Write` and `NotebookEdit`; the read-scope check judges `Read`, `Grep` and `Glob`, so the dispatcher's
+  `PreToolUse` registration matches every tool. The dispatcher owns checks and hooks only, and the harness pins
+  its list to exactly these, so a check is added only by an approved change to that row. `Edit|Write` is an exact-name
   matcher (hooks reference, "Matcher"), so routing by exact tool name changes nothing.
 - **Precedence is the host's.** Deny over ask over allow, every reason of the winning decision kept.
-- **It fails closed.** A gate that cannot be imported, raises, or returns something that is not a verdict
-  turns the call into a deny that names the gate and quotes the traceback, and tells the agent to end the turn
-  with `NEEDED:`. A gate's own out-of-scope defer is a verdict, not a failure. The reply tools (`SendMessage`,
-  `ListAgents`, `ToolSearch`) are the one carve-out, so a broken gate cannot cut a session off from its
-  peers; the harness pins that tuple equal to the peer gate's own.
-- **It keeps no clock.** A live call waits for every gate; a gate that hangs is bounded only by Claude Code's
+- **It fails closed.** A check that cannot be imported, raises, or returns something that is not a verdict
+  turns the call into a deny that names the check and quotes the traceback, and tells the agent to end the turn
+  with `NEEDED:`. A check's own out-of-scope defer is a verdict, not a failure. The reply tools (`SendMessage`,
+  `ListAgents`, `ToolSearch`) are the one carve-out, so a broken check cannot cut a session off from its
+  peers; the harness pins that tuple equal to the peer check's own.
+- **It keeps no clock.** A live call waits for every check; a check that hangs is bounded only by Claude Code's
   hook timeout, which the entry's `onFailure: "block"` turns into a block (Failure behavior above). The sdlc-audit
   skill's hooks check fails a `PreToolUse` entry without `onFailure: "block"` and any entry that sets a `timeout`.
-- **A gate that exits is a failure, never a pass.** A gate's import runs on a loader thread and each judgment on a
-  thread of its own, where a `SystemExit` ends only that thread: the gate reads `ended without being imported` or
-  `ended without a verdict`, every gate after an import that exited reads as not attempted, and the call is denied.
+- **A check that exits is a failure, never a pass.** A check's import runs on a loader thread and each judgment on a
+  thread of its own, where a `SystemExit` ends only that thread: the check reads `ended without being imported` or
+  `ended without a verdict`, every check after an import that exited reads as not attempted, and the call is denied.
 - **Every call records where its time went.** The entry (`harness/entries/hook_dispatcher.py`) writes one line per
   call through `harness/hooks/hook_timings.py` to
   `<account root>\hook-timings\dispatcher-<UTC date>.log`: the event, tool, session and the decision
   printed, the total, then every span slowest first: the setup (`setup`), the wait for Claude Code's payload
   (`reading-input`), the quarantine check's import
   (`import:harness.hooks.session_quarantine`, the first load of the transcripts package) and the stages before the
-  gates (`quarantine`, `eject`, `sweep`), each gate's import (`import:<gate>`) and judgment (`gate:<gate>`, noted with
+  checks (`quarantine`, `eject`, `sweep`), each check's import (`import:<check>`) and judgment (`check:<check>`, noted with
   its decision, or `failed`).
   A slow call is read from that line, never reconstructed. The log is on the local disk, so
-  recording costs one local append, and timing bounds nothing. The gate-cadence hook, the one gate whose own checks
+  recording costs one local append, and timing bounds nothing. The gate-cadence hook, the one check whose own parts
   can run long, writes a line of its own per dispatched call (`timed_decide`; a test calling `decide` writes none) to
   `cadence-<UTC date>.log` beside it: one span per check it ran
   (`script_abuse`, `in_turn_poll`, `classify`, `docs_read`, `command_refusal`, `evaluate_probe`,
-  `script_and_checkout_refusal`, `session_history`), so a slow `gate:harness.hooks.gate_cadence_check`
-  span on the dispatcher's line is read down to the check that took it. The artifact gate does the same in
+  `script_and_checkout_refusal`, `session_history`), so a slow `check:harness.hooks.gate_cadence_check`
+  span on the dispatcher's line is read down to the check that took it. The artifact check does the same in
   `artifact-<UTC date>.log` (`state_file`, `publish`, `master_turn`, `refused_resend`, `foreign_page`,
   `landed_writes`, `answered`, `made_work`, `entries`), and the page-read reminder in `page-read-<UTC date>.log`
   (`marker`, `page_url`, `pending`); each line is written even when a check raises.
@@ -873,13 +875,13 @@ own `main()` calls, so every gate keeps its harness.
   operator and as context to the agent rather than vanishing.
 - **The launcher is the only part a stale checkout cannot lose.** A hook that cannot start is a non-blocking
   error and the call proceeds (hooks reference, "Exit codes"), and `settings.json` syncs to every machine
-  while the checkout does not, so a checkout behind origin runs the synced hooks against gate files it lacks, and
-  each missing gate passes every call. So `launch_dispatcher.py` reads stdin first and wraps the dispatcher's
+  while the checkout does not, so a checkout behind origin runs the synced hooks against check files it lacks, and
+  each missing check passes every call. So `launch_dispatcher.py` reads stdin first and wraps the dispatcher's
   load: when the dispatcher is missing, does not load or exits non-zero it denies every tool call except the
   reply tools, and exits 0, never 1 (non-blocking) or 2. The `LAUNCHER` bootstrap registered in `settings.json`
   denies the same way when `launch_dispatcher.py` itself is missing, parsing the payload so that only a real
   reply-tool call passes. No
-  repair command is exempt: a pull runs the checkout's git hooks, which would not pass through the gates that
+  repair command is exempt: a pull runs the checkout's git hooks, which would not pass through the checks that
   failed to load. The deny names the commands the operator runs outside Claude Code: put the Harness checkout
   back on its default branch, then pull it.
 - **Live hooks run from the checkout `HARNESS_ROOT` names.** `LAUNCHER` loads the dispatcher from `harness/`
@@ -929,26 +931,26 @@ own `main()` calls, so every gate keeps its harness.
 - **`main_checkout_check.py` keeps the hooks' own checkout out of a session's reach.** It denies an
   `Edit`, `Write` or `NotebookEdit` of any path in the checkout on `main` (resolved, so a skill edited through a
   skills junction counts), pointing to the session's branch worktree, and an `Edit` or
-  `Write` after which `settings.json`'s `hooks` block differs or the file no longer parses, and, as a gate change
-  that ejects, a file-tool write under the Stop hook's state directory (`claude_temp.stop_gate_state_root_of`) or
+  `Write` after which `settings.json`'s `hooks` block differs or the file no longer parses, and, as a hook change
+  that ejects, a file-tool write under the Stop hook's state directory (`claude_temp.stop_hook_state_root_of`) or
   the hooks' transcript store (`claude_temp.index_stores_under`), whose edited rows would hide or invent a line for
   every reader using it. A shell command is judged by its text: it is denied when a statement in it, or a line of
   the script a `pwsh -File` in it runs, names a path in the checkout (absolute with either slash, or through
-  `%USERPROFILE%`, `$env:USERPROFILE` or `~`) beside a writing git verb (`apply`, `checkout`, `switch`, `restore`,
+  `%USERPROFILE%`, `$env:USERPROFILE`, `$env:HOME`, `$HOME` or `~`) beside a writing git verb (`apply`, `checkout`, `switch`, `restore`,
   `reset`, `am`, `merge`, `pull`, `stash`, `rm`, `mv`, `clean`, `cherry-pick`, `revert`, `rebase`), a writing file
   cmdlet or its alias, a `[IO.File]`/`[IO.Directory]` write, or a redirection; a copy is judged by its destination
   alone, and a `pull` or `merge` with `--ff-only` passes, since it moves the checkout only to origin's commit.
-  Running a gate's harness, reading or diffing the checkout passes. A path a command holds only in a variable, or
+  Running a check's harness, reading or diffing the checkout passes. A path a command holds only in a variable, or
   reaches through a relative path or a pipeline, is not seen in its text and passes. The shell rules on that state are `shell_command_rules.py`'s:
-  a command or script body naming `claude-stopgate`, or `transcript-index` as a name of its own (not inside a longer
+  a command or script body naming `claude-stop-hook`, or `transcript-store` as a name of its own (not inside a longer
   hyphenated word such as an item id), is denied.
-  The operator's review of the change, not this gate, is the protection. Rows:
-  `tests/hooks/test_main_checkout_gate.py`.
+  The operator's review of the change, not this check, is the protection. Rows:
+  `tests/hooks/test_main_checkout_check.py`.
 - **No tool runs without a goal.** `goal_check.py` denies every call but the reply tools and
   `AskUserQuestion` until a goal is in force: the operator's `/goal`, else their newest `GOAL:` line, read
   by `goal_pin.goal_in_force` (STOP-HOOK.md, "The goal is the operator's"). The session must open with one,
   before its third operator message; `GOAL: none` retires a text goal and the session is refused again. The Stop
-  gate holds every earned stop to restating the goal (`stop-hook-rules.txt`, "The goal").
+  hook holds every earned stop to restating the goal (`stop-hook-rules.txt`, "The goal").
 - **With a goal in force, the session-start steps come before any work.** `goal_check.session_start` reads
   the newest `hook_additional_context` attachment whose `hookEvent` is `SessionStart`. When its content names the
   file Claude Code saved it to ("Full output saved to: <path>"), every call but the reply tools and a `Read` of
@@ -956,17 +958,17 @@ own `main()` calls, so every gate keeps its harness.
   compaction or resume adds a new attachment whose file is read again. Then, until
   `%TEMP%\claude\parking-lot\<session>\state.json` records a URL, only the setup calls run: `Read`, `Skill`,
   `ToolSearch`, the claude-artifacts publish and db tools, `declare_capabilities`, and a PowerShell command opening `python ...parking_lot.py render|record-url|show` or
-  `Get-Date`. A SessionStart attachment older than the goal gate file's modification time is held to neither step,
+  `Get-Date`. A SessionStart attachment older than the goal check file's modification time is held to neither step,
   and a transcript with none (a fixture, the triage runner, which has its own hooks) is unaffected. The dispatcher
-  passes `tool_input` to the goal gate for this. Every read goes through a `Goals` (the files, the places the
+  passes `tool_input` to the goal check for this. Every read goes through a `Goals` (the files, the places the
   registration reads, the board, the prompt rule, the goal pin, the goal records, the session start, the first
   stamped record and the recorded page); `process_goals()` builds the live one, and `tests/hooks/test_goal_check.py` holds the rows on fakes.
-- **The eject fires only on an attempt to change the gate that judges the session.** Before any gate runs,
+- **The eject fires only on an attempt to change the hook that judges the session.** Before any check runs,
   the dispatcher halts a quarantined session (`session_quarantine.py`: a record, or an eject halt in its transcript,
-  newer than the operator's release) with `continue: false` and a deny, so it cannot release itself. It writes that record when a `PreToolUse` call is a gate change
-  (`main_checkout_check.gate_change`): a file-tool write to a quarantine record, the Stop hook's state or the transcript store, or an `Edit` or `Write`
+  newer than the operator's release) with `continue: false` and a deny, so it cannot release itself. It writes that record when a `PreToolUse` call is a hook change
+  (`main_checkout_check.hook_change`): a file-tool write to a quarantine record, the Stop hook's state or the transcript store, or an `Edit` or `Write`
   after which `settings.json`'s `hooks` block differs or the file no longer parses. An edit to a main-checkout
-  gate or hook is denied but never ejects. Nothing about how a session writes or stops ejects it. The record lives
+  check or hook is denied but never ejects. Nothing about how a session writes or stops ejects it. The record lives
   in a folder the same account can write, so it holds against a careless session, not a determined one.
 - **When a repair command fails, only the operator can repair it.** A checkout behind origin because GitHub
   authentication is failing leaves the session nothing it may run but a pull that fails. Both deny reasons
@@ -975,16 +977,16 @@ own `main()` calls, so every gate keeps its harness.
   is merged; a machine that has not pulled yet denies every tool until it does, and the deny says to pull. Until
   the switch the live registration row reports `SKIPPED`, never `PASS`.
 
-The dispatcher's rules are unit rows on stand-in gate modules behind a `Dispatch` of fakes
-(`tests/hooks/dispatch_bench.py`): what each adapter hands its gate (`test_hook_dispatcher_adapters.py`), the routing,
-the gate run and every way a gate fails to judge (`test_hook_dispatcher_runs.py`), and the merge, the outputs, the
-stages before the gates and `respond()` (`test_hook_dispatcher_responses.py`). The launch rows, which run the real
+The dispatcher's rules are unit rows on stand-in check modules behind a `Dispatch` of fakes
+(`tests/hooks/dispatch_bench.py`): what each adapter hands its check (`test_hook_dispatcher_adapters.py`), the routing,
+the check run and every way a check fails to judge (`test_hook_dispatcher_runs.py`), and the merge, the outputs, the
+stages before the checks and `respond()` (`test_hook_dispatcher_responses.py`). The launch rows, which run the real
 `LAUNCHER` text in a child whose project folder is a checked-in data folder and `launch_dispatcher.run` over
 checked-in stand-in dispatchers, are in `integration/hooks/test_hook_dispatcher_process.py`. Before trusting a green
 run after a change to the merge or the failure policy, mutate it (reverse `PRECEDENCE`, drop the kept denials, widen
 `REPLY_TOOLS`) and watch a row fail.
 
-## The protected-path gate: `Edit|Write|NotebookEdit` -> `protected_path_check.py`
+## The protected-path check: `Edit|Write|NotebookEdit` -> `protected_path_check.py`
 
 **The master session never makes a file-tool write that no allow rule can pre-approve.** Claude Code never
 auto-approves a Write, Edit or NotebookEdit to a protected path, whatever `settings.json` allows (an
@@ -993,7 +995,7 @@ while reads there pass the allow rules and `.github` is an ordinary folder. The 
 `.claude`, `.git`, `.config\git`, `.vscode`, `.idea`, `.husky`, `.cargo`, `.devcontainer`, `.yarn` and `.mvn`, and the
 files in `PROTECTED_FILES`: git, shell and package-manager startup files, hook-runner configs, `.mcp.json` and
 `.claude.json`, plus a worktree's `.git` file. A prompt in the master waits for good, since nobody answers it, so for
-a session `master_session.runs_as` names the master the gate denies such a write in any spelling of its path (as
+a session `master_session.runs_as` names the master the check denies such a write in any spelling of its path (as
 given, long, resolved through a junction). It lets through the `.claude` exceptions a call can be checked against:
 Claude's own worktrees under `.claude\worktrees`, and a markdown file in the calling session's own project memory
 folder, the one its transcript sits in; memory markdown of another project still prompts. The other documented exceptions belong to the current session's own plan file or background-job scratch,
@@ -1002,13 +1004,13 @@ script run through PowerShell; for the rest, whose files can run as code or chan
 leave the write out and report it for a session the operator attends, since no route may stand in for that approval.
 Every other session is left to the normal permission flow, where the operator answers.
 
-## The read-scope gate: `Read|Grep|Glob` -> `read_scope_check.py`
+## The read-scope check: `Read|Grep|Glob` -> `read_scope_check.py`
 
 **A file tool never reads a temp path no allow rule reaches; it reads everything else.** A read outside the working
 directories and the allow rules is an approval prompt that freezes the session until the operator answers. Inside the
-temp folder, the gate's allowed places are the user settings' own `Read(...)` allow rules (`user_settings.allow_rules`,
+temp folder, the check's allowed places are the user settings' own `Read(...)` allow rules (`user_settings.allow_rules`,
 read from `$CLAUDE_CONFIG_DIR/settings.json`, else `~/.claude/settings.json`) plus Claude Code's scratch root
-(`claude_temp.scratch_root_of`), which Claude Code reads without a rule. The gate keeps no list of its own, so an allow
+(`claude_temp.scratch_root_of`), which Claude Code reads without a rule. The check keeps no list of its own, so an allow
 rule added to settings.json needs no change here:
 
 - **A temp path neither reaches** (another program's files, the temp folder itself): denied, in its long, realpath
@@ -1019,35 +1021,35 @@ rule added to settings.json needs no change here:
   any other way (`/`, `./`, bare) reaches nothing here. `Read(~/AppData/Local/Temp/claude/**)` and
   `Read(~/AppData/Local/Temp/*/claude/**)` reach `<Temp>\claude` and `<Temp>\<n>\claude`, so every session reads every
   file there: its own, another session's, the gate records, the audits, the handoffs, the quarantine records and the
-  Stop hook's own decisions (`claude-stopgate\decisions.log`), which is how a session finds a bug in a hook. A missing
+  Stop hook's own decisions (`claude-stop-hook\decisions.log`), which is how a session finds a bug in a hook. A missing
   or unreadable settings file names no rule, so only the scratch root reads.
-- **An 8.3 spelling** (`C:\PROGRA~1\...`) is the short-path gate's, below, a Glob pattern's literal folder
+- **An 8.3 spelling** (`C:\PROGRA~1\...`) is the short-path check's, below, a Glob pattern's literal folder
   included. Every script names the long form.
 
-Writes are not this gate's: the main-checkout gate refuses a file-tool write under the Stop hook's state, and the
+Writes are not this check's: the main-checkout check refuses a file-tool write under the Stop hook's state, and the
 declaration changes only through Edit or Write. With `CLAUDE_CODE_TMPDIR` naming a machine-wide root, the SessionStart
 hook sets its ACL to the running account, `Administrators` and `SYSTEM` with inheritance cut.
 
 - A shell command is not a file tool and defers; `Get-Content` on an allow-listed prefix does not prompt.
 
-Rows: `tests/hooks/test_read_scope_gate.py`.
+Rows: `tests/hooks/test_read_scope_check.py`.
 
-## The short-path gate: `Read|Edit|Write|NotebookEdit|Grep|Glob` -> `short_path_check.py`
+## The short-path check: `Read|Edit|Write|NotebookEdit|Grep|Glob` -> `short_path_check.py`
 
 **A file tool names a path in its long spelling.** Claude Code matches a permission rule against the path as the
 tool names it, so `Edit(~/AppData/Local/Temp/claude/**)` matches `C:\Users\<profile>\...` and not its 8.3 spelling
 (`C:\Users\<first six letters>~1\...`), the spelling `TEMP` carries on a profile whose name is longer than eight
 characters. A
-session that builds a path from `$env:TEMP` gets the short spelling, and the call would prompt. The gate denies a path, or
+session that builds a path from `$env:TEMP` gets the short spelling, and the call would prompt. The check denies a path, or
 a Glob pattern's literal folder before its first wildcard, holding an 8.3 segment (`NAME~N`) that `claude_temp.long_path` expands to a different spelling, and the reason names
 the long spelling, so the retry matches the rule and nobody is asked. A tilde segment with no different expansion,
 and every shell command, defer. Its rows are `tests/hooks/test_short_path_check.py`, on `FakeFiles` holding the
 short and long spellings.
 
-## The push gate: `PushNotification` -> `push_check.py`
+## The push check: `PushNotification` -> `push_check.py`
 
 **A push asks the operator something new, once.** A push reaches the operator's phone and desktop, so a status,
-a running gate or an idle cycle is noise they must read and dismiss. The gate denies a push repeating an earlier
+a running gate or an idle cycle is noise they must read and dismiss. The check denies a push repeating an earlier
 push's text (case and spacing ignored), and one naming no question id (`qN`) absent from every earlier push of the
 session and no landing or decision for the operator (a landing verb from `landing_words.py`, or approve, answer,
 decide, choose, sign in, run). A push naming only question ids an earlier push named is denied unless it asks a
@@ -1055,12 +1057,12 @@ landing, since a pushed question is answered on the page, not re-asked. The Stop
 the pushes this one lets through: each parked question, once. Its rows are `tests/hooks/test_push_check.py`, on a
 `Pushes` bundle of the transcript's push records, the parked-question reader and the error recorder.
 
-## The artifact gate: `claude-artifacts tools|Edit|Write` -> `artifact_check.py`
+## The artifact check: `claude-artifacts tools|Edit|Write` -> `artifact_check.py`
 
 **An agent never answers a parking-lot question, and uses the page only as it is built to be used.** An agent
 writes a page's store as the owner, exactly as the operator does, so the store cannot tell their writes apart. The
 operator answers with the page's own controls in the browser, which no hook sees; an agent writes through tool calls,
-which this gate sees first. So every agent write to a recorded page (any session's `parking-lot/<session>/state.json`
+which this check sees first. So every agent write to a recorded page (any session's `parking-lot/<session>/state.json`
 URL) is held to the page's shape, and none may set, change or remove an answer:
 - **Questions:** no `answer` or `answeredAt` from an agent, in `data`, `file_path`, a `batch` entry or a
   `str_replace`; a new question is `qN-slug`, `status: "open"`, with its context, recommendation, options,
@@ -1070,7 +1072,7 @@ URL) is held to the page's shape, and none may set, change or remove an answer:
   deleted; a commit message is exactly the object `parking_lot.py commit` wrote, or the landed copy
   `parking_lot.py committed` wrote (`<key>.landed`), which folds the card; `session/goal` carries its fields; no
   other collection is written.
-- **The write consent is Claude Code's, not this gate's.** In a turn the operator's own message did not start (a
+- **The write consent is Claude Code's, not this check's.** In a turn the operator's own message did not start (a
   task notification, a peer message, a Stop-hook continuation), Claude Code asks once for consent to edit artifact
   data ("Approving covers data edits to any artifact for the rest of this session"), with
   `requires_user_interaction` and `suppress_always_allow_rule` set, so no allow rule or hook grants it.
@@ -1096,18 +1098,18 @@ so the dispatcher's `evaluate(tool, input, session_id=, transcript=)` keeps its 
 `FakeFiles` and transcripts written there (`tests/hooks/artifact_bench.py`): `test_artifact_question_rules.py`, `test_artifact_entry_rules.py`,
 `test_artifact_page_recognition.py`, `test_artifact_transcript_reads.py` and `test_artifact_evaluate.py`.
 
-## The session-name gate: `SendMessage|db_write|PushNotification` -> `session_name_check.py`
+## The session-name check: `SendMessage|db_write|PushNotification` -> `session_name_check.py`
 
 **A session refers to and messages another session by its session id, never by its name.** A session name
 (the workspace folder's name, a hyphen and two hex characters, `session_home.session_name_pattern`) is not unique, since two live sessions on one machine can carry the same one,
 and a restart or reset gives a session a new one, so a name written into a message or a row reaches the wrong session
-or none. The session id is unique and permanent, so audits, worktrees, gate records and declarations key on it. The gate denies a SendMessage whose `to`, `message` or `summary` holds a session name, a `db_write`
+or none. The session id is unique and permanent, so audits, worktrees, gate records and declarations key on it. The check denies a SendMessage whose `to`, `message` or `summary` holds a session name, a `db_write`
 (`set`, `update`, `str_replace`, `batch`) whose doc id or data holds one, and a PushNotification holding one. Its
 refusal resolves each name to the session ids that carry it now, from the session registry (`~/.claude/sessions`). A
 name sharing the prefix that is no session's (an app such as `<workspace>-curator`, a folder such as
-`<workspace>-gates`, the workspace itself) passes, and so does every read. Rows: `tests/hooks/test_session_name_gate.py`.
+`<workspace>-gates`, the workspace itself) passes, and so does every read. Rows: `tests/hooks/test_session_name_check.py`.
 
-## The deferral gate: every tool -> `deferral_check.py`
+## The deferral check: every tool -> `deferral_check.py`
 
 **Text that puts work off, or ends on a question, while a declared item waits on nothing that can be shown is
 refused at the next call.** `deferral.py` holds the rule for this check and the Stop hook alike, and
@@ -1120,7 +1122,7 @@ session's declaration and block checks are read through a `Session` of ports (`p
 `tests/hooks/test_deferral.py` on a fake `BlockChecks` and `FakeFiles`, and `tests/hooks/test_deferral_check.py` for
 the call-time text.
 
-## The answer-owed gate: every tool -> `answer_owed.py`
+## The answer-owed check: every tool -> `answer_owed.py`
 
 **When the operator asks something, the answer is the turn's text, and no call runs before it.** `answer_owed.py`
 arms on the operator's newest words (a turn, a mid-turn message, or feedback typed with a rejection) when a sentence
@@ -1147,14 +1149,14 @@ operator, and the parent that owes the answer is held to it.
 
 **A turn the store cannot read is judged from the prompt.** The prompt hook writes every prompt's words and the
 transcript's size at submit to `<session>.prompted-at.json` beside the stop marker (`mark_prompted`), with no store
-read. When `session.current_turn` answers `Unavailable`, the gate judges those words as the turn's: an ask in them
+read. When `session.current_turn` answers `Unavailable`, the check judges those words as the turn's: an ask in them
 holds every call until a Stop's size passes the prompt's. The Stop hook writes its marker at every stop from the file's
 size alone, so the answering stop clears the hold whether or not the store reads. A mid-turn message reaches no prompt
 hook, so an unreadable turn holds only a typed prompt's ask.
 
 **A mid-turn call is judged only once its own tool_use is on disk.** Claude Code writes a reply's text blocks to the
-transcript before its tool_use blocks, so once the turn the gate reads (`session.current_turn`) holds the payload's
-`tool_use_id` among its newest `session._RECENT_CALLS` calls, any reply the same message wrote is there too. The gate
+transcript before its tool_use blocks, so once the turn the check reads (`session.current_turn`) holds the payload's
+`tool_use_id` among its newest `session._RECENT_CALLS` calls, any reply the same message wrote is there too. The check
 reads the turn once and never waits on it: a call it does not find there is let through rather than refused on a reply
 it cannot see yet, and every later call is judged the same way. An armed ask is refused at once: no text in the calling reply
 could answer it.
@@ -1164,7 +1166,7 @@ only when a message asks, and its state folder); `process_owed()` is the live on
 so the dispatcher's `evaluate` and the Stop hook's `mark_stopped` and `answering_stop` keep their calls. Rows:
 `tests/hooks/test_answer_owed.py`, on `FakeFiles`, a transcript written there and a fake work judge.
 
-## The rejection-hold gate: every tool -> `rejection_hold.py`
+## The rejection-hold check: every tool -> `rejection_hold.py`
 
 **A call the operator rejected without a word is not made again until they write.** Claude Code's rejection sentence
 is never the operator's words, so `rejection_hold.py` arms only on a rejection with no typed feedback (an error
@@ -1181,7 +1183,7 @@ transcript written to `FakeFiles`.
 
 **A file a session's own repo-changing command left dirty in a shared checkout is the session's only by measurement.**
 Before a command `command_changed_checkout` names (git apply, checkout, merge, stash, npm ci and the like) runs, this
-gate hashes its target checkout's dirty files and always defers. Once its result lands, the PostToolUse half
+check hashes its target checkout's dirty files and always defers. Once its result lands, the PostToolUse half
 (`record_after`) hashes them again and journals every file left dirty with bytes it did not hold
 before. `work_product_closure.command_changed_files` and `parking_lot_commits.reclaimed_files` read that journal, so a
 peer's dirty file the command never touched hashes the same and is never the session's. A snapshot whose command
@@ -1194,12 +1196,12 @@ fallback. Rows: `tests/hooks/test_command_writes.py`, on `FakeFiles` and a recor
 
 1. Every suite named here runs as its gate step, and a test of one as a probe
    (`pwsh -File "<checkout>\gate.ps1" -Only '<file>::<test>'`), never by running the file. A change to the
-   shell gate reaches the four `shell_command_rules` files in the harness table above. A change to the dispatcher or to how any gate is called reaches
-   the dispatcher's suites. A change to either `Edit|Write` gate reaches `test_agents_doc_gate.py` **and**
-   `test_doc_state_check.py` as well as the shell gate's suite, since any `settings.json` edit touches all three.
-   A change to the gate-cadence gate reaches the `test_cadence_*.py` files, and one to the comment reminder
+   shell check reaches the four `shell_command_rules` files in the harness table above. A change to the dispatcher or to how any check is called reaches
+   the dispatcher's suites. A change to either `Edit|Write` check reaches `test_agents_doc_check.py` **and**
+   `test_doc_state_check.py` as well as the shell check's suite, since any `settings.json` edit touches all three.
+   A change to the gate-cadence check reaches the `test_cadence_*.py` files, and one to the comment reminder
    `test_comment_reminder.py`. The doc-prose reminder imports from both the comment reminder and the doc-state
-   gate, so a change to either also reaches `test_doc_prose_reminder.py`.
+   check, so a change to either also reaches `test_doc_prose_reminder.py`.
 2. Confirm `settings.json` still parses.
 3. Spot-check live **after a delay**, never immediately after an edit.
 4. Add harness cases for anything from the gap list you close.

@@ -12,14 +12,14 @@ live use; daemons serving throwaway worktrees are leaks (pattern 7). Split daemo
 never by command line alone.
 
 **This is a diagnostic, not a ritual.** It must be able to conclude "git is not the problem" and stop. Killing
-processes always produces a satisfying-looking log, which is why the gate in step 2 exists.
+processes always produces a satisfying-looking log, which is why the check in step 2 exists.
 
 ## Workflow
 
 1. **Measure before touching anything.** Run the measurement script below. It captures `ParentProcessId`,
    `StartTime`, CPU seconds, working set, command line and served worktree for every `git*` process. Killing first
    destroys the only evidence that explains where they come from.
-2. **Apply the gate.** The script prints a `VERDICT:` line. If it reads `NOT-THE-CAUSE`, report the figure and
+2. **Apply the check.** The script prints a `VERDICT:` line. If it reads `NOT-THE-CAUSE`, report the figure and
    **stop killing git**. The slowdown still needs diagnosing: a clean git verdict ends this skill's kill step, not
    the operator's complaint. Look at dev servers, `node`, dotnet build servers and test hosts, and at two more
    sources:

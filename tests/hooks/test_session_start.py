@@ -1,5 +1,6 @@
 import json
-import ntpath
+import os
+import stat
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
@@ -73,11 +74,11 @@ def blob_query(default: str, path: str) -> tuple[str, ...]:
 
 
 def skill_sources(root: str, names: tuple[str, ...]) -> list[SkillSource]:
-    return [SkillSource(name, ntpath.join(root, name), True) for name in names]
+    return [SkillSource(name, os.path.join(root, name), True) for name in names]
 
 
 def copies(root: str, names: tuple[str, ...]) -> list[SkillEntry]:
-    return [SkillEntry(name, ntpath.join(root, name)) for name in names]
+    return [SkillEntry(name, os.path.join(root, name)) for name in names]
 
 
 def words(number: int) -> list[str]:
@@ -176,9 +177,9 @@ def test_must_keep_the_operator_action_marker_under_an_override_of_it() -> None:
 
 def test_must_link_a_skill_with_no_entry() -> None:
     source_root, destination, name = folder(word()), folder(word()), word()
-    source = SkillSource(name, ntpath.join(source_root, name), True)
+    source = SkillSource(name, os.path.join(source_root, name), True)
     actions, _ = session_start.plan_skill_links([source], [], source_root, destination)
-    link = ntpath.join(destination, name)
+    link = os.path.join(destination, name)
     note = session_start.SKILL_LINKED.format(name=name, link=link, target=source.path)
     assert [(action.kind, action.path, action.target, action.note) for action in actions] == [
         (session_start.LINK, link, source.path, note)
@@ -187,14 +188,14 @@ def test_must_link_a_skill_with_no_entry() -> None:
 
 def test_must_not_link_a_source_folder_holding_no_skill() -> None:
     source_root, name = folder(word()), word()
-    source = SkillSource(name, ntpath.join(source_root, name), False)
+    source = SkillSource(name, os.path.join(source_root, name), False)
     assert picks.first(session_start.plan_skill_links([source], [], source_root, folder(word()))) == []
 
 
 def test_must_not_touch_a_copy_and_must_report_it() -> None:
     source_root, destination, name = folder(word()), folder(word()), word()
-    source = SkillSource(name, ntpath.join(source_root, name), True)
-    entry = SkillEntry(name, ntpath.join(destination, name))
+    source = SkillSource(name, os.path.join(source_root, name), True)
+    entry = SkillEntry(name, os.path.join(destination, name))
     actions, report = session_start.plan_skill_links([source], [entry], source_root, destination)
     expected = session_start.SKILL_COPIES.format(names=name, destination=destination)
     assert (actions, report.context) == ([], (expected,))
@@ -211,9 +212,9 @@ def test_must_name_every_copy_in_one_line() -> None:
 
 def test_must_repoint_a_junction_into_another_skill_source_to_this_one() -> None:
     source_root, destination, name, old_root = folder(word()), folder(word()), word(), folder(word())
-    source = SkillSource(name, ntpath.join(source_root, name), True)
-    old_target = ntpath.join(old_root, name)
-    entry = SkillEntry(name, ntpath.join(destination, name), old_target, True)
+    source = SkillSource(name, os.path.join(source_root, name), True)
+    old_target = os.path.join(old_root, name)
+    entry = SkillEntry(name, os.path.join(destination, name), old_target, True)
     actions, report = session_start.plan_skill_links([source], [entry], source_root, destination)
     note = session_start.SKILL_REPOINTED.format(name=name, path=entry.path, target=old_target, wanted=source.path)
     planned = [(action.kind, action.path, action.target, action.note) for action in actions]
@@ -222,16 +223,16 @@ def test_must_repoint_a_junction_into_another_skill_source_to_this_one() -> None
 
 def test_control_a_junction_to_its_own_source_plans_nothing() -> None:
     source_root, destination, name = folder(word()), folder(word()), word()
-    source = SkillSource(name, ntpath.join(source_root, name), True)
-    target = source.path.upper() + ntpath.sep
-    entry = SkillEntry(name, ntpath.join(destination, name), target, True)
+    source = SkillSource(name, os.path.join(source_root, name), True)
+    target = os.path.normcase(source.path) + os.sep
+    entry = SkillEntry(name, os.path.join(destination, name), target, True)
     assert session_start.plan_skill_links([source], [entry], source_root, destination) == ([], Report())
 
 
 def test_must_remove_a_junction_into_the_source_that_holds_no_skill() -> None:
     source_root, destination, name = folder(word()), folder(word()), word()
-    target = ntpath.join(source_root, name)
-    entry = SkillEntry(name, ntpath.join(destination, name), target, False)
+    target = os.path.join(source_root, name)
+    entry = SkillEntry(name, os.path.join(destination, name), target, False)
     actions, _ = session_start.plan_skill_links([], [entry], source_root, destination)
     note = session_start.SKILL_RETIRED.format(name=name, path=entry.path, target=target)
     assert [(action.kind, action.path, action.target, action.note) for action in actions] == [
@@ -241,13 +242,13 @@ def test_must_remove_a_junction_into_the_source_that_holds_no_skill() -> None:
 
 def test_control_a_dangling_junction_outside_the_source_is_left_in_place() -> None:
     source_root, destination, name = folder(word()), folder(word()), word()
-    entry = SkillEntry(name, ntpath.join(destination, name), ntpath.join(folder(word()), name), False)
+    entry = SkillEntry(name, os.path.join(destination, name), os.path.join(folder(word()), name), False)
     assert picks.first(session_start.plan_skill_links([], [entry], source_root, destination)) == []
 
 
 def test_control_a_real_folder_holding_no_skill_is_left_in_place() -> None:
     source_root, destination, name = folder(word()), folder(word()), word()
-    entry = SkillEntry(name, ntpath.join(destination, name))
+    entry = SkillEntry(name, os.path.join(destination, name))
     assert session_start.plan_skill_links([], [entry], source_root, destination) == ([], Report())
 
 
@@ -332,6 +333,15 @@ def test_must_refuse_a_protected_dacl_granting_another_account() -> None:
 
 def test_must_refuse_a_descriptor_holding_no_dacl() -> None:
     assert not session_start.dacl_secured(OWN + ADMINISTRATORS + SYSTEM, WANTED)
+
+
+def test_must_take_a_folder_only_its_owner_reaches_as_secured() -> None:
+    assert session_start.private_mode_secured(stat.S_IFDIR | stat.S_IRWXU)
+
+
+def test_control_a_folder_its_group_or_anyone_reaches_is_not_secured() -> None:
+    modes = (stat.S_IFDIR | stat.S_IRWXU | stat.S_IRGRP, stat.S_IFDIR | stat.S_IRWXU | stat.S_IXOTH)
+    assert [session_start.private_mode_secured(mode) for mode in modes] == [False, False]
 
 
 def test_control_no_temp_root_names_the_account_folders() -> None:
@@ -607,20 +617,20 @@ def test_must_warn_a_checkout_not_checked_against_origin() -> None:
 
 def test_must_place_the_checkout_itself_in_the_checkout() -> None:
     workspace = folder(word())
-    checkout = ntpath.join(workspace, word())
+    checkout = os.path.join(workspace, word())
     assert session_start.directory_verdict(checkout, checkout, workspace) == session_start.IN_CHECKOUT
 
 
 def test_must_place_the_workspace_in_the_workspace() -> None:
     workspace = folder(word())
-    checkout = ntpath.join(workspace, word())
+    checkout = os.path.join(workspace, word())
     assert session_start.directory_verdict(workspace, checkout, workspace) == session_start.IN_WORKSPACE
 
 
 def test_must_place_a_repo_under_the_workspace_in_the_workspace() -> None:
     workspace = folder(word())
-    checkout = ntpath.join(workspace, word())
-    cwd = ntpath.join(workspace, word())
+    checkout = os.path.join(workspace, word())
+    cwd = os.path.join(workspace, word())
     assert session_start.directory_verdict(cwd, checkout, workspace) == session_start.IN_WORKSPACE
 
 
@@ -631,7 +641,7 @@ def test_control_no_working_folder_is_read_as_the_workspace() -> None:
 
 def test_must_place_a_sibling_folder_sharing_the_prefix_outside() -> None:
     workspace = folder(word())
-    checkout = ntpath.join(workspace, word())
+    checkout = os.path.join(workspace, word())
     assert session_start.directory_verdict(workspace + word(), checkout, workspace) == session_start.OUTSIDE
 
 

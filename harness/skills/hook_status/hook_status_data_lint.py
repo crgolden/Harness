@@ -19,7 +19,7 @@ HARNESS_FIELD = "harness"
 LIST_SEPARATOR = ","
 EVENT_FIELD = "event"
 REQUIRED_EVENTS = (claude_code_protocol.STOP_EVENT, claude_code_protocol.SESSION_START)
-PAGE_NEEDLES = ("<title>Hook Gate Watch</title>", "html[data-theme=dark]", "html[data-theme=light]")
+PAGE_NEEDLES = ("<title>Hook and Gate Watch</title>", "html[data-theme=dark]", "html[data-theme=light]")
 FLOWCHART = "flowchart TD\n"
 MISSING = "{what}: {needle}"
 NO_DISPATCHER_CHECK = "the hook table names no dispatcher check"
@@ -29,7 +29,7 @@ GONE_MODULE = "the hook table names a module that is gone: {part}"
 GONE_TEST = "the hook table names a test file no test file matches: {part}"
 NO_EVENT_ROW = "the hook table has no {event} row"
 NOT_TOP_DOWN = "the {title} diagram is no top-down flowchart"
-UNSIGNED_GATE = "the report names {label}, whose module holds no reason of at least {size} characters"
+UNSIGNED_CHECK = "the report names {label}, whose module holds no reason of at least {size} characters"
 
 
 def missing(haystack: str, needles: Iterable[str], what: str) -> list[str]:
@@ -65,13 +65,13 @@ def table_parts(rows: Iterable[Mapping[str, Any]]) -> list[str]:
 
 def table_problems(
     rows: Sequence[Mapping[str, Any]],
-    gates: Iterable[str],
+    checks: Iterable[str],
     hooks: Iterable[str],
     folders: Sequence[str],
     files: FileChecks,
 ) -> list[str]:
     parts = table_parts(rows)
-    problems = missing(plain_words.SPACE.join(parts), [module_file(gate) for gate in gates], NO_DISPATCHER_CHECK)
+    problems = missing(plain_words.SPACE.join(parts), [module_file(check) for check in checks], NO_DISPATCHER_CHECK)
     problems += missing(plain_words.SPACE.join(parts), hooks, NO_HOOK)
     problems += [
         GONE_MODULE.format(part=part)
@@ -105,7 +105,7 @@ def harness_problems(rows: Iterable[Mapping[str, Any]], test_files: Iterable[str
 def signature_problems(labels: Iterable[str], signatures: hook_status.Signatures) -> list[str]:
     signed = {label for label, _ in signatures}
     return [
-        UNSIGNED_GATE.format(label=label, size=hook_status.SIGNATURE_MIN_CHARS)
+        UNSIGNED_CHECK.format(label=label, size=hook_status.SIGNATURE_MIN_CHARS)
         for label in labels
         if label not in signed
     ]

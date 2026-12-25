@@ -8,7 +8,7 @@ from typing import Any, Protocol
 
 from harness.hooks import coordination, goal_clear, goal_pin
 from harness.ports import FileChecks, OpenedFiles, PathProbes, RealPaths
-from harness.shared import allowed_paths, claude_temp, env_names, messages, safe_names, workspace_names
+from harness.shared import allowed_paths, claude_temp, messages, safe_names, workspace_names
 from harness.shared import claude_code_protocol as protocol
 from harness.shared.adapter_set import Adapters, built
 from harness.shared.safe_names import safe_name
@@ -56,7 +56,7 @@ OPENING_REASON = messages.Message(
 )
 UNREADABLE_REASON = messages.Message(
     "goal_check.UNREADABLE_REASON",
-    "Blocked: this session's transcript store could not be read, so the goal gate cannot see whether a goal was set, "
+    "Blocked: this session's transcript store could not be read, so the goal check cannot see whether a goal was set, "
     "and none is latched from an earlier read. This is a defect in the hooks, not a missing goal: the hook error log "
     "names the store error. Report it to the operator in plain words; never ask them to set a goal again for it.",
 )
@@ -138,7 +138,7 @@ class Goals:
     profile: str | None
     workspace: str
     skill_folder: str
-    gate_file: str
+    check_file: str
     account_root: str
     registration: Registration
     rule_in_force: bool
@@ -151,7 +151,7 @@ class Goals:
 
     @property
     def state_root(self) -> str:
-        return claude_temp.stop_gate_state_under(self.account_root)
+        return claude_temp.stop_hook_state_under(self.account_root)
 
 
 def process_goals(adapters: Adapters) -> Goals:
@@ -168,10 +168,10 @@ def process_goals(adapters: Adapters) -> Goals:
 
     return Goals(
         files=adapters.files,
-        profile=adapters.environ.get(env_names.USERPROFILE),
+        profile=claude_temp.home_named(adapters.environ),
         workspace=session_home.workspace_root(adapters.environ),
         skill_folder=harness_root.skill_folder(COORDINATION_SKILL),
-        gate_file=os.path.abspath(__file__),
+        check_file=os.path.abspath(__file__),
         account_root=claude_temp.account_root_of(adapters),
         registration=Registration(
             config=lambda: coordination.config(board),
@@ -281,7 +281,7 @@ def opening_goal(opening: session.OpeningGoal | session.Unavailable | None) -> s
 
 def rule_effective_at(goals: Goals) -> datetime | None:
     try:
-        return datetime.fromtimestamp(goals.files.modified(goals.gate_file), UTC)
+        return datetime.fromtimestamp(goals.files.modified(goals.check_file), UTC)
     except OSError, ValueError, OverflowError:
         return None
 

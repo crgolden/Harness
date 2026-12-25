@@ -24,7 +24,6 @@ from harness.shared import (
     hook_marks,
     json_fields,
     messages,
-    os_names,
     plain_words,
     process_liveness,
     safe_names,
@@ -67,7 +66,7 @@ TOOL_RESULT_EVENT = "tool result"
 TOOL_CALL_EVENT = "tool call"
 ASSISTANT_TEXT_EVENT = "assistant text"
 HOOK_TIMED_OUT = "hook timed out: {hook}"
-STOP_GATE_HOOK = "stop hook"
+STOP_HOOK = "stop hook"
 A_PEER = "a peer"
 
 HOOK_TIMEOUT_SECONDS = 600
@@ -108,10 +107,10 @@ GOAL_ENDED_LABEL = "turn ended over /goal ({signal})"
 GOAL_ENDED_DETAIL = "the Stop hook ended an earned wait with continue:false; /goal is not met yet"
 NO_DECISION = "no decision logged on this machine"
 IDLE_LABEL = "idle after an earned stop ({signal})"
-PEER_OWED_LABEL = "a reply to {peer} is owed (peer-message gate)"
-PEER_QUIET_DETAIL = "the peer-message gate holds no tool for it"
+PEER_OWED_LABEL = "a reply to {peer} is owed (peer-message check)"
+PEER_QUIET_DETAIL = "the peer-message check holds no tool for it"
 DENIED_PREFIX = "denied by"
-DENIED_LABEL = DENIED_PREFIX + " {gate}"
+DENIED_LABEL = DENIED_PREFIX + " {check}"
 A_PRETOOLUSE_HOOK = "a PreToolUse hook"
 DENIED_DETAIL = "{tool}: {reason}"
 GOAL_HELD_LABEL = "held by /goal (condition not met)"
@@ -124,7 +123,7 @@ BETWEEN_STEPS = "(between steps)"
 SLOW_CALL_LABEL = "in a {tool} call for {age}"
 SLOW_CALL_DETAIL = f"past the {HOOK_TIMEOUT_SECONDS} s hook budget: the tool is running, or a permission prompt is open"
 CALL_LABEL = "in a {tool} call"
-CALL_DETAIL = "open for {age}; the PreToolUse gates judge it first"
+CALL_DETAIL = "open for {age}; the PreToolUse checks judge it first"
 PEER_NEWEST_LABEL = "a message from {peer} is newest"
 OPERATOR_NEWEST_LABEL = "operator message is newest"
 OPERATOR_NEWEST_DETAIL = "the turn has not produced text or a tool call since"
@@ -169,7 +168,7 @@ TOOL = "tool"
 ID = "id"
 SINCE = "since"
 AGE = "age"
-GATE = "gate"
+CHECK = "check"
 
 REGISTRY_STATUS = "status"
 REGISTRY_WAITING_FOR = "waitingFor"
@@ -260,7 +259,7 @@ QUARANTINE = "quarantine"
 HOOK_TABLE_FIELDS = ("event", "tools", "module", "judges", "decisions", "harness")
 HOOK_TABLE_HEADINGS = ("Event", "Fires for", "Module", "Judges", "Answers", "Harness")
 DIAGRAMS = (
-    ("A message through every hook and gate", "message.mmd"),
+    ("A message through every hook and check", "message.mmd"),
     ("The Stop hook's decision", "stop.mmd"),
     ("A gate run", "gate.mmd"),
 )
@@ -269,25 +268,25 @@ DIAGRAM_TITLES = tuple(title for title, _ in DIAGRAMS)
 SIGNATURE_MIN_CHARS = 15
 RE_PLACEHOLDER = re.compile(r"\{[^{}]*\}")
 REASON_NAMES = ("REASON", "REASON_TEMPLATE")
-GATE_MODULES = {
-    "harness.hooks.invoke_hook_dispatcher": "the hook dispatcher (a gate could not judge)",
+CHECK_MODULES = {
+    "harness.hooks.invoke_hook_dispatcher": "the hook dispatcher (a check could not judge)",
     "harness.hooks.session_quarantine": "the quarantine (session ejected)",
-    "harness.hooks.peer_message_check": "the peer-message gate",
-    "harness.hooks.goal_check": "the goal gate",
-    "harness.hooks.main_checkout_check": "the main-checkout gate",
-    "harness.hooks.shell_command_rules": "the shell gate",
-    "harness.hooks.gate_cadence_check": "the gate-cadence gate",
+    "harness.hooks.peer_message_check": "the peer-message check",
+    "harness.hooks.goal_check": "the goal check",
+    "harness.hooks.main_checkout_check": "the main-checkout check",
+    "harness.hooks.shell_command_rules": "the shell check",
+    "harness.hooks.gate_cadence_check": "the gate-cadence check",
     "harness.hooks.agents_doc_check": "the agent-guide check",
-    "harness.hooks.doc_state_check": "the doc-state gate",
-    "harness.hooks.read_scope_check": "the read-scope gate",
-    "harness.hooks.artifact_check": "the artifact gate",
-    "harness.hooks.short_path_check": "the short-path gate",
-    "harness.hooks.session_name_check": "the session-name gate",
-    "harness.hooks.deferral": "the deferral gate",
-    "harness.hooks.answer_owed": "the answer-owed gate",
-    "harness.hooks.rejection_hold": "the rejection-hold gate",
-    "harness.hooks.protected_path_check": "the protected-path gate",
-    "harness.hooks.push_check": "the push gate",
+    "harness.hooks.doc_state_check": "the doc-state check",
+    "harness.hooks.read_scope_check": "the read-scope check",
+    "harness.hooks.artifact_check": "the artifact check",
+    "harness.hooks.short_path_check": "the short-path check",
+    "harness.hooks.session_name_check": "the session-name check",
+    "harness.hooks.deferral": "the deferral check",
+    "harness.hooks.answer_owed": "the answer-owed check",
+    "harness.hooks.rejection_hold": "the rejection-hold check",
+    "harness.hooks.protected_path_check": "the protected-path check",
+    "harness.hooks.push_check": "the push check",
 }
 
 TEXT_HEADING = "hook status on {machine} at {at}"
@@ -334,8 +333,8 @@ CARD_BLOCKS = "Stop blocks this turn"
 CARD_OPEN_CALL = "Tool call open"
 CARD_OPEN_CALL_VALUE = "{tool} for {age}"
 CARD_DENIAL = "Newest hook denial"
-CARD_DENIAL_VALUE = "{tool} by {gate}: {reason}"
-A_GATE = "a gate"
+CARD_DENIAL_VALUE = "{tool} by {check}: {reason}"
+A_CHECK = "a check"
 CARD_TIMEOUTS = "Hook timeouts in the tail"
 CARD_WORK = "Work product"
 CARD_WORK_UNREADABLE = "unreadable: {error}"
@@ -390,7 +389,7 @@ NO_QUARANTINE = "<li>none</li>"
 TILE_LABELS = (
     "sessions on this machine",
     "blocked by the Stop hook",
-    "denied by a PreToolUse gate",
+    "denied by a PreToolUse check",
     "waiting on the operator or a peer",
     "gates running",
 )
@@ -556,6 +555,7 @@ class Status:
     transcript_by_id: Callable[[str], handle.Session]
     record_error: ErrorRecorder
     now: datetime
+    own_session: str | None = None
 
 
 @dataclass(frozen=True)
@@ -618,11 +618,13 @@ def age_text(moment: datetime | None, now: datetime) -> str:
     return AGE_DAYS.format(seconds // DAY)
 
 
-def process_running(pid: object, started: object, status: Status) -> bool:
-    if not isinstance(pid, int) or pid <= NO_PID or status.platform != os_names.WINDOWS:
+def process_running(pid: object, started: object, status: Status, updated: object = None) -> bool:
+    if not isinstance(pid, int) or pid <= NO_PID:
         return False
     blank = isinstance(started, str) and not started.strip()
-    return process_liveness.runs(status.process_status(pid), None if blank else started)
+    return process_liveness.runs(
+        status.process_status(pid), None if blank else started, process_liveness.written_at(updated)
+    )
 
 
 def session_uuid(value: object) -> str | None:
@@ -671,12 +673,12 @@ def module_signatures(label: str, module: object, catalog: Mapping[str, object])
 def load_signatures(modules: Mapping[str, object], catalog: Mapping[str, object]) -> Signatures:
     return [
         signature
-        for name, label in GATE_MODULES.items()
+        for name, label in CHECK_MODULES.items()
         for signature in module_signatures(label, modules[name], catalog)
     ]
 
 
-def gate_for_reason(reason: str, signatures: Signatures) -> str | None:
+def check_for_reason(reason: str, signatures: Signatures) -> str | None:
     for label, literal in signatures:
         if literal in reason:
             return label
@@ -775,9 +777,7 @@ class TailScan:
         self.state[STOP_FEEDBACK] = {
             AT: at,
             REASON: first_line(feedback),
-            HOOK: STOP_GATE_HOOK
-            if feedback.startswith(hook_marks.STOP_HOOK_MARK)
-            else claude_code_protocol.GOAL_COMMAND,
+            HOOK: STOP_HOOK if feedback.startswith(hook_marks.STOP_HOOK_MARK) else claude_code_protocol.GOAL_COMMAND,
         }
         self.event(STOP_BLOCKED, at)
 
@@ -808,7 +808,7 @@ class TailScan:
                     TOOL: result.denial.tool,
                     AT: at,
                     REASON: first_line(result.denial.reason),
-                    GATE: gate_for_reason(result.denial.reason, self.signatures),
+                    CHECK: check_for_reason(result.denial.reason, self.signatures),
                 }
             )
             self.event(DENIED, at)
@@ -1073,7 +1073,7 @@ def refusal_verdict(session: Session, tail: Record) -> Verdict | None:
         deny = next(reversed(tail[DENIES]))
         return (
             SERIOUS,
-            DENIED_LABEL.format(gate=deny.get(GATE) or A_PRETOOLUSE_HOOK),
+            DENIED_LABEL.format(check=deny.get(CHECK) or A_PRETOOLUSE_HOOK),
             DENIED_DETAIL.format(tool=deny.get(TOOL), reason=deny.get(REASON) or NONE_SHOWN),
         )
     if last_event != STOP_BLOCKED or not feedback:
@@ -1119,8 +1119,9 @@ def session_order(session: Session) -> tuple[int, int, str]:
 
 def collect(status: Status) -> Record:
     gates = gate_records(status)
-    context = SessionContext(status, gates)
-    sessions = [context.session(entry) for entry in registry_entries(status)]
+    entries = registry_entries(status)
+    context = SessionContext(status, gates, entries)
+    sessions = [context.session(entry) for entry in entries]
     sessions.sort(key=session_order)
     return {
         GENERATED_AT: status.now,
@@ -1137,10 +1138,21 @@ def collect(status: Status) -> Record:
     }
 
 
+def local_domain(entries: list[Record], status: Status) -> object:
+    return next(
+        (
+            entry.get(claude_code_protocol.PID_DOMAIN)
+            for entry in entries
+            if entry[claude_code_protocol.REGISTRY_SESSION_ID] == status.own_session
+        ),
+        claude_code_protocol.PID_DOMAIN_WIN32 + status.places.machine.lower(),
+    )
+
+
 class SessionContext:
-    def __init__(self, status: Status, gates: list[Record]) -> None:
+    def __init__(self, status: Status, gates: list[Record], entries: list[Record]) -> None:
         self.status = status
-        self.domain = claude_code_protocol.PID_DOMAIN_WIN32 + status.places.machine.lower()
+        self.domain = local_domain(entries, status)
         self.decisions = stop_decisions(status)
         self.running_gates = {entry.get(RECORD_SESSION): entry for entry in gates if entry.get(VERDICT) == RUNNING}
 
@@ -1167,6 +1179,7 @@ class SessionContext:
                 entry.get(claude_code_protocol.REGISTRY_PID),
                 entry.get(claude_code_protocol.REGISTRY_PROC_START),
                 status,
+                entry.get(claude_code_protocol.REGISTRY_UPDATED_AT),
             )
             if local
             else None,
@@ -1356,7 +1369,7 @@ def card_state_rows(session: Session, now: datetime) -> list[tuple[str, str]]:
             (
                 CARD_DENIAL,
                 CARD_DENIAL_VALUE.format(
-                    tool=deny[TOOL], gate=deny.get(GATE) or A_GATE, reason=deny.get(REASON) or NONE_SHOWN
+                    tool=deny[TOOL], check=deny.get(CHECK) or A_CHECK, reason=deny.get(REASON) or NONE_SHOWN
                 ),
             )
         )

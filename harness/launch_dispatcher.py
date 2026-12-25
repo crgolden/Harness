@@ -33,7 +33,7 @@ SYSTEM_MESSAGE = "systemMessage"
 ENTRIES_FOLDER = "entries"
 DISPATCHER_FILE = "hook_dispatcher.py"
 LOAD_FAILED_REASON = (
-    "Blocked: the hook dispatcher in the Harness checkout could not load ({error}: {detail}), and a gate that cannot "
+    "Blocked: the hook dispatcher in the Harness checkout could not load ({error}: {detail}), and a check that cannot "
     "run never lets a call through, so every tool call is denied until the operator repairs it. Do not retry and do "
     "not work around it: end the turn with a NEEDED: line asking the operator to run, outside Claude Code: "
     "{checkout}, then {pull}."

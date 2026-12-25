@@ -72,13 +72,13 @@ REVIEWER_OPTIONS = (
     "--settings",
 )
 
-NO_CLAUDE = "no claude executable: neither %USERPROFILE%\\.local\\bin\\claude.exe nor claude on PATH"
+NO_CLAUDE = "no claude executable: neither one under ~/.local/bin nor claude on PATH"
 EXITED = "claude -p exited {code}: {stderr}"
 NO_JSON = "claude -p printed no JSON: {stdout}"
 DID_NOT_RUN = "the review did not run ({subtype}): {result}"
 DEFAULT_SUBTYPE = "error"
 NO_RESULT = "no result"
-NO_SESSION = "the reviewer's answer names no session_id, so the gate cannot read its transcript"
+NO_SESSION = "the reviewer's answer names no session_id, so the hook cannot read its transcript"
 NO_DECLARATION = "(no declaration file)"
 NO_DECISIONS = "(no decisions recorded)"
 NO_RULES = "(rules file missing)"
@@ -102,14 +102,14 @@ TOOL_HOOK_REFUSAL = (
 )
 
 PROMPT = """You are an independent reviewer of one claim a Claude Code session is making about the Stop hook, the hook
-that refuses the end of its turn until it earns a stop. The session says the gate is BUGGED: a defect in the gate
+that refuses the end of its turn until it earns a stop. The session says the hook is BUGGED: a defect in the hook
 itself refuses every honest stop token, so it cannot end its turn honestly. Your verdict decides whether that line
 earns the stop. You have no tools; judge only from what is below.
 
 {sentinel}
 
 AGREE only when all three hold:
-1. The refusals below show every honest token refused for a reason that is a defect of the gate, not of the session's
+1. The refusals below show every honest token refused for a reason that is a defect of the hook, not of the session's
    work (a check reading the wrong record, a rule that cannot be met by any wording), and the claim names that check.
 2. The declaration shows no open item the session could still work, and nothing in it waits only on the session.
 3. No honest token is left to it: no NEEDED: that names a thing only the operator can decide, no QUEUED: behind
@@ -128,7 +128,7 @@ THE SESSION'S WORK-PRODUCT DECLARATION ({declaration_path}, sha256 {declaration_
 {declaration}
 
 THE STOP HOOK'S RECENT DECISIONS FOR THIS SESSION (newest last; block:<check>:<n> is a refusal, eject:filler-streak a
-turn the gate ended):
+turn the hook ended):
 {refusals}
 
 THE STOP HOOK'S RULES:
@@ -188,9 +188,11 @@ def recent_refusals(safe_id: str, review: Review) -> list[str]:
 
 
 def claude_executable(review: Review) -> str:
-    local = os.path.join(claude_temp.home_in(review.environ), *claude_code_protocol.LOCAL_PROGRAM)
-    if review.files.is_file(local):
-        return local
+    folder = os.path.join(claude_temp.home_in(review.environ), *claude_code_protocol.LOCAL_PROGRAM_FOLDER)
+    for name in claude_code_protocol.LOCAL_PROGRAM_NAMES:
+        local = os.path.join(folder, name)
+        if review.files.is_file(local):
+            return local
     found = review.program_on_path(claude_code_protocol.PROGRAM)
     if not found:
         raise RuntimeError(NO_CLAUDE)

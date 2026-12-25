@@ -4,7 +4,7 @@ import os
 from typing import Any
 
 from harness.hooks import declaration_fields
-from harness.hooks import stop_check as gate
+from harness.hooks import stop_check as check
 from harness.hooks import work_product_closure as closure
 from harness.shared import claude_code_protocol, claude_temp, plain_words, safe_names, session_home
 from harness.testing import generated
@@ -75,8 +75,8 @@ class Bench:
         return self.data
 
     @property
-    def waits(self) -> gate.PeerWaits:
-        return gate.PeerWaits(
+    def waits(self) -> check.PeerWaits:
+        return check.PeerWaits(
             cadence_module=lambda: self.cadence,
             reachable_peers=self.peers,
             handoff_rows_read=self.rows,
@@ -105,13 +105,13 @@ class Bench:
 
     def holder(self, owner: str, mark: str | None = None) -> None:
         record = json.dumps({claude_temp.GATE_SLOT_OWNER: owner})
-        self.files.write_text(os.path.join(self.slot, gate.GATE_SLOT_FILE), record if mark is None else mark + record)
+        self.files.write_text(os.path.join(self.slot, check.GATE_SLOT_FILE), record if mark is None else mark + record)
 
     def found(self) -> Any:
-        return gate.declared_peer_waits(self.transcript, peer_waits=self.waits)
+        return check.declared_peer_waits(self.transcript, peer_waits=self.waits)
 
     def queued(self, text: str, workspace: str | None = None) -> bool:
-        return gate.queued_on_peer_waits(text, self.transcript, workspace, peer_waits=self.waits)
+        return check.queued_on_peer_waits(text, self.transcript, workspace, peer_waits=self.waits)
 
 
 def peer_wait(peer: str) -> dict[str, Any]:
@@ -135,11 +135,11 @@ def handoff_call(bench: Bench) -> HandoffCall:
 
 
 def queued_line(name: str) -> str:
-    return gate.QUEUED_TOKEN + plain_words.SPACE + name
+    return check.QUEUED_TOKEN + plain_words.SPACE + name
 
 
 def owner(session: str) -> str:
-    return word() + plain_words.SPACE + gate.SLOT_OWNER_SESSION + session
+    return word() + plain_words.SPACE + check.SLOT_OWNER_SESSION + session
 
 
 def test_must_read_nothing_when_the_cadence_hook_did_not_load() -> None:
@@ -150,7 +150,7 @@ def test_must_read_nothing_when_the_cadence_hook_did_not_load() -> None:
 
 def test_must_read_nothing_with_no_transcript() -> None:
     bench = Bench()
-    assert (gate.declared_peer_waits(handle.EMPTY, peer_waits=bench.waits), bench.read) == (None, [])
+    assert (check.declared_peer_waits(handle.EMPTY, peer_waits=bench.waits), bench.read) == (None, [])
 
 
 def test_must_read_the_declaration_the_cadence_hook_names_for_the_transcript() -> None:
@@ -302,7 +302,7 @@ def test_control_no_slot_record_is_no_peer_gate() -> None:
 def test_control_an_unparsable_slot_record_is_no_peer_gate() -> None:
     bench = Bench()
     peer = generated.session_id()
-    bench.files.write_text(os.path.join(bench.slot, gate.GATE_SLOT_FILE), word())
+    bench.files.write_text(os.path.join(bench.slot, check.GATE_SLOT_FILE), word())
     bench.item(generated.repo_name(), **peer_wait(peer))
     bench.found()
     assert bench.peer_verdict.handed == (False,)
@@ -310,7 +310,7 @@ def test_control_an_unparsable_slot_record_is_no_peer_gate() -> None:
 
 def test_control_a_slot_record_that_is_no_mapping_is_no_peer_gate() -> None:
     bench = Bench()
-    bench.files.write_text(os.path.join(bench.slot, gate.GATE_SLOT_FILE), json.dumps([word()]))
+    bench.files.write_text(os.path.join(bench.slot, check.GATE_SLOT_FILE), json.dumps([word()]))
     bench.item(generated.repo_name(), **peer_wait(generated.session_id()))
     bench.found()
     assert bench.peer_verdict.handed == (False,)
@@ -422,14 +422,14 @@ def test_must_read_nothing_for_a_stop_with_no_queued_line() -> None:
     bench = Bench()
     peer = generated.session_id()
     bench.item(generated.repo_name(), **peer_wait(peer))
-    assert (bench.queued(gate.WAITING_TOKEN + plain_words.SPACE + peer), bench.read) == (False, [])
+    assert (bench.queued(check.WAITING_TOKEN + plain_words.SPACE + peer), bench.read) == (False, [])
 
 
 def test_must_read_nothing_for_a_queued_line_with_no_transcript() -> None:
     bench = Bench()
     peer = generated.session_id()
     bench.item(generated.repo_name(), **peer_wait(peer))
-    queued = gate.queued_on_peer_waits(queued_line(peer), handle.EMPTY, peer_waits=bench.waits)
+    queued = check.queued_on_peer_waits(queued_line(peer), handle.EMPTY, peer_waits=bench.waits)
     assert (queued, bench.read) == (False, [])
 
 
@@ -484,12 +484,12 @@ def test_must_record_a_check_that_raised_and_refuse() -> None:
 
 def test_must_build_the_live_bundle_from_the_module_checks() -> None:
     adapters = fake_adapters()
-    waits = gate.process_peer_waits(adapters)
+    waits = check.process_peer_waits(adapters)
     closure, rows = waits.closure_problem, waits.handoff_rows_read
     assert (*bound(closure), *bound(rows), waits.worktrees, waits.files) == (
-        gate.closure_problem,
+        check.closure_problem,
         dict(items=adapters),
-        gate.handoff_rows_read,
+        check.handoff_rows_read,
         dict(results=adapters),
         session_home.worktrees_in(adapters.environ),
         adapters.files,

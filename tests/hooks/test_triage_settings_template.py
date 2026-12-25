@@ -21,14 +21,14 @@ def fenced_settings() -> dict[str, Any]:
                 {
                     claude_code_protocol.MATCHER: template_lint.EVERY_TOOL,
                     template_lint.HOOKS: [
-                        {template_lint.ARGS: template_lint.GATE_ARGS, claude_code_protocol.HOOK_TIMEOUT: timeout}
+                        {template_lint.ARGS: template_lint.TOOL_HOOK_ARGS, claude_code_protocol.HOOK_TIMEOUT: timeout}
                     ],
                 }
             ],
             claude_code_protocol.STOP_EVENT: [
                 {
                     template_lint.HOOKS: [
-                        {template_lint.ARGS: template_lint.STOP_GATE_ARGS, claude_code_protocol.HOOK_TIMEOUT: timeout}
+                        {template_lint.ARGS: template_lint.STOP_HOOK_ARGS, claude_code_protocol.HOOK_TIMEOUT: timeout}
                     ]
                 }
             ],

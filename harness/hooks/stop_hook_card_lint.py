@@ -44,7 +44,7 @@ def turn_asserting(reason: str) -> list[str]:
 CRASH_REASON = "FAILED_REASON"
 BUGGED_MARK = stop_tokens.BUGGED + stop_tokens.TOKEN_COLON
 NO_REFUSALS_PROBLEM = "no Stop hook refusal was found to judge"
-UNHELPFUL_REFUSAL_PROBLEM = "the Stop hook refusal {} never says the gate helps or never names " + BUGGED_MARK
+UNHELPFUL_REFUSAL_PROBLEM = "the Stop hook refusal {} never says the hook helps or never names " + BUGGED_MARK
 HELP_LINE_LACKS_PROBLEM = "a help line never says: {}"
 HELP_LINE_HINDERS_PROBLEM = "a help line reads as hindering: {}"
 REASON_LINE_LIMIT = 5

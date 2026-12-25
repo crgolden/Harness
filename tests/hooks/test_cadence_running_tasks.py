@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from harness.hooks import gate_cadence_check as gate
+from harness.hooks import gate_cadence_check as check
 from harness.shared import claude_code_protocol
 from harness.testing import generated
 from harness.transcripts import handle
@@ -91,8 +91,8 @@ def test_must_drop_a_task_whose_output_went_stale_with_no_notice() -> None:
     bench = Bench()
     transcript = bench.transcript()
     now = generated.number()
-    bench.running_task(transcript, output_file(), now - gate.BACKGROUND_STALE_SECONDS - generated.number())
-    assert gate.running_outputs(transcript, now, cadence=bench.cadence) == []
+    bench.running_task(transcript, output_file(), now - check.BACKGROUND_STALE_SECONDS - generated.number())
+    assert check.running_outputs(transcript, now, cadence=bench.cadence) == []
 
 
 def test_control_a_task_whose_output_is_at_the_limit_is_running() -> None:
@@ -100,8 +100,8 @@ def test_control_a_task_whose_output_is_at_the_limit_is_running() -> None:
     transcript = bench.transcript()
     now = generated.number()
     output = output_file()
-    bench.running_task(transcript, output, now - gate.BACKGROUND_STALE_SECONDS)
-    assert gate.running_outputs(transcript, now, cadence=bench.cadence) == [output]
+    bench.running_task(transcript, output, now - check.BACKGROUND_STALE_SECONDS)
+    assert check.running_outputs(transcript, now, cadence=bench.cadence) == [output]
 
 
 def test_control_a_task_whose_output_file_is_gone_is_not_running() -> None:
@@ -110,7 +110,7 @@ def test_control_a_task_whose_output_file_is_gone_is_not_running() -> None:
     output = output_file()
     bench.running_task(transcript, output)
     bench.files.remove(output)
-    assert gate.running_outputs(transcript, cadence=bench.cadence) == []
+    assert check.running_outputs(transcript, cadence=bench.cadence) == []
 
 
 def test_must_list_the_output_of_each_of_its_own_background_tasks_still_running() -> None:
@@ -118,7 +118,7 @@ def test_must_list_the_output_of_each_of_its_own_background_tasks_still_running(
     transcript = bench.transcript()
     output = output_file()
     bench.running_task(transcript, output)
-    assert gate.running_outputs(transcript, cadence=bench.cadence) == [output]
+    assert check.running_outputs(transcript, cadence=bench.cadence) == [output]
 
 
 @pytest.mark.parametrize("channel", NOTIFICATION_CHANNELS)
@@ -127,7 +127,7 @@ def test_must_drop_a_task_its_notification_reports_finished(channel: Callable[[s
     transcript = bench.transcript()
     task = bench.running_task(transcript, output_file())
     bench.lines[transcript].append(channel(task))
-    assert gate.running_outputs(transcript, cadence=bench.cadence) == []
+    assert check.running_outputs(transcript, cadence=bench.cadence) == []
 
 
 def test_must_leave_a_task_running_when_a_tool_result_only_quotes_its_notification() -> None:
@@ -136,7 +136,7 @@ def test_must_leave_a_task_running_when_a_tool_result_only_quotes_its_notificati
     output = output_file()
     task = bench.running_task(transcript, output)
     bench.lines[transcript].append(result_record(result_block(word() + notification(task))))
-    assert gate.running_outputs(transcript, cadence=bench.cadence) == [output]
+    assert check.running_outputs(transcript, cadence=bench.cadence) == [output]
 
 
 def test_must_leave_a_task_running_when_a_tool_result_opens_with_its_notification() -> None:
@@ -145,7 +145,7 @@ def test_must_leave_a_task_running_when_a_tool_result_opens_with_its_notificatio
     output = output_file()
     task = bench.running_task(transcript, output)
     bench.lines[transcript].append(result_record(result_block(notification(task))))
-    assert gate.running_outputs(transcript, cadence=bench.cadence) == [output]
+    assert check.running_outputs(transcript, cadence=bench.cadence) == [output]
 
 
 def test_control_a_notification_of_another_task_leaves_it_running() -> None:
@@ -154,7 +154,7 @@ def test_control_a_notification_of_another_task_leaves_it_running() -> None:
     output = output_file()
     bench.running_task(transcript, output)
     bench.lines[transcript].append(queued_operation(generated.hex_token()))
-    assert gate.running_outputs(transcript, cadence=bench.cadence) == [output]
+    assert check.running_outputs(transcript, cadence=bench.cadence) == [output]
 
 
 def test_must_drop_a_task_a_subagent_launched_once_the_session_hears_it_finished() -> None:
@@ -162,7 +162,7 @@ def test_must_drop_a_task_a_subagent_launched_once_the_session_hears_it_finished
     transcript = bench.transcript()
     task = bench.running_task(subagent_transcript(bench, transcript), output_file())
     bench.lines.setdefault(transcript, []).append(queued_operation(task))
-    assert gate.running_outputs(transcript, cadence=bench.cadence) == []
+    assert check.running_outputs(transcript, cadence=bench.cadence) == []
 
 
 def test_control_a_running_task_a_subagent_launched_is_listed() -> None:
@@ -170,14 +170,14 @@ def test_control_a_running_task_a_subagent_launched_is_listed() -> None:
     transcript = bench.transcript()
     output = output_file()
     bench.running_task(subagent_transcript(bench, transcript), output)
-    assert gate.running_outputs(transcript, cadence=bench.cadence) == [output]
+    assert check.running_outputs(transcript, cadence=bench.cadence) == [output]
 
 
 def test_must_drop_a_task_a_stop_ended() -> None:
     bench = Bench()
     transcript = bench.transcript()
     stopped(bench, transcript, bench.running_task(transcript, output_file()), is_error=False)
-    assert gate.running_outputs(transcript, cadence=bench.cadence) == []
+    assert check.running_outputs(transcript, cadence=bench.cadence) == []
 
 
 def test_control_a_stop_that_failed_leaves_the_task_running() -> None:
@@ -185,7 +185,7 @@ def test_control_a_stop_that_failed_leaves_the_task_running() -> None:
     transcript = bench.transcript()
     output = output_file()
     stopped(bench, transcript, bench.running_task(transcript, output), is_error=True)
-    assert gate.running_outputs(transcript, cadence=bench.cadence) == [output]
+    assert check.running_outputs(transcript, cadence=bench.cadence) == [output]
 
 
 def test_must_list_a_background_agent_known_by_its_agent_id() -> None:
@@ -201,7 +201,7 @@ def test_must_list_a_background_agent_known_by_its_agent_id() -> None:
     bench.files.write_text(output, generated.text())
     bench.files.stamps[os.path.normpath(output)] = now
     bench.lines.setdefault(transcript, []).append(result_record(result_block(word()), agent))
-    assert gate.running_outputs(transcript, now, cadence=bench.cadence) == [output]
+    assert check.running_outputs(transcript, now, cadence=bench.cadence) == [output]
 
 
 def test_control_a_launch_a_hook_refused_is_never_running() -> None:
@@ -217,7 +217,7 @@ def test_control_a_launch_a_hook_refused_is_never_running() -> None:
     )
     refused = result_record(result_block(refusal, is_error=True), {claude_code_protocol.BACKGROUND_TASK_ID: word()})
     bench.lines.setdefault(transcript, []).append(refused)
-    assert gate.running_outputs(transcript, cadence=bench.cadence) == []
+    assert check.running_outputs(transcript, cadence=bench.cadence) == []
 
 
 def copied_launch(bench: Bench, transcript: handle.Session, task: str, output: str, call: str) -> None:
@@ -238,7 +238,7 @@ def test_must_list_a_launch_held_only_in_a_request_copy() -> None:
     output = output_file()
     copied_launch(bench, transcript, generated.hex_token(), output, generated.hex_token())
     now = bench.files.stamps[os.path.normpath(output)]
-    assert gate.running_outputs(transcript, now, cadence=bench.cadence) == [output]
+    assert check.running_outputs(transcript, now, cadence=bench.cadence) == [output]
 
 
 def test_control_a_request_copy_of_a_launch_already_notified_is_not_running() -> None:
@@ -250,7 +250,7 @@ def test_control_a_request_copy_of_a_launch_already_notified_is_not_running() ->
     bench.lines[transcript].append(queued_operation(task))
     copied_launch(bench, transcript, task, output, call)
     now = bench.files.stamps[os.path.normpath(output)]
-    assert gate.running_outputs(transcript, now, cadence=bench.cadence) == []
+    assert check.running_outputs(transcript, now, cadence=bench.cadence) == []
 
 
 def test_control_a_foreground_result_with_no_task_is_never_running() -> None:
@@ -258,4 +258,4 @@ def test_control_a_foreground_result_with_no_task_is_never_running() -> None:
     transcript = bench.transcript()
     block = result_block(claude_code_protocol.OUTPUT_WRITTEN + output_file())
     bench.lines.setdefault(transcript, []).append(result_record(block))
-    assert gate.running_outputs(transcript, cadence=bench.cadence) == []
+    assert check.running_outputs(transcript, cadence=bench.cadence) == []

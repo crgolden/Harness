@@ -11,7 +11,7 @@ from harness.transcripts import session
 def main(arguments: list[str]) -> int:
     adapters = live_adapters.live()
     environ = adapters.environ
-    facts = os.path.join(claude_temp.stop_gate_state_root_of(adapters), finder.FACTS_LOG)
+    facts = os.path.join(claude_temp.stop_hook_state_root_of(adapters), finder.FACTS_LOG)
     parser = finder.parser(facts, session.workspace_projects(session_home.workspace_root(environ), environ))
     parsed = parser.parse_args(arguments)
     options = finder.Options(
@@ -20,12 +20,10 @@ def main(arguments: list[str]) -> int:
         parsed.session,
         live_paths.argument(parser, parsed.workspace),
     )
-    gate = module_io.load(
-        finder.GATE_MODULE, os.path.join(os.path.dirname(finder.__file__), finder.INVOKE_STOP_GATE_PY)
-    )
+    hook = module_io.load(finder.STOP_MODULE, os.path.join(os.path.dirname(finder.__file__), finder.STOP_CHECK_PY))
     work = file_io.make_temp_dir(finder.WORK_PREFIX, claude_temp.scratch_dir_of(adapters))
     try:
-        replay = finder.Replay(gate, file_io, work, options.workspace, adapters.record, adapters)
+        replay = finder.Replay(hook, file_io, work, options.workspace, adapters.record, adapters)
         lines = finder.run(options, replay)
     finally:
         file_io.remove_tree(work)

@@ -21,10 +21,10 @@ UTF8 = "utf-8"
 REPLACING_DECODE = "replace"
 CLEAN_EXITS = (0, None)
 ERROR_WIDTH = 200
-EXITED_WITH = "the prompt gate exited with code "
+EXITED_WITH = "the prompt check exited with code "
 ENTRIES_FOLDER = "entries"
 PROMPT_HOOK_FILE = "prompt_hook.py"
-LOAD_FAILED = "The prompt gate in the Harness checkout could not load ({error}: {detail})"
+LOAD_FAILED = "The prompt check in the Harness checkout could not load ({error}: {detail})"
 TOKENS_FAILED = "; stop_tokens could not load either ({error}: {detail})"
 GOAL_HELD_BACK = (
     ", so no goal can be accepted until the checkout is put back on main and pulled. "

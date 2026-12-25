@@ -111,7 +111,7 @@ class Owed:
     state_root: Callable[[], str]
 
 
-def stop_gate_judge() -> WorkJudge:
+def stop_hook_judge() -> WorkJudge:
     from harness.hooks import stop_check
 
     return stop_check.directs_work, stop_check.DIRECTIVE_VERBS
@@ -123,8 +123,8 @@ def process_owed(adapters: Adapters) -> Owed:
     return Owed(
         files=adapters.files,
         turn=functools.partial(session.current_turn, transcripts=adapters),
-        judge=stop_gate_judge,
-        state_root=functools.partial(claude_temp.stop_gate_state_root_of, adapters),
+        judge=stop_hook_judge,
+        state_root=functools.partial(claude_temp.stop_hook_state_root_of, adapters),
     )
 
 

@@ -27,7 +27,7 @@ from tests.skills.hook_status.hook_status_bench import (
     rejected,
     stop_context,
     stop_feedback_record,
-    stop_gate_text,
+    stop_hook_text,
     stop_summary,
     tool_result,
     tool_use,
@@ -69,30 +69,30 @@ def test_must_count_a_timed_out_hook_and_make_it_the_newest_event() -> None:
     )
 
 
-def test_must_name_the_stop_gate_for_a_context_refusal_it_wrote() -> None:
-    text, when = stop_gate_text(), at()
+def test_must_name_the_stop_hook_for_a_context_refusal_it_wrote() -> None:
+    text, when = stop_hook_text(), at()
     state = scanned(stop_context(when, text))
     assert (state[status.STOP_FEEDBACK], state[status.LAST_EVENT]) == (
-        {status.AT: when, status.REASON: text, status.HOOK: status.STOP_GATE_HOOK},
+        {status.AT: when, status.REASON: text, status.HOOK: status.STOP_HOOK},
         status.STOP_BLOCKED,
     )
 
 
-def test_control_a_context_refusal_without_the_stop_gate_mark_names_goal() -> None:
+def test_control_a_context_refusal_without_the_stop_hook_mark_names_goal() -> None:
     state = scanned(stop_context(at(), generated.text()))
     assert state[status.STOP_FEEDBACK][status.HOOK] == protocol.GOAL_COMMAND
 
 
-def test_must_name_the_stop_gate_for_a_feedback_record_it_wrote() -> None:
-    text = stop_gate_text()
+def test_must_name_the_stop_hook_for_a_feedback_record_it_wrote() -> None:
+    text = stop_hook_text()
     state = scanned(stop_feedback_record(at(), text))
     assert (state[status.STOP_FEEDBACK][status.HOOK], state[status.STOP_FEEDBACK][status.REASON]) == (
-        status.STOP_GATE_HOOK,
+        status.STOP_HOOK,
         text,
     )
 
 
-def test_control_a_feedback_record_without_the_stop_gate_mark_names_goal() -> None:
+def test_control_a_feedback_record_without_the_stop_hook_mark_names_goal() -> None:
     state = scanned(stop_feedback_record(at(), generated.text()))
     assert (state[status.STOP_FEEDBACK][status.HOOK], state[status.LAST_EVENT]) == (
         protocol.GOAL_COMMAND,
@@ -203,19 +203,19 @@ def test_control_an_answered_tool_call_is_not_in_flight() -> None:
     assert (state[status.IN_FLIGHT], state[status.LAST_EVENT]) == (None, status.TOOL_RESULT_EVENT)
 
 
-def test_must_name_a_denial_by_the_gate_whose_reason_it_carries() -> None:
+def test_must_name_a_denial_by_the_check_whose_reason_it_carries() -> None:
     label, literal, tool, when = generated.text(), generated.text(), generated.uppercase_token(), at()
     reason = literal + generated.blank() + generated.text()
     state = scanned(denied(when, generated.hex_token(), tool, reason), signatures=[(label, literal)])
     assert (state[status.DENIES], state[status.LAST_EVENT]) == (
-        [{status.TOOL: tool, status.AT: when, status.REASON: reason, status.GATE: label}],
+        [{status.TOOL: tool, status.AT: when, status.REASON: reason, status.CHECK: label}],
         status.DENIED,
     )
 
 
-def test_control_a_denial_no_gate_wrote_names_no_gate() -> None:
+def test_control_a_denial_no_check_wrote_names_no_check() -> None:
     state = scanned(denied(at(), generated.hex_token(), generated.uppercase_token(), generated.text()))
-    assert picks.first(state[status.DENIES])[status.GATE] is None
+    assert picks.first(state[status.DENIES])[status.CHECK] is None
 
 
 def test_control_a_denial_shaped_result_that_is_no_error_is_a_result() -> None:
@@ -231,7 +231,7 @@ def test_must_keep_only_the_newest_denials() -> None:
     oldest = denied(at(), generated.hex_token(), tool, generated.text())
     newer = denied(when, generated.hex_token(), tool, kept)
     state = scanned(oldest, *[newer] * status.DENIES_KEPT)
-    deny = {status.TOOL: tool, status.AT: when, status.REASON: kept, status.GATE: None}
+    deny = {status.TOOL: tool, status.AT: when, status.REASON: kept, status.CHECK: None}
     assert state[status.DENIES] == [deny] * status.DENIES_KEPT
 
 

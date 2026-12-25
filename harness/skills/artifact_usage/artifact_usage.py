@@ -7,7 +7,7 @@ from typing import Protocol
 from harness.shared import argparse_words, claude_code_protocol, exit_codes, text_lines
 
 PROGRAM = "artifact_usage.py"
-CHECK_HELP = "judge one saved tool input as the artifact gate would"
+CHECK_HELP = "judge one saved tool input as the artifact check would"
 INPUT_HELP = "the saved tool input, as JSON"
 TOOL_HELP = "the tool the input is for"
 

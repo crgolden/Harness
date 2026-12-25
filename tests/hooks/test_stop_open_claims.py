@@ -4,7 +4,7 @@ from typing import Any
 import pytest
 
 from harness.hooks import parking_lot_fields, question_mentions, work_product_checks
-from harness.hooks import stop_check as gate
+from harness.hooks import stop_check as check
 from harness.testing import generated
 from harness.transcripts import handle
 from tests import picks
@@ -49,11 +49,11 @@ class Bench:
         self.settled = Recorder(lambda: {self.doc})
         self.answered: Any = Recorder({})
         self.errors: list[BaseException] = []
-        self.facts: dict[str, Any] = {gate.ASSISTANT_TEXT: word()}
+        self.facts: dict[str, Any] = {check.ASSISTANT_TEXT: word()}
 
     @property
-    def claims(self) -> gate.Claims:
-        return gate.Claims(
+    def claims(self) -> check.Claims:
+        return check.Claims(
             cadence_module=lambda: self.cadence,
             quoted_sources=self.sources,
             operator_corpus=self.corpus,
@@ -64,12 +64,12 @@ class Bench:
         )
 
     def found(self) -> list[tuple[str, str, str]]:
-        return gate.open_claims_about_answered(self.facts, self.transcript, claims=self.claims)
+        return check.open_claims_about_answered(self.facts, self.transcript, claims=self.claims)
 
 
 def test_must_build_the_live_bundle_from_the_module_readers() -> None:
     adapters = fake_adapters()
-    reads = gate.process_claims(adapters)
+    reads = check.process_claims(adapters)
     loader, settled = reads.cadence_module, reads.settled_lookup
     sources, corpus = reads.quoted_sources, reads.operator_corpus
     built = (
@@ -79,13 +79,13 @@ def test_must_build_the_live_bundle_from_the_module_readers() -> None:
         *bound(settled),
     )
     assert built == (
-        gate.cadence_module,
+        check.cadence_module,
         dict(adapters=adapters),
-        gate.quoted_sources,
+        check.quoted_sources,
         dict(since=adapters),
         work_product_checks.operator_corpus,
         dict(checks=adapters),
-        gate.settled_lookup,
+        check.settled_lookup,
         dict(items=adapters),
     )
 
@@ -93,34 +93,34 @@ def test_must_build_the_live_bundle_from_the_module_readers() -> None:
 def test_control_no_cadence_hook_finds_no_claim() -> None:
     bench = Bench()
     bench.cadence = None
-    bench.facts[gate.ASSISTANT_TEXT] = open_claim(bench.short)
+    bench.facts[check.ASSISTANT_TEXT] = open_claim(bench.short)
     assert (bench.found(), bench.sources.asked) == ([], False)
 
 
 def test_control_no_transcript_finds_no_claim() -> None:
     bench = Bench()
-    bench.facts[gate.ASSISTANT_TEXT] = open_claim(bench.short)
-    assert gate.open_claims_about_answered(bench.facts, handle.EMPTY, claims=bench.claims) == []
+    bench.facts[check.ASSISTANT_TEXT] = open_claim(bench.short)
+    assert check.open_claims_about_answered(bench.facts, handle.EMPTY, claims=bench.claims) == []
 
 
 @pytest.mark.parametrize("open_claim_phrase", question_mentions.OPEN_CLAIM_PHRASES)
 def test_must_charge_this_message_calling_an_answered_question_open(open_claim_phrase: str) -> None:
     bench = Bench()
     claim = open_claim(bench.short, open_claim_phrase=open_claim_phrase)
-    bench.facts[gate.ASSISTANT_TEXT] = claim
-    assert bench.found() == [(bench.short, gate.YOUR_MESSAGE, claim)]
+    bench.facts[check.ASSISTANT_TEXT] = claim
+    assert bench.found() == [(bench.short, check.YOUR_MESSAGE, claim)]
 
 
 def test_must_charge_a_message_sent_this_turn_calling_an_answered_question_open() -> None:
     bench = Bench()
     claim = open_claim(bench.short)
-    bench.facts[gate.MESSAGES] = [claim]
-    assert bench.found() == [(bench.short, gate.A_SENDMESSAGE_THIS_TURN, claim)]
+    bench.facts[check.MESSAGES] = [claim]
+    assert bench.found() == [(bench.short, check.A_SENDMESSAGE_THIS_TURN, claim)]
 
 
 def test_control_a_question_no_read_shows_settled_is_not_charged() -> None:
     bench = Bench()
-    bench.facts[gate.ASSISTANT_TEXT] = open_claim(short_id())
+    bench.facts[check.ASSISTANT_TEXT] = open_claim(short_id())
     assert bench.found() == []
 
 
@@ -128,15 +128,15 @@ def test_must_charge_an_earlier_line_of_the_turn_written_after_the_answer() -> N
     bench = Bench()
     claim = open_claim(bench.short)
     bench.answered.answer = {bench.doc: answered_stamp()}
-    bench.facts[gate.TURN_TEXTS] = [(after_answer(), claim)]
-    assert bench.found() == [(bench.short, gate.EARLIER_IN_THIS_TURN, claim)]
+    bench.facts[check.TURN_TEXTS] = [(after_answer(), claim)]
+    assert bench.found() == [(bench.short, check.EARLIER_IN_THIS_TURN, claim)]
 
 
 def test_control_an_earlier_line_this_message_corrects_is_not_charged() -> None:
     bench = Bench()
     bench.answered.answer = {bench.doc: answered_stamp()}
-    bench.facts[gate.TURN_TEXTS] = [(after_answer(), open_claim(bench.short))]
-    bench.facts[gate.ASSISTANT_TEXT] = line(word(), bench.short, parking_lot_fields.ANSWERED)
+    bench.facts[check.TURN_TEXTS] = [(after_answer(), open_claim(bench.short))]
+    bench.facts[check.ASSISTANT_TEXT] = line(word(), bench.short, parking_lot_fields.ANSWERED)
     assert bench.found() == []
 
 

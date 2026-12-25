@@ -22,7 +22,7 @@ from tests.hooks.parked_bench import (
     doc_id,
     documents,
     full_read,
-    gate_feedback,
+    hook_feedback,
     incremental_read,
     landed_park,
     later,
@@ -605,7 +605,7 @@ def test_must_keep_a_read_this_turn_after_a_refused_stop() -> None:
     bench = Bench()
     document = doc_id()
     answer = documents(document, parking_lot_fields.ANSWERED)
-    bench.write([typed(), *read_records(use_id(), full_read(bench.page), answer, moment(), moment()), gate_feedback()])
+    bench.write([typed(), *read_records(use_id(), full_read(bench.page), answer, moment(), moment()), hook_feedback()])
     assert bench.reads() == (True, {document.lower(): parking_lot_fields.ANSWERED})
 
 
@@ -741,7 +741,7 @@ def test_must_read_a_resumed_fold_the_same_when_feedback_sits_between_a_read_and
         *landed_park(bench.page, document, generated.text()),
         typed(),
         call(identifier, full_read(bench.page)),
-        gate_feedback(),
+        hook_feedback(),
         result(identifier, documents(document, parking_lot_fields.OPEN)),
     ]
     resumed, whole = resumed_and_whole(records, bench)

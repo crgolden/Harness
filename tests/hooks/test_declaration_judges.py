@@ -144,7 +144,7 @@ def test_control_a_message_not_quoting_the_approval_says_nothing() -> None:
 
 
 @dataclass
-class Gate:
+class Bench:
     docs_key: str | None = field(default_factory=generated.uppercase_token)
     workspace: str = field(default_factory=generated.lowercase_token)
     repos: set[str] = field(default_factory=set)
@@ -167,8 +167,8 @@ class Gate:
         self.asked.append((answer, list(options)))
         return self.declines
 
-    def cadence(self) -> declaration.CadenceGate:
-        return declaration.CadenceGate(
+    def cadence(self) -> declaration.CadenceReads:
+        return declaration.CadenceReads(
             docs_key=self.docs_key,
             workspace=lambda: self.workspace,
             workspace_repo=self.repos.__contains__,
@@ -180,16 +180,16 @@ class Gate:
         )
 
 
-def with_checkout(gate: Gate) -> tuple[str, str]:
+def with_checkout(bench: Bench) -> tuple[str, str]:
     repo = generated.repo_name()
-    checkout = os.path.join(gate.workspace, repo)
-    gate.repos.add(repo)
-    gate.checkouts.append((checkout, repo))
+    checkout = os.path.join(bench.workspace, repo)
+    bench.repos.add(repo)
+    bench.checkouts.append((checkout, repo))
     return repo, checkout
 
 
-def judge(gate: Gate, files: FakeFiles | None = None) -> declaration.ShapeProblem:
-    return declaration.shape_judge(gate.cadence(), files or FakeFiles())
+def judge(bench: Bench, files: FakeFiles | None = None) -> declaration.ShapeProblem:
+    return declaration.shape_judge(bench.cadence(), files or FakeFiles())
 
 
 def docs_only(key: str, stray: str) -> str:
@@ -199,131 +199,131 @@ def docs_only(key: str, stray: str) -> str:
 
 
 def test_must_refuse_a_docs_item_naming_a_file_outside_the_docs() -> None:
-    gate, stray = Gate(), repo_file()
-    assert judge(gate)(str(gate.docs_key), [stray], set()) == docs_only(str(gate.docs_key), stray)
+    bench, stray = Bench(), repo_file()
+    assert judge(bench)(str(bench.docs_key), [stray], set()) == docs_only(str(bench.docs_key), stray)
 
 
 def test_control_a_docs_item_naming_the_index_or_a_doc_in_the_docs_folder_passes() -> None:
-    gate = Gate()
-    doc = str(gate.docs_key) + declaration.PATH_SEPARATOR + generated.file_name(workspace_names.MARKDOWN_SUFFIX)
-    assert judge(gate)(str(gate.docs_key), [workspace_names.AGENTS_MD, doc], set()) is None
+    bench = Bench()
+    doc = str(bench.docs_key) + declaration.PATH_SEPARATOR + generated.file_name(workspace_names.MARKDOWN_SUFFIX)
+    assert judge(bench)(str(bench.docs_key), [workspace_names.AGENTS_MD, doc], set()) is None
 
 
 def test_control_a_file_in_the_docs_folder_that_is_no_markdown_is_refused() -> None:
-    gate = Gate()
-    stray = str(gate.docs_key) + declaration.PATH_SEPARATOR + generated.lowercase_token()
-    assert judge(gate)(str(gate.docs_key), [stray], set()) == docs_only(str(gate.docs_key), stray)
+    bench = Bench()
+    stray = str(bench.docs_key) + declaration.PATH_SEPARATOR + generated.lowercase_token()
+    assert judge(bench)(str(bench.docs_key), [stray], set()) == docs_only(str(bench.docs_key), stray)
 
 
 def test_must_judge_a_key_as_a_repo_when_no_docs_folder_is_configured() -> None:
-    gate, key = Gate(docs_key=None), generated.uppercase_token()
-    assert judge(gate)(key, [workspace_names.AGENTS_MD], set()) == declaration.NOT_A_WORKSPACE_REPO_ERROR.format(key)
+    bench, key = Bench(docs_key=None), generated.uppercase_token()
+    assert judge(bench)(key, [workspace_names.AGENTS_MD], set()) == declaration.NOT_A_WORKSPACE_REPO_ERROR.format(key)
 
 
 def test_must_refuse_an_item_whose_repo_is_no_workspace_repo() -> None:
-    gate, repo = Gate(), generated.repo_name()
-    assert judge(gate)(repo, [], set()) == declaration.NOT_A_WORKSPACE_REPO_ERROR.format(repo)
+    bench, repo = Bench(), generated.repo_name()
+    assert judge(bench)(repo, [], set()) == declaration.NOT_A_WORKSPACE_REPO_ERROR.format(repo)
 
 
 def test_must_refuse_a_file_in_no_checkout_of_the_repo() -> None:
-    gate, named = Gate(), repo_file()
-    repo, _ = with_checkout(gate)
-    assert judge(gate)(repo, [named], set()) == declaration.NOT_IN_CHECKOUT.format(named, repo)
+    bench, named = Bench(), repo_file()
+    repo, _ = with_checkout(bench)
+    assert judge(bench)(repo, [named], set()) == declaration.NOT_IN_CHECKOUT.format(named, repo)
 
 
 def test_control_a_file_on_disk_in_a_checkout_passes() -> None:
-    gate, files, named = Gate(), FakeFiles(), repo_file()
-    repo, checkout = with_checkout(gate)
+    bench, files, named = Bench(), FakeFiles(), repo_file()
+    repo, checkout = with_checkout(bench)
     files.write_text(os.path.join(checkout, *named.split(declaration.PATH_SEPARATOR)), generated.text())
-    assert judge(gate, files)(repo, [named], set()) is None
+    assert judge(bench, files)(repo, [named], set()) is None
 
 
 def test_control_a_file_another_checkout_of_the_repo_holds_passes() -> None:
-    gate, files, named = Gate(), FakeFiles(), repo_file()
-    repo, _ = with_checkout(gate)
-    other = os.path.join(gate.workspace, generated.lowercase_token())
-    gate.checkouts.append((other, repo))
+    bench, files, named = Bench(), FakeFiles(), repo_file()
+    repo, _ = with_checkout(bench)
+    other = os.path.join(bench.workspace, generated.lowercase_token())
+    bench.checkouts.append((other, repo))
     files.write_text(os.path.join(other, *named.split(declaration.PATH_SEPARATOR)), generated.text())
-    assert judge(gate, files)(repo, [named], set()) is None
+    assert judge(bench, files)(repo, [named], set()) is None
 
 
 def test_control_a_file_tracked_at_head_passes() -> None:
-    gate, named = Gate(), repo_file()
-    repo, checkout = with_checkout(gate)
-    gate.tracked.add((checkout, named))
-    assert judge(gate)(repo, [named], set()) is None
+    bench, named = Bench(), repo_file()
+    repo, checkout = with_checkout(bench)
+    bench.tracked.add((checkout, named))
+    assert judge(bench)(repo, [named], set()) is None
 
 
 def test_control_a_file_marked_new_passes() -> None:
-    gate, named = Gate(), repo_file()
-    repo, _ = with_checkout(gate)
-    assert judge(gate)(repo, [named], {named}) is None
+    bench, named = Bench(), repo_file()
+    repo, _ = with_checkout(bench)
+    assert judge(bench)(repo, [named], {named}) is None
 
 
 def test_control_a_repo_with_no_checkout_listed_passes_its_files() -> None:
-    gate, repo = Gate(), generated.repo_name()
-    gate.repos.add(repo)
-    assert judge(gate)(repo, [repo_file()], set()) is None
+    bench, repo = Bench(), generated.repo_name()
+    bench.repos.add(repo)
+    assert judge(bench)(repo, [repo_file()], set()) is None
 
 
 def test_must_name_only_the_absent_files() -> None:
-    gate, files, present, absent = Gate(), FakeFiles(), repo_file(), repo_file()
-    repo, checkout = with_checkout(gate)
+    bench, files, present, absent = Bench(), FakeFiles(), repo_file(), repo_file()
+    repo, checkout = with_checkout(bench)
     files.write_text(os.path.join(checkout, *present.split(declaration.PATH_SEPARATOR)), generated.text())
-    assert judge(gate, files)(repo, [present, absent], set()) == declaration.NOT_IN_CHECKOUT.format(absent, repo)
+    assert judge(bench, files)(repo, [present, absent], set()) == declaration.NOT_IN_CHECKOUT.format(absent, repo)
 
 
-def asked_with(approval: str, adding: bool = False) -> tuple[Gate, str, str, str | None]:
-    gate, text, message = Gate(), generated.text(), generated.text()
-    gate.questions = {generated.lowercase_token(): generated.text()}
-    gate.problem = generated.text()
-    directive = declaration.directive_judge(handle.named(generated.lowercase_token()), gate.cadence())
+def asked_with(approval: str, adding: bool = False) -> tuple[Bench, str, str, str | None]:
+    bench, text, message = Bench(), generated.text(), generated.text()
+    bench.questions = {generated.lowercase_token(): generated.text()}
+    bench.problem = generated.text()
+    directive = declaration.directive_judge(handle.named(generated.lowercase_token()), bench.cadence())
     found = directive(text, approval, message, adding)
-    return gate, text, message, found
+    return bench, text, message, found
 
 
 @pytest.mark.parametrize("adding", [True, False])
 def test_must_tell_the_cadence_hook_whether_the_change_adds_an_item(adding: bool) -> None:
-    gate, *_ = asked_with(generated.text(), adding)
-    assert gate.adding == [adding]
+    bench, *_ = asked_with(generated.text(), adding)
+    assert bench.adding == [adding]
 
 
 def test_must_ask_the_cadence_hook_with_the_parked_questions_when_the_approval_names_one() -> None:
     approval = plain_words.SPACE.join(
         (operator_approval.APPROVE, parking_lot_fields.QUESTION_LETTER + str(generated.number()))
     )
-    gate, text, message, found = asked_with(approval)
-    assert (found, gate.asked) == (gate.problem, [(text, approval, [message], gate.questions)])
+    bench, text, message, found = asked_with(approval)
+    assert (found, bench.asked) == (bench.problem, [(text, approval, [message], bench.questions)])
 
 
 def test_control_an_approval_naming_no_question_reads_no_parked_questions() -> None:
     approval = generated.text()
-    gate, text, message, found = asked_with(approval)
-    assert (found, gate.asked) == (gate.problem, [(text, approval, [message], {})])
+    bench, text, message, found = asked_with(approval)
+    assert (found, bench.asked) == (bench.problem, [(text, approval, [message], {})])
 
 
 def test_control_a_message_that_directs_the_item_has_no_problem() -> None:
-    gate = Gate()
-    found = declaration.directive_judge(handle.named(generated.lowercase_token()), gate.cadence())(
+    bench = Bench()
+    found = declaration.directive_judge(handle.named(generated.lowercase_token()), bench.cadence())(
         generated.text(), generated.text(), generated.text(), False
     )
     assert found is None
 
 
 def test_must_judge_with_no_parked_questions_when_there_is_no_transcript() -> None:
-    gate = Gate()
-    gate.questions = {generated.lowercase_token(): generated.text()}
-    judged = declaration.directive_judge(handle.EMPTY, gate.cadence())
+    bench = Bench()
+    bench.questions = {generated.lowercase_token(): generated.text()}
+    judged = declaration.directive_judge(handle.EMPTY, bench.cadence())
     judged(generated.text(), generated.text(), generated.text(), False)
-    assert picks.last(picks.first(gate.asked)) == {}
+    assert picks.last(picks.first(bench.asked)) == {}
 
 
 def test_must_ask_the_cadence_hook_whether_an_answer_declines() -> None:
-    gate, answer, option = Gate(), generated.text(), generated.text()
-    gate.declines = True
-    assert (declaration.answer_declines(gate.cadence())(answer, [option]), gate.asked) == (True, [(answer, [option])])
+    bench, answer, option = Bench(), generated.text(), generated.text()
+    bench.declines = True
+    assert (declaration.answer_declines(bench.cadence())(answer, [option]), bench.asked) == (True, [(answer, [option])])
 
 
 def test_control_an_answer_the_cadence_hook_reads_as_approving_does_not_decline() -> None:
-    gate = Gate()
-    assert declaration.answer_declines(gate.cadence())(generated.text(), []) is False
+    bench = Bench()
+    assert declaration.answer_declines(bench.cadence())(generated.text(), []) is False

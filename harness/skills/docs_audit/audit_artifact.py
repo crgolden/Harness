@@ -810,7 +810,7 @@ DOC_FLAG = (
     '<div class="flag"><strong>{count} verified claims lean on a '
     "markdown citation.</strong> That is legitimate only for a pointer line, where the "
     "claim is about the doc. {files} file(s) have a VERIFIED column with no code, "
-    "command, URL or vendor evidence at all; on those, the gate could not tell proof "
+    "command, URL or vendor evidence at all; on those, the audit could not tell proof "
     "from a second copy of the claim.</div>"
 )
 SHOWN_CLAIM = 190

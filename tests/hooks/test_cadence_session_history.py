@@ -2,7 +2,7 @@ import os
 from datetime import UTC, datetime
 
 from harness.hooks import command_history, declaration_fields
-from harness.hooks import gate_cadence_check as gate
+from harness.hooks import gate_cadence_check as check
 from harness.shared import workspace_names
 from harness.testing import generated
 from tests import picks
@@ -15,7 +15,7 @@ def iso(seconds: float) -> str:
 
 
 def classified_a_gate(text: object) -> str:
-    return gate.SCRIPT
+    return check.SCRIPT
 
 
 class History:
@@ -45,8 +45,8 @@ class History:
         self.bench.scans[self.transcript][command_history.GATES][call][command_history.LAUNCHED_AT] = iso(at)
         self.bench.scans[self.transcript][command_history.RESULTS][call] = [None, None]
 
-    def decision(self, current: str | None = None) -> gate.Decision:
-        return gate.session_history_decision(
+    def decision(self, current: str | None = None) -> check.Decision:
+        return check.session_history_decision(
             self.command,
             self.transcript,
             current,
@@ -55,37 +55,39 @@ class History:
             self.bench.workspace,
             None,
             classified_a_gate,
-            gate.GateShape(self.command, self.bench.cadence),
+            check.GateShape(self.command, self.bench.cadence),
         )
 
 
 def test_must_let_a_first_gate_of_a_finished_work_product_run() -> None:
-    assert History(Bench()).decision() == (gate.DEFER, None)
+    assert History(Bench()).decision() == (check.DEFER, None)
 
 
 def test_must_refuse_a_gate_while_its_repo_holds_an_open_item() -> None:
     history = History(Bench())
     open_items = [history.declared(False)]
-    reason = gate.GATE_PROTOCOL_HEAD + gate.WORK_PRODUCT_OPEN_REASON.format(
+    reason = check.GATE_PROTOCOL_HEAD + check.WORK_PRODUCT_OPEN_REASON.format(
         repo=history.repo, count=len(open_items), items=picks.first(open_items), path=history.path
     )
-    assert history.decision() == (gate.DENY, reason)
+    assert history.decision() == (check.DENY, reason)
 
 
 def test_must_ask_before_repeating_a_full_gate_on_the_unchanged_tree() -> None:
     history = History(Bench())
     history.ran(history.command, history.earlier)
-    reason = gate.GATE_PROTOCOL_ASK_HEAD + gate.UNCHANGED_REASON.format(timestamp=gate.launch_moment(history.earlier))
-    assert history.decision() == (gate.ASK, reason)
+    reason = check.GATE_PROTOCOL_ASK_HEAD + check.UNCHANGED_REASON.format(
+        timestamp=check.launch_moment(history.earlier)
+    )
+    assert history.decision() == (check.ASK, reason)
 
 
 def test_control_an_earlier_probe_of_the_checkout_is_no_gate_to_repeat() -> None:
     history = History(Bench())
     probe = powershell_command(
-        os.path.join(history.checkout, workspace_names.GATE_PS1), gate.ONLY_OPTION, single_quoted(word())
+        os.path.join(history.checkout, workspace_names.GATE_PS1), check.ONLY_OPTION, single_quoted(word())
     )
     history.ran(probe, history.earlier)
-    assert history.decision() == (gate.DEFER, None)
+    assert history.decision() == (check.DEFER, None)
 
 
 def test_control_an_operator_message_since_the_last_gate_lets_it_run() -> None:
@@ -93,7 +95,7 @@ def test_control_an_operator_message_since_the_last_gate_lets_it_run() -> None:
     history = History(bench)
     history.ran(history.command, history.earlier)
     bench.written.append(history.earlier + generated.number())
-    assert history.decision() == (gate.DEFER, None)
+    assert history.decision() == (check.DEFER, None)
 
 
 def test_must_refuse_a_gate_beside_this_session_s_own_live_gate() -> None:
@@ -102,8 +104,8 @@ def test_must_refuse_a_gate_beside_this_session_s_own_live_gate() -> None:
     live = bench.launch(history.transcript, history.command)
     bench.scans[history.transcript][command_history.GATES][live][command_history.LAUNCHED_AT] = iso(history.now)
     current = bench.launch(history.transcript, history.command)
-    reason = gate.GATE_PROTOCOL_HEAD + gate.IN_FLIGHT_REASON.format(command=history.command)
-    assert history.decision(current) == (gate.DENY, reason)
+    reason = check.GATE_PROTOCOL_HEAD + check.IN_FLIGHT_REASON.format(command=history.command)
+    assert history.decision(current) == (check.DENY, reason)
 
 
 def test_must_ask_whether_the_operator_wrote_after_the_last_gate_launch() -> None:

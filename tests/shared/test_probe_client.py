@@ -51,18 +51,28 @@ class Bench:
         self.ran: list[tuple[list[str], str]] = []
         self.lines: list[str] = []
         self.foreign = False
-        self.age = float(generated.number())
+        self.has_pipe_folder = True
+        self.age: float | None = float(generated.number())
         self.now = float(generated.number())
+        self.waits: list[str] = []
+        self.waits_block = True
+        self.paused: list[float] = []
         self.fallback_code = generated.number()
 
     def write_settings(self) -> None:
         self.files[os.path.join(self.root, probe_client.SETTINGS_FILE)] = json.dumps(self.settings).encode()
 
     def wait_for(self, name: str, milliseconds: int) -> bool:
+        self.waits.append(name)
         if name in self.answering:
             return True
-        self.now += milliseconds / probe_client.MILLISECONDS_PER_SECOND
+        if self.waits_block:
+            self.now += milliseconds / probe_client.MILLISECONDS_PER_SECOND
         return False
+
+    def pause(self, seconds: float) -> None:
+        self.paused.append(seconds)
+        self.now += seconds
 
     def answer(self, replies: Sequence[object], *, now: bool = True) -> Pipe:
         pipe = Pipe(replies)
@@ -95,8 +105,10 @@ class Bench:
             temp_folder=folder(word()),
             age=lambda: self.age,
             clock=lambda: self.now,
+            pause=self.pause,
             is_file=lambda path: path in self.files,
             read_bytes=lambda path: self.files[path],
+            has_pipe_folder=self.has_pipe_folder,
             wait_for=self.wait_for,
             open_pipe=lambda name: cast(BinaryIO, self.pipes[name]),
             owned=lambda _: not self.foreign,
@@ -162,6 +174,8 @@ def test_control_another_owner_names_a_pipe_no_running_host_holds() -> None:
 
 def test_must_send_the_probe_its_test_checkout_folder_environment_and_timed_phases() -> None:
     bench = Bench()
+    age = float(generated.number())
+    bench.age = age
     pipe = bench.answer([generated.number()])
     only = word()
     bench.probed(bench.gate, probe_client.ONLY_OPTION, only)
@@ -171,8 +185,16 @@ def test_must_send_the_probe_its_test_checkout_folder_environment_and_timed_phas
     assert request[probe_client.DIRECTORY] == bench.directory
     assert request[probe_client.ENVIRONMENT] == bench.environment
     started, _ = cast(list[dict[str, object]], request[probe_client.PHASES])
-    assert started == probe_client.phase(probe_client.START_PHASE, bench.age)
+    assert started == probe_client.phase(probe_client.START_PHASE, age)
     assert phase_names(pipe) == [probe_client.START_PHASE, probe_client.ATTACH_PHASE]
+
+
+def test_must_send_no_start_phase_when_the_start_was_never_measured() -> None:
+    bench = Bench()
+    bench.age = None
+    pipe = bench.answer([generated.number()])
+    bench.probed(bench.gate, probe_client.ONLY_OPTION, word())
+    assert phase_names(pipe) == [probe_client.ATTACH_PHASE]
 
 
 def test_must_start_a_host_on_the_pipe_in_the_temp_folder_when_none_answers() -> None:
@@ -182,6 +204,22 @@ def test_must_start_a_host_on_the_pipe_in_the_temp_folder_when_none_answers() ->
     probe_client.probed((bench.gate, probe_client.ONLY_OPTION, word()), runtime)
     assert bench.started == [(probe_client.host_command(bench.root, bench.name()), runtime.temp_folder)]
     assert phase_names(pipe) == [probe_client.START_PHASE, probe_client.STARTED_PHASE]
+
+
+def test_must_pause_out_each_slice_a_wait_returned_from_at_once() -> None:
+    bench = Bench()
+    bench.waits_block = False
+    bench.probed()
+    assert (len(bench.paused), all(seconds > probe_client.NO_TIME_LEFT for seconds in bench.paused)) == (
+        len(bench.waits),
+        True,
+    )
+
+
+def test_control_a_wait_that_spent_its_whole_slice_pauses_no_further() -> None:
+    bench = Bench()
+    bench.probed()
+    assert set(bench.paused) == {float(probe_client.NO_TIME_LEFT)}
 
 
 def test_must_fail_naming_the_pipe_when_a_started_host_never_answers() -> None:
@@ -225,6 +263,14 @@ def test_must_run_the_gate_in_pwsh_when_no_owner_is_named() -> None:
     assert bench.ran == [(command, bench.directory)]
 
 
+def test_must_run_the_gate_in_pwsh_when_no_folder_is_named_for_the_pipe() -> None:
+    bench = Bench()
+    pipe = bench.answer([generated.number()])
+    bench.has_pipe_folder = False
+    assert bench.probed() == bench.fallback_code
+    assert (bool(bench.ran), bench.started, bench.waits, bool(pipe.sent)) == (True, [], [], False)
+
+
 def test_control_an_owner_variable_naming_a_blank_value_names_no_owner() -> None:
     bench = Bench()
     bench.environment[bench.owner_variable] = generated.blank()
@@ -266,7 +312,7 @@ def test_must_refuse_a_script_that_is_not_a_gate_and_run_nothing() -> None:
 
 
 def test_must_read_a_missing_process_start_as_no_age() -> None:
-    assert probe_client.age_of(None, float(generated.number())) == probe_client.NO_TIME_LEFT
+    assert probe_client.age_of(None, float(generated.number())) is None
 
 
 def test_must_read_a_filetime_start_as_seconds_since_it() -> None:

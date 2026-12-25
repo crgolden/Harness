@@ -4,7 +4,7 @@ import os
 import pytest
 
 from harness.hooks import declaration
-from harness.hooks import gate_cadence_check as gate
+from harness.hooks import gate_cadence_check as check
 from harness.shared import claude_code_protocol, plain_words, text_lines, workspace_names
 from harness.testing import generated
 from harness.transcripts import handle, session
@@ -21,15 +21,15 @@ from tests.words import folder, line, word
 
 
 def measuring() -> str:
-    return line(gate.GET_VERB + word(), word())
+    return line(check.GET_VERB + word(), word())
 
 
-def status_poll(status_script: str = picks.first(gate.STATUS_SCRIPTS)) -> str:
+def status_poll(status_script: str = picks.first(check.STATUS_SCRIPTS)) -> str:
     return python_command(folder(word(), status_script + workspace_names.PYTHON_SUFFIX))
 
 
 def queue_show() -> str:
-    return powershell_command(folder(word(), gate.GATE_QUEUE_SCRIPT), gate.SHOW_SWITCH)
+    return powershell_command(folder(word(), check.GATE_QUEUE_SCRIPT), check.SHOW_SWITCH)
 
 
 def shell_input(command: str) -> dict[str, str]:
@@ -54,11 +54,13 @@ def polled_twice(bench: Bench) -> handle.Session:
 def judged(
     bench: Bench, transcript: handle.Session, tool: str, tool_input: dict[str, str], outputs: list[str] | None
 ) -> object:
-    return gate.in_turn_poll(tool, tool_input, transcript, word(), bench.workspace, outputs, cadence=bench.cadence)
+    return check.in_turn_poll(tool, tool_input, transcript, word(), bench.workspace, outputs, cadence=bench.cadence)
 
 
 def refusal(item: str) -> str:
-    return gate.IN_TURN_POLL_REASON.format(count=gate.IN_TURN_POLL_LIMIT, work=gate.IN_TURN_POLL_WORK.format(item=item))
+    return check.IN_TURN_POLL_REASON.format(
+        count=check.IN_TURN_POLL_LIMIT, work=check.IN_TURN_POLL_WORK.format(item=item)
+    )
 
 
 def unreadable(path: str) -> dict[str, object]:
@@ -177,7 +179,7 @@ def test_must_name_the_waiting_line_when_no_item_is_open() -> None:
     bench = Bench()
     transcript = polled_twice(bench)
     reason = judged(bench, transcript, claude_code_protocol.POWERSHELL, shell_input(measuring()), [output_file()])
-    assert reason == gate.IN_TURN_POLL_REASON.format(count=gate.IN_TURN_POLL_LIMIT, work=gate.IN_TURN_POLL_NO_WORK)
+    assert reason == check.IN_TURN_POLL_REASON.format(count=check.IN_TURN_POLL_LIMIT, work=check.IN_TURN_POLL_NO_WORK)
 
 
 def test_control_a_command_that_measures_nothing_is_no_poll() -> None:
@@ -199,39 +201,39 @@ def test_control_another_tool_is_never_a_poll() -> None:
 def test_control_a_call_with_no_transcript_is_never_judged() -> None:
     bench = Bench()
     command = shell_input(measuring())
-    assert gate.in_turn_poll(claude_code_protocol.POWERSHELL, command, handle.EMPTY, cadence=bench.cadence) is None
+    assert check.in_turn_poll(claude_code_protocol.POWERSHELL, command, handle.EMPTY, cadence=bench.cadence) is None
 
 
 def test_control_the_timestamp_a_write_owes_is_no_measuring_call() -> None:
     bench = Bench()
-    command = line(gate.GET_VERB + gate.DATE_NOUN, word())
-    assert not gate.measuring_call(
+    command = line(check.GET_VERB + check.DATE_NOUN, word())
+    assert not check.measuring_call(
         claude_code_protocol.POWERSHELL, shell_input(command), [], bench.workspace, cadence=bench.cadence
     )
 
 
 def test_must_read_each_measuring_command_as_a_measuring_call() -> None:
     bench = Bench()
-    slot = powershell_command(folder(word(), gate.GATE_SLOT_SCRIPT), gate.STATUS_SWITCH)
-    assert gate.measuring_call(
+    slot = powershell_command(folder(word(), check.GATE_SLOT_SCRIPT), check.STATUS_SWITCH)
+    assert check.measuring_call(
         claude_code_protocol.POWERSHELL, shell_input(slot), [], bench.workspace, cadence=bench.cadence
     )
-    assert gate.measuring_call(
+    assert check.measuring_call(
         claude_code_protocol.POWERSHELL, shell_input(queue_show()), [], bench.workspace, cadence=bench.cadence
     )
-    assert gate.measuring_call(
+    assert check.measuring_call(
         claude_code_protocol.POWERSHELL, shell_input(status_poll()), [], bench.workspace, cadence=bench.cadence
     )
-    test_path = line(gate.TEST_PATH, word())
-    assert gate.measuring_call(
+    test_path = line(check.TEST_PATH, word())
+    assert check.measuring_call(
         claude_code_protocol.POWERSHELL, shell_input(test_path), [], bench.workspace, cadence=bench.cadence
     )
-    measure = line(gate.MEASURE_VERB + word(), word())
-    assert gate.measuring_call(
+    measure = line(check.MEASURE_VERB + word(), word())
+    assert check.measuring_call(
         claude_code_protocol.POWERSHELL, shell_input(measure), [], bench.workspace, cadence=bench.cadence
     )
-    tasks = line(gate.TASKLIST, word())
-    assert gate.measuring_call(
+    tasks = line(check.TASKLIST, word())
+    assert check.measuring_call(
         claude_code_protocol.POWERSHELL, shell_input(tasks), [], bench.workspace, cadence=bench.cadence
     )
 
@@ -240,29 +242,29 @@ def test_must_read_a_session_script_that_only_measures_as_a_measuring_call() -> 
     bench = Bench()
     script = bench.script(powershell_script(), measuring(), measuring())
     command = powershell_command(script)
-    assert gate.measuring_call(
+    assert check.measuring_call(
         claude_code_protocol.POWERSHELL, shell_input(command), [], bench.workspace, cadence=bench.cadence
     )
 
 
-@pytest.mark.parametrize("acting_verb", gate.ACTING_VERBS)
+@pytest.mark.parametrize("acting_verb", check.ACTING_VERBS)
 def test_control_a_session_script_that_acts_is_no_measuring_call(acting_verb: str) -> None:
     bench = Bench()
     acting = line(acting_verb + "-" + word(), word())
     script = bench.script(powershell_script(), measuring(), acting)
     command = powershell_command(script)
-    assert not gate.measuring_call(
+    assert not check.measuring_call(
         claude_code_protocol.POWERSHELL, shell_input(command), [], bench.workspace, cadence=bench.cadence
     )
 
 
-@pytest.mark.parametrize("acting_program", gate.ACTING_PROGRAMS)
+@pytest.mark.parametrize("acting_program", check.ACTING_PROGRAMS)
 def test_control_a_session_script_that_runs_a_program_is_no_measuring_call(acting_program: str) -> None:
     bench = Bench()
     program = line(acting_program, word())
     script = bench.script(powershell_script(), measuring(), program)
     command = powershell_command(script)
-    assert not gate.measuring_call(
+    assert not check.measuring_call(
         claude_code_protocol.POWERSHELL, shell_input(command), [], bench.workspace, cadence=bench.cadence
     )
 
@@ -272,53 +274,53 @@ def test_control_a_committed_script_is_no_measuring_call() -> None:
     script = bench.script(powershell_script(), measuring())
     bench.reviewed_paths.add(script)
     command = powershell_command(script)
-    assert not gate.measuring_call(
+    assert not check.measuring_call(
         claude_code_protocol.POWERSHELL, shell_input(command), [], bench.workspace, cadence=bench.cadence
     )
 
 
-@pytest.mark.parametrize("resource_word", gate.RESOURCE_WORDS)
-@pytest.mark.parametrize("resource_sampler", gate.RESOURCE_SAMPLERS)
+@pytest.mark.parametrize("resource_word", check.RESOURCE_WORDS)
+@pytest.mark.parametrize("resource_sampler", check.RESOURCE_SAMPLERS)
 def test_must_let_a_resource_sample_through_once_the_operator_asked_for_monitoring(
     resource_word: str, resource_sampler: str
 ) -> None:
     bench = Bench()
     transcript = polled_twice(bench)
-    bench.said.append(line(gate.MONITOR_WORD, word(), resource_word))
+    bench.said.append(line(check.MONITOR_WORD, word(), resource_word))
     sample = line(resource_sampler, word())
     assert judged(bench, transcript, claude_code_protocol.POWERSHELL, shell_input(sample), [output_file()]) is None
-    assert bench.spoken_asks == [(transcript, gate.MONITOR_WORD, None, False)]
+    assert bench.spoken_asks == [(transcript, check.MONITOR_WORD, None, False)]
 
 
-@pytest.mark.parametrize("monitored_resource", gate.MONITORED_RESOURCES)
-@pytest.mark.parametrize("resource_sampler", gate.RESOURCE_SAMPLERS)
+@pytest.mark.parametrize("monitored_resource", check.MONITORED_RESOURCES)
+@pytest.mark.parametrize("resource_sampler", check.RESOURCE_SAMPLERS)
 def test_must_read_a_resource_named_before_the_monitoring_word_as_the_ask(
     monitored_resource: str, resource_sampler: str
 ) -> None:
     bench = Bench()
     transcript = polled_twice(bench)
-    bench.said.append(line(monitored_resource, word(), gate.MONITOR_WORD))
+    bench.said.append(line(monitored_resource, word(), check.MONITOR_WORD))
     sample = line(resource_sampler, word())
     assert judged(bench, transcript, claude_code_protocol.POWERSHELL, shell_input(sample), [output_file()]) is None
 
 
-@pytest.mark.parametrize("resource_sampler", gate.RESOURCE_SAMPLERS)
+@pytest.mark.parametrize("resource_sampler", check.RESOURCE_SAMPLERS)
 def test_control_a_resource_sample_nobody_asked_for_is_still_refused(resource_sampler: str) -> None:
     bench = Bench()
     transcript = polled_twice(bench)
     bench.said.append(line(word(), word()))
     sample = line(resource_sampler, word())
     reason = judged(bench, transcript, claude_code_protocol.POWERSHELL, shell_input(sample), [output_file()])
-    assert reason == gate.IN_TURN_POLL_REASON.format(count=gate.IN_TURN_POLL_LIMIT, work=gate.IN_TURN_POLL_NO_WORK)
+    assert reason == check.IN_TURN_POLL_REASON.format(count=check.IN_TURN_POLL_LIMIT, work=check.IN_TURN_POLL_NO_WORK)
 
 
-@pytest.mark.parametrize("resource_word", gate.RESOURCE_WORDS)
+@pytest.mark.parametrize("resource_word", check.RESOURCE_WORDS)
 def test_control_another_measuring_call_is_still_refused_when_monitoring_was_asked(resource_word: str) -> None:
     bench = Bench()
     transcript = polled_twice(bench)
-    bench.said.append(line(gate.MONITOR_WORD, word(), resource_word))
+    bench.said.append(line(check.MONITOR_WORD, word(), resource_word))
     reason = judged(bench, transcript, claude_code_protocol.POWERSHELL, shell_input(measuring()), [output_file()])
-    assert reason == gate.IN_TURN_POLL_REASON.format(count=gate.IN_TURN_POLL_LIMIT, work=gate.IN_TURN_POLL_NO_WORK)
+    assert reason == check.IN_TURN_POLL_REASON.format(count=check.IN_TURN_POLL_LIMIT, work=check.IN_TURN_POLL_NO_WORK)
     assert bench.spoken_asks == []
 
 
@@ -328,7 +330,7 @@ def test_must_name_the_first_undone_item() -> None:
     item = word()
     bench.open_item(transcript, word(), done=True)
     bench.open_item(transcript, item)
-    assert gate.next_open_item(transcript, cadence=bench.cadence) == item
+    assert check.next_open_item(transcript, cadence=bench.cadence) == item
 
 
 def test_must_quote_an_item_on_one_line_with_its_double_quotes_made_single() -> None:
@@ -337,36 +339,36 @@ def test_must_quote_an_item_on_one_line_with_its_double_quotes_made_single() -> 
     first, second = word(), word()
     bench.open_item(transcript, words.QUOTE + first + words.QUOTE + text_lines.LINE_END + second)
     expected = SINGLE_QUOTE + first + SINGLE_QUOTE + plain_words.SPACE + second
-    assert gate.next_open_item(transcript, cadence=bench.cadence) == expected
+    assert check.next_open_item(transcript, cadence=bench.cadence) == expected
 
 
 def test_must_cut_an_item_longer_than_the_width_ending_it_with_an_ellipsis() -> None:
     bench = Bench()
     transcript = bench.transcript()
-    long = generated.uppercase_token(generated.above(gate.NEXT_ITEM_WIDTH))
+    long = generated.uppercase_token(generated.above(check.NEXT_ITEM_WIDTH))
     bench.open_item(transcript, long)
-    expected = long[: gate.NEXT_ITEM_WIDTH - len(gate.ELLIPSIS)] + gate.ELLIPSIS
-    assert gate.next_open_item(transcript, cadence=bench.cadence) == expected
+    expected = long[: check.NEXT_ITEM_WIDTH - len(check.ELLIPSIS)] + check.ELLIPSIS
+    assert check.next_open_item(transcript, cadence=bench.cadence) == expected
 
 
 def test_control_an_item_as_long_as_the_width_is_kept_whole() -> None:
     bench = Bench()
     transcript = bench.transcript()
-    item = generated.uppercase_token(gate.NEXT_ITEM_WIDTH)
+    item = generated.uppercase_token(check.NEXT_ITEM_WIDTH)
     bench.open_item(transcript, item)
-    assert gate.next_open_item(transcript, cadence=bench.cadence) == item
+    assert check.next_open_item(transcript, cadence=bench.cadence) == item
 
 
 def test_control_every_item_done_names_none() -> None:
     bench = Bench()
     transcript = bench.transcript()
     bench.open_item(transcript, word(), done=True)
-    assert gate.next_open_item(transcript, cadence=bench.cadence) is None
+    assert check.next_open_item(transcript, cadence=bench.cadence) is None
 
 
 def test_control_no_declaration_names_none() -> None:
     bench = Bench()
-    assert gate.next_open_item(bench.transcript(), cadence=bench.cadence) is None
+    assert check.next_open_item(bench.transcript(), cadence=bench.cadence) is None
 
 
 def test_control_a_declaration_the_cli_did_not_write_names_none() -> None:
@@ -375,16 +377,16 @@ def test_control_a_declaration_the_cli_did_not_write_names_none() -> None:
     bench.open_item(transcript, word())
     reads = dataclasses.replace(bench.cadence.declarations, view=unreadable)
     cadence = dataclasses.replace(bench.cadence, declarations=reads)
-    assert gate.next_open_item(transcript, cadence=cadence) is None
+    assert check.next_open_item(transcript, cadence=cadence) is None
 
 
-@pytest.mark.parametrize("status_script", gate.STATUS_SCRIPTS)
+@pytest.mark.parametrize("status_script", check.STATUS_SCRIPTS)
 def test_must_find_the_same_status_poll_with_nothing_between_repeated(status_script: str) -> None:
     bench = Bench()
     transcript = opened(bench)
     poll = status_poll(status_script=status_script)
     bench.shell(transcript, poll)
-    assert gate.repeated_poll(poll, transcript, word(), cadence=bench.cadence)
+    assert check.repeated_poll(poll, transcript, word(), cadence=bench.cadence)
 
 
 def test_must_read_a_poll_respaced_or_recased_as_the_same_poll() -> None:
@@ -392,7 +394,7 @@ def test_must_read_a_poll_respaced_or_recased_as_the_same_poll() -> None:
     transcript = opened(bench)
     poll = status_poll()
     bench.shell(transcript, poll)
-    assert gate.repeated_poll(
+    assert check.repeated_poll(
         poll.upper().replace(plain_words.SPACE, plain_words.SPACE + plain_words.SPACE),
         transcript,
         word(),
@@ -407,14 +409,14 @@ def test_must_look_past_a_read_and_another_status_poll_to_the_same_poll() -> Non
     bench.shell(transcript, poll)
     bench.called(transcript, claude_code_protocol.READ, read_input(folder(word(), word())))
     bench.shell(transcript, status_poll())
-    assert gate.repeated_poll(poll, transcript, word(), cadence=bench.cadence)
+    assert check.repeated_poll(poll, transcript, word(), cadence=bench.cadence)
 
 
 def test_control_a_different_poll_than_the_one_already_run_is_no_repeat() -> None:
     bench = Bench()
     transcript = opened(bench)
     bench.shell(transcript, status_poll())
-    assert not gate.repeated_poll(status_poll(), transcript, word(), cadence=bench.cadence)
+    assert not check.repeated_poll(status_poll(), transcript, word(), cadence=bench.cadence)
 
 
 def test_control_an_edit_since_the_last_poll_makes_it_new() -> None:
@@ -423,7 +425,7 @@ def test_control_an_edit_since_the_last_poll_makes_it_new() -> None:
     poll = status_poll()
     bench.shell(transcript, poll)
     bench.wrote(transcript, folder(word(), word()), word())
-    assert not gate.repeated_poll(poll, transcript, word(), cadence=bench.cadence)
+    assert not check.repeated_poll(poll, transcript, word(), cadence=bench.cadence)
 
 
 def test_control_another_command_since_the_last_poll_makes_it_new() -> None:
@@ -432,7 +434,7 @@ def test_control_another_command_since_the_last_poll_makes_it_new() -> None:
     poll = status_poll()
     bench.shell(transcript, poll)
     bench.shell(transcript, line(word(), word()))
-    assert not gate.repeated_poll(poll, transcript, word(), cadence=bench.cadence)
+    assert not check.repeated_poll(poll, transcript, word(), cadence=bench.cadence)
 
 
 def test_control_an_operator_message_since_the_last_poll_makes_it_new() -> None:
@@ -441,7 +443,7 @@ def test_control_an_operator_message_since_the_last_poll_makes_it_new() -> None:
     poll = status_poll()
     bench.shell(transcript, poll)
     bench.spoke(transcript, word())
-    assert not gate.repeated_poll(poll, transcript, word(), cadence=bench.cadence)
+    assert not check.repeated_poll(poll, transcript, word(), cadence=bench.cadence)
 
 
 def test_control_a_queued_command_since_the_last_poll_makes_it_new() -> None:
@@ -450,7 +452,7 @@ def test_control_a_queued_command_since_the_last_poll_makes_it_new() -> None:
     poll = status_poll()
     bench.shell(transcript, poll)
     bench.queued(transcript)
-    assert not gate.repeated_poll(poll, transcript, word(), cadence=bench.cadence)
+    assert not check.repeated_poll(poll, transcript, word(), cadence=bench.cadence)
 
 
 def test_control_the_call_being_judged_is_no_earlier_poll() -> None:
@@ -458,7 +460,7 @@ def test_control_the_call_being_judged_is_no_earlier_poll() -> None:
     transcript = opened(bench)
     poll = status_poll()
     call = bench.shell(transcript, poll)
-    assert not gate.repeated_poll(poll, transcript, call, cadence=bench.cadence)
+    assert not check.repeated_poll(poll, transcript, call, cadence=bench.cadence)
 
 
 def test_control_a_command_that_is_no_status_poll_is_never_repeated() -> None:
@@ -466,29 +468,29 @@ def test_control_a_command_that_is_no_status_poll_is_never_repeated() -> None:
     transcript = opened(bench)
     command = line(word(), word())
     call = bench.shell(transcript, command)
-    assert not gate.repeated_poll(command, transcript, call, cadence=bench.cadence)
+    assert not check.repeated_poll(command, transcript, call, cadence=bench.cadence)
 
 
 def test_must_find_a_gate_slot_status_read_with_nothing_between_repeated() -> None:
     bench = Bench()
     transcript = opened(bench)
-    poll = powershell_command(folder(word(), gate.GATE_SLOT_SCRIPT), gate.STATUS_SWITCH)
+    poll = powershell_command(folder(word(), check.GATE_SLOT_SCRIPT), check.STATUS_SWITCH)
     bench.shell(transcript, poll)
-    assert gate.repeated_poll(poll, transcript, word(), cadence=bench.cadence)
+    assert check.repeated_poll(poll, transcript, word(), cadence=bench.cadence)
 
 
-@pytest.mark.parametrize("status_script", gate.STATUS_SCRIPTS)
+@pytest.mark.parametrize("status_script", check.STATUS_SCRIPTS)
 def test_control_a_command_naming_a_status_script_as_an_argument_runs_no_poll(status_script: str) -> None:
     bench = Bench()
     transcript = opened(bench)
     command = line(word(), folder(word(), status_script + workspace_names.PYTHON_SUFFIX))
     bench.shell(transcript, command)
-    assert not gate.repeated_poll(command, transcript, word(), cadence=bench.cadence)
+    assert not check.repeated_poll(command, transcript, word(), cadence=bench.cadence)
 
 
 def test_control_a_poll_with_no_transcript_is_never_repeated() -> None:
     bench = Bench()
-    assert not gate.repeated_poll(status_poll(), handle.EMPTY, word(), cadence=bench.cadence)
+    assert not check.repeated_poll(status_poll(), handle.EMPTY, word(), cadence=bench.cadence)
 
 
 def user_record(content: object, meta: bool = False, origin: str | None = None) -> dict[str, object]:
@@ -517,7 +519,7 @@ def test_must_list_no_activity_from_before_the_newest_input() -> None:
     bench.called(transcript, claude_code_protocol.READ, read_input(before))
     bench.lines[transcript].append(typed(word()))
     call = bench.called(transcript, claude_code_protocol.READ, read_input(after))
-    assert gate.recent_activity(transcript, cadence=bench.cadence) == [
+    assert check.recent_activity(transcript, cadence=bench.cadence) == [
         session.CalledWith(call, claude_code_protocol.READ, read_input(after))
     ]
 
@@ -527,7 +529,7 @@ def test_must_keep_only_the_newest_activity_up_to_its_limit() -> None:
     transcript = opened(bench)
     called = [
         bench.called(transcript, claude_code_protocol.READ, read_input(folder(word(), word())))
-        for _ in range(gate.RECENT_ACTIVITY_LIMIT + generated.count())
+        for _ in range(check.RECENT_ACTIVITY_LIMIT + generated.count())
     ]
-    found = gate.recent_activity(transcript, cadence=bench.cadence)
-    assert (len(found), picks.first(found).id) == (gate.RECENT_ACTIVITY_LIMIT, picks.last(called))
+    found = check.recent_activity(transcript, cadence=bench.cadence)
+    assert (len(found), picks.first(found).id) == (check.RECENT_ACTIVITY_LIMIT, picks.last(called))

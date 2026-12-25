@@ -164,26 +164,26 @@ def test_must_idle_after_an_earned_stop_naming_its_signal() -> None:
     )
 
 
-def test_must_name_the_gate_that_denied_the_newest_call() -> None:
-    gate, tool, reason = generated.text(), generated.uppercase_token(), generated.text()
-    deny = {status.GATE: gate, status.TOOL: tool, status.REASON: reason}
+def test_must_name_the_check_that_denied_the_newest_call() -> None:
+    check, tool, reason = generated.text(), generated.uppercase_token(), generated.text()
+    deny = {status.CHECK: check, status.TOOL: tool, status.REASON: reason}
     tail = {status.LAST_EVENT: status.DENIED, status.DENIES: [{}, deny]}
     assert status.refusal_verdict(LIVE, tail) == (
         status.SERIOUS,
-        status.DENIED_LABEL.format(gate=gate),
+        status.DENIED_LABEL.format(check=check),
         status.DENIED_DETAIL.format(tool=tool, reason=reason),
     )
 
 
-def test_must_name_a_pretooluse_hook_for_a_denial_no_gate_signs() -> None:
-    deny = {status.GATE: None, status.TOOL: generated.uppercase_token(), status.REASON: generated.text()}
+def test_must_name_a_pretooluse_hook_for_a_denial_no_check_signs() -> None:
+    deny = {status.CHECK: None, status.TOOL: generated.uppercase_token(), status.REASON: generated.text()}
     verdict = status.refusal_verdict(LIVE, {status.LAST_EVENT: status.DENIED, status.DENIES: [deny]})
     assert verdict is not None
-    assert picks.second(verdict) == status.DENIED_LABEL.format(gate=status.A_PRETOOLUSE_HOOK)
+    assert picks.second(verdict) == status.DENIED_LABEL.format(check=status.A_PRETOOLUSE_HOOK)
 
 
 def test_control_an_older_denial_is_no_refusal() -> None:
-    deny = {status.GATE: generated.text(), status.TOOL: generated.uppercase_token(), status.REASON: generated.text()}
+    deny = {status.CHECK: generated.text(), status.TOOL: generated.uppercase_token(), status.REASON: generated.text()}
     assert status.refusal_verdict(LIVE, {status.LAST_EVENT: status.TOOL_RESULT_EVENT, status.DENIES: [deny]}) is None
 
 
@@ -194,9 +194,9 @@ def test_must_read_a_stop_the_goal_refused_as_held_by_goal() -> None:
     assert status.refusal_verdict(LIVE, tail) == (status.WARNING, status.GOAL_HELD_LABEL, reason)
 
 
-def test_must_read_a_stop_the_stop_gate_refused_as_blocked_with_its_signal() -> None:
+def test_must_read_a_stop_the_stop_hook_refused_as_blocked_with_its_signal() -> None:
     reason, signal = generated.text(), generated.lowercase_token()
-    feedback = {status.HOOK: status.STOP_GATE_HOOK, status.REASON: reason}
+    feedback = {status.HOOK: status.STOP_HOOK, status.REASON: reason}
     tail = {status.LAST_EVENT: status.STOP_BLOCKED, status.STOP_FEEDBACK: feedback}
     assert status.refusal_verdict(stopped(signal), tail) == (
         status.SERIOUS,
@@ -206,7 +206,7 @@ def test_must_read_a_stop_the_stop_gate_refused_as_blocked_with_its_signal() -> 
 
 
 def test_must_name_a_block_signal_when_no_decision_was_logged() -> None:
-    feedback = {status.HOOK: status.STOP_GATE_HOOK, status.REASON: generated.text()}
+    feedback = {status.HOOK: status.STOP_HOOK, status.REASON: generated.text()}
     verdict = status.refusal_verdict(LIVE, {status.LAST_EVENT: status.STOP_BLOCKED, status.STOP_FEEDBACK: feedback})
     assert verdict is not None
     assert picks.second(verdict) == status.BLOCKED_LABEL.format(signal=status.BLOCK_SIGNAL)
@@ -352,22 +352,22 @@ def test_must_put_a_registry_wait_before_an_ended_turn() -> None:
 
 def test_must_read_an_ended_turn_as_idle_though_its_newest_event_is_a_denial() -> None:
     bench = Bench()
-    deny = {status.GATE: generated.text(), status.TOOL: generated.uppercase_token(), status.REASON: generated.text()}
+    deny = {status.CHECK: generated.text(), status.TOOL: generated.uppercase_token(), status.REASON: generated.text()}
     tail = {status.TURN_ENDED_AT: bench.now, status.LAST_EVENT: status.DENIED, status.DENIES: [deny]}
     found = status.stuck_on({**LIVE, status.TAIL: tail}, bench.status(), handle.EMPTY)
     assert picks.second(found) == status.IDLE_LABEL.format(signal=status.NO_DECISION)
 
 
 def test_must_put_a_refusal_before_an_open_call() -> None:
-    bench, gate = Bench(), generated.text()
-    deny = {status.GATE: gate, status.TOOL: generated.uppercase_token(), status.REASON: generated.text()}
+    bench, check = Bench(), generated.text()
+    deny = {status.CHECK: check, status.TOOL: generated.uppercase_token(), status.REASON: generated.text()}
     tail = {
         status.LAST_EVENT: status.DENIED,
         status.DENIES: [deny],
         status.IN_FLIGHT: in_flight(bench, generated.natural_below(status.HOOK_TIMEOUT_SECONDS)),
     }
     found = status.stuck_on({**LIVE, status.TAIL: tail}, bench.status(), handle.EMPTY)
-    assert picks.second(found) == status.DENIED_LABEL.format(gate=gate)
+    assert picks.second(found) == status.DENIED_LABEL.format(check=check)
 
 
 def test_must_put_an_open_call_before_the_newest_message() -> None:

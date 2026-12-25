@@ -4,7 +4,7 @@ import types
 from collections.abc import Sequence
 
 from harness.hooks import commit_blocks
-from harness.hooks import stop_check as gate
+from harness.hooks import stop_check as check
 from harness.shared.adapter_set import Adapters
 from harness.testing import generated
 from tests.fakes import FakeByteRun, FakeFiles, FakeRun, fake_adapters
@@ -35,43 +35,43 @@ class StatusAsks:
         return FakeByteRun(generated.number(), generated.blank().encode())
 
 
-def judged(decision: gate.Decision, adapters: Adapters | None = None, **fields: object) -> types.SimpleNamespace:
+def judged(decision: check.Decision, adapters: Adapters | None = None, **fields: object) -> types.SimpleNamespace:
     return types.SimpleNamespace(decision=decision, adapters=adapters or fake_adapters(), **fields)
 
 
 def test_must_probe_the_workspace_through_the_decisions_files() -> None:
     files, workspace = FolderAsks(), folder(word())
-    gate.workspace_missing(judged(gate.Decision(files=files), workspace=workspace), False)
+    check.workspace_missing(judged(check.Decision(files=files), workspace=workspace), False)
     assert files.asked_folders == [workspace]
 
 
 def test_must_probe_the_workspace_through_the_stops_files_when_the_decision_holds_none() -> None:
     files, workspace = FolderAsks(), folder(word())
-    gate.workspace_missing(judged(gate.Decision(), fake_adapters(files), workspace=workspace), False)
+    check.workspace_missing(judged(check.Decision(), fake_adapters(files), workspace=workspace), False)
     assert files.asked_folders == [workspace]
 
 
 def test_must_read_a_missing_workspace_as_missing() -> None:
-    assert gate.workspace_missing(judged(gate.Decision(files=FakeFiles()), workspace=folder(word())), False) is True
+    assert check.workspace_missing(judged(check.Decision(files=FakeFiles()), workspace=folder(word())), False) is True
 
 
 def test_control_a_carved_out_stop_probes_no_workspace() -> None:
     files = FolderAsks()
-    missing = gate.workspace_missing(judged(gate.Decision(files=files), workspace=folder(word())), True)
+    missing = check.workspace_missing(judged(check.Decision(files=files), workspace=folder(word())), True)
     assert (missing, files.asked_folders) == (False, [])
 
 
 def test_must_read_the_dirty_repos_through_the_decisions_git() -> None:
     git, workspace, repo = StatusAsks(), folder(word()), generated.repo_name()
     stop = judged(
-        gate.Decision(files=FakeFiles(), git=git),
+        check.Decision(files=FakeFiles(), git=git),
         workspace=workspace,
         session_paths={repo: {word()}},
         written={},
         state_root=folder(word()),
         safe_id=word(),
     )
-    gate.dirty_and_landed(stop)
+    check.dirty_and_landed(stop)
     assert git.asked == [(os.path.join(workspace, repo), commit_blocks.STATUS)]
 
 
@@ -79,7 +79,7 @@ def test_must_read_the_dirty_repos_through_the_stops_git_when_the_decision_holds
     git, workspace, repo = StatusAsks(), folder(word()), generated.repo_name()
     adapters = dataclasses.replace(fake_adapters(), git=git)
     stop = judged(
-        gate.Decision(),
+        check.Decision(),
         adapters,
         workspace=workspace,
         session_paths={repo: {word()}},
@@ -87,29 +87,29 @@ def test_must_read_the_dirty_repos_through_the_stops_git_when_the_decision_holds
         state_root=folder(word()),
         safe_id=word(),
     )
-    gate.dirty_and_landed(stop)
+    check.dirty_and_landed(stop)
     assert git.asked == [(os.path.join(workspace, repo), commit_blocks.STATUS)]
 
 
 def test_must_keep_a_refused_stops_state_in_the_decisions_refused_store() -> None:
-    store = gate.process_refused(fake_adapters())
-    assert gate.refused_store(judged(gate.Decision(refused=store))) is store
+    store = check.process_refused(fake_adapters())
+    assert check.refused_store(judged(check.Decision(refused=store))) is store
 
 
 def test_must_keep_a_refused_stops_state_in_the_stops_files_when_the_decision_holds_no_store() -> None:
     adapters = fake_adapters()
-    assert gate.refused_store(judged(gate.Decision(), adapters)).files is adapters.files
+    assert check.refused_store(judged(check.Decision(), adapters)).files is adapters.files
 
 
 def test_must_judge_the_closure_through_the_decisions_closure_vetoes() -> None:
     bench = ClosureBench()
     stop = judged(
-        gate.Decision(items=bench.items, closure=bench.vetoes),
-        facts={gate.ASSISTANT_TEXT: bench.text},
-        claimed=gate.BLOCKER_SIGNAL,
+        check.Decision(items=bench.items, closure=bench.vetoes),
+        facts={check.ASSISTANT_TEXT: bench.text},
+        claimed=check.BLOCKER_SIGNAL,
         transcript=bench.transcript,
         workspace=bench.workspace,
-        gate_workspace=bench.gate_workspace,
+        hook_workspace=bench.hook_workspace,
         temp_root=bench.temp_root,
         waiting=False,
         goal_ask=False,
@@ -118,5 +118,5 @@ def test_must_judge_the_closure_through_the_decisions_closure_vetoes() -> None:
         home=bench.home,
         goal=None,
     )
-    gate.closure_state(stop)
+    check.closure_state(stop)
     assert bench.claim.args == (bench.text, bench.transcript)

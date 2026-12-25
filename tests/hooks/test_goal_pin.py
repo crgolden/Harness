@@ -429,13 +429,13 @@ def test_control_a_goal_absorbed_mid_turn_and_never_surfaced_pins_nothing() -> N
     assert Bench().goal([queue_removal(pin(generated.text()))]) is None
 
 
-def test_must_read_an_operator_message_quoting_the_gates_line_as_theirs() -> None:
+def test_must_read_an_operator_message_quoting_the_hooks_line_as_theirs() -> None:
     goal = generated.text()
     quoted = generated.text() + generated.blank() + hook_marks.STOP_HOOK_MARK + generated.blank() + generated.text()
     assert Bench().goal([operator(quoted + text_lines.LINE_END + pin(goal))]) == goal
 
 
-def test_control_a_message_opening_with_the_gates_line_after_blanks_is_not_theirs() -> None:
+def test_control_a_message_opening_with_the_hooks_line_after_blanks_is_not_theirs() -> None:
     opened = generated.blank() + hook_marks.STOP_HOOK_MARK + generated.blank() + generated.text()
     assert Bench().goal([operator(opened + text_lines.LINE_END + pin(generated.text()))]) is None
 

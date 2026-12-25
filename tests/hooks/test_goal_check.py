@@ -8,7 +8,16 @@ import pytest
 
 from harness.hooks import coordination, goal_check, goal_clear
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import claude_temp, messages, safe_names, session_home, stop_tokens, text_lines, workspace_names
+from harness.shared import (
+    claude_temp,
+    env_names,
+    messages,
+    safe_names,
+    session_home,
+    stop_tokens,
+    text_lines,
+    workspace_names,
+)
 from harness.shared.safe_names import safe_name
 from harness.testing import generated
 from harness.transcripts import handle, session
@@ -21,13 +30,21 @@ type Record = dict[str, Any]
 PIN_MARK = stop_tokens.GOAL_TOKEN + stop_tokens.TOKEN_COLON
 
 
+def test_must_take_the_home_folder_from_home_where_no_profile_is_set() -> None:
+    files = FakeFiles()
+    home = os.path.join(files.temp, generated.lowercase_token())
+    environ = {env_names.HOME: home, session_home.WORKSPACE_VARIABLE: files.temp}
+    goals = goal_check.process_goals(fake_adapters(files, environ=environ))
+    assert goals.profile == home
+
+
 class Bench:
     def __init__(self, files: FakeFiles | None = None, stores: FakeStores | None = None) -> None:
         self.files = files or FakeFiles()
         self.workspace = self.place()
         self.profile: str | None = self.place()
         self.skill_folder = self.place()
-        self.gate_file = os.path.join(self.place(), generated.lowercase_token())
+        self.check_file = os.path.join(self.place(), generated.lowercase_token())
         self.account_root = self.place()
         self.transcript = transcript_fixtures.placed(self.place())
         self.session: str | None = generated.session_id()
@@ -51,7 +68,7 @@ class Bench:
 
     @property
     def state_root(self) -> str:
-        return claude_temp.stop_gate_state_under(self.account_root)
+        return claude_temp.stop_hook_state_under(self.account_root)
 
     def goals(self) -> goal_check.Goals:
         return dataclasses.replace(
@@ -59,7 +76,7 @@ class Bench:
             profile=self.profile,
             workspace=self.workspace,
             skill_folder=self.skill_folder,
-            gate_file=self.gate_file,
+            check_file=self.check_file,
             account_root=self.account_root,
             registration=goal_check.Registration(
                 config=self.config,
@@ -116,8 +133,8 @@ class Bench:
         transcript_fixtures.write_text(self.files, self.transcript, "".join(line(record) for record in records))
 
     def rule_at(self, moment: datetime) -> None:
-        self.files.write_text(self.gate_file, generated.text())
-        self.files.stamps[os.path.normpath(self.gate_file)] = moment.timestamp()
+        self.files.write_text(self.check_file, generated.text())
+        self.files.stamps[os.path.normpath(self.check_file)] = moment.timestamp()
 
     def clear(self) -> None:
         latch = goal_clear.latch_path(self.account_root, safe_name(self.session))
@@ -276,7 +293,7 @@ def test_must_deny_a_session_with_no_goal_in_force() -> None:
     assert bench.judge(generated.uppercase_token()) == (goal_check.DENY, messages.text(goal_check.REASON))
 
 
-def test_must_ask_the_goal_pin_with_the_stop_gate_state_and_the_session() -> None:
+def test_must_ask_the_goal_pin_with_the_stop_hook_state_and_the_session() -> None:
     bench = Bench()
     bench.judge(generated.uppercase_token())
     assert (bench.in_force, bench.transcript, bench.state_root, bench.session) in bench.asked
@@ -326,7 +343,7 @@ def test_must_deny_an_unregistered_session_under_the_prompt_rule() -> None:
     )
 
 
-def test_must_ask_registration_with_the_stop_gate_state() -> None:
+def test_must_ask_registration_with_the_stop_hook_state() -> None:
     bench = Bench()
     bench.judge(generated.uppercase_token())
     assert (bench.is_registered, bench.transcript, bench.session, bench.state_root) in bench.asked
@@ -341,7 +358,7 @@ def test_must_deny_an_unconsented_session_its_work() -> None:
     )
 
 
-def test_must_ask_consent_with_the_stop_gate_state() -> None:
+def test_must_ask_consent_with_the_stop_hook_state() -> None:
     bench = Bench()
     bench.judge(generated.uppercase_token())
     assert (bench.is_consented, bench.transcript, bench.session, bench.state_root) in bench.asked
@@ -612,14 +629,14 @@ def test_control_a_missing_transcript_opens_nothing() -> None:
     assert bench.opening_of(missing) is None
 
 
-def test_must_take_the_rule_time_from_the_gate_files_time() -> None:
+def test_must_take_the_rule_time_from_the_check_files_time() -> None:
     bench = Bench()
     at = moment()
     bench.rule_at(at)
     assert goal_check.rule_effective_at(bench.goals()) == at
 
 
-def test_control_a_missing_gate_file_has_no_rule_time() -> None:
+def test_control_a_missing_check_file_has_no_rule_time() -> None:
     assert goal_check.rule_effective_at(Bench().goals()) is None
 
 

@@ -3,7 +3,7 @@ import ast
 import pytest
 
 from harness.hooks import stop_bugged
-from harness.hooks import stop_check as gate
+from harness.hooks import stop_check as check
 from harness.hooks import stop_hook_card_lint as lint
 from harness.shared import stop_tokens
 from harness.testing import generated
@@ -95,7 +95,7 @@ def test_control_a_refused_name_holding_no_message_is_no_refusal() -> None:
     assert lint.refusals(f"{name} = {word()}\n" + refusing_source(refuser, name), refuser) == {}
 
 
-def test_control_a_help_line_saying_the_gate_helps_has_no_problem() -> None:
+def test_control_a_help_line_saying_the_hook_helps_has_no_problem() -> None:
     assert lint.help_line_problems((line(word(), lint.OPENING_HELP, word()),)) == []
 
 
@@ -103,7 +103,7 @@ def test_control_a_help_line_saying_it_in_capitals_has_no_problem() -> None:
     assert lint.help_line_problems((line(word(), lint.OPENING_HELP.upper()),)) == []
 
 
-def test_must_name_a_help_line_never_saying_the_gate_helps() -> None:
+def test_must_name_a_help_line_never_saying_the_hook_helps() -> None:
     assert lint.help_line_problems((generated.text(),)) == [lint.HELP_LINE_LACKS_PROBLEM.format(lint.OPENING_HELP)]
 
 
@@ -115,5 +115,5 @@ def test_must_name_a_help_line_reading_as_hindering(hindering_word_member: str) 
 
 
 def test_must_point_a_stop_refusal_at_the_bugged_review() -> None:
-    pointer = gate.said(gate.STOP_RULES_POINTER)
+    pointer = check.said(check.STOP_RULES_POINTER)
     assert (stop_bugged.REVIEW_SCRIPT in pointer, lint.BUGGED_MARK in pointer) == (True, True)

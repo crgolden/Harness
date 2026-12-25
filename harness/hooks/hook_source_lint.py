@@ -31,11 +31,11 @@ from harness.shared import (
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
-STOP_GATE_MODULE = "harness.hooks.stop_check"
+STOP_CHECK_MODULE = "harness.hooks.stop_check"
 DISPATCHER_MODULE = "harness.hooks.invoke_hook_dispatcher"
 UNREACHED_EXIT_RULE = "the in-process exit rule reached no module past " + DISPATCHER_MODULE + ", so it judged nothing"
 IN_PROCESS_EXIT = "a module the hook dispatcher reaches ends the hook's process outside its main: {}"
-GATE_INDEPENDENT = ("parked_questions.py", "session_obligations.py", "work_product_checks.py")
+STOP_CHECK_INDEPENDENT = ("parked_questions.py", "session_obligations.py", "work_product_checks.py")
 ONE_BINDING = 1
 ATTRIBUTE_FIELD = "attr"
 NAME_FIELD = "id"
@@ -44,10 +44,10 @@ DICT_BUILDER = "dict"
 DISPATCHER_AND_A_HOOK = 2
 NEXT_STATEMENT = 1
 MESSAGE_ARGUMENTS = 2
-IMPORTS_THE_GATE = "{name} imports {module}, so loading it loads the gate"
+IMPORTS_THE_STOP_CHECK = "{name} imports {module}, so loading it loads the Stop check"
 BOUND_TWICE = "stop_check.py binds {name} twice at module level"
 UNASSIGNED_ROW = "the refusal row {name} names a value no decide phase assigns"
-IMPORT_CONTROL = "control: the import rule no longer sees a planted import of the gate"
+IMPORT_CONTROL = "control: the import rule no longer sees a planted import of the Stop check"
 REBINDING_CONTROL = "control: the rebinding rule no longer sees a planted second binding"
 UNASSIGNED_CONTROL = "control: the refusal-row rule names a value nothing assigns as assigned"
 KEYED_CONTROL = "control: the refusal-row rule no longer reads a key spelled through its module constant"
@@ -58,7 +58,7 @@ PLANTED_UNASSIGNED = "never_assigned_name"
 PLANTED_KEYED = "keyed_name"
 PLANTED_LOOSE = "loose_name"
 PLANTED_KEYED_SOURCE = 'KEY = "keyed_name"\nUNUSED = "loose_name"\nfacts = {KEY: 1}\n'
-PLANTED_STOP_GATE = "values = dict(fired=True)\nholder.seen = 1\n"
+PLANTED_STOP_CHECK = "values = dict(fired=True)\nholder.seen = 1\n"
 
 HOOKS_PACKAGE = "harness.hooks"
 PACKAGE_INIT = "__init__.py"
@@ -94,7 +94,7 @@ NO_IMPORTING_BUILDER = "no bundle builder imports a module of its own, so the bu
 PLANTED_MODULE = "planted.py"
 READ_BACK = (
     hook_marks.STOP_HOOK_MARK,
-    stop_check.GATE_REASON_HEAD,
+    stop_check.UNEARNED_REASON_HEAD,
     gate_cadence_check.GATE_PROTOCOL_HEAD,
     parked_questions.TOLD_TO_END_ON_NEEDED,
     session_quarantine.EJECT_PREFIX,
@@ -612,13 +612,13 @@ class LintedFiles(SourceFiles, transcript_read_lint.LintFiles, Protocol): ...
 
 def problems(files: LintedFiles, imported: Callable[[str], types.ModuleType]) -> list[str]:
     found = [
-        IMPORTS_THE_GATE.format(name=name, module=STOP_GATE_MODULE)
-        for name in GATE_INDEPENDENT
-        if STOP_GATE_MODULE in imported_modules(parse(files, os.path.join(HERE, name)))
+        IMPORTS_THE_STOP_CHECK.format(name=name, module=STOP_CHECK_MODULE)
+        for name in STOP_CHECK_INDEPENDENT
+        if STOP_CHECK_MODULE in imported_modules(parse(files, os.path.join(HERE, name)))
     ]
-    stop_gate = parse(files, stop_check.__file__)
-    found += [BOUND_TWICE.format(name=name) for name in bound_twice(stop_gate)]
-    assigned = phase_assigned_names(stop_gate)
+    stop_tree = parse(files, stop_check.__file__)
+    found += [BOUND_TWICE.format(name=name) for name in bound_twice(stop_tree)]
+    assigned = phase_assigned_names(stop_tree)
     found += [UNASSIGNED_ROW.format(name=name) for name, _ in stop_check.REFUSALS if name not in assigned]
     sources = hook_sources(files)
     found += transcript_read_lint.problems(files)
@@ -638,12 +638,12 @@ def control_problems() -> list[str]:
 
 def rule_controls() -> list[str]:
     found = []
-    planted_import = ast.Module(body=[ast.Import(names=[ast.alias(name=STOP_GATE_MODULE)])], type_ignores=[])
-    if STOP_GATE_MODULE not in imported_modules(planted_import):
+    planted_import = ast.Module(body=[ast.Import(names=[ast.alias(name=STOP_CHECK_MODULE)])], type_ignores=[])
+    if STOP_CHECK_MODULE not in imported_modules(planted_import):
         found.append(IMPORT_CONTROL)
     if bound_twice(ast.parse(PLANTED_REBINDING)) != [PLANTED_REBOUND]:
         found.append(REBINDING_CONTROL)
-    if PLANTED_UNASSIGNED in phase_assigned_names(stop_gate_tree_stub()):
+    if PLANTED_UNASSIGNED in phase_assigned_names(stop_check_tree_stub()):
         found.append(UNASSIGNED_CONTROL)
     through_constant = phase_assigned_names(ast.parse(PLANTED_KEYED_SOURCE))
     if PLANTED_KEYED not in through_constant:
@@ -714,5 +714,5 @@ def message_controls() -> list[str]:
     return found
 
 
-def stop_gate_tree_stub() -> ast.Module:
-    return ast.parse(PLANTED_STOP_GATE)
+def stop_check_tree_stub() -> ast.Module:
+    return ast.parse(PLANTED_STOP_CHECK)

@@ -15,6 +15,7 @@ from harness.shared import (
     gate_status,
     gates_checkout,
     plain_words,
+    process_liveness,
     session_home,
     utc_marks,
     workspace_names,
@@ -26,6 +27,7 @@ from tests.shared.gate_status_bench import (
     RUNNING_PROCESS,
     Bench,
     RecordingFiles,
+    begun_at,
     printed,
     process_start_ticks,
     round_trip_moment,
@@ -105,6 +107,35 @@ def test_must_read_a_running_record_whose_pid_now_runs_with_another_start_as_sto
     assert state_of(bench, repo, checkout) == gate_status.STOPPED
 
 
+def test_must_read_a_running_record_whose_pid_began_after_it_as_stopped_where_no_creation_time_is_read() -> None:
+    bench = Bench()
+    checkout = bench.checkout()
+    repo = os.path.basename(checkout)
+    pid = generated.number()
+    created = process_start_ticks()
+    began = begun_at(created)
+    assert began.began is not None
+    later = began.began + process_liveness.START_RESOLUTION_SECONDS + generated.number()
+    bench.states[pid] = dataclasses.replace(began, began=later)
+    bench.record(
+        repo, checkout, running_record(bench, pid) | {gate_status.PROCESS_STARTED_AT: round_trip_moment(created)}
+    )
+    assert state_of(bench, repo, checkout) == gate_status.STOPPED
+
+
+def test_control_a_running_record_whose_pid_began_with_it_stays_running_where_no_creation_time_is_read() -> None:
+    bench = Bench()
+    checkout = bench.checkout()
+    repo = os.path.basename(checkout)
+    pid = generated.number()
+    created = process_start_ticks()
+    bench.states[pid] = begun_at(created)
+    bench.record(
+        repo, checkout, running_record(bench, pid) | {gate_status.PROCESS_STARTED_AT: round_trip_moment(created)}
+    )
+    assert state_of(bench, repo, checkout) == gate_status.VERDICT_RUNNING
+
+
 def test_control_a_running_record_without_a_start_time_keeps_the_bare_pid_rule() -> None:
     bench = Bench()
     checkout = bench.checkout()
@@ -176,10 +207,15 @@ def test_must_count_a_pid_that_is_no_positive_number_as_alive() -> None:
     assert [gate_status.process_alive(pid, statuses=bench.statuses) for pid in pids] == [True] * len(pids)
 
 
-def test_must_count_any_pid_as_alive_off_windows() -> None:
+def test_must_judge_a_pid_on_another_platform_by_the_same_liveness_rule() -> None:
     bench = Bench()
+    pid = generated.number()
+    bench.states[pid] = RUNNING_PROCESS
     statuses = dataclasses.replace(bench.statuses, platform=word())
-    assert gate_status.process_alive(generated.number(), statuses=statuses) is True
+    assert (
+        gate_status.process_alive(pid, statuses=statuses),
+        gate_status.process_alive(pid + generated.number(), statuses=statuses),
+    ) == (True, False)
 
 
 def test_must_judge_a_windows_pid_by_the_one_liveness_rule() -> None:

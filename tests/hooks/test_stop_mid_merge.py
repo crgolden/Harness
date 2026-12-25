@@ -1,6 +1,6 @@
 import os
 
-from harness.hooks import stop_check as gate
+from harness.hooks import stop_check as check
 from harness.hooks import work_product_closure
 from harness.shared import gate_status, session_home
 from tests.fakes import FakeFiles, fake_adapters
@@ -15,14 +15,14 @@ class RefusingProbes(FakeFiles):
 
 def test_must_ask_no_fix_of_a_red_record_mid_merge() -> None:
     state = Recorder((gate_status.RED, {}))
-    trees = gate.RedTrees(
+    trees = check.RedTrees(
         merge_in_progress=Recorder(True),
         gate_state=state,
         checkouts=Recorder([]),
         recorded_path=Recorder(None),
         holds_gated_tree=Recorder(True),
     )
-    assert (gate.failed_on_this_tree(word(), word(), word(), word(), adapters=trees), state.asked) == (False, False)
+    assert (check.failed_on_this_tree(word(), word(), word(), word(), adapters=trees), state.asked) == (False, False)
 
 
 def merging(files: FakeFiles) -> str:
@@ -35,14 +35,14 @@ def merging(files: FakeFiles) -> str:
 
 def test_must_answer_the_closure_modules_merge_read() -> None:
     files = FakeFiles()
-    assert gate.merge_pending(merging(files), adapters=fake_adapters(files)) is True
+    assert check.merge_pending(merging(files), adapters=fake_adapters(files)) is True
 
 
 def test_control_a_checkout_with_no_merge_head_is_no_merge() -> None:
-    assert gate.merge_pending(folder(word()), adapters=fake_adapters()) is False
+    assert check.merge_pending(folder(word()), adapters=fake_adapters()) is False
 
 
 def test_must_read_a_merge_read_that_raised_as_no_merge() -> None:
     errors: list[BaseException] = []
-    pending = gate.merge_pending(folder(word()), adapters=fake_adapters(RefusingProbes(), errors=errors))
+    pending = check.merge_pending(folder(word()), adapters=fake_adapters(RefusingProbes(), errors=errors))
     assert (pending, [type(error) for error in errors]) == (False, [PermissionError])

@@ -9,7 +9,7 @@ from typing import Any, NoReturn
 import pytest
 
 from harness.hooks import hook_timings, stop_timings, work_product_closure
-from harness.hooks import stop_check as gate
+from harness.hooks import stop_check as check
 from harness.shared import claude_code_protocol, env_names, text_lines, utc_marks
 from harness.testing import generated
 from tests import picks
@@ -17,7 +17,7 @@ from tests.fakes import FakeFiles, RefusingAppends, dropped
 from tests.hooks.stop_bench import written
 from tests.words import folder, word
 
-SKIPPED = {gate.DECIDE, gate.DECIDED}
+SKIPPED = {check.DECIDE, check.DECIDED}
 
 
 @pytest.fixture(autouse=True)
@@ -69,7 +69,7 @@ def test_a_checks_time_leaves_out_the_timed_checks_it_calls() -> None:
 
 
 def unwrapped(name: str) -> types.FunctionType:
-    function = getattr(gate, name)
+    function = getattr(check, name)
     original = inspect.unwrap(function)
     assert isinstance(original, types.FunctionType)
     return original
@@ -80,17 +80,17 @@ def plain_callees(codes: Iterable[types.CodeType]) -> list[str]:
     return [
         name
         for name in sorted(names)
-        if isinstance(getattr(gate, name, None), types.FunctionType)
+        if isinstance(getattr(check, name, None), types.FunctionType)
         and not unwrapped(name).__code__.co_flags & stop_timings.GENERATOR_FLAGS
     ]
 
 
-def untimed(names: Iterable[str], module: types.ModuleType = gate) -> list[str]:
+def untimed(names: Iterable[str], module: types.ModuleType = check) -> list[str]:
     return [name for name in names if inspect.unwrap(getattr(module, name)) is getattr(module, name)]
 
 
 def decision_codes() -> list[types.CodeType]:
-    return [gate.decided.__code__, *(phase.__code__ for phase in gate.DECIDE_PHASES)]
+    return [check.decided.__code__, *(phase.__code__ for phase in check.DECIDE_PHASES)]
 
 
 def test_every_function_the_decision_calls_directly_is_timed() -> None:
@@ -104,7 +104,7 @@ def test_every_function_two_calls_below_a_decide_phase_is_timed() -> None:
 
 
 def test_control_a_function_only_the_entry_reaches_is_not_timed() -> None:
-    assert inspect.unwrap(gate.envelope) is gate.envelope
+    assert inspect.unwrap(check.envelope) is check.envelope
 
 
 def closure_callees() -> list[str]:
@@ -197,7 +197,7 @@ def test_the_checks_and_decides_own_body_add_up_to_the_whole() -> None:
     fast_name, fast, slow_name, slow = two_spans()
     total, setup = fast + slow + generated.number(), float(generated.number())
     stop_timings.TIMINGS.update({fast_name: timing(fast), slow_name: timing(slow)})
-    shown = fields(stop_timings.timings_line(gate.SESSION, word(), total, setup, moment()))
+    shown = fields(stop_timings.timings_line(check.SESSION, word(), total, setup, moment()))
     expected = [
         stop_timings.SETUP_FIELD.format(setup=setup),
         hook_timings.TOTAL_FIELD.format(total=total),
@@ -211,10 +211,10 @@ def test_the_line_lists_each_check_slowest_first() -> None:
     fast_calls, slow_calls = generated.number(), generated.number()
     stop_timings.TIMINGS.update({fast_name: (fast, fast_calls), slow_name: (slow, slow_calls)})
     total, signal, when = fast + slow + generated.number(), word(), moment()
-    shown = fields(stop_timings.timings_line(gate.SESSION, signal, total, None, when))
+    shown = fields(stop_timings.timings_line(check.SESSION, signal, total, None, when))
     assert shown == [
         when.isoformat(),
-        gate.SESSION,
+        check.SESSION,
         signal,
         stop_timings.UNKNOWN_SETUP,
         hook_timings.TOTAL_FIELD.format(total=total),
@@ -241,9 +241,9 @@ def failing() -> NoReturn:
 
 def test_a_timed_copy_raises_what_the_check_raised_and_still_counts_the_call() -> None:
     name = word()
-    check = stop_timings.timed(name, failing)
+    timed = stop_timings.timed(name, failing)
     with pytest.raises(Planted):
-        check()
+        timed()
     assert picks.second(stop_timings.TIMINGS[name]) == stop_timings.ONE_CALL
 
 
@@ -352,8 +352,8 @@ def test_must_render_the_alarm_through_the_messages_override() -> None:
     override = word() + stop_timings.LATENCY_ALARM
     budgeted = {env_names.HARNESS_STOP_BUDGET_MILLISECONDS: str(budget)}
     shown = written(stop_timings.alarmed(None, total, budgeted, lambda: {stop_timings.LATENCY_ALARM.key: override}))
-    check = stop_timings.SLOWEST_CHECK.format(name=slow, spent=spent)
-    assert shown == {claude_code_protocol.SYSTEM_MESSAGE: override.format(total=total, budget=budget, check=check)}
+    slowest = stop_timings.SLOWEST_CHECK.format(name=slow, spent=spent)
+    assert shown == {claude_code_protocol.SYSTEM_MESSAGE: override.format(total=total, budget=budget, check=slowest)}
 
 
 def test_control_no_alarm_leaves_the_output_unchanged() -> None:

@@ -19,6 +19,8 @@ SYMLINK_HEADER_BYTES = 20
 JUNCTION = "JUNCTION"
 SYMLINK = "SYMLINK"
 LINK_KINDS = (JUNCTION, SYMLINK)
+MOUNT_POINT_TAG = 0xA0000003
+SYMLINK_TAG = 0xA000000C
 CLOUD_TAG_FIRST = 0x90000000
 CLOUD_TAG_LAST = 0x9000FFFF
 OTHER_TAG = "TAG 0x{tag:08x}"
@@ -41,8 +43,8 @@ USAGE = "Usage: python find_links.py <root>"
 def decode_reparse(raw: bytes) -> tuple[str, str | None]:
     (tag,) = struct.unpack_from(TAG_FORMAT, raw, TAG_AT)
     headers = {
-        stat.IO_REPARSE_TAG_MOUNT_POINT: (JUNCTION, JUNCTION_HEADER_BYTES),
-        stat.IO_REPARSE_TAG_SYMLINK: (SYMLINK, SYMLINK_HEADER_BYTES),
+        MOUNT_POINT_TAG: (JUNCTION, JUNCTION_HEADER_BYTES),
+        SYMLINK_TAG: (SYMLINK, SYMLINK_HEADER_BYTES),
     }
     if tag not in headers:
         return OTHER_TAG.format(tag=tag), None
@@ -70,7 +72,10 @@ def run(root: str, files: LinkTree) -> list[str]:
 
 def link_line(p: str, files: LinkTree) -> tuple[str, str] | None:
     attrs = files.attributes(p)
-    if attrs is None or not attrs & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+    if attrs is None:
+        target = files.symlink_target(p)
+        return None if target is None else (SYMLINK, LINK_LINE.format(kind=SYMLINK, path=p, target=target))
+    if not attrs & stat.FILE_ATTRIBUTE_REPARSE_POINT:
         return None
     raw = files.reparse_data(p)
     if raw is None or CLOUD_TAG_FIRST <= struct.unpack_from(TAG_FORMAT, raw, TAG_AT)[TAG_FIELD] <= CLOUD_TAG_LAST:

@@ -1,6 +1,6 @@
 ---
 name: coordination
-description: Register this session on the coordination board, the one permanent artifact every Claude Code session on every machine writes its cross-session and cross-machine state to (sessions, file claims, gate announcements, handoffs, audit runs, the master's inventory), never OneDrive. Use at session start, right after the goal is set; when the goal gate denies a tool call because this session is not registered; when the Stop hook refuses the ask for a goal ("not registered on the coordination board", block:unregistered); when claiming files, handing work to another session, or asking which sessions are running where or who holds a file; who is gating and who is queued on this machine is in the gate library's Join-GateQueue.ps1 -Show, never a message.
+description: Register this session on the coordination board, the one permanent artifact every Claude Code session on every machine writes its cross-session and cross-machine state to (sessions, file claims, gate announcements, handoffs, audit runs, the master's inventory), never OneDrive. Use at session start, right after the goal is set; when the goal check denies a tool call because this session is not registered; when the Stop hook refuses the ask for a goal ("not registered on the coordination board", block:unregistered); when claiming files, handing work to another session, or asking which sessions are running where or who holds a file; who is gating and who is queued on this machine is in the gate library's Join-GateQueue.ps1 -Show, never a message.
 ---
 
 # Coordination board
@@ -13,7 +13,7 @@ Machine-local state stays in `%TEMP%\claude`; anything another session or machin
 
 ## Register, first thing
 
-A session takes its first `/goal` or `GOAL:` line at once, registered or not. Until it has registered, the goal gate
+A session takes its first `/goal` or `GOAL:` line at once, registered or not. Until it has registered, the goal check
 lets only these calls and the reads (Read, Grep, Glob) run, and the Stop hook refuses every stop (`block:unregistered`):
 
 1. Read this file. The Stop hook's `block:unregistered` reason names the
@@ -37,7 +37,7 @@ doc id and summary. `harness/hooks/session_name_check.py` refuses a SendMessage,
 names a session by a `<workspace>-*` name, and its refusal resolves each name to the session ids that carry it now.
 
 A registration counts in any turn, the operator's typed one included. Artifact-write consent is a separate check:
-the goal gate denies every tool but the registration calls and the reads (Read, Grep, Glob), and the Stop hook
+the goal check denies every tool but the registration calls and the reads (Read, Grep, Glob), and the Stop hook
 refuses a registered session's stops (`block:unconsented`), until an artifact write has succeeded with its result
 recording the operator's permission decision as accepted, in any turn. Update the row's `lastSeen`, and the operator
 is asked at session start rather than when an unattended turn first writes an artifact. When a registered session is

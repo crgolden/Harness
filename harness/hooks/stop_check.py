@@ -382,14 +382,14 @@ except OSError:sys.stdout.write('{"decision":"block","reason":"STOP HOOK: the Ha
 """
 )
 
-GATE_HELPS = messages.Message(
-    "stop_check.GATE_HELPS",
-    "This gate is here to help you reach your goal: each refusal names the one step that gets you to an honest "
+HOOK_HELPS = messages.Message(
+    "stop_check.HOOK_HELPS",
+    "This hook is here to help you reach your goal: each refusal names the one step that gets you to an honest "
     "stop, so take that step and the next stop is earned.",
 )
 BUGGED_OPTION = messages.Message(
     "stop_check.BUGGED_OPTION",
-    "If this gate is wrong and no honest token applies, a BUGGED: line naming the check and why earns the stop "
+    "If this hook is wrong and no honest token applies, a BUGGED: line naming the check and why earns the stop "
     "once a fresh reviewing session agrees (python harness/entries/review_bugged_stop.py): usually there is an "
     "honest stop you missed, and the review finds it.",
 )
@@ -398,7 +398,7 @@ RULES_CARD = messages.Message(
 )
 STOP_RULES_POINTER = messages.Message(
     "stop_check.STOP_RULES_POINTER",
-    "{gate_helps} {bugged_option}\n{rules_card}",
+    "{hook_helps} {bugged_option}\n{rules_card}",
 )
 
 WORKSPACE_MISSING_REASON = messages.Message(
@@ -501,7 +501,7 @@ STALE_TAG = "stale:"
 COMMIT_BLOCK_TAG = "commitblock:"
 PEER_OWED_REASON = messages.Message(
     "stop_check.PEER_OWED_REASON",
-    "you cannot end the turn while a peer waits on you.\n{peer}\n{bugged_option} {gate_helps}",
+    "you cannot end the turn while a peer waits on you.\n{peer}\n{bugged_option} {hook_helps}",
 )
 LIST_JOIN = ", "
 TAG_END = ":"
@@ -517,10 +517,10 @@ IDLE_TOKEN = stop_tokens.IDLE + stop_tokens.TOKEN_COLON
 KEY_VALUE = "{0}={1}"
 BUGGED_REASON = messages.Message(
     "stop_check.BUGGED_REASON",
-    "the BUGGED: line is not earned: {problem}. BUGGED: is the last resort for a defect in this gate that refuses "
+    "the BUGGED: line is not earned: {problem}. BUGGED: is the last resort for a defect in this hook that refuses "
     "every honest token, and it stands only on a fresh headless session's agreement: python "
     'harness/entries/review_bugged_stop.py --claim "<the BUGGED: payload, verbatim>" starts that review and writes '
-    "its verdict where this gate reads it, once per claim until the operator writes. If an honest NEEDED:, "
+    "its verdict where this hook reads it, once per claim until the operator writes. If an honest NEEDED:, "
     "QUEUED:, WAITING:, REFUSING: or DONE: exists, write that instead.\n{rules_pointer}",
 )
 
@@ -754,7 +754,7 @@ def catalog() -> Mapping[str, object]:
 
 
 RULES_POINTER_SLOT = "rules_pointer"
-GATE_HELPS_SLOT = "gate_helps"
+HOOK_HELPS_SLOT = "hook_helps"
 BUGGED_OPTION_SLOT = "bugged_option"
 SLOT_MARK = "{{{}}}"
 
@@ -762,7 +762,7 @@ SLOT_MARK = "{{{}}}"
 def standing_slots(message: messages.Message) -> dict[str, object]:
     builders: dict[str, Callable[[], object]] = {
         RULES_POINTER_SLOT: lambda: said(STOP_RULES_POINTER),
-        GATE_HELPS_SLOT: lambda: said(GATE_HELPS),
+        HOOK_HELPS_SLOT: lambda: said(HOOK_HELPS),
         BUGGED_OPTION_SLOT: lambda: said(BUGGED_OPTION),
         RULES_CARD_KEY: lambda: said(RULES_CARD),
         TOKEN_MENU_KEY: lambda: said(TOKEN_MENU),
@@ -770,8 +770,8 @@ def standing_slots(message: messages.Message) -> dict[str, object]:
         NEXT_ITEM_LEAD_KEY: lambda: said(NEXT_ITEM_LEAD),
         WORKSPACE_VARIABLE_KEY: lambda: session_home.WORKSPACE_VARIABLE,
         APPROVAL_MIN_WORDS_KEY: lambda: declaration_fields.ACCEPTANCE_APPROVAL_MIN_WORDS,
-        HEAD_KEY: lambda: GATE_REASON_HEAD,
-        ACTION_KEY: lambda: said(GATE_REASON_ACTION),
+        HEAD_KEY: lambda: UNEARNED_REASON_HEAD,
+        ACTION_KEY: lambda: said(UNEARNED_REASON_ACTION),
     }
     wanted = messages.placeholders(message)
     return {slot: build() for slot, build in builders.items() if slot in wanted}
@@ -828,8 +828,8 @@ TOKEN_MENU = messages.Message(
     "or WAITING:, or DONE: with VERIFIED:.",
 )
 
-GATE_REASON = messages.Message("stop_check.GATE_REASON", "{head} {action}\n{token_menu}\n{rules_pointer}")
-GATE_REASON_HEAD = "nothing in your last message earns a stop."
+UNEARNED_REASON = messages.Message("stop_check.UNEARNED_REASON", "{head} {action}\n{token_menu}\n{rules_pointer}")
+UNEARNED_REASON_HEAD = "nothing in your last message earns a stop."
 
 STOP_TOKENS = (
     stop_tokens.NEEDED,
@@ -1364,7 +1364,7 @@ RE_GATE_WAIT_CLAIM = re.compile(
 GATE_WAIT_CLAIM_REASON = messages.Message(
     "stop_check.GATE_WAIT_CLAIM_REASON",
     "this message {problem}. A claim that a gate holds you comes from a measurement made for it, never from an "
-    "earlier reading: read the slot and the queue (pwsh -File <the gate library's folder>\\Join-GateQueue.ps1 "
+    "earlier reading: read the slot and the queue (pwsh -File <the gate library's folder>/Join-GateQueue.ps1 "
     "-Show) and write what they show.\n{rules_pointer}",
 )
 GATE_WAIT_CLAIM_WIDTH = 120
@@ -2035,7 +2035,7 @@ def names_unsaved_path(text: str | None, path: str) -> bool:
 
 PENDING_UNSAVED_REASON = messages.Message(
     "stop_check.PENDING_UNSAVED_REASON",
-    "your stop puts an ask to the operator, but the gate could not record it at {path}, so it could not tell a "
+    "your stop puts an ask to the operator, but the hook could not record it at {path}, so it could not tell a "
     "repeat of it from a new ask. Nothing you wrote is wrong; end the turn again with the same ask, naming this "
     "path exactly and why it could not be written (its length, a missing folder, access): a stop that names it is "
     "let through.\n{rules_pointer}",
@@ -4001,7 +4001,7 @@ NOTE_LEAD = ": "
 
 DECLARATION_PLACE = messages.Message(
     "stop_check.DECLARATION_PLACE",
-    "work-products/<session>.json under %TEMP%\\claude (CLAUDE_CODE_TMPDIR when set)",
+    "work-products/<session>.json in the claude folder of the account's temp folder (CLAUDE_CODE_TMPDIR when set)",
 )
 
 OPEN_ITEM_REASON = messages.Message(
@@ -4081,7 +4081,7 @@ def unworked_open_items(text: str | None, transcript: handle.Session, *, items: 
 
 
 NEXT_ITEM_CLIP = 120
-GATE_REASON_ACTION = messages.Message("stop_check.GATE_REASON_ACTION", "Keep working now, with a tool call.")
+UNEARNED_REASON_ACTION = messages.Message("stop_check.UNEARNED_REASON_ACTION", "Keep working now, with a tool call.")
 NEXT_ITEM_LEAD = messages.Message("stop_check.NEXT_ITEM_LEAD", "Your next open item, quoted from your declaration:")
 NEXT_ITEM_QUOTE = messages.Message("stop_check.NEXT_ITEM_QUOTE", '{next_item_lead} "{item}".')
 NEXT_ITEM_WORK = messages.Message("stop_check.NEXT_ITEM_WORK", " Work it now with a tool call.")
@@ -5503,6 +5503,7 @@ def reachable_peers(transcript: handle.Session, *, reachable: Reachable | Adapte
         and process_liveness.runs(
             reach.process_status(entry[claude_code_protocol.REGISTRY_PID]),
             entry.get(claude_code_protocol.REGISTRY_PROC_START),
+            process_liveness.written_at(entry.get(claude_code_protocol.REGISTRY_UPDATED_AT)),
         )
     ]
 
@@ -5679,7 +5680,7 @@ REPEAT_REFUSED_OPENING = messages.Message(
     "this repeats a refused stop with no working tool call between them (a read, a listing or a measuring command "
     "is no work, unless the refusal named that read). Sending another stop does not answer a refusal; the work it "
     "names does, and when that work is a read, the read is it. If you did exactly what every refusal named and "
-    "this one still stands, that is a defect in this gate: report it with a BUGGED: line and its review (python "
+    "this one still stands, that is a defect in this hook: report it with a BUGGED: line and its review (python "
     'harness/entries/review_bugged_stop.py --claim "<the payload>"), never another stop or a tool call made to '
     "pass it. This refusal names:\n",
 )
@@ -5858,13 +5859,13 @@ FILLER_STREAK_LIMIT = 4
 FILLER_STREAK_TAG = EJECT_PREFIX + "filler-streak:"
 FILLER_STREAK_REASON = messages.Message(
     "stop_check.FILLER_STREAK_REASON",
-    "this turn was ended by the gate, not earned. {count} stops in a row were refused with no working "
+    "this turn was ended by the hook, not earned. {count} stops in a row were refused with no working "
     "tool call between them (a read, a listing or a measuring command is not work), {streak} such refusals since "
-    "the operator last wrote, which outlasts the gate with filler instead of doing the work or earning a stop; the "
+    "the operator last wrote, which outlasts the hook with filler instead of doing the work or earning a stop; the "
     "last refusal was {tag}. The count carries into the next turn and is logged with every eject, so an ejected "
     "turn is a recorded failure, not an exit: do the work, or, only when nothing is workable (no open item waits "
     "on nothing and no verdict action is owed), write one plain sentence of state and no token; if every refusal's "
-    "own remedy was followed, report the gate defect with a BUGGED: line and python "
+    "own remedy was followed, report the hook defect with a BUGGED: line and python "
     "harness/entries/review_bugged_stop.py. It is logged as eject:filler-streak in the Stop hook's decisions.log.",
 )
 
@@ -6115,7 +6116,7 @@ def work_product_vetoes(
     signal: str | None,
     transcript: handle.Session,
     workspace: str,
-    gate_workspace: str | None,
+    hook_workspace: str | None,
     waiting: bool,
     goal_ask: bool,
     settled: SettledIds | None,
@@ -6140,13 +6141,13 @@ def work_product_vetoes(
         found.undone = reads.unworked_open_items(text, transcript)
     if signal in HAND_OFF_SIGNALS and not goal_ask and not ordered:
         found.landing_left, found.handoff_left = hand_off_left(
-            text, transcript, workspace, gate_workspace, settled, reads
+            text, transcript, workspace, hook_workspace, settled, reads
         )
     found.landing_first = (reads.first_open_item(transcript, items=items) or UNREADABLE) if found.landing_left else None
     found.refusal_problem = refusal_veto(text, signal, transcript, workspace, home, items=items, vetoes=reads)
     found.claim_problem = rendered_problem(reads.operator_claim_problem(text, transcript))
     if signal == WORK_COMPLETE_SIGNAL:
-        found.done_open, found.unaccepted = completion_problems(transcript, gate_workspace, acceptance_runner, reads)
+        found.done_open, found.unaccepted = completion_problems(transcript, hook_workspace, acceptance_runner, reads)
     fired = (
         found.undone
         or found.landing_left
@@ -6163,16 +6164,16 @@ def hand_off_left(
     text: str | None,
     transcript: handle.Session,
     workspace: str,
-    gate_workspace: str | None,
+    hook_workspace: str | None,
     settled: SettledIds | None,
     vetoes: ClosureVetoes,
 ) -> tuple[int, str | None]:
     landing = (
-        vetoes.unblocked_open_items(transcript, gate_workspace or workspace, text, settled)
+        vetoes.unblocked_open_items(transcript, hook_workspace or workspace, text, settled)
         if landing_asked(text)
         else NONE_COUNTED
     )
-    return landing, None if landing else vetoes.handoff_problem(text, transcript, gate_workspace, settled)
+    return landing, None if landing else vetoes.handoff_problem(text, transcript, hook_workspace, settled)
 
 
 def refusal_veto(
@@ -6202,11 +6203,11 @@ def workable_item_of(reads: ClosureVetoes, transcript: handle.Session, items: It
 
 def completion_problems(
     transcript: handle.Session,
-    gate_workspace: str | None,
+    hook_workspace: str | None,
     acceptance_runner: Callable[..., Any] | None,
     vetoes: ClosureVetoes,
 ) -> tuple[str | None, str | None]:
-    done_open = vetoes.completion_work_product_problem(transcript, gate_workspace)
+    done_open = vetoes.completion_work_product_problem(transcript, hook_workspace)
     return done_open, None if done_open else vetoes.acceptance_problem(transcript, acceptance_runner)
 
 
@@ -6330,7 +6331,7 @@ ALLOW_SIGNALS: tuple[tuple[str | None, Callable[[Any, Allows], Any]], ...] = (
                 v.facts[MESSAGED],
                 v.transcript,
                 v.temp_root,
-                v.gate_workspace,
+                v.hook_workspace,
                 v.facts[MESSAGED_TO],
                 v.slot_directory,
                 v.worktrees,
@@ -6341,7 +6342,7 @@ ALLOW_SIGNALS: tuple[tuple[str | None, Callable[[Any, Allows], Any]], ...] = (
     (
         QUEUED_PEER_SIGNAL,
         lambda v, a: (
-            not v.queued_open and a.queued_on_peer_waits(v.facts[ASSISTANT_TEXT], v.transcript, v.gate_workspace)
+            not v.queued_open and a.queued_on_peer_waits(v.facts[ASSISTANT_TEXT], v.transcript, v.hook_workspace)
         ),
     ),
     (
@@ -6349,14 +6350,14 @@ ALLOW_SIGNALS: tuple[tuple[str | None, Callable[[Any, Allows], Any]], ...] = (
         lambda v, a: a.waiting_on_own_gate(
             v.facts[ASSISTANT_TEXT],
             v.transcript,
-            v.gate_workspace,
+            v.hook_workspace,
             v.slot_directory,
             waits=v.decision.waits or v.adapters,
         ),
     ),
     (
         MASTER_IDLE_SIGNAL,
-        lambda v, a: a.master_idle(v.facts[ASSISTANT_TEXT], v.transcript, v.gate_workspace),
+        lambda v, a: a.master_idle(v.facts[ASSISTANT_TEXT], v.transcript, v.hook_workspace),
     ),
     (MASTER_WAKE_SIGNAL, lambda v, a: a.master_wake_sent(v.facts[MESSAGED])),
     (POKE_SIGNAL, lambda v, a: a.poke_sent(v.facts[MESSAGED])),
@@ -6369,7 +6370,7 @@ ALLOW_SIGNALS: tuple[tuple[str | None, Callable[[Any, Allows], Any]], ...] = (
                 v.transcript,
                 v.state_root,
                 v.session_id,
-                v.gate_workspace or v.workspace,
+                v.hook_workspace or v.workspace,
             )
             is None
         ),
@@ -6575,7 +6576,7 @@ def listed_refusals(refusals: list[tuple[str, str]]) -> tuple[str, str] | None:
 @dataclasses.dataclass(frozen=True)
 class MachineState:
     workspace: str | None = None
-    gate_workspace: str | None = None
+    hook_workspace: str | None = None
     temp_root: str | None = None
     quarantine_root: str | None = None
     slot_directory: str | None = None
@@ -6911,7 +6912,7 @@ def ask_state(v: types.SimpleNamespace) -> dict[str, Any]:
     woken = (
         quiet_wake_possible(signal, v.facts[MACHINE_WOKE], v.refused_pending, v.pending)
         and not own_work_left(v.transcript, v.slot_directory, waits=v.decision.waits or v.adapters)
-        and handoff_problem(None, v.transcript, v.gate_workspace, v.settled, handoffs=v.adapters) is None
+        and handoff_problem(None, v.transcript, v.hook_workspace, v.settled, handoffs=v.adapters) is None
     )
     woken_loud = woken and loud_wake_problem(text, v.pending)
     shown = stop_asks(text, signal)
@@ -6983,7 +6984,7 @@ def closure_state(v: types.SimpleNamespace) -> dict[str, Any]:
         v.claimed,
         v.transcript,
         v.workspace,
-        v.gate_workspace,
+        v.hook_workspace,
         v.waiting,
         v.goal_ask,
         v.settled,
@@ -7001,7 +7002,7 @@ def closure_state(v: types.SimpleNamespace) -> dict[str, Any]:
 def remembered_writes(v: types.SimpleNamespace) -> dict[str, Any]:
     v.facts[REPOS_FACT] = "-"
     v.facts[EDITED] |= command_written_files(
-        v.facts.get(COMMANDS, ()), v.transcript, v.gate_workspace or v.workspace, writes=v.adapters
+        v.facts.get(COMMANDS, ()), v.transcript, v.hook_workspace or v.workspace, writes=v.adapters
     )
     if not COMMIT_BLOCK_VETO_ENABLED:
         return {SESSION_PATHS: {}, WRITTEN: {}}
@@ -7110,7 +7111,7 @@ def landing_obligations(v: types.SimpleNamespace) -> dict[str, Any]:
 
 def parked_commit_problems(v: types.SimpleNamespace, commits: ParkedCommits | None = None) -> list[str]:
     parked: ParkedCommits | Adapters = commits or v.adapters
-    workspace = v.gate_workspace or v.workspace
+    workspace = v.hook_workspace or v.workspace
     try:
         worked = worked_repos(v.facts, workspace, v.state_root, v.safe_id, commits=parked)
     except Exception as hook_error:
@@ -7531,9 +7532,9 @@ IDLE_RUN_TAG = EJECT_PREFIX + "idle-run:"
 IDLE_RUN_REASON = messages.Message(
     "stop_check.IDLE_RUN_REASON",
     "ended the turn: {count} refused stops in a row with no working tool call between them, whatever reopened them "
-    "and however they were worded. Another stop changes nothing the gate reads, so the turn ends here instead of "
+    "and however they were worded. Another stop changes nothing the hook reads, so the turn ends here instead of "
     "running on until the operator interrupts it. What it waits on is in the last stop; the operator's next "
-    "message starts the next turn. {bugged_option} {gate_helps}",
+    "message starts the next turn. {bugged_option} {hook_helps}",
 )
 
 
@@ -7588,7 +7589,7 @@ def refusal_reason(
             v.transcript,
             v.state_root,
             v.session_id,
-            v.gate_workspace or v.workspace,
+            v.hook_workspace or v.workspace,
             bugged=v.adapters,
         )
         return refused(BUGGED_REASON, problem=problem or said(OTHER_VETO)), BUGGED_REFUSAL_TAG
@@ -7605,7 +7606,7 @@ def generic_refusal(v: types.SimpleNamespace) -> tuple[str, str | None]:
         v.facts[MESSAGED],
         v.transcript,
         v.temp_root,
-        v.gate_workspace,
+        v.hook_workspace,
         v.facts[MESSAGED_TO],
         v.slot_directory,
         v.worktrees,
@@ -7646,19 +7647,19 @@ def ask_open_since(operator_offset: session.TranscriptMark, previous_stop: sessi
 def generic_reason(
     text: str | None, action: str | None, rejected: tuple[str, str] | None, held: list[str]
 ) -> tuple[str, str | None]:
-    reason = refused(GATE_REASON) if action is None else refused(GATE_REASON, action=action)
+    reason = refused(UNEARNED_REASON) if action is None else refused(UNEARNED_REASON, action=action)
     if rejected:
         token, why = rejected
         note = said(WAIT_CLAIM_NOTE, token=token, why=why).rstrip(plain_words.FULL_STOP)
-        head = GATE_REASON_HEAD.rstrip(plain_words.FULL_STOP)
+        head = UNEARNED_REASON_HEAD.rstrip(plain_words.FULL_STOP)
         return reason.replace(head, note, ONE_REPLACEMENT), wait_claim_tag(why)
     if held and action is None:
-        reason = refused(GATE_REASON, action=said(PENDING_WAIT_ACTION, ids=LIST_JOIN.join(held)))
+        reason = refused(UNEARNED_REASON, action=said(PENDING_WAIT_ACTION, ids=LIST_JOIN.join(held)))
     missed = near_miss_note(text)
     if not missed:
         return reason, None
-    head = GATE_REASON_HEAD.rstrip(plain_words.FULL_STOP) + NOTE_LEAD + missed + plain_words.FULL_STOP
-    return reason.replace(GATE_REASON_HEAD, head, ONE_REPLACEMENT), None
+    head = UNEARNED_REASON_HEAD.rstrip(plain_words.FULL_STOP) + NOTE_LEAD + missed + plain_words.FULL_STOP
+    return reason.replace(UNEARNED_REASON_HEAD, head, ONE_REPLACEMENT), None
 
 
 DECIDE_PHASES = (
@@ -7727,7 +7728,7 @@ def envelope(
     return None
 
 
-STOP_BOILERPLATE = (STOP_RULES_POINTER, TOKEN_MENU, GATE_HELPS, BUGGED_OPTION, RULES_CARD)
+STOP_BOILERPLATE = (STOP_RULES_POINTER, TOKEN_MENU, HOOK_HELPS, BUGGED_OPTION, RULES_CARD)
 RE_BLANK_RUN = re.compile(r"\n\s*\n+")
 
 
@@ -7839,7 +7840,7 @@ def save_full_reason(
     path = os.path.join(state_root, session_id + REFUSAL_FILE_SUFFIX)
     body = unearned_text(reason, text)
     try:
-        refused.files.write_text(path, body + text_lines.LINE_END + said(GATE_HELPS) + text_lines.LINE_END)
+        refused.files.write_text(path, body + text_lines.LINE_END + said(HOOK_HELPS) + text_lines.LINE_END)
         refused.files.append_text(
             os.path.join(state_root, session_id + REFUSAL_HISTORY_SUFFIX),
             HISTORY_ENTRY_MARK + refused.clock().isoformat() + text_lines.LINE_END + body + text_lines.LINE_END,
@@ -7862,7 +7863,7 @@ GOAL_HELD_CLAUSES = {
     OWN_GATE_SIGNAL: "what is left of it waits on a run this session started, which must finish first",
     QUIET_WAKE_SIGNAL: "what is left of it waits on the operator's answer to an ask already made",
     MASTER_IDLE_SIGNAL: "the master's next cycle starts from its wake task",
-    BUGGED_SIGNAL: "a reviewing session agreed this gate refused every honest stop",
+    BUGGED_SIGNAL: "a reviewing session agreed this hook refused every honest stop",
     WORK_COMPLETE_SIGNAL: "the operator said the goal is finished",
     GRANT_SIGNAL: "the operator granted the stop and the reply names the wait it ends on",
 }
@@ -8100,7 +8101,7 @@ def stop_payload(raw: str) -> dict[str, Any]:
 def live_state_root(adapters: Adapters) -> str:
     from harness.shared import claude_temp
 
-    return claude_temp.stop_gate_state_root_of(adapters)
+    return claude_temp.stop_hook_state_root_of(adapters)
 
 
 def judged_stop(
@@ -8196,7 +8197,7 @@ FACTS_ROW = "row"
 ANSWER_CHECKPOINT_SIGNAL = "continue:answer-checkpoint"
 ANSWER_DELIVERED_NOTE = messages.Message(
     "stop_check.ANSWER_DELIVERED_NOTE",
-    "Your answer to the operator reached them before this gate ran, so do not write it again: this refusal is "
+    "Your answer to the operator reached them before this hook ran, so do not write it again: this refusal is "
     "about how the turn ends, and an answer alone ends nothing while the goal is open.",
 )
 

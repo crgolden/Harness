@@ -7,7 +7,7 @@ from tests import picks
 from tests.hooks.dispatch_bench import (
     Bench,
     call_payload,
-    gates,
+    checks,
     judged,
     judging,
     routed,
@@ -21,21 +21,21 @@ def name() -> str:
     return generated.lowercase_token()
 
 
-def test_must_route_a_gate_for_every_tool_to_any_tool() -> None:
-    gate = name()
-    assert dispatcher.applicable(((gate, dispatcher.ALL_TOOLS, judged),), generated.uppercase_token()) == [
-        (gate, judged)
+def test_must_route_a_check_for_every_tool_to_any_tool() -> None:
+    check = name()
+    assert dispatcher.applicable(((check, dispatcher.ALL_TOOLS, judged),), generated.uppercase_token()) == [
+        (check, judged)
     ]
 
 
-def test_must_route_a_listed_gate_to_its_tool() -> None:
-    gate, tool = name(), generated.uppercase_token()
-    assert dispatcher.applicable(((gate, (tool,), judged),), tool) == [(gate, judged)]
+def test_must_route_a_listed_check_to_its_tool() -> None:
+    check, tool = name(), generated.uppercase_token()
+    assert dispatcher.applicable(((check, (tool,), judged),), tool) == [(check, judged)]
 
 
-def test_control_a_listed_gate_never_judges_another_tool() -> None:
-    gate = name()
-    assert dispatcher.applicable(((gate, (generated.uppercase_token(),), judged),), name()) == []
+def test_control_a_listed_check_never_judges_another_tool() -> None:
+    check = name()
+    assert dispatcher.applicable(((check, (generated.uppercase_token(),), judged),), name()) == []
 
 
 def test_must_run_the_page_read_reminder_after_every_tool() -> None:
@@ -47,12 +47,12 @@ def test_must_run_the_deferred_refusal_reminder_after_every_tool() -> None:
     assert dispatcher.INVOKE_DEFERRED_REFUSAL_REMINDER in reminders
 
 
-def test_must_route_a_monitor_call_to_the_main_checkout_gate() -> None:
-    assert dispatcher.INVOKE_MAIN_CHECKOUT_GATE in routed(dispatcher.PRE_GATES, dispatcher.MONITOR)
+def test_must_route_a_monitor_call_to_the_main_checkout_check() -> None:
+    assert dispatcher.INVOKE_MAIN_CHECKOUT_CHECK in routed(dispatcher.PRE_CHECKS, dispatcher.MONITOR)
 
 
-def test_must_route_a_glob_to_the_cadence_gate() -> None:
-    assert dispatcher.INVOKE_GATE_CADENCE_GATE in routed(dispatcher.PRE_GATES, claude_code_protocol.GLOB)
+def test_must_route_a_glob_to_the_cadence_check() -> None:
+    assert dispatcher.INVOKE_GATE_CADENCE_CHECK in routed(dispatcher.PRE_CHECKS, claude_code_protocol.GLOB)
 
 
 def test_must_take_a_decision_and_a_reason_as_a_verdict() -> None:
@@ -107,64 +107,64 @@ def test_control_a_verdict_is_no_reminder() -> None:
     assert not dispatcher.is_reminder(verdict(dispatcher.DENY))
 
 
-def test_must_judge_every_applicable_gate_and_keep_each_outcome_in_order() -> None:
+def test_must_judge_every_applicable_check_and_keep_each_outcome_in_order() -> None:
     first, second = name(), name()
     ruled, kept = verdict(dispatcher.DENY), verdict(dispatcher.ALLOW)
     bench = Bench({first: judging(ruled), second: judging(kept)})
     results = dispatcher.run(
-        gates(first, second), call_payload(name()), transcript(), dispatcher.is_verdict, bench.dispatch()
+        checks(first, second), call_payload(name()), transcript(), dispatcher.is_verdict, bench.dispatch()
     )
     assert results == [(first, ruled, None), (second, kept, None)]
 
 
-def test_must_hand_every_gate_the_payload_and_the_dispatchs_environment_files_and_adapters() -> None:
-    gate = name()
+def test_must_hand_every_check_the_payload_and_the_dispatchs_environment_files_and_adapters() -> None:
+    check = name()
     module = judging(verdict(dispatcher.DEFER))
-    bench = Bench({gate: module}, {name(): name()})
+    bench = Bench({check: module}, {name(): name()})
     payload, handed = call_payload(name()), transcript()
-    dispatcher.run(gates(gate), payload, handed, dispatcher.is_verdict, bench.dispatch())
+    dispatcher.run(checks(check), payload, handed, dispatcher.is_verdict, bench.dispatch())
     module.judge.assert_called_once_with(dispatcher.Call(payload, handed, bench.environ, bench.files, bench.adapters))
 
 
-def test_must_record_a_gate_that_cannot_be_imported_and_never_judge_it() -> None:
-    gate = name()
+def test_must_record_a_check_that_cannot_be_imported_and_never_judge_it() -> None:
+    check = name()
     bench = Bench()
     [(found, outcome, failure)] = dispatcher.run(
-        gates(gate), call_payload(name()), transcript(), dispatcher.is_verdict, bench.dispatch()
+        checks(check), call_payload(name()), transcript(), dispatcher.is_verdict, bench.dispatch()
     )
-    assert (found, outcome, bench.error_types()) == (gate, None, [KeyError])
+    assert (found, outcome, bench.error_types()) == (check, None, [KeyError])
     assert KeyError.__name__ in str(failure)
 
 
-def test_must_record_a_gate_whose_judgment_raises_and_name_its_error() -> None:
-    gate = name()
-    bench = Bench({gate: judging(LookupError(generated.text()))})
+def test_must_record_a_check_whose_judgment_raises_and_name_its_error() -> None:
+    check = name()
+    bench = Bench({check: judging(LookupError(generated.text()))})
     [(_, outcome, failure)] = dispatcher.run(
-        gates(gate), call_payload(name()), transcript(), dispatcher.is_verdict, bench.dispatch()
+        checks(check), call_payload(name()), transcript(), dispatcher.is_verdict, bench.dispatch()
     )
     assert (outcome, bench.error_types()) == (None, [LookupError])
     assert LookupError.__name__ in str(failure)
 
 
-def test_must_fail_a_gate_that_returns_no_verdict_naming_what_it_returned() -> None:
-    gate, returned = name(), generated.text()
-    bench = Bench({gate: judging(returned)})
-    results = dispatcher.run(gates(gate), call_payload(name()), transcript(), dispatcher.is_verdict, bench.dispatch())
-    assert results == [(gate, None, dispatcher.NOT_A_VERDICT.format(outcome=repr(returned)))]
+def test_must_fail_a_check_that_returns_no_verdict_naming_what_it_returned() -> None:
+    check, returned = name(), generated.text()
+    bench = Bench({check: judging(returned)})
+    results = dispatcher.run(checks(check), call_payload(name()), transcript(), dispatcher.is_verdict, bench.dispatch())
+    assert results == [(check, None, dispatcher.NOT_A_VERDICT.format(outcome=repr(returned)))]
 
 
-def test_must_fail_a_gate_that_exits_instead_of_returning_a_verdict() -> None:
-    gate = name()
-    bench = Bench({gate: judging(SystemExit())})
-    results = dispatcher.run(gates(gate), call_payload(name()), transcript(), dispatcher.is_verdict, bench.dispatch())
-    assert (results, bench.error_types()) == ([(gate, None, dispatcher.ENDED_WITHOUT_A_VERDICT)], [RuntimeError])
+def test_must_fail_a_check_that_exits_instead_of_returning_a_verdict() -> None:
+    check = name()
+    bench = Bench({check: judging(SystemExit())})
+    results = dispatcher.run(checks(check), call_payload(name()), transcript(), dispatcher.is_verdict, bench.dispatch())
+    assert (results, bench.error_types()) == ([(check, None, dispatcher.ENDED_WITHOUT_A_VERDICT)], [RuntimeError])
 
 
-def test_must_fail_a_gate_whose_import_exits_and_every_gate_after_it() -> None:
+def test_must_fail_a_check_whose_import_exits_and_every_check_after_it() -> None:
     first, second = name(), name()
     bench = Bench({first: SystemExit(), second: judging(verdict(dispatcher.ALLOW))})
     results = dispatcher.run(
-        gates(first, second), call_payload(name()), transcript(), dispatcher.is_verdict, bench.dispatch()
+        checks(first, second), call_payload(name()), transcript(), dispatcher.is_verdict, bench.dispatch()
     )
     assert results == [
         (first, None, dispatcher.ENDED_WITHOUT_BEING_IMPORTED),
@@ -172,42 +172,42 @@ def test_must_fail_a_gate_whose_import_exits_and_every_gate_after_it() -> None:
     ]
 
 
-def test_must_time_each_gates_import_and_note_its_judgment_with_its_decision() -> None:
-    gate = name()
-    bench = Bench({gate: judging(verdict(dispatcher.ASK))})
-    dispatcher.run(gates(gate), call_payload(name()), transcript(), dispatcher.is_verdict, bench.dispatch())
+def test_must_time_each_checks_import_and_note_its_judgment_with_its_decision() -> None:
+    check = name()
+    bench = Bench({check: judging(verdict(dispatcher.ASK))})
+    dispatcher.run(checks(check), call_payload(name()), transcript(), dispatcher.is_verdict, bench.dispatch())
     assert bench.clock.added == [
-        (dispatcher.IMPORT + gate, bench.clock.elapsed(), None),
-        (dispatcher.GATE + gate, bench.clock.elapsed(), dispatcher.ASK),
+        (dispatcher.IMPORT + check, bench.clock.elapsed(), None),
+        (dispatcher.CHECK + check, bench.clock.elapsed(), dispatcher.ASK),
     ]
 
 
 def test_must_note_an_import_that_failed_on_the_clock() -> None:
-    gate = name()
+    check = name()
     bench = Bench()
-    dispatcher.run(gates(gate), call_payload(name()), transcript(), dispatcher.is_verdict, bench.dispatch())
-    assert bench.clock.added == [(dispatcher.IMPORT + gate, bench.clock.elapsed(), dispatcher.FAILED)]
+    dispatcher.run(checks(check), call_payload(name()), transcript(), dispatcher.is_verdict, bench.dispatch())
+    assert bench.clock.added == [(dispatcher.IMPORT + check, bench.clock.elapsed(), dispatcher.FAILED)]
 
 
 def test_must_note_a_judgment_that_raised_failed_on_the_clock() -> None:
-    gate = name()
-    bench = Bench({gate: judging(LookupError())})
-    dispatcher.run(gates(gate), call_payload(name()), transcript(), dispatcher.is_verdict, bench.dispatch())
-    assert picks.last(bench.clock.added) == (dispatcher.GATE + gate, bench.clock.elapsed(), dispatcher.FAILED)
+    check = name()
+    bench = Bench({check: judging(LookupError())})
+    dispatcher.run(checks(check), call_payload(name()), transcript(), dispatcher.is_verdict, bench.dispatch())
+    assert picks.last(bench.clock.added) == (dispatcher.CHECK + check, bench.clock.elapsed(), dispatcher.FAILED)
 
 
 def test_must_note_an_outcome_that_is_no_verdict_failed_on_the_clock() -> None:
-    gate = name()
-    bench = Bench({gate: judging(generated.text())})
-    dispatcher.run(gates(gate), call_payload(name()), transcript(), dispatcher.is_verdict, bench.dispatch())
-    assert picks.last(bench.clock.added) == (dispatcher.GATE + gate, bench.clock.elapsed(), dispatcher.FAILED)
+    check = name()
+    bench = Bench({check: judging(generated.text())})
+    dispatcher.run(checks(check), call_payload(name()), transcript(), dispatcher.is_verdict, bench.dispatch())
+    assert picks.last(bench.clock.added) == (dispatcher.CHECK + check, bench.clock.elapsed(), dispatcher.FAILED)
 
 
 def test_must_note_a_reminder_that_had_something_to_say_on_the_clock() -> None:
-    gate = name()
-    bench = Bench({gate: judging(said())})
-    dispatcher.run(gates(gate), call_payload(name()), transcript(), dispatcher.is_reminder, bench.dispatch())
-    assert picks.last(bench.clock.added) == (dispatcher.GATE + gate, bench.clock.elapsed(), dispatcher.REMINDER)
+    check = name()
+    bench = Bench({check: judging(said())})
+    dispatcher.run(checks(check), call_payload(name()), transcript(), dispatcher.is_reminder, bench.dispatch())
+    assert picks.last(bench.clock.added) == (dispatcher.CHECK + check, bench.clock.elapsed(), dispatcher.REMINDER)
 
 
 def test_must_hand_back_what_a_guarded_check_returned() -> None:
@@ -232,7 +232,7 @@ def test_must_record_a_guarded_check_that_exited_without_returning() -> None:
     assert bench.error_types() == [RuntimeError]
 
 
-def test_must_describe_each_failure_under_its_gates_name() -> None:
+def test_must_describe_each_failure_under_its_checks_name() -> None:
     first, second, why, other = name(), name(), generated.text(), generated.text()
     assert dispatcher.describe([(first, why), (second, other)]) == (
         dispatcher.FAILURE_LINE.format(name=first, failure=why)

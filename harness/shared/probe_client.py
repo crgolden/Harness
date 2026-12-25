@@ -47,7 +47,7 @@ STARTED_PHASE = "the probe host's key, the start of a new host and the attach to
 UNREACHED_LINE = "PROBE: FAILED (no probe host answered on pipe {pipe} within {seconds}s of starting one)"
 FOREIGN_LINE = "PROBE: FAILED (the pipe {pipe} is held by a process of another account, so the probe sends it nothing)"
 CLOSED_LINE = "PROBE: FAILED (the probe host closed its pipe before the probe's exit code)"
-USAGE_LINE = "PROBE: FAILED (the probe client takes \"<checkout>\\gate.ps1\" -Only '<file>::<test>')"
+USAGE_LINE = "PROBE: FAILED (the probe client takes \"<checkout>/gate.ps1\" -Only '<file>::<test>')"
 
 
 @dataclass(frozen=True)
@@ -55,10 +55,12 @@ class Runtime:
     environment: Mapping[str, str]
     directory: str
     temp_folder: str
-    age: Callable[[], float]
+    age: Callable[[], float | None]
     clock: Callable[[], float]
+    pause: Callable[[float], None]
     is_file: Callable[[str], bool]
     read_bytes: Callable[[str], bytes]
+    has_pipe_folder: bool
     wait_for: Callable[[str, int], bool]
     open_pipe: Callable[[str], BinaryIO]
     owned: Callable[[BinaryIO], bool]
@@ -73,9 +75,9 @@ class Connection:
     phase: str
 
 
-def age_of(created: int | None, now: float) -> float:
+def age_of(created: int | None, now: float) -> float | None:
     if created is None:
-        return float(NO_TIME_LEFT)
+        return None
     return (now * FILETIME_TICKS_PER_SECOND + FILETIME_UNIX_START - created) / FILETIME_TICKS_PER_SECOND
 
 
@@ -117,11 +119,14 @@ def attached(name: str, milliseconds: int, runtime: Runtime) -> BinaryIO | None:
         left = int((deadline - runtime.clock()) * MILLISECONDS_PER_SECOND)
         if left <= NO_TIME_LEFT:
             return None
-        if runtime.wait_for(name, min(left, WAIT_SLICE_MILLISECONDS)):
+        sliced = min(left, WAIT_SLICE_MILLISECONDS)
+        slice_end = runtime.clock() + sliced / MILLISECONDS_PER_SECOND
+        if runtime.wait_for(name, sliced):
             try:
                 return runtime.open_pipe(name)
             except OSError:
-                continue
+                pass
+        runtime.pause(max(float(NO_TIME_LEFT), slice_end - runtime.clock()))
 
 
 def host_command(root: str, name: str) -> list[str]:
@@ -194,7 +199,7 @@ def probed(arguments: Sequence[str], runtime: Runtime) -> int:
     started = runtime.age()
     owner = named_value(runtime.environment, GATE_OWNER_VARIABLE)
     root = library_root(gate, runtime)
-    if owner is None or root is None:
+    if owner is None or root is None or not runtime.has_pipe_folder:
         return fallback(gate, only, runtime)
     attach_started = runtime.clock()
     settings = json.loads(runtime.read_bytes(os.path.join(root, SETTINGS_FILE)).decode(text_lines.UTF8))
@@ -202,6 +207,7 @@ def probed(arguments: Sequence[str], runtime: Runtime) -> int:
     connection = connected(name, root, settings, runtime)
     if connection is None:
         return FAILED
-    phases = [phase(START_PHASE, started), phase(connection.phase, runtime.clock() - attach_started)]
+    measured = [] if started is None else [phase(START_PHASE, started)]
+    phases = [*measured, phase(connection.phase, runtime.clock() - attach_started)]
     request = request_line(os.path.dirname(os.path.abspath(gate)), only, phases, runtime)
     return served(name, connection, request, runtime)

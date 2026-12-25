@@ -1,7 +1,7 @@
 import os
 from typing import Any
 
-from harness.hooks import stop_check as gate
+from harness.hooks import stop_check as check
 from harness.hooks import work_product_closure
 from harness.testing import generated
 from tests import picks
@@ -39,8 +39,8 @@ class Bench:
         self.errors: list[BaseException] = []
 
     @property
-    def writes(self) -> gate.CommandWrites:
-        return gate.CommandWrites(
+    def writes(self) -> check.CommandWrites:
+        return check.CommandWrites(
             cadence_module=lambda: self.cadence,
             decision_cache=self.caches,
             changed_files=self.changed,
@@ -54,7 +54,7 @@ class Bench:
         return command
 
     def written(self, *commands: str) -> set[str]:
-        return gate.command_written_files(list(commands), self.transcript, self.workspace, writes=self.writes)
+        return check.command_written_files(list(commands), self.transcript, self.workspace, writes=self.writes)
 
     def targeted(self) -> Any:
         return picks.first(self.changed.args).session_command_checkouts(self.transcript, word())
@@ -62,12 +62,12 @@ class Bench:
 
 def test_must_build_the_live_bundle_from_the_module_readers() -> None:
     adapters = fake_adapters()
-    reads = gate.process_command_writes(adapters)
+    reads = check.process_command_writes(adapters)
     loader = reads.cadence_module
     assert (*bound(loader), reads.decision_cache, reads.folder) == (
-        gate.cadence_module,
+        check.cadence_module,
         dict(adapters=adapters),
-        gate.decision_cache,
+        check.decision_cache,
         adapters.files,
     )
 
@@ -145,7 +145,7 @@ def test_must_hand_the_closure_the_session_s_reads() -> None:
 def test_must_hand_the_closure_the_decision_s_git_cache() -> None:
     bench = Bench()
     bench.written(bench.command_into(bench.checkout))
-    assert bench.caches.args == (gate.GIT_STATE,)
+    assert bench.caches.args == (check.GIT_STATE,)
 
 
 def test_must_name_each_file_the_closure_attributes_by_its_full_path() -> None:
@@ -166,12 +166,12 @@ def test_must_record_a_closure_read_that_raised_and_find_no_written_file() -> No
 
 def test_must_record_a_cadence_load_that_raised_and_find_no_written_file() -> None:
     bench, loader = Bench(), Raising()
-    writes = gate.CommandWrites(
+    writes = check.CommandWrites(
         cadence_module=loader,
         decision_cache=bench.caches,
         changed_files=bench.changed,
         folder=bench.files,
         record=bench.errors.append,
     )
-    found = gate.command_written_files([word()], bench.transcript, bench.workspace, writes=writes)
+    found = check.command_written_files([word()], bench.transcript, bench.workspace, writes=writes)
     assert (found, str(picks.first(bench.errors))) == (set(), loader.message)

@@ -1,7 +1,7 @@
 import pytest
 
 from harness.hooks import landing_claims
-from harness.hooks import stop_check as gate
+from harness.hooks import stop_check as check
 from harness.hooks import stop_hook_card_lint as lint
 from harness.shared import plain_words, stop_tokens, text_lines
 from harness.testing import generated
@@ -43,8 +43,8 @@ def test_control_a_refusal_at_its_line_limit_has_no_problem() -> None:
 GENERIC_TOKENS = (
     landing_claims.NEEDED,
     stop_tokens.REFUSING + stop_tokens.TOKEN_COLON,
-    gate.QUEUED_TOKEN,
-    gate.WAITING_TOKEN,
+    check.QUEUED_TOKEN,
+    check.WAITING_TOKEN,
     stop_tokens.DONE + stop_tokens.TOKEN_COLON,
     stop_tokens.VERIFIED + stop_tokens.TOKEN_COLON,
     stop_tokens.STOP_HOOK_RULES_TXT,
@@ -52,4 +52,4 @@ GENERIC_TOKENS = (
 
 
 def test_the_generic_reason_names_every_token_and_the_card() -> None:
-    assert missing(gate.refused(gate.GATE_REASON), GENERIC_TOKENS) == []
+    assert missing(check.refused(check.UNEARNED_REASON), GENERIC_TOKENS) == []

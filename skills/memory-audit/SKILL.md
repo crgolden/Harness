@@ -170,7 +170,7 @@ project, is a setup choice. Report it as a deviation, never as a defect to repai
   A single script invocation is one approval for the whole set.
 - **Emit line endings explicitly to match the store's existing convention** (measure it first). The
   `Write` tool emits LF regardless of the target, and `Set-Content`/`Out-File` introduce CRLF into LF
-  files in synced folders; no gate downstream sees either.
+  files in synced folders; no check downstream sees either.
 - **Re-add `modified` yourself** (an ISO 8601 UTC timestamp, nested under `metadata:` beside `type`;
   copy the shape from a file the harness wrote). Claude Code stamps that field when *it* writes a memory
   file, so a script write leaves every file with no freshness signal, and that signal is what warns a
@@ -335,7 +335,7 @@ artifact URL).
   you - supply more context instead of widening the match.
 - A validator that has no opinion on a property cannot vouch for it. Before reporting a clean run, read
   the validator and name what it does NOT check; a property nothing asserts can be lost silently while
-  every gate stays green.
+  every check stays green.
 - **Apply this skill's own anecdote rule to the edits you make to this skill, and do it with the
   script, not by intention.** A page about banning incident narrative is the easiest place to write
   some, because an example feels like it is illustrating the rule rather than breaking it. Note which

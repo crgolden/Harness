@@ -87,7 +87,7 @@ def rule_segments(body: str, home: str) -> list[str] | None:
     if body.startswith(ROOT_ANCHOR):
         parts = [part for part in body[len(ROOT_ANCHOR) :].split(RULE_SEPARATOR) if part]
         if (
-            os.name == os_names.WINDOWS
+            os_names.ON_WINDOWS
             and parts
             and len(parts[FIRST_PART]) == DRIVE_LETTER_LENGTH
             and parts[FIRST_PART].isalpha()

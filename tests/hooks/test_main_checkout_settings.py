@@ -1,7 +1,7 @@
 import json
 import os
 
-from harness.hooks import main_checkout_check as gate
+from harness.hooks import main_checkout_check as check
 from harness.shared import claude_code_protocol, session_home, workspace_names
 from harness.testing import generated
 from tests import picks
@@ -21,7 +21,7 @@ class Settings:
         self.env = {generated.uppercase_token(): self.value}
         hook = {generated.lowercase_token(): self.command}
         hooks = {generated.repo_name(): [hook]}
-        self.text = json.dumps({self.section: self.env, gate.HOOKS_KEY: hooks})
+        self.text = json.dumps({self.section: self.env, check.HOOKS_KEY: hooks})
         self.files = FakeFiles({self.path: self.text})
         self.environ = generated_environ(self.files)
 
@@ -31,13 +31,13 @@ class Settings:
             claude_code_protocol.OLD_STRING: old,
             claude_code_protocol.NEW_STRING: new,
         }
-        return gate.gate_change(
+        return check.hook_change(
             claude_code_protocol.EDIT, tool_input, self.path, files=self.files, environ=self.environ
         )
 
     def write(self, content: str) -> str | None:
         tool_input = {claude_code_protocol.FILE_PATH: self.path, claude_code_protocol.CONTENT: content}
-        return gate.gate_change(
+        return check.hook_change(
             claude_code_protocol.WRITE, tool_input, self.path, files=self.files, environ=self.environ
         )
 
@@ -45,17 +45,19 @@ class Settings:
 def test_must_block_an_edit_that_changes_the_hooks_block() -> None:
     settings = Settings()
     found = settings.edit(json.dumps(settings.command), json.dumps(generated.text()))
-    assert found == gate.CHANGED_THE_HOOKS_BLOCK_OF_SETTINGS_JSON
+    assert found == check.CHANGED_THE_HOOKS_BLOCK_OF_SETTINGS_JSON
 
 
 def test_must_block_a_write_that_removes_the_hooks_block() -> None:
     settings = Settings()
-    assert settings.write(json.dumps({settings.section: settings.env})) == gate.CHANGED_THE_HOOKS_BLOCK_OF_SETTINGS_JSON
+    assert (
+        settings.write(json.dumps({settings.section: settings.env})) == check.CHANGED_THE_HOOKS_BLOCK_OF_SETTINGS_JSON
+    )
 
 
 def test_must_block_a_write_that_leaves_settings_json_unparsable() -> None:
     settings = Settings()
-    assert settings.write(settings.text.removesuffix(picks.last(settings.text))) == gate.MADE_UNPARSABLE
+    assert settings.write(settings.text.removesuffix(picks.last(settings.text))) == check.MADE_UNPARSABLE
 
 
 def test_control_an_edit_that_leaves_the_hooks_block_alone_is_no_change() -> None:

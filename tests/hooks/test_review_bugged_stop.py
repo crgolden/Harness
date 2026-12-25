@@ -17,7 +17,9 @@ from tests.fakes import FakeFiles, FakeRun, narrowed
 
 DRIVE = generated.upper_letter() + ":" + os.sep
 PROFILE = os.path.join(DRIVE, generated.lowercase_token())
-LOCAL_CLAUDE = os.path.join(PROFILE, *protocol.LOCAL_PROGRAM)
+LOCAL_FOLDER = os.path.join(PROFILE, *protocol.LOCAL_PROGRAM_FOLDER)
+WINDOWS_NAME, POSIX_NAME = protocol.LOCAL_PROGRAM_NAMES
+LOCAL_CLAUDE = os.path.join(LOCAL_FOLDER, WINDOWS_NAME)
 SCRATCH = os.path.join(DRIVE, generated.lowercase_token())
 STATE = os.path.join(DRIVE, generated.lowercase_token())
 RULES = os.path.join(DRIVE, generated.lowercase_token(), stop_tokens.STOP_HOOK_RULES_TXT)
@@ -243,7 +245,7 @@ def test_control_an_agree_after_the_first_line_is_a_disagreement() -> None:
     assert record[stop_bugged.VERDICT] == stop_bugged.BUGGED_DISAGREE
 
 
-def test_must_append_the_verdict_where_the_stop_gate_reads_it() -> None:
+def test_must_append_the_verdict_where_the_stop_hook_reads_it() -> None:
     files = installed()
     launch = Launch(files, FakeRun(exit_codes.SUCCEEDED, answer(stop_bugged.BUGGED_AGREE, generated.session_id())))
     session = generated.session_id()
@@ -353,6 +355,13 @@ def test_control_no_refusal_says_none_was_recorded() -> None:
 def test_must_run_the_accounts_own_claude_install_first() -> None:
     on_path = Asked(generated.lowercase_token())
     assert bugged.claude_executable(place(installed(), None, on_path=on_path)) == LOCAL_CLAUDE
+
+
+def test_must_run_the_accounts_own_claude_install_named_without_an_extension() -> None:
+    files = FakeFiles()
+    local = os.path.join(LOCAL_FOLDER, POSIX_NAME)
+    files.write_text(local, PROGRAM_TEXT)
+    assert bugged.claude_executable(place(files, None, on_path=Asked(generated.lowercase_token()))) == local
 
 
 def test_must_fall_back_to_the_claude_on_path() -> None:

@@ -2,7 +2,7 @@ import os
 from datetime import UTC, datetime, timedelta
 
 from harness.hooks import command_history
-from harness.hooks import gate_cadence_check as gate
+from harness.hooks import gate_cadence_check as check
 from harness.shared import (
     claude_code_protocol,
     exit_codes,
@@ -60,14 +60,14 @@ def said(bench: Bench, transcript: handle.Session, command: str, at: datetime, r
 
 def formatted(target: str) -> str:
     return line(
-        gate.PYTHON, python_args.MODULE_OPTION, command_history.RUFF, command_history.FORMAT_WORD, quoted(target)
+        check.PYTHON, python_args.MODULE_OPTION, command_history.RUFF, command_history.FORMAT_WORD, quoted(target)
     )
 
 
 def imports_fixed(target: str) -> str:
     rules = command_history.IMPORT_SORT_RULE + command_history.RULE_SEPARATOR + command_history.UNUSED_IMPORT_RULE
     return line(
-        gate.PYTHON,
+        check.PYTHON,
         python_args.MODULE_OPTION,
         command_history.RUFF,
         command_history.CHECK_WORD,
@@ -79,13 +79,13 @@ def imports_fixed(target: str) -> str:
 
 
 def ruffed_manifest(bench: Bench, checkout: str) -> None:
-    run = COMMA.join(map(single_quoted, (gate.PYTHON, python_args.MODULE_OPTION, command_history.RUFF)))
-    bench.files.write_text(os.path.join(checkout, gate.GATE_MANIFEST), line(word(), run, word()))
+    run = COMMA.join(map(single_quoted, (check.PYTHON, python_args.MODULE_OPTION, command_history.RUFF)))
+    bench.files.write_text(os.path.join(checkout, check.GATE_MANIFEST), line(word(), run, word()))
 
 
 def dirty(bench: Bench, checkout: str, *paths: str) -> None:
     entries = [status_code() + os.path.relpath(path, checkout) for path in paths]
-    bench.replies[git_args.STATUS] = (exit_codes.SUCCEEDED, gate.READING_SEPARATOR.join(entries))
+    bench.replies[git_args.STATUS] = (exit_codes.SUCCEEDED, check.READING_SEPARATOR.join(entries))
 
 
 def ruff_world() -> tuple[Bench, handle.Session, str, str]:
@@ -98,20 +98,20 @@ def ruff_world() -> tuple[Bench, handle.Session, str, str]:
 
 def test_must_read_a_manifest_running_ruff_as_a_module() -> None:
     bench, _, _, checkout = ruff_world()
-    assert gate.manifest_runs_ruff(checkout, cadence=bench.cadence) is True
+    assert check.manifest_runs_ruff(checkout, cadence=bench.cadence) is True
 
 
 def test_control_a_manifest_naming_ruff_without_the_module_option_runs_no_ruff() -> None:
     bench, checkout = Bench(), os.path.join(word(), word())
     bench.files.write_text(
-        os.path.join(checkout, gate.GATE_MANIFEST), line(word(), single_quoted(command_history.RUFF))
+        os.path.join(checkout, check.GATE_MANIFEST), line(word(), single_quoted(command_history.RUFF))
     )
-    assert gate.manifest_runs_ruff(checkout, cadence=bench.cadence) is False
+    assert check.manifest_runs_ruff(checkout, cadence=bench.cadence) is False
 
 
 def test_control_a_checkout_with_no_manifest_runs_no_ruff_and_records_nothing() -> None:
     bench = Bench()
-    assert gate.manifest_runs_ruff(os.path.join(word(), word()), cadence=bench.cadence) is False
+    assert check.manifest_runs_ruff(os.path.join(word(), word()), cadence=bench.cadence) is False
     assert bench.errors == []
 
 
@@ -120,7 +120,7 @@ def test_must_list_an_edited_python_file_no_ruff_ran_over() -> None:
     path = python_file(checkout)
     dirty(bench, checkout, path)
     edited(bench, transcript, path, moment())
-    assert gate.unruffed_files(checkout, transcript, cadence=bench.cadence) == [os.path.normcase(path)]
+    assert check.unruffed_files(checkout, transcript, cadence=bench.cadence) == [os.path.normcase(path)]
 
 
 def test_control_both_ruff_runs_after_the_edit_clear_the_file() -> None:
@@ -130,7 +130,7 @@ def test_control_both_ruff_runs_after_the_edit_clear_the_file() -> None:
     edited(bench, transcript, path, at)
     ran(bench, transcript, formatted(path), later(at))
     ran(bench, transcript, imports_fixed(path), later(at))
-    assert gate.unruffed_files(checkout, transcript, cadence=bench.cadence) == []
+    assert check.unruffed_files(checkout, transcript, cadence=bench.cadence) == []
 
 
 def test_must_clear_a_file_whose_ruff_runs_are_held_only_in_request_copies_after_its_edit() -> None:
@@ -141,7 +141,7 @@ def test_must_clear_a_file_whose_ruff_runs_are_held_only_in_request_copies_after
     requested(bench, transcript, later(at), claude_code_protocol.MAIN_THREAD_QUERY)
     copied(bench, transcript, claude_code_protocol.POWERSHELL, {claude_code_protocol.COMMAND: formatted(path)})
     copied(bench, transcript, claude_code_protocol.POWERSHELL, {claude_code_protocol.COMMAND: imports_fixed(path)})
-    assert gate.unruffed_files(checkout, transcript, cadence=bench.cadence) == []
+    assert check.unruffed_files(checkout, transcript, cadence=bench.cadence) == []
 
 
 def test_control_ruff_runs_held_in_copies_timed_before_the_edit_leave_the_file_listed() -> None:
@@ -152,7 +152,7 @@ def test_control_ruff_runs_held_in_copies_timed_before_the_edit_leave_the_file_l
     copied(bench, transcript, claude_code_protocol.POWERSHELL, {claude_code_protocol.COMMAND: formatted(path)})
     copied(bench, transcript, claude_code_protocol.POWERSHELL, {claude_code_protocol.COMMAND: imports_fixed(path)})
     edited(bench, transcript, path, at)
-    assert gate.unruffed_files(checkout, transcript, cadence=bench.cadence) == [os.path.normcase(path)]
+    assert check.unruffed_files(checkout, transcript, cadence=bench.cadence) == [os.path.normcase(path)]
 
 
 def test_must_list_a_file_only_formatted_after_its_edit() -> None:
@@ -161,7 +161,7 @@ def test_must_list_a_file_only_formatted_after_its_edit() -> None:
     dirty(bench, checkout, path)
     edited(bench, transcript, path, at)
     ran(bench, transcript, formatted(path), later(at))
-    assert gate.unruffed_files(checkout, transcript, cadence=bench.cadence) == [os.path.normcase(path)]
+    assert check.unruffed_files(checkout, transcript, cadence=bench.cadence) == [os.path.normcase(path)]
 
 
 def test_must_list_a_file_edited_again_after_its_ruff_runs() -> None:
@@ -171,7 +171,7 @@ def test_must_list_a_file_edited_again_after_its_ruff_runs() -> None:
     ran(bench, transcript, formatted(path), earlier(at))
     ran(bench, transcript, imports_fixed(path), earlier(at))
     edited(bench, transcript, path, at)
-    assert gate.unruffed_files(checkout, transcript, cadence=bench.cadence) == [os.path.normcase(path)]
+    assert check.unruffed_files(checkout, transcript, cadence=bench.cadence) == [os.path.normcase(path)]
 
 
 def test_must_judge_a_checkout_again_over_the_store_an_earlier_call_built() -> None:
@@ -179,10 +179,10 @@ def test_must_judge_a_checkout_again_over_the_store_an_earlier_call_built() -> N
     path, at = python_file(checkout), moment()
     dirty(bench, checkout, path)
     edited(bench, transcript, path, at)
-    before = gate.unruffed_files(checkout, transcript, cadence=bench.cadence)
+    before = check.unruffed_files(checkout, transcript, cadence=bench.cadence)
     ran(bench, transcript, formatted(path), later(at))
     ran(bench, transcript, imports_fixed(path), later(at))
-    assert (before, gate.unruffed_files(checkout, transcript, cadence=bench.cadence)) == ([os.path.normcase(path)], [])
+    assert (before, check.unruffed_files(checkout, transcript, cadence=bench.cadence)) == ([os.path.normcase(path)], [])
 
 
 def test_control_ruff_runs_over_the_files_folder_clear_it() -> None:
@@ -192,13 +192,13 @@ def test_control_ruff_runs_over_the_files_folder_clear_it() -> None:
     edited(bench, transcript, path, at)
     ran(bench, transcript, formatted(os.path.dirname(path)), later(at))
     ran(bench, transcript, imports_fixed(os.path.dirname(path)), later(at))
-    assert gate.unruffed_files(checkout, transcript, cadence=bench.cadence) == []
+    assert check.unruffed_files(checkout, transcript, cadence=bench.cadence) == []
 
 
 def test_control_an_edited_file_the_checkout_holds_clean_is_not_judged() -> None:
     bench, transcript, _, checkout = ruff_world()
     edited(bench, transcript, python_file(checkout), moment())
-    assert gate.unruffed_files(checkout, transcript, cadence=bench.cadence) == []
+    assert check.unruffed_files(checkout, transcript, cadence=bench.cadence) == []
 
 
 def test_control_an_edited_file_that_is_not_python_is_not_judged() -> None:
@@ -206,7 +206,7 @@ def test_control_an_edited_file_that_is_not_python_is_not_judged() -> None:
     path = os.path.join(checkout, generated.file_name(generated.extension()))
     dirty(bench, checkout, path)
     edited(bench, transcript, path, moment())
-    assert gate.unruffed_files(checkout, transcript, cadence=bench.cadence) == []
+    assert check.unruffed_files(checkout, transcript, cadence=bench.cadence) == []
 
 
 def test_must_read_a_ruff_format_run() -> None:
@@ -226,9 +226,9 @@ def test_must_refuse_a_launch_over_an_unruffed_python_file() -> None:
     path = python_file(checkout)
     dirty(bench, checkout, path)
     edited(bench, transcript, path, moment())
-    found = gate.ruff_refusal(command, transcript, bench.workspace, cadence=bench.cadence)
-    listed = gate.listed_files([os.path.normcase(path)], checkout)
-    assert found == (gate.DENY, gate.protocol_reason(gate.UNRUFFED_REASON, checkout=checkout, files=listed))
+    found = check.ruff_refusal(command, transcript, bench.workspace, cadence=bench.cadence)
+    listed = check.listed_files([os.path.normcase(path)], checkout)
+    assert found == (check.DENY, check.protocol_reason(check.UNRUFFED_REASON, checkout=checkout, files=listed))
 
 
 def test_control_a_checkout_whose_manifest_runs_no_ruff_owes_no_ruff_run() -> None:
@@ -238,15 +238,15 @@ def test_control_a_checkout_whose_manifest_runs_no_ruff_owes_no_ruff_run() -> No
     path = python_file(checkout)
     dirty(bench, checkout, path)
     edited(bench, transcript, path, moment())
-    assert gate.ruff_refusal(command, transcript, bench.workspace, cadence=bench.cadence) is None
+    assert check.ruff_refusal(command, transcript, bench.workspace, cadence=bench.cadence) is None
 
 
 def test_must_list_the_first_files_and_count_the_rest() -> None:
     checkout = os.path.join(word(), word())
-    paths = [python_file(checkout) for _ in range(gate.LISTED_FILES + generated.count())]
-    shown = gate.FILE_JOIN.join(os.path.relpath(path, checkout) for path in paths[: gate.LISTED_FILES])
-    more = messages.text(gate.MORE_FILES, more=len(paths) - gate.LISTED_FILES)
-    assert gate.listed_files(paths, checkout) == messages.concatenated(messages.Text(shown), more)
+    paths = [python_file(checkout) for _ in range(check.LISTED_FILES + generated.count())]
+    shown = check.FILE_JOIN.join(os.path.relpath(path, checkout) for path in paths[: check.LISTED_FILES])
+    more = messages.text(check.MORE_FILES, more=len(paths) - check.LISTED_FILES)
+    assert check.listed_files(paths, checkout) == messages.concatenated(messages.Text(shown), more)
 
 
 def requested(bench: Bench, transcript: handle.Session, at: datetime, source: str) -> None:

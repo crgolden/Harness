@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from harness.hooks import declaration_fields, stop_bugged, work_product_closure
-from harness.hooks import stop_check as gate
+from harness.hooks import stop_check as check
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import stop_tokens
 from harness.testing import generated
@@ -27,7 +27,7 @@ class OperatorTime:
         self.asked.append(transcript)
         if self.unreadable:
             raise OSError(transcript)
-        return gate.live_operator_time(transcript, adapters=fake_adapters(self.files))
+        return check.live_operator_time(transcript, adapters=fake_adapters(self.files))
 
 
 class Bench:
@@ -45,8 +45,8 @@ class Bench:
         self.errors: list[BaseException] = []
 
     @property
-    def bugged(self) -> gate.Bugged:
-        return gate.Bugged(
+    def bugged(self) -> check.Bugged:
+        return check.Bugged(
             cadence_module=lambda: self.cadence,
             own_work_left=self.work_left,
             operator_time=self.records,
@@ -62,16 +62,16 @@ class Bench:
         transcript_fixtures.write_bytes(self.files, self.transcript, compact_lines(*records))
 
     def operator_time(self) -> float | None:
-        return gate.last_operator_time(self.transcript, bugged=self.bugged)
+        return check.last_operator_time(self.transcript, bugged=self.bugged)
 
     def uncovered(self, workspace: str | None = None) -> str | None:
-        return gate.uncovered_edit_problem(self.transcript, workspace, bugged=self.bugged)
+        return check.uncovered_edit_problem(self.transcript, workspace, bugged=self.bugged)
 
     def digest(self) -> str:
-        return gate.declaration_digest(self.transcript, bugged=self.bugged)
+        return check.declaration_digest(self.transcript, bugged=self.bugged)
 
     def problem(self, text: str) -> str | None:
-        return gate.bugged_problem(text, self.transcript, self.state, self.session, bugged=self.bugged)
+        return check.bugged_problem(text, self.transcript, self.state, self.session, bugged=self.bugged)
 
     def uncovered_edit(self) -> tuple[str, str]:
         repo, relative = generated.repo_name(), word()
@@ -107,12 +107,12 @@ def uncovered_reason(repo: str, relative: str, path: str) -> str:
 
 def test_must_build_the_live_bundle_over_the_operator_time_question() -> None:
     adapters = fake_adapters()
-    assert bound(gate.process_bugged(adapters).operator_time) == (gate.live_operator_time, dict(adapters=adapters))
+    assert bound(check.process_bugged(adapters).operator_time) == (check.live_operator_time, dict(adapters=adapters))
 
 
 def test_must_read_no_operator_time_with_no_transcript() -> None:
     bench = Bench()
-    assert (gate.last_operator_time(handle.EMPTY, bugged=bench.bugged), bench.records.asked) == (None, [])
+    assert (check.last_operator_time(handle.EMPTY, bugged=bench.bugged), bench.records.asked) == (None, [])
 
 
 def test_must_ask_the_sessions_transcript_for_the_operator_time() -> None:
@@ -213,7 +213,7 @@ def test_must_judge_the_workspace_root_when_none_is_named() -> None:
 def test_must_record_a_declaration_read_that_raised_and_find_no_uncovered_edit() -> None:
     bench, raising = Bench(), Raising()
     bugged = dataclasses.replace(bench.bugged, read_declaration=raising)
-    found = gate.uncovered_edit_problem(bench.transcript, None, bugged=bugged)
+    found = check.uncovered_edit_problem(bench.transcript, None, bugged=bugged)
     assert (found, str(picks.first(bench.errors))) == (None, raising.message)
 
 

@@ -39,9 +39,9 @@ REASON_TEMPLATE = messages.Message(
     "Blocked: you are about to edit {path} but have not read {agents_doc}, the agent guide of {repo}, in this "
     "session. Read it in full first - Read the whole file, no limit and no offset. A grep is NOT a read: grepping "
     "for the wrong keyword returns 'No matches found', which says nothing about whether the file is useful, and "
-    "treating that as permission to skip it is the exact failure this gate exists to stop. That file carries what "
+    "treating that as permission to skip it is the exact failure this check exists to stop. That file carries what "
     "an edit in the repo must know. Read {agents_doc} now, then retry this edit. Any change to this hook must be "
-    "verified with tests/hooks/test_agents_doc_gate.py.",
+    "verified with tests/hooks/test_agents_doc_check.py.",
 )
 
 type Range = tuple[int, int | None]

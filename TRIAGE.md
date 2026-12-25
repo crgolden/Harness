@@ -12,16 +12,16 @@ The agent's `settings.json` is filled from a template that `triage_settings_temp
 
 - `permissions`: `defaultMode` `dontAsk`, an empty `allow`, `blockReadsOutsideWorkingDirectories` true, and
   `Bash` denied, so the fence is the only allow path.
-- `PreToolUse`: one entry matching `*`, one hook, args `["-I", "{{GATE}}", "{{GATE_CONFIG}}"]`, with a timeout.
-- `Stop`: one hook, args `["-I", "{{STOP_GATE}}", "{{GATE_CONFIG}}"]`, with a timeout.
+- `PreToolUse`: one entry matching `*`, one hook, args `["-I", "{{TOOL_HOOK}}", "{{HOOK_CONFIG}}"]`, with a timeout.
+- `Stop`: one hook, args `["-I", "{{STOP_HOOK}}", "{{HOOK_CONFIG}}"]`, with a timeout.
 - `env`: `CLAUDE_CODE_PWSH_PARSE_TIMEOUT_MS` `30000` and `HARNESS_TRIAGE_ROOT` `{{TRIAGE_ROOT}}`.
 - `enabledPlugins`: exactly `{{TRIAGE_PLUGIN}}` and `{{LOCAL_TRIAGE_PLUGIN}}`.
 
-The filler replaces `{{GATE}}` and `{{STOP_GATE}}` with the two entry paths, `{{GATE_CONFIG}}` with the gate config
+The filler replaces `{{TOOL_HOOK}}` and `{{STOP_HOOK}}` with the two entry paths, `{{HOOK_CONFIG}}` with the hook config
 file and `{{TRIAGE_ROOT}}` with the account's state folder. Both hooks refuse a config or transcript path that
 resolves outside `HARNESS_TRIAGE_ROOT`, and refuse everything when it is unset.
 
-## The gate config
+## The hook config
 
 A JSON object, read on every call. Paths are compared in their written and resolved forms, so a junction or
 symlink cannot widen a root.

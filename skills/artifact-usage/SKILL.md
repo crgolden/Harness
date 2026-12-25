@@ -1,19 +1,19 @@
 ---
 name: artifact-usage
-description: The rules for writing to a parking-lot page (the per-session artifact holding the session's parked questions and the operator's answers, the operator's own questions for the session and the session's replies in asks, the ledger and commit messages) and to any artifact store an agent shares with the operator. Loaded into every session at start. Use before any db_write (set, merge, update, delete) or db_str_replace, before publishing or republishing a parking-lot page, when a write is refused by the artifact gate ("Blocked: ... The artifact-usage skill holds the rules"), when unsure which status a question may take ("addressed", "resolved", "done" are not statuses), when the operator answered in chat and the page still shows the question open, when a write is refused as "another session's parking-lot page", when a commit message or ledger entry does not show on your page, when the Stop hook refuses with block:unconsented, when the operator asks a question in chat (record it in asks with its answer), or when the operator says "I asked you on the page", "answer my question on the parking lot", "your answer scrolled away", "you marked it answered yourself", "use the artifact correctly", "that status is wrong", "don't answer your own question".
+description: The rules for writing to a parking-lot page (the per-session artifact holding the session's parked questions and the operator's answers, the operator's own questions for the session and the session's replies in asks, the ledger and commit messages) and to any artifact store an agent shares with the operator. Loaded into every session at start. Use before any db_write (set, merge, update, delete) or db_str_replace, before publishing or republishing a parking-lot page, when a write is refused by the artifact check ("Blocked: ... The artifact-usage skill holds the rules"), when unsure which status a question may take ("addressed", "resolved", "done" are not statuses), when the operator answered in chat and the page still shows the question open, when a write is refused as "another session's parking-lot page", when a commit message or ledger entry does not show on your page, when the Stop hook refuses with block:unconsented, when the operator asks a question in chat (record it in asks with its answer), or when the operator says "I asked you on the page", "answer my question on the parking lot", "your answer scrolled away", "you marked it answered yourself", "use the artifact correctly", "that status is wrong", "don't answer your own question".
 ---
 
 # Artifact usage
 
 The operator answers questions on the page with its own controls, and an agent never does. An agent writes the
-store as the operator does (both are the owner), so the store cannot tell their writes apart; the artifact gate
+store as the operator does (both are the owner), so the store cannot tell their writes apart; the artifact check
 (`harness/hooks/artifact_check.py`) can, because every agent write is a tool call it sees first. It holds every
 write to a recorded parking-lot page to the rules below, so every answer on a page is the operator's, and the hooks
 count an answer this session read back from its own page the same as a message typed in chat.
 
 **Write only your own page.** Its URL is the one `parking_lot.py show` prints. A peer's page (the master's, when
 monitoring its questions) is read, never written: a question, ledger entry or commit message sent there lands on
-the peer's page while yours stays stale, so the gate refuses any write to a recorded page that is not this session's.
+the peer's page while yours stays stale, so the check refuses any write to a recorded page that is not this session's.
 
 ## Questions (`questions`)
 
@@ -23,14 +23,14 @@ the peer's page while yours stays stale, so the gate refuses any write to a reco
 - **A question names the authority only the operator holds.** Its `authority` is one of `credential` (a credential or
   access the session cannot get), `production-tradeoff`, `scope` (work the operator did not direct), `outward-action`,
   `operator-fact` (a fact only the operator has) or `design-choice` (between complete designs, none of which leaves a
-  defect); the artifact gate refuses any other (`harness/hooks/question_authority.py`).
+  defect); the artifact check refuses any other (`harness/hooks/question_authority.py`).
 - **A defect in the work is never a question.** Declare it, fix it at its cause, and report what the fix cost in the
   reply and the commit message. No `question`, `recommendation` or option offers to defer, accept or work around a
   defect (leave it, keep it as it is, wait for, separate work, the doc instead, live with, by hand): a misread or a
-  misclick on such an option records the operator's approval of damage the session already knew about, so the gate
+  misclick on such an option records the operator's approval of damage the session already knew about, so the check
   refuses it, and reaching for a synonym to get past it is the violation.
 - **Never park a question about made work.** A question quoting a declared item whose every named file this session
-  already edited asks approval of edits that exist: it blocks nothing, so the artifact gate refuses it. Declare the
+  already edited asks approval of edits that exist: it blocks nothing, so the artifact check refuses it. Declare the
   item with the operator's words that directed the work, or revert it, and keep working.
 - **The page's statuses are the ones `QUESTION_STATUSES` names** (`harness/hooks/artifact_check.py`).
   Nothing else renders: a question set to any other value stays in the open list.
@@ -80,6 +80,6 @@ The operator asks the session questions on the page, so the answer stays there i
 
 ## Checking a write first
 
-`python "<this skill's base directory>\scripts\artifact_usage.py" check <tool-input.json>` runs the gate's own
+`python "<this skill's base directory>\scripts\artifact_usage.py" check <tool-input.json>` runs the check's own
 rules on a saved `db_write` input and prints `OK` or the reason it would be refused; `--tool` names another
 claude-artifacts tool the input is for.

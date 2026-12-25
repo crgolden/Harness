@@ -1,9 +1,11 @@
 import ctypes
+import errno
 import functools
 import os
+import stat
 import subprocess
 import sys
-from ctypes import wintypes
+from typing import Any
 
 from harness.adapters import file_io
 from harness.hooks import hook_timings, session_start
@@ -13,6 +15,7 @@ from harness.shared import (
     claude_temp,
     harness_root,
     messages,
+    os_names,
     plain_words,
     python_args,
     session_home,
@@ -29,7 +32,7 @@ USER_ENVIRONMENT_KEY = "Environment"
 TIMING_HOOK = "session-start"
 TOKEN_VARIABLE = "GITHUB_PERSONAL_ACCESS_TOKEN"
 GH_TOKEN = "GH_TOKEN"
-CREATE_NO_WINDOW = 0x08000000
+CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 EXTENDED = "\\\\?\\"
 
 SE_FILE_OBJECT = 1
@@ -72,6 +75,8 @@ def read_text(path: str) -> str | None:
 
 
 def user_variable(name: str) -> str | None:
+    if not os_names.ON_WINDOWS:
+        return None
     import winreg
 
     try:
@@ -83,7 +88,10 @@ def user_variable(name: str) -> str | None:
 
 
 def set_user_variable(name: str, value: str | None) -> None:
+    if not os_names.ON_WINDOWS:
+        return
     import winreg
+    from ctypes import wintypes
 
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, USER_ENVIRONMENT_KEY, REGISTRY_RESERVED, winreg.KEY_SET_VALUE) as key:
         if value is not None:
@@ -105,7 +113,9 @@ def set_user_variable(name: str, value: str | None) -> None:
     )
 
 
-def windows_version() -> tuple[str, str]:
+def windows_version() -> tuple[str, str] | None:
+    if not os_names.ON_WINDOWS:
+        return None
     import winreg
 
     with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, WINDOWS_VERSION_KEY) as key:
@@ -148,7 +158,7 @@ def skill_entries(destination: str) -> list[SkillEntry]:
     found: list[SkillEntry] = []
     with os.scandir(destination) as entries:
         for entry in entries:
-            if os.path.isjunction(entry.path):
+            if os.path.isjunction(entry.path) or os.path.islink(entry.path):
                 target = junction_target(entry.path)
                 found.append(SkillEntry(entry.name, entry.path, target, has_skill(target)))
             elif entry.is_dir(follow_symlinks=False):
@@ -156,14 +166,28 @@ def skill_entries(destination: str) -> list[SkillEntry]:
     return found
 
 
-def apply_skill_action(action: SkillAction) -> str | None:
-    import _winapi
+def remove_link(path: str) -> None:
+    if os_names.ON_WINDOWS:
+        os.rmdir(path)
+    else:
+        os.unlink(path)
 
+
+def make_link(target: str, path: str) -> None:
+    if os_names.ON_WINDOWS:
+        import _winapi
+
+        _winapi.CreateJunction(target, path)
+    else:
+        os.symlink(target, path, target_is_directory=True)
+
+
+def apply_skill_action(action: SkillAction) -> str | None:
     try:
         if action.kind != session_start.LINK:
-            os.rmdir(action.path)
+            remove_link(action.path)
         if action.kind != session_start.REMOVE:
-            _winapi.CreateJunction(action.target, action.path)
+            make_link(action.target, action.path)
     except OSError as error:
         return str(error)
     return None
@@ -176,127 +200,152 @@ def legacy_skill_names(root: str) -> list[str] | None:
         return None
 
 
-def _advapi() -> ctypes.WinDLL:
-    advapi = ctypes.WinDLL(ADVAPI_LIBRARY, use_last_error=True)
-    advapi.GetNamedSecurityInfoW.restype = wintypes.DWORD
-    advapi.SetNamedSecurityInfoW.restype = wintypes.DWORD
-    advapi.OpenProcessToken.argtypes = (wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE))
-    advapi.OpenProcessToken.restype = wintypes.BOOL
-    return advapi
+if os_names.ON_WINDOWS:
 
+    def _advapi() -> Any:
+        from ctypes import wintypes
 
-def _raise_last(call: str) -> None:
-    raise OSError(ctypes.get_last_error(), CALL_FAILED.format(call=call))
+        advapi = ctypes.WinDLL(ADVAPI_LIBRARY, use_last_error=True)
+        advapi.GetNamedSecurityInfoW.restype = wintypes.DWORD
+        advapi.SetNamedSecurityInfoW.restype = wintypes.DWORD
+        advapi.OpenProcessToken.argtypes = (wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE))
+        advapi.OpenProcessToken.restype = wintypes.BOOL
+        return advapi
 
+    def _raise_last(call: str) -> None:
+        raise OSError(ctypes.get_last_error(), CALL_FAILED.format(call=call))
 
-def user_sid() -> str:
-    kernel = ctypes.WinDLL(KERNEL_LIBRARY, use_last_error=True)
-    kernel.GetCurrentProcess.restype = wintypes.HANDLE
-    advapi = _advapi()
-    token = wintypes.HANDLE()
-    if not advapi.OpenProcessToken(kernel.GetCurrentProcess(), TOKEN_QUERY, ctypes.byref(token)):
-        _raise_last(advapi.OpenProcessToken.__name__)
-    try:
-        size = wintypes.DWORD()
-        advapi.GetTokenInformation(token, TOKEN_USER, None, NO_BUFFER_LENGTH, ctypes.byref(size))
-        buffer = ctypes.create_string_buffer(size.value)
-        if not advapi.GetTokenInformation(token, TOKEN_USER, buffer, size, ctypes.byref(size)):
-            _raise_last(advapi.GetTokenInformation.__name__)
-        sid = ctypes.cast(buffer, ctypes.POINTER(ctypes.c_void_p)).contents.value
+    def user_sid() -> str:
+        from ctypes import wintypes
+
+        kernel = ctypes.WinDLL(KERNEL_LIBRARY, use_last_error=True)
+        kernel.GetCurrentProcess.restype = wintypes.HANDLE
+        advapi = _advapi()
+        token = wintypes.HANDLE()
+        if not advapi.OpenProcessToken(kernel.GetCurrentProcess(), TOKEN_QUERY, ctypes.byref(token)):
+            _raise_last(advapi.OpenProcessToken.__name__)
+        try:
+            size = wintypes.DWORD()
+            advapi.GetTokenInformation(token, TOKEN_USER, None, NO_BUFFER_LENGTH, ctypes.byref(size))
+            buffer = ctypes.create_string_buffer(size.value)
+            if not advapi.GetTokenInformation(token, TOKEN_USER, buffer, size, ctypes.byref(size)):
+                _raise_last(advapi.GetTokenInformation.__name__)
+            sid = ctypes.cast(buffer, ctypes.POINTER(ctypes.c_void_p)).contents.value
+            text = wintypes.LPWSTR()
+            if not advapi.ConvertSidToStringSidW(ctypes.c_void_p(sid), ctypes.byref(text)):
+                _raise_last(advapi.ConvertSidToStringSidW.__name__)
+            value = str(text.value)
+            kernel.LocalFree(text)
+            return value
+        finally:
+            kernel.CloseHandle(token)
+
+    def _descriptor_text(descriptor: ctypes.c_void_p) -> str:
+        from ctypes import wintypes
+
+        kernel = ctypes.WinDLL(KERNEL_LIBRARY, use_last_error=True)
         text = wintypes.LPWSTR()
-        if not advapi.ConvertSidToStringSidW(ctypes.c_void_p(sid), ctypes.byref(text)):
-            _raise_last(advapi.ConvertSidToStringSidW.__name__)
+        advapi = _advapi()
+        if not advapi.ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            descriptor, SDDL_REVISION_1, DACL_SECURITY_INFORMATION, ctypes.byref(text), None
+        ):
+            _raise_last(advapi.ConvertSecurityDescriptorToStringSecurityDescriptorW.__name__)
         value = str(text.value)
         kernel.LocalFree(text)
         return value
-    finally:
-        kernel.CloseHandle(token)
 
-
-def _descriptor_text(descriptor: ctypes.c_void_p) -> str:
-    kernel = ctypes.WinDLL(KERNEL_LIBRARY, use_last_error=True)
-    text = wintypes.LPWSTR()
-    advapi = _advapi()
-    if not advapi.ConvertSecurityDescriptorToStringSecurityDescriptorW(
-        descriptor, SDDL_REVISION_1, DACL_SECURITY_INFORMATION, ctypes.byref(text), None
-    ):
-        _raise_last(advapi.ConvertSecurityDescriptorToStringSecurityDescriptorW.__name__)
-    value = str(text.value)
-    kernel.LocalFree(text)
-    return value
-
-
-def _descriptor(sddl: str) -> ctypes.c_void_p:
-    descriptor = ctypes.c_void_p()
-    advapi = _advapi()
-    if not advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW(
-        sddl, SDDL_REVISION_1, ctypes.byref(descriptor), None
-    ):
-        _raise_last(advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW.__name__)
-    return descriptor
-
-
-def rendered_dacl(sddl: str) -> str:
-    kernel = ctypes.WinDLL(KERNEL_LIBRARY, use_last_error=True)
-    descriptor = _descriptor(sddl)
-    try:
-        return _descriptor_text(descriptor)
-    finally:
-        kernel.LocalFree(descriptor)
-
-
-def dacl_of(path: str) -> str:
-    kernel = ctypes.WinDLL(KERNEL_LIBRARY, use_last_error=True)
-    descriptor = ctypes.c_void_p()
-    dacl = ctypes.c_void_p()
-    advapi = _advapi()
-    status = advapi.GetNamedSecurityInfoW(
-        path, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, None, None, ctypes.byref(dacl), None, ctypes.byref(descriptor)
-    )
-    if status:
-        raise OSError(status, CALL_FAILED_FOR_PATH.format(call=advapi.GetNamedSecurityInfoW.__name__, path=path))
-    try:
-        return _descriptor_text(descriptor)
-    finally:
-        kernel.LocalFree(descriptor)
-
-
-def set_protected_dacl(path: str, sddl: str) -> None:
-    kernel = ctypes.WinDLL(KERNEL_LIBRARY, use_last_error=True)
-    advapi = _advapi()
-    descriptor = _descriptor(sddl)
-    try:
-        present = wintypes.BOOL()
-        defaulted = wintypes.BOOL()
-        dacl = ctypes.c_void_p()
-        if not advapi.GetSecurityDescriptorDacl(
-            descriptor, ctypes.byref(present), ctypes.byref(dacl), ctypes.byref(defaulted)
+    def _descriptor(sddl: str) -> ctypes.c_void_p:
+        descriptor = ctypes.c_void_p()
+        advapi = _advapi()
+        if not advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl, SDDL_REVISION_1, ctypes.byref(descriptor), None
         ):
-            _raise_last(advapi.GetSecurityDescriptorDacl.__name__)
-        status = advapi.SetNamedSecurityInfoW(
+            _raise_last(advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW.__name__)
+        return descriptor
+
+    def rendered_dacl(sddl: str) -> str:
+        kernel = ctypes.WinDLL(KERNEL_LIBRARY, use_last_error=True)
+        descriptor = _descriptor(sddl)
+        try:
+            return _descriptor_text(descriptor)
+        finally:
+            kernel.LocalFree(descriptor)
+
+    def dacl_of(path: str) -> str:
+        kernel = ctypes.WinDLL(KERNEL_LIBRARY, use_last_error=True)
+        descriptor = ctypes.c_void_p()
+        dacl = ctypes.c_void_p()
+        advapi = _advapi()
+        status = advapi.GetNamedSecurityInfoW(
             path,
             SE_FILE_OBJECT,
-            wintypes.DWORD(DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION),
+            DACL_SECURITY_INFORMATION,
             None,
             None,
-            dacl,
+            ctypes.byref(dacl),
             None,
+            ctypes.byref(descriptor),
         )
         if status:
-            raise OSError(status, CALL_FAILED_FOR_PATH.format(call=advapi.SetNamedSecurityInfoW.__name__, path=path))
-    finally:
-        kernel.LocalFree(descriptor)
+            raise OSError(status, CALL_FAILED_FOR_PATH.format(call=advapi.GetNamedSecurityInfoW.__name__, path=path))
+        try:
+            return _descriptor_text(descriptor)
+        finally:
+            kernel.LocalFree(descriptor)
 
+    def set_protected_dacl(path: str, sddl: str) -> None:
+        from ctypes import wintypes
 
-def protect_temp_root(path: str) -> str:
-    created = not os.path.isdir(path)
-    if created:
-        os.makedirs(path)
-    wanted = rendered_dacl(session_start.wanted_dacl(user_sid()))
-    if session_start.dacl_secured(dacl_of(path), wanted):
-        return session_start.SECURED
-    set_protected_dacl(path, wanted)
-    return session_start.CREATED if created else session_start.RESECURED
+        kernel = ctypes.WinDLL(KERNEL_LIBRARY, use_last_error=True)
+        advapi = _advapi()
+        descriptor = _descriptor(sddl)
+        try:
+            present = wintypes.BOOL()
+            defaulted = wintypes.BOOL()
+            dacl = ctypes.c_void_p()
+            if not advapi.GetSecurityDescriptorDacl(
+                descriptor, ctypes.byref(present), ctypes.byref(dacl), ctypes.byref(defaulted)
+            ):
+                _raise_last(advapi.GetSecurityDescriptorDacl.__name__)
+            status = advapi.SetNamedSecurityInfoW(
+                path,
+                SE_FILE_OBJECT,
+                wintypes.DWORD(DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION),
+                None,
+                None,
+                dacl,
+                None,
+            )
+            if status:
+                raise OSError(
+                    status, CALL_FAILED_FOR_PATH.format(call=advapi.SetNamedSecurityInfoW.__name__, path=path)
+                )
+        finally:
+            kernel.LocalFree(descriptor)
+
+    def protect_temp_root(path: str) -> str:
+        created = not os.path.isdir(path)
+        if created:
+            os.makedirs(path)
+        wanted = rendered_dacl(session_start.wanted_dacl(user_sid()))
+        if session_start.dacl_secured(dacl_of(path), wanted):
+            return session_start.SECURED
+        set_protected_dacl(path, wanted)
+        return session_start.CREATED if created else session_start.RESECURED
+
+else:
+
+    def protect_temp_root(path: str) -> str:
+        created = not os.path.isdir(path)
+        if created:
+            os.makedirs(path, stat.S_IRWXU)
+        found = os.stat(path)
+        if found.st_uid != os.geteuid():
+            raise PermissionError(errno.EPERM, os.strerror(errno.EPERM), path)
+        if not created and session_start.private_mode_secured(found.st_mode):
+            return session_start.SECURED
+        os.chmod(path, stat.S_IRWXU)
+        return session_start.CREATED if created else session_start.RESECURED
 
 
 class CheckoutGit:

@@ -1,5 +1,6 @@
 import contextlib
 import ctypes
+import errno
 import functools
 import glob as globbing
 import itertools
@@ -45,9 +46,13 @@ INTERNAL_HIGH_FIELD = "internal_high"
 OFFSET_FIELD = "offset"
 OFFSET_HIGH_FIELD = "offset_high"
 EVENT_FIELD = "event"
+BIRTH_TIME = "st_birthtime"
+EXTENDED_STATUS = "statx"
 
 
 def delete_sharing_reader(path: str, flags: int) -> int:
+    if not os_names.ON_WINDOWS:
+        return os.open(path, flags)
     import _winapi
     import msvcrt
 
@@ -63,7 +68,7 @@ def delete_sharing_reader(path: str, flags: int) -> int:
     return msvcrt.open_osfhandle(handle, flags)
 
 
-READER = delete_sharing_reader if os.name == os_names.WINDOWS else None
+READER = delete_sharing_reader if os_names.ON_WINDOWS else None
 
 
 def stamp(path: str) -> tuple[int, int] | None:
@@ -122,6 +127,8 @@ def subfolders_and_files(path: str) -> list[tuple[str, bool]]:
 
 @functools.cache
 def long_name(path: str) -> str:
+    if not os_names.ON_WINDOWS:
+        return path
     try:
         buffer = ctypes.create_unicode_buffer(LONG_PATH_CHARACTERS)
         length = ctypes.windll.kernel32.GetLongPathNameW(path, buffer, len(buffer))
@@ -140,6 +147,12 @@ KERNEL32 = "kernel32"
 
 
 def unlink_posix(path: str) -> None:
+    if not os_names.ON_WINDOWS:
+        if os.path.isdir(path) and not os.path.islink(path):
+            os.rmdir(path)
+        else:
+            os.unlink(path)
+        return
     kernel32 = ctypes.WinDLL(KERNEL32, use_last_error=True)
     kernel32.CreateFileW.restype = ctypes.c_void_p
     handle = kernel32.CreateFileW(
@@ -169,11 +182,22 @@ REPARSE_BUFFER_BYTES = 16 * 1024
 
 
 def attributes(path: str) -> int | None:
+    if not os_names.ON_WINDOWS:
+        return None
     found = ctypes.windll.kernel32.GetFileAttributesW(path)
     return None if found == INVALID_FILE_ATTRIBUTES else int(found)
 
 
+def symlink_target(path: str) -> str | None:
+    try:
+        return os.readlink(path) if os.path.islink(path) else None
+    except OSError:
+        return None
+
+
 def reparse_data(path: str) -> bytes | None:
+    if not os_names.ON_WINDOWS:
+        return None
     kernel32 = ctypes.WinDLL(KERNEL32, use_last_error=True)
     kernel32.CreateFileW.restype = ctypes.c_void_p
     handle = kernel32.CreateFileW(
@@ -240,7 +264,14 @@ def modified(path: str) -> float:
 
 
 def born_at(path: str) -> float:
-    return os.stat(path).st_birthtime
+    if os_names.ON_WINDOWS:
+        return os.stat(path).st_birthtime
+    born = getattr(os.stat(path), BIRTH_TIME, None)
+    if born is None and hasattr(os, EXTENDED_STATUS):
+        born = os.statx(path, os.STATX_BTIME).stx_btime
+    if born is None:
+        raise OSError(errno.ENOTSUP, os.strerror(errno.ENOTSUP), path)
+    return float(born)
 
 
 def size(path: str) -> int:
@@ -354,7 +385,7 @@ def range_first_byte(path: str) -> bytes:
 
 
 def platform_first_byte() -> Callable[[str], bytes]:
-    if os.name == os_names.WINDOWS:
+    if os_names.ON_WINDOWS:
         return windows_first_byte
     if sys.platform == os_names.MACOS:
         return flock_first_byte
@@ -422,14 +453,15 @@ def replace(source: str, target: str) -> None:
 
 
 def replace_file(source: str, target: str) -> None:
-    import ctypes
-
+    if not os_names.ON_WINDOWS:
+        os.replace(source, target)
+        return
     kernel = ctypes.WinDLL(KERNEL32, use_last_error=True)
     if not kernel.ReplaceFileW(target, source, None, NO_REPLACE_FLAGS, None, None):
         raise ctypes.WinError(ctypes.get_last_error())
 
 
-replace_existing = replace_file if os.name == os_names.WINDOWS else replace
+replace_existing = replace_file if os_names.ON_WINDOWS else replace
 
 LOCK_SUFFIX: Final = ".lock"
 APPEND_BYTES: Final = "ab"
@@ -452,6 +484,8 @@ class Overlapped(ctypes.Structure):
 
 
 def windows_lock(handle: BinaryIO, waits: bool = True) -> bool:
+    if not os_names.ON_WINDOWS:
+        return posix_lock(handle, waits)
     import msvcrt
 
     kernel = ctypes.WinDLL(KERNEL32, use_last_error=True)
@@ -485,7 +519,7 @@ def posix_lock(handle: BinaryIO, waits: bool = True) -> bool:
     return True
 
 
-lock_exclusive = windows_lock if os.name == os_names.WINDOWS else posix_lock
+lock_exclusive = windows_lock if os_names.ON_WINDOWS else posix_lock
 
 
 def same_file(handle: BinaryIO, path: str) -> bool:

@@ -33,9 +33,9 @@ def status() -> hook_status.Status:
     peers = peer_message_check.process_peers(adapters)
     return hook_status.Status(
         places=hook_status.places(
-            os.environ,
+            adapters.environ,
             session_home.workspace_root(adapters.environ),
-            claude_temp.stop_gate_state_root_of(adapters),
+            claude_temp.stop_hook_state_root_of(adapters),
             claude_temp.gate_slot_root_of(adapters),
             quarantine.root,
         ),
@@ -43,7 +43,7 @@ def status() -> hook_status.Status:
         platform=os.name,
         process_status=process_io.process_status,
         signatures=hook_status.load_signatures(
-            {name: module_io.imported(name) for name in hook_status.GATE_MODULES}, messages.process_catalog(adapters)
+            {name: module_io.imported(name) for name in hook_status.CHECK_MODULES}, messages.process_catalog(adapters)
         ),
         latest_checkout=functools.partial(gate_status.latest_checkout, statuses=adapters),
         progress=gate_status.progress,
@@ -55,6 +55,7 @@ def status() -> hook_status.Status:
         transcript_by_id=functools.partial(session.by_id, environ=adapters.environ, files=file_io),
         record_error=adapters.record,
         now=datetime.now(UTC),
+        own_session=adapters.environ.get(claude_code_protocol.SESSION_ENV),
     )
 
 

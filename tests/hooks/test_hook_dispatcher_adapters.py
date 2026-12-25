@@ -2,6 +2,8 @@ import functools
 from collections.abc import Callable
 from unittest import mock
 
+import pytest
+
 from harness.hooks import invoke_hook_dispatcher as dispatcher
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import env_names, session_home
@@ -21,12 +23,12 @@ class PartialOf:
         return isinstance(other, functools.partial) and (other.func, other.args) == (self.func, self.arguments)
 
 
-def test_must_hand_the_peer_gate_the_transcript_tool_input_session_agent_and_adapters() -> None:
-    gate = mock.Mock()
+def test_must_hand_the_peer_check_the_transcript_tool_input_session_agent_and_adapters() -> None:
+    check = mock.Mock()
     payload = {**call_payload(tool()), protocol.AGENT_ID: generated.hex_token()}
     call = call_of(payload)
-    assert dispatcher.peer_gate(gate, call) is gate.decide.return_value
-    gate.decide.assert_called_once_with(
+    assert dispatcher.peer_check(check, call) is check.decide.return_value
+    check.decide.assert_called_once_with(
         call.transcript,
         payload[protocol.TOOL_NAME],
         tool_input=payload[protocol.TOOL_INPUT],
@@ -36,12 +38,12 @@ def test_must_hand_the_peer_gate_the_transcript_tool_input_session_agent_and_ada
     )
 
 
-def test_control_a_main_session_call_hands_the_peer_gate_no_agent() -> None:
-    gate = mock.Mock()
+def test_control_a_main_session_call_hands_the_peer_check_no_agent() -> None:
+    check = mock.Mock()
     payload = call_payload(tool())
     call = call_of(payload)
-    dispatcher.peer_gate(gate, call)
-    gate.decide.assert_called_once_with(
+    dispatcher.peer_check(check, call)
+    check.decide.assert_called_once_with(
         call.transcript,
         payload[protocol.TOOL_NAME],
         tool_input=payload[protocol.TOOL_INPUT],
@@ -51,100 +53,101 @@ def test_control_a_main_session_call_hands_the_peer_gate_no_agent() -> None:
     )
 
 
-def test_must_hand_the_shell_gate_the_command_session_profile_and_permission_mode() -> None:
-    gate = mock.Mock()
-    gate.evaluate.return_value = (generated.lowercase_token(), generated.text(), generated.number())
+@pytest.mark.parametrize("variable", [env_names.USERPROFILE, env_names.HOME])
+def test_must_hand_the_shell_check_the_command_session_home_and_permission_mode(variable: str) -> None:
+    check = mock.Mock()
+    check.evaluate.return_value = (generated.lowercase_token(), generated.text(), generated.number())
     command, profile, mode = generated.text(), generated.lowercase_token(), generated.lowercase_token()
     payload = {
         **call_payload(protocol.POWERSHELL, tool_input={protocol.COMMAND: command}),
         protocol.PERMISSION_MODE: mode,
     }
-    call = call_of(payload, {env_names.USERPROFILE: profile})
-    dispatcher.shell_gate(gate, call)
+    call = call_of(payload, {variable: profile})
+    dispatcher.shell_check(check, call)
     session = payload[protocol.SESSION_ID]
-    gate.evaluate.assert_called_once_with(command, session, profile, shell=call.adapters, mode=mode)
+    check.evaluate.assert_called_once_with(command, session, profile, shell=call.adapters, mode=mode)
 
 
-def test_must_keep_the_shell_gates_decision_and_reason_without_its_exit_code() -> None:
-    gate = mock.Mock()
+def test_must_keep_the_shell_checks_decision_and_reason_without_its_exit_code() -> None:
+    check = mock.Mock()
     decision, reason = generated.lowercase_token(), generated.text()
-    gate.evaluate.return_value = (decision, reason, generated.number())
-    assert dispatcher.shell_gate(gate, call_of(call_payload(protocol.POWERSHELL))) == (decision, reason)
+    check.evaluate.return_value = (decision, reason, generated.number())
+    assert dispatcher.shell_check(check, call_of(call_payload(protocol.POWERSHELL))) == (decision, reason)
 
 
-def test_control_a_command_that_is_no_text_and_no_profile_reach_the_shell_gate_as_none() -> None:
-    gate = mock.Mock()
-    gate.evaluate.return_value = (generated.lowercase_token(), generated.text(), generated.number())
+def test_control_a_command_that_is_no_text_and_no_profile_reach_the_shell_check_as_none() -> None:
+    check = mock.Mock()
+    check.evaluate.return_value = (generated.lowercase_token(), generated.text(), generated.number())
     payload = call_payload(protocol.POWERSHELL, tool_input={protocol.COMMAND: generated.number()})
     call = call_of(payload)
-    dispatcher.shell_gate(gate, call)
-    gate.evaluate.assert_called_once_with(None, payload[protocol.SESSION_ID], None, shell=call.adapters, mode=None)
+    dispatcher.shell_check(check, call)
+    check.evaluate.assert_called_once_with(None, payload[protocol.SESSION_ID], None, shell=call.adapters, mode=None)
 
 
-def test_must_hand_the_cadence_gate_the_command_transcript_use_id_tool_and_input() -> None:
-    gate = mock.Mock()
+def test_must_hand_the_cadence_check_the_command_transcript_use_id_tool_and_input() -> None:
+    check = mock.Mock()
     command = generated.text()
     payload = call_payload(protocol.POWERSHELL, tool_input={protocol.COMMAND: command})
     call = call_of(payload)
-    assert dispatcher.cadence_gate(gate, call) is gate.timed_decide.return_value
-    gate.process_cadence.assert_called_once_with(call.adapters)
-    gate.timed_decide.assert_called_once_with(
+    assert dispatcher.cadence_check(check, call) is check.timed_decide.return_value
+    check.process_cadence.assert_called_once_with(call.adapters)
+    check.timed_decide.assert_called_once_with(
         command,
         call.transcript,
         payload[protocol.TOOL_USE_ID],
         tool_name=payload[protocol.TOOL_NAME],
         tool_input=payload[protocol.TOOL_INPUT],
-        cadence=gate.process_cadence.return_value,
+        cadence=check.process_cadence.return_value,
     )
 
 
-def test_must_hand_the_agents_doc_gate_the_file_cwd_and_transcript() -> None:
-    gate = mock.Mock()
+def test_must_hand_the_agents_doc_check_the_file_cwd_and_transcript() -> None:
+    check = mock.Mock()
     path = generated.lowercase_token()
     payload = call_payload(protocol.EDIT, tool_input={protocol.FILE_PATH: path})
     call = call_of(payload)
-    assert dispatcher.agents_doc_gate(gate, call) is gate.evaluate.return_value
-    gate.evaluate.assert_called_once_with(path, payload[dispatcher.CWD], call.transcript, check=call.adapters)
+    assert dispatcher.agents_doc_check(check, call) is check.evaluate.return_value
+    check.evaluate.assert_called_once_with(path, payload[dispatcher.CWD], call.transcript, check=call.adapters)
 
 
-def test_control_an_edit_naming_no_file_is_not_in_the_agents_doc_gates_scope() -> None:
-    gate = mock.Mock()
-    assert dispatcher.agents_doc_gate(gate, call_of(call_payload(protocol.EDIT))) == dispatcher.NOT_IN_SCOPE
-    gate.evaluate.assert_not_called()
+def test_control_an_edit_naming_no_file_is_not_in_the_agents_doc_checks_scope() -> None:
+    check = mock.Mock()
+    assert dispatcher.agents_doc_check(check, call_of(call_payload(protocol.EDIT))) == dispatcher.NOT_IN_SCOPE
+    check.evaluate.assert_not_called()
 
 
-def test_must_hand_the_doc_state_gate_a_writes_whole_content() -> None:
-    gate = mock.Mock()
+def test_must_hand_the_doc_state_check_a_writes_whole_content() -> None:
+    check = mock.Mock()
     path, content = generated.lowercase_token(), generated.text()
     payload = call_payload(protocol.WRITE, tool_input={protocol.FILE_PATH: path, protocol.CONTENT: content})
     call = call_of(payload)
-    assert dispatcher.doc_state_gate(gate, call) is gate.evaluate.return_value
-    gate.evaluate.assert_called_once_with(path, content, None, docs=call.adapters)
+    assert dispatcher.doc_state_check(check, call) is check.evaluate.return_value
+    check.evaluate.assert_called_once_with(path, content, None, docs=call.adapters)
 
 
-def test_must_hand_the_doc_state_gate_an_edits_new_and_old_strings() -> None:
-    gate = mock.Mock()
+def test_must_hand_the_doc_state_check_an_edits_new_and_old_strings() -> None:
+    check = mock.Mock()
     path, new, old = generated.lowercase_token(), generated.text(), generated.text()
     tool_input = {protocol.FILE_PATH: path, protocol.NEW_STRING: new, protocol.OLD_STRING: old}
     call = call_of(call_payload(protocol.EDIT, tool_input=tool_input))
-    dispatcher.doc_state_gate(gate, call)
-    gate.evaluate.assert_called_once_with(path, new, old, docs=call.adapters)
+    dispatcher.doc_state_check(check, call)
+    check.evaluate.assert_called_once_with(path, new, old, docs=call.adapters)
 
 
-def test_must_hand_the_doc_state_gate_a_write_carrying_no_text_so_a_declaration_is_still_judged() -> None:
-    gate = mock.Mock()
+def test_must_hand_the_doc_state_check_a_write_carrying_no_text_so_a_declaration_is_still_judged() -> None:
+    check = mock.Mock()
     path = generated.lowercase_token()
     payload = call_payload(protocol.WRITE, tool_input={protocol.FILE_PATH: path})
     call = call_of(payload)
-    assert dispatcher.doc_state_gate(gate, call) is gate.evaluate.return_value
-    gate.evaluate.assert_called_once_with(path, None, None, docs=call.adapters)
+    assert dispatcher.doc_state_check(check, call) is check.evaluate.return_value
+    check.evaluate.assert_called_once_with(path, None, None, docs=call.adapters)
 
 
-def test_control_a_write_naming_no_file_is_not_in_the_doc_state_gates_scope() -> None:
-    gate = mock.Mock()
+def test_control_a_write_naming_no_file_is_not_in_the_doc_state_checks_scope() -> None:
+    check = mock.Mock()
     payload = call_payload(protocol.WRITE, tool_input={protocol.CONTENT: generated.text()})
-    assert dispatcher.doc_state_gate(gate, call_of(payload)) == dispatcher.NOT_IN_SCOPE
-    gate.evaluate.assert_not_called()
+    assert dispatcher.doc_state_check(check, call_of(payload)) == dispatcher.NOT_IN_SCOPE
+    check.evaluate.assert_not_called()
 
 
 def test_must_hand_the_comment_reminder_the_whole_payload_files_and_environment() -> None:
@@ -226,18 +229,18 @@ def test_must_hand_the_command_writes_recorder_the_whole_payload_after_the_call(
     recorder.record_after.assert_called_once_with(call.payload, writes=call.adapters)
 
 
-def test_must_hand_the_card_owed_gate_the_tool_input_session_transcript_and_turns() -> None:
-    gate = mock.Mock()
+def test_must_hand_the_card_owed_check_the_tool_input_session_transcript_and_turns() -> None:
+    check = mock.Mock()
     payload = call_payload(tool())
     call = call_of(payload)
-    assert dispatcher.card_owed_gate(gate, call) is gate.evaluate.return_value
-    gate.gate_turn.process_turns.assert_called_once_with(call.adapters)
-    gate.evaluate.assert_called_once_with(
+    assert dispatcher.card_owed_check(check, call) is check.evaluate.return_value
+    check.gate_turn.process_turns.assert_called_once_with(call.adapters)
+    check.evaluate.assert_called_once_with(
         payload[protocol.TOOL_NAME],
         payload[protocol.TOOL_INPUT],
         payload[protocol.SESSION_ID],
         call.transcript,
-        turns=gate.gate_turn.process_turns.return_value,
+        turns=check.gate_turn.process_turns.return_value,
         owing=call.adapters,
     )
 
@@ -249,36 +252,36 @@ def test_must_hand_the_gate_turn_reminder_the_payload_transcript_and_adapters() 
     reminder.after_tool.assert_called_once_with(call.payload, call.transcript, turns=call.adapters)
 
 
-def test_control_a_card_owed_gate_finding_nothing_leaves_the_call_out_of_its_scope() -> None:
-    gate = mock.Mock()
-    gate.evaluate.return_value = None
-    assert dispatcher.card_owed_gate(gate, call_of(call_payload(tool()))) == dispatcher.NOT_IN_SCOPE
+def test_control_a_card_owed_check_finding_nothing_leaves_the_call_out_of_its_scope() -> None:
+    check = mock.Mock()
+    check.evaluate.return_value = None
+    assert dispatcher.card_owed_check(check, call_of(call_payload(tool()))) == dispatcher.NOT_IN_SCOPE
 
 
-def test_must_hand_the_main_checkout_gate_the_tool_input_files_and_environment() -> None:
-    gate = mock.Mock()
+def test_must_hand_the_main_checkout_check_the_tool_input_files_and_environment() -> None:
+    check = mock.Mock()
     payload = call_payload(protocol.EDIT)
     call = call_of(payload)
-    assert dispatcher.main_checkout_gate(gate, call) is gate.evaluate.return_value
-    gate.evaluate.assert_called_once_with(
+    assert dispatcher.main_checkout_check(check, call) is check.evaluate.return_value
+    check.evaluate.assert_called_once_with(
         payload[protocol.TOOL_NAME], payload[protocol.TOOL_INPUT], files=call.files, environ=call.environ
     )
 
 
-def test_control_a_tool_input_that_is_no_object_reaches_a_gate_as_an_empty_one() -> None:
-    gate = mock.Mock()
+def test_control_a_tool_input_that_is_no_object_reaches_a_check_as_an_empty_one() -> None:
+    check = mock.Mock()
     payload = call_payload(protocol.EDIT, tool_input=generated.text())
     call = call_of(payload)
-    dispatcher.main_checkout_gate(gate, call)
-    gate.evaluate.assert_called_once_with(payload[protocol.TOOL_NAME], {}, files=call.files, environ=call.environ)
+    dispatcher.main_checkout_check(check, call)
+    check.evaluate.assert_called_once_with(payload[protocol.TOOL_NAME], {}, files=call.files, environ=call.environ)
 
 
-def test_must_hand_the_goal_gate_the_tool_transcript_session_and_input() -> None:
-    gate = mock.Mock()
+def test_must_hand_the_goal_check_the_tool_transcript_session_and_input() -> None:
+    check = mock.Mock()
     payload = call_payload(protocol.READ)
     call = call_of(payload)
-    assert dispatcher.goal_gate(gate, call) is gate.evaluate.return_value
-    gate.evaluate.assert_called_once_with(
+    assert dispatcher.goal_check(check, call) is check.evaluate.return_value
+    check.evaluate.assert_called_once_with(
         payload[protocol.TOOL_NAME],
         call.transcript,
         payload[protocol.SESSION_ID],
@@ -287,22 +290,22 @@ def test_must_hand_the_goal_gate_the_tool_transcript_session_and_input() -> None
     )
 
 
-def test_must_hand_the_read_scope_gate_the_tool_input_cwd_and_adapters() -> None:
-    gate = mock.Mock()
+def test_must_hand_the_read_scope_check_the_tool_input_cwd_and_adapters() -> None:
+    check = mock.Mock()
     payload = call_payload(protocol.GREP)
     call = call_of(payload)
-    assert dispatcher.read_scope_gate(gate, call) is gate.evaluate.return_value
-    gate.evaluate.assert_called_once_with(
+    assert dispatcher.read_scope_check(check, call) is check.evaluate.return_value
+    check.evaluate.assert_called_once_with(
         payload[protocol.TOOL_NAME], payload[protocol.TOOL_INPUT], payload[dispatcher.CWD], scope=call.adapters
     )
 
 
-def test_must_hand_the_artifact_gate_the_tool_input_session_and_transcript() -> None:
-    gate = mock.Mock()
+def test_must_hand_the_artifact_check_the_tool_input_session_and_transcript() -> None:
+    check = mock.Mock()
     payload = call_payload(protocol.ARTIFACT_DATA)
     call = call_of(payload)
-    assert dispatcher.artifact_gate(gate, call) is gate.evaluate.return_value
-    gate.evaluate.assert_called_once_with(
+    assert dispatcher.artifact_check(check, call) is check.evaluate.return_value
+    check.evaluate.assert_called_once_with(
         payload[protocol.TOOL_NAME],
         payload[protocol.TOOL_INPUT],
         session_id=payload[protocol.SESSION_ID],
@@ -311,20 +314,20 @@ def test_must_hand_the_artifact_gate_the_tool_input_session_and_transcript() -> 
     )
 
 
-def test_must_hand_the_short_path_gate_the_tool_input_and_files() -> None:
-    gate = mock.Mock()
+def test_must_hand_the_short_path_check_the_tool_input_and_files() -> None:
+    check = mock.Mock()
     payload = call_payload(protocol.GLOB)
     call = call_of(payload)
-    assert dispatcher.short_path_gate(gate, call) is gate.evaluate.return_value
-    gate.evaluate.assert_called_once_with(payload[protocol.TOOL_NAME], payload[protocol.TOOL_INPUT], files=call.files)
+    assert dispatcher.short_path_check(check, call) is check.evaluate.return_value
+    check.evaluate.assert_called_once_with(payload[protocol.TOOL_NAME], payload[protocol.TOOL_INPUT], files=call.files)
 
 
-def test_must_hand_the_protected_path_gate_the_tool_input_environment_transcript_and_files() -> None:
-    gate = mock.Mock()
+def test_must_hand_the_protected_path_check_the_tool_input_environment_transcript_and_files() -> None:
+    check = mock.Mock()
     payload = call_payload(protocol.WRITE)
     call = call_of(payload)
-    assert dispatcher.protected_path_gate(gate, call) is gate.evaluate.return_value
-    gate.evaluate.assert_called_once_with(
+    assert dispatcher.protected_path_check(check, call) is check.evaluate.return_value
+    check.evaluate.assert_called_once_with(
         payload[protocol.TOOL_NAME],
         payload[protocol.TOOL_INPUT],
         call.environ,
@@ -333,12 +336,12 @@ def test_must_hand_the_protected_path_gate_the_tool_input_environment_transcript
     )
 
 
-def test_must_hand_the_push_gate_the_tool_input_transcript_and_use_id() -> None:
-    gate = mock.Mock()
+def test_must_hand_the_push_check_the_tool_input_transcript_and_use_id() -> None:
+    check = mock.Mock()
     payload = call_payload(protocol.PUSH_NOTIFICATION)
     call = call_of(payload)
-    assert dispatcher.push_gate(gate, call) is gate.evaluate.return_value
-    gate.evaluate.assert_called_once_with(
+    assert dispatcher.push_check(check, call) is check.evaluate.return_value
+    check.evaluate.assert_called_once_with(
         payload[protocol.TOOL_NAME],
         payload[protocol.TOOL_INPUT],
         call.transcript,
@@ -347,27 +350,27 @@ def test_must_hand_the_push_gate_the_tool_input_transcript_and_use_id() -> None:
     )
 
 
-def test_must_hand_the_session_name_gate_the_tool_input_files_and_the_environments_pattern() -> None:
-    gate = mock.Mock()
+def test_must_hand_the_session_name_check_the_tool_input_files_and_the_environments_pattern() -> None:
+    check = mock.Mock()
     payload = call_payload(protocol.SEND_MESSAGE)
     call = call_of(payload)
-    assert dispatcher.session_name_gate(gate, call) is gate.evaluate.return_value
-    gate.registry_in.assert_called_once_with(call.environ)
-    gate.evaluate.assert_called_once_with(
+    assert dispatcher.session_name_check(check, call) is check.evaluate.return_value
+    check.registry_in.assert_called_once_with(call.environ)
+    check.evaluate.assert_called_once_with(
         payload[protocol.TOOL_NAME],
         payload[protocol.TOOL_INPUT],
-        gate.registry_in.return_value,
+        check.registry_in.return_value,
         files=call.files,
         session_name=PartialOf(session_home.session_name_pattern_in, call.environ),
     )
 
 
-def test_must_hand_the_deferral_gate_the_transcript_session_use_id_agent_and_adapters() -> None:
-    gate = mock.Mock()
+def test_must_hand_the_deferral_check_the_transcript_session_use_id_agent_and_adapters() -> None:
+    check = mock.Mock()
     payload = {**call_payload(tool()), protocol.AGENT_ID: generated.hex_token()}
     call = call_of(payload)
-    assert dispatcher.deferral_gate(gate, call) is gate.evaluate.return_value
-    gate.evaluate.assert_called_once_with(
+    assert dispatcher.deferral_check(check, call) is check.evaluate.return_value
+    check.evaluate.assert_called_once_with(
         call.transcript,
         payload[protocol.SESSION_ID],
         payload[protocol.TOOL_USE_ID],
@@ -377,12 +380,12 @@ def test_must_hand_the_deferral_gate_the_transcript_session_use_id_agent_and_ada
     )
 
 
-def test_control_a_main_session_call_hands_the_deferral_gate_no_agent() -> None:
-    gate = mock.Mock()
+def test_control_a_main_session_call_hands_the_deferral_check_no_agent() -> None:
+    check = mock.Mock()
     payload = call_payload(tool())
     call = call_of(payload)
-    dispatcher.deferral_gate(gate, call)
-    gate.evaluate.assert_called_once_with(
+    dispatcher.deferral_check(check, call)
+    check.evaluate.assert_called_once_with(
         call.transcript,
         payload[protocol.SESSION_ID],
         payload[protocol.TOOL_USE_ID],
@@ -392,12 +395,12 @@ def test_control_a_main_session_call_hands_the_deferral_gate_no_agent() -> None:
     )
 
 
-def test_must_hand_the_answer_owed_gate_the_transcript_session_use_id_and_agent() -> None:
-    gate = mock.Mock()
+def test_must_hand_the_answer_owed_check_the_transcript_session_use_id_and_agent() -> None:
+    check = mock.Mock()
     payload = {**call_payload(tool()), protocol.AGENT_ID: generated.hex_token()}
     call = call_of(payload)
-    assert dispatcher.answer_owed_gate(gate, call) is gate.evaluate.return_value
-    gate.evaluate.assert_called_once_with(
+    assert dispatcher.answer_owed_check(check, call) is check.evaluate.return_value
+    check.evaluate.assert_called_once_with(
         call.transcript,
         payload[protocol.SESSION_ID],
         payload[protocol.TOOL_USE_ID],
@@ -406,12 +409,12 @@ def test_must_hand_the_answer_owed_gate_the_transcript_session_use_id_and_agent(
     )
 
 
-def test_control_a_main_session_call_hands_the_answer_owed_gate_no_agent() -> None:
-    gate = mock.Mock()
+def test_control_a_main_session_call_hands_the_answer_owed_check_no_agent() -> None:
+    check = mock.Mock()
     payload = call_payload(tool())
     call = call_of(payload)
-    dispatcher.answer_owed_gate(gate, call)
-    gate.evaluate.assert_called_once_with(
+    dispatcher.answer_owed_check(check, call)
+    check.evaluate.assert_called_once_with(
         call.transcript,
         payload[protocol.SESSION_ID],
         payload[protocol.TOOL_USE_ID],
@@ -420,11 +423,11 @@ def test_control_a_main_session_call_hands_the_answer_owed_gate_no_agent() -> No
     )
 
 
-def test_must_hand_the_rejection_hold_gate_the_tool_input_and_transcript() -> None:
-    gate = mock.Mock()
+def test_must_hand_the_rejection_hold_check_the_tool_input_and_transcript() -> None:
+    check = mock.Mock()
     payload = call_payload(tool())
     call = call_of(payload)
-    assert dispatcher.rejection_hold_gate(gate, call) is gate.evaluate.return_value
-    gate.evaluate.assert_called_once_with(
+    assert dispatcher.rejection_hold_check(check, call) is check.evaluate.return_value
+    check.evaluate.assert_called_once_with(
         payload[protocol.TOOL_NAME], payload[protocol.TOOL_INPUT], call.transcript, held=call.adapters
     )

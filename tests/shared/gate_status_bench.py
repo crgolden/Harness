@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import os
 from dataclasses import dataclass, field
@@ -46,6 +47,7 @@ class Process:
     access_denied: bool
     created: int | None
     active: bool
+    began: float | None = None
 
 
 RUNNING_PROCESS = Process(opened=True, access_denied=False, created=None, active=True)
@@ -54,6 +56,11 @@ ENDED_PROCESS = Process(opened=False, access_denied=False, created=None, active=
 
 def running_since(created: int) -> Process:
     return Process(opened=True, access_denied=False, created=created, active=True)
+
+
+def begun_at(created: int) -> Process:
+    since = created // gate_status.TICKS_PER_MICROSECOND * gate_status.ONE_MICROSECOND
+    return dataclasses.replace(RUNNING_PROCESS, began=(gate_status.FILETIME_EPOCH + since).timestamp())
 
 
 def process_start_ticks() -> int:

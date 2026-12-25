@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import os
 import re
@@ -7,7 +8,7 @@ from datetime import UTC, datetime, timedelta, timezone
 import pytest
 
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import claude_temp, env_names, messages, stop_tokens, text_lines, utc_marks
+from harness.shared import claude_temp, env_names, messages, process_liveness, stop_tokens, text_lines, utc_marks
 from harness.skills.hook_status import hook_status
 from harness.testing import generated
 from tests import picks
@@ -189,6 +190,23 @@ def test_must_judge_a_process_of_another_creation_time_a_different_process() -> 
     assert hook_status.process_running(pid, str(created), bench.status()) is False
 
 
+def test_must_judge_a_process_begun_after_its_entry_was_written_a_different_process() -> None:
+    bench, pid, updated = Bench(), generated.number(), generated.number()
+    written = process_liveness.written_at(updated)
+    assert written is not None
+    later = written + process_liveness.START_RESOLUTION_SECONDS + generated.number()
+    bench.processes[pid] = dataclasses.replace(running(), began=later)
+    assert hook_status.process_running(pid, None, bench.status(), updated) is False
+
+
+def test_control_a_process_begun_before_its_entry_was_written_is_running() -> None:
+    bench, pid, updated = Bench(), generated.number(), generated.number()
+    written = process_liveness.written_at(updated)
+    assert written is not None
+    bench.processes[pid] = dataclasses.replace(running(), began=written - generated.number())
+    assert hook_status.process_running(pid, None, bench.status(), updated) is True
+
+
 def test_control_a_creation_time_the_table_cannot_read_is_not_compared() -> None:
     bench, pid = Bench(), generated.number()
     bench.processes[pid] = running()
@@ -223,11 +241,14 @@ def test_must_judge_pid_zero_not_running() -> None:
     assert hook_status.process_running(hook_status.NO_PID, None, bench.status()) is False
 
 
-def test_must_judge_no_process_running_on_another_platform() -> None:
+def test_must_judge_a_process_on_another_platform_by_its_status() -> None:
     bench, pid = Bench(), generated.number()
     bench.processes[pid] = running()
     bench.platform = generated.lowercase_token()
-    assert hook_status.process_running(pid, None, bench.status()) is False
+    assert (
+        hook_status.process_running(pid, None, bench.status()),
+        hook_status.process_running(pid + generated.number(), None, bench.status()),
+    ) == (True, False)
 
 
 def test_must_spell_a_session_id_in_its_canonical_form() -> None:
@@ -279,7 +300,7 @@ def test_must_read_blank_lines_alone_as_no_first_line() -> None:
     assert hook_status.first_line(text_lines.LINE_END.join((generated.blank(), generated.blank()))) is None
 
 
-def test_must_sign_a_gate_with_its_reason_constant() -> None:
+def test_must_sign_a_check_with_its_reason_constant() -> None:
     label, literal = generated.text(), generated.lowercase_token(hook_status.SIGNATURE_MIN_CHARS)
     module = labelled_module(generated.uppercase_token() + stop_tokens.REASON_SUFFIX, literal)
     assert hook_status.module_signatures(label, module, {}) == [(label, literal)]
@@ -334,10 +355,10 @@ def test_control_a_constant_that_names_no_reason_signs_nothing() -> None:
     assert hook_status.module_signatures(generated.text(), module, {}) == []
 
 
-def test_must_sign_every_gate_module_in_the_order_they_are_listed() -> None:
+def test_must_sign_every_check_module_in_the_order_they_are_listed() -> None:
     literal = generated.lowercase_token(hook_status.SIGNATURE_MIN_CHARS)
-    modules = dict.fromkeys(hook_status.GATE_MODULES, labelled_module(picks.first(hook_status.REASON_NAMES), literal))
-    labels = tuple(hook_status.GATE_MODULES.values())
+    modules = dict.fromkeys(hook_status.CHECK_MODULES, labelled_module(picks.first(hook_status.REASON_NAMES), literal))
+    labels = tuple(hook_status.CHECK_MODULES.values())
     signatures = hook_status.load_signatures(modules, {})
     assert (len(signatures), picks.first(signatures), picks.last(signatures)) == (
         len(labels),
@@ -346,21 +367,21 @@ def test_must_sign_every_gate_module_in_the_order_they_are_listed() -> None:
     )
 
 
-def test_must_name_the_gate_whose_reason_a_denial_carries() -> None:
+def test_must_name_the_check_whose_reason_a_denial_carries() -> None:
     label, literal = generated.text(), generated.text()
     reason = generated.text() + literal + generated.text()
-    assert hook_status.gate_for_reason(reason, [(generated.text(), generated.text()), (label, literal)]) == label
+    assert hook_status.check_for_reason(reason, [(generated.text(), generated.text()), (label, literal)]) == label
 
 
-def test_must_name_the_first_gate_when_a_reason_carries_two() -> None:
+def test_must_name_the_first_check_when_a_reason_carries_two() -> None:
     first, second = (generated.text(), generated.text()), (generated.text(), generated.text())
-    assert hook_status.gate_for_reason(picks.second(first) + picks.second(second), [first, second]) == picks.first(
+    assert hook_status.check_for_reason(picks.second(first) + picks.second(second), [first, second]) == picks.first(
         first
     )
 
 
-def test_control_a_reason_no_gate_wrote_names_no_gate() -> None:
-    assert hook_status.gate_for_reason(generated.text(), [(generated.text(), generated.text())]) is None
+def test_control_a_reason_no_check_wrote_names_no_check() -> None:
+    assert hook_status.check_for_reason(generated.text(), [(generated.text(), generated.text())]) is None
 
 
 def test_must_name_the_peer_a_cross_session_message_carries() -> None:

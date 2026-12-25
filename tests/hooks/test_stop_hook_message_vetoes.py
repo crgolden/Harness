@@ -4,7 +4,7 @@ from collections.abc import Callable
 import pytest
 
 from harness.hooks import commit_blocks
-from harness.hooks import stop_check as gate
+from harness.hooks import stop_check as check
 from harness.shared import plain_words, session_home, text_lines
 from harness.testing import generated
 from tests import picks
@@ -21,7 +21,7 @@ class Names:
         return prefix + session_home.NAME_JOIN + generated.hex_token(session_home.NAME_SUFFIX_LENGTH)
 
     def named(self, text: str | None) -> list[str]:
-        return gate.named_sessions(text, lambda: self.pattern)
+        return check.named_sessions(text, lambda: self.pattern)
 
     @staticmethod
     def reported(*names: str) -> list[str]:
@@ -41,11 +41,11 @@ def lines(*texts: str) -> str:
 
 
 def co_author() -> str:
-    return line(gate.CO_AUTHOR_TRAILER, gate.ATTRIBUTION_NAME, word())
+    return line(check.CO_AUTHOR_TRAILER, check.ATTRIBUTION_NAME, word())
 
 
-def session_link(session_url_scheme: str = picks.first(gate.SESSION_URL_SCHEMES)) -> str:
-    return line(gate.SESSION_TRAILER, session_url_scheme + word())
+def session_link(session_url_scheme: str = picks.first(check.SESSION_URL_SCHEMES)) -> str:
+    return line(check.SESSION_TRAILER, session_url_scheme + word())
 
 
 TRAILERS = (co_author, session_link)
@@ -85,13 +85,13 @@ def test_must_report_a_name_outside_a_quote_beside_one_inside() -> None:
 def test_must_report_a_name_inside_a_quote_longer_than_its_span() -> None:
     names = Names()
     name = names.name()
-    assert names.named(quoted(line(name, generated.lowercase_token(gate.DOUBLE_QUOTED_SPAN)))) == [name]
+    assert names.named(quoted(line(name, generated.lowercase_token(check.DOUBLE_QUOTED_SPAN)))) == [name]
 
 
 def test_control_a_name_inside_a_quote_at_its_span_is_quoted() -> None:
     names = Names()
     name = names.name()
-    filler = generated.lowercase_token(gate.DOUBLE_QUOTED_SPAN - len(name + plain_words.SPACE))
+    filler = generated.lowercase_token(check.DOUBLE_QUOTED_SPAN - len(name + plain_words.SPACE))
     assert names.named(quoted(line(name, filler))) == []
 
 
@@ -139,42 +139,42 @@ def test_must_name_a_session_by_the_pattern_of_the_workspace_the_environment_nam
 
 def test_must_catch_a_co_author_line_in_a_fence() -> None:
     text = lines(plain_words.FENCE, word(), generated.blank(), co_author(), plain_words.FENCE)
-    assert gate.carries_attribution_trailer(text) is True
+    assert check.carries_attribution_trailer(text) is True
 
 
-@pytest.mark.parametrize("scheme", gate.SESSION_URL_SCHEMES)
+@pytest.mark.parametrize("scheme", check.SESSION_URL_SCHEMES)
 def test_must_catch_a_session_link_line(scheme: str) -> None:
-    assert gate.carries_attribution_trailer(lines(word(), session_link(scheme))) is True
+    assert check.carries_attribution_trailer(lines(word(), session_link(scheme))) is True
 
 
 @pytest.mark.parametrize("trailer", TRAILERS)
 def test_must_catch_an_indented_trailer(trailer: Callable[[], str]) -> None:
-    assert gate.carries_attribution_trailer(lines(word(), generated.blank() + trailer())) is True
+    assert check.carries_attribution_trailer(lines(word(), generated.blank() + trailer())) is True
 
 
 @pytest.mark.parametrize("trailer", TRAILERS)
 def test_must_catch_a_trailer_in_lower_case(trailer: Callable[[], str]) -> None:
-    assert gate.carries_attribution_trailer(trailer().lower()) is True
+    assert check.carries_attribution_trailer(trailer().lower()) is True
 
 
 @pytest.mark.parametrize("trailer", TRAILERS)
 def test_control_a_trailer_inside_a_sentence_is_none(trailer: Callable[[], str]) -> None:
-    assert gate.carries_attribution_trailer(line(word(), code(trailer()))) is False
+    assert check.carries_attribution_trailer(line(word(), code(trailer()))) is False
 
 
 @pytest.mark.parametrize("bullet", commit_blocks.BULLETS)
 @pytest.mark.parametrize("trailer", TRAILERS)
 def test_control_a_trailer_behind_a_list_marker_is_none(bullet: str, trailer: Callable[[], str]) -> None:
-    assert gate.carries_attribution_trailer(line(bullet, trailer())) is False
+    assert check.carries_attribution_trailer(line(bullet, trailer())) is False
 
 
 def test_control_another_co_author_is_none() -> None:
-    assert gate.carries_attribution_trailer(line(gate.CO_AUTHOR_TRAILER, word())) is False
+    assert check.carries_attribution_trailer(line(check.CO_AUTHOR_TRAILER, word())) is False
 
 
 def test_control_a_session_trailer_with_no_link_is_none() -> None:
-    assert gate.carries_attribution_trailer(line(gate.SESSION_TRAILER, word())) is False
+    assert check.carries_attribution_trailer(line(check.SESSION_TRAILER, word())) is False
 
 
 def test_control_no_text_carries_no_trailer() -> None:
-    assert gate.carries_attribution_trailer(None) is False
+    assert check.carries_attribution_trailer(None) is False

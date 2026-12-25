@@ -153,7 +153,7 @@ def test_must_owe_a_message_for_an_ungated_repo_this_session_wrote_in() -> None:
     assert problems(bench, worked={bench.repo: []}) == [expected]
 
 
-def test_must_read_the_checkouts_written_in_from_the_stop_gates_state_when_none_are_handed_in() -> None:
+def test_must_read_the_checkouts_written_in_from_the_stop_hooks_state_when_none_are_handed_in() -> None:
     bench = Bench()
     mine(bench, bench.main)
     assert problems(bench) == [missing(bench, commits.WORKED_WHY.format(checkout=bench.main))]

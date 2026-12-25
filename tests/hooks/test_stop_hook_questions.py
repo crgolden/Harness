@@ -3,7 +3,7 @@ import json
 import pytest
 
 from harness.hooks import parking_lot_fields, question_mentions
-from harness.hooks import stop_check as gate
+from harness.hooks import stop_check as check
 from harness.shared import artifact_db_calls, plain_words, stop_tokens, text_lines
 from harness.shared import claude_code_protocol as protocol
 from harness.testing import generated
@@ -28,8 +28,8 @@ def open_words(open_claim_phrase: str = picks.first(question_mentions.OPEN_CLAIM
     return open_claim_phrase
 
 
-def charged(text: str, settled: set[str], where: str = gate.YOUR_MESSAGE) -> list[tuple[str, str, str]]:
-    return gate.answered_question_claimed_open([(where, text)], lambda: settled)
+def charged(text: str, settled: set[str], where: str = check.YOUR_MESSAGE) -> list[tuple[str, str, str]]:
+    return check.answered_question_claimed_open([(where, text)], lambda: settled)
 
 
 def needed(*words: str) -> str:
@@ -46,27 +46,27 @@ def fenced(text: str) -> str:
 
 def test_must_read_two_asks_naming_the_same_parked_question_as_a_repeat() -> None:
     short, _ = question()
-    assert gate.same_parked_ask(line(word(), short), line(short, word()), {short})
+    assert check.same_parked_ask(line(word(), short), line(short, word()), {short})
 
 
 def test_must_read_a_parked_id_named_in_capitals_as_the_same_question() -> None:
     short, _ = question()
-    assert gate.same_parked_ask(line(word(), short.upper()), line(short, word()), {short})
+    assert check.same_parked_ask(line(word(), short.upper()), line(short, word()), {short})
 
 
 def test_control_asks_naming_different_parked_questions_are_no_repeat() -> None:
     (first, _), (second, _) = two_questions()
-    assert not gate.same_parked_ask(line(word(), first), line(word(), second), {first, second})
+    assert not check.same_parked_ask(line(word(), first), line(word(), second), {first, second})
 
 
 def test_control_a_shared_id_this_session_never_parked_is_no_repeat() -> None:
     (short, _), (other, _) = two_questions()
-    assert not gate.same_parked_ask(line(word(), short), line(short, word()), {other})
+    assert not check.same_parked_ask(line(word(), short), line(short, word()), {other})
 
 
 def test_control_no_first_ask_names_nothing() -> None:
     short, _ = question()
-    assert not gate.same_parked_ask(None, line(short, word()), {short})
+    assert not check.same_parked_ask(None, line(short, word()), {short})
 
 
 ANSWERED_PHRASES = tuple(
@@ -91,37 +91,37 @@ def test_must_charge_a_quote_no_tool_result_or_peer_said(open_claim_phrase: str)
 def test_must_charge_a_sendmessage_body_with_its_own_where() -> None:
     short, doc_id = question()
     text = line(word(), short, open_words())
-    assert [picks.second(claim) for claim in charged(text, {doc_id}, gate.A_SENDMESSAGE_THIS_TURN)] == [
-        gate.A_SENDMESSAGE_THIS_TURN
+    assert [picks.second(claim) for claim in charged(text, {doc_id}, check.A_SENDMESSAGE_THIS_TURN)] == [
+        check.A_SENDMESSAGE_THIS_TURN
     ]
 
 
 def test_must_clip_a_clause_longer_than_the_line_to_the_line_with_its_mark() -> None:
-    clipped = gate.quotable_line(phrase(gate.NEXT_ITEM_CLIP))
-    assert (len(clipped), clipped.endswith(gate.CLIPPED_MARK)) == (gate.NEXT_ITEM_CLIP, True)
+    clipped = check.quotable_line(phrase(check.NEXT_ITEM_CLIP))
+    assert (len(clipped), clipped.endswith(check.CLIPPED_MARK)) == (check.NEXT_ITEM_CLIP, True)
 
 
 def test_control_a_clause_exactly_the_line_long_is_kept_whole() -> None:
-    clause = generated.lowercase_token(gate.NEXT_ITEM_CLIP)
-    assert gate.quotable_line(clause) == clause
+    clause = generated.lowercase_token(check.NEXT_ITEM_CLIP)
+    assert check.quotable_line(clause) == clause
 
 
 def test_must_quote_each_charged_clause_once_with_its_where() -> None:
     short, clause = picks.first(question()), phrase()
-    found = [(short, gate.YOUR_MESSAGE, clause), (short, gate.YOUR_MESSAGE, clause)]
-    assert gate.quoted_open_claims(found) == gate.QUOTED_CLAIM.format(where=gate.YOUR_MESSAGE, sentence=clause)
+    found = [(short, check.YOUR_MESSAGE, clause), (short, check.YOUR_MESSAGE, clause)]
+    assert check.quoted_open_claims(found) == check.QUOTED_CLAIM.format(where=check.YOUR_MESSAGE, sentence=clause)
 
 
 def test_must_join_distinct_quoted_clauses_in_order() -> None:
     short, first, second = picks.first(question()), phrase(), phrase()
-    found = [(short, gate.YOUR_MESSAGE, first), (short, gate.A_SENDMESSAGE_THIS_TURN, second)]
-    expected = gate.QUOTED_CLAIM_JOIN.join(
+    found = [(short, check.YOUR_MESSAGE, first), (short, check.A_SENDMESSAGE_THIS_TURN, second)]
+    expected = check.QUOTED_CLAIM_JOIN.join(
         (
-            gate.QUOTED_CLAIM.format(where=gate.YOUR_MESSAGE, sentence=first),
-            gate.QUOTED_CLAIM.format(where=gate.A_SENDMESSAGE_THIS_TURN, sentence=second),
+            check.QUOTED_CLAIM.format(where=check.YOUR_MESSAGE, sentence=first),
+            check.QUOTED_CLAIM.format(where=check.A_SENDMESSAGE_THIS_TURN, sentence=second),
         )
     )
-    assert gate.quoted_open_claims(found) == expected
+    assert check.quoted_open_claims(found) == expected
 
 
 def answered_query(**extra: object) -> dict[str, object]:
@@ -186,7 +186,7 @@ def test_control_a_cut_document_is_skipped() -> None:
 
 
 def relayed(text: str, peer: str, own: frozenset[str] = frozenset()) -> list[str]:
-    return gate.relayed_of(text, [peer], set(own))
+    return check.relayed_of(text, [peer], set(own))
 
 
 def test_must_relay_a_needed_naming_a_question_read_from_a_peers_page() -> None:
@@ -196,7 +196,7 @@ def test_must_relay_a_needed_naming_a_question_read_from_a_peers_page() -> None:
 
 def test_must_relay_a_queued_line_naming_a_peers_question() -> None:
     short, doc_id = question()
-    assert relayed(line(gate.QUEUED_TOKEN, word(), short), doc_id) == [doc_id]
+    assert relayed(line(check.QUEUED_TOKEN, word(), short), doc_id) == [doc_id]
 
 
 def test_must_relay_a_closing_question_naming_a_peers_question() -> None:
@@ -233,7 +233,7 @@ def test_control_a_fenced_ask_relays_nothing() -> None:
 def test_control_with_no_page_recorded_nothing_is_relayed() -> None:
     short, _ = question()
     transcript = handle.named(folder(word()))
-    assert gate.relayed_peer_questions(needed(short), transcript, None, adapters=fake_adapters()) == []
+    assert check.relayed_peer_questions(needed(short), transcript, None, adapters=fake_adapters()) == []
 
 
 def test_control_an_id_run_into_a_word_relays_nothing() -> None:
@@ -244,20 +244,20 @@ def test_control_an_id_run_into_a_word_relays_nothing() -> None:
 def test_must_seek_the_short_ids_the_asking_lines_name() -> None:
     (first, _), (second, _) = two_questions()
     text = text_lines.LINE_END.join((needed(word(), first), line(word(), second, word())))
-    assert gate.asked_shorts(text) == {first}
+    assert check.asked_shorts(text) == {first}
 
 
 def test_must_seek_a_short_id_a_whole_doc_id_names() -> None:
     short, doc_id = question()
-    assert gate.asked_shorts(needed(word(), doc_id)) == {short}
+    assert check.asked_shorts(needed(word(), doc_id)) == {short}
 
 
 def test_control_a_fenced_ask_seeks_no_short_id() -> None:
     short, _ = question()
-    assert gate.asked_shorts(fenced(needed(word(), short))) == set()
+    assert check.asked_shorts(fenced(needed(word(), short))) == set()
 
 
 def test_must_relay_each_peer_question_named_once_in_order() -> None:
     (first, first_doc), (second, second_doc) = two_questions()
     text = text_lines.LINE_END.join((needed(second), needed(first), needed(second)))
-    assert gate.relayed_of(text, [first_doc, second_doc], set()) == sorted({first_doc, second_doc})
+    assert check.relayed_of(text, [first_doc, second_doc], set()) == sorted({first_doc, second_doc})

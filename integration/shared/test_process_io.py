@@ -22,6 +22,9 @@ print(os.getcwd())
 WRITE_MARKER = """\
 open({name!r}, {mode!r}).close()
 """
+DO_NOTHING = """\
+pass
+"""
 
 
 @pytest.fixture
@@ -73,9 +76,20 @@ def test_must_return_a_detached_program_that_cannot_start_with_no_process(direct
     )
 
 
-def test_must_read_a_running_process_as_opened_active_and_timed() -> None:
+def test_must_read_a_running_process_as_opened_and_active_with_its_start() -> None:
     status = process_io.process_status(os.getpid())
-    assert (status.opened, status.active, status.created is not None) == (True, True, True)
+    assert (status.opened, status.active, (status.created, status.began) == (None, None)) == (True, True, False)
+
+
+def test_must_name_this_machine_in_the_environment() -> None:
+    assert process_io.environment().get(env_names.COMPUTERNAME)
+
+
+def test_control_a_process_that_exited_reads_as_not_active(directory: str) -> None:
+    started = process_io.start_detached([sys.executable, python_args.INLINE_OPTION, DO_NOTHING], cwd=directory)
+    assert started is not None
+    started.wait()
+    assert process_io.process_status(started.pid).active is False
 
 
 def test_must_run_git_with_its_prompt_off(directory: str) -> None:

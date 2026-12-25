@@ -97,13 +97,13 @@ def test_control_a_git_log_searching_for_the_word_commit_is_approved_read_only()
     assert Bench().decide(command) == (rules.ALLOW, rules.GIT_READONLY_REASON, rules.PASSED)
 
 
-def test_must_refuse_a_command_naming_the_stop_gate_state_in_any_case() -> None:
-    command = line(word(), folder(word(), claude_temp.CLAUDE_STOPGATE.upper()))
-    assert Bench().decide(command) == refused(rules.STOP_GATE_STATE_REASON)
+def test_must_refuse_a_command_naming_the_stop_hook_state_in_any_case() -> None:
+    command = line(word(), folder(word(), claude_temp.CLAUDE_STOP_HOOK.upper()))
+    assert Bench().decide(command) == refused(rules.STOP_HOOK_STATE_REASON)
 
 
-def test_control_a_folder_sharing_only_a_word_with_the_stop_gate_state_is_not_refused() -> None:
-    kept = claude_temp.CLAUDE_STOPGATE.removesuffix(picks.last(claude_temp.CLAUDE_STOPGATE))
+def test_control_a_folder_sharing_only_a_word_with_the_stop_hook_state_is_not_refused() -> None:
+    kept = claude_temp.CLAUDE_STOP_HOOK.removesuffix(picks.last(claude_temp.CLAUDE_STOP_HOOK))
     assert Bench().decide(line(word(), folder(word(), kept))) == handed_back()
 
 

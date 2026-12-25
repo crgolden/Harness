@@ -1,7 +1,7 @@
 import os
 from typing import Any
 
-from harness.hooks import stop_check as gate
+from harness.hooks import stop_check as check
 from harness.testing import generated
 from tests import picks
 from tests.fakes import bound, fake_adapters
@@ -34,19 +34,19 @@ class Bench:
         self.checkout = os.path.join(self.workspace, self.repo)
         self.text = line(word(), self.checkout)
         self.green: dict[str, Any] = {
-            gate.VERDICT: gate.PASSED,
-            gate.SESSION: generated.session_id(),
-            gate.COMPLETEDAT: self.origin.moment + generated.number(),
+            check.VERDICT: check.PASSED,
+            check.SESSION: generated.session_id(),
+            check.COMPLETEDAT: self.origin.moment + generated.number(),
         }
         self.reader: Any = Recorder(self.green)
         self.errors: list[BaseException] = []
 
     @property
-    def greens(self) -> gate.PeerGreens:
-        return gate.PeerGreens(peer_green_record=self.reader, record=self.errors.append)
+    def greens(self) -> check.PeerGreens:
+        return check.PeerGreens(peer_green_record=self.reader, record=self.errors.append)
 
     def held(self) -> bool:
-        return gate.held_by_a_peer_green(
+        return check.held_by_a_peer_green(
             self.origin, self.repo, self.workspace, self.session, self.text, greens=self.greens
         )
 
@@ -75,13 +75,13 @@ def test_control_an_ask_naming_another_checkout_holds_nothing_and_reads_no_recor
 
 def test_control_this_sessions_own_green_holds_nothing() -> None:
     bench = Bench()
-    bench.green[gate.SESSION] = bench.session
+    bench.green[check.SESSION] = bench.session
     assert bench.held() is False
 
 
 def test_control_a_record_that_did_not_pass_holds_nothing() -> None:
     bench = Bench()
-    bench.green[gate.VERDICT] = word()
+    bench.green[check.VERDICT] = word()
     assert bench.held() is False
 
 
@@ -93,19 +93,19 @@ def test_control_a_record_that_is_no_mapping_holds_nothing() -> None:
 
 def test_control_a_green_completed_at_origins_head_holds_nothing() -> None:
     bench = Bench()
-    bench.green[gate.COMPLETEDAT] = bench.origin.moment
+    bench.green[check.COMPLETEDAT] = bench.origin.moment
     assert bench.held() is False
 
 
 def test_control_a_green_older_than_origins_head_holds_nothing() -> None:
     bench = Bench()
-    bench.green[gate.COMPLETEDAT] = bench.origin.moment - generated.number()
+    bench.green[check.COMPLETEDAT] = bench.origin.moment - generated.number()
     assert bench.held() is False
 
 
 def test_control_a_green_with_no_completion_time_holds_nothing() -> None:
     bench = Bench()
-    del bench.green[gate.COMPLETEDAT]
+    del bench.green[check.COMPLETEDAT]
     assert bench.held() is False
 
 
@@ -135,5 +135,5 @@ def test_must_record_a_record_read_that_raised_and_hold_nothing() -> None:
 
 def test_must_build_the_live_bundle_from_the_module_reader() -> None:
     adapters = fake_adapters()
-    reader = gate.process_peer_greens(adapters).peer_green_record
-    assert bound(reader) == (gate.peer_green_record, dict(adapters=adapters))
+    reader = check.process_peer_greens(adapters).peer_green_record
+    assert bound(reader) == (check.peer_green_record, dict(adapters=adapters))

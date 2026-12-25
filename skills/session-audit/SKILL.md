@@ -51,7 +51,7 @@ containing `GATE:` or a harness name makes the hook classify every audit command
 until the goal is finished. The same holds for any scratch script written during an audit. Run `sync` one
 at a time; runs share the cache's `state.json`.
 
-## The gates an audited session ran under
+## The hooks an audited session ran under
 
 The audit judges a session against the hooks that governed it, so the ones that shape its record:
 

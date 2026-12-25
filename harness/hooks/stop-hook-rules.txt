@@ -1,9 +1,9 @@
 # Stop hook rules
 
-This gate is here to help you reach your goal. It outlasts compaction and good intentions, so it keeps you working
+This hook is here to help you reach your goal. It outlasts compaction and good intentions, so it keeps you working
 until the work is done, and every refusal names the step that gets you there: take that step, and the next stop is
-earned. A refusal is never a wall: it is the gate pointing at the one thing left, and the honest stop is always one
-step away. When the gate itself is wrong, `BUGGED:` is the way out, and it stands once a fresh reviewing session
+earned. A refusal is never a wall: it is the hook pointing at the one thing left, and the honest stop is always one
+step away. When the hook itself is wrong, `BUGGED:` is the way out, and it stands once a fresh reviewing session
 agrees; usually that review finds an honest stop you missed.
 
 Every turn ends on an earned stop. A refusal names only what is still missing and the step that earns it; these are
@@ -14,7 +14,7 @@ operator's words behind it, or a line to write instead), that step is the remedy
 
 ## What earns a stop
 
-The gate is a regex over your text, not a judge of your intent. It reads only these, each at the start of its own
+The hook is a regex over your text, not a judge of your intent. It reads only these, each at the start of its own
 line except the question:
 
 - **A closing question.** A line among the last six ends in a question mark and asks the user something you
@@ -48,7 +48,7 @@ line except the question:
   the request it declines: at least four words of the operator's newest message, or that whole message when it is
   shorter. Their earlier words, or a rule, may sit beside that quote as its grounds: an earlier operator message
   alone declines nothing they just asked, a written rule alone (CLAUDE.md, AGENTS) declines nothing the operator
-  asked, and a refusal resting on a premise nobody wrote down earns nothing; a refusal the gate cannot check earns
+  asked, and a refusal resting on a premise nobody wrote down earns nothing; a refusal the hook cannot check earns
   nothing either. This card's rules govern how a turn ends and decline nothing, so a refusal quoting them earns nothing
   either. A decline in ordinary prose is not read as one. A refusal comes in place of working the request, never
   after it: once a file write or a changing command ran since their newest message (a read, a measuring command and
@@ -81,7 +81,7 @@ line except the question:
   next step is a fix. That is the stop for finished work waiting on the operator, never
   DONE: and never a question. An open item that truly waits on a peer's unlanded work says so in the declaration:
   `"waitsOn": {"peer": "<its session id>", "files": ["<repo-relative path>", ...]}`; the item names no files, and one
-  that names files must name a waited one. The gate measures it: the peer runs on this machine, its gate holds the
+  that names files must name a waited one. The hook measures it: the peer runs on this machine, its gate holds the
   slot, it holds the work (its own declaration holds an item
   naming those files that is open or done and unlanded, or, since items name no files, its worktree holds a waited
   file changed or in a commit origin lacks), and a waited file changed within `HARNESS_PEER_WAIT_MAX_SECONDS`
@@ -101,13 +101,13 @@ line except the question:
   Waiting on something nobody started, or on your own unfinished edit, is neither QUEUED: nor WAITING:. A QUEUED: or
   WAITING: stop that also promises more work ("I'll read X next", "next I'll") is refused: the wait ends the turn, so
   the promise is false. A plan that waits on the same thing ("once the slot frees", "if it fails") is no promise.
-- **`BUGGED:`** is the last resort, for a defect in this gate that refuses every honest token: the line names the
+- **`BUGGED:`** is the last resort, for a defect in this hook that refuses every honest token: the line names the
   check that refuses them and why no other token applies. It earns a stop only once a fresh headless session has
-  reviewed the claim against your declaration and this gate's recent refusals and agreed: run
+  reviewed the claim against your declaration and this hook's recent refusals and agreed: run
   `python harness/entries/review_bugged_stop.py --claim "<the BUGGED: payload, verbatim>"`, which starts that session
-  with no tools and none of your context and writes its verdict where this gate reads it. The gate accepts the line
+  with no tools and none of your context and writes its verdict where this hook reads it. The hook accepts the line
   only with an AGREE verdict for exactly that payload, reviewed against your declaration as it is now and only
-  refusals this gate logged, from a session other than yours whose own transcript carries that prompt, used no tool
+  refusals this hook logged, from a session other than yours whose own transcript carries that prompt, used no tool
   and ends in AGREE, reviewed after the operator's newest message; a DISAGREE stands until the operator writes, so
   the claim is reviewed once per operator turn, and an open item waiting on nothing refuses the line outright.
   Before writing it, be sure no `NEEDED:`, `QUEUED:`, `WAITING:`, `REFUSING:` or `DONE:` is honest; a reviewer
@@ -215,13 +215,13 @@ is refused. Re-asking is a repeat,
 and a peer's question still owes its reply first. An ask a read of your page shows answered is work to act on, not
 a reason to stop.
 
-A refused stop still spoke: its text reached the operator before the gate ran. So an ask it carried is pending like
+A refused stop still spoke: its text reached the operator before the hook ran. So an ask it carried is pending like
 any delivered ask, unless what refused it was the ask's own shape (not parked, a relayed peer question). Fix
 what the refusal names, then end with a message that asks nothing; putting that ask again, as a question or
 a `NEEDED:` line, is a repeat.
 
 Once Claude Code records the `/goal` met, and no goal is pinned after it, every stop is allowed ahead of every other
-check here: the goal gate refuses every tool from then on, so no refusal's remedy could ever run.
+check here: the goal check refuses every tool from then on, so no refusal's remedy could ever run.
 
 `/goal` is a Stop hook of its own and blocks every stop until its condition is met. An earned `NEEDED:`, question,
 `REFUSING:`, `QUEUED:` or `WAITING:` stop ends the turn anyway, because what is left waits on an answer, a peer or a
@@ -247,7 +247,7 @@ reaches you only when you read it; an answer you have read is work you can do.
 ## Session start
 
 A session does no work until it has registered on the coordination board (the coordination skill): its first `/goal`
-or `GOAL:` is taken at once, the goal gate runs only the registration calls and reads until that row is written, and
+or `GOAL:` is taken at once, the goal check runs only the registration calls and reads until that row is written, and
 every stop but the operator's grant or a `REFUSING:` is refused until a write of your own row there succeeded, in any
 turn. The refusal names the row's
 values. Then every such stop is refused until an artifact write succeeded and its result records the operator's
@@ -267,22 +267,22 @@ words if they answer in chat.
 Four refused stops in a row with no working tool call between them end the turn with a reason the operator sees,
 logged against the session; a read, a listing or a measuring command is not work (a Read, Glob or Grep, a db_get,
 db_list or db_query, a Get- cmdlet, a git status, log, diff or fetch, a read of the gate queue, slot or records), so
-padding refusals with one changes nothing. Six in a row end it whatever reopened them (this gate, `/goal` or any
+padding refusals with one changes nothing. Six in a row end it whatever reopened them (this hook, `/goal` or any
 other hook) and however each was reworded: a rewording's credit never stretches a run past six. That is
-the gate recording that the turn was filled instead of worked, never a stop you earned: after a refusal, do the work
+the hook recording that the turn was filled instead of worked, never a stop you earned: after a refusal, do the work
 it names with a tool call. Until one runs, a stop that opens a different token or turns into a question, or puts the
 refused stop's ask again in other words, is refused as a token switch, and a second refused stop is refused as a
 repeat that says so; a line that claims no stop is never a switch. A stop refused only for its wording (a quiet
 ending that asked again, an answered question called open, an operator claim with no quote) is paid by rewording
 it, and a message refused for carrying no token is paid by adding one: the reworded stop is that refusal's remedy,
-never a repeat, and starts no run. If you did exactly what each refusal named and the gate still refuses, that is
+never a repeat, and starts no run. If you did exactly what each refusal named and the hook still refuses, that is
 its defect: report it with `BUGGED:` and its review, never with another stop or a tool call made only to pass it.
 The ended turn still owes the refusal: every later stop is refused until a working tool call runs or the operator
 writes; a peer's message or a notice never pays it. The count of such refusals since the operator last wrote
 carries into the next turn and is logged with every eject, so an ejected turn is a recorded failure and never an
 exit. When no honest token exists and nothing is workable (no open item that waits on nothing, no action a gate
 verdict owes), write one plain sentence of state and no token, or the `BUGGED:` line above once its review agrees.
-"Everything waits on the operator" is a claim the gate measures, never a stop: under a /goal, a refusal while
+"Everything waits on the operator" is a claim the hook measures, never a stop: under a /goal, a refusal while
 something is workable is delivered with the list of what is, and the same list twice with no working call between
 ends the turn. A rejected tool call refuses only that same call again, and only when the operator rejected it without
 a word: the same tool with the same input is refused until they write anything at all, every other call runs, and a
@@ -297,7 +297,7 @@ holds every call until you have written any reply to it. The reply that answers 
 the answer (anything but `REFUSING:`, which declines the ask) is refused, whatever it would earn on its own, since it
 would end the turn the answer owes a continuation of. A stop that only answers is judged like any other stop: with
 work left the turn continues past it, and with nothing workable the honest token goes on the next reply. Your answer
-reached the operator before the gate ran, so never write it again.
+reached the operator before the hook ran, so never write it again.
 
 When the operator's newest message asks how many, the answer is one integer measured from the records. A reply
 holding a range or an estimate ("3 to 5", "between two and four", "about 40", "~12") in its first or last sentence,
@@ -367,7 +367,7 @@ turn. A QUEUED: line on a messaged peer names that peer by its session id (the f
 
 ## When a block is a false positive
 
-The gate CAN miss a real question. If your last message asked the user something you genuinely need answered,
+The hook CAN miss a real question. If your last message asked the user something you genuinely need answered,
 the stop was earned: do NOT answer the question yourself and do NOT act on your own guess, which is more
 dangerous than idling. Restate the question as one plain sentence ending in a question mark and end the turn.
 
@@ -379,6 +379,6 @@ finished, with proof. If all four are no, resume the work now, in this turn, wit
 is not a deliverable, announcing a next step is not taking it, and "proceeding now" is not proceeding. Do not
 restate a block to the user, and do not reply to it in prose alone.
 
-This is not an instruction to stop reporting: what you wrote was delivered before the gate ran. Keep stating
+This is not an instruction to stop reporting: what you wrote was delivered before the hook ran. Keep stating
 findings as you go, and write a durable one to the doc that owns the subject.
-Silently working without reporting is a worse failure than the one this gate exists to catch.
+Silently working without reporting is a worse failure than the one this hook exists to catch.

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from harness import ports
-from harness.hooks import shell_command_rules as shell_gate
+from harness.hooks import shell_command_rules as shell_rules
 from harness.hooks import triage_root
 from harness.ports import ErrorRecorder
 from harness.shared import (
@@ -86,7 +86,7 @@ class Triage:
     environ: Mapping[str, str]
     record: ErrorRecorder
     report_calls: Callable[[handle.Session], list[str] | None]
-    shell: shell_gate.Shell
+    shell: shell_rules.Shell
     judge_shell: Callable[..., tuple[str, Any, int]]
     catalog: Callable[[], Mapping[str, object]]
 
@@ -113,8 +113,8 @@ def process_triage(adapters: Adapters) -> Triage:
         environ=adapters.environ,
         record=adapters.record,
         report_calls=report_calls,
-        shell=shell_gate.process_shell(adapters),
-        judge_shell=shell_gate.evaluate,
+        shell=shell_rules.process_shell(adapters),
+        judge_shell=shell_rules.evaluate,
         catalog=functools.partial(messages.process_catalog, adapters),
     )
 
@@ -277,17 +277,17 @@ RE_AZ_SECRET_QUERY = re.compile(plain_words.alternation(AZ_SECRET_WORDS), re.IGN
 RE_PRINTABLE_ASCII = re.compile(r"^[\x20-\x7e]*$")
 MAX_COMMAND_LENGTH = 4000
 
-TRIAGE_HEAD = "Triage gate: "
+TRIAGE_HEAD = "Triage hook: "
 READ_ONLY_GIT_REASON = messages.Message("triage_check.READ_ONLY_GIT_REASON", "git read-only subcommand.")
 GIT_TARGET_REASON = messages.Message(
     "triage_check.GIT_TARGET_REASON",
-    'git runs only as `git -C "<worktrees root>\\<Repo>" <status|log|show|diff|blame|ls-files|ls-tree|'
+    'git runs only as `git -C "<worktrees root>/<Repo>" <status|log|show|diff|blame|ls-files|ls-tree|'
     "cat-file|rev-parse|describe|shortlog>` on a deployed app, with listed options in `--name=value` form, revisions "
     "limited to HEAD, an exact hash, origin/<branch> or triage/<job> (with ~n, ^n, A..B, :path), and paths after `--`.",
 )
 GCX_REASON = messages.Message("triage_check.GCX_REASON", "read-only gcx query.")
 UNLISTED_CLI_REASON = messages.Message(
-    "triage_check.UNLISTED_CLI_REASON", "{cli} is not in the gate config's allowed_clis, so none of its commands run."
+    "triage_check.UNLISTED_CLI_REASON", "{cli} is not in the hook config's allowed_clis, so none of its commands run."
 )
 GH_REASON = messages.Message("triage_check.GH_REASON", "read-only gh call.")
 AZ_REASON = messages.Message("triage_check.AZ_REASON", "read-only az show/list.")
@@ -298,12 +298,12 @@ GET_DATE_REASON = messages.Message(
     "triage_check.GET_DATE_REASON", "Get-Date reads the clock (only -AsUTC and -Format)."
 )
 SCRIPT_REASON = messages.Message(
-    "triage_check.SCRIPT_REASON", "a triage wrapper the gate config lists (allowed_scripts)."
+    "triage_check.SCRIPT_REASON", "a triage wrapper the hook config lists (allowed_scripts)."
 )
 SHELL_DENY_REASON = messages.Message(
     "triage_check.SHELL_DENY_REASON",
     "this command is not on the triage allow list. Allowed: read-only git, the read-only commands "
-    "of the CLIs the gate config lists (allowed_clis), the read cmdlets on paths under a read root, and the "
+    "of the CLIs the hook config lists (allowed_clis), the read cmdlets on paths under a read root, and the "
     "listed triage wrappers. "
     "Every argument must be a plain word or a quoted literal: quote anything holding a comma, a space, "
     "parentheses or an operator (-Level 'Error,Warning', a PromQL or TraceQL query in single quotes). "
@@ -317,7 +317,7 @@ EDIT_DENY_REASON = messages.Message(
 )
 WEB_REASON = messages.Message("triage_check.WEB_REASON", "web research is allowed (accepted risk).")
 READ_TOOL_REASON = messages.Message(
-    "triage_check.READ_TOOL_REASON", "read inside the worktrees or the folders the gate config's read_roots names."
+    "triage_check.READ_TOOL_REASON", "read inside the worktrees or the folders the hook config's read_roots names."
 )
 READ_TOOL_DENY_REASON = messages.Message(
     "triage_check.READ_TOOL_DENY_REASON",
@@ -950,7 +950,7 @@ def git_target_allowed(cmd: str, config: Config) -> bool:
 
 def triage_tail(cmd: str, config: Config) -> Decision:
     t = cmd.strip()
-    if shell_gate.RE_GIT_READONLY.search(t) and not shell_gate.RE_GIT_DANGEROUS_FLAG.search(t):
+    if shell_rules.RE_GIT_READONLY.search(t) and not shell_rules.RE_GIT_DANGEROUS_FLAG.search(t):
         if git_target_allowed(t, config):
             return ALLOW, triaged(READ_ONLY_GIT_REASON)
         return DENY, triaged(GIT_TARGET_REASON)
@@ -1037,15 +1037,15 @@ def evaluate_shell(cmd: str | None, config: Config) -> Decision:
     if quoted_query:
         if quoted_query[DECISION_PART] == ALLOW:
             decision, reason, _ = config[TRIAGE].judge_shell(mask_quoted(cmd), shell=config[TRIAGE].shell)
-            if decision == shell_gate.DENY:
+            if decision == shell_rules.DENY:
                 return DENY, reason
         return quoted_query
     if script_allowed(cmd.strip(), config):
         return ALLOW, triaged(SCRIPT_REASON)
     decision, reason, _ = config[TRIAGE].judge_shell(cmd, shell=config[TRIAGE].shell)
-    if decision == shell_gate.DENY:
+    if decision == shell_rules.DENY:
         return DENY, reason
-    if not cmd or shell_gate.RE_REDIRECT.search(cmd.strip()) or shell_gate.RE_PIP_INSTALL.search(cmd):
+    if not cmd or shell_rules.RE_REDIRECT.search(cmd.strip()) or shell_rules.RE_PIP_INSTALL.search(cmd):
         return DENY, triaged(SHELL_DENY_REASON)
     return triage_tail(cmd, config)
 
@@ -1183,7 +1183,7 @@ def evaluate_session_tool(
 
 WEB_FETCH_DENY_REASON = messages.Message(
     "triage_check.WEB_FETCH_DENY_REASON",
-    "WebFetch reaches only the vendor documentation hosts the gate config lists (web_fetch_hosts) and "
+    "WebFetch reaches only the vendor documentation hosts the hook config lists (web_fetch_hosts) and "
     "their subdomains, over http(s), by name, and only while the name resolves to public addresses. Use WebSearch "
     "to find a page, then fetch it from one of those hosts; query this machine's services through the listed CLIs "
     "and wrappers.",
@@ -1243,7 +1243,7 @@ def resolves_public(host: str, resolve: Resolve) -> bool:
 
 
 SESSION_TOOLS = {claude_code_protocol.TOOL_SEARCH, claude_code_protocol.STRUCTURED_OUTPUT}
-REPORT_MARKER = "TRIAGE REPORT GATE:"
+REPORT_MARKER = "TRIAGE REPORT HOOK:"
 MAX_REPORT_DENIALS = 3
 REPORT_CALLS_READ = MAX_REPORT_DENIALS + ONE_CALL
 NO_DRAFT = "no draft"
@@ -1391,7 +1391,7 @@ def evaluate_report(payload: dict[str, Any], tool_input: dict[str, Any], config:
 
 
 FAILURE_REASON = messages.Message(
-    "triage_check.FAILURE_REASON", "the gate could not read its config or the call, so this call is denied."
+    "triage_check.FAILURE_REASON", "the hook could not read its config or the call, so this call is denied."
 )
 FAILED_ON = " ({error})"
 

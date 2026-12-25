@@ -66,16 +66,16 @@ def session_names(session_id: str | None, transcript: handle.Session) -> list[st
 
 
 def goal_bound_paths(root: str, name: str, local_root: str) -> list[str]:
-    stop_gate = os.path.join(local_root, claude_temp.CLAUDE_STOPGATE)
+    stop_hook = os.path.join(local_root, claude_temp.CLAUDE_STOP_HOOK)
     cadence = os.path.join(local_root, claude_temp.GATE_CADENCE_CACHE)
     return [
         os.path.join(root, claude_temp.WORK_PRODUCTS, name + session_home.JSON_SUFFIX),
         os.path.join(root, claude_temp.WORK_PRODUCTS, name + session_home.JSON_SUFFIX + claude_temp.EVENTS_SUFFIX),
         os.path.join(cadence, claude_temp.WORK_PRODUCTS, name + claude_temp.STANDING_SUFFIX),
-        os.path.join(stop_gate, name + session_home.JSON_SUFFIX),
-        os.path.join(stop_gate, name + session_home.QUESTION_SUFFIX),
-        os.path.join(stop_gate, name + goal_pin.GOAL_JSON),
-        stop_bugged.verdict_path(stop_gate, name),
+        os.path.join(stop_hook, name + session_home.JSON_SUFFIX),
+        os.path.join(stop_hook, name + session_home.QUESTION_SUFFIX),
+        os.path.join(stop_hook, name + goal_pin.GOAL_JSON),
+        stop_bugged.verdict_path(stop_hook, name),
         audit_folder(root, name),
     ]
 
@@ -85,7 +85,7 @@ def audit_folder(root: str, name: str) -> str:
 
 
 def latch_path(root: str, name: str) -> str:
-    return os.path.join(root, claude_temp.CLAUDE_STOPGATE, name + LATCH_SUFFIX)
+    return os.path.join(root, claude_temp.CLAUDE_STOP_HOOK, name + LATCH_SUFFIX)
 
 
 def swept_marker(path: str, files: SweepFiles) -> Any:
@@ -145,7 +145,7 @@ def write_latch(path: str, clear: session.LocalCommand, files: SweepFiles) -> st
 
 
 def log_error(place: Sweep, name: str, text: str) -> None:
-    folder = os.path.join(place.local_root, claude_temp.CLAUDE_STOPGATE)
+    folder = os.path.join(place.local_root, claude_temp.CLAUDE_STOP_HOOK)
     line = LOG_FIELDS.join((place.now().astimezone().isoformat(), name, LOG_SOURCE, text))
     try:
         place.files.make_dirs(folder)

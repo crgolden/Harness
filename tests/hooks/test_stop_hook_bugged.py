@@ -190,7 +190,7 @@ def test_a_verdict_reviewed_against_another_declaration_refuses() -> None:
     assert judge([entry(**{stop_bugged.DECLARATIONSHA256: other_digest()})]) == stop_bugged.DECLARATION_CHANGED
 
 
-def test_a_verdict_quoting_a_refusal_the_gate_never_logged_refuses() -> None:
+def test_a_verdict_quoting_a_refusal_the_hook_never_logged_refuses() -> None:
     assert judge([entry(**{stop_bugged.REFUSALS: [generated.text()]})]) == stop_bugged.UNLOGGED_REFUSAL
 
 

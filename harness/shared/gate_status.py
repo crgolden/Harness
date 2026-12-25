@@ -18,7 +18,6 @@ from harness.shared import (
     gates_checkout,
     git_args,
     harness_root,
-    os_names,
     plain_words,
     process_liveness,
     run_output,
@@ -266,17 +265,16 @@ def started_microseconds(moment: object) -> int | None:
 
 
 def reused(state: ports.ProcessState, started: int | None) -> bool:
-    return (
-        started is not None
-        and state.opened
-        and state.created is not None
-        and state.created // TICKS_PER_MICROSECOND != started
-    )
+    if started is None or not state.opened:
+        return False
+    if state.created is not None:
+        return state.created // TICKS_PER_MICROSECOND != started
+    return process_liveness.began_after(state, (FILETIME_EPOCH + started * ONE_MICROSECOND).timestamp())
 
 
 def process_alive(pid: object, *, statuses: Statuses | Adapters, started: int | None = None) -> bool:
     found = chosen(statuses)
-    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= NO_PID or found.platform != os_names.WINDOWS:
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= NO_PID:
         return True
     state = found.process_status(pid)
     if reused(state, started):

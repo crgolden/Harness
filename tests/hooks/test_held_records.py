@@ -3,7 +3,7 @@ from collections.abc import Callable
 import pytest
 
 from harness.hooks import held_records
-from harness.hooks import stop_check as gate
+from harness.hooks import stop_check as check
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import text_lines
 from harness.shared.adapter_set import Adapters
@@ -15,7 +15,7 @@ from tests.transcript_records import Record, compact_line, compact_lines
 from tests.transcripts import transcript_fixtures
 from tests.words import folder, word
 
-EDIT_TOOL = picks.first(gate.WRITE_TOOLS)
+EDIT_TOOL = picks.first(check.WRITE_TOOLS)
 
 
 def written(*records: Record) -> tuple[handle.Session, Adapters]:
@@ -172,7 +172,7 @@ def test_must_count_no_work_when_a_held_call_flushes_into_its_record() -> None:
     before = mark(request(), blob(block))
     assert before is not None
     after = (request(), blob(block), made(block))
-    assert (work(*after, after=before), held(*after)) == (gate.NO_COUNT, [])
+    assert (work(*after, after=before), held(*after)) == (check.NO_COUNT, [])
 
 
 def test_control_a_call_made_after_the_mark_counts_as_work() -> None:
@@ -220,26 +220,26 @@ def test_must_hand_the_held_calls_the_input_they_were_made_with() -> None:
 
 def test_control_no_transcript_counts_no_work() -> None:
     assert held_records.work_since(handle.EMPTY, None, counted=fake_adapters()) == session.WorkSince(
-        session.NO_WORK, gate.NO_COUNT
+        session.NO_WORK, check.NO_COUNT
     )
 
 
 def test_must_note_a_held_edit_as_edited() -> None:
-    edited, facts = word(), gate.fresh_facts()
-    gate.note_held_calls(facts, held(*held_turn(edited)))
-    assert edited in facts[gate.EDITED]
+    edited, facts = word(), check.fresh_facts()
+    check.note_held_calls(facts, held(*held_turn(edited)))
+    assert edited in facts[check.EDITED]
 
 
 def test_control_no_held_call_notes_no_edit() -> None:
-    facts = gate.fresh_facts()
-    gate.note_held_calls(facts, [])
-    assert (facts[gate.EDITED], facts[gate.HELD_CALLS]) == (set(), gate.NO_COUNT)
+    facts = check.fresh_facts()
+    check.note_held_calls(facts, [])
+    assert (facts[check.EDITED], facts[check.HELD_CALLS]) == (set(), check.NO_COUNT)
 
 
 def test_must_count_a_held_call_among_the_tool_and_work_uses() -> None:
-    facts, calls = gate.fresh_facts(), held(*held_turn(word()))
-    gate.note_held_calls(facts, calls)
-    assert (facts[gate.TOOL_USES], facts[gate.WORK_USES], facts[gate.HELD_CALLS]) == (
+    facts, calls = check.fresh_facts(), held(*held_turn(word()))
+    check.note_held_calls(facts, calls)
+    assert (facts[check.TOOL_USES], facts[check.WORK_USES], facts[check.HELD_CALLS]) == (
         len(calls),
         len(calls),
         len(calls),
@@ -253,23 +253,25 @@ def saved_mark() -> session.WorkMark:
 def test_must_count_work_since_the_saved_mark_when_the_transcript_shows_none() -> None:
     moved = generated.number()
     found = session.WorkSince(saved_mark(), moved)
-    assert gate.work_since_saved_mark((gate.NO_COUNT, gate.NO_COUNT), saved_mark(), found) == (moved, moved)
+    assert check.work_since_saved_mark((check.NO_COUNT, check.NO_COUNT), saved_mark(), found) == (moved, moved)
 
 
 def test_control_no_work_since_the_mark_leaves_the_transcript_count() -> None:
-    unmoved = (gate.NO_COUNT, gate.NO_COUNT)
-    assert gate.work_since_saved_mark(unmoved, saved_mark(), session.WorkSince(saved_mark(), gate.NO_COUNT)) == unmoved
+    unmoved = (check.NO_COUNT, check.NO_COUNT)
+    assert (
+        check.work_since_saved_mark(unmoved, saved_mark(), session.WorkSince(saved_mark(), check.NO_COUNT)) == unmoved
+    )
 
 
 def test_must_keep_the_transcript_count_when_it_shows_work() -> None:
     since = len(word())
     found = session.WorkSince(saved_mark(), since + generated.number())
-    assert gate.work_since_saved_mark((since, since), saved_mark(), found) == (since, since)
+    assert check.work_since_saved_mark((since, since), saved_mark(), found) == (since, since)
 
 
 def test_must_ignore_work_when_no_mark_was_saved() -> None:
-    unmoved = (gate.NO_COUNT, gate.NO_COUNT)
-    assert gate.work_since_saved_mark(unmoved, None, session.WorkSince(saved_mark(), generated.number())) == unmoved
+    unmoved = (check.NO_COUNT, check.NO_COUNT)
+    assert check.work_since_saved_mark(unmoved, None, session.WorkSince(saved_mark(), generated.number())) == unmoved
 
 
 def test_must_take_a_message_riding_a_tool_result_as_the_operator_s_newest() -> None:

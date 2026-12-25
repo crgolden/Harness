@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from harness.hooks import gate_cadence_check as cadence_words
-from harness.hooks import stop_check as gate
+from harness.hooks import stop_check as check
 from harness.shared import claude_code_protocol, claude_temp, hook_marks, plain_words, session_home, utc_marks
 from harness.testing import generated
 from harness.transcripts import handle
@@ -81,12 +81,12 @@ class Bench:
         self.workspace = folder(word())
 
     @property
-    def reads(self) -> gate.WorkReads:
-        return gate.WorkReads(
+    def reads(self) -> check.WorkReads:
+        return check.WorkReads(
             files=self.files,
             clock=self.clock,
             running_agents=self.agents,
-            matrix_requests=gate.process_matrix_requests(fake_adapters(self.files)),
+            matrix_requests=check.process_matrix_requests(fake_adapters(self.files)),
             readings=self.readings,
         )
 
@@ -99,19 +99,19 @@ class Bench:
         self.cadence.work_product = ({repo: [(word(), False, None)]}, {})
 
     def running(self) -> bool:
-        return gate.own_gate_running(self.cadence, self.transcript, reads=self.reads)
+        return check.own_gate_running(self.cadence, self.transcript, reads=self.reads)
 
     def working(self) -> bool:
-        return gate.own_work_reading(self.cadence, self.transcript, reads=self.reads)
+        return check.own_work_reading(self.cadence, self.transcript, reads=self.reads)
 
     def remembered(self) -> bool:
-        return gate.own_work_running(self.cadence, self.transcript, reads=self.reads)
+        return check.own_work_running(self.cadence, self.transcript, reads=self.reads)
 
     def covers(self) -> bool:
-        return gate.own_gate_covers_open_items(self.cadence, self.transcript, self.workspace, reads=self.reads)
+        return check.own_gate_covers_open_items(self.cadence, self.transcript, self.workspace, reads=self.reads)
 
     def matrix_open(self) -> bool:
-        return gate.own_matrix_open(self.transcript, reads=self.reads)
+        return check.own_matrix_open(self.transcript, reads=self.reads)
 
 
 def background(bench: Bench, command: str) -> dict[str, Any]:
@@ -131,14 +131,14 @@ def moment() -> datetime:
 
 
 def matrix_request(bench: Bench, requested: datetime) -> str:
-    stamp = requested.strftime(gate.MATRIX_STAMP_FORMAT)
+    stamp = requested.strftime(check.MATRIX_STAMP_FORMAT)
     request = folder(word(), word(), hook_marks.MATRIX_FILE_PREFIX + stamp + session_home.JSON_SUFFIX)
     bench.request(request)
     return request
 
 
 def run_file(request: str) -> str:
-    return os.path.join(os.path.dirname(os.path.dirname(request)), gate.MATRIX_RUN_FILE)
+    return os.path.join(os.path.dirname(os.path.dirname(request)), check.MATRIX_RUN_FILE)
 
 
 def started(
@@ -149,8 +149,8 @@ def started(
     mark: str | None = None,
     fraction: str | None = None,
 ) -> None:
-    stamp = "".join(part for part in (at.strftime(gate.SECOND_FORMAT), fraction, suffix) if part is not None)
-    record = json.dumps({gate.STARTEDAT: stamp})
+    stamp = "".join(part for part in (at.strftime(check.SECOND_FORMAT), fraction, suffix) if part is not None)
+    record = json.dumps({check.STARTEDAT: stamp})
     bench.files.texts[run_file(request)] = record if mark is None else mark + record
 
 
@@ -159,7 +159,7 @@ def fraction_of_a_second() -> str:
 
 
 def slot_holder(session_id: str) -> dict[str, str]:
-    return {claude_temp.GATE_SLOT_OWNER: line(word(), gate.SLOT_OWNER_SESSION + session_id)}
+    return {claude_temp.GATE_SLOT_OWNER: line(word(), check.SLOT_OWNER_SESSION + session_id)}
 
 
 def test_must_count_a_live_background_gate_as_its_own_gate_running() -> None:
@@ -391,15 +391,15 @@ def test_must_cover_a_declaration_with_every_item_done() -> None:
 def test_must_see_its_own_gate_hold_the_slot() -> None:
     bench = Bench()
     bench.cadence.holder = slot_holder(bench.session)
-    assert gate.own_gate_holds_slot(bench.cadence, bench.transcript) is True
+    assert check.own_gate_holds_slot(bench.cadence, bench.transcript) is True
 
 
 def test_control_no_holder_is_no_slot_of_its_own() -> None:
     bench = Bench()
-    assert gate.own_gate_holds_slot(bench.cadence, bench.transcript) is False
+    assert check.own_gate_holds_slot(bench.cadence, bench.transcript) is False
 
 
 def test_control_no_transcript_holds_no_slot() -> None:
     bench = Bench()
     bench.cadence.holder = slot_holder(bench.session)
-    assert gate.own_gate_holds_slot(bench.cadence, handle.EMPTY) is False
+    assert check.own_gate_holds_slot(bench.cadence, handle.EMPTY) is False

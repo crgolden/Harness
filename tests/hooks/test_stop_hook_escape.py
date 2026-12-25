@@ -1,7 +1,7 @@
 from collections.abc import Callable, Sequence
 
 from harness.hooks import goal_pin, parking_lot_fields, question_mentions
-from harness.hooks import stop_check as gate
+from harness.hooks import stop_check as check
 from harness.shared import hook_marks, plain_words, stop_tokens, text_lines
 from harness.testing import generated
 from tests import picks
@@ -30,7 +30,7 @@ def operator_said(quote: str) -> list[str]:
 def claims(
     text: str, operator_words: Callable[[str], list[str]] | None = None, sources: Sequence[str] = ()
 ) -> list[tuple[str, str, str]]:
-    return gate.answered_question_claimed_open([(gate.YOUR_MESSAGE, text)], answered, sources, None, operator_words)
+    return check.answered_question_claimed_open([(check.YOUR_MESSAGE, text)], answered, sources, None, operator_words)
 
 
 def shorts(found: list[tuple[str, str, str]]) -> list[str]:
@@ -42,7 +42,7 @@ def said(token: str, *words: str) -> str:
 
 
 def state(kind: str | None, tag: str | None) -> dict[str, str | None]:
-    return {gate.STATE_KIND: kind, gate.STATE_TAG: tag}
+    return {check.STATE_KIND: kind, check.STATE_TAG: tag}
 
 
 def test_control_a_quote_of_an_old_operator_message_is_no_claim() -> None:
@@ -83,21 +83,21 @@ def test_must_ask_the_operator_corpus_for_the_quote_the_turn_sources_lack() -> N
 
 
 def test_control_a_new_token_after_an_answered_claim_refusal_is_no_switch() -> None:
-    prior = state(parking_lot_fields.QUESTION, gate.ANSWERED_CLAIM)
-    assert gate.token_switch(prior, said(stop_tokens.NEEDED, SHORT, word()), gate.NO_COUNT) is None
+    prior = state(parking_lot_fields.QUESTION, check.ANSWERED_CLAIM)
+    assert check.token_switch(prior, said(stop_tokens.NEEDED, SHORT, word()), check.NO_COUNT) is None
 
 
 def test_control_a_repeat_prefixed_answered_claim_refusal_is_no_switch_either() -> None:
-    prior = state(parking_lot_fields.QUESTION, gate.REPEAT_REFUSED_TAG + gate.ANSWERED_CLAIM)
-    assert gate.token_switch(prior, said(stop_tokens.NEEDED, SHORT, word()), gate.NO_COUNT) is None
+    prior = state(parking_lot_fields.QUESTION, check.REPEAT_REFUSED_TAG + check.ANSWERED_CLAIM)
+    assert check.token_switch(prior, said(stop_tokens.NEEDED, SHORT, word()), check.NO_COUNT) is None
 
 
 def test_must_block_the_screen_line_stays_one_line_without_the_help_line() -> None:
     reason = hook_marks.STOP_HOOK_MARK + plain_words.SPACE + generated.text()
-    shown = gate.unearned_text(reason, word(), folder(word(), word()))
-    assert (gate.said(gate.GATE_HELPS) in shown, text_lines.LINE_END in shown) == (False, False)
+    shown = check.unearned_text(reason, word(), folder(word(), word()))
+    assert (check.said(check.HOOK_HELPS) in shown, text_lines.LINE_END in shown) == (False, False)
 
 
 def test_must_block_a_new_token_after_a_refused_token_is_still_a_switch_with_no_tag() -> None:
-    switched = gate.token_switch(state(stop_tokens.DONE, None), said(stop_tokens.WAITING, word()), gate.NO_COUNT)
-    assert switched == (gate.NO_STOP_TAG, stop_tokens.WAITING)
+    switched = check.token_switch(state(stop_tokens.DONE, None), said(stop_tokens.WAITING, word()), check.NO_COUNT)
+    assert switched == (check.NO_STOP_TAG, stop_tokens.WAITING)

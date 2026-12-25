@@ -1,5 +1,4 @@
 import os
-import stat
 import struct
 
 from harness.shared import workspace_names
@@ -20,7 +19,7 @@ def reparse_buffer(tag: int, header: int, target: str) -> bytes:
 
 
 def other_tag() -> int:
-    gap = stat.IO_REPARSE_TAG_MOUNT_POINT - find_links.CLOUD_TAG_LAST
+    gap = find_links.MOUNT_POINT_TAG - find_links.CLOUD_TAG_LAST
     return find_links.CLOUD_TAG_LAST + generated.positive_below(gap)
 
 
@@ -34,12 +33,12 @@ def decoded(tag: int, header: int) -> tuple[tuple[str, str | None], str]:
 
 
 def test_must_decode_a_junction_buffer_to_its_kind_and_target() -> None:
-    found, target = decoded(stat.IO_REPARSE_TAG_MOUNT_POINT, find_links.JUNCTION_HEADER_BYTES)
+    found, target = decoded(find_links.MOUNT_POINT_TAG, find_links.JUNCTION_HEADER_BYTES)
     assert found == (find_links.JUNCTION, target)
 
 
 def test_must_decode_a_symlink_buffer_to_its_kind_and_target() -> None:
-    found, target = decoded(stat.IO_REPARSE_TAG_SYMLINK, find_links.SYMLINK_HEADER_BYTES)
+    found, target = decoded(find_links.SYMLINK_TAG, find_links.SYMLINK_HEADER_BYTES)
     assert found == (find_links.SYMLINK, target)
 
 
@@ -55,7 +54,7 @@ def mount_point_buffer(target: str) -> bytes:
     substitute_span = struct.pack(find_links.NAME_SPAN_FORMAT, len(lead), len(substitute))
     printed_span = struct.pack(find_links.NAME_SPAN_FORMAT, len(lead) + len(substitute) + len(end), len(printed))
     fields = substitute_span + printed_span
-    tag = struct.pack(find_links.TAG_FORMAT, stat.IO_REPARSE_TAG_MOUNT_POINT)
+    tag = struct.pack(find_links.TAG_FORMAT, find_links.MOUNT_POINT_TAG)
     length = struct.pack(find_links.LENGTH_FORMAT, len(fields) + len(names))
     reserved = struct.pack(find_links.LENGTH_FORMAT, generated.natural_below(len(names)))
     return tag + length + reserved + fields + names
@@ -82,10 +81,25 @@ def test_a_junction_is_reported_with_its_target_and_not_descended_into() -> None
             ): generated.text()
         }
     )
-    files.make_link(link, reparse_buffer(stat.IO_REPARSE_TAG_MOUNT_POINT, find_links.JUNCTION_HEADER_BYTES, target))
+    files.make_link(link, reparse_buffer(find_links.MOUNT_POINT_TAG, find_links.JUNCTION_HEADER_BYTES, target))
     files.write_text(os.path.join(link, generated.file_name(workspace_names.MARKDOWN_SUFFIX)), generated.text())
     reported = [find_links.LINK_LINE.format(kind=find_links.JUNCTION, path=link, target=target)]
     assert find_links.run(root, files) == [*reported, find_links.SUMMARY.format(found=len(reported), root=root)]
+
+
+def test_must_report_a_symlink_with_no_windows_attributes_by_its_target_and_not_descend_into_it() -> None:
+    root, target = tree(), tree()
+    link = os.path.join(root, generated.lowercase_token())
+    files = FakeFiles()
+    files.make_symlink(link, target)
+    files.write_text(os.path.join(link, generated.file_name(workspace_names.MARKDOWN_SUFFIX)), generated.text())
+    reported = [find_links.LINK_LINE.format(kind=find_links.SYMLINK, path=link, target=target)]
+    assert find_links.run(root, files) == [*reported, find_links.SUMMARY.format(found=len(reported), root=root)]
+
+
+def test_control_an_entry_with_no_windows_attributes_and_no_link_is_no_link() -> None:
+    files = FakeFiles()
+    assert find_links.link_line(os.path.join(tree(), generated.lowercase_token()), files) is None
 
 
 def test_another_reparse_tag_is_reported_by_its_tag() -> None:

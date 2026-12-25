@@ -3,7 +3,7 @@ import os
 from typing import Any
 
 from harness.hooks import landing_claims, landing_words
-from harness.hooks import stop_check as gate
+from harness.hooks import stop_check as check
 from harness.shared import claude_code_protocol, plain_words, safe_names, session_home
 from harness.transcripts import handle
 from tests import picks
@@ -21,7 +21,7 @@ class Bench:
     closure: Recorder
     files: FakeFiles
     errors: list[BaseException]
-    queues: gate.Queues
+    queues: check.Queues
 
 
 def bench(
@@ -38,7 +38,7 @@ def bench(
     declaration_check, closure_check = Recorder(declaration), Recorder(closure)
     files = FakeFiles()
     errors: list[BaseException] = []
-    queues = gate.Queues(
+    queues = check.Queues(
         cadence_module=lambda: hook,
         declaration_problem=declaration_check,
         closure_problem=closure_check,
@@ -74,7 +74,7 @@ def short_id(session: str) -> str:
 
 
 def queued_line(*words: str) -> str:
-    return gate.QUEUED_TOKEN + plain_words.SPACE + line(*words)
+    return check.QUEUED_TOKEN + plain_words.SPACE + line(*words)
 
 
 def message(*paragraphs: str) -> str:
@@ -129,7 +129,7 @@ def peer_bench(peer: Peer, unlanded: bool = True, declared: set[str] | None = No
 
 
 def queued(text: str, found: Bench, messaged: bool = False, messaged_to: tuple[str, ...] = (), **options: Any) -> bool:
-    return gate.queued_for_a_gate(
+    return check.queued_for_a_gate(
         text, messaged, handle.named(folder(word())), messaged_to=messaged_to, queues=found.queues, **options
     )
 
@@ -157,7 +157,7 @@ def test_must_refuse_a_queued_stop_while_the_declaration_is_open() -> None:
 def test_must_ask_the_declaration_check_to_look_past_a_pending_approval() -> None:
     found = bench(cadence=FakeCadence(holder=word()))
     queued(queued_line(word()), found)
-    assert found.declaration.kwargs == {gate.ALLOW_PENDING_APPROVAL: True}
+    assert found.declaration.kwargs == {check.ALLOW_PENDING_APPROVAL: True}
 
 
 def test_must_refuse_a_queued_stop_behind_a_held_slot_with_a_closure_problem() -> None:
@@ -222,7 +222,7 @@ def test_control_a_peer_not_running_here_earns_nothing() -> None:
 
 
 def test_control_a_queued_token_mid_line_earns_nothing() -> None:
-    text = line(word(), gate.QUEUED_TOKEN, word())
+    text = line(word(), check.QUEUED_TOKEN, word())
     assert queued(text, bench(cadence=FakeCadence(holder=word()))) is False
 
 
@@ -254,36 +254,36 @@ def test_control_a_landing_wait_with_a_closure_problem_earns_nothing() -> None:
 def test_must_disclose_the_gate_on_a_landing_while_a_peer_is_ahead_in_the_queue() -> None:
     found = bench(ahead=True)
     queued(landing_line(), found)
-    assert found.closure.asked_with(gate.landing_discloses_the_gate)
+    assert found.closure.asked_with(check.landing_discloses_the_gate)
 
 
 def test_control_a_landing_with_no_peer_ahead_owes_the_gate_now() -> None:
     found = bench()
     queued(landing_line(), found)
-    assert found.closure.asked_with(gate.gate_can_start_now)
+    assert found.closure.asked_with(check.gate_can_start_now)
 
 
 def test_must_read_a_queued_wait_on_the_operator_s_landing() -> None:
-    assert gate.queued_on_operator_landing(message(line(word()), landing_line())) is True
+    assert check.queued_on_operator_landing(message(line(word()), landing_line())) is True
 
 
 def test_control_a_queued_wait_on_a_peer_s_gate_is_no_landing() -> None:
-    assert gate.queued_on_operator_landing(message(line(word()), queued_line(word()))) is False
+    assert check.queued_on_operator_landing(message(line(word()), queued_line(word()))) is False
 
 
 def test_control_a_landing_in_prose_with_no_token_is_no_landing_wait() -> None:
     text = line(word(), picks.first(landing_claims.LANDING_CONDITIONS), word(), landing_words.COMMIT, word())
-    assert gate.queued_on_operator_landing(text) is False
+    assert check.queued_on_operator_landing(text) is False
 
 
 def test_control_a_landing_in_prose_beside_another_queued_line_is_no_landing_wait() -> None:
     prose = line(word(), picks.first(landing_claims.LANDING_CONDITIONS), word(), landing_words.COMMIT, word())
-    assert gate.queued_on_operator_landing(message(prose, queued_line(word()))) is False
+    assert check.queued_on_operator_landing(message(prose, queued_line(word()))) is False
 
 
 def named(text: str, messaged_to: tuple[str, ...], peer: Peer) -> str | None:
     queues = bench(peers=[peer.entry]).queues
-    return gate.queued_on_a_messaged_peer(text, messaged_to, handle.named(folder(word())), queues=queues)
+    return check.queued_on_a_messaged_peer(text, messaged_to, handle.named(folder(word())), queues=queues)
 
 
 def test_must_name_a_peer_named_by_its_short_id_and_addressed_this_turn() -> None:
@@ -312,7 +312,7 @@ def test_control_no_message_this_turn_names_no_peer() -> None:
 
 
 def unlanded_checkouts(peer: Peer, found: Bench) -> list[str]:
-    return gate.peer_unlanded_checkouts(peer.session, handle.named(folder(word())), queues=found.queues)
+    return check.peer_unlanded_checkouts(peer.session, handle.named(folder(word())), queues=found.queues)
 
 
 def test_must_wait_on_a_peer_worktree_of_a_declared_repo_holding_unlanded_work() -> None:
@@ -332,7 +332,7 @@ def test_control_a_landed_peer_worktree_is_not_waited_on() -> None:
 
 
 def blocks(peer: Peer, found: Bench, waited: str, checkout: str | None = None) -> bool:
-    blocked = gate.peer_change_blocks(waited, handle.named(folder(word())), queues=found.queues)
+    blocked = check.peer_change_blocks(waited, handle.named(folder(word())), queues=found.queues)
     return blocked(peer.repo, checkout or folder(word(), peer.repo))
 
 
@@ -357,9 +357,9 @@ def test_control_the_peer_checkout_itself_is_never_its_own_excuse() -> None:
     assert blocks(peer, found, peer.session, peer.worktree(found.queues.worktrees)) is False
 
 
-def waits_of(found: Bench) -> gate.Waits:
+def waits_of(found: Bench) -> check.Waits:
     reads = found.queues
-    return gate.Waits(
+    return check.Waits(
         cadence_module=reads.cadence_module,
         own_work_running=Recorder(False),
         own_gate_holds_slot=Recorder(False),
@@ -376,47 +376,47 @@ def waits_of(found: Bench) -> gate.Waits:
 
 def rejected(text: str, found: Bench, messaged: bool = False, messaged_to: tuple[str, ...] = ()) -> Any:
     own = handle.named(folder(word()))
-    return gate.unaccepted_wait_claim(
+    return check.unaccepted_wait_claim(
         text, messaged, own, messaged_to=messaged_to, queues=found.queues, waits=waits_of(found)
     )
 
 
 def test_must_owe_a_message_for_a_refused_queued_line_with_no_held_slot() -> None:
-    assert rejected(queued_line(word()), bench()) == (gate.QUEUED_TOKEN, gate.said(gate.NO_SLOT_NO_MESSAGE_REASON))
+    assert rejected(queued_line(word()), bench()) == (check.QUEUED_TOKEN, check.said(check.NO_SLOT_NO_MESSAGE_REASON))
 
 
 def test_must_judge_a_refused_queued_line_behind_a_held_slot_by_the_declaration() -> None:
     problem = open_item()
     found = bench(cadence=FakeCadence(holder=word()), declaration=problem)
-    reason = gate.said(gate.OPEN_DECLARATION_REASON, file=picks.first(problem), problem=picks.second(problem))
-    assert rejected(queued_line(word()), found) == (gate.QUEUED_TOKEN, reason)
+    reason = check.said(check.OPEN_DECLARATION_REASON, file=picks.first(problem), problem=picks.second(problem))
+    assert rejected(queued_line(word()), found) == (check.QUEUED_TOKEN, reason)
 
 
 def test_must_judge_a_refused_queued_line_behind_a_woken_head_by_the_declaration_with_no_message() -> None:
     problem = open_item()
     found = bench(turn=word(), declaration=problem)
-    reason = gate.said(gate.OPEN_DECLARATION_REASON, file=picks.first(problem), problem=picks.second(problem))
-    assert rejected(queued_line(word()), found) == (gate.QUEUED_TOKEN, reason)
+    reason = check.said(check.OPEN_DECLARATION_REASON, file=picks.first(problem), problem=picks.second(problem))
+    assert rejected(queued_line(word()), found) == (check.QUEUED_TOKEN, reason)
 
 
 def test_must_judge_a_refused_queued_line_behind_a_messaged_live_peer_gate_by_the_closure() -> None:
     reason = word()
     found = bench(cadence=FakeCadence(live=word()), closure=reason)
-    assert rejected(queued_line(word()), found, messaged=True) == (gate.QUEUED_TOKEN, reason)
+    assert rejected(queued_line(word()), found, messaged=True) == (check.QUEUED_TOKEN, reason)
 
 
 def test_must_say_nothing_is_ahead_of_a_messaged_queued_line_naming_no_peer() -> None:
     assert rejected(queued_line(word()), bench(), messaged=True) == (
-        gate.QUEUED_TOKEN,
-        gate.said(gate.NOTHING_AHEAD_REASON),
+        check.QUEUED_TOKEN,
+        check.said(check.NOTHING_AHEAD_REASON),
     )
 
 
 def test_must_say_the_named_peer_holds_nothing_in_the_way() -> None:
     peer = new_peer()
     found = peer_bench(peer, unlanded=False)
-    reason = gate.said(gate.PEER_HOLDS_NOTHING_REASON, peer=peer.session)
-    assert rejected(peer.line(), found, messaged=True, messaged_to=peer.to) == (gate.QUEUED_TOKEN, reason)
+    reason = check.said(check.PEER_HOLDS_NOTHING_REASON, peer=peer.session)
+    assert rejected(peer.line(), found, messaged=True, messaged_to=peer.to) == (check.QUEUED_TOKEN, reason)
 
 
 def test_control_a_named_peer_with_unlanded_work_and_the_work_closed_names_nothing() -> None:
@@ -425,8 +425,8 @@ def test_control_a_named_peer_with_unlanded_work_and_the_work_closed_names_nothi
 
 
 def test_must_judge_a_message_with_both_wait_lines_as_its_queued_line() -> None:
-    text = message(gate.WAITING_TOKEN + plain_words.SPACE + word(), queued_line(word()))
-    assert rejected(text, bench()) == (gate.QUEUED_TOKEN, gate.said(gate.NO_SLOT_NO_MESSAGE_REASON))
+    text = message(check.WAITING_TOKEN + plain_words.SPACE + word(), queued_line(word()))
+    assert rejected(text, bench()) == (check.QUEUED_TOKEN, check.said(check.NO_SLOT_NO_MESSAGE_REASON))
 
 
 def test_control_a_fenced_queued_line_names_nothing() -> None:
@@ -436,9 +436,9 @@ def test_control_a_fenced_queued_line_names_nothing() -> None:
 def test_must_call_a_refused_queued_line_unreadable_when_a_check_raised() -> None:
     found = raising_declaration()
     raising = found.queues.declaration_problem
-    reason = gate.UNREADABLE_WAIT_ERROR.format(
-        reason=gate.said(gate.UNREADABLE_WAIT_REASON),
+    reason = check.UNREADABLE_WAIT_ERROR.format(
+        reason=check.said(check.UNREADABLE_WAIT_REASON),
         kind=RuntimeError.__name__,
         error=narrowed(raising, Raising).message,
     )
-    assert rejected(queued_line(word()), found) == (gate.QUEUED_TOKEN, reason)
+    assert rejected(queued_line(word()), found) == (check.QUEUED_TOKEN, reason)

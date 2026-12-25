@@ -16,13 +16,13 @@ BARE_GROUP = "bare"
 
 AUDITS = "audits"
 SCRATCH = "scratch"
-CLAUDE_STOPGATE = "claude-stopgate"
+CLAUDE_STOP_HOOK = "claude-stop-hook"
 INDEX_STORES = "transcript-store"
 STORE_SUFFIX = ".sqlite"
 GATE_CADENCE_CACHE = "gate-cadence-cache"
 CACHE_KEY_DIGITS = hashlib.sha256().digest_size * 2
 RE_CACHE_KEY = re.compile(rf"[0-9a-f]{{{CACHE_KEY_DIGITS}}}")
-SHELL_UNTOUCHED_FOLDERS = (CLAUDE_STOPGATE, INDEX_STORES)
+SHELL_UNTOUCHED_FOLDERS = (CLAUDE_STOP_HOOK, INDEX_STORES)
 GATE_STATE_FOLDER = "gate-state"
 GATE_SLOT_RECORD = "gate-slot.json"
 GATE_SLOT_LOCK = "gate-slot.lock"
@@ -103,8 +103,8 @@ def gate_slot_root_in(environ: Mapping[str, str], files: PathProbes, platform: s
     return os.path.join(long_path_with(base, files, platform), GATE_STATE_FOLDER)
 
 
-def stop_gate_state_under(account: str) -> str:
-    return os.path.join(account, CLAUDE_STOPGATE)
+def stop_hook_state_under(account: str) -> str:
+    return os.path.join(account, CLAUDE_STOP_HOOK)
 
 
 def index_stores_under(account: str) -> str:
@@ -188,8 +188,12 @@ HOME_PREFIXES = (HOME_MARK + "/", HOME_MARK + "\\")
 RE_VARIABLE = re.compile(r"%(?P<percent>[^%]+)%|\$\{(?P<braced>[^}]+)\}|\$(?P<bare>\w+)")
 
 
+def home_named(environ: Mapping[str, str]) -> str | None:
+    return environ.get(env_names.USERPROFILE) or environ.get(env_names.HOME) or None
+
+
 def home_in(environ: Mapping[str, str]) -> str:
-    return environ.get(env_names.USERPROFILE) or environ.get(env_names.HOME) or HOME_MARK
+    return home_named(environ) or HOME_MARK
 
 
 def config_folder(environ: Mapping[str, str], home: str | None = None) -> str:
@@ -216,8 +220,8 @@ def account_root_of(adapters: Adapters) -> str:
     return account_root_in(adapters.environ, adapters.files)
 
 
-def stop_gate_state_root_of(adapters: Adapters) -> str:
-    return stop_gate_state_under(account_root_of(adapters))
+def stop_hook_state_root_of(adapters: Adapters) -> str:
+    return stop_hook_state_under(account_root_of(adapters))
 
 
 def index_stores_root_of(adapters: Adapters) -> str:

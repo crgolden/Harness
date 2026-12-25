@@ -251,7 +251,7 @@ def process_commits(adapters: Adapters) -> Commits:
             checkout, digests, since, files=adapters.files, git=adapters.git, record=adapters.record
         ),
         account_root=claude_temp.account_root_of(adapters),
-        state_root=str(claude_temp.stop_gate_state_root_of(adapters)),
+        state_root=str(claude_temp.stop_hook_state_root_of(adapters)),
         machine=adapters.environ.get(env_names.COMPUTERNAME),
         home=claude_temp.home_in(adapters.environ),
         clock=time.time,

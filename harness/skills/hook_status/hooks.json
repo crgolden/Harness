@@ -11,7 +11,7 @@
     "event": "PreToolUse",
     "tools": "every tool",
     "module": "`launch_dispatcher.py` -> `invoke_hook_dispatcher.py`",
-    "judges": "Runs every gate below for the tool in one process, each on its own thread, and waits for all of them; a gate that cannot load, raises, exits or returns no verdict denies the call, reply tools excepted; halts a quarantined session; ejects a session that changes the gate that judges it",
+    "judges": "Runs every check below for the tool in one process, each on its own thread, and waits for all of them; a check that cannot load, raises, exits or returns no verdict denies the call, reply tools excepted; halts a quarantined session; ejects a session that changes the hook that judges it",
     "decisions": "deny > ask > allow > defer; `continue: false` on an eject",
     "harness": "`test_hook_dispatcher_adapters.py`, `test_hook_dispatcher_runs.py`, `test_hook_dispatcher_responses.py`"
   },
@@ -27,7 +27,7 @@
     "event": "UserPromptSubmit",
     "tools": "every prompt",
     "module": "`launch_prompt.py` -> `entries/prompt_hook.py` -> `prompt_check.py`",
-    "judges": "Nothing is held back: it sweeps a cleared goal's state and hands on the page reads the turn's stop will owe; registration is the goal gate's and the Stop hook's",
+    "judges": "Nothing is held back: it sweeps a cleared goal's state and hands on the page reads the turn's stop will owe; registration is the goal check's and the Stop hook's",
     "decisions": "pass, context",
     "harness": "`test_prompt_check.py`"
   },
@@ -45,13 +45,13 @@
     "module": "`main_checkout_check.py`",
     "judges": "No file-tool write anywhere in the shared checkout on `main` (every change to it goes in the session's worktree), and no shell command or `pwsh -File` script naming a path there in a writing git verb, file cmdlet or redirection (a path held only in a variable is not seen); none that changes the `hooks` block of `settings.json` (that one also ejects); none to a quarantine record, the Stop hook's state or the transcript index (all three also eject)",
     "decisions": "deny, defer",
-    "harness": "`test_main_checkout_gate.py`"
+    "harness": "`test_main_checkout_check.py`"
   },
   {
     "event": "PreToolUse",
     "tools": "PowerShell",
     "module": "`shell_command_rules.py`",
-    "judges": "The command's shape: a git write (committing, pushing), cd-chaining, `Push-Location`, a shell operator, a flag before `pwsh -File`, inline interpreter code, a command naming the Stop hook's `claude-stopgate` state are denied; a bare allow-listed prefix or a read-only git subcommand is allowed with no prompt",
+    "judges": "The command's shape: a git write (committing, pushing), cd-chaining, `Push-Location`, a shell operator, a flag before `pwsh -File`, inline interpreter code, a command naming the Stop hook's `claude-stop-hook` state are denied; a bare allow-listed prefix or a read-only git subcommand is allowed with no prompt",
     "decisions": "deny, allow, defer",
     "harness": "`test_shell_command_rules.py`, `test_shell_command_scripts.py`, `test_shell_command_worktrees.py`, `test_stash_rule.py`"
   },
@@ -69,7 +69,7 @@
     "module": "`agents_doc_check.py`",
     "judges": "The first edit in a workspace repo waits until the session has read that repo's agent guide (`HARNESS_REPO_GUIDE`) end to end",
     "decisions": "deny, defer",
-    "harness": "`test_agents_doc_gate.py`"
+    "harness": "`test_agents_doc_check.py`"
   },
   {
     "event": "PreToolUse",
@@ -85,7 +85,7 @@
     "module": "`read_scope_check.py`",
     "judges": "A file-tool read no allow rule reaches, which would freeze the session on an approval prompt: a temp path that neither a settings.json `Read(...)` allow rule nor Claude Code's scratch root reaches",
     "decisions": "deny, defer",
-    "harness": "`test_read_scope_gate.py`"
+    "harness": "`test_read_scope_check.py`"
   },
   {
     "event": "PreToolUse",
@@ -149,7 +149,7 @@
     "module": "`protected_path_check.py`",
     "judges": "The master session's file-tool write to any path Claude Code protects (its protected folders, such as `.claude`, `.git`, `.vscode` and `.config\\git`, and protected files, such as `.npmrc`, `.mcp.json` and a worktree's `.git`), which Claude Code asks approval for whatever `settings.json` allows and nobody answers for the master, except Claude's own worktrees and the session's own project memory markdown; the reason names the allowed route",
     "decisions": "deny, defer",
-    "harness": "`test_protected_path_gate.py`"
+    "harness": "`test_protected_path_check.py`"
   },
   {
     "event": "PreToolUse",
@@ -157,7 +157,7 @@
     "module": "`session_name_check.py`",
     "judges": "A message, a board or page write, or a push that names a session by its `<workspace>-*` name instead of its session id",
     "decisions": "deny, defer",
-    "harness": "`test_session_name_gate.py`"
+    "harness": "`test_session_name_check.py`"
   },
   {
     "event": "PreToolUse",
@@ -245,7 +245,7 @@
     "module": "`message_display_check.py`",
     "judges": "A displayed line naming a parked question (`q31`) that no read of the page since the operator's newest message shows open is shown marked as unverified, before the operator reads it; nothing refuses the line or owes a read. Reads only the transcript back to the operator's newest message, within the event's 10 s budget",
     "decisions": "the line marked on screen (display only: the transcript and what Claude sees keep the original); any failure shows the original",
-    "harness": "`test_message_display_gate.py`"
+    "harness": "`test_message_display_check.py`"
   },
   {
     "event": "Stop",

@@ -152,7 +152,7 @@ def test_must_return_every_goal_bound_path_it_deleted() -> None:
 
 def test_must_sweep_only_files_a_writer_names() -> None:
     bench = Bench()
-    stop_gate = os.path.join(bench.local_root, claude_temp.CLAUDE_STOPGATE)
+    stop_hook = os.path.join(bench.local_root, claude_temp.CLAUDE_STOP_HOOK)
     declaration = os.path.join(session_home.work_products_dir(bench.root), bench.session + session_home.JSON_SUFFIX)
     assert bench.bound(bench.session) == [
         declaration,
@@ -160,10 +160,10 @@ def test_must_sweep_only_files_a_writer_names() -> None:
         work_product_closure.standing_ledger_path(
             os.path.join(bench.local_root, claude_temp.GATE_CADENCE_CACHE), bench.session
         ),
-        os.path.join(stop_gate, bench.session + session_home.JSON_SUFFIX),
-        os.path.join(stop_gate, bench.session + session_home.QUESTION_SUFFIX),
-        goal_pin.latch_path(stop_gate, bench.session, handle.EMPTY),
-        stop_bugged.verdict_path(stop_gate, bench.session),
+        os.path.join(stop_hook, bench.session + session_home.JSON_SUFFIX),
+        os.path.join(stop_hook, bench.session + session_home.QUESTION_SUFFIX),
+        goal_pin.latch_path(stop_hook, bench.session, handle.EMPTY),
+        stop_bugged.verdict_path(stop_hook, bench.session),
         goal_clear.audit_folder(bench.root, bench.session),
     ]
 
@@ -177,7 +177,7 @@ def test_must_ask_the_sessions_own_transcript_for_the_clear() -> None:
 def test_control_latch_root_state_under_the_state_root_is_no_goal_bound_path() -> None:
     bench, _ = cleared()
     misplaced = bench.plant(
-        [os.path.join(bench.root, claude_temp.CLAUDE_STOPGATE, bench.session + session_home.JSON_SUFFIX)],
+        [os.path.join(bench.root, claude_temp.CLAUDE_STOP_HOOK, bench.session + session_home.JSON_SUFFIX)],
         before(bench.moment),
     )
     bench.sweep()
@@ -196,7 +196,7 @@ def test_must_latch_the_clear_it_acted_on() -> None:
 def test_control_state_beside_the_goal_bound_paths_survives_a_clear() -> None:
     bench, _ = cleared()
     beside = os.path.join(
-        bench.local_root, claude_temp.CLAUDE_STOPGATE, bench.session + generated.file_name(session_home.JSON_SUFFIX)
+        bench.local_root, claude_temp.CLAUDE_STOP_HOOK, bench.session + generated.file_name(session_home.JSON_SUFFIX)
     )
     kept = bench.plant([beside], before(bench.moment))
     bench.sweep()
@@ -339,7 +339,7 @@ def test_must_log_a_latch_that_cannot_be_written() -> None:
             goal_clear.LATCH_NOT_WRITTEN + failure,
         )
     )
-    log = os.path.join(bench.local_root, claude_temp.CLAUDE_STOPGATE, goal_clear.ERRORS_LOG)
+    log = os.path.join(bench.local_root, claude_temp.CLAUDE_STOP_HOOK, goal_clear.ERRORS_LOG)
     assert bench.files.read_text(log) == line + text_lines.LINE_END
 
 

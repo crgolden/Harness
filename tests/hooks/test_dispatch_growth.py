@@ -49,8 +49,8 @@ CALLS = {
     protocol.SEND_MESSAGE: {protocol.SEND_TO: peer_address(), protocol.MESSAGE: word()},
     protocol.TASK_STOP: {protocol.TASK_ID: generated.lowercase_token()},
 }
-GATES = {protocol.PRE_TOOL_USE: dispatcher.PRE_GATES, protocol.POST_TOOL_USE: dispatcher.POST_REMINDERS}
-HOOK_CALLS = [(event, tool) for event in GATES for tool in CALLS]
+CHECKS = {protocol.PRE_TOOL_USE: dispatcher.PRE_CHECKS, protocol.POST_TOOL_USE: dispatcher.POST_REMINDERS}
+HOOK_CALLS = [(event, tool) for event in CHECKS for tool in CALLS]
 SETTINGS = {session_home.WORKSPACE_VARIABLE: folder(word())}
 STATE_ROOT = folder(word())
 
@@ -111,7 +111,7 @@ def dispatched(adapters: Adapters, clock: SteppingClock) -> dispatcher.Dispatch:
 
 def unjudged(event: str, tool: str, clock: SteppingClock) -> list[str]:
     timed = {name for name, _, _ in clock.added}
-    expected = [dispatcher.GATE + name for name, _ in dispatcher.applicable(GATES[event], tool)]
+    expected = [dispatcher.CHECK + name for name, _ in dispatcher.applicable(CHECKS[event], tool)]
     return [name for name in expected if name not in timed]
 
 
@@ -221,13 +221,13 @@ def test_control_a_response_with_no_failure_reason_reports_none() -> None:
 
 
 @pytest.mark.parametrize(("event", "tool"), HOOK_CALLS)
-def test_control_a_hook_call_that_timed_no_gate_reports_every_applicable_one(event: str, tool: str) -> None:
-    expected = [dispatcher.GATE + name for name, _ in dispatcher.applicable(GATES[event], tool)]
+def test_control_a_hook_call_that_timed_no_check_reports_every_applicable_one(event: str, tool: str) -> None:
+    expected = [dispatcher.CHECK + name for name, _ in dispatcher.applicable(CHECKS[event], tool)]
     assert unjudged(event, tool, SteppingClock()) == expected
 
 
 @pytest.mark.parametrize(("event", "tool"), HOOK_CALLS)
-def test_must_judge_every_applicable_gate_of_a_hook_call_over_the_traffic(event: str, tool: str) -> None:
+def test_must_judge_every_applicable_check_of_a_hook_call_over_the_traffic(event: str, tool: str) -> None:
     errors: list[BaseException] = []
     assert (sized(TIMES, errors, SETTINGS).asked(hook_call(event, tool)), errors) == ([], [])
 

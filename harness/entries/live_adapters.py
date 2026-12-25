@@ -23,7 +23,7 @@ def live() -> Adapters:
         process_status=process_io.process_status,
         load=module_io.load,
         record=record,
-        environ=os.environ,
+        environ=process_io.environment(),
         resolve=process_io.resolve_host,
         pid=os.getpid(),
         stores=store_io,

@@ -1,4 +1,3 @@
-import _winapi
 import contextlib
 import os
 import stat
@@ -166,20 +165,20 @@ def test_must_replace_a_file_a_delete_sharing_reader_holds_open(directory: str) 
 
 
 @pytest.fixture
-def dangling_junction(directory: str) -> Iterator[str]:
-    target, junction = (
+def dangling_link(directory: str) -> Iterator[str]:
+    target, link = (
         os.path.join(directory, generated.lowercase_token()),
         os.path.join(directory, generated.uppercase_token()),
     )
     file_io.make_dirs(target)
-    _winapi.CreateJunction(target, junction)
+    link_folder(target, link)
     os.rmdir(target)
-    yield junction
-    os.rmdir(junction)
+    yield link
+    remove_link(link)
 
 
-def test_must_find_an_entry_for_a_junction_whose_target_is_gone(dangling_junction: str) -> None:
-    assert (file_io.entry_exists(dangling_junction), file_io.exists(dangling_junction)) == (True, False)
+def test_must_find_an_entry_for_a_folder_link_whose_target_is_gone(dangling_link: str) -> None:
+    assert (file_io.entry_exists(dangling_link), file_io.exists(dangling_link)) == (True, False)
 
 
 class UnlinkFiles(Protocol):
@@ -223,7 +222,7 @@ def past_max_path(top: str) -> str:
 
 
 def unlinked_past_max_path(files: UnlinkFiles, directory: str) -> tuple[int, bool]:
-    top = os.path.join(claude_temp.extended_length_path(directory), generated.lowercase_token())
+    top = os.path.join(long_root(directory), generated.lowercase_token())
     folder = past_max_path(top)
     path = os.path.join(folder, generated.lowercase_token())
     files.make_dirs(folder)
@@ -254,6 +253,10 @@ def test_file_io_raises_file_not_found_for_a_missing_file() -> None:
 
 def test_file_io_tells_a_file_from_a_folder() -> None:
     file_reads.a_file_is_a_file_and_its_folder_a_folder(file_io, ROOT, LAYOUT)
+
+
+def test_file_io_reads_no_link_target_from_a_file_a_folder_or_a_missing_path() -> None:
+    file_reads.a_file_a_folder_and_a_missing_path_have_no_link_target(file_io, ROOT, LAYOUT)
 
 
 def test_file_io_lists_each_file_and_folder_once() -> None:
@@ -312,33 +315,55 @@ def test_file_io_reads_an_unheld_files_first_byte() -> None:
     file_reads.an_unheld_file_reads_its_first_byte(file_io, ROOT, LAYOUT)
 
 
-@contextlib.contextmanager
-def windows_range_held(path: str) -> Iterator[None]:
-    import msvcrt
+if os_names.ON_WINDOWS:
 
-    with open(path, file_io.READ_BYTES) as handle:
-        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, file_io.FIRST_BYTE_LENGTH)
-        try:
-            yield
-        finally:
-            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, file_io.FIRST_BYTE_LENGTH)
+    def link_folder(target: str, link: str) -> None:
+        import _winapi
 
+        _winapi.CreateJunction(target, link)
 
-@contextlib.contextmanager
-def posix_range_held(path: str) -> Iterator[None]:
-    with subprocess.Popen(
-        [sys.executable, python_args.INLINE_OPTION, HOLDER_SOURCE, path], stdin=subprocess.PIPE, stdout=subprocess.PIPE
-    ) as holder:
-        assert holder.stdin is not None
-        assert holder.stdout is not None
-        holder.stdout.read(len(HOLDER_READY))
-        try:
-            yield
-        finally:
-            holder.stdin.close()
+    def remove_link(link: str) -> None:
+        os.rmdir(link)
 
+    def long_root(directory: str) -> str:
+        return claude_temp.extended_length_path(directory)
 
-byte_range_held = windows_range_held if os.name == os_names.WINDOWS else posix_range_held
+    @contextlib.contextmanager
+    def byte_range_held(path: str) -> Iterator[None]:
+        import msvcrt
+
+        with open(path, file_io.READ_BYTES) as handle:
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, file_io.FIRST_BYTE_LENGTH)
+            try:
+                yield
+            finally:
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, file_io.FIRST_BYTE_LENGTH)
+
+else:
+
+    def link_folder(target: str, link: str) -> None:
+        os.symlink(target, link, target_is_directory=True)
+
+    def remove_link(link: str) -> None:
+        os.unlink(link)
+
+    def long_root(directory: str) -> str:
+        return os.path.abspath(directory)
+
+    @contextlib.contextmanager
+    def byte_range_held(path: str) -> Iterator[None]:
+        with subprocess.Popen(
+            [sys.executable, python_args.INLINE_OPTION, HOLDER_SOURCE, path],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+        ) as holder:
+            assert holder.stdin is not None
+            assert holder.stdout is not None
+            holder.stdout.read(len(HOLDER_READY))
+            try:
+                yield
+            finally:
+                holder.stdin.close()
 
 
 def test_file_io_refuses_the_read_of_a_byte_another_handle_holds() -> None:

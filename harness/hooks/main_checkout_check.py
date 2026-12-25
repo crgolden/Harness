@@ -9,7 +9,6 @@ from harness.shared import (
     allowed_paths,
     claude_code_protocol,
     claude_temp,
-    env_names,
     git_args,
     harness_root,
     messages,
@@ -58,7 +57,7 @@ CHECKOUT_ENDINGS = ("\\", "/", '"', "'", " ", "\t", ")", ",")
 
 
 def settings_in(environ: Mapping[str, str]) -> str | None:
-    profile = environ.get(env_names.USERPROFILE)
+    profile = claude_temp.home_named(environ)
     return os.path.join(profile, claude_temp.CLAUDE_FOLDER, workspace_names.SETTINGS_JSON) if profile else None
 
 
@@ -231,7 +230,7 @@ RE_QUOTED_ARGUMENT = re.compile(r"'[^']*'|\"[^\"]*\"")
 
 WORKTREE_ADD = messages.Message(
     "main_checkout_check.WORKTREE_ADD",
-    'git -C "{checkout}" worktree add -b <session-id> "{worktrees}\\<session-id>\\{repo}" origin/main',
+    'git -C "{checkout}" worktree add -b <session-id> "{worktrees}/<session-id>/{repo}" origin/main',
 )
 CHECKOUT_REASON = messages.Message(
     "main_checkout_check.CHECKOUT_REASON",
@@ -275,13 +274,22 @@ def guarded_target(target: str, checkout: str, *, files: CheckoutFiles) -> bool:
     return under(target, checkout, files=files)
 
 
-PROFILE_SPELLINGS = ("%userprofile%", "$env:userprofile", "${env:userprofile}", "~")
+PROFILE_SPELLINGS = (
+    "%userprofile%",
+    "$env:userprofile",
+    "${env:userprofile}",
+    "$env:home",
+    "${env:home}",
+    "$home",
+    "${home}",
+    "~",
+)
 
 
 def checkout_spellings(checkout: str, environ: Mapping[str, str]) -> list[str]:
     full = os.path.normcase(os.path.abspath(checkout)).rstrip("\\/")
     forms = {full}
-    home = environ.get(env_names.USERPROFILE)
+    home = claude_temp.home_named(environ)
     profile = os.path.normcase(os.path.abspath(home)).rstrip("\\/") if home else None
     if profile and allowed_paths.beneath(full, profile):
         rest = full[len(profile) :]
@@ -409,7 +417,7 @@ def settings_after(tool_name: object, tool_input: dict[str, Any], settings: str,
     return current.replace(old, new) if tool_input.get(REPLACE_ALL) else current.replace(old, new, ONE_OCCURRENCE)
 
 
-def gate_change(
+def hook_change(
     tool_name: object,
     tool_input: object,
     settings: str | None = None,
@@ -436,7 +444,7 @@ def state_write_refusal(target: str, *, files: CheckoutFiles, environ: Mapping[s
     account = claude_temp.account_root_in(environ, files)
     if under(target, claude_temp.quarantine_under(account), files=files):
         return messages.text(QUARANTINE_WRITE, target=target)
-    if under(target, claude_temp.stop_gate_state_under(account), files=files):
+    if under(target, claude_temp.stop_hook_state_under(account), files=files):
         return messages.text(STOP_STATE_WRITE, target=target)
     if under(target, claude_temp.gate_records_under_root(claude_temp.gate_slot_root_in(environ, files)), files=files):
         return messages.text(GATE_RECORD_WRITE, target=target)
@@ -497,7 +505,7 @@ def evaluate(
     target = tool_input.get(claude_code_protocol.FILE_PATH) or tool_input.get(claude_code_protocol.NOTEBOOK_PATH)
     if isinstance(target, str) and guarded_target(target, checkout, files=files):
         return DENY, checkout_refusal(target, checkout, worktrees)
-    why = gate_change(tool_name, tool_input, settings, files=files, environ=environ)
+    why = hook_change(tool_name, tool_input, settings, files=files, environ=environ)
     if why:
         return DENY, messages.text(SETTINGS_REASON, why=why, settings=settings)
     return DEFER, None

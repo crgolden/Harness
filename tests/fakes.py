@@ -62,6 +62,7 @@ class FakeFiles:
         self.created: set[str] = set()
         self.folders: set[str] = set()
         self.links: dict[str, bytes] = {}
+        self.symlinks: dict[str, str] = {}
         self.held: set[str] = set()
         self.exclusive_paths: list[str] = []
         self.long_names: dict[str, str] = {}
@@ -238,9 +239,18 @@ class FakeFiles:
         self.make_dirs(path)
         self.links[os.path.normpath(path)] = reparse
 
+    def make_symlink(self, path: str, target: str) -> None:
+        self.make_dirs(path)
+        self.symlinks[os.path.normpath(path)] = target
+
+    def symlink_target(self, path: str) -> str | None:
+        return self.symlinks.get(os.path.normpath(path))
+
     def attributes(self, path: str) -> int | None:
         self.noted(path)
         path = os.path.normpath(path)
+        if path in self.symlinks:
+            return None
         if path in self.links:
             return stat.FILE_ATTRIBUTE_DIRECTORY | stat.FILE_ATTRIBUTE_REPARSE_POINT
         if path in self.file_paths():

@@ -1008,7 +1008,7 @@ def parked_question_ids(transcript: handle.Session, *, adapters: Adapters) -> se
 
 
 @dataclass(frozen=True)
-class CadenceGate:
+class CadenceReads:
     docs_key: str | None
     workspace: Callable[[], str]
     workspace_repo: Callable[[str], bool]
@@ -1019,11 +1019,11 @@ class CadenceGate:
     refuses: Callable[[str, Iterable[str]], bool]
 
 
-def process_gate(adapters: Adapters) -> CadenceGate:
+def process_cadence_reads(adapters: Adapters) -> CadenceReads:
     from harness.hooks import gate_cadence_check
 
     cadence = gate_cadence_check.process_cadence(adapters)
-    return CadenceGate(
+    return CadenceReads(
         session_home.docs_folder_in(adapters.environ),
         functools.partial(session_home.workspace_root, adapters.environ),
         functools.partial(gate_cadence_check.workspace_repo, cadence=cadence),
@@ -1041,21 +1041,21 @@ def docs_item(name: str, docs_key: str) -> bool:
     )
 
 
-def shape_judge(gate: CadenceGate, files: DeclarationFiles) -> ShapeProblem:
+def shape_judge(cadence: CadenceReads, files: DeclarationFiles) -> ShapeProblem:
     def problem(repo: str, named: list[str], new_files: set[str]) -> str | None:
-        if gate.docs_key and repo == gate.docs_key:
-            stray = [name for name in named if not docs_item(name, gate.docs_key)]
+        if cadence.docs_key and repo == cadence.docs_key:
+            stray = [name for name in named if not docs_item(name, cadence.docs_key)]
             if not stray:
                 return None
             return DOCS_ONLY.format(
-                key=gate.docs_key,
+                key=cadence.docs_key,
                 index=workspace_names.AGENTS_MD,
                 suffix=workspace_names.MARKDOWN_SUFFIX,
                 names=LIST_JOIN.join(stray),
             )
-        if not gate.workspace_repo(repo):
+        if not cadence.workspace_repo(repo):
             return NOT_A_WORKSPACE_REPO_ERROR.format(repo)
-        checkouts = [checkout for checkout, name in gate.workspace_checkouts(gate.workspace()) if name == repo]
+        checkouts = [checkout for checkout, name in cadence.workspace_checkouts(cadence.workspace()) if name == repo]
         absent = [
             name
             for name in named
@@ -1063,7 +1063,7 @@ def shape_judge(gate: CadenceGate, files: DeclarationFiles) -> ShapeProblem:
             and checkouts
             and not any(
                 files.exists(os.path.join(checkout, *name.split(PATH_SEPARATOR)))
-                or gate.tracked_at_head(checkout, name)
+                or cadence.tracked_at_head(checkout, name)
                 for checkout in checkouts
             )
         ]
@@ -1072,22 +1072,22 @@ def shape_judge(gate: CadenceGate, files: DeclarationFiles) -> ShapeProblem:
     return problem
 
 
-def directive_judge(transcript: handle.Session, gate: CadenceGate) -> DirectiveProblem:
+def directive_judge(transcript: handle.Session, cadence: CadenceReads) -> DirectiveProblem:
     @functools.cache
     def questions(approval: str) -> dict[str, str]:
-        return gate.parked_question_texts(transcript, approval) if transcript else {}
+        return cadence.parked_question_texts(transcript, approval) if transcript else {}
 
     def problem(text: str, approval: str, message: str, adding: bool) -> str | None:
         parked = questions(approval) if operator_approval.question_approval(words(approval)) else {}
-        found = gate.directive_problem(text, approval, [message], parked, adding)
+        found = cadence.directive_problem(text, approval, [message], parked, adding)
         return None if found is None else str(found)
 
     return problem
 
 
-def answer_declines(gate: CadenceGate) -> Declines:
+def answer_declines(cadence: CadenceReads) -> Declines:
     def declines(answer: str, options: Iterable[str]) -> bool:
-        return bool(gate.refuses(answer, options))
+        return bool(cadence.refuses(answer, options))
 
     return declines
 
@@ -1142,9 +1142,9 @@ def process_cli(adapters: Adapters) -> Cli:
         answers_for=functools.partial(page_answers, adapters=adapters),
         goals_for=functools.partial(goal_records, adapters=adapters),
         parked_for=functools.partial(parked_question_ids, adapters=adapters),
-        judge_for=lambda transcript: directive_judge(transcript, process_gate(adapters)),
-        declines_for=lambda: answer_declines(process_gate(adapters)),
-        shape_for=lambda: shape_judge(process_gate(adapters), store.files),
+        judge_for=lambda transcript: directive_judge(transcript, process_cadence_reads(adapters)),
+        declines_for=lambda: answer_declines(process_cadence_reads(adapters)),
+        shape_for=lambda: shape_judge(process_cadence_reads(adapters), store.files),
         landed_for=lambda: landed_judge(session_home.workspace_root(adapters.environ), store.files, adapters.git),
         clear_wait=functools.partial(clear_wait, adapters=adapters),
         register_wait=functools.partial(register_wait, adapters=adapters),

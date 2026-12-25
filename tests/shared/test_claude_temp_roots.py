@@ -52,12 +52,12 @@ def test_control_with_neither_variable_the_scratch_root_is_the_platform_temp_fol
 def test_must_keep_each_session_state_folder_under_the_account_root() -> None:
     account = drive_folder()
     assert (
-        claude_temp.stop_gate_state_under(account),
+        claude_temp.stop_hook_state_under(account),
         claude_temp.index_stores_under(account),
         claude_temp.quarantine_under(account),
         claude_temp.audits_under(account),
     ) == (
-        os.path.join(account, claude_temp.CLAUDE_STOPGATE),
+        os.path.join(account, claude_temp.CLAUDE_STOP_HOOK),
         os.path.join(account, claude_temp.INDEX_STORES),
         os.path.join(account, claude_temp.QUARANTINE_FOLDER),
         os.path.join(account, claude_temp.AUDITS),
@@ -96,6 +96,10 @@ def test_must_take_the_home_folder_from_the_profile_ahead_of_home() -> None:
 def test_must_take_the_home_folder_from_home_with_no_profile() -> None:
     home = drive_folder()
     assert claude_temp.home_in({env_names.HOME: home}) == home
+
+
+def test_control_with_neither_no_home_folder_is_named() -> None:
+    assert claude_temp.home_named({}) is None
 
 
 def test_control_with_neither_the_home_folder_is_the_unexpanded_mark() -> None:
@@ -165,12 +169,12 @@ def test_must_keep_each_session_state_folder_under_the_handed_account_root() -> 
     adapters = fake_adapters()
     account = claude_temp.account_root_of(adapters)
     assert (
-        claude_temp.stop_gate_state_root_of(adapters),
+        claude_temp.stop_hook_state_root_of(adapters),
         claude_temp.index_stores_root_of(adapters),
         claude_temp.quarantine_root_of(adapters),
         claude_temp.audits_root_of(adapters),
     ) == (
-        claude_temp.stop_gate_state_under(account),
+        claude_temp.stop_hook_state_under(account),
         claude_temp.index_stores_under(account),
         claude_temp.quarantine_under(account),
         claude_temp.audits_under(account),

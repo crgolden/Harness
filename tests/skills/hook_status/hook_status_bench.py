@@ -44,6 +44,7 @@ class Process:
     access_denied: bool
     created: int | None
     active: bool
+    began: float | None = None
 
 
 UNOPENED = Process(opened=False, access_denied=False, created=None, active=False)
@@ -169,7 +170,7 @@ def stop_context(at: datetime, text: str) -> Record:
     )
 
 
-def stop_gate_text() -> str:
+def stop_hook_text() -> str:
     return hook_marks.STOP_HOOK_MARK + generated.blank() + generated.text()
 
 
@@ -279,6 +280,7 @@ class Bench:
         self.peer_transcripts: list[handle.Session] = []
         self.errors: list[BaseException] = []
         self.now = moment()
+        self.own_session: str | None = None
 
     def process_status(self, pid: int) -> Process:
         return self.processes.get(pid, UNOPENED)
@@ -322,6 +324,7 @@ class Bench:
             transcript_by_id=self.transcript_by_id,
             record_error=self.errors.append,
             now=self.now,
+            own_session=self.own_session,
         )
 
     def register(self, session_id: str, pid: int, machine: str | None = None, **fields: object) -> Record:

@@ -148,6 +148,23 @@ def test_must_report_another_machines_session_with_no_liveness() -> None:
     assert (session[status.LOCAL], session[status.ALIVE], session[status.MACHINE]) == (False, None, machine.lower())
 
 
+def test_must_report_a_session_sharing_this_sessions_domain_as_local_whatever_the_platform() -> None:
+    bench = Bench()
+    domain = {claude_code_protocol.PID_DOMAIN: generated.text()}
+    bench.own_session = live_session(bench, **domain)
+    peer = live_session(bench, **domain)
+    sessions = {session[status.SESSION_ID]: session for session in status.collect(bench.status())[status.SESSIONS]}
+    assert (sessions[peer][status.LOCAL], sessions[peer][status.ALIVE]) == (True, True)
+
+
+def test_control_a_session_of_another_domain_than_this_sessions_is_not_local() -> None:
+    bench = Bench()
+    bench.own_session = live_session(bench, **{claude_code_protocol.PID_DOMAIN: generated.text()})
+    peer = live_session(bench)
+    sessions = {session[status.SESSION_ID]: session for session in status.collect(bench.status())[status.SESSIONS]}
+    assert sessions[peer][status.LOCAL] is False
+
+
 def test_must_report_a_local_session_whose_process_is_gone() -> None:
     bench = Bench()
     bench.register(generated.session_id(), generated.number())
@@ -641,7 +658,7 @@ def test_must_show_the_goal_stop_blocks_open_call_denial_and_timeouts() -> None:
     now, signal, seconds = Bench().now, generated.lowercase_token(), generated.number(largest=status.MINUTE)
     source, text, blocks, timeouts = generated.text(), generated.text(), generated.number(), generated.number()
     call = {status.TOOL: generated.uppercase_token(), status.AGE: generated.text()}
-    deny = {status.TOOL: generated.uppercase_token(), status.GATE: None, status.REASON: generated.text()}
+    deny = {status.TOOL: generated.uppercase_token(), status.CHECK: None, status.REASON: generated.text()}
     row = session_row(
         **{
             status.GOAL: {status.SOURCE: source, status.TEXT: text, claude_code_protocol.GOAL_MET: True},
@@ -661,19 +678,19 @@ def test_must_show_the_goal_stop_blocks_open_call_denial_and_timeouts() -> None:
         (status.CARD_OPEN_CALL, status.CARD_OPEN_CALL_VALUE.format(tool=call[status.TOOL], age=call[status.AGE])),
         (
             status.CARD_DENIAL,
-            status.CARD_DENIAL_VALUE.format(tool=deny[status.TOOL], gate=status.A_GATE, reason=deny[status.REASON]),
+            status.CARD_DENIAL_VALUE.format(tool=deny[status.TOOL], check=status.A_CHECK, reason=deny[status.REASON]),
         ),
         (status.CARD_TIMEOUTS, str(timeouts)),
     ]
 
 
-def test_must_name_the_gate_of_the_newest_denial() -> None:
-    gate = generated.text()
-    deny = {status.TOOL: generated.uppercase_token(), status.GATE: gate, status.REASON: generated.text()}
+def test_must_name_the_check_of_the_newest_denial() -> None:
+    check = generated.text()
+    deny = {status.TOOL: generated.uppercase_token(), status.CHECK: check, status.REASON: generated.text()}
     row = session_row(**{status.TAIL: {status.DENIES: [deny]}})
     expected = (
         status.CARD_DENIAL,
-        status.CARD_DENIAL_VALUE.format(tool=deny[status.TOOL], gate=gate, reason=deny[status.REASON]),
+        status.CARD_DENIAL_VALUE.format(tool=deny[status.TOOL], check=check, reason=deny[status.REASON]),
     )
     assert expected in status.card_state_rows(row, Bench().now)
 

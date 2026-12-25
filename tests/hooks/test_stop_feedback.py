@@ -7,7 +7,7 @@ from harness.hooks import (
     parking_lot_fields,
     question_mentions,
 )
-from harness.hooks import stop_check as gate
+from harness.hooks import stop_check as check
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import hook_marks, plain_words, stop_tokens, text_lines
 from harness.testing import generated
@@ -19,7 +19,7 @@ from tests.transcript_records import compact_lines, tool_use, user
 from tests.transcripts import transcript_fixtures
 from tests.words import folder, line, quoted, word
 
-ROUTINE = gate.block_signal(None, gate.ONE_REFUSAL)
+ROUTINE = check.block_signal(None, check.ONE_REFUSAL)
 PLAIN_CLAIMS = [claim for claim in question_mentions.OPEN_CLAIM_PHRASES if question_mentions.claims_open(claim)]
 
 
@@ -48,17 +48,17 @@ def context_attachment(text: str, event: str = protocol.STOP_EVENT) -> dict[str,
 
 
 def unearned(claimed: str, body: str) -> str:
-    return gate.UNEARNED_LINE.format(
-        head=hook_marks.STOP_HOOK_MARK, mark=gate.UNEARNED_MARK, claimed=claimed, body=body
+    return check.UNEARNED_LINE.format(
+        head=hook_marks.STOP_HOOK_MARK, mark=check.UNEARNED_MARK, claimed=claimed, body=body
     )
 
 
 def earned(claimed: str) -> str:
-    return gate.EARNED_LINE.format(mark=gate.EARNED_MARK, claimed=claimed)
+    return check.EARNED_LINE.format(mark=check.EARNED_MARK, claimed=claimed)
 
 
 def feedback(reason: str, text: str | None = None, reason_file: str | None = None) -> str:
-    out = written(gate.envelope(ROUTINE, reason, text=text, reason_file=reason_file))
+    out = written(check.envelope(ROUTINE, reason, text=text, reason_file=reason_file))
     context = out[protocol.HOOK_SPECIFIC_OUTPUT][protocol.ADDITIONAL_CONTEXT]
     assert isinstance(context, str)
     return context
@@ -67,8 +67,10 @@ def feedback(reason: str, text: str | None = None, reason_file: str | None = Non
 def test_must_fire_a_routine_refusal_is_sent_as_stop_feedback() -> None:
     body = sentence()
     out = written(
-        gate.envelope(
-            gate.block_signal(gate.WAIT_CLAIM, gate.ONE_REFUSAL), refusal(body), text=said(stop_tokens.QUEUED, word())
+        check.envelope(
+            check.block_signal(check.WAIT_CLAIM, check.ONE_REFUSAL),
+            refusal(body),
+            text=said(stop_tokens.QUEUED, word()),
         )
     )
     assert out == {
@@ -92,20 +94,20 @@ def test_must_fire_a_refusal_names_a_closing_question() -> None:
 
 def test_must_fire_a_refusal_names_no_token_at_all() -> None:
     body = sentence()
-    assert feedback(refusal(body), sentence()) == unearned(gate.NO_STOP_TOKEN, body)
+    assert feedback(refusal(body), sentence()) == unearned(check.NO_STOP_TOKEN, body)
 
 
 def test_must_fire_a_saved_reason_reaches_the_screen_as_its_first_sentence_and_the_file() -> None:
     opening, reason_file = line(word(), word()), word()
     asked = plain_words.SPACE + plain_words.SPACE + quoted(word() + stop_tokens.QUESTION_MARK)
-    reason = refusal(text_lines.LINE_END.join([opening + gate.HEADING_COLON, asked, sentence()]))
-    body = opening + plain_words.FULL_STOP + plain_words.SPACE + gate.FULL_REASON_LEAD + reason_file
-    assert feedback(reason, sentence(), reason_file) == unearned(gate.NO_STOP_TOKEN, body)
+    reason = refusal(text_lines.LINE_END.join([opening + check.HEADING_COLON, asked, sentence()]))
+    body = opening + plain_words.FULL_STOP + plain_words.SPACE + check.FULL_REASON_LEAD + reason_file
+    assert feedback(reason, sentence(), reason_file) == unearned(check.NO_STOP_TOKEN, body)
 
 
 def test_must_fire_a_long_first_sentence_is_cut_to_the_line_limit() -> None:
-    cut = gate.first_sentence(generated.lowercase_token(gate.REASON_LINE_CHARS + gate.REASON_LINE_CHARS))
-    assert (len(cut), cut.endswith(gate.ELLIPSIS)) == (gate.REASON_LINE_CHARS, True)
+    cut = check.first_sentence(generated.lowercase_token(check.REASON_LINE_CHARS + check.REASON_LINE_CHARS))
+    assert (len(cut), cut.endswith(check.ELLIPSIS)) == (check.REASON_LINE_CHARS, True)
 
 
 def test_control_no_reason_file_leaves_the_full_reason_in_the_feedback() -> None:
@@ -114,18 +116,18 @@ def test_control_no_reason_file_leaves_the_full_reason_in_the_feedback() -> None
 
 
 def boilerplate_shown(sent: str) -> list[str]:
-    return [shown for shown in (gate.said(each) for each in gate.STOP_BOILERPLATE) if shown in sent]
+    return [shown for shown in (check.said(each) for each in check.STOP_BOILERPLATE) if shown in sent]
 
 
 def test_must_fire_the_repeated_boilerplate_never_reaches_the_screen() -> None:
-    sent = feedback(gate.refused(gate.GATE_REASON), sentence())
-    assert (boilerplate_shown(sent), gate.said(gate.GATE_REASON_ACTION) in sent) == ([], True)
+    sent = feedback(check.refused(check.UNEARNED_REASON), sentence())
+    assert (boilerplate_shown(sent), check.said(check.UNEARNED_REASON_ACTION) in sent) == ([], True)
 
 
 def multi_line_reasons(reason_file: str) -> list[str]:
     reasons = sorted(
         (name, value)
-        for name, value in vars(gate).items()
+        for name, value in vars(check).items()
         if name.endswith(stop_tokens.REASON_SUFFIX) and isinstance(value, str)
     )
     return [name for name, reason in reasons if text_lines.LINE_END in feedback(reason, sentence(), reason_file)]
@@ -136,34 +138,34 @@ def test_must_fire_every_refusal_reaches_the_screen_as_one_line() -> None:
 
 
 def test_control_the_reason_constants_keep_their_help_text() -> None:
-    assert gate.said(gate.GATE_HELPS) in gate.refused(gate.GATE_REASON)
+    assert check.said(check.HOOK_HELPS) in check.refused(check.UNEARNED_REASON)
 
 
 def test_must_fire_an_allowed_stop_tells_the_operator_it_was_earned() -> None:
-    out = written(gate.envelope(gate.QUEUED_GATE_SIGNAL, None, text=said(stop_tokens.QUEUED, word())))
+    out = written(check.envelope(check.QUEUED_GATE_SIGNAL, None, text=said(stop_tokens.QUEUED, word())))
     assert out == {protocol.SYSTEM_MESSAGE: earned(stop_tokens.QUEUED)}
 
 
 def signal_kind(signal: str) -> str:
-    _, _, kind = signal.partition(gate.SIGNAL_KIND_SEPARATOR)
+    _, _, kind = signal.partition(check.SIGNAL_KIND_SEPARATOR)
     return kind
 
 
 def test_must_fire_a_stop_earned_by_no_token_names_the_rule_that_allowed_it() -> None:
-    out = written(gate.envelope(gate.QUIET_WAKE_SIGNAL, None, text=sentence()))
-    assert out == {protocol.SYSTEM_MESSAGE: earned(signal_kind(gate.QUIET_WAKE_SIGNAL))}
+    out = written(check.envelope(check.QUIET_WAKE_SIGNAL, None, text=sentence()))
+    assert out == {protocol.SYSTEM_MESSAGE: earned(signal_kind(check.QUIET_WAKE_SIGNAL))}
 
 
 def test_control_a_signal_with_no_kind_separator_is_named_whole() -> None:
     signal = generated.lowercase_token()
-    assert gate.earned_text(sentence(), signal) == earned(signal)
+    assert check.earned_text(sentence(), signal) == earned(signal)
 
 
 def test_must_fire_an_end_over_the_goal_opens_with_earned() -> None:
     text = said(stop_tokens.NEEDED, word())
-    out = written(gate.envelope(parked_questions.BLOCKER_SIGNAL, None, end_turn=True, text=text))
-    opening = earned(stop_tokens.NEEDED) + gate.ENDED_JOIN
-    assert (out[gate.CONTINUE], out[protocol.STOP_REASON].startswith(opening)) == (False, True)
+    out = written(check.envelope(parked_questions.BLOCKER_SIGNAL, None, end_turn=True, text=text))
+    opening = earned(stop_tokens.NEEDED) + check.ENDED_JOIN
+    assert (out[check.CONTINUE], out[protocol.STOP_REASON].startswith(opening)) == (False, True)
 
 
 def short_id() -> str:
@@ -197,8 +199,8 @@ def test_must_block_an_open_claim_outside_the_goal_is_still_charged(plain_claim:
     short = short_id()
     goal = goal_naming(short)
     claimed = line(short, plain_claim) + plain_words.FULL_STOP
-    texts = [(gate.YOUR_MESSAGE, line(claimed, said(stop_tokens.GOAL_TOKEN, goal)))]
-    found = gate.answered_question_claimed_open(texts, lambda: settled_as(short), goal=goal)
+    texts = [(check.YOUR_MESSAGE, line(claimed, said(stop_tokens.GOAL_TOKEN, goal)))]
+    found = check.answered_question_claimed_open(texts, lambda: settled_as(short), goal=goal)
     assert [picks.first(each) for each in found] == [short]
 
 
@@ -209,26 +211,28 @@ def test_control_the_goal_alone_is_no_open_claim(plain_claim: str) -> None:
     text = (
         said(stop_tokens.WAITING, word(), goal) + plain_words.FULL_STOP + plain_words.SPACE + line(word(), plain_claim)
     )
-    assert gate.answered_question_claimed_open([(gate.YOUR_MESSAGE, text)], lambda: settled_as(short), goal=goal) == []
+    assert (
+        check.answered_question_claimed_open([(check.YOUR_MESSAGE, text)], lambda: settled_as(short), goal=goal) == []
+    )
 
 
 def test_control_a_failure_to_judge_stays_a_visible_block() -> None:
     reason = refusal()
-    out = written(gate.envelope(gate.ERROR_SIGNAL + gate.SIGNAL_KIND_SEPARATOR + word(), reason))
-    assert out == {protocol.DECISION: protocol.DECISION_BLOCK, gate.REASON: reason}
+    out = written(check.envelope(check.ERROR_SIGNAL + check.SIGNAL_KIND_SEPARATOR + word(), reason))
+    assert out == {protocol.DECISION: protocol.DECISION_BLOCK, check.REASON: reason}
 
 
 def test_control_an_eject_still_halts_the_session() -> None:
     reason = sentence()
-    out = written(gate.envelope(gate.EJECT_PREFIX + word(), reason))
-    assert out == {gate.CONTINUE: False, protocol.STOP_REASON: reason}
+    out = written(check.envelope(check.EJECT_PREFIX + word(), reason))
+    assert out == {check.CONTINUE: False, protocol.STOP_REASON: reason}
 
 
 def test_control_a_signal_that_is_no_stop_verdict_writes_nothing() -> None:
-    assert gate.envelope(None, None) is None
+    assert check.envelope(None, None) is None
 
 
-def test_must_fire_the_envelope_the_gate_writes_is_read_back_as_a_refusal() -> None:
+def test_must_fire_the_envelope_the_hook_writes_is_read_back_as_a_refusal() -> None:
     files, transcript = FakeFiles(), handle.named(folder(word()))
     records = (user(word()), context_attachment(feedback(refusal(), sentence())), tool_use(word(), {}, word()))
     transcript_fixtures.write_bytes(files, transcript, compact_lines(*records))

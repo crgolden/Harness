@@ -89,7 +89,7 @@ procedure below is built so that nothing needed to continue lives only in the tr
   verdicts to its ledger while the parent rewrites the current file. The parent re-derives a random
   sample of each subagent's `VERIFIED` verdicts before applying them; a sample that never finds a
   wrong verdict has not been drawn from the right population. Editing stays in the parent because
-  the doc-read PreToolUse gate judges the parent transcript, and the parent must have read the
+  the doc-read PreToolUse check judges the parent transcript, and the parent must have read the
   target file in full within the same transcript anyway.
 - **Expect compaction between files, and design for it.** Finish a file (step 9) before starting
   the next; a half-finished file is recoverable from its ledger, a half-finished rewrite is not.
@@ -111,13 +111,13 @@ The snapshot is the only reversal path for an unversioned tree; `snapshot.py --v
 start` keeps a per-file `before.md` in the ledger dir. Other sessions edit these docs during a run:
 `docs_manifest.py status` reports any `UNINDEXED` file, `done` refuses while one exists, and the remedy is
 `snapshot.py` again followed by `docs_manifest.py refresh`. Each script's detectors are held by Harness's unit rows,
-each with a control of the opposite sign, so a script that runs is one the gate already judged.
+each with a control of the opposite sign, so a script that runs is one the check already judged.
 
 ### 1. Start the file and read it in full
 
 `python scripts/docs_manifest.py start --run <run dir> <relative path>`, then Read the whole file, with
 `offset` pages when the token cap truncates. For a `REPOS/<Repo>.md` this Read is also what the
-doc-read gate requires before the first edit; a Read from before a compaction does not count.
+doc-read check requires before the first edit; a Read from before a compaction does not count.
 
 ### 2. Inventory the claims
 
@@ -154,7 +154,7 @@ that vendor's source under the repo's `node_modules` or package cache, or its do
 setting through `az`, `gh api`, `npm info` or a script that fetches the URL (these often exceed the
 tool timeout and move to the background: Read the output file rather than re-running); a config
 value in the committed `appsettings*.json` plus the live setting it pairs with. Inline `python -c`
-and any `;` or `|` in a command are blocked by the shell gate: put the probe in a scratchpad script
+and any `;` or `|` in a command are blocked by the shell check: put the probe in a scratchpad script
 and run one bare command.
 
 `python scripts/claim_ledger.py status <ledger dir>` lists what is still open. Batch the independent
@@ -162,7 +162,7 @@ probes in one response; each is a separate bare command. Prefer `bulk` to `add`:
 verdicts as `id<TAB>VERDICT<TAB>evidence` lines to a file in the ledger dir and run
 `python scripts/claim_ledger.py bulk <ledger dir> <file>`, one call, validated as a whole, appended only
 if every row carries its proof. An `add` on the command line cannot carry `;`, `|` or `&` in its
-evidence (the shell gate blocks the call), and real evidence usually lists several sources.
+evidence (the shell check blocks the call), and real evidence usually lists several sources.
 
 ### 4. Disposition, then decide the shape of the rewrite
 
@@ -303,7 +303,7 @@ final turn too, regenerated from the finished run directory.
 - A Glob or Grep rooted at the workspace times out on `node_modules`; scope `path` to one repo.
 - `az` and `npm info` routinely exceed the tool timeout and continue in the background; Read the
   output file the notice names instead of re-running the command.
-- An inline `python -c` is blocked by the shell gate; a probe of three lines goes in a scratchpad
+- An inline `python -c` is blocked by the shell check; a probe of three lines goes in a scratchpad
   file and runs as one bare `python <path>`.
 - A stated rationale can be contradicted by vendor source while the rule it justifies is still
   right. Drop the rationale, keep the rule, and say so in the report.
@@ -311,10 +311,10 @@ final turn too, regenerated from the finished run directory.
   files, not the first.
 - Two docs can each point at the other for a subject neither holds. `citers.py` shows the pointer;
   only reading the target for the cited subject shows the hole.
-- The doc-read gate credits a full Read that is still in the transcript; after a compaction the
+- The doc-read check credits a full Read that is still in the transcript; after a compaction the
   parent re-Reads the guide before the first edit.
 - A regex passed to `headings_index.py --grep` or any other argument may not contain `|`, `;` or
-  `&` on this harness; the shell gate blocks the whole command. Run one alternative per call.
+  `&` on this harness; the shell check blocks the whole command. Run one alternative per call.
 - A doc "prediction" ("when X lands, Y must happen") may already have come true unnoticed. It is a
   standing check to run now, not prose to keep; it survives as "check `<command>` before doing Y".
 - A devDependency is not wiring: check the config that executes, never the manifest.

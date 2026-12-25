@@ -2,11 +2,11 @@ import json
 import types
 from typing import Any
 
-from harness.hooks import stop_check as gate
+from harness.hooks import stop_check as check
 from harness.transcripts import handle
 from tests.words import folder, word
 
-REFUSAL_NAMES = [name for name, _ in gate.REFUSALS]
+REFUSAL_NAMES = [name for name, _ in check.REFUSALS]
 
 
 def written(output: str | None) -> Any:

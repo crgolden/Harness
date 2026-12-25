@@ -10,6 +10,7 @@ from harness.ports import ErrorRecorder
 from harness.shared import (
     artifact_db_calls,
     claude_code_protocol,
+    claude_temp,
     env_names,
     json_fields,
     messages,
@@ -42,7 +43,7 @@ UNJUDGED_CALL = messages.Message(
 CALL_TARGET_KEYS = (claude_code_protocol.COMMAND, claude_code_protocol.FILE_PATH)
 
 IMPORT = "import:"
-GATE = "gate:"
+CHECK = "check:"
 REMINDER = "reminder"
 REASON_JOIN = "\n\n"
 
@@ -61,29 +62,29 @@ CACHE_SWEEP = "harness.hooks.cache_sweep"
 INVOKE_PAGE_READ_REMINDER = "harness.hooks.invoke_page_read_reminder"
 INVOKE_DEFERRED_REFUSAL_REMINDER = "harness.hooks.invoke_deferred_refusal_reminder"
 INVOKE_COMMENT_REMINDER = "harness.hooks.invoke_comment_reminder"
-INVOKE_DEFERRAL_GATE = "harness.hooks.deferral_check"
-INVOKE_ANSWER_OWED_GATE = "harness.hooks.answer_owed"
-INVOKE_REJECTION_HOLD_GATE = "harness.hooks.rejection_hold"
+INVOKE_DEFERRAL_CHECK = "harness.hooks.deferral_check"
+INVOKE_ANSWER_OWED_CHECK = "harness.hooks.answer_owed"
+INVOKE_REJECTION_HOLD_CHECK = "harness.hooks.rejection_hold"
 INVOKE_COMMAND_WRITES = "harness.hooks.invoke_command_writes"
-INVOKE_CARD_OWED_GATE = "harness.hooks.card_owed_check"
+INVOKE_CARD_OWED_CHECK = "harness.hooks.card_owed_check"
 INVOKE_GATE_TURN_REMINDER = "harness.hooks.gate_turn"
 INVOKE_WRITE_RECORD = "harness.hooks.invoke_write_record"
 INVOKE_CARD_PUBLISH_RECORD = "harness.hooks.invoke_card_publish_record"
-INVOKE_SESSION_NAME_GATE = "harness.hooks.session_name_check"
-INVOKE_PUSH_GATE = "harness.hooks.push_check"
-INVOKE_PROTECTED_PATH_GATE = "harness.hooks.protected_path_check"
-INVOKE_SHORT_PATH_GATE = "harness.hooks.short_path_check"
-INVOKE_ARTIFACT_GATE = "harness.hooks.artifact_check"
-INVOKE_READ_SCOPE_GATE = "harness.hooks.read_scope_check"
-INVOKE_AGENTS_DOC_GATE = "harness.hooks.agents_doc_check"
-INVOKE_MAIN_CHECKOUT_GATE = "harness.hooks.main_checkout_check"
-INVOKE_GOAL_GATE = "harness.hooks.goal_check"
+INVOKE_SESSION_NAME_CHECK = "harness.hooks.session_name_check"
+INVOKE_PUSH_CHECK = "harness.hooks.push_check"
+INVOKE_PROTECTED_PATH_CHECK = "harness.hooks.protected_path_check"
+INVOKE_SHORT_PATH_CHECK = "harness.hooks.short_path_check"
+INVOKE_ARTIFACT_CHECK = "harness.hooks.artifact_check"
+INVOKE_READ_SCOPE_CHECK = "harness.hooks.read_scope_check"
+INVOKE_AGENTS_DOC_CHECK = "harness.hooks.agents_doc_check"
+INVOKE_MAIN_CHECKOUT_CHECK = "harness.hooks.main_checkout_check"
+INVOKE_GOAL_CHECK = "harness.hooks.goal_check"
 SESSION_QUARANTINE = "harness.hooks.session_quarantine"
 INVOKE_DOC_PROSE_REMINDER = "harness.hooks.invoke_doc_prose_reminder"
-INVOKE_DOC_STATE_GATE = "harness.hooks.doc_state_check"
-INVOKE_GATE_CADENCE_GATE = "harness.hooks.gate_cadence_check"
-INVOKE_SHELL_GATE = "harness.hooks.shell_command_rules"
-INVOKE_PEER_MESSAGE_GATE = "harness.hooks.peer_message_check"
+INVOKE_DOC_STATE_CHECK = "harness.hooks.doc_state_check"
+INVOKE_GATE_CADENCE_CHECK = "harness.hooks.gate_cadence_check"
+INVOKE_SHELL_CHECK = "harness.hooks.shell_command_rules"
+INVOKE_PEER_MESSAGE_CHECK = "harness.hooks.peer_message_check"
 MONITOR = "Monitor"
 CONTINUE = "continue"
 FAILED = "failed"
@@ -132,7 +133,7 @@ class Call:
 
 
 type Adapter = Callable[[Any, Call], Any]
-type Gates = tuple[tuple[str, tuple[str, ...] | None, Adapter], ...]
+type Checks = tuple[tuple[str, tuple[str, ...] | None, Adapter], ...]
 
 DENY = "deny"
 ASK = "ask"
@@ -208,7 +209,7 @@ def text_or_none(value: object) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def peer_gate(module: Any, call: Call) -> Any:
+def peer_check(module: Any, call: Call) -> Any:
     return module.decide(
         call.transcript,
         call.payload.get(claude_code_protocol.TOOL_NAME),
@@ -219,18 +220,18 @@ def peer_gate(module: Any, call: Call) -> Any:
     )
 
 
-def shell_gate(module: Any, call: Call) -> tuple[Any, Any]:
+def shell_check(module: Any, call: Call) -> tuple[Any, Any]:
     decision, reason, _ = module.evaluate(
         text_or_none(tool_input(call.payload).get(claude_code_protocol.COMMAND)),
         text_or_none(call.payload.get(claude_code_protocol.SESSION_ID)),
-        call.environ.get(env_names.USERPROFILE),
+        claude_temp.home_named(call.environ),
         shell=call.adapters,
         mode=text_or_none(call.payload.get(claude_code_protocol.PERMISSION_MODE)),
     )
     return decision, reason
 
 
-def cadence_gate(module: Any, call: Call) -> Any:
+def cadence_check(module: Any, call: Call) -> Any:
     return module.timed_decide(
         text_or_none(tool_input(call.payload).get(claude_code_protocol.COMMAND)),
         call.transcript,
@@ -241,14 +242,14 @@ def cadence_gate(module: Any, call: Call) -> Any:
     )
 
 
-def agents_doc_gate(module: Any, call: Call) -> Any:
+def agents_doc_check(module: Any, call: Call) -> Any:
     file_path = text_or_none(tool_input(call.payload).get(claude_code_protocol.FILE_PATH))
     if file_path is None:
         return NOT_IN_SCOPE
     return module.evaluate(file_path, call.payload.get(CWD), call.transcript, check=call.adapters)
 
 
-def doc_state_gate(module: Any, call: Call) -> Any:
+def doc_state_check(module: Any, call: Call) -> Any:
     inputs = tool_input(call.payload)
     file_path = text_or_none(inputs.get(claude_code_protocol.FILE_PATH))
     new_text = text_or_none(inputs.get(claude_code_protocol.CONTENT))
@@ -284,7 +285,7 @@ def card_publish_record(module: Any, call: Call) -> Any:
     module.record(call.payload, call.transcript, cards=call.adapters)
 
 
-def card_owed_gate(module: Any, call: Call) -> Any:
+def card_owed_check(module: Any, call: Call) -> Any:
     found = module.evaluate(
         call.payload.get(claude_code_protocol.TOOL_NAME),
         tool_input(call.payload),
@@ -312,7 +313,7 @@ def command_writes_after(module: Any, call: Call) -> Any:
     return module.record_after(call.payload, writes=call.adapters)
 
 
-def main_checkout_gate(module: Any, call: Call) -> Any:
+def main_checkout_check(module: Any, call: Call) -> Any:
     return module.evaluate(
         call.payload.get(claude_code_protocol.TOOL_NAME),
         tool_input(call.payload),
@@ -321,7 +322,7 @@ def main_checkout_gate(module: Any, call: Call) -> Any:
     )
 
 
-def goal_gate(module: Any, call: Call) -> Any:
+def goal_check(module: Any, call: Call) -> Any:
     return module.evaluate(
         call.payload.get(claude_code_protocol.TOOL_NAME),
         call.transcript,
@@ -331,7 +332,7 @@ def goal_gate(module: Any, call: Call) -> Any:
     )
 
 
-def read_scope_gate(module: Any, call: Call) -> Any:
+def read_scope_check(module: Any, call: Call) -> Any:
     return module.evaluate(
         call.payload.get(claude_code_protocol.TOOL_NAME),
         tool_input(call.payload),
@@ -340,7 +341,7 @@ def read_scope_gate(module: Any, call: Call) -> Any:
     )
 
 
-def artifact_gate(module: Any, call: Call) -> Any:
+def artifact_check(module: Any, call: Call) -> Any:
     return module.evaluate(
         call.payload.get(claude_code_protocol.TOOL_NAME),
         tool_input(call.payload),
@@ -350,11 +351,11 @@ def artifact_gate(module: Any, call: Call) -> Any:
     )
 
 
-def short_path_gate(module: Any, call: Call) -> Any:
+def short_path_check(module: Any, call: Call) -> Any:
     return module.evaluate(call.payload.get(claude_code_protocol.TOOL_NAME), tool_input(call.payload), files=call.files)
 
 
-def protected_path_gate(module: Any, call: Call) -> Any:
+def protected_path_check(module: Any, call: Call) -> Any:
     return module.evaluate(
         call.payload.get(claude_code_protocol.TOOL_NAME),
         tool_input(call.payload),
@@ -364,7 +365,7 @@ def protected_path_gate(module: Any, call: Call) -> Any:
     )
 
 
-def push_gate(module: Any, call: Call) -> Any:
+def push_check(module: Any, call: Call) -> Any:
     return module.evaluate(
         call.payload.get(claude_code_protocol.TOOL_NAME),
         tool_input(call.payload),
@@ -374,7 +375,7 @@ def push_gate(module: Any, call: Call) -> Any:
     )
 
 
-def session_name_gate(module: Any, call: Call) -> Any:
+def session_name_check(module: Any, call: Call) -> Any:
     return module.evaluate(
         call.payload.get(claude_code_protocol.TOOL_NAME),
         tool_input(call.payload),
@@ -384,7 +385,7 @@ def session_name_gate(module: Any, call: Call) -> Any:
     )
 
 
-def deferral_gate(module: Any, call: Call) -> Any:
+def deferral_check(module: Any, call: Call) -> Any:
     return module.evaluate(
         call.transcript,
         text_or_none(call.payload.get(claude_code_protocol.SESSION_ID)),
@@ -395,7 +396,7 @@ def deferral_gate(module: Any, call: Call) -> Any:
     )
 
 
-def answer_owed_gate(module: Any, call: Call) -> Any:
+def answer_owed_check(module: Any, call: Call) -> Any:
     return module.evaluate(
         call.transcript,
         text_or_none(call.payload.get(claude_code_protocol.SESSION_ID)),
@@ -405,7 +406,7 @@ def answer_owed_gate(module: Any, call: Call) -> Any:
     )
 
 
-def rejection_hold_gate(module: Any, call: Call) -> Any:
+def rejection_hold_check(module: Any, call: Call) -> Any:
     return module.evaluate(
         call.payload.get(claude_code_protocol.TOOL_NAME),
         tool_input(call.payload),
@@ -414,17 +415,17 @@ def rejection_hold_gate(module: Any, call: Call) -> Any:
     )
 
 
-PRE_GATES: Gates = (
-    (INVOKE_PEER_MESSAGE_GATE, ALL_TOOLS, peer_gate),
-    (INVOKE_GOAL_GATE, ALL_TOOLS, goal_gate),
+PRE_CHECKS: Checks = (
+    (INVOKE_PEER_MESSAGE_CHECK, ALL_TOOLS, peer_check),
+    (INVOKE_GOAL_CHECK, ALL_TOOLS, goal_check),
     (
-        INVOKE_MAIN_CHECKOUT_GATE,
+        INVOKE_MAIN_CHECKOUT_CHECK,
         (claude_code_protocol.EDIT, claude_code_protocol.WRITE, claude_code_protocol.NOTEBOOK_EDIT, *SHELL_TOOLS),
-        main_checkout_gate,
+        main_checkout_check,
     ),
-    (INVOKE_SHELL_GATE, SHELL_TOOLS, shell_gate),
+    (INVOKE_SHELL_CHECK, SHELL_TOOLS, shell_check),
     (
-        INVOKE_GATE_CADENCE_GATE,
+        INVOKE_GATE_CADENCE_CHECK,
         (
             *SHELL_TOOLS,
             claude_code_protocol.READ,
@@ -432,27 +433,27 @@ PRE_GATES: Gates = (
             claude_code_protocol.GLOB,
             claude_code_protocol.TASK_STOP,
         ),
-        cadence_gate,
+        cadence_check,
     ),
-    (INVOKE_AGENTS_DOC_GATE, EDIT_TOOLS, agents_doc_gate),
-    (INVOKE_DOC_STATE_GATE, EDIT_TOOLS, doc_state_gate),
+    (INVOKE_AGENTS_DOC_CHECK, EDIT_TOOLS, agents_doc_check),
+    (INVOKE_DOC_STATE_CHECK, EDIT_TOOLS, doc_state_check),
     (
-        INVOKE_READ_SCOPE_GATE,
+        INVOKE_READ_SCOPE_CHECK,
         (claude_code_protocol.READ, claude_code_protocol.GREP, claude_code_protocol.GLOB),
-        read_scope_gate,
+        read_scope_check,
     ),
     (
-        INVOKE_ARTIFACT_GATE,
+        INVOKE_ARTIFACT_CHECK,
         (
             claude_code_protocol.ARTIFACT_DATA,
             claude_code_protocol.ARTIFACT,
             claude_code_protocol.EDIT,
             claude_code_protocol.WRITE,
         ),
-        artifact_gate,
+        artifact_check,
     ),
     (
-        INVOKE_SHORT_PATH_GATE,
+        INVOKE_SHORT_PATH_CHECK,
         (
             claude_code_protocol.READ,
             claude_code_protocol.EDIT,
@@ -461,31 +462,31 @@ PRE_GATES: Gates = (
             claude_code_protocol.GREP,
             claude_code_protocol.GLOB,
         ),
-        short_path_gate,
+        short_path_check,
     ),
     (
-        INVOKE_PROTECTED_PATH_GATE,
+        INVOKE_PROTECTED_PATH_CHECK,
         (claude_code_protocol.EDIT, claude_code_protocol.WRITE, claude_code_protocol.NOTEBOOK_EDIT),
-        protected_path_gate,
+        protected_path_check,
     ),
-    (INVOKE_PUSH_GATE, (claude_code_protocol.PUSH_NOTIFICATION,), push_gate),
+    (INVOKE_PUSH_CHECK, (claude_code_protocol.PUSH_NOTIFICATION,), push_check),
     (
-        INVOKE_SESSION_NAME_GATE,
+        INVOKE_SESSION_NAME_CHECK,
         (
             claude_code_protocol.SEND_MESSAGE,
             claude_code_protocol.ARTIFACT_DATA,
             claude_code_protocol.PUSH_NOTIFICATION,
         ),
-        session_name_gate,
+        session_name_check,
     ),
-    (INVOKE_DEFERRAL_GATE, ALL_TOOLS, deferral_gate),
-    (INVOKE_ANSWER_OWED_GATE, ALL_TOOLS, answer_owed_gate),
-    (INVOKE_REJECTION_HOLD_GATE, ALL_TOOLS, rejection_hold_gate),
+    (INVOKE_DEFERRAL_CHECK, ALL_TOOLS, deferral_check),
+    (INVOKE_ANSWER_OWED_CHECK, ALL_TOOLS, answer_owed_check),
+    (INVOKE_REJECTION_HOLD_CHECK, ALL_TOOLS, rejection_hold_check),
     (INVOKE_COMMAND_WRITES, SHELL_TOOLS, command_writes_before),
-    (INVOKE_CARD_OWED_GATE, ALL_TOOLS, card_owed_gate),
+    (INVOKE_CARD_OWED_CHECK, ALL_TOOLS, card_owed_check),
 )
 
-POST_REMINDERS: Gates = (
+POST_REMINDERS: Checks = (
     (
         INVOKE_WRITE_RECORD,
         (claude_code_protocol.EDIT, claude_code_protocol.WRITE, claude_code_protocol.NOTEBOOK_EDIT),
@@ -510,8 +511,8 @@ POST_REMINDERS: Gates = (
 )
 
 
-def applicable(gates: Gates, tool_name: object) -> list[tuple[str, Adapter]]:
-    return [(name, adapter) for name, tools, adapter in gates if tools is ALL_TOOLS or tool_name in (tools or ())]
+def applicable(checks: Checks, tool_name: object) -> list[tuple[str, Adapter]]:
+    return [(name, adapter) for name, tools, adapter in checks if tools is ALL_TOOLS or tool_name in (tools or ())]
 
 
 def is_verdict(outcome: object) -> bool:
@@ -528,18 +529,18 @@ def is_reminder(outcome: object) -> bool:
 
 
 def run(
-    gates: Gates,
+    checks: Checks,
     payload: Payload,
     transcript: handle.Session,
     valid: Callable[[object], bool],
     dispatch: Dispatch,
 ) -> list[Outcome]:
-    selected = applicable(gates, payload.get(claude_code_protocol.TOOL_NAME))
+    selected = applicable(checks, payload.get(claude_code_protocol.TOOL_NAME))
     call = Call(payload, transcript, dispatch.environ, dispatch.files, dispatch.adapters)
-    return GateRun(selected, call, valid, dispatch).outcomes()
+    return CheckRun(selected, call, valid, dispatch).outcomes()
 
 
-class GateRun:
+class CheckRun:
     def __init__(
         self,
         selected: list[tuple[str, Adapter]],
@@ -569,7 +570,7 @@ class GateRun:
             self.timed(IMPORT + name, began, None if name in self.modules else FAILED)
 
     def judge(self, name: str, adapter: Adapter) -> None:
-        clock_name = GATE + name
+        clock_name = CHECK + name
         began = self.dispatch.clock.now()
         try:
             outcome = adapter(self.modules[name], self.call)
@@ -661,17 +662,17 @@ def failure_reason(failures: messages.Text, dispatch: Dispatch) -> messages.Text
     return messages.concatenated(body, messages.text(FAILURE_TAIL))
 
 
-GATE_HELPS = messages.Message(
-    "invoke_hook_dispatcher.GATE_HELPS",
+CHECKS_HELP = messages.Message(
+    "invoke_hook_dispatcher.CHECKS_HELP",
     "These checks are here to help you reach your goal: a denial names the step that gets you there, so"
     " take that step and the work goes on.",
 )
 
 
 def helped(reason: messages.Text | None) -> messages.Text:
-    if reason is not None and messages.holds(reason, GATE_HELPS):
+    if reason is not None and messages.holds(reason, CHECKS_HELP):
         return reason
-    return messages.joined(REASON_JOIN, [part for part in (reason, messages.text(GATE_HELPS)) if part is not None])
+    return messages.joined(REASON_JOIN, [part for part in (reason, messages.text(CHECKS_HELP)) if part is not None])
 
 
 def merge(verdicts: list[Verdict]) -> Verdict:
@@ -685,7 +686,7 @@ def merge(verdicts: list[Verdict]) -> Verdict:
 
 
 def pre_tool_use(payload: Payload, transcript: handle.Session, dispatch: Dispatch) -> Verdict:
-    results = run(PRE_GATES, payload, transcript, is_verdict, dispatch)
+    results = run(PRE_CHECKS, payload, transcript, is_verdict, dispatch)
     failures = [(name, failure) for name, _, failure in results if failure]
     verdicts = [outcome for _, outcome, failure in results if not failure]
     if failures and payload.get(claude_code_protocol.TOOL_NAME) not in claude_code_protocol.REPLY_TOOLS:
@@ -754,12 +755,12 @@ def quarantine_halt(
     return halt_output(payload, halt[claude_code_protocol.STOP_REASON], dispatch.catalog()) if halt else None
 
 
-def eject_on_gate_change(payload: Payload, dispatch: Dispatch) -> dict[str, Any] | None:
+def eject_on_hook_change(payload: Payload, dispatch: Dispatch) -> dict[str, Any] | None:
     if payload.get(claude_code_protocol.HOOK_EVENT_NAME) != claude_code_protocol.PRE_TOOL_USE:
         return None
 
-    def gate_change_quarantine() -> Any:
-        why = dispatch.importer(INVOKE_MAIN_CHECKOUT_GATE).gate_change(
+    def hook_change_quarantine() -> Any:
+        why = dispatch.importer(INVOKE_MAIN_CHECKOUT_CHECK).hook_change(
             payload.get(claude_code_protocol.TOOL_NAME),
             tool_input(payload),
             files=dispatch.files,
@@ -778,7 +779,7 @@ def eject_on_gate_change(payload: Payload, dispatch: Dispatch) -> dict[str, Any]
             payload.get(claude_code_protocol.SESSION_ID), why, evidence, module.process_quarantine(dispatch.adapters)
         )
 
-    reason, _ = guarded(gate_change_quarantine, dispatch.record)
+    reason, _ = guarded(hook_change_quarantine, dispatch.record)
     return None if reason is None else halt_output(payload, reason, dispatch.catalog())
 
 
@@ -816,7 +817,7 @@ def responded(payload: Payload, dispatch: Dispatch) -> dict[str, Any] | None:
         halted = quarantine_halt(payload, transcript, loaded, dispatch)
     if halted is None:
         with clock.span(EJECT_SPAN):
-            halted = eject_on_gate_change(payload, dispatch)
+            halted = eject_on_hook_change(payload, dispatch)
     if halted is not None:
         return halted
     with clock.span(SWEEP_SPAN):

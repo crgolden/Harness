@@ -134,13 +134,13 @@ def test_must_print_an_allow_with_no_reason_without_a_reason_field() -> None:
     }
 
 
-def test_control_every_gate_deferring_leaves_the_call_out_of_scope() -> None:
+def test_control_every_check_deferring_leaves_the_call_out_of_scope() -> None:
     assert dispatcher.merge([verdict(dispatcher.DEFER)]) == dispatcher.NOT_IN_SCOPE
 
 
 def test_must_add_the_help_line_after_a_denials_own_reason() -> None:
     reason = said()
-    assert dispatcher.helped(reason) == reason + dispatcher.REASON_JOIN + dispatcher.GATE_HELPS
+    assert dispatcher.helped(reason) == reason + dispatcher.REASON_JOIN + dispatcher.CHECKS_HELP
 
 
 def test_must_add_the_help_line_only_once() -> None:
@@ -149,34 +149,34 @@ def test_must_add_the_help_line_only_once() -> None:
 
 
 def test_must_give_a_denial_with_no_reason_the_help_line_alone() -> None:
-    assert dispatcher.helped(None) == messages.text(dispatcher.GATE_HELPS)
+    assert dispatcher.helped(None) == messages.text(dispatcher.CHECKS_HELP)
 
 
-def test_must_merge_the_verdicts_of_every_gate_judging_a_tool() -> None:
+def test_must_merge_the_verdicts_of_every_check_judging_a_tool() -> None:
     name = tool()
-    modules = modules_for(dispatcher.PRE_GATES, name, verdict(dispatcher.DEFER))
+    modules = modules_for(dispatcher.PRE_CHECKS, name, verdict(dispatcher.DEFER))
     denial = verdict(dispatcher.DENY)
-    modules[dispatcher.INVOKE_GOAL_GATE] = answering(denial)
+    modules[dispatcher.INVOKE_GOAL_CHECK] = answering(denial)
     assert dispatcher.pre_tool_use(call_payload(name), transcript(), Bench(modules).dispatch()) == denial
 
 
-def test_must_deny_a_call_a_gate_could_not_judge_naming_that_gate() -> None:
+def test_must_deny_a_call_a_check_could_not_judge_naming_that_check() -> None:
     name = tool()
-    modules = modules_for(dispatcher.PRE_GATES, name, verdict(dispatcher.DEFER))
-    del modules[dispatcher.INVOKE_GOAL_GATE]
+    modules = modules_for(dispatcher.PRE_CHECKS, name, verdict(dispatcher.DEFER))
+    del modules[dispatcher.INVOKE_GOAL_CHECK]
     bench = Bench(modules)
     decision, reason = dispatcher.pre_tool_use(call_payload(name), transcript(), bench.dispatch())
     assert (decision, bench.error_types()) == (dispatcher.DENY, [KeyError])
     said = narrowed(reason, messages.Text)
     assert messages.holds(said, dispatcher.FAILURE_LINE)
-    assert dispatcher.INVOKE_GOAL_GATE in said
+    assert dispatcher.INVOKE_GOAL_CHECK in said
     assert bench.checkout in said
 
 
 def test_must_name_the_command_no_check_could_judge() -> None:
     name, command = tool(), generated.text()
-    modules = modules_for(dispatcher.PRE_GATES, name, verdict(dispatcher.DEFER))
-    del modules[dispatcher.INVOKE_GOAL_GATE]
+    modules = modules_for(dispatcher.PRE_CHECKS, name, verdict(dispatcher.DEFER))
+    del modules[dispatcher.INVOKE_GOAL_CHECK]
     payload = call_payload(name, tool_input={protocol.COMMAND: command})
     _, reason = dispatcher.pre_tool_use(payload, transcript(), Bench(modules).dispatch())
     assert dispatcher.UNJUDGED_CALL.format(tool=name, target=command) in narrowed(reason, str)
@@ -184,33 +184,33 @@ def test_must_name_the_command_no_check_could_judge() -> None:
 
 def test_control_a_call_with_no_command_or_path_is_named_by_its_whole_input() -> None:
     name, given = tool(), {generated.lowercase_token(): generated.text()}
-    modules = modules_for(dispatcher.PRE_GATES, name, verdict(dispatcher.DEFER))
-    del modules[dispatcher.INVOKE_GOAL_GATE]
+    modules = modules_for(dispatcher.PRE_CHECKS, name, verdict(dispatcher.DEFER))
+    del modules[dispatcher.INVOKE_GOAL_CHECK]
     _, reason = dispatcher.pre_tool_use(call_payload(name, tool_input=given), transcript(), Bench(modules).dispatch())
     assert dispatcher.UNJUDGED_CALL.format(tool=name, target=json.dumps(given)) in narrowed(reason, str)
 
 
 def test_control_every_check_judging_names_no_unjudged_call() -> None:
     name = tool()
-    modules = modules_for(dispatcher.PRE_GATES, name, verdict(dispatcher.DEFER))
-    modules[dispatcher.INVOKE_GOAL_GATE] = answering(verdict(dispatcher.DENY))
+    modules = modules_for(dispatcher.PRE_CHECKS, name, verdict(dispatcher.DEFER))
+    modules[dispatcher.INVOKE_GOAL_CHECK] = answering(verdict(dispatcher.DENY))
     _, reason = dispatcher.pre_tool_use(call_payload(name), transcript(), Bench(modules).dispatch())
     assert not messages.holds(narrowed(reason, messages.Text), dispatcher.UNJUDGED_CALL)
 
 
-def test_must_keep_every_gates_denial_beside_a_gate_that_could_not_judge() -> None:
+def test_must_keep_every_checks_denial_beside_a_check_that_could_not_judge() -> None:
     name = tool()
-    modules = modules_for(dispatcher.PRE_GATES, name, verdict(dispatcher.DEFER))
-    del modules[dispatcher.INVOKE_GOAL_GATE]
+    modules = modules_for(dispatcher.PRE_CHECKS, name, verdict(dispatcher.DEFER))
+    del modules[dispatcher.INVOKE_GOAL_CHECK]
     denial = verdict(dispatcher.DENY)
-    modules[dispatcher.INVOKE_PEER_MESSAGE_GATE] = answering(denial)
+    modules[dispatcher.INVOKE_PEER_MESSAGE_CHECK] = answering(denial)
     _, reason = dispatcher.pre_tool_use(call_payload(name), transcript(), Bench(modules).dispatch())
     assert narrowed(reason, str).endswith(dispatcher.REASON_JOIN + picks.second(denial))
 
 
-def test_must_let_a_reply_tool_through_a_gate_that_could_not_judge() -> None:
-    modules = modules_for(dispatcher.PRE_GATES, protocol.SEND_MESSAGE, verdict(dispatcher.DEFER))
-    del modules[dispatcher.INVOKE_GOAL_GATE]
+def test_must_let_a_reply_tool_through_a_check_that_could_not_judge() -> None:
+    modules = modules_for(dispatcher.PRE_CHECKS, protocol.SEND_MESSAGE, verdict(dispatcher.DEFER))
+    del modules[dispatcher.INVOKE_GOAL_CHECK]
     payload = call_payload(protocol.SEND_MESSAGE)
     assert dispatcher.pre_tool_use(payload, transcript(), Bench(modules).dispatch()) == dispatcher.NOT_IN_SCOPE
 
@@ -277,8 +277,8 @@ def test_must_halt_a_posttooluse_call_without_a_permission_decision() -> None:
 
 def test_must_halt_with_the_reason_rendered_under_the_catalog() -> None:
     template = generated.text()
-    catalog = {dispatcher.GATE_HELPS.key: template}
-    halt = dispatcher.halt_output(call_payload(tool()), messages.text(dispatcher.GATE_HELPS), catalog)
+    catalog = {dispatcher.CHECKS_HELP.key: template}
+    halt = dispatcher.halt_output(call_payload(tool()), messages.text(dispatcher.CHECKS_HELP), catalog)
     assert (halt[protocol.STOP_REASON], type(halt[protocol.STOP_REASON])) == (template, str)
 
 
@@ -351,15 +351,15 @@ def test_control_a_crashed_quarantine_check_outside_a_tool_call_names_no_call() 
     assert command not in halt[protocol.STOP_REASON]
 
 
-def test_must_quarantine_and_halt_a_call_that_changes_a_gate_judging_the_session() -> None:
+def test_must_quarantine_and_halt_a_call_that_changes_a_check_judging_the_session() -> None:
     why, reason = generated.text(), said()
     stages = quiet_stages()
-    stages[dispatcher.INVOKE_MAIN_CHECKOUT_GATE].gate_change.return_value = why
+    stages[dispatcher.INVOKE_MAIN_CHECKOUT_CHECK].hook_change.return_value = why
     stages[dispatcher.SESSION_QUARANTINE].quarantine.return_value = reason
     payload = call_payload(protocol.EDIT)
     dispatch = Bench(stages).dispatch()
-    assert dispatcher.eject_on_gate_change(payload, dispatch) == dispatcher.halt_output(payload, reason, {})
-    stages[dispatcher.INVOKE_MAIN_CHECKOUT_GATE].gate_change.assert_called_once_with(
+    assert dispatcher.eject_on_hook_change(payload, dispatch) == dispatcher.halt_output(payload, reason, {})
+    stages[dispatcher.INVOKE_MAIN_CHECKOUT_CHECK].hook_change.assert_called_once_with(
         payload[protocol.TOOL_NAME], payload[protocol.TOOL_INPUT], files=dispatch.files, environ=dispatch.environ
     )
     evidence = json.dumps(
@@ -372,23 +372,23 @@ def test_must_quarantine_and_halt_a_call_that_changes_a_gate_judging_the_session
     )
 
 
-def test_control_a_call_changing_no_gate_is_not_ejected() -> None:
+def test_control_a_call_changing_no_check_is_not_ejected() -> None:
     stages = quiet_stages()
-    assert dispatcher.eject_on_gate_change(call_payload(protocol.EDIT), Bench(stages).dispatch()) is None
+    assert dispatcher.eject_on_hook_change(call_payload(protocol.EDIT), Bench(stages).dispatch()) is None
     stages[dispatcher.SESSION_QUARANTINE].quarantine.assert_not_called()
 
 
-def test_control_a_posttooluse_call_is_never_judged_for_a_gate_change() -> None:
+def test_control_a_posttooluse_call_is_never_judged_for_a_hook_change() -> None:
     bench = Bench()
     payload = call_payload(protocol.EDIT, event=protocol.POST_TOOL_USE)
-    assert (dispatcher.eject_on_gate_change(payload, bench.dispatch()), bench.errors) == (None, [])
+    assert (dispatcher.eject_on_hook_change(payload, bench.dispatch()), bench.errors) == (None, [])
 
 
-def test_must_leave_the_call_to_the_gates_when_the_gate_change_check_raises() -> None:
+def test_must_leave_the_call_to_the_checks_when_the_hook_change_check_raises() -> None:
     stages = quiet_stages()
-    stages[dispatcher.INVOKE_MAIN_CHECKOUT_GATE].gate_change.side_effect = LookupError()
+    stages[dispatcher.INVOKE_MAIN_CHECKOUT_CHECK].hook_change.side_effect = LookupError()
     bench = Bench(stages)
-    assert dispatcher.eject_on_gate_change(call_payload(protocol.EDIT), bench.dispatch()) is None
+    assert dispatcher.eject_on_hook_change(call_payload(protocol.EDIT), bench.dispatch()) is None
     assert bench.error_types() == [LookupError]
 
 
@@ -474,16 +474,16 @@ def test_must_answer_a_quarantined_session_before_any_other_stage() -> None:
 
 def test_must_answer_an_ejected_session_before_the_sweep() -> None:
     stages = quiet_stages()
-    stages[dispatcher.INVOKE_MAIN_CHECKOUT_GATE].gate_change.return_value = generated.text()
+    stages[dispatcher.INVOKE_MAIN_CHECKOUT_CHECK].hook_change.return_value = generated.text()
     stages[dispatcher.SESSION_QUARANTINE].quarantine.return_value = said()
     bench = Bench(stages)
     assert dispatcher.respond(call_payload(protocol.EDIT), bench.dispatch()) is not None
     assert bench.clock.spans == [QUARANTINE_IMPORT, dispatcher.QUARANTINE_SPAN, dispatcher.EJECT_SPAN]
 
 
-def test_must_print_nothing_when_every_gate_defers_after_timing_each_stage() -> None:
+def test_must_print_nothing_when_every_check_defers_after_timing_each_stage() -> None:
     name = tool()
-    bench = Bench({**modules_for(dispatcher.PRE_GATES, name, verdict(dispatcher.DEFER)), **quiet_stages()})
+    bench = Bench({**modules_for(dispatcher.PRE_CHECKS, name, verdict(dispatcher.DEFER)), **quiet_stages()})
     assert dispatcher.respond(call_payload(name), bench.dispatch()) is None
     assert bench.clock.spans == [
         QUARANTINE_IMPORT,
@@ -496,8 +496,8 @@ def test_must_print_nothing_when_every_gate_defers_after_timing_each_stage() -> 
 def test_must_print_a_denial_with_the_help_line() -> None:
     name = tool()
     denial = verdict(dispatcher.DENY)
-    modules = {**modules_for(dispatcher.PRE_GATES, name, verdict(dispatcher.DEFER)), **quiet_stages()}
-    modules[dispatcher.INVOKE_GOAL_GATE] = answering(denial)
+    modules = {**modules_for(dispatcher.PRE_CHECKS, name, verdict(dispatcher.DEFER)), **quiet_stages()}
+    modules[dispatcher.INVOKE_GOAL_CHECK] = answering(denial)
     output = dispatcher.respond(call_payload(name), Bench(modules).dispatch())
     _, reason = denial
     assert output == denied(dispatcher.helped(reason))
@@ -506,19 +506,19 @@ def test_must_print_a_denial_with_the_help_line() -> None:
 def test_must_print_a_denial_rendered_under_the_catalogs_override() -> None:
     name, template = tool(), generated.text()
     denial = verdict(dispatcher.DENY)
-    modules = {**modules_for(dispatcher.PRE_GATES, name, verdict(dispatcher.DEFER)), **quiet_stages()}
-    modules[dispatcher.INVOKE_GOAL_GATE] = answering(denial)
+    modules = {**modules_for(dispatcher.PRE_CHECKS, name, verdict(dispatcher.DEFER)), **quiet_stages()}
+    modules[dispatcher.INVOKE_GOAL_CHECK] = answering(denial)
     bench = Bench(modules)
-    bench.catalog[dispatcher.GATE_HELPS.key] = template
+    bench.catalog[dispatcher.CHECKS_HELP.key] = template
     output = dispatcher.respond(call_payload(name), bench.dispatch())
     assert output == denied(picks.second(denial) + dispatcher.REASON_JOIN + template)
 
 
-def test_must_hand_a_gate_the_transcript_the_payload_names() -> None:
+def test_must_hand_a_check_the_transcript_the_payload_names() -> None:
     name, own = tool(), transcript()
-    modules = {**modules_for(dispatcher.PRE_GATES, name, verdict(dispatcher.DEFER)), **quiet_stages()}
+    modules = {**modules_for(dispatcher.PRE_CHECKS, name, verdict(dispatcher.DEFER)), **quiet_stages()}
     dispatcher.respond(transcript_fixtures.carrying(own, call_payload(name)), Bench(modules).dispatch())
-    assert picks.second(modules[dispatcher.INVOKE_GOAL_GATE].evaluate.call_args.args) == own
+    assert picks.second(modules[dispatcher.INVOKE_GOAL_CHECK].evaluate.call_args.args) == own
 
 
 def test_must_hand_a_reminder_the_payload_without_its_transcript_path() -> None:
@@ -533,8 +533,8 @@ def test_must_hand_a_reminder_the_payload_without_its_transcript_path() -> None:
 def test_control_an_allow_carries_no_help_line() -> None:
     name = tool()
     allowed = verdict(dispatcher.ALLOW)
-    modules = {**modules_for(dispatcher.PRE_GATES, name, verdict(dispatcher.DEFER)), **quiet_stages()}
-    modules[dispatcher.INVOKE_GOAL_GATE] = answering(allowed)
+    modules = {**modules_for(dispatcher.PRE_CHECKS, name, verdict(dispatcher.DEFER)), **quiet_stages()}
+    modules[dispatcher.INVOKE_GOAL_CHECK] = answering(allowed)
     assert dispatcher.respond(call_payload(name), Bench(modules).dispatch()) == {
         protocol.HOOK_SPECIFIC_OUTPUT: dispatcher.decision_output(*allowed)
     }

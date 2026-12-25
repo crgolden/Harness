@@ -50,7 +50,7 @@ def check(path: str) -> usage.Check:
     return usage.Check(path, picks.first(usage.TOOLS))
 
 
-def test_must_exit_1_with_the_gates_reason_for_a_refused_input() -> None:
+def test_must_exit_1_with_the_checks_reason_for_a_refused_input() -> None:
     found = saved_input()
     path, files = found.path, found.files
     reason = generated.text()
@@ -63,7 +63,7 @@ def test_control_exit_0_with_ok_for_an_accepted_input() -> None:
     assert usage.run(check(path), files, Judge()) == (exit_codes.SUCCEEDED, [usage.OK])
 
 
-def test_must_hand_the_gate_the_parsed_input_and_its_tool() -> None:
+def test_must_hand_the_check_the_parsed_input_and_its_tool() -> None:
     path, tool_input, files = saved_input()
     judge = Judge()
     usage.run(usage.Check(path, picks.last(usage.TOOLS)), files, judge)
@@ -96,7 +96,7 @@ def test_must_read_the_tool_option() -> None:
     assert (options.input, options.tool) == (path, picks.last(usage.TOOLS))
 
 
-def test_must_refuse_a_tool_the_gate_does_not_judge() -> None:
+def test_must_refuse_a_tool_the_check_does_not_judge() -> None:
     arguments = [
         usage.CHECK,
         generated.file_name(session_home.JSON_SUFFIX),

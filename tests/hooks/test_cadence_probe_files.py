@@ -6,7 +6,7 @@ from collections import Counter
 from datetime import UTC, datetime
 from typing import NamedTuple
 
-from harness.hooks import gate_cadence_check as gate
+from harness.hooks import gate_cadence_check as check
 from harness.shared import plain_words, pwsh_args, pytest_args, workspace_names
 from harness.testing import generated
 from harness.transcripts import handle, session
@@ -45,10 +45,10 @@ def pester_test(name: str) -> str:
 
 
 def probed(path: str, name: str) -> str:
-    return os.path.basename(path) + gate.TEST_SEPARATOR + name
+    return os.path.basename(path) + check.TEST_SEPARATOR + name
 
 
-def edit_of(path: str) -> list[gate.Edit]:
+def edit_of(path: str) -> list[check.Edit]:
     return [(generated.number(), path)]
 
 
@@ -63,16 +63,16 @@ def python_test(bench: Bench) -> tuple[str, str]:
     return suite(bench, workspace_names.PYTHON_SUFFIX, function_source(name)), name
 
 
-def verdict(bench: Bench, test: str, edits: list[gate.Edit]) -> object:
+def verdict(bench: Bench, test: str, edits: list[check.Edit]) -> object:
     transcript = bench.transcript()
     for at, target in edits:
         bench.edit(transcript, datetime.fromtimestamp(at, UTC).isoformat(), target)
     named = functools.partial(bench.edits_named, transcript)
-    return gate.unverified_file_probe(test, bench.checkout, named, cadence=bench.cadence)
+    return check.unverified_file_probe(test, bench.checkout, named, cadence=bench.cadence)
 
 
 def relative(bench: Bench, path: str) -> str:
-    return os.path.relpath(path, bench.checkout).replace(os.sep, gate.SLASH)
+    return os.path.relpath(path, bench.checkout).replace(os.sep, check.SLASH)
 
 
 def test_control_one_test_of_an_edited_file_passes() -> None:
@@ -82,29 +82,29 @@ def test_control_one_test_of_an_edited_file_passes() -> None:
 
 
 def test_must_block_an_only_that_names_nothing_but_blanks() -> None:
-    assert verdict(Bench(), generated.blank(), []) == gate.NO_TEST_NAMED
+    assert verdict(Bench(), generated.blank(), []) == check.NO_TEST_NAMED
 
 
 def test_must_block_an_only_that_names_no_file() -> None:
-    assert verdict(Bench(), word(), []) == gate.NO_FILE_NAMED
+    assert verdict(Bench(), word(), []) == check.NO_FILE_NAMED
 
 
 def test_must_block_an_only_that_names_a_file_and_no_test() -> None:
-    assert verdict(Bench(), python_harness() + gate.TEST_SEPARATOR, []) == gate.NO_FILE_NAMED
+    assert verdict(Bench(), python_harness() + check.TEST_SEPARATOR, []) == check.NO_FILE_NAMED
 
 
 def test_must_block_a_file_outside_the_checkout() -> None:
     bench = Bench()
     path, name = python_test(bench)
-    test = os.path.join(os.pardir, os.path.basename(path)) + gate.TEST_SEPARATOR + name
-    expected = gate.NOT_A_FILE.format(file=os.path.join(os.pardir, os.path.basename(path)), checkout=bench.checkout)
+    test = os.path.join(os.pardir, os.path.basename(path)) + check.TEST_SEPARATOR + name
+    expected = check.NOT_A_FILE.format(file=os.path.join(os.pardir, os.path.basename(path)), checkout=bench.checkout)
     assert verdict(bench, test, edit_of(path)) == expected
 
 
 def test_must_block_a_file_the_checkout_does_not_hold() -> None:
     bench = Bench()
     file = python_harness()
-    assert verdict(bench, file + gate.TEST_SEPARATOR + word(), []) == gate.NOT_A_FILE.format(
+    assert verdict(bench, file + check.TEST_SEPARATOR + word(), []) == check.NOT_A_FILE.format(
         file=file, checkout=bench.checkout
     )
 
@@ -114,14 +114,14 @@ def test_must_block_a_test_in_the_integration_folder() -> None:
     name = pytest_args.TEST_PREFIX + word()
     path = os.path.join(bench.checkout, pytest_args.INTEGRATION_FOLDER, python_harness())
     bench.files.write_text(path, function_source(name))
-    test = pytest_args.INTEGRATION_FOLDER + os.path.basename(path) + gate.TEST_SEPARATOR + name
-    assert verdict(bench, test, edit_of(path)) == gate.INTEGRATION_SUITE.format(relative=relative(bench, path))
+    test = pytest_args.INTEGRATION_FOLDER + os.path.basename(path) + check.TEST_SEPARATOR + name
+    assert verdict(bench, test, edit_of(path)) == check.INTEGRATION_SUITE.format(relative=relative(bench, path))
 
 
 def test_must_block_a_test_in_a_file_this_session_never_edited() -> None:
     bench = Bench()
     path, name = python_test(bench)
-    assert verdict(bench, probed(path, name), []) == gate.NEVER_EDITED.format(relative=relative(bench, path))
+    assert verdict(bench, probed(path, name), []) == check.NEVER_EDITED.format(relative=relative(bench, path))
 
 
 def test_must_block_a_probe_whose_only_edit_is_a_same_named_file_in_another_folder() -> None:
@@ -129,7 +129,7 @@ def test_must_block_a_probe_whose_only_edit_is_a_same_named_file_in_another_fold
     path, name = python_test(bench)
     other = os.path.join(bench.checkout, word(), os.path.basename(path))
     bench.files.write_text(other, function_source(name))
-    assert verdict(bench, probed(path, name), edit_of(other)) == gate.NEVER_EDITED.format(
+    assert verdict(bench, probed(path, name), edit_of(other)) == check.NEVER_EDITED.format(
         relative=relative(bench, path)
     )
 
@@ -145,7 +145,7 @@ def test_must_block_a_test_the_named_file_does_not_name() -> None:
     bench = Bench()
     path, _ = python_test(bench)
     other = pytest_args.TEST_PREFIX + word()
-    assert verdict(bench, probed(path, other), edit_of(path)) == gate.NAMES_NO_TEST.format(
+    assert verdict(bench, probed(path, other), edit_of(path)) == check.NAMES_NO_TEST.format(
         relative=relative(bench, path), name=other
     )
 
@@ -154,7 +154,7 @@ def test_must_block_a_test_another_edited_file_names() -> None:
     bench = Bench()
     path, name = python_test(bench)
     other = suite(bench, workspace_names.PYTHON_SUFFIX, word())
-    assert verdict(bench, probed(other, name), edit_of(path) + edit_of(other)) == gate.NAMES_NO_TEST.format(
+    assert verdict(bench, probed(other, name), edit_of(path) + edit_of(other)) == check.NAMES_NO_TEST.format(
         relative=relative(bench, other), name=name
     )
 
@@ -163,21 +163,21 @@ def test_must_pass_a_probe_naming_a_method_inside_its_test_class() -> None:
     bench = Bench()
     owner, method = word(), word()
     path = suite(bench, workspace_names.PYTHON_SUFFIX, class_holding(owner, method))
-    assert verdict(bench, probed(path, owner + gate.TEST_SEPARATOR + method), edit_of(path)) is None
+    assert verdict(bench, probed(path, owner + check.TEST_SEPARATOR + method), edit_of(path)) is None
 
 
 def test_control_a_method_beside_the_named_class_is_refused() -> None:
     bench = Bench()
     owner, method = word(), word()
-    name = owner + gate.TEST_SEPARATOR + method
+    name = owner + check.TEST_SEPARATOR + method
     path = suite(bench, workspace_names.PYTHON_SUFFIX, class_beside(owner, method))
-    assert verdict(bench, probed(path, name), edit_of(path)) == gate.NAMES_NO_TEST.format(
+    assert verdict(bench, probed(path, name), edit_of(path)) == check.NAMES_NO_TEST.format(
         relative=relative(bench, path), name=name
     )
 
 
 def test_control_a_class_name_in_a_source_that_does_not_parse_names_nothing() -> None:
-    assert gate.class_defines_method(OPEN_CASE, word() + gate.TEST_SEPARATOR + word()) is False
+    assert check.class_defines_method(OPEN_CASE, word() + check.TEST_SEPARATOR + word()) is False
 
 
 def test_control_a_parametrized_function_passes_by_its_name_alone() -> None:
@@ -192,7 +192,7 @@ def test_must_block_one_parametrized_case_since_a_probe_names_a_definition() -> 
     function, case = pytest_args.TEST_PREFIX + word(), word()
     name = function + OPEN_CASE + case + CLOSE_CASE
     path = suite(bench, workspace_names.PYTHON_SUFFIX, function_source(function), quoted(case))
-    assert verdict(bench, probed(path, name), edit_of(path)) == gate.NAMES_NO_TEST.format(
+    assert verdict(bench, probed(path, name), edit_of(path)) == check.NAMES_NO_TEST.format(
         relative=relative(bench, path), name=name
     )
 
@@ -209,7 +209,7 @@ def test_must_block_a_name_the_joined_literals_do_not_spell() -> None:
     first, second = word(), word()
     name = first + word()
     path = suite(bench, workspace_names.PYTHON_SUFFIX, quoted(first), plain_words.SPACE + quoted(second))
-    assert verdict(bench, probed(path, name), edit_of(path)) == gate.NAMES_NO_TEST.format(
+    assert verdict(bench, probed(path, name), edit_of(path)) == check.NAMES_NO_TEST.format(
         relative=relative(bench, path), name=name
     )
 
@@ -225,7 +225,7 @@ def test_must_block_two_tests_joined_by_a_comma() -> None:
     bench = Bench()
     path, name = python_test(bench)
     joined = name + COMMA + probed(path, word())
-    assert verdict(bench, probed(path, joined), edit_of(path)) == gate.NAMES_NO_TEST.format(
+    assert verdict(bench, probed(path, joined), edit_of(path)) == check.NAMES_NO_TEST.format(
         relative=relative(bench, path), name=joined
     )
 
@@ -233,7 +233,7 @@ def test_must_block_two_tests_joined_by_a_comma() -> None:
 def test_control_a_pester_name_with_a_doubled_apostrophe_passes_by_the_name_pester_reports() -> None:
     bench = Bench()
     first, second = word(), word()
-    path = suite(bench, workspace_names.POWERSHELL_SUFFIX, pester_test(first + gate.DOUBLED_APOSTROPHE + second))
+    path = suite(bench, workspace_names.POWERSHELL_SUFFIX, pester_test(first + check.DOUBLED_APOSTROPHE + second))
     assert verdict(bench, probed(path, first + plain_words.APOSTROPHE + second), edit_of(path)) is None
 
 
@@ -241,8 +241,8 @@ def test_must_block_a_doubled_apostrophe_in_a_python_file_read_as_one() -> None:
     bench = Bench()
     first, second = word(), word()
     name = first + plain_words.APOSTROPHE + second
-    path = suite(bench, workspace_names.PYTHON_SUFFIX, first + gate.DOUBLED_APOSTROPHE + second)
-    assert verdict(bench, probed(path, name), edit_of(path)) == gate.NAMES_NO_TEST.format(
+    path = suite(bench, workspace_names.PYTHON_SUFFIX, first + check.DOUBLED_APOSTROPHE + second)
+    assert verdict(bench, probed(path, name), edit_of(path)) == check.NAMES_NO_TEST.format(
         relative=relative(bench, path), name=name
     )
 
@@ -266,7 +266,7 @@ def test_must_block_one_expanded_foreach_row_since_a_probe_names_a_definition() 
     value = word()
     path, lead, tail = template_suite(bench, word(), value)
     name = line(lead, value, tail)
-    assert verdict(bench, probed(path, name), edit_of(path)) == gate.NAMES_NO_TEST.format(
+    assert verdict(bench, probed(path, name), edit_of(path)) == check.NAMES_NO_TEST.format(
         relative=relative(bench, path), name=name
     )
 
@@ -274,25 +274,27 @@ def test_must_block_one_expanded_foreach_row_since_a_probe_names_a_definition() 
 def test_must_read_a_planted_file_holding_the_marker_as_in_place() -> None:
     bench = Bench()
     repo, plant = generated.repo_name(), python_harness()
-    bench.files.write_text(os.path.join(bench.workspace, repo, plant), line(word(), gate.PLANT_MARKER))
-    assert gate.plant_in_place(bench.workspace, repo, plant, cadence=bench.cadence) is True
+    bench.files.write_text(os.path.join(bench.workspace, repo, plant), line(word(), check.PLANT_MARKER))
+    assert check.plant_in_place(bench.workspace, repo, plant, cadence=bench.cadence) is True
 
 
 def test_control_a_planted_file_without_the_marker_is_not_in_place() -> None:
     bench = Bench()
     repo, plant = generated.repo_name(), python_harness()
     bench.files.write_text(os.path.join(bench.workspace, repo, plant), word())
-    assert gate.plant_in_place(bench.workspace, repo, plant, cadence=bench.cadence) is False
+    assert check.plant_in_place(bench.workspace, repo, plant, cadence=bench.cadence) is False
 
 
 def test_control_a_missing_planted_file_is_not_in_place() -> None:
     bench = Bench()
-    assert gate.plant_in_place(bench.workspace, generated.repo_name(), python_harness(), cadence=bench.cadence) is False
+    assert (
+        check.plant_in_place(bench.workspace, generated.repo_name(), python_harness(), cadence=bench.cadence) is False
+    )
 
 
 def test_control_no_plant_is_not_in_place() -> None:
     bench = Bench()
-    assert gate.plant_in_place(bench.workspace, generated.repo_name(), None, cadence=bench.cadence) is False
+    assert check.plant_in_place(bench.workspace, generated.repo_name(), None, cadence=bench.cadence) is False
 
 
 def test_must_list_each_workspace_repo_with_its_worktrees() -> None:
@@ -302,17 +304,17 @@ def test_must_list_each_workspace_repo_with_its_worktrees() -> None:
     worktree = folder(word(), repo)
     bench.worktrees[repo] = [main, worktree]
     expected = [(os.path.normcase(main), repo), (os.path.normcase(worktree), repo)]
-    assert gate.workspace_checkouts(bench.workspace, cadence=bench.cadence) == expected
+    assert check.workspace_checkouts(bench.workspace, cadence=bench.cadence) == expected
 
 
 def test_control_a_folder_holding_no_git_is_no_repo() -> None:
     bench = Bench()
     bench.files.make_dirs(os.path.join(bench.workspace, generated.repo_name()))
-    assert gate.workspace_checkouts(bench.workspace, cadence=bench.cadence) == []
+    assert check.workspace_checkouts(bench.workspace, cadence=bench.cadence) == []
 
 
 def test_control_a_workspace_that_cannot_be_listed_holds_no_repo() -> None:
-    assert gate.workspace_checkouts(folder(word()), cadence=Bench().cadence) == []
+    assert check.workspace_checkouts(folder(word()), cadence=Bench().cadence) == []
 
 
 def test_must_list_a_repo_whose_worktrees_cannot_be_read_by_its_main_checkout_recorded() -> None:
@@ -321,7 +323,7 @@ def test_must_list_a_repo_whose_worktrees_cannot_be_read_by_its_main_checkout_re
     main = bench.repo(os.path.join(bench.workspace, repo))
     failure = OSError(word())
     bench.cadence = dataclasses.replace(bench.cadence, checkouts=lambda name, workspace: raise_error(failure))
-    listed = gate.workspace_checkouts(bench.workspace, cadence=bench.cadence)
+    listed = check.workspace_checkouts(bench.workspace, cadence=bench.cadence)
     assert (listed, bench.errors) == ([(os.path.normcase(main), repo)], [failure])
 
 
@@ -333,7 +335,7 @@ def test_control_a_repo_listing_no_checkout_is_its_main_checkout() -> None:
     bench = Bench()
     repo = generated.repo_name()
     main = bench.repo(os.path.join(bench.workspace, repo))
-    assert gate.workspace_checkouts(bench.workspace, cadence=bench.cadence) == [(os.path.normcase(main), repo)]
+    assert check.workspace_checkouts(bench.workspace, cadence=bench.cadence) == [(os.path.normcase(main), repo)]
 
 
 def test_must_list_a_session_transcript_then_its_subagents_in_order() -> None:
@@ -371,7 +373,7 @@ def peer_world(bench: Bench, now: float) -> PeerWorld:
     own_helper = transcript_fixtures.subagent(own, word())
     for transcript in (own, peer, helper, old, own_helper):
         transcript_fixtures.stamp(bench.files, transcript_fixtures.write_text(bench.files, transcript, word()), now)
-    transcript_fixtures.stamp(bench.files, old, now - gate.PEER_WINDOW_SECONDS - generated.number())
+    transcript_fixtures.stamp(bench.files, old, now - check.PEER_WINDOW_SECONDS - generated.number())
     return PeerWorld(own, peer, helper, old)
 
 
@@ -380,15 +382,15 @@ def test_must_list_every_recent_peer_transcript_and_subagent_but_this_sessions_o
     now = float(generated.number())
     found = peer_world(bench, now)
     own, peer, helper = found.own, found.peer, found.helper
-    assert Counter(gate.peer_files(own, now, cadence=bench.cadence)) == Counter([peer, helper])
+    assert Counter(check.peer_files(own, now, cadence=bench.cadence)) == Counter([peer, helper])
 
 
 def test_control_a_peer_written_at_the_window_edge_is_still_a_peer() -> None:
     bench = Bench()
     now = float(generated.number())
     own, peer, helper, old = peer_world(bench, now)
-    transcript_fixtures.stamp(bench.files, old, now - gate.PEER_WINDOW_SECONDS)
-    assert Counter(gate.peer_files(own, now, cadence=bench.cadence)) == Counter([peer, helper, old])
+    transcript_fixtures.stamp(bench.files, old, now - check.PEER_WINDOW_SECONDS)
+    assert Counter(check.peer_files(own, now, cadence=bench.cadence)) == Counter([peer, helper, old])
 
 
 def test_must_read_a_files_age_from_its_modified_time() -> None:
@@ -396,8 +398,8 @@ def test_must_read_a_files_age_from_its_modified_time() -> None:
     path, written, age = folder(word()), float(generated.number()), float(generated.number())
     bench.files.write_text(path, word())
     bench.files.stamps[os.path.normpath(path)] = written
-    assert gate.file_age(path, written + age, cadence=bench.cadence) == age
+    assert check.file_age(path, written + age, cadence=bench.cadence) == age
 
 
 def test_control_a_missing_file_has_no_age() -> None:
-    assert gate.file_age(folder(word()), float(generated.number()), cadence=Bench().cadence) is None
+    assert check.file_age(folder(word()), float(generated.number()), cadence=Bench().cadence) is None

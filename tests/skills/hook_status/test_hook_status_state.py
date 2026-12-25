@@ -51,7 +51,7 @@ def test_control_no_decision_log_reads_no_decisions() -> None:
     assert status.stop_decisions(Bench().status()) == {}
 
 
-def test_must_read_the_stop_gates_block_count_this_turn() -> None:
+def test_must_read_the_stop_hooks_block_count_this_turn() -> None:
     bench, session_id, blocks = Bench(), generated.session_id(), generated.number()
     bench.blocks(session_id, blocks)
     assert status.stop_state_files(session_id, bench.status()) == (blocks, [])
@@ -351,17 +351,17 @@ def test_must_read_a_turn_end_with_no_assistant_record_as_ended() -> None:
     assert status.turn_ended({status.TURN_ENDED_AT: Bench().now, status.LAST_ASSISTANT: None}) is True
 
 
-def test_must_owe_the_reply_the_peer_message_gate_denies_for() -> None:
+def test_must_owe_the_reply_the_peer_message_check_denies_for() -> None:
     bench, transcript, reason = Bench(), handle.named(place()), generated.text()
     bench.decision = (peer_message_check.DENY, reason)
     assert (status.peer_reply_owed(transcript, bench.status()), bench.peer_transcripts) == (reason, [transcript])
 
 
-def test_control_a_peer_message_gate_that_allows_owes_nothing() -> None:
+def test_control_a_peer_message_check_that_allows_owes_nothing() -> None:
     assert status.peer_reply_owed(handle.named(place()), Bench().status()) is None
 
 
-def test_must_record_a_peer_message_gate_that_cannot_judge_and_owe_nothing() -> None:
+def test_must_record_a_peer_message_check_that_cannot_judge_and_owe_nothing() -> None:
     bench, failure = Bench(), OSError(generated.text())
     bench.peer_failure = failure
     assert (status.peer_reply_owed(handle.named(place()), bench.status()), bench.errors) == (None, [failure])

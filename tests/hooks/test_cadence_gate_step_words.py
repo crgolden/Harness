@@ -3,7 +3,7 @@ import json
 import pytest
 
 from harness.hooks import command_history
-from harness.hooks import gate_cadence_check as gate
+from harness.hooks import gate_cadence_check as check
 from harness.shared import plain_words, python_args, text_lines
 from harness.testing import generated
 from tests import picks
@@ -24,7 +24,7 @@ TARGET_MARK = ":"
 
 
 def pester() -> str:
-    return picks.first(gate.PESTER_RUNS)
+    return picks.first(check.PESTER_RUNS)
 
 
 def option() -> str:
@@ -40,82 +40,82 @@ def call(function: str, *arguments: object) -> str:
 
 
 def launched(*arguments: object) -> str:
-    return call(gate.SUBPROCESS + NAME_JOIN + command_history.RUN_WORD, *arguments)
+    return call(check.SUBPROCESS + NAME_JOIN + command_history.RUN_WORD, *arguments)
 
 
 def test_must_block_pytest_as_the_command() -> None:
-    assert gate.is_gate_step(line(gate.PYTEST, option()))
+    assert check.is_gate_step(line(check.PYTEST, option()))
 
 
 def test_must_block_pytest_after_the_module_option() -> None:
-    assert gate.is_gate_step(line(gate.PYTHON, python_args.MODULE_OPTION, gate.PYTEST, word(), option()))
+    assert check.is_gate_step(line(check.PYTHON, python_args.MODULE_OPTION, check.PYTEST, word(), option()))
 
 
 def test_must_block_pytest_after_the_py_launcher() -> None:
-    assert gate.is_gate_step(line(gate.PY_LAUNCHER, python_args.MODULE_OPTION, gate.PYTEST))
+    assert check.is_gate_step(line(check.PY_LAUNCHER, python_args.MODULE_OPTION, check.PYTEST))
 
 
 def test_must_block_the_dotted_spelling() -> None:
-    assert gate.is_gate_step(line(picks.second(gate.PY_TEST_SPELLINGS), word()))
+    assert check.is_gate_step(line(picks.second(check.PY_TEST_SPELLINGS), word()))
 
 
 def test_must_block_pytest_by_path_through_the_call_operator() -> None:
-    path = folder(word(), word(), gate.PYTEST + gate.EXE_SUFFIX)
-    assert gate.is_gate_step(line(CALL_OPERATOR, quoted(path), option()))
+    path = folder(word(), word(), check.PYTEST + check.EXE_SUFFIX)
+    assert check.is_gate_step(line(CALL_OPERATOR, quoted(path), option()))
 
 
 def test_must_block_pytest_after_a_run_verb() -> None:
-    assert gate.is_gate_step(line(word(), command_history.RUN_WORD, gate.PYTEST))
+    assert check.is_gate_step(line(word(), command_history.RUN_WORD, check.PYTEST))
 
 
 def test_must_block_pytest_through_start_process() -> None:
-    assert gate.is_gate_step(line(gate.START_PROCESS, gate.PYTEST))
+    assert check.is_gate_step(line(check.START_PROCESS, check.PYTEST))
 
 
 def test_must_block_pytest_after_a_separator() -> None:
-    assert gate.is_gate_step(separated(gate.PYTEST))
+    assert check.is_gate_step(separated(check.PYTEST))
 
 
 def test_must_block_a_launch_list_naming_the_module_option() -> None:
     source = (
-        line(gate.IMPORT, gate.SUBPROCESS)
+        line(check.IMPORT, check.SUBPROCESS)
         + text_lines.LINE_END
-        + launched(gate.PYTHON, python_args.MODULE_OPTION, gate.PYTEST, word())
+        + launched(check.PYTHON, python_args.MODULE_OPTION, check.PYTEST, word())
     )
-    assert gate.is_gate_step(source)
+    assert check.is_gate_step(source)
 
 
 def test_must_block_a_launch_list_naming_pytest() -> None:
-    assert gate.is_gate_step(launched(gate.PYTEST, option()))
+    assert check.is_gate_step(launched(check.PYTEST, option()))
 
 
 def test_must_block_a_launch_list_held_in_a_variable() -> None:
     held = word()
-    run = gate.SUBPROCESS + NAME_JOIN + command_history.RUN_WORD + CALL_OPEN + held + CALL_CLOSE
-    assert gate.is_gate_step(line(held, ASSIGN, json.dumps([gate.PYTEST, word()])) + text_lines.LINE_END + run)
+    run = check.SUBPROCESS + NAME_JOIN + command_history.RUN_WORD + CALL_OPEN + held + CALL_CLOSE
+    assert check.is_gate_step(line(held, ASSIGN, json.dumps([check.PYTEST, word()])) + text_lines.LINE_END + run)
 
 
 def test_must_block_pytest_main() -> None:
-    source = line(gate.IMPORT, gate.PYTEST) + text_lines.LINE_END + call(word(), call(gate.PYTEST_MAIN, option()))
-    assert gate.is_gate_step(source)
+    source = line(check.IMPORT, check.PYTEST) + text_lines.LINE_END + call(word(), call(check.PYTEST_MAIN, option()))
+    assert check.is_gate_step(source)
 
 
 def test_control_pytest_named_after_another_word_is_no_gate_step() -> None:
-    assert not gate.is_gate_step(line(gate.PYTHON, python_args.MODULE_OPTION, word(), word(), gate.PYTEST))
+    assert not check.is_gate_step(line(check.PYTHON, python_args.MODULE_OPTION, word(), word(), check.PYTEST))
 
 
 def test_control_a_pip_install_naming_pytest_is_no_gate_step() -> None:
-    assert not gate.is_gate_step(
-        line(gate.PYTHON, python_args.MODULE_OPTION, gate.PIP, gate.INSTALL_WORD, gate.PYTEST, word())
+    assert not check.is_gate_step(
+        line(check.PYTHON, python_args.MODULE_OPTION, check.PIP, check.INSTALL_WORD, check.PYTEST, word())
     )
 
 
 def test_control_a_plugin_named_after_pytest_is_no_gate_step() -> None:
-    assert not gate.is_gate_step(gate.PYTEST + OPTION_MARK + word())
+    assert not check.is_gate_step(check.PYTEST + OPTION_MARK + word())
 
 
 def test_control_a_file_named_after_pytest_is_no_gate_step() -> None:
-    assert not gate.is_gate_step(line(word(), gate.PYTEST + NAME_JOIN + word()))
+    assert not check.is_gate_step(line(word(), check.PYTEST + NAME_JOIN + word()))
 
 
 def build(*options: str) -> str:
@@ -124,35 +124,35 @@ def build(*options: str) -> str:
 
 
 def test_control_a_plain_build_is_no_gate_step() -> None:
-    assert not gate.is_gate_step(build())
+    assert not check.is_gate_step(build())
 
 
 def test_control_a_build_with_options_naming_no_target_is_no_gate_step() -> None:
-    assert not gate.is_gate_step(build(LONG_OPTION_MARK + word(), option()))
+    assert not check.is_gate_step(build(LONG_OPTION_MARK + word(), option()))
 
 
-@pytest.mark.parametrize("option_lead", gate.OPTION_LEADS)
-@pytest.mark.parametrize("target_option", gate.TARGET_OPTIONS)
+@pytest.mark.parametrize("option_lead", check.OPTION_LEADS)
+@pytest.mark.parametrize("target_option", check.TARGET_OPTIONS)
 def test_must_block_a_build_naming_a_target(option_lead: str, target_option: str) -> None:
     target = option_lead + target_option + TARGET_MARK + word()
-    assert gate.is_gate_step(build(target))
+    assert check.is_gate_step(build(target))
 
 
 def test_must_block_pester_as_the_command() -> None:
-    assert gate.is_gate_step(line(pester(), option(), word()))
+    assert check.is_gate_step(line(pester(), option(), word()))
 
 
 def test_must_block_pester_after_a_separator() -> None:
-    assert gate.is_gate_step(separated(pester()))
+    assert check.is_gate_step(separated(pester()))
 
 
 def test_must_block_pester_assigned() -> None:
-    assert gate.is_gate_step(line(VARIABLE_MARK + word(), ASSIGN, pester(), option()))
+    assert check.is_gate_step(line(VARIABLE_MARK + word(), ASSIGN, pester(), option()))
 
 
 def test_must_block_pester_in_a_script_block() -> None:
-    assert gate.is_gate_step(line(CALL_OPERATOR, BLOCK_OPEN, pester(), BLOCK_CLOSE))
+    assert check.is_gate_step(line(CALL_OPERATOR, BLOCK_OPEN, pester(), BLOCK_CLOSE))
 
 
 def test_control_pester_named_after_another_word_is_no_gate_step() -> None:
-    assert not gate.is_gate_step(line(word(), pester()))
+    assert not check.is_gate_step(line(word(), pester()))

@@ -1,7 +1,7 @@
 import dataclasses
 from typing import Any
 
-from harness.hooks import stop_check as gate
+from harness.hooks import stop_check as check
 from harness.testing import generated
 from harness.transcripts import handle
 from tests import picks
@@ -35,8 +35,8 @@ class Stamps:
             raise OSError(word())
         return self.values.setdefault(key, generated.number())
 
-    def declaration(self) -> gate.DeclarationStamps:
-        return gate.DeclarationStamps(transcript=self, file=self)
+    def declaration(self) -> check.DeclarationStamps:
+        return check.DeclarationStamps(transcript=self, file=self)
 
 
 def transcript() -> handle.Session:
@@ -48,10 +48,10 @@ OPTION_SETS: tuple[dict[str, bool], ...] = (dict(), dict(allow_open=True), dict(
 
 def judged_again(cadence: Cadence, opened: handle.Session, stamps: Stamps, changed: bool = False) -> bool:
     workspace = word()
-    gate.declaration_problem(cadence, opened, workspace, stamp=stamps.declaration())
+    check.declaration_problem(cadence, opened, workspace, stamp=stamps.declaration())
     if changed and opened:
         stamps.values[opened] = generated.number() + generated.number()
-    gate.declaration_problem(cadence, opened, workspace, stamp=stamps.declaration())
+    check.declaration_problem(cadence, opened, workspace, stamp=stamps.declaration())
     _, *again = cadence.calls
     return bool(again)
 
@@ -59,18 +59,18 @@ def judged_again(cadence: Cadence, opened: handle.Session, stamps: Stamps, chang
 def judged_with_each_option(cadence: Cadence) -> int:
     opened, workspace, stamps = transcript(), word(), Stamps()
     for options in OPTION_SETS:
-        gate.declaration_problem(cadence, opened, workspace, stamp=stamps.declaration(), **options)
+        check.declaration_problem(cadence, opened, workspace, stamp=stamps.declaration(), **options)
     return len(cadence.calls)
 
 
 def asked_pending(cadence: Cadence) -> list[bool]:
-    return [gate.ALLOW_PENDING_APPROVAL in call for call in cadence.calls]
+    return [check.ALLOW_PENDING_APPROVAL in call for call in cadence.calls]
 
 
 def test_must_judge_an_unchanged_declaration_once() -> None:
     cadence, stamps, opened, workspace = Cadence((word(), word())), Stamps(), transcript(), word()
-    first = gate.declaration_problem(cadence, opened, workspace, stamp=stamps.declaration())
-    second = gate.declaration_problem(cadence, opened, workspace, stamp=stamps.declaration())
+    first = check.declaration_problem(cadence, opened, workspace, stamp=stamps.declaration())
+    second = check.declaration_problem(cadence, opened, workspace, stamp=stamps.declaration())
     assert (first, second, cadence.calls) == (cadence.problem, cadence.problem, [picks.first(cadence.calls)])
 
 
@@ -88,8 +88,8 @@ def test_must_keep_each_option_apart_in_the_memo() -> None:
 
 def test_must_hand_the_judge_the_pending_approval_only_when_asked() -> None:
     cadence, opened, workspace = Cadence(), transcript(), word()
-    gate.declaration_problem(cadence, opened, workspace, stamp=Stamps().declaration())
-    gate.declaration_problem(cadence, opened, workspace, allow_pending_approval=True, stamp=Stamps().declaration())
+    check.declaration_problem(cadence, opened, workspace, stamp=Stamps().declaration())
+    check.declaration_problem(cadence, opened, workspace, allow_pending_approval=True, stamp=Stamps().declaration())
     assert asked_pending(cadence) == [False, True]
 
 

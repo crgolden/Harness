@@ -1,7 +1,7 @@
 from typing import Any
 
 from harness.hooks import parking_lot_fields
-from harness.hooks import stop_check as gate
+from harness.hooks import stop_check as check
 from harness.shared import claude_code_protocol as protocol
 from harness.testing import generated
 from harness.transcripts import handle
@@ -64,8 +64,8 @@ def found(records: list[dict[str, Any]], own: str, doc_id: str) -> dict[str, str
     files = FakeFiles()
     path = transcript_fixtures.placed(files.temp, word())
     transcript_fixtures.write_bytes(files, path, compact_lines(*records))
-    shorts = {gate.short_question_id(doc_id)}
-    return gate.peer_page_questions(path, own, shorts, adapters=fake_adapters(files))
+    shorts = {check.short_question_id(doc_id)}
+    return check.peer_page_questions(path, own, shorts, adapters=fake_adapters(files))
 
 
 def test_must_name_a_question_read_from_another_page_with_that_page() -> None:
@@ -124,13 +124,13 @@ def test_control_a_question_the_stop_names_no_short_id_of_is_not_sought() -> Non
 
 def test_control_a_longer_question_number_is_not_the_question_named() -> None:
     call, peer, doc_id = word(), page(), question_id()
-    longer = gate.short_question_id(doc_id) + str(generated.number()) + parking_lot_fields.ID_JOIN + word()
+    longer = check.short_question_id(doc_id) + str(generated.number()) + parking_lot_fields.ID_JOIN + word()
     assert found([read(call, peer), result(call, longer)], page(), doc_id) == {}
 
 
 def test_control_no_transcript_names_no_peer_question() -> None:
-    shorts = {gate.short_question_id(question_id())}
-    assert gate.peer_page_questions(handle.EMPTY, page(), shorts, adapters=fake_adapters()) == {}
+    shorts = {check.short_question_id(question_id())}
+    assert check.peer_page_questions(handle.EMPTY, page(), shorts, adapters=fake_adapters()) == {}
 
 
 def test_control_a_write_to_another_page_names_no_peer_question() -> None:

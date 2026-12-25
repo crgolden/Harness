@@ -12,8 +12,8 @@ ALLOW_RULES = "allow"
 DENY_RULES = "deny"
 BLOCK_READS_OUTSIDE = "blockReadsOutsideWorkingDirectories"
 EVERY_TOOL = "*"
-GATE_ARGS = [python_args.ISOLATED_OPTION, "{{GATE}}", "{{GATE_CONFIG}}"]
-STOP_GATE_ARGS = [python_args.ISOLATED_OPTION, "{{STOP_GATE}}", "{{GATE_CONFIG}}"]
+TOOL_HOOK_ARGS = [python_args.ISOLATED_OPTION, "{{TOOL_HOOK}}", "{{HOOK_CONFIG}}"]
+STOP_HOOK_ARGS = [python_args.ISOLATED_OPTION, "{{STOP_HOOK}}", "{{HOOK_CONFIG}}"]
 PARSE_BUDGET_VARIABLE = "CLAUDE_CODE_PWSH_PARSE_TIMEOUT_MS"
 PARSE_BUDGET_MS = "30000"
 TRIAGE_ROOT_PLACEHOLDER = "{{TRIAGE_ROOT}}"
@@ -55,10 +55,10 @@ def template_problems(settings: Mapping[str, Any]) -> list[str]:
         problems.append(BASH_PROBLEM)
     entries, pre_tool = commands(settings, claude_code_protocol.PRE_TOOL_USE)
     matchers = [entry.get(claude_code_protocol.MATCHER) for entry in entries]
-    if matchers != [EVERY_TOOL] or not isolated(pre_tool, GATE_ARGS):
+    if matchers != [EVERY_TOOL] or not isolated(pre_tool, TOOL_HOOK_ARGS):
         problems.append(PRE_TOOL_PROBLEM)
     _, stop_hooks = commands(settings, claude_code_protocol.STOP_EVENT)
-    if not isolated(stop_hooks, STOP_GATE_ARGS):
+    if not isolated(stop_hooks, STOP_HOOK_ARGS):
         problems.append(STOP_PROBLEM)
     environment = settings.get(claude_code_protocol.ENV, {})
     if environment.get(PARSE_BUDGET_VARIABLE) != PARSE_BUDGET_MS:

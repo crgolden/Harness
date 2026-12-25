@@ -140,15 +140,15 @@ COMMIT_REASON = messages.Message(
     "Blocked: git writes are the operator's to run, always. This is UNCONDITIONAL - being told to commit, push or "
     "merge does NOT lift it, and asking again will not change the answer. It covers every spelling - git commit, "
     "git push, git -C <path> commit, git -c k=v push - and a git commit or git push found INSIDE a .ps1 or .py you "
-    "are about to run; moving the write into a script is not a way around this gate. Do this instead: stage the "
+    "are about to run; moving the write into a script is not a way around this check. Do this instead: stage the "
     "work, run the gate, then give the operator the finished command AND the full commit message inline in your "
     "reply - not a file path they have to open, and not a reference to something earlier in the conversation.",
 )
-STOP_GATE_STATE_PATTERN = re.compile(re.escape(claude_temp.CLAUDE_STOPGATE), re.IGNORECASE)
-STOP_GATE_STATE_REASON = messages.Message(
-    "shell_command_rules.STOP_GATE_STATE_REASON",
-    "Blocked: this command names the Stop hook's state directory (claude-stopgate), which holds the block count, "
-    "the delivered asks and the decision log the gate judges every stop from. No session's shell touches it, "
+STOP_HOOK_STATE_PATTERN = re.compile(re.escape(claude_temp.CLAUDE_STOP_HOOK), re.IGNORECASE)
+STOP_HOOK_STATE_REASON = messages.Message(
+    "shell_command_rules.STOP_HOOK_STATE_REASON",
+    "Blocked: this command names the Stop hook's state directory (claude-stop-hook), which holds the block count, "
+    "the delivered asks and the decision log the hook judges every stop from. No session's shell touches it, "
     "because text cannot tell a read from a write. Read its logs with the Read tool, or run "
     "`python skills/hook-status/scripts/hook_status.py`.",
 )
@@ -163,7 +163,7 @@ TRANSCRIPT_STORE_REASON = messages.Message(
 )
 INTENT_RULES = [
     (GIT_WRITE_PATTERN, COMMIT_REASON),
-    (STOP_GATE_STATE_PATTERN, STOP_GATE_STATE_REASON),
+    (STOP_HOOK_STATE_PATTERN, STOP_HOOK_STATE_REASON),
     (TRANSCRIPT_STORE_PATTERN, TRANSCRIPT_STORE_REASON),
 ]
 

@@ -8,12 +8,12 @@ VERDICT = "STOP HOOK CARD: {}\n"
 
 
 def main() -> int:
-    pointer, helps = stop_check.SLOT_MARK.format(stop_check.RULES_POINTER_SLOT), stop_check.said(stop_check.GATE_HELPS)
+    pointer, helps = stop_check.SLOT_MARK.format(stop_check.RULES_POINTER_SLOT), stop_check.said(stop_check.HOOK_HELPS)
     shipped = stop_hook_card_lint.Shipped(
         refuser=stop_check.refused.__name__,
-        helps=(helps, pointer, stop_check.SLOT_MARK.format(stop_check.GATE_HELPS_SLOT)),
+        helps=(helps, pointer, stop_check.SLOT_MARK.format(stop_check.HOOK_HELPS_SLOT)),
         bugged=(pointer, stop_check.SLOT_MARK.format(stop_check.BUGGED_OPTION_SLOT)),
-        help_lines=(helps, invoke_hook_dispatcher.GATE_HELPS, stop_check.said(stop_check.STOP_RULES_POINTER)),
+        help_lines=(helps, invoke_hook_dispatcher.CHECKS_HELP, stop_check.said(stop_check.STOP_RULES_POINTER)),
     )
     problems = stop_hook_card_lint.problems(file_io, shipped)
     console_io.write_out("".join(problem + "\n" for problem in problems))

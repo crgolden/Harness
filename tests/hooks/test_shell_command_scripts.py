@@ -92,10 +92,10 @@ def test_must_refuse_a_py_behind_two_flags() -> None:
     assert picks.second(bench.decide(command)) == body_refusal(rules.COMMIT_REASON, path)
 
 
-def test_must_refuse_a_script_naming_the_stop_gate_state() -> None:
+def test_must_refuse_a_script_naming_the_stop_hook_state() -> None:
     bench = Bench()
-    path = bench.script(generated.file_name(rules.EXE), [line(word(), folder(claude_temp.CLAUDE_STOPGATE))])
-    assert picks.second(bench.decide(run_ps1(path))) == body_refusal(rules.STOP_GATE_STATE_REASON, path)
+    path = bench.script(generated.file_name(rules.EXE), [line(word(), folder(claude_temp.CLAUDE_STOP_HOOK))])
+    assert picks.second(bench.decide(run_ps1(path))) == body_refusal(rules.STOP_HOOK_STATE_REASON, path)
 
 
 def test_control_an_innocuous_py_behind_a_flag_is_approved() -> None:

@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from harness.hooks import audit_findings, parked_questions, parking_lot_fields, session_obligations
-from harness.hooks import stop_check as gate
+from harness.hooks import stop_check as check
 from harness.shared import claude_temp
 from harness.testing import generated
 from tests import picks
@@ -38,8 +38,8 @@ class Bench:
         self.errors: list[BaseException] = []
 
     @property
-    def audits(self) -> gate.IdleAudits:
-        return gate.IdleAudits(
+    def audits(self) -> check.IdleAudits:
+        return check.IdleAudits(
             cadence_module=lambda: self.cadence,
             handoff_rows_read=self.rows,
             board_url=lambda: self.board,
@@ -53,7 +53,7 @@ class Bench:
         )
 
     def owed(self, root: str | None = None, now: datetime | None = None, page: str | None = None) -> list[str]:
-        return gate.idle_audit_problems(self.transcript, root, now, page, audits=self.audits)
+        return check.idle_audit_problems(self.transcript, root, now, page, audits=self.audits)
 
     def live(self, holder: str) -> bool:
         self.owed()
@@ -62,7 +62,7 @@ class Bench:
 
 def test_must_build_the_live_bundle_from_the_module_readers() -> None:
     adapters = fake_adapters()
-    reads = gate.process_idle_audits(adapters)
+    reads = check.process_idle_audits(adapters)
     loader = reads.cadence_module
     withdrawn = reads.session_withdrawn_ids
     rows = reads.handoff_rows_read
@@ -74,17 +74,17 @@ def test_must_build_the_live_bundle_from_the_module_readers() -> None:
         bound(loader),
     )
     assert built == (
-        (gate.handoff_rows_read, dict(results=adapters)),
+        (check.handoff_rows_read, dict(results=adapters)),
         (parked_questions.parked_questions, dict(parked=adapters)),
         (parked_questions.page_reads_this_turn, dict(parked=adapters)),
         (session_obligations.session_withdrawn_ids, dict(obligations=adapters)),
-        (gate.cadence_module, dict(adapters=adapters)),
+        (check.cadence_module, dict(adapters=adapters)),
     )
 
 
 def test_must_hand_the_live_findings_reader_the_handed_files() -> None:
     adapters = fake_adapters()
-    uncovered = gate.process_idle_audits(adapters).uncovered_rows
+    uncovered = check.process_idle_audits(adapters).uncovered_rows
     assert isinstance(uncovered, functools.partial)
     assert bound(uncovered) == (audit_findings.uncovered_rows, dict(files=adapters.files))
 
@@ -92,7 +92,7 @@ def test_must_hand_the_live_findings_reader_the_handed_files() -> None:
 def test_must_owe_the_audits_when_the_cadence_hook_did_not_load() -> None:
     bench = Bench()
     bench.cadence = None
-    assert (bench.owed(), bench.uncovered.asked) == ([gate.said(gate.AUDITS_UNLOADED)], False)
+    assert (bench.owed(), bench.uncovered.asked) == ([check.said(check.AUDITS_UNLOADED)], False)
 
 
 def test_must_owe_the_audits_naming_a_read_that_raised() -> None:
@@ -100,7 +100,7 @@ def test_must_owe_the_audits_naming_a_read_that_raised() -> None:
     bench.uncovered = raising
     found = bench.owed()
     assert (found, str(picks.first(bench.errors))) == (
-        [gate.said(gate.AUDITS_UNREAD, error=raising.message)],
+        [check.said(check.AUDITS_UNREAD, error=raising.message)],
         raising.message,
     )
 
@@ -134,7 +134,7 @@ def test_must_judge_the_findings_under_the_bundle_s_audits_root_when_none_is_nam
 
 def test_must_build_the_audits_root_from_the_handed_adapters() -> None:
     adapters = fake_adapters()
-    assert gate.process_idle_audits(adapters).audits_root == claude_temp.audits_root_of(adapters)
+    assert check.process_idle_audits(adapters).audits_root == claude_temp.audits_root_of(adapters)
 
 
 def test_must_judge_an_absent_declaration_as_empty() -> None:

@@ -311,7 +311,7 @@ def test_control_a_span_naming_no_calls_carries_no_count() -> None:
     assert report.span_label(name, None) == name
 
 
-def test_must_list_the_daily_logs_from_a_day_on_and_the_stop_gates_timings() -> None:
+def test_must_list_the_daily_logs_from_a_day_on_and_the_stop_hooks_timings() -> None:
     files, account, stop = FakeFiles(), drive_folder(), drive_folder()
     since = day(NOW + report.SECONDS_PER_DAY)
     before, kept = daily_log(account, day(NOW)), daily_log(account, since)

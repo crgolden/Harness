@@ -1,6 +1,7 @@
 import json
-import ntpath
+import os
 import re
+import stat
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
@@ -86,7 +87,7 @@ SKILL_LINK_FAILED = messages.Message("session_start.SKILL_LINK_FAILED", "Skill l
 SKILLS_UNCHECKED = messages.Message("session_start.SKILLS_UNCHECKED", "Skill links were not checked: {error}")
 LEGACY_SKILLS = messages.Message(
     "session_start.LEGACY_SKILLS",
-    "~\\.claude\\skills still holds {names}, left untouched: removing any of them deletes the same skill from the "
+    "~/.claude/skills still holds {names}, left untouched: removing any of them deletes the same skill from the "
     "other machines' checkouts through OneDrive, so the operator removes them (SKILLS-AS-LINKS.md).",
 )
 TEMP_UNSET = messages.Message(
@@ -337,26 +338,27 @@ ACE_OPEN = "("
 ACE_TEMPLATE = "(A;OICI;FA;;;{sid})"
 ADMINISTRATORS = "BA"
 LOCAL_SYSTEM = "SY"
+SHARED_MODE_BITS = stat.S_IRWXG | stat.S_IRWXO
 
 
 def same_path(left: str, right: str) -> bool:
-    return ntpath.normcase(left.rstrip(PATH_ENDS)) == ntpath.normcase(right.rstrip(PATH_ENDS))
+    return os.path.normcase(left.rstrip(PATH_ENDS)) == os.path.normcase(right.rstrip(PATH_ENDS))
 
 
 def plan_skill_links(
     sources: Sequence[SkillSource], entries: Sequence[SkillEntry], source_root: str, destination: str
 ) -> tuple[list[SkillAction], Report]:
-    by_name = {ntpath.normcase(entry.name): entry for entry in entries}
+    by_name = {os.path.normcase(entry.name): entry for entry in entries}
     actions: list[SkillAction] = []
     context: list[messages.Text] = []
     copies: list[str] = []
     for source in sources:
         if not source.has_skill:
             continue
-        entry = by_name.get(ntpath.normcase(source.name))
+        entry = by_name.get(os.path.normcase(source.name))
         wanted = source.path.rstrip(PATH_ENDS)
         if entry is None:
-            link = ntpath.join(destination, source.name)
+            link = os.path.join(destination, source.name)
             note = messages.text(SKILL_LINKED, name=source.name, link=link, target=wanted)
             actions.append(SkillAction(LINK, link, wanted, note))
         elif entry.target is None:
@@ -367,7 +369,7 @@ def plan_skill_links(
     for entry in entries:
         if entry.target is None or entry.target_has_skill:
             continue
-        if not same_path(ntpath.dirname(entry.target.rstrip(PATH_ENDS)), source_root):
+        if not same_path(os.path.dirname(entry.target.rstrip(PATH_ENDS)), source_root):
             continue
         note = messages.text(SKILL_RETIRED, name=entry.name, path=entry.path, target=entry.target)
         actions.append(SkillAction(REMOVE, entry.path, entry.target, note))
@@ -411,6 +413,10 @@ def dacl_secured(current: str, wanted: str) -> bool:
     flags, entries = dacl_parts(current)
     _, wanted_entries = dacl_parts(wanted)
     return flags is not None and SDDL_PROTECTED in flags and entries == wanted_entries
+
+
+def private_mode_secured(mode: int) -> bool:
+    return not stat.S_IMODE(mode) & SHARED_MODE_BITS
 
 
 def temp_root_report(
@@ -688,11 +694,11 @@ def sync_failure_report(checkout: str, error: str) -> Report:
 def directory_verdict(cwd: str | None, checkout: str, workspace: str) -> str:
     if not cwd:
         return IN_WORKSPACE
-    where = ntpath.normcase(ntpath.normpath(cwd)).rstrip("\\")
-    if where == ntpath.normcase(ntpath.normpath(checkout)).rstrip("\\"):
+    where = os.path.normcase(os.path.normpath(cwd)).rstrip(os.sep)
+    if where == os.path.normcase(os.path.normpath(checkout)).rstrip(os.sep):
         return IN_CHECKOUT
-    root = ntpath.normcase(ntpath.normpath(workspace)).rstrip("\\")
-    return IN_WORKSPACE if where == root or where.startswith(root + "\\") else OUTSIDE
+    root = os.path.normcase(os.path.normpath(workspace)).rstrip(os.sep)
+    return IN_WORKSPACE if where == root or where.startswith(root + os.sep) else OUTSIDE
 
 
 def answered_report(source: str, digest: str | None, error: str | None) -> Report:
@@ -801,7 +807,7 @@ class Start:
     apply_skill_action: Callable[[SkillAction], str | None]
     legacy_skill_names: Callable[[str], list[str] | None]
     protect_temp_root: Callable[[str], str]
-    windows_version: Callable[[], tuple[str, str]]
+    windows_version: Callable[[], tuple[str, str] | None]
     user_variable: Callable[[str], str | None]
     set_user_variable: Callable[[str, str | None], None]
     start_quick_edit: Callable[[list[str], str], None]
@@ -821,7 +827,7 @@ def error_text(error: BaseException) -> str:
 
 
 def skill_destination(workspace: str) -> str:
-    return ntpath.join(workspace, *SKILL_DESTINATION)
+    return os.path.join(workspace, *SKILL_DESTINATION)
 
 
 def machine_step(start: Start) -> Report:
@@ -874,7 +880,10 @@ def temp_root_step(start: Start) -> Report:
 
 def renderer_step(start: Start) -> Report:
     variable = env_names.CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN
-    installation, build = start.windows_version()
+    version = start.windows_version()
+    if version is None:
+        return Report()
+    installation, build = version
     facts = RendererFacts(installation, build, start.user_variable(variable), setting(start.environ, variable))
     configured = setting(start.environ, env_names.HARNESS_QUICK_EDIT_COMMAND)
     command = quick_edit_command(configured)
@@ -908,7 +917,7 @@ def messages_step(start: Start) -> Report:
 
 
 def library_path(value: str, workspace: str) -> str:
-    return ntpath.join(workspace, value)
+    return os.path.join(workspace, value)
 
 
 def gate_library_report(value: str | None, path: str | None, present: bool) -> Report:

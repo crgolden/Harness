@@ -1,7 +1,7 @@
 import pytest
 
 from harness.hooks import parking_lot_fields, question_mentions
-from harness.hooks import stop_check as gate
+from harness.hooks import stop_check as check
 from harness.shared import plain_words, text_lines
 from harness.testing import generated
 from tests import picks
@@ -27,8 +27,8 @@ def claim(short: str) -> str:
 
 
 def charged(text: str, settled: set[str], parked: set[str] | None = None, sources: tuple[str, ...] = ()) -> list[str]:
-    found = gate.answered_question_claimed_open(
-        [(gate.YOUR_MESSAGE, text)], lambda: settled, sources, parked=(lambda: parked) if parked is not None else None
+    found = check.answered_question_claimed_open(
+        [(check.YOUR_MESSAGE, text)], lambda: settled, sources, parked=(lambda: parked) if parked is not None else None
     )
     return [picks.first(claimed) for claimed in found]
 
@@ -45,8 +45,8 @@ def test_must_charge_a_plain_claim_that_an_answered_question_is_open() -> None:
 def test_must_quote_the_clause_that_charged_the_question() -> None:
     short, doc_id = question()
     text = claim(short)
-    found = gate.answered_question_claimed_open([(gate.YOUR_MESSAGE, text)], lambda: {doc_id})
-    assert found == [(short, gate.YOUR_MESSAGE, text)]
+    found = check.answered_question_claimed_open([(check.YOUR_MESSAGE, text)], lambda: {doc_id})
+    assert found == [(short, check.YOUR_MESSAGE, text)]
 
 
 def test_control_a_claim_about_a_question_the_page_shows_open_charges_nothing() -> None:
@@ -79,7 +79,7 @@ def test_control_a_clause_clearing_the_question_charges_nothing(cleared_phrase: 
 def test_must_charge_only_the_id_beside_the_open_words_in_a_joined_clause(open_claim_phrase: str) -> None:
     (first, first_doc), (second, second_doc) = two_questions()
     text = line(
-        first, parking_lot_fields.ANSWERED, gate.CLAUSE_WORD, second, open_words(open_claim_phrase=open_claim_phrase)
+        first, parking_lot_fields.ANSWERED, check.CLAUSE_WORD, second, open_words(open_claim_phrase=open_claim_phrase)
     )
     assert charged(text, {first_doc, second_doc}) == [second]
 
@@ -109,5 +109,5 @@ def test_must_charge_a_short_id_whose_every_parked_question_is_settled() -> None
 def test_must_name_the_ids_and_the_quoted_words_in_the_refusal() -> None:
     short, _ = question()
     quoted = QUOTE + claim(short) + QUOTE
-    reason = gate.refused(gate.ANSWERED_CLAIM_REASON, ids=short, quoted=quoted)
+    reason = check.refused(check.ANSWERED_CLAIM_REASON, ids=short, quoted=quoted)
     assert (short in reason, quoted in reason) == (True, True)

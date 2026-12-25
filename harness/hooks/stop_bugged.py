@@ -65,7 +65,7 @@ DECLARATION_CHANGED = messages.Message(
 )
 UNLOGGED_REFUSAL = messages.Message(
     "stop_bugged.UNLOGGED_REFUSAL",
-    "the review quoted a refusal this gate never logged",
+    "the review quoted a refusal this hook never logged",
 )
 NO_OTHER_REVIEWER = messages.Message(
     "stop_bugged.NO_OTHER_REVIEWER",
@@ -86,7 +86,7 @@ UNREADABLE_TRANSCRIPT = messages.Message(
 )
 NO_INSTRUCTIONS = messages.Message(
     "stop_bugged.NO_INSTRUCTIONS",
-    "the reviewer's prompt does not carry the review instructions this gate prescribes",
+    "the reviewer's prompt does not carry the review instructions this hook prescribes",
 )
 NO_FENCE = messages.Message(
     "stop_bugged.NO_FENCE",

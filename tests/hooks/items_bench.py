@@ -1,7 +1,7 @@
 from typing import Any
 
 from harness.hooks import declaration_fields, parking_lot_fields
-from harness.hooks import stop_check as gate
+from harness.hooks import stop_check as check
 from harness.testing import generated
 from harness.transcripts import handle
 from tests.hooks.stop_bench import Recorder
@@ -100,8 +100,8 @@ class Bench:
         return self.data
 
     @property
-    def items(self) -> gate.Items:
-        return gate.Items(
+    def items(self) -> check.Items:
+        return check.Items(
             cadence_module=lambda: self.cadence,
             declaration_data=self.reader,
             answered_rows=self.answered,

@@ -2,7 +2,7 @@ import os
 from datetime import UTC, datetime
 from typing import NamedTuple
 
-from harness.hooks import gate_cadence_check as gate
+from harness.hooks import gate_cadence_check as check
 from harness.hooks import parking_lot_commits
 from harness.shared import workspace_names
 from harness.testing import generated
@@ -21,7 +21,7 @@ def owed(key: str) -> str:
 
 
 def worktree_key(repo: str) -> str:
-    return repo + gate.WORKTREE_KEY_MARK + word()
+    return repo + check.WORKTREE_KEY_MARK + word()
 
 
 class EditedGate(NamedTuple):
@@ -46,9 +46,9 @@ def test_must_block_a_checkout_owed_a_message_naming_the_checkout_and_problem() 
     command, repo, checkout, transcript = edited_gate(bench)
     problem = owed(repo)
     bench.problems.append(problem)
-    assert gate.unparked_commit_message(
+    assert check.unparked_commit_message(
         command, bench.workspace, transcript, cadence=bench.cadence
-    ) == gate.GATE_PROTOCOL_HEAD + gate.UNPARKED_COMMIT_REASON.format(checkout=checkout, problems=problem)
+    ) == check.GATE_PROTOCOL_HEAD + check.UNPARKED_COMMIT_REASON.format(checkout=checkout, problems=problem)
 
 
 def test_must_count_a_worktree_problem_of_the_repo() -> None:
@@ -56,9 +56,9 @@ def test_must_count_a_worktree_problem_of_the_repo() -> None:
     command, repo, checkout, transcript = edited_gate(bench)
     problem = owed(worktree_key(repo))
     bench.problems.append(problem)
-    assert gate.unparked_commit_message(
+    assert check.unparked_commit_message(
         command, bench.workspace, transcript, cadence=bench.cadence
-    ) == gate.GATE_PROTOCOL_HEAD + gate.UNPARKED_COMMIT_REASON.format(checkout=checkout, problems=problem)
+    ) == check.GATE_PROTOCOL_HEAD + check.UNPARKED_COMMIT_REASON.format(checkout=checkout, problems=problem)
 
 
 def test_must_join_every_problem_of_the_repo_leaving_another_repos_out() -> None:
@@ -66,10 +66,10 @@ def test_must_join_every_problem_of_the_repo_leaving_another_repos_out() -> None
     command, repo, checkout, transcript = edited_gate(bench)
     first, second = owed(repo), owed(worktree_key(repo))
     bench.problems.extend((first, owed(generated.repo_name()), second))
-    assert gate.unparked_commit_message(
+    assert check.unparked_commit_message(
         command, bench.workspace, transcript, cadence=bench.cadence
-    ) == gate.GATE_PROTOCOL_HEAD + gate.UNPARKED_COMMIT_REASON.format(
-        checkout=checkout, problems=gate.PROBLEM_SEPARATOR.join((first, second))
+    ) == check.GATE_PROTOCOL_HEAD + check.UNPARKED_COMMIT_REASON.format(
+        checkout=checkout, problems=check.PROBLEM_SEPARATOR.join((first, second))
     )
 
 
@@ -77,7 +77,7 @@ def test_control_a_current_message_owes_nothing() -> None:
     bench = Bench()
     found = edited_gate(bench)
     command, transcript = found.command, found.transcript
-    assert gate.unparked_commit_message(command, bench.workspace, transcript, cadence=bench.cadence) is None
+    assert check.unparked_commit_message(command, bench.workspace, transcript, cadence=bench.cadence) is None
 
 
 def test_control_another_repos_problem_is_not_this_gates() -> None:
@@ -85,13 +85,13 @@ def test_control_another_repos_problem_is_not_this_gates() -> None:
     found = edited_gate(bench)
     command, transcript = found.command, found.transcript
     bench.problems.append(owed(generated.repo_name()))
-    assert gate.unparked_commit_message(command, bench.workspace, transcript, cadence=bench.cadence) is None
+    assert check.unparked_commit_message(command, bench.workspace, transcript, cadence=bench.cadence) is None
 
 
 def test_must_ask_the_parking_lot_about_this_checkout_of_this_session_alone() -> None:
     bench = Bench()
     command, repo, checkout, transcript = edited_gate(bench)
-    gate.unparked_commit_message(command, bench.workspace, transcript, cadence=bench.cadence)
+    check.unparked_commit_message(command, bench.workspace, transcript, cadence=bench.cadence)
     assert bench.problem_asks == [(bench.workspace, bench.sessions[transcript], repo, checkout)]
 
 
@@ -100,10 +100,10 @@ def test_must_block_naming_the_error_when_the_check_cannot_run() -> None:
     command, repo, checkout, transcript = edited_gate(bench)
     error = word()
     bench.problem_error = RuntimeError(error)
-    assert gate.unparked_commit_message(
+    assert check.unparked_commit_message(
         command, bench.workspace, transcript, cadence=bench.cadence
-    ) == gate.GATE_PROTOCOL_HEAD + gate.UNPARKED_COMMIT_REASON.format(
-        checkout=checkout, problems=gate.UNRUN_PARKING_CHECK.format(repo=repo, error=error)
+    ) == check.GATE_PROTOCOL_HEAD + check.UNPARKED_COMMIT_REASON.format(
+        checkout=checkout, problems=check.UNRUN_PARKING_CHECK.format(repo=repo, error=error)
     )
 
 
@@ -113,7 +113,7 @@ def test_control_no_edit_in_the_checkout_never_asks_the_parking_lot() -> None:
     transcript = bench.transcript()
     bench.wrote(transcript, folder(word(), word()), moment())
     bench.problems.append(owed(word()))
-    assert gate.unparked_commit_message(command, bench.workspace, transcript, cadence=bench.cadence) is None
+    assert check.unparked_commit_message(command, bench.workspace, transcript, cadence=bench.cadence) is None
     assert bench.problem_asks == []
 
 
@@ -128,9 +128,9 @@ def test_must_count_an_edit_through_a_link_that_resolves_into_the_checkout() -> 
     bench.wrote(transcript, os.path.join(link, generated.file_name(workspace_names.PYTHON_SUFFIX)), moment())
     problem = owed(repo)
     bench.problems.append(problem)
-    assert gate.unparked_commit_message(
+    assert check.unparked_commit_message(
         command, bench.workspace, transcript, cadence=bench.cadence
-    ) == gate.GATE_PROTOCOL_HEAD + gate.UNPARKED_COMMIT_REASON.format(checkout=checkout, problems=problem)
+    ) == check.GATE_PROTOCOL_HEAD + check.UNPARKED_COMMIT_REASON.format(checkout=checkout, problems=problem)
 
 
 def test_control_an_edit_in_a_sibling_whose_name_the_checkout_prefixes_is_not_in_it() -> None:
@@ -139,7 +139,7 @@ def test_control_an_edit_in_a_sibling_whose_name_the_checkout_prefixes_is_not_in
     command, checkout = bench.workspace_gate(repo)
     transcript = bench.transcript()
     bench.wrote(transcript, os.path.join(checkout + word(), word()), moment())
-    assert gate.unparked_commit_message(command, bench.workspace, transcript, cadence=bench.cadence) is None
+    assert check.unparked_commit_message(command, bench.workspace, transcript, cadence=bench.cadence) is None
     assert bench.problem_asks == []
 
 
@@ -150,7 +150,7 @@ def test_control_a_refused_edit_is_no_edit_in_the_checkout() -> None:
     transcript = bench.transcript()
     call = bench.wrote(transcript, os.path.join(checkout, word()), moment())
     bench.refused(transcript, call, moment())
-    assert gate.unparked_commit_message(command, bench.workspace, transcript, cadence=bench.cadence) is None
+    assert check.unparked_commit_message(command, bench.workspace, transcript, cadence=bench.cadence) is None
     assert bench.problem_asks == []
 
 
@@ -159,15 +159,15 @@ def test_control_a_gate_outside_the_workspace_owes_nothing() -> None:
     command = bench.gate_command()
     transcript = bench.transcript()
     bench.problems.append(owed(word()))
-    assert gate.unparked_commit_message(command, bench.workspace, transcript, cadence=bench.cadence) is None
+    assert check.unparked_commit_message(command, bench.workspace, transcript, cadence=bench.cadence) is None
 
 
 def test_control_a_command_naming_no_gate_owes_nothing() -> None:
     bench = Bench()
     transcript = edited_gate(bench).transcript
     bench.problems.append(owed(word()))
-    command = line(gate.PWSH, gate.FILE_OPTION)
-    assert gate.unparked_commit_message(command, bench.workspace, transcript, cadence=bench.cadence) is None
+    command = line(check.PWSH, check.FILE_OPTION)
+    assert check.unparked_commit_message(command, bench.workspace, transcript, cadence=bench.cadence) is None
 
 
 def test_control_no_transcript_on_disk_owes_nothing() -> None:
@@ -177,7 +177,7 @@ def test_control_no_transcript_on_disk_owes_nothing() -> None:
     bench.problems.append(owed(repo))
     del bench.lines[transcript]
     transcript_fixtures.remove(bench.files, transcript)
-    assert gate.unparked_commit_message(command, bench.workspace, transcript, cadence=bench.cadence) is None
+    assert check.unparked_commit_message(command, bench.workspace, transcript, cadence=bench.cadence) is None
 
 
 def test_control_no_transcript_named_owes_nothing() -> None:
@@ -185,4 +185,4 @@ def test_control_no_transcript_named_owes_nothing() -> None:
     found = edited_gate(bench)
     command, repo = found.command, found.repo
     bench.problems.append(owed(repo))
-    assert gate.unparked_commit_message(command, bench.workspace, handle.EMPTY, cadence=bench.cadence) is None
+    assert check.unparked_commit_message(command, bench.workspace, handle.EMPTY, cadence=bench.cadence) is None

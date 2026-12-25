@@ -31,7 +31,7 @@ def main(arguments: list[str]) -> int:
         program_on_path=process_io.program_on_path,
         declaration_path=functools.partial(session_home.declaration_path, adapters=adapters),
         scratch=claude_temp.scratch_dir_of(adapters),
-        state_root=claude_temp.stop_gate_state_root_of(adapters),
+        state_root=claude_temp.stop_hook_state_root_of(adapters),
         rules_path=os.path.join(os.path.dirname(bugged.__file__), stop_tokens.STOP_HOOK_RULES_TXT),
         now=lambda: datetime.now(UTC),
     )

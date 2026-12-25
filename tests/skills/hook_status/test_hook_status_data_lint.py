@@ -28,9 +28,9 @@ def dotted(name: str) -> str:
     return lint.MODULE_SEPARATOR.join((generated.lowercase_token(), generated.lowercase_token(), name))
 
 
-def complete(files: FakeFiles, where: str, gate: str) -> list[dict[str, str]]:
-    files.write_text(os.path.join(where, gate + workspace_names.PYTHON_SUFFIX), generated.text())
-    return [row(STOP, gate + workspace_names.PYTHON_SUFFIX), row(SESSION_START, gate + workspace_names.PYTHON_SUFFIX)]
+def complete(files: FakeFiles, where: str, hook: str) -> list[dict[str, str]]:
+    files.write_text(os.path.join(where, hook + workspace_names.PYTHON_SUFFIX), generated.text())
+    return [row(STOP, hook + workspace_names.PYTHON_SUFFIX), row(SESSION_START, hook + workspace_names.PYTHON_SUFFIX)]
 
 
 def chart(title: str) -> tuple[str, str]:
@@ -84,10 +84,10 @@ def test_must_read_every_script_a_module_cell_names_across_arrows_and_code_marks
     assert lint.table_parts([row(generated.lowercase_token(), cell)]) == sorted([first, second])
 
 
-def test_control_a_table_naming_every_gate_and_hook_has_no_problem() -> None:
-    files, where, gate = FakeFiles(), folder(), generated.lowercase_token()
-    rows = complete(files, where, gate)
-    assert lint.table_problems(rows, [dotted(gate)], [gate + workspace_names.PYTHON_SUFFIX], [where], files) == []
+def test_control_a_table_naming_every_check_and_hook_has_no_problem() -> None:
+    files, where, hook = FakeFiles(), folder(), generated.lowercase_token()
+    rows = complete(files, where, hook)
+    assert lint.table_problems(rows, [dotted(hook)], [hook + workspace_names.PYTHON_SUFFIX], [where], files) == []
 
 
 def test_must_name_a_dispatcher_check_the_table_lacks_by_its_file() -> None:
@@ -139,27 +139,27 @@ def test_control_a_pattern_and_a_folder_named_file_matching_test_files_are_no_pr
 
 
 def test_must_name_a_missing_stop_row() -> None:
-    files, where, gate = FakeFiles(), folder(), generated.lowercase_token()
-    _, start_row = complete(files, where, gate)
+    files, where, hook = FakeFiles(), folder(), generated.lowercase_token()
+    _, start_row = complete(files, where, hook)
     rows = [start_row]
     assert lint.table_problems(rows, [], [], [where], files) == [lint.NO_EVENT_ROW.format(event=STOP)]
 
 
 def test_must_name_a_missing_session_start_row() -> None:
-    files, where, gate = FakeFiles(), folder(), generated.lowercase_token()
-    stop_row, _ = complete(files, where, gate)
+    files, where, hook = FakeFiles(), folder(), generated.lowercase_token()
+    stop_row, _ = complete(files, where, hook)
     rows = [stop_row]
     assert lint.table_problems(rows, [], [], [where], files) == [lint.NO_EVENT_ROW.format(event=SESSION_START)]
 
 
-def test_must_name_a_gate_label_no_signature_carries() -> None:
+def test_must_name_a_check_label_no_signature_carries() -> None:
     label = generated.text()
     assert lint.signature_problems([label], []) == [
-        lint.UNSIGNED_GATE.format(label=label, size=hook_status.SIGNATURE_MIN_CHARS)
+        lint.UNSIGNED_CHECK.format(label=label, size=hook_status.SIGNATURE_MIN_CHARS)
     ]
 
 
-def test_control_a_signed_gate_label_is_no_problem() -> None:
+def test_control_a_signed_check_label_is_no_problem() -> None:
     label = generated.text()
     assert lint.signature_problems([label], [(label, generated.text())]) == []
 

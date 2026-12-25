@@ -25,7 +25,7 @@ WHY_GROUP = 1
 
 STOP_REASON = messages.Fixed(
     "session_quarantine.STOP_REASON",
-    "EJECTED: this session tried to change the gate that judges it ({why}) and is quarantined. It may not run\n"
+    "EJECTED: this session tried to change the hook that judges it ({why}) and is quarantined. It may not run\n"
     'another tool or turn. Only the operator lifts this, by writing {release} as {{"releasedAt": "<now, ISO 8601>"}}.',
 )
 WHY_OPEN = " ({why})"

@@ -72,6 +72,10 @@ def test_fake_files_tells_a_file_from_a_folder() -> None:
     file_reads.a_file_is_a_file_and_its_folder_a_folder(*tree())
 
 
+def test_fake_files_reads_no_link_target_from_a_file_a_folder_or_a_missing_path() -> None:
+    file_reads.a_file_a_folder_and_a_missing_path_have_no_link_target(*tree())
+
+
 def test_fake_files_lists_each_file_and_folder_once() -> None:
     file_reads.a_listing_names_each_file_and_folder_once(*tree())
 

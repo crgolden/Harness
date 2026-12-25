@@ -1,7 +1,7 @@
 from typing import Any
 
 from harness.hooks import declaration_fields, parking_lot_fields
-from harness.hooks import gate_cadence_check as gate
+from harness.hooks import gate_cadence_check as check
 from harness.shared import plain_words
 from harness.testing import generated
 from tests.hooks.cadence_bench import Bench
@@ -9,14 +9,14 @@ from tests.words import line, word
 
 
 def parked_id() -> str:
-    return parking_lot_fields.QUESTION_LETTER + str(generated.number()) + gate.QUESTION_SLUG_SEPARATOR + word()
+    return parking_lot_fields.QUESTION_LETTER + str(generated.number()) + check.QUESTION_SLUG_SEPARATOR + word()
 
 
 def awaiting(entry: dict[str, Any]) -> dict[str, set[str]]:
     bench = Bench()
     path = bench.declaration_path(generated.session_id())
     bench.views[path] = {declaration_fields.REPOS: {generated.repo_name(): [entry]}}
-    return gate.pending_approvals(path, cadence=bench.cadence)
+    return check.pending_approvals(path, cadence=bench.cadence)
 
 
 def entry(item: str, done: bool, pending: object) -> dict[str, Any]:

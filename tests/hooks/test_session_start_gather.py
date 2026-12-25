@@ -1,6 +1,6 @@
 import contextlib
 import json
-import ntpath
+import os
 from contextlib import AbstractContextManager
 from typing import Any
 
@@ -70,7 +70,7 @@ class Desk:
         self.legacy_names: list[str] | None = None
         self.protected = session_start.SECURED
         self.protect_raises: OSError | None = None
-        self.version = (word(), word())
+        self.version: tuple[str, str] | None = (word(), word())
         self.user_value: str | None = None
         self.digest: str | None = generated.text()
         self.digest_raises: Exception | None = None
@@ -133,7 +133,7 @@ class Desk:
             raise self.protect_raises
         return self.protected
 
-    def windows_version(self) -> tuple[str, str]:
+    def windows_version(self) -> tuple[str, str] | None:
         return self.version
 
     def user_variable(self, name: str) -> str | None:
@@ -229,7 +229,7 @@ def test_must_look_for_a_relative_gate_library_under_the_workspace() -> None:
     desk, named = Desk(), word()
     desk.environ[gates_checkout.GATE_LIBRARY] = named
     desk.gather()
-    assert desk.library_paths == [ntpath.join(desk.workspace, named)]
+    assert desk.library_paths == [os.path.join(desk.workspace, named)]
 
 
 def test_must_look_for_an_absolute_gate_library_where_it_names() -> None:
@@ -252,7 +252,7 @@ def test_control_a_gate_library_holding_a_file_tells_the_operator_nothing() -> N
 def test_must_tell_the_operator_a_gate_library_naming_no_file() -> None:
     desk, named = Desk(), word()
     desk.environ[gates_checkout.GATE_LIBRARY] = named
-    path = ntpath.join(desk.workspace, named)
+    path = os.path.join(desk.workspace, named)
     missing = picks.first(session_start.gate_library_report(named, path, False).told)
     assert missing in desk.gather()[protocol.SYSTEM_MESSAGE]
 
@@ -280,14 +280,14 @@ def test_must_check_the_override_the_settings_name_against_the_workspace() -> No
     desk, named = Desk(), word()
     desk.environ[env_names.HARNESS_MESSAGES] = named
     desk.gather()
-    assert desk.message_paths == [ntpath.join(desk.workspace, named)]
+    assert desk.message_paths == [os.path.join(desk.workspace, named)]
 
 
 def test_must_tell_the_operator_each_problem_an_override_holds() -> None:
     desk, named, problems = Desk(), word(), [generated.text(), generated.text()]
     desk.environ[env_names.HARNESS_MESSAGES] = named
     desk.message_found = problems
-    expected = picks.first(session_start.messages_report(ntpath.join(desk.workspace, named), problems, None).told)
+    expected = picks.first(session_start.messages_report(os.path.join(desk.workspace, named), problems, None).told)
     assert expected in desk.gather()[protocol.SYSTEM_MESSAGE]
 
 
@@ -308,7 +308,7 @@ def test_must_report_an_override_check_that_raised() -> None:
     desk.environ[env_names.HARNESS_MESSAGES] = named
     desk.message_raises = LookupError(text)
     error = LookupError.__name__ + session_start.ERROR_JOIN + text
-    expected = picks.first(session_start.messages_report(ntpath.join(desk.workspace, named), None, error).context)
+    expected = picks.first(session_start.messages_report(os.path.join(desk.workspace, named), None, error).context)
     assert expected in desk.context()
 
 
@@ -364,7 +364,7 @@ def test_must_tell_the_operator_a_rules_card_that_did_not_load() -> None:
 def test_must_list_skills_from_the_source_and_into_the_workspace() -> None:
     desk = Desk()
     desk.gather()
-    destination = ntpath.join(desk.workspace, *session_start.SKILL_DESTINATION)
+    destination = os.path.join(desk.workspace, *session_start.SKILL_DESTINATION)
     assert (desk.listed_sources, desk.listed_entries) == ([desk.source], [destination])
 
 
@@ -373,7 +373,7 @@ def test_must_apply_a_link_the_plan_makes() -> None:
     desk.sources = [SkillSource(name, path, True)]
     context = desk.context()
     (action,) = desk.applied
-    link = ntpath.join(desk.workspace, *session_start.SKILL_DESTINATION, name)
+    link = os.path.join(desk.workspace, *session_start.SKILL_DESTINATION, name)
     assert (action.kind, action.path, action.target, action.note in context) == (session_start.LINK, link, path, True)
 
 
@@ -465,6 +465,15 @@ def test_must_remove_the_renderer_the_user_holds_on_another_build() -> None:
 
 def test_control_a_renderer_plan_changing_nothing_writes_nothing() -> None:
     desk = Desk()
+    desk.gather()
+    assert (desk.set_variables, desk.quick_edits) == ([], [])
+
+
+def test_must_leave_the_renderer_alone_where_the_system_reports_no_windows_version() -> None:
+    desk = Desk()
+    desk.version = None
+    desk.user_value = session_start.RENDERER_ON
+    desk.quick_edit_command()
     desk.gather()
     assert (desk.set_variables, desk.quick_edits) == ([], [])
 

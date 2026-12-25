@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 
 from harness.hooks import declaration_fields
-from harness.hooks import stop_check as gate
+from harness.hooks import stop_check as check
 from harness.shared import exit_codes, plain_words
 from harness.testing import generated
 from harness.transcripts import handle
@@ -51,8 +51,8 @@ class Bench:
         self.runner: Any = Recorder(FakeRun(exit_codes.SUCCEEDED, line(word(), self.expected)))
 
     @property
-    def acceptance(self) -> gate.Acceptance:
-        return gate.Acceptance(
+    def acceptance(self) -> check.Acceptance:
+        return check.Acceptance(
             cadence_module=lambda: self.cadence,
             declaration_data=self.declaration,
             said_since=self.said_since,
@@ -62,38 +62,38 @@ class Bench:
     def declare(self, *checks: object) -> None:
         self.declaration.answer = {declaration_fields.ACCEPTANCE: list(checks)}
 
-    def check(self, **changes: object) -> dict[str, Any]:
-        entry: dict[str, Any] = {
+    def entry(self, **changes: object) -> dict[str, Any]:
+        declared: dict[str, Any] = {
             declaration_fields.CHECK: word(),
             declaration_fields.EVENT_COMMAND: [word(), word()],
             declaration_fields.EXPECT: self.expected,
             declaration_fields.APPROVAL: picks.first(self.cadence.said),
         }
-        entry.update(changes)
-        return entry
+        declared.update(changes)
+        return declared
 
     def judge(self, runner: Any = None) -> str | None:
-        return gate.acceptance_problem(self.transcript, runner, acceptance=self.acceptance)
+        return check.acceptance_problem(self.transcript, runner, acceptance=self.acceptance)
 
 
 def test_must_build_the_live_bundle_from_the_module_readers() -> None:
     adapters = fake_adapters()
-    reads = gate.process_acceptance(adapters)
+    reads = check.process_acceptance(adapters)
     loader, said = reads.cadence_module, reads.said_since
     assert [*bound(loader), *bound(reads.declaration_data), reads.run, *bound(said)] == [
-        gate.cadence_module,
+        check.cadence_module,
         dict(adapters=adapters),
-        gate.declaration_data,
+        check.declaration_data,
         dict(adapters=adapters),
         adapters.run,
-        gate.said_since,
+        check.said_since,
         dict(adapters=adapters),
     ]
 
 
 def test_control_no_transcript_owes_nothing_and_loads_no_cadence() -> None:
     bench = Bench()
-    found = gate.acceptance_problem(handle.EMPTY, acceptance=bench.acceptance)
+    found = check.acceptance_problem(handle.EMPTY, acceptance=bench.acceptance)
     assert (found, bench.declaration.asked) == (None, False)
 
 
@@ -135,69 +135,69 @@ def test_control_a_declaration_that_is_no_mapping_owes_nothing() -> None:
 def test_must_refuse_an_acceptance_that_is_no_list() -> None:
     bench = Bench()
     bench.declaration.answer = {declaration_fields.ACCEPTANCE: word()}
-    assert bench.judge() == gate.said(gate.ACCEPTANCE_NOT_A_LIST, count=gate.ACCEPTANCE_MAX_CHECKS)
+    assert bench.judge() == check.said(check.ACCEPTANCE_NOT_A_LIST, count=check.ACCEPTANCE_MAX_CHECKS)
 
 
 def test_must_refuse_checks_past_the_cap() -> None:
     bench = Bench()
-    bench.declare(*([bench.check()] * (gate.ACCEPTANCE_MAX_CHECKS + generated.count())))
-    assert bench.judge() == gate.said(gate.ACCEPTANCE_NOT_A_LIST, count=gate.ACCEPTANCE_MAX_CHECKS)
+    bench.declare(*([bench.entry()] * (check.ACCEPTANCE_MAX_CHECKS + generated.count())))
+    assert bench.judge() == check.said(check.ACCEPTANCE_NOT_A_LIST, count=check.ACCEPTANCE_MAX_CHECKS)
 
 
 def test_control_exactly_the_cap_of_passing_checks_owes_nothing() -> None:
     bench = Bench()
-    bench.declare(*([bench.check()] * gate.ACCEPTANCE_MAX_CHECKS))
-    assert (bench.judge(), len(bench.runner.calls)) == (None, gate.ACCEPTANCE_MAX_CHECKS)
+    bench.declare(*([bench.entry()] * check.ACCEPTANCE_MAX_CHECKS))
+    assert (bench.judge(), len(bench.runner.calls)) == (None, check.ACCEPTANCE_MAX_CHECKS)
 
 
 def test_must_refuse_an_entry_that_is_no_mapping() -> None:
     bench = Bench()
     bench.declare(word())
-    assert bench.judge() == gate.said(gate.ACCEPTANCE_INCOMPLETE)
+    assert bench.judge() == check.said(check.ACCEPTANCE_INCOMPLETE)
 
 
 def test_must_refuse_an_entry_with_no_check_text() -> None:
     bench = Bench()
-    bench.declare(bench.check(**{declaration_fields.CHECK: None}))
-    assert bench.judge() == gate.said(gate.ACCEPTANCE_INCOMPLETE)
+    bench.declare(bench.entry(**{declaration_fields.CHECK: None}))
+    assert bench.judge() == check.said(check.ACCEPTANCE_INCOMPLETE)
 
 
 def test_must_refuse_an_entry_whose_check_text_is_blank() -> None:
     bench = Bench()
-    bench.declare(bench.check(**{declaration_fields.CHECK: plain_words.SPACE}))
-    assert bench.judge() == gate.said(gate.ACCEPTANCE_INCOMPLETE)
+    bench.declare(bench.entry(**{declaration_fields.CHECK: plain_words.SPACE}))
+    assert bench.judge() == check.said(check.ACCEPTANCE_INCOMPLETE)
 
 
 def test_must_refuse_an_entry_whose_pattern_is_blank() -> None:
     bench = Bench()
-    bench.declare(bench.check(**{declaration_fields.EXPECT: plain_words.SPACE}))
-    assert bench.judge() == gate.said(gate.ACCEPTANCE_INCOMPLETE)
+    bench.declare(bench.entry(**{declaration_fields.EXPECT: plain_words.SPACE}))
+    assert bench.judge() == check.said(check.ACCEPTANCE_INCOMPLETE)
 
 
 def test_must_refuse_an_entry_whose_command_is_no_list() -> None:
     bench = Bench()
-    bench.declare(bench.check(**{declaration_fields.EVENT_COMMAND: word()}))
-    assert bench.judge() == gate.said(gate.ACCEPTANCE_INCOMPLETE)
+    bench.declare(bench.entry(**{declaration_fields.EVENT_COMMAND: word()}))
+    assert bench.judge() == check.said(check.ACCEPTANCE_INCOMPLETE)
 
 
 def test_must_refuse_an_entry_whose_command_is_empty() -> None:
     bench = Bench()
-    bench.declare(bench.check(**{declaration_fields.EVENT_COMMAND: []}))
-    assert bench.judge() == gate.said(gate.ACCEPTANCE_INCOMPLETE)
+    bench.declare(bench.entry(**{declaration_fields.EVENT_COMMAND: []}))
+    assert bench.judge() == check.said(check.ACCEPTANCE_INCOMPLETE)
 
 
 def test_must_refuse_an_entry_whose_command_holds_no_string() -> None:
     bench = Bench()
-    bench.declare(bench.check(**{declaration_fields.EVENT_COMMAND: [word(), generated.number()]}))
-    assert bench.judge() == gate.said(gate.ACCEPTANCE_INCOMPLETE)
+    bench.declare(bench.entry(**{declaration_fields.EVENT_COMMAND: [word(), generated.number()]}))
+    assert bench.judge() == check.said(check.ACCEPTANCE_INCOMPLETE)
 
 
 def test_must_refuse_an_approval_that_is_no_text() -> None:
     bench = Bench()
-    entry = bench.check(**{declaration_fields.APPROVAL: None})
+    entry = bench.entry(**{declaration_fields.APPROVAL: None})
     bench.declare(entry)
-    assert bench.judge() == gate.said(
-        gate.ACCEPTANCE_UNQUOTED,
+    assert bench.judge() == check.said(
+        check.ACCEPTANCE_UNQUOTED,
         check=entry[declaration_fields.CHECK],
         count=declaration_fields.ACCEPTANCE_APPROVAL_MIN_WORDS,
     )
@@ -206,11 +206,11 @@ def test_must_refuse_an_approval_that_is_no_text() -> None:
 def test_must_refuse_an_approval_short_of_the_floor_without_asking_the_operator_judge() -> None:
     bench = Bench()
     short = generated.positive_below(declaration_fields.ACCEPTANCE_APPROVAL_MIN_WORDS)
-    entry = bench.check(**{declaration_fields.APPROVAL: phrase(short)})
+    entry = bench.entry(**{declaration_fields.APPROVAL: phrase(short)})
     bench.declare(entry)
     found = bench.judge()
-    expected = gate.said(
-        gate.ACCEPTANCE_UNQUOTED,
+    expected = check.said(
+        check.ACCEPTANCE_UNQUOTED,
         check=entry[declaration_fields.CHECK],
         count=declaration_fields.ACCEPTANCE_APPROVAL_MIN_WORDS,
     )
@@ -220,10 +220,10 @@ def test_must_refuse_an_approval_short_of_the_floor_without_asking_the_operator_
 def test_must_refuse_an_approval_the_operator_never_wrote() -> None:
     bench = Bench()
     bench.cadence.approves = False
-    entry = bench.check()
+    entry = bench.entry()
     bench.declare(entry)
-    assert bench.judge() == gate.said(
-        gate.ACCEPTANCE_UNQUOTED,
+    assert bench.judge() == check.said(
+        check.ACCEPTANCE_UNQUOTED,
         check=entry[declaration_fields.CHECK],
         count=declaration_fields.ACCEPTANCE_APPROVAL_MIN_WORDS,
     )
@@ -231,7 +231,7 @@ def test_must_refuse_an_approval_the_operator_never_wrote() -> None:
 
 def test_must_hand_the_operator_judge_the_approval_and_the_operator_texts() -> None:
     bench = Bench()
-    entry = bench.check()
+    entry = bench.entry()
     bench.declare(entry)
     bench.judge()
     assert bench.cadence.judged == [(entry[declaration_fields.APPROVAL], bench.cadence.said)]
@@ -239,8 +239,8 @@ def test_must_hand_the_operator_judge_the_approval_and_the_operator_texts() -> N
 
 def test_must_read_the_operator_texts_once_for_every_approval() -> None:
     bench = Bench()
-    entry = bench.check()
-    bench.declare(entry, bench.check())
+    entry = bench.entry()
+    bench.declare(entry, bench.entry())
     bench.judge()
     assert bench.cadence.texts_read == [(bench.transcript, None, entry[declaration_fields.APPROVAL])]
 
@@ -249,18 +249,18 @@ def test_must_read_the_operator_texts_once_for_every_approval() -> None:
 def test_must_refuse_a_pattern_that_does_not_compile(member: str) -> None:
     bench = Bench()
     pattern = member
-    entry = bench.check(**{declaration_fields.EXPECT: pattern})
+    entry = bench.entry(**{declaration_fields.EXPECT: pattern})
     bench.declare(entry)
     with pytest.raises(re.error) as refused:
         re.compile(pattern)
-    assert bench.judge() == gate.said(
-        gate.ACCEPTANCE_BAD_PATTERN, check=entry[declaration_fields.CHECK], error=refused.value
+    assert bench.judge() == check.said(
+        check.ACCEPTANCE_BAD_PATTERN, check=entry[declaration_fields.CHECK], error=refused.value
     )
 
 
 def test_must_run_the_declared_command_to_its_end_with_no_timeout() -> None:
     bench = Bench()
-    entry = bench.check()
+    entry = bench.entry()
     bench.declare(entry)
     bench.judge()
     assert (bench.runner.args, bench.runner.kwargs) == ((entry[declaration_fields.EVENT_COMMAND],), {})
@@ -270,41 +270,41 @@ def test_must_refuse_a_check_that_could_not_start_naming_its_error() -> None:
     bench = Bench()
     stderr = word()
     bench.runner.answer = FakeRun(None, None, stderr)
-    entry = bench.check()
+    entry = bench.entry()
     bench.declare(entry)
-    assert bench.judge() == gate.said(gate.ACCEPTANCE_NOT_RUN, check=entry[declaration_fields.CHECK], stderr=stderr)
+    assert bench.judge() == check.said(check.ACCEPTANCE_NOT_RUN, check=entry[declaration_fields.CHECK], stderr=stderr)
 
 
 def test_must_refuse_a_check_that_exited_non_zero() -> None:
     bench = Bench()
     bench.runner.answer = FakeRun(exit_codes.FAILED, bench.expected)
-    entry = bench.check()
+    entry = bench.entry()
     bench.declare(entry)
-    assert bench.judge() == gate.said(
-        gate.ACCEPTANCE_EXITED, check=entry[declaration_fields.CHECK], code=exit_codes.FAILED
+    assert bench.judge() == check.said(
+        check.ACCEPTANCE_EXITED, check=entry[declaration_fields.CHECK], code=exit_codes.FAILED
     )
 
 
 def test_must_refuse_output_that_does_not_match() -> None:
     bench = Bench()
     bench.runner.answer = FakeRun(exit_codes.SUCCEEDED, word())
-    entry = bench.check()
+    entry = bench.entry()
     bench.declare(entry)
-    assert bench.judge() == gate.said(
-        gate.ACCEPTANCE_NO_MATCH, check=entry[declaration_fields.CHECK], expect=bench.expected
+    assert bench.judge() == check.said(
+        check.ACCEPTANCE_NO_MATCH, check=entry[declaration_fields.CHECK], expect=bench.expected
     )
 
 
 def test_control_output_the_pattern_matches_owes_nothing() -> None:
     bench = Bench()
-    bench.declare(bench.check())
+    bench.declare(bench.entry())
     assert bench.judge() is None
 
 
 def test_must_run_a_handed_runner_in_place_of_the_bundle_s() -> None:
     bench = Bench()
     handed = Recorder(FakeRun(exit_codes.SUCCEEDED, bench.expected))
-    bench.declare(bench.check())
+    bench.declare(bench.entry())
     bench.judge(handed)
     assert (handed.calls, bench.runner.asked) == ([handed.last_call], False)
 
@@ -312,8 +312,8 @@ def test_must_run_a_handed_runner_in_place_of_the_bundle_s() -> None:
 def test_must_return_the_first_failing_check_and_run_none_after_it() -> None:
     bench = Bench()
     bench.runner.answer = FakeRun(exit_codes.FAILED, bench.expected)
-    first = bench.check()
-    bench.declare(first, bench.check())
+    first = bench.entry()
+    bench.declare(first, bench.entry())
     found = bench.judge()
-    expected = gate.said(gate.ACCEPTANCE_EXITED, check=first[declaration_fields.CHECK], code=exit_codes.FAILED)
+    expected = check.said(check.ACCEPTANCE_EXITED, check=first[declaration_fields.CHECK], code=exit_codes.FAILED)
     assert (found, bench.runner.calls) == (expected, [bench.runner.last_call])

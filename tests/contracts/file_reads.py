@@ -149,6 +149,16 @@ def a_file_is_a_file_and_its_folder_a_folder(files: KindFiles, root: str, layout
     assert found == [(True, False), (False, True), (False, False)]
 
 
+class LinkTargets(Protocol):
+    def symlink_target(self, path: str) -> str | None: ...
+
+
+def a_file_a_folder_and_a_missing_path_have_no_link_target(files: LinkTargets, root: str, layout: Layout) -> None:
+    kinds = os.path.join(root, layout.kinds)
+    paths = (os.path.join(kinds, layout.kind_file), kinds, os.path.join(root, layout.missing))
+    assert [path for path in paths if files.symlink_target(path) is not None] == []
+
+
 def a_listing_names_each_file_and_folder_once(files: ListedTextFiles, root: str, layout: Layout) -> None:
     listed = files.list_dir(os.path.join(root, layout.listed))
     assert sorted(listed) == sorted([layout.listed_file, layout.listed_folder])

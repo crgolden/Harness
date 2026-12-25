@@ -7,7 +7,7 @@ from typing import Any
 
 from harness.hooks import goal_pin
 from harness.hooks import invoke_deferred_refusal_reminder as reminder
-from harness.hooks import stop_check as gate
+from harness.hooks import stop_check as check
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import claude_temp, hook_marks, text_lines
 from harness.shared.adapter_set import Adapters
@@ -47,7 +47,7 @@ def live_pins(files: FakeFiles) -> goal_pin.Pins:
 
 def achieved(*records: Record) -> bool:
     files = FakeFiles()
-    return gate.goal_achieved(transcript_of(files, records), pins=live_pins(files), record=dropped)
+    return check.goal_achieved(transcript_of(files, records), pins=live_pins(files), record=dropped)
 
 
 def process_of(held: Adapters) -> goal_pin.Pins:
@@ -76,7 +76,7 @@ def test_control_a_goal_never_recorded_met_is_not_achieved() -> None:
 
 def test_must_read_a_transcript_that_cannot_be_read_as_unmet_and_record_why() -> None:
     errors: list[BaseException] = []
-    found = gate.goal_achieved(handle.named(folder(word())), pins=live_pins(FakeFiles()), record=errors.append)
+    found = check.goal_achieved(handle.named(folder(word())), pins=live_pins(FakeFiles()), record=errors.append)
     assert (found, [type(error) for error in errors]) == (False, [OSError])
 
 
@@ -84,16 +84,16 @@ def test_must_take_a_met_goal_past_a_cut_line_between_the_pin_and_the_met_record
     files, goal = FakeFiles(), phrase()
     cut = json.dumps(status(phrase(), sentinel=True)) + json.dumps(status(phrase(), sentinel=True))
     path = transcript_lines(files, [json.dumps(status(goal, sentinel=True)), cut, json.dumps(status(goal, met=True))])
-    assert gate.goal_achieved(path, pins=live_pins(files), record=dropped) is True
+    assert check.goal_achieved(path, pins=live_pins(files), record=dropped) is True
 
 
 def test_must_read_a_goal_pinned_after_an_earlier_read() -> None:
     files, goal = FakeFiles(), phrase()
     path = transcript_of(files, [status(goal, sentinel=True), status(goal, met=True)])
     held = live_pins(files)
-    gate.goal_achieved(path, pins=held, record=dropped)
+    check.goal_achieved(path, pins=held, record=dropped)
     transcript_fixtures.append_text(files, path, json.dumps(status(phrase(), sentinel=True)) + text_lines.LINE_END)
-    assert gate.goal_achieved(path, pins=held, record=dropped) is False
+    assert check.goal_achieved(path, pins=held, record=dropped) is False
 
 
 def appended(files: FakeFiles, transcript: handle.Session, record: Record) -> None:
@@ -104,9 +104,9 @@ def test_must_keep_a_later_pin_across_a_new_process() -> None:
     files, goal = FakeFiles(), phrase()
     path = transcript_of(files, [status(goal, sentinel=True), status(goal, met=True), status(phrase(), sentinel=True)])
     first = fake_adapters(files=files)
-    gate.goal_achieved(path, pins=goal_pin.process_pins(first), record=dropped)
+    check.goal_achieved(path, pins=goal_pin.process_pins(first), record=dropped)
     appended(files, path, status(phrase()))
-    assert gate.goal_achieved(path, pins=process_of(first), record=dropped) is False
+    assert check.goal_achieved(path, pins=process_of(first), record=dropped) is False
 
 
 def handed(*, pins: object, record: object) -> tuple[object, object]:
@@ -115,10 +115,10 @@ def handed(*, pins: object, record: object) -> tuple[object, object]:
 
 def test_must_build_the_live_goal_reader_over_the_handed_adapters() -> None:
     adapters = fake_adapters()
-    reader = narrowed(gate.goal_reader(adapters), functools.partial)
+    reader = narrowed(check.goal_reader(adapters), functools.partial)
     pins, record = handed(**reader.keywords)
     assert (reader.func, narrowed(pins, goal_pin.Pins).files, record) == (
-        gate.goal_achieved,
+        check.goal_achieved,
         adapters.files,
         adapters.record,
     )
@@ -126,8 +126,8 @@ def test_must_build_the_live_goal_reader_over_the_handed_adapters() -> None:
 
 def stopping(achieved_goal: bool) -> tuple[types.SimpleNamespace, FakeFiles]:
     bench, files = Bench(), FakeFiles()
-    refused = gate.Refused(files=files, clock=lambda: bench.moment, record=dropped)
-    decision = gate.Decision(
+    refused = check.Refused(files=files, clock=lambda: bench.moment, record=dropped)
+    decision = check.Decision(
         files=files,
         refused=refused,
         quarantine=bench.place(),
@@ -143,26 +143,26 @@ def stopping(achieved_goal: bool) -> tuple[types.SimpleNamespace, FakeFiles]:
         safe_id=session.safe_id(bench.opened, bench.session),
         decision=decision,
         adapters=None,
-        facts=gate.fresh_facts(),
+        facts=check.fresh_facts(),
     )
     return stop, files
 
 
 def test_must_end_the_stop_once_the_decision_reads_the_goal_achieved() -> None:
     stop, _ = stopping(True)
-    assert gate.early_verdict(stop) == (gate.GOAL_ACHIEVED_SIGNAL, None)
+    assert check.early_verdict(stop) == (check.GOAL_ACHIEVED_SIGNAL, None)
 
 
 def test_must_log_the_achieved_goal_as_the_stop_s_decision() -> None:
     stop, files = stopping(True)
-    gate.early_verdict(stop)
+    check.early_verdict(stop)
     logged = files.read_text(os.path.join(stop.state_root, claude_temp.DECISIONS_LOG))
-    assert gate.GOAL_ACHIEVED_SIGNAL in logged
+    assert check.GOAL_ACHIEVED_SIGNAL in logged
 
 
 def test_control_a_goal_the_decision_reads_unmet_leaves_the_stop_to_be_judged() -> None:
     stop, _ = stopping(False)
-    assert gate.early_verdict(stop) is None
+    assert check.early_verdict(stop) is None
 
 
 def called(name: str, result: Record) -> list[Record]:
@@ -189,7 +189,7 @@ def running(*records: Record) -> list[str]:
     files = FakeFiles()
     path = transcript_fixtures.placed(files.temp, word())
     transcript_fixtures.write_bytes(files, path, compact_lines(*records))
-    return gate.running_agents(path, agents=fake_adapters(files))
+    return check.running_agents(path, agents=fake_adapters(files))
 
 
 def test_must_count_an_agent_launched_with_no_completion_notice_as_running() -> None:
@@ -214,7 +214,7 @@ def test_control_an_agent_resumed_then_finished_again_is_not_running() -> None:
 
 
 def test_control_no_transcript_reads_no_agents() -> None:
-    assert gate.running_agents(handle.EMPTY, agents=fake_adapters(FakeFiles())) == []
+    assert check.running_agents(handle.EMPTY, agents=fake_adapters(FakeFiles())) == []
 
 
 def refusal(*sentences: str) -> str:
@@ -222,7 +222,7 @@ def refusal(*sentences: str) -> str:
 
 
 def routine() -> str:
-    return gate.block_signal(gate.DONE_OPEN_TAG, gate.ONE_REFUSAL)
+    return check.block_signal(check.DONE_OPEN_TAG, check.ONE_REFUSAL)
 
 
 class Met:
@@ -235,41 +235,41 @@ class Met:
 
 
 def test_must_defer_a_routine_refusal_to_a_goal_met_on_this_stop() -> None:
-    assert gate.deferred_to_goal(routine(), refusal(word()), Met(True)) is True
+    assert check.deferred_to_goal(routine(), refusal(word()), Met(True)) is True
 
 
 def test_control_a_routine_refusal_under_a_goal_not_met_is_not_deferred() -> None:
-    assert gate.deferred_to_goal(routine(), refusal(word()), Met(False)) is False
+    assert check.deferred_to_goal(routine(), refusal(word()), Met(False)) is False
 
 
 def test_control_an_earned_stop_never_asks_for_the_goal_s_verdict() -> None:
     met = Met(True)
-    assert (gate.deferred_to_goal(gate.OWN_GATE_SIGNAL, None, met), met.asked) == (False, [])
+    assert (check.deferred_to_goal(check.OWN_GATE_SIGNAL, None, met), met.asked) == (False, [])
 
 
 def test_must_end_a_deferred_refusal_with_a_message_and_no_hold() -> None:
-    out = written(gate.envelope(routine(), refusal(word()), deferred=True))
-    assert (list(out), out[protocol.SYSTEM_MESSAGE].endswith(gate.said(gate.DEFERRED_TO_GOAL))) == (
+    out = written(check.envelope(routine(), refusal(word()), deferred=True))
+    assert (list(out), out[protocol.SYSTEM_MESSAGE].endswith(check.said(check.DEFERRED_TO_GOAL))) == (
         [protocol.SYSTEM_MESSAGE],
         True,
     )
 
 
 def test_control_a_refusal_not_deferred_holds_the_turn() -> None:
-    out = written(gate.envelope(routine(), refusal(word())))
+    out = written(check.envelope(routine(), refusal(word())))
     assert list(out) == [protocol.HOOK_SPECIFIC_OUTPUT]
 
 
 def test_must_show_the_operator_only_the_first_sentence_of_a_deferred_refusal() -> None:
     first, step = word(), word()
-    out = written(gate.envelope(routine(), refusal(first, step), reason_file=folder(word()), deferred=True))
+    out = written(check.envelope(routine(), refusal(first, step), reason_file=folder(word()), deferred=True))
     shown = out[protocol.SYSTEM_MESSAGE]
     assert (first in shown, step in shown) == (True, False)
 
 
 def test_must_carry_the_whole_deferred_refusal_past_its_first_sentence() -> None:
     first, step = word(), word()
-    notice = gate.deferred_notice(refusal(first, step), phrase())
+    notice = check.deferred_notice(refusal(first, step), phrase())
     assert (first in notice, step in notice) == (True, True)
 
 
@@ -281,7 +281,7 @@ class Kept:
 
     def defer(self, notice: str) -> None:
         safe = session.safe_id(self.transcript, self.session)
-        gate.defer_refusal(self.root, safe, self.marker, notice, self.files, list[BaseException]().append)
+        check.defer_refusal(self.root, safe, self.marker, notice, self.files, list[BaseException]().append)
 
     def newest(self, transcript: handle.Session) -> str:
         self.asked.append(transcript)
@@ -328,9 +328,9 @@ def test_must_build_the_live_reminder_reads_from_the_handed_adapters() -> None:
     assert isinstance(marker, functools.partial)
     assert isinstance(root, functools.partial)
     shapes = (deferred.files, marker.keywords, root.func, root.args)
-    assert shapes == (adapters.files, dict(adapters=adapters), gate.live_state_root, (adapters,))
+    assert shapes == (adapters.files, dict(adapters=adapters), check.live_state_root, (adapters,))
 
 
 def test_must_read_the_live_state_root_under_the_adapters_account_root() -> None:
     adapters = fake_adapters()
-    assert gate.live_state_root(adapters) == claude_temp.stop_gate_state_root_of(adapters)
+    assert check.live_state_root(adapters) == claude_temp.stop_hook_state_root_of(adapters)

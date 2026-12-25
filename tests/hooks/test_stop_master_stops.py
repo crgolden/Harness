@@ -5,7 +5,7 @@ import os
 from typing import Any
 
 from harness.hooks import master_session
-from harness.hooks import stop_check as gate
+from harness.hooks import stop_check as check
 from harness.shared import env_names, exit_codes, plain_words
 from harness.testing import generated
 from harness.transcripts import handle
@@ -27,14 +27,14 @@ class Bench:
     scheduled: Recorder
     errors: list[BaseException]
     workspace: str
-    idles: gate.Idles
+    idles: check.Idles
 
 
 def bench(declaration: tuple[str, str] | None = None, scheduled: bool = True) -> Bench:
     declaration_check, schedule_check = Recorder(declaration), Recorder(scheduled)
     errors: list[BaseException] = []
     workspace = folder(word())
-    idles = gate.Idles(
+    idles = check.Idles(
         cadence_module=FakeCadence,
         declaration_problem=declaration_check,
         wake_task_scheduled=schedule_check,
@@ -49,7 +49,7 @@ def replaced(found: Bench, **checks: Any) -> Bench:
 
 
 def idle_line(*words: str) -> str:
-    return gate.IDLE_TOKEN + plain_words.SPACE + line(*words)
+    return check.IDLE_TOKEN + plain_words.SPACE + line(*words)
 
 
 def message(*lines: str) -> str:
@@ -61,7 +61,7 @@ def fenced(text: str) -> str:
 
 
 def idle(text: str, found: Bench, environ: dict[str, str] | None = None, **options: Any) -> bool:
-    return gate.master_idle(
+    return check.master_idle(
         text, handle.named(folder(word())), environ=MASTER if environ is None else environ, idles=found.idles, **options
     )
 
@@ -93,7 +93,7 @@ def test_control_an_open_declaration_never_asks_the_wake_task() -> None:
 
 
 def test_control_an_idle_token_mid_line_earns_nothing() -> None:
-    assert idle(line(word(), gate.IDLE_TOKEN, word()), bench()) is False
+    assert idle(line(word(), check.IDLE_TOKEN, word()), bench()) is False
 
 
 def test_control_a_fenced_idle_line_earns_nothing() -> None:
@@ -101,7 +101,7 @@ def test_control_a_fenced_idle_line_earns_nothing() -> None:
 
 
 def test_control_an_idle_with_no_transcript_earns_nothing() -> None:
-    assert gate.master_idle(idle_line(word()), handle.EMPTY, environ=MASTER, idles=bench().idles) is False
+    assert check.master_idle(idle_line(word()), handle.EMPTY, environ=MASTER, idles=bench().idles) is False
 
 
 def test_must_read_an_idle_line_after_prose() -> None:
@@ -131,32 +131,32 @@ def test_must_record_a_check_that_raised_and_earn_nothing() -> None:
 
 
 def test_must_send_the_wake_through_the_message_this_turn() -> None:
-    assert gate.master_wake_sent(True, environ=WAKE) is True
+    assert check.master_wake_sent(True, environ=WAKE) is True
 
 
 def test_control_a_wake_with_no_message_earns_nothing() -> None:
-    assert gate.master_wake_sent(False, environ=WAKE) is False
+    assert check.master_wake_sent(False, environ=WAKE) is False
 
 
 def test_control_a_message_from_no_wake_process_earns_nothing() -> None:
-    assert gate.master_wake_sent(True, environ={}) is False
+    assert check.master_wake_sent(True, environ={}) is False
 
 
 def test_must_send_the_poke_through_the_message_this_turn() -> None:
-    assert gate.poke_sent(True, environ=POKE) is True
+    assert check.poke_sent(True, environ=POKE) is True
 
 
 def test_control_a_poke_with_no_message_earns_nothing() -> None:
-    assert gate.poke_sent(False, environ=POKE) is False
+    assert check.poke_sent(False, environ=POKE) is False
 
 
 def test_control_a_poke_marker_other_than_set_earns_nothing() -> None:
-    assert gate.poke_sent(True, environ={master_session.POKE_VARIABLE: word()}) is False
+    assert check.poke_sent(True, environ={master_session.POKE_VARIABLE: word()}) is False
 
 
 def task_row(next_run: str, status: str) -> str:
-    columns = [word() for _ in range(gate.NEXT_RUN_COLUMN + gate.STATUS_COLUMN + generated.count())]
-    columns[gate.NEXT_RUN_COLUMN], columns[gate.STATUS_COLUMN] = next_run, status
+    columns = [word() for _ in range(check.NEXT_RUN_COLUMN + check.STATUS_COLUMN + generated.count())]
+    columns[check.NEXT_RUN_COLUMN], columns[check.STATUS_COLUMN] = next_run, status
     return COMMA.join(QUOTE + column + QUOTE for column in columns)
 
 
@@ -168,7 +168,7 @@ TASK = word()
 
 
 def scheduled(runner: Recorder) -> bool:
-    return gate.wake_task_scheduled(runner=runner, record=dropped, task=TASK)
+    return check.wake_task_scheduled(runner=runner, record=dropped, task=TASK)
 
 
 def test_must_read_a_ready_task_with_a_next_run_as_scheduled() -> None:
@@ -178,21 +178,21 @@ def test_must_read_a_ready_task_with_a_next_run_as_scheduled() -> None:
 def test_must_ask_schtasks_for_the_wake_task_verbosely_as_csv() -> None:
     runner = query(exit_codes.SUCCEEDED, task_row(word(), word()))
     scheduled(runner)
-    assert runner.args == (gate.wake_task_query(TASK),)
+    assert runner.args == (check.wake_task_query(TASK),)
 
 
 def test_must_name_the_configured_task_in_the_query() -> None:
-    query_words = gate.wake_task_query(TASK)
-    assert (gate.TASK_NAME_OPTION, TASK) in itertools.pairwise(query_words)
+    query_words = check.wake_task_query(TASK)
+    assert (check.TASK_NAME_OPTION, TASK) in itertools.pairwise(query_words)
 
 
 def test_control_no_configured_wake_task_is_unscheduled_and_asks_nothing() -> None:
     runner = query(exit_codes.SUCCEEDED, task_row(word(), word()))
-    assert (gate.wake_task_scheduled(runner=runner, record=dropped, task=None), runner.calls) == (False, [])
+    assert (check.wake_task_scheduled(runner=runner, record=dropped, task=None), runner.calls) == (False, [])
 
 
 def test_control_a_task_with_no_next_run_is_unscheduled() -> None:
-    assert scheduled(query(exit_codes.SUCCEEDED, task_row(gate.NO_NEXT_RUN, word()))) is False
+    assert scheduled(query(exit_codes.SUCCEEDED, task_row(check.NO_NEXT_RUN, word()))) is False
 
 
 def test_control_a_task_with_a_blank_next_run_is_unscheduled() -> None:
@@ -200,7 +200,7 @@ def test_control_a_task_with_a_blank_next_run_is_unscheduled() -> None:
 
 
 def test_control_a_disabled_task_is_unscheduled() -> None:
-    assert scheduled(query(exit_codes.SUCCEEDED, task_row(word(), gate.DISABLED.upper()))) is False
+    assert scheduled(query(exit_codes.SUCCEEDED, task_row(word(), check.DISABLED.upper()))) is False
 
 
 def test_control_a_task_never_registered_is_unscheduled() -> None:
@@ -208,7 +208,7 @@ def test_control_a_task_never_registered_is_unscheduled() -> None:
 
 
 def test_control_a_row_short_of_the_status_column_is_unscheduled() -> None:
-    short = COMMA.join(QUOTE + word() + QUOTE for _ in range(gate.STATUS_COLUMN))
+    short = COMMA.join(QUOTE + word() + QUOTE for _ in range(check.STATUS_COLUMN))
     assert scheduled(query(exit_codes.SUCCEEDED, short)) is False
 
 
@@ -216,7 +216,7 @@ def test_must_record_a_query_that_cannot_start_and_read_it_unscheduled() -> None
     errors: list[BaseException] = []
     said = word()
     runner = Recorder(FakeRun(None, None, said))
-    assert (gate.wake_task_scheduled(runner=runner, record=errors.append, task=TASK), [str(e) for e in errors]) == (
+    assert (check.wake_task_scheduled(runner=runner, record=errors.append, task=TASK), [str(e) for e in errors]) == (
         False,
         [said],
     )
@@ -225,6 +225,6 @@ def test_must_record_a_query_that_cannot_start_and_read_it_unscheduled() -> None
 def test_must_query_the_configured_wake_task_through_the_handed_runner_in_the_live_bundle() -> None:
     task = word()
     adapters = fake_adapters(environ={env_names.HARNESS_MASTER_WAKE_TASK: task})
-    check = gate.process_idles(adapters).wake_task_scheduled
-    assert isinstance(check, functools.partial)
-    assert (check.func, check.args) == (gate.wake_task_scheduled, (adapters.run, adapters.record, task))
+    scheduled = check.process_idles(adapters).wake_task_scheduled
+    assert isinstance(scheduled, functools.partial)
+    assert (scheduled.func, scheduled.args) == (check.wake_task_scheduled, (adapters.run, adapters.record, task))

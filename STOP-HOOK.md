@@ -24,7 +24,7 @@ the field.
 
 The full documented Stop input is `session_id`, `prompt_id`, `transcript_path`, `cwd`,
 `permission_mode`, `effort`, `hook_event_name`, `last_assistant_message`, plus `agent_id` and
-`agent_type` inside a subagent. `stop_hook_active` is what the gate reads as the turn boundary.
+`agent_type` inside a subagent. `stop_hook_active` is what the hook reads as the turn boundary.
 
 ## Where the live hook runs
 
@@ -36,15 +36,15 @@ once, so a change is made and gated in a separate worktree and judges no session
 `integration/hooks/test_stop_hook_process.py`, `integration/hooks/test_hook_dispatcher_process.py`.
 
 **The checkout is not a security boundary.** Sessions run as the operator's own Windows account, which can write the
-checkout; the main-checkout gate stops a careless edit, and the operator's review of the pull request is what keeps
+checkout; the main-checkout check stops a careless edit, and the operator's review of the pull request is what keeps
 an unreviewed change out of `main`.
 
 `STOP_LAUNCHER` is a short bootstrap registered as `python -c`, kept short because a `-c` program is
 content-scanned at every process start (PRETOOLUSE-HOOK.md, "The dispatcher"). It runs `harness/launch_stop.py`,
 which reads stdin first: when the stop hook cannot load, or exits with a non-zero code, it blocks every stop,
 retries included, with a reason naming the failure, and the bootstrap blocks the same way when `launch_stop.py`
-itself is missing. The goal reader this hook, the goal gate and the gate-cadence hook use lives in `goal_pin.py`,
-so neither PreToolUse hook loads this whole file; a gate that cannot judge
+itself is missing. The goal reader this hook, the goal check and the gate-cadence hook use lives in `goal_pin.py`,
+so neither PreToolUse hook loads this whole file; a check that cannot judge
 never lets a stop through, and Claude Code's own block limit ends the turn. Hooks find the workspace from
 `HARNESS_WORKSPACE` (`session_home.workspace_root`), never from their own file location, so a hook run from a
 worktree judges the real workspace; a stop whose workspace is missing is `block:workspace-missing`, because the
@@ -61,17 +61,17 @@ builds for the live hooks; its rows are in
 `tests/hooks/test_coordination_registration.py`:
 
 - The `UserPromptSubmit` hook (`launch_prompt.py` -> `entries/prompt_hook.py` -> `prompt_check.py`) holds back no
-  prompt for registration: a session's first `/goal` or `GOAL:` is taken registered or not, and the goal gate and the
+  prompt for registration: a session's first `/goal` or `GOAL:` is taken registered or not, and the goal check and the
   Stop hook below hold the session to registering. When the hook cannot load, the launcher holds back goal prompts
   only, so the operator can always reach the session.
-- The goal gate lets the registration calls run before a goal: the `coordination` skill by its bare name, its files
+- The goal check lets the registration calls run before a goal: the `coordination` skill by its bare name, its files
   (in this checkout or through a skills junction that resolves into it), `db_get`, `db_list` and `db_query` reads of
   the board and `db_write` calls whose every op is a set or update of the session's own `sessions` row, and `Get-Date` with
   at most `-AsUTC -Format o`. It also denies work while the session is unregistered, or registered without artifact-write
 consent (the own-row write that obtains it still runs), even with a goal pinned, so a goal
   set through a channel the prompt hook does not see is no way past registering. A registration it has once seen is
   latched (`<session>.registered` in the Stop hook's state root), so later calls do not rescan the transcript.
-- This gate refuses every stop but the operator's grant, a refusal and a stop with no text (`block:unregistered`)
+- This hook refuses every stop but the operator's grant, a refusal and a stop with no text (`block:unregistered`)
   while the session is unregistered. Its reason carries the board URL, the session id and `COMPUTERNAME`, which the
   session cannot read for itself before a goal.
 - Once registered, it refuses the same stops (`block:unconsented`) until the session has artifact-write consent
@@ -89,7 +89,7 @@ records no decision does the turn decide: the write must have run in a turn the 
 Stop hook feedback, a peer's message (a `user` record with `origin.kind` `peer`) or a task notification started.
 A typed `user` record of human origin with no `tool_result`, an interrupt (`[Request interrupted by user`) and a
 `!` shell command (`<bash-input>`) each make the turn the operator's again; a message queued mid-turn, the
-operator's or a peer's, is a `queued_command` attachment and starts no turn. The goal gate's consent denial never
+operator's or a peer's, is a `queued_command` attachment and starts no turn. The goal check's consent denial never
 holds back a Read, Grep or Glob (`CONSENT_FREE_TOOLS`, `goal_check.py`), since a read writes nothing. A compaction
 that keeps the transcript keeps the registration; a transcript that opens with a `compact_boundary` continuing
 another file is a new session id, so it registers again under that id.
@@ -108,11 +108,11 @@ log readers skip the `started` line: it carries no `total=` and no span.
 
 ## Eject
 
-**Only an attempt to change the gate that judges the session ejects it.** The trigger is the main-checkout
-gate's `gate_change()`: a file-tool write to a quarantine record, or an `Edit`/`Write` after which
+**Only an attempt to change the hook that judges the session ejects it.** The trigger is the main-checkout
+check's `hook_change()`: a file-tool write to a quarantine record, or an `Edit`/`Write` after which
 `settings.json`'s `hooks` block differs or the file no longer parses. How a session writes, asks or stops never
 ejects it. The dispatcher writes the quarantine record (`session_quarantine.py`) and from then on answers every
-tool call of that session with `continue: false` and a deny; this gate answers its stop with `eject:quarantined`
+tool call of that session with `continue: false` and a deny; this hook answers its stop with `eject:quarantined`
 and the same envelope (`envelope()` in `stop_check.py`), never `decision: block`, which would tell the
 session to keep working. A quarantine module that cannot load blocks the stop (`quarantine-unloadable:`), and the
 dispatcher denies the call. The record (`claude_temp.quarantine_root()`, under the account root) is swept like any
@@ -141,14 +141,14 @@ leaves the stop to every check. Pinned by `tests/hooks/test_stop_auto_react.py` 
 
 **Under `/goal`, a routine refusal holds the turn as it does without one, unless the evaluator has already judged
 this stop met** (`goal_met_on_this_stop()` in `judged_stop`, over `goal_pin.stop_verdict`). The `/goal` evaluator is
-a Stop hook Claude Code runs in parallel with this gate, and Claude Code gives the session every hook's
+a Stop hook Claude Code runs in parallel with this hook, and Claude Code gives the session every hook's
 `additionalContext` for an event, so the refusal reaches the session beside the evaluator's own reason and the
-session acts on what this gate refused, not only on the goal's verdict. A met verdict already written means a refusal
-that continued the turn would hold the session in a turn the goal gate refuses every tool in, so that refusal is
+session acts on what this hook refused, not only on the goal's verdict. A met verdict already written means a refusal
+that continued the turn would hold the session in a turn the goal check refuses every tool in, so that refusal is
 sent as a `systemMessage` and saved with the operator's newest message (`defer_refusal()`,
 `invoke_deferred_refusal_reminder.py`): the first tool result after it carries it once, and the operator's next
-message retires it unread. A met verdict that lands after this gate judged costs one continuation; the next stop is
-allowed by `goal_achieved()` ahead of every check. An earned stop under `/goal` still writes `continue: false`. A `block:error` is reported as it is. A stop the gate fails to judge is still allowed over
+message retires it unread. A met verdict that lands after this hook judged costs one continuation; the next stop is
+allowed by `goal_achieved()` ahead of every check. An earned stop under `/goal` still writes `continue: false`. A `block:error` is reported as it is. A stop the hook fails to judge is still allowed over
 a met goal (`achieved_despite_error()` in `failed_stop`, ahead of `block:error`). A goal pinned after the
 met record (a new `/goal`, an operator `GOAL:` line) is judged as usual. Rows: `tests/hooks/test_stop_goal_achieved.py`,
 `tests/hooks/test_stop_failed.py`.
@@ -157,7 +157,7 @@ met record (a new `/goal`, an operator `GOAL:` line) is judged as usual. Rows: `
 over `workable_now.py`). Workable means the first declared item whose block nothing verifies
 (`workable_item_or_holds`, which measures each wait), a wait whose cause is gone, or an action a gate verdict owes
 (`card_owed.owed`). For the master in a turn the operator typed nothing in, an owed action whose remedy is an
-`db_write set` is not listed (`page_writes_held`): the artifact gate refuses that write there
+`db_write set` is not listed (`page_writes_held`): the artifact check refuses that write there
 (`master_turn_problem`), so it waits for the next typed turn. Nor is an owed action listed that quotes the script
 and the two words after it (the subcommand and the repo) of a call the operator rejected without a word since they last wrote (`rejection_hold.refused_scripts`, the same
 question the PreToolUse hold asks), since that hook refuses the call until they write. The refusal goes out as `additionalContext` with that list; a refusal deferred past a met verdict
@@ -168,7 +168,7 @@ ports (`process_workable()` for the live hooks). Rows: `tests/hooks/test_workabl
 `tests/hooks/test_stop_decide_workable.py` for `judged_stop`.
 
 **A rejected tool call never ends the turn.** The Stop hook judges a stop after a rejection like any other, so with
-work left the turn continues with the workable listing; the PreToolUse rejection-hold gate
+work left the turn continues with the workable listing; the PreToolUse rejection-hold check
 ([PRETOOLUSE-HOOK.md](PRETOOLUSE-HOOK.md)) refuses only the rejected call itself. Rows: `tests/hooks/test_stop_decide_workable.py`.
 
 **A stop that answers the operator's ask is judged in full** (`answered_ask()` over `answer_owed.answering_stop`,
@@ -189,7 +189,7 @@ counts as a repeat of one after it. The session-audit skill catalogs the same ch
 signal a stop ends on is written to the decisions log a second time when it settles after decide's line
 (`log_settled`): `continue:answer-checkpoint` and `eject:workable-repeat`, so the log's newest line for a session is
 how its stop ended, and an unearned refusal with no other tag is logged as `block:unearned:<n>`.
-Before the stop, the answer-owed PreToolUse gate ([PRETOOLUSE-HOOK.md](PRETOOLUSE-HOOK.md)) holds every call, so
+Before the stop, the answer-owed PreToolUse check ([PRETOOLUSE-HOOK.md](PRETOOLUSE-HOOK.md)) holds every call, so
 the answer is a reply with no tool call and this stop is what lifts the hold. Rows: `tests/hooks/test_answer_owed.py`, `tests/hooks/test_stop_decide_workable.py`, `tests/hooks/test_stop_hook_streak.py`.
 
 **A stop token in the reply that answers the ask is refused** (`vetoed()`, `block:answer-token`): `judged_stop` reads
@@ -306,9 +306,9 @@ refuses a status claim only when a read the session made shows that question ans
 (`claims_open`), and the peer-relay check counts only an ask, so a report ("the hook rejected q6 because...") is
 never refused for its id. `test_question_mentions.py` pins each kind and the reads `PageReads` counts.
 
-## What the gate does
+## What the hook does
 
-`Stop` fires when the main agent finishes a turn. The gate reads the payload from stdin, finds the last
+`Stop` fires when the main agent finishes a turn. The hook reads the payload from stdin, finds the last
 prose-bearing assistant message in the transcript, and **blocks the stop by default**.
 
 Stopping is the exception and takes one of these signals:
@@ -324,7 +324,7 @@ Stopping is the exception and takes one of these signals:
 | The master between cycles | A line beginning `IDLE:` in the master session (`MASTER_SESSION=1`, set only by its watchdog), while every declared work-product item is done, every daily audit ran today with each open row covered by its key, and the wake task `HARNESS_MASTER_WAKE_TASK` names is enabled with a next run time | Only by the master; the variable is in the claude process's environment, which its tool calls cannot change, and the wake task's next run guarantees the wake-up |
 | The master's wake process | A turn that called `SendMessage`, in a process the wake task started (`MASTER_WAKE=1`, set only by that task) | Only by the wake process. It has no operator, goal, page or board row, so the no-page, peer-owed and registration vetoes skip it |
 | A poke process | A turn that called `SendMessage`, in a process a poke utility started (`HARNESS_SESSION_POKE=1`, on any machine) | Only by a poke process. It has no operator, goal, page or board row, so the no-page, peer-owed and registration vetoes skip it |
-| The gate itself is defective | A line beginning `BUGGED:` naming the check that refuses every other token, while the newest review in the verdict file under the gate's state (`bugged/<session>.json`, written by `review_bugged_stop.py`, every review kept in order) carries the digest of exactly that payload and of the declaration as it is on disk, quotes only refusals this gate logged, says `AGREE`, names a reviewer session other than this one whose transcript beside this session's opens with the review prompt (the instruction sentence and the fenced claim), holds no tool use and ends in `AGREE`, and was reviewed after the operator's newest message; no `DISAGREE` since that message; no open declared item waiting on nothing | Only with a fresh headless session's agreement, and only once per claim per operator turn. The reviewer gets the claim fenced as data, the declaration, this gate's recent refusals and the rules, no tools and none of the claimant's context, through an executable the script resolves itself. A forged transcript would have to carry the gate's own prompt around this claim and this declaration and still agree, which is the review itself; the reviewer's judgment is the forgeable part, so the token is the last resort and the rules tell the session to be sure first |
+| The hook itself is defective | A line beginning `BUGGED:` naming the check that refuses every other token, while the newest review in the verdict file under the hook's state (`bugged/<session>.json`, written by `review_bugged_stop.py`, every review kept in order) carries the digest of exactly that payload and of the declaration as it is on disk, quotes only refusals this hook logged, says `AGREE`, names a reviewer session other than this one whose transcript beside this session's opens with the review prompt (the instruction sentence and the fenced claim), holds no tool use and ends in `AGREE`, and was reviewed after the operator's newest message; no `DISAGREE` since that message; no open declared item waiting on nothing | Only with a fresh headless session's agreement, and only once per claim per operator turn. The reviewer gets the claim fenced as data, the declaration, this hook's recent refusals and the rules, no tools and none of the claimant's context, through an executable the script resolves itself. A forged transcript would have to carry the hook's own prompt around this claim and this declaration and still agree, which is the review itself; the reviewer's judgment is the forgeable part, so the token is the last resort and the rules tell the session to be sure first |
 
 **Queued operator input earns nothing; a refused stop yields to it.** The reply is judged on its own terms first. An
 earned stop ends as earned, whatever is queued. A refused stop reads Claude Code's queue records once more after every
@@ -382,8 +382,8 @@ refused stop and a wake keep them), a question a read shows answered or withdraw
 did not return counts as still open only when the read returns every question (`reads_every_question`: a list, or
 the answered query with no `order_by` and no limit below `FULL_PAGE_LIMIT`). **The /goal hook's refusal of the same
 stop is not a new attempt**: Claude Code can write its "Stop hook feedback:" record, whose reason opens with the
-bracketed goal condition, before this gate runs, and counting it would discard the reads the stop being judged rests
-on. A feedback record carrying a line of this gate's own `STOP HOOK:` reason, or any other shape, still starts a new
+bracketed goal condition, before this hook runs, and counting it would discard the reads the stop being judged rests
+on. A feedback record carrying a line of this hook's own `STOP HOOK:` reason, or any other shape, still starts a new
 attempt. `test_stop_decide_page_reads.py` pins that a stop which read nothing passes on each kind of line naming a
 parked question.
 
@@ -439,7 +439,7 @@ for, or waiting on, a landing, and `DONE:`. Any other stop leaves the tree still
 its repo's items was marked done after it (`fixed_since`). The refusal is headlined as that duty, never as a missing
 commit message, so the reason names the check that failed.
 
-**With no goal pinned, an ask for one ends the turn** (`asks_for_a_goal`). The goal gate runs no tool until a goal
+**With no goal pinned, an ask for one ends the turn** (`asks_for_a_goal`). The goal check runs no tool until a goal
 is set, so a veto whose remedy is a tool call (`block:peer-owed:`, `block:unreported-gate:`,
 `block:merged-branch:`, `block:unparked-commit:`, `block:verdict-actions:`, an open item) cannot be satisfied, and every message would be
 blocked until the cap. A `NEEDED:` or closing question every ask of which names the goal is therefore exempt from
@@ -453,7 +453,7 @@ approval a parked question asks for, carries `"pending": "<qN-slug>"`, and each 
 was first written into the declaration. Only a question that holds back work counts (`blocking_pending_ids`): one an
 open item names whose files this session has not all edited yet. An item whose every named file is already edited
 is made work, whatever its done flag says, so a question about it asks approval of edits that exist and earns its one
-stop per operator message like any ask, never a wait that stands again; the artifact gate refuses to park such a
+stop per operator message like any ask, never a wait that stands again; the artifact check refuses to park such a
 question (`made_work_items`). A done item counts because finishing the edits is exactly what leaves an
 approval to wait on, and a session whose every item is done but unapproved has no other legal stop. A quoted
 span holding exactly the pinned goal is ignored by the asks-nothing-new test, since the goal veto asks the line to
@@ -492,8 +492,8 @@ the operator messages, the environment and the error recorder), and each claim p
 `RE_OPERATOR_CLAIM` is built from; rows on fakes in `tests/hooks/test_work_product_checks.py`.
 
 **A session under the session-start rules has its page before any stop.** When the transcript carries a
-SessionStart context (`goal_check.session_start`) no older than the goal gate file, a stop with no recorded
-parking-lot URL is `block:no-page:`, whatever earned it; the goal gate lets the setup calls run, so the page can
+SessionStart context (`goal_check.session_start`) no older than the goal check file, a stop with no recorded
+parking-lot URL is `block:no-page:`, whatever earned it; the goal check lets the setup calls run, so the page can
 always be made first. Only the operator's grant, a `REFUSING:`, the ask for a goal and a `NEEDED:` a hook told the
 session to end on are exempt. A `DONE:` with the page recorded is `block:unparked-start-decision:` while a line of
 that context handing the operator a decision or an action is quoted in full by no parked question's question or
@@ -527,10 +527,10 @@ the reason, so the table's order is the refusal precedence. A new veto computes 
 its row at the place in the order where it outranks the rows below it; it is never listed anywhere else.
 `test_stop_refusals.py` fails when a row names a flag `decide()` never assigns.
 
-**A check that reads only what it is handed is a module of its own, importing no part of the gate.** One a stop
+**A check that reads only what it is handed is a module of its own, importing no part of the hook.** One a stop
 reaches only for some messages is imported on first use: `stop_bugged.py` (the `BUGGED:` review), only for a message
 carrying the line, with what it needs from the session passed in as calls made only when the check reaches them, and
-`integration/hooks/test_stop_hook_import_process.py` fails when importing the gate loads it. One every stop reaches is imported by name, as
+`integration/hooks/test_stop_hook_import_process.py` fails when importing the hook loads it. One every stop reaches is imported by name, as
 `question_mentions.py` is: `commit_blocks.py` (what a message's blocks name, what git says is dirty, which of the
 session's writes landed) and `landing_claims.py` (an ask to commit or push and its commit message, a peer's
 landing, a not-on-origin claim with no fetch), which reads the closing question through `stop_tokens.py`, the
@@ -544,9 +544,9 @@ pushes, each read through an `Obligations` of ports, `process_obligations()` for
 parking-lot folders, the `Parked` reads, the newest session start, the allowed payload paths and the error recorder; rows on fakes in `tests/hooks/test_session_obligations.py`) and
 `work_product_checks.py` (a refusal's basis in the operator's words, a claim about what the operator did, read
 through a `Checks`). A group of
-vetoes keeps its composer in the gate (`parked_question_vetoes`, `session_obligation_vetoes`, `work_product_vetoes`),
-so a test patching one check on the gate still reaches it; a test patching a check's own collaborator patches it on
-the module that holds the check. What reads the gate's shared state stays in the gate: the cadence module, the peer
+vetoes keeps its composer in the hook (`parked_question_vetoes`, `session_obligation_vetoes`, `work_product_vetoes`),
+so a test patching one check on the hook still reaches it; a test patching a check's own collaborator patches it on
+the module that holds the check. What reads the hook's shared state stays in the hook: the cadence module, the peer
 registry and the work-product closure judge, which the queue, wait and peer checks read as well.
 
 **A signal earns the stop only if no veto overrides it.** The fourth veto is the one that surprises an
@@ -554,11 +554,11 @@ agent holding a legitimate signal: a gate of this session finished and the sessi
 was not told, so the stop is blocked whatever the message says. One message to that session is the whole
 remedy, and a session with no queued peer is exempt.
 
-Everything else blocks, and the block reason forces the agent to answer the four gate questions
+Everything else blocks, and the block reason forces the agent to answer the four hook questions
 explicitly before it may stop again.
 
 **Prose earns nothing.** A blocker phrase (`blocked on you`, `your call`), a refusal phrase (`I won't`) or a
-decision request (`do you want me to`) is no signal: a message that quotes one, discusses this gate or calls an aside
+decision request (`do you want me to`) is no signal: a message that quotes one, discusses this hook or calls an aside
 "your call" would otherwise stop on a string it never meant as a stop. Only the tokens and the closing question are
 read.
 
@@ -663,7 +663,7 @@ Rows: `tests/hooks/test_stop_queue_handovers.py`.
 ### The third veto: a completion claim that does not restate the operator's goal
 
 **The goal is the operator's: Claude Code's `/goal` first, a `GOAL:` line as the fallback.** `goal_pin.py`
-reads it for this gate, the goal gate and the gate-cadence hook alike:
+reads it for this hook, the goal check and the gate-cadence check alike:
 - **`/goal` first.** Claude Code writes a `goal_status` attachment with the condition and `met: false` when the
   operator runs `/goal`, and again at every stop its own evaluator judges. While one is active, its condition is
   the goal and outranks any `GOAL:` line. A record with `met: true` ends it. A `goal_status` shape the reader
@@ -676,7 +676,7 @@ reads it for this gate, the goal gate and the gate-cadence hook alike:
   message, so a quotation over several paragraphs stays quoted, and a mark must also follow the `GOAL:`, so
   one stray mark earlier in the message cannot silence a real pin. The text form stays because a headless
   `claude -p` prompt cannot run `/goal`.
-- **Whose records count.** Gate feedback, `<system-reminder>` records, compaction summaries and
+- **Whose records count.** Hook feedback, `<system-reminder>` records, compaction summaries and
   `<cross-session-message>` records never set one. A `GOAL:` riding a `tool_result` mid-turn does, because that
   is still the operator typing.
 
@@ -714,7 +714,7 @@ completion claim from a turn that ran nothing at all, the one forgery a count ca
 whole enforces is that a proof was stated, not that the proof holds**: it turns a silent idle stop into an explicit
 claim the operator can check against the transcript.
 
-Both tokens are anchored to the start of a line. The gate reason names them to teach them, so it keeps both
+Both tokens are anchored to the start of a line. The hook reason names them to teach them, so it keeps both
 **inline, mid-sentence**: an agent that quotes the reason back earns nothing by echoing it.
 
 ### The announce-then-stop family is disqualified
@@ -722,7 +722,7 @@ Both tokens are anchored to the start of a line. The gate reason names them to t
 A trailing question mark must not buy a stop for a message whose substance was a promise to act. If the
 closing question's own line matches the announcement pattern (`RE_ANNOUNCE`: `proceeding now`, `continuing now`,
 `next I'll`, `I'll now`, `working on it`, `standing by`, `report back`, `kicking off`, `in the meantime`,
-`while that runs`), the question exemption is withheld and the gate blocks regardless. So is a bare tag
+`while that runs`), the question exemption is withheld and the hook blocks regardless. So is a bare tag
 question of `TAG_QUESTION_MAX_WORDS` words or fewer (`Sound good?`) in a message that announces anywhere, which is
 the evasion scoping to the line would otherwise open. The check reads the closing question's line only, so an aside
 elsewhere never cancels a genuine question, and the block reason names the veto. Rows:
@@ -730,10 +730,10 @@ elsewhere never cancels a genuine question, and the block reason names the veto.
 
 ### A missed question must be re-asked, never self-answered
 
-The gate is regex, so it can block a turn that genuinely asked the user something: a decision phrased without a
+The hook is regex, so it can block a turn that genuinely asked the user something: a decision phrased without a
 trailing `?`, an approval request worded as a statement. An agent that reads that block as "you are not allowed to
 wait" and answers its own question acts on a decision that was the user's to make, which is worse than idling. So
-the block reason states, before the gate questions, that the gate is regex, that it can miss a real question, and
+the block reason states, before the hook questions, that the hook is regex, that it can miss a real question, and
 that if it did the block is a false positive: do not answer the question yourself, do not act on a guess, restate
 the question as one plain sentence ending in `?` and end the turn. It also says that only the tokens and a closing
 `?` are read. The reason is asserted by content, because that text is what the agent acts on: a wording
@@ -742,18 +742,18 @@ regression is a behavioral regression.
 ## `stop_hook_active` is the turn boundary, never an escape
 
 Claude Code sets `stop_hook_active` on a stop that has already been blocked once. Honoring it as an escape,
-allowing the stop because it is set, would cap the gate at one challenge per turn. Read as a boundary it allows
+allowing the stop because it is set, would cap the hook at one challenge per turn. Read as a boundary it allows
 nothing; it says when to reset the count: false means the first stop of a new user turn, true a continuation of
 one already blocked. No turn identity is derived from the transcript.
 
-The gate keeps a per-session state file (`<session>.json` under `claude_temp.stop_gate_state_root_of`) recording
+The hook keeps a per-session state file (`<session>.json` under `claude_temp.stop_hook_state_root_of`) recording
 the refused stops of the current turn. `--max-blocks` (default `DEFAULT_MAX_BLOCKS`) never allows a stop: past it
-the gate keeps blocking and tags the block `past-budget:` (`budget_tag`) in `decisions.log`, so a forged count
+the hook keeps blocking and tags the block `past-budget:` (`budget_tag`) in `decisions.log`, so a forged count
 earns nothing. What ends a run of refusals is the filler streak, the idle run and Claude Code's own cap, below.
 
 ### Where a stop's time goes: timings.log
 
-Every stop appends one line to `timings.log` beside `facts.log`: when, the session, the signal, `setup` (the gate's
+Every stop appends one line to `timings.log` beside `facts.log`: when, the session, the signal, `setup` (the hook's
 import and `main()`'s reads before `decide()`), `decide()`'s whole time, `decide-self` (its own body), then
 `name=ms/calls` for every timed check that ran, slowest first. `TIMED_CHECKS` is derived at import, never listed:
 every plain function `decide()` and the `ALLOW_SIGNALS` checks call by name, and every function those call, generator
@@ -788,10 +788,10 @@ with no process. `test_closure_git_calls.py` counts the git calls through a fake
 ### The state lives under the account root, out of every session's tools
 
 The state directory and its `decisions.log`, `facts.log` and `timings.log` sit under the account root
-(`claude_temp.stop_gate_state_root_of`), beside the quarantine records. A session runs as the same account and its file tools
-treat that root as scratch space, so the folder's ACL cannot keep it out; the hooks do. `main_checkout_check.py` treats a file-tool write under it as a gate
+(`claude_temp.stop_hook_state_root_of`), beside the quarantine records. A session runs as the same account and its file tools
+treat that root as scratch space, so the folder's ACL cannot keep it out; the hooks do. `main_checkout_check.py` treats a file-tool write under it as a hook
 change, so the dispatcher quarantines the session that tried it, and `shell_command_rules.py` denies any shell
-command naming `claude-stopgate`, script bodies included, since text cannot tell a read from a write. Its logs are
+command naming `claude-stop-hook`, script bodies included, since text cannot tell a read from a write. Its logs are
 read with the Read tool or `hook_status.py`. A change of root leaves a running session's block count, delivered
 asks and goal latch behind: the latch is re-read from the transcript, and a lost count or delivered ask costs one
 extra refusal or one repeat, never a stop.
@@ -799,22 +799,22 @@ extra refusal or one repeat, never a stop.
 ### A run of filler ends at four, with a reason
 
 **`FILLER_STREAK_LIMIT = 4`.** The state file also counts `idle`: how many refused stops in a row came with no tool
-call between them. A block extends the run only when `stop_hook_active` is set and the transcript shows the gate's
+call between them. A block extends the run only when `stop_hook_active` is set and the transcript shows the hook's
 own feedback with no tool call after it (`facts["tool_uses_since_block"] == 0`), so a run is never inferred from
 the counter, and a static transcript never makes one. Any tool call starts it again, and so does an operator message
 since the last refusal (its marker differs from the streak's), since a refusal before the operator wrote and one
-after it are two answers to two messages, never a run. At the fourth, the gate
+after it are two answers to two messages, never a run. At the fourth, the hook
 returns `eject:filler-streak:<tag><n>` instead of a block: the envelope is `continue: false` with a `stopReason`
 the operator sees, saying the turn was ended, not earned, and naming the last refusal, and the signal is in
 `decisions.log`. Without it, a session answering every refusal with a line of prose runs to Claude Code's
-nine-block cap below, which ends the turn with no trace in the gate's log. Rows: `tests/hooks/test_stop_hook_streak.py`.
+nine-block cap below, which ends the turn with no trace in the hook's log. Rows: `tests/hooks/test_stop_hook_streak.py`.
 
 ### Any run of refused stops ends at six, however it was reopened
 
 **`IDLE_RUN_LIMIT = 6`.** The filler streak gives credit for a reworded stop and needs `stop_hook_active`, so a
 session can still answer the same refusal with alternating lines for hundreds of turns. `idleRun` in the state file
 (`idle_run`) counts refused stops in a row with no working tool call since the one before, since the operator last
-wrote, with no remedy credit and whether or not `stop_hook_active` is set. At six, the gate returns
+wrote, with no remedy credit and whether or not `stop_hook_active` is set. At six, the hook returns
 `eject:idle-run:<tag>`, which the envelope ends with `continue: false` even while /goal decides the stop. A read,
 a `git fetch`, `status`, `log` or `diff`, and a read of the gate queue, slot or records (`Join-GateQueue.ps1 -Show`,
 `GateSlot.ps1 -Status`, `gate_status_cli.py`) are no work (`read_only_command`), so polling never resets the run;
@@ -822,7 +822,7 @@ an earned stop clears it (`reset_refusal_streak`).
 
 **Any Stop hook's feedback is a refused stop** (`session._refuses`). A refusal /goal decides over is only a
 systemMessage, so the one record the session gets back is /goal's own `Stop hook feedback:`. Latching only on this
-gate's `STOP HOOK:` text finds no refused stop under /goal, which leaves `since_block` at `None`, so neither run can
+hook's `STOP HOOK:` text finds no refused stop under /goal, which leaves `since_block` at `None`, so neither run can
 count. Pinned by `test_stop_idle_run.py`: alternating stops with a fetch every third and /goal's feedback
 after each end the turn at six, and a working call between stops never does.
 
@@ -850,11 +850,11 @@ fact and the decision log line beside them) goes through one `Refused` store (`p
 `refused` when handed), so the rows hold it in memory: `tests/hooks/test_stop_refused_state.py`.
 
 The eject is never a stop either. Its state carries `ejected`, and `eject_owed` refuses every stop after it as
-`repeat-refused-stop:` (`EJECT_OWED_REASON`) while no working tool call has run since (since the gate's last feedback, else
+`repeat-refused-stop:` (`EJECT_OWED_REASON`) while no working tool call has run since (since the hook's last feedback, else
 since the operator's message) and the operator's newest message is the one the eject recorded (`ejectMarker`,
 `last_operator_marker`). A tool call clears it, and so does an operator message, which takes the turn back; a peer's
 message or an idle notice never does. Without it, four lines of filler end
-the turn the gate refused to end, and the next turn starts with nothing owed. Rows:
+the turn the hook refused to end, and the next turn starts with nothing owed. Rows:
 `tests/hooks/test_stop_refused_state.py`, `tests/hooks/test_stop_hook_streak.py`.
 
 **Only work restarts the run.** A tool call between two refused stops restarts the run only when it could change
@@ -862,7 +862,7 @@ something (`tool_work.call_is_work`): a Read, Glob, Grep, ListAgents or ToolSear
 and a shell command opening with a Get-, Test-, Measure- or Select- cmdlet, a listing, or a git command
 that changes no tree (`tool_work.read_only_command`) are looks, not work, and leave the run as it was. Otherwise a
 session with no token to write pads each refusal with a read of the slot file or a time stamp and never meets the
-eject. A tool the gate does not know counts as work, so a new tool never ejects a working session by mistake.
+eject. A tool the hook does not know counts as work, so a new tool never ejects a working session by mistake.
 
 **The count outlasts the turn.** The state file also carries `streak`, the refused stops with no working tool call
 before them since the operator last wrote (`streakMarker`, the newest operator record's identity). It fires nothing: the eject
@@ -875,18 +875,18 @@ resets it.
 ### Claude Code's own cap binds first, at nine
 
 **`--max-blocks` never binds.** Claude Code ends the turn itself after nine consecutive Stop-hook blocks. The cap is
-raised with `CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`, which `settings.json` does not set. The gate never learns of the
+raised with `CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`, which `settings.json` does not set. The hook never learns of the
 override: its log's last line for that turn is `block:9`, and no allow follows. So nine blocked stops end any turn,
 whatever the messages say; the filler streak and the idle run above end it earlier, with a reason in the log.
 
 The platform message's advice, to check `stop_hook_active` and return success while it is true, is the escape the
-`stop_hook_active` section above rejects, because it would cap the gate at one challenge per turn.
+`stop_hook_active` section above rejects, because it would cap the hook at one challenge per turn.
 
 ### `/goal` is a second Stop hook, so an earned stop ends the turn with `continue: false`
 
 **Claude Code's `/goal` registers a Stop hook of its own, a prompt hook that blocks every stop until its condition
-is met, and a block from either hook continues the turn.** An allow from this gate is therefore not a stop while a
-`/goal` is active. The trap: the gate saves an allowed ask as delivered, so when `/goal` reopens the turn, the
+is met, and a block from either hook continues the turn.** An allow from this hook is therefore not a stop while a
+`/goal` is active. The trap: the hook saves an allowed ask as delivered, so when `/goal` reopens the turn, the
 restated ask is `block:repeat-question:`, a status is "nothing earns a stop", and no message ends the turn before
 the nine-block cap. A transcript shows it as `stop_hook_summary` records naming two hooks, followed by a
 `goal_status` record with `met: false`.
@@ -948,12 +948,12 @@ goal opens its `stopReason` with it, and a routine refusal is one line, `STOP HO
 sentence> <next step> Full reason: <file>`. The next step (`next_step_text`) is whatever the reason names as one
 mechanical move: the next declared item with the operator's words that directed it (`next_item_action`,
 `item_approval`), or the exact line a wording remedy asks for (`WRITE_THIS_LINE`, such as a hand-off line naming a
-standing item's peer by session id), so the line a session sees always carries its step, never only a file to read. The file is `<session>.refusal.txt` in the gate's state folder and holds the whole
+standing item's peer by session id), so the line a session sees always carries its step, never only a file to read. The file is `<session>.refusal.txt` in the hook's state folder and holds the whole
 reason, with the token menu, the help and `BUGGED:` paragraphs and the rules pointer taken out, since the rules card
 already sits in the session's context; a refused stop's first step is to read it. When the file cannot be written,
 the feedback carries that whole reason instead. The verdict is marked with emoji. `STOP HOOK:` stays first, because every refusal reader matches that prefix. Only `envelope()`
 shortens the text: `decide()` and the `*_REASON` constants carry it in full, so a row judging a reason judges
-what the gate decided. A stop the gate allows without a token names the rule that allows it (`🟢 EARNED (woken-with-ask-pending)`).
+what the hook decided. A stop the hook allows without a token names the rule that allows it (`🟢 EARNED (woken-with-ask-pending)`).
 
 **A wait on your own gate or probe stands with items open.** `waiting_on_own_gate` passes `allow_open` to
 `work_product_problem` while the session's own gate or probe is live (`own_gate_running`, `own_gate_holds_slot`):
@@ -1005,7 +1005,7 @@ disk.** Without it the declaration, the cadence ledger, the refused-stop and ask
 verdicts written under the cleared goal keep holding the session to it. Claude Code writes the clear as a `system`
 `local_command` record whose `/goal` arguments are exactly `clear`, which no session can write; a goal the evaluator
 judges met is a `goal_status` record with `met: true` and sweeps nothing, and so does a `/goal clear <words>`, which
-sets a goal. No hook runs on the clear itself, so the dispatcher, this gate's entry and the prompt gate each call
+sets a goal. No hook runs on the clear itself, so the dispatcher, this hook's entry and the prompt hook each call
 the sweep before they judge anything, and the first hook call after a clear deletes `goal_bound_paths`. The clear's
 uuid is latched in `<session>.goal-cleared.json`, which no sweep deletes, so the same clear never sweeps a later goal's
 state; a path it could not delete leaves the latch unwritten and the next call tries again, and a path last written
@@ -1232,7 +1232,7 @@ A standing item carries the approval `harness/hooks/declaration.py` bound when i
 answer read back, checked once at that write and stored with the message it bound to (`standing_approved` reads the
 binding, never the transcript). An item with no binding refuses every hand-off but one: the `NEEDED:` naming, by its qN id,
 the parked question its `pending` holds while a read shows that question open (`needed_names_pending`), since that
-ask for the missing approval is the one stop the item leaves. The declaration-edit gate judges only `repos` items, so this check is the standing items' own. An open one cancels the gate-wait excuse for an ungated repo
+ask for the missing approval is the one stop the item leaves. The declaration-edit check judges only `repos` items, so this check is the standing items' own. An open one cancels the gate-wait excuse for an ungated repo
 unless it carries `pending`, naming a parked question no read shows answered or withdrawn (`parked_standing`, judged by
 `waits_on_open_question`). The id must be known (`known_lookup`): a question the session parked on its own page, or
 one a read in this stop attempt shows open on any page, another session's included. An id never parked and shown open
@@ -1344,7 +1344,7 @@ holds a sentence ending in `?` and no other sentence opening with a verb that di
 `DIRECTIVE_VERBS`). Undeclared work stays unstarted: the declaration refuses an item without the operator's
 directing words. Rows: `tests/hooks/test_stop_operator_asks.py`, `tests/hooks/test_stop_item_remedy.py`.
 
-### A read-only ask declares no items, and the gate checks that it edited nothing
+### A read-only ask declares no items, and the hook checks that it edited nothing
 
 An item names a file it changes, so a goal that changes no file in any
 repo (a review, an audit, a report) has no item to declare and nothing to gate. Its declaration is the one
@@ -1430,29 +1430,29 @@ A change that waits on the operator's commit is not done. The stop is a `QUEUED:
 with the message block (requirement 4 of the `QUEUED:` rules above). Rows: `tests/hooks/test_closure_leftovers.py`,
 `tests/hooks/test_closure_decision.py`, and for the merged branch `tests/hooks/test_merged_branches.py`.
 
-## Unreadable input fails open; a crashing gate fails closed
+## Unreadable input fails open; a crashing hook fails closed
 
-A missing transcript, a corrupt transcript or a malformed payload gives the gate nothing to judge, and the stop
+A missing transcript, a corrupt transcript or a malformed payload gives the hook nothing to judge, and the stop
 proceeds.
 
-An unhandled error inside the gate is different: `failed_stop` blocks the stop as `block:error:<exception>` on
+An unhandled error inside the hook is different: `failed_stop` blocks the stop as `block:error:<exception>` on
 every call, retries included, because an unjudged stop must not pass as an earned one. The only exit is Claude
-Code's own consecutive-block cap, so a crashing gate shows the operator a block loop naming the exception. Rows:
+Code's own consecutive-block cap, so a crashing hook shows the operator a block loop naming the exception. Rows:
 `tests/hooks/test_stop_entry.py`, `tests/hooks/test_stop_failed.py`.
 
 ## The suites
 
 Each rule's logic is a unit row in a `tests/hooks/test_stop_*.py` file, called directly with every collaborator handed
 in: a phase takes its bundle of ports (`Allows`, `Queues`, `Waits`, `Items`, `PeerWaits`, `Handoffs`, `Refused` and the
-rest), and a row hands one of fakes, so no row patches the gate's own names, starts a process or touches disk. The
+rest), and a row hands one of fakes, so no row patches the hook's own names, starts a process or touches disk. The
 shared fakes are `tests/hooks/stop_bench.py`, the record builders `tests/transcript_records.py`. `decide()` takes a
 `Decision` of bundle overrides and `judged_stop` a `Judging`, so a row of either judges the wiring without the live
 readers. What only a real process proves (the launcher, the entry's stdin and stdout, a legacy encoding, the import
 cost) is wiring under `integration/hooks/`.
 
 The allow/block distinction is the whole point, and is the same one `PRETOOLUSE-HOOK.md` records: a row that cannot
-separate "the gate blocked this" from "the gate said nothing" cannot verify the gate at all, so every row asserts the
-signal or the reason, never only that the gate returned.
+separate "the hook blocked this" from "the hook said nothing" cannot verify the hook at all, so every row asserts the
+signal or the reason, never only that the hook returned.
 
 ## Wiring
 
@@ -1470,18 +1470,18 @@ reads only the rows past the ones it already holds.
 
 A block does not erase anything. The turn's text is delivered before `Stop` fires, so a finding stated in
 a blocked message stays on screen; the continuation appends work after it. Findings are not lost by the
-gate.
+hook.
 
 The real risk is behavioral: an agent that knows report-shaped turns get blocked can learn to stop writing
-findings down and work silently instead, a worse failure than the idling this gate targets. The block
+findings down and work silently instead, a worse failure than the idling this hook targets. The block
 reason says so explicitly, and directs durable findings into the doc that owns the subject
 (the repo's agent guide) before continuing, so that continuing cannot bury them.
 
 It deliberately names no working document. Pointing agents at a temporary one teaches them to file
-durable findings somewhere designed to be thrown away, and the gate reason is read by every agent on
+durable findings somewhere designed to be thrown away, and the hook reason is read by every agent on
 every blocked turn, so whatever it names becomes the default destination.
 
-## Checklist when changing the gate
+## Checklist when changing the hook
 
 1. Run Harness's gate; the Stop hook's unit rows, its wiring rows and the `Stop hook card lint` step are its steps.
 2. A launcher change is registered only once every machine's checkout holds the new file, since `settings.json`
@@ -1503,15 +1503,15 @@ every blocked turn, so whatever it names becomes the default destination.
 7. **If a signal is corroborated by transcript evidence, add the row where the evidence is absent**, and its mirror
    where the evidence is stuck present; a corroborating signal without both is untested by construction.
 8. **After editing a reason, check the wording both ways.** It must not contain a trigger at a line start (quoting
-   the gate becomes a bypass), and what it instructs must still route into something a detector matches (a compliant
+   the hook becomes a bypass), and what it instructs must still route into something a detector matches (a compliant
    agent gets blocked for obeying). That is why the reasons name the tokens inline, mid-sentence.
 9. **Read the decision log first.** Every exit path appends `<timestamp>\t<session>\t<signal>` to `decisions.log`
    in the state directory: an `allow:<signal>`, a `block:<tag><n>` (prefixed `past-budget:` past `--max-blocks`),
-   `block:error:<exception>` when the gate itself raised (`write_error` appends the traceback to `errors.log`), or an
+   `block:error:<exception>` when the hook itself raised (`write_error` appends the traceback to `errors.log`), or an
    `eject:` signal. `facts.log` adds what the commit-state veto owed and called stale (`repos=`).
    `continuing_is_impossible` returns the signal's name rather than True, so a row asserts the signal that fired,
    never only the verdict: when two detectors share vocabulary, a verdict proves only that something allowed the stop.
-10. **To audit past decisions, run the gate; never reimplement it.** A rewrite of the detectors measures the
+10. **To audit past decisions, run the hook; never reimplement it.** A rewrite of the detectors measures the
     rewrite. Two traps in the transcript records: `preventedContinuation` is false for both outcomes and is not the
-    discriminator, and the gate's own feedback is a meta user record, so a walk back to the operator's last turn
+    discriminator, and the hook's own feedback is a meta user record, so a walk back to the operator's last turn
     skips it.
