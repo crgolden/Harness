@@ -306,11 +306,15 @@ def evaluate(
         return premature
     if unshown:
         return DENY, unshown
-    if discharges(tool_name, arguments, owing.scratch_root):
+    launches = launched_checkout(tool_name, arguments) is not None
+    if discharges(tool_name, arguments, owing.scratch_root) and not launches:
         return None
     found = owed_cards(tool_name, arguments, session_id, owing)
     if found is None:
         return None
+    if launches:
+        untold = card_owed.untold_waiters(found)
+        return refusal(untold) if untold else None
     return owed_refusal(tool_name, arguments, session_id, transcript, found, turns=turns)
 
 

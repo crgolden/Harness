@@ -503,9 +503,135 @@ def test_must_owe_a_waiting_session_this_sessions_newest_verdict() -> None:
     bench.record(gate_status.VERDICT_PASSED, completed)
     bench.card(gate_status.VERDICT_PASSED, completed)
     waiter = bench.waiter()
-    assert bench.owed_now() == [
-        card_owed.VERDICT_OWED.format(waiter=waiter, verdict=gate_status.VERDICT_PASSED, at=completed)
+    assert bench.owed_now() == [bench.verdict_line(waiter, completed)]
+
+
+def test_must_owe_every_session_queued_before_the_run_finished_and_not_only_the_first() -> None:
+    bench, joined = Bench(), card_bench.moment()
+    completed = card_bench.later(joined).isoformat()
+    bench.passed(completed)
+    waiters = [bench.runs(generated.session_id()) for _ in range(generated.count())]
+    entries = [
+        {card_owed.QUEUE_SESSION: waiter, claude_temp.GATE_QUEUE_JOINED_AT: joined.isoformat()} for waiter in waiters
     ]
+    bench.files.write_text(os.path.join(bench.slot_root, card_owed.GATE_QUEUE_FILE), json.dumps(entries))
+    assert bench.owed_now() == [bench.verdict_line(waiter, completed) for waiter in sorted(waiters)]
+
+
+def test_must_owe_a_queued_session_whose_join_time_is_unread() -> None:
+    bench, completed = Bench(), card_bench.moment().isoformat()
+    bench.passed(completed)
+    waiter = bench.queued()
+    assert bench.owed_now() == [bench.verdict_line(waiter, completed)]
+
+
+def test_control_a_session_queued_after_the_run_finished_is_owed_nothing() -> None:
+    bench, finished = Bench(), card_bench.moment()
+    bench.passed(finished.isoformat())
+    bench.queued(card_bench.later(finished))
+    assert bench.owed_now() == []
+
+
+def test_control_a_queued_session_already_told_is_owed_nothing() -> None:
+    bench, joined = Bench(), card_bench.moment()
+    completed = card_bench.later(joined).isoformat()
+    bench.passed(completed)
+    bench.told({bench.queued(joined): completed})
+    assert bench.owed_now() == []
+
+
+def test_control_this_sessions_own_queue_entry_is_owed_nothing() -> None:
+    bench, joined = Bench(), card_bench.moment()
+    bench.passed(card_bench.later(joined).isoformat())
+    bench.queue(bench.runs(bench.session), bench.repo, joined)
+    assert bench.owed_now() == []
+
+
+def test_must_owe_a_session_whose_last_stop_queued_behind_this_one() -> None:
+    bench, stopped = Bench(), card_bench.moment()
+    completed = card_bench.later(stopped).isoformat()
+    bench.passed(completed)
+    waiter = bench.stopped(stopped)
+    assert bench.owed_now() == [bench.verdict_line(waiter, completed)]
+
+
+def test_control_a_session_whose_last_stop_queued_behind_another_is_owed_nothing() -> None:
+    bench, stopped = Bench(), card_bench.moment()
+    bench.passed(card_bench.later(stopped).isoformat())
+    bench.stopped(stopped, peer=generated.session_id())
+    assert bench.owed_now() == []
+
+
+def test_control_a_session_that_stopped_after_the_run_finished_is_owed_nothing() -> None:
+    bench, finished = Bench(), card_bench.moment()
+    bench.passed(finished.isoformat())
+    bench.stopped(card_bench.later(finished))
+    assert bench.owed_now() == []
+
+
+def test_must_owe_a_session_that_stopped_before_the_run_finished_and_again_after_it() -> None:
+    bench, stopped = Bench(), card_bench.moment()
+    finished = card_bench.later(stopped)
+    bench.passed(finished.isoformat())
+    waiter = bench.stopped(stopped)
+    bench.stops(waiter, card_bench.later(finished), generated.session_id(), bench.session)
+    assert bench.owed_now() == [bench.verdict_line(waiter, finished.isoformat())]
+
+
+def test_control_a_session_that_first_named_this_one_after_the_run_finished_is_owed_nothing() -> None:
+    bench, stopped = Bench(), card_bench.moment()
+    finished, another = card_bench.later(stopped), generated.session_id()
+    bench.passed(finished.isoformat())
+    waiter = bench.stopped(stopped, peer=another)
+    bench.stops(waiter, card_bench.later(finished), another, bench.session)
+    assert bench.owed_now() == []
+
+
+def test_must_drop_the_wait_of_a_session_whose_next_stop_names_nobody() -> None:
+    bench, stopped = Bench(), card_bench.moment()
+    bench.passed(card_bench.later(stopped).isoformat())
+    card_owed.note_stop(bench.stopped(stopped), [], bench.cards())
+    assert bench.owed_now() == []
+
+
+def test_control_a_stop_naming_nobody_with_no_wait_kept_writes_nothing() -> None:
+    bench = Bench()
+    card_owed.note_stop(generated.session_id(), [], bench.cards())
+    assert bench.files.file_paths() == set()
+
+
+def test_control_a_waiting_session_that_no_longer_runs_is_owed_nothing() -> None:
+    bench, joined = Bench(), card_bench.moment()
+    bench.passed(card_bench.later(joined).isoformat())
+    bench.queued(joined)
+    bench.running = {}
+    assert bench.owed_now() == []
+
+
+def test_control_a_session_nobody_waits_on_asks_for_no_address() -> None:
+    bench = Bench()
+    bench.passed(card_bench.moment().isoformat())
+    bench.owed_now()
+    assert (bench.addresses.__name__, bench.session) not in bench.asked
+
+
+def test_must_judge_a_session_that_queued_since_the_memo_was_written() -> None:
+    bench, joined = Bench(), card_bench.moment()
+    completed = card_bench.later(joined).isoformat()
+    bench.passed(completed)
+    before = bench.owed()
+    waiter = bench.queued(joined)
+    assert (before, bench.owed()) == ([], [bench.verdict_line(waiter, completed)])
+
+
+def test_must_judge_a_session_that_stopped_since_the_memo_was_written() -> None:
+    bench, stopped = Bench(), card_bench.moment()
+    completed = card_bench.later(stopped).isoformat()
+    bench.now = stopped.timestamp()
+    bench.passed(completed)
+    before = bench.owed()
+    waiter = bench.stopped(stopped)
+    assert (before, bench.owed()) == ([], [bench.verdict_line(waiter, completed)])
 
 
 def test_control_a_waiting_session_already_told_owes_nothing() -> None:
@@ -522,9 +648,7 @@ def test_must_owe_a_waiting_session_told_only_an_older_verdict() -> None:
     bench.card(gate_status.VERDICT_PASSED, completed)
     waiter = bench.waiter()
     bench.told({waiter: generated.lowercase_token()})
-    assert bench.owed_now() == [
-        card_owed.VERDICT_OWED.format(waiter=waiter, verdict=gate_status.VERDICT_PASSED, at=completed)
-    ]
+    assert bench.owed_now() == [bench.verdict_line(waiter, completed)]
 
 
 def test_control_a_waiting_session_with_no_verdict_of_this_session_owes_nothing() -> None:
@@ -792,12 +916,11 @@ def test_must_name_the_checkout_of_each_card_the_owed_lines_name() -> None:
     assert card_owed.owed_checkouts(bench.owed_now()) == [bench.checkout]
 
 
-def test_must_name_the_gated_checkout_for_a_waiters_verdict_debt() -> None:
-    bench, completed = Bench(), generated.lowercase_token()
-    bench.record(gate_status.VERDICT_PASSED, completed)
-    bench.card(gate_status.VERDICT_PASSED, completed)
+def test_must_name_no_checkout_for_a_waiters_verdict_debt_so_it_holds_work_everywhere() -> None:
+    bench = Bench()
+    bench.passed(generated.lowercase_token())
     bench.waiter()
-    assert card_owed.owed_checkouts(bench.owed_now()) == [bench.checkout]
+    assert card_owed.owed_checkouts(bench.owed_now()) is None
 
 
 def test_must_name_the_gated_checkout_for_a_drifted_gates_rerun() -> None:
@@ -1028,6 +1151,26 @@ def test_control_a_recipient_naming_another_sessions_socket_tells_no_waiter() ->
     bench.registry(transcript, generated.session_id(), socket)
     card_owed.stamp_told(bench.session, socket, transcript, generated.lowercase_token(), bench.cards())
     assert bench.told_rows() == {}
+
+
+def test_must_stamp_told_a_queued_session_so_one_message_pays_its_debt() -> None:
+    bench, joined, socket = Bench(), card_bench.moment(), generated.lowercase_token()
+    completed, transcript = card_bench.later(joined).isoformat(), bench.transcript()
+    bench.passed(completed)
+    bench.registry(transcript, bench.queued(joined), socket)
+    card_owed.stamp_told(bench.session, socket, transcript, completed, bench.cards())
+    assert bench.owed_now() == []
+
+
+def test_must_leave_the_second_queued_session_owed_once_only_the_first_is_told() -> None:
+    bench, joined, socket = Bench(), card_bench.moment(), generated.lowercase_token()
+    completed, transcript = card_bench.later(joined).isoformat(), bench.transcript()
+    bench.passed(completed)
+    second = bench.stopped(joined)
+    bench.registry(transcript, bench.queued(joined), socket)
+    bench.registry(transcript, second, generated.lowercase_token())
+    card_owed.stamp_told(bench.session, socket, transcript, completed, bench.cards())
+    assert bench.owed_now() == [bench.verdict_line(second, completed)]
 
 
 class Launches:

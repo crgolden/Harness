@@ -435,9 +435,30 @@ The parked messages are owed only by a stop that hands the work over to land (`o
 for, or waiting on, a landing, and `DONE:`. Any other stop leaves the tree still changing, so it owes no re-park.
 
 **A gate verdict's owed actions refuse every stop but the grant and a refusal** (`block:verdict-actions:`, through
-`card_owed.owed`): its card refreshed, the waiting peer told, and a fix item declared for a red verdict unless one of
-its repo's items was marked done after it (`fixed_since`). The refusal is headlined as that duty, never as a missing
+`card_owed.owed`): its card refreshed, every waiting session told, and a fix item declared for a red verdict unless one
+of its repo's items was marked done after it (`fixed_since`). The refusal is headlined as that duty, never as a missing
 commit message, so the reason names the check that failed.
+
+**Every session waiting on a finished run is owed its verdict, not only the first in the queue**
+(`card_owed.waiting_on`). Three records name a waiter, and one is enough:
+
+| Record beside the gate slot | Who it names |
+|---|---|
+| `gate-waiters.json` | a session whose declaration waits on this one (`declaration_cli.py link --waits-on`) |
+| `gate-queue.json` | every other session in the queue that joined before the run finished |
+| `stop-waits/<session id>.json` | a session whose last stop ended its turn on a `QUEUED:` line naming this one |
+
+The Stop hook writes the third as each stop that ends a turn settles (`note_stop_wait`), since `QUEUED:` is the only
+token that waits on another session. It holds, for each session named, the time of the first of the stops in a row that
+named it, so a waiter that stops again after the run finished is still owed the verdict. The next ended stop that names
+nobody empties it, and a refused stop leaves it as it was. A time that cannot be read counts as waiting.
+
+A waiter is owed only while its process runs on this machine and its registry entry holds a messaging socket
+(`stop_check.running_addresses`), so nothing is owed to a session no message can reach. The line names the waiter's
+address, a delivered `SendMessage` to it stamps it told for that run, and until each one is told the PreToolUse check
+refuses every tool that does not discharge the debt, in any checkout, the next gate launch included. The run is read
+from this session's parked cards, so a gate run with no card owes only the queue head its handover (the fourth veto).
+Rows: `tests/hooks/test_card_owed.py`, `tests/hooks/test_card_owed_check.py`, `tests/hooks/test_stop_waits.py`.
 
 **With no goal pinned, an ask for one ends the turn** (`asks_for_a_goal`). The goal check runs no tool until a goal
 is set, so a veto whose remedy is a tool call (`block:peer-owed:`, `block:unreported-gate:`,
@@ -551,8 +572,8 @@ registry and the work-product closure judge, which the queue, wait and peer chec
 
 **A signal earns the stop only if no veto overrides it.** The fourth veto is the one that surprises an
 agent holding a legitimate signal: a gate of this session finished and the session first in the gate queue
-was not told, so the stop is blocked whatever the message says. One message to that session is the whole
-remedy, and a session with no queued peer is exempt.
+was not told, so the stop is blocked whatever the message says. One message to that session settles this veto;
+the verdict every other waiting session is owed is a gate verdict's owed action (`block:verdict-actions:`).
 
 Everything else blocks, and the block reason forces the agent to answer the four hook questions
 explicitly before it may stop again.
@@ -642,8 +663,9 @@ Rows: `tests/hooks/test_commit_block_messages.py`, `tests/hooks/test_commit_bloc
 
 ### The fourth veto: a finished gate the queue head was not told about
 
-**Only the session first in the account's gate queue is owed a message, and only while its handover is
-undelivered.** Whenever the gate slot is released, or the queue's head leaves with the slot free, the gate library
+**This veto covers the slot's handover, owed to the session first in the account's gate queue while it is
+undelivered.** Every other waiting session is owed the verdict by `card_owed.waiting_on`, and one message to the head
+settles both. Whenever the gate slot is released, or the queue's head leaves with the slot free, the gate library
 records the handover in `gate-handover.json` beside the slot (`from`, `to`, `since`, `delivered` false) and wakes
 nobody, so this veto is the wake. It reads that record and nothing else about gates (`owed_handover`): it owes a stop
 only when the record names this session as `from`, `delivered` is false, and no `SendMessage` addressed to `to`

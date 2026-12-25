@@ -6,7 +6,7 @@ from typing import Any
 
 from harness.hooks import card_owed, declaration, declaration_fields, parking_lot_commits
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import gate_status, messages, plain_words, session_home
+from harness.shared import claude_temp, gate_status, messages, plain_words, session_home
 from harness.testing import generated
 from harness.transcripts import handle, session
 from tests import picks
@@ -54,6 +54,7 @@ class Bench:
         self.commit: str | None = generated.commit_sha()
         self.dirty: list[str] = [generated.lowercase_token()]
         self.stashed: set[tuple[str, str]] = set()
+        self.running: dict[str, str] = {}
 
     def uncommitted(self, checkout: str) -> list[str]:
         self.asked.append((self.uncommitted.__name__, checkout))
@@ -92,6 +93,7 @@ class Bench:
             starting=self.starting,
             launch_watch=self.launch_watch,
             peer_wait_max=lambda: self.budget,
+            addresses=self.addresses,
             gate_slot_root=self.slot_root,
             account_root=self.account_root,
             clock=lambda: self.now,
@@ -185,7 +187,41 @@ class Bench:
             card_owed.WAIT_AT: self.now if at is None else at,
         }
         self.files.write_text(os.path.join(self.slot_root, card_owed.WAITERS_FILE), json.dumps(rows))
+        return self.runs(waiter)
+
+    def runs(self, waiter: str) -> str:
+        self.running[waiter] = generated.lowercase_token()
         return waiter
+
+    def addresses(self, session: str) -> dict[str, str]:
+        self.asked.append((self.addresses.__name__, session))
+        return dict(self.running)
+
+    def queued(self, joined: datetime | None = None) -> str:
+        waiter = generated.session_id()
+        self.queue(waiter, generated.repo_name(), joined)
+        return self.runs(waiter)
+
+    def stopped(self, at: datetime, peer: str | None = None) -> str:
+        return self.runs(self.stops(generated.session_id(), at, peer or self.session))
+
+    def stops(self, waiter: str, at: datetime, *peers: str) -> str:
+        self.now = at.timestamp()
+        card_owed.note_stop(waiter, peers, self.cards())
+        return waiter
+
+    def verdict_line(self, waiter: str, completed: str) -> messages.Text:
+        return messages.text(
+            card_owed.VERDICT_OWED,
+            waiter=waiter,
+            verdict=gate_status.VERDICT_PASSED,
+            at=completed,
+            address=self.running[waiter],
+        )
+
+    def passed(self, completed: str) -> None:
+        self.record(gate_status.VERDICT_PASSED, completed)
+        self.card(gate_status.VERDICT_PASSED, completed)
 
     def wait_rows(self) -> Record:
         try:
@@ -201,8 +237,12 @@ class Bench:
     def told_rows(self) -> Record:
         return narrowed(json.loads(self.files.read_text(os.path.join(self.commits, card_owed.TOLD_FILE))), dict)
 
-    def queue(self, session: str, repo: str) -> None:
-        entry = {card_owed.QUEUE_SESSION: session, card_owed.QUEUE_REPO: repo}
+    def queue(self, session: str, repo: str, joined: datetime | None = None) -> None:
+        entry = {
+            card_owed.QUEUE_SESSION: session,
+            card_owed.QUEUE_REPO: repo,
+            claude_temp.GATE_QUEUE_JOINED_AT: joined.isoformat() if joined else None,
+        }
         text = plain_words.BYTE_ORDER_MARK + json.dumps([entry])
         self.files.write_text(os.path.join(self.slot_root, card_owed.GATE_QUEUE_FILE), text)
 

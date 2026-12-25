@@ -113,6 +113,7 @@ class Stop:
         self.out = generated.text()
         self.signal = word()
         self.signals: list[str] = []
+        self.noted: list[str] = []
         self.raises: Exception | None = None
         self.deciding: Any = None
         self.handed_loader: Any = None
@@ -182,6 +183,10 @@ class Stop:
         self.log.append(self.facts)
         self.signals.append(signal)
 
+    def note_wait(self, session: str, signal: str, *_: Any) -> None:
+        self.log.append(self.note_wait)
+        self.noted.append(signal)
+
     def judging(self) -> check.Judging:
         return check.Judging(
             load_cadence=self.load,
@@ -192,6 +197,7 @@ class Stop:
             mark_stopped=self.mark,
             envelope=self.envelope,
             facts_row=self.facts,
+            note_wait=self.note_wait,
             decide=self.decide,
         )
 
@@ -211,6 +217,7 @@ def order(stop: Stop) -> list[object]:
         stop.envelope,
         stop.end_decision,
         stop.facts,
+        stop.note_wait,
     ]
 
 
@@ -230,6 +237,12 @@ def test_must_settle_the_stop_s_timing_on_the_signal_the_envelope_settled_on() -
     stop = Stop()
     stop.judge()
     assert (stop_timings.SIGNAL_FIELD, stop.signal) in stop_timings.run_fields()
+
+
+def test_must_note_the_wait_of_the_signal_the_envelope_settled_on() -> None:
+    stop = Stop()
+    stop.judge()
+    assert stop.noted == [stop.signal]
 
 
 def test_must_end_the_memo_and_record_an_error_when_judging_raises() -> None:
@@ -292,6 +305,11 @@ def test_must_bind_the_handed_adapters_to_marking_the_stop() -> None:
     adapters = fake_adapters()
     marking = check.process_judging(adapters).mark_stopped
     assert bound(marking) == (answer_owed.mark_stopped, dict(owed=adapters))
+
+
+def test_must_bind_the_handed_adapters_to_noting_the_wait() -> None:
+    adapters = fake_adapters()
+    assert bound(check.process_judging(adapters).note_wait) == (check.note_stop_wait, dict(waits=adapters))
 
 
 def test_must_owe_a_checkpoint_for_an_answer_refused_as_routine() -> None:

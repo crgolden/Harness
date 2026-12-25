@@ -535,23 +535,46 @@ def test_must_let_an_edit_outside_every_owed_cards_checkout_through() -> None:
 
 def told_owed(owner: Owner) -> messages.Text:
     bench, completed = owner.bench, generated.lowercase_token()
-    bench.record(gate_status.VERDICT_PASSED, completed)
-    bench.card(gate_status.VERDICT_PASSED, completed)
-    waiter = bench.waiter()
-    return messages.text(card_owed.VERDICT_OWED, waiter=waiter, verdict=gate_status.VERDICT_PASSED, at=completed)
+    bench.passed(completed)
+    return bench.verdict_line(bench.waiter(), completed)
 
 
-def test_must_let_an_edit_outside_the_gated_checkout_through_while_a_waiter_is_owed_its_verdict() -> None:
+def test_must_refuse_an_edit_outside_the_gated_checkout_while_a_waiter_is_owed_its_verdict() -> None:
     owner = Owner(absolute_bench())
-    told_owed(owner)
-    assert judged(owner, claude_code_protocol.EDIT, edit(folder(word(), word()))) is None
+    owed = told_owed(owner)
+    assert judged(owner, claude_code_protocol.EDIT, edit(folder(word(), word()))) == refused(owed)
 
 
-def test_control_a_waiter_owed_its_verdict_refuses_an_edit_inside_the_gated_checkout() -> None:
+def test_must_refuse_an_edit_inside_the_gated_checkout_while_a_waiter_is_owed_its_verdict() -> None:
     owner = Owner(absolute_bench())
     owed = told_owed(owner)
     target = edit(os.path.join(owner.bench.checkout, word()))
     assert judged(owner, claude_code_protocol.EDIT, target) == refused(owed)
+
+
+def test_must_let_the_message_that_pays_a_waiter_through() -> None:
+    owner = Owner(absolute_bench())
+    told_owed(owner)
+    assert judged(owner, claude_code_protocol.SEND_MESSAGE, {}) is None
+
+
+def test_must_refuse_the_next_gate_launch_while_a_waiter_is_owed_the_last_verdict() -> None:
+    owner = Owner(absolute_bench())
+    owed = told_owed(owner)
+    assert judged(owner, claude_code_protocol.POWERSHELL, gate_launch(folder(word()))) == refused(owed)
+
+
+def test_control_a_gate_launch_with_every_waiter_told_goes_through() -> None:
+    owner, completed = Owner(absolute_bench()), generated.lowercase_token()
+    owner.bench.passed(completed)
+    owner.bench.told({owner.bench.waiter(): completed})
+    assert judged(owner, claude_code_protocol.POWERSHELL, gate_launch(folder(word()))) is None
+
+
+def test_control_a_gate_launch_that_reruns_a_drifted_gate_goes_through() -> None:
+    owner = Owner(absolute_bench())
+    drifted(owner)
+    assert judged(owner, claude_code_protocol.POWERSHELL, gate_launch(folder(word()))) is None
 
 
 def drifted(owner: Owner) -> messages.Text:

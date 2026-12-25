@@ -5480,8 +5480,27 @@ def registered_sessions(
 
 def reachable_peers(transcript: handle.Session, *, reachable: Reachable | Adapters) -> list[dict[str, Any]]:
     reach = built(reachable, process_reachable)
-    own_id = session.session_id(transcript)
-    entries = list(registered_sessions(transcript, reach.files))
+    return running_beside(
+        session.session_id(transcript),
+        list(registered_sessions(transcript, reach.files)),
+        reach.process_status,
+    )
+
+
+def running_addresses(session_id: str, *, adapters: Adapters) -> dict[str, str]:
+    registry = session_name_check.registry_in(adapters.environ)
+    entries = list(session_name_check.registry_entries(registry, adapters.files))
+    return {
+        peer: claude_code_protocol.UDS_SCHEME + socket
+        for entry in running_beside(session_id, entries, adapters.process_status)
+        for peer, socket in ((peer_session_id(entry), json_fields.text(entry, claude_code_protocol.REGISTRY_SOCKET)),)
+        if peer and socket
+    }
+
+
+def running_beside(
+    own_id: str | None, entries: Sequence[dict[str, Any]], process_status: Callable[[int], ports.ProcessState]
+) -> list[dict[str, Any]]:
     domain = next(
         (
             entry.get(claude_code_protocol.PID_DOMAIN)
@@ -5499,7 +5518,7 @@ def reachable_peers(transcript: handle.Session, *, reachable: Reachable | Adapte
         and entry.get(claude_code_protocol.PID_DOMAIN) == domain
         and isinstance(entry.get(claude_code_protocol.REGISTRY_PID), int)
         and process_liveness.runs(
-            reach.process_status(entry[claude_code_protocol.REGISTRY_PID]),
+            process_status(entry[claude_code_protocol.REGISTRY_PID]),
             entry.get(claude_code_protocol.REGISTRY_PROC_START),
             process_liveness.written_at(entry.get(claude_code_protocol.REGISTRY_UPDATED_AT)),
         )
@@ -5661,8 +5680,9 @@ def slot_held(directory: str, *, adapters: Adapters) -> bool:
 UNREPORTED_GATE_BLOCK = messages.Message(
     "stop_check.UNREPORTED_GATE_BLOCK",
     "your gate {command} has FINISHED and session {session}, first in this account's gate queue, was never told "
-    "the slot is free.\nSendMessage it once at {address}, the session your gate's GATE QUEUE NEXT line names, and "
-    "message nobody else: no other session is owed a GATE FINISHED line.\n{rules_card}",
+    "the slot is free.\nSendMessage it once at {address}. Every other session that waited on that run, behind it in "
+    "the queue or stopped on a QUEUED: line naming you, is owed the verdict too, and each one still untold is named "
+    "to you until you message it.\n{rules_card}",
 )
 
 
@@ -8145,6 +8165,7 @@ def judged_stop(
     finally:
         stop_timings.settled(stopping_id, next(iter(final)))
         stop.facts_row(state_root, stopping_id, next(iter(final)), payload, transcript)
+        stop.note_wait(stopping_id, next(iter(final)), payload, transcript)
 
 
 class DecisionStatuses(Protocol):
@@ -8163,6 +8184,7 @@ class Judging:
     mark_stopped: Callable[[str, str, handle.Session], None]
     envelope: Callable[..., str | None]
     facts_row: Callable[[str, str, str, dict[str, Any], handle.Session], None]
+    note_wait: Callable[[str, str, dict[str, Any], handle.Session], None]
     decide: Callable[..., Verdict]
 
 
@@ -8178,8 +8200,55 @@ def process_judging(adapters: Adapters) -> Judging:
         mark_stopped=functools.partial(answer_owed.mark_stopped, owed=adapters),
         envelope=functools.partial(stop_envelope, adapters=adapters),
         facts_row=functools.partial(stop_facts_row, adapters=adapters),
+        note_wait=functools.partial(note_stop_wait, waits=adapters),
         decide=functools.partial(decide, adapters=adapters),
     )
+
+
+@dataclasses.dataclass(frozen=True)
+class StopWaits:
+    reachable_peers: Callable[[handle.Session], list[dict[str, Any]]]
+    note: Callable[[str, list[str]], None]
+    record: ErrorRecorder
+
+
+def process_stop_waits(adapters: Adapters) -> StopWaits:
+    def note(waiter: str, peers: list[str]) -> None:
+        from harness.hooks import card_owed
+
+        card_owed.note_stop(waiter, peers, adapters)
+
+    return StopWaits(
+        reachable_peers=live_check(reachable_peers, adapters),
+        note=note,
+        record=adapters.record,
+    )
+
+
+def waited_peers(text: str | None, peers: Callable[[], list[dict[str, Any]]]) -> list[str]:
+    claims = queued_claims(text)
+    if not claims:
+        return []
+    named = text_lines.LINE_END.join(claims)
+    return [peer for peer in registered_ids(peers()) if names_session_id(named, peer)]
+
+
+def note_stop_wait(
+    stopping_id: str,
+    signal: str,
+    payload: dict[str, Any],
+    transcript: handle.Session,
+    *,
+    waits: StopWaits | Adapters,
+) -> None:
+    if not signal.startswith((ALLOW_PREFIX, EJECT_PREFIX)):
+        return
+    try:
+        reads = built(waits, process_stop_waits)
+        peers = functools.partial(reads.reachable_peers, transcript)
+        reads.note(stopping_id, waited_peers(supplied_text(payload), peers))
+    except Exception as hook_error:
+        hook_errors.record_through(waits, hook_error)
 
 
 @contextlib.contextmanager

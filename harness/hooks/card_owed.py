@@ -3,12 +3,22 @@ import json
 import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, Protocol
 
 from harness import ports
 from harness.hooks import declaration, declaration_fields, parking_lot_commits, session_name_check
 from harness.ports import ErrorRecorder
-from harness.shared import allowed_paths, gate_status, json_fields, messages, plain_words, session_home, workspace_names
+from harness.shared import (
+    allowed_paths,
+    claude_temp,
+    gate_status,
+    json_fields,
+    messages,
+    plain_words,
+    session_home,
+    workspace_names,
+)
 from harness.shared import claude_code_protocol as protocol
 from harness.shared.adapter_set import Adapters, built
 from harness.transcripts import handle, session
@@ -21,6 +31,7 @@ type Record = dict[str, Any]
 SEEN_SUFFIX = ".seen"
 PUBLISHED_SUFFIX = ".published"
 WAITERS_FILE = "gate-waiters.json"
+STOP_WAITS_FOLDER = "stop-waits"
 TOLD_FILE = "verdicts.told"
 GATE_QUEUE_FILE = "gate-queue.json"
 MEMO_FOLDER = "card-owed"
@@ -42,6 +53,8 @@ STAMP = "stamp"
 WAIT_PEER = "peer"
 WAIT_FILES = "files"
 WAIT_AT = "at"
+STOP_WAITER = "waiter"
+STOP_PEERS = "peers"
 QUEUE_SESSION = "sessionId"
 QUEUE_REPO = "repo"
 NEWEST_REPO = "repo"
@@ -55,8 +68,9 @@ WITNESS_FILE = "file"
 
 VERDICT_OWED = messages.Message(
     "card_owed.VERDICT_OWED",
-    "session {waiter} waits on you and was never told your gate finished {verdict} at {at}; SendMessage it the "
-    "verdict and what you do next",
+    "session {waiter} waits on you and was never told your gate finished {verdict} at {at}; SendMessage it at "
+    "{address}, saying the verdict, that your gate released the slot and what you do next (one message pays every "
+    "line here naming that session)",
 )
 DRIFTED_LINE = messages.Message(
     "card_owed.DRIFTED_LINE",
@@ -170,6 +184,7 @@ class Cards:
     starting: Callable[[str, str], list[str]]
     launch_watch: Callable[[str], list[str]]
     peer_wait_max: Callable[[], float | None]
+    addresses: Callable[[str], dict[str, str]]
     gate_slot_root: str
     account_root: str
     clock: Callable[[], float]
@@ -268,6 +283,76 @@ def waiters_of(session_id: str, cards: Cards) -> list[str]:
     )
 
 
+def queue_path(cards: Cards) -> str:
+    return os.path.join(cards.gate_slot_root, GATE_QUEUE_FILE)
+
+
+def queue_entries(cards: Cards) -> list[Any]:
+    entries = read_json(queue_path(cards), cards.files)
+    return entries if isinstance(entries, list) else [entries]
+
+
+def stop_waits_folder(cards: Cards) -> str:
+    return os.path.join(cards.gate_slot_root, STOP_WAITS_FOLDER)
+
+
+def listed(folder: str, cards: Cards) -> list[tuple[str, int, int]]:
+    try:
+        return cards.files.list_stamps(folder)
+    except OSError:
+        return []
+
+
+def note_stop(waiter: str, peers: Sequence[str], cards: Cards | Adapters) -> None:
+    cards = built(cards, process_cards)
+    path = os.path.join(stop_waits_folder(cards), waiter + session_home.JSON_SUFFIX)
+    held = json_fields.mapping(read_json(path, cards.files), STOP_PEERS)
+    at = datetime.fromtimestamp(cards.clock(), UTC).isoformat()
+    waited = {peer: json_fields.text(held, peer) or at for peer in sorted(peers)}
+    if waited != held:
+        write_json(path, {STOP_WAITER: waiter, STOP_PEERS: waited}, cards)
+
+
+def waited_before(at: datetime | None, finished: datetime | None) -> bool:
+    return at is None or finished is None or at <= finished
+
+
+def queued_waiters(finished: datetime | None, cards: Cards) -> set[str]:
+    return {
+        waiter
+        for entry in queue_entries(cards)
+        for waiter in (json_fields.text(entry, QUEUE_SESSION),)
+        if waiter
+        and waited_before(
+            declaration.parse_at(json_fields.text(entry, claude_temp.GATE_QUEUE_JOINED_AT)),
+            finished,
+        )
+    }
+
+
+def stopped_waiters(session_id: str, finished: datetime | None, cards: Cards) -> set[str]:
+    folder = stop_waits_folder(cards)
+    rows = [read_json(os.path.join(folder, name), cards.files) for name, _, _ in listed(folder, cards)]
+    return {
+        waiter
+        for row in rows
+        for waiter, waited in ((json_fields.text(row, STOP_WAITER), json_fields.mapping(row, STOP_PEERS)),)
+        if waiter
+        and session_id in waited
+        and waited_before(declaration.parse_at(json_fields.text(waited, session_id)), finished)
+    }
+
+
+def waiting_on(session_id: str, completed_at: object, cards: Cards) -> list[str]:
+    finished = declaration.parse_at(completed_at)
+    waiters = {
+        *waiters_of(session_id, cards),
+        *queued_waiters(finished, cards),
+        *stopped_waiters(session_id, finished, cards),
+    }
+    return sorted(waiters - {session_id})
+
+
 def told_path(session_id: str, cards: Cards) -> str:
     return os.path.join(cards.commits_dir(session_id), TOLD_FILE)
 
@@ -280,18 +365,24 @@ def told_rows(session_id: str, cards: Cards) -> Record:
 def verdict_owed(session_id: str, newest: Record | None, cards: Cards) -> list[messages.Text]:
     if newest is None:
         return []
-    told = told_rows(session_id, cards)
+    told, completed = told_rows(session_id, cards), newest.get(gate_status.COMPLETEDAT)
+    untold = [waiter for waiter in waiting_on(session_id, completed, cards) if told.get(waiter) != completed]
+    addresses = cards.addresses(session_id) if untold else {}
     return [
         messages.text(
             VERDICT_OWED,
             waiter=waiter,
             verdict=newest.get(gate_status.FIELD_VERDICT),
-            at=newest.get(gate_status.COMPLETEDAT),
-            checkout=newest.get(CHECKOUT),
+            at=completed,
+            address=addresses[waiter],
         )
-        for waiter in waiters_of(session_id, cards)
-        if told.get(waiter) != newest.get(gate_status.COMPLETEDAT)
+        for waiter in untold
+        if waiter in addresses
     ]
+
+
+def untold_waiters(lines: Sequence[messages.Text]) -> list[messages.Text]:
+    return [line for line in lines if messages.holds(line, VERDICT_OWED)]
 
 
 def stamp_told(
@@ -305,7 +396,7 @@ def stamp_told(
         for entry in session_name_check.registry_entries(session.registry_folder(transcript), cards.files)
         for socket in (json_fields.text(entry, protocol.REGISTRY_SOCKET),)
     ]
-    for waiter in waiters_of(session_id, cards):
+    for waiter in waiting_on(session_id, newest_at, cards):
         if any(found == waiter and socket and socket in target for found, socket in registered):
             told[waiter] = newest_at
     write_json(told_path(session_id, cards), told, cards)
@@ -349,11 +440,9 @@ def fixed_since(session_id: str, repo: str, completed_at: object, cards: Cards) 
 
 
 def queued_for(session_id: str, repo: str, cards: Cards) -> bool:
-    entries = read_json(os.path.join(cards.gate_slot_root, GATE_QUEUE_FILE), cards.files)
-    listed = entries if isinstance(entries, list) else [entries]
     return any(
         json_fields.same_text(entry, QUEUE_SESSION, session_id) and json_fields.same_text(entry, QUEUE_REPO, repo)
-        for entry in listed
+        for entry in queue_entries(cards)
     )
 
 
@@ -504,13 +593,12 @@ def memo_path(session_id: str, cards: Cards) -> str:
 
 
 def fingerprint(session_id: str, records: list[str], cards: Cards) -> list[Any]:
-    try:
-        stamps = cards.files.list_stamps(cards.commits_dir(session_id))
-    except OSError:
-        stamps = []
-    listing = sorted([name, size, modified] for name, size, modified in stamps)
-    others = [cards.declaration_path(session_id), waiters_path(cards), *records]
-    return [listing, [stamp_of(path, cards.files) for path in others]]
+    listings = [
+        sorted([name, size, modified] for name, size, modified in listed(folder, cards))
+        for folder in (cards.commits_dir(session_id), stop_waits_folder(cards))
+    ]
+    others = [cards.declaration_path(session_id), waiters_path(cards), queue_path(cards), *records]
+    return [*listings, [stamp_of(path, cards.files) for path in others]]
 
 
 def remembered(memo: Record) -> list[messages.Text] | None:
@@ -696,8 +784,6 @@ def record_launch(payload: Record, cards: Cards) -> None:
 
 
 def live_launch_watch(session_id: str, *, adapters: Adapters) -> list[str]:
-    from harness.shared import claude_temp
-
     return [launches_path(session_id, claude_temp.account_root_of(adapters))]
 
 
@@ -705,7 +791,6 @@ def live_starting(session_id: str, checkout: str, *, adapters: Adapters) -> list
     import time
 
     from harness.hooks import gate_cadence_check
-    from harness.shared import claude_temp
 
     path = launches_path(session_id, claude_temp.account_root_of(adapters))
     rows = read_json(path, adapters.files)
@@ -759,10 +844,14 @@ def live_peer_wait_max(environ: Mapping[str, str]) -> float | None:
     return work_product_closure.peer_wait_max_in(environ)
 
 
+def live_addresses(session_id: str, *, adapters: Adapters) -> dict[str, str]:
+    from harness.hooks import stop_check
+
+    return stop_check.running_addresses(session_id, adapters=adapters)
+
+
 def process_cards(adapters: Adapters) -> Cards:
     import time
-
-    from harness.shared import claude_temp, session_home
 
     held: list[parking_lot_commits.Commits] = []
 
@@ -793,6 +882,7 @@ def process_cards(adapters: Adapters) -> Cards:
         starting=functools.partial(live_starting, adapters=adapters),
         launch_watch=functools.partial(live_launch_watch, adapters=adapters),
         peer_wait_max=functools.partial(live_peer_wait_max, adapters.environ),
+        addresses=functools.partial(live_addresses, adapters=adapters),
         gate_slot_root=claude_temp.gate_slot_root_of(adapters),
         account_root=claude_temp.account_root_of(adapters),
         clock=time.time,

@@ -25,6 +25,7 @@ flowchart TD
   VETO{Vetoes, in order} -- workspace missing --> V0[block:workspace-missing]
   VETO -- a peer's reply owed --> V1[block:peer-owed]
   VETO -- a green dirty repo with no parked message --> V2[block:unparked-commit]
+  VETO -- a waiting session not told this session's verdict,<br/>or another action a verdict owes --> V10[block:verdict-actions]
   VETO -- a merged branch still present --> V3[block:merged-branch]
   VETO -- a finished gate the gate queue's head was not told of --> V4[block:unreported-gate]
   VETO -- DONE: does not restate the goal --> V5[block:goal]
@@ -39,7 +40,7 @@ flowchart TD
   G -- yes, DONE: --> E{/goal evaluator: met?}
   E -- yes --> END
   E -- no --> CONT[Turn continues]
-  B1 & B2 & B3 & B4 & B5 & B6 & B7 & V0 & V1 & V2 & V3 & V4 & V5 & V6 & V7 & V8 & V9 --> FIL
+  B1 & B2 & B3 & B4 & B5 & B6 & B7 & V0 & V1 & V2 & V3 & V4 & V5 & V6 & V7 & V8 & V9 & V10 --> FIL
   FIL{Fourth refusal in a row<br/>with no working tool call between?} -- yes --> FILL([eject:filler-streak<br/>continue:false, the reason shown])
   FIL -- no --> CONT
   CONT --> CAP{Nine consecutive blocks?}

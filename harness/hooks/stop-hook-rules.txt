@@ -150,8 +150,10 @@ line except the question:
   commit origin lacks), since a change waiting on the operator's commit is not done. Your session scratchpad is
   never a leftover: temp cleanup removes it, so leave it there and never move or delete its files.
 - **Every gate verdict owes its actions before any other work.** Green or red, a verdict reaches its commit card on
-  the page (the operator reads the card, not the chat), every session waiting on yours is told it, and a red one gets
-  an item for its failing steps, unless an item of that repo was marked done after it. An edit after a card reads ready
+  the page (the operator reads the card, not the chat), every session waiting on yours is told it (each one in the gate
+  queue, each one stopped on a `QUEUED:` naming you, and each one that declared the wait, never only the first), and a
+  red one gets an item for its failing steps, unless an item of that repo was marked done after it. While a waiting
+  session is untold, work in every checkout and your next gate launch are refused. An edit after a card reads ready
   makes that card owed again. A gate you cancel before it releases the slot (TaskStop) owes every running session on
   this machine one message needing no reply, queued or not, saying it was cancelled and the slot is free. While any of
   these is owed, every tool but the ones that discharge it (the git
