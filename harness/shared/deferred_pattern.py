@@ -5,16 +5,16 @@ from typing import Any, cast
 
 
 class DeferredPattern:
-    def __init__(self, build: Callable[[], re.Pattern[str]]) -> None:
+    def __init__(self, build: Callable[[], Any]) -> None:
         self.build = build
 
     @functools.cached_property
-    def compiled(self) -> re.Pattern[str]:
+    def compiled(self) -> Any:
         return self.build()
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.compiled, name)
 
 
-def deferred(build: Callable[[], re.Pattern[str]]) -> re.Pattern[str]:
-    return cast(re.Pattern[str], DeferredPattern(build))
+def deferred[Text: (str, bytes)](text: Text, flags: int = 0) -> re.Pattern[Text]:
+    return cast(re.Pattern[Text], DeferredPattern(lambda: re.compile(text, flags)))

@@ -94,28 +94,22 @@ LANDING_CONDITIONS = ("until", "once", "after", "when")
 LANDING_REACH = 80
 
 RE_COMMIT_NOUN_BEFORE = deferred_pattern.deferred(
-    lambda: re.compile(
-        "".join(r"(?<!\b" + re.escape(lead) + r"\s)" for lead in VERB_LEADS)
-        + plain_words.WORD_GROUP
-        + alternation(NOUN_DETERMINERS)
-        + r")\s+(?:(?!(?:"
-        + alternation(NOT_MODIFIERS)
-        + r")\b)[a-z'-]+\s+){0,"
-        + str(MODIFIER_WORDS)
-        + r"}\Z",
-        re.IGNORECASE,
-    )
+    "".join(r"(?<!\b" + re.escape(lead) + r"\s)" for lead in VERB_LEADS)
+    + plain_words.WORD_GROUP
+    + alternation(NOUN_DETERMINERS)
+    + r")\s+(?:(?!(?:"
+    + alternation(NOT_MODIFIERS)
+    + r")\b)[a-z'-]+\s+){0,"
+    + str(MODIFIER_WORDS)
+    + r"}\Z",
+    re.IGNORECASE,
 )
-RE_COMMIT_NOUN_AFTER = deferred_pattern.deferred(
-    lambda: re.compile(r"\s+(?:" + alternation(FOLLOWING_NOUNS) + r")\b", re.IGNORECASE)
-)
+RE_COMMIT_NOUN_AFTER = deferred_pattern.deferred(r"\s+(?:" + alternation(FOLLOWING_NOUNS) + r")\b", re.IGNORECASE)
 RE_LANDING_CONDITION = deferred_pattern.deferred(
-    lambda: re.compile(
-        plain_words.WORD_GROUP + alternation(LANDING_CONDITIONS) + r")\b(?P<rest>[^.\n]{0," + str(LANDING_REACH) + "})",
-        re.IGNORECASE,
-    )
+    plain_words.WORD_GROUP + alternation(LANDING_CONDITIONS) + r")\b(?P<rest>[^.\n]{0," + str(LANDING_REACH) + "})",
+    re.IGNORECASE,
 )
-RE_AFTER_SENTENCE_MARK = deferred_pattern.deferred(lambda: re.compile(r"(?<=[.!?])"))
+RE_AFTER_SENTENCE_MARK = deferred_pattern.deferred(r"(?<=[.!?])")
 
 POINTER_NOUN = "commit message"
 POINTER_PLURAL = "s"
@@ -138,18 +132,16 @@ POINTER_PHRASES = (
     + POINTER_OTHERS
 )
 RE_COMMIT_POINTER = deferred_pattern.deferred(
-    lambda: re.compile(
-        re.escape(POINTER_NOUN)
-        + re.escape(POINTER_PLURAL)
-        + r"?\b[^.\n]{0,"
-        + str(POINTER_REACH)
-        + r"}?\b("
-        + alternation(POINTER_PHRASES)
-        + ")",
-        re.IGNORECASE,
-    )
+    re.escape(POINTER_NOUN)
+    + re.escape(POINTER_PLURAL)
+    + r"?\b[^.\n]{0,"
+    + str(POINTER_REACH)
+    + r"}?\b("
+    + alternation(POINTER_PHRASES)
+    + ")",
+    re.IGNORECASE,
 )
-RE_ANY_FENCE = deferred_pattern.deferred(lambda: re.compile(r"^\s*" + re.escape(plain_words.FENCE), re.MULTILINE))
+RE_ANY_FENCE = deferred_pattern.deferred(r"^\s*" + re.escape(plain_words.FENCE), re.MULTILINE)
 
 NEGATIONS = ("not", "never", "isn't", "is not", "hasn't", "has not", "haven't", "have not")
 NEGATED_WORDS = 3
@@ -159,32 +151,28 @@ ORIGIN = "origin"
 ORIGIN_LACKS = ("lacks", "is missing", "still lacks")
 ORIGIN_PLACES = ("awaiting", "ahead of", "behind")
 RE_UNLANDED_CLAIM = deferred_pattern.deferred(
-    lambda: re.compile(
-        plain_words.WORD_GROUP
-        + alternation(NEGATIONS)
-        + r")\b(?:\s+[\w']+){0,"
-        + str(NEGATED_WORDS)
-        + r"}?\s+(?:"
-        + alternation(UNLANDED_STATES)
-        + r")\b|"
-        + "|".join(r"\b" + re.escape(word) + r"\b" for word in UNLANDED_WORDS)
-        + r"|\b"
-        + re.escape(ORIGIN)
-        + " (?:"
-        + alternation(ORIGIN_LACKS)
-        + r")\b|\b(?:"
-        + alternation(ORIGIN_PLACES)
-        + ") "
-        + re.escape(ORIGIN)
-        + r"\b",
-        re.IGNORECASE,
-    )
+    plain_words.WORD_GROUP
+    + alternation(NEGATIONS)
+    + r")\b(?:\s+[\w']+){0,"
+    + str(NEGATED_WORDS)
+    + r"}?\s+(?:"
+    + alternation(UNLANDED_STATES)
+    + r")\b|"
+    + "|".join(r"\b" + re.escape(word) + r"\b" for word in UNLANDED_WORDS)
+    + r"|\b"
+    + re.escape(ORIGIN)
+    + " (?:"
+    + alternation(ORIGIN_LACKS)
+    + r")\b|\b(?:"
+    + alternation(ORIGIN_PLACES)
+    + ") "
+    + re.escape(ORIGIN)
+    + r"\b",
+    re.IGNORECASE,
 )
 FETCH_VERBS = ("fetch", "pull")
 RE_FETCH_COMMAND = deferred_pattern.deferred(
-    lambda: re.compile(
-        r"\b" + re.escape(git_args.GIT) + r"\b[^\n]*?\b(?:" + alternation(FETCH_VERBS) + r")\b", re.IGNORECASE
-    )
+    r"\b" + re.escape(git_args.GIT) + r"\b[^\n]*?\b(?:" + alternation(FETCH_VERBS) + r")\b", re.IGNORECASE
 )
 
 type Sessions = Callable[[], Iterable[dict[str, Any]]]

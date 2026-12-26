@@ -1,7 +1,6 @@
 import argparse
 import json
 import os
-import re
 import statistics
 import time
 from collections import defaultdict
@@ -231,10 +230,8 @@ def daily_lines(daily: dict[tuple[str, ...], HookStats]) -> list[str]:
     return lines
 
 
-RE_SPAN = deferred_pattern.deferred(
-    lambda: re.compile(r"^(?P<name>[^=\t]+)=(?P<ms>\d+)ms(?:/(?P<calls>\d+))?(?::\w+)?$")
-)
-RE_DAILY_LOG = deferred_pattern.deferred(lambda: re.compile(r"[\w.-]+-(?P<date>\d{4}-\d{2}-\d{2})\.log"))
+RE_SPAN = deferred_pattern.deferred(r"^(?P<name>[^=\t]+)=(?P<ms>\d+)ms(?:/(?P<calls>\d+))?(?::\w+)?$")
+RE_DAILY_LOG = deferred_pattern.deferred(r"[\w.-]+-(?P<date>\d{4}-\d{2}-\d{2})\.log")
 
 
 def timing_logs(since: str, account_root: str, files: LatencyFiles) -> list[str]:

@@ -14,7 +14,7 @@ from harness.shared.plain_words import normalised_words
 from harness.transcripts import handle, session
 
 SETTLED_STATUSES = (parking_lot_fields.ANSWERED, parking_lot_fields.WITHDRAWN)
-RE_START_DECISION = deferred_pattern.deferred(lambda: re.compile(r"^\s*" + re.escape(session_start.OPERATOR_ACTION)))
+RE_START_DECISION = deferred_pattern.deferred(r"^\s*" + re.escape(session_start.OPERATOR_ACTION))
 
 type Record = dict[str, Any]
 

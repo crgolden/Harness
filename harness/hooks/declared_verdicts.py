@@ -47,7 +47,7 @@ ITEM_STOPWORDS = frozenset(
     }
 )
 RE_PARKED_QUESTION = deferred_pattern.deferred(
-    lambda: re.compile(r"(?<![\w-])" + parking_lot_fields.QUESTION_LETTER + r"\d+(?![\w])", re.IGNORECASE)
+    r"(?<![\w-])" + parking_lot_fields.QUESTION_LETTER + r"\d+(?![\w])", re.IGNORECASE
 )
 
 

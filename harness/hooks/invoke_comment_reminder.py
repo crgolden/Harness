@@ -30,27 +30,23 @@ ALLOWED_PATTERN_NAMES = ("aaaBare", "pinnedActionVersion", "toolingDirective")
 SUPPRESSION_PATTERN_NAME = "suppression"
 EXTENSIONS = "extensions"
 PATTERNS = "patterns"
-RE_STRING_LITERAL = deferred_pattern.deferred(
-    lambda: re.compile(r'"(?:[^"\\]|\\.)*"|' + r"'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`")
-)
+RE_STRING_LITERAL = deferred_pattern.deferred(r'"(?:[^"\\]|\\.)*"|' + r"'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`")
 
 MIGRATIONS_FOLDER = "migrations"
 MIGRATION_NUMBER_DIGITS = 4
 MIGRATION_NUMBER_END = "_"
 SQL_SUFFIX = ".sql"
 RE_NUMBERED_MIGRATION = deferred_pattern.deferred(
-    lambda: re.compile(
-        r"[\\/]"
-        + MIGRATIONS_FOLDER
-        + r"[\\/]\d{"
-        + str(MIGRATION_NUMBER_DIGITS)
-        + "}"
-        + MIGRATION_NUMBER_END
-        + r"[^\\/]*"
-        + re.escape(SQL_SUFFIX)
-        + "$",
-        re.IGNORECASE,
-    )
+    r"[\\/]"
+    + MIGRATIONS_FOLDER
+    + r"[\\/]\d{"
+    + str(MIGRATION_NUMBER_DIGITS)
+    + "}"
+    + MIGRATION_NUMBER_END
+    + r"[^\\/]*"
+    + re.escape(SQL_SUFFIX)
+    + "$",
+    re.IGNORECASE,
 )
 
 CSHARP = "CSharp"
@@ -65,17 +61,15 @@ SQL = "Sql"
 SLASH_LANGUAGES = {CSHARP, TYPESCRIPT, JAVASCRIPT, ASTRO}
 HASH_LANGUAGES = {PYTHON, claude_code_protocol.POWERSHELL, SHELL, YAML}
 
-RE_SLASH_COMMENT_START = deferred_pattern.deferred(lambda: re.compile(r"^\s*(?://|/\*)"))
-RE_SLASH_COMMENT_TRAILING = deferred_pattern.deferred(lambda: re.compile(r"[;{}),]\s*//"))
-RE_BLOCK_COMMENT = deferred_pattern.deferred(lambda: re.compile(r"^\s*/\*"))
-RE_HASH_COMMENT_START = deferred_pattern.deferred(lambda: re.compile(r"^\s*#(?![!>])"))
-RE_HASH_COMMENT_TRAILING = deferred_pattern.deferred(lambda: re.compile(r"\s#\s"))
-RE_POWERSHELL_BLOCK = deferred_pattern.deferred(lambda: re.compile(r"^\s*<#\s*\S"))
+RE_SLASH_COMMENT_START = deferred_pattern.deferred(r"^\s*(?://|/\*)")
+RE_SLASH_COMMENT_TRAILING = deferred_pattern.deferred(r"[;{}),]\s*//")
+RE_BLOCK_COMMENT = deferred_pattern.deferred(r"^\s*/\*")
+RE_HASH_COMMENT_START = deferred_pattern.deferred(r"^\s*#(?![!>])")
+RE_HASH_COMMENT_TRAILING = deferred_pattern.deferred(r"\s#\s")
+RE_POWERSHELL_BLOCK = deferred_pattern.deferred(r"^\s*<#\s*\S")
 HELP_KEYWORDS = ("SYNOPSIS", "DESCRIPTION", "EXAMPLE", "PARAMETER", "NOTES", "OUTPUTS", "INPUTS")
-RE_POWERSHELL_HELP = deferred_pattern.deferred(
-    lambda: re.compile(r"^\s*\.(" + "|".join(HELP_KEYWORDS) + r")\b", re.IGNORECASE)
-)
-RE_SQL_COMMENT = deferred_pattern.deferred(lambda: re.compile(r"^\s*(--|/\*)"))
+RE_POWERSHELL_HELP = deferred_pattern.deferred(r"^\s*\.(" + "|".join(HELP_KEYWORDS) + r")\b", re.IGNORECASE)
+RE_SQL_COMMENT = deferred_pattern.deferred(r"^\s*(--|/\*)")
 
 FIRST_LINE_LIMIT = 120
 CUT_MARK = "..."

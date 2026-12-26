@@ -87,10 +87,8 @@ GIT_WRITE_VERBS = (
 )
 SAME_LINE_GAP = r"[^\r\n]*?\s"
 RE_GIT_WRITE = deferred_pattern.deferred(
-    lambda: re.compile(
-        GIT_PROGRAM + SAME_LINE_GAP + plain_words.either(GIT_WRITE_VERBS) + WORD_END,
-        re.IGNORECASE,
-    )
+    GIT_PROGRAM + SAME_LINE_GAP + plain_words.either(GIT_WRITE_VERBS) + WORD_END,
+    re.IGNORECASE,
 )
 NEW_ITEM = "New-Item"
 SET_CONTENT = "Set-Content"
@@ -124,22 +122,20 @@ FILE_WRITE_COMMANDS = (
 EXPORT_COMMAND_PREFIX = "Export-"
 OUT_FILE_OPTION = "-OutFile"
 RE_FILE_WRITE = deferred_pattern.deferred(
-    lambda: re.compile(
-        WORD_START
-        + r"(?:"
-        + plain_words.alternation(FILE_WRITE_COMMANDS)
-        + "|"
-        + re.escape(EXPORT_COMMAND_PREFIX)
-        + r"\w+)"
-        + WORD_END
-        + "|"
-        + WORD_START
-        + re.escape(OUT_FILE_OPTION)
-        + WORD_END
-        + r"|\[(?:System\.)?IO\.(?:File|Directory)\]::(?:Write\w*|Append\w*|Create\w*|Move|Delete|Copy|Replace)"
-        r"|(?<![<>=\-\d])>>?(?![>=&])(?!\s*\$null)",
-        re.IGNORECASE,
-    )
+    WORD_START
+    + r"(?:"
+    + plain_words.alternation(FILE_WRITE_COMMANDS)
+    + "|"
+    + re.escape(EXPORT_COMMAND_PREFIX)
+    + r"\w+)"
+    + WORD_END
+    + "|"
+    + WORD_START
+    + re.escape(OUT_FILE_OPTION)
+    + WORD_END
+    + r"|\[(?:System\.)?IO\.(?:File|Directory)\]::(?:Write\w*|Append\w*|Create\w*|Move|Delete|Copy|Replace)"
+    r"|(?<![<>=\-\d])>>?(?![>=&])(?!\s*\$null)",
+    re.IGNORECASE,
 )
 WRITE_MODES = ("w", "a", "x")
 PY_OPEN = "open"
@@ -165,89 +161,73 @@ def python_writes_a_file(statement: str) -> bool:
     return any(pattern.search(statement) for pattern in PY_FILE_WRITES)
 
 
-RE_PS_ASSIGN = deferred_pattern.deferred(
-    lambda: re.compile(r"^\s*\$(?P<name>[\w:]+)\s*=(?!=)(?P<value>.*)$", re.IGNORECASE)
-)
-RE_PY_ASSIGN = deferred_pattern.deferred(lambda: re.compile(r"^\s*(?P<name>[A-Za-z_]\w*)\s*=(?!=)(?P<value>.*)$"))
+RE_PS_ASSIGN = deferred_pattern.deferred(r"^\s*\$(?P<name>[\w:]+)\s*=(?!=)(?P<value>.*)$", re.IGNORECASE)
+RE_PY_ASSIGN = deferred_pattern.deferred(r"^\s*(?P<name>[A-Za-z_]\w*)\s*=(?!=)(?P<value>.*)$")
 RE_PATH_VALUE = deferred_pattern.deferred(
-    lambda: re.compile(
-        r"^\s*(?:\(?\s*Join-Path\b|\[(?:System\.)?IO\.Path\]::Combine|[rRuUbB]?['\"]|"
-        + re.escape(OS_PATH_JOIN)
-        + r"\s*\(|(?:"
-        + PATHLIB_MODULE
-        + r"\.)?"
-        + PATH_CLASS
-        + r"\s*\()",
-        re.IGNORECASE,
-    )
+    r"^\s*(?:\(?\s*Join-Path\b|\[(?:System\.)?IO\.Path\]::Combine|[rRuUbB]?['\"]|"
+    + re.escape(OS_PATH_JOIN)
+    + r"\s*\(|(?:"
+    + PATHLIB_MODULE
+    + r"\.)?"
+    + PATH_CLASS
+    + r"\s*\()",
+    re.IGNORECASE,
 )
 SET_LOCATION = "Set-Location"
 CHANGE_DIRECTORY_COMMANDS = (SET_LOCATION, "Push-Location", "cd", "chdir", "sl", "pushd")
 RE_CHANGE_DIRECTORY = deferred_pattern.deferred(
-    lambda: re.compile(
-        WORD_START + plain_words.either(CHANGE_DIRECTORY_COMMANDS) + WORD_END + r"|\bos\.chdir\s*\(",
-        re.IGNORECASE,
-    )
+    WORD_START + plain_words.either(CHANGE_DIRECTORY_COMMANDS) + WORD_END + r"|\bos\.chdir\s*\(",
+    re.IGNORECASE,
 )
 PYTHON_PROGRAMS = ("python", "py")
 PY_SUFFIX = re.escape(workspace_names.PYTHON_SUFFIX)
 RE_PY_SCRIPT = deferred_pattern.deferred(
-    lambda: re.compile(
-        WORD_START
-        + plain_words.either(PYTHON_PROGRAMS)
-        + r"(?:\.exe)?\s+(?:-\w+\s+)*(?:\"([^\"]+"
-        + PY_SUFFIX
-        + r")\"|'([^']+"
-        + PY_SUFFIX
-        + r")'|(\S+"
-        + PY_SUFFIX
-        + r"))",
-        re.IGNORECASE,
-    )
+    WORD_START
+    + plain_words.either(PYTHON_PROGRAMS)
+    + r"(?:\.exe)?\s+(?:-\w+\s+)*(?:\"([^\"]+"
+    + PY_SUFFIX
+    + r")\"|'([^']+"
+    + PY_SUFFIX
+    + r")'|(\S+"
+    + PY_SUFFIX
+    + r"))",
+    re.IGNORECASE,
 )
 FAST_FORWARD_VERBS = ("pull", "merge")
 FAST_FORWARD_OPTION = "--ff-only"
 RE_FAST_FORWARD = deferred_pattern.deferred(
-    lambda: re.compile(
-        GIT_PROGRAM
-        + SAME_LINE_GAP
-        + plain_words.either(FAST_FORWARD_VERBS)
-        + WORD_END
-        + SAME_LINE_GAP
-        + re.escape(FAST_FORWARD_OPTION)
-        + WORD_END,
-        re.IGNORECASE,
-    )
+    GIT_PROGRAM
+    + SAME_LINE_GAP
+    + plain_words.either(FAST_FORWARD_VERBS)
+    + WORD_END
+    + SAME_LINE_GAP
+    + re.escape(FAST_FORWARD_OPTION)
+    + WORD_END,
+    re.IGNORECASE,
 )
 STASH_VERB = "stash"
 STASH_READS = ("list", "show")
 RE_STASH_READ = deferred_pattern.deferred(
-    lambda: re.compile(
-        GIT_PROGRAM + SAME_LINE_GAP + re.escape(STASH_VERB) + r"\s+" + plain_words.either(STASH_READS) + WORD_END,
-        re.IGNORECASE,
-    )
+    GIT_PROGRAM + SAME_LINE_GAP + re.escape(STASH_VERB) + r"\s+" + plain_words.either(STASH_READS) + WORD_END,
+    re.IGNORECASE,
 )
 COPY_ITEM = "Copy-Item"
 COPY_VERBS = (COPY_ITEM, "cpi", "copy", "cp")
-RE_COPY = deferred_pattern.deferred(
-    lambda: re.compile(WORD_START + plain_words.either(COPY_VERBS) + WORD_END, re.IGNORECASE)
-)
+RE_COPY = deferred_pattern.deferred(WORD_START + plain_words.either(COPY_VERBS) + WORD_END, re.IGNORECASE)
 DESTINATION_OPTION = "-Destination"
-RE_DESTINATION = deferred_pattern.deferred(lambda: re.compile(re.escape(DESTINATION_OPTION) + r"\b", re.IGNORECASE))
+RE_DESTINATION = deferred_pattern.deferred(re.escape(DESTINATION_OPTION) + r"\b", re.IGNORECASE)
 PWSH_PROGRAM = "pwsh"
 FILE_OPTION = "-File"
 RE_SCRIPT = deferred_pattern.deferred(
-    lambda: re.compile(
-        WORD_START
-        + re.escape(PWSH_PROGRAM)
-        + r"(?:\.exe)?\s+"
-        + re.escape(FILE_OPTION)
-        + r"\s+(?:\"([^\"]+)\"|'([^']+)'|(\S+))",
-        re.IGNORECASE,
-    )
+    WORD_START
+    + re.escape(PWSH_PROGRAM)
+    + r"(?:\.exe)?\s+"
+    + re.escape(FILE_OPTION)
+    + r"\s+(?:\"([^\"]+)\"|'([^']+)'|(\S+))",
+    re.IGNORECASE,
 )
-RE_STATEMENT_BREAK = deferred_pattern.deferred(lambda: re.compile(r"[\r\n;|]"))
-RE_QUOTED_ARGUMENT = deferred_pattern.deferred(lambda: re.compile(r"'[^']*'|\"[^\"]*\""))
+RE_STATEMENT_BREAK = deferred_pattern.deferred(r"[\r\n;|]")
+RE_QUOTED_ARGUMENT = deferred_pattern.deferred(r"'[^']*'|\"[^\"]*\"")
 
 WORKTREE_ADD = messages.Message(
     "main_checkout_check.WORKTREE_ADD",

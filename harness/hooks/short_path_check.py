@@ -1,5 +1,4 @@
 import os
-import re
 from typing import Any
 
 from harness.ports import PathProbes
@@ -19,9 +18,7 @@ WILDCARD_MARKS = "*?[{"
 SHORT_MARK = "~"
 SHORT_STEM_LONGEST = 8
 SHORT_SEGMENT = deferred_pattern.deferred(
-    lambda: re.compile(
-        r"(^|[\\/])[^\\/" + SHORT_MARK + r"]{1," + str(SHORT_STEM_LONGEST) + r"}" + SHORT_MARK + r"\d+([.\\/]|$)"
-    )
+    r"(^|[\\/])[^\\/" + SHORT_MARK + r"]{1," + str(SHORT_STEM_LONGEST) + r"}" + SHORT_MARK + r"\d+([.\\/]|$)"
 )
 
 REASON = messages.Message(

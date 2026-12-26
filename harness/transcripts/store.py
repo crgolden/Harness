@@ -141,15 +141,13 @@ ENDED = "ended"
 STOPPED = "stopped"
 NATIVE_COLUMNS = tuple(field.name for field in dataclasses.fields(columns.Native) if columns.record_column(field))
 RECORD_COLUMNS = (START, LENGTH, *NATIVE_COLUMNS, BODY)
-BLOCK_FIELDS = columns.NativeBlock._fields
-BLOCK_COLUMNS = (RECORD, *BLOCK_FIELDS)
+BLOCK_COLUMNS = (RECORD, *columns.NativeBlock._fields)
 DOC_FIELD_NAMES = "fields"
 DOC_FIELDS = tuple(name for name in columns.NativeDoc._fields if name != DOC_FIELD_NAMES)
 DOC_COLUMNS = (RECORD, *DOC_FIELDS)
 ENTRY_FIELD_COLUMNS = (FIELD, OP, RECORD, ORDINAL, ENTRY)
-TASK_FIELDS = columns.NativeTask._fields
-TASK, _, _, AGENT = TASK_FIELDS
-TASK_COLUMNS = (*TASK_FIELDS, RECORD, CALLED, ENDED, STOPPED)
+TASK, _, _, AGENT = columns.NativeTask._fields
+TASK_COLUMNS = (*columns.NativeTask._fields, RECORD, CALLED, ENDED, STOPPED)
 USE_COLUMNS = (TOOL_USE_ID, RECORD, NAME, ANSWERED, SETTLED)
 CURSOR_COLUMNS = ("id", "reached", "head", "tail")
 CURSOR_KEY, REACHED, HEAD, TAIL = CURSOR_COLUMNS
@@ -812,7 +810,7 @@ EARLIER_COPY = (
     f"{equals(KIND, claude_code_protocol.TOOL_USE)} AND {CALLED_BY_ASSISTANT})"
 )
 ANSWER = f"UPDATE {ADDRESSES} SET {ANSWERED} = ? WHERE {ADDRESS} = ? AND NOT {EARLIER_COPY}"
-LAUNCHED = (*TASK_FIELDS, RECORD)
+LAUNCHED = (*columns.NativeTask._fields, RECORD)
 RELAUNCHED = tuple(column for column in (*LAUNCHED, CALLED) if column != TASK)
 EXCLUDED = "excluded"
 SIGHT_LAUNCH = insert(LAUNCHES, (TOOL_USE_ID, RECORD), KEEP_FIRST)

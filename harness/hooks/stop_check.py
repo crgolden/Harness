@@ -581,28 +581,24 @@ def phrase_pattern(phrases: tuple[str, ...]) -> re.Pattern[str]:
 
 RE_GRANT = phrase_pattern(GRANT_PHRASES)
 RE_GRANT_QUOTED = deferred_pattern.deferred(
-    lambda: re.compile(
-        re.escape(claude_code_protocol.TAG_OPEN + claude_code_protocol.PASTED_CONTENT)
-        + r"\b[^>]*>.*?"
-        + re.escape(claude_code_protocol.CLOSING_TAG_OPEN + claude_code_protocol.PASTED_CONTENT)
-        + r"\b[^>]*>|"
-        + plain_words.DOUBLE_QUOTE
-        + r"[^\"]*"
-        + plain_words.DOUBLE_QUOTE
-        + "|"
-        + plain_words.CURLY_OPEN
-        + "[^"
-        + plain_words.CURLY_CLOSE
-        + "]*"
-        + plain_words.CURLY_CLOSE,
-        re.DOTALL,
-    )
+    re.escape(claude_code_protocol.TAG_OPEN + claude_code_protocol.PASTED_CONTENT)
+    + r"\b[^>]*>.*?"
+    + re.escape(claude_code_protocol.CLOSING_TAG_OPEN + claude_code_protocol.PASTED_CONTENT)
+    + r"\b[^>]*>|"
+    + plain_words.DOUBLE_QUOTE
+    + r"[^\"]*"
+    + plain_words.DOUBLE_QUOTE
+    + "|"
+    + plain_words.CURLY_OPEN
+    + "[^"
+    + plain_words.CURLY_CLOSE
+    + "]*"
+    + plain_words.CURLY_CLOSE,
+    re.DOTALL,
 )
-RE_GRANT_SENTENCE = deferred_pattern.deferred(lambda: re.compile(r"[^.!?\n]+[.!?]*"))
+RE_GRANT_SENTENCE = deferred_pattern.deferred(r"[^.!?\n]+[.!?]*")
 CLAUSE_BREAKS = (",", ";", ":", ".", "!", "?", ")")
-RE_GRANT_CLAUSE_END = deferred_pattern.deferred(
-    lambda: re.compile(r"\s*(?:[" + re.escape("".join(CLAUSE_BREAKS)) + r"]|$)")
-)
+RE_GRANT_CLAUSE_END = deferred_pattern.deferred(r"\s*(?:[" + re.escape("".join(CLAUSE_BREAKS)) + r"]|$)")
 RE_ANNOUNCE = phrase_pattern(ANNOUNCE_PHRASES)
 TAG_QUESTION_MAX_WORDS = 3
 CO_AUTHOR_TRAILER = "Co-Authored-By:"
@@ -611,21 +607,19 @@ SESSION_TRAILER = "Claude-Session:"
 SESSION_URL_SCHEMES = ("https://", "http://")
 TRAILER_INDENT = r"[ \t]*"
 RE_ATTRIBUTION_TRAILER = deferred_pattern.deferred(
-    lambda: re.compile(
-        "^"
-        + TRAILER_INDENT
-        + "(?:"
-        + re.escape(CO_AUTHOR_TRAILER)
-        + TRAILER_INDENT
-        + re.escape(ATTRIBUTION_NAME)
-        + "|"
-        + re.escape(SESSION_TRAILER)
-        + TRAILER_INDENT
-        + "(?:"
-        + "|".join(re.escape(scheme) for scheme in SESSION_URL_SCHEMES)
-        + "))",
-        re.MULTILINE | re.IGNORECASE,
-    )
+    "^"
+    + TRAILER_INDENT
+    + "(?:"
+    + re.escape(CO_AUTHOR_TRAILER)
+    + TRAILER_INDENT
+    + re.escape(ATTRIBUTION_NAME)
+    + "|"
+    + re.escape(SESSION_TRAILER)
+    + TRAILER_INDENT
+    + "(?:"
+    + "|".join(re.escape(scheme) for scheme in SESSION_URL_SCHEMES)
+    + "))",
+    re.MULTILINE | re.IGNORECASE,
 )
 
 WRITE_TOOLS = (
@@ -732,18 +726,16 @@ def work_since_block(facts: dict[str, Any]) -> tuple[int | None, int]:
 OPERATOR_ASKS_COLLECTION = "asks"
 PENDING_SLUG_WORD = r"[a-z0-9]+"
 RE_PENDING_ID = deferred_pattern.deferred(
-    lambda: re.compile(
-        r"^"
-        + parking_lot_fields.QUESTION_LETTER
-        + r"\d+"
-        + re.escape(parking_lot_fields.ID_JOIN)
-        + PENDING_SLUG_WORD
-        + r"(?:"
-        + re.escape(parking_lot_fields.ID_JOIN)
-        + PENDING_SLUG_WORD
-        + r")*$",
-        re.IGNORECASE,
-    )
+    r"^"
+    + parking_lot_fields.QUESTION_LETTER
+    + r"\d+"
+    + re.escape(parking_lot_fields.ID_JOIN)
+    + PENDING_SLUG_WORD
+    + r"(?:"
+    + re.escape(parking_lot_fields.ID_JOIN)
+    + PENDING_SLUG_WORD
+    + r")*$",
+    re.IGNORECASE,
 )
 DECISION_STATE: dict[str, Any] = {}
 GIT_STATE = "git"
@@ -851,20 +843,16 @@ STOP_TOKENS = (
 )
 TOKEN_ALTERNATION = "(" + "|".join(STOP_TOKENS) + ")"
 RE_TOKEN_AT_START = deferred_pattern.deferred(
-    lambda: re.compile(r"^[ \t]*(?:\*\*)?" + TOKEN_ALTERNATION + r":(?:\*\*)?[ \t]*\S", re.MULTILINE)
+    r"^[ \t]*(?:\*\*)?" + TOKEN_ALTERNATION + r":(?:\*\*)?[ \t]*\S", re.MULTILINE
 )
 RE_TOKEN_BLANK = deferred_pattern.deferred(
-    lambda: re.compile(r"^[ \t]*(?:\*\*)?" + TOKEN_ALTERNATION + r":(?:\*\*)?[ \t]*\r?$", re.MULTILINE)
+    r"^[ \t]*(?:\*\*)?" + TOKEN_ALTERNATION + r":(?:\*\*)?[ \t]*\r?$", re.MULTILINE
 )
 RE_TOKEN_MARKED = deferred_pattern.deferred(
-    lambda: re.compile(r"^[ \t]*(?:[-*+>]|\d+[.)])[ \t]+(?:\*\*)?" + TOKEN_ALTERNATION + ":", re.MULTILINE)
+    r"^[ \t]*(?:[-*+>]|\d+[.)])[ \t]+(?:\*\*)?" + TOKEN_ALTERNATION + ":", re.MULTILINE
 )
-RE_TOKEN_MID_LINE = deferred_pattern.deferred(
-    lambda: re.compile(r"^.*?\S.*?\b" + TOKEN_ALTERNATION + ":", re.MULTILINE)
-)
-RE_TOKEN_WRONG_CASE = deferred_pattern.deferred(
-    lambda: re.compile(r"^[ \t]*" + TOKEN_ALTERNATION + ":", re.MULTILINE | re.IGNORECASE)
-)
+RE_TOKEN_MID_LINE = deferred_pattern.deferred(r"^.*?\S.*?\b" + TOKEN_ALTERNATION + ":", re.MULTILINE)
+RE_TOKEN_WRONG_CASE = deferred_pattern.deferred(r"^[ \t]*" + TOKEN_ALTERNATION + ":", re.MULTILINE | re.IGNORECASE)
 DONE_WITHOUT_VERIFIED_NOTE = messages.Message(
     "stop_check.DONE_WITHOUT_VERIFIED_NOTE",
     "your DONE: line has no VERIFIED: line naming the command you ran and what it printed",
@@ -984,20 +972,18 @@ def token_spelling_note(lines: list[str]) -> str | None:
 
 DOUBLE_QUOTED_SPAN = 400
 RE_DOUBLE_QUOTED = deferred_pattern.deferred(
-    lambda: re.compile(
-        "["
-        + plain_words.DOUBLE_QUOTE
-        + plain_words.CURLY_OPEN
-        + "][^"
-        + plain_words.DOUBLE_QUOTE
-        + plain_words.CURLY_CLOSE
-        + r"\n]{0,"
-        + str(DOUBLE_QUOTED_SPAN)
-        + "}["
-        + plain_words.DOUBLE_QUOTE
-        + plain_words.CURLY_CLOSE
-        + "]"
-    )
+    "["
+    + plain_words.DOUBLE_QUOTE
+    + plain_words.CURLY_OPEN
+    + "][^"
+    + plain_words.DOUBLE_QUOTE
+    + plain_words.CURLY_CLOSE
+    + r"\n]{0,"
+    + str(DOUBLE_QUOTED_SPAN)
+    + "}["
+    + plain_words.DOUBLE_QUOTE
+    + plain_words.CURLY_CLOSE
+    + "]"
 )
 SESSION_NAME_REASON = messages.Message(
     "stop_check.SESSION_NAME_REASON",
@@ -1377,13 +1363,11 @@ GATE_WAIT_SLOT_STATES = ("held", "busy", "taken")
 GATE_WAIT_SLOT_OWNERS = ("the", "this machine's")
 GATE_WAIT_REACH = 40
 RE_GATE_WAIT_CLAIM = deferred_pattern.deferred(
-    lambda: re.compile(
-        rf"\b{GATE_WAIT_QUEUED}\b[^.\n]{{0,{GATE_WAIT_REACH}}}\b{GATE_WAIT_GATE}\b"
-        rf"|\b{GATE_WAIT_BEHIND}\b[^.\n]{{0,{GATE_WAIT_REACH}}}\b(?:{GATE_WAIT_GATE}|{GATE_WAIT_SLOT})\b(?!-)"
-        rf"|\b(?:{GATE_WAIT_GATE}\s+)?{GATE_WAIT_SLOT}\s+(?:is\s+)?(?:{plain_words.alternation(GATE_WAIT_SLOT_STATES)})\b"
-        rf"|\bholds?\s+(?:{plain_words.alternation(GATE_WAIT_SLOT_OWNERS)})\s+(?:{GATE_WAIT_GATE}\s+)?{GATE_WAIT_SLOT}\b",
-        re.IGNORECASE,
-    )
+    rf"\b{GATE_WAIT_QUEUED}\b[^.\n]{{0,{GATE_WAIT_REACH}}}\b{GATE_WAIT_GATE}\b"
+    rf"|\b{GATE_WAIT_BEHIND}\b[^.\n]{{0,{GATE_WAIT_REACH}}}\b(?:{GATE_WAIT_GATE}|{GATE_WAIT_SLOT})\b(?!-)"
+    rf"|\b(?:{GATE_WAIT_GATE}\s+)?{GATE_WAIT_SLOT}\s+(?:is\s+)?(?:{plain_words.alternation(GATE_WAIT_SLOT_STATES)})\b"
+    rf"|\bholds?\s+(?:{plain_words.alternation(GATE_WAIT_SLOT_OWNERS)})\s+(?:{GATE_WAIT_GATE}\s+)?{GATE_WAIT_SLOT}\b",
+    re.IGNORECASE,
 )
 GATE_WAIT_CLAIM_REASON = messages.Message(
     "stop_check.GATE_WAIT_CLAIM_REASON",
@@ -1670,10 +1654,8 @@ def parked_in_order(
     )
 
 
-RE_ID_RUN = deferred_pattern.deferred(lambda: re.compile(r"[a-z0-9" + re.escape(parking_lot_fields.ID_JOIN) + r"]+"))
-RE_QUESTION_START = deferred_pattern.deferred(
-    lambda: re.compile(re.escape(parking_lot_fields.QUESTION_LETTER) + r"\d", re.IGNORECASE)
-)
+RE_ID_RUN = deferred_pattern.deferred(r"[a-z0-9" + re.escape(parking_lot_fields.ID_JOIN) + r"]+")
+RE_QUESTION_START = deferred_pattern.deferred(re.escape(parking_lot_fields.QUESTION_LETTER) + r"\d", re.IGNORECASE)
 MARK_TOOLS = (claude_code_protocol.EDIT, claude_code_protocol.WRITE)
 
 
@@ -1817,9 +1799,7 @@ def waits_on_parked_answers(
 
 EXCLAMATION_MARK = "!"
 SENTENCE_ENDS = (plain_words.FULL_STOP, stop_tokens.QUESTION_MARK, EXCLAMATION_MARK)
-RE_SENTENCE_BREAK = deferred_pattern.deferred(
-    lambda: re.compile(r"(?<=[" + re.escape("".join(SENTENCE_ENDS)) + r"])\s+")
-)
+RE_SENTENCE_BREAK = deferred_pattern.deferred(r"(?<=[" + re.escape("".join(SENTENCE_ENDS)) + r"])\s+")
 
 
 def asks_the_held_question(sentence: str, held_shorts: set[str]) -> bool:
@@ -1941,24 +1921,16 @@ DIRECTIVE_VERBS = frozenset(
 DIRECTIVE_FILLER_WORDS = ("please", "also", "now", "then", "and", "so", "just", "ok", "okay", "yes")
 DIRECTIVE_FILLERS = frozenset(DIRECTIVE_FILLER_WORDS)
 DIRECTIVE_FRAMES = ("i want you to", "i need you to", "you need to", "you must", "you should", "can you", "could you")
-RE_DIRECTIVE_FRAME = deferred_pattern.deferred(
-    lambda: re.compile("^(?:" + plain_words.alternation(DIRECTIVE_FRAMES) + r")\s+")
-)
-RE_NOT_DIRECTIVE_CHARACTER = deferred_pattern.deferred(lambda: re.compile(r"[^\w\s'-]"))
+RE_DIRECTIVE_FRAME = deferred_pattern.deferred("^(?:" + plain_words.alternation(DIRECTIVE_FRAMES) + r")\s+")
+RE_NOT_DIRECTIVE_CHARACTER = deferred_pattern.deferred(r"[^\w\s'-]")
 RE_COMMAND_NAME = deferred_pattern.deferred(
-    lambda: re.compile(
-        re.escape(
-            claude_code_protocol.TAG_OPEN + claude_code_protocol.COMMAND_NAME_TAG + claude_code_protocol.TAG_CLOSE
-        )
-        + re.escape(claude_code_protocol.COMMAND_SLASH)
-        + r"?([\w"
-        + re.escape(claude_code_protocol.SKILL_NAMESPACE_MARK)
-        + "-]+)"
-        + re.escape(
-            claude_code_protocol.CLOSING_TAG_OPEN
-            + claude_code_protocol.COMMAND_NAME_TAG
-            + claude_code_protocol.TAG_CLOSE
-        )
+    re.escape(claude_code_protocol.TAG_OPEN + claude_code_protocol.COMMAND_NAME_TAG + claude_code_protocol.TAG_CLOSE)
+    + re.escape(claude_code_protocol.COMMAND_SLASH)
+    + r"?([\w"
+    + re.escape(claude_code_protocol.SKILL_NAMESPACE_MARK)
+    + "-]+)"
+    + re.escape(
+        claude_code_protocol.CLOSING_TAG_OPEN + claude_code_protocol.COMMAND_NAME_TAG + claude_code_protocol.TAG_CLOSE
     )
 )
 
@@ -3596,7 +3568,7 @@ def newest_matrix_request(
 
 SLOT_OWNER_SESSION = "session "
 RE_SLOT_OWNER_SESSION = deferred_pattern.deferred(
-    lambda: re.compile(re.escape(SLOT_OWNER_SESSION) + "(" + session_home.RE_SESSION_ID.pattern + ")", re.IGNORECASE)
+    re.escape(SLOT_OWNER_SESSION) + "(" + session_home.RE_SESSION_ID.pattern + ")", re.IGNORECASE
 )
 MATRIX_STAMP_FORMAT = "%Y%m%d%H%M%S"
 SECOND_FORMAT = "%Y-%m-%dT%H:%M:%S"
@@ -3825,38 +3797,36 @@ WRITE_PLACES = ("to", "on")
 PLACE_OWNERS = ("the", "my", "your")
 WRITE_NOUNS = WRITE_NOUN + r"s?"
 RE_WRITES_BLOCKED = deferred_pattern.deferred(
-    lambda: re.compile(
-        r"(?:\b"
-        + plain_words.either(WRITE_TARGETS)
-        + r"\s+"
-        + WRITE_NOUNS
-        + r"\s+"
-        + plain_words.either(WRITE_STATES)
-        + r"\s+"
-        + plain_words.either(BLOCKED_STATES)
-        + r"|\b"
-        + plain_words.either(BLOCKING_VERBS)
-        + r"\s+"
-        + plain_words.either(BLOCKING_OWNERS)
-        + r"?\s*"
-        + plain_words.either(WRITE_TARGETS)
-        + r"\s+"
-        + WRITE_NOUNS
-        + r"|\b"
-        + plain_words.either(UNABLE_LEADS)
-        + r"\s+"
-        + plain_words.either(WRITING_VERBS)
-        + r"\s+(?:"
-        + ANYTHING_WORD
-        + r"\s+)?"
-        + plain_words.either(WRITE_PLACES)
-        + r"\s+"
-        + plain_words.either(PLACE_OWNERS)
-        + r"\s+"
-        + plain_words.either(WRITE_TARGETS)
-        + ")",
-        re.IGNORECASE,
-    )
+    r"(?:\b"
+    + plain_words.either(WRITE_TARGETS)
+    + r"\s+"
+    + WRITE_NOUNS
+    + r"\s+"
+    + plain_words.either(WRITE_STATES)
+    + r"\s+"
+    + plain_words.either(BLOCKED_STATES)
+    + r"|\b"
+    + plain_words.either(BLOCKING_VERBS)
+    + r"\s+"
+    + plain_words.either(BLOCKING_OWNERS)
+    + r"?\s*"
+    + plain_words.either(WRITE_TARGETS)
+    + r"\s+"
+    + WRITE_NOUNS
+    + r"|\b"
+    + plain_words.either(UNABLE_LEADS)
+    + r"\s+"
+    + plain_words.either(WRITING_VERBS)
+    + r"\s+(?:"
+    + ANYTHING_WORD
+    + r"\s+)?"
+    + plain_words.either(WRITE_PLACES)
+    + r"\s+"
+    + plain_words.either(PLACE_OWNERS)
+    + r"\s+"
+    + plain_words.either(WRITE_TARGETS)
+    + ")",
+    re.IGNORECASE,
 )
 FALSE_WRITE_BLOCK_REASON = messages.Message(
     "stop_check.FALSE_WRITE_BLOCK_REASON",
@@ -4344,7 +4314,7 @@ STALE_LANDING_REASON = messages.Message(
 )
 
 
-RE_SENTENCE_SPLIT = deferred_pattern.deferred(lambda: re.compile(r"(?<=[.!?])\s+|(?<![.!?])\n+"))
+RE_SENTENCE_SPLIT = deferred_pattern.deferred(r"(?<=[.!?])\s+|(?<![.!?])\n+")
 ANSWERED_CLAIM_REASON = messages.Message(
     "stop_check.ANSWERED_CLAIM_REASON",
     "this turn calls parked question {ids} open, and a read of your page shows it answered or withdrawn. The words "
@@ -5009,7 +4979,7 @@ PEER_READING = "peer"
 READING_ERROR = "error"
 READING_NONE = "none"
 READING_SKIPPED = "skipped"
-RE_READING_BREAK = deferred_pattern.deferred(lambda: re.compile(r"[\t\r\n" + re.escape(READING_JOIN) + "]+"))
+RE_READING_BREAK = deferred_pattern.deferred(r"[\t\r\n" + re.escape(READING_JOIN) + "]+")
 
 
 def reading(name: str, value: str) -> str:
@@ -5328,7 +5298,7 @@ def record_age_seconds(stamp: datetime | None, moment: datetime) -> float | None
 
 
 FACT_HEAD_WIDTH = 80
-RE_FACT_HEAD_BREAK = deferred_pattern.deferred(lambda: re.compile(r"[\r\n\t]+"))
+RE_FACT_HEAD_BREAK = deferred_pattern.deferred(r"[\r\n\t]+")
 FACT_JOIN = "\t"
 FACT_UNKNOWN_AGE = "?"
 FACT_NONE = "-"
@@ -5547,7 +5517,7 @@ def running_beside(
     ]
 
 
-RE_EXCESS_FRACTION = deferred_pattern.deferred(lambda: re.compile(r"(\.\d{6})\d+"))
+RE_EXCESS_FRACTION = deferred_pattern.deferred(r"(\.\d{6})\d+")
 KEPT_FRACTION = r"\1"
 
 
@@ -5749,42 +5719,40 @@ OPERATOR_ACTION_VERBS = spaced_alternation(OPERATOR_ACTIONS) + VERB_END
 LEADING_ACTION_VERBS = spaced_alternation(LEADING_ACTIONS) + VERB_END
 OPTIONAL_PLEASE = "(?:" + ASK_PLEASE + GAP + ")?"
 RE_PROSE_OPERATOR_ASK = deferred_pattern.deferred(
-    lambda: re.compile(
-        r"^\s*(?:["
-        + re.escape(BULLET_MARKS)
-        + "]"
-        + GAP
-        + ")?"
-        + OPTIONAL_PLEASE
-        + LEADING_ACTION_VERBS
-        + GAP
-        + r"(?!\d)|\b"
-        + spaced_alternation(ASKING_MODALS)
-        + GAP
-        + ASKED_SUBJECT
-        + GAP
-        + OPTIONAL_PLEASE
-        + OPERATOR_ACTION_VERBS
-        + r"|\b"
-        + ASKED_SUBJECT
-        + "(?:"
-        + re.escape(CONTRACTED_WILL)
-        + "|"
-        + GAP
-        + WILL
-        + ")?"
-        + GAP
-        + spaced_alternation(OWING_VERBS)
-        + GAP
-        + OWING_LINK
-        + GAP
-        + OPERATOR_ACTION_VERBS
-        + r"|\b"
-        + ASK_PLEASE
-        + GAP
-        + OPERATOR_ACTION_VERBS,
-        re.IGNORECASE,
-    )
+    r"^\s*(?:["
+    + re.escape(BULLET_MARKS)
+    + "]"
+    + GAP
+    + ")?"
+    + OPTIONAL_PLEASE
+    + LEADING_ACTION_VERBS
+    + GAP
+    + r"(?!\d)|\b"
+    + spaced_alternation(ASKING_MODALS)
+    + GAP
+    + ASKED_SUBJECT
+    + GAP
+    + OPTIONAL_PLEASE
+    + OPERATOR_ACTION_VERBS
+    + r"|\b"
+    + ASKED_SUBJECT
+    + "(?:"
+    + re.escape(CONTRACTED_WILL)
+    + "|"
+    + GAP
+    + WILL
+    + ")?"
+    + GAP
+    + spaced_alternation(OWING_VERBS)
+    + GAP
+    + OWING_LINK
+    + GAP
+    + OPERATOR_ACTION_VERBS
+    + r"|\b"
+    + ASK_PLEASE
+    + GAP
+    + OPERATOR_ACTION_VERBS,
+    re.IGNORECASE,
 )
 PROSE_ASK_TAG = "prose-ask:"
 PROSE_ASK_REASON = messages.Message(
@@ -6618,9 +6586,6 @@ class MachineState(NamedTuple):
     worktrees: str | None = None
 
 
-MACHINE_FIELDS = MachineState._fields
-
-
 Verdict = tuple[str, str | None]
 
 
@@ -6807,7 +6772,7 @@ def decision_inputs(
     if supplied:
         facts[ASSISTANT_TEXT] = supplied
     session_id = session.known_session_id(transcript, payload.get(claude_code_protocol.SESSION_ID)) or UNKNOWN_SESSION
-    inputs = {field: getattr(machine, field) for field in MACHINE_FIELDS}
+    inputs = machine._asdict()
     inputs.update(
         workspace=machine.workspace if machine.workspace is not None else session_home.workspace_root(adapters.environ),
         facts=facts,
@@ -7761,7 +7726,7 @@ def envelope(
 
 
 STOP_BOILERPLATE = (STOP_RULES_POINTER, TOKEN_MENU, HOOK_HELPS, BUGGED_OPTION, RULES_CARD)
-RE_BLANK_RUN = deferred_pattern.deferred(lambda: re.compile(r"\n\s*\n+"))
+RE_BLANK_RUN = deferred_pattern.deferred(r"\n\s*\n+")
 
 
 NO_STOP_TOKEN = "no stop token"
@@ -7852,13 +7817,13 @@ YIELDED_TO_QUEUED_INPUT = messages.Message(
 REFUSAL_FILE_SUFFIX = ".refusal.txt"
 REFUSAL_HISTORY_SUFFIX = ".refusal-history.txt"
 REASON_LINE_CHARS = 160
-RE_SENTENCE_END = deferred_pattern.deferred(lambda: re.compile(r"[.!?](?=\s)"))
+RE_SENTENCE_END = deferred_pattern.deferred(r"[.!?](?=\s)")
 EVERY_REFUSAL_REASON = messages.Message(
     "stop_check.EVERY_REFUSAL_REASON",
     "{count} checks refuse this stop. Work every one before the next stop, since each is a separate refusal:\n{items}",
 )
-RE_LISTED_REFUSAL = deferred_pattern.deferred(lambda: re.compile(r"^(\d+)\. (.+)$", re.MULTILINE))
-RE_LISTED_HEADER = deferred_pattern.deferred(lambda: re.compile(r"\d+ checks refuse this stop\. "))
+RE_LISTED_REFUSAL = deferred_pattern.deferred(r"^(\d+)\. (.+)$", re.MULTILINE)
+RE_LISTED_HEADER = deferred_pattern.deferred(r"\d+ checks refuse this stop\. ")
 
 
 HISTORY_ENTRY_MARK = "--- "
@@ -8464,10 +8429,10 @@ FUTURE_WORK_PHRASES = ("I'll", "I will", "I'm going to", "I am going to", "next 
 WAITS_FIRST_WORDS = ("once", "when", "after", "as soon as", "until", "if")
 RE_FUTURE_WORK = phrase_pattern(FUTURE_WORK_PHRASES)
 RE_WAITS_FIRST = deferred_pattern.deferred(
-    lambda: re.compile(r"\b(?:" + plain_words.alternation(WAITS_FIRST_WORDS) + r")\b", re.IGNORECASE)
+    r"\b(?:" + plain_words.alternation(WAITS_FIRST_WORDS) + r")\b", re.IGNORECASE
 )
 SENTENCE_MARKS = ".!?:"
-RE_PROSE_SENTENCE = deferred_pattern.deferred(lambda: re.compile(r"(?<=[" + re.escape(SENTENCE_MARKS) + r"])\s+|\n+"))
+RE_PROSE_SENTENCE = deferred_pattern.deferred(r"(?<=[" + re.escape(SENTENCE_MARKS) + r"])\s+|\n+")
 AUDIT_REPORT_SIGNAL = "block:audit-report"
 AUDIT_REPORT_REASON = messages.Message(
     "stop_check.AUDIT_REPORT_REASON",

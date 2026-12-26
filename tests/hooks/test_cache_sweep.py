@@ -4,7 +4,7 @@ import json
 import os
 
 from harness.hooks import cache_sweep
-from harness.shared import atomic_write, claude_temp
+from harness.shared import atomic_write, claude_temp, sha256_digest
 from harness.testing import generated
 from harness.transcripts import session
 from tests.fakes import FakeFiles, FakeStores, fake_adapters
@@ -71,7 +71,7 @@ class Roots:
 
 
 def key() -> str:
-    return generated.drawn(generated.SHA_DIGITS, claude_temp.CACHE_KEY_DIGITS)
+    return generated.drawn(generated.SHA_DIGITS, sha256_digest.HEX_DIGITS)
 
 
 def keyed(root: str) -> str:

@@ -30,12 +30,10 @@ SLASH = "/"
 LINE_LIMIT = 200
 DETAIL_LIMIT = 200
 
-FENCE = deferred_pattern.deferred(
-    lambda: re.compile(r"^\s*(?:" + "|".join(map(re.escape, plain_words.FENCE_MARKS)) + ")")
-)
+FENCE = deferred_pattern.deferred(r"^\s*(?:" + "|".join(map(re.escape, plain_words.FENCE_MARKS)) + ")")
 CODE_MARK = "`"
 INLINE_CODE = deferred_pattern.deferred(
-    lambda: re.compile(re.escape(CODE_MARK) + "[^" + re.escape(CODE_MARK) + "]*" + re.escape(CODE_MARK))
+    re.escape(CODE_MARK) + "[^" + re.escape(CODE_MARK) + "]*" + re.escape(CODE_MARK)
 )
 QUOTE_PAIRS = (
     (plain_words.DOUBLE_QUOTE, plain_words.DOUBLE_QUOTE),
@@ -43,11 +41,8 @@ QUOTE_PAIRS = (
     (plain_words.CURLY_OPEN, plain_words.CURLY_CLOSE),
 )
 QUOTED = deferred_pattern.deferred(
-    lambda: re.compile(
-        "|".join(
-            re.escape(opening) + "[^" + re.escape(closing) + "]*" + re.escape(closing)
-            for opening, closing in QUOTE_PAIRS
-        )
+    "|".join(
+        re.escape(opening) + "[^" + re.escape(closing) + "]*" + re.escape(closing) for opening, closing in QUOTE_PAIRS
     )
 )
 
@@ -60,20 +55,18 @@ SLASH_YEAR_WIDTHS = (2, 4)
 SLASH_FIELD = r"\d{" + str(SLASH_FIELD_WIDTHS[0]) + "," + str(SLASH_FIELD_WIDTHS[-1]) + "}"
 SLASH_YEAR = r"\d{" + str(SLASH_YEAR_WIDTHS[0]) + "," + str(SLASH_YEAR_WIDTHS[-1]) + "}"
 DATE = deferred_pattern.deferred(
-    lambda: re.compile(
-        r"(?:\d{4}" + DATE_DASH + r"\d{2}" + DATE_DASH + r"\d{2}"
-        r"|"
-        + SLASH_FIELD
-        + DATE_SLASH
-        + SLASH_FIELD
-        + DATE_SLASH
-        + SLASH_YEAR
-        + r"|(?:"
-        + "|".join(MONTHS)
-        + r")[a-z]*\s+\d{1,2}"
-        + DAY_COMMA
-        + r"?\s+\d{4})"
-    )
+    r"(?:\d{4}" + DATE_DASH + r"\d{2}" + DATE_DASH + r"\d{2}"
+    r"|"
+    + SLASH_FIELD
+    + DATE_SLASH
+    + SLASH_FIELD
+    + DATE_SLASH
+    + SLASH_YEAR
+    + r"|(?:"
+    + "|".join(MONTHS)
+    + r")[a-z]*\s+\d{1,2}"
+    + DAY_COMMA
+    + r"?\s+\d{4})"
 )
 
 
@@ -86,7 +79,7 @@ def spaced(phrase: str) -> str:
 
 
 SHOUTED_STATUS_WORDS = ("DONE", "SHIPPED", "NOT SHIPPED", "STILL OPEN", "HAS OPENED", "NOT YET SHIPPED")
-SHOUTED_STATUS = deferred_pattern.deferred(lambda: re.compile(either(map(re.escape, SHOUTED_STATUS_WORDS))))
+SHOUTED_STATUS = deferred_pattern.deferred(either(map(re.escape, SHOUTED_STATUS_WORDS)))
 
 STATE_PHRASES = (
     "has not shipped",
@@ -104,7 +97,7 @@ STATE_PHRASES = (
     "is currently broken",
     "is currently down",
 )
-STATE_PHRASE = deferred_pattern.deferred(lambda: re.compile(either(map(spaced, STATE_PHRASES)), re.I))
+STATE_PHRASE = deferred_pattern.deferred(either(map(spaced, STATE_PHRASES)), re.I)
 
 HEADING_MARK = "#"
 HEADING_DEPTH_LIMIT = 6
@@ -114,24 +107,20 @@ HEADING_STATUS_WORDS = (*SHOUTED_STATUS_WORDS, *HEADING_ONLY_WORDS)
 CURRENTLY = "is currently"
 HEADING_STATUS_PATTERNS = (spaced(CURRENTLY) + r"\s+\w+",)
 HEADING_STATUS = deferred_pattern.deferred(
-    lambda: re.compile(
-        r"^\s{0,"
-        + str(HEADING_INDENT_LIMIT)
-        + "}"
-        + re.escape(HEADING_MARK)
-        + "{1,"
-        + str(HEADING_DEPTH_LIMIT)
-        + r"}\s.*"
-        + either([*map(re.escape, HEADING_STATUS_WORDS), *HEADING_STATUS_PATTERNS])
-    )
+    r"^\s{0,"
+    + str(HEADING_INDENT_LIMIT)
+    + "}"
+    + re.escape(HEADING_MARK)
+    + "{1,"
+    + str(HEADING_DEPTH_LIMIT)
+    + r"}\s.*"
+    + either([*map(re.escape, HEADING_STATUS_WORDS), *HEADING_STATUS_PATTERNS])
 )
 
 HEADER_NAMES = ("Last-Modified", "ETag")
 HEADER_SEPARATOR = ":"
 PASTED_HEADER = deferred_pattern.deferred(
-    lambda: re.compile(
-        r"\b(?:" + "|".join(map(re.escape, HEADER_NAMES)) + r")\s*" + re.escape(HEADER_SEPARATOR) + r"\s*\S", re.I
-    )
+    r"\b(?:" + "|".join(map(re.escape, HEADER_NAMES)) + r")\s*" + re.escape(HEADER_SEPARATOR) + r"\s*\S", re.I
 )
 
 DATED_STATUS = "dated-status"

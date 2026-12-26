@@ -65,12 +65,8 @@ def inflected(verb: str) -> str:
 
 LANDING_ALTERNATION = "|".join(base(verb) for verb in LANDING_VERBS)
 RE_LANDING_VERB = deferred_pattern.deferred(
-    lambda: re.compile(
-        r"\b(?:" + LANDING_ALTERNATION + r")\b(?!" + re.escape(COMPOUND_MARK) + ")" + NOT_A_LANDING, re.IGNORECASE
-    )
+    r"\b(?:" + LANDING_ALTERNATION + r")\b(?!" + re.escape(COMPOUND_MARK) + ")" + NOT_A_LANDING, re.IGNORECASE
 )
 RE_LANDING_WORD = deferred_pattern.deferred(
-    lambda: re.compile(
-        r"\b(?:" + "|".join(inflected(verb) for verb in LANDING_VERBS) + r")\b" + NOT_A_LANDING, re.IGNORECASE
-    )
+    r"\b(?:" + "|".join(inflected(verb) for verb in LANDING_VERBS) + r")\b" + NOT_A_LANDING, re.IGNORECASE
 )

@@ -62,75 +62,59 @@ NUMBER = r"\d+"
 WORD_NUMBER = plain_words.either(NUMBER_WORDS)
 ANY_NUMBER = "(?:" + NUMBER + "|" + WORD_NUMBER + ")"
 RE_COUNT_QUESTION = deferred_pattern.deferred(
-    lambda: re.compile(
-        r"\b" + r"\s+".join(COUNT_QUESTION) + r"\s+(?P<" + COUNTED_GROUP + r">[^.?!\r\n]*)",
-        re.IGNORECASE,
-    )
+    r"\b" + r"\s+".join(COUNT_QUESTION) + r"\s+(?P<" + COUNTED_GROUP + r">[^.?!\r\n]*)",
+    re.IGNORECASE,
 )
-RE_FENCED = deferred_pattern.deferred(
-    lambda: re.compile(plain_words.FENCE_ALTERNATION + r".*?" + plain_words.FENCE_ALTERNATION, re.DOTALL)
-)
+RE_FENCED = deferred_pattern.deferred(plain_words.FENCE_ALTERNATION + r".*?" + plain_words.FENCE_ALTERNATION, re.DOTALL)
 RE_CODE_SPAN = deferred_pattern.deferred(
-    lambda: re.compile(re.escape(CODE_MARK) + "[^" + re.escape(CODE_MARK) + r"\r\n]*" + re.escape(CODE_MARK))
+    re.escape(CODE_MARK) + "[^" + re.escape(CODE_MARK) + r"\r\n]*" + re.escape(CODE_MARK)
 )
 RE_QUOTED = deferred_pattern.deferred(
-    lambda: re.compile(
-        "|".join(
-            re.escape(opening) + "[^" + re.escape(closing) + r"\r\n]*" + re.escape(closing)
-            for opening, closing in QUOTE_PAIRS
-        )
+    "|".join(
+        re.escape(opening) + "[^" + re.escape(closing) + r"\r\n]*" + re.escape(closing)
+        for opening, closing in QUOTE_PAIRS
     )
 )
 RE_LINE_RANGE = deferred_pattern.deferred(
-    lambda: re.compile(
-        r"\b"
-        + plain_words.either(LINE_WORDS)
-        + r"\s+"
-        + NUMBER
-        + r"(?:\s*"
-        + plain_words.either(RANGE_JOINERS)
-        + r"\s*"
-        + NUMBER
-        + ")?",
-        re.IGNORECASE,
-    )
+    r"\b"
+    + plain_words.either(LINE_WORDS)
+    + r"\s+"
+    + NUMBER
+    + r"(?:\s*"
+    + plain_words.either(RANGE_JOINERS)
+    + r"\s*"
+    + NUMBER
+    + ")?",
+    re.IGNORECASE,
 )
 RE_DIGIT_RANGE = deferred_pattern.deferred(
-    lambda: re.compile(
-        r"(?<![\w"
-        + NUMBER_EDGES
-        + "])"
-        + NUMBER
-        + r"\s*"
-        + plain_words.either(RANGE_JOINERS)
-        + r"\s*"
-        + NUMBER
-        + r"(?![\w"
-        + re.escape(NUMBER_MARKS)
-        + "]|["
-        + re.escape(NUMBER_JOINS)
-        + r"]\d)",
-        re.IGNORECASE,
-    )
+    r"(?<![\w"
+    + NUMBER_EDGES
+    + "])"
+    + NUMBER
+    + r"\s*"
+    + plain_words.either(RANGE_JOINERS)
+    + r"\s*"
+    + NUMBER
+    + r"(?![\w"
+    + re.escape(NUMBER_MARKS)
+    + "]|["
+    + re.escape(NUMBER_JOINS)
+    + r"]\d)",
+    re.IGNORECASE,
 )
 RE_WORD_RANGE = deferred_pattern.deferred(
-    lambda: re.compile(
-        r"\b" + WORD_NUMBER + r"\s+" + plain_words.either(WORD_JOINERS) + r"\s+" + WORD_NUMBER + r"\b", re.IGNORECASE
-    )
+    r"\b" + WORD_NUMBER + r"\s+" + plain_words.either(WORD_JOINERS) + r"\s+" + WORD_NUMBER + r"\b", re.IGNORECASE
 )
 RE_BETWEEN = deferred_pattern.deferred(
-    lambda: re.compile(
-        r"\b" + BETWEEN + r"\s+" + ANY_NUMBER + r"\s+" + AND + r"\s+" + ANY_NUMBER + r"\b", re.IGNORECASE
-    )
+    r"\b" + BETWEEN + r"\s+" + ANY_NUMBER + r"\s+" + AND + r"\s+" + ANY_NUMBER + r"\b", re.IGNORECASE
 )
 RE_ESTIMATE = deferred_pattern.deferred(
-    lambda: re.compile(
-        r"(?:\b" + plain_words.either(ESTIMATE_WORDS) + r"\s+|" + re.escape(TILDE) + r"\s*)" + ANY_NUMBER + r"\b",
-        re.IGNORECASE,
-    )
+    r"(?:\b" + plain_words.either(ESTIMATE_WORDS) + r"\s+|" + re.escape(TILDE) + r"\s*)" + ANY_NUMBER + r"\b",
+    re.IGNORECASE,
 )
 RANGE_PATTERNS = (RE_DIGIT_RANGE, RE_WORD_RANGE, RE_BETWEEN, RE_ESTIMATE)
-RE_SENTENCE_BREAK = deferred_pattern.deferred(lambda: re.compile(r"(?<=[.!?])\s+|\n+"))
+RE_SENTENCE_BREAK = deferred_pattern.deferred(r"(?<=[.!?])\s+|\n+")
 FIRST_SENTENCE = 0
 LAST_FROM_END = 1
 

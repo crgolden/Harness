@@ -5,7 +5,6 @@ import enum
 import functools
 import json
 import os
-import re
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence, Set
 from datetime import UTC, datetime
 from typing import Any, NamedTuple, Protocol
@@ -905,7 +904,7 @@ def projects_folder(environ: Mapping[str, str], *, home: str | None = None) -> s
     return os.path.join(claude_temp.config_folder(environ, home), protocol.PROJECTS_FOLDER)
 
 
-_PROJECT_SLUG_CHARACTER = deferred_pattern.deferred(lambda: re.compile(r"[^A-Za-z0-9]"))
+_PROJECT_SLUG_CHARACTER = deferred_pattern.deferred(r"[^A-Za-z0-9]")
 _PROJECT_SLUG_REPLACEMENT = "-"
 
 
@@ -3306,7 +3305,7 @@ def audit_lines(transcript: handle.Session, offset: int, *, files: ports.ByteLin
 
 
 def _store_group(name: str) -> str | None:
-    key, rest = name[: claude_temp.CACHE_KEY_DIGITS], name[claude_temp.CACHE_KEY_DIGITS :]
+    key, rest = name[: sha256_digest.HEX_DIGITS], name[sha256_digest.HEX_DIGITS :]
     if claude_temp.RE_CACHE_KEY.fullmatch(key) is None or not rest.startswith(claude_temp.STORE_SUFFIX):
         return None
     return key + claude_temp.STORE_SUFFIX

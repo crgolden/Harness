@@ -93,10 +93,10 @@ PWSH_FILE = PWSH + " " + FILE_FLAG
 PYTHON = "python"
 MESSAGE_PROGRAMS = (PYTHON, PWSH_FILE)
 RE_MESSAGE_COMMAND = deferred_pattern.deferred(
-    lambda: re.compile(r"`((?:" + "|".join(re.escape(program) for program in MESSAGE_PROGRAMS) + r") [^`]*)`")
+    r"`((?:" + "|".join(re.escape(program) for program in MESSAGE_PROGRAMS) + r") [^`]*)`"
 )
 MESSAGE_COMMAND_GROUP = 1
-RE_TEMPLATE_SLOT = deferred_pattern.deferred(lambda: re.compile(r"\{[^{}]*\}"))
+RE_TEMPLATE_SLOT = deferred_pattern.deferred(r"\{[^{}]*\}")
 FILLED_SLOT = "slot"
 PYTHONW = "pythonw"
 PY_LAUNCHER = "py"
@@ -131,14 +131,12 @@ GIT_NAME = re.escape(git_args.GIT) + EXE_SUFFIX
 
 GIT_OPTION_VALUE = r"(\"[^\"]*\"\S*|\"[^\s\"]*(?=\s|$)(?![^\"]*\")|[^\s\"]\S*)"
 GIT_WRITE_PATTERN = deferred_pattern.deferred(
-    lambda: re.compile(
-        rf"\b{re.escape(git_args.GIT)}\b(\s+((?-i:{re.escape(DIRECTORY_OPTION)})\s+"
-        + GIT_OPTION_VALUE
-        + rf"|(?-i:{re.escape(git_args.CONFIG_OPTION)})\s+\S+|--[\w-]+(="
-        + GIT_OPTION_VALUE
-        + rf")?))*\s+({plain_words.alternation((COMMIT, PUSH))})\b",
-        re.IGNORECASE,
-    )
+    rf"\b{re.escape(git_args.GIT)}\b(\s+((?-i:{re.escape(DIRECTORY_OPTION)})\s+"
+    + GIT_OPTION_VALUE
+    + rf"|(?-i:{re.escape(git_args.CONFIG_OPTION)})\s+\S+|--[\w-]+(="
+    + GIT_OPTION_VALUE
+    + rf")?))*\s+({plain_words.alternation((COMMIT, PUSH))})\b",
+    re.IGNORECASE,
 )
 COMMIT_REASON = messages.Message(
     "shell_command_rules.COMMIT_REASON",
@@ -149,9 +147,7 @@ COMMIT_REASON = messages.Message(
     "work, run the gate, then give the operator the finished command AND the full commit message inline in your "
     "reply - not a file path they have to open, and not a reference to something earlier in the conversation.",
 )
-STOP_HOOK_STATE_PATTERN = deferred_pattern.deferred(
-    lambda: re.compile(re.escape(claude_temp.CLAUDE_STOP_HOOK), re.IGNORECASE)
-)
+STOP_HOOK_STATE_PATTERN = deferred_pattern.deferred(re.escape(claude_temp.CLAUDE_STOP_HOOK), re.IGNORECASE)
 STOP_HOOK_STATE_REASON = messages.Message(
     "shell_command_rules.STOP_HOOK_STATE_REASON",
     "Blocked: this command names the Stop hook's state directory (claude-stop-hook), which holds the block count, "
@@ -162,7 +158,7 @@ STOP_HOOK_STATE_REASON = messages.Message(
 NAME_START = r"(?<![\w-])"
 NAME_END = r"(?![\w-])"
 TRANSCRIPT_STORE_PATTERN = deferred_pattern.deferred(
-    lambda: re.compile(NAME_START + re.escape(claude_temp.INDEX_STORES) + NAME_END, re.IGNORECASE)
+    NAME_START + re.escape(claude_temp.INDEX_STORES) + NAME_END, re.IGNORECASE
 )
 TRANSCRIPT_STORE_REASON = messages.Message(
     "shell_command_rules.TRANSCRIPT_STORE_REASON",
@@ -186,41 +182,31 @@ EXEMPT_ADVICE = messages.Message(
 SHORT_VALUE_OPTIONS = tuple(option for option in PYTHON_OPTIONS_WITH_VALUE if not option.startswith(END_OF_OPTIONS))
 LONG_VALUE_OPTIONS = tuple(option for option in PYTHON_OPTIONS_WITH_VALUE if option.startswith(END_OF_OPTIONS))
 RE_SCRIPT_CALL = deferred_pattern.deferred(
-    lambda: re.compile(
-        rf"^\s*(?:{re.escape(PWSH)}\s+{re.escape(FILE_FLAG)}|{re.escape(PYTHON)}(?:\s+(?:"
-        rf"(?:{plain_words.alternation(SHORT_VALUE_OPTIONS)})\s*(?:\"[^\"]*\"|[^\s\"]+)|(?:{plain_words.alternation(LONG_VALUE_OPTIONS)})\s+\S+|-[A-Za-z]+))*)"
-        r"\s+(?P<path>\"[^\"]+\"|(?!-)[^\s\"]+)",
-        re.IGNORECASE,
-    )
+    rf"^\s*(?:{re.escape(PWSH)}\s+{re.escape(FILE_FLAG)}|{re.escape(PYTHON)}(?:\s+(?:"
+    rf"(?:{plain_words.alternation(SHORT_VALUE_OPTIONS)})\s*(?:\"[^\"]*\"|[^\s\"]+)|(?:{plain_words.alternation(LONG_VALUE_OPTIONS)})\s+\S+|-[A-Za-z]+))*)"
+    r"\s+(?P<path>\"[^\"]+\"|(?!-)[^\s\"]+)",
+    re.IGNORECASE,
 )
 RE_CD_CHAIN = deferred_pattern.deferred(
-    lambda: re.compile(rf"^\s*({plain_words.alternation((CD, SET_LOCATION))})\s+\S.*(&&|;)", re.IGNORECASE)
+    rf"^\s*({plain_words.alternation((CD, SET_LOCATION))})\s+\S.*(&&|;)", re.IGNORECASE
 )
-RE_PUSHD = deferred_pattern.deferred(
-    lambda: re.compile(rf"\b({plain_words.alternation(LOCATION_PUSHES)})\b", re.IGNORECASE)
-)
-RE_SHELL_OPERATOR = deferred_pattern.deferred(
-    lambda: re.compile(r"[;|`]|&&|\$\(|[\r\n]|(?<!^)(?<=\s)&(\s|$)", re.IGNORECASE)
-)
-RE_DOUBLED_BACKSLASH = deferred_pattern.deferred(lambda: re.compile(r"\\\\"))
+RE_PUSHD = deferred_pattern.deferred(rf"\b({plain_words.alternation(LOCATION_PUSHES)})\b", re.IGNORECASE)
+RE_SHELL_OPERATOR = deferred_pattern.deferred(r"[;|`]|&&|\$\(|[\r\n]|(?<!^)(?<=\s)&(\s|$)", re.IGNORECASE)
+RE_DOUBLED_BACKSLASH = deferred_pattern.deferred(r"\\\\")
 RE_POWERSHELL_CALL = deferred_pattern.deferred(
-    lambda: re.compile(rf"^({plain_words.alternation((PWSH, POWERSHELL))}){EXE_SUFFIX}\s", re.IGNORECASE)
+    rf"^({plain_words.alternation((PWSH, POWERSHELL))}){EXE_SUFFIX}\s", re.IGNORECASE
 )
-RE_REDIRECT = deferred_pattern.deferred(lambda: re.compile(r">(?!\s*&)"))
-RE_PIP_INSTALL = deferred_pattern.deferred(
-    lambda: re.compile(rf"\b{re.escape(PIP)}\s+{re.escape(INSTALL)}\b", re.IGNORECASE)
-)
-RE_QUOTED_ARGUMENT = deferred_pattern.deferred(lambda: re.compile(r"'[^']*'|\"[^\"]*\""))
+RE_REDIRECT = deferred_pattern.deferred(r">(?!\s*&)")
+RE_PIP_INSTALL = deferred_pattern.deferred(rf"\b{re.escape(PIP)}\s+{re.escape(INSTALL)}\b", re.IGNORECASE)
+RE_QUOTED_ARGUMENT = deferred_pattern.deferred(r"'[^']*'|\"[^\"]*\"")
 
 RE_GIT_READONLY = deferred_pattern.deferred(
-    lambda: re.compile(
-        rf"^{re.escape(git_args.GIT)}\s+({re.escape(DIRECTORY_OPTION)}\s+(\"[^\"]+\"|[^\s\"]+)\s+)?"
-        rf"({plain_words.alternation(READONLY_SUBCOMMANDS)})(\s|$)"
-    )
+    rf"^{re.escape(git_args.GIT)}\s+({re.escape(DIRECTORY_OPTION)}\s+(\"[^\"]+\"|[^\s\"]+)\s+)?"
+    rf"({plain_words.alternation(READONLY_SUBCOMMANDS)})(\s|$)"
 )
 FLAGS_BESIDE_CONFIG = [flag for flag in DANGEROUS_GIT_FLAGS if flag != git_args.CONFIG_OPTION]
 RE_GIT_DANGEROUS_FLAG = deferred_pattern.deferred(
-    lambda: re.compile(rf"(^|\s)({re.escape(git_args.CONFIG_OPTION)}\s|{plain_words.alternation(FLAGS_BESIDE_CONFIG)})")
+    rf"(^|\s)({re.escape(git_args.CONFIG_OPTION)}\s|{plain_words.alternation(FLAGS_BESIDE_CONFIG)})"
 )
 
 SHELL_OPERATOR_REASON = messages.Message(
@@ -286,30 +272,23 @@ INLINE_CODE_REASON = messages.Message(
 )
 
 RE_INTERPRETER = deferred_pattern.deferred(
-    lambda: re.compile(
-        rf"^(?:{plain_words.alternation((PY_LAUNCHER, PYTHON, PYTHONW, NODE))}){EXE_SUFFIX}$", re.IGNORECASE
-    )
+    rf"^(?:{plain_words.alternation((PY_LAUNCHER, PYTHON, PYTHONW, NODE))}){EXE_SUFFIX}$", re.IGNORECASE
 )
 VALUE_LETTERS = {option[1] for option in SHORT_VALUE_OPTIONS}
 CLUSTER_LETTERS = "".join(sorted(set(string.ascii_letters) - VALUE_LETTERS))
-RE_PYTHON_INLINE_FLAG = deferred_pattern.deferred(
-    lambda: re.compile(rf"^-[{CLUSTER_LETTERS}]*{re.escape(python_args.INLINE_LETTER)}")
-)
+RE_PYTHON_INLINE_FLAG = deferred_pattern.deferred(rf"^-[{CLUSTER_LETTERS}]*{re.escape(python_args.INLINE_LETTER)}")
 NODE_SHORT_EVALS = "".join(flag[1:] for flag in NODE_EVAL_FLAGS if not flag.startswith(END_OF_OPTIONS))
 NODE_LONG_EVALS = tuple(flag for flag in NODE_EVAL_FLAGS if flag.startswith(END_OF_OPTIONS))
 RE_NODE_INLINE_FLAG = deferred_pattern.deferred(
-    lambda: re.compile(
-        rf"^(?:-[A-Za-z]*[{NODE_SHORT_EVALS}][A-Za-z]*|(?:{plain_words.alternation(NODE_LONG_EVALS)}))(?:$|=)"
-    )
+    rf"^(?:-[A-Za-z]*[{NODE_SHORT_EVALS}][A-Za-z]*|(?:{plain_words.alternation(NODE_LONG_EVALS)}))(?:$|=)"
 )
 
 RE_GIT_BRANCH_CREATING = deferred_pattern.deferred(
-    lambda: re.compile(
-        rf"\b{GIT_NAME}\b.*\b(?:{re.escape(WORKTREE)}\s+{re.escape(ADD)}|{plain_words.alternation((CHECKOUT, SWITCH))})\b",
-        re.IGNORECASE,
-    )
+    rf"\b{GIT_NAME}\b.*\b(?:{re.escape(WORKTREE)}\s+{re.escape(ADD)}"
+    rf"|{plain_words.alternation((CHECKOUT, SWITCH))})\b",
+    re.IGNORECASE,
 )
-RE_GIT_COMMAND = deferred_pattern.deferred(lambda: re.compile(rf"^{GIT_NAME}$", re.IGNORECASE))
+RE_GIT_COMMAND = deferred_pattern.deferred(rf"^{GIT_NAME}$", re.IGNORECASE)
 
 SESSION_BRANCH_REASON = messages.Message(
     "shell_command_rules.SESSION_BRANCH_REASON",
@@ -334,18 +313,12 @@ FOLDER_NAMED_BRANCH = messages.Message(
 )
 PROBLEM_JOIN = ", "
 
-RE_GIT_STASH = deferred_pattern.deferred(lambda: re.compile(rf"\b{GIT_NAME}\b.*\b{re.escape(STASH)}\b", re.IGNORECASE))
-RE_AUTOSTASH = deferred_pattern.deferred(
-    lambda: re.compile(rf"\b{GIT_NAME}\b.*\s{re.escape(AUTOSTASH)}\b", re.IGNORECASE)
-)
-RE_STASH_REF = deferred_pattern.deferred(lambda: re.compile(r"^(?:stash@\{\d+\}|\d+)$"))
-RE_STASH_COMMIT = deferred_pattern.deferred(
-    lambda: re.compile(rf"^[0-9a-f]{{{HASH_SHORTEST},{HASH_LONGEST}}}$", re.IGNORECASE)
-)
-RE_SESSION_REF = deferred_pattern.deferred(
-    lambda: re.compile(rf"\b{re.escape(SESSION_REF_ROOT)}/(?P<owner>[^/\s\"']+)", re.IGNORECASE)
-)
-RE_GIT_WORD = deferred_pattern.deferred(lambda: re.compile(rf"\b{GIT_NAME}\b", re.IGNORECASE))
+RE_GIT_STASH = deferred_pattern.deferred(rf"\b{GIT_NAME}\b.*\b{re.escape(STASH)}\b", re.IGNORECASE)
+RE_AUTOSTASH = deferred_pattern.deferred(rf"\b{GIT_NAME}\b.*\s{re.escape(AUTOSTASH)}\b", re.IGNORECASE)
+RE_STASH_REF = deferred_pattern.deferred(r"^(?:stash@\{\d+\}|\d+)$")
+RE_STASH_COMMIT = deferred_pattern.deferred(rf"^[0-9a-f]{{{HASH_SHORTEST},{HASH_LONGEST}}}$", re.IGNORECASE)
+RE_SESSION_REF = deferred_pattern.deferred(rf"\b{re.escape(SESSION_REF_ROOT)}/(?P<owner>[^/\s\"']+)", re.IGNORECASE)
+RE_GIT_WORD = deferred_pattern.deferred(rf"\b{GIT_NAME}\b", re.IGNORECASE)
 STASH_REASON = messages.Message(
     "shell_command_rules.STASH_REASON",
     "Blocked: {found}. refs/stash is one stack every worktree of the repo shares, and a stash@{{n}} is a position "
@@ -399,16 +372,12 @@ NOT_SET_ASIDE = messages.Message(
 )
 
 RE_WORKTREE_REMOVAL = deferred_pattern.deferred(
-    lambda: re.compile(
-        rf"\b{re.escape(WORKTREE)}\s+{re.escape(REMOVE)}\b|\b(?:{plain_words.alternation(REMOVE_COMMANDS)})\b.*"
-        rf"{PATH_SEPARATOR}{re.escape(WORKTREES_FOLDER)}{PATH_SEPARATOR}",
-        re.IGNORECASE,
-    )
+    rf"\b{re.escape(WORKTREE)}\s+{re.escape(REMOVE)}\b|\b(?:{plain_words.alternation(REMOVE_COMMANDS)})\b.*"
+    rf"{PATH_SEPARATOR}{re.escape(WORKTREES_FOLDER)}{PATH_SEPARATOR}",
+    re.IGNORECASE,
 )
-RE_REMOVE_COMMAND = deferred_pattern.deferred(
-    lambda: re.compile(rf"^(?:{plain_words.alternation(REMOVE_COMMANDS)})$", re.IGNORECASE)
-)
-RE_CITED_PATH = deferred_pattern.deferred(lambda: re.compile(r"[A-Za-z]:\\[^\s:,;\"'()]+"))
+RE_REMOVE_COMMAND = deferred_pattern.deferred(rf"^(?:{plain_words.alternation(REMOVE_COMMANDS)})$", re.IGNORECASE)
+RE_CITED_PATH = deferred_pattern.deferred(r"[A-Za-z]:\\[^\s:,;\"'()]+")
 
 WORKTREE_REMOVAL_REASON = messages.Message(
     "shell_command_rules.WORKTREE_REMOVAL_REASON",
@@ -457,7 +426,7 @@ PREFIX_REASON = messages.Message(
     "file redirect.",
 )
 
-RE_SHELL_PREFIX_RULE = deferred_pattern.deferred(lambda: re.compile(r"\A(?P<command>[^()*:]+?)(?: \*|:\*)\Z"))
+RE_SHELL_PREFIX_RULE = deferred_pattern.deferred(r"\A(?P<command>[^()*:]+?)(?: \*|:\*)\Z")
 JUDGED_BY_OWN_RULE = frozenset({git_args.GIT})
 WILDCARD = "*"
 PREFIX_WILDCARD = " *"
@@ -482,14 +451,12 @@ DENIED = 1
 PASSED = 0
 
 RE_SCRIPT_INSTALL = deferred_pattern.deferred(
-    lambda: re.compile(
-        rf"(?:^|[;{{(|&]|=)\s*(?:&\s*)?(?:{plain_words.alternation(INSTALL_CMDLETS)}|"
-        rf"(?:{re.escape(PYTHON)}{EXE_SUFFIX}\s+{re.escape(python_args.MODULE_OPTION)}\s+)?{re.escape(PIP)}3?\s+{re.escape(INSTALL)}|"
-        rf"{re.escape(NPM)}(?:\.cmd)?\s+(?:{plain_words.alternation(NPM_INSTALLS)})\s+(?:[^\r\n]*\s)?(?:{plain_words.alternation(NPM_GLOBAL_FLAGS)})\b|"
-        rf"(?:{plain_words.alternation(PACKAGE_MANAGERS)})\s+{re.escape(INSTALL)})\b[^\r\n]*"
-        rf"|['\"]{re.escape(PIP)}3?['\"]\s*,\s*['\"]{re.escape(INSTALL)}['\"][^\r\n]*",
-        re.IGNORECASE | re.MULTILINE,
-    )
+    rf"(?:^|[;{{(|&]|=)\s*(?:&\s*)?(?:{plain_words.alternation(INSTALL_CMDLETS)}|"
+    rf"(?:{re.escape(PYTHON)}{EXE_SUFFIX}\s+{re.escape(python_args.MODULE_OPTION)}\s+)?{re.escape(PIP)}3?\s+{re.escape(INSTALL)}|"
+    rf"{re.escape(NPM)}(?:\.cmd)?\s+(?:{plain_words.alternation(NPM_INSTALLS)})\s+(?:[^\r\n]*\s)?(?:{plain_words.alternation(NPM_GLOBAL_FLAGS)})\b|"
+    rf"(?:{plain_words.alternation(PACKAGE_MANAGERS)})\s+{re.escape(INSTALL)})\b[^\r\n]*"
+    rf"|['\"]{re.escape(PIP)}3?['\"]\s*,\s*['\"]{re.escape(INSTALL)}['\"][^\r\n]*",
+    re.IGNORECASE | re.MULTILINE,
 )
 SCRIPT_INSTALL_REASON = messages.Message(
     "shell_command_rules.SCRIPT_INSTALL_REASON",
@@ -497,7 +464,7 @@ SCRIPT_INSTALL_REASON = messages.Message(
     "operator. An install changes the machine for every session on it, so it runs only as its own bare command, "
     "where the operator sees it and approves it.",
 )
-RE_TOKEN_PUNCTUATION = deferred_pattern.deferred(lambda: re.compile(r"[\"',\[\]]"))
+RE_TOKEN_PUNCTUATION = deferred_pattern.deferred(r"[\"',\[\]]")
 
 
 class ShellFiles(ports.FileChecks, Protocol):

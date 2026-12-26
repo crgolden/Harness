@@ -163,7 +163,7 @@ type Green = tuple[bool, str | None, str | None]
 type Worked = dict[str, list[str]]
 type GateKey = tuple[str, str, str, str, str | None]
 
-REPO_NAME = deferred_pattern.deferred(lambda: re.compile(REPO_NAME_PATTERN))
+REPO_NAME = deferred_pattern.deferred(REPO_NAME_PATTERN)
 
 
 class LotFiles(commit_blocks.CommitFiles, FolderListing, FileChecks, RealPaths, Protocol):

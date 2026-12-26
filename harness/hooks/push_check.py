@@ -21,14 +21,12 @@ NO = "no"
 NEGATION_LINK = "to"
 WORDS_BETWEEN = 3
 RE_NEGATED_ASK = deferred_pattern.deferred(
-    lambda: re.compile(
-        rf"\b({NOTHING}|{NO}(?:\s+\w+){{0,{WORDS_BETWEEN}}})\s+{NEGATION_LINK}\s+(" + OPERATOR_VERBS + r")\b",
-        re.IGNORECASE,
-    )
+    rf"\b({NOTHING}|{NO}(?:\s+\w+){{0,{WORDS_BETWEEN}}})\s+{NEGATION_LINK}\s+(" + OPERATOR_VERBS + r")\b",
+    re.IGNORECASE,
 )
 
 LIST_JOIN = ", "
-RE_OPERATOR_ASK = deferred_pattern.deferred(lambda: re.compile(r"\b(" + OPERATOR_VERBS + r")\b", re.IGNORECASE))
+RE_OPERATOR_ASK = deferred_pattern.deferred(r"\b(" + OPERATOR_VERBS + r")\b", re.IGNORECASE)
 
 REPEAT_REASON = messages.Message(
     "push_check.REPEAT_REASON",

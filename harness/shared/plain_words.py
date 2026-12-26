@@ -22,7 +22,7 @@ ALTERNATIVE = "|"
 FENCE_ALTERNATION = GROUP_OPEN + ALTERNATIVE.join(re.escape(mark) for mark in FENCE_MARKS) + GROUP_CLOSE
 OPTIONAL = "?"
 FULL_STOP = "."
-WORD = deferred_pattern.deferred(lambda: re.compile(r"[a-z0-9']+"))
+WORD = deferred_pattern.deferred(r"[a-z0-9']+")
 SPACE = " "
 TOKEN_QUOTES = DOUBLE_QUOTE + APOSTROPHE
 

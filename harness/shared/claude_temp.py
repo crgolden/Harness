@@ -19,8 +19,7 @@ CLAUDE_STOP_HOOK = "claude-stop-hook"
 INDEX_STORES = "transcript-store"
 STORE_SUFFIX = ".sqlite"
 GATE_CADENCE_CACHE = "gate-cadence-cache"
-CACHE_KEY_DIGITS = sha256_digest.HEX_DIGITS
-RE_CACHE_KEY = deferred_pattern.deferred(lambda: re.compile(rf"[0-9a-f]{{{CACHE_KEY_DIGITS}}}"))
+RE_CACHE_KEY = deferred_pattern.deferred(rf"[0-9a-f]{{{sha256_digest.HEX_DIGITS}}}")
 SHELL_UNTOUCHED_FOLDERS = (CLAUDE_STOP_HOOK, INDEX_STORES)
 GATE_STATE_FOLDER = "gate-state"
 GATE_TREES = "gate-trees"
@@ -189,9 +188,7 @@ def remove_posix(path: str, files: TreeRemoval) -> None:
 
 HOME_MARK = "~"
 HOME_PREFIXES = (HOME_MARK + "/", HOME_MARK + "\\")
-RE_VARIABLE = deferred_pattern.deferred(
-    lambda: re.compile(r"%(?P<percent>[^%]+)%|\$\{(?P<braced>[^}]+)\}|\$(?P<bare>\w+)")
-)
+RE_VARIABLE = deferred_pattern.deferred(r"%(?P<percent>[^%]+)%|\$\{(?P<braced>[^}]+)\}|\$(?P<bare>\w+)")
 
 
 def home_named(environ: Mapping[str, str]) -> str | None:

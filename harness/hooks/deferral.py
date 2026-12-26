@@ -60,15 +60,13 @@ def escaped(words: Iterable[str]) -> list[str]:
 
 
 RE_QUOTED = deferred_pattern.deferred(
-    lambda: re.compile(
-        either(
-            re.escape(plain_words.FENCE) + ".*?" + re.escape(plain_words.FENCE),
-            BACKTICK + "[^" + BACKTICK + r"\n]*" + BACKTICK,
-            plain_words.DOUBLE_QUOTE + "[^" + plain_words.DOUBLE_QUOTE + r"\n]*" + plain_words.DOUBLE_QUOTE,
-            plain_words.CURLY_OPEN + "[^" + plain_words.CURLY_CLOSE + r"\n]*" + plain_words.CURLY_CLOSE,
-        ),
-        re.DOTALL,
-    )
+    either(
+        re.escape(plain_words.FENCE) + ".*?" + re.escape(plain_words.FENCE),
+        BACKTICK + "[^" + BACKTICK + r"\n]*" + BACKTICK,
+        plain_words.DOUBLE_QUOTE + "[^" + plain_words.DOUBLE_QUOTE + r"\n]*" + plain_words.DOUBLE_QUOTE,
+        plain_words.CURLY_OPEN + "[^" + plain_words.CURLY_CLOSE + r"\n]*" + plain_words.CURLY_CLOSE,
+    ),
+    re.DOTALL,
 )
 RE_ONCE = (
     r"\b"
@@ -82,14 +80,12 @@ RE_ONCE = (
     + r"\b"
 )
 RE_DEFERRAL = deferred_pattern.deferred(
-    lambda: re.compile(
-        either(
-            *(r"\b" + phrase + r"\b" for phrase in escaped(DEFERRAL_PHRASES + WAITS_BEHIND)),
-            r"\b" + re.escape(STILL_OPEN),
-            RE_ONCE,
-        ),
-        re.IGNORECASE,
-    )
+    either(
+        *(r"\b" + phrase + r"\b" for phrase in escaped(DEFERRAL_PHRASES + WAITS_BEHIND)),
+        r"\b" + re.escape(STILL_OPEN),
+        RE_ONCE,
+    ),
+    re.IGNORECASE,
 )
 
 

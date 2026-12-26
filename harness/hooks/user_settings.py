@@ -26,17 +26,15 @@ RULE_CLOSE = ")"
 TOOL_GROUP = "tool"
 BODY_GROUP = "body"
 RE_TOOL_RULE = deferred_pattern.deferred(
-    lambda: re.compile(
-        r"\A(?P<"
-        + TOOL_GROUP
-        + r">[A-Za-z]+)"
-        + re.escape(RULE_OPEN)
-        + r"(?P<"
-        + BODY_GROUP
-        + r">.*)"
-        + re.escape(RULE_CLOSE)
-        + r"\Z"
-    )
+    r"\A(?P<"
+    + TOOL_GROUP
+    + r">[A-Za-z]+)"
+    + re.escape(RULE_OPEN)
+    + r"(?P<"
+    + BODY_GROUP
+    + r">.*)"
+    + re.escape(RULE_CLOSE)
+    + r"\Z"
 )
 
 

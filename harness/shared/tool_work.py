@@ -58,53 +58,47 @@ STATUS_SCRIPTS = ("gate_status_cli", "gate_status", "hook_status")
 
 CALLED = r"^\s*(?:" + re.escape(CALL_OPERATOR) + r"\s*)?"
 RE_READ_ONLY_CMDLET = deferred_pattern.deferred(
-    lambda: re.compile(
-        CALLED
-        + r"(?:"
-        + plain_words.either(READ_ONLY_VERBS)
-        + re.escape(CMDLET_JOIN)
-        + r"\w+|"
-        + plain_words.either(READ_ONLY_COMMANDS)
-        + r")\b",
-        re.IGNORECASE,
-    )
+    CALLED
+    + r"(?:"
+    + plain_words.either(READ_ONLY_VERBS)
+    + re.escape(CMDLET_JOIN)
+    + r"\w+|"
+    + plain_words.either(READ_ONLY_COMMANDS)
+    + r")\b",
+    re.IGNORECASE,
 )
 RE_READ_ONLY_GIT = deferred_pattern.deferred(
-    lambda: re.compile(
-        CALLED
-        + re.escape(git_args.GIT)
-        + r"(?:"
-        + re.escape(EXE_SUFFIX)
-        + r")?\s+(?:"
-        + re.escape(GIT_DIRECTORY_OPTION)
-        + r"\s+(?:\"[^\"]*\"|'[^']*'|\S+)\s+)?(?:"
-        + plain_words.either(READ_ONLY_GIT_VERBS)
-        + r"|"
-        + plain_words.ALTERNATIVE.join(plain_words.phrase_pattern(words) for words in READ_ONLY_GIT_PHRASES)
-        + r")\b",
-        re.IGNORECASE,
-    )
+    CALLED
+    + re.escape(git_args.GIT)
+    + r"(?:"
+    + re.escape(EXE_SUFFIX)
+    + r")?\s+(?:"
+    + re.escape(GIT_DIRECTORY_OPTION)
+    + r"\s+(?:\"[^\"]*\"|'[^']*'|\S+)\s+)?(?:"
+    + plain_words.either(READ_ONLY_GIT_VERBS)
+    + r"|"
+    + plain_words.ALTERNATIVE.join(plain_words.phrase_pattern(words) for words in READ_ONLY_GIT_PHRASES)
+    + r")\b",
+    re.IGNORECASE,
 )
 RE_READ_ONLY_SCRIPT = deferred_pattern.deferred(
-    lambda: re.compile(
-        r"^\s*(?:"
-        + re.escape(PWSH)
-        + r"(?:"
-        + re.escape(EXE_SUFFIX)
-        + r")?\s+"
-        + re.escape(FILE_OPTION)
-        + r"\s+[\"']?[^\"'\s]*(?:"
-        + r"|".join(re.escape(script) + r"[\"']?\s+" + re.escape(option) for script, option in GATE_STATE_SCRIPTS)
-        + r")\b|"
-        + re.escape(PYTHON)
-        + r"(?:"
-        + re.escape(EXE_SUFFIX)
-        + r")?\s+[\"']?[^\"'\s]*"
-        + plain_words.either(STATUS_SCRIPTS)
-        + re.escape(workspace_names.PYTHON_SUFFIX)
-        + r"\b)",
-        re.IGNORECASE,
-    )
+    r"^\s*(?:"
+    + re.escape(PWSH)
+    + r"(?:"
+    + re.escape(EXE_SUFFIX)
+    + r")?\s+"
+    + re.escape(FILE_OPTION)
+    + r"\s+[\"']?[^\"'\s]*(?:"
+    + r"|".join(re.escape(script) + r"[\"']?\s+" + re.escape(option) for script, option in GATE_STATE_SCRIPTS)
+    + r")\b|"
+    + re.escape(PYTHON)
+    + r"(?:"
+    + re.escape(EXE_SUFFIX)
+    + r")?\s+[\"']?[^\"'\s]*"
+    + plain_words.either(STATUS_SCRIPTS)
+    + re.escape(workspace_names.PYTHON_SUFFIX)
+    + r"\b)",
+    re.IGNORECASE,
 )
 
 

@@ -26,9 +26,7 @@ DOT_GIT = ".git"
 GITDIR = "gitdir:"
 
 PARKING_LOT_NAME = "parking-lot"
-RE_SESSION_ID = deferred_pattern.deferred(
-    lambda: re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-)
+RE_SESSION_ID = deferred_pattern.deferred(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
 def own_worktree(checkout: str, session_id: str | None) -> bool:

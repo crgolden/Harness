@@ -17,10 +17,8 @@ COMMAND = "command"
 TEXT_PIN = "text"
 
 RETIRING_WORDS = ("none", "clear", "cleared", "retire", "retired", "unset", "off")
-RE_GOAL_RETIRED = deferred_pattern.deferred(
-    lambda: re.compile(r"^[\s*_`\-]*(" + "|".join(RETIRING_WORDS) + r")[\s.!]*$", re.IGNORECASE)
-)
-RE_NOT_ALNUM = deferred_pattern.deferred(lambda: re.compile(r"[^a-z0-9]+"))
+RE_GOAL_RETIRED = deferred_pattern.deferred(r"^[\s*_`\-]*(" + "|".join(RETIRING_WORDS) + r")[\s.!]*$", re.IGNORECASE)
+RE_NOT_ALNUM = deferred_pattern.deferred(r"[^a-z0-9]+")
 
 type Record = dict[str, Any]
 

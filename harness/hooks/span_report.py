@@ -1,7 +1,6 @@
 import argparse
 import math
 import os
-import re
 import statistics
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime
@@ -30,7 +29,7 @@ DEFAULT_THRESHOLD_MS = 500.0
 LOG_SUFFIX = ".log"
 DATE_PARTS = 3
 NOT_LANDED_LINE = "NOT LANDED: no commit in {checkout} added {path}"
-RE_SPAN = deferred_pattern.deferred(lambda: re.compile(r"^(?P<name>[^=\t]+)=(?P<ms>\d+(?:\.\d+)?)ms"))
+RE_SPAN = deferred_pattern.deferred(r"^(?P<name>[^=\t]+)=(?P<ms>\d+(?:\.\d+)?)ms")
 HEAD_KEYS = frozenset({hook_timings.TOTAL})
 SLOW_SPANS_LINE = "SLOW SPANS: {}"
 EVENT_MARK = hook_timings.EVENT_FIELD + hook_timings.FIELD_MARK

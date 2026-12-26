@@ -24,10 +24,8 @@ ONE_PART = 1
 ONE_OWNER = 1
 
 RE_FENCE_BODY = deferred_pattern.deferred(
-    lambda: re.compile(
-        r"^\s*" + re.escape(plain_words.FENCE) + r"[^\n]*\n(.*?)^\s*" + re.escape(plain_words.FENCE),
-        re.MULTILINE | re.DOTALL,
-    )
+    r"^\s*" + re.escape(plain_words.FENCE) + r"[^\n]*\n(.*?)^\s*" + re.escape(plain_words.FENCE),
+    re.MULTILINE | re.DOTALL,
 )
 FILES_LABELS = ("files", "file", "touches", "covers")
 LABEL_MARK = ":"
@@ -41,22 +39,20 @@ PATH_EDGES = "." + SLASH
 RENAME_ARROW = " -> "
 PATH_QUOTE = '"'
 BULLET_CLASS = "[" + "".join(re.escape(bullet) for bullet in BULLETS) + "]"
-RE_PATH_TOKEN = deferred_pattern.deferred(lambda: re.compile(r"^`?(?:[\w.@~+-]+[\\/])*[\w.@~+-]+`?,?$"))
-RE_PATH_SHAPED = deferred_pattern.deferred(lambda: re.compile(r"[\\/]|\.\w{1,8}`?,?$|^`?\.\w+`?,?$"))
+RE_PATH_TOKEN = deferred_pattern.deferred(r"^`?(?:[\w.@~+-]+[\\/])*[\w.@~+-]+`?,?$")
+RE_PATH_SHAPED = deferred_pattern.deferred(r"[\\/]|\.\w{1,8}`?,?$|^`?\.\w+`?,?$")
 RE_FILES_LABEL = deferred_pattern.deferred(
-    lambda: re.compile(
-        r"^\s*(?:"
-        + BULLET_CLASS
-        + r"\s*)?(?:"
-        + "|".join(re.escape(label) for label in FILES_LABELS)
-        + r")\s*"
-        + re.escape(LABEL_MARK)
-        + r"\s*",
-        re.IGNORECASE,
-    )
+    r"^\s*(?:"
+    + BULLET_CLASS
+    + r"\s*)?(?:"
+    + "|".join(re.escape(label) for label in FILES_LABELS)
+    + r")\s*"
+    + re.escape(LABEL_MARK)
+    + r"\s*",
+    re.IGNORECASE,
 )
-RE_BULLET = deferred_pattern.deferred(lambda: re.compile("^" + BULLET_CLASS + r"\s+"))
-RE_LIST_SPLIT = deferred_pattern.deferred(lambda: re.compile(r"[\s" + re.escape(LIST_COMMA) + "]+"))
+RE_BULLET = deferred_pattern.deferred("^" + BULLET_CLASS + r"\s+")
+RE_LIST_SPLIT = deferred_pattern.deferred(r"[\s" + re.escape(LIST_COMMA) + "]+")
 
 LANDED_HISTORY_DEPTH = 50
 REPOS = "repos"

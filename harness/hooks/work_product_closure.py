@@ -90,14 +90,10 @@ LIST_SEPARATOR = ", "
 SLUG_SEPARATOR = "-"
 TOKEN_END = ":"
 PEER_TRAILING = ".-"
-RE_QUESTION_ID = deferred_pattern.deferred(
-    lambda: re.compile(parking_lot_fields.QUESTION_LETTER + r"\d+", re.IGNORECASE)
-)
-RE_PEER_NAME = deferred_pattern.deferred(lambda: re.compile(r"[A-Za-z0-9][\w.-]*"))
+RE_QUESTION_ID = deferred_pattern.deferred(parking_lot_fields.QUESTION_LETTER + r"\d+", re.IGNORECASE)
+RE_PEER_NAME = deferred_pattern.deferred(r"[A-Za-z0-9][\w.-]*")
 OPERATOR_PEER = "operator"
-RE_SESSION_ID = deferred_pattern.deferred(
-    lambda: re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-)
+RE_SESSION_ID = deferred_pattern.deferred(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 ROW_FROM = "from"
 ROW_TO = "to"
 ROW_AT = "at"

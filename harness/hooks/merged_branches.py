@@ -33,11 +33,9 @@ WORKTREE_ADD = ["worktree", "add"]
 CHECKOUT = "checkout"
 SWITCH = "switch"
 RE_GIT_IN_REPO = deferred_pattern.deferred(
-    lambda: re.compile(
-        rf"""\b{git_args.GIT}(?:\.exe)?\s+{IN_REPO}\s+(?:"([^"]+)"|'([^']+)'|(\S+))\s+([^\r\n;&|]*)""", re.IGNORECASE
-    )
+    rf"""\b{git_args.GIT}(?:\.exe)?\s+{IN_REPO}\s+(?:"([^"]+)"|'([^']+)'|(\S+))\s+([^\r\n;&|]*)""", re.IGNORECASE
 )
-RE_ARGUMENT = deferred_pattern.deferred(lambda: re.compile(r""""([^"]*)"|'([^']*)'|(\S+)"""))
+RE_ARGUMENT = deferred_pattern.deferred(r""""([^"]*)"|'([^']*)'|(\S+)""")
 VALUE_FLAGS = (git_args.REASON, git_args.ORPHAN)
 WORKTREE_REMOVE = 'git -C "{repo}" worktree remove "{worktree}"'
 BRANCH_DELETE = 'git -C "{repo}" branch -d {branch}'

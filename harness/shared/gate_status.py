@@ -83,9 +83,7 @@ MICROSECOND_DIGITS = 6
 FRACTION_PAD = "0"
 FRACTION_POINT = "."
 RE_ROUND_TRIP_MOMENT = deferred_pattern.deferred(
-    lambda: re.compile(
-        r"^(?P<seconds>\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?P<fraction>(?:\.\d+)?)" + re.escape(utc_marks.ZULU) + "$"
-    )
+    r"^(?P<seconds>\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?P<fraction>(?:\.\d+)?)" + re.escape(utc_marks.ZULU) + "$"
 )
 PROGRESS = "progress"
 CURRENTSTEPSTARTEDAT = "currentStepStartedAt"
@@ -95,7 +93,7 @@ GATED_GREEN = "gatedGreen"
 
 RECORD_SUFFIX = ".last.json"
 LEFTOVER_FOLDERS = ("StrykerOutput", ".sonarqube")
-LEFTOVER = deferred_pattern.deferred(lambda: re.compile(r"(^|/)" + plain_words.either(LEFTOVER_FOLDERS) + "/"))
+LEFTOVER = deferred_pattern.deferred(r"(^|/)" + plain_words.either(LEFTOVER_FOLDERS) + "/")
 PATH_QUOTE = '"'
 
 FIELD_VERDICT = "verdict"

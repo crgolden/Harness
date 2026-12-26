@@ -56,39 +56,37 @@ POLITE_OPENERS = ("can", "could", "will", "would")
 YOU = "you"
 PLEASE = "please"
 RE_POLITE_REQUEST = deferred_pattern.deferred(
-    lambda: re.compile(r"^(?:" + "|".join(POLITE_OPENERS) + r") " + YOU + r" (?:" + PLEASE + r" )?(?P<verb>[\w'-]+)")
+    r"^(?:" + "|".join(POLITE_OPENERS) + r") " + YOU + r" (?:" + PLEASE + r" )?(?P<verb>[\w'-]+)"
 )
 PASTED_OPEN = protocol.TAG_OPEN + protocol.PASTED_CONTENT
 PASTED_CLOSE = protocol.CLOSING_TAG_OPEN + protocol.PASTED_CONTENT + protocol.TAG_CLOSE
 CODE_MARK = "`"
 RE_SET_ASIDE = deferred_pattern.deferred(
-    lambda: re.compile(
-        re.escape(PASTED_OPEN)
-        + r".*?"
-        + re.escape(PASTED_CLOSE)
-        + r"|"
-        + plain_words.FENCE
-        + r".*?"
-        + plain_words.FENCE
-        + r"|"
-        + CODE_MARK
-        + r"[^`\n]*"
-        + CODE_MARK
-        + r"|"
-        + plain_words.DOUBLE_QUOTE
-        + r"[^\"\n]*"
-        + plain_words.DOUBLE_QUOTE
-        + r"|"
-        + plain_words.CURLY_OPEN
-        + r"[^"
-        + plain_words.CURLY_CLOSE
-        + r"\n]*"
-        + plain_words.CURLY_CLOSE,
-        re.DOTALL,
-    )
+    re.escape(PASTED_OPEN)
+    + r".*?"
+    + re.escape(PASTED_CLOSE)
+    + r"|"
+    + plain_words.FENCE
+    + r".*?"
+    + plain_words.FENCE
+    + r"|"
+    + CODE_MARK
+    + r"[^`\n]*"
+    + CODE_MARK
+    + r"|"
+    + plain_words.DOUBLE_QUOTE
+    + r"[^\"\n]*"
+    + plain_words.DOUBLE_QUOTE
+    + r"|"
+    + plain_words.CURLY_OPEN
+    + r"[^"
+    + plain_words.CURLY_CLOSE
+    + r"\n]*"
+    + plain_words.CURLY_CLOSE,
+    re.DOTALL,
 )
-RE_SENTENCE_BREAK = deferred_pattern.deferred(lambda: re.compile(r"(?<=[.!?])\s+|\n+"))
-RE_NOT_A_WORD = deferred_pattern.deferred(lambda: re.compile(r"[^\w\s'-]"))
+RE_SENTENCE_BREAK = deferred_pattern.deferred(r"(?<=[.!?])\s+|\n+")
+RE_NOT_A_WORD = deferred_pattern.deferred(r"[^\w\s'-]")
 
 
 type State = dict[str, Any]
