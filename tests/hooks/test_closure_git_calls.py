@@ -10,6 +10,8 @@ from harness.hooks import stop_check as check
 from harness.shared import gate_status
 from harness.testing import generated
 from tests.fakes import fake_adapters
+from tests.hooks import test_stop_peer_waits as peer_waits
+from tests.hooks import test_stop_queued_gate as queued_gate
 from tests.hooks.stop_bench import Recorder
 from tests.words import word
 
@@ -52,6 +54,35 @@ def test_control_outside_a_decision_every_landing_state_read_runs() -> None:
     landing = Recorder((gate_status.GREEN_CURRENT, generated.text(), []))
     read_twice(landing)
     assert landing.calls == [landing.last_call, landing.last_call]
+
+
+def refused_queued_line() -> Recorder:
+    measured, peer, closure = peer_waits.Bench(), generated.session_id(), Recorder(word())
+    measured.closure = closure
+    measured.item(generated.repo_name(), **peer_waits.peer_wait(peer))
+    text, found = peer_waits.queued_line(peer), queued_gate.bench()
+    measured.queued(text)
+    check.unaccepted_wait_claim(
+        text,
+        False,
+        measured.transcript,
+        workspace=measured.workspace,
+        queues=found.queues,
+        waits=queued_gate.waits_of(found),
+        peer_waits=measured.waits,
+    )
+    return closure
+
+
+def test_a_decision_judges_a_queued_lines_peer_waits_once() -> None:
+    check.DECISION_STATE[check.DECIDING] = True
+    closure = refused_queued_line()
+    assert [args for args, _ in closure.calls] == [closure.args]
+
+
+def test_control_outside_a_decision_a_queued_lines_peer_waits_are_judged_each_time() -> None:
+    closure = refused_queued_line()
+    assert [args for args, _ in closure.calls] == [closure.args, closure.args]
 
 
 def test_must_hand_the_landing_read_the_checkout_and_the_adapters() -> None:

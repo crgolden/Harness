@@ -337,7 +337,9 @@ def test_must_look_past_a_pending_approval_for_a_queued_line_alone() -> None:
 
 def rejected(text: str, found: Bench, transcriptless: bool = False) -> tuple[str, str] | None:
     transcript = handle.EMPTY if transcriptless else handle.named(folder(word()))
-    return check.unaccepted_wait_claim(text, False, transcript, waits=found.waits, queues=fake_adapters())
+    return check.unaccepted_wait_claim(
+        text, False, transcript, waits=found.waits, queues=fake_adapters(), peer_waits=fake_adapters()
+    )
 
 
 def test_must_name_nothing_running_for_a_refused_waiting_line() -> None:

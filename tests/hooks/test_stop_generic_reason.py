@@ -7,6 +7,7 @@ from harness.testing import generated
 from tests import picks
 from tests.fakes import narrowed
 from tests.hooks import items_bench
+from tests.hooks import test_stop_peer_waits as peer_waits
 from tests.hooks import test_stop_queued_gate as queued
 from tests.hooks.stop_bench import FakeCadence, Recorder, open_item
 from tests.words import folder, word
@@ -78,6 +79,7 @@ def test_must_tell_the_pending_remedy_to_end_on_a_needed_line_naming_the_held_id
 class Refusing:
     def __init__(self, found: queued.Bench | None = None) -> None:
         self.items = items_bench.Bench()
+        self.measured = peer_waits.Bench()
         self.found = found or queued.bench()
         self.loader = Recorder()
         self.readings = check.Readings(cadence_module=self.loader, read_declaration=Recorder(), record=Recorder())
@@ -88,6 +90,7 @@ class Refusing:
             queues=self.found.queues,
             waits=queued.waits_of(self.found),
             readings=self.readings,
+            peer_waits=self.measured.waits,
         )
         return types.SimpleNamespace(
             facts={check.ASSISTANT_TEXT: text, check.MESSAGED: False, check.MESSAGED_TO: ()},
@@ -115,6 +118,14 @@ def test_must_refuse_a_queued_line_through_the_decisions_queues_and_waits() -> N
     assert tag == check.wait_claim_tag(
         check.said(check.OPEN_DECLARATION_REASON, file=picks.first(problem), problem=picks.second(problem))
     )
+
+
+def test_must_refuse_a_queued_line_through_the_decisions_peer_waits() -> None:
+    refusing, peer, why = Refusing(), generated.session_id(), word()
+    refusing.measured.closure.answer = why
+    refusing.measured.item(generated.repo_name(), **peer_waits.peer_wait(peer))
+    reason, _ = check.generic_refusal(refusing.stop(queued.queued_line(peer)))
+    assert why in reason
 
 
 def test_must_read_a_refused_waits_state_through_the_decisions_readings() -> None:

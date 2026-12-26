@@ -817,7 +817,9 @@ checkout's `git status` (`work_product_closure.dirty_paths`), shared by the clos
 command-written-file checks and the leftover worktree check (`checkout_unlanded`); the landing kind holds each
 checkout's `parking_lot_commits.landing_state` (`decision_landing_state`), which hashes every input file a passed
 record covers; the session-edits kind holds the uncommitted files the session wrote (`dirty_session_edits`), so
-however many checks ask, the transcript, the checkouts and the logs are read for them once. Statuses several
+however many checks ask, the transcript, the checkouts and the logs are read for them once; the peer-waits kind holds
+the verdict on a `QUEUED:` line's declared peer waits (`measured_wait_problem`), so the refusal of such a line reads
+the answer the allow check already measured. Statuses several
 checkouts owe are read at the same time (`side_by_side.answers`), as are their commit logs, and a checkout whose
 `HEAD` log has not changed since the session's earliest edit there owes no `git log`: no commit can have landed the
 edit. A checkout that keeps no such log is asked. `merge_in_progress` reads `MERGE_HEAD` from the git directory,
@@ -1326,9 +1328,11 @@ The ask names a path only whole (`names_path`, either slash): `...\Repo` is not 
 ### A rejected `QUEUED:` or `WAITING:` names the requirement it missed
 
 When a message carries a `QUEUED:` or `WAITING:` line and still blocks, the block opens with one line
-naming the first requirement the line missed (`unaccepted_wait_claim`), checked in the order the two
-sections above list them: the work-product declaration open, quoting the repo and reason
-`work_product_problem()` returns; then for `QUEUED:` the gate slot free and either no `SendMessage` this turn,
+naming the first requirement the line missed (`unaccepted_wait_claim`). A `QUEUED:` line whose declared peer
+waits all measure true and are all named is judged by the check that accepts such a line
+(`measured_wait_problem`), so the refusal names the repo that failed it, never one of the repos those waits
+excuse. Any other line is checked in the order the two sections above list the requirements: the work-product
+declaration open, quoting the repo and reason `work_product_problem()` returns; then for `QUEUED:` the gate slot free and either no `SendMessage` this turn,
 or no peer gate live and no named, messaged session running here; and for `WAITING:` nothing this session
 started still running, with a pointer to `QUEUED:` for a wait on another session's work. The
 generic reason follows unchanged, and the decision row reads `block:wait-claim:<n>`. `QUEUED:` is judged

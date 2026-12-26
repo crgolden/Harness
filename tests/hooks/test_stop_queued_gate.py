@@ -1,14 +1,18 @@
 import copy
 import dataclasses
 import os
+from collections.abc import Callable
 from typing import Any
 
 from harness.hooks import landing_claims, landing_words
 from harness.hooks import stop_check as check
+from harness.hooks import work_product_closure as closure
 from harness.shared import claude_code_protocol, plain_words, safe_names, session_home
+from harness.testing import generated
 from harness.transcripts import handle
 from tests import picks
 from tests.fakes import FakeFiles, narrowed
+from tests.hooks import test_stop_peer_waits as peer_waits
 from tests.hooks.stop_bench import FakeCadence, Raising, Recorder, open_item
 from tests.words import folder, line, word
 
@@ -444,11 +448,62 @@ def waits_of(found: Bench) -> check.Waits:
     )
 
 
-def rejected(text: str, found: Bench, messaged: bool = False, messaged_to: tuple[str, ...] = ()) -> Any:
-    own = handle.named(folder(word()))
+def rejected(
+    text: str,
+    found: Bench,
+    messaged: bool = False,
+    messaged_to: tuple[str, ...] = (),
+    measured: peer_waits.Bench | None = None,
+) -> Any:
+    waiting = peer_waits.Bench() if measured is None else measured
     return check.unaccepted_wait_claim(
-        text, messaged, own, messaged_to=messaged_to, queues=found.queues, waits=waits_of(found)
+        text,
+        messaged,
+        waiting.transcript,
+        messaged_to=messaged_to,
+        queues=found.queues,
+        waits=waits_of(found),
+        peer_waits=waiting.waits,
     )
+
+
+class Ungated:
+    def __init__(self, *repos: str) -> None:
+        self.repos = repos
+
+    def __call__(self, *args: Any, blocked: Callable[[str, str], bool] | None = None, **kwargs: Any) -> str | None:
+        return next((repo for repo in self.repos if blocked is None or not blocked(repo, folder(word(), repo))), None)
+
+
+class Waiting:
+    def __init__(self) -> None:
+        self.waited, self.other = generated.repo_name(), generated.repo_name()
+        self.peer = generated.session_id()
+        ungated = Ungated(self.waited, self.other)
+        self.measured = peer_waits.Bench()
+        self.measured.closure = ungated
+        self.measured.item(self.waited, **peer_waits.peer_wait(self.peer))
+        found = bench(cadence=FakeCadence(holder=word()))
+        self.found = copy.replace(found, queues=copy.replace(found.queues, closure_problem=ungated))
+
+    def refusal(self, peer: str) -> Any:
+        return rejected(queued_line(peer), self.found, measured=self.measured)
+
+
+def test_must_name_the_repo_that_failed_beside_one_whose_wait_was_measured() -> None:
+    waiting = Waiting()
+    assert waiting.refusal(waiting.peer) == (check.QUEUED_TOKEN, waiting.other)
+
+
+def test_control_a_wait_whose_peer_the_line_leaves_out_excuses_no_repo_from_the_refusal() -> None:
+    waiting = Waiting()
+    assert waiting.refusal(generated.session_id()) == (check.QUEUED_TOKEN, waiting.waited)
+
+
+def test_control_an_expired_wait_excuses_no_repo_from_the_refusal() -> None:
+    waiting = Waiting()
+    waiting.measured.peer_verdict.answer = (closure.EXPIRED, word())
+    assert waiting.refusal(waiting.peer) == (check.QUEUED_TOKEN, waiting.waited)
 
 
 def test_must_owe_a_message_for_a_refused_queued_line_with_no_held_slot() -> None:

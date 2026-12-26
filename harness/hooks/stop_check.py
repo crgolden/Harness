@@ -741,6 +741,7 @@ DECISION_STATE: dict[str, Any] = {}
 GIT_STATE = "git"
 SESSION_EDITS = "session edits"
 LANDING_STATE = "landing"
+PEER_WAIT_STATE = "peer waits"
 DECIDING = "deciding"
 CADENCE_LOADER = "cadence-loader"
 CATALOG = "catalog"
@@ -2511,43 +2512,63 @@ def queued_on_peer_waits(
     *,
     peer_waits: PeerWaits | Adapters,
 ) -> bool:
-    if not queued_claims(text) or not transcript:
-        return False
-    try:
-        from harness.hooks import work_product_closure
+    measured, problem = measured_wait_problem(text, transcript, workspace, peer_waits=peer_waits)
+    return measured and problem is None
 
+
+def measured_wait_problem(
+    text: str | None,
+    transcript: handle.Session,
+    workspace: str | None = None,
+    *,
+    peer_waits: PeerWaits | Adapters,
+) -> tuple[bool, str | None]:
+    if not queued_claims(text) or not transcript:
+        return False, None
+    try:
         waits = built(peer_waits, process_peer_waits)
-        found = declared_peer_waits(transcript, peer_waits=waits)
-        if not found:
-            return False
-        peer_waits_found, unwaited = found
-        if (
-            unwaited
-            or not peer_waits_found
-            or any(state != work_product_closure.WAITING for _, _, state, _, _ in peer_waits_found)
-        ):
-            return False
-        payloads = plain_words.SPACE.join(queued_claims(text))
-        if not all(names_session_id(payloads, peer) for _, _, _, _, peer in peer_waits_found):
-            return False
-        cadence = waits.cadence_module()
-        if cadence is None:
-            return False
-        waited = {repo.lower() for repo, _, _, _, _ in peer_waits_found}
-        return (
-            waits.closure_problem(
-                cadence,
-                transcript,
-                waits.workspace_root() if workspace is None else workspace,
-                text,
-                waits_on_gate=False,
-                blocked=lambda repo, checkout: str(repo).lower() in waited,
-            )
-            is None
-        )
+        root = waits.workspace_root() if workspace is None else workspace
+        held = decision_cache(PEER_WAIT_STATE)
+        key = (text, root)
+        if key not in held:
+            held[key] = read_wait_problem(text, transcript, root, waits)
+        answer: tuple[bool, str | None] = held[key]
+        return answer
     except Exception as hook_error:
         hook_errors.record_through(peer_waits, hook_error)
-        return False
+        return False, None
+
+
+def read_wait_problem(
+    text: str | None, transcript: handle.Session, workspace: str, waits: PeerWaits
+) -> tuple[bool, str | None]:
+    from harness.hooks import work_product_closure
+
+    found = declared_peer_waits(transcript, peer_waits=waits)
+    if not found:
+        return False, None
+    peer_waits_found, unwaited = found
+    if (
+        unwaited
+        or not peer_waits_found
+        or any(state != work_product_closure.WAITING for _, _, state, _, _ in peer_waits_found)
+    ):
+        return False, None
+    payloads = plain_words.SPACE.join(queued_claims(text))
+    if not all(names_session_id(payloads, peer) for _, _, _, _, peer in peer_waits_found):
+        return False, None
+    cadence = waits.cadence_module()
+    if cadence is None:
+        return False, None
+    waited = {repo.lower() for repo, _, _, _, _ in peer_waits_found}
+    return True, waits.closure_problem(
+        cadence,
+        transcript,
+        workspace,
+        text,
+        waits_on_gate=False,
+        blocked=lambda repo, checkout: str(repo).lower() in waited,
+    )
 
 
 def standing_approved(
@@ -5133,6 +5154,7 @@ def unaccepted_wait_claim(
     *,
     queues: Queues | Adapters,
     waits: Waits | Adapters,
+    peer_waits: PeerWaits | Adapters,
 ) -> tuple[str, str] | None:
     queued = queued_claims(text)
     waiting = waiting_claims(text)
@@ -5157,6 +5179,9 @@ def unaccepted_wait_claim(
             queues=queues,
         )
         if queued:
+            _, problem = measured_wait_problem(text, transcript, wait.workspace, peer_waits=peer_waits)
+            if problem is not None:
+                return token, problem
             return queued_claim_problem(wait, messaged, messaged_to, slot_directory, worktrees)
         return waiting_claim_problem(wait, slot_directory)
     except Exception as error:
@@ -6366,6 +6391,7 @@ class Decision(NamedTuple):
     achieved: Callable[[handle.Session], bool] | None = None
     auto_react: Callable[[handle.Session], bool] | None = None
     landing: LandingObligations | None = None
+    peer_waits: PeerWaits | None = None
 
 
 ALLOW_SIGNALS: tuple[tuple[str | None, Callable[[Any, Allows], Any]], ...] = (
@@ -7657,6 +7683,7 @@ def generic_refusal(v: types.SimpleNamespace) -> tuple[str, str | None]:
         v.worktrees,
         queues=v.decision.queues or v.adapters,
         waits=v.decision.waits or v.adapters,
+        peer_waits=v.decision.peer_waits or v.adapters,
     )
     if rejected:
         rejected_token, _ = rejected
