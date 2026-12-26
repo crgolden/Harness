@@ -74,7 +74,7 @@ terminal or a scheduled task reads no settings file, so that process sets `GATE_
 | Variable | Unset | Set |
 |---|---|---|
 | `HARNESS_ROOT` | the settings launchers fail closed | the clone, relative to the project folder or absolute |
-| `HARNESS_WORKSPACE` | a skill script run from a tool call refuses (`set HARNESS_WORKSPACE`); hooks use `CLAUDE_PROJECT_DIR` | the workspace folder, for skill scripts (Claude Code gives `CLAUDE_PROJECT_DIR` to hooks only): `.` when sessions start in the workspace, since a relative value resolves against the tool call's working folder, or absolute |
+| `HARNESS_WORKSPACE` | a skill script run from a tool call refuses (`set HARNESS_WORKSPACE`); hooks use `CLAUDE_PROJECT_DIR` | the workspace folder, for skill scripts (Claude Code gives `CLAUDE_PROJECT_DIR` to hooks only): `.` when sessions start in the workspace, or absolute. A relative value resolves against `CLAUDE_PROJECT_DIR` in a hook, whatever folder the session has moved to, and against the tool call's working folder in a skill script |
 | `HARNESS_BOARD_URL` | no registration rule | an artifact used as a coordination board; every session registers a row on it before taking a goal |
 | `HARNESS_MESSAGES` | the built-in messages | a message override file, relative to the workspace or absolute |
 | `HARNESS_REPO_GUIDE` | the audits know no guide folder | a workspace-relative template naming `{repo}`, each repo's agent guide; the docs, memory and repos audits take the guide folder from it, and no hook makes a session read one |

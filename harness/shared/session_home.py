@@ -94,10 +94,11 @@ class WorkspaceUnknown(LookupError): ...
 
 
 def workspace_root(environ: Mapping[str, str]) -> str:
+    project = environ.get(env_names.CLAUDE_PROJECT_DIR) or os.curdir
     found = environ.get(WORKSPACE_VARIABLE) or environ.get(env_names.CLAUDE_PROJECT_DIR)
     if not found:
         raise WorkspaceUnknown(WORKSPACE_UNKNOWN.format(variable=WORKSPACE_VARIABLE))
-    return os.path.abspath(found)
+    return os.path.abspath(os.path.join(project, found))
 
 
 def session_name_prefix(workspace: str) -> str:

@@ -857,8 +857,9 @@ own `main()` calls, so every check keeps its harness.
   or absolute), since Claude Code copies an `env` value as written. With it unset, the launcher denies like a
   missing launcher file. A change to that checkout judges every session at once, so a change is made and gated
   in a separate worktree and judges nobody until it lands there. Every check finds the workspace from
-  `HARNESS_WORKSPACE` (else `CLAUDE_PROJECT_DIR`), never from its own path, so a hook run from a worktree judges
-  the real workspace.
+  `HARNESS_WORKSPACE` (a relative value read against `CLAUDE_PROJECT_DIR`, which alone names it when the variable
+  is unset), never from its own path or the session's current folder, so a hook run from a worktree judges the real
+  workspace.
 - **SessionStart runs from the checkout too.** settings.json registers `python -c` with
   `launch_session_start.SESSION_START_LAUNCHER`, which runs `harness/launch_session_start.py` under `HARNESS_ROOT`
   (resolved against `CLAUDE_PROJECT_DIR`); that launcher runs `harness/adapters/session_start_io.py`. SessionStart

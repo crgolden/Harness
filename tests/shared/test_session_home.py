@@ -45,7 +45,19 @@ def test_control_with_no_workspace_variable_the_project_directory_names_it() -> 
     assert session_home.workspace_root({env_names.CLAUDE_PROJECT_DIR: project}) == project
 
 
-def test_must_resolve_a_relative_workspace_variable_to_an_absolute_folder() -> None:
+def test_must_resolve_a_relative_workspace_variable_from_the_project_directory() -> None:
+    project, relative = drive_folder(), generated.lowercase_token()
+    environ = {session_home.WORKSPACE_VARIABLE: relative, env_names.CLAUDE_PROJECT_DIR: project}
+    assert session_home.workspace_root(environ) == os.path.join(project, relative)
+
+
+def test_must_find_the_project_directory_when_the_workspace_variable_is_the_current_folder() -> None:
+    project = drive_folder()
+    environ = {session_home.WORKSPACE_VARIABLE: os.curdir, env_names.CLAUDE_PROJECT_DIR: project}
+    assert session_home.workspace_root(environ) == project
+
+
+def test_control_with_no_project_directory_a_relative_workspace_variable_starts_at_the_working_folder() -> None:
     relative = generated.lowercase_token()
     found = session_home.workspace_root({session_home.WORKSPACE_VARIABLE: relative})
     assert (found, os.path.isabs(found)) == (os.path.abspath(relative), True)
