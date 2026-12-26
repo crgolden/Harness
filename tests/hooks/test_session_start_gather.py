@@ -26,10 +26,27 @@ class Spans:
 
 
 class Repo:
+    def __init__(self) -> None:
+        self.ask_raises: Exception | None = None
+        self.spans: Spans | None = None
+        self.asked_during: list[str] = []
+
     def run(self, *arguments: str) -> GitRun:
         return GitRun(exit_codes.SUCCEEDED, generated.blank())
 
     def remote(self, *arguments: str) -> GitRun:
+        return GitRun(exit_codes.SUCCEEDED, generated.blank())
+
+    def listed(self, *arguments: str) -> GitRun:
+        return GitRun(exit_codes.SUCCEEDED, generated.blank())
+
+    def ask_origin(self) -> None:
+        if self.ask_raises is not None:
+            raise self.ask_raises
+        if self.spans is not None:
+            self.asked_during.extend(self.spans.names)
+
+    def origin_answer(self) -> GitRun:
         return GitRun(exit_codes.SUCCEEDED, generated.blank())
 
     def file_blob(self, path: str) -> str:
@@ -199,13 +216,14 @@ def test_must_time_every_step_under_its_own_span_in_order() -> None:
     desk = Desk()
     desk.gather()
     order = [
+        session_start.SPAN_ORIGIN_ASKED,
         session_start.SPAN_MACHINE_TYPE,
         session_start.SPAN_BOARD,
         session_start.SPAN_RULES_CARD,
-        session_start.SPAN_CHECKOUT_SYNC,
         session_start.SPAN_TEMP_ROOT,
         session_start.SPAN_RENDERER,
         session_start.SPAN_GATE_LIBRARY,
+        session_start.SPAN_CHECKOUT_SYNC,
         session_start.SPAN_MESSAGES,
         session_start.SPAN_LEGACY_SKILLS,
         session_start.SPAN_SKILL_LINKS,
@@ -322,6 +340,21 @@ def test_must_sync_the_checkout_through_its_git_under_the_gate_holder() -> None:
     desk = Desk()
     reported = picks.first(session_start.sync_report(desk.result, desk.checkout).context) in desk.context()
     assert (desk.gits, desk.synced, reported) == ([desk.checkout], [(desk.repo, desk.holder)], True)
+
+
+def test_must_ask_origin_before_any_other_step_runs() -> None:
+    desk = Desk()
+    desk.repo.spans = desk.spans
+    desk.gather()
+    assert desk.repo.asked_during == [session_start.SPAN_ORIGIN_ASKED]
+
+
+def test_must_report_a_question_to_origin_that_never_started_as_not_checked() -> None:
+    desk, text = Desk(), word()
+    desk.repo.ask_raises = LookupError(text)
+    error = LookupError.__name__ + session_start.ERROR_JOIN + text
+    reported = picks.first(session_start.sync_failure_report(desk.checkout, error).context) in desk.context()
+    assert (reported, desk.synced) == (True, [])
 
 
 def test_must_report_a_sync_that_raised_as_not_checked() -> None:
@@ -486,8 +519,14 @@ def test_must_restore_the_answers_after_a_compaction() -> None:
     desk, transcript = Desk(), handle.named(folder(word()))
     payload = transcript_fixtures.carrying(transcript, {protocol.SOURCE: session_start.COMPACT})
     restored = narrowed(desk.digest, str) in narrowed(desk.context(payload), str)
-    gathered = (desk.digested, restored, picks.last(desk.spans.names))
-    assert gathered == ([transcript], True, session_start.SPAN_ANSWERED_DIGEST)
+    assert (desk.digested, restored) == ([transcript], True)
+
+
+def test_must_restore_the_answers_while_origin_answers() -> None:
+    desk = Desk()
+    desk.gather(compacted())
+    names = desk.spans.names
+    assert names.index(session_start.SPAN_ANSWERED_DIGEST) < names.index(session_start.SPAN_CHECKOUT_SYNC)
 
 
 def test_control_a_startup_reads_no_answers() -> None:

@@ -154,6 +154,7 @@ class Bench:
         self.worktrees: dict[str, list[str]] = {}
         self.scans: dict[handle.Session, dict[str, Any]] = {}
         self.edits: dict[handle.Session, list[tuple[str, str | None]]] = {}
+        self.scripted: dict[str, dict[str, dict[str, float]]] = {}
         self.not_gates: set[str] = set()
         self.declared = folder(word())
         self.docs: dict[str, dict[str, Any]] = {}
@@ -216,6 +217,7 @@ class Bench:
             recent=self.recent,
             running=self.running,
             parked_writes=self.parked_writes,
+            command_writes=self.command_writes,
             commit_problems=self.commit_problems,
             records=check.RecordReads(
                 leftover=self.is_leftover,
@@ -292,6 +294,9 @@ class Bench:
 
     def parked_writes(self, transcript: handle.Session, prefixes: Collection[str]) -> list[session.DocCall]:
         return check.live_parked_writes(self.flushed(transcript), prefixes, adapters=self.adapters)
+
+    def command_writes(self, session_id: str) -> dict[str, dict[str, float]]:
+        return self.scripted.get(session_id, {})
 
     def commit_problems(self, workspace: str, session: str, repo: str, checkout: str) -> list[str]:
         self.problem_asks.append((workspace, session, repo, checkout))

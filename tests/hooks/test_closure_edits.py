@@ -130,6 +130,25 @@ def test_control_a_dirty_file_whose_every_edit_failed_is_no_edit() -> None:
     assert session_edits(cadence, transcript, bench) == []
 
 
+def edits_asked_twice(held: closure.EditsCache | None) -> tuple[FakeCadence, list[closure.Edit], list[closure.Edit]]:
+    checkout, path, workspace = folder(), relative(), folder()
+    cadence, transcript = edited_world(checkout, path, float(generated.number()))
+    bench = Bench(git=RoutedGit(status_routes(checkout, (exit_codes.SUCCEEDED, status_output(path)))))
+    first = closure.dirty_session_edits(cadence, transcript, workspace, {}, held, closure=bench.closure())
+    again = closure.dirty_session_edits(cadence, transcript, workspace, {}, held, closure=bench.closure())
+    return cadence, first, again
+
+
+def test_must_find_the_sessions_edits_once_for_one_decision() -> None:
+    cadence, first, again = edits_asked_twice({})
+    assert (again, len(cadence.path_asks)) == (first, len(first))
+
+
+def test_control_with_no_decision_every_ask_finds_the_edits_again() -> None:
+    cadence, first, again = edits_asked_twice(None)
+    assert len(cadence.path_asks) == len([*first, *again])
+
+
 def test_must_leave_out_a_file_a_commit_changed_after_the_edit() -> None:
     checkout, path, since = folder(), relative(), float(generated.number())
     cadence, transcript = edited_world(checkout, path, since)

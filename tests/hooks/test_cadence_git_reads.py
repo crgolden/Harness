@@ -1,10 +1,13 @@
+import dataclasses
 import os
 
 import pytest
 
 from harness.hooks import gate_cadence_check as check
+from harness.hooks import parking_lot_commits
 from harness.shared import exit_codes, git_args, plain_words, session_home
 from harness.testing import generated
+from tests.fakes import FakeGit
 from tests.hooks.cadence_bench import Bench, python_script
 from tests.words import folder, line, word
 
@@ -62,6 +65,36 @@ def test_control_each_checkout_has_its_own_status_in_a_decision() -> None:
         check.uncommitted_paths(folder(word()), cadence=bench.cadence),
     )
     assert bench.git_calls() == len(reads)
+
+
+def test_must_ask_only_for_the_checkouts_the_decision_has_not_read() -> None:
+    bench, unread = Bench(), folder(word())
+    path = changed(python_script())
+    bench.replies[git_args.STATUS] = (exit_codes.SUCCEEDED, status_line(path))
+    check.begin_decision(cadence=bench.cadence)
+    check.uncommitted_paths(bench.checkout, cadence=bench.cadence)
+    found = check.uncommitted_in([bench.checkout, unread], cadence=bench.cadence)
+    assert (found, [checkout for checkout, _ in bench.git.calls]) == (
+        {bench.checkout: frozenset({path}), unread: frozenset({path})},
+        [bench.checkout, unread],
+    )
+
+
+def test_must_hand_the_parking_lot_the_status_the_decision_already_read() -> None:
+    bench = Bench()
+    bench.replies[git_args.STATUS] = (exit_codes.SUCCEEDED, status_line(changed(python_script())))
+    check.begin_decision(cadence=bench.cadence)
+    read = check.read_status(bench.checkout, cadence=bench.cadence)
+    handed = check.DecisionGit(bench.adapters, bench.cadence).git(bench.checkout, *parking_lot_commits.STATUS_ARGUMENTS)
+    assert (handed, bench.git_calls()) == (read, len([read]))
+
+
+def test_control_any_other_parking_lot_command_runs_through_the_adapters() -> None:
+    git = FakeGit(lambda *_: (exit_codes.SUCCEEDED, word()))
+    bench, arguments = Bench(), (word(), word())
+    adapters = dataclasses.replace(bench.adapters, git=git)
+    check.DecisionGit(adapters, bench.cadence).git(bench.checkout, *arguments)
+    assert (git.calls, bench.git.calls) == ([(bench.checkout, arguments)], [])
 
 
 def test_must_ask_git_for_the_status_in_the_checkout_with_the_status_arguments() -> None:

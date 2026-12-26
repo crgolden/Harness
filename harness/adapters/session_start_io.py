@@ -12,6 +12,7 @@ from harness.hooks import hook_timings, session_start
 from harness.hooks.session_start import GitRun, SkillAction, SkillEntry, SkillSource
 from harness.shared import (
     claude_temp,
+    exit_codes,
     harness_root,
     messages,
     os_names,
@@ -335,6 +336,13 @@ else:
         return session_start.CREATED if created else session_start.RESECURED
 
 
+def listing(started: subprocess.Popen[str]) -> GitRun:
+    output, errors = started.communicate()
+    if started.returncode == exit_codes.SUCCEEDED:
+        return GitRun(started.returncode, output)
+    return GitRun(started.returncode, plain_words.spaced(output + errors))
+
+
 class CheckoutGit:
     def __init__(self, checkout: str) -> None:
         self.checkout = checkout
@@ -342,27 +350,40 @@ class CheckoutGit:
         token = os.environ.get(TOKEN_VARIABLE)
         if token:
             self.environ[GH_TOKEN] = token
+        self.asked: subprocess.Popen[str] | None = None
 
-    def _git(self, arguments: tuple[str, ...], merge_errors: bool) -> GitRun:
-        done = subprocess.run(
+    def _started(self, arguments: tuple[str, ...]) -> subprocess.Popen[str]:
+        return subprocess.Popen(
             [GIT, CHECKOUT_OPTION, self.checkout, *arguments],
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
             encoding=text_lines.UTF8,
             errors=REPLACING_DECODING,
             env=self.environ,
             stdin=subprocess.DEVNULL,
         )
-        if merge_errors:
-            return GitRun(done.returncode, (done.stdout + done.stderr).strip())
-        return GitRun(done.returncode, done.stdout)
 
     def run(self, *arguments: str) -> GitRun:
-        return self._git(arguments, merge_errors=False)
+        started = self._started(arguments)
+        output, _ = started.communicate()
+        return GitRun(started.returncode, output)
 
     def remote(self, *arguments: str) -> GitRun:
-        done = self._git(GH_CREDENTIAL_HELPER + arguments, merge_errors=True)
-        return GitRun(done.code, plain_words.spaced(done.output))
+        started = self._started(GH_CREDENTIAL_HELPER + arguments)
+        output, errors = started.communicate()
+        return GitRun(started.returncode, plain_words.spaced(output + errors))
+
+    def listed(self, *arguments: str) -> GitRun:
+        return listing(self._started(arguments))
+
+    def ask_origin(self) -> None:
+        self.asked = self._started(GH_CREDENTIAL_HELPER + session_start.LS_REMOTE_HEAD)
+
+    def origin_answer(self) -> GitRun:
+        if self.asked is None:
+            return listing(self._started(GH_CREDENTIAL_HELPER + session_start.LS_REMOTE_HEAD))
+        return listing(self.asked)
 
     def file_blob(self, path: str) -> str:
         return self.run(HASH_OBJECT, END_OF_OPTIONS, path).output.strip()

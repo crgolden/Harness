@@ -3,8 +3,7 @@ from typing import NamedTuple
 from harness.hooks import gate_cadence_check as check
 from harness.shared import exit_codes, git_args, plain_words
 from harness.testing import generated
-from tests import words
-from tests.hooks.cadence_bench import Bench, printed
+from tests.hooks.cadence_bench import Bench
 from tests.words import folder, line, word
 
 
@@ -13,7 +12,7 @@ def status_line(path: str) -> str:
 
 
 def lists(bench: Bench, *paths: str) -> None:
-    bench.replies[git_args.STATUS] = (exit_codes.SUCCEEDED, printed(*(status_line(path) for path in paths)))
+    bench.replies[git_args.STATUS] = (exit_codes.SUCCEEDED, check.READING_SEPARATOR.join(map(status_line, paths)))
 
 
 class GatedCheckout(NamedTuple):
@@ -69,14 +68,12 @@ def test_must_read_a_checkout_holding_only_a_gate_builds_leftovers_as_clean() ->
     assert check.unpushed_clean_checkout(command, bench.workspace, cadence=bench.cadence) == checkout
 
 
-def test_must_read_a_quoted_status_path_unquoted() -> None:
+def test_must_read_a_leftover_beside_a_changed_file_as_a_dirty_checkout() -> None:
     bench = Bench()
-    found = gated(bench)
-    command, checkout = found.command, found.checkout
-    leftover = line(word(), word())
+    command, leftover = gated(bench).command, line(word(), word())
     bench.leftovers.add(leftover)
-    lists(bench, words.QUOTE + leftover + words.QUOTE)
-    assert check.clean_checkout(command, bench.workspace, cadence=bench.cadence) == checkout
+    lists(bench, leftover, word())
+    assert check.clean_checkout(command, bench.workspace, cadence=bench.cadence) is None
 
 
 def test_must_ask_git_status_of_every_changed_and_untracked_file_in_the_checkout() -> None:
@@ -84,7 +81,17 @@ def test_must_ask_git_status_of_every_changed_and_untracked_file_in_the_checkout
     found = gated(bench)
     command, checkout = found.command, found.checkout
     check.clean_checkout(command, bench.workspace, cadence=bench.cadence)
-    assert bench.git.calls == [(checkout, check.CHANGED_FILE_ARGUMENTS)]
+    assert bench.git.calls == [(checkout, check.STATUS_ARGUMENTS)]
+
+
+def test_must_judge_a_clean_checkout_by_the_status_the_decision_already_read() -> None:
+    bench = Bench()
+    found = gated(bench)
+    command, checkout = found.command, found.checkout
+    check.begin_decision(cadence=bench.cadence)
+    check.uncommitted_paths(checkout, cadence=bench.cadence)
+    clean = check.clean_checkout(command, bench.workspace, cadence=bench.cadence)
+    assert (clean, bench.git_calls()) == (checkout, len([checkout]))
 
 
 def test_control_a_status_that_cannot_be_read_is_no_clean_checkout() -> None:

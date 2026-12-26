@@ -28,6 +28,7 @@ from harness.shared import (
     run_output,
     safe_names,
     session_home,
+    side_by_side,
     stop_tokens,
     text_lines,
 )
@@ -55,7 +56,8 @@ RENAME_ARROW = " -> "
 QUOTE = '"'
 NOTHING_AHEAD = "0"
 NO_SECONDS = 0
-STATUS_READER = "uncommitted_paths"
+STATUS_READER = "uncommitted_in"
+HEAD_LOG = os.path.join("logs", git_args.HEAD)
 BOUND_MODULE = "module"
 STATUS_ARGUMENTS = (
     git_args.CONFIG_OPTION,
@@ -108,6 +110,8 @@ INVALID = "invalid"
 
 type Edit = tuple[str, str, str]
 type StatusCache = dict[str, set[str] | None]
+type StatusReader = Callable[[Iterable[str]], Mapping[str, Iterable[str]]]
+type EditsCache = dict[tuple[str, str], list[Edit]]
 type Dirty = tuple[str, str, str, float | None]
 type Located = tuple[str, str]
 type Record = dict[str, Any]
@@ -528,28 +532,43 @@ def checkout_key(checkout: str) -> str:
 def dirty_paths(
     checkout: str,
     cache: StatusCache,
-    read: Callable[[str], Iterable[str]] | None = None,
+    read: StatusReader | None = None,
     *,
     closure: Closure,
 ) -> set[str] | None:
-    key = checkout_key(checkout)
-    if key not in cache and read is not None:
-        cache[key] = {path.replace(BACKSLASH, SLASH) for path in read(checkout)}
-    if key not in cache:
-        printed = run_output.succeeded_output(closure.git.git(checkout, *STATUS_ARGUMENTS))
-        cache[key] = (
-            {
-                entry[git_args.STATUS_PATH_START :].replace(BACKSLASH, SLASH)
-                for entry in printed.split(COMMIT_MARK)
-                if len(entry) > git_args.STATUS_PATH_START
-            }
-            if printed is not None
-            else None
-        )
-    return cache[key]
+    read_statuses([checkout], cache, read, closure=closure)
+    return cache[checkout_key(checkout)]
 
 
-def shared_status_reader(cadence: object) -> Callable[[str], Iterable[str]] | None:
+def read_statuses(checkouts: Iterable[str], cache: StatusCache, read: StatusReader | None, *, closure: Closure) -> None:
+    unread = {key: checkout for checkout in checkouts if (key := checkout_key(checkout)) not in cache}
+    if not unread:
+        return
+    asked = list(unread.values())
+    if read is not None:
+        found = read(asked)
+        cache.update({key: forward_slashed(found[checkout]) for key, checkout in unread.items()})
+        return
+    ran = side_by_side.answers(lambda checkout: closure.git.git(checkout, *STATUS_ARGUMENTS), asked)
+    cache.update(zip(unread, map(status_paths, ran), strict=True))
+
+
+def forward_slashed(paths: Iterable[str]) -> set[str]:
+    return {path.replace(BACKSLASH, SLASH) for path in paths}
+
+
+def status_paths(status: ports.Ran) -> set[str] | None:
+    printed = run_output.succeeded_output(status)
+    if printed is None:
+        return None
+    return forward_slashed(
+        entry[git_args.STATUS_PATH_START :]
+        for entry in printed.split(COMMIT_MARK)
+        if len(entry) > git_args.STATUS_PATH_START
+    )
+
+
+def shared_status_reader(cadence: object) -> StatusReader | None:
     bound = isinstance(getattr(cadence, BOUND_MODULE, None), types.ModuleType)
     reader = getattr(cadence, STATUS_READER, None) if bound else None
     return reader if callable(reader) else None
@@ -560,7 +579,32 @@ def landed_by_checkout(dirty: Iterable[Dirty], *, closure: Closure) -> dict[str,
     for _, checkout, relative, since in dirty:
         if since is not None:
             edited.setdefault(checkout, {})[relative] = since
-    return {checkout: landed_since_edits(checkout, files, closure=closure) for checkout, files in edited.items()}
+    earliest = {checkout: min(files.values()) for checkout, files in edited.items()}
+    asks = [
+        (checkout, log_since_arguments(since))
+        for checkout, since in earliest.items()
+        if head_moved_since(checkout, since, closure=closure)
+    ]
+
+    def logged(ask: tuple[str, tuple[str, ...]]) -> ports.Ran:
+        checkout, arguments = ask
+        return closure.git.git(checkout, *arguments)
+
+    times = {
+        checkout: newest_commit_times(done)
+        for (checkout, _), done in zip(asks, side_by_side.answers(logged, asks), strict=True)
+    }
+    return {checkout: landed_since_edits(files, times.get(checkout, {})) for checkout, files in edited.items()}
+
+
+def head_moved_since(checkout: str, since: float, *, closure: Closure) -> bool:
+    folder = git_directory(checkout, closure=closure)
+    if folder is None:
+        return True
+    try:
+        return closure.files.modified(os.path.join(folder, HEAD_LOG)) >= int(since)
+    except OSError:
+        return True
 
 
 def log_since_arguments(since: float) -> tuple[str, ...]:
@@ -573,10 +617,9 @@ def log_since_arguments(since: float) -> tuple[str, ...]:
     )
 
 
-def newest_commit_times(checkout: str, since: float, *, closure: Closure) -> dict[str, int] | None:
-    done = closure.git.git(checkout, *log_since_arguments(since))
+def newest_commit_times(done: ports.Ran) -> dict[str, int]:
     if done.returncode != exit_codes.SUCCEEDED:
-        return None
+        return {}
     newest: dict[str, int] = {}
     stamp = NO_COMMIT_TIME
     for line in run_output.output_lines(done):
@@ -588,12 +631,7 @@ def newest_commit_times(checkout: str, since: float, *, closure: Closure) -> dic
     return newest
 
 
-def landed_since_edits(checkout: str, edited: dict[str, float], *, closure: Closure) -> set[str]:
-    if not edited:
-        return set()
-    times = newest_commit_times(checkout, min(edited.values()), closure=closure)
-    if times is None:
-        return set()
+def landed_since_edits(edited: Mapping[str, float], times: Mapping[str, int]) -> set[str]:
     return {
         relative for relative, since in edited.items() if times.get(os.path.normcase(relative), NO_COMMIT_TIME) > since
     }
@@ -641,19 +679,16 @@ def paths_now_dirty(
     *,
     closure: Closure,
 ) -> list[str]:
-    dirty: dict[str, set[str]] = {}
-    found: list[str] = []
-    for file_path in paths:
-        place = edit_place(checkouts, file_path)
-        if place is None:
-            continue
-        _, checkout, relative = place
-        if checkout not in dirty:
-            read = dirty_paths(checkout, cache, shared_status_reader(cadence), closure=closure)
-            dirty[checkout] = {path_case(path) for path in read or ()}
-        if path_case(relative) in dirty[checkout]:
-            found.append(file_path)
-    return found
+    placed = [
+        (file_path, checkout, relative)
+        for file_path in paths
+        if (place := edit_place(checkouts, file_path)) is not None
+        for _, checkout, relative in [place]
+    ]
+    edited = dict.fromkeys(checkout for _, checkout, _ in placed)
+    read_statuses(edited, cache, shared_status_reader(cadence), closure=closure)
+    dirty = {checkout: {path_case(path) for path in cache[checkout_key(checkout)] or ()} for checkout in edited}
+    return [file_path for file_path, checkout, relative in placed if path_case(relative) in dirty[checkout]]
 
 
 def dirty_edits(
@@ -672,6 +707,22 @@ def dirty_edits(
 
 
 def dirty_session_edits(
+    cadence: CadenceReads,
+    transcript: handle.Session,
+    workspace: str,
+    cache: StatusCache,
+    edits: EditsCache | None = None,
+    *,
+    closure: Closure | Adapters,
+) -> list[Edit]:
+    held: EditsCache = {} if edits is None else edits
+    asked = (session.session_id(transcript), workspace)
+    if asked not in held:
+        held[asked] = uncommitted_session_edits(cadence, transcript, workspace, cache, closure=closure)
+    return list(held[asked])
+
+
+def uncommitted_session_edits(
     cadence: CadenceReads,
     transcript: handle.Session,
     workspace: str,
@@ -739,6 +790,8 @@ def command_changed_files(
     closure = built(closure, process_closure)
     written = closure.written(session_id)
     found: list[Edit] = []
+    targeted = [checkout for checkout, _ in checkouts if checkout in targets]
+    read_statuses(targeted, cache, shared_status_reader(cadence), closure=closure)
     for checkout, repo in checkouts:
         if checkout in targets:
             for relative in sessions_dirty_files(
@@ -1287,6 +1340,7 @@ def done_problem(
     transcript: handle.Session,
     workspace: str,
     cache: StatusCache | None = None,
+    held_edits: EditsCache | None = None,
     *,
     closure: Closure | Adapters,
 ) -> str | None:
@@ -1307,7 +1361,7 @@ def done_problem(
     )
     if problem:
         return problem
-    edits = dirty_session_edits(cadence, transcript, workspace, cache, closure=closure)
+    edits = dirty_session_edits(cadence, transcript, workspace, cache, held_edits, closure=closure)
     return uncovered_problem(data, edits, path)
 
 
@@ -1345,6 +1399,7 @@ def closure_problem(
     covered: Callable[[str], bool],
     judges: ClosureJudges | None = None,
     cache: StatusCache | None = None,
+    held_edits: EditsCache | None = None,
     *,
     closure: Closure | Adapters,
 ) -> str | None:
@@ -1363,7 +1418,7 @@ def closure_problem(
     if unapproved:
         return messages.text(STANDING_UNAPPROVED_REASON, items=listed(unapproved, ITEMS_SHOWN))
     cache = {} if cache is None else cache
-    edits = dirty_session_edits(cadence, transcript, workspace, cache, closure=closure)
+    edits = dirty_session_edits(cadence, transcript, workspace, cache, held_edits, closure=closure)
     problem = uncovered_problem(data, edits, path) or leftover_problem(
         cadence, transcript, workspace, session_id, cache=cache, closure=closure
     )
@@ -1391,7 +1446,7 @@ def closure_problem(
 
 TIMING_PREFIX = "closure."
 TIMED_STEPS = stop_timings.two_levels(
-    (closure_problem, done_problem, command_changed_files),
+    (closure_problem, done_problem, uncommitted_session_edits, command_changed_files),
     globals(),
     skip=(CLOSURE_PROBLEM, DONE_PROBLEM, COMMAND_CHANGED_FILES),
 )

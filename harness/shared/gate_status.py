@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import contextlib
 import functools
+import hashlib
 import json
 import os
 import re
@@ -12,6 +14,7 @@ from typing import Any, Protocol
 from harness import ports
 from harness.shared import (
     allowed_paths,
+    atomic_write,
     claude_code_protocol,
     claude_temp,
     env_names,
@@ -113,6 +116,27 @@ REV_PARSE = "rev-parse"
 HEAD_COMMIT_TIME = ("log", "-1", "--format=%cI", HEAD)
 STATUS_ARGUMENTS = (git_args.STATUS, git_args.PORCELAIN, UNTRACKED_FILES_ALL)
 TREE_SCRATCH_PREFIX = "gate-tree-"
+STATE_ARGUMENTS = (
+    git_args.STATUS,
+    git_args.PORCELAIN + "=v2",
+    "--branch",
+    git_args.NO_RENAMES,
+    UNTRACKED_FILES_ALL,
+    "-z",
+)
+STATE_SEPARATOR = "\0"
+STATE_HEADER = "# "
+STATE_COMMIT = STATE_HEADER + "branch.oid "
+ORDINARY_ENTRY = "1"
+UNMERGED_ENTRY = "u"
+UNTRACKED_ENTRY = "?"
+STATE_FIELDS_BEFORE_PATH = {ORDINARY_ENTRY: 8, UNMERGED_ENTRY: 10, UNTRACKED_ENTRY: 1}
+FOLDER_END = "/"
+KEPT_TREE = "tree"
+KEPT_CHANGES = "changes"
+KEPT_KEY = "key"
+KEPT_VALUE = "value"
+KEPT_SUFFIX = ".json"
 
 MAGIC_OPEN = ":("
 MAGIC_CLOSE = ")"
@@ -189,7 +213,9 @@ class GitFailed(OSError):
     pass
 
 
-class StatusFiles(ports.FolderListing, ports.FileChecks, ports.RealPaths, ports.PathProbes, Protocol):
+class StatusFiles(
+    ports.FolderListing, ports.FileChecks, ports.RealPaths, ports.PathProbes, ports.AtomicWrites, Protocol
+):
     def stamp(self, path: str) -> tuple[int, int] | None: ...
 
     def read_text(self, path: str) -> str: ...
@@ -383,9 +409,61 @@ def git_checked(
     return printed
 
 
+def kept_path(checkout: str, name: str, found: Statuses) -> str:
+    account = claude_temp.account_root_in(found.environ, found.files, found.platform)
+    key = claude_temp.checkout_key_with(checkout, found.files, found.platform)
+    folder = os.path.join(claude_temp.gate_trees_under(account), key)
+    return claude_temp.long_path_form(os.path.join(folder, name + KEPT_SUFFIX), found.platform)
+
+
+def kept(checkout: str, name: str, key: str, read: Callable[[], Any], found: Statuses) -> Any:
+    path = kept_path(checkout, name, found)
+    try:
+        held = parsed_json(path, found)
+    except OSError, ValueError:
+        held = None
+    if isinstance(held, dict) and held.get(KEPT_KEY) == key and KEPT_VALUE in held:
+        return held[KEPT_VALUE]
+    value = read()
+    with contextlib.suppress(OSError):
+        atomic_write.write(path, json.dumps({KEPT_KEY: key, KEPT_VALUE: value}).encode(text_lines.UTF8), found.files)
+    return value
+
+
+def state_path(entry: str) -> str | None:
+    kind, *_ = entry.split(plain_words.SPACE, ONE_SPLIT)
+    before = STATE_FIELDS_BEFORE_PATH.get(kind)
+    if before is None:
+        return None
+    *_, path = entry.split(plain_words.SPACE, before)
+    return None if path.endswith(FOLDER_END) else path
+
+
+def working_state(checkout: str, specs: Sequence[str], found: Statuses) -> str | None:
+    printed = run_output.succeeded_output(git_in(checkout, *STATE_ARGUMENTS, statuses=found))
+    if printed is None:
+        return None
+    lines = [line for line in printed.split(STATE_SEPARATOR) if line]
+    commits = [line for line in lines if line.startswith(STATE_COMMIT)]
+    entries = [line for line in lines if not line.startswith(STATE_HEADER)]
+    paths = [state_path(entry) for entry in entries]
+    if not commits or None in paths:
+        return None
+    stamps = [found.files.stamp(os.path.join(checkout, path)) for path in paths if path is not None]
+    state = json.dumps([list(specs), commits, entries, stamps])
+    return hashlib.sha256(state.encode(text_lines.UTF8)).hexdigest()
+
+
 def tree_id(checkout: str, settings_path: str | None = None, *, statuses: Statuses | Adapters) -> str:
     found = chosen(statuses)
     specs = tree_excluded_pathspecs(settings_path, statuses=found)
+    state = working_state(checkout, specs, found)
+    if state is None:
+        return written_tree(checkout, specs, found)
+    return str(kept(checkout, KEPT_TREE, state, lambda: written_tree(checkout, specs, found), found))
+
+
+def written_tree(checkout: str, specs: Sequence[str], found: Statuses) -> str:
     index = git_checked(checkout, INDEX_PATH, found)
     if not os.path.isabs(index):
         index = os.path.join(checkout, index)
@@ -403,11 +481,16 @@ def tree_id(checkout: str, settings_path: str | None = None, *, statuses: Status
 
 
 def tree_changes(checkout: str, recorded: str, current: str, *, statuses: Statuses | Adapters) -> list[str]:
+    found = chosen(statuses)
+
+    def changed() -> list[str]:
+        listed = git_checked(checkout, (*DIFF_NAMES, recorded, current), found)
+        return sorted(name for name in listed.splitlines() if name)
+
     try:
-        listed = git_checked(checkout, (*DIFF_NAMES, recorded, current), chosen(statuses))
+        return list(kept(checkout, KEPT_CHANGES, plain_words.SPACE.join((recorded, current)), changed, found))
     except GitFailed:
         return [recorded]
-    return sorted(name for name in listed.splitlines() if name)
 
 
 def holds_gated_tree(checkout: str, record: dict[str, Any], *, statuses: Statuses | Adapters) -> bool:

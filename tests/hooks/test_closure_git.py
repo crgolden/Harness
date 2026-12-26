@@ -1,5 +1,6 @@
 import os
 import types
+from collections.abc import Iterable
 
 from harness.hooks import gate_cadence_check
 from harness.hooks import work_product_closure as closure
@@ -13,6 +14,7 @@ from tests.hooks.closure_bench import (
     Answer,
     Bench,
     FakeCadence,
+    Route,
     RoutedGit,
     absolute,
     folder,
@@ -57,18 +59,39 @@ def test_must_read_a_status_git_cannot_answer_as_none() -> None:
     assert closure.dirty_paths(checkout, {}, None, closure=bench.closure()) is None
 
 
+def clean_statuses(checkouts: Iterable[str]) -> dict[str, list[str]]:
+    return {checkout: [] for checkout in checkouts}
+
+
 def test_must_answer_from_the_cadence_status_reading_with_no_git_of_its_own() -> None:
     bench, checkout, path = Bench(), folder(), relative()
-    found = closure.dirty_paths(checkout, {}, lambda _: frozenset([path]), closure=bench.closure())
+    found = closure.dirty_paths(checkout, {}, lambda asked: {key: [path] for key in asked}, closure=bench.closure())
     assert (found, bench.git.calls) == ({path}, [])
+
+
+def test_must_read_each_of_several_checkouts_own_status() -> None:
+    first, second, path, other = folder(), folder(), relative(), relative()
+    routes = {
+        **status_route(first, (exit_codes.SUCCEEDED, status_output(path))),
+        **status_route(second, (exit_codes.SUCCEEDED, status_output(other))),
+    }
+    cache: closure.StatusCache = {}
+    closure.read_statuses([first, second], cache, None, closure=Bench(git=RoutedGit(routes)).closure())
+    assert cache == {closure.checkout_key(first): {path}, closure.checkout_key(second): {other}}
+
+
+def test_must_ask_only_for_the_checkouts_no_cache_holds() -> None:
+    bench, held, unread = Bench(), folder(), folder()
+    cache: closure.StatusCache = {closure.checkout_key(held): {relative()}}
+    closure.read_statuses([held, unread], cache, None, closure=bench.closure())
+    assert bench.git.calls == [(unread, closure.STATUS_ARGUMENTS)]
 
 
 def test_must_share_the_loaded_cadence_modules_status_reading() -> None:
     module = types.ModuleType(generated.lowercase_token())
-    reader = frozenset
-    setattr(module, closure.STATUS_READER, reader)
+    setattr(module, closure.STATUS_READER, clean_statuses)
     bound = gate_cadence_check.BoundCadence(module, cadence_bench.Bench().cadence)
-    assert closure.shared_status_reader(bound) is reader
+    assert closure.shared_status_reader(bound) is clean_statuses
 
 
 def test_control_a_bare_module_shares_no_status_reading() -> None:
@@ -89,7 +112,20 @@ def landed(edited: dict[str, float], stdout: str, code: int = exit_codes.SUCCEED
     checkout = folder()
     route = (checkout, closure.log_since_arguments(min(edited.values())))
     git = RoutedGit({route: (code, stdout)})
-    return closure.landed_since_edits(checkout, edited, closure=Bench(git=git).closure()), git
+    return landed_in(checkout, edited, Bench(git=git)), git
+
+
+def landed_in(checkout: str, edited: dict[str, float], bench: Bench) -> set[str]:
+    repo = generated.repo_name()
+    dirty = [(repo, checkout, path, since) for path, since in edited.items()]
+    return closure.landed_by_checkout(dirty, closure=bench.closure())[checkout]
+
+
+def moved_at(checkout: str, moved: float) -> FakeFiles:
+    log = os.path.join(checkout, session_home.DOT_GIT, closure.HEAD_LOG)
+    files = FakeFiles({log: generated.text()})
+    files.stamps[os.path.normpath(log)] = moved
+    return files
 
 
 def commit(stamp: float, *paths: str) -> str:
@@ -140,7 +176,42 @@ def test_must_pass_git_no_argument_holding_a_nul() -> None:
 
 def test_must_ask_git_nothing_for_no_edited_file() -> None:
     bench = Bench()
-    assert (closure.landed_since_edits(folder(), {}, closure=bench.closure()), bench.git.calls) == (set(), [])
+    assert (closure.landed_by_checkout([], closure=bench.closure()), bench.git.calls) == ({}, [])
+
+
+def test_must_ask_git_nothing_while_head_has_not_moved_since_the_edit() -> None:
+    checkout, since = folder(), float(generated.number())
+    bench = Bench(files=moved_at(checkout, generated.natural_below(int(since))))
+    assert (landed_in(checkout, {relative(): since}, bench), bench.git.calls) == (set(), [])
+
+
+def test_must_ask_git_once_head_moved_after_the_edit() -> None:
+    checkout, path, since = folder(), relative(), float(generated.number())
+    moved = since + generated.number()
+    route = (checkout, closure.log_since_arguments(since))
+    git = RoutedGit({route: (exit_codes.SUCCEEDED, commit(moved, path))})
+    assert landed_in(checkout, {path: since}, Bench(files=moved_at(checkout, moved), git=git)) == {path}
+
+
+def test_must_ask_git_when_the_checkout_keeps_no_log_of_head() -> None:
+    checkout, since = folder(), float(generated.number())
+    files = FakeFiles({os.path.join(checkout, session_home.DOT_GIT, generated.lowercase_token()): generated.text()})
+    bench = Bench(files=files)
+    landed_in(checkout, {relative(): since}, bench)
+    assert bench.git.calls == [(checkout, closure.log_since_arguments(since))]
+
+
+def test_must_read_each_checkouts_own_landed_files() -> None:
+    first, second, path, other = folder(), folder(), relative(), relative()
+    since = float(generated.number())
+    later, arguments = since + generated.number(), closure.log_since_arguments(since)
+    routes: dict[Route, Answer] = {
+        (first, arguments): (exit_codes.SUCCEEDED, commit(later, path)),
+        (second, arguments): (exit_codes.SUCCEEDED, commit(later, other)),
+    }
+    dirty = [(generated.repo_name(), first, path, since), (generated.repo_name(), second, other, since)]
+    found = closure.landed_by_checkout(dirty, closure=Bench(git=RoutedGit(routes)).closure())
+    assert found == {first: {path}, second: {other}}
 
 
 def test_must_ask_git_nothing_for_an_edit_with_no_recorded_time() -> None:

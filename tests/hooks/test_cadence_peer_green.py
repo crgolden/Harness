@@ -96,7 +96,7 @@ def test_must_ask_the_sibling_s_status_of_every_changed_and_untracked_file() -> 
     bench = Bench()
     world = Siblings(bench)
     world.found()
-    assert (world.peer, check.CHANGED_FILE_ARGUMENTS) in bench.git.calls
+    assert (world.peer, check.STATUS_ARGUMENTS) in bench.git.calls
 
 
 def test_control_a_sibling_pass_older_than_origin_s_head_holds_nothing() -> None:

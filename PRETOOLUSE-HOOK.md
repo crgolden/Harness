@@ -567,7 +567,10 @@ a reference no check makes a session read; what belongs here is the wiring, the 
   the next one; a worktree's message covers every uncommitted file at once. While the repo has an item still being
   edited (`parking_lot_commits.items_in_flight`: `"done": false`, no `pending`, no `waitsOn`), `problems` owes it
   no message, so a probe mid-edit never asks for one, and `parking_lot.py commit` refuses to write it until the
-  last edit is done. Rows: `test_edits_in_flight.py`.
+  last edit is done. The transcript is searched for the session's edits only when the parking lot owes a message,
+  since the search changes nothing otherwise. The launch's clean-checkout, linting, commit-message and re-run rules
+  all judge one `git status` of the checkout (`read_status`), kept for that one decision. Rows:
+  `test_edits_in_flight.py`, `test_cadence_unparked_commit.py`, `test_cadence_git_reads.py`.
 - **A session audit after the last edit.** A `session_audit.py` run is denied while the session has an item still
   being edited (`audit_in_flight`), unless an operator message naming an audit is newer than the declaration's last
   change; `work_product_closure.audited_problem` owes no audit then either. Rows: `test_edits_in_flight.py`.
@@ -1155,12 +1158,15 @@ always defers. Those commands are a repo-changing git or npm command (apply, che
 like), a formatter run, and a script given a full path in a checkout; a script naming its checkout only in its own
 body is not measured, nor is what a background command writes after it returns. Once the result lands, the PostToolUse half
 (`record_after`) hashes them again and journals every file left dirty with bytes it did not hold
-before. `work_product_closure.command_changed_files` and `parking_lot_commits.reclaimed_files` read that journal, so a
-peer's dirty file the command never touched hashes the same and is never the session's. A snapshot whose command
+before. `work_product_closure.command_changed_files`, `parking_lot_commits.reclaimed_files` and the probe check's
+`changes_named` read that journal, so a test file the session's script changed may be probed, and a peer's dirty file
+the command never touched hashes the same and is never the session's. A snapshot whose command
 another check denied never reaches PostToolUse, and the next snapshot removes it once it is a day old. Every read and
-write goes through a `Writes` of ports (the files, git status run in the checkout, the workspace's checkouts, the
-command's targets, the profile, the state root, the error recorder and the clock), `process_writes()` the live hooks'
-fallback. Rows: `tests/hooks/test_command_writes.py`, on `FakeFiles` and a recording git status.
+write goes through a `Writes` of ports (the files, git status run in the checkout, the command's targets, the
+profile, the state root, the error recorder and the clock), `process_writes()` the live hooks' fallback. A target's
+checkout is the nearest folder above it holding a `.git` of a workspace repository, so no other repository is listed,
+and a result with no snapshot to compare reads one missing file and stops. Rows:
+`tests/hooks/test_command_writes.py`, on `FakeFiles` and a recording git status.
 
 ## Checklist when changing the hook
 

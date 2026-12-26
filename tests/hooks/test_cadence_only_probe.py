@@ -278,6 +278,21 @@ def test_must_refuse_a_probe_of_a_clean_checkout_naming_it_and_the_reader() -> N
     assert probe.judged() == (check.DENY, reason)
 
 
+def test_must_let_a_probe_of_a_test_this_session_s_script_changed_run() -> None:
+    probe = Probe(Bench())
+    times = {os.path.basename(probe.file): probe.now}
+    probe.bench.scripted[probe.bench.sessions[probe.transcript]] = {os.path.normcase(probe.checkout): times}
+    assert probe.judged() == (check.DEFER, None)
+
+
+def test_control_a_test_another_session_s_script_changed_is_never_this_session_s() -> None:
+    probe = Probe(Bench())
+    times = {os.path.basename(probe.file): probe.now}
+    probe.bench.scripted[generated.session_id()] = {os.path.normcase(probe.checkout): times}
+    never = check.NEVER_EDITED.format(relative=os.path.basename(probe.file))
+    assert probe.judged() == (check.DENY, check.GATE_PROTOCOL_HEAD + check.ONLY_PROBE_REASON.format(problem=never))
+
+
 def test_must_refuse_a_probe_of_a_file_this_session_never_edited() -> None:
     probe = Probe(Bench())
     never = check.NEVER_EDITED.format(relative=os.path.basename(probe.file))

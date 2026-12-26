@@ -200,14 +200,14 @@ def test_must_hand_the_edit_read_the_cadence_transcript_workspace_and_cache() ->
     bench, workspace = Bench(), folder(word())
     bench.declaration.answer = {declaration_fields.REPOS: {}}
     bench.uncovered(workspace)
-    assert bench.edits.args == (bench.cadence, bench.transcript, workspace, {})
+    assert bench.edits.args == (bench.cadence, bench.transcript, workspace, {}, {})
 
 
 def test_must_judge_the_workspace_root_when_none_is_named() -> None:
     bench = Bench()
     bench.declaration.answer = {declaration_fields.REPOS: {}}
     bench.uncovered()
-    assert bench.edits.args == (bench.cadence, bench.transcript, bench.root.answer, {})
+    assert bench.edits.args == (bench.cadence, bench.transcript, bench.root.answer, {}, {})
 
 
 def test_must_record_a_declaration_read_that_raised_and_find_no_uncovered_edit() -> None:

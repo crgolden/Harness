@@ -1,3 +1,4 @@
+import functools
 import json
 import os
 import re
@@ -164,7 +165,7 @@ BEHIND_RESET_FAILED = messages.Message(
     "session_start.BEHIND_RESET_FAILED",
     "{behind} commit(s) behind {target}, not advanced: git reset --keep {target} exited {code}, so no file changed",
 )
-REV_PARSE_FAILED = messages.Message("session_start.REV_PARSE_FAILED", "git rev-parse exited {code}: {output}")
+LOCAL_REFS_FAILED = messages.Message("session_start.LOCAL_REFS_FAILED", "git for-each-ref exited {code}: {output}")
 FETCH_FAILED_DETAIL = messages.Message(
     "session_start.FETCH_FAILED_DETAIL",
     "git fetch origin {branch} exited {code}: {output}",
@@ -514,6 +515,12 @@ class SyncGit(Protocol):
 
     def remote(self, *arguments: str) -> GitRun: ...
 
+    def listed(self, *arguments: str) -> GitRun: ...
+
+    def ask_origin(self) -> None: ...
+
+    def origin_answer(self) -> GitRun: ...
+
     def file_blob(self, path: str) -> str: ...
 
     def file_exists(self, path: str) -> bool: ...
@@ -527,11 +534,16 @@ PATH_QUOTE = '"'
 HEAD = "HEAD"
 QUOTE_PATH_OFF = ("-c", "core.quotePath=false")
 STATUS = (*QUOTE_PATH_OFF, "status", "--porcelain", "--untracked-files=no")
-INSIDE_WORK_TREE = ("rev-parse", "--is-inside-work-tree")
-SHOW_BRANCH = ("branch", "--show-current")
+ORIGIN_REFS = "refs/remotes/origin/"
+CHECKED_OUT = "*"
+LOCAL_REFS = (
+    "for-each-ref",
+    "--format=%(objectname) %(refname) %(HEAD)",
+    git_args.HEADS_PREFIX,
+    ORIGIN_REFS,
+)
 LS_REMOTE_HEAD = ("ls-remote", "--symref", "origin", HEAD)
 FETCH = ("fetch", "--quiet", "origin")
-COMMIT_NAMES = ("rev-parse", HEAD)
 SHORT_NAME_LENGTH = 7
 ORIGIN_COMMIT = re.compile(r"^([0-9a-f]+)\s+" + HEAD + "$", re.MULTILINE)
 ORIGIN_COMMIT_GROUP = 1
@@ -569,12 +581,24 @@ def origin_commit(remote: GitRun) -> str | None:
     return found.group(ORIGIN_COMMIT_GROUP) if found else None
 
 
-def known_commits(git: SyncGit, target: str) -> tuple[str | None, str | None]:
-    asked = git.run(*COMMIT_NAMES, target)
-    match asked.output.split():
-        case [head, tracked] if asked.code == exit_codes.SUCCEEDED:
-            return head, tracked
-    return None, None
+@dataclass(frozen=True)
+class LocalRefs:
+    branch: str | None
+    head: str | None
+    commits: Mapping[str, str]
+
+    def tracked(self, default: str) -> str | None:
+        return self.commits.get(ORIGIN_REFS + default)
+
+
+def local_refs(listing: str) -> LocalRefs:
+    fields = (line.split() for line in listing.splitlines())
+    rows = [row for row in fields if row[1:]]
+    commits = {name: commit for commit, name, *_ in rows}
+    current = next((name for _, name, *marks in rows if CHECKED_OUT in marks), None)
+    if current is None:
+        return LocalRefs(None, None, commits)
+    return LocalRefs(current.removeprefix(git_args.HEADS_PREFIX), commits[current], commits)
 
 
 def short_name(commit: str | None) -> str | None:
@@ -628,27 +652,28 @@ def uncommitted_note(modified: Sequence[str]) -> messages.Text | None:
 
 def sync(git: SyncGit, gate_holder: str | None) -> SyncResult:
     result = SyncResult()
-    readable = git.remote(*INSIDE_WORK_TREE)
-    if readable.code != exit_codes.SUCCEEDED:
+    listed = git.listed(*LOCAL_REFS)
+    if listed.code != exit_codes.SUCCEEDED:
         result.state = UNREADABLE
-        result.detail = messages.text(REV_PARSE_FAILED, code=readable.code, output=readable.output)
+        result.detail = messages.text(LOCAL_REFS_FAILED, code=listed.code, output=listed.output)
         return result
-    result.branch = git.run(*SHOW_BRANCH).output.strip() or None
-    remote = git.remote(*LS_REMOTE_HEAD)
+    refs = local_refs(listed.output)
+    result.branch = refs.branch
+    remote = git.origin_answer()
     default, state, detail = origin_default(remote)
     if default is None:
         result.state, result.detail = state or UNREADABLE, detail
         return result
     result.default = default
     target = ORIGIN_BRANCH.format(branch=default)
-    head, tracked = known_commits(git, target)
-    if tracked is None or tracked != origin_commit(remote):
+    if refs.tracked(default) is None or refs.tracked(default) != origin_commit(remote):
         fetched = git.remote(*FETCH, default)
         if fetched.code != exit_codes.SUCCEEDED:
             result.state = FETCH_FAILED
             result.detail = messages.text(FETCH_FAILED_DETAIL, branch=default, code=fetched.code, output=fetched.output)
             return result
-        head, tracked = known_commits(git, target)
+        refs = local_refs(git.listed(*LOCAL_REFS).output)
+    head, tracked = refs.head, refs.tracked(default)
     result.head, result.target = short_name(head), short_name(tracked)
     if result.branch != default:
         modified = dirty_paths(git)
@@ -788,6 +813,7 @@ ARTIFACT_SKILL_LABEL = "skills/artifact-usage/SKILL.md"
 SKILL_DESTINATION = (".claude", "skills")
 ERROR_JOIN = ": "
 SPAN_MACHINE_TYPE = "machine_type"
+SPAN_ORIGIN_ASKED = "origin_asked"
 SPAN_CHECKOUT_SYNC = "checkout_sync"
 SPAN_BOARD = "board"
 SPAN_RULES_CARD = "rules_card"
@@ -851,6 +877,10 @@ class Start:
     catalog: Callable[[], Mapping[str, object]]
 
 
+type Step = Callable[[Start], Report]
+type NamedSteps = tuple[tuple[str, Step], ...]
+
+
 def setting(environ: Mapping[str, str], name: str) -> str | None:
     value = environ.get(name)
     return value.strip() or None if value is not None else None
@@ -868,11 +898,21 @@ def machine_step(start: Start) -> Report:
     return machine_report(setting(start.environ, env_names.AGENT_MACHINE_TYPE))
 
 
-def checkout_step(start: Start) -> Report:
+def checkout_step(git: SyncGit, start: Start) -> Report:
     try:
-        return sync_report(start.sync(start.git(start.checkout), start.gate_holder()), start.checkout)
+        return sync_report(start.sync(git, start.gate_holder()), start.checkout)
     except Exception as error:
         return sync_failure_report(start.checkout, error_text(error))
+
+
+def origin_asked(start: Start) -> Step:
+    try:
+        git = start.git(start.checkout)
+        git.ask_origin()
+    except Exception as error:
+        failed = sync_failure_report(start.checkout, error_text(error))
+        return lambda _: failed
+    return functools.partial(checkout_step, git)
 
 
 def board_step(start: Start) -> Report:
@@ -971,14 +1011,15 @@ def gate_library_step(start: Start) -> Report:
     return gate_library_report(value, path, start.library_file(path))
 
 
-STEPS: tuple[tuple[str, Callable[[Start], Report]], ...] = (
+WHILE_ORIGIN_ANSWERS: NamedSteps = (
     (SPAN_MACHINE_TYPE, machine_step),
     (SPAN_BOARD, board_step),
     (SPAN_RULES_CARD, rules_card_step),
-    (SPAN_CHECKOUT_SYNC, checkout_step),
     (SPAN_TEMP_ROOT, temp_root_step),
     (SPAN_RENDERER, renderer_step),
     (SPAN_GATE_LIBRARY, gate_library_step),
+)
+ONCE_SYNCED: NamedSteps = (
     (SPAN_MESSAGES, messages_step),
     (SPAN_LEGACY_SKILLS, legacy_skills_step),
     (SPAN_SKILL_LINKS, skill_links_step),
@@ -1001,12 +1042,20 @@ def answered_step(payload: Mapping[str, Any], start: Start, clock: Spans) -> Rep
             return answered_report(source, None, error_text(error))
 
 
-def gather(payload: Mapping[str, Any], clock: Spans, start: Start) -> dict[str, Any]:
+def reports_of(steps: NamedSteps, start: Start, clock: Spans) -> list[Report]:
     reports: list[Report] = []
-    for name, step in STEPS:
+    for name, step in steps:
         with clock.span(name):
             reports.append(step(start))
+    return reports
+
+
+def gather(payload: Mapping[str, Any], clock: Spans, start: Start) -> dict[str, Any]:
+    with clock.span(SPAN_ORIGIN_ASKED):
+        synced = origin_asked(start)
+    reports = reports_of(WHILE_ORIGIN_ANSWERS, start, clock)
     answered = answered_step(payload, start, clock)
+    reports += reports_of(((SPAN_CHECKOUT_SYNC, synced), *ONCE_SYNCED), start, clock)
     named = payload.get(claude_code_protocol.CWD)
     cwd = str(named) if named else None
     verdict = directory_verdict(cwd, start.checkout, start.workspace)

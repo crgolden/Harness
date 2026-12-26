@@ -738,13 +738,14 @@ RE_PENDING_ID = re.compile(
 )
 DECISION_STATE: dict[str, Any] = {}
 GIT_STATE = "git"
+SESSION_EDITS = "session edits"
 LANDING_STATE = "landing"
 DECIDING = "deciding"
 CADENCE_LOADER = "cadence-loader"
 CATALOG = "catalog"
 TEMPLATE_SLOT_OPEN = "{"
 CADENCE_TIMING_PREFIX = "cadence."
-CADENCE_PROCESSES = (RUN_GIT, "uncommitted_paths")
+CADENCE_READS = (RUN_GIT, "uncommitted_in", "session_edited_paths", "session_landed_edits")
 PENDING_ASKS_KEPT = 20
 
 
@@ -2608,6 +2609,7 @@ def closure_problem(
         covered_by_gate(reads),
         judges=judges,
         cache=decision_cache(GIT_STATE),
+        held_edits=decision_cache(SESSION_EDITS),
         closure=reads.closure,
     )
     return None if problem is None else rendered(problem)
@@ -3216,7 +3218,7 @@ class Bugged:
     operator_time: Callable[[handle.Session], datetime | None]
     reviewer: Callable[[handle.Session], session.ReviewerSession | None]
     read_declaration: Callable[[str], Any]
-    dirty_session_edits: Callable[[Any, handle.Session, str, Any], list[Any]]
+    dirty_session_edits: Callable[[Any, handle.Session, str, Any, Any], list[Any]]
     files: BuggedFiles
     workspace_root: Callable[[], str]
     record: ErrorRecorder
@@ -3270,7 +3272,8 @@ def uncovered_edit_problem(
         data = reads.read_declaration(path)
         if data is None:
             return None
-        edits = reads.dirty_session_edits(cadence, transcript, root, decision_cache(GIT_STATE))
+        held = decision_cache(SESSION_EDITS)
+        edits = reads.dirty_session_edits(cadence, transcript, root, decision_cache(GIT_STATE), held)
         problem = work_product_closure.uncovered_problem(data, edits, path)
         return None if problem is None else rendered(problem)
     except Exception as hook_error:
@@ -4662,7 +4665,13 @@ def completion_work_product_problem(
         if problem is not None:
             repo, reason = problem
             return DECLARATION_PROBLEM_LINE.format(repo=repo, problem=reason)
-        closure = reads.done_problem(cadence, transcript, workspace, cache=reads.decision_cache(GIT_STATE))
+        closure = reads.done_problem(
+            cadence,
+            transcript,
+            workspace,
+            cache=reads.decision_cache(GIT_STATE),
+            held_edits=reads.decision_cache(SESSION_EDITS),
+        )
         return None if closure is None else CLOSURE_PROBLEM_LEAD + rendered(closure)
     except Exception as hook_error:
         hook_errors.record_through(completion, hook_error)
@@ -5424,7 +5433,7 @@ def loaded_cadence(adapters: Adapters) -> types.ModuleType | None:
             stop_timings.wrap(
                 vars(module),
                 stop_timings.two_levels([module.work_product_problem], vars(module), skip=(WORK_PRODUCT_PROBLEM,))
-                + list(CADENCE_PROCESSES),
+                + list(CADENCE_READS),
                 CADENCE_TIMING_PREFIX,
             )
             LOADED_CADENCE[adapters.load] = module

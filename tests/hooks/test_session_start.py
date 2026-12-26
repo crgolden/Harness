@@ -30,6 +30,15 @@ class FakeGit:
     def remote(self, *arguments: str) -> GitRun:
         return self.run(*arguments)
 
+    def listed(self, *arguments: str) -> GitRun:
+        return self.run(*arguments)
+
+    def ask_origin(self) -> None:
+        return None
+
+    def origin_answer(self) -> GitRun:
+        return self.run(*session_start.LS_REMOTE_HEAD)
+
     def file_blob(self, path: str) -> str:
         return self.blobs[path]
 
@@ -95,12 +104,24 @@ def texts(values: tuple[str, ...]) -> tuple[messages.Text, ...]:
     return tuple(messages.Text(value) for value in values)
 
 
+def checked_out(branch: str, commit: str) -> str:
+    return line(commit, git_args.HEADS_PREFIX + branch, session_start.CHECKED_OUT)
+
+
+def tracking(default: str, commit: str) -> str:
+    return line(commit, session_start.ORIGIN_REFS + default, generated.blank())
+
+
+def refs(*rows: str) -> GitRun:
+    return GitRun(exit_codes.SUCCEEDED, text_lines.LINE_END.join(rows))
+
+
 def behind_git(
     default: str, behind: Sequence[str], ahead: Sequence[str], status: str | None = None, branch: str | None = None
 ) -> FakeGit:
     return FakeGit(
         {
-            session_start.SHOW_BRANCH: GitRun(exit_codes.SUCCEEDED, branch or default),
+            session_start.LOCAL_REFS: refs(checked_out(branch or default, generated.commit_sha())),
             session_start.LS_REMOTE_HEAD: GitRun(exit_codes.SUCCEEDED, symref(default)),
             revisions(session_start.BEHIND_RANGE, default): GitRun(exit_codes.SUCCEEDED, count(behind)),
             revisions(session_start.AHEAD_RANGE, default): GitRun(exit_codes.SUCCEEDED, count(ahead)),
@@ -508,7 +529,7 @@ def test_control_a_status_line_naming_no_path_is_no_uncommitted_file() -> None:
 def test_must_name_a_detached_head_as_the_branch_it_is_on() -> None:
     default = word()
     git = behind_git(default, commits(), [])
-    git.answers[session_start.SHOW_BRANCH] = GitRun(exit_codes.SUCCEEDED, generated.blank())
+    git.answers[session_start.LOCAL_REFS] = refs(tracking(default, generated.commit_sha()))
     result = session_start.sync(git, None)
     detail = session_start.OTHER_BRANCH_DETAIL.format(branch=session_start.DETACHED_HEAD, default=default)
     assert (result.state, result.detail) == (session_start.OTHER_BRANCH, detail)
@@ -532,8 +553,7 @@ def advertised(default: str, commit: str) -> GitRun:
 def standing_git(default: str, head: str, tracked: str, at_origin: str, behind: Sequence[str]) -> FakeGit:
     git = behind_git(default, behind, [])
     git.answers[session_start.LS_REMOTE_HEAD] = advertised(default, at_origin)
-    names = text_lines.LINE_END.join((head, tracked))
-    git.answers[(*session_start.COMMIT_NAMES, origin(default))] = GitRun(exit_codes.SUCCEEDED, names)
+    git.answers[session_start.LOCAL_REFS] = refs(checked_out(default, head), tracking(default, tracked))
     return git
 
 
@@ -541,12 +561,7 @@ def test_must_fetch_nothing_while_the_checkout_already_holds_origin_s_commit() -
     default, commit = word(), generated.commit_sha()
     git = standing_git(default, commit, commit, commit, [])
     result = session_start.sync(git, None)
-    asked = [
-        session_start.INSIDE_WORK_TREE,
-        session_start.SHOW_BRANCH,
-        session_start.LS_REMOTE_HEAD,
-        (*session_start.COMMIT_NAMES, origin(default)),
-    ]
+    asked = [session_start.LOCAL_REFS, session_start.LS_REMOTE_HEAD]
     assert (result.state, result.head, git.calls) == (
         session_start.CURRENT,
         session_start.short_name(commit),
@@ -579,10 +594,23 @@ def test_control_a_current_checkout_is_left_current() -> None:
 
 def test_must_report_a_checkout_git_cannot_read() -> None:
     code, output = generated.number(), word()
-    git = FakeGit({session_start.INSIDE_WORK_TREE: GitRun(code, output)})
+    git = FakeGit({session_start.LOCAL_REFS: GitRun(code, output)})
     result = session_start.sync(git, None)
-    detail = session_start.REV_PARSE_FAILED.format(code=code, output=output)
+    detail = session_start.LOCAL_REFS_FAILED.format(code=code, output=output)
     assert (result.state, result.detail) == (session_start.UNREADABLE, detail)
+
+
+def test_must_read_the_branch_checked_out_among_the_others() -> None:
+    branch, commit, other, held = word(), generated.commit_sha(), word(), generated.commit_sha()
+    beside = line(held, git_args.HEADS_PREFIX + other, generated.blank())
+    found = session_start.local_refs(refs(beside, checked_out(branch, commit)).output)
+    assert (found.branch, found.head) == (branch, commit)
+
+
+def test_control_a_listing_with_no_branch_checked_out_names_none() -> None:
+    default, commit = word(), generated.commit_sha()
+    found = session_start.local_refs(refs(tracking(default, commit)).output)
+    assert (found.branch, found.head, found.tracked(default)) == (None, None, commit)
 
 
 def test_must_report_an_origin_with_no_default_branch() -> None:

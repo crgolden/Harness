@@ -7,9 +7,8 @@ from harness.hooks import gate_cadence_check as check
 from harness.shared import claude_temp, exit_codes, git_args, plain_words, text_lines, workspace_names
 from harness.testing import generated
 from harness.transcripts import handle
-from tests import words
 from tests.fakes import FakeFiles
-from tests.hooks.cadence_bench import Bench, powershell_command, python_harness, source
+from tests.hooks.cadence_bench import Bench, powershell_command, python_harness
 from tests.words import folder, line, word
 
 
@@ -233,7 +232,7 @@ def test_must_read_a_file_written_after_the_gate_as_a_change() -> None:
     path = os.path.join(root, name)
     bench.files.write_text(path, word())
     bench.files.stamps[os.path.normpath(path)] = since + generated.number()
-    bench.replies[git_args.STATUS] = (exit_codes.SUCCEEDED, status_entry(name) + text_lines.LINE_END)
+    bench.replies[git_args.STATUS] = (exit_codes.SUCCEEDED, status_entry(name) + check.READING_SEPARATOR)
     assert check.checkout_changed_since(gate_command(root), since, cadence=bench.cadence) is True
 
 
@@ -246,7 +245,7 @@ def test_must_judge_a_renamed_file_by_its_new_name() -> None:
     bench.files.stamps[os.path.normpath(path)] = since + generated.number()
     bench.replies[git_args.STATUS] = (
         exit_codes.SUCCEEDED,
-        status_entry(old + check.RENAME_ARROW + words.QUOTE + new + words.QUOTE) + text_lines.LINE_END,
+        check.READING_SEPARATOR.join((status_entry(old), status_entry(new))),
     )
     assert check.checkout_changed_since(gate_command(root), since, cadence=bench.cadence) is True
 
@@ -259,14 +258,14 @@ def test_control_an_older_head_and_older_files_are_no_change() -> None:
     bench.files.write_text(path, word())
     bench.files.stamps[os.path.normpath(path)] = since
     bench.replies[check.LOG] = (exit_codes.SUCCEEDED, str(since) + text_lines.LINE_END)
-    bench.replies[git_args.STATUS] = (exit_codes.SUCCEEDED, status_entry(name) + text_lines.LINE_END)
+    bench.replies[git_args.STATUS] = (exit_codes.SUCCEEDED, status_entry(name) + check.READING_SEPARATOR)
     assert check.checkout_changed_since(gate_command(root), since, cadence=bench.cadence) is False
 
 
 def test_control_a_deleted_file_is_no_change_written_after() -> None:
     bench = Bench()
     root = bench.repo(folder(word()))
-    bench.replies[git_args.STATUS] = (exit_codes.SUCCEEDED, status_entry(word()) + text_lines.LINE_END)
+    bench.replies[git_args.STATUS] = (exit_codes.SUCCEEDED, status_entry(word()) + check.READING_SEPARATOR)
     assert check.checkout_changed_since(gate_command(root), generated.number(), cadence=bench.cadence) is False
 
 
@@ -292,9 +291,4 @@ def test_must_ask_git_for_the_head_time_and_the_changed_files() -> None:
     bench = Bench()
     root = bench.repo(folder(word()))
     check.checkout_changed_since(gate_command(root), generated.number(), cadence=bench.cadence)
-    assert bench.git.calls == [(root, check.HEAD_TIME_ARGUMENTS), (root, check.CHANGED_FILE_ARGUMENTS)]
-
-
-def test_must_name_every_path_a_porcelain_status_lists() -> None:
-    first, second = word(), word()
-    assert check.status_names(source(status_entry(first), status_entry(second))) == [first, second]
+    assert bench.git.calls == [(root, check.HEAD_TIME_ARGUMENTS), (root, check.STATUS_ARGUMENTS)]

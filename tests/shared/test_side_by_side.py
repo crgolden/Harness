@@ -1,0 +1,26 @@
+import threading
+
+from harness.shared import side_by_side
+from harness.testing import generated
+
+
+def asking_thread(_: str) -> threading.Thread:
+    return threading.current_thread()
+
+
+def test_must_answer_every_ask_in_the_order_asked() -> None:
+    asked = [generated.lowercase_token(), generated.lowercase_token(), generated.lowercase_token()]
+    assert side_by_side.answers(str.upper, asked) == [each.upper() for each in asked]
+
+
+def test_must_answer_two_asks_away_from_the_asking_thread() -> None:
+    answering = side_by_side.answers(asking_thread, [generated.lowercase_token(), generated.lowercase_token()])
+    assert threading.current_thread() not in answering
+
+
+def test_must_answer_one_ask_in_the_asking_thread() -> None:
+    assert side_by_side.answers(asking_thread, [generated.lowercase_token()]) == [threading.current_thread()]
+
+
+def test_control_no_ask_has_no_answer() -> None:
+    assert side_by_side.answers(asking_thread, []) == []

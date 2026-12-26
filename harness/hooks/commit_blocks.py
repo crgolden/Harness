@@ -6,7 +6,7 @@ from collections.abc import Iterable, Sequence
 from typing import Protocol
 
 from harness.ports import ErrorRecorder, FolderChecks, GitCalls, PathChecks, Ran
-from harness.shared import exit_codes, git_args, plain_words, session_home, text_lines
+from harness.shared import exit_codes, git_args, plain_words, session_home, side_by_side, text_lines
 
 HEADER_LINE_END = 1
 HEADER_FIELDS = 3
@@ -47,7 +47,6 @@ RE_BULLET = re.compile("^" + BULLET_CLASS + r"\s+")
 RE_LIST_SPLIT = re.compile(r"[\s" + re.escape(LIST_COMMA) + "]+")
 
 LANDED_HISTORY_DEPTH = 50
-MAX_STATUS_WORKERS = 8
 REPOS = "repos"
 PATHS = "paths"
 REPOS_SUFFIX = ".repos.json"
@@ -149,11 +148,8 @@ def dirty_paths(names: Iterable[str], workspace: str, *, git: GitCalls, record: 
             record(hook_error)
             return name, None
 
-    from concurrent.futures import ThreadPoolExecutor
-
     try:
-        with ThreadPoolExecutor(max_workers=min(MAX_STATUS_WORKERS, len(names))) as pool:
-            return {name: paths for name, paths in pool.map(check, names) if paths is not None}
+        return {name: paths for name, paths in side_by_side.answers(check, names) if paths is not None}
     except Exception as hook_error:
         record(hook_error)
         return {}

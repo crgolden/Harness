@@ -338,7 +338,7 @@ def test_control_with_no_decision_open_every_call_derives() -> None:
     state_of(bench, repo, checkout)
     asked = len(bench.git_calls())
     state_of(bench, repo, checkout)
-    assert len(bench.git_calls()) == asked + asked
+    assert len(bench.git_calls()) > asked
 
 
 def test_must_hold_an_empty_memo_for_a_decision_and_drop_it_when_the_decision_ends() -> None:
@@ -507,6 +507,7 @@ def test_must_add_everything_but_the_excluded_then_uncache_the_excluded_then_wri
     case = tree_bench()
     gate_status.tree_id(case.checkout, statuses=case.bench.statuses)
     expected = [
+        gate_status.git_command(case.checkout, gate_status.STATE_ARGUMENTS),
         gate_status.git_command(case.checkout, gate_status.INDEX_PATH),
         gate_status.git_command(
             case.checkout, [*gate_status.ADD_ALL, *(gate_status.excluding(spec) for spec in case.specs)]
@@ -525,7 +526,7 @@ def test_must_force_the_excluded_paths_out_of_an_index_copy_staging_content_unli
 
 
 def index_files(bench: Bench) -> set[str | None]:
-    _, *tree_steps = bench.processes.calls
+    _, _, *tree_steps = bench.processes.calls
     return {env.get(gate_status.GIT_INDEX_FILE) for _, env in tree_steps}
 
 
@@ -588,6 +589,133 @@ def test_must_name_the_failed_git_step_and_its_error() -> None:
         checkout=case.checkout,
         error=error,
     )
+
+
+def state_entries(*entries: str) -> str:
+    return gate_status.STATE_SEPARATOR.join((gate_status.STATE_COMMIT + generated.hex_token(), *entries))
+
+
+def untracked(name: str) -> str:
+    return plain_words.SPACE.join((gate_status.UNTRACKED_ENTRY, name))
+
+
+def show_state(case: TreeBench, printed_state: str) -> None:
+    case.bench.route(case.checkout, gate_status.STATE_ARGUMENTS, (exit_codes.SUCCEEDED, printed_state))
+
+
+def tree_again(case: TreeBench) -> tuple[str, str]:
+    later = generated.hex_token()
+    case.bench.route(case.checkout, gate_status.WRITE_TREE, (exit_codes.SUCCEEDED, later))
+    return gate_status.tree_id(case.checkout, statuses=case.bench.statuses), later
+
+
+def test_must_answer_an_unchanged_checkout_from_the_kept_tree_with_one_git_call() -> None:
+    case = tree_bench()
+    show_state(case, state_entries())
+    first = gate_status.tree_id(case.checkout, statuses=case.bench.statuses)
+    asked = len(case.bench.git_calls())
+    again, _ = tree_again(case)
+    assert (first, again, case.bench.git_calls()[asked:]) == (
+        case.tree,
+        case.tree,
+        [gate_status.git_command(case.checkout, gate_status.STATE_ARGUMENTS)],
+    )
+
+
+def test_must_write_the_tree_again_once_a_listed_file_is_rewritten() -> None:
+    case = tree_bench()
+    name = word()
+    path = os.path.join(case.checkout, name)
+    case.bench.files.write_text(path, word())
+    show_state(case, state_entries(untracked(name)))
+    gate_status.tree_id(case.checkout, statuses=case.bench.statuses)
+    case.bench.files.write_text(path, word() + word())
+    again, later = tree_again(case)
+    assert again == later
+
+
+def test_must_write_the_tree_again_once_the_commit_moves() -> None:
+    case = tree_bench()
+    show_state(case, state_entries())
+    gate_status.tree_id(case.checkout, statuses=case.bench.statuses)
+    show_state(case, state_entries())
+    again, later = tree_again(case)
+    assert again == later
+
+
+def test_must_write_the_tree_again_once_the_excluded_paths_change() -> None:
+    case = tree_bench()
+    show_state(case, state_entries())
+    gate_status.tree_id(case.checkout, statuses=case.bench.statuses)
+    case.bench.settings([glob_spec(word())])
+    again, later = tree_again(case)
+    assert again == later
+
+
+def test_must_keep_no_tree_over_an_untracked_folder_whose_contents_git_does_not_list() -> None:
+    case = tree_bench()
+    show_state(case, state_entries(untracked(word() + gate_status.FOLDER_END)))
+    gate_status.tree_id(case.checkout, statuses=case.bench.statuses)
+    again, later = tree_again(case)
+    assert again == later
+
+
+def test_control_a_tree_over_an_unchanged_untracked_file_is_kept() -> None:
+    case = tree_bench()
+    show_state(case, state_entries(untracked(word())))
+    gate_status.tree_id(case.checkout, statuses=case.bench.statuses)
+    again, _ = tree_again(case)
+    assert again == case.tree
+
+
+def test_must_keep_no_tree_for_an_entry_of_a_kind_it_does_not_know() -> None:
+    case = tree_bench()
+    show_state(case, state_entries(word()))
+    gate_status.tree_id(case.checkout, statuses=case.bench.statuses)
+    again, later = tree_again(case)
+    assert again == later
+
+
+def test_must_write_the_tree_when_the_kept_one_is_unreadable() -> None:
+    case = tree_bench()
+    show_state(case, state_entries())
+    gate_status.tree_id(case.checkout, statuses=case.bench.statuses)
+    kept = gate_status.kept_path(case.checkout, gate_status.KEPT_TREE, case.bench.statuses)
+    case.bench.files.write_text(kept, word())
+    again, later = tree_again(case)
+    assert again == later
+
+
+@pytest.mark.parametrize("kind", sorted(gate_status.STATE_FIELDS_BEFORE_PATH))
+def test_must_read_the_path_after_the_fields_of_each_entry_kind(kind: str) -> None:
+    path = plain_words.SPACE.join((word(), word()))
+    fields = [word() for _ in range(gate_status.STATE_FIELDS_BEFORE_PATH[kind] - len([kind]))]
+    assert gate_status.state_path(plain_words.SPACE.join((kind, *fields, path))) == path
+
+
+class UnwritableFiles(RecordingFiles):
+    def write_temp_bytes(self, folder: str, suffix: str, data: bytes) -> str:
+        raise PermissionError(folder)
+
+
+def test_must_answer_with_the_written_tree_when_it_cannot_be_kept() -> None:
+    bench = Bench(files=UnwritableFiles())
+    checkout = bench.checkout()
+    bench.settings([glob_spec(word())])
+    tree = generated.hex_token()
+    bench.route(checkout, gate_status.STATE_ARGUMENTS, (exit_codes.SUCCEEDED, state_entries()))
+    bench.route(checkout, gate_status.WRITE_TREE, (exit_codes.SUCCEEDED, tree))
+    assert gate_status.tree_id(checkout, statuses=bench.statuses) == tree
+
+
+def test_must_compare_the_same_two_trees_only_once() -> None:
+    bench = Bench()
+    checkout = bench.checkout()
+    recorded, current, name = generated.hex_token(), generated.hex_token(), word()
+    compared = (*gate_status.DIFF_NAMES, recorded, current)
+    bench.route(checkout, compared, (exit_codes.SUCCEEDED, printed(name)))
+    answers = [gate_status.tree_changes(checkout, recorded, current, statuses=bench.statuses) for _ in (name, name)]
+    assert (answers, bench.git_calls()) == ([[name], [name]], [gate_status.git_command(checkout, compared)])
 
 
 def test_must_list_the_files_two_trees_differ_by_sorted() -> None:

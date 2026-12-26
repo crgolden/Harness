@@ -8,7 +8,7 @@ from typing import Any, Protocol
 from harness import ports
 from harness.hooks import commit_blocks
 from harness.ports import ErrorRecorder
-from harness.shared import allowed_paths, exit_codes, hook_errors, messages, text_lines
+from harness.shared import allowed_paths, exit_codes, hook_errors, messages, session_home, text_lines
 from harness.shared import claude_code_protocol as protocol
 from harness.shared.adapter_set import Adapters, built
 from harness.shared.safe_names import safe_name
@@ -27,7 +27,7 @@ PATHS = "paths"
 AT = "at"
 
 
-class WriteFiles(ports.RealPaths, ports.FolderListing, Protocol):
+class WriteFiles(ports.RealPaths, ports.FolderListing, ports.FirstLines, ports.PathChecks, Protocol):
     def read_bytes(self, path: str) -> bytes: ...
 
     def read_text(self, path: str) -> str: ...
@@ -49,7 +49,6 @@ class WriteFiles(ports.RealPaths, ports.FolderListing, Protocol):
 class Writes:
     files: WriteFiles
     status: Callable[[str, Sequence[str]], ports.Ran]
-    checkouts: Callable[[str], list[tuple[str, str]]]
     targets: Callable[[str | None], Sequence[str]]
     home: str
     root: str
@@ -59,24 +58,24 @@ class Writes:
 
 
 def process_writes(adapters: Adapters) -> Writes:
-    import functools
     import time
 
-    from harness.hooks import gate_cadence_check
-    from harness.shared import claude_temp, session_home
+    from harness.shared import claude_temp
 
     def status(checkout: str, arguments: Sequence[str]) -> ports.Ran:
         command = adapters.git.git_command(None, arguments)
         ran: ports.Ran = adapters.run(command, cwd=checkout, env=adapters.git.git_environment())
         return ran
 
+    def targets(command: str | None) -> Sequence[str]:
+        from harness.hooks import gate_cadence_check
+
+        return gate_cadence_check.written_targets(command)
+
     return Writes(
         files=adapters.files,
         status=status,
-        checkouts=functools.partial(
-            gate_cadence_check.workspace_checkouts, cadence=gate_cadence_check.process_cadence(adapters)
-        ),
-        targets=gate_cadence_check.written_targets,
+        targets=targets,
         home=claude_temp.home_in(adapters.environ),
         root=claude_temp.account_root_of(adapters),
         workspace=session_home.workspace_root(adapters.environ),
@@ -125,18 +124,26 @@ def dirty_digests(checkout: str, *, writes: Writes) -> dict[str, str | None] | N
     return digests
 
 
+def workspace_checkout(folder: str, *, writes: Writes) -> bool:
+    if not writes.files.exists(os.path.join(folder, session_home.DOT_GIT)):
+        return False
+    held_in = os.path.dirname(session_home.main_checkout_with(folder, writes.files))
+    return os.path.normcase(held_in) == os.path.normcase(os.path.abspath(writes.workspace))
+
+
+def checkout_holding(target: str, *, writes: Writes) -> str | None:
+    folder = os.path.normcase(os.path.abspath(target))
+    while not workspace_checkout(folder, writes=writes):
+        parent = os.path.dirname(folder)
+        if parent == folder:
+            return None
+        folder = parent
+    return folder
+
+
 def target_checkouts(command: str | None, *, writes: Writes) -> list[str]:
-    targets = writes.targets(command)
-    if not targets:
-        return []
-    held = [checkout for checkout, _ in writes.checkouts(writes.workspace)]
-    found: list[str] = []
-    for target in targets:
-        absolute = os.path.normcase(os.path.abspath(target))
-        matched = [checkout for checkout in held if allowed_paths.within(absolute, checkout)]
-        if matched:
-            found.append(max(matched, key=len))
-    return list(dict.fromkeys(found))
+    found = (checkout_holding(target, writes=writes) for target in writes.targets(command))
+    return list(dict.fromkeys(checkout for checkout in found if checkout is not None))
 
 
 def evaluate(payload: dict[str, Any], *, writes: Writes | Adapters) -> tuple[str, messages.Text | None]:

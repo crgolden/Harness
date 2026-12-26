@@ -140,8 +140,21 @@ def test_must_advance_a_checkout_one_commit_behind_its_origin(directory: str) ->
 def test_control_a_current_checkout_is_left_where_it_is(directory: str) -> None:
     checkout, _ = clones(directory)
     before = head(checkout)
-    assert session_start.sync(session_start_io.CheckoutGit(checkout), None).state == session_start.CURRENT
+    asked = session_start_io.CheckoutGit(checkout)
+    asked.ask_origin()
+    assert session_start.sync(asked, None).state == session_start.CURRENT
     assert head(checkout) == before
+
+
+def test_must_read_the_commit_origin_holds_and_the_one_checked_out_from_git_s_own_answers(directory: str) -> None:
+    checkout, pusher = clones(directory)
+    held = head(checkout)
+    commit(pusher)
+    push(pusher)
+    asked = session_start_io.CheckoutGit(checkout)
+    refs = session_start.local_refs(asked.listed(*session_start.LOCAL_REFS).output)
+    read = (session_start.origin_commit(asked.origin_answer()), refs.branch, refs.head, refs.tracked(BRANCH))
+    assert read == (head(pusher), BRANCH, held, held)
 
 
 def warned(done: subprocess.CompletedProcess[bytes]) -> tuple[int, bool, bool]:

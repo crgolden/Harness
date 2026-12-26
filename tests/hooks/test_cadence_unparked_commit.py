@@ -107,14 +107,23 @@ def test_must_block_naming_the_error_when_the_check_cannot_run() -> None:
     )
 
 
-def test_control_no_edit_in_the_checkout_never_asks_the_parking_lot() -> None:
-    bench = Bench()
-    command = bench.workspace_gate(generated.repo_name()).command
+def test_control_a_checkout_the_session_never_edited_owes_nothing() -> None:
+    bench, repo = Bench(), generated.repo_name()
+    command = bench.workspace_gate(repo).command
     transcript = bench.transcript()
     bench.wrote(transcript, folder(word(), word()), moment())
-    bench.problems.append(owed(word()))
+    bench.problems.append(owed(repo))
     assert check.unparked_commit_message(command, bench.workspace, transcript, cadence=bench.cadence) is None
-    assert bench.problem_asks == []
+
+
+def test_must_look_for_no_edit_while_the_parking_lot_owes_no_message() -> None:
+    files = CountingFiles()
+    bench = Bench(files=files)
+    command = bench.workspace_gate(generated.repo_name()).command
+    transcript, elsewhere = bench.transcript(), folder(word(), word())
+    bench.wrote(transcript, elsewhere, moment())
+    check.unparked_commit_message(command, bench.workspace, transcript, cadence=bench.cadence)
+    assert os.path.normcase(elsewhere) not in map(os.path.normcase, files.resolutions)
 
 
 def test_must_count_an_edit_through_a_link_that_resolves_into_the_checkout() -> None:
@@ -139,8 +148,11 @@ def test_must_settle_on_an_edit_spelled_in_the_checkout_without_resolving_the_ot
     command, repo, checkout, transcript = edited_gate(bench)
     elsewhere = folder(word(), word())
     bench.wrote(transcript, elsewhere, moment())
-    check.unparked_commit_message(command, bench.workspace, transcript, cadence=bench.cadence)
-    assert bench.problem_asks == [(bench.workspace, bench.sessions[transcript], repo, checkout)]
+    problem = owed(repo)
+    bench.problems.append(problem)
+    assert check.unparked_commit_message(
+        command, bench.workspace, transcript, cadence=bench.cadence
+    ) == check.GATE_PROTOCOL_HEAD + check.UNPARKED_COMMIT_REASON.format(checkout=checkout, problems=problem)
     assert os.path.normcase(elsewhere) not in map(os.path.normcase, files.resolutions)
 
 
@@ -150,8 +162,8 @@ def test_control_an_edit_in_a_sibling_whose_name_the_checkout_prefixes_is_not_in
     command, checkout = bench.workspace_gate(repo)
     transcript = bench.transcript()
     bench.wrote(transcript, os.path.join(checkout + word(), word()), moment())
+    bench.problems.append(owed(repo))
     assert check.unparked_commit_message(command, bench.workspace, transcript, cadence=bench.cadence) is None
-    assert bench.problem_asks == []
 
 
 def test_control_a_refused_edit_is_no_edit_in_the_checkout() -> None:
@@ -161,8 +173,8 @@ def test_control_a_refused_edit_is_no_edit_in_the_checkout() -> None:
     transcript = bench.transcript()
     call = bench.wrote(transcript, os.path.join(checkout, word()), moment())
     bench.refused(transcript, call, moment())
+    bench.problems.append(owed(repo))
     assert check.unparked_commit_message(command, bench.workspace, transcript, cadence=bench.cadence) is None
-    assert bench.problem_asks == []
 
 
 def test_control_a_gate_outside_the_workspace_owes_nothing() -> None:

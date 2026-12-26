@@ -95,16 +95,19 @@ def test_must_lead_the_closure_problem_with_its_mark() -> None:
     assert bench.problem() == check.CLOSURE_PROBLEM_LEAD + bench.closure.answer
 
 
-def test_must_hand_the_closure_the_cadence_transcript_workspace_and_git_cache() -> None:
+def test_must_hand_the_closure_the_cadence_transcript_workspace_and_both_caches() -> None:
     bench, workspace = Bench(), folder(word())
     bench.problem(workspace)
-    assert (bench.closure.args, bench.closure.handed) == ((bench.cadence, bench.transcript, workspace), (bench.cache,))
+    assert (bench.closure.args, bench.closure.kwargs) == (
+        (bench.cadence, bench.transcript, workspace),
+        dict(cache=bench.cache, held_edits=bench.cache),
+    )
 
 
-def test_must_take_the_decision_s_git_cache() -> None:
+def test_must_take_the_decision_s_git_and_edits_caches() -> None:
     bench = Bench()
     bench.problem()
-    assert bench.caches.args == (check.GIT_STATE,)
+    assert [picks.first(args) for args, _ in bench.caches.calls] == [check.GIT_STATE, check.SESSION_EDITS]
 
 
 def test_control_a_closed_work_product_owes_nothing() -> None:

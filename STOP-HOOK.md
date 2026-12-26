@@ -783,9 +783,9 @@ every plain function `decide()` and the `ALLOW_SIGNALS` checks call by name, and
 functions aside (`stop_timings.callees`). `stop_timings.wrap` rebinds them to timed copies, so no call site changes and
 a test that patches a name replaces the timed copy. A check's time leaves out the timed checks it calls, so the
 spans add up to `total`. The work-product closure sits below those two levels, so `work_product_closure`
-times its own steps the same way: every function `closure_problem`, `done_problem` and `command_changed_files` call,
-and every function those call (`stop_timings.two_levels`), each entry named with a `closure.` prefix
-(`closure.dirty_session_edits=...`). The gate-record reads behind a landing state (`gate_status.status`, its
+times its own steps the same way: every function `closure_problem`, `done_problem`, `uncommitted_session_edits` and
+`command_changed_files` call, and every function those call (`stop_timings.two_levels`), each entry named with a
+`closure.` prefix (`closure.dirty_session_edits=...`). The gate-record reads behind a landing state (`gate_status.status`, its
 `tree_id` and `read_record`) are timed under a `gate_status.` prefix, wrapped
 once when `parking_lot_commits.gate_status_module()` first loads the module. `test_stop_timings.py` fails when a
 function `decide()` or `closure_problem` calls directly is not timed. The lines never feed a decision.
@@ -796,6 +796,17 @@ decision returned (`hook_timings.with_alarm`). A slow check is seen at the stop 
 reads. The rows are in `tests/hooks/test_hook_timings.py`, and `integration/hooks/test_registered_hooks_are_timed.py`
 runs every registered hook and requires a timed run of each.
 
+### A checkout's tree id is kept until the checkout changes
+
+Whether a passed gate still covers a checkout is its tree id, which takes four git processes to write
+(`gate_status.written_tree`). `gate_status.tree_id` keeps the last one per checkout under `gate-trees` in the account
+root, keyed by the excluded paths, the HEAD commit, every entry of one `git status` and each listed file's size and
+modified time (`working_state`). An unchanged checkout therefore answers from that one `git status`, and any commit, new
+file, rewrite or removal writes the tree again. No tree is kept over an entry whose contents git does not list, such as
+an untracked folder that is its own repository. The files two trees differ by (`tree_changes`) are kept the same way,
+keyed by the two tree ids. `integration/shared/test_gate_status_git.py` holds both the one-process answer and every kind
+of change to a real repository.
+
 ### One decision reads each checkout once
 
 A decision changes no file, so the machine state its closure checks read is cached for that decision only:
@@ -804,8 +815,12 @@ every check of that stop the same dict, while outside a decision it hands out a 
 checkout's `git status` (`work_product_closure.dirty_paths`), shared by the closure, `DONE:`, uncovered-edit and
 command-written-file checks and the leftover worktree check (`checkout_unlanded`); the landing kind holds each
 checkout's `parking_lot_commits.landing_state` (`decision_landing_state`), which hashes every input file a passed
-record covers. `merge_in_progress` reads `MERGE_HEAD` from the git directory, following a worktree's `gitdir:` file,
-with no process. `test_closure_git_calls.py` counts the git calls through a fake `run_git`.
+record covers; the session-edits kind holds the uncommitted files the session wrote (`dirty_session_edits`), so
+however many checks ask, the transcript, the checkouts and the logs are read for them once. Statuses several
+checkouts owe are read at the same time (`side_by_side.answers`), as are their commit logs, and a checkout whose
+`HEAD` log has not changed since the session's earliest edit there owes no `git log`: no commit can have landed the
+edit. A checkout that keeps no such log is asked. `merge_in_progress` reads `MERGE_HEAD` from the git directory,
+following a worktree's `gitdir:` file, with no process. `test_closure_git_calls.py` counts the git calls through a fake `run_git`.
 
 ### The state lives under the account root, out of every session's tools
 

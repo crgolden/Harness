@@ -24,6 +24,7 @@ CACHE_KEY_DIGITS = hashlib.sha256().digest_size * 2
 RE_CACHE_KEY = re.compile(rf"[0-9a-f]{{{CACHE_KEY_DIGITS}}}")
 SHELL_UNTOUCHED_FOLDERS = (CLAUDE_STOP_HOOK, INDEX_STORES)
 GATE_STATE_FOLDER = "gate-state"
+GATE_TREES = "gate-trees"
 GATE_SLOT_RECORD = "gate-slot.json"
 GATE_SLOT_LOCK = "gate-slot.lock"
 GATE_SLOT_ACQUIRED_AT = "acquiredAt"
@@ -117,6 +118,10 @@ def quarantine_under(account: str) -> str:
 
 def audits_under(account: str) -> str:
     return os.path.join(account, AUDITS)
+
+
+def gate_trees_under(account: str) -> str:
+    return os.path.join(account, GATE_TREES)
 
 
 def gate_records_under_root(gates: str) -> str:

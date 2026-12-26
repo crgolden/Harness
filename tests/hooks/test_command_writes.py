@@ -8,7 +8,7 @@ from typing import Any
 from harness.hooks import commit_blocks
 from harness.hooks import invoke_command_writes as writes
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import exit_codes, text_lines
+from harness.shared import exit_codes, git_args, plain_words, session_home, text_lines
 from harness.testing import generated
 from tests import picks
 from tests.fakes import FakeFiles, FakeRun, RefusingFolders
@@ -27,7 +27,7 @@ class Bench:
         self.root = os.path.join(self.files.temp, generated.lowercase_token())
         self.command = generated.text()
         self.targets: dict[str | None, list[str]] = {self.command: [self.checkout]}
-        self.held = [(self.checkout, generated.repo_name())]
+        self.hold(self.checkout)
         self.dirty: list[str] = []
         self.code: int | None = exit_codes.SUCCEEDED
         self.statuses: list[tuple[str, tuple[str, ...]]] = []
@@ -40,14 +40,19 @@ class Bench:
         self.statuses.append((checkout, tuple(arguments)))
         return FakeRun(self.code, "".join(status_code() + path + text_lines.LINE_END for path in self.dirty))
 
-    def checkouts(self, workspace: str) -> list[tuple[str, str]]:
-        return self.held if workspace == self.workspace else []
+    def hold(self, checkout: str) -> None:
+        head = os.path.join(checkout, session_home.DOT_GIT, git_args.HEAD)
+        self.files.write_text(head, generated.text())
+
+    def link(self, worktree: str) -> None:
+        registry = os.path.join(self.checkout, session_home.DOT_GIT, session_home.WORKTREES)
+        pointer = session_home.GITDIR + plain_words.SPACE + os.path.join(registry, generated.lowercase_token())
+        self.files.write_text(os.path.join(worktree, session_home.DOT_GIT), pointer)
 
     def writes(self) -> writes.Writes:
         return writes.Writes(
             files=self.files,
             status=self.status,
-            checkouts=self.checkouts,
             targets=lambda command: self.targets.get(command, []),
             home=self.home,
             root=self.root,
@@ -201,14 +206,51 @@ def test_control_a_checkout_git_cannot_read_takes_no_snapshot() -> None:
 def test_must_record_a_snapshot_that_cannot_be_kept_and_still_defer() -> None:
     bench = Bench()
     bench.files = RefusingFolders()
+    bench.hold(bench.checkout)
     assert writes.evaluate(bench.payload(), writes=bench.writes()) == (writes.DEFER, None)
     assert [type(error) for error in bench.errors] == [NotADirectoryError]
 
 
-def test_must_take_the_longest_workspace_checkout_holding_the_target() -> None:
+class Unlisted(FakeFiles):
+    def list_dir(self, path: str) -> list[str]:
+        raise PermissionError(path)
+
+
+def test_must_find_a_targets_checkout_without_listing_the_workspace() -> None:
+    bench = Bench()
+    bench.files = Unlisted()
+    bench.hold(bench.checkout)
+    assert writes.target_checkouts(bench.command, writes=bench.writes()) == [bench.checkout]
+
+
+def test_must_take_a_linked_worktree_kept_outside_the_workspace() -> None:
+    bench = Bench()
+    worktree = os.path.join(bench.home, generated.lowercase_token())
+    bench.link(worktree)
+    bench.targets[bench.command] = [os.path.join(worktree, generated.lowercase_token())]
+    assert writes.target_checkouts(bench.command, writes=bench.writes()) == [worktree]
+
+
+def test_control_a_repository_outside_the_workspace_is_no_checkout() -> None:
+    bench = Bench()
+    outside = os.path.join(bench.home, generated.lowercase_token())
+    bench.hold(outside)
+    bench.targets[bench.command] = [outside]
+    assert writes.target_checkouts(bench.command, writes=bench.writes()) == []
+
+
+def test_control_a_repository_nested_in_a_checkout_is_measured_as_that_checkout() -> None:
     bench = Bench()
     nested = os.path.join(bench.checkout, generated.lowercase_token())
-    bench.held = [(bench.checkout, generated.repo_name()), (nested, generated.repo_name())]
+    bench.hold(nested)
+    bench.targets[bench.command] = [nested]
+    assert writes.target_checkouts(bench.command, writes=bench.writes()) == [bench.checkout]
+
+
+def test_must_take_the_nearest_workspace_checkout_holding_the_target() -> None:
+    bench = Bench()
+    nested = os.path.join(bench.checkout, generated.lowercase_token())
+    bench.link(nested)
     bench.targets[bench.command] = [os.path.join(nested, generated.lowercase_token())]
     assert writes.target_checkouts(bench.command, writes=bench.writes()) == [nested]
 
@@ -221,7 +263,7 @@ def test_must_take_a_checkout_the_target_names_exactly() -> None:
 def test_must_take_each_checkout_the_targets_name_once() -> None:
     bench = Bench()
     other = os.path.normcase(os.path.join(bench.workspace, generated.lowercase_token()))
-    bench.held.append((other, generated.repo_name()))
+    bench.hold(other)
     bench.targets[bench.command] = [bench.checkout, os.path.join(bench.checkout, file_name()), other]
     assert writes.target_checkouts(bench.command, writes=bench.writes()) == [bench.checkout, other]
 
@@ -229,7 +271,7 @@ def test_must_take_each_checkout_the_targets_name_once() -> None:
 def test_must_record_what_a_command_wrote_in_each_checkout_it_names() -> None:
     bench, name = Bench(), file_name()
     other = os.path.normcase(os.path.join(bench.workspace, generated.lowercase_token()))
-    bench.held.append((other, generated.repo_name()))
+    bench.hold(other)
     bench.targets[bench.command] = [bench.checkout, other]
     writes.evaluate(bench.payload(), writes=bench.writes())
     bench.files.write_text(os.path.join(other, name), generated.text())
