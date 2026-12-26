@@ -5592,7 +5592,9 @@ def owed_handover(
         if not json_fields.same_text(record, gate_handover.FROM, session_id):
             return None
         head_id = json_fields.text(record, gate_handover.TO)
-        if head_id is None or not still_queued(directory, head_id, handovers=reads) or reads.slot_held(directory):
+        if head_id is None or head_id.lower() == session_id.lower():
+            return None
+        if not still_queued(directory, head_id, handovers=reads) or reads.slot_held(directory):
             return None
         head = head_entry(head_id, reads.reachable_peers(transcript))
         if messaged(reads.sent_messages(transcript, iso_seconds(record.get(gate_handover.SINCE))), head):
@@ -5615,15 +5617,15 @@ GATE_SLOT_FILE = "gate-slot.json"
 NEXT_HEAD = "next"
 RELEASED_HANDOVER = messages.Message(
     "stop_check.RELEASED_HANDOVER",
-    "a released gate slot or Join-GateQueue.ps1 -Leave",
+    "you released the gate slot or left its queue",
 )
 KILLED_HANDOVER = messages.Message(
     "stop_check.KILLED_HANDOVER",
-    "a gate stopped before it released the slot, which owes every running session on this machine a message",
+    "your gate stopped before it released the slot, which owes every running session on this machine a message",
 )
 EXPIRED_HANDOVER = messages.Message(
     "stop_check.EXPIRED_HANDOVER",
-    "a queue head whose turn expired with the slot free",
+    "your turn as first in the gate queue expired with the slot free",
 )
 
 
@@ -5717,8 +5719,8 @@ def slot_held(directory: str, *, adapters: Adapters) -> bool:
 
 UNREPORTED_GATE_BLOCK = messages.Message(
     "stop_check.UNREPORTED_GATE_BLOCK",
-    "your gate {command} has FINISHED and session {session}, first in this account's gate queue, was never told "
-    "the slot is free.\nSendMessage it once at {address}. Every other session that waited on that run, behind it in "
+    "{command}, and session {session} was never told the slot is free.\n"
+    "SendMessage it once at {address}. Every other session that waited on that run, behind it in "
     "the queue or stopped on a QUEUED: line naming you, is owed the verdict too, and each one still untold is named "
     "to you until you message it.\n{rules_card}",
 )
@@ -7737,7 +7739,7 @@ def envelope(
     if signal and signal.startswith(EJECT_PREFIX):
         return json.dumps({CONTINUE: False, claude_code_protocol.STOP_REASON: reason}, separators=(",", ":"))
     if signal == QUEUED_INPUT_SIGNAL and reason:
-        notice = said(YIELDED_TO_QUEUED_INPUT, unearned=unearned_text(reason, text, reason_file))
+        notice = said(YIELDED_TO_QUEUED_INPUT, claimed=claimed_stop(text))
         return json.dumps({claude_code_protocol.SYSTEM_MESSAGE: notice}, separators=(",", ":"))
     if reason and deferred and routine_refusal(signal, reason):
         notice = unearned_text(reason, text, reason_file) + " " + said(DEFERRED_TO_GOAL)
@@ -7857,8 +7859,8 @@ EARNED_MARK = "\U0001f7e2 EARNED"
 UNEARNED_MARK = "\U0001f534 UNEARNED"
 YIELDED_TO_QUEUED_INPUT = messages.Message(
     "stop_check.YIELDED_TO_QUEUED_INPUT",
-    "\U0001f7e1 YIELDED to queued operator input: this stop earned nothing, and the turn ends only so the "
-    "operator's queued message is delivered. {unearned}",
+    "\U0001f7e1 YIELDED ({claimed}): the turn ended only so the operator's queued message is delivered. This stop "
+    "earned nothing and is not refused. Answer that message first; the next stop is judged on its own.",
 )
 REFUSAL_FILE_SUFFIX = ".refusal.txt"
 REFUSAL_HISTORY_SUFFIX = ".refusal-history.txt"

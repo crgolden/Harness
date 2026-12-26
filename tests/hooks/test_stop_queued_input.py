@@ -78,19 +78,19 @@ def test_control_an_earned_stop_that_yields_records_no_ask() -> None:
     assert (saved, yielded_stop) == ([], True)
 
 
-def yielded(text: str) -> dict[str, str]:
-    reason = hook_marks.STOP_HOOK_MARK + " " + phrase()
+def yielded(text: str, refusal: str | None = None) -> dict[str, str]:
+    reason = hook_marks.STOP_HOOK_MARK + " " + (phrase() if refusal is None else refusal)
     shown: dict[str, str] = written(check.envelope(check.QUEUED_INPUT_SIGNAL, reason, text=text))
     return shown
 
 
-def test_must_show_a_yielded_stop_as_unearned_and_never_earned() -> None:
-    shown = yielded(line(word(), word()))
+def test_must_show_a_yielded_stop_with_one_verdict_neither_earned_nor_refused() -> None:
+    refusal = phrase()
+    shown = yielded(line(word(), word()), refusal)
     message = shown[protocol.SYSTEM_MESSAGE]
-    assert (list(shown), check.UNEARNED_MARK in message, check.EARNED_MARK in message) == (
+    assert (list(shown), [mark in message for mark in (check.UNEARNED_MARK, check.EARNED_MARK, refusal)]) == (
         [protocol.SYSTEM_MESSAGE],
-        True,
-        False,
+        [False, False, False],
     )
 
 

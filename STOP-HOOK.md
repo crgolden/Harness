@@ -330,8 +330,9 @@ Stopping is the exception and takes one of these signals:
 earned stop ends as earned, whatever is queued. A refused stop reads Claude Code's queue records once more after every
 check has run (`queued_input_yield()`), so a message the operator pulled back while the stop was judged does not
 count. When input is still queued, the stop ends so that input is delivered, logged as `yield:operator-input-queued`
-and shown as `YIELDED`, with the refusal it would have carried; the refusal streak is untouched. It never shows as
-`EARNED`. Rows: `tests/hooks/test_stop_queued_input.py`, `tests/hooks/test_stop_allow_signal.py`.
+and shown as `YIELDED`, that one verdict alone: it never shows as `EARNED`, and it carries no refusal, since the turn
+has ended and the next stop is judged on its own. The refusal streak is untouched. Rows:
+`tests/hooks/test_stop_queued_input.py`, `tests/hooks/test_stop_allow_signal.py`.
 
 **A block names what failed and what clears it, in five lines or fewer; the rules live in the card.** Every
 block reason states the failed check, the facts the agent needs to fix it (the first open item, the dirty files,
@@ -1089,8 +1090,8 @@ are about making sure that message comes, and about the work really being finish
    head takes it, when a gate this session launched would be refused.
    **A released slot's handover is owed at the next tool call, not only at the next stop.** A stop that only answers
    the operator never reaches `owed_handover`, so `handover_owed` asks it first (`released`): while `gate-handover.json`
-   names this session as `from`, is not `delivered`, its `to` is still queued, the slot is free and nothing was sent
-   to that head since, `card_owed_check.py` refuses every tool but a SendMessage, naming the head and its address.
+   names this session as `from`, is not `delivered`, its `to` is another session still queued, the slot is
+   free and nothing was sent to that head since, `card_owed_check.py` refuses every tool but a SendMessage, naming the head and its address.
    **A gate stopped before it released the slot hands over through the hooks, never through Gates.** Only
    `Exit-GateSlot` writes a handover, and a killed process (TaskStop, the low-memory reaper, a crash) never reaches
    it, while the gate's own launch already took its session out of the queue. So `harness/hooks/gate_turn.py` covers

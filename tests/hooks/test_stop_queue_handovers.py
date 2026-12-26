@@ -327,6 +327,12 @@ def test_control_a_delivered_handover_owes_nothing() -> None:
     assert owed(bench) is None
 
 
+def test_control_a_session_first_in_the_queue_after_its_own_release_owes_itself_nothing() -> None:
+    bench = Bench()
+    released(bench, bench.session.upper())
+    assert owed(bench) is None
+
+
 def test_control_another_session_s_handover_owes_this_session_nothing() -> None:
     bench, ahead = Bench(), generated.session_id()
     released(bench, ahead, sender=generated.session_id())
