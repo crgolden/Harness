@@ -66,10 +66,12 @@ setting. Link each skill you want into `<workspace>\.claude\skills\<name>`.
 Nothing beyond `HARNESS_ROOT` (settings form) is required. Every other value is optional, and every check that reads
 one does nothing when it is unset. Put the `HARNESS_*` values in the settings file's `env`;
 [settings/settings.sample.json](settings/settings.sample.json) shows each with an example value. Claude Code copies an
-`env` value as written, so a value naming a folder is relative or spelled out in full, never `~` or `%VAR%`.
+`env` value as written, so a value naming a folder is relative or spelled out in full, never `~` or `%VAR%`;
+`GATE_STATE_ROOT` is the exception, since each of its readers expands `%VAR%` in it.
 `GATE_LIBRARY` and `GATE_STATE_ROOT` go in the same `env`: a gate a session runs inherits them. A gate run from a
-terminal or a scheduled task reads no settings file, so that process sets `GATE_LIBRARY` itself; leave
-`GATE_STATE_ROOT` unset everywhere so every reader shares the gate library's default folder.
+terminal or a scheduled task reads no settings file, so that process sets both itself. Name the folder the hooks
+default to, `gate-state` inside the account's `claude` temp folder, so every reader shares one slot and nothing is kept
+outside that folder.
 
 | Variable | Unset | Set |
 |---|---|---|
@@ -91,7 +93,7 @@ terminal or a scheduled task reads no settings file, so that process sets `GATE_
 | `HARNESS_QUICK_EDIT_COMMAND` | nothing restores the console's quick-edit mode after the classic renderer is set on Windows Server 2019 | a JSON list of words, run detached in the workspace at session start on that platform, that restores quick-edit mode |
 | `HARNESS_TRIAGE_ROOT` | the triage hooks refuse everything | the triage account's state folder ([TRIAGE.md](TRIAGE.md)) |
 | `GATE_LIBRARY` | no gate runs; the cadence check judges no library load | the gate library script (see Gate) |
-| `GATE_STATE_ROOT` | the gate library's default state folder | the folder the gate library writes its slot, queue and records in |
+| `GATE_STATE_ROOT` | `gate-state` inside the account's `claude` temp folder | the folder the gate library writes its slot, queue and records in; `%VAR%` is expanded |
 
 A launcher you run outside Claude Code may set a role: `MASTER_SESSION` (a master session that keeps a standing
 goal), `MASTER_WAKE` (a turn its wake task started) or `HARNESS_SESSION_POKE` (a turn another session's poke

@@ -41,7 +41,7 @@ class World:
         self.landings.append(repo)
         return (self.state,)
 
-    def problem(self, text: str | None, waits_on_gate: bool = False) -> str | None:
+    def problem(self, text: str | None, waits_on_gate: bool = False, own_gate_runs: bool = False) -> str | None:
         return closure.closure_problem(
             self.cadence,
             self.transcript,
@@ -51,6 +51,7 @@ class World:
             waits_on_gate,
             self.landing,
             closure.every_path,
+            judges=closure.ClosureJudges(own_gate_runs=own_gate_runs),
             cache={},
             closure=self.bench.closure(),
         )
@@ -117,6 +118,48 @@ def test_control_a_hand_off_naming_the_standing_items_peer_passes() -> None:
     item, peer = generated.text(), generated.session_id()
     world = World(standing(item, peer))
     assert world.problem(generated.blank().join((generated.text(), peer))) is None
+
+
+def following(repo: str, item: str) -> closure.Record:
+    target = generated.blank().join((generated.text(), generated.text()))
+    follower = {
+        declaration_fields.ITEM: item,
+        declaration_fields.PEER: closure.OPERATOR_PEER,
+        declaration_fields.DONE: False,
+        declaration_fields.AFTER: target,
+    }
+    return {
+        declaration_fields.REPOS: {repo: [{declaration_fields.ITEM: target, declaration_fields.DONE: True}]},
+        declaration_fields.STANDING: [follower],
+    }
+
+
+def test_must_let_a_wait_on_its_own_running_gate_pass_an_item_that_follows_the_landing() -> None:
+    repo = generated.repo_name()
+    world = World(following(repo, generated.text()))
+    world.edit(repo)
+    assert world.problem(generated.text(), waits_on_gate=True, own_gate_runs=True) is None
+
+
+def test_control_with_no_gate_of_its_own_running_the_item_that_follows_a_landing_is_named() -> None:
+    repo, item = generated.repo_name(), generated.text()
+    world = World(following(repo, item))
+    world.edit(repo)
+    assert world.problem(generated.text(), waits_on_gate=True) == closure.STANDING_AFTER_REASON.format(items=item)
+
+
+def test_control_once_the_landing_is_done_its_own_running_gate_excuses_nothing() -> None:
+    item = generated.text()
+    world = World(following(generated.repo_name(), item))
+    expected = closure.STANDING_OPERATOR_UNNAMED_REASON.format(items=item)
+    assert world.problem(generated.text(), waits_on_gate=True, own_gate_runs=True) == expected
+
+
+def test_control_its_own_running_gate_excuses_no_item_that_follows_nothing() -> None:
+    item = generated.text()
+    world = World(standing(item, closure.OPERATOR_PEER))
+    expected = closure.STANDING_OPERATOR_UNNAMED_REASON.format(items=item)
+    assert world.problem(generated.text(), waits_on_gate=True, own_gate_runs=True) == expected
 
 
 def test_must_name_the_standing_item_that_cancels_a_gate_wait() -> None:

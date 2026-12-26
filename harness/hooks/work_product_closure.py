@@ -256,7 +256,7 @@ PEER_UNREADABLE = messages.Message(
 )
 PEER_NOTHING_UNLANDED = messages.Message(
     "work_product_closure.PEER_NOTHING_UNLANDED",
-    "peer {peer}'s worktree holds no unlanded change to {files}",
+    "peer {peer} holds no unlanded change to {files}",
 )
 PEER_ITEM_LANDED = messages.Message(
     "work_product_closure.PEER_ITEM_LANDED",
@@ -1047,6 +1047,11 @@ def peer_log_arguments(files: Sequence[str]) -> tuple[str, ...]:
 
 
 def peer_changed_files(checkout: str, files: list[str], *, closure: Closure) -> set[str] | None:
+    changed = unlanded_keys(checkout, files, closure=closure)
+    return None if changed is None else {name for name in files if path_key(name) in changed}
+
+
+def unlanded_keys(checkout: str, files: Sequence[str], *, closure: Closure) -> set[str | None] | None:
     if not closure.files.is_dir(checkout):
         return None
     status = closure.git.git(checkout, *peer_status_arguments(files))
@@ -1057,8 +1062,13 @@ def peer_changed_files(checkout: str, files: list[str], *, closure: Closure) -> 
         path_key(renamed_target(line[git_args.STATUS_PATH_START :]).strip(QUOTE))
         for line in run_output.output_lines(status)
     }
-    changed |= {path_key(line) for line in run_output.output_lines(ahead)}
-    return {name for name in files if path_key(name) in changed}
+    return changed | {path_key(line) for line in run_output.output_lines(ahead)}
+
+
+def main_checkout_held(repo: str, peer: str, checkout: str, *, closure: Closure | Adapters) -> bool:
+    closure = built(closure, process_closure)
+    wrote = {path_key(name) for name in closure.session_written(peer, repo, checkout)}
+    return bool(wrote) and bool(wrote & (unlanded_keys(checkout, (), closure=closure) or set()))
 
 
 def peer_checkout_of(repo: str, peer: str, workspace: str, *, closure: Closure) -> str:
@@ -1133,9 +1143,9 @@ def verify_peer_wait(
     short = peer[: safe_names.SHORT_ID_LENGTH]
     if peer not in live_peer_ids(live_peers):
         return INVALID, messages.text(PEER_NOT_RUNNING, peer=short)
-    if not peer_gating:
-        return EXPIRED, messages.text(PEER_NOT_GATING, peer=short)
     peer_checkout = peer_checkout_of(repo, peer, workspace, closure=closure)
+    if not peer_gating and peer_checkout != os.path.join(workspace, repo):
+        return EXPIRED, messages.text(PEER_NOT_GATING, peer=short)
     released = peer_released_work(repo, peer, files, peer_declaration, peer_checkout, closure=closure)
     if released is not None:
         return released
@@ -1387,6 +1397,7 @@ class ClosureJudges:
     blocked: Callable[[str, str], bool] | None = None
     waits_on_open: Callable[[Record], bool] | None = None
     gate_bound: Callable[[str], bool] | None = None
+    own_gate_runs: bool = False
 
 
 def closure_problem(
@@ -1426,7 +1437,10 @@ def closure_problem(
     if problem:
         return problem
     held_after = after_held_standing(data, edits)
-    unnamed = [(item, peer) for item, peer in standing if not line_names_peer(text, peer)]
+    after_own_gate = held_after if judges.own_gate_runs else set()
+    unnamed = [
+        (item, peer) for item, peer in standing if item not in after_own_gate and not line_names_peer(text, peer)
+    ]
     if unnamed:
         return standing_reason(unnamed, held_after, handoff=True, line=handoff_line(text))
     parked = asking | held_after | (gate_bound_standing(data, judges.gate_bound) if waits_on_gate else set())

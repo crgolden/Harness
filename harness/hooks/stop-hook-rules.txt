@@ -64,7 +64,8 @@ line except the question:
   landing ask or DONE:. It earns the stop in a turn where you sent a SendMessage, while that
   peer's gate is actually running on this machine (an announced or planned gate is not one), or while the line
   names a session you messaged in this turn that is running on this machine and whose own worktree of a repo your
-  declaration names holds a change origin lacks: the message alone earns nothing, and one sent for the sake of this
+  declaration names holds a change origin lacks, or, when it has no worktree of that repo, whose own writes in its
+  main checkout do: the message alone earns nothing, and one sent for the sake of this
   check is filler. A "QUEUED:" behind this account's gate slot (the gate library's GateSlot.ps1) owes no message and earns
   the stop while the slot is actually held, or while your session is in the gate queue and a live session ahead of
   you, first for no longer than `HARNESS_QUEUE_HEAD_EXPIRY_SECONDS` (a Harness setting in settings.json's env), was
@@ -82,7 +83,7 @@ line except the question:
   DONE: and never a question. An open item that truly waits on a peer's unlanded work says so in the declaration:
   `"waitsOn": {"peer": "<its session id>", "files": ["<repo-relative path>", ...]}`; the item names no files, and one
   that names files must name a waited one. The hook measures it: the peer runs on this machine, its gate holds the
-  slot, it holds the work (its own declaration holds an item
+  slot when it works in its own worktree, it holds the work (its own declaration holds an item
   naming those files that is open or done and unlanded, or, since items name no files, its worktree holds a waited
   file changed or in a commit origin lacks, or, when it has no worktree of that repo, the main checkout holds one the
   hooks recorded that peer writing), and a waited file changed within `HARNESS_PEER_WAIT_MAX_SECONDS` (a Harness
@@ -128,7 +129,8 @@ line except the question:
   session's question a read in this stop attempt shows open; an id you never parked and no read shows open waits on
   nothing, for a repo item too), or "after" quoting
   four or more words of one declared repo item that is done and whose repo still holds files you edited, uncommitted:
-  its next step is then that item's gate and landing, not work you can do now. A wait on a held gate slot also keeps
+  its next step is then that item's gate and landing, not work you can do now, and a WAITING: on your own running
+  gate need not name its peer. A wait on a held gate slot also keeps
   the excuse beside a standing item whose peer runs on this machine with every item it declared done: that peer's
   only next step is a gate, which the same slot blocks. A standing item with no approval quoting the operator refuses
   every hand-off except a `NEEDED:` naming, by id, the open parked question its "pending" holds. A standing item
@@ -159,8 +161,10 @@ line except the question:
   these is owed, every tool but the ones that discharge it (the git
   catch-up, a revert and the stash rule's set-aside under your own ref included) and work naming only paths
   outside each owed card's checkout is refused (`harness/hooks/card_owed_check.py`), and so is every
-  stop but the grant and `REFUSING:`. A wait on a peer's files counts only while that peer's gate holds the slot:
-  otherwise the work goes in your own worktree, and whichever of you lands second rebases.
+  stop but the grant and `REFUSING:`. A wait on files a peer changes in its own worktree counts only while that
+  peer's gate holds the slot: otherwise the work goes in your own worktree, and whichever of you lands second
+  rebases. A repo changed in its main checkout gives you no tree of your own, so a wait on a peer's change there
+  counts for as long as that peer holds it, gate or none.
 - **Landing is the last step.** An ask to commit or push is refused while any open item waits on no parked
   question: finish it, or park what blocks it and mark it pending first. An item pending on a question a read of
   your page has shown answered or withdrawn, or that you withdrew, waits on nothing: act on the answer. An item whose repo's main checkout holds

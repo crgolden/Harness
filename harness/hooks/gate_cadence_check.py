@@ -1520,7 +1520,8 @@ IN_TURN_POLL_WORK = messages.Message(
 )
 IN_TURN_POLL_NO_WORK = messages.Message(
     "gate_cadence_check.IN_TURN_POLL_NO_WORK",
-    "No declared item is open: end the turn on a WAITING: line naming the run.",
+    "No declared item is left to work on now: end the turn on a WAITING: line naming the run, and the session any "
+    "open standing item waits on.",
 )
 GET_VERB = "Get-"
 MEASURE_VERB = "Measure-"
@@ -2884,8 +2885,9 @@ def one_line_item(item: str) -> str:
 
 
 def next_open_item(transcript: handle.Session, *, cadence: Cadence) -> str | None:
+    path = work_product_path(transcript, cadence=cadence)
     try:
-        parsed = read_work_product(work_product_path(transcript, cadence=cadence), cadence=cadence)
+        parsed = read_work_product(path, cadence=cadence)
     except cadence.declarations.error:
         return None
     if parsed is None:
@@ -2895,7 +2897,20 @@ def next_open_item(transcript: handle.Session, *, cadence: Cadence) -> str | Non
         for item, done, _ in entries:
             if not done:
                 return one_line_item(str(item))
-    return None
+    return next(map(one_line_item, workable_standing(declaration_view(path, cadence=cadence))), None)
+
+
+def workable_standing(data: dict[str, Any]) -> list[str]:
+    from harness.hooks import work_product_closure
+
+    return [
+        entry[declaration_fields.ITEM]
+        for entry in work_product_closure.standing_entries(data)
+        if entry.get(declaration_fields.DONE) is not True
+        and entry.get(declaration_fields.PEER) == work_product_closure.OPERATOR_PEER
+        and not entry.get(declaration_fields.AFTER)
+        and not entry.get(declaration_fields.PENDING)
+    ]
 
 
 def in_turn_poll(

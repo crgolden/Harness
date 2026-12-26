@@ -341,6 +341,12 @@ class Bench:
         entry = {declaration_fields.ITEM: text, declaration_fields.DONE: done}
         view[declaration_fields.REPOS].setdefault(generated.repo_name(), []).append(entry)
 
+    def standing_item(self, transcript: handle.Session, text: str, peer: str, **fields: object) -> None:
+        path = self.declaration_path(self.sessions[transcript])
+        view = self.views.setdefault(path, {declaration_fields.REPOS: {}, declaration_fields.DROPPED: {}})
+        entry = {declaration_fields.ITEM: text, declaration_fields.PEER: peer, declaration_fields.DONE: False}
+        view.setdefault(declaration_fields.STANDING, []).append({**entry, **fields})
+
     def refused(self, transcript: handle.Session, call: str, at: str) -> None:
         block = {
             claude_code_protocol.TYPE: claude_code_protocol.TOOL_RESULT,

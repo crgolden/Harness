@@ -1073,7 +1073,8 @@ are about making sure that message comes, and about the work really being finish
    turn's `SendMessage` addressed by its socket (`facts["messaged_to"]`), and whose session-registry entry is running
    here (`queued_on_a_messaged_peer`, through `reachable_peers()`), and whose own worktree under
    `%USERPROFILE%\source\worktrees\<its session id>\` of a repo this session's declaration names holds a change origin
-   lacks (`peer_unlanded_checkouts`). A
+   lacks (`peer_unlanded_checkouts`), or, with no worktree of that repo, whose recorded writes in the main checkout
+   origin lacks (`main_checkout_held`). A
    message proves only that a wake-up will come; without the measured work in a repo of this session's, a session
    could queue behind work that was announced or planned but never started, behind a peer's unrelated dirt, or send a
    message for the sake of this check.
@@ -1117,7 +1118,8 @@ are about making sure that message comes, and about the work really being finish
    Requirements 3 and 4 fail CLOSED like every allow path: an error earns nothing. On the messaged-peer path the
    closure check excuses an ungated checkout while that peer's own worktree of the repo,
    `%USERPROFILE%\source\worktrees\<its session id>\<repo>`, holds a change origin lacks, either dirty or
-   committed and unpushed (`peer_change_blocks`). Its landing will change the tree this session's gate would
+   committed and unpushed (`peer_change_blocks`), or while the main checkout both sessions change holds such a change
+   that peer wrote. Its landing will change the tree this session's gate would
    judge, so the stop queues behind it. A peer whose worktree has landed excuses nothing.
    **The operator's landing is a queue too** (`queued_on_operator_landing`): a `QUEUED:` line waiting on it ("until
    you commit") needs no message and no peer, because landing is the operator's alone. It still owes requirement 4
@@ -1127,7 +1129,8 @@ are about making sure that message comes, and about the work really being finish
    **A declared peer wait is a queue with open items** (`queued_on_peer_waits`, `allow:queued-on-peer-wait`). An
    open item may carry `"waitsOn": {"peer": "<session id>", "files": [...]}`. `work_product_closure.verify_peer_wait`
    reads it as WAITING only when every part is measured: the item names no files, as every item does, or names a
-   waited one; the peer runs here (`reachable_peers`) and its gate holds the slot; the peer's own declaration (`session_home.declaration_path`) holds an item naming one of those
+   waited one; the peer runs here (`reachable_peers`), and its gate holds the slot when it works in its own worktree of the
+   repo, since only a repo changed in worktrees gives this session a tree of its own to work in; the peer's own declaration (`session_home.declaration_path`) holds an item naming one of those
    files that is open, or a waited file is still uncommitted or unpushed where the peer works: in its worktree
    (`peer_changed_files`), or, when it has none for that repo, in the main checkout, counting only the files the
    hooks recorded that peer writing (`peer_held_files`), so another session's edit there holds nothing; and a
@@ -1263,7 +1266,7 @@ stop that hands off calls it after the declaration reads closed: `QUEUED:`, `WAI
 |---|---|---|
 | uncovered | a file the session edited that is still uncommitted in a repo with no item, while no item tied to no repo is declared (no item lists its files ahead); a file a repo-changing command of the session wrote (`git -C <checkout> apply`, `checkout`, `restore`, `merge` and the like, or `npm ci`/`install --prefix <checkout>`; `session_command_checkouts`) counts as edited when it is dirty in the session's own worktree, or dirty elsewhere and named by one of its items (`command_changed_files`), and the Stop hook's owed commit message takes the same files (`command_written_files`) | an edit since landed, which is clean in its checkout; a dry run (`--check`); mid-merge (`MERGE_HEAD`), a file whose bytes equal the merged commit's (`merged_in`), which the merge brought |
 | ungated | a hand-off while a done item's repo holds session-written, gate-covered dirty files (the paths the record's `treeExcludedPathspecs` name are not covered) in a checkout whose record is not GREEN-CURRENT (`parking_lot_commits.landing_state`) | a `QUEUED:`/`WAITING:` that waits on a gate (the slot, a peer's live gate, its own gate running) with nothing else open, since one slot serializes every gate; any hand-off for a repo `gate_blocked` measures as blocked: one of its items waits on a parked question (the cadence hook refuses a gate while an item is open), or a peer's PASSED change is not on origin (`peer_green_unlanded`) and the ask names that checkout; a `QUEUED:` on the operator's landing, the stop for finished work, whose parked message's UNGATED line discloses what is unproven (`landing_discloses_the_gate`), only while a live peer is ahead of the session in the gate queue (`peer_ahead_in_queue`); with the slot free and the session first or alone, the repo's gate is work it can start now (`gate_can_start_now`) and the stop is refused. Never a repo whose last gate failed on exactly its current tree (`failed_on_this_tree`): its next step is a fix |
-| standing | an open item in the declaration's top-level `standing` list: `DONE:` always, any other hand-off unless the line names its `peer` by the full session id the item records (a session name is neither unique nor stable) | `"done": true` only; a ledger under the cadence cache keeps every standing item seen, so deleting one leaves it open |
+| standing | an open item in the declaration's top-level `standing` list: `DONE:` always, any other hand-off unless the line names its `peer` by the full session id the item records (a session name is neither unique nor stable) | a `WAITING:` on the session's own running gate names no peer for an item its `after` link holds (`own_gate_runs`), since the gate comes before the landing that item follows; otherwise `"done": true` only; a ledger under the cadence cache keeps every standing item seen, so deleting one leaves it open |
 | audited | an operator message the session's audit has no verdict for (the newest excepted), an open verdict whose evidence quotes no open item (`declared_items.py`), and, once the audit's page url is recorded, a verdict newer than the page's last successful publish in the transcript (`stale_page`, reading only the tail after that verdict, and skipping an untimestamped api-request-blob copy of a call) | a session never audited here; a page never published; every stop but `DONE:`, the one claim that every ask was met: the audit is judged in `done_problem` alone, so no other stop owes a sync, a verdict or a republish |
 | leftover | the session's worktree folder (`%USERPROFILE%\source\worktrees\<session id>`) or branch outliving its work (`leftover_problem`): a worktree the session wrote in, or ran a repo-changing command in, that is clean with every commit on origin (`checkout_unlanded`); anything else in the folder, such as a scratch file; the folder left empty; a branch named for the session in a workspace repo, loose or packed, with no worktree of it left | a worktree holding an uncommitted file or a commit origin lacks; one the session has not written in yet |
 

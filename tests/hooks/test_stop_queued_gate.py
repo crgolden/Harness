@@ -34,6 +34,7 @@ def bench(
     peers: list[dict[str, Any]] | None = None,
     declared: set[str] | None = None,
     unlanded: bool = True,
+    held: tuple[tuple[str, str, str], ...] = (),
 ) -> Bench:
     hook = FakeCadence() if cadence is None else cadence
     declaration_check, closure_check = Recorder(declaration), Recorder(closure)
@@ -48,6 +49,7 @@ def bench(
         reachable_peers=lambda transcript: list(peers or []),
         declared_repo_names=lambda transcript: set(declared or set()),
         checkout_unlanded=lambda checkout: unlanded,
+        main_checkout_held=lambda repo, peer, checkout: (repo, peer, checkout) in held,
         files=files,
         worktrees=folder(word()),
         workspace_root=lambda: folder(word()),
@@ -356,6 +358,73 @@ def test_control_the_peer_checkout_itself_is_never_its_own_excuse() -> None:
     peer = new_peer()
     found = peer_bench(peer)
     assert blocks(peer, found, peer.session, peer.worktree(found.queues.worktrees)) is False
+
+
+@dataclasses.dataclass
+class Shared:
+    peer: Peer
+    workspace: str
+    bench: Bench
+
+    @property
+    def checkout(self) -> str:
+        return os.path.join(self.workspace, self.peer.repo)
+
+    def unlanded(self) -> list[str]:
+        own = handle.named(folder(word()))
+        return check.peer_unlanded_checkouts(self.peer.session, own, workspace=self.workspace, queues=self.bench.queues)
+
+    def blocks(self, checkout: str) -> bool:
+        own = handle.named(folder(word()))
+        blocked = check.peer_change_blocks(self.peer.session, own, workspace=self.workspace, queues=self.bench.queues)
+        return blocked(self.peer.repo, checkout)
+
+
+def shared_checkout(writer: str | None = None, declared: set[str] | None = None) -> Shared:
+    peer, workspace = new_peer(), folder(word())
+    checkout = os.path.join(workspace, peer.repo)
+    found = bench(
+        peers=[peer.entry],
+        declared={peer.repo} if declared is None else declared,
+        held=((peer.repo, writer or peer.session, checkout),),
+    )
+    found.files.make_dirs(checkout)
+    return Shared(peer, workspace, found)
+
+
+def test_must_wait_on_a_main_checkout_the_peer_changes_with_no_worktree_of_it() -> None:
+    shared = shared_checkout()
+    assert shared.unlanded() == [shared.checkout]
+
+
+def test_control_a_main_checkout_another_session_changes_is_not_waited_on() -> None:
+    assert shared_checkout(writer=session_id()).unlanded() == []
+
+
+def test_control_a_main_checkout_of_an_undeclared_repo_is_not_waited_on() -> None:
+    assert shared_checkout(declared={word()}).unlanded() == []
+
+
+def test_control_a_landed_worktree_of_the_repo_keeps_its_main_checkout_out_of_the_wait() -> None:
+    shared = shared_checkout()
+    shared.bench.files.make_dirs(shared.peer.worktree(shared.bench.queues.worktrees))
+    assert shared.unlanded() == []
+
+
+def test_must_excuse_the_main_checkout_the_peer_changes() -> None:
+    shared = shared_checkout()
+    assert shared.blocks(shared.checkout) is True
+
+
+def test_control_a_checkout_apart_from_the_one_the_peer_changes_is_not_excused() -> None:
+    shared = shared_checkout()
+    assert shared.blocks(folder(word(), shared.peer.repo)) is False
+
+
+def test_must_earn_a_queued_stop_on_a_messaged_peer_changing_the_main_checkout() -> None:
+    shared = shared_checkout()
+    peer = shared.peer
+    assert queued(peer.line(), shared.bench, messaged=True, messaged_to=peer.to, workspace=shared.workspace) is True
 
 
 def waits_of(found: Bench) -> check.Waits:

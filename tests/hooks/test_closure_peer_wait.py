@@ -95,6 +95,58 @@ def test_must_expire_a_wait_on_a_peer_whose_gate_is_not_running() -> None:
     assert world.judge(gating=False) == (closure.EXPIRED, closure.PEER_NOT_GATING.format(peer=world.short()))
 
 
+def test_must_wait_on_a_main_checkout_change_with_no_gate_running() -> None:
+    world = PeerWorld()
+    world.in_the_main_checkout()
+    expected = closure.PEER_HOLDS.format(peer=world.short(), files=world.waited)
+    assert world.judge(gating=False) == (closure.WAITING, expected)
+
+
+def main_world() -> PeerWorld:
+    world = PeerWorld()
+    world.in_the_main_checkout()
+    return world
+
+
+def main_bench(world: PeerWorld, status: Answer, ahead: Answer) -> Bench:
+    bench = world.bench()
+    bench.git.routes = {
+        (world.checkout, closure.peer_status_arguments(())): status,
+        (world.checkout, closure.peer_log_arguments(())): ahead,
+    }
+    return bench
+
+
+def holds(world: PeerWorld, status: Answer, ahead: Answer) -> bool:
+    bench = main_bench(world, status, ahead)
+    return closure.main_checkout_held(world.repo, world.peer, world.checkout, closure=bench.closure())
+
+
+def test_must_hold_a_main_checkout_with_a_file_the_peer_wrote_uncommitted() -> None:
+    world = main_world()
+    assert holds(world, world.status, CLEAN) is True
+
+
+def test_must_hold_a_main_checkout_with_a_file_the_peer_wrote_in_a_commit_origin_lacks() -> None:
+    world = main_world()
+    assert holds(world, CLEAN, (exit_codes.SUCCEEDED, world.waited + text_lines.LINE_END)) is True
+
+
+def test_control_a_landed_main_checkout_is_held_by_nobody() -> None:
+    assert holds(main_world(), CLEAN, CLEAN) is False
+
+
+def test_control_a_main_checkout_change_another_session_wrote_is_not_the_peers() -> None:
+    world = main_world()
+    world.writer = generated.session_id()
+    assert holds(world, world.status, CLEAN) is False
+
+
+def test_control_a_main_checkout_git_cannot_read_is_held_by_nobody() -> None:
+    world = main_world()
+    assert holds(world, (generated.number(), generated.lowercase_token()), CLEAN) is False
+
+
 def test_must_refuse_a_wait_naming_no_files() -> None:
     world = PeerWorld()
     world.entry[declaration_fields.WAITS_ON] = {declaration_fields.PEER: world.peer, declaration.FILES: []}

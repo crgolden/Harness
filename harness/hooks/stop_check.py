@@ -2217,6 +2217,7 @@ class Queues(NamedTuple):
     reachable_peers: Callable[[handle.Session], list[dict[str, Any]]]
     declared_repo_names: Callable[[handle.Session], set[str]]
     checkout_unlanded: Callable[[str], bool]
+    main_checkout_held: Callable[[str, str, str], bool]
     files: ports.WorktreeFolders
     worktrees: str
     workspace_root: Callable[[], str]
@@ -2232,6 +2233,7 @@ QUEUE_CHECKS = (
     "reachable_peers",
     "declared_repo_names",
     "checkout_unlanded",
+    "main_checkout_held",
 )
 
 
@@ -2305,9 +2307,9 @@ def queued_on_a_named_peer(
     reads: Queues,
 ) -> bool:
     peer = queued_on_a_messaged_peer(text, messaged_to, transcript, queues=reads)
-    if peer is None or not peer_unlanded_checkouts(peer, transcript, root=worktrees, queues=reads):
+    if peer is None or not peer_unlanded_checkouts(peer, transcript, worktrees, workspace, queues=reads):
         return False
-    blocked = peer_change_blocks(peer, transcript, root=worktrees, queues=reads)
+    blocked = peer_change_blocks(peer, transcript, worktrees, workspace, queues=reads)
     return reads.closure_problem(cadence, transcript, workspace, text, waits_on_gate=False, blocked=blocked) is None
 
 
@@ -2575,6 +2577,7 @@ def closure_problem(
     text: str | None,
     waits_on_gate: bool,
     blocked: Callable[[str, str], bool] | None = None,
+    own_gate_runs: bool = False,
     *,
     items: Items | Adapters,
 ) -> str | None:
@@ -2598,6 +2601,7 @@ def closure_problem(
         blocked=blocked,
         waits_on_open=question_wait(transcript, None, reads),
         gate_bound=standing_peer_gate_bound(transcript, items=reads),
+        own_gate_runs=own_gate_runs,
     )
     problem = work_product_closure.closure_problem(
         cast(work_product_closure.CadenceReads, cadence),
@@ -3153,13 +3157,26 @@ def sessions_named(peer: str | None, entries: Iterable[object]) -> list[str]:
 
 
 def peer_unlanded_checkouts(
-    peer: str | None, transcript: handle.Session, root: str | None = None, *, queues: Queues | Adapters
+    peer: str | None,
+    transcript: handle.Session,
+    root: str | None = None,
+    workspace: str | None = None,
+    *,
+    queues: Queues | Adapters,
 ) -> list[str]:
     reads = built(queues, process_queues)
     base = reads.worktrees if root is None else root
     repos = reads.declared_repo_names(transcript)
-    folders = [os.path.join(base, session_id) for session_id in sessions_named(peer, reads.reachable_peers(transcript))]
-    return [
+    session_ids = sessions_named(peer, reads.reachable_peers(transcript))
+    folders = [os.path.join(base, session_id) for session_id in session_ids]
+    main = reads.workspace_root() if workspace is None else workspace
+    shared = [
+        os.path.join(main, name)
+        for name in (sorted(reads.files.list_dir(main)) if reads.files.is_dir(main) else ())
+        if name.lower() in repos
+        and any(holds_in_main_checkout(name, session_id, base, main, reads) for session_id in session_ids)
+    ]
+    return shared + [
         checkout
         for folder in folders
         if reads.files.is_dir(folder)
@@ -3171,15 +3188,30 @@ def peer_unlanded_checkouts(
     ]
 
 
+def holds_in_main_checkout(repo: str, session_id: str, base: str, main: str, reads: Queues) -> bool:
+    if reads.files.is_dir(os.path.join(base, session_id, repo)):
+        return False
+    return reads.main_checkout_held(repo, session_id, os.path.join(main, repo))
+
+
 def peer_change_blocks(
-    peer: str | None, transcript: handle.Session, root: str | None = None, *, queues: Queues | Adapters
+    peer: str | None,
+    transcript: handle.Session,
+    root: str | None = None,
+    workspace: str | None = None,
+    *,
+    queues: Queues | Adapters,
 ) -> Callable[[str, str], bool]:
     reads = built(queues, process_queues)
     session_ids = sessions_named(peer, reads.reachable_peers(transcript))
     base = reads.worktrees if root is None else root
+    main = reads.workspace_root() if workspace is None else workspace
 
     def blocked(repo: str, checkout: str) -> bool:
+        shared = os.path.normcase(os.path.join(main, repo)) == os.path.normcase(checkout)
         for session_id in session_ids:
+            if shared and holds_in_main_checkout(repo, session_id, base, main, reads):
+                return True
             peer_checkout = os.path.join(base, session_id, repo)
             if (
                 os.path.normcase(peer_checkout) != os.path.normcase(checkout)
@@ -3196,6 +3228,12 @@ def checkout_unlanded(checkout: str, *, adapters: Adapters) -> bool:
     from harness.hooks import work_product_closure
 
     return work_product_closure.checkout_unlanded(checkout, decision_cache(GIT_STATE), closure=adapters)
+
+
+def main_checkout_held(repo: str, peer: str, checkout: str, *, adapters: Adapters) -> bool:
+    from harness.hooks import work_product_closure
+
+    return work_product_closure.main_checkout_held(repo, peer, checkout, closure=adapters)
 
 
 def bugged_claims(text: str | None) -> list[str]:
@@ -3370,7 +3408,8 @@ def waiting_on_own_gate(
         covers = waits_on_gate and reads.own_gate_covers_open_items(cadence, transcript, workspace)
         if reads.declaration_problem(cadence, transcript, workspace, allow_open=covers) is not None:
             return False
-        return reads.closure_problem(cadence, transcript, workspace, text, waits_on_gate) is None
+        reason = reads.closure_problem(cadence, transcript, workspace, text, waits_on_gate, own_gate_runs=waits_on_gate)
+        return reason is None
     except Exception as hook_error:
         reads.record(hook_error)
         return False
@@ -5146,9 +5185,9 @@ NOTHING_AHEAD_REASON = messages.Message(
 PEER_HOLDS_NOTHING_REASON = messages.Message(
     "stop_check.PEER_HOLDS_NOTHING_REASON",
     "the line names session {peer}, which this turn messaged, but nothing measured of that session's is in the "
-    "way: no gate of its running here, no held slot, and no worktree of its own, of a repo your declaration names, "
-    "holding a change origin lacks; a message alone earns nothing, so run your own gate now in the foreground, or "
-    "keep working",
+    "way: no gate of its running here, no held slot, and no change of its own that origin lacks, in its worktree or "
+    "a main checkout you share, of a repo your declaration names; a message alone earns nothing, so run your own "
+    "gate now in the foreground, or keep working",
 )
 
 
@@ -5188,7 +5227,14 @@ class WaitClaim:
         if problem is not None:
             problem_file, problem_text = problem
             return self.token, said(OPEN_DECLARATION_REASON, file=problem_file, problem=problem_text)
-        reason = self.waits.closure_problem(self.cadence, self.transcript, self.workspace, self.text, waits_on_gate)
+        reason = self.waits.closure_problem(
+            self.cadence,
+            self.transcript,
+            self.workspace,
+            self.text,
+            waits_on_gate,
+            own_gate_runs=waits_on_gate and self.token == WAITING_TOKEN,
+        )
         return None if reason is None else (self.token, reason)
 
 
@@ -5207,7 +5253,7 @@ def queued_claim_problem(
     peer = queued_on_a_messaged_peer(wait.text, messaged_to, wait.transcript, queues=reads)
     if peer is None:
         return wait.token, said(NOTHING_AHEAD_REASON)
-    if not peer_unlanded_checkouts(peer, wait.transcript, root=worktrees, queues=reads):
+    if not peer_unlanded_checkouts(peer, wait.transcript, worktrees, wait.workspace, queues=reads):
         return wait.token, said(PEER_HOLDS_NOTHING_REASON, peer=peer)
     return wait.closed(False)
 

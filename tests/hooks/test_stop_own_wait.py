@@ -141,6 +141,18 @@ def test_control_a_running_task_that_is_no_gate_is_no_gate_wait() -> None:
     assert picks.last(found.closure.args) is False
 
 
+def test_must_tell_the_closure_its_own_gate_runs() -> None:
+    found = bench(gate_runs=True)
+    waiting(waiting_line(word()), found)
+    assert found.closure.handed == (True,)
+
+
+def test_control_a_running_task_that_is_no_gate_tells_the_closure_none_runs() -> None:
+    found = bench()
+    waiting(waiting_line(word()), found)
+    assert found.closure.handed == (False,)
+
+
 def test_must_excuse_open_items_its_own_gate_covers() -> None:
     found = bench(holds=True, covers=True)
     waiting(waiting_line(word()), found)
@@ -303,6 +315,18 @@ def test_must_excuse_the_open_items_its_own_gate_covers_in_the_refusal_too() -> 
     found = bench(gate_runs=True, covers=True)
     judged(found)
     assert found.declaration.handed == (True, False)
+
+
+def test_must_tell_the_closure_its_own_gate_runs_in_the_refusal_too() -> None:
+    found = bench(gate_runs=True)
+    judged(found)
+    assert found.closure.handed == (True,)
+
+
+def test_control_a_queued_line_never_claims_its_own_gate() -> None:
+    found = bench(gate_runs=True)
+    judged(found, check.QUEUED_TOKEN)
+    assert found.closure.handed == (False,)
 
 
 def test_must_look_past_a_pending_approval_for_a_queued_line_alone() -> None:

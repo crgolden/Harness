@@ -479,7 +479,8 @@ a reference no check makes a session read; what belongs here is the wiring, the 
   commands' wording: while one of the session's own background tasks runs (`running_outputs`, a background shell call
   or Agent with no task-notification and no `TaskStop`, whose output file changed within `BACKGROUND_STALE_SECONDS`,
   so a task that died without a notice stops counting), a measuring call made after `IN_TURN_POLL_LIMIT` (2) of them
-  in a row is denied and the reason names the declaration's first open item, or `WAITING:` when none is open. A
+  in a row is denied and the reason names the declaration's first open item (`next_open_item`: a repo item, else a
+  standing item waiting on nothing, `workable_standing`), or `WAITING:` when none is left to work on. A
   measuring call (`measuring_call`) is a shell command opening with a `Get-` cmdlet (`Get-Date`, the timestamp a
   write owes, aside), `Measure-`, `Test-Path`, `tasklist`, `Join-GateQueue.ps1 -Show`, `GateSlot.ps1 -Status` or a
   status script; a script of the session's own (`uncommitted_in_repo`) whose code holds a `Get-`, `Measure-` or

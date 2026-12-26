@@ -96,10 +96,10 @@ def account_root_in(environ: Mapping[str, str], files: PathProbes, platform: str
 def gate_slot_root_in(environ: Mapping[str, str], files: PathProbes, platform: str = os.name) -> str:
     named = environ.get(GATE_STATE_ROOT)
     if named:
-        return long_path_with(os.path.abspath(named), files, platform)
+        return long_path_with(os.path.abspath(expand_in(named, environ)), files, platform)
     local = environ.get(env_names.LOCALAPPDATA)
     base = os.path.join(local, TEMP_FOLDER) if local else files.temp_dir()
-    return os.path.join(long_path_with(base, files, platform), GATE_STATE_FOLDER)
+    return os.path.join(long_path_with(base, files, platform), CLAUDE, GATE_STATE_FOLDER)
 
 
 def stop_hook_state_under(account: str) -> str:

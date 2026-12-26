@@ -198,9 +198,17 @@ def test_must_name_the_workspaces_repos_with_fleet() -> None:
     doc = Doc()
     doc.files.write_text(doc.path, f"{doc.repo} {filler()}.")
     _, lines = doc.run(fleet=True)
-    assert picks.first(lines) == pl.ADVISORY_ROW.format(
-        doc=doc.path, number=text_lines.FIRST_LINE, label=pl.REPO_NAME, found=doc.repo
-    )
+    named = pl.ADVISORY_ROW.format(doc=doc.path, number=text_lines.FIRST_LINE, label=pl.REPO_NAME, found=doc.repo)
+    assert named in lines
+
+
+def test_must_name_a_repo_whose_name_reads_as_a_british_spelling() -> None:
+    doc, repo = Doc(), picks.first(pl.BRITISH_WORDS).capitalize()
+    doc.files.write_text(doc.manifest, fleet_manifest(repo))
+    doc.files.write_text(doc.path, f"{repo} {filler()}.")
+    _, lines = doc.run(fleet=True)
+    named = pl.ADVISORY_ROW.format(doc=doc.path, number=text_lines.FIRST_LINE, label=pl.REPO_NAME, found=repo)
+    assert named in lines
 
 
 def test_must_write_the_receipt_naming_the_doc_on_a_clean_pass() -> None:

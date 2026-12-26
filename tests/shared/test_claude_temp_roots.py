@@ -70,17 +70,26 @@ def test_must_read_gates_state_root_from_the_variable_gates_names() -> None:
     assert claude_temp.gate_slot_root_in(environ, FakeFiles()) == root
 
 
-def test_control_with_no_variable_gates_state_root_is_the_accounts_temp_gate_state() -> None:
+def test_must_expand_a_variable_inside_the_named_gates_state_root() -> None:
+    local, folder = drive_folder(), generated.lowercase_token()
+    named = os.path.join("%" + env_names.LOCALAPPDATA + "%", folder)
+    environ = {claude_temp.GATE_STATE_ROOT: named, env_names.LOCALAPPDATA: local}
+    assert claude_temp.gate_slot_root_in(environ, FakeFiles()) == os.path.join(local, folder)
+
+
+def test_must_keep_gates_state_root_inside_the_accounts_claude_folder_with_no_variable() -> None:
     local = drive_folder()
     environ = {env_names.LOCALAPPDATA: local, env_names.CLAUDE_CODE_TMPDIR: drive_folder()}
     assert claude_temp.gate_slot_root_in(environ, FakeFiles()) == os.path.join(
-        own_temp(local), claude_temp.GATE_STATE_FOLDER
+        own_temp(local), claude_temp.CLAUDE, claude_temp.GATE_STATE_FOLDER
     )
 
 
-def test_control_with_no_local_app_data_gates_state_root_is_the_platform_temp_folders() -> None:
+def test_must_keep_gates_state_root_inside_the_platform_temps_claude_folder_with_no_local_app_data() -> None:
     files = FakeFiles()
-    assert claude_temp.gate_slot_root_in({}, files) == os.path.join(files.temp_dir(), claude_temp.GATE_STATE_FOLDER)
+    assert claude_temp.gate_slot_root_in({}, files) == os.path.join(
+        files.temp_dir(), claude_temp.CLAUDE, claude_temp.GATE_STATE_FOLDER
+    )
 
 
 def test_must_keep_the_gate_records_in_gates_own_state_root() -> None:

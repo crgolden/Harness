@@ -3,7 +3,7 @@ import os
 
 import pytest
 
-from harness.hooks import declaration
+from harness.hooks import declaration, declaration_fields, work_product_closure
 from harness.hooks import gate_cadence_check as check
 from harness.shared import claude_code_protocol, plain_words, text_lines, workspace_names
 from harness.testing import generated
@@ -363,6 +363,46 @@ def test_control_every_item_done_names_none() -> None:
     bench = Bench()
     transcript = bench.transcript()
     bench.open_item(transcript, word(), done=True)
+    assert check.next_open_item(transcript, cadence=bench.cadence) is None
+
+
+def test_must_name_a_standing_item_that_waits_on_nothing() -> None:
+    bench = Bench()
+    transcript = bench.transcript()
+    item = word()
+    bench.open_item(transcript, word(), done=True)
+    bench.standing_item(transcript, item, work_product_closure.OPERATOR_PEER)
+    assert check.next_open_item(transcript, cadence=bench.cadence) == item
+
+
+def test_must_name_an_open_repo_item_before_a_standing_one() -> None:
+    bench = Bench()
+    transcript = bench.transcript()
+    item = word()
+    bench.standing_item(transcript, word(), work_product_closure.OPERATOR_PEER)
+    bench.open_item(transcript, item)
+    assert check.next_open_item(transcript, cadence=bench.cadence) == item
+
+
+@pytest.mark.parametrize("wait_field", [declaration_fields.AFTER, declaration_fields.PENDING])
+def test_control_a_standing_item_that_waits_is_not_work_to_do_now(wait_field: str) -> None:
+    bench = Bench()
+    transcript = bench.transcript()
+    bench.standing_item(transcript, word(), work_product_closure.OPERATOR_PEER, **{wait_field: word()})
+    assert check.next_open_item(transcript, cadence=bench.cadence) is None
+
+
+def test_control_a_standing_item_another_session_holds_is_not_work_to_do_now() -> None:
+    bench = Bench()
+    transcript = bench.transcript()
+    bench.standing_item(transcript, word(), generated.session_id())
+    assert check.next_open_item(transcript, cadence=bench.cadence) is None
+
+
+def test_control_a_done_standing_item_is_not_work_to_do_now() -> None:
+    bench = Bench()
+    transcript = bench.transcript()
+    bench.standing_item(transcript, word(), work_product_closure.OPERATOR_PEER, **{declaration_fields.DONE: True})
     assert check.next_open_item(transcript, cadence=bench.cadence) is None
 
 
