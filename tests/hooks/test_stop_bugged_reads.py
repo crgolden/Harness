@@ -1,4 +1,4 @@
-import dataclasses
+import copy
 import hashlib
 from datetime import UTC, datetime
 from typing import Any
@@ -212,7 +212,7 @@ def test_must_judge_the_workspace_root_when_none_is_named() -> None:
 
 def test_must_record_a_declaration_read_that_raised_and_find_no_uncovered_edit() -> None:
     bench, raising = Bench(), Raising()
-    bugged = dataclasses.replace(bench.bugged, read_declaration=raising)
+    bugged = copy.replace(bench.bugged, read_declaration=raising)
     found = check.uncovered_edit_problem(bench.transcript, None, bugged=bugged)
     assert (found, str(picks.first(bench.errors))) == (None, raising.message)
 

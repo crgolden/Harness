@@ -1,7 +1,7 @@
 import re
 from collections.abc import Collection, Iterable
 
-from harness.shared import plain_words
+from harness.shared import deferred_pattern, plain_words
 
 QUOTED_GROUP = 1
 
@@ -10,11 +10,13 @@ BACKSLASH = "\\"
 DOT = "."
 HERE = DOT + SLASH
 BACKTICK = "`"
-RE_TOKEN = re.compile(r"[^\s`'\"(),;:<>\[\]{}|*]+")
-RE_QUOTED = re.compile(BACKTICK + r"([^`\r\n]+)" + BACKTICK)
-RE_FILE_NAME = re.compile(
-    r"^(?:[\w {}\[\]-]+(?:\.[\w {}\[\]-]+)*\.(?=[A-Za-z0-9-]*[A-Za-z])[A-Za-z0-9](?:[A-Za-z0-9-]{0,18}[A-Za-z0-9])?"
-    r"|\.[A-Za-z][\w.-]*)$"
+RE_TOKEN = deferred_pattern.deferred(lambda: re.compile(r"[^\s`'\"(),;:<>\[\]{}|*]+"))
+RE_QUOTED = deferred_pattern.deferred(lambda: re.compile(BACKTICK + r"([^`\r\n]+)" + BACKTICK))
+RE_FILE_NAME = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"^(?:[\w {}\[\]-]+(?:\.[\w {}\[\]-]+)*\.(?=[A-Za-z0-9-]*[A-Za-z])[A-Za-z0-9](?:[A-Za-z0-9-]{0,18}[A-Za-z0-9])?"
+        r"|\.[A-Za-z][\w.-]*)$"
+    )
 )
 
 

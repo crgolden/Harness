@@ -1,5 +1,3 @@
-import dataclasses
-
 from harness.hooks import transcript_read_lint as lint
 from harness.transcripts import store
 
@@ -9,4 +7,4 @@ def test_must_name_the_store_types_as_the_store_defines_them() -> None:
 
 
 def test_must_name_the_query_types_field_as_the_store_defines_it() -> None:
-    assert lint.QUERY_TYPES in {field.name for field in dataclasses.fields(store.Query)}
+    assert lint.QUERY_TYPES in store.Query._fields

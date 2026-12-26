@@ -1,4 +1,4 @@
-import dataclasses
+import copy
 import json
 import os
 import re
@@ -195,7 +195,7 @@ def test_must_judge_a_process_begun_after_its_entry_was_written_a_different_proc
     written = process_liveness.written_at(updated)
     assert written is not None
     later = written + process_liveness.START_RESOLUTION_SECONDS + generated.number()
-    bench.processes[pid] = dataclasses.replace(running(), began=later)
+    bench.processes[pid] = copy.replace(running(), began=later)
     assert hook_status.process_running(pid, None, bench.status(), updated) is False
 
 
@@ -203,7 +203,7 @@ def test_control_a_process_begun_before_its_entry_was_written_is_running() -> No
     bench, pid, updated = Bench(), generated.number(), generated.number()
     written = process_liveness.written_at(updated)
     assert written is not None
-    bench.processes[pid] = dataclasses.replace(running(), began=written - generated.number())
+    bench.processes[pid] = copy.replace(running(), began=written - generated.number())
     assert hook_status.process_running(pid, None, bench.status(), updated) is True
 
 

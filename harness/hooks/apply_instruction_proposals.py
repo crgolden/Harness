@@ -1,12 +1,19 @@
 import difflib
-import hashlib
 import json
 import re
 from collections.abc import Iterable, Mapping
 from typing import Any, Protocol
 
 from harness.ports import RealPaths
-from harness.shared import allowed_paths, claude_code_protocol, exit_codes, path_parts, session_home, text_lines
+from harness.shared import (
+    allowed_paths,
+    claude_code_protocol,
+    exit_codes,
+    path_parts,
+    session_home,
+    sha256_digest,
+    text_lines,
+)
 
 NAME_GROUP = "name"
 ONE_OCCURRENCE = 1
@@ -98,7 +105,7 @@ def verdict(
         return MISSING, target, []
     data = files.read_bytes(target)
     recorded = row.get(SHA256)
-    if not recorded or hashlib.sha256(data).hexdigest().lower() != str(recorded).lower():
+    if not recorded or sha256_digest.hex_of(data).lower() != str(recorded).lower():
         return STALE, STALE_DETAIL.format(target=target), []
     return edit_verdict(target, data, row)
 

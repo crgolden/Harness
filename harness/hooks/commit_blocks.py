@@ -1,4 +1,3 @@
-import hashlib
 import json
 import os
 import re
@@ -6,7 +5,16 @@ from collections.abc import Iterable, Sequence
 from typing import Protocol
 
 from harness.ports import ErrorRecorder, FolderChecks, GitCalls, PathChecks, Ran
-from harness.shared import exit_codes, git_args, plain_words, session_home, side_by_side, text_lines
+from harness.shared import (
+    deferred_pattern,
+    exit_codes,
+    git_args,
+    plain_words,
+    session_home,
+    sha256_digest,
+    side_by_side,
+    text_lines,
+)
 
 HEADER_LINE_END = 1
 HEADER_FIELDS = 3
@@ -15,9 +23,11 @@ SIZE_FIELD = 2
 ONE_PART = 1
 ONE_OWNER = 1
 
-RE_FENCE_BODY = re.compile(
-    r"^\s*" + re.escape(plain_words.FENCE) + r"[^\n]*\n(.*?)^\s*" + re.escape(plain_words.FENCE),
-    re.MULTILINE | re.DOTALL,
+RE_FENCE_BODY = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"^\s*" + re.escape(plain_words.FENCE) + r"[^\n]*\n(.*?)^\s*" + re.escape(plain_words.FENCE),
+        re.MULTILINE | re.DOTALL,
+    )
 )
 FILES_LABELS = ("files", "file", "touches", "covers")
 LABEL_MARK = ":"
@@ -31,20 +41,22 @@ PATH_EDGES = "." + SLASH
 RENAME_ARROW = " -> "
 PATH_QUOTE = '"'
 BULLET_CLASS = "[" + "".join(re.escape(bullet) for bullet in BULLETS) + "]"
-RE_PATH_TOKEN = re.compile(r"^`?(?:[\w.@~+-]+[\\/])*[\w.@~+-]+`?,?$")
-RE_PATH_SHAPED = re.compile(r"[\\/]|\.\w{1,8}`?,?$|^`?\.\w+`?,?$")
-RE_FILES_LABEL = re.compile(
-    r"^\s*(?:"
-    + BULLET_CLASS
-    + r"\s*)?(?:"
-    + "|".join(re.escape(label) for label in FILES_LABELS)
-    + r")\s*"
-    + re.escape(LABEL_MARK)
-    + r"\s*",
-    re.IGNORECASE,
+RE_PATH_TOKEN = deferred_pattern.deferred(lambda: re.compile(r"^`?(?:[\w.@~+-]+[\\/])*[\w.@~+-]+`?,?$"))
+RE_PATH_SHAPED = deferred_pattern.deferred(lambda: re.compile(r"[\\/]|\.\w{1,8}`?,?$|^`?\.\w+`?,?$"))
+RE_FILES_LABEL = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"^\s*(?:"
+        + BULLET_CLASS
+        + r"\s*)?(?:"
+        + "|".join(re.escape(label) for label in FILES_LABELS)
+        + r")\s*"
+        + re.escape(LABEL_MARK)
+        + r"\s*",
+        re.IGNORECASE,
+    )
 )
-RE_BULLET = re.compile("^" + BULLET_CLASS + r"\s+")
-RE_LIST_SPLIT = re.compile(r"[\s" + re.escape(LIST_COMMA) + "]+")
+RE_BULLET = deferred_pattern.deferred(lambda: re.compile("^" + BULLET_CLASS + r"\s+"))
+RE_LIST_SPLIT = deferred_pattern.deferred(lambda: re.compile(r"[\s" + re.escape(LIST_COMMA) + "]+"))
 
 LANDED_HISTORY_DEPTH = 50
 REPOS = "repos"
@@ -193,7 +205,7 @@ def remember_edited_paths(
 
 
 def content_digest(data: bytes) -> str:
-    return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()
+    return sha256_digest.hex_of(data.replace(b"\r\n", b"\n"))
 
 
 def remember_written_digests(

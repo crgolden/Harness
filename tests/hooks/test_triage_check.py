@@ -1,3 +1,4 @@
+import copy
 import dataclasses
 import json
 import os
@@ -1180,7 +1181,7 @@ class ShellJudge:
 
 
 def judged_by(config: check.Config, judge: ShellJudge) -> check.Config:
-    return {**config, check.TRIAGE: dataclasses.replace(config[check.TRIAGE], judge_shell=judge)}
+    return {**config, check.TRIAGE: copy.replace(config[check.TRIAGE], judge_shell=judge)}
 
 
 def allowing() -> ShellJudge:
@@ -1559,7 +1560,7 @@ def public_answer(host: str, port: None) -> list[tuple[int, int, int, str, tuple
 
 
 def resolving_publicly(config: check.Config) -> check.Config:
-    return {**config, check.TRIAGE: dataclasses.replace(config[check.TRIAGE], resolve=public_answer)}
+    return {**config, check.TRIAGE: copy.replace(config[check.TRIAGE], resolve=public_answer)}
 
 
 def https_url(host: str) -> str:
@@ -2070,7 +2071,7 @@ def earlier_reports(count: int) -> list[str]:
 @pytest.fixture
 def clean_git(config: check.Config) -> tuple[check.Config, StatusRuns]:
     runs = StatusRuns(exit_codes.SUCCEEDED, text_lines.LINE_END)
-    return {**config, check.TRIAGE: dataclasses.replace(config[check.TRIAGE], runs=runs)}, runs
+    return {**config, check.TRIAGE: copy.replace(config[check.TRIAGE], runs=runs)}, runs
 
 
 def test_must_deny_a_report_naming_a_clean_draft_under_the_marker(
@@ -2140,7 +2141,7 @@ def recorded_denial(recorder: Recorder) -> tuple[str, str]:
 
 
 def recording(triage: check.Triage, recorder: Recorder) -> check.Triage:
-    return dataclasses.replace(triage, record=recorder)
+    return copy.replace(triage, record=recorder)
 
 
 def test_must_deny_a_payload_that_is_not_json_and_record_why(tree: Tree, triage: check.Triage) -> None:
@@ -2150,7 +2151,7 @@ def test_must_deny_a_payload_that_is_not_json_and_record_why(tree: Tree, triage:
 
 
 def test_control_a_recorder_returning_no_text_names_the_error_itself(tree: Tree, triage: check.Triage) -> None:
-    silent = dataclasses.replace(triage, record=lambda error: None)
+    silent = copy.replace(triage, record=lambda error: None)
     decision, reason = check.decide(unparsable_payload(), tree.config_path, triage=silent)
     opens = reason.startswith(check.triaged(check.FAILURE_REASON))
     assert (decision, opens, json.JSONDecodeError.__name__ in reason) == (check.DENY, True, True)
@@ -2169,7 +2170,7 @@ def test_must_deny_a_payload_that_is_null(tree: Tree, triage: check.Triage) -> N
 
 
 def test_must_deny_when_the_config_is_outside_the_triage_root(tree: Tree, triage: check.Triage) -> None:
-    elsewhere = dataclasses.replace(triage, environ=triage_bench.environ_for(triage_bench.new_root()))
+    elsewhere = copy.replace(triage, environ=triage_bench.environ_for(triage_bench.new_root()))
     assert check.decide(shell_payload(check.GET_DATE), tree.config_path, triage=elsewhere) == failed()
 
 
@@ -2183,7 +2184,7 @@ def test_must_deny_when_the_config_resolves_outside_the_triage_root(
 
 
 def test_must_deny_when_there_is_no_triage_root(tree: Tree, triage: check.Triage) -> None:
-    rootless = dataclasses.replace(triage, environ={})
+    rootless = copy.replace(triage, environ={})
     assert check.decide(shell_payload(check.GET_DATE), tree.config_path, triage=rootless) == failed()
 
 
@@ -2265,14 +2266,14 @@ def test_must_deny_through_respond_when_no_config_argument_is_given(triage: chec
 
 def test_must_render_the_reason_through_the_messages_override_behind_the_fixed_head(triage: check.Triage) -> None:
     override = new_name()
-    overridden = dataclasses.replace(triage, catalog=lambda: {check.FAILURE_REASON.key: override})
+    overridden = copy.replace(triage, catalog=lambda: {check.FAILURE_REASON.key: override})
     output = hook_output(check.respond(shell_payload(check.GET_DATE), [new_name()], overridden))
     assert output[claude_code_protocol.PERMISSION_DECISION_REASON] == check.TRIAGE_HEAD + override
 
 
 def test_control_a_catalog_that_cannot_be_read_renders_the_default_and_is_recorded(triage: check.Triage) -> None:
     recorder = Recorder()
-    broken = dataclasses.replace(triage, catalog=raising_catalog, record=recorder)
+    broken = copy.replace(triage, catalog=raising_catalog, record=recorder)
     output = hook_output(check.respond(shell_payload(check.GET_DATE), [new_name()], broken))
     reason = output[claude_code_protocol.PERMISSION_DECISION_REASON]
     assert (reason, list(map(type, recorder.errors))) == (check.triaged(check.FAILURE_REASON), [OSError])

@@ -1,3 +1,4 @@
+import copy
 import dataclasses
 import os
 from typing import Any
@@ -57,12 +58,12 @@ def bench(
 
 def without_cadence() -> Bench:
     found = bench()
-    return dataclasses.replace(found, queues=dataclasses.replace(found.queues, cadence_module=lambda: None))
+    return copy.replace(found, queues=copy.replace(found.queues, cadence_module=lambda: None))
 
 
 def raising_declaration() -> Bench:
     found = bench(cadence=FakeCadence(holder=word()))
-    return dataclasses.replace(found, queues=dataclasses.replace(found.queues, declaration_problem=Raising()))
+    return copy.replace(found, queues=copy.replace(found.queues, declaration_problem=Raising()))
 
 
 def session_id() -> str:

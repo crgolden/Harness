@@ -15,7 +15,7 @@ from harness.hooks.question_mentions import (
     ReadHistory,
     full_read,
 )
-from harness.shared import artifact_db_calls, json_fields, judge_names, plain_words
+from harness.shared import artifact_db_calls, deferred_pattern, json_fields, judge_names, plain_words
 from harness.shared import claude_code_protocol as protocol
 from harness.shared.adapter_set import Adapters, built
 from harness.shared.stop_tokens import closing_question, token_line
@@ -39,12 +39,14 @@ NEEDED_TOKEN = "NEEDED"
 RE_NEEDED_LINE = token_line(NEEDED_TOKEN)
 NEGATED_WORD = "nothing"
 NEGATIONS = (NEGATED_WORD, r"none", r"no", r"nil", r"n/?a", r"zero", r"nada", r"not\s+a\s+thing")
-RE_NEEDED_NEGATED = re.compile(r"^[\s*_`\-]*(" + "|".join(NEGATIONS) + r")\b", re.IGNORECASE)
+RE_NEEDED_NEGATED = deferred_pattern.deferred(
+    lambda: re.compile(r"^[\s*_`\-]*(" + "|".join(NEGATIONS) + r")\b", re.IGNORECASE)
+)
 
-RE_QUESTION_WORD = re.compile(r"[a-z0-9']+")
+RE_QUESTION_WORD = deferred_pattern.deferred(lambda: re.compile(r"[a-z0-9']+"))
 REPEAT_QUESTION_SIMILARITY = 0.8
 GOAL_WORD = "goal"
-RE_GOAL_WORD = re.compile(r"\b" + GOAL_WORD + r"\b", re.IGNORECASE)
+RE_GOAL_WORD = deferred_pattern.deferred(lambda: re.compile(r"\b" + GOAL_WORD + r"\b", re.IGNORECASE))
 PARKED_ID_SIMILARITY = 0.5
 PARKED_NEEDED_MIN_WORDS = 4
 OPENING_OPERATOR_RECORDS = 1

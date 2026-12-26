@@ -1,4 +1,5 @@
 import concurrent.futures
+import copy
 import dataclasses
 import itertools
 import json
@@ -40,12 +41,12 @@ JUDGE = generated.lowercase_token()
 
 
 def test_must_name_each_indexed_set_by_a_query_field() -> None:
-    assert set(store.SET_FIELDS) - {field.name for field in dataclasses.fields(store.Query)} == set()
+    assert set(store.SET_FIELDS) - set(store.Query._fields) == set()
 
 
 def test_must_name_each_flag_by_a_query_field() -> None:
     flags = {*store.NATIVE_FLAGS, *store.LINE_FLAGS, *store.CALL_FLAGS}
-    assert flags - {field.name for field in dataclasses.fields(store.Query)} == set()
+    assert flags - set(store.Query._fields) == set()
 
 
 def users(count: int) -> list[Record]:
@@ -287,7 +288,7 @@ def phrased(
 
 def typed_bench(*texts: str) -> tuple[Bench, list[int]]:
     held = bench(compact_lines(*(user(text) for text in texts)))
-    return held, [stored.rowid for stored, _ in held.found(dataclasses.replace(HUMANS, oldest=len(texts)))]
+    return held, [stored.rowid for stored, _ in held.found(copy.replace(HUMANS, oldest=len(texts)))]
 
 
 def test_must_answer_the_records_holding_a_lead_the_seek_opens() -> None:
@@ -408,7 +409,7 @@ def test_must_answer_beside_a_positive_record_the_record_its_command_sourced() -
     starts = [
         stored.rowid
         for query in (REMOVALS, ATTACHMENTS)
-        for stored, _ in held.found(dataclasses.replace(query, oldest=ONE_FOUND))
+        for stored, _ in held.found(copy.replace(query, oldest=ONE_FOUND))
     ]
     assert phrased(held, lead, Leads(lead), query=REMOVALS) == starts
 
@@ -416,7 +417,7 @@ def test_must_answer_beside_a_positive_record_the_record_its_command_sourced() -
 def test_control_a_record_another_command_sourced_is_not_answered() -> None:
     lead = word()
     held = bench(compact_lines(absorbed_removal(generated.lowercase_token()), queued_from(word())))
-    removal = [stored.rowid for stored, _ in held.found(dataclasses.replace(REMOVALS, oldest=ONE_FOUND))]
+    removal = [stored.rowid for stored, _ in held.found(copy.replace(REMOVALS, oldest=ONE_FOUND))]
     assert phrased(held, lead, Leads(lead), query=REMOVALS) == removal
 
 
@@ -475,7 +476,7 @@ def warmed_humans(count: int) -> Bench:
 
 def test_must_answer_an_oldest_query_with_one_selection_however_many_lines_match() -> None:
     held = warmed_humans(generated.count() + 1)
-    found = listed(held.rows(dataclasses.replace(HUMANS, oldest=text_lines.ONE_LINE)))
+    found = listed(held.rows(copy.replace(HUMANS, oldest=text_lines.ONE_LINE)))
     assert ([stored.row.start for stored in found], selections(held)) == ([text_lines.FILE_START], len(found))
 
 
@@ -483,7 +484,7 @@ def test_must_answer_a_newest_query_with_a_one_row_page_however_large_its_pages_
     held = bench(compact_lines(*users(generated.count() + 1)))
     held.rows(HUMANS)
     held.stores.reads.clear()
-    held.rows(dataclasses.replace(HUMANS, newest=store.NEWEST))
+    held.rows(copy.replace(HUMANS, newest=store.NEWEST))
     assert selections(held) == store.NEWEST
 
 
@@ -646,16 +647,16 @@ def test_must_find_the_result_of_a_named_use_held_before_the_row_a_query_starts_
     call, result = tool_use(name, tool_id=tool_id), tool_result(tool_id=tool_id)
     held = bench(compact_lines(call, user(word()), result))
     named = store.Query(tool_names=frozenset({name}))
-    after = picks.first(held.found(dataclasses.replace(ASSISTANTS, newest=store.NEWEST)))[0].rowid
-    assert held.lines(dataclasses.replace(named, after=after)) == [compact_line(result)]
+    after = picks.first(held.found(copy.replace(ASSISTANTS, newest=store.NEWEST)))[0].rowid
+    assert held.lines(copy.replace(named, after=after)) == [compact_line(result)]
 
 
 def test_control_a_named_use_before_the_row_a_query_starts_after_is_not_found() -> None:
     name = word()
     call, later = tool_use(name, tool_id=generated.lowercase_token()), user(word())
     held = bench(compact_lines(call, later))
-    after = picks.first(held.found(dataclasses.replace(USERS, newest=store.NEWEST)))[0].rowid
-    assert held.lines(dataclasses.replace(store.Query(tool_names=frozenset({name})), after=after)) == []
+    after = picks.first(held.found(copy.replace(USERS, newest=store.NEWEST)))[0].rowid
+    assert held.lines(copy.replace(store.Query(tool_names=frozenset({name})), after=after)) == []
 
 
 def named_use(name: str) -> Record:
@@ -666,19 +667,19 @@ def test_must_find_only_the_named_uses_before_the_row_a_query_ends_before() -> N
     name = word()
     earlier, later = named_use(name), named_use(name)
     held = bench(compact_lines(earlier, user(word()), later))
-    before = picks.first(held.found(dataclasses.replace(USERS, newest=store.NEWEST)))[0].rowid
+    before = picks.first(held.found(copy.replace(USERS, newest=store.NEWEST)))[0].rowid
     named = store.Query(tool_names=frozenset({name}))
-    assert held.lines(dataclasses.replace(named, before=before)) == [compact_line(earlier)]
+    assert held.lines(copy.replace(named, before=before)) == [compact_line(earlier)]
 
 
 def test_must_hand_the_row_a_query_ends_before_to_each_alternative() -> None:
     name, summary = word(), {**user(word()), protocol.IS_COMPACT_SUMMARY: True}
     earlier, later = named_use(name), named_use(name)
     held = bench(compact_lines(earlier, user(word()), later, summary))
-    typed = dataclasses.replace(USERS, is_compact_summary=False, newest=store.NEWEST)
+    typed = copy.replace(USERS, is_compact_summary=False, newest=store.NEWEST)
     before = picks.first(held.found(typed))[0].rowid
     either = store.Query(either=(store.Query(tool_names=frozenset({name})), store.Query(is_compact_summary=True)))
-    assert held.lines(dataclasses.replace(either, before=before)) == [compact_line(earlier)]
+    assert held.lines(copy.replace(either, before=before)) == [compact_line(earlier)]
 
 
 def test_must_fold_either_alternative_in_transcript_order() -> None:
@@ -723,21 +724,21 @@ def test_control_a_read_only_call_is_no_work() -> None:
 def test_must_return_only_the_newest_lines_asked_for_oldest_first() -> None:
     older, newest = users(generated.count()), users(generated.count())
     held = bench(compact_lines(*older, *newest))
-    found = held.found(dataclasses.replace(USERS, newest=len(newest)))
+    found = held.found(copy.replace(USERS, newest=len(newest)))
     assert [line for _, line in found] == [compact_line(record) for record in newest]
 
 
 def test_must_return_only_the_lines_after_a_row() -> None:
     first, second = user(word()), user(word())
     held = bench(compact_lines(first, second))
-    after = picks.first(held.found(dataclasses.replace(USERS, newest=len([first, second]))))[0].rowid
-    assert held.lines(dataclasses.replace(USERS, after=after)) == [compact_line(second)]
+    after = picks.first(held.found(copy.replace(USERS, newest=len([first, second]))))[0].rowid
+    assert held.lines(copy.replace(USERS, after=after)) == [compact_line(second)]
 
 
 def test_must_place_each_row_at_its_line_s_byte_offset() -> None:
     first, second = user(word()), user(word())
     held = bench(compact_lines(first, second))
-    found = held.found(dataclasses.replace(USERS, newest=len([first, second])))
+    found = held.found(copy.replace(USERS, newest=len([first, second])))
     assert [stored.rowid for stored, _ in found] == [text_lines.FILE_START, len(compact_line(first))]
 
 
@@ -776,13 +777,13 @@ def test_control_a_store_that_is_only_unavailable_is_never_removed() -> None:
 
 
 def test_must_answer_missing_for_a_transcript_never_written_and_record_no_error() -> None:
-    held = dataclasses.replace(bench(compact_lines(user(word()))), path=folder(word()))
+    held = copy.replace(bench(compact_lines(user(word()))), path=folder(word()))
     assert (held.lines(USERS), held.errors) == (store.Missing.TRANSCRIPT, [])
 
 
 def test_control_a_transcript_that_cannot_be_opened_answers_unavailable_and_records_why() -> None:
     held = bench(compact_lines(user(word())))
-    refused = dataclasses.replace(held, transcripts=dataclasses.replace(held.transcripts, files=RefusingOpens()))
+    refused = copy.replace(held, transcripts=copy.replace(held.transcripts, files=RefusingOpens()))
     assert (refused.lines(USERS), [type(error) for error in held.errors]) == (None, [OSError])
 
 
@@ -1090,7 +1091,7 @@ def test_must_answer_unavailable_when_a_corrupt_store_cannot_be_removed() -> Non
 def test_must_skip_a_tool_result_when_the_query_asks_for_no_tool_result() -> None:
     typed = user(word())
     held = bench(compact_lines(tool_result(), typed))
-    assert held.lines(dataclasses.replace(USERS, carries_result=False)) == [compact_line(typed)]
+    assert held.lines(copy.replace(USERS, carries_result=False)) == [compact_line(typed)]
 
 
 def test_must_find_the_operator_s_rider_by_its_text_flag() -> None:

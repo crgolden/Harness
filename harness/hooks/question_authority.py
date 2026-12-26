@@ -1,5 +1,7 @@
 import re
 
+from harness.shared import deferred_pattern
+
 AUTHORITIES = (
     "credential",
     "production-tradeoff",
@@ -40,7 +42,7 @@ DEFECT_WORDING = (
     r"\bhand-?(?:write|written|edit|edited)\b",
     r"\bby\s+hand\b",
 )
-RE_DEFECT_WORDING = re.compile("|".join(DEFECT_WORDING), re.IGNORECASE)
+RE_DEFECT_WORDING = deferred_pattern.deferred(lambda: re.compile("|".join(DEFECT_WORDING), re.IGNORECASE))
 
 
 def defect_wording(value: object) -> str | None:

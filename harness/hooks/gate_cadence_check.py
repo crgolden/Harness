@@ -2,7 +2,6 @@ import ast
 import contextlib
 import dataclasses
 import functools
-import hashlib
 import json
 import os
 import re
@@ -47,6 +46,7 @@ from harness.shared import (
     claude_code_protocol,
     claude_temp,
     data_scripts,
+    deferred_pattern,
     env_names,
     exit_codes,
     gates_checkout,
@@ -61,6 +61,7 @@ from harness.shared import (
     python_args,
     run_output,
     session_home,
+    sha256_digest,
     side_by_side,
     skill_commands,
     stop_tokens,
@@ -351,9 +352,14 @@ GATE_STEP_PATTERNS = [
     re.compile(plain_words.either(CATALOG_SCRIPTS), re.IGNORECASE),
     re.compile(re.escape(TESTS_SUFFIX) + r"(\.\w+)*" + re.escape(EXE_SUFFIX) + r"\b", re.IGNORECASE),
 ]
-RE_GATE_STEP = re.compile("|".join(f"(?:{pattern.pattern})" for pattern in GATE_STEP_PATTERNS), re.IGNORECASE)
-RE_DOTNET_BUILD = re.compile(
-    r"\b" + plain_words.phrase_pattern((command_history.DOTNET, command_history.BUILD_WORD)) + r"\b(?!-)", re.IGNORECASE
+RE_GATE_STEP = deferred_pattern.deferred(
+    lambda: re.compile("|".join(f"(?:{pattern.pattern})" for pattern in GATE_STEP_PATTERNS), re.IGNORECASE)
+)
+RE_DOTNET_BUILD = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"\b" + plain_words.phrase_pattern((command_history.DOTNET, command_history.BUILD_WORD)) + r"\b(?!-)",
+        re.IGNORECASE,
+    )
 )
 
 PIP = "pip"
@@ -362,21 +368,23 @@ PY_LAUNCHER = "py"
 PYTHON_LAUNCHERS = (PY_LAUNCHER, PYTHON)
 VERSION_THREE = "3"
 OPTIONAL_THREE = r"(?:" + re.escape(VERSION_THREE) + r")?"
-RE_PACKAGE_INSTALL = re.compile(
-    plain_words.WORD_GROUP
-    + plain_words.either(PYTHON_LAUNCHERS)
-    + OPTIONAL_THREE
-    + OPTIONAL_EXE
-    + r"\s+"
-    + re.escape(python_args.MODULE_OPTION)
-    + r"\s+)?"
-    + re.escape(PIP)
-    + OPTIONAL_THREE
-    + OPTIONAL_EXE
-    + r"\s+"
-    + re.escape(INSTALL_WORD)
-    + r"\b[^\r\n|;&)]*",
-    re.IGNORECASE,
+RE_PACKAGE_INSTALL = deferred_pattern.deferred(
+    lambda: re.compile(
+        plain_words.WORD_GROUP
+        + plain_words.either(PYTHON_LAUNCHERS)
+        + OPTIONAL_THREE
+        + OPTIONAL_EXE
+        + r"\s+"
+        + re.escape(python_args.MODULE_OPTION)
+        + r"\s+)?"
+        + re.escape(PIP)
+        + OPTIONAL_THREE
+        + OPTIONAL_EXE
+        + r"\s+"
+        + re.escape(INSTALL_WORD)
+        + r"\b[^\r\n|;&)]*",
+        re.IGNORECASE,
+    )
 )
 
 GIT_DIRECTORY_OPTION = "-C"
@@ -395,27 +403,35 @@ READ_ONLY_READERS = (
 EVALUATORS = ("Invoke-Expression", "iex", PWSH, PYTHON, "node")
 COMMAND_JOINERS = "|;&"
 LINE_START_GROUP = r"^\s*(?:"
-RE_READ_ONLY_HEAD = re.compile(
-    LINE_START_GROUP
-    + re.escape(git_args.GIT)
-    + r"(?:\s+"
-    + re.escape(GIT_DIRECTORY_OPTION)
-    + r"\s+(?:\"[^\"]+\"|\S+))?\s+"
-    + plain_words.either(READ_ONLY_GIT_VERBS)
-    + r"\b|"
-    + plain_words.either(READ_ONLY_READERS)
-    + r"\b)",
-    re.IGNORECASE,
+RE_READ_ONLY_HEAD = deferred_pattern.deferred(
+    lambda: re.compile(
+        LINE_START_GROUP
+        + re.escape(git_args.GIT)
+        + r"(?:\s+"
+        + re.escape(GIT_DIRECTORY_OPTION)
+        + r"\s+(?:\"[^\"]+\"|\S+))?\s+"
+        + plain_words.either(READ_ONLY_GIT_VERBS)
+        + r"\b|"
+        + plain_words.either(READ_ONLY_READERS)
+        + r"\b)",
+        re.IGNORECASE,
+    )
 )
-RE_INVOKES_WHAT_IT_READS = re.compile(
-    r"[" + re.escape(COMMAND_JOINERS) + r"]|\b" + plain_words.either(EVALUATORS) + r"\b", re.IGNORECASE
+RE_INVOKES_WHAT_IT_READS = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"[" + re.escape(COMMAND_JOINERS) + r"]|\b" + plain_words.either(EVALUATORS) + r"\b", re.IGNORECASE
+    )
 )
-RE_HARNESS_NAME = re.compile(r"(?:^|[\\/])" + HARNESS_NAMES + "$", re.IGNORECASE)
-RE_PWSH_SCRIPT_CALL = re.compile(
-    r"^\s*" + re.escape(PWSH) + r"\s+" + re.escape(FILE_OPTION) + r"\s+(?P<path>\"[^\"]+\"|[^\s\"]+)", re.IGNORECASE
+RE_HARNESS_NAME = deferred_pattern.deferred(lambda: re.compile(r"(?:^|[\\/])" + HARNESS_NAMES + "$", re.IGNORECASE))
+RE_PWSH_SCRIPT_CALL = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"^\s*" + re.escape(PWSH) + r"\s+" + re.escape(FILE_OPTION) + r"\s+(?P<path>\"[^\"]+\"|[^\s\"]+)", re.IGNORECASE
+    )
 )
-RE_PYTHON_SCRIPT_CALL = re.compile(
-    r"^\s*" + re.escape(PYTHON) + r"(?:\s+-[A-Za-z]\S*)*\s+(?P<path>\"[^\"]+\"|[^\s\"]+)", re.IGNORECASE
+RE_PYTHON_SCRIPT_CALL = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"^\s*" + re.escape(PYTHON) + r"(?:\s+-[A-Za-z]\S*)*\s+(?P<path>\"[^\"]+\"|[^\s\"]+)", re.IGNORECASE
+    )
 )
 
 
@@ -426,13 +442,15 @@ PROBE_CLIENT = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), PROBE_CLIENT_FOLDER, PROBE_CLIENT_FILE
 )
 CLIENT_GROUP = "client"
-RE_PROBE_CLIENT_CALL = re.compile(
-    r"^\s*"
-    + re.escape(PYTHON)
-    + r"(?:\s+-[A-Za-z]\S*)*\s+(?P<"
-    + CLIENT_GROUP
-    + r">\"[^\"]+\"|[^\s\"]+)\s+(?P<path>\"[^\"]+\"|[^\s\"]+)",
-    re.IGNORECASE,
+RE_PROBE_CLIENT_CALL = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"^\s*"
+        + re.escape(PYTHON)
+        + r"(?:\s+-[A-Za-z]\S*)*\s+(?P<"
+        + CLIENT_GROUP
+        + r">\"[^\"]+\"|[^\s\"]+)\s+(?P<path>\"[^\"]+\"|[^\s\"]+)",
+        re.IGNORECASE,
+    )
 )
 
 
@@ -462,30 +480,36 @@ def called_script(command: str | None) -> str | None:
     return script_path(match) if match else None
 
 
-RE_GATE_TARGET = re.compile(
-    r"(?:^|[\\/\"'\s=(,])(?:" + re.escape(workspace_names.GATE_PS1) + "|" + HARNESS_NAMES + r")\b", re.IGNORECASE
+RE_GATE_TARGET = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"(?:^|[\\/\"'\s=(,])(?:" + re.escape(workspace_names.GATE_PS1) + "|" + HARNESS_NAMES + r")\b", re.IGNORECASE
+    )
 )
-RE_PS_RUNNER = re.compile(
-    r"(?:^|[\s;=(|{])"
-    + re.escape(CALL_OPERATOR)
-    + r"\s*\S|\b"
-    + re.escape(PWSH)
-    + r"(?:\.exe)?\b|\b"
-    + re.escape(POWERSHELL_EXE)
-    + r"(?:\.exe)?\b|\b"
-    + re.escape(PYTHON)
-    + r"[0-9.]*(?:\.exe)?\b|\b"
-    + plain_words.either((START_PROCESS, INVOKE_EXPRESSION, IEX))
-    + r"\b",
-    re.IGNORECASE,
+RE_PS_RUNNER = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"(?:^|[\s;=(|{])"
+        + re.escape(CALL_OPERATOR)
+        + r"\s*\S|\b"
+        + re.escape(PWSH)
+        + r"(?:\.exe)?\b|\b"
+        + re.escape(POWERSHELL_EXE)
+        + r"(?:\.exe)?\b|\b"
+        + re.escape(PYTHON)
+        + r"[0-9.]*(?:\.exe)?\b|\b"
+        + plain_words.either((START_PROCESS, INVOKE_EXPRESSION, IEX))
+        + r"\b",
+        re.IGNORECASE,
+    )
 )
-RE_PY_ARGV_RUNNER = re.compile(
-    r"\b"
-    + re.escape(SYS_EXECUTABLE)
-    + r"\b|[\"']"
-    + plain_words.either((PWSH, POWERSHELL_EXE, PYTHON))
-    + r"(?:\.exe)?[\"']",
-    re.IGNORECASE,
+RE_PY_ARGV_RUNNER = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"\b"
+        + re.escape(SYS_EXECUTABLE)
+        + r"\b|[\"']"
+        + plain_words.either((PWSH, POWERSHELL_EXE, PYTHON))
+        + r"(?:\.exe)?[\"']",
+        re.IGNORECASE,
+    )
 )
 RE_PY_LAUNCHES = (
     re.compile(r"\b" + re.escape(SUBPROCESS) + r"\.\w+\s*\(", re.IGNORECASE),
@@ -494,7 +518,9 @@ RE_PY_LAUNCHES = (
     re.compile(r"\b" + re.escape(RUNPY) + r"\.", re.IGNORECASE),
 )
 QUOTED_OPERAND = " _ "
-RE_COMPILE_ONLY = re.compile(r"\b" + plain_words.either((PY_COMPILE, COMPILEALL)) + r"\b", re.IGNORECASE)
+RE_COMPILE_ONLY = deferred_pattern.deferred(
+    lambda: re.compile(r"\b" + plain_words.either((PY_COMPILE, COMPILEALL)) + r"\b", re.IGNORECASE)
+)
 WAIT_PROCESS = "Wait-Process"
 HANDLE_WAITS = ("WaitForSingleObject", "WaitForMultipleObjects", "MsgWaitForMultipleObjects")
 HANDLE_WAIT_SUFFIX = "Ex"
@@ -505,24 +531,28 @@ ASYNC_SUFFIX = "Async"
 RE_EXIT_WAIT = r"\." + re.escape(WAIT_FOR_EXIT) + r"(?:" + ASYNC_SUFFIX + r")?\s*\("
 CALL_OR_WORD = r"\s*\(|\b"
 WORD_OR_WORD = r"\b|\b"
-RE_PROCESS_WAIT = re.compile(
-    r"\b"
-    + re.escape(WAIT_PROCESS)
-    + WORD_OR_WORD
-    + plain_words.either(HANDLE_WAITS)
-    + r"(?:"
-    + HANDLE_WAIT_SUFFIX
-    + r")?\b|\b"
-    + re.escape(OS_WAITPID)
-    + CALL_OR_WORD
-    + plain_words.either(PROCESS_LOOKUPS)
-    + r"\b[^\n]*"
-    + RE_EXIT_WAIT,
-    re.IGNORECASE,
+RE_PROCESS_WAIT = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"\b"
+        + re.escape(WAIT_PROCESS)
+        + WORD_OR_WORD
+        + plain_words.either(HANDLE_WAITS)
+        + r"(?:"
+        + HANDLE_WAIT_SUFFIX
+        + r")?\b|\b"
+        + re.escape(OS_WAITPID)
+        + CALL_OR_WORD
+        + plain_words.either(PROCESS_LOOKUPS)
+        + r"\b[^\n]*"
+        + RE_EXIT_WAIT,
+        re.IGNORECASE,
+    )
 )
-RE_PROCESS_LOOKUP = re.compile(
-    r"^\s*\$?(?P<name>[A-Za-z_]\w*)\s*=(?!=)[^\n]*\b" + plain_words.either(PROCESS_LOOKUPS) + r"\b",
-    re.IGNORECASE | re.M,
+RE_PROCESS_LOOKUP = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"^\s*\$?(?P<name>[A-Za-z_]\w*)\s*=(?!=)[^\n]*\b" + plain_words.either(PROCESS_LOOKUPS) + r"\b",
+        re.IGNORECASE | re.M,
+    )
 )
 GH_CLI = "gh"
 AZ_CLI = "az"
@@ -534,62 +564,66 @@ WAIT_WORD = "wait"
 CMD_SHELL = "cmd"
 CMD_RUN_SWITCH = "/c"
 CLI_ARGUMENT_GAP = r"(?:[\"']\s*,\s*[\"']|[\"']?\s+[\"']?)"
-RE_CLI_WAIT = re.compile(
-    r"\b"
-    + GH_CLI
-    + OPTIONAL_EXE
-    + CLI_ARGUMENT_GAP
-    + command_history.RUN_WORD
-    + CLI_ARGUMENT_GAP
-    + WATCH_WORD
-    + WORD_OR_WORD
-    + GH_CLI
-    + OPTIONAL_EXE
-    + CLI_ARGUMENT_GAP
-    + PR_WORD
-    + CLI_ARGUMENT_GAP
-    + CHECKS_WORD
-    + r"\b[^\n]*?[\s\"']"
-    + re.escape(WATCH_OPTION)
-    + WORD_OR_WORD
-    + AZ_CLI
-    + OPTIONAL_CMD
-    + r"(?:"
-    + CLI_ARGUMENT_GAP
-    + r"[a-z][\w-]*)*?"
-    + CLI_ARGUMENT_GAP
-    + WAIT_WORD
-    + r"(?![\w-])",
-    re.IGNORECASE,
+RE_CLI_WAIT = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"\b"
+        + GH_CLI
+        + OPTIONAL_EXE
+        + CLI_ARGUMENT_GAP
+        + command_history.RUN_WORD
+        + CLI_ARGUMENT_GAP
+        + WATCH_WORD
+        + WORD_OR_WORD
+        + GH_CLI
+        + OPTIONAL_EXE
+        + CLI_ARGUMENT_GAP
+        + PR_WORD
+        + CLI_ARGUMENT_GAP
+        + CHECKS_WORD
+        + r"\b[^\n]*?[\s\"']"
+        + re.escape(WATCH_OPTION)
+        + WORD_OR_WORD
+        + AZ_CLI
+        + OPTIONAL_CMD
+        + r"(?:"
+        + CLI_ARGUMENT_GAP
+        + r"[a-z][\w-]*)*?"
+        + CLI_ARGUMENT_GAP
+        + WAIT_WORD
+        + r"(?![\w-])",
+        re.IGNORECASE,
+    )
 )
-RE_CLI_WAIT_COMMAND = re.compile(
-    LINE_START_GROUP
-    + re.escape(CALL_OPERATOR)
-    + r"\s*)?(?:"
-    + CMD_SHELL
-    + OPTIONAL_EXE
-    + r"\s+"
-    + re.escape(CMD_RUN_SWITCH)
-    + r"\s+)?(?:\"[^\"]*[\\/]|'[^']*[\\/]|[^\s\"']*[\\/])?(?:"
-    + GH_CLI
-    + OPTIONAL_EXE
-    + r"[\"']?\s+(?:"
-    + command_history.RUN_WORD
-    + r"\s+"
-    + WATCH_WORD
-    + r"\b|"
-    + PR_WORD
-    + r"\s+"
-    + CHECKS_WORD
-    + r"\b[^\n]*?\s"
-    + re.escape(WATCH_OPTION)
-    + r"\b)|"
-    + AZ_CLI
-    + OPTIONAL_CMD
-    + r"[\"']?(?:\s+[a-z][\w-]*)*?\s+"
-    + WAIT_WORD
-    + r"(?![\w-]))",
-    re.IGNORECASE,
+RE_CLI_WAIT_COMMAND = deferred_pattern.deferred(
+    lambda: re.compile(
+        LINE_START_GROUP
+        + re.escape(CALL_OPERATOR)
+        + r"\s*)?(?:"
+        + CMD_SHELL
+        + OPTIONAL_EXE
+        + r"\s+"
+        + re.escape(CMD_RUN_SWITCH)
+        + r"\s+)?(?:\"[^\"]*[\\/]|'[^']*[\\/]|[^\s\"']*[\\/])?(?:"
+        + GH_CLI
+        + OPTIONAL_EXE
+        + r"[\"']?\s+(?:"
+        + command_history.RUN_WORD
+        + r"\s+"
+        + WATCH_WORD
+        + r"\b|"
+        + PR_WORD
+        + r"\s+"
+        + CHECKS_WORD
+        + r"\b[^\n]*?\s"
+        + re.escape(WATCH_OPTION)
+        + r"\b)|"
+        + AZ_CLI
+        + OPTIONAL_CMD
+        + r"[\"']?(?:\s+[a-z][\w-]*)*?\s+"
+        + WAIT_WORD
+        + r"(?![\w-]))",
+        re.IGNORECASE,
+    )
 )
 STATUS_SCRIPTS = ("gate_status_cli", "gate_status", "hook_status")
 GATE_SLOT_SCRIPT = "GateSlot.ps1"
@@ -610,16 +644,18 @@ EXE_THEN_SPACE = r"(?:\.exe)?\s+"
 RE_PWSH_FILE = re.escape(PWSH) + EXE_THEN_SPACE + re.escape(FILE_OPTION) + r"\s+" + OPTIONAL_QUOTE + r"[^\"'\s]*"
 RE_SLOT_STATUS = re.escape(GATE_SLOT_SCRIPT) + OPTIONAL_QUOTE + r"\s+" + re.escape(STATUS_SWITCH)
 RE_QUEUE_SHOW = re.escape(GATE_QUEUE_SCRIPT) + OPTIONAL_QUOTE + r"\s+" + re.escape(SHOW_SWITCH)
-RE_STATUS_POLL = re.compile(
-    LINE_START_GROUP
-    + RE_PYTHON_STATUS
-    + "|"
-    + RE_PWSH_FILE
-    + RE_SLOT_STATUS
-    + r"\b|"
-    + re.escape(SCHEDULED_TASK_INFO)
-    + r"\b)",
-    re.IGNORECASE,
+RE_STATUS_POLL = deferred_pattern.deferred(
+    lambda: re.compile(
+        LINE_START_GROUP
+        + RE_PYTHON_STATUS
+        + "|"
+        + RE_PWSH_FILE
+        + RE_SLOT_STATUS
+        + r"\b|"
+        + re.escape(SCHEDULED_TASK_INFO)
+        + r"\b)",
+        re.IGNORECASE,
+    )
 )
 PYTHON_SLEEPS = ("time.sleep", "asyncio.sleep", "Event().wait")
 POWERSHELL_SLEEPS = ("Start-Sleep", "Wait-Job", "Wait-Event")
@@ -630,42 +666,48 @@ TIMEOUT_COMMAND = "timeout"
 TIMEOUT_SWITCH = "/t"
 PING_COMMAND = "ping"
 PING_COUNTS = ("-n", "/n")
-RE_SLEEP_CALL = re.compile(
-    r"\b"
-    + plain_words.either(PYTHON_SLEEPS)
-    + CALL_OR_WORD
-    + plain_words.either(POWERSHELL_SLEEPS)
-    + r"\b|"
-    + "|".join(r"\b" + owner + r"\]?::" + member + r"\b" for owner, member in STATIC_SLEEPS)
-    + r"|\b"
-    + re.escape(THREAD_SLEEP)
-    + r"\b|(?<![\w.-])"
-    + SHELL_SLEEP
-    + r"\s+(?=\d)|(?<![\w.])"
-    + SHELL_SLEEP
-    + CALL_OR_WORD
-    + TIMEOUT_COMMAND
-    + EXE_THEN_SPACE
-    + re.escape(TIMEOUT_SWITCH)
-    + WORD_OR_WORD
-    + PING_COMMAND
-    + EXE_THEN_SPACE
-    + plain_words.either(PING_COUNTS)
-    + r"\s+\d",
-    re.IGNORECASE,
+RE_SLEEP_CALL = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"\b"
+        + plain_words.either(PYTHON_SLEEPS)
+        + CALL_OR_WORD
+        + plain_words.either(POWERSHELL_SLEEPS)
+        + r"\b|"
+        + "|".join(r"\b" + owner + r"\]?::" + member + r"\b" for owner, member in STATIC_SLEEPS)
+        + r"|\b"
+        + re.escape(THREAD_SLEEP)
+        + r"\b|(?<![\w.-])"
+        + SHELL_SLEEP
+        + r"\s+(?=\d)|(?<![\w.])"
+        + SHELL_SLEEP
+        + CALL_OR_WORD
+        + TIMEOUT_COMMAND
+        + EXE_THEN_SPACE
+        + re.escape(TIMEOUT_SWITCH)
+        + WORD_OR_WORD
+        + PING_COMMAND
+        + EXE_THEN_SPACE
+        + plain_words.either(PING_COUNTS)
+        + r"\s+\d",
+        re.IGNORECASE,
+    )
 )
 MILLISECOND_UNITS = ("Milliseconds", "ms")
 SECOND_UNITS = ("Seconds", "s")
 UNIT_OPTION = "-"
-RE_LITERAL_PAUSE = re.compile(
-    r"^\s*(?:\(\s*)?(?:"
-    + re.escape(UNIT_OPTION)
-    + r"(?P<unit>"
-    + "|".join((*MILLISECOND_UNITS, *SECOND_UNITS))
-    + r")\s+)?(?P<amount>\d+(?:\.\d+)?)\s*(?:\)\s*)?$",
-    re.IGNORECASE,
+RE_LITERAL_PAUSE = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"^\s*(?:\(\s*)?(?:"
+        + re.escape(UNIT_OPTION)
+        + r"(?P<unit>"
+        + "|".join((*MILLISECOND_UNITS, *SECOND_UNITS))
+        + r")\s+)?(?P<amount>\d+(?:\.\d+)?)\s*(?:\)\s*)?$",
+        re.IGNORECASE,
+    )
 )
-RE_IMPORT_LINE = re.compile(LINE_START_GROUP + IMPORT + r"\s|" + FROM + r"\s+\S+\s+" + IMPORT + r"\s)", re.IGNORECASE)
+RE_IMPORT_LINE = deferred_pattern.deferred(
+    lambda: re.compile(LINE_START_GROUP + IMPORT + r"\s|" + FROM + r"\s+\S+\s+" + IMPORT + r"\s)", re.IGNORECASE)
+)
 SETTLE_PAUSE_SECONDS = 5
 WATCHED_STATE_WORDS = (
     "GATE:",
@@ -682,31 +724,41 @@ WATCHED_STATE_WORDS = (
     "gatejobs",
     ".gate.log",
 )
-RE_WATCHED_STATE = re.compile(
-    plain_words.either(WATCHED_STATE_WORDS)
-    + r"|"
-    + re.escape(claude_code_protocol.OUTPUT_SUFFIX)
-    + r"\b|[\\/]"
-    + claude_code_protocol.TASKS_FOLDER
-    + r"[\\/]|"
-    + re.escape(pytest_args.TEST_PREFIX)
-    + r"\w+"
-    + re.escape(workspace_names.PYTHON_SUFFIX)
-    + r"|"
-    + re.escape(HARNESS_PS_PREFIX)
-    + r"[\w-]+"
-    + re.escape(workspace_names.POWERSHELL_SUFFIX),
-    re.IGNORECASE,
+RE_WATCHED_STATE = deferred_pattern.deferred(
+    lambda: re.compile(
+        plain_words.either(WATCHED_STATE_WORDS)
+        + r"|"
+        + re.escape(claude_code_protocol.OUTPUT_SUFFIX)
+        + r"\b|[\\/]"
+        + claude_code_protocol.TASKS_FOLDER
+        + r"[\\/]|"
+        + re.escape(pytest_args.TEST_PREFIX)
+        + r"\w+"
+        + re.escape(workspace_names.PYTHON_SUFFIX)
+        + r"|"
+        + re.escape(HARNESS_PS_PREFIX)
+        + r"[\w-]+"
+        + re.escape(workspace_names.POWERSHELL_SUFFIX),
+        re.IGNORECASE,
+    )
 )
 LOOP_STATEMENTS = ("while", "for", "until")
 LOOP_HEADS = ("while", "foreach", "for")
 DO_WORD = "do"
-RE_LOOP_STATEMENT = re.compile(r"^\s*" + plain_words.either(LOOP_STATEMENTS) + r"\b", re.IGNORECASE | re.MULTILINE)
-RE_LOOP_HEAD = re.compile(r"\b" + plain_words.either(LOOP_HEADS) + CALL_OPEN_SPACED, re.IGNORECASE)
-RE_DO_BLOCK = re.compile(r"\b" + DO_WORD + r"\s*\{", re.IGNORECASE)
+RE_LOOP_STATEMENT = deferred_pattern.deferred(
+    lambda: re.compile(r"^\s*" + plain_words.either(LOOP_STATEMENTS) + r"\b", re.IGNORECASE | re.MULTILINE)
+)
+RE_LOOP_HEAD = deferred_pattern.deferred(
+    lambda: re.compile(r"\b" + plain_words.either(LOOP_HEADS) + CALL_OPEN_SPACED, re.IGNORECASE)
+)
+RE_DO_BLOCK = deferred_pattern.deferred(lambda: re.compile(r"\b" + DO_WORD + r"\s*\{", re.IGNORECASE))
 LOOP_PATTERNS = (RE_LOOP_STATEMENT, RE_LOOP_HEAD, RE_DO_BLOCK)
-RE_GIT_LAUNCH = re.compile(r"[\[(]\s*[\"']" + re.escape(git_args.GIT) + r"(?:\.exe)?[\"']", re.IGNORECASE)
-RE_GATE_PS1 = re.compile(r"(?:^|[\\/\"'\s])" + re.escape(workspace_names.GATE_PS1) + r"\b", re.IGNORECASE)
+RE_GIT_LAUNCH = deferred_pattern.deferred(
+    lambda: re.compile(r"[\[(]\s*[\"']" + re.escape(git_args.GIT) + r"(?:\.exe)?[\"']", re.IGNORECASE)
+)
+RE_GATE_PS1 = deferred_pattern.deferred(
+    lambda: re.compile(r"(?:^|[\\/\"'\s])" + re.escape(workspace_names.GATE_PS1) + r"\b", re.IGNORECASE)
+)
 PROBE_OPTION = "-Probe"
 SINGLE_GROUP = "single"
 DOUBLE_GROUP = "double"
@@ -720,7 +772,9 @@ OPTION_VALUE = (
     + BARE_GROUP
     + r">[^\s'\"]+))"
 )
-RE_PROBE_ARGUMENT = re.compile(r"\s" + re.escape(PROBE_OPTION) + OPTION_VALUE, re.IGNORECASE)
+RE_PROBE_ARGUMENT = deferred_pattern.deferred(
+    lambda: re.compile(r"\s" + re.escape(PROBE_OPTION) + OPTION_VALUE, re.IGNORECASE)
+)
 GREP_OPTION = "--grep"
 NAME_PATTERN_OPTION = "--testNamePattern"
 FILTER_OPTION = "--filter-"
@@ -747,145 +801,164 @@ FILTERED = re.escape(FILTER_OPTION) + plain_words.either(FILTER_KINDS)
 VITEST_RUN = r"\b" + re.escape(VITEST) + OPTIONAL_CMD + QUOTE_MARKS + r"?\s+" + command_history.RUN_WORD + r"\b"
 PLAYWRIGHT_TEST = r"\b" + plain_words.phrase_pattern((PLAYWRIGHT, TEST_WORD)) + r"\b"
 NAMED_TEST = r"\s" + re.escape(TEST_NAME_OPTION) + r"\s"
-RE_NARROWED_RUN = re.compile(
-    plain_words.either((GREP_OPTION, NAME_PATTERN_OPTION))
-    + r"\b|"
-    + FILTERED
-    + r"\b|"
-    + re.escape(FULLY_QUALIFIED_NAME)
-    + r"|"
-    + VITEST_RUN
-    + LINE_REST
-    + r"?(?:"
-    + NAMED_TEST
-    + r"|"
-    + SPEC_FILE
-    + r")|"
-    + PLAYWRIGHT_TEST
-    + LINE_REST
-    + r"?"
-    + SPEC_FILE
-    + r"|\b"
-    + re.escape(PYTEST)
-    + r"\b"
-    + LINE_REST
-    + r"?(?:\s"
-    + re.escape(KEYWORD_OPTION)
-    + r"\s|[\w./\\-]+"
-    + re.escape(workspace_names.PYTHON_SUFFIX)
-    + r"\b)|"
-    + re.escape(TESTS_SUFFIX)
-    + r"(?:\.\w+)*"
-    + re.escape(EXE_SUFFIX)
-    + r"\b"
-    + LINE_REST
-    + r"?\s"
-    + re.escape(SHORT_LEAD)
-    + plain_words.either(TEST_EXE_SELECTORS)
-    + r"\s|\b"
-    + re.escape(INSPECTCODE)
-    + r"\b"
-    + LINE_REST
-    + r"?\s"
-    + re.escape(LONG_LEAD)
-    + plain_words.either(INSPECT_NARROWINGS)
-    + r"\b",
-    re.IGNORECASE,
+RE_NARROWED_RUN = deferred_pattern.deferred(
+    lambda: re.compile(
+        plain_words.either((GREP_OPTION, NAME_PATTERN_OPTION))
+        + r"\b|"
+        + FILTERED
+        + r"\b|"
+        + re.escape(FULLY_QUALIFIED_NAME)
+        + r"|"
+        + VITEST_RUN
+        + LINE_REST
+        + r"?(?:"
+        + NAMED_TEST
+        + r"|"
+        + SPEC_FILE
+        + r")|"
+        + PLAYWRIGHT_TEST
+        + LINE_REST
+        + r"?"
+        + SPEC_FILE
+        + r"|\b"
+        + re.escape(PYTEST)
+        + r"\b"
+        + LINE_REST
+        + r"?(?:\s"
+        + re.escape(KEYWORD_OPTION)
+        + r"\s|[\w./\\-]+"
+        + re.escape(workspace_names.PYTHON_SUFFIX)
+        + r"\b)|"
+        + re.escape(TESTS_SUFFIX)
+        + r"(?:\.\w+)*"
+        + re.escape(EXE_SUFFIX)
+        + r"\b"
+        + LINE_REST
+        + r"?\s"
+        + re.escape(SHORT_LEAD)
+        + plain_words.either(TEST_EXE_SELECTORS)
+        + r"\s|\b"
+        + re.escape(INSPECTCODE)
+        + r"\b"
+        + LINE_REST
+        + r"?\s"
+        + re.escape(LONG_LEAD)
+        + plain_words.either(INSPECT_NARROWINGS)
+        + r"\b",
+        re.IGNORECASE,
+    )
 )
-RE_HARNESS_NARROWED = re.compile(r"\s" + plain_words.either(HARNESS_SELECTORS) + r"\b", re.IGNORECASE)
+RE_HARNESS_NARROWED = deferred_pattern.deferred(
+    lambda: re.compile(r"\s" + plain_words.either(HARNESS_SELECTORS) + r"\b", re.IGNORECASE)
+)
 SELECTION_REST = "rest"
-RE_HARNESS_SELECTION = re.compile(
-    r"\s" + plain_words.either(HARNESS_SELECTORS) + r"\s+(?P<" + SELECTION_REST + r">.*)$", re.IGNORECASE | re.DOTALL
+RE_HARNESS_SELECTION = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"\s" + plain_words.either(HARNESS_SELECTORS) + r"\s+(?P<" + SELECTION_REST + r">.*)$",
+        re.IGNORECASE | re.DOTALL,
+    )
 )
 NPM_RUN = r"\b" + plain_words.phrase_pattern((command_history.NPM, command_history.RUN_WORD)) + r"\s+"
 SCRIPT_SUFFIX = r"(?::\w+)?\b"
-RE_FULL_TEST_RUN = re.compile(
-    re.escape(FILTER_OPTION + TRAIT_KIND)
-    + WORD_OR_WORD
-    + plain_words.phrase_pattern((command_history.DOTNET, TEST_WORD))
-    + r"\b(?!"
-    + LINE_REST
-    + FILTERED
-    + r")|"
-    + NPM_RUN
-    + re.escape(TEST_WORD)
-    + SCRIPT_SUFFIX
-    + r"(?!"
-    + LINE_REST
-    + SPEC_FILE
-    + r")|"
-    + NPM_RUN
-    + re.escape(E2E_SCRIPT)
-    + SCRIPT_SUFFIX
-    + r"(?!"
-    + LINE_REST
-    + r"(?:"
-    + re.escape(GREP_OPTION)
-    + r"|"
-    + SPEC_FILE
-    + r"))|"
-    + VITEST_RUN
-    + r"(?!"
-    + LINE_REST
-    + r"(?:"
-    + NAMED_TEST
-    + r"|"
-    + SPEC_FILE
-    + r"))|"
-    + PLAYWRIGHT_TEST
-    + r"(?!"
-    + LINE_REST
-    + r"(?:"
-    + re.escape(GREP_OPTION)
-    + r"|"
-    + SPEC_FILE
-    + r"))",
-    re.IGNORECASE,
+RE_FULL_TEST_RUN = deferred_pattern.deferred(
+    lambda: re.compile(
+        re.escape(FILTER_OPTION + TRAIT_KIND)
+        + WORD_OR_WORD
+        + plain_words.phrase_pattern((command_history.DOTNET, TEST_WORD))
+        + r"\b(?!"
+        + LINE_REST
+        + FILTERED
+        + r")|"
+        + NPM_RUN
+        + re.escape(TEST_WORD)
+        + SCRIPT_SUFFIX
+        + r"(?!"
+        + LINE_REST
+        + SPEC_FILE
+        + r")|"
+        + NPM_RUN
+        + re.escape(E2E_SCRIPT)
+        + SCRIPT_SUFFIX
+        + r"(?!"
+        + LINE_REST
+        + r"(?:"
+        + re.escape(GREP_OPTION)
+        + r"|"
+        + SPEC_FILE
+        + r"))|"
+        + VITEST_RUN
+        + r"(?!"
+        + LINE_REST
+        + r"(?:"
+        + NAMED_TEST
+        + r"|"
+        + SPEC_FILE
+        + r"))|"
+        + PLAYWRIGHT_TEST
+        + r"(?!"
+        + LINE_REST
+        + r"(?:"
+        + re.escape(GREP_OPTION)
+        + r"|"
+        + SPEC_FILE
+        + r"))",
+        re.IGNORECASE,
+    )
 )
-RE_TEST_FILE = re.compile(
-    r"(?:^|[\\/])(?:"
-    + re.escape(pytest_args.TEST_PREFIX)
-    + r"\w+"
-    + re.escape(workspace_names.PYTHON_SUFFIX)
-    + r"|[\w.-]*"
-    + re.escape(TEST_CLASS_WORD)
-    + r"s?"
-    + re.escape(CSHARP_SUFFIX)
-    + r"|"
-    + SPEC_FILE
-    + r")$",
-    re.IGNORECASE,
+RE_TEST_FILE = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"(?:^|[\\/])(?:"
+        + re.escape(pytest_args.TEST_PREFIX)
+        + r"\w+"
+        + re.escape(workspace_names.PYTHON_SUFFIX)
+        + r"|[\w.-]*"
+        + re.escape(TEST_CLASS_WORD)
+        + r"s?"
+        + re.escape(CSHARP_SUFFIX)
+        + r"|"
+        + SPEC_FILE
+        + r")$",
+        re.IGNORECASE,
+    )
 )
-RE_GATE_DELTA = re.compile(
-    r"(?:\b"
-    + re.escape(GATE_DELTA_NAME)
-    + r"\s*=\s*\[|"
-    + re.escape(GATE_DELTA_VARIABLE)
-    + r"\s*=\s*@\()(?P<body>.*?)[\]\)]",
-    re.DOTALL,
+RE_GATE_DELTA = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"(?:\b"
+        + re.escape(GATE_DELTA_NAME)
+        + r"\s*=\s*\[|"
+        + re.escape(GATE_DELTA_VARIABLE)
+        + r"\s*=\s*@\()(?P<body>.*?)[\]\)]",
+        re.DOTALL,
+    )
 )
-RE_QUOTED = re.compile(r"\"([^\"]+)\"|'([^']+)'")
+RE_QUOTED = deferred_pattern.deferred(lambda: re.compile(r"\"([^\"]+)\"|'([^']+)'"))
 PLANT_PREFIX = "plant:"
 VARIABLE_MARK = "$"
-RE_VARIABLE_STEP = re.compile(
-    plain_words.WORD_GROUP
-    + re.escape(command_history.NPM)
-    + r"\s+"
-    + command_history.RUN_WORD
-    + r"|"
-    + re.escape(command_history.DOTNET)
-    + r")\s+"
-    + re.escape(VARIABLE_MARK),
-    re.IGNORECASE,
+RE_VARIABLE_STEP = deferred_pattern.deferred(
+    lambda: re.compile(
+        plain_words.WORD_GROUP
+        + re.escape(command_history.NPM)
+        + r"\s+"
+        + command_history.RUN_WORD
+        + r"|"
+        + re.escape(command_history.DOTNET)
+        + r")\s+"
+        + re.escape(VARIABLE_MARK),
+        re.IGNORECASE,
+    )
 )
 GATE_LIBRARY_FILE = "GateCommon.ps1"
 GATE_LIBRARY_NAMES = plain_words.either((GATE_LIBRARY_FILE, gates_checkout.GATE_LIBRARY))
 DOT_SOURCE = "."
 IMPORT_MODULE = "Import-Module"
-RE_GATE_LIBRARY = re.compile(GATE_LIBRARY_NAMES, re.IGNORECASE)
-RE_GATE_LIBRARY_VARIABLE = re.compile(r"\$([\w:]+)\s*=[^=\n][^\n]*" + GATE_LIBRARY_NAMES, re.IGNORECASE)
-RE_SCRIPT_LOAD = re.compile(
-    r"^\s*" + plain_words.either((DOT_SOURCE, IMPORT_MODULE)) + r"\s+(?P<target>[^\n]+)", re.IGNORECASE | re.M
+RE_GATE_LIBRARY = deferred_pattern.deferred(lambda: re.compile(GATE_LIBRARY_NAMES, re.IGNORECASE))
+RE_GATE_LIBRARY_VARIABLE = deferred_pattern.deferred(
+    lambda: re.compile(r"\$([\w:]+)\s*=[^=\n][^\n]*" + GATE_LIBRARY_NAMES, re.IGNORECASE)
+)
+RE_SCRIPT_LOAD = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"^\s*" + plain_words.either((DOT_SOURCE, IMPORT_MODULE)) + r"\s+(?P<target>[^\n]+)", re.IGNORECASE | re.M
+    )
 )
 RUNNER_NAMES = plain_words.either((PYTHON, PWSH, POWERSHELL_EXE, PY_LAUNCHER))
 RUN_TARGET_SEPARATOR = r"[\"']?(?:\s*,\s*|\s+)"
@@ -915,9 +988,13 @@ COMMENT_BLOCK_OPEN = "<#"
 COMMENT_BLOCK_CLOSE = "#>"
 LINE_COMMENT_MARKS = ("#", "//")
 BATCH_REMARK = "REM"
-RE_BLOCK_COMMENT = re.compile(re.escape(COMMENT_BLOCK_OPEN) + r".*?" + re.escape(COMMENT_BLOCK_CLOSE), re.DOTALL)
-RE_LINE_COMMENT = re.compile(
-    LINE_START_GROUP + plain_words.either(LINE_COMMENT_MARKS) + r"|" + BATCH_REMARK + r"\s)", re.IGNORECASE
+RE_BLOCK_COMMENT = deferred_pattern.deferred(
+    lambda: re.compile(re.escape(COMMENT_BLOCK_OPEN) + r".*?" + re.escape(COMMENT_BLOCK_CLOSE), re.DOTALL)
+)
+RE_LINE_COMMENT = deferred_pattern.deferred(
+    lambda: re.compile(
+        LINE_START_GROUP + plain_words.either(LINE_COMMENT_MARKS) + r"|" + BATCH_REMARK + r"\s)", re.IGNORECASE
+    )
 )
 
 
@@ -950,39 +1027,54 @@ def compared(operator: str, event: str) -> str:
 
 RE_PULL_REQUEST_TRIGGER = trigger_line(PULL_REQUEST)
 RE_PUSH_TRIGGER = trigger_line(PUSH)
-RE_OFF_PULL_REQUEST = re.compile(
-    plain_words.either((DISPATCH, SCHEDULE))
-    + r"|"
-    + compared(NOT_EQUAL, PULL_REQUEST)
-    + r"|"
-    + compared(EQUAL, PUSH)
-    + r"|"
-    + re.escape(GITHUB_REF)
-    + r"\s*"
-    + re.escape(EQUAL),
-    re.IGNORECASE,
+RE_OFF_PULL_REQUEST = deferred_pattern.deferred(
+    lambda: re.compile(
+        plain_words.either((DISPATCH, SCHEDULE))
+        + r"|"
+        + compared(NOT_EQUAL, PULL_REQUEST)
+        + r"|"
+        + compared(EQUAL, PUSH)
+        + r"|"
+        + re.escape(GITHUB_REF)
+        + r"\s*"
+        + re.escape(EQUAL),
+        re.IGNORECASE,
+    )
 )
-RE_OFF_PUSH = re.compile(
-    plain_words.either((DISPATCH, SCHEDULE)) + r"|" + compared(NOT_EQUAL, PUSH) + r"|" + compared(EQUAL, PULL_REQUEST),
-    re.IGNORECASE,
+RE_OFF_PUSH = deferred_pattern.deferred(
+    lambda: re.compile(
+        plain_words.either((DISPATCH, SCHEDULE))
+        + r"|"
+        + compared(NOT_EQUAL, PUSH)
+        + r"|"
+        + compared(EQUAL, PULL_REQUEST),
+        re.IGNORECASE,
+    )
 )
 TESTS_PART = "Tests"
 CATEGORY_FILTER = "Category="
 STRYKER = "stryker"
-RE_TEST_PROJECT = re.compile(r"(?<![\w.])([A-Za-z]\w*(?:\.\w+)*?\." + re.escape(TESTS_PART) + r"\.\w+)")
-RE_TRAIT = re.compile(re.escape(CATEGORY_FILTER) + r"(\w+)")
-RE_NPM_SCRIPT = re.compile(
-    r"\b"
-    + re.escape(command_history.NPM)
-    + r"\s+"
-    + re.escape(command_history.RUN_WORD)
-    + r"(?:"
-    + re.escape(command_history.RUN_SCRIPT_SUFFIX)
-    + r")?\s+([\w:.-]+)",
-    re.IGNORECASE,
+RE_TEST_PROJECT = deferred_pattern.deferred(
+    lambda: re.compile(r"(?<![\w.])([A-Za-z]\w*(?:\.\w+)*?\." + re.escape(TESTS_PART) + r"\.\w+)")
 )
-RE_NPM_TEST = re.compile(
-    r"\b" + re.escape(command_history.NPM) + r"\s+" + plain_words.either(NPM_TEST_WORDS) + r"(?:\s|$)", re.IGNORECASE
+RE_TRAIT = deferred_pattern.deferred(lambda: re.compile(re.escape(CATEGORY_FILTER) + r"(\w+)"))
+RE_NPM_SCRIPT = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"\b"
+        + re.escape(command_history.NPM)
+        + r"\s+"
+        + re.escape(command_history.RUN_WORD)
+        + r"(?:"
+        + re.escape(command_history.RUN_SCRIPT_SUFFIX)
+        + r")?\s+([\w:.-]+)",
+        re.IGNORECASE,
+    )
+)
+RE_NPM_TEST = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"\b" + re.escape(command_history.NPM) + r"\s+" + plain_words.either(NPM_TEST_WORDS) + r"(?:\s|$)",
+        re.IGNORECASE,
+    )
 )
 NPM_TEST_IDENTITY = (
     r"\b" + re.escape(command_history.NPM) + r"\s+" + plain_words.either(NPM_TEST_WORDS) + r"\b(?![\w:.-])"
@@ -1018,7 +1110,7 @@ TOOL_IDENTITIES = [
     ),
     (re.compile(JB_INSPECTCODE, re.IGNORECASE), JB_INSPECTCODE),
 ]
-RE_TOKEN_PUNCTUATION = re.compile(r"[\"',\[\]]")
+RE_TOKEN_PUNCTUATION = deferred_pattern.deferred(lambda: re.compile(r"[\"',\[\]]"))
 
 
 def hook_state_root(*, cadence: Cadence) -> str:
@@ -1471,25 +1563,29 @@ REPEATED_POLL_REASON = messages.Message(
 
 IN_TURN_POLL_LIMIT = 2
 RESOURCE_SAMPLERS = ("Get-Process", "Get-Counter")
-RE_RESOURCE_SAMPLE = re.compile(
-    LINE_START_GROUP
-    + "|".join(map(re.escape, RESOURCE_SAMPLERS))
-    + r"|Get-CimInstance\s+(?:-ClassName\s+)?Win32_(?:Process|OperatingSystem|PerfFormatted\w*))\b",
-    re.IGNORECASE,
+RE_RESOURCE_SAMPLE = deferred_pattern.deferred(
+    lambda: re.compile(
+        LINE_START_GROUP
+        + "|".join(map(re.escape, RESOURCE_SAMPLERS))
+        + r"|Get-CimInstance\s+(?:-ClassName\s+)?Win32_(?:Process|OperatingSystem|PerfFormatted\w*))\b",
+        re.IGNORECASE,
+    )
 )
 MONITOR_WORD = "monitor"
 MONITORED_RESOURCES = ("memory", "cpu")
 RESOURCE_WORDS = ("performance", *MONITORED_RESOURCES)
 RE_MONITOR = r"\b" + MONITOR_WORD + r"\w*\b"
-RE_MONITORING_ASK = re.compile(
-    RE_MONITOR
-    + r"[^.?!]*\b(?:"
-    + "|".join(RESOURCE_WORDS)
-    + r")\b|\b(?:"
-    + "|".join(MONITORED_RESOURCES)
-    + r")\b[^.?!]*"
-    + RE_MONITOR,
-    re.IGNORECASE,
+RE_MONITORING_ASK = deferred_pattern.deferred(
+    lambda: re.compile(
+        RE_MONITOR
+        + r"[^.?!]*\b(?:"
+        + "|".join(RESOURCE_WORDS)
+        + r")\b|\b(?:"
+        + "|".join(MONITORED_RESOURCES)
+        + r")\b[^.?!]*"
+        + RE_MONITOR,
+        re.IGNORECASE,
+    )
 )
 IN_TURN_POLL_REASON = messages.Message(
     "gate_cadence_check.IN_TURN_POLL_REASON",
@@ -1511,37 +1607,41 @@ MEASURE_VERB = "Measure-"
 DATE_NOUN = "Date"
 TEST_PATH = "Test-Path"
 TASKLIST = "tasklist"
-RE_MEASURING_COMMAND = re.compile(
-    LINE_START_GROUP
-    + re.escape(GET_VERB)
-    + r"(?!"
-    + DATE_NOUN
-    + r"\b)[A-Za-z]+\b|"
-    + re.escape(MEASURE_VERB)
-    + r"[A-Za-z]+\b|"
-    + re.escape(TEST_PATH)
-    + r"\b|"
-    + TASKLIST
-    + r"(?:\.exe)?\b|"
-    + RE_PWSH_FILE
-    + "(?:"
-    + RE_QUEUE_SHOW
-    + "|"
-    + RE_SLOT_STATUS
-    + r")\b|"
-    + RE_PYTHON_STATUS
-    + ")",
-    re.IGNORECASE,
+RE_MEASURING_COMMAND = deferred_pattern.deferred(
+    lambda: re.compile(
+        LINE_START_GROUP
+        + re.escape(GET_VERB)
+        + r"(?!"
+        + DATE_NOUN
+        + r"\b)[A-Za-z]+\b|"
+        + re.escape(MEASURE_VERB)
+        + r"[A-Za-z]+\b|"
+        + re.escape(TEST_PATH)
+        + r"\b|"
+        + TASKLIST
+        + r"(?:\.exe)?\b|"
+        + RE_PWSH_FILE
+        + "(?:"
+        + RE_QUEUE_SHOW
+        + "|"
+        + RE_SLOT_STATUS
+        + r")\b|"
+        + RE_PYTHON_STATUS
+        + ")",
+        re.IGNORECASE,
+    )
 )
-RE_MEASURING_CALL = re.compile(
-    plain_words.WORD_GROUP
-    + re.escape(GET_VERB)
-    + "|"
-    + re.escape(MEASURE_VERB)
-    + r")[A-Z]+\b|\b"
-    + re.escape(TEST_PATH)
-    + r"\b",
-    re.IGNORECASE,
+RE_MEASURING_CALL = deferred_pattern.deferred(
+    lambda: re.compile(
+        plain_words.WORD_GROUP
+        + re.escape(GET_VERB)
+        + "|"
+        + re.escape(MEASURE_VERB)
+        + r")[A-Z]+\b|\b"
+        + re.escape(TEST_PATH)
+        + r"\b",
+        re.IGNORECASE,
+    )
 )
 ACTING_VERBS = (
     "Set",
@@ -1572,20 +1672,27 @@ ACTING_VERBS = (
 )
 QUIET_NOUNS = ("Output", "Host")
 ACTING_PROGRAMS = ("git", "python", "dotnet", "npm", "npx", "gh", "az", "pwsh", "powershell", "node", "claude")
-RE_ACTING_CALL = re.compile(
-    plain_words.WORD_GROUP
-    + "|".join(ACTING_VERBS)
-    + r")-(?!"
-    + "|".join(noun + r"\b" for noun in QUIET_NOUNS)
-    + r")[A-Za-z]+\b|(?<![\w.-])(?:"
-    + "|".join(ACTING_PROGRAMS)
-    + r")(?:\.exe|\.cmd)?\b|^\s*&|\.(?:Kill|Start|WriteAll\w*)\s*\(",
-    re.IGNORECASE | re.MULTILINE,
+RE_ACTING_CALL = deferred_pattern.deferred(
+    lambda: re.compile(
+        plain_words.WORD_GROUP
+        + "|".join(ACTING_VERBS)
+        + r")-(?!"
+        + "|".join(noun + r"\b" for noun in QUIET_NOUNS)
+        + r")[A-Za-z]+\b|(?<![\w.-])(?:"
+        + "|".join(ACTING_PROGRAMS)
+        + r")(?:\.exe|\.cmd)?\b|^\s*&|\.(?:Kill|Start|WriteAll\w*)\s*\(",
+        re.IGNORECASE | re.MULTILINE,
+    )
 )
 READ_TOOLS = (claude_code_protocol.READ, claude_code_protocol.GREP, claude_code_protocol.GLOB)
-RE_TASK_OUTPUT_PATH = re.compile(
-    re.escape(claude_code_protocol.OUTPUT_SUFFIX) + r"\b|[\\/]" + claude_code_protocol.TASKS_FOLDER + r"(?:[\\/]|$)",
-    re.IGNORECASE,
+RE_TASK_OUTPUT_PATH = deferred_pattern.deferred(
+    lambda: re.compile(
+        re.escape(claude_code_protocol.OUTPUT_SUFFIX)
+        + r"\b|[\\/]"
+        + claude_code_protocol.TASKS_FOLDER
+        + r"(?:[\\/]|$)",
+        re.IGNORECASE,
+    )
 )
 
 GREEN_REASON = messages.Message(
@@ -1939,7 +2046,7 @@ def script_entry(path: str, *, cadence: Cadence) -> tuple[bool, str | None, bool
     key = KEY_SEPARATOR.join(
         (
             os.path.basename(path).lower(),
-            hashlib.sha256(body.encode(text_lines.UTF8, errors=text_lines.REPLACE)).hexdigest(),
+            sha256_digest.hex_of(body.encode(text_lines.UTF8, errors=text_lines.REPLACE)),
             str(data),
         )
     )
@@ -1952,11 +2059,11 @@ def is_harness(path: str) -> bool:
     return bool(RE_HARNESS_NAME.search(path))
 
 
-RE_ARGUMENT_HARNESS = re.compile(
-    r"(?:^|[\s\"'=,])(?:[^\s\"']*[\\/])?" + HARNESS_NAMES + r"(?=[\s\"',]|$)", re.IGNORECASE
+RE_ARGUMENT_HARNESS = deferred_pattern.deferred(
+    lambda: re.compile(r"(?:^|[\s\"'=,])(?:[^\s\"']*[\\/])?" + HARNESS_NAMES + r"(?=[\s\"',]|$)", re.IGNORECASE)
 )
-RE_PY_ARGV = re.compile(r"\b" + re.escape(SYS_ARGV) + r"\b", re.IGNORECASE)
-RE_PS_ARGS = re.compile(re.escape(PS_ARGS) + r"\b", re.IGNORECASE)
+RE_PY_ARGV = deferred_pattern.deferred(lambda: re.compile(r"\b" + re.escape(SYS_ARGV) + r"\b", re.IGNORECASE))
+RE_PS_ARGS = deferred_pattern.deferred(lambda: re.compile(re.escape(PS_ARGS) + r"\b", re.IGNORECASE))
 
 
 def python_launches(text: str) -> bool:
@@ -2049,10 +2156,13 @@ CONDITION_OPEN = "("
 CONDITION_CLOSE = ")"
 BLOCK_OPEN = "{"
 BLOCK_CLOSE = "}"
-RE_ONLY_BRANCH = re.compile(
-    r"\b" + IF_WORD + r"\s*(?=" + re.escape(CONDITION_OPEN) + r"\s*" + re.escape(ONLY_PARAMETER) + r"\b)", re.IGNORECASE
+RE_ONLY_BRANCH = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"\b" + IF_WORD + r"\s*(?=" + re.escape(CONDITION_OPEN) + r"\s*" + re.escape(ONLY_PARAMETER) + r"\b)",
+        re.IGNORECASE,
+    )
 )
-RE_BLOCK_START = re.compile(r"\s*" + re.escape(BLOCK_OPEN))
+RE_BLOCK_START = deferred_pattern.deferred(lambda: re.compile(r"\s*" + re.escape(BLOCK_OPEN)))
 
 
 def closing_index(code: str, start: int, opener: str, closer: str) -> int:
@@ -2527,37 +2637,47 @@ TEST_FRAMEWORK_PATTERNS = tuple(
         r"['\"]" + re.escape(PYTEST) + r"['\"]\s*[,\]]",
     )
 )
-RE_ARGV_FRAMEWORK = re.compile(
-    re.escape(python_args.MODULE_OPTION)
-    + r"\s+"
-    + plain_words.either((PYTEST, UNITTEST))
-    + r"|['\"]"
-    + re.escape(PYTEST)
-    + r"['\"]\s*[,\]]",
-    re.IGNORECASE,
+RE_ARGV_FRAMEWORK = deferred_pattern.deferred(
+    lambda: re.compile(
+        re.escape(python_args.MODULE_OPTION)
+        + r"\s+"
+        + plain_words.either((PYTEST, UNITTEST))
+        + r"|['\"]"
+        + re.escape(PYTEST)
+        + r"['\"]\s*[,\]]",
+        re.IGNORECASE,
+    )
 )
-RE_PACKAGE_NAMED = re.compile(r"(?<![\w-])" + re.escape(PACKAGE_NAME) + r"(?=[\\/.])")
-RE_PY_PATH_MUTATION = re.compile(
-    r"\b"
-    + re.escape(SYS_PATH)
-    + r"\."
-    + plain_words.either(PATH_MUTATIONS)
-    + CALL_OR_WORD
-    + re.escape(SYS_PATH)
-    + r"\s*\+?=",
-    re.IGNORECASE,
+RE_PACKAGE_NAMED = deferred_pattern.deferred(
+    lambda: re.compile(r"(?<![\w-])" + re.escape(PACKAGE_NAME) + r"(?=[\\/.])")
+)
+RE_PY_PATH_MUTATION = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"\b"
+        + re.escape(SYS_PATH)
+        + r"\."
+        + plain_words.either(PATH_MUTATIONS)
+        + CALL_OR_WORD
+        + re.escape(SYS_PATH)
+        + r"\s*\+?=",
+        re.IGNORECASE,
+    )
 )
 PY_FILE_LOADERS = ("spec_from_file_location", RUNPY + ".run_path", "importlib.import_module")
-RE_PY_FILE_LOAD = re.compile(r"\b" + plain_words.either(PY_FILE_LOADERS) + CALL_OPEN_SPACED, re.IGNORECASE)
-RE_PY_IMPORTED = re.compile(
-    r"^[ \t]*(?:"
-    + re.escape(IMPORT)
-    + r"[ \t]+(?P<modules>[\w., \t]+)|"
-    + re.escape(FROM)
-    + r"[ \t]+(?P<package>[\w.]+)[ \t]+"
-    + re.escape(IMPORT)
-    + r"[ \t]+\(?(?P<names>[\w., \t]+))[^\r\n]*",
-    re.MULTILINE,
+RE_PY_FILE_LOAD = deferred_pattern.deferred(
+    lambda: re.compile(r"\b" + plain_words.either(PY_FILE_LOADERS) + CALL_OPEN_SPACED, re.IGNORECASE)
+)
+RE_PY_IMPORTED = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"^[ \t]*(?:"
+        + re.escape(IMPORT)
+        + r"[ \t]+(?P<modules>[\w., \t]+)|"
+        + re.escape(FROM)
+        + r"[ \t]+(?P<package>[\w.]+)[ \t]+"
+        + re.escape(IMPORT)
+        + r"[ \t]+\(?(?P<names>[\w., \t]+))[^\r\n]*",
+        re.MULTILINE,
+    )
 )
 POWERSHELL_MODULE_SUFFIX = ".psm1"
 PATH_ONLY_MODULES = frozenset({claude_temp.__name__, session_home.__name__})
@@ -2576,15 +2696,17 @@ def library_load_pattern(folder: str) -> re.Pattern[str]:
     )
 
 
-RE_TEST_MODULE = re.compile(
-    r"\b"
-    + re.escape(pytest_args.TEST_PREFIX)
-    + r"\w+|\b"
-    + re.escape(HARNESS_PS_PREFIX)
-    + r"[\w-]+|"
-    + re.escape(TESTS_SUFFIX)
-    + r"\b",
-    re.IGNORECASE,
+RE_TEST_MODULE = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"\b"
+        + re.escape(pytest_args.TEST_PREFIX)
+        + r"\w+|\b"
+        + re.escape(HARNESS_PS_PREFIX)
+        + r"[\w-]+|"
+        + re.escape(TESTS_SUFFIX)
+        + r"\b",
+        re.IGNORECASE,
+    )
 )
 
 
@@ -2968,7 +3090,7 @@ def is_settle_pause(code: str, sleep: re.Match[str]) -> bool:
     return seconds <= SETTLE_PAUSE_SECONDS and bool(work)
 
 
-RE_DECLARATION_NAME = re.compile(re.escape(claude_temp.WORK_PRODUCTS), re.IGNORECASE)
+RE_DECLARATION_NAME = deferred_pattern.deferred(lambda: re.compile(re.escape(claude_temp.WORK_PRODUCTS), re.IGNORECASE))
 OPEN_CALL = "open("
 WRITE_MODES = "wax"
 PATH_WRITES = (".write_text(", ".write_bytes(")
@@ -2979,22 +3101,26 @@ TARGET_FIRST_WRITES = ("Set-Content", "Add-Content", "Out-File", "Move-Item", "N
 CMDLET_WRITES = (*TARGET_FIRST_WRITES, COPY_ITEM)
 DOTNET_WRITES = ("WriteAllText", "WriteAllBytes", "WriteAllLines")
 DESTINATION_OPTION = "-Destination"
-RE_FILE_WRITE = re.compile(
-    re.escape(OPEN_CALL)
-    + r"[^)]*['\"]["
-    + WRITE_MODES
-    + r"]b?\+?['\"]|"
-    + plain_words.either((*PATH_WRITES, JSON_DUMP))
-    + r"|"
-    + plain_words.either(SHUTIL_WRITES)
-    + r"\w*\(|\b"
-    + plain_words.either(CMDLET_WRITES)
-    + r"\b|"
-    + plain_words.either(DOTNET_WRITES),
-    re.IGNORECASE,
+RE_FILE_WRITE = deferred_pattern.deferred(
+    lambda: re.compile(
+        re.escape(OPEN_CALL)
+        + r"[^)]*['\"]["
+        + WRITE_MODES
+        + r"]b?\+?['\"]|"
+        + plain_words.either((*PATH_WRITES, JSON_DUMP))
+        + r"|"
+        + plain_words.either(SHUTIL_WRITES)
+        + r"\w*\(|\b"
+        + plain_words.either(CMDLET_WRITES)
+        + r"\b|"
+        + plain_words.either(DOTNET_WRITES),
+        re.IGNORECASE,
+    )
 )
-RE_COPY_ITEM = re.compile(r"^\s*" + re.escape(COPY_ITEM) + r"\b", re.IGNORECASE)
-RE_COPY_DESTINATION = re.compile(re.escape(DESTINATION_OPTION) + r"\s+(\"[^\"]*\"|'[^']*'|\S+)", re.IGNORECASE)
+RE_COPY_ITEM = deferred_pattern.deferred(lambda: re.compile(r"^\s*" + re.escape(COPY_ITEM) + r"\b", re.IGNORECASE))
+RE_COPY_DESTINATION = deferred_pattern.deferred(
+    lambda: re.compile(re.escape(DESTINATION_OPTION) + r"\s+(\"[^\"]*\"|'[^']*'|\S+)", re.IGNORECASE)
+)
 
 
 def last_argument(command: str) -> str | None:
@@ -3028,23 +3154,31 @@ DECLARATION_SCRIPT_REASON = messages.Message(
     "it binds every item added after the first declaration to the operator's approval. Make the change with the CLI.",
 )
 SHUTIL_COPY = SHUTIL_WRITES[0]
-RE_COPY_CALL = re.compile(re.escape(SHUTIL_COPY) + r"\w*\(|\b" + re.escape(COPY_ITEM) + r"\b", re.IGNORECASE)
-RE_DESTINATION_PARAMETER = re.compile(re.escape(DESTINATION_OPTION) + r"\s+(?P<rest>.*)", re.IGNORECASE)
-RE_ASSIGNED_NAME = re.compile(r"^\s*(?P<name>\$?[A-Za-z_][\w:]*)\s*=(?!=)(?P<value>.+)$")
+RE_COPY_CALL = deferred_pattern.deferred(
+    lambda: re.compile(re.escape(SHUTIL_COPY) + r"\w*\(|\b" + re.escape(COPY_ITEM) + r"\b", re.IGNORECASE)
+)
+RE_DESTINATION_PARAMETER = deferred_pattern.deferred(
+    lambda: re.compile(re.escape(DESTINATION_OPTION) + r"\s+(?P<rest>.*)", re.IGNORECASE)
+)
+RE_ASSIGNED_NAME = deferred_pattern.deferred(
+    lambda: re.compile(r"^\s*(?P<name>\$?[A-Za-z_][\w:]*)\s*=(?!=)(?P<value>.+)$")
+)
 PS_BOUND_PARAMETERS = "$PSBoundParameters"
 PARAM_BLOCK = "param"
-RE_ARGUMENT_READ = re.compile(
-    re.escape(SYS_ARGV)
-    + "|"
-    + re.escape(PS_ARGS)
-    + r"\b|"
-    + re.escape(PS_BOUND_PARAMETERS)
-    + "|"
-    + PARAM_BLOCK
-    + CALL_OPEN_SPACED,
-    re.IGNORECASE,
+RE_ARGUMENT_READ = deferred_pattern.deferred(
+    lambda: re.compile(
+        re.escape(SYS_ARGV)
+        + "|"
+        + re.escape(PS_ARGS)
+        + r"\b|"
+        + re.escape(PS_BOUND_PARAMETERS)
+        + "|"
+        + PARAM_BLOCK
+        + CALL_OPEN_SPACED,
+        re.IGNORECASE,
+    )
 )
-RE_NAME_TOKEN = re.compile(r"\$?[A-Za-z_][\w:]*")
+RE_NAME_TOKEN = deferred_pattern.deferred(lambda: re.compile(r"\$?[A-Za-z_][\w:]*"))
 ARGUMENT_SEPARATOR = ","
 CALL_OPEN = "("
 
@@ -3102,7 +3236,7 @@ def writes_a_declaration(code: str, folder_from_arguments: bool = False) -> bool
     return False
 
 
-RE_PATH_SEPARATOR = re.compile(r"[\\/]")
+RE_PATH_SEPARATOR = deferred_pattern.deferred(lambda: re.compile(r"[\\/]"))
 
 
 def worktree_main(gitfile_text: str) -> str | None:
@@ -3265,8 +3399,8 @@ def dropped_pairs(entries: object) -> list[tuple[str, str]] | None:
 
 
 QUESTION_SLUG_SEPARATOR = "-"
-RE_PENDING_QUESTION = re.compile(
-    "^" + parking_lot_fields.QUESTION_LETTER + r"\d+" + QUESTION_SLUG_SEPARATOR + "[a-z0-9-]+$"
+RE_PENDING_QUESTION = deferred_pattern.deferred(
+    lambda: re.compile("^" + parking_lot_fields.QUESTION_LETTER + r"\d+" + QUESTION_SLUG_SEPARATOR + "[a-z0-9-]+$")
 )
 
 
@@ -3656,8 +3790,10 @@ def operator_approved(approval: str, said_with: SaidWith) -> bool:
     )
 
 
-RE_SENTENCE_END = re.compile(r"[.!?](?=\s|$)|\n")
-RE_QUESTION_ID = re.compile(r"\b" + parking_lot_fields.QUESTION_LETTER + r"(\d+)\b", re.IGNORECASE)
+RE_SENTENCE_END = deferred_pattern.deferred(lambda: re.compile(r"[.!?](?=\s|$)|\n"))
+RE_QUESTION_ID = deferred_pattern.deferred(
+    lambda: re.compile(r"\b" + parking_lot_fields.QUESTION_LETTER + r"(\d+)\b", re.IGNORECASE)
+)
 
 
 def operator_sentences(message: str | None) -> list[str]:
@@ -3672,8 +3808,10 @@ def operator_sentences(message: str | None) -> list[str]:
     return [piece for piece in pieces if piece.strip()]
 
 
-PARKED_ID = re.compile(
-    "^(" + parking_lot_fields.QUESTION_LETTER + r"\d+)" + re.escape(QUESTION_SLUG_SEPARATOR), re.IGNORECASE
+PARKED_ID = deferred_pattern.deferred(
+    lambda: re.compile(
+        "^(" + parking_lot_fields.QUESTION_LETTER + r"\d+)" + re.escape(QUESTION_SLUG_SEPARATOR), re.IGNORECASE
+    )
 )
 PARKED_PARTS = (parking_lot_fields.QUESTION, parking_lot_fields.RECOMMENDATION)
 SHARED_RUN = 4
@@ -3851,34 +3989,40 @@ DRY_RUN_OPTIONS = ("--check", "--dry-run", "--stat", "--numstat", "--summary", "
 QUOTED_GROUP = "quoted"
 REST_GROUP = "rest"
 CHANGED_PATH = r"(?:\"(?P<" + QUOTED_GROUP + r">[^\"]+)\"|(?P<" + BARE_GROUP + r">\S+))"
-RE_GIT_CHANGING = re.compile(
-    r"\b"
-    + re.escape(git_args.GIT)
-    + OPTIONAL_EXE
-    + r"\s+"
-    + re.escape(GIT_DIRECTORY_OPTION)
-    + r"\s+"
-    + CHANGED_PATH
-    + r"\s+(?P<verb>"
-    + plain_words.either(GIT_CHANGING_VERBS)
-    + r")(?![\w-])(?P<"
-    + REST_GROUP
-    + r">[^\r\n]*)",
-    re.IGNORECASE,
+RE_GIT_CHANGING = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"\b"
+        + re.escape(git_args.GIT)
+        + OPTIONAL_EXE
+        + r"\s+"
+        + re.escape(GIT_DIRECTORY_OPTION)
+        + r"\s+"
+        + CHANGED_PATH
+        + r"\s+(?P<verb>"
+        + plain_words.either(GIT_CHANGING_VERBS)
+        + r")(?![\w-])(?P<"
+        + REST_GROUP
+        + r">[^\r\n]*)",
+        re.IGNORECASE,
+    )
 )
-RE_NPM_CHANGING = re.compile(
-    r"\b"
-    + re.escape(command_history.NPM)
-    + OPTIONAL_CMD
-    + r"\s+"
-    + plain_words.either(NPM_CHANGING_VERBS)
-    + r"\b[^\r\n]*?"
-    + re.escape(command_history.PREFIX_OPTION)
-    + r"\s+"
-    + CHANGED_PATH,
-    re.IGNORECASE,
+RE_NPM_CHANGING = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"\b"
+        + re.escape(command_history.NPM)
+        + OPTIONAL_CMD
+        + r"\s+"
+        + plain_words.either(NPM_CHANGING_VERBS)
+        + r"\b[^\r\n]*?"
+        + re.escape(command_history.PREFIX_OPTION)
+        + r"\s+"
+        + CHANGED_PATH,
+        re.IGNORECASE,
+    )
 )
-RE_DRY_RUN = re.compile(r"(?<![\w-])" + plain_words.either(DRY_RUN_OPTIONS) + r"\b", re.IGNORECASE)
+RE_DRY_RUN = deferred_pattern.deferred(
+    lambda: re.compile(r"(?<![\w-])" + plain_words.either(DRY_RUN_OPTIONS) + r"\b", re.IGNORECASE)
+)
 
 
 def command_changed_checkout(command: str | None) -> str | None:
@@ -3931,15 +4075,17 @@ def session_command_checkouts(transcript: handle.Session, workspace: str, *, cad
 
 GATE_MANIFEST = "gate.steps.psd1"
 MANIFEST_QUOTE = "['\"]"
-RE_MANIFEST_RUFF = re.compile(
-    MANIFEST_QUOTE
-    + re.escape(python_args.MODULE_OPTION)
-    + MANIFEST_QUOTE
-    + r"\s*,\s*"
-    + MANIFEST_QUOTE
-    + re.escape(command_history.RUFF)
-    + MANIFEST_QUOTE,
-    re.IGNORECASE,
+RE_MANIFEST_RUFF = deferred_pattern.deferred(
+    lambda: re.compile(
+        MANIFEST_QUOTE
+        + re.escape(python_args.MODULE_OPTION)
+        + MANIFEST_QUOTE
+        + r"\s*,\s*"
+        + MANIFEST_QUOTE
+        + re.escape(command_history.RUFF)
+        + MANIFEST_QUOTE,
+        re.IGNORECASE,
+    )
 )
 LISTED_FILES = 10
 FILE_JOIN = ", "
@@ -4248,12 +4394,18 @@ PARAMETER_SEPARATOR = ", "
 OPEN_PAREN = "("
 CLOSE_PAREN = ")"
 PAREN_DEPTH = {OPEN_PAREN: 1, CLOSE_PAREN: -1}
-RE_QUOTED_ARGUMENT = re.compile(r"'[^']*'|\"[^\"]*\"")
-RE_NAMED_PARAMETER = re.compile(rf"(?:^|\s){re.escape(PARAMETER_DASH)}(?P<{NAME_GROUP}>[A-Za-z]\w*)")
+RE_QUOTED_ARGUMENT = deferred_pattern.deferred(lambda: re.compile(r"'[^']*'|\"[^\"]*\""))
+RE_NAMED_PARAMETER = deferred_pattern.deferred(
+    lambda: re.compile(rf"(?:^|\s){re.escape(PARAMETER_DASH)}(?P<{NAME_GROUP}>[A-Za-z]\w*)")
+)
 PARAM_KEYWORD = "param"
 PARAMETER_SIGIL = "$"
-RE_PARAM_KEYWORD = re.compile(rf"\b{PARAM_KEYWORD}\s*{re.escape(OPEN_PAREN)}", re.IGNORECASE)
-RE_PARAMETER_VARIABLE = re.compile(rf"{re.escape(PARAMETER_SIGIL)}(?P<{NAME_GROUP}>\w+)")
+RE_PARAM_KEYWORD = deferred_pattern.deferred(
+    lambda: re.compile(rf"\b{PARAM_KEYWORD}\s*{re.escape(OPEN_PAREN)}", re.IGNORECASE)
+)
+RE_PARAMETER_VARIABLE = deferred_pattern.deferred(
+    lambda: re.compile(rf"{re.escape(PARAMETER_SIGIL)}(?P<{NAME_GROUP}>\w+)")
+)
 
 
 def declared_gate_parameters(code: str) -> set[str]:
@@ -4293,10 +4445,12 @@ def undeclared_reason(parameters: list[str]) -> messages.Text:
 
 
 ONLY_OPTION = PARAMETER_DASH + ONLY_NAME
-RE_PROBE_ONLY_ARGUMENT = re.compile(r"\s" + re.escape(ONLY_OPTION) + OPTION_VALUE, re.IGNORECASE)
+RE_PROBE_ONLY_ARGUMENT = deferred_pattern.deferred(
+    lambda: re.compile(r"\s" + re.escape(ONLY_OPTION) + OPTION_VALUE, re.IGNORECASE)
+)
 
 
-RE_ADJACENT_LITERAL_BREAK = re.compile(r"([\"'])[ \t]*\r?\n[ \t]*\1")
+RE_ADJACENT_LITERAL_BREAK = deferred_pattern.deferred(lambda: re.compile(r"([\"'])[ \t]*\r?\n[ \t]*\1"))
 
 ONLY_PROBE_REASON = messages.Message(
     "gate_cadence_check.ONLY_PROBE_REASON",
@@ -5094,8 +5248,10 @@ SESSION_AUDIT_SCRIPT = "session_audit"
 AUDIT_WORD = "audit"
 AUDIT_ITEM_WIDTH = 120
 AUDIT_ITEM = messages.Message("gate_cadence_check.AUDIT_ITEM", "{repo}: {item}")
-RE_SESSION_AUDIT = re.compile(SESSION_AUDIT_SCRIPT + r"(?:_cli)?\.py[\"']?\s+[a-z]", re.IGNORECASE)
-RE_AUDIT_ASK = re.compile(r"\b" + AUDIT_WORD, re.IGNORECASE)
+RE_SESSION_AUDIT = deferred_pattern.deferred(
+    lambda: re.compile(SESSION_AUDIT_SCRIPT + r"(?:_cli)?\.py[\"']?\s+[a-z]", re.IGNORECASE)
+)
+RE_AUDIT_ASK = deferred_pattern.deferred(lambda: re.compile(r"\b" + AUDIT_WORD, re.IGNORECASE))
 
 
 def audit_asked(text: str, _key: str) -> bool:

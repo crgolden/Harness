@@ -11,6 +11,7 @@ from harness.ports import ErrorRecorder
 from harness.shared import (
     atomic_write,
     claude_code_protocol,
+    deferred_pattern,
     json_fields,
     messages,
     plain_words,
@@ -32,14 +33,14 @@ WHY_OPEN = " ({why})"
 EJECT_PREFIX = STOP_REASON.partition(WHY_OPEN)[0]
 RELEASED_AT = "releasedAt"
 RELEASE_SUFFIX = ".released.json"
-RE_WHY = re.compile(re.escape(EJECT_PREFIX) + r" \((.*?)\) and is quarantined")
+RE_WHY = deferred_pattern.deferred(lambda: re.compile(re.escape(EJECT_PREFIX) + r" \((.*?)\) and is quarantined"))
 UNREADABLE_RECORD = "unreadable record"
 UNKNOWN_WHY = "?"
 SESSION_ID = "session_id"
 WHY = "why"
 AT = "at"
 EVIDENCE = "evidence"
-EVIDENCE_BREAKS = re.compile(r"[\r\n\t]+")
+EVIDENCE_BREAKS = deferred_pattern.deferred(lambda: re.compile(r"[\r\n\t]+"))
 EVIDENCE_LIMIT = 400
 CONTINUE = "continue"
 

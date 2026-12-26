@@ -1,4 +1,4 @@
-import dataclasses
+import copy
 
 from harness.hooks import declaration
 from tests.fakes import FakeFiles
@@ -30,6 +30,6 @@ def test_must_release_the_lock_once_the_command_ends() -> None:
 def test_control_a_cli_holding_no_lock_saves_unlocked() -> None:
     files = WatchedFiles()
     bench = Bench(files=files)
-    unlocked = dataclasses.replace(bench.cli(), exclusive=declaration.unheld)
+    unlocked = copy.replace(bench.cli(), exclusive=declaration.unheld)
     declaration.run([declaration.PATH, bench.path, declaration.DECLARE], unlocked)
     assert (bool(files.locked_writes), any(files.locked_writes)) == (True, False)

@@ -2,6 +2,7 @@ import re
 from collections.abc import Iterable
 
 from harness.hooks import declaration_fields, parking_lot_fields
+from harness.shared import deferred_pattern
 
 ADDRESSED = "addressed"
 SUPERSEDED = "superseded"
@@ -45,7 +46,9 @@ ITEM_STOPWORDS = frozenset(
         "with",
     }
 )
-RE_PARKED_QUESTION = re.compile(r"(?<![\w-])" + parking_lot_fields.QUESTION_LETTER + r"\d+(?![\w])", re.IGNORECASE)
+RE_PARKED_QUESTION = deferred_pattern.deferred(
+    lambda: re.compile(r"(?<![\w-])" + parking_lot_fields.QUESTION_LETTER + r"\d+(?![\w])", re.IGNORECASE)
+)
 
 
 def open_items(data: object) -> list[str]:

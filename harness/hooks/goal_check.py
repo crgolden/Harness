@@ -9,7 +9,7 @@ from typing import Any, Protocol
 
 from harness.hooks import coordination, goal_clear, goal_pin, hook_timings
 from harness.ports import FileChecks, OpenedFiles, PathProbes, RealPaths
-from harness.shared import allowed_paths, claude_temp, messages, safe_names, workspace_names
+from harness.shared import allowed_paths, claude_temp, deferred_pattern, messages, safe_names, workspace_names
 from harness.shared import claude_code_protocol as protocol
 from harness.shared.adapter_set import Adapters, built
 from harness.shared.safe_names import safe_name
@@ -26,17 +26,19 @@ GET_DATE = "Get-Date"
 AS_UTC = "-AsUTC"
 FORMAT = "-Format"
 ROUND_TRIP = "o"
-RE_GET_DATE = re.compile(
-    r"\A\s*"
-    + re.escape(GET_DATE)
-    + r"(\s+"
-    + re.escape(AS_UTC)
-    + r")?(\s+"
-    + re.escape(FORMAT)
-    + r"\s+"
-    + re.escape(ROUND_TRIP)
-    + r")?\s*\Z",
-    re.IGNORECASE,
+RE_GET_DATE = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"\A\s*"
+        + re.escape(GET_DATE)
+        + r"(\s+"
+        + re.escape(AS_UTC)
+        + r")?(\s+"
+        + re.escape(FORMAT)
+        + r"\s+"
+        + re.escape(ROUND_TRIP)
+        + r")?\s*\Z",
+        re.IGNORECASE,
+    )
 )
 
 CLEARED_READ_TOOLS = (protocol.READ, protocol.GLOB, protocol.GREP)
@@ -73,17 +75,19 @@ PAGE_SETUP_TOOLS = (
 PYTHON = "python"
 PARKING_LOT_SCRIPT = "parking_lot.py"
 SETUP_COMMANDS = ("render", "record-url", "show")
-PAGE_SETUP_COMMAND = re.compile(
-    r"^\s*("
-    + PYTHON
-    + r"\s+\S*"
-    + re.escape(PARKING_LOT_SCRIPT)
-    + r"[\"']?\s+("
-    + "|".join(re.escape(command) for command in SETUP_COMMANDS)
-    + r")\b|"
-    + re.escape(GET_DATE)
-    + r"\b)",
-    re.IGNORECASE,
+PAGE_SETUP_COMMAND = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"^\s*("
+        + PYTHON
+        + r"\s+\S*"
+        + re.escape(PARKING_LOT_SCRIPT)
+        + r"[\"']?\s+("
+        + "|".join(re.escape(command) for command in SETUP_COMMANDS)
+        + r")\b|"
+        + re.escape(GET_DATE)
+        + r"\b)",
+        re.IGNORECASE,
+    )
 )
 
 NO_PAGE_REASON = messages.Message(

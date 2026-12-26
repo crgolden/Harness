@@ -1,4 +1,4 @@
-import dataclasses
+import copy
 import os
 from collections.abc import Callable, Mapping
 
@@ -39,7 +39,7 @@ class Workbench:
         return work_product_checks.process_checks(fake_adapters(self.files))
 
     def checks(self) -> work_product_checks.Checks:
-        return dataclasses.replace(
+        return copy.replace(
             self.live(), saying=self.saying, newest=self.newest, environ=self.environ, record=self.errors.append
         )
 

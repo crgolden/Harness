@@ -1,4 +1,4 @@
-import dataclasses
+import copy
 from typing import Any
 
 from harness.hooks import declaration_fields
@@ -76,7 +76,7 @@ def test_control_no_cadence_hook_reads_every_reading_as_an_error() -> None:
 
 def test_must_record_a_cadence_load_that_raised_and_read_every_reading_as_an_error() -> None:
     bench, loader = Bench(), Raising()
-    found = check.wait_readings(bench.transcript, readings=dataclasses.replace(bench.readings, cadence_module=loader))
+    found = check.wait_readings(bench.transcript, readings=copy.replace(bench.readings, cadence_module=loader))
     assert (found, str(picks.first(bench.errors))) == (check.UNPARKED_ERROR_SLOT_ERROR_PEER_ERROR, loader.message)
 
 
@@ -99,9 +99,7 @@ def test_must_read_the_declaration_at_the_cadence_hook_path() -> None:
 
 def test_must_record_a_declaration_read_that_raised_and_read_it_as_an_error() -> None:
     bench, raising = Bench(), Raising()
-    found = check.wait_readings(
-        bench.transcript, readings=dataclasses.replace(bench.readings, read_declaration=raising)
-    )
+    found = check.wait_readings(bench.transcript, readings=copy.replace(bench.readings, read_declaration=raising))
     assert (found, str(picks.first(bench.errors))) == (
         readings(check.READING_ERROR, check.READING_NONE, check.READING_NONE),
         raising.message,

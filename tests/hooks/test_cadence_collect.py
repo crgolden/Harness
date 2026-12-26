@@ -1,4 +1,4 @@
-import dataclasses
+import copy
 from typing import Any
 
 import pytest
@@ -220,7 +220,7 @@ def test_must_fold_apart_for_each_history_judge() -> None:
     bench = Bench()
     transcript = bench.transcript()
     call = finished_call(bench, transcript, judged_no_gate(bench))
-    other = dataclasses.replace(bench.cadence, history_judge=history_of_every_call)
+    other = copy.replace(bench.cadence, history_judge=history_of_every_call)
     dropped = collected(transcript, every_call, cadence=bench.cadence)
     kept = collected(transcript, every_call, cadence=other)
     assert (dropped, [found[command_history.GATE_ID] for found in kept]) == ([], [call])

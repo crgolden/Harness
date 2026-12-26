@@ -1,4 +1,4 @@
-import dataclasses
+import copy
 from datetime import UTC, datetime
 from typing import Any
 
@@ -516,19 +516,19 @@ def judged_twice(first: scan.Judges, second: scan.Judges, *records: Record) -> d
 
 def test_must_keep_the_verdicts_each_judge_gave_a_launch_when_its_code_changes_under_its_name() -> None:
     call, first = word(), judges()
-    second = dataclasses.replace(first, gate=refused, history=refused)
+    second = copy.replace(first, gate=refused, history=refused)
     assert call in judged_twice(first, second, shell_call(call), own_result(call))[scan.GATES]
 
 
 def test_control_a_gate_judge_of_another_name_judges_a_launch_again() -> None:
     call, first = word(), judges()
-    second = dataclasses.replace(first, gate=refused, gate_name=word())
+    second = copy.replace(first, gate=refused, gate_name=word())
     assert judged_twice(first, second, shell_call(call), own_result(call))[scan.GATES] == {}
 
 
 def test_control_a_history_judge_of_another_name_judges_a_kept_launch_again() -> None:
     call, first = word(), judges()
-    second = dataclasses.replace(first, history=refused, history_name=word())
+    second = copy.replace(first, history=refused, history_name=word())
     assert judged_twice(first, second, shell_call(call), own_result(call))[scan.GATES] == {}
 
 

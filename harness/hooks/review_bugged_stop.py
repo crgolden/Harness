@@ -1,6 +1,5 @@
 import argparse
 import contextlib
-import hashlib
 import json
 import os
 import uuid
@@ -18,6 +17,7 @@ from harness.shared import (
     plain_words,
     run_output,
     session_home,
+    sha256_digest,
     text_lines,
 )
 from harness.shared.safe_names import safe_name
@@ -208,7 +208,7 @@ def declaration_snapshot(session_id: str, review: Review) -> tuple[str, str | No
     return (
         path,
         data.decode(text_lines.UTF8, errors=text_lines.REPLACE),
-        hashlib.sha256(data).hexdigest() if data else stop_bugged.NO_DECLARATION_DIGEST,
+        sha256_digest.hex_of(data) if data else stop_bugged.NO_DECLARATION_DIGEST,
     )
 
 

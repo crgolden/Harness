@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import contextlib
 import functools
-import hashlib
 import json
 import os
 import re
@@ -17,6 +16,7 @@ from harness.shared import (
     atomic_write,
     claude_code_protocol,
     claude_temp,
+    deferred_pattern,
     env_names,
     gates_checkout,
     git_args,
@@ -25,6 +25,7 @@ from harness.shared import (
     process_liveness,
     run_output,
     session_home,
+    sha256_digest,
     text_lines,
     utc_marks,
     workspace_names,
@@ -81,8 +82,10 @@ TICKS_PER_MICROSECOND = 10
 MICROSECOND_DIGITS = 6
 FRACTION_PAD = "0"
 FRACTION_POINT = "."
-RE_ROUND_TRIP_MOMENT = re.compile(
-    r"^(?P<seconds>\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?P<fraction>(?:\.\d+)?)" + re.escape(utc_marks.ZULU) + "$"
+RE_ROUND_TRIP_MOMENT = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"^(?P<seconds>\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?P<fraction>(?:\.\d+)?)" + re.escape(utc_marks.ZULU) + "$"
+    )
 )
 PROGRESS = "progress"
 CURRENTSTEPSTARTEDAT = "currentStepStartedAt"
@@ -92,7 +95,7 @@ GATED_GREEN = "gatedGreen"
 
 RECORD_SUFFIX = ".last.json"
 LEFTOVER_FOLDERS = ("StrykerOutput", ".sonarqube")
-LEFTOVER = re.compile(r"(^|/)" + plain_words.either(LEFTOVER_FOLDERS) + "/")
+LEFTOVER = deferred_pattern.deferred(lambda: re.compile(r"(^|/)" + plain_words.either(LEFTOVER_FOLDERS) + "/"))
 PATH_QUOTE = '"'
 
 FIELD_VERDICT = "verdict"
@@ -451,7 +454,7 @@ def working_state(checkout: str, specs: Sequence[str], found: Statuses) -> str |
         return None
     stamps = [found.files.stamp(os.path.join(checkout, path)) for path in paths if path is not None]
     state = json.dumps([list(specs), commits, entries, stamps])
-    return hashlib.sha256(state.encode(text_lines.UTF8)).hexdigest()
+    return sha256_digest.hex_of(state.encode(text_lines.UTF8))
 
 
 def tree_id(checkout: str, settings_path: str | None = None, *, statuses: Statuses | Adapters) -> str:

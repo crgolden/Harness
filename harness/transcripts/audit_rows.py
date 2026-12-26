@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import Any, TypeGuard
 
 from harness import ports
-from harness.shared import audit_catalog, claude_code_protocol, json_fields, plain_words, text_lines
+from harness.shared import audit_catalog, claude_code_protocol, deferred_pattern, json_fields, plain_words, text_lines
 from harness.transcripts import columns, transcript_file
 
 type Record = dict[str, Any]
@@ -13,15 +13,19 @@ RESIDUE_LABEL_WIDTH = 40
 IMAGE_LABEL = "(image)"
 COMMAND_ARGS_GROUP = 1
 COMMAND_NAME_GROUP = "name"
-COMMAND_NAME = re.compile(
-    claude_code_protocol.opening(claude_code_protocol.COMMAND_NAME_TAG)
-    + rf"(?P<{COMMAND_NAME_GROUP}>.*?)"
-    + claude_code_protocol.closing(claude_code_protocol.COMMAND_NAME_TAG),
-    re.DOTALL,
+COMMAND_NAME = deferred_pattern.deferred(
+    lambda: re.compile(
+        claude_code_protocol.opening(claude_code_protocol.COMMAND_NAME_TAG)
+        + rf"(?P<{COMMAND_NAME_GROUP}>.*?)"
+        + claude_code_protocol.closing(claude_code_protocol.COMMAND_NAME_TAG),
+        re.DOTALL,
+    )
 )
-COMMAND_ARGS = re.compile(
-    claude_code_protocol.COMMAND_ARGS_OPEN + r"(.*?)" + claude_code_protocol.COMMAND_ARGS_CLOSE,
-    re.DOTALL,
+COMMAND_ARGS = deferred_pattern.deferred(
+    lambda: re.compile(
+        claude_code_protocol.COMMAND_ARGS_OPEN + r"(.*?)" + claude_code_protocol.COMMAND_ARGS_CLOSE,
+        re.DOTALL,
+    )
 )
 BLOB_HARNESS_PREFIXES = (
     claude_code_protocol.TAG_OPEN,
@@ -193,9 +197,11 @@ QUEUED_KEY_PREFIX = "queued:"
 ASCII = "ascii"
 LAST_PROMPT_NEEDLE = claude_code_protocol.quoted(claude_code_protocol.LAST_PROMPT_RECORD)
 REJECTION_SUFFIX = "rejection"
-RECORD_UUID = re.compile(
-    claude_code_protocol.keyed(
-        re.escape(claude_code_protocol.UUID), "([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"
+RECORD_UUID = deferred_pattern.deferred(
+    lambda: re.compile(
+        claude_code_protocol.keyed(
+            re.escape(claude_code_protocol.UUID), "([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"
+        )
     )
 )
 AUTO_CONTINUATION_TOKEN = claude_code_protocol.quoted(claude_code_protocol.AUTO_CONTINUATION)
@@ -252,7 +258,9 @@ def shape_of(record: Record) -> tuple[str, ...]:
 TIMESTAMP_GROUP = 1
 BLOB_TOKEN = claude_code_protocol.quoted(claude_code_protocol.API_REQUEST_BLOB)
 PROMPT_RECORD_TOKENS = (LAST_PROMPT_NEEDLE, BLOB_TOKEN, AUTO_CONTINUATION_TOKEN)
-RE_RAW_TIMESTAMP = re.compile(re.escape(claude_code_protocol.quoted(claude_code_protocol.TIMESTAMP)) + rb': ?"([^"]+)"')
+RE_RAW_TIMESTAMP = deferred_pattern.deferred(
+    lambda: re.compile(re.escape(claude_code_protocol.quoted(claude_code_protocol.TIMESTAMP)) + rb': ?"([^"]+)"')
+)
 
 
 def user_blob_blocks(record: Record) -> list[str]:

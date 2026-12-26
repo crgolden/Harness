@@ -801,6 +801,11 @@ own `main()` calls, so every check keeps its harness.
   and the single process only matches them by doing less work per call. Judge a change by benching the shapes
   side by side in one interleaved run, idle and with every core busy; a figure from another run, machine or check
   set is not a baseline.
+- **What a module does at load, every call pays for.** Nothing carries over from one hook process to the next, so
+  a module under `harness/hooks`, `harness/shared` or `harness/transcripts` keeps its load small: a plain record is
+  a `NamedTuple`, since a dataclass generates and compiles its methods at every start; a module-level pattern is
+  `deferred_pattern.deferred(lambda: re.compile(...))`, compiled at its first use; and a digest comes from
+  `harness/shared/sha256_digest.py`, since importing `hashlib` loads OpenSSL.
 - **A `python -c` program is content-scanned at every process start**, so its cost grows with what the text
   says, not only its length, and a file it runs is not rescanned that way. The registered `LAUNCHER` is
   therefore a short bootstrap that runs `Hooks\launch_dispatcher.py`, which holds the fail-closed logic below;

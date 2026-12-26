@@ -1,4 +1,4 @@
-import dataclasses
+import copy
 import json
 import os
 from dataclasses import dataclass, field
@@ -60,7 +60,7 @@ def running_since(created: int) -> Process:
 
 def begun_at(created: int) -> Process:
     since = created // gate_status.TICKS_PER_MICROSECOND * gate_status.ONE_MICROSECOND
-    return dataclasses.replace(RUNNING_PROCESS, began=(gate_status.FILETIME_EPOCH + since).timestamp())
+    return copy.replace(RUNNING_PROCESS, began=(gate_status.FILETIME_EPOCH + since).timestamp())
 
 
 def process_start_ticks() -> int:

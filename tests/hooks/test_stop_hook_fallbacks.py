@@ -1,3 +1,4 @@
+import copy
 import dataclasses
 import os
 import types
@@ -245,7 +246,7 @@ def test_control_no_timestamp_has_no_age() -> None:
 def test_must_load_a_sibling_from_the_folder_beside_the_hook() -> None:
     name, file_name, loaded = word(), generated.file_name(generated.extension()), types.ModuleType(word())
     loader = LoadedModules(loaded)
-    adapters = dataclasses.replace(fake_adapters(), load=loader.load)
+    adapters = copy.replace(fake_adapters(), load=loader.load)
     assert check.sibling_module(adapters, name, file_name) is loaded
     assert loader.asked == [(name, os.path.join(os.path.dirname(os.path.abspath(check.__file__)), file_name))]
 
@@ -259,7 +260,7 @@ def peer_module(**members: object) -> types.ModuleType:
 def test_must_owe_no_peer_reply_when_the_peer_check_raises() -> None:
     errors: list[BaseException] = []
     loader = LoadedModules(peer_module(decide=raise_runtime))
-    adapters = dataclasses.replace(fake_adapters(errors=errors), load=loader.load)
+    adapters = copy.replace(fake_adapters(errors=errors), load=loader.load)
     assert (check.peer_reply_owed(handle.named(word()), adapters=adapters), [type(error) for error in errors]) == (
         None,
         [RuntimeError],
@@ -274,7 +275,7 @@ def test_control_a_denied_peer_message_is_owed_and_the_check_loaded_once() -> No
         return deny, reason
 
     loader = LoadedModules(peer_module(DENY=deny, decide=decide))
-    adapters = dataclasses.replace(fake_adapters(), load=loader.load)
+    adapters = copy.replace(fake_adapters(), load=loader.load)
     check.peer_reply_owed(handle.named(word()), adapters=adapters)
     owed = check.peer_reply_owed(handle.named(word()), adapters=adapters)
     assert (owed, handed, loader.asked) == (reason, [adapters, adapters], [picks.first(loader.asked)])
@@ -282,7 +283,7 @@ def test_control_a_denied_peer_message_is_owed_and_the_check_loaded_once() -> No
 
 def test_must_cache_no_cadence_hook_when_it_cannot_load() -> None:
     loader = UnloadableModules()
-    adapters = dataclasses.replace(fake_adapters(), load=loader.load)
+    adapters = copy.replace(fake_adapters(), load=loader.load)
     check.cadence_module(adapters=adapters)
     assert (check.cadence_module(adapters=adapters), loader.asked) == (None, [picks.first(loader.asked)])
 
@@ -294,14 +295,14 @@ def no_work_product_problem() -> None:
 def test_control_a_loaded_cadence_hook_is_reused() -> None:
     loaded = peer_module(work_product_problem=no_work_product_problem)
     loader = LoadedModules(loaded)
-    adapters = dataclasses.replace(fake_adapters(), load=loader.load)
+    adapters = copy.replace(fake_adapters(), load=loader.load)
     check.loaded_cadence(adapters)
     assert (check.loaded_cadence(adapters), loader.asked) == (loaded, [picks.first(loader.asked)])
 
 
 def test_must_load_the_cadence_copy_under_the_cadence_modules_own_name() -> None:
     loader = LoadedModules(peer_module(work_product_problem=no_work_product_problem))
-    check.loaded_cadence(dataclasses.replace(fake_adapters(), load=loader.load))
+    check.loaded_cadence(copy.replace(fake_adapters(), load=loader.load))
     (name, path), *_ = loader.asked
     assert (name, os.path.basename(path)) == (gate_cadence_check.__name__, check.CADENCE_FILE)
 
@@ -322,7 +323,7 @@ def test_control_a_readable_file_is_digested_by_its_bytes() -> None:
 
 def commit_view(edited: list[str], errors: list[BaseException] | None = None) -> types.SimpleNamespace:
     adapters = fake_adapters()
-    recorded = dataclasses.replace(adapters, record=errors.append) if errors is not None else adapters
+    recorded = copy.replace(adapters, record=errors.append) if errors is not None else adapters
     return types.SimpleNamespace(
         facts={check.EDITED: edited},
         hook_workspace=None,
@@ -425,7 +426,7 @@ def test_control_a_numeric_streak_is_read() -> None:
 def judged(signal: str, reason: str | None) -> bool:
     session_id, root, files = word(), folder(word()), FakeFiles()
     adapters = fake_adapters(files)
-    deciding = dataclasses.replace(check.process_judging(adapters), decide=lambda *_, **__: (signal, reason))
+    deciding = copy.replace(check.process_judging(adapters), decide=lambda *_, **__: (signal, reason))
     check.judged_stop(
         {claude_code_protocol.SESSION_ID: session_id},
         handle.EMPTY,

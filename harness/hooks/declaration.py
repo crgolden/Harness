@@ -26,6 +26,7 @@ from harness.shared import (
     claude_code_protocol,
     claude_temp,
     cli_paths,
+    deferred_pattern,
     exit_codes,
     git_args,
     plain_words,
@@ -118,9 +119,13 @@ JSON_INDENT = 1
 SLUG_WORDS = 4
 MOST_ADD_WORDS = 2
 CURLY_APOSTROPHES = (chr(0x2019), chr(0x2018))
-RE_WORD = re.compile(r"[a-z0-9']+")
-RE_GOAL_COMMAND = re.compile(r"^\s*" + re.escape(claude_code_protocol.GOAL_COMMAND) + r"\b")
-RE_PARKED_ID = re.compile("^" + parking_lot_fields.QUESTION_LETTER + r"\d+(-[a-z0-9-]+)?$")
+RE_WORD = deferred_pattern.deferred(lambda: re.compile(r"[a-z0-9']+"))
+RE_GOAL_COMMAND = deferred_pattern.deferred(
+    lambda: re.compile(r"^\s*" + re.escape(claude_code_protocol.GOAL_COMMAND) + r"\b")
+)
+RE_PARKED_ID = deferred_pattern.deferred(
+    lambda: re.compile("^" + parking_lot_fields.QUESTION_LETTER + r"\d+(-[a-z0-9-]+)?$")
+)
 LINK_FIELDS = (declaration_fields.AFTER, declaration_fields.UNTIL, declaration_fields.PLANT)
 VIEW_FIELDS = (
     declaration_fields.PENDING,
@@ -159,7 +164,7 @@ NO_TEXT = "an item needs text"
 ASK_NO_TEXT = "an ask needs text"
 STANDING_NAMES_FILES = "a standing item edits no file; name the files on a repo item instead"
 GATE_WORD_FORMS = ("gate", "gates", "gated", "gating")
-RE_GATE_WORD = re.compile(plain_words.phrase_alternation(GATE_WORD_FORMS))
+RE_GATE_WORD = deferred_pattern.deferred(lambda: re.compile(plain_words.phrase_alternation(GATE_WORD_FORMS)))
 GATE_WORD_ITEM = (
     "an item never names the gate, in any form ('{}'): an item is the edit that makes its deliverable, finished "
     "only when that edit is in the tree, and a gate run proves the tree afterwards, never an item; word it as the "

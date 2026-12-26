@@ -1,10 +1,9 @@
-import hashlib
 import os
 import re
 from collections.abc import Mapping
 
 from harness.ports import FixtureRemoval, PathProbes, RecordListing, TreeRemoval
-from harness.shared import claude_code_protocol, env_names, os_names
+from harness.shared import claude_code_protocol, deferred_pattern, env_names, os_names, sha256_digest
 from harness.shared.adapter_set import Adapters
 
 NOT_KEY_CHARACTER = r"[^a-z0-9]"
@@ -20,8 +19,8 @@ CLAUDE_STOP_HOOK = "claude-stop-hook"
 INDEX_STORES = "transcript-store"
 STORE_SUFFIX = ".sqlite"
 GATE_CADENCE_CACHE = "gate-cadence-cache"
-CACHE_KEY_DIGITS = hashlib.sha256().digest_size * 2
-RE_CACHE_KEY = re.compile(rf"[0-9a-f]{{{CACHE_KEY_DIGITS}}}")
+CACHE_KEY_DIGITS = sha256_digest.HEX_DIGITS
+RE_CACHE_KEY = deferred_pattern.deferred(lambda: re.compile(rf"[0-9a-f]{{{CACHE_KEY_DIGITS}}}"))
 SHELL_UNTOUCHED_FOLDERS = (CLAUDE_STOP_HOOK, INDEX_STORES)
 GATE_STATE_FOLDER = "gate-state"
 GATE_TREES = "gate-trees"
@@ -190,7 +189,9 @@ def remove_posix(path: str, files: TreeRemoval) -> None:
 
 HOME_MARK = "~"
 HOME_PREFIXES = (HOME_MARK + "/", HOME_MARK + "\\")
-RE_VARIABLE = re.compile(r"%(?P<percent>[^%]+)%|\$\{(?P<braced>[^}]+)\}|\$(?P<bare>\w+)")
+RE_VARIABLE = deferred_pattern.deferred(
+    lambda: re.compile(r"%(?P<percent>[^%]+)%|\$\{(?P<braced>[^}]+)\}|\$(?P<bare>\w+)")
+)
 
 
 def home_named(environ: Mapping[str, str]) -> str | None:

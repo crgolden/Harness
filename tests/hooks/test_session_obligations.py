@@ -1,4 +1,4 @@
-import dataclasses
+import copy
 import json
 import os
 from typing import Any
@@ -43,7 +43,7 @@ class Duties:
         return session_obligations.Obligations(
             files=self.bench.files,
             parking_dirs=self.parking_dirs,
-            parked=dataclasses.replace(
+            parked=copy.replace(
                 self.bench.parked(), pushed=self.pushes, page_calls=self.page_calls, question_docs=self.question_docs
             ),
             newest_start=self.newest_start,

@@ -1,3 +1,4 @@
+import copy
 import dataclasses
 import json
 import os
@@ -263,7 +264,7 @@ def member(root: str, held: str) -> str:
 
 
 def store_sweep_of(roots: Roots, stores: FakeStores, root: str) -> cache_sweep.Sweep:
-    return dataclasses.replace(sweep_of(roots, root), store_root=session.StoreSweep(root, stores, FakeFiles()))
+    return copy.replace(sweep_of(roots, root), store_root=session.StoreSweep(root, stores, FakeFiles()))
 
 
 def test_must_remove_a_stale_store_whole_and_then_its_lock() -> None:
@@ -324,7 +325,7 @@ def test_must_resume_counting_every_listed_file_of_a_removed_store() -> None:
     stores = FakeStores()
     stores.changes[group] = STALE_AT
     roots = Roots(folders={later: STALE_AT}, files={group: STALE_AT, wal: STALE_AT, shm: STALE_AT})
-    sweep = dataclasses.replace(store_sweep_of(roots, stores, root), examined=len((group, wal, shm)))
+    sweep = copy.replace(store_sweep_of(roots, stores, root), examined=len((group, wal, shm)))
     assert cache_sweep.swept(sweep) == [group]
     roots.files.clear()
     assert cache_sweep.swept(sweep) == [later]
@@ -354,7 +355,7 @@ def test_control_a_store_file_outside_the_store_root_is_swept_alone() -> None:
     held = key()
     loose = os.path.join(other, held + claude_temp.STORE_SUFFIX)
     stores = FakeStores()
-    sweep = dataclasses.replace(
+    sweep = copy.replace(
         sweep_of(Roots(files={loose: STALE_AT}), other),
         store_root=session.StoreSweep(root, stores, FakeFiles()),
     )

@@ -5,7 +5,7 @@ import re
 from collections.abc import Mapping, Sequence
 
 from harness.ports import TextFiles
-from harness.shared import claude_temp, env_names, os_names, workspace_names
+from harness.shared import claude_temp, deferred_pattern, env_names, os_names, workspace_names
 
 FIRST_PART = 0
 DRIVE_LETTER_LENGTH = 1
@@ -25,16 +25,18 @@ RULE_OPEN = "("
 RULE_CLOSE = ")"
 TOOL_GROUP = "tool"
 BODY_GROUP = "body"
-RE_TOOL_RULE = re.compile(
-    r"\A(?P<"
-    + TOOL_GROUP
-    + r">[A-Za-z]+)"
-    + re.escape(RULE_OPEN)
-    + r"(?P<"
-    + BODY_GROUP
-    + r">.*)"
-    + re.escape(RULE_CLOSE)
-    + r"\Z"
+RE_TOOL_RULE = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"\A(?P<"
+        + TOOL_GROUP
+        + r">[A-Za-z]+)"
+        + re.escape(RULE_OPEN)
+        + r"(?P<"
+        + BODY_GROUP
+        + r">.*)"
+        + re.escape(RULE_CLOSE)
+        + r"\Z"
+    )
 )
 
 

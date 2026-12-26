@@ -1,4 +1,4 @@
-import dataclasses
+import copy
 import json
 import os
 from collections.abc import Callable
@@ -33,7 +33,7 @@ class Bench:
         handled = goal_pin.process_pins(fake_adapters(self.files))
         if not self.unavailable:
             return handled
-        return dataclasses.replace(handled, set_at=self.unset, pinned=self.unpinned)
+        return copy.replace(handled, set_at=self.unset, pinned=self.unpinned)
 
     def unset(self, transcript: handle.Session) -> datetime | None:
         return None

@@ -1,12 +1,11 @@
 import contextlib
 import dataclasses
-import hashlib
 import os
 from collections.abc import Callable, Iterator
 from typing import BinaryIO, Protocol
 
 from harness import ports
-from harness.shared import claude_code_protocol, text_lines
+from harness.shared import claude_code_protocol, sha256_digest, text_lines
 
 type Select = Callable[[bytes, int], None]
 
@@ -55,7 +54,7 @@ def fingerprint(handle: BinaryIO, start: int, length: int) -> str | None:
     if start < text_lines.FILE_START or length <= NO_BYTES:
         return None
     handle.seek(start)
-    return hashlib.sha256(handle.read(length)).hexdigest()
+    return sha256_digest.hex_of(handle.read(length))
 
 
 def head_print(handle: BinaryIO, reached: int) -> str | None:

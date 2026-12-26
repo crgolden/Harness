@@ -9,7 +9,7 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from typing import Final, NotRequired, Protocol, TypedDict
 
 from harness.hooks import hook_timings, span_report
-from harness.shared import claude_code_protocol, exit_codes, text_lines, utc_marks
+from harness.shared import claude_code_protocol, deferred_pattern, exit_codes, text_lines, utc_marks
 from harness.transcripts import handle, session
 
 CHECKS = "--checks"
@@ -231,8 +231,10 @@ def daily_lines(daily: dict[tuple[str, ...], HookStats]) -> list[str]:
     return lines
 
 
-RE_SPAN = re.compile(r"^(?P<name>[^=\t]+)=(?P<ms>\d+)ms(?:/(?P<calls>\d+))?(?::\w+)?$")
-RE_DAILY_LOG = re.compile(r"[\w.-]+-(?P<date>\d{4}-\d{2}-\d{2})\.log")
+RE_SPAN = deferred_pattern.deferred(
+    lambda: re.compile(r"^(?P<name>[^=\t]+)=(?P<ms>\d+)ms(?:/(?P<calls>\d+))?(?::\w+)?$")
+)
+RE_DAILY_LOG = deferred_pattern.deferred(lambda: re.compile(r"[\w.-]+-(?P<date>\d{4}-\d{2}-\d{2})\.log"))
 
 
 def timing_logs(since: str, account_root: str, files: LatencyFiles) -> list[str]:

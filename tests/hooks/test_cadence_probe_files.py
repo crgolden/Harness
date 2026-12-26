@@ -1,5 +1,5 @@
 import ast
-import dataclasses
+import copy
 import functools
 import os
 from collections import Counter
@@ -325,7 +325,7 @@ def test_must_list_a_repo_whose_worktrees_cannot_be_read_by_its_main_checkout_re
     repo = generated.repo_name()
     main = bench.repo(os.path.join(bench.workspace, repo))
     failure = OSError(word())
-    bench.cadence = dataclasses.replace(bench.cadence, checkouts=lambda name, workspace: raise_error(failure))
+    bench.cadence = copy.replace(bench.cadence, checkouts=lambda name, workspace: raise_error(failure))
     listed = check.workspace_checkouts(bench.workspace, cadence=bench.cadence)
     assert (listed, bench.errors) == ([(os.path.normcase(main), repo)], [failure])
 

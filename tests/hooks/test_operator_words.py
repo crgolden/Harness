@@ -1,4 +1,4 @@
-import dataclasses
+import copy
 from datetime import datetime
 from typing import Any
 
@@ -41,9 +41,7 @@ class Bench:
         transcript_fixtures.write_bytes(self.files, self.path, compact_lines(*self.records))
 
     def words(self) -> words.Words:
-        return dataclasses.replace(
-            self.handled, answers=lambda transcript: self.page if transcript == self.path else []
-        )
+        return copy.replace(self.handled, answers=lambda transcript: self.page if transcript == self.path else [])
 
     def found(self) -> list[session.OperatorMessage]:
         return session.known(self.words().saying(self.path, says_anything, KEY))

@@ -1,5 +1,4 @@
 import functools
-import hashlib
 import json
 import os
 from collections.abc import Callable, Iterable
@@ -8,7 +7,7 @@ from typing import Any, Protocol
 
 from harness.hooks import declaration_fields, hook_timings, parking_lot_fields
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import messages, session_home, text_lines
+from harness.shared import messages, session_home, sha256_digest, text_lines
 from harness.shared.adapter_set import Adapters, built
 from harness.transcripts import handle
 
@@ -94,7 +93,7 @@ def notice_state_path(session: str, notices: Notices) -> str:
 
 
 def claim_path(session: str, marker: str | None, notices: Notices) -> str:
-    digest = hashlib.sha256(str(marker).encode(text_lines.UTF8)).hexdigest()[:DIGEST_WIDTH]
+    digest = sha256_digest.hex_of(str(marker).encode(text_lines.UTF8))[:DIGEST_WIDTH]
     return os.path.join(notices.root, session + NAME_SEPARATOR + digest + CLAIM_SUFFIX)
 
 

@@ -8,6 +8,7 @@ from harness.ports import ErrorRecorder, GitCalls, LatchFiles
 from harness.shared import (
     atomic_write,
     claude_code_protocol,
+    deferred_pattern,
     exit_codes,
     git_args,
     json_fields,
@@ -31,10 +32,12 @@ IN_REPO = "-C"
 WORKTREE_ADD = ["worktree", "add"]
 CHECKOUT = "checkout"
 SWITCH = "switch"
-RE_GIT_IN_REPO = re.compile(
-    rf"""\b{git_args.GIT}(?:\.exe)?\s+{IN_REPO}\s+(?:"([^"]+)"|'([^']+)'|(\S+))\s+([^\r\n;&|]*)""", re.IGNORECASE
+RE_GIT_IN_REPO = deferred_pattern.deferred(
+    lambda: re.compile(
+        rf"""\b{git_args.GIT}(?:\.exe)?\s+{IN_REPO}\s+(?:"([^"]+)"|'([^']+)'|(\S+))\s+([^\r\n;&|]*)""", re.IGNORECASE
+    )
 )
-RE_ARGUMENT = re.compile(r""""([^"]*)"|'([^']*)'|(\S+)""")
+RE_ARGUMENT = deferred_pattern.deferred(lambda: re.compile(r""""([^"]*)"|'([^']*)'|(\S+)"""))
 VALUE_FLAGS = (git_args.REASON, git_args.ORPHAN)
 WORKTREE_REMOVE = 'git -C "{repo}" worktree remove "{worktree}"'
 BRANCH_DELETE = 'git -C "{repo}" branch -d {branch}'

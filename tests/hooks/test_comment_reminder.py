@@ -1,3 +1,4 @@
+import copy
 import dataclasses
 import json
 import os
@@ -154,7 +155,7 @@ def test_control_a_scope_with_no_extensions_is_none() -> None:
 def test_control_a_scope_missing_an_allowed_pattern_is_none(allowed_pattern_name: str) -> None:
     allowed = dict(SCOPE_DATA.allowed)
     del allowed[allowed_pattern_name]
-    missing = dataclasses.replace(SCOPE_DATA, allowed=allowed)
+    missing = copy.replace(SCOPE_DATA, allowed=allowed)
     assert hook.parse_scope(missing.text()) is None
 
 

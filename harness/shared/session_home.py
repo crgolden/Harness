@@ -3,7 +3,7 @@ import re
 from collections.abc import Mapping
 
 from harness.ports import FirstLines, FolderListing, PathChecks
-from harness.shared import claude_temp, env_names, workspace_names
+from harness.shared import claude_temp, deferred_pattern, env_names, workspace_names
 from harness.shared.adapter_set import Adapters
 
 WORKTREE_DEPTH = 3
@@ -26,7 +26,9 @@ DOT_GIT = ".git"
 GITDIR = "gitdir:"
 
 PARKING_LOT_NAME = "parking-lot"
-RE_SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+RE_SESSION_ID = deferred_pattern.deferred(
+    lambda: re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+)
 
 
 def own_worktree(checkout: str, session_id: str | None) -> bool:

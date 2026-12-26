@@ -3,13 +3,12 @@ import copy
 import dataclasses
 import enum
 import functools
-import hashlib
 import json
 import os
 import re
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence, Set
 from datetime import UTC, datetime
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from harness import ports
 from harness.shared import (
@@ -17,6 +16,7 @@ from harness.shared import (
     artifact_db_calls,
     audit_catalog,
     claude_temp,
+    deferred_pattern,
     hook_marks,
     json_fields,
     judge_names,
@@ -24,6 +24,7 @@ from harness.shared import (
     plain_words,
     safe_names,
     session_home,
+    sha256_digest,
     text_lines,
     tool_work,
 )
@@ -79,8 +80,7 @@ class TranscriptOrder(int):
     pass
 
 
-@dataclasses.dataclass(frozen=True)
-class ToolResult:
+class ToolResult(NamedTuple):
     is_error: bool
     rejected: bool
     hook_refused: bool
@@ -94,8 +94,7 @@ class ToolResult:
         return not (self.is_error or self.rejected)
 
 
-@dataclasses.dataclass(frozen=True)
-class ToolCall:
+class ToolCall(NamedTuple):
     id: str
     name: str
     input: Mapping[str, Any]
@@ -157,8 +156,7 @@ def _every_call(_name: str, _given: Mapping[str, Any]) -> bool:
     return True
 
 
-@dataclasses.dataclass(frozen=True)
-class _CallLines:
+class _CallLines(NamedTuple):
     inputs: Mapping[str, Mapping[str, Any]]
     texts: Mapping[str, str | None]
 
@@ -190,8 +188,7 @@ def result_texts(
     return found if isinstance(found, Unavailable) else found.texts
 
 
-@dataclasses.dataclass(frozen=True)
-class DocCall:
+class DocCall(NamedTuple):
     row: store.DocRow
     result: ToolResult | None
     text: str | None
@@ -206,8 +203,7 @@ class DocCall:
         return TranscriptOrder(self.row.record)
 
 
-@dataclasses.dataclass(frozen=True)
-class DocKey:
+class DocKey(NamedTuple):
     collection: str
     doc: str
     page: str | None
@@ -256,8 +252,7 @@ def _doc_rows(
     return rows if isinstance(rows, Unavailable) else _doc_results(path, rows, transcripts)
 
 
-@dataclasses.dataclass(frozen=True)
-class _WriteScope:
+class _WriteScope(NamedTuple):
     collection: str
     page: str | None
     any_page: bool
@@ -443,8 +438,7 @@ def found_versions(
     return rows if isinstance(rows, Unavailable) else [DocCall(row, None, None) for row in rows]
 
 
-@dataclasses.dataclass(frozen=True)
-class FoundDoc:
+class FoundDoc(NamedTuple):
     doc: str
     page: str
     position: TranscriptOrder
@@ -498,8 +492,7 @@ def published_pages(
     return {pair.page for pair in pairs if pair.target is not None and pair.page is not None and publishes(pair.target)}
 
 
-@dataclasses.dataclass(frozen=True)
-class PageCall:
+class PageCall(NamedTuple):
     id: str
     input: Mapping[str, Any]
     at: datetime | None
@@ -595,8 +588,7 @@ def operator_lines_at_most(transcript: handle.Session, limit: int, *, transcript
     return rows if isinstance(rows, Unavailable) else len(rows) <= limit
 
 
-@dataclasses.dataclass(frozen=True)
-class NewestResult:
+class NewestResult(NamedTuple):
     is_error: bool
     text: str | None
 
@@ -644,8 +636,7 @@ _AUDITED_LINES = store.Query(
 )
 
 
-@dataclasses.dataclass(frozen=True)
-class AuditedMessage:
+class AuditedMessage(NamedTuple):
     at: str
     id: str
 
@@ -725,8 +716,7 @@ def transcript_stamp(transcript: handle.Session, *, files: _StampedFiles) -> Tra
     return None if stamp is None else TranscriptStamp(stamp)
 
 
-@dataclasses.dataclass(frozen=True)
-class TranscriptFile:
+class TranscriptFile(NamedTuple):
     transcript: handle.Session
     modified: datetime
 
@@ -915,7 +905,7 @@ def projects_folder(environ: Mapping[str, str], *, home: str | None = None) -> s
     return os.path.join(claude_temp.config_folder(environ, home), protocol.PROJECTS_FOLDER)
 
 
-_PROJECT_SLUG_CHARACTER = re.compile(r"[^A-Za-z0-9]")
+_PROJECT_SLUG_CHARACTER = deferred_pattern.deferred(lambda: re.compile(r"[^A-Za-z0-9]"))
 _PROJECT_SLUG_REPLACEMENT = "-"
 
 
@@ -994,13 +984,11 @@ def audited_messages(
     ]
 
 
-@dataclasses.dataclass(frozen=True)
-class CallsAfter:
+class CallsAfter(NamedTuple):
     order: TranscriptOrder
 
 
-@dataclasses.dataclass(frozen=True)
-class CallsFrom:
+class CallsFrom(NamedTuple):
     order: TranscriptOrder
 
 
@@ -1009,8 +997,7 @@ class NewestCalls:
     count: int
 
 
-@dataclasses.dataclass(frozen=True)
-class CallsSince:
+class CallsSince(NamedTuple):
     at: datetime
 
 
@@ -1111,8 +1098,7 @@ class Said(enum.StrEnum):
     RIDER = "rider"
 
 
-@dataclasses.dataclass(frozen=True)
-class OperatorMessage:
+class OperatorMessage(NamedTuple):
     said: Said
     text: str
     uuid: str | None
@@ -1412,8 +1398,7 @@ def swept_operator_messages(
         return Unavailable.UNREADABLE
 
 
-@dataclasses.dataclass(frozen=True)
-class GoalStatus:
+class GoalStatus(NamedTuple):
     met: bool | None
     condition: str | None
     pinned: bool
@@ -1488,8 +1473,7 @@ def _oldest_first(
         after = page[-1][0].rowid
 
 
-@dataclasses.dataclass(frozen=True)
-class PinnedGoal:
+class PinnedGoal(NamedTuple):
     command: str | None
     pin: str | None
     achieved: bool = False
@@ -1513,8 +1497,7 @@ def goal_set_at(transcript: handle.Session, *, transcripts: Adapters) -> datetim
 OPENING_MESSAGES = 2
 
 
-@dataclasses.dataclass(frozen=True)
-class OpeningGoal:
+class OpeningGoal(NamedTuple):
     settled: bool
     goal: str | None
 
@@ -1581,8 +1564,7 @@ def stop_goal_verdict(transcript: handle.Session, *, transcripts: Adapters) -> b
     return None
 
 
-@dataclasses.dataclass(frozen=True)
-class Turn:
+class Turn(NamedTuple):
     said: str | None
     start: TranscriptMark | None
     mid_turn: bool
@@ -1690,8 +1672,7 @@ def current_turn(transcript: handle.Session, *, transcripts: Adapters) -> Turn |
     return placed if isinstance(placed, Unavailable) else _turn_of(placed)
 
 
-@dataclasses.dataclass(frozen=True)
-class TurnOrigin:
+class TurnOrigin(NamedTuple):
     kind: str | None
     typed: bool | None
 
@@ -1737,8 +1718,7 @@ def turn_origin(transcript: handle.Session, *, transcripts: Adapters) -> TurnOri
 _TURN_OPEN = store.Boundary(_OPENING_LINES)
 
 
-@dataclasses.dataclass(frozen=True)
-class Opening:
+class Opening(NamedTuple):
     origin: str | None
     text: str
     called: bool
@@ -1806,8 +1786,7 @@ _SEPARATOR = "\\"
 _MATRIX_LINES = store.Query(requests_matrix=True)
 
 
-@dataclasses.dataclass(frozen=True)
-class MatrixRequest:
+class MatrixRequest(NamedTuple):
     stamp: str
     path: str
 
@@ -1860,8 +1839,7 @@ def _matrix_requests_in(text: str) -> list[MatrixRequest]:
     return found
 
 
-@dataclasses.dataclass(frozen=True)
-class ReviewerSession:
+class ReviewerSession(NamedTuple):
     first_user: str | None
     last_assistant: str | None
     tool_uses: int
@@ -1922,8 +1900,7 @@ def first_stamp(transcript: handle.Session, *, transcripts: Adapters) -> datetim
     return next((stored.row.timestamp for stored in rows), None)
 
 
-@dataclasses.dataclass(frozen=True)
-class SessionStart:
+class SessionStart(NamedTuple):
     at: datetime | None
     saved: str | None
     text: str
@@ -2019,8 +1996,7 @@ def opened_unprompted(
         before = min(stored.rowid for stored, _ in found)
 
 
-@dataclasses.dataclass(frozen=True)
-class PeerMessage:
+class PeerMessage(NamedTuple):
     address: str
     name: str | None
     body: str
@@ -2054,8 +2030,7 @@ def unanswered_peer_messages(
 _HALT_LINES = store.Query(attachment_types=frozenset({protocol.HALT_ATTACHMENT}))
 
 
-@dataclasses.dataclass(frozen=True)
-class Halt:
+class Halt(NamedTuple):
     at: datetime | None
     message: str
 
@@ -2076,8 +2051,7 @@ def halts(transcript: handle.Session, *, transcripts: Adapters) -> list[Halt] | 
 _NEWEST_GOAL_CLEAR = store.Query(clears_goal=True, newest=1)
 
 
-@dataclasses.dataclass(frozen=True)
-class LocalCommand:
+class LocalCommand(NamedTuple):
     uuid: str
     at: datetime | None
 
@@ -2133,16 +2107,14 @@ def _content_shape(record: dict[str, Any]) -> tuple[ContentShape, tuple[str, ...
     return (ContentShape.TEXT if isinstance(content, str) else ContentShape.ABSENT), ()
 
 
-@dataclasses.dataclass(frozen=True)
-class Newest:
+class Newest(NamedTuple):
     type: str | None
     at: datetime | None
     shape: ContentShape
     block_types: tuple[str, ...]
 
 
-@dataclasses.dataclass(frozen=True)
-class Used:
+class Used(NamedTuple):
     name: str | None
     command: str | None
     target: str | None
@@ -2151,8 +2123,7 @@ class Used:
     is_work: bool
 
 
-@dataclasses.dataclass(frozen=True)
-class TurnFacts:
+class TurnFacts(NamedTuple):
     assistant_text: str | None = None
     operator_text: str | None = None
     machine_woke: bool = False
@@ -2259,8 +2230,7 @@ class InputMarker(str):
     pass
 
 
-@dataclasses.dataclass(frozen=True)
-class OperatorInput:
+class OperatorInput(NamedTuple):
     text: str | None
     marker: InputMarker
     start: TranscriptMark
@@ -2316,8 +2286,7 @@ def newest_operator_input(transcript: handle.Session, *, transcripts: Adapters) 
     return OperatorInput(_input_text(record), InputMarker(_input_marker(found, record)), TranscriptMark(found.start))
 
 
-@dataclasses.dataclass(frozen=True)
-class HeldCall:
+class HeldCall(NamedTuple):
     id: str
     used: Used
 
@@ -2374,8 +2343,7 @@ def held_calls(transcript: handle.Session, *, transcripts: Adapters) -> list[Hel
     return placed if isinstance(placed, Unavailable) else _held_of(placed)
 
 
-@dataclasses.dataclass(frozen=True)
-class CallResult:
+class CallResult(NamedTuple):
     id: str
     name: str
     input: Mapping[str, Any]
@@ -2446,8 +2414,7 @@ _WORK_LINES = copy.replace(_ASSISTANT_LINES, is_work=True)
 _NEWEST_WORK_LINE = copy.replace(_WORK_LINES, newest=1)
 
 
-@dataclasses.dataclass(frozen=True)
-class WorkMark:
+class WorkMark(NamedTuple):
     after: int
     held: tuple[str, ...] = ()
 
@@ -2494,8 +2461,7 @@ def work_since(transcript: handle.Session, after: WorkMark | None, *, transcript
     return WorkSince(WorkMark(newest, holding), moved)
 
 
-@dataclasses.dataclass(frozen=True)
-class CalledWith:
+class CalledWith(NamedTuple):
     id: str
     name: str
     input: Mapping[str, Any]
@@ -2568,8 +2534,7 @@ def _landed(call: ToolCall) -> bool:
     return call.result is None or call.result.landed
 
 
-@dataclasses.dataclass(frozen=True)
-class EditedFile:
+class EditedFile(NamedTuple):
     path: str
     at: datetime | None
     position: TranscriptOrder
@@ -2866,14 +2831,12 @@ _TAIL_BYTES = 3 * 1024 * 1024
 class _TailFiles(transcript_file.RangeReads, _SizedFiles, Protocol): ...
 
 
-@dataclasses.dataclass(frozen=True)
-class HookCancelled:
+class HookCancelled(NamedTuple):
     hook: str | None
     timed_out: bool
 
 
-@dataclasses.dataclass(frozen=True)
-class StopFeedback:
+class StopFeedback(NamedTuple):
     text: str
 
 
@@ -2882,13 +2845,11 @@ class MidTurnInput:
     pass
 
 
-@dataclasses.dataclass(frozen=True)
-class QueuedPeer:
+class QueuedPeer(NamedTuple):
     prompt: str | None
 
 
-@dataclasses.dataclass(frozen=True)
-class StopSummary:
+class StopSummary(NamedTuple):
     first_error: str | None
     hooks: int | None
 
@@ -2898,26 +2859,22 @@ class TurnEnded:
     pass
 
 
-@dataclasses.dataclass(frozen=True)
-class OperatorText:
+class OperatorText(NamedTuple):
     text: str
 
 
-@dataclasses.dataclass(frozen=True)
-class HookDenial:
+class HookDenial(NamedTuple):
     tool: str
     reason: str
 
 
-@dataclasses.dataclass(frozen=True)
-class TailResult:
+class TailResult(NamedTuple):
     tool_use_id: str | None
     denial: HookDenial | None
     rejected: bool
 
 
-@dataclasses.dataclass(frozen=True)
-class PeerText:
+class PeerText(NamedTuple):
     text: str
 
 
@@ -2926,14 +2883,12 @@ class Notification:
     pass
 
 
-@dataclasses.dataclass(frozen=True)
-class TailCall:
+class TailCall(NamedTuple):
     tool: str | None
     call_id: str | None
 
 
-@dataclasses.dataclass(frozen=True)
-class SaidText:
+class SaidText(NamedTuple):
     text: str | None
 
 
@@ -2954,8 +2909,7 @@ type TailEvent = (
 )
 
 
-@dataclasses.dataclass(frozen=True)
-class TailRecord:
+class TailRecord(NamedTuple):
     timestamp: datetime | None
     events: tuple[TailEvent, ...]
 
@@ -3081,8 +3035,7 @@ def compacted_from(transcript: handle.Session, *, files: ports.ByteLines) -> str
     return None
 
 
-@dataclasses.dataclass(frozen=True)
-class UuidLine:
+class UuidLine(NamedTuple):
     start: TranscriptMark
     end: TranscriptMark
     assistant: bool
@@ -3106,8 +3059,7 @@ _QUESTION_PREFILTER = (
 )
 
 
-@dataclasses.dataclass(frozen=True)
-class AskedBlock:
+class AskedBlock(NamedTuple):
     uuid: str | None
     timestamp: str | None
     label: str
@@ -3117,8 +3069,7 @@ class AskedBlock:
     tool_input: Mapping[str, Any]
 
 
-@dataclasses.dataclass(frozen=True)
-class TurnClosed:
+class TurnClosed(NamedTuple):
     refused: bool
 
 
@@ -3178,33 +3129,28 @@ def _first_sight(record: dict[str, Any], seen: set[str]) -> bool:
     return True
 
 
-@dataclasses.dataclass(frozen=True)
-class SaidBlock:
+class SaidBlock(NamedTuple):
     text: str
 
 
-@dataclasses.dataclass(frozen=True)
-class ToolBlock:
+class ToolBlock(NamedTuple):
     call_id: str | None
     name: str | None
     summary: str | None
 
 
-@dataclasses.dataclass(frozen=True)
-class PeerSaid:
+class PeerSaid(NamedTuple):
     name: str
     text: str
 
 
-@dataclasses.dataclass(frozen=True)
-class ToolError:
+class ToolError(NamedTuple):
     call_id: str | None
     tool: str
     text: str
 
 
-@dataclasses.dataclass(frozen=True)
-class CatalogRow:
+class CatalogRow(NamedTuple):
     kind: str
     channel: str
     text: str
@@ -3221,8 +3167,7 @@ def _catalog_rows(record: dict[str, Any]) -> list[CatalogRow]:
     return [_catalog_row(row) for row in audit_rows.classify(record)]
 
 
-@dataclasses.dataclass(frozen=True)
-class WindowRecord:
+class WindowRecord(NamedTuple):
     uuid: str | None
     assistant: Sequence[SaidBlock | ToolBlock] | None
     peer: PeerSaid | None
@@ -3231,8 +3176,7 @@ class WindowRecord:
     errors: Sequence[ToolError]
 
 
-@dataclasses.dataclass(frozen=True)
-class WindowLine:
+class WindowLine(NamedTuple):
     start: TranscriptMark
     end: TranscriptMark
     complete: bool
@@ -3309,8 +3253,7 @@ def _window_record(record: dict[str, Any], named: dict[str | None, str]) -> Wind
 _AUDIT_PREFILTER = (*audit_rows.LINE_PREFILTER, audit_rows.BLOB_TOKEN)
 
 
-@dataclasses.dataclass(frozen=True)
-class AuditRecord:
+class AuditRecord(NamedTuple):
     timestamp: str | None
     uuid: str | None
     command_uuid: str | None
@@ -3322,8 +3265,7 @@ class AuditRecord:
     rows: Sequence[CatalogRow]
 
 
-@dataclasses.dataclass(frozen=True)
-class AuditLine:
+class AuditLine(NamedTuple):
     start: TranscriptMark
     end: TranscriptMark
     complete: bool
@@ -3449,8 +3391,7 @@ def slash_form(text: str) -> str:
     return plain_words.SPACE.join(words)
 
 
-@dataclasses.dataclass(frozen=True)
-class Recount:
+class Recount(NamedTuple):
     counts: Mapping[str, int]
     shapes: Mapping[tuple[str, ...], int]
     record_ids: Set[str]
@@ -3478,15 +3419,13 @@ def recount(limits: list[tuple[handle.Session, int]], *, files: ports.ByteLines)
     return Recount(counts, shapes, record_ids, prompts, harness)
 
 
-@dataclasses.dataclass(frozen=True)
-class PromptFacts:
+class PromptFacts(NamedTuple):
     blob_blocks: Sequence[str]
     continuation: str | None
     prompt: str | None
 
 
-@dataclasses.dataclass(frozen=True)
-class PromptLine:
+class PromptLine(NamedTuple):
     start: TranscriptMark
     end: TranscriptMark
     number: int
@@ -3511,8 +3450,7 @@ def prompt_lines(transcript: handle.Session, start: int, end: int, *, files: por
         yield PromptLine(*_place(line), number, audit_rows.raw_stamp(line.raw), _prompt_facts(line.raw))
 
 
-@dataclasses.dataclass(frozen=True)
-class FirstReply:
+class FirstReply(NamedTuple):
     uuid: str | None
     text: str
     late: bool
@@ -3538,7 +3476,7 @@ def first_reply_after(
 
 def tail_digest(transcript: handle.Session, offset: int, *, files: transcript_file.RangeReads) -> str:
     _, tail = transcript_file.window_before(_file_of(transcript), offset, transcript_file.CHECK_BYTES, files)
-    return hashlib.sha256(tail).hexdigest()
+    return sha256_digest.hex_of(tail)
 
 
 def transcript_tail(transcript: handle.Session, *, files: _TailFiles) -> list[TailRecord]:
@@ -3575,8 +3513,7 @@ def user_text_chunks(transcript: handle.Session, *, files: _HistoryFiles) -> lis
     ]
 
 
-@dataclasses.dataclass(frozen=True)
-class HookRun:
+class HookRun(NamedTuple):
     uuid: str | None
     at: datetime | None
     event: str | None
@@ -3611,8 +3548,7 @@ def _hook_run_of(record: dict[str, Any]) -> HookRun | None:
     )
 
 
-@dataclasses.dataclass(frozen=True)
-class HookActivity:
+class HookActivity(NamedTuple):
     runs: Sequence[HookRun]
     calls: Mapping[str, int]
 
@@ -3634,8 +3570,7 @@ def hook_activity(transcripts: Iterable[handle.Session], *, files: _HistoryFiles
     return HookActivity(runs, calls)
 
 
-@dataclasses.dataclass(frozen=True)
-class FileSeen:
+class FileSeen(NamedTuple):
     path: str
     text: str
     from_result: bool
@@ -3644,8 +3579,7 @@ class FileSeen:
 _NESTING_LIMIT = 64
 
 
-@dataclasses.dataclass(frozen=True)
-class FileKeys:
+class FileKeys(NamedTuple):
     paths: Collection[str]
     contents: Collection[str]
 
@@ -3694,8 +3628,7 @@ def files_seen(transcript: handle.Session, keys: FileKeys, *, files: _HistoryFil
     return seen
 
 
-@dataclasses.dataclass(frozen=True)
-class OpenTask:
+class OpenTask(NamedTuple):
     task: str
     output_file: str | None
     agent: bool
@@ -3739,8 +3672,7 @@ def running_agents(transcript: handle.Session, *, transcripts: Adapters) -> list
     return rows if isinstance(rows, Unavailable) else sorted(row.task for row in rows)
 
 
-@dataclasses.dataclass(frozen=True)
-class OpenLaunches:
+class OpenLaunches(NamedTuple):
     pending: list[ToolCall]
     running: list[OpenTask]
 
@@ -3838,8 +3770,7 @@ type CallVerdict = Callable[[str], object]
 type CheckoutOf = Callable[[str], str | None]
 
 
-@dataclasses.dataclass(frozen=True)
-class HistoryJudging:
+class HistoryJudging(NamedTuple):
     names: tuple[str, ...]
     launch_of: LaunchOf
     gate_name: str
@@ -3850,20 +3781,17 @@ class HistoryJudging:
     probe: CallVerdict
 
 
-@dataclasses.dataclass(frozen=True)
-class HistoryGate:
+class HistoryGate(NamedTuple):
     call: ToolCall
     command: str
 
 
-@dataclasses.dataclass(frozen=True)
-class HistoryAsk:
+class HistoryAsk(NamedTuple):
     checkout: str | None
     before: datetime | None
 
 
-@dataclasses.dataclass(frozen=True)
-class _JudgedGate:
+class _JudgedGate(NamedTuple):
     found: HistoryGate
     checkout: str | None
     probe: bool
@@ -4013,16 +3941,14 @@ def _history_gates_in(
 type EditTargets = Callable[[ToolCall], Sequence[str | None] | None]
 
 
-@dataclasses.dataclass(frozen=True)
-class EditJudging:
+class EditJudging(NamedTuple):
     edit_tools: tuple[str, ...]
     shell_tools: tuple[str, ...]
     targets_of: EditTargets
     judge_name: str
 
 
-@dataclasses.dataclass(frozen=True)
-class FileEdit:
+class FileEdit(NamedTuple):
     at: datetime | None
     target: str | None
     shell: bool
@@ -4031,8 +3957,7 @@ class FileEdit:
 _SHELL_EDIT_SCOPE = "shell-edits"
 
 
-@dataclasses.dataclass(frozen=True)
-class _JudgedEdit:
+class _JudgedEdit(NamedTuple):
     call: ToolCall
     target: str | None
 

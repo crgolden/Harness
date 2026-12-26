@@ -1,12 +1,11 @@
 import functools
-import hashlib
 import json
 import os
 from collections.abc import Callable
 from typing import Any
 
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import json_fields, messages, plain_words, text_lines
+from harness.shared import json_fields, messages, plain_words, sha256_digest, text_lines
 from harness.shared.adapter_set import Adapters, built
 from harness.transcripts import handle, session
 
@@ -43,7 +42,7 @@ def signature(tool_name: object, tool_input: object) -> str:
         else tool_input
     )
     text = json.dumps({SIGNED_NAME: str(tool_name), SIGNED_INPUT: acting}, sort_keys=True, default=str)
-    return hashlib.sha256(text.encode(text_lines.UTF8)).hexdigest()
+    return sha256_digest.hex_of(text.encode(text_lines.UTF8))
 
 
 def rejected_calls(transcript: handle.Session, *, adapters: Adapters) -> list[session.CalledWith]:

@@ -19,6 +19,7 @@ from harness.shared import (
     allowed_paths,
     claude_code_protocol,
     claude_temp,
+    deferred_pattern,
     gate_status,
     git_args,
     hook_errors,
@@ -85,43 +86,49 @@ GIT_LEAD = (
     + re.escape(tool_work.GIT_DIRECTORY_OPTION)
     + r"\s+(?:\"[^\"]*\"|\S+)\s+)?"
 )
-RE_CATCH_UP = re.compile(
-    GIT_LEAD + r"(?:" + "|".join(plain_words.spaced_phrase(verb) for verb in CATCH_UP_VERBS) + r")\b"
+RE_CATCH_UP = deferred_pattern.deferred(
+    lambda: re.compile(
+        GIT_LEAD + r"(?:" + "|".join(plain_words.spaced_phrase(verb) for verb in CATCH_UP_VERBS) + r")\b"
+    )
 )
-RE_REVERT = re.compile(
-    GIT_LEAD
-    + r"(?:"
-    + plain_words.spaced_phrase(RESTORE)
-    + r"\b|"
-    + re.escape(CHECKOUT)
-    + SPACED_GROUP
-    + re.escape(HEAD_REVISION)
-    + r"\s+)?"
-    + re.escape(PATHS_SEPARATOR)
-    + r"\s)"
+RE_REVERT = deferred_pattern.deferred(
+    lambda: re.compile(
+        GIT_LEAD
+        + r"(?:"
+        + plain_words.spaced_phrase(RESTORE)
+        + r"\b|"
+        + re.escape(CHECKOUT)
+        + SPACED_GROUP
+        + re.escape(HEAD_REVISION)
+        + r"\s+)?"
+        + re.escape(PATHS_SEPARATOR)
+        + r"\s)"
+    )
 )
-RE_SET_ASIDE = re.compile(
-    GIT_LEAD
-    + r"(?:"
-    + "|".join(plain_words.spaced_phrase(command) + r"\s*$" for command in SET_ASIDE_WHOLE)
-    + r"|"
-    + plain_words.spaced_phrase(UPDATE_REF)
-    + SPACED_GROUP
-    + re.escape(DELETE_OPTION)
-    + r"\s+)?"
-    + re.escape(SESSION_REFS)
-    + r"|"
-    + plain_words.spaced_phrase(APPLY_THREE_WAY)
-    + r"\s+\S"
-    + r"|"
-    + plain_words.spaced_phrase(STASH_APPLY)
-    + r"(?:\s+"
-    + re.escape(INDEX_OPTION)
-    + r")?\s+"
-    + re.escape(SESSION_REFS)
-    + r")"
+RE_SET_ASIDE = deferred_pattern.deferred(
+    lambda: re.compile(
+        GIT_LEAD
+        + r"(?:"
+        + "|".join(plain_words.spaced_phrase(command) + r"\s*$" for command in SET_ASIDE_WHOLE)
+        + r"|"
+        + plain_words.spaced_phrase(UPDATE_REF)
+        + SPACED_GROUP
+        + re.escape(DELETE_OPTION)
+        + r"\s+)?"
+        + re.escape(SESSION_REFS)
+        + r"|"
+        + plain_words.spaced_phrase(APPLY_THREE_WAY)
+        + r"\s+\S"
+        + r"|"
+        + plain_words.spaced_phrase(STASH_APPLY)
+        + r"(?:\s+"
+        + re.escape(INDEX_OPTION)
+        + r")?\s+"
+        + re.escape(SESSION_REFS)
+        + r")"
+    )
 )
-RE_ABSOLUTE_PATH = re.compile(r"[A-Za-z]:[\\/][^\"'\s]*")
+RE_ABSOLUTE_PATH = deferred_pattern.deferred(lambda: re.compile(r"[A-Za-z]:[\\/][^\"'\s]*"))
 
 
 @dataclass(frozen=True)

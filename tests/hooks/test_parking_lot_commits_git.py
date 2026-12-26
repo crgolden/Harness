@@ -1,4 +1,4 @@
-import dataclasses
+import copy
 import os
 
 import pytest
@@ -52,7 +52,7 @@ def test_must_raise_naming_the_command_the_checkout_and_its_error_when_git_fails
 
 def test_must_raise_naming_the_command_when_git_does_not_start() -> None:
     bench = Bench()
-    unstarted = dataclasses.replace(bench.commits(), git=FakeGit(lambda checkout, arguments: (None, None)))
+    unstarted = copy.replace(bench.commits(), git=FakeGit(lambda checkout, arguments: (None, None)))
     with pytest.raises(RuntimeError) as raised:
         commits.git_output(bench.main, *commits.FETCH, commits=unstarted)
     command = plain_words.SPACE.join(commits.FETCH)

@@ -1,4 +1,4 @@
-import dataclasses
+import copy
 from collections.abc import Mapping
 from datetime import timedelta
 from typing import Any
@@ -900,7 +900,7 @@ def test_control_no_asks_read_nothing() -> None:
         asked.append(given)
         return []
 
-    parked = dataclasses.replace(bench.parked(), question_docs=reading, page_calls=reading, pushed=reading)
+    parked = copy.replace(bench.parked(), question_docs=reading, page_calls=reading, pushed=reading)
     found = parked_questions.parked_ask_states([], bench.transcript, bench.page, parked=parked)
     assert (found, asked) == (([], []), [])
 

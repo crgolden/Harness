@@ -1,4 +1,3 @@
-import hashlib
 import json
 import os
 from collections.abc import Callable, Sequence
@@ -8,7 +7,7 @@ from typing import Any, Protocol
 from harness import ports
 from harness.hooks import commit_blocks
 from harness.ports import ErrorRecorder
-from harness.shared import allowed_paths, exit_codes, hook_errors, messages, session_home, text_lines
+from harness.shared import allowed_paths, exit_codes, hook_errors, messages, session_home, sha256_digest, text_lines
 from harness.shared import claude_code_protocol as protocol
 from harness.shared.adapter_set import Adapters, built
 from harness.shared.safe_names import safe_name
@@ -98,7 +97,7 @@ def journal_path(session_id: object, root: str) -> str:
 
 def file_digest(path: str, files: WriteFiles) -> str | None:
     try:
-        return hashlib.sha256(files.read_bytes(path)).hexdigest()
+        return sha256_digest.hex_of(files.read_bytes(path))
     except OSError:
         return None
 

@@ -6,11 +6,12 @@ import stat
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from harness.hooks import hook_timings
 from harness.shared import (
     claude_code_protocol,
+    deferred_pattern,
     env_names,
     exit_codes,
     gates_checkout,
@@ -246,10 +247,10 @@ SKILL_FILE = "SKILL.md"
 LEGACY_KEPT = "synced"
 COMPACT = "compact"
 UNKNOWN_SOURCE = "unknown"
-SDDL_ACE = re.compile(r"\(([^)]*)\)")
+SDDL_ACE = deferred_pattern.deferred(lambda: re.compile(r"\(([^)]*)\)"))
 SDDL_PROTECTED = "P"
 SYMREF_PREFIX = "ref: refs/heads/"
-ORIGIN_DEFAULT = re.compile(re.escape(SYMREF_PREFIX) + r"(\S+)\s+HEAD")
+ORIGIN_DEFAULT = deferred_pattern.deferred(lambda: re.compile(re.escape(SYMREF_PREFIX) + r"(\S+)\s+HEAD"))
 
 CURRENT = "current"
 ADVANCED = "advanced"
@@ -270,8 +271,7 @@ CREATED = "created"
 RESECURED = "re-secured"
 
 
-@dataclass(frozen=True)
-class Report:
+class Report(NamedTuple):
     context: tuple[messages.Text, ...] = ()
     told: tuple[messages.Text, ...] = ()
 
@@ -305,23 +305,20 @@ def rules_card_report(rules: str, skill: str) -> Report:
     return Report((messages.text(RULES_CARD_LINE, rules=rules, skill=skill),))
 
 
-@dataclass(frozen=True)
-class SkillSource:
+class SkillSource(NamedTuple):
     name: str
     path: str
     has_skill: bool
 
 
-@dataclass(frozen=True)
-class SkillEntry:
+class SkillEntry(NamedTuple):
     name: str
     path: str
     target: str | None = None
     target_has_skill: bool = False
 
 
-@dataclass(frozen=True)
-class SkillAction:
+class SkillAction(NamedTuple):
     kind: str
     path: str
     target: str
@@ -434,16 +431,14 @@ def temp_root_report(
     return Report((messages.text(made, tmpdir=tmpdir),))
 
 
-@dataclass(frozen=True)
-class RendererFacts:
+class RendererFacts(NamedTuple):
     installation_type: str
     build: str
     user_value: str | None
     session_value: str | None
 
 
-@dataclass(frozen=True)
-class RendererPlan:
+class RendererPlan(NamedTuple):
     report: Report
     writes_user: bool
     user_value: str | None
@@ -504,8 +499,7 @@ class SyncResult:
     detail: messages.Text | None = None
 
 
-@dataclass(frozen=True)
-class GitRun:
+class GitRun(NamedTuple):
     code: int
     output: str
 
@@ -545,7 +539,7 @@ LOCAL_REFS = (
 LS_REMOTE_HEAD = ("ls-remote", "--symref", "origin", HEAD)
 FETCH = ("fetch", "--quiet", "origin")
 SHORT_NAME_LENGTH = 7
-ORIGIN_COMMIT = re.compile(r"^([0-9a-f]+)\s+" + HEAD + "$", re.MULTILINE)
+ORIGIN_COMMIT = deferred_pattern.deferred(lambda: re.compile(r"^([0-9a-f]+)\s+" + HEAD + "$", re.MULTILINE))
 ORIGIN_COMMIT_GROUP = 1
 REVISION_COUNT = ("rev-list", "--count")
 BEHIND_RANGE = "HEAD..{target}"
@@ -581,8 +575,7 @@ def origin_commit(remote: GitRun) -> str | None:
     return found.group(ORIGIN_COMMIT_GROUP) if found else None
 
 
-@dataclass(frozen=True)
-class LocalRefs:
+class LocalRefs(NamedTuple):
     branch: str | None
     head: str | None
     commits: Mapping[str, str]
@@ -850,8 +843,7 @@ class Spans(Protocol):
     def span(self, name: str) -> AbstractContextManager[object]: ...
 
 
-@dataclass(frozen=True)
-class Start:
+class Start(NamedTuple):
     environ: Mapping[str, str]
     checkout: str
     workspace: str

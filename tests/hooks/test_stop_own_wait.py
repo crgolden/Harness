@@ -1,3 +1,4 @@
+import copy
 import dataclasses
 import os
 from typing import Any
@@ -73,7 +74,7 @@ def bench(
 
 
 def replaced(found: Bench, **checks: Any) -> Bench:
-    return dataclasses.replace(found, waits=dataclasses.replace(found.waits, **checks))
+    return copy.replace(found, waits=copy.replace(found.waits, **checks))
 
 
 def waiting_line(*words: str) -> str:

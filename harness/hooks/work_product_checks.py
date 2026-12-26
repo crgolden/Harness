@@ -11,6 +11,7 @@ from harness.hooks.question_mentions import RE_FENCE
 from harness.ports import ErrorRecorder
 from harness.shared import (
     claude_temp,
+    deferred_pattern,
     gates_checkout,
     hook_errors,
     messages,
@@ -102,51 +103,57 @@ RE_REFUSING_LINE = token_line(REFUSING)
 OPENERS = plain_words.DOUBLE_QUOTE + plain_words.CURLY_OPEN
 CLOSERS = plain_words.DOUBLE_QUOTE + plain_words.CURLY_CLOSE
 NOT_A_MARK = "[^" + plain_words.DOUBLE_QUOTE + plain_words.CURLY_OPEN + plain_words.CURLY_CLOSE
-RE_QUOTE_SPAN = re.compile("[" + OPENERS + "](" + NOT_A_MARK + "\\n]{8,}?)[" + CLOSERS + "]")
-RE_ANY_QUOTE_SPAN = re.compile("[" + OPENERS + "](" + NOT_A_MARK + "\\n]+?)[" + CLOSERS + "]")
-RE_BLOCKQUOTE_LINE = re.compile(r"^\s*" + re.escape(BLOCKQUOTE))
+RE_QUOTE_SPAN = deferred_pattern.deferred(
+    lambda: re.compile("[" + OPENERS + "](" + NOT_A_MARK + "\\n]{8,}?)[" + CLOSERS + "]")
+)
+RE_ANY_QUOTE_SPAN = deferred_pattern.deferred(
+    lambda: re.compile("[" + OPENERS + "](" + NOT_A_MARK + "\\n]+?)[" + CLOSERS + "]")
+)
+RE_BLOCKQUOTE_LINE = deferred_pattern.deferred(lambda: re.compile(r"^\s*" + re.escape(BLOCKQUOTE)))
 
 
-RE_OPERATOR_CLAIM = re.compile(
-    plain_words.WORD_EDGE
-    + plain_words.either(YOU_FORMS)
-    + " "
-    + plain_words.either(CLAIM_VERBS)
-    + plain_words.WORD_EDGE
-    + r"|\b"
-    + re.escape(PER_YOUR)
-    + plain_words.WORD_EDGE
-    + r"|\b"
-    + re.escape(AS_YOU)
-    + " "
-    + plain_words.either(AS_YOU_VERBS)
-    + plain_words.WORD_EDGE
-    + r"|\b"
-    + YOUR
-    + " "
-    + plain_words.either(YOUR_ACTS)
-    + plain_words.WORD_EDGE
-    + r"|\b"
-    + re.escape(AT_YOUR)
-    + " "
-    + plain_words.either(AT_YOUR_ACTS)
-    + plain_words.WORD_EDGE
-    + r"|\b"
-    + YOUR
-    + " "
-    + plain_words.either(YOUR_MESSAGES)
-    + r"\s+"
-    + plain_words.either(MESSAGE_VERBS)
-    + plain_words.WORD_EDGE
-    + r"|\b"
-    + YOUR
-    + " "
-    + plain_words.either(YOUR_RULINGS)
-    + PLURAL
-    + r"?\s+"
-    + plain_words.either(RULING_LINKS)
-    + plain_words.WORD_EDGE,
-    re.IGNORECASE,
+RE_OPERATOR_CLAIM = deferred_pattern.deferred(
+    lambda: re.compile(
+        plain_words.WORD_EDGE
+        + plain_words.either(YOU_FORMS)
+        + " "
+        + plain_words.either(CLAIM_VERBS)
+        + plain_words.WORD_EDGE
+        + r"|\b"
+        + re.escape(PER_YOUR)
+        + plain_words.WORD_EDGE
+        + r"|\b"
+        + re.escape(AS_YOU)
+        + " "
+        + plain_words.either(AS_YOU_VERBS)
+        + plain_words.WORD_EDGE
+        + r"|\b"
+        + YOUR
+        + " "
+        + plain_words.either(YOUR_ACTS)
+        + plain_words.WORD_EDGE
+        + r"|\b"
+        + re.escape(AT_YOUR)
+        + " "
+        + plain_words.either(AT_YOUR_ACTS)
+        + plain_words.WORD_EDGE
+        + r"|\b"
+        + YOUR
+        + " "
+        + plain_words.either(YOUR_MESSAGES)
+        + r"\s+"
+        + plain_words.either(MESSAGE_VERBS)
+        + plain_words.WORD_EDGE
+        + r"|\b"
+        + YOUR
+        + " "
+        + plain_words.either(YOUR_RULINGS)
+        + PLURAL
+        + r"?\s+"
+        + plain_words.either(RULING_LINKS)
+        + plain_words.WORD_EDGE,
+        re.IGNORECASE,
+    )
 )
 
 CORPUS_KINDS = frozenset({session.Said.TYPED, session.Said.RIDER, session.Said.REJECTED})

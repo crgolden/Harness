@@ -4,13 +4,15 @@ from collections.abc import Iterator
 from typing import Any, Final
 
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import text_lines
+from harness.shared import deferred_pattern, text_lines
 
 ONE_WRITE = 1
 DOCUMENTS_BODY_GROUP = 2
 
 UUID_DASH = "-"
-RE_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
+RE_UUID = deferred_pattern.deferred(
+    lambda: re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
+)
 BYTE_ORDER: Final = "big"
 NUL_BYTE = b"\0"
 BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
@@ -21,8 +23,8 @@ CODE_SEGMENT = "code/"
 ARTIFACT_PREFIX = (
     re.escape(protocol.ARTIFACT_HOST) + "(?:" + re.escape(CODE_SEGMENT) + ")?" + re.escape(protocol.ARTIFACT_SEGMENT)
 )
-RE_ARTIFACT_URL = re.compile(ARTIFACT_PREFIX + "[A-Za-z0-9-]+")
-RE_ARTIFACT_ID = re.compile(ARTIFACT_PREFIX + "([A-Z0-9-]+)", re.IGNORECASE)
+RE_ARTIFACT_URL = deferred_pattern.deferred(lambda: re.compile(ARTIFACT_PREFIX + "[A-Za-z0-9-]+"))
+RE_ARTIFACT_ID = deferred_pattern.deferred(lambda: re.compile(ARTIFACT_PREFIX + "([A-Z0-9-]+)", re.IGNORECASE))
 EQUALS = "=="
 NOT_EQUALS = "!="
 BEFORE = "<"
@@ -51,17 +53,19 @@ READ_ACTIONS = {
 }
 DB_COUNT = "count"
 LANDED_KEYS = (protocol.DB_RESULTS, DB_COUNT, protocol.DB_EXISTS, protocol.DB_SLUG)
-RE_DOCUMENTS = re.compile(
-    re.escape(protocol.TAG_OPEN)
-    + "("
-    + re.escape(protocol.DB_DOCUMENT_TAG)
-    + "[0-9a-f]+)"
-    + re.escape(protocol.TAG_CLOSE + text_lines.LINE_END)
-    + "(.*?)"
-    + re.escape(protocol.CLOSING_TAG_OPEN)
-    + r"\1"
-    + re.escape(protocol.TAG_CLOSE),
-    re.DOTALL,
+RE_DOCUMENTS = deferred_pattern.deferred(
+    lambda: re.compile(
+        re.escape(protocol.TAG_OPEN)
+        + "("
+        + re.escape(protocol.DB_DOCUMENT_TAG)
+        + "[0-9a-f]+)"
+        + re.escape(protocol.TAG_CLOSE + text_lines.LINE_END)
+        + "(.*?)"
+        + re.escape(protocol.CLOSING_TAG_OPEN)
+        + r"\1"
+        + re.escape(protocol.TAG_CLOSE),
+        re.DOTALL,
+    )
 )
 
 

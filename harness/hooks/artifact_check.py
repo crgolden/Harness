@@ -19,6 +19,7 @@ from harness.shared import (
     allowed_paths,
     artifact_db_calls,
     claude_code_protocol,
+    deferred_pattern,
     json_fields,
     messages,
     plain_words,
@@ -91,7 +92,7 @@ LANDING_VERB_FORMS = tuple(
     (verb, re.compile(r"\A" + landing_words.inflected(verb) + r"\Z", re.IGNORECASE))
     for verb in landing_words.LANDING_VERBS
 )
-RE_SPACE = re.compile(r"\s")
+RE_SPACE = deferred_pattern.deferred(lambda: re.compile(r"\s"))
 GATE_ASK_VERBS = (
     "run",
     "runs",
@@ -114,22 +115,24 @@ GATE_OBJECTS = ("gate.ps1", "gates", "gate", "probes", "probe")
 GATE_ASK_SPAN = 50
 
 
-RE_GATE_RUN_ASK = re.compile(
-    r"\b(?:"
-    + alternation(GATE_ASK_VERBS)
-    + "|"
-    + "".join(r"(?<!\b" + re.escape(word) + r"\s)" for word in STOP_DETERMINERS)
-    + re.escape(STOP_VERB)
-    + r"(?!\s+(?:"
-    + alternation(STOP_NOUNS)
-    + r")))\b[^.?!\n]{0,"
-    + str(GATE_ASK_SPAN)
-    + r"}?\b(?:"
-    + alternation(GATE_OBJECTS)
-    + r")\b(?!-)(?!\s+"
-    + re.escape(HOOK_NOUN)
-    + ")",
-    re.IGNORECASE,
+RE_GATE_RUN_ASK = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"\b(?:"
+        + alternation(GATE_ASK_VERBS)
+        + "|"
+        + "".join(r"(?<!\b" + re.escape(word) + r"\s)" for word in STOP_DETERMINERS)
+        + re.escape(STOP_VERB)
+        + r"(?!\s+(?:"
+        + alternation(STOP_NOUNS)
+        + r")))\b[^.?!\n]{0,"
+        + str(GATE_ASK_SPAN)
+        + r"}?\b(?:"
+        + alternation(GATE_OBJECTS)
+        + r")\b(?!-)(?!\s+"
+        + re.escape(HOOK_NOUN)
+        + ")",
+        re.IGNORECASE,
+    )
 )
 GATE_QUESTION_PROBLEM = messages.Message(
     "artifact_check.GATE_QUESTION_PROBLEM",
@@ -168,11 +171,21 @@ CHAT_ASK_LETTER = "c"
 LOG_ID_DIGITS = 2
 ID_SEPARATOR = "-"
 SLUG = r"[a-z0-9]+(?:-[a-z0-9]+)*"
-RE_QUESTION_ID = re.compile("^" + parking_lot_fields.QUESTION_LETTER + r"\d+" + ID_SEPARATOR + SLUG + "$")
-RE_CHAT_ASK_ID = re.compile("^" + CHAT_ASK_LETTER + r"\d+" + ID_SEPARATOR + SLUG + "$")
-RE_LOG_ID = re.compile(r"^\d{" + str(LOG_ID_DIGITS) + ",}" + ID_SEPARATOR + SLUG + "$")
-RE_INSTANT = re.compile(
-    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:" + alternation((utc_marks.ZULU, utc_marks.UTC_OFFSET)) + ")$"
+RE_QUESTION_ID = deferred_pattern.deferred(
+    lambda: re.compile("^" + parking_lot_fields.QUESTION_LETTER + r"\d+" + ID_SEPARATOR + SLUG + "$")
+)
+RE_CHAT_ASK_ID = deferred_pattern.deferred(
+    lambda: re.compile("^" + CHAT_ASK_LETTER + r"\d+" + ID_SEPARATOR + SLUG + "$")
+)
+RE_LOG_ID = deferred_pattern.deferred(
+    lambda: re.compile(r"^\d{" + str(LOG_ID_DIGITS) + ",}" + ID_SEPARATOR + SLUG + "$")
+)
+RE_INSTANT = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:"
+        + alternation((utc_marks.ZULU, utc_marks.UTC_OFFSET))
+        + ")$"
+    )
 )
 WRITE_ACTIONS = (
     claude_code_protocol.ARTIFACT_SET,
@@ -198,7 +211,7 @@ RENDER_ACTION = messages.Message(
 FIELD_PHRASE = messages.Message("artifact_check.FIELD_PHRASE", "the {field} field")
 CRLF = "\r\n"
 FILLS = {SESSION: r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}", SESSION_ID: r"[0-9a-f-]{36}"}
-RE_PLACEHOLDER = re.compile("(" + alternation((SESSION_ID, SESSION)) + ")")
+RE_PLACEHOLDER = deferred_pattern.deferred(lambda: re.compile("(" + alternation((SESSION_ID, SESSION)) + ")"))
 OR_JOIN = " or "
 LIST_JOIN = ", "
 
@@ -375,7 +388,7 @@ DOCUMENT_NAME = "{}/{}"
 
 WRITE_KEY_ACTIONS = (claude_code_protocol.ARTIFACT_SET, claude_code_protocol.ARTIFACT_UPDATE)
 REPEAT_RUN_WORDS = 8
-RE_PLAIN_WORD = re.compile(r"[a-z0-9]+")
+RE_PLAIN_WORD = deferred_pattern.deferred(lambda: re.compile(r"[a-z0-9]+"))
 
 type AnsweredRows = Iterable[tuple[str, dict[str, Any]]]
 

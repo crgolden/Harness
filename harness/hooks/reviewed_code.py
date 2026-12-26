@@ -1,12 +1,11 @@
 import contextlib
-import hashlib
 import json
 import os
 from collections.abc import Callable
 from typing import Any, Protocol
 
 from harness.ports import AtomicWrites, FirstLines, FolderChecks, PathChecks, Ran, RealPaths
-from harness.shared import atomic_write, git_args, run_output, session_home, text_lines
+from harness.shared import atomic_write, git_args, run_output, session_home, sha256_digest, text_lines
 
 VERIFY = "--verify"
 QUIET = "--quiet"
@@ -49,7 +48,7 @@ class VerdictFiles(ReviewFiles, AtomicWrites, Protocol):
 
 def content_digest(path: str, files: VerdictFiles) -> str | None:
     try:
-        return hashlib.sha256(files.read_bytes(path)).hexdigest()
+        return sha256_digest.hex_of(files.read_bytes(path))
     except OSError:
         return None
 

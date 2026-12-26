@@ -9,7 +9,7 @@ from typing import Protocol
 
 from harness.hooks import hook_timings
 from harness.ports import Ran
-from harness.shared import exit_codes, plugin_hooks, run_output, text_lines
+from harness.shared import deferred_pattern, exit_codes, plugin_hooks, run_output, text_lines
 
 NAME_GROUP = "name"
 MS_GROUP = "ms"
@@ -30,7 +30,7 @@ DEFAULT_THRESHOLD_MS = 500.0
 LOG_SUFFIX = ".log"
 DATE_PARTS = 3
 NOT_LANDED_LINE = "NOT LANDED: no commit in {checkout} added {path}"
-RE_SPAN = re.compile(r"^(?P<name>[^=\t]+)=(?P<ms>\d+(?:\.\d+)?)ms")
+RE_SPAN = deferred_pattern.deferred(lambda: re.compile(r"^(?P<name>[^=\t]+)=(?P<ms>\d+(?:\.\d+)?)ms"))
 HEAD_KEYS = frozenset({hook_timings.TOTAL})
 SLOW_SPANS_LINE = "SLOW SPANS: {}"
 EVENT_MARK = hook_timings.EVENT_FIELD + hook_timings.FIELD_MARK

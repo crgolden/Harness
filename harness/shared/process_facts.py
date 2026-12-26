@@ -2,6 +2,8 @@ import re
 from dataclasses import dataclass
 from datetime import timedelta
 
+from harness.shared import deferred_pattern
+
 NO_PROCESS = 0
 SIGNAL_DELIVERED = "delivered"
 SIGNAL_REFUSED = "refused"
@@ -13,7 +15,9 @@ DEAD_STATE = "X"
 GONE_STATES = frozenset({ZOMBIE_STATE, DEAD_STATE})
 START_TICKS_FIELD = 19
 UPTIME_FIELD = 0
-RE_ELAPSED = re.compile(r"\s*(?:(?:(?P<days>\d+)-)?(?P<hours>\d+):)?(?P<minutes>\d+):(?P<seconds>\d+)\s*")
+RE_ELAPSED = deferred_pattern.deferred(
+    lambda: re.compile(r"\s*(?:(?:(?P<days>\d+)-)?(?P<hours>\d+):)?(?P<minutes>\d+):(?P<seconds>\d+)\s*")
+)
 
 
 @dataclass(frozen=True)

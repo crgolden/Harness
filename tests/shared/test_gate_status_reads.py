@@ -1,4 +1,5 @@
 import contextlib
+import copy
 import dataclasses
 import json
 import os
@@ -116,7 +117,7 @@ def test_must_read_a_running_record_whose_pid_began_after_it_as_stopped_where_no
     began = begun_at(created)
     assert began.began is not None
     later = began.began + process_liveness.START_RESOLUTION_SECONDS + generated.number()
-    bench.states[pid] = dataclasses.replace(began, began=later)
+    bench.states[pid] = copy.replace(began, began=later)
     bench.record(
         repo, checkout, running_record(bench, pid) | {gate_status.PROCESS_STARTED_AT: round_trip_moment(created)}
     )
@@ -174,13 +175,13 @@ def test_must_build_the_statuses_from_the_adapters_ports() -> None:
 
 def test_must_hand_back_one_statuses_for_the_same_ports() -> None:
     adapters = fake_adapters()
-    again = dataclasses.replace(adapters, record=dropped)
+    again = copy.replace(adapters, record=dropped)
     assert gate_status.process_statuses(adapters) is gate_status.process_statuses(again)
 
 
 def test_control_other_ports_get_statuses_of_their_own() -> None:
     adapters = fake_adapters()
-    other = dataclasses.replace(adapters, files=FakeFiles())
+    other = copy.replace(adapters, files=FakeFiles())
     assert gate_status.process_statuses(adapters) is not gate_status.process_statuses(other)
 
 
@@ -211,7 +212,7 @@ def test_must_judge_a_pid_on_another_platform_by_the_same_liveness_rule() -> Non
     bench = Bench()
     pid = generated.number()
     bench.states[pid] = RUNNING_PROCESS
-    statuses = dataclasses.replace(bench.statuses, platform=word())
+    statuses = copy.replace(bench.statuses, platform=word())
     assert (
         gate_status.process_alive(pid, statuses=statuses),
         gate_status.process_alive(pid + generated.number(), statuses=statuses),

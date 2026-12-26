@@ -1,4 +1,5 @@
 import ast
+import copy
 import dataclasses
 import os
 
@@ -310,7 +311,7 @@ def handle_import() -> str:
 def surface_of(text: str, offered: tuple[str, ...]) -> tuple[list[str], str]:
     where = module()
     line = len(text.splitlines())
-    found = lint.off_surface([(where, ast.parse(text))], dataclasses.replace(HANDLER, offered=frozenset(offered)))
+    found = lint.off_surface([(where, ast.parse(text))], copy.replace(HANDLER, offered=frozenset(offered)))
     return found, lint.AT.format(module=where, line=line)
 
 

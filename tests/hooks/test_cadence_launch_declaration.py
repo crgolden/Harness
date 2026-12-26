@@ -1,3 +1,4 @@
+import copy
 import dataclasses
 import os
 from typing import Any
@@ -165,8 +166,8 @@ def test_must_refuse_a_declaration_the_cli_did_not_write_naming_its_error() -> N
     def broken(path: str) -> dict[str, Any]:
         raise error
 
-    reads = dataclasses.replace(run.bench.cadence.declarations, view=broken)
-    cadence = dataclasses.replace(run.bench.cadence, declarations=reads)
+    reads = copy.replace(run.bench.cadence.declarations, view=broken)
+    cadence = copy.replace(run.bench.cadence, declarations=reads)
     missing = check.GATE_PROTOCOL_HEAD + check.WORK_PRODUCT_MISSING_REASON.format(
         approval_route=check.APPROVAL_ROUTE, repo=run.repo, path=run.path
     )

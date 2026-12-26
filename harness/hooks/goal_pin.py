@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Any, Protocol
 
 from harness import ports
-from harness.shared import atomic_write, json_fields, plain_words, text_lines
+from harness.shared import atomic_write, deferred_pattern, json_fields, plain_words, text_lines
 from harness.shared.adapter_set import Adapters
 from harness.transcripts import handle, session
 
@@ -17,8 +17,10 @@ COMMAND = "command"
 TEXT_PIN = "text"
 
 RETIRING_WORDS = ("none", "clear", "cleared", "retire", "retired", "unset", "off")
-RE_GOAL_RETIRED = re.compile(r"^[\s*_`\-]*(" + "|".join(RETIRING_WORDS) + r")[\s.!]*$", re.IGNORECASE)
-RE_NOT_ALNUM = re.compile(r"[^a-z0-9]+")
+RE_GOAL_RETIRED = deferred_pattern.deferred(
+    lambda: re.compile(r"^[\s*_`\-]*(" + "|".join(RETIRING_WORDS) + r")[\s.!]*$", re.IGNORECASE)
+)
+RE_NOT_ALNUM = deferred_pattern.deferred(lambda: re.compile(r"[^a-z0-9]+"))
 
 type Record = dict[str, Any]
 

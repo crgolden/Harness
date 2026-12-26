@@ -1,4 +1,4 @@
-import dataclasses
+import copy
 import json
 import os
 from collections.abc import Iterable
@@ -73,7 +73,7 @@ class Bench:
         return claude_temp.stop_hook_state_under(self.account_root)
 
     def goals(self) -> goal_check.Goals:
-        return dataclasses.replace(
+        return copy.replace(
             self.handled,
             profile=self.profile,
             workspace=self.workspace,

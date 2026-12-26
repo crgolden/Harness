@@ -1,4 +1,4 @@
-import dataclasses
+import copy
 import os
 from typing import Any
 
@@ -34,10 +34,10 @@ class Bench:
         self.handled = coordination.process_board(fake_adapters(self.files))
 
     def board(self) -> coordination.Board:
-        return dataclasses.replace(self.handled, machine=self.machine, url=self.url)
+        return copy.replace(self.handled, machine=self.machine, url=self.url)
 
     def unconfigured(self) -> coordination.Board:
-        return dataclasses.replace(self.handled, machine=self.machine, url=None)
+        return copy.replace(self.handled, machine=self.machine, url=None)
 
     def transcript(self, records: list[Record]) -> handle.Session:
         transcript = transcript_fixtures.placed(self.files.temp)

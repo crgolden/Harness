@@ -2,7 +2,6 @@ import collections
 import contextlib
 import dataclasses
 import functools
-import hashlib
 import itertools
 import json
 import os
@@ -11,7 +10,7 @@ import time
 import types
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
-from typing import Any, Protocol, cast
+from typing import Any, NamedTuple, Protocol, cast
 
 from harness import ports
 from harness.hooks import (
@@ -107,6 +106,7 @@ from harness.shared import (
     claude_code_protocol,
     claude_temp,
     cli_paths,
+    deferred_pattern,
     env_names,
     exit_codes,
     hook_errors,
@@ -119,6 +119,7 @@ from harness.shared import (
     pwsh_args,
     run_output,
     session_home,
+    sha256_digest,
     stop_tokens,
     text_lines,
     tool_work,
@@ -579,25 +580,29 @@ def phrase_pattern(phrases: tuple[str, ...]) -> re.Pattern[str]:
 
 
 RE_GRANT = phrase_pattern(GRANT_PHRASES)
-RE_GRANT_QUOTED = re.compile(
-    re.escape(claude_code_protocol.TAG_OPEN + claude_code_protocol.PASTED_CONTENT)
-    + r"\b[^>]*>.*?"
-    + re.escape(claude_code_protocol.CLOSING_TAG_OPEN + claude_code_protocol.PASTED_CONTENT)
-    + r"\b[^>]*>|"
-    + plain_words.DOUBLE_QUOTE
-    + r"[^\"]*"
-    + plain_words.DOUBLE_QUOTE
-    + "|"
-    + plain_words.CURLY_OPEN
-    + "[^"
-    + plain_words.CURLY_CLOSE
-    + "]*"
-    + plain_words.CURLY_CLOSE,
-    re.DOTALL,
+RE_GRANT_QUOTED = deferred_pattern.deferred(
+    lambda: re.compile(
+        re.escape(claude_code_protocol.TAG_OPEN + claude_code_protocol.PASTED_CONTENT)
+        + r"\b[^>]*>.*?"
+        + re.escape(claude_code_protocol.CLOSING_TAG_OPEN + claude_code_protocol.PASTED_CONTENT)
+        + r"\b[^>]*>|"
+        + plain_words.DOUBLE_QUOTE
+        + r"[^\"]*"
+        + plain_words.DOUBLE_QUOTE
+        + "|"
+        + plain_words.CURLY_OPEN
+        + "[^"
+        + plain_words.CURLY_CLOSE
+        + "]*"
+        + plain_words.CURLY_CLOSE,
+        re.DOTALL,
+    )
 )
-RE_GRANT_SENTENCE = re.compile(r"[^.!?\n]+[.!?]*")
+RE_GRANT_SENTENCE = deferred_pattern.deferred(lambda: re.compile(r"[^.!?\n]+[.!?]*"))
 CLAUSE_BREAKS = (",", ";", ":", ".", "!", "?", ")")
-RE_GRANT_CLAUSE_END = re.compile(r"\s*(?:[" + re.escape("".join(CLAUSE_BREAKS)) + r"]|$)")
+RE_GRANT_CLAUSE_END = deferred_pattern.deferred(
+    lambda: re.compile(r"\s*(?:[" + re.escape("".join(CLAUSE_BREAKS)) + r"]|$)")
+)
 RE_ANNOUNCE = phrase_pattern(ANNOUNCE_PHRASES)
 TAG_QUESTION_MAX_WORDS = 3
 CO_AUTHOR_TRAILER = "Co-Authored-By:"
@@ -605,20 +610,22 @@ ATTRIBUTION_NAME = "Claude"
 SESSION_TRAILER = "Claude-Session:"
 SESSION_URL_SCHEMES = ("https://", "http://")
 TRAILER_INDENT = r"[ \t]*"
-RE_ATTRIBUTION_TRAILER = re.compile(
-    "^"
-    + TRAILER_INDENT
-    + "(?:"
-    + re.escape(CO_AUTHOR_TRAILER)
-    + TRAILER_INDENT
-    + re.escape(ATTRIBUTION_NAME)
-    + "|"
-    + re.escape(SESSION_TRAILER)
-    + TRAILER_INDENT
-    + "(?:"
-    + "|".join(re.escape(scheme) for scheme in SESSION_URL_SCHEMES)
-    + "))",
-    re.MULTILINE | re.IGNORECASE,
+RE_ATTRIBUTION_TRAILER = deferred_pattern.deferred(
+    lambda: re.compile(
+        "^"
+        + TRAILER_INDENT
+        + "(?:"
+        + re.escape(CO_AUTHOR_TRAILER)
+        + TRAILER_INDENT
+        + re.escape(ATTRIBUTION_NAME)
+        + "|"
+        + re.escape(SESSION_TRAILER)
+        + TRAILER_INDENT
+        + "(?:"
+        + "|".join(re.escape(scheme) for scheme in SESSION_URL_SCHEMES)
+        + "))",
+        re.MULTILINE | re.IGNORECASE,
+    )
 )
 
 WRITE_TOOLS = (
@@ -724,17 +731,19 @@ def work_since_block(facts: dict[str, Any]) -> tuple[int | None, int]:
 
 OPERATOR_ASKS_COLLECTION = "asks"
 PENDING_SLUG_WORD = r"[a-z0-9]+"
-RE_PENDING_ID = re.compile(
-    r"^"
-    + parking_lot_fields.QUESTION_LETTER
-    + r"\d+"
-    + re.escape(parking_lot_fields.ID_JOIN)
-    + PENDING_SLUG_WORD
-    + r"(?:"
-    + re.escape(parking_lot_fields.ID_JOIN)
-    + PENDING_SLUG_WORD
-    + r")*$",
-    re.IGNORECASE,
+RE_PENDING_ID = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"^"
+        + parking_lot_fields.QUESTION_LETTER
+        + r"\d+"
+        + re.escape(parking_lot_fields.ID_JOIN)
+        + PENDING_SLUG_WORD
+        + r"(?:"
+        + re.escape(parking_lot_fields.ID_JOIN)
+        + PENDING_SLUG_WORD
+        + r")*$",
+        re.IGNORECASE,
+    )
 )
 DECISION_STATE: dict[str, Any] = {}
 GIT_STATE = "git"
@@ -841,11 +850,21 @@ STOP_TOKENS = (
     stop_tokens.VERIFIED,
 )
 TOKEN_ALTERNATION = "(" + "|".join(STOP_TOKENS) + ")"
-RE_TOKEN_AT_START = re.compile(r"^[ \t]*(?:\*\*)?" + TOKEN_ALTERNATION + r":(?:\*\*)?[ \t]*\S", re.MULTILINE)
-RE_TOKEN_BLANK = re.compile(r"^[ \t]*(?:\*\*)?" + TOKEN_ALTERNATION + r":(?:\*\*)?[ \t]*\r?$", re.MULTILINE)
-RE_TOKEN_MARKED = re.compile(r"^[ \t]*(?:[-*+>]|\d+[.)])[ \t]+(?:\*\*)?" + TOKEN_ALTERNATION + ":", re.MULTILINE)
-RE_TOKEN_MID_LINE = re.compile(r"^.*?\S.*?\b" + TOKEN_ALTERNATION + ":", re.MULTILINE)
-RE_TOKEN_WRONG_CASE = re.compile(r"^[ \t]*" + TOKEN_ALTERNATION + ":", re.MULTILINE | re.IGNORECASE)
+RE_TOKEN_AT_START = deferred_pattern.deferred(
+    lambda: re.compile(r"^[ \t]*(?:\*\*)?" + TOKEN_ALTERNATION + r":(?:\*\*)?[ \t]*\S", re.MULTILINE)
+)
+RE_TOKEN_BLANK = deferred_pattern.deferred(
+    lambda: re.compile(r"^[ \t]*(?:\*\*)?" + TOKEN_ALTERNATION + r":(?:\*\*)?[ \t]*\r?$", re.MULTILINE)
+)
+RE_TOKEN_MARKED = deferred_pattern.deferred(
+    lambda: re.compile(r"^[ \t]*(?:[-*+>]|\d+[.)])[ \t]+(?:\*\*)?" + TOKEN_ALTERNATION + ":", re.MULTILINE)
+)
+RE_TOKEN_MID_LINE = deferred_pattern.deferred(
+    lambda: re.compile(r"^.*?\S.*?\b" + TOKEN_ALTERNATION + ":", re.MULTILINE)
+)
+RE_TOKEN_WRONG_CASE = deferred_pattern.deferred(
+    lambda: re.compile(r"^[ \t]*" + TOKEN_ALTERNATION + ":", re.MULTILINE | re.IGNORECASE)
+)
 DONE_WITHOUT_VERIFIED_NOTE = messages.Message(
     "stop_check.DONE_WITHOUT_VERIFIED_NOTE",
     "your DONE: line has no VERIFIED: line naming the command you ran and what it printed",
@@ -964,19 +983,21 @@ def token_spelling_note(lines: list[str]) -> str | None:
 
 
 DOUBLE_QUOTED_SPAN = 400
-RE_DOUBLE_QUOTED = re.compile(
-    "["
-    + plain_words.DOUBLE_QUOTE
-    + plain_words.CURLY_OPEN
-    + "][^"
-    + plain_words.DOUBLE_QUOTE
-    + plain_words.CURLY_CLOSE
-    + r"\n]{0,"
-    + str(DOUBLE_QUOTED_SPAN)
-    + "}["
-    + plain_words.DOUBLE_QUOTE
-    + plain_words.CURLY_CLOSE
-    + "]"
+RE_DOUBLE_QUOTED = deferred_pattern.deferred(
+    lambda: re.compile(
+        "["
+        + plain_words.DOUBLE_QUOTE
+        + plain_words.CURLY_OPEN
+        + "][^"
+        + plain_words.DOUBLE_QUOTE
+        + plain_words.CURLY_CLOSE
+        + r"\n]{0,"
+        + str(DOUBLE_QUOTED_SPAN)
+        + "}["
+        + plain_words.DOUBLE_QUOTE
+        + plain_words.CURLY_CLOSE
+        + "]"
+    )
 )
 SESSION_NAME_REASON = messages.Message(
     "stop_check.SESSION_NAME_REASON",
@@ -1355,12 +1376,14 @@ GATE_WAIT_SLOT = "slot"
 GATE_WAIT_SLOT_STATES = ("held", "busy", "taken")
 GATE_WAIT_SLOT_OWNERS = ("the", "this machine's")
 GATE_WAIT_REACH = 40
-RE_GATE_WAIT_CLAIM = re.compile(
-    rf"\b{GATE_WAIT_QUEUED}\b[^.\n]{{0,{GATE_WAIT_REACH}}}\b{GATE_WAIT_GATE}\b"
-    rf"|\b{GATE_WAIT_BEHIND}\b[^.\n]{{0,{GATE_WAIT_REACH}}}\b(?:{GATE_WAIT_GATE}|{GATE_WAIT_SLOT})\b(?!-)"
-    rf"|\b(?:{GATE_WAIT_GATE}\s+)?{GATE_WAIT_SLOT}\s+(?:is\s+)?(?:{plain_words.alternation(GATE_WAIT_SLOT_STATES)})\b"
-    rf"|\bholds?\s+(?:{plain_words.alternation(GATE_WAIT_SLOT_OWNERS)})\s+(?:{GATE_WAIT_GATE}\s+)?{GATE_WAIT_SLOT}\b",
-    re.IGNORECASE,
+RE_GATE_WAIT_CLAIM = deferred_pattern.deferred(
+    lambda: re.compile(
+        rf"\b{GATE_WAIT_QUEUED}\b[^.\n]{{0,{GATE_WAIT_REACH}}}\b{GATE_WAIT_GATE}\b"
+        rf"|\b{GATE_WAIT_BEHIND}\b[^.\n]{{0,{GATE_WAIT_REACH}}}\b(?:{GATE_WAIT_GATE}|{GATE_WAIT_SLOT})\b(?!-)"
+        rf"|\b(?:{GATE_WAIT_GATE}\s+)?{GATE_WAIT_SLOT}\s+(?:is\s+)?(?:{plain_words.alternation(GATE_WAIT_SLOT_STATES)})\b"
+        rf"|\bholds?\s+(?:{plain_words.alternation(GATE_WAIT_SLOT_OWNERS)})\s+(?:{GATE_WAIT_GATE}\s+)?{GATE_WAIT_SLOT}\b",
+        re.IGNORECASE,
+    )
 )
 GATE_WAIT_CLAIM_REASON = messages.Message(
     "stop_check.GATE_WAIT_CLAIM_REASON",
@@ -1507,8 +1530,7 @@ def declaration_data(path: str, *, adapters: Adapters) -> dict[str, Any]:
     return data
 
 
-@dataclasses.dataclass(frozen=True)
-class Declared:
+class Declared(NamedTuple):
     cadence_module: Callable[[], Any]
     declaration_data: Callable[[str], Any]
     made_work_item: Callable[[str | None, Mapping[str, Any], Any], bool]
@@ -1648,8 +1670,10 @@ def parked_in_order(
     )
 
 
-RE_ID_RUN = re.compile(r"[a-z0-9" + re.escape(parking_lot_fields.ID_JOIN) + r"]+")
-RE_QUESTION_START = re.compile(re.escape(parking_lot_fields.QUESTION_LETTER) + r"\d", re.IGNORECASE)
+RE_ID_RUN = deferred_pattern.deferred(lambda: re.compile(r"[a-z0-9" + re.escape(parking_lot_fields.ID_JOIN) + r"]+"))
+RE_QUESTION_START = deferred_pattern.deferred(
+    lambda: re.compile(re.escape(parking_lot_fields.QUESTION_LETTER) + r"\d", re.IGNORECASE)
+)
 MARK_TOOLS = (claude_code_protocol.EDIT, claude_code_protocol.WRITE)
 
 
@@ -1720,8 +1744,7 @@ def audit_work_left(transcript: handle.Session, *, declared: Declared | Adapters
     return bool(session_id) and (bool(reads.unrecorded_messages(session_id)) or bool(reads.stale_page(session_id)))
 
 
-@dataclasses.dataclass(frozen=True)
-class PendingWait:
+class PendingWait(NamedTuple):
     audit_work_left: Callable[[handle.Session], bool]
     pending_items: Callable[[handle.Session], tuple[int, list[str]] | None]
     blocking_pending_ids: Callable[[handle.Session], list[str] | None]
@@ -1794,7 +1817,9 @@ def waits_on_parked_answers(
 
 EXCLAMATION_MARK = "!"
 SENTENCE_ENDS = (plain_words.FULL_STOP, stop_tokens.QUESTION_MARK, EXCLAMATION_MARK)
-RE_SENTENCE_BREAK = re.compile(r"(?<=[" + re.escape("".join(SENTENCE_ENDS)) + r"])\s+")
+RE_SENTENCE_BREAK = deferred_pattern.deferred(
+    lambda: re.compile(r"(?<=[" + re.escape("".join(SENTENCE_ENDS)) + r"])\s+")
+)
 
 
 def asks_the_held_question(sentence: str, held_shorts: set[str]) -> bool:
@@ -1916,16 +1941,24 @@ DIRECTIVE_VERBS = frozenset(
 DIRECTIVE_FILLER_WORDS = ("please", "also", "now", "then", "and", "so", "just", "ok", "okay", "yes")
 DIRECTIVE_FILLERS = frozenset(DIRECTIVE_FILLER_WORDS)
 DIRECTIVE_FRAMES = ("i want you to", "i need you to", "you need to", "you must", "you should", "can you", "could you")
-RE_DIRECTIVE_FRAME = re.compile("^(?:" + plain_words.alternation(DIRECTIVE_FRAMES) + r")\s+")
-RE_NOT_DIRECTIVE_CHARACTER = re.compile(r"[^\w\s'-]")
-RE_COMMAND_NAME = re.compile(
-    re.escape(claude_code_protocol.TAG_OPEN + claude_code_protocol.COMMAND_NAME_TAG + claude_code_protocol.TAG_CLOSE)
-    + re.escape(claude_code_protocol.COMMAND_SLASH)
-    + r"?([\w"
-    + re.escape(claude_code_protocol.SKILL_NAMESPACE_MARK)
-    + "-]+)"
-    + re.escape(
-        claude_code_protocol.CLOSING_TAG_OPEN + claude_code_protocol.COMMAND_NAME_TAG + claude_code_protocol.TAG_CLOSE
+RE_DIRECTIVE_FRAME = deferred_pattern.deferred(
+    lambda: re.compile("^(?:" + plain_words.alternation(DIRECTIVE_FRAMES) + r")\s+")
+)
+RE_NOT_DIRECTIVE_CHARACTER = deferred_pattern.deferred(lambda: re.compile(r"[^\w\s'-]"))
+RE_COMMAND_NAME = deferred_pattern.deferred(
+    lambda: re.compile(
+        re.escape(
+            claude_code_protocol.TAG_OPEN + claude_code_protocol.COMMAND_NAME_TAG + claude_code_protocol.TAG_CLOSE
+        )
+        + re.escape(claude_code_protocol.COMMAND_SLASH)
+        + r"?([\w"
+        + re.escape(claude_code_protocol.SKILL_NAMESPACE_MARK)
+        + "-]+)"
+        + re.escape(
+            claude_code_protocol.CLOSING_TAG_OPEN
+            + claude_code_protocol.COMMAND_NAME_TAG
+            + claude_code_protocol.TAG_CLOSE
+        )
     )
 )
 
@@ -1950,8 +1983,7 @@ def filler_or_number(word: str) -> bool:
     return is_filler(word) or word.isdigit()
 
 
-@dataclasses.dataclass(frozen=True)
-class Asks:
+class Asks(NamedTuple):
     cadence_module: Callable[[], Any]
     read_only_skills: Callable[[], set[str]]
 
@@ -2081,8 +2113,7 @@ def queued_claims(text: str | None) -> list[str]:
     return RE_QUEUED_LINE.findall(RE_FENCE.sub("", text))
 
 
-@dataclasses.dataclass(frozen=True)
-class Items:
+class Items(NamedTuple):
     cadence_module: Callable[[], Any]
     declaration_data: Callable[[str], Any]
     answered_rows: Callable[[handle.Session], Iterable[tuple[Any, Any]]]
@@ -2205,8 +2236,7 @@ def queued_open_refusal(v: types.SimpleNamespace) -> tuple[str, str]:
     ), QUEUED_OPEN_ITEM
 
 
-@dataclasses.dataclass(frozen=True)
-class Queues:
+class Queues(NamedTuple):
     cadence_module: Callable[[], Any]
     declaration_problem: Callable[..., tuple[str, str] | None]
     closure_problem: Callable[..., str | None]
@@ -2365,8 +2395,7 @@ def handoffs_read(_name: str, call: Mapping[str, Any], *, board: str) -> bool:
     )
 
 
-@dataclasses.dataclass(frozen=True)
-class PeerWaits:
+class PeerWaits(NamedTuple):
     cadence_module: Callable[[], Any]
     reachable_peers: Callable[[handle.Session], list[dict[str, Any]]]
     handoff_rows_read: Callable[[handle.Session, str | None], dict[str, Any]]
@@ -2682,8 +2711,7 @@ def standing_peer_gate_bound(transcript: handle.Session, *, items: Items | Adapt
     return gate_bound
 
 
-@dataclasses.dataclass(frozen=True)
-class Handoffs:
+class Handoffs(NamedTuple):
     cadence_module: Callable[[], Any]
     closure_problem: Callable[..., str | None]
     repos_waiting_on_answers: Callable[[handle.Session, SettledIds | None], set[str]]
@@ -2791,8 +2819,7 @@ class SlotFiles(Protocol):
     def read_text(self, path: str) -> str: ...
 
 
-@dataclasses.dataclass(frozen=True)
-class Handovers:
+class Handovers(NamedTuple):
     files: SlotFiles
     slot_root: Callable[[], str]
     reachable_peers: Callable[[handle.Session], list[dict[str, Any]]]
@@ -2934,8 +2961,7 @@ def peer_green_record(repo: str, checkout: str, *, adapters: Adapters) -> object
     return statuses.read_record(repo, statuses.checkout_state_dir(checkout, statuses=adapters), statuses=adapters)
 
 
-@dataclasses.dataclass(frozen=True)
-class PeerGreens:
+class PeerGreens(NamedTuple):
     peer_green_record: Callable[[str, str], object]
     record: ErrorRecorder
 
@@ -3077,8 +3103,7 @@ def waits_on_open_question(
     return pending.lower() not in settled() and pending.lower() in known()
 
 
-@dataclasses.dataclass(frozen=True)
-class RedTrees:
+class RedTrees(NamedTuple):
     merge_in_progress: Callable[[str], bool]
     gate_state: Callable[[str, str, str, str], tuple[str, Any]]
     checkouts: Callable[[str, str], list[str]]
@@ -3211,8 +3236,7 @@ class BuggedFiles(ports.ReadFiles, ports.RealPaths, Protocol):
     def read_bytes(self, path: str) -> bytes: ...
 
 
-@dataclasses.dataclass(frozen=True)
-class Bugged:
+class Bugged(NamedTuple):
     cadence_module: Callable[[], Any]
     own_work_left: Callable[[handle.Session], bool]
     operator_time: Callable[[handle.Session], datetime | None]
@@ -3315,8 +3339,7 @@ def waiting_claims(text: str | None) -> list[str]:
     return RE_WAITING_LINE.findall(RE_FENCE.sub("", text))
 
 
-@dataclasses.dataclass(frozen=True)
-class Waits:
+class Waits(NamedTuple):
     cadence_module: Callable[[], Any]
     own_work_running: Callable[..., bool]
     own_gate_holds_slot: Callable[..., bool]
@@ -3389,8 +3412,7 @@ class WorkFiles(ports.WorkingFolder, Protocol):
     def read_text(self, path: str) -> str: ...
 
 
-@dataclasses.dataclass(frozen=True)
-class WorkReads:
+class WorkReads(NamedTuple):
     files: WorkFiles
     clock: Callable[[], float]
     running_agents: Callable[[handle.Session], list[str]]
@@ -3462,8 +3484,7 @@ def own_gate_running(cadence: Any, transcript: handle.Session, *, reads: WorkRea
 DECLARATION_AUDITS: dict[tuple[Any, ...], tuple[str, str] | None] = {}
 
 
-@dataclasses.dataclass(frozen=True)
-class DeclarationStamps:
+class DeclarationStamps(NamedTuple):
     transcript: Callable[[handle.Session], object]
     file: Callable[[str], object]
 
@@ -3574,8 +3595,8 @@ def newest_matrix_request(
 
 
 SLOT_OWNER_SESSION = "session "
-RE_SLOT_OWNER_SESSION = re.compile(
-    re.escape(SLOT_OWNER_SESSION) + "(" + session_home.RE_SESSION_ID.pattern + ")", re.IGNORECASE
+RE_SLOT_OWNER_SESSION = deferred_pattern.deferred(
+    lambda: re.compile(re.escape(SLOT_OWNER_SESSION) + "(" + session_home.RE_SESSION_ID.pattern + ")", re.IGNORECASE)
 )
 MATRIX_STAMP_FORMAT = "%Y%m%d%H%M%S"
 SECOND_FORMAT = "%Y-%m-%dT%H:%M:%S"
@@ -3637,8 +3658,7 @@ def wake_task_scheduled(
     return status.lower() != DISABLED and bool(next_run) and next_run != NO_NEXT_RUN
 
 
-@dataclasses.dataclass(frozen=True)
-class Idles:
+class Idles(NamedTuple):
     cadence_module: Callable[[], Any]
     declaration_problem: Callable[..., tuple[str, str] | None]
     wake_task_scheduled: Callable[[], bool]
@@ -3709,8 +3729,7 @@ def deferral_holder_check(
     return live
 
 
-@dataclasses.dataclass(frozen=True)
-class IdleAudits:
+class IdleAudits(NamedTuple):
     cadence_module: Callable[[], Any]
     handoff_rows_read: Callable[[handle.Session, str | None], dict[str, Any]]
     board_url: Callable[[], str | None]
@@ -3805,37 +3824,39 @@ ANYTHING_WORD = "anything"
 WRITE_PLACES = ("to", "on")
 PLACE_OWNERS = ("the", "my", "your")
 WRITE_NOUNS = WRITE_NOUN + r"s?"
-RE_WRITES_BLOCKED = re.compile(
-    r"(?:\b"
-    + plain_words.either(WRITE_TARGETS)
-    + r"\s+"
-    + WRITE_NOUNS
-    + r"\s+"
-    + plain_words.either(WRITE_STATES)
-    + r"\s+"
-    + plain_words.either(BLOCKED_STATES)
-    + r"|\b"
-    + plain_words.either(BLOCKING_VERBS)
-    + r"\s+"
-    + plain_words.either(BLOCKING_OWNERS)
-    + r"?\s*"
-    + plain_words.either(WRITE_TARGETS)
-    + r"\s+"
-    + WRITE_NOUNS
-    + r"|\b"
-    + plain_words.either(UNABLE_LEADS)
-    + r"\s+"
-    + plain_words.either(WRITING_VERBS)
-    + r"\s+(?:"
-    + ANYTHING_WORD
-    + r"\s+)?"
-    + plain_words.either(WRITE_PLACES)
-    + r"\s+"
-    + plain_words.either(PLACE_OWNERS)
-    + r"\s+"
-    + plain_words.either(WRITE_TARGETS)
-    + ")",
-    re.IGNORECASE,
+RE_WRITES_BLOCKED = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"(?:\b"
+        + plain_words.either(WRITE_TARGETS)
+        + r"\s+"
+        + WRITE_NOUNS
+        + r"\s+"
+        + plain_words.either(WRITE_STATES)
+        + r"\s+"
+        + plain_words.either(BLOCKED_STATES)
+        + r"|\b"
+        + plain_words.either(BLOCKING_VERBS)
+        + r"\s+"
+        + plain_words.either(BLOCKING_OWNERS)
+        + r"?\s*"
+        + plain_words.either(WRITE_TARGETS)
+        + r"\s+"
+        + WRITE_NOUNS
+        + r"|\b"
+        + plain_words.either(UNABLE_LEADS)
+        + r"\s+"
+        + plain_words.either(WRITING_VERBS)
+        + r"\s+(?:"
+        + ANYTHING_WORD
+        + r"\s+)?"
+        + plain_words.either(WRITE_PLACES)
+        + r"\s+"
+        + plain_words.either(PLACE_OWNERS)
+        + r"\s+"
+        + plain_words.either(WRITE_TARGETS)
+        + ")",
+        re.IGNORECASE,
+    )
 )
 FALSE_WRITE_BLOCK_REASON = messages.Message(
     "stop_check.FALSE_WRITE_BLOCK_REASON",
@@ -3873,8 +3894,7 @@ def committed_write(call: session.CallResult) -> bool:
     )
 
 
-@dataclasses.dataclass(frozen=True)
-class TurnWrites:
+class TurnWrites(NamedTuple):
     calls: Callable[[handle.Session], list[session.CallResult]]
     record: ErrorRecorder
 
@@ -4324,7 +4344,7 @@ STALE_LANDING_REASON = messages.Message(
 )
 
 
-RE_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+|(?<![.!?])\n+")
+RE_SENTENCE_SPLIT = deferred_pattern.deferred(lambda: re.compile(r"(?<=[.!?])\s+|(?<![.!?])\n+"))
 ANSWERED_CLAIM_REASON = messages.Message(
     "stop_check.ANSWERED_CLAIM_REASON",
     "this turn calls parked question {ids} open, and a read of your page shows it answered or withdrawn. The words "
@@ -4444,8 +4464,7 @@ def quoted_open_claims(open_claims: Iterable[tuple[str, str, str]]) -> str:
     return QUOTED_CLAIM_JOIN.join(quoted)
 
 
-@dataclasses.dataclass(frozen=True)
-class Claims:
+class Claims(NamedTuple):
     cadence_module: Callable[[], Any]
     quoted_sources: Callable[[handle.Session], list[str]]
     operator_corpus: Callable[[handle.Session, str], list[str]]
@@ -4621,8 +4640,7 @@ DONE_OPEN_REASON = messages.Message(
 )
 
 
-@dataclasses.dataclass(frozen=True)
-class Completion:
+class Completion(NamedTuple):
     cadence_module: Callable[[], Any]
     declaration_problem: Callable[..., tuple[str, str] | None]
     decision_cache: Callable[[str], dict[Any, Any]]
@@ -4754,8 +4772,7 @@ class CommandTargets(CheckoutReads):
         return self.checkouts
 
 
-@dataclasses.dataclass(frozen=True)
-class CommandWrites:
+class CommandWrites(NamedTuple):
     cadence_module: Callable[[], Any]
     decision_cache: Callable[[str], dict[Any, Any]]
     changed_files: Callable[..., Iterable[tuple[str, str, str]]]
@@ -4818,8 +4835,7 @@ def command_written_files(
     return {os.path.normpath(os.path.join(checkout, relative)) for _, checkout, relative in found}
 
 
-@dataclasses.dataclass(frozen=True)
-class ParkedCommits:
+class ParkedCommits(NamedTuple):
     checkout_of: Callable[[str, str], tuple[str, str] | None]
     remember_worked: Callable[[str, dict[str, list[str]], str | None], dict[str, list[str]]]
     problems: Callable[..., list[Any]]
@@ -4893,8 +4909,7 @@ def merged_branch_problems(
     )
 
 
-@dataclasses.dataclass(frozen=True)
-class Acceptance:
+class Acceptance(NamedTuple):
     cadence_module: Callable[[], Any]
     declaration_data: Callable[[str], Any]
     said_since: Callable[..., list[str]]
@@ -4979,8 +4994,7 @@ def acceptance_run_problem(entry: dict[str, Any], run: Callable[..., Any]) -> st
     return None
 
 
-@dataclasses.dataclass(frozen=True)
-class Readings:
+class Readings(NamedTuple):
     cadence_module: Callable[[], Any]
     read_declaration: Callable[[str], Any]
     record: ErrorRecorder
@@ -4995,7 +5009,7 @@ PEER_READING = "peer"
 READING_ERROR = "error"
 READING_NONE = "none"
 READING_SKIPPED = "skipped"
-RE_READING_BREAK = re.compile(r"[\t\r\n" + re.escape(READING_JOIN) + "]+")
+RE_READING_BREAK = deferred_pattern.deferred(lambda: re.compile(r"[\t\r\n" + re.escape(READING_JOIN) + "]+"))
 
 
 def reading(name: str, value: str) -> str:
@@ -5314,7 +5328,7 @@ def record_age_seconds(stamp: datetime | None, moment: datetime) -> float | None
 
 
 FACT_HEAD_WIDTH = 80
-RE_FACT_HEAD_BREAK = re.compile(r"[\r\n\t]+")
+RE_FACT_HEAD_BREAK = deferred_pattern.deferred(lambda: re.compile(r"[\r\n\t]+"))
 FACT_JOIN = "\t"
 FACT_UNKNOWN_AGE = "?"
 FACT_NONE = "-"
@@ -5464,8 +5478,7 @@ def head_entry(head_id: str, peers: Iterable[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-@dataclasses.dataclass(frozen=True)
-class Reachable:
+class Reachable(NamedTuple):
     files: session_name_check.RegistryFiles
     process_status: Callable[[int], ports.ProcessState]
     record: ErrorRecorder
@@ -5534,7 +5547,7 @@ def running_beside(
     ]
 
 
-RE_EXCESS_FRACTION = re.compile(r"(\.\d{6})\d+")
+RE_EXCESS_FRACTION = deferred_pattern.deferred(lambda: re.compile(r"(\.\d{6})\d+"))
 KEPT_FRACTION = r"\1"
 
 
@@ -5735,41 +5748,43 @@ def spaced_alternation(phrases: Iterable[str]) -> str:
 OPERATOR_ACTION_VERBS = spaced_alternation(OPERATOR_ACTIONS) + VERB_END
 LEADING_ACTION_VERBS = spaced_alternation(LEADING_ACTIONS) + VERB_END
 OPTIONAL_PLEASE = "(?:" + ASK_PLEASE + GAP + ")?"
-RE_PROSE_OPERATOR_ASK = re.compile(
-    r"^\s*(?:["
-    + re.escape(BULLET_MARKS)
-    + "]"
-    + GAP
-    + ")?"
-    + OPTIONAL_PLEASE
-    + LEADING_ACTION_VERBS
-    + GAP
-    + r"(?!\d)|\b"
-    + spaced_alternation(ASKING_MODALS)
-    + GAP
-    + ASKED_SUBJECT
-    + GAP
-    + OPTIONAL_PLEASE
-    + OPERATOR_ACTION_VERBS
-    + r"|\b"
-    + ASKED_SUBJECT
-    + "(?:"
-    + re.escape(CONTRACTED_WILL)
-    + "|"
-    + GAP
-    + WILL
-    + ")?"
-    + GAP
-    + spaced_alternation(OWING_VERBS)
-    + GAP
-    + OWING_LINK
-    + GAP
-    + OPERATOR_ACTION_VERBS
-    + r"|\b"
-    + ASK_PLEASE
-    + GAP
-    + OPERATOR_ACTION_VERBS,
-    re.IGNORECASE,
+RE_PROSE_OPERATOR_ASK = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"^\s*(?:["
+        + re.escape(BULLET_MARKS)
+        + "]"
+        + GAP
+        + ")?"
+        + OPTIONAL_PLEASE
+        + LEADING_ACTION_VERBS
+        + GAP
+        + r"(?!\d)|\b"
+        + spaced_alternation(ASKING_MODALS)
+        + GAP
+        + ASKED_SUBJECT
+        + GAP
+        + OPTIONAL_PLEASE
+        + OPERATOR_ACTION_VERBS
+        + r"|\b"
+        + ASKED_SUBJECT
+        + "(?:"
+        + re.escape(CONTRACTED_WILL)
+        + "|"
+        + GAP
+        + WILL
+        + ")?"
+        + GAP
+        + spaced_alternation(OWING_VERBS)
+        + GAP
+        + OWING_LINK
+        + GAP
+        + OPERATOR_ACTION_VERBS
+        + r"|\b"
+        + ASK_PLEASE
+        + GAP
+        + OPERATOR_ACTION_VERBS,
+        re.IGNORECASE,
+    )
 )
 PROSE_ASK_TAG = "prose-ask:"
 PROSE_ASK_REASON = messages.Message(
@@ -5905,7 +5920,7 @@ def declaration_digest(transcript: handle.Session, *, bugged: Bugged | Adapters)
         cadence = reads.cadence_module()
         if cadence is None:
             return stop_bugged.NO_DECLARATION_DIGEST
-        return hashlib.sha256(reads.files.read_bytes(cadence.work_product_path(transcript))).hexdigest()
+        return sha256_digest.hex_of(reads.files.read_bytes(cadence.work_product_path(transcript)))
     except Exception as hook_error:
         hook_errors.record_through(bugged, hook_error)
         return stop_bugged.NO_DECLARATION_DIGEST
@@ -5941,8 +5956,7 @@ CANNOT_CONTINUE_SIGNALS = (
 )
 
 
-@dataclasses.dataclass(frozen=True)
-class SessionVetoes:
+class SessionVetoes(NamedTuple):
     told_to_end_on_needed: Callable[[handle.Session], bool]
     start_obligations: Callable[[str | None, handle.Session, str | None], tuple[bool, str | None]]
     unpushed_parked_ids: Callable[..., list[str]]
@@ -6014,8 +6028,7 @@ def session_obligation_vetoes(
     return found
 
 
-@dataclasses.dataclass(frozen=True)
-class Undeclared:
+class Undeclared(NamedTuple):
     active_goal: Callable[[handle.Session, str, str], str | None]
     declaration_path: Callable[[str], str]
     record: ErrorRecorder
@@ -6061,8 +6074,7 @@ def start_obligations(
     return False, unparked_start_decision(start_text, transcript, page_url, obligations=adapters)
 
 
-@dataclasses.dataclass(frozen=True)
-class LandingChecks:
+class LandingChecks(NamedTuple):
     commit_ask_without_message: Callable[[str | None], bool]
     peer_landing_asked: Callable[[str | None, handle.Session], str | None]
     unlanded_claim_without_fetch: Callable[[str | None, Iterable[str]], tuple[str, str] | None]
@@ -6096,8 +6108,7 @@ def landing_claim_vetoes(
     return signal, found
 
 
-@dataclasses.dataclass(frozen=True)
-class ClosureVetoes:
+class ClosureVetoes(NamedTuple):
     unworked_open_items: Callable[..., list[str]]
     unblocked_open_items: Callable[..., int]
     handoff_problem: Callable[..., str | None]
@@ -6238,8 +6249,7 @@ def completion_problems(
     return done_open, None if done_open else vetoes.acceptance_problem(transcript, acceptance_runner)
 
 
-@dataclasses.dataclass(frozen=True)
-class PageChecks:
+class PageChecks(NamedTuple):
     asks_for_the_goal: Callable[[str, str, str | None, handle.Session], bool]
     is_parked: Callable[[str | None, handle.Session, str | None], bool]
     unparked_needed: Callable[[str, str, handle.Session, str | None], str | None]
@@ -6295,8 +6305,7 @@ def parked_question_vetoes(
     return found
 
 
-@dataclasses.dataclass(frozen=True)
-class Allows:
+class Allows(NamedTuple):
     operator_granted_stop: Callable[..., Any]
     operator_input_queued: Callable[..., Any]
     continuing_is_impossible: Callable[..., Any]
@@ -6315,7 +6324,7 @@ ENVIRONMENT_ALLOWS = ("master_idle", "master_wake_sent", "poke_sent")
 
 
 def process_allows(adapters: Adapters) -> Allows:
-    checks = live_checks([field.name for field in dataclasses.fields(Allows)], adapters)
+    checks = live_checks(Allows._fields, adapters)
     for name in ENVIRONMENT_ALLOWS:
         checks[name] = functools.partial(checks[name], environ=adapters.environ)
     return Allows(**checks)
@@ -6324,8 +6333,7 @@ def process_allows(adapters: Adapters) -> Allows:
 class StopFiles(CommitFiles, ports.FileChecks, Protocol): ...
 
 
-@dataclasses.dataclass(frozen=True)
-class Decision:
+class Decision(NamedTuple):
     files: StopFiles | None = None
     git: CommitGit | None = None
     allows: Allows | None = None
@@ -6600,8 +6608,7 @@ def listed_refusals(refusals: list[tuple[str, str]]) -> tuple[str, str] | None:
     return said(EVERY_REFUSAL_REASON, count=len(refusals), items=text_lines.LINE_END.join(items)), first_tag
 
 
-@dataclasses.dataclass(frozen=True)
-class MachineState:
+class MachineState(NamedTuple):
     workspace: str | None = None
     hook_workspace: str | None = None
     temp_root: str | None = None
@@ -6611,7 +6618,7 @@ class MachineState:
     worktrees: str | None = None
 
 
-MACHINE_FIELDS = tuple(field.name for field in dataclasses.fields(MachineState))
+MACHINE_FIELDS = MachineState._fields
 
 
 Verdict = tuple[str, str | None]
@@ -7088,8 +7095,7 @@ def finishing_stop(text: str) -> bool:
     return bool(RE_DONE_LINE.search(text))
 
 
-@dataclasses.dataclass(frozen=True)
-class LandingObligations:
+class LandingObligations(NamedTuple):
     parked_commit_problems: Callable[[types.SimpleNamespace], list[str]]
     master_write_held: Callable[[handle.Session], bool]
     verdict_actions_owed: Callable[[str], list[str]]
@@ -7516,8 +7522,7 @@ def refused_state(
     }
 
 
-@dataclasses.dataclass(frozen=True)
-class Ending:
+class Ending(NamedTuple):
     signal: str
     reason: str
     since: int
@@ -7756,7 +7761,7 @@ def envelope(
 
 
 STOP_BOILERPLATE = (STOP_RULES_POINTER, TOKEN_MENU, HOOK_HELPS, BUGGED_OPTION, RULES_CARD)
-RE_BLANK_RUN = re.compile(r"\n\s*\n+")
+RE_BLANK_RUN = deferred_pattern.deferred(lambda: re.compile(r"\n\s*\n+"))
 
 
 NO_STOP_TOKEN = "no stop token"
@@ -7847,13 +7852,13 @@ YIELDED_TO_QUEUED_INPUT = messages.Message(
 REFUSAL_FILE_SUFFIX = ".refusal.txt"
 REFUSAL_HISTORY_SUFFIX = ".refusal-history.txt"
 REASON_LINE_CHARS = 160
-RE_SENTENCE_END = re.compile(r"[.!?](?=\s)")
+RE_SENTENCE_END = deferred_pattern.deferred(lambda: re.compile(r"[.!?](?=\s)"))
 EVERY_REFUSAL_REASON = messages.Message(
     "stop_check.EVERY_REFUSAL_REASON",
     "{count} checks refuse this stop. Work every one before the next stop, since each is a separate refusal:\n{items}",
 )
-RE_LISTED_REFUSAL = re.compile(r"^(\d+)\. (.+)$", re.MULTILINE)
-RE_LISTED_HEADER = re.compile(r"\d+ checks refuse this stop\. ")
+RE_LISTED_REFUSAL = deferred_pattern.deferred(lambda: re.compile(r"^(\d+)\. (.+)$", re.MULTILINE))
+RE_LISTED_HEADER = deferred_pattern.deferred(lambda: re.compile(r"\d+ checks refuse this stop\. "))
 
 
 HISTORY_ENTRY_MARK = "--- "
@@ -7905,8 +7910,7 @@ def goal_held_reason(signal: str) -> str:
     return ENDED_HEAD + said(GOAL_HELD_STOP_REASON, signal=signal[len(ALLOW_PREFIX) :], clause=clause)
 
 
-@dataclasses.dataclass(frozen=True)
-class GoalEnds:
+class GoalEnds(NamedTuple):
     cadence_module: Callable[[], Any]
     active_goal_command: Callable[[handle.Session, str, str], str | None]
     goal_set_time: Callable[[handle.Session], Any]
@@ -8085,8 +8089,7 @@ stop_timings.wrap(globals(), TIMED_CHECKS)
 USAGE_EXIT = 2
 
 
-@dataclasses.dataclass(frozen=True)
-class StopEntry:
+class StopEntry(NamedTuple):
     read_stdin: Callable[[], bytes]
     judge: Callable[[dict[str, Any], handle.Session, str, int], str | None]
     fail: Callable[[BaseException, dict[str, Any] | None, handle.Session, str | None], str | None]
@@ -8183,8 +8186,7 @@ class DecisionStatuses(Protocol):
     def end_decision(self) -> None: ...
 
 
-@dataclasses.dataclass(frozen=True)
-class Judging:
+class Judging(NamedTuple):
     load_cadence: Callable[[], types.ModuleType | None]
     statuses: DecisionStatuses
     reset_timings: Callable[[], None]
@@ -8214,8 +8216,7 @@ def process_judging(adapters: Adapters) -> Judging:
     )
 
 
-@dataclasses.dataclass(frozen=True)
-class StopWaits:
+class StopWaits(NamedTuple):
     reachable_peers: Callable[[handle.Session], list[dict[str, Any]]]
     note: Callable[[str, list[str]], None]
     record: ErrorRecorder
@@ -8462,9 +8463,11 @@ WAIT_TOKENS = (stop_tokens.QUEUED, stop_tokens.WAITING)
 FUTURE_WORK_PHRASES = ("I'll", "I will", "I'm going to", "I am going to", "next I", "next, I")
 WAITS_FIRST_WORDS = ("once", "when", "after", "as soon as", "until", "if")
 RE_FUTURE_WORK = phrase_pattern(FUTURE_WORK_PHRASES)
-RE_WAITS_FIRST = re.compile(r"\b(?:" + plain_words.alternation(WAITS_FIRST_WORDS) + r")\b", re.IGNORECASE)
+RE_WAITS_FIRST = deferred_pattern.deferred(
+    lambda: re.compile(r"\b(?:" + plain_words.alternation(WAITS_FIRST_WORDS) + r")\b", re.IGNORECASE)
+)
 SENTENCE_MARKS = ".!?:"
-RE_PROSE_SENTENCE = re.compile(r"(?<=[" + re.escape(SENTENCE_MARKS) + r"])\s+|\n+")
+RE_PROSE_SENTENCE = deferred_pattern.deferred(lambda: re.compile(r"(?<=[" + re.escape(SENTENCE_MARKS) + r"])\s+|\n+"))
 AUDIT_REPORT_SIGNAL = "block:audit-report"
 AUDIT_REPORT_REASON = messages.Message(
     "stop_check.AUDIT_REPORT_REASON",
@@ -8661,8 +8664,7 @@ def take_deferred_refusal(
 class OutputFiles(workable_now.StateFiles, DeferredFiles, Protocol): ...
 
 
-@dataclasses.dataclass(frozen=True)
-class Output:
+class Output(NamedTuple):
     files: OutputFiles
     workable: Callable[[handle.Session, str], Sequence[str]]
     work_mark: Callable[[handle.Session], workable_now.Work | None]
@@ -8691,8 +8693,7 @@ def process_output(adapters: Adapters) -> Output:
 ERROR_DECISION_PREFIX = "block:error:"
 
 
-@dataclasses.dataclass(frozen=True)
-class Failure:
+class Failure(NamedTuple):
     write_decision: Callable[[str, str, str], None]
     write_error: Callable[[str, str, BaseException], None]
     achieved: Callable[[handle.Session], bool]

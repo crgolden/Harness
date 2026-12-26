@@ -3,7 +3,6 @@ import copy
 import dataclasses
 import enum
 import functools
-import hashlib
 import heapq
 import itertools
 import json
@@ -11,7 +10,7 @@ import os
 import threading
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from datetime import datetime
-from typing import Any, BinaryIO, Protocol
+from typing import Any, BinaryIO, NamedTuple, Protocol
 
 from harness import ports
 from harness.ports import ErrorRecorder, Statement, StoreError, Stores
@@ -21,6 +20,7 @@ from harness.shared import (
     claude_temp,
     hook_marks,
     judge_names,
+    sha256_digest,
     sqlite_words,
     stop_tokens,
     text_lines,
@@ -141,13 +141,13 @@ ENDED = "ended"
 STOPPED = "stopped"
 NATIVE_COLUMNS = tuple(field.name for field in dataclasses.fields(columns.Native) if columns.record_column(field))
 RECORD_COLUMNS = (START, LENGTH, *NATIVE_COLUMNS, BODY)
-BLOCK_FIELDS = tuple(field.name for field in dataclasses.fields(columns.NativeBlock))
+BLOCK_FIELDS = columns.NativeBlock._fields
 BLOCK_COLUMNS = (RECORD, *BLOCK_FIELDS)
 DOC_FIELD_NAMES = "fields"
-DOC_FIELDS = tuple(field.name for field in dataclasses.fields(columns.NativeDoc) if field.name != DOC_FIELD_NAMES)
+DOC_FIELDS = tuple(name for name in columns.NativeDoc._fields if name != DOC_FIELD_NAMES)
 DOC_COLUMNS = (RECORD, *DOC_FIELDS)
 ENTRY_FIELD_COLUMNS = (FIELD, OP, RECORD, ORDINAL, ENTRY)
-TASK_FIELDS = tuple(field.name for field in dataclasses.fields(columns.NativeTask))
+TASK_FIELDS = columns.NativeTask._fields
 TASK, _, _, AGENT = TASK_FIELDS
 TASK_COLUMNS = (*TASK_FIELDS, RECORD, CALLED, ENDED, STOPPED)
 USE_COLUMNS = (TOOL_USE_ID, RECORD, NAME, ANSWERED, SETTLED)
@@ -307,8 +307,7 @@ SUBAGENT_TABLES = tables(
 TABLES: dict[str, str] = {**DERIVED_TABLES, **JUDGED_TABLES, **CURSOR_TABLES, **NAMING_TABLES, **SUBAGENT_TABLES}
 
 
-@dataclasses.dataclass(frozen=True)
-class Branch:
+class Branch(NamedTuple):
     name: str
     records: str | None = None
     blocks: str | None = None
@@ -924,21 +923,18 @@ ADD_ANSWER = (
 SINCE_FLOOR = f"SELECT MIN({START}) FROM {RECORDS} INDEXED BY {STAMP_INDEX[0]} WHERE {TIMESTAMP} >= ?"
 
 
-@dataclasses.dataclass(frozen=True)
-class Cursor:
+class Cursor(NamedTuple):
     offset: int
     head: str | None
     tail: str | None
 
 
-@dataclasses.dataclass(frozen=True)
-class Stored:
+class Stored(NamedTuple):
     rowid: int
     row: columns.Row
 
 
-@dataclasses.dataclass(frozen=True)
-class Query:
+class Query(NamedTuple):
     types: frozenset[str] | None = None
     subtypes: frozenset[str] | None = None
     attachment_types: frozenset[str] | None = None
@@ -1027,8 +1023,7 @@ class StoreFiles(ports.OpenedFiles, ports.RealPaths, Protocol):
     def stamp(self, path: str) -> tuple[int, int] | None: ...
 
 
-@dataclasses.dataclass(frozen=True)
-class Transcripts:
+class Transcripts(NamedTuple):
     files: StoreFiles
     stores: Stores
     root: str
@@ -1219,8 +1214,7 @@ def candidate_statement(plan: Plan, order: str) -> str:
 type Candidate = tuple[int, int, str]
 
 
-@dataclasses.dataclass(frozen=True)
-class Paging:
+class Paging(NamedTuple):
     order: str
     page: int
     first: int
@@ -1370,7 +1364,7 @@ def selected(read: Reader, query: Query, page: int) -> list[tuple[Stored, bytes]
 
 def store_file(root: str, path: str, files: ports.RealPaths) -> str:
     identity = transcript_file.transcript_identity(path, files)
-    key = hashlib.sha256(identity.encode(text_lines.UTF8)).hexdigest()
+    key = sha256_digest.hex_of(identity.encode(text_lines.UTF8))
     return os.path.join(root, key + claude_temp.STORE_SUFFIX)
 
 
@@ -1502,7 +1496,7 @@ def human_statements(start: int, native: columns.Native) -> list[Statement]:
 def block_statements(start: int, native: columns.Native) -> list[Statement]:
     statements: list[Statement] = []
     for block in native.blocks:
-        values = (start, *dataclasses.astuple(block))
+        values = (start, *block)
         statements.append((INSERT_BLOCK, (*values[:NAME_AT], block.name, block.tool_use_id, *values[NAME_AT + 1 :])))
         if block.kind == claude_code_protocol.TOOL_USE and block.name is not None:
             statements.append((NAME_RESULTS, (block.name, block.tool_use_id)))
@@ -1584,7 +1578,7 @@ def task_statements(start: int, native: columns.Native, ended: tuple[str, ...]) 
             for task in native.tasks
             for statement in (
                 (SIGHT_LAUNCH, (task.tool_use_id, start)),
-                (OPEN_TASK, (*dataclasses.astuple(task), start, task.tool_use_id)),
+                (OPEN_TASK, (*task, start, task.tool_use_id)),
             )
         ),
         *((END_TASK, (start, task)) for task in ended),
@@ -1802,8 +1796,7 @@ class Opening(Protocol):
     def wrote(self) -> None: ...
 
 
-@dataclasses.dataclass(frozen=True)
-class Opened:
+class Opened(NamedTuple):
     store: str
     transcripts: Transcripts
     held: Pin
@@ -1830,15 +1823,14 @@ LAID_OUT = json.dumps([TABLES, INDEXES], sort_keys=True)
 
 @functools.cache
 def statement_key(statement: str) -> str:
-    return hashlib.sha256((LAID_OUT + statement).encode(text_lines.UTF8)).hexdigest()
+    return sha256_digest.hex_of((LAID_OUT + statement).encode(text_lines.UTF8))
 
 
 def found_rows(kept: str) -> list[tuple[Any, ...]]:
     return [tuple(row) for row in json.loads(kept)]
 
 
-@dataclasses.dataclass(frozen=True)
-class Listed:
+class Listed(NamedTuple):
     listing: str
     place: int
 
@@ -1996,8 +1988,7 @@ def saved_answers(scope: Scope) -> None:
             transcripts.record(error)
 
 
-@dataclasses.dataclass(frozen=True)
-class Held:
+class Held(NamedTuple):
     store: str
     transcripts: Transcripts
     opening: Opening
@@ -2076,8 +2067,7 @@ def in_snapshot[R](path: str | None, source: Source, work: Work[R], nothing: R) 
         return None
 
 
-@dataclasses.dataclass(frozen=True)
-class Boundary:
+class Boundary(NamedTuple):
     query: Query
     nth: int = NEWEST
 
@@ -2126,15 +2116,13 @@ def since_stored(
     return in_snapshot(path, transcripts, read, [])
 
 
-@dataclasses.dataclass(frozen=True)
-class SurfacedPin:
+class SurfacedPin(NamedTuple):
     surfaced_at: int
     place: int
     said: str
 
 
-@dataclasses.dataclass(frozen=True)
-class GoalReads:
+class GoalReads(NamedTuple):
     decided: NewestLine = None
     typed: NewestLine = None
     surfaced: SurfacedPin | None = None
@@ -2224,8 +2212,7 @@ class PinRank(enum.IntEnum):
 OWN_PLACE = 0
 
 
-@dataclasses.dataclass(frozen=True)
-class PinAt:
+class PinAt(NamedTuple):
     start: int
     rank: PinRank
     place: int
@@ -2289,8 +2276,7 @@ def goal_moment(path: str | None, decided: Query, typed: Query, *, transcripts: 
     return in_snapshot(path, transcripts, read, None)
 
 
-@dataclasses.dataclass(frozen=True)
-class InputLine:
+class InputLine(NamedTuple):
     start: int
     order: int
     record: dict[str, Any]
@@ -2298,8 +2284,7 @@ class InputLine:
     rider: bool = False
 
 
-@dataclasses.dataclass(frozen=True)
-class InputReads:
+class InputReads(NamedTuple):
     taken: InputLine | None = None
     base: InputLine | None = None
 
@@ -2546,8 +2531,7 @@ def phrase_starts(held: Held, judge: str, query: Query, leads: RecordLeads, seek
     return {int(record) for (record,) in held.written_then_read(saved, PHRASE_RECORDS, asked)}
 
 
-@dataclasses.dataclass(frozen=True)
-class Phrase:
+class Phrase(NamedTuple):
     judge: str
     leads: RecordLeads
     seek: str
@@ -2580,8 +2564,7 @@ def sent_since(path: str | None, since: datetime | None, *, transcripts: Source)
     return in_snapshot(path, transcripts, read, [])
 
 
-@dataclasses.dataclass(frozen=True)
-class DocRow:
+class DocRow(NamedTuple):
     rowid: int
     record: int
     ordinal: int
@@ -2648,8 +2631,7 @@ FIELD_DOCS = field_docs(f"{WRITTEN}.{FIELD} = ?")
 FIELD_OP_DOCS = field_docs(f"{WRITTEN}.{FIELD} = ?", f"{WRITTEN}.{OP} = ?")
 
 
-@dataclasses.dataclass(frozen=True)
-class DistinctDocs:
+class DistinctDocs(NamedTuple):
     keys: tuple[str, ...]
     first: str
     afters: tuple[str, ...]
@@ -2714,8 +2696,7 @@ def newest_ask(path: str | None, judge: str, address: str, *, transcripts: Sourc
     return in_snapshot(path, transcripts, read, NO_ROW)
 
 
-@dataclasses.dataclass(frozen=True)
-class TaskRow:
+class TaskRow(NamedTuple):
     task: str
     tool_use_id: str
     output_file: str | None
@@ -2726,8 +2707,7 @@ class TaskRow:
     stopped: int | None
 
 
-@dataclasses.dataclass(frozen=True)
-class UseRow:
+class UseRow(NamedTuple):
     tool_use_id: str
     record: int
     name: str | None
@@ -2849,8 +2829,7 @@ TOOL_EDITS_NAMED = edit_select(BLOCKS, TARGET_NAME_INDEX, all_of(f"{NAME} = ?", 
 TOOL_EDITS_FROM = edit_select(BLOCKS, NAME_INDEX, all_of(f"{NAME} = ?", f"{RECORD} >= ?", USE_BLOCK))
 
 
-@dataclasses.dataclass(frozen=True)
-class TargetWalk:
+class TargetWalk(NamedTuple):
     first: str
     following: str
     newest: str
@@ -2873,8 +2852,7 @@ SHELL_EDITS_NAMED = edit_select(SHELL_EDITS, SHELL_EDIT_NAME_INDEX, all_of(f"{JU
 SHELL_EDITS_FROM = edit_select(SHELL_EDITS, SHELL_EDIT_RECORD_INDEX, all_of(f"{JUDGE} = ?", f"{RECORD} >= ?"))
 
 
-@dataclasses.dataclass(frozen=True)
-class Unjudged:
+class Unjudged(NamedTuple):
     through: int
     uses: list[tuple[str, int]]
 
@@ -2912,8 +2890,7 @@ def unjudged_uses(
     return in_snapshot(path, transcripts, read, Unjudged(NO_ROW, []))
 
 
-@dataclasses.dataclass(frozen=True)
-class UnjudgedWrites:
+class UnjudgedWrites(NamedTuple):
     uses: list[tuple[str, int]]
     rows: list[DocRow]
 

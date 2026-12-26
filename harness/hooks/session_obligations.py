@@ -8,13 +8,13 @@ from typing import Any, Protocol
 
 from harness.hooks import parked_questions, parking_lot_fields, session_start
 from harness.ports import ErrorRecorder
-from harness.shared import hook_errors, json_fields, plain_words, text_lines
+from harness.shared import deferred_pattern, hook_errors, json_fields, plain_words, text_lines
 from harness.shared.adapter_set import Adapters, built
 from harness.shared.plain_words import normalised_words
 from harness.transcripts import handle, session
 
 SETTLED_STATUSES = (parking_lot_fields.ANSWERED, parking_lot_fields.WITHDRAWN)
-RE_START_DECISION = re.compile(r"^\s*" + re.escape(session_start.OPERATOR_ACTION))
+RE_START_DECISION = deferred_pattern.deferred(lambda: re.compile(r"^\s*" + re.escape(session_start.OPERATOR_ACTION)))
 
 type Record = dict[str, Any]
 

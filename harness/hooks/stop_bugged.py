@@ -1,4 +1,3 @@
-import hashlib
 import json
 import os
 from collections.abc import Callable
@@ -11,6 +10,7 @@ from harness.shared import (
     messages,
     plain_words,
     session_home,
+    sha256_digest,
     text_lines,
 )
 from harness.shared.adapter_set import Adapters
@@ -100,7 +100,7 @@ NO_AGREE_END = messages.Message("stop_bugged.NO_AGREE_END", "the reviewer transc
 
 
 def claim_digest(payloads: list[str]) -> str:
-    return hashlib.sha256(" ".join(" ".join(payloads).split()).encode(text_lines.UTF8)).hexdigest()
+    return sha256_digest.hex_of(" ".join(" ".join(payloads).split()).encode(text_lines.UTF8))
 
 
 def verdict_path(state_root: str, safe_id: str) -> str:

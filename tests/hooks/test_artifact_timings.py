@@ -1,4 +1,4 @@
-import dataclasses
+import copy
 import os
 from collections.abc import Callable
 from typing import Any, cast
@@ -37,7 +37,7 @@ class BrokenReads:
 
 class BrokenReadBench(Bench):
     def page(self) -> check.Page:
-        return dataclasses.replace(super().page(), reads=cast(check.PageReads, BrokenReads()))
+        return copy.replace(super().page(), reads=cast(check.PageReads, BrokenReads()))
 
 
 def judged(bench: Bench, tool: str, tool_input: object) -> None:

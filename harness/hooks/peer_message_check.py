@@ -6,7 +6,7 @@ from typing import Any, Protocol
 
 from harness import ports
 from harness.hooks import session_name_check
-from harness.shared import claude_code_protocol, claude_temp, messages, plain_words, text_lines
+from harness.shared import claude_code_protocol, claude_temp, deferred_pattern, messages, plain_words, text_lines
 from harness.shared.adapter_set import Adapters, built
 from harness.transcripts import handle, session
 
@@ -29,15 +29,21 @@ ADDRESSED_TO = "to"
 SIGN_OFF_END = ":"
 
 CLOSERS = "\"')"
-RE_NEEDS_REPLY = re.compile(r"\?(?=[" + re.escape(CLOSERS) + r"]*(?:\s|$))")
-RE_NO_REPLY = re.compile(
-    r"\b" + re.escape(NO_REPLY_WORDS[0]) + rf" (?:{NO_REPLY_VERB} )?" + re.escape(NO_REPLY_WORDS[1]) + r"\b", re.I
+RE_NEEDS_REPLY = deferred_pattern.deferred(lambda: re.compile(r"\?(?=[" + re.escape(CLOSERS) + r"]*(?:\s|$))"))
+RE_NO_REPLY = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"\b" + re.escape(NO_REPLY_WORDS[0]) + rf" (?:{NO_REPLY_VERB} )?" + re.escape(NO_REPLY_WORDS[1]) + r"\b", re.I
+    )
 )
-RE_CODE_SPAN = re.compile(CODE_SPAN_MARK + "[^" + CODE_SPAN_MARK + r"\n]*" + CODE_SPAN_MARK)
-RE_GATE_STARTING = re.compile(r"^[ \t]*" + GATE_STARTING + r"\b", re.M)
-RE_ADDRESSED_GATE_STARTING = re.compile(
-    rf"^[ \t]*[0-9A-Za-z][\w-]*(?:[ \t]+{ADDRESSED_TO}[ \t]+[\w-]+)?{SIGN_OFF_END}[ \t]*" + GATE_STARTING + r"\b",
-    re.M,
+RE_CODE_SPAN = deferred_pattern.deferred(
+    lambda: re.compile(CODE_SPAN_MARK + "[^" + CODE_SPAN_MARK + r"\n]*" + CODE_SPAN_MARK)
+)
+RE_GATE_STARTING = deferred_pattern.deferred(lambda: re.compile(r"^[ \t]*" + GATE_STARTING + r"\b", re.M))
+RE_ADDRESSED_GATE_STARTING = deferred_pattern.deferred(
+    lambda: re.compile(
+        rf"^[ \t]*[0-9A-Za-z][\w-]*(?:[ \t]+{ADDRESSED_TO}[ \t]+[\w-]+)?{SIGN_OFF_END}[ \t]*" + GATE_STARTING + r"\b",
+        re.M,
+    )
 )
 
 UNKNOWN_SESSION = messages.Message("peer_message_check.UNKNOWN_SESSION", "unknown to the registry")

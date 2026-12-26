@@ -1,4 +1,4 @@
-import dataclasses
+import copy
 import json
 import os
 from datetime import UTC, datetime
@@ -167,7 +167,7 @@ def test_control_an_unchanged_set_writes_nothing() -> None:
 
 def test_must_return_the_set_and_record_the_error_when_it_cannot_be_kept() -> None:
     bench = Bench()
-    refusing = dataclasses.replace(bench.commits(), files=RefusingFolders())
+    refusing = copy.replace(bench.commits(), files=RefusingFolders())
     checkout = generated.text()
     found = commits.remember_worked(bench.session, {bench.repo: [checkout]}, bench.state_root, commits=refusing)
     assert (found, bench.errors) == ({bench.repo: [checkout]}, [picks.first(bench.errors)])
@@ -526,7 +526,7 @@ def test_must_record_the_error_when_a_stamp_cannot_be_written() -> None:
     bench = Bench()
     card = bench.card_path()
     refusing = RefusingWrites({card: json.dumps({commits.GATESTATE: commits.GREEN_CURRENT})})
-    commits.stamp_edited(card, commits=dataclasses.replace(bench.commits(), files=refusing))
+    commits.stamp_edited(card, commits=copy.replace(bench.commits(), files=refusing))
     assert bench.errors == [picks.first(bench.errors)]
 
 

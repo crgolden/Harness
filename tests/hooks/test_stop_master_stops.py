@@ -1,3 +1,4 @@
+import copy
 import dataclasses
 import functools
 import itertools
@@ -45,7 +46,7 @@ def bench(declaration: tuple[str, str] | None = None, scheduled: bool = True) ->
 
 
 def replaced(found: Bench, **checks: Any) -> Bench:
-    return dataclasses.replace(found, idles=dataclasses.replace(found.idles, **checks))
+    return copy.replace(found, idles=copy.replace(found.idles, **checks))
 
 
 def idle_line(*words: str) -> str:

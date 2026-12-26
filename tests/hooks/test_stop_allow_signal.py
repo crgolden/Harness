@@ -1,4 +1,3 @@
-import dataclasses
 import types
 from typing import Any
 
@@ -26,8 +25,7 @@ class Recorder:
 
 def checks(**answers: Any) -> tuple[check.Allows, list[Recorder]]:
     log: list[Recorder] = []
-    fields = dataclasses.fields(check.Allows)
-    return check.Allows(**{field.name: Recorder(answers.get(field.name), log) for field in fields}), log
+    return check.Allows(**{name: Recorder(answers.get(name), log) for name in check.Allows._fields}), log
 
 
 def stop(text: str | None, queued_open: list[tuple[str, str]], hook_workspace: str | None, decision: Any = None) -> Any:
@@ -190,7 +188,7 @@ def test_control_no_bugged_claim_asks_no_review() -> None:
 def test_control_nothing_holding_earns_no_signal() -> None:
     allows, log = checks()
     assert check.allow_signal(spoken(), allows) is None
-    asked = {getattr(allows, field.name) for field in dataclasses.fields(check.Allows)}
+    asked = set(allows)
     assert set(log) == asked - {allows.bugged_problem, allows.operator_input_queued}
 
 

@@ -4,7 +4,14 @@ from collections.abc import Mapping
 from typing import Any
 
 from harness.hooks import parking_lot_fields
-from harness.shared import artifact_db_calls, claude_code_protocol, json_fields, plain_words, stop_tokens
+from harness.shared import (
+    artifact_db_calls,
+    claude_code_protocol,
+    deferred_pattern,
+    json_fields,
+    plain_words,
+    stop_tokens,
+)
 from harness.shared.plain_words import phrase_alternation
 
 FIRST_WORD = 0
@@ -17,14 +24,16 @@ STATUSES = "statuses"
 CALLS = "calls"
 COVERS_ALL = "covers_all"
 FULL_PAGE_LIMIT = 1000
-RE_FENCE = re.compile(
-    r"^\s*" + re.escape(plain_words.FENCE) + r".*?^\s*" + re.escape(plain_words.FENCE),
-    re.MULTILINE | re.DOTALL | re.IGNORECASE,
+RE_FENCE = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"^\s*" + re.escape(plain_words.FENCE) + r".*?^\s*" + re.escape(plain_words.FENCE),
+        re.MULTILINE | re.DOTALL | re.IGNORECASE,
+    )
 )
 SHORT_ID = parking_lot_fields.QUESTION_LETTER + r"\d+"
-RE_PARKED_SHORT_ID = re.compile("^" + SHORT_ID + "$")
-RE_SHORT_ID_MENTION = re.compile(r"\b(" + SHORT_ID + r")\b")
-RE_URL = re.compile(r"https?://\S+")
+RE_PARKED_SHORT_ID = deferred_pattern.deferred(lambda: re.compile("^" + SHORT_ID + "$"))
+RE_SHORT_ID_MENTION = deferred_pattern.deferred(lambda: re.compile(r"\b(" + SHORT_ID + r")\b"))
+RE_URL = deferred_pattern.deferred(lambda: re.compile(r"https?://\S+"))
 QUOTED_SPAN_MIN = 6
 
 
@@ -40,15 +49,17 @@ def quoted_span(open_mark: str, close_mark: str) -> str:
     )
 
 
-RE_QUOTED_SPAN = re.compile(
-    quoted_span(plain_words.DOUBLE_QUOTE, plain_words.DOUBLE_QUOTE)
-    + "|"
-    + quoted_span(plain_words.CURLY_OPEN, plain_words.CURLY_CLOSE)
+RE_QUOTED_SPAN = deferred_pattern.deferred(
+    lambda: re.compile(
+        quoted_span(plain_words.DOUBLE_QUOTE, plain_words.DOUBLE_QUOTE)
+        + "|"
+        + quoted_span(plain_words.CURLY_OPEN, plain_words.CURLY_CLOSE)
+    )
 )
 STRAIGHT_QUOTED_GROUP = 1
 CURLY_QUOTED_GROUP = 2
-RE_WITHDRAWING = re.compile(r"\bwithdr(?:aw|awing|ew|awn)\b", re.IGNORECASE)
-RE_TABLE_ROW = re.compile(r"^\s*\|")
+RE_WITHDRAWING = deferred_pattern.deferred(lambda: re.compile(r"\bwithdr(?:aw|awing|ew|awn)\b", re.IGNORECASE))
+RE_TABLE_ROW = deferred_pattern.deferred(lambda: re.compile(r"^\s*\|"))
 YOU = "you"
 YOUR = "your"
 OPERATOR_PRONOUNS = (YOU, YOUR)
@@ -85,46 +96,52 @@ def optional_places(places: tuple[str, ...]) -> str:
     return "(?:" + "|".join(plain_words.SPACE + re.escape(place) for place in places) + ")" + plain_words.OPTIONAL
 
 
-RE_OPERATOR_WAIT_CUE = re.compile(
-    "|".join(
-        [
-            bounded(re.escape(YOUR), word_group(OPERATOR_DECISIONS)),
-            bounded(word_group(NEED_WORDS), word_group(OPERATOR_PRONOUNS)),
-            bounded(word_group(WAIT_WORDS), word_group(WAIT_LINKS), word_group(OPERATOR_PRONOUNS)),
-            bounded(re.escape(HELD_ON), word_group(OPERATOR_PRONOUNS)),
-            bounded(re.escape(PLEASE), word_group(PLEASE_ACTIONS)),
-            bounded(re.escape(UNANSWERED)),
-        ]
-    ),
-    re.IGNORECASE,
+RE_OPERATOR_WAIT_CUE = deferred_pattern.deferred(
+    lambda: re.compile(
+        "|".join(
+            [
+                bounded(re.escape(YOUR), word_group(OPERATOR_DECISIONS)),
+                bounded(word_group(NEED_WORDS), word_group(OPERATOR_PRONOUNS)),
+                bounded(word_group(WAIT_WORDS), word_group(WAIT_LINKS), word_group(OPERATOR_PRONOUNS)),
+                bounded(re.escape(HELD_ON), word_group(OPERATOR_PRONOUNS)),
+                bounded(re.escape(PLEASE), word_group(PLEASE_ACTIONS)),
+                bounded(re.escape(UNANSWERED)),
+            ]
+        ),
+        re.IGNORECASE,
+    )
 )
-RE_PROSE_REPORT = re.compile(
-    "|".join(
-        [
-            bounded(word_group(REPORT_VERBS), word_group(SETTLED_WORDS)),
-            bounded(re.escape(YOU), word_group(SETTLED_WORDS)),
-            bounded(re.escape(APPROVED_IT)),
-            bounded(re.escape(parking_lot_fields.WITHDRAWN)),
-            bounded(re.escape(YOUR), re.escape(ANSWER) + optional_places(ANSWER_PLACES), re.escape(WAS)),
-            bounded(SHORT_ID, re.escape(ASKED)),
-        ]
-    ),
-    re.IGNORECASE,
+RE_PROSE_REPORT = deferred_pattern.deferred(
+    lambda: re.compile(
+        "|".join(
+            [
+                bounded(word_group(REPORT_VERBS), word_group(SETTLED_WORDS)),
+                bounded(re.escape(YOU), word_group(SETTLED_WORDS)),
+                bounded(re.escape(APPROVED_IT)),
+                bounded(re.escape(parking_lot_fields.WITHDRAWN)),
+                bounded(re.escape(YOUR), re.escape(ANSWER) + optional_places(ANSWER_PLACES), re.escape(WAS)),
+                bounded(SHORT_ID, re.escape(ASKED)),
+            ]
+        ),
+        re.IGNORECASE,
+    )
 )
-RE_PROSE_ASK_CUE = re.compile(
-    "|".join(
-        [
-            re.escape(stop_tokens.QUESTION_MARK) + LINE_END_SPACE,
-            bounded(re.escape(YOUR), word_group(ASKED_DECISIONS)),
-            bounded(word_group(NEED_WORDS), word_group(OPERATOR_PRONOUNS)),
-            bounded(word_group(WAIT_WORDS), word_group(WAIT_LINKS), re.escape(YOU)),
-            bounded(re.escape(ANSWER), SHORT_ID),
-            bounded(re.escape(PLEASE), word_group(PLEASE_ACTIONS)),
-            bounded(re.escape(UNANSWERED)),
-            bounded(re.escape(STILL_OPEN)),
-        ]
-    ),
-    re.IGNORECASE,
+RE_PROSE_ASK_CUE = deferred_pattern.deferred(
+    lambda: re.compile(
+        "|".join(
+            [
+                re.escape(stop_tokens.QUESTION_MARK) + LINE_END_SPACE,
+                bounded(re.escape(YOUR), word_group(ASKED_DECISIONS)),
+                bounded(word_group(NEED_WORDS), word_group(OPERATOR_PRONOUNS)),
+                bounded(word_group(WAIT_WORDS), word_group(WAIT_LINKS), re.escape(YOU)),
+                bounded(re.escape(ANSWER), SHORT_ID),
+                bounded(re.escape(PLEASE), word_group(PLEASE_ACTIONS)),
+                bounded(re.escape(UNANSWERED)),
+                bounded(re.escape(STILL_OPEN)),
+            ]
+        ),
+        re.IGNORECASE,
+    )
 )
 STOP_LINES = tuple(stop_tokens.token_line(token) for token in stop_tokens.HANDOFF_TOKENS)
 OPEN_CLAIM_PHRASES = (
@@ -171,13 +188,17 @@ CLEARED_PHRASES = (
     "withdrawn",
 )
 UNSETTLING_LEADS = ("not ", "not yet ", "whether you've ", "whether you have ", "if you've ", "if you have ")
-RE_OPEN_CLAIM_WORDS = re.compile(phrase_alternation(OPEN_CLAIM_PHRASES), re.IGNORECASE)
-RE_CLAIM_CLEARED = re.compile(
-    phrase_alternation(CLEARED_PHRASES)
-    + "|"
-    + "".join("(?<!" + re.escape(lead) + ")" for lead in UNSETTLING_LEADS)
-    + phrase_alternation((parking_lot_fields.ANSWERED,)),
-    re.IGNORECASE,
+RE_OPEN_CLAIM_WORDS = deferred_pattern.deferred(
+    lambda: re.compile(phrase_alternation(OPEN_CLAIM_PHRASES), re.IGNORECASE)
+)
+RE_CLAIM_CLEARED = deferred_pattern.deferred(
+    lambda: re.compile(
+        phrase_alternation(CLEARED_PHRASES)
+        + "|"
+        + "".join("(?<!" + re.escape(lead) + ")" for lead in UNSETTLING_LEADS)
+        + phrase_alternation((parking_lot_fields.ANSWERED,)),
+        re.IGNORECASE,
+    )
 )
 
 ASK = "ask"
@@ -190,18 +211,20 @@ type QuestionRead = tuple[bool, dict[str, str | None], datetime.datetime | None]
 NEWEST_ANSWER_PHRASES = ("no answer newer than", "no answer later than", "no answer more recent than")
 CALLING_WORDS = ("call", "calls", "called", "calling")
 PARKED_QUESTION = "parked question"
-RE_OPEN_REPORTED = re.compile(
-    phrase_alternation(NEWEST_ANSWER_PHRASES)
-    + "|"
-    + phrase_alternation(CALLING_WORDS)
-    + " (?:"
-    + re.escape(PARKED_QUESTION)
-    + " )?"
-    + SHORT_ID
-    + " "
-    + re.escape(parking_lot_fields.OPEN)
-    + r"\b",
-    re.IGNORECASE,
+RE_OPEN_REPORTED = deferred_pattern.deferred(
+    lambda: re.compile(
+        phrase_alternation(NEWEST_ANSWER_PHRASES)
+        + "|"
+        + phrase_alternation(CALLING_WORDS)
+        + " (?:"
+        + re.escape(PARKED_QUESTION)
+        + " )?"
+        + SHORT_ID
+        + " "
+        + re.escape(parking_lot_fields.OPEN)
+        + r"\b",
+        re.IGNORECASE,
+    )
 )
 
 
@@ -217,8 +240,10 @@ def claims_open(text: str | None) -> bool:
 
 CLAIM_WINDOW_WORDS = 8
 CLAUSE_BREAKS = (":", ";")
-RE_CLAUSE_BREAK = re.compile("[" + "".join(re.escape(mark) for mark in CLAUSE_BREAKS) + "]")
-RE_WORD = re.compile(r"\w")
+RE_CLAUSE_BREAK = deferred_pattern.deferred(
+    lambda: re.compile("[" + "".join(re.escape(mark) for mark in CLAUSE_BREAKS) + "]")
+)
+RE_WORD = deferred_pattern.deferred(lambda: re.compile(r"\w"))
 
 
 def claim_window(text: str, short: str) -> str:

@@ -1,3 +1,4 @@
+import copy
 import dataclasses
 import json
 import os
@@ -86,7 +87,7 @@ def test_must_block_a_session_with_no_structured_result_through_the_hook_json(be
 
 def test_must_render_the_stop_reason_through_the_messages_override_behind_its_marker(bench: StopBench) -> None:
     override = generated.text()
-    stops = dataclasses.replace(bench.stops(), catalog=lambda: {stop_check.NO_RESULT.key: override})
+    stops = copy.replace(bench.stops(), catalog=lambda: {stop_check.NO_RESULT.key: override})
     assert json.loads(str(bench.run(bench.transcript([]), stops))) == blocked(override)
 
 
@@ -133,5 +134,5 @@ def unreadable_store(transcript: handle.Session) -> session.Unavailable:
 
 
 def test_must_block_a_stop_while_the_store_cannot_be_read(bench: StopBench) -> None:
-    stops = dataclasses.replace(bench.stops(), blocks=unreadable_store, outputs=unreadable_store)
+    stops = copy.replace(bench.stops(), blocks=unreadable_store, outputs=unreadable_store)
     assert bench.run(bench.transcript([]), stops) is not None

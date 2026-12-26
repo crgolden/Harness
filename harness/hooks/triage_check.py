@@ -17,6 +17,7 @@ from harness.shared import (
     allowed_paths,
     claude_code_protocol,
     claude_temp,
+    deferred_pattern,
     exit_codes,
     git_args,
     hook_errors,
@@ -172,109 +173,139 @@ def spaced_group(phrases: Iterable[str]) -> str:
 
 
 GCX_TARGET_NAME = "(?:" + plain_words.alternation(GCX_TARGET_OPTIONS) + "|" + GCX_INSECURE_PREFIX + r"[\w-]*)"
-RE_GCX_READ = re.compile(
-    "^"
-    + GCX
-    + plain_words.WHITESPACE_RUN
-    + "(?:"
-    + plain_words.either(GCX_QUERY_GROUPS)
-    + plain_words.WHITESPACE_RUN
-    + plain_words.either(GCX_QUERY_VERBS)
-    + "|"
-    + GCX_DATASOURCES
-    + plain_words.WHITESPACE_RUN
-    + plain_words.either((LIST, GET))
-    + "|"
-    + GCX_ALERT
-    + plain_words.WHITESPACE_RUN
-    + plain_words.either(GCX_ALERT_KINDS)
-    + plain_words.WHITESPACE_RUN
-    + plain_words.either((LIST, GET))
-    + "|"
-    + GCX_DASHBOARDS
-    + plain_words.WHITESPACE_RUN
-    + plain_words.either((LIST, GET, SEARCH))
-    + "|"
-    + GCX_VERSION
-    + ")"
-    + WORD_END,
-    re.IGNORECASE,
+RE_GCX_READ = deferred_pattern.deferred(
+    lambda: re.compile(
+        "^"
+        + GCX
+        + plain_words.WHITESPACE_RUN
+        + "(?:"
+        + plain_words.either(GCX_QUERY_GROUPS)
+        + plain_words.WHITESPACE_RUN
+        + plain_words.either(GCX_QUERY_VERBS)
+        + "|"
+        + GCX_DATASOURCES
+        + plain_words.WHITESPACE_RUN
+        + plain_words.either((LIST, GET))
+        + "|"
+        + GCX_ALERT
+        + plain_words.WHITESPACE_RUN
+        + plain_words.either(GCX_ALERT_KINDS)
+        + plain_words.WHITESPACE_RUN
+        + plain_words.either((LIST, GET))
+        + "|"
+        + GCX_DASHBOARDS
+        + plain_words.WHITESPACE_RUN
+        + plain_words.either((LIST, GET, SEARCH))
+        + "|"
+        + GCX_VERSION
+        + ")"
+        + WORD_END,
+        re.IGNORECASE,
+    )
 )
 
-RE_GCX_TARGET_FLAG = re.compile(r"(^|\s)--?" + GCX_TARGET_NAME + r"(\s|=|$)", re.IGNORECASE)
-
-RE_GH_READ = re.compile(
-    "^"
-    + GH
-    + plain_words.WHITESPACE_RUN
-    + "(?:"
-    + plain_words.either(GH_READ_GROUPS)
-    + plain_words.WHITESPACE_RUN
-    + plain_words.either(GH_READ_VERBS)
-    + "|"
-    + GH_API
-    + ")"
-    + WORD_END,
-    re.IGNORECASE,
-)
-RE_GH_WRITE_FLAG = re.compile(
-    r"(^|\s)(" + GH_SHORT_WRITE + r"\S*|" + plain_words.alternation(GH_WRITE_OPTIONS) + "|" + GH_GRAPHQL + r")(\s|=|$)"
-)
-RE_GH_URL = re.compile(r"(^|\s)" + HTTP_SCHEME + "s?:", re.IGNORECASE)
-
-RE_AZ_READ = re.compile(
-    "^"
-    + AZ
-    + plain_words.WHITESPACE_RUN
-    + "(?:"
-    + spaced_group(AZ_SHOWN)
-    + plain_words.WHITESPACE_RUN
-    + plain_words.either((SHOW, LIST))
-    + "|"
-    + spaced_group(AZ_LISTED)
-    + plain_words.WHITESPACE_RUN
-    + LIST
-    + ")"
-    + WORD_END,
-    re.IGNORECASE,
-)
-RE_AZ_SECRET_FLAG = re.compile(
-    r"(^|\s)("
-    + plain_words.alternation(AZ_SECRET_OPTIONS)
-    + "|"
-    + QUERY
-    + r"\s+\S*"
-    + plain_words.either(AZ_SECRET_WORDS)
-    + ")",
-    re.IGNORECASE,
+RE_GCX_TARGET_FLAG = deferred_pattern.deferred(
+    lambda: re.compile(r"(^|\s)--?" + GCX_TARGET_NAME + r"(\s|=|$)", re.IGNORECASE)
 )
 
-RE_READ_CMDLET = re.compile("^" + plain_words.either(READ_CMDLETS) + WORD_END, re.IGNORECASE)
-RE_GET_DATE = re.compile("^" + re.escape(GET_DATE) + WORD_END, re.IGNORECASE)
-RE_GET_DATE_FORMAT_VALUE = re.compile(r"^[A-Za-z0-9 _.:/'-]+$")
-
-RE_SCRIPT_CALL = re.compile(r"^&\s*(?P<path>\"[^\"]+\"|'[^']+'|[^\s\"']+)(?P<rest>(?:[\s\"'].*)?)$", re.IGNORECASE)
-RE_PATH_TOKEN = re.compile(r"\"([^\"]*)\"|'([^']*)'|(\S+)")
-RE_ABSOLUTE = re.compile(r"^([a-zA-Z]:[\\/]|\\\\|//)")
-RE_DRIVE = re.compile(r"^[a-zA-Z]:")
-RE_LITERAL_TOKEN = re.compile(r"^[A-Za-z0-9_.\\/: *?~-]+$")
-RE_GIT_C_PATH = re.compile(r"^git\s+-C\s+(\"(?P<quoted>[^\"]+)\"|(?P<bare>[^\s\"]+))")
-RE_PROVIDER_OR_VARIABLE = re.compile(r"^(?:\$|[A-Za-z][A-Za-z0-9]+:)|^[A-Za-z]:$")
-RE_LITERAL_ARGUMENT = re.compile(r"[A-Za-z0-9_.\\/:=+*?~#-]+")
-RE_GCX_TARGET_TOKEN = re.compile(r"^--?" + GCX_TARGET_NAME + r"(=|$)", re.IGNORECASE)
-RE_GH_WRITE_TOKEN = re.compile(
-    "^("
-    + GH_SHORT_WRITE
-    + ".*|"
-    + plain_words.either((*GH_WRITE_OPTIONS, GH_HOSTNAME_OPTION))
-    + "(=.*)?|"
-    + GH_GRAPHQL
-    + ")$"
+RE_GH_READ = deferred_pattern.deferred(
+    lambda: re.compile(
+        "^"
+        + GH
+        + plain_words.WHITESPACE_RUN
+        + "(?:"
+        + plain_words.either(GH_READ_GROUPS)
+        + plain_words.WHITESPACE_RUN
+        + plain_words.either(GH_READ_VERBS)
+        + "|"
+        + GH_API
+        + ")"
+        + WORD_END,
+        re.IGNORECASE,
+    )
 )
-RE_GH_URL_TOKEN = re.compile("^" + HTTP_SCHEME + "s?:", re.IGNORECASE)
-RE_AZ_SECRET_TOKEN = re.compile("^" + plain_words.either(AZ_SECRET_OPTIONS) + "(=|$)", re.IGNORECASE)
-RE_AZ_SECRET_QUERY = re.compile(plain_words.alternation(AZ_SECRET_WORDS), re.IGNORECASE)
-RE_PRINTABLE_ASCII = re.compile(r"^[\x20-\x7e]*$")
+RE_GH_WRITE_FLAG = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"(^|\s)("
+        + GH_SHORT_WRITE
+        + r"\S*|"
+        + plain_words.alternation(GH_WRITE_OPTIONS)
+        + "|"
+        + GH_GRAPHQL
+        + r")(\s|=|$)"
+    )
+)
+RE_GH_URL = deferred_pattern.deferred(lambda: re.compile(r"(^|\s)" + HTTP_SCHEME + "s?:", re.IGNORECASE))
+
+RE_AZ_READ = deferred_pattern.deferred(
+    lambda: re.compile(
+        "^"
+        + AZ
+        + plain_words.WHITESPACE_RUN
+        + "(?:"
+        + spaced_group(AZ_SHOWN)
+        + plain_words.WHITESPACE_RUN
+        + plain_words.either((SHOW, LIST))
+        + "|"
+        + spaced_group(AZ_LISTED)
+        + plain_words.WHITESPACE_RUN
+        + LIST
+        + ")"
+        + WORD_END,
+        re.IGNORECASE,
+    )
+)
+RE_AZ_SECRET_FLAG = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"(^|\s)("
+        + plain_words.alternation(AZ_SECRET_OPTIONS)
+        + "|"
+        + QUERY
+        + r"\s+\S*"
+        + plain_words.either(AZ_SECRET_WORDS)
+        + ")",
+        re.IGNORECASE,
+    )
+)
+
+RE_READ_CMDLET = deferred_pattern.deferred(
+    lambda: re.compile("^" + plain_words.either(READ_CMDLETS) + WORD_END, re.IGNORECASE)
+)
+RE_GET_DATE = deferred_pattern.deferred(lambda: re.compile("^" + re.escape(GET_DATE) + WORD_END, re.IGNORECASE))
+RE_GET_DATE_FORMAT_VALUE = deferred_pattern.deferred(lambda: re.compile(r"^[A-Za-z0-9 _.:/'-]+$"))
+
+RE_SCRIPT_CALL = deferred_pattern.deferred(
+    lambda: re.compile(r"^&\s*(?P<path>\"[^\"]+\"|'[^']+'|[^\s\"']+)(?P<rest>(?:[\s\"'].*)?)$", re.IGNORECASE)
+)
+RE_PATH_TOKEN = deferred_pattern.deferred(lambda: re.compile(r"\"([^\"]*)\"|'([^']*)'|(\S+)"))
+RE_ABSOLUTE = deferred_pattern.deferred(lambda: re.compile(r"^([a-zA-Z]:[\\/]|\\\\|//)"))
+RE_DRIVE = deferred_pattern.deferred(lambda: re.compile(r"^[a-zA-Z]:"))
+RE_LITERAL_TOKEN = deferred_pattern.deferred(lambda: re.compile(r"^[A-Za-z0-9_.\\/: *?~-]+$"))
+RE_GIT_C_PATH = deferred_pattern.deferred(
+    lambda: re.compile(r"^git\s+-C\s+(\"(?P<quoted>[^\"]+)\"|(?P<bare>[^\s\"]+))")
+)
+RE_PROVIDER_OR_VARIABLE = deferred_pattern.deferred(lambda: re.compile(r"^(?:\$|[A-Za-z][A-Za-z0-9]+:)|^[A-Za-z]:$"))
+RE_LITERAL_ARGUMENT = deferred_pattern.deferred(lambda: re.compile(r"[A-Za-z0-9_.\\/:=+*?~#-]+"))
+RE_GCX_TARGET_TOKEN = deferred_pattern.deferred(lambda: re.compile(r"^--?" + GCX_TARGET_NAME + r"(=|$)", re.IGNORECASE))
+RE_GH_WRITE_TOKEN = deferred_pattern.deferred(
+    lambda: re.compile(
+        "^("
+        + GH_SHORT_WRITE
+        + ".*|"
+        + plain_words.either((*GH_WRITE_OPTIONS, GH_HOSTNAME_OPTION))
+        + "(=.*)?|"
+        + GH_GRAPHQL
+        + ")$"
+    )
+)
+RE_GH_URL_TOKEN = deferred_pattern.deferred(lambda: re.compile("^" + HTTP_SCHEME + "s?:", re.IGNORECASE))
+RE_AZ_SECRET_TOKEN = deferred_pattern.deferred(
+    lambda: re.compile("^" + plain_words.either(AZ_SECRET_OPTIONS) + "(=|$)", re.IGNORECASE)
+)
+RE_AZ_SECRET_QUERY = deferred_pattern.deferred(
+    lambda: re.compile(plain_words.alternation(AZ_SECRET_WORDS), re.IGNORECASE)
+)
+RE_PRINTABLE_ASCII = deferred_pattern.deferred(lambda: re.compile(r"^[\x20-\x7e]*$"))
 MAX_COMMAND_LENGTH = 4000
 
 TRIAGE_HEAD = "Triage hook: "
@@ -386,7 +417,7 @@ SCRIPT_PATH_GROUP = "path"
 SCRIPT_REST_GROUP = "rest"
 FEWEST_RANGE_ENDS = 1
 MOST_RANGE_ENDS = 2
-RE_REVISION_RANGE = re.compile(r"\.{2,3}")
+RE_REVISION_RANGE = deferred_pattern.deferred(lambda: re.compile(r"\.{2,3}"))
 GIT_C_FIRST_ARGUMENT = 3
 GIT_C_SHORTEST = 4
 QUOTED_PATH_GROUP = "quoted"
@@ -399,7 +430,7 @@ TOOL_RESULT_FILE_DEPTH = 4
 TOOL_RESULT_DEPTHS = (3, TOOL_RESULT_FILE_DEPTH)
 TOOL_RESULTS_PART = 2
 TOOL_RESULT_FILE_PART = 3
-RE_GLOB_WILDCARD = re.compile(r"[*?\[{]")
+RE_GLOB_WILDCARD = deferred_pattern.deferred(lambda: re.compile(r"[*?\[{]"))
 ZONE_MARK = "%"
 ADDRESS_FIELD = 4
 HOST_PART = 0
@@ -436,7 +467,7 @@ def normalize(path: str) -> str:
     return os.path.normcase(os.path.normpath(path))
 
 
-RE_UNC = re.compile(r"^[\\/]{2}")
+RE_UNC = deferred_pattern.deferred(lambda: re.compile(r"^[\\/]{2}"))
 
 
 def is_unc(path: object) -> bool:
@@ -840,36 +871,40 @@ GIT_HEAD = "HEAD"
 GIT_ORIGIN = "origin/"
 GIT_REMOTE_ORIGIN = "refs/remotes/origin/"
 GIT_TRIAGE_BRANCH = "triage/"
-RE_GIT_OPTION = re.compile(
-    r"^(-\d+|-n\d+|-[" + GIT_SHORT_OPTION_LETTERS + r"]|-U\d+|-L\d+(,[+-]?\d+)?"
-    r"|--"
-    + plain_words.either(GIT_FLAG_OPTIONS)
-    + r"|--"
-    + plain_words.either(GIT_VALUE_OPTIONS)
-    + r"=[^\"'`$@(){}\[\]<>|&;,]*)$"
+RE_GIT_OPTION = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"^(-\d+|-n\d+|-[" + GIT_SHORT_OPTION_LETTERS + r"]|-U\d+|-L\d+(,[+-]?\d+)?"
+        r"|--"
+        + plain_words.either(GIT_FLAG_OPTIONS)
+        + r"|--"
+        + plain_words.either(GIT_VALUE_OPTIONS)
+        + r"=[^\"'`$@(){}\[\]<>|&;,]*)$"
+    )
 )
-RE_GIT_LOG_PICKAXE = re.compile(r"^-[" + GIT_PICKAXE_LETTERS + r"].+$")
+RE_GIT_LOG_PICKAXE = deferred_pattern.deferred(lambda: re.compile(r"^-[" + GIT_PICKAXE_LETTERS + r"].+$"))
 GIT_SHORTEST_HASH = 7
 GIT_LONGEST_HASH = 40
-RE_GIT_REVISION_BASE = re.compile(
-    "^("
-    + GIT_HEAD
-    + r"|[0-9a-f]{"
-    + str(GIT_SHORTEST_HASH)
-    + ","
-    + str(GIT_LONGEST_HASH)
-    + "}|"
-    + GIT_ORIGIN
-    + r"[A-Za-z0-9_./-]+|"
-    + GIT_REMOTE_ORIGIN
-    + r"[A-Za-z0-9_./-]+|"
-    + GIT_TRIAGE_BRANCH
-    + r"[A-Za-z0-9_.-]+)"
-    r"([~^]\d*)*$"
+RE_GIT_REVISION_BASE = deferred_pattern.deferred(
+    lambda: re.compile(
+        "^("
+        + GIT_HEAD
+        + r"|[0-9a-f]{"
+        + str(GIT_SHORTEST_HASH)
+        + ","
+        + str(GIT_LONGEST_HASH)
+        + "}|"
+        + GIT_ORIGIN
+        + r"[A-Za-z0-9_./-]+|"
+        + GIT_REMOTE_ORIGIN
+        + r"[A-Za-z0-9_./-]+|"
+        + GIT_TRIAGE_BRANCH
+        + r"[A-Za-z0-9_.-]+)"
+        r"([~^]\d*)*$"
+    )
 )
-RE_GIT_RELATIVE_PATH = re.compile(r"^[A-Za-z0-9_.\\/ *?-]+$")
+RE_GIT_RELATIVE_PATH = deferred_pattern.deferred(lambda: re.compile(r"^[A-Za-z0-9_.\\/ *?-]+$"))
 POWERSHELL_ESCAPE = "`"
-RE_GIT_UNSAFE_CHARS = re.compile(r"[$" + POWERSHELL_ESCAPE + r"@(){}\[\]<>|&;]")
+RE_GIT_UNSAFE_CHARS = deferred_pattern.deferred(lambda: re.compile(r"[$" + POWERSHELL_ESCAPE + r"@(){}\[\]<>|&;]"))
 
 
 def git_tokens(cmd: str) -> list[str]:
@@ -1013,7 +1048,7 @@ def query_family_allowed(t: str) -> Decision | None:
     return None
 
 
-RE_QUOTED_ARGUMENT = re.compile(r"'(?:[^']|'')*'|\"[^\"]*\"")
+RE_QUOTED_ARGUMENT = deferred_pattern.deferred(lambda: re.compile(r"'(?:[^']|'')*'|\"[^\"]*\""))
 QUOTED_MASK = "'q'"
 
 
@@ -1247,7 +1282,7 @@ REPORT_MARKER = "TRIAGE REPORT HOOK:"
 MAX_REPORT_DENIALS = 3
 REPORT_CALLS_READ = MAX_REPORT_DENIALS + ONE_CALL
 NO_DRAFT = "no draft"
-NO_DRAFT_PHRASE = re.compile(r"\b" + NO_DRAFT + r"\b", re.IGNORECASE)
+NO_DRAFT_PHRASE = deferred_pattern.deferred(lambda: re.compile(r"\b" + NO_DRAFT + r"\b", re.IGNORECASE))
 NO_DRAFT_REASON_WORDS = 5
 
 

@@ -1,4 +1,4 @@
-import dataclasses
+import copy
 import os
 from typing import Any
 
@@ -91,7 +91,7 @@ def test_control_no_cadence_hook_is_no_problem() -> None:
 
 def test_must_record_a_cadence_load_that_raised_and_find_no_problem() -> None:
     bench, loader = Bench(), Raising()
-    handoffs = dataclasses.replace(bench.handoffs, cadence_module=loader)
+    handoffs = copy.replace(bench.handoffs, cadence_module=loader)
     found = check.handoff_problem(plain_ask(), bench.transcript, handoffs=handoffs)
     assert (found, str(picks.first(bench.errors))) == (None, loader.message)
 

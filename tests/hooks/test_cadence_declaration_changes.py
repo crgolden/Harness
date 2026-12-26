@@ -1,4 +1,4 @@
-import dataclasses
+import copy
 from datetime import UTC, datetime
 from typing import Any
 
@@ -99,8 +99,8 @@ def test_must_read_an_unreadable_declaration_as_no_changes() -> None:
     def unreadable(path: str) -> dict[str, Any]:
         raise OSError(path)
 
-    reads = dataclasses.replace(bench.cadence.declarations, load=unreadable)
-    cadence = dataclasses.replace(bench.cadence, declarations=reads)
+    reads = copy.replace(bench.cadence.declarations, load=unreadable)
+    cadence = copy.replace(bench.cadence, declarations=reads)
     assert check.declaration_changes(bench.declaration_path(session), cadence=cadence) == []
 
 

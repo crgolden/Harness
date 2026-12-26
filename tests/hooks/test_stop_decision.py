@@ -1,4 +1,4 @@
-import dataclasses
+import copy
 import os
 import types
 from collections.abc import Sequence
@@ -77,7 +77,7 @@ def test_must_read_the_dirty_repos_through_the_decisions_git() -> None:
 
 def test_must_read_the_dirty_repos_through_the_stops_git_when_the_decision_holds_none() -> None:
     git, workspace, repo = StatusAsks(), folder(word()), generated.repo_name()
-    adapters = dataclasses.replace(fake_adapters(), git=git)
+    adapters = copy.replace(fake_adapters(), git=git)
     stop = judged(
         check.Decision(),
         adapters,

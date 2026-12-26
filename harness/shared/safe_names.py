@@ -1,6 +1,8 @@
 import re
 
-UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
+from harness.shared import deferred_pattern
+
+UNSAFE = deferred_pattern.deferred(lambda: re.compile(r"[^A-Za-z0-9._-]"))
 SAFE_REPLACEMENT = "_"
 UNKNOWN = "unknown"
 SHORT_ID_LENGTH = 8

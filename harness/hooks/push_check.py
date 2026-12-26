@@ -7,7 +7,7 @@ from typing import Any
 from harness.hooks import landing_words, parked_questions, parking_lot_fields
 from harness.ports import ErrorRecorder
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import json_fields, messages, plain_words
+from harness.shared import deferred_pattern, json_fields, messages, plain_words
 from harness.shared.adapter_set import Adapters, built
 from harness.transcripts import handle
 
@@ -20,13 +20,15 @@ NOTHING = "nothing"
 NO = "no"
 NEGATION_LINK = "to"
 WORDS_BETWEEN = 3
-RE_NEGATED_ASK = re.compile(
-    rf"\b({NOTHING}|{NO}(?:\s+\w+){{0,{WORDS_BETWEEN}}})\s+{NEGATION_LINK}\s+(" + OPERATOR_VERBS + r")\b",
-    re.IGNORECASE,
+RE_NEGATED_ASK = deferred_pattern.deferred(
+    lambda: re.compile(
+        rf"\b({NOTHING}|{NO}(?:\s+\w+){{0,{WORDS_BETWEEN}}})\s+{NEGATION_LINK}\s+(" + OPERATOR_VERBS + r")\b",
+        re.IGNORECASE,
+    )
 )
 
 LIST_JOIN = ", "
-RE_OPERATOR_ASK = re.compile(r"\b(" + OPERATOR_VERBS + r")\b", re.IGNORECASE)
+RE_OPERATOR_ASK = deferred_pattern.deferred(lambda: re.compile(r"\b(" + OPERATOR_VERBS + r")\b", re.IGNORECASE))
 
 REPEAT_REASON = messages.Message(
     "push_check.REPEAT_REASON",

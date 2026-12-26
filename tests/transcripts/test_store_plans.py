@@ -1,3 +1,4 @@
+import copy
 import dataclasses
 from collections.abc import Sequence
 from typing import Any
@@ -238,7 +239,7 @@ def test_must_seek_a_named_tool_s_rows_through_its_own_index(laid_out: Held) -> 
 def test_control_a_plan_whose_index_the_statement_never_names_is_reported(laid_out: Held) -> None:
     ask = store.Query(tool_names=frozenset({generated.text()}))
     plan = picks.first(store.plans_of(laid_out.read, ask, [store.Plan()]))
-    unnamed = dataclasses.replace(plan, index=None)
+    unnamed = copy.replace(plan, index=None)
     assert plan_problems_of(laid_out, [unnamed]) != []
 
 
@@ -269,7 +270,7 @@ def grown() -> Grown:
 
 @pytest.mark.parametrize("flag", FLAGS)
 def test_must_cost_a_newest_seek_the_same_steps_after_the_traffic_grows(grown: Grown, flag: str) -> None:
-    ask = dataclasses.replace(flagged(flag), newest=store.NEWEST)
+    ask = copy.replace(flagged(flag), newest=store.NEWEST)
     assert grown.large.steps(ask) == grown.small.steps(ask)
 
 
@@ -284,24 +285,24 @@ def started() -> Grown:
 def test_must_cost_a_newest_seek_matching_only_at_the_start_the_same_steps_after_the_traffic_grows(
     started: Grown, flag: str
 ) -> None:
-    ask = dataclasses.replace(flagged(flag), newest=store.NEWEST)
+    ask = copy.replace(flagged(flag), newest=store.NEWEST)
     assert started.large.steps(ask) == started.small.steps(ask)
 
 
 @pytest.mark.parametrize("flag", FLAGS)
 def test_must_cost_an_oldest_seek_the_same_steps_after_the_traffic_grows(grown: Grown, flag: str) -> None:
-    ask = dataclasses.replace(flagged(flag), oldest=store.NEWEST)
+    ask = copy.replace(flagged(flag), oldest=store.NEWEST)
     assert grown.large.steps(ask) == grown.small.steps(ask)
 
 
 @pytest.mark.parametrize("flag", FLAGS)
 def test_must_cost_a_newest_user_seek_on_a_flag_the_same_steps_after_the_traffic_grows(grown: Grown, flag: str) -> None:
-    ask = dataclasses.replace(flagged(flag), types=frozenset({protocol.USER}), newest=store.NEWEST)
+    ask = copy.replace(flagged(flag), types=frozenset({protocol.USER}), newest=store.NEWEST)
     assert grown.large.steps(ask) == grown.small.steps(ask)
 
 
 def seeking(ask: store.Query) -> store.Query:
-    return ask if ask.sized() else dataclasses.replace(ask, newest=store.NEWEST)
+    return ask if ask.sized() else copy.replace(ask, newest=store.NEWEST)
 
 
 @pytest.mark.parametrize("name", SESSION_ASKS)
@@ -317,7 +318,7 @@ def test_must_cost_every_session_ask_after_the_last_record_the_same_steps_after_
     grown: Grown, name: str
 ) -> None:
     def after_last(found: Held) -> store.Query:
-        return dataclasses.replace(seeking(SESSION_ASKS[name]), after=found.last)
+        return copy.replace(seeking(SESSION_ASKS[name]), after=found.last)
 
     assert grown.large.steps(after_last(grown.large)) == grown.small.steps(after_last(grown.small))
 

@@ -1,5 +1,4 @@
 import functools
-import hashlib
 import json
 import os
 from collections.abc import Callable, Sequence
@@ -7,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from harness import ports
-from harness.shared import messages, text_lines
+from harness.shared import messages, sha256_digest, text_lines
 from harness.shared.adapter_set import Adapters, built
 from harness.transcripts import handle
 
@@ -88,7 +87,7 @@ def page_writes_held(transcript: handle.Session, place: Workable) -> bool:
 
 
 def fingerprint(items: Sequence[str]) -> str:
-    return hashlib.sha256(text_lines.LINE_END.join(sorted(items)).encode()).hexdigest()
+    return sha256_digest.hex_of(text_lines.LINE_END.join(sorted(items)).encode())
 
 
 def work_mark(transcript: handle.Session, *, place: Workable | Adapters) -> Work | None:

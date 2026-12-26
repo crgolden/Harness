@@ -3,20 +3,20 @@ import copy
 import dataclasses
 import enum
 import functools
-import hashlib
 import json
 import os
 import string
 import types
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
-from typing import Any, TypeGuard
+from typing import Any, NamedTuple, TypeGuard
 
 from harness.shared import (
     artifact_db_calls,
     hook_marks,
     json_fields,
     plain_words,
+    sha256_digest,
     stop_tokens,
     text_lines,
     tool_work,
@@ -60,8 +60,7 @@ TASK_JOIN = "\n"
 LAUNCH_ID_KEYS = (protocol.BACKGROUND_TASK_ID, protocol.RESULT_AGENT_ID, protocol.RESUMED_AGENT_ID)
 
 
-@dataclasses.dataclass(frozen=True)
-class Call:
+class Call(NamedTuple):
     tool_use_id: str
     role: CallRole
     name: str | None = None
@@ -77,8 +76,7 @@ class Call:
     starts_agent: bool = False
 
 
-@dataclasses.dataclass(frozen=True)
-class PeerBlock:
+class PeerBlock(NamedTuple):
     address: str | None
     body: str | None
     command: str | None
@@ -257,8 +255,7 @@ STRING_CONTENT_KIND = "string"
 STAMP_PRECISION = "microseconds"
 
 
-@dataclasses.dataclass(frozen=True)
-class NativeBlock:
+class NativeBlock(NamedTuple):
     ordinal: int
     kind: str | None = None
     tool_use_id: str | None = None
@@ -278,8 +275,7 @@ class DocKind(enum.StrEnum):
     RESULT = "result"
 
 
-@dataclasses.dataclass(frozen=True)
-class NativeTask:
+class NativeTask(NamedTuple):
     task: str
     tool_use_id: str
     output_file: str | None
@@ -291,8 +287,7 @@ FIRST_ENTRY = 0
 DOCUMENT_MARK = protocol.TAG_OPEN + protocol.DB_DOCUMENT_TAG
 
 
-@dataclasses.dataclass(frozen=True)
-class NativeDoc:
+class NativeDoc(NamedTuple):
     ordinal: int
     entry: int
     tool_use_id: str | None
@@ -314,7 +309,7 @@ def canonical(data: object) -> str:
 
 
 def version_of(text: str | None) -> str | None:
-    return None if text is None else hashlib.sha256(text.encode(text_lines.UTF8)).hexdigest()
+    return None if text is None else sha256_digest.hex_of(text.encode(text_lines.UTF8))
 
 
 def written_fields(given: object, replaced: str | None) -> tuple[str, ...]:
@@ -370,19 +365,17 @@ def result_docs(ordinal: int, block: dict[str, Any]) -> list[NativeDoc]:
     if identifier is None:
         return []
     unnumbered = NativeDoc(ordinal, FIRST_ENTRY, identifier, DocKind.RESULT, is_error=failed(block))
-    found = [unnumbered, dataclasses.replace(unnumbered, kind=DocKind.PUBLISHED)]
+    found = [unnumbered, copy.replace(unnumbered, kind=DocKind.PUBLISHED)]
     if text is not None and DOCUMENT_MARK in text:
         for doc, given in artifact_db_calls.document_pairs(block):
             data = canonical(given)
-            found.append(
-                dataclasses.replace(unnumbered, kind=DocKind.FOUND, doc=doc, version=version_of(data), data=data)
-            )
+            found.append(copy.replace(unnumbered, kind=DocKind.FOUND, doc=doc, version=version_of(data), data=data))
     if text is not None and protocol.ARTIFACT_HOST in text:
         found.extend(
-            dataclasses.replace(unnumbered, kind=DocKind.PUBLISHED, page=artifact_db_calls.page_key(url))
+            copy.replace(unnumbered, kind=DocKind.PUBLISHED, page=artifact_db_calls.page_key(url))
             for url in dict.fromkeys(artifact_db_calls.RE_ARTIFACT_URL.findall(text))
         )
-    return [dataclasses.replace(doc, entry=entry) for entry, doc in enumerate(found)]
+    return [copy.replace(doc, entry=entry) for entry, doc in enumerate(found)]
 
 
 def record_docs(record: dict[str, Any]) -> tuple[NativeDoc, ...]:
@@ -639,8 +632,7 @@ def written_output(text: str | None) -> str | None:
     return None
 
 
-@dataclasses.dataclass(frozen=True)
-class Launch:
+class Launch(NamedTuple):
     work: str | None = None
     written: str | None = None
     agent: bool = False
@@ -693,8 +685,7 @@ def rejection_said(record: dict[str, Any]) -> str | None:
     return rejection_in_result(record.get(protocol.TOOL_USE_RESULT))
 
 
-@dataclasses.dataclass(frozen=True)
-class HookRefusal:
+class HookRefusal(NamedTuple):
     tool: str
     reason: str
 
@@ -1174,8 +1165,7 @@ def carries_result(blocks: list[dict[str, Any]]) -> bool:
     return any(is_tool_result(block) for block in blocks)
 
 
-@dataclasses.dataclass(frozen=True)
-class Request:
+class Request(NamedTuple):
     at: datetime | None = None
     resending: bool = False
 

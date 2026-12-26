@@ -1,3 +1,4 @@
+import copy
 import dataclasses
 from typing import Any
 
@@ -80,7 +81,7 @@ class Turn:
             transcript_fixtures.write_bytes(self.files, self.transcript, compact_lines(*opened))
         handled = check.process_turn_writes(fake_adapters(self.files))
         calls = self.fail if self.raises else handled.calls
-        return dataclasses.replace(handled, calls=calls, record=self.errors.append)
+        return copy.replace(handled, calls=calls, record=self.errors.append)
 
     def fail(self, transcript: handle.Session) -> list[session.CallResult]:
         raise OSError(word())

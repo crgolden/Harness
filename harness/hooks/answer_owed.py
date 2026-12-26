@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import messages, plain_words, stop_tokens
+from harness.shared import deferred_pattern, messages, plain_words, stop_tokens
 from harness.shared.adapter_set import Adapters, built
 from harness.shared.safe_names import safe_name
 from harness.transcripts import handle, session
@@ -55,38 +55,40 @@ FILLERS = frozenset({"please", "also", "now", "then", "and", "so", "just", "ok",
 POLITE_OPENERS = ("can", "could", "will", "would")
 YOU = "you"
 PLEASE = "please"
-RE_POLITE_REQUEST = re.compile(
-    r"^(?:" + "|".join(POLITE_OPENERS) + r") " + YOU + r" (?:" + PLEASE + r" )?(?P<verb>[\w'-]+)"
+RE_POLITE_REQUEST = deferred_pattern.deferred(
+    lambda: re.compile(r"^(?:" + "|".join(POLITE_OPENERS) + r") " + YOU + r" (?:" + PLEASE + r" )?(?P<verb>[\w'-]+)")
 )
 PASTED_OPEN = protocol.TAG_OPEN + protocol.PASTED_CONTENT
 PASTED_CLOSE = protocol.CLOSING_TAG_OPEN + protocol.PASTED_CONTENT + protocol.TAG_CLOSE
 CODE_MARK = "`"
-RE_SET_ASIDE = re.compile(
-    re.escape(PASTED_OPEN)
-    + r".*?"
-    + re.escape(PASTED_CLOSE)
-    + r"|"
-    + plain_words.FENCE
-    + r".*?"
-    + plain_words.FENCE
-    + r"|"
-    + CODE_MARK
-    + r"[^`\n]*"
-    + CODE_MARK
-    + r"|"
-    + plain_words.DOUBLE_QUOTE
-    + r"[^\"\n]*"
-    + plain_words.DOUBLE_QUOTE
-    + r"|"
-    + plain_words.CURLY_OPEN
-    + r"[^"
-    + plain_words.CURLY_CLOSE
-    + r"\n]*"
-    + plain_words.CURLY_CLOSE,
-    re.DOTALL,
+RE_SET_ASIDE = deferred_pattern.deferred(
+    lambda: re.compile(
+        re.escape(PASTED_OPEN)
+        + r".*?"
+        + re.escape(PASTED_CLOSE)
+        + r"|"
+        + plain_words.FENCE
+        + r".*?"
+        + plain_words.FENCE
+        + r"|"
+        + CODE_MARK
+        + r"[^`\n]*"
+        + CODE_MARK
+        + r"|"
+        + plain_words.DOUBLE_QUOTE
+        + r"[^\"\n]*"
+        + plain_words.DOUBLE_QUOTE
+        + r"|"
+        + plain_words.CURLY_OPEN
+        + r"[^"
+        + plain_words.CURLY_CLOSE
+        + r"\n]*"
+        + plain_words.CURLY_CLOSE,
+        re.DOTALL,
+    )
 )
-RE_SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+|\n+")
-RE_NOT_A_WORD = re.compile(r"[^\w\s'-]")
+RE_SENTENCE_BREAK = deferred_pattern.deferred(lambda: re.compile(r"(?<=[.!?])\s+|\n+"))
+RE_NOT_A_WORD = deferred_pattern.deferred(lambda: re.compile(r"[^\w\s'-]"))
 
 
 type State = dict[str, Any]

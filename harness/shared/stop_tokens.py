@@ -1,6 +1,6 @@
 import re
 
-from harness.shared import plain_words, text_lines
+from harness.shared import deferred_pattern, plain_words, text_lines
 
 TOKEN_LEAD = r"^[ \t]*(?:\*\*)?"
 TOKEN_PAYLOAD = r"(?:\*\*)?[ \t]*(\S[^\r\n]*?)[ \t]*\r?$"
@@ -23,7 +23,7 @@ def token_line(token: str) -> re.Pattern[str]:
 
 QUESTION_MARK = "?"
 CLOSING_WINDOW = 6
-RE_TRAILING_QUESTION = re.compile(re.escape(QUESTION_MARK) + r"[\"')\]]*\s*$")
+RE_TRAILING_QUESTION = deferred_pattern.deferred(lambda: re.compile(re.escape(QUESTION_MARK) + r"[\"')\]]*\s*$"))
 GOAL_TOKEN = "GOAL"
 RE_GOAL_LINE = token_line(GOAL_TOKEN)
 HANDOFF_TOKENS = (QUEUED, WAITING, NEEDED)
@@ -35,7 +35,7 @@ QUOTE_PAIR = 2
 UNPAIRED_QUOTE = 1
 GOAL_GROUP = 1
 QUOTE_MARKS = (plain_words.DOUBLE_QUOTE, plain_words.CURLY_OPEN, plain_words.CURLY_CLOSE)
-RE_QUOTE_MARK = re.compile("[" + "".join(QUOTE_MARKS) + "]")
+RE_QUOTE_MARK = deferred_pattern.deferred(lambda: re.compile("[" + "".join(QUOTE_MARKS) + "]"))
 
 
 def goal_pin(text: str | None) -> str | None:

@@ -1,3 +1,4 @@
+import copy
 import dataclasses
 import functools
 import json
@@ -458,7 +459,7 @@ class Warm:
         return Cost(dict(self.stores.statement_steps), self.stores.returned, reread)
 
     def kept(self) -> Warm:
-        return dataclasses.replace(self, images=self.stores.images())
+        return copy.replace(self, images=self.stores.images())
 
     def copied(self, errors: list[BaseException] | None = None) -> Warm:
         files, stores = RecordedFiles(transcript_file.CHUNK_BYTES), FakeStores()
@@ -467,7 +468,7 @@ class Warm:
         files.temp, files.working = self.files.temp, self.files.working
         stores.restore(self.images)
         adapters = fake_adapters(files, errors, dict(self.adapters.environ), stores)
-        return dataclasses.replace(self, files=files, stores=stores, adapters=adapters)
+        return copy.replace(self, files=files, stores=stores, adapters=adapters)
 
 
 def warm(times: int, errors: list[BaseException] | None = None, settings: Mapping[str, str] | None = None) -> Warm:

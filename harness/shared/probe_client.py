@@ -1,11 +1,10 @@
-import hashlib
 import json
 import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, BinaryIO
 
-from harness.shared import text_lines, workspace_names
+from harness.shared import sha256_digest, text_lines, workspace_names
 
 GATE_LIBRARY_VARIABLE = "GATE_LIBRARY"
 GATE_OWNER_VARIABLE = "GATE_OWNER_VARIABLE"
@@ -103,13 +102,13 @@ def library_root(gate: str, runtime: Runtime) -> str | None:
 
 
 def file_hash(path: str, runtime: Runtime) -> str:
-    return hashlib.sha256(runtime.read_bytes(path)).hexdigest().upper()
+    return sha256_digest.hex_of(runtime.read_bytes(path)).upper()
 
 
 def pipe_name(owner: str, root: str, settings: Mapping[str, Any], runtime: Runtime) -> str:
     hashes = [file_hash(os.path.join(root, name), runtime) for name in settings[KEY_FILES_SETTING]]
     key = text_lines.LINE_END.join([owner, root, *hashes])
-    digest = hashlib.sha256(key.encode(text_lines.UTF8)).hexdigest()
+    digest = sha256_digest.hex_of(key.encode(text_lines.UTF8))
     return str(settings[PIPE_PREFIX_SETTING]) + digest[KEY_START : int(settings[KEY_LENGTH_SETTING])]
 
 

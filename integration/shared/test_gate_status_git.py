@@ -1,3 +1,4 @@
+import copy
 import dataclasses
 import json
 import os
@@ -78,7 +79,7 @@ def scene(tmp_path: Path) -> Scene:
         calls.append(arguments)
         return live.run(arguments, **options)
 
-    return Scene(checkout, tracked, settings, specs, dataclasses.replace(live, run=counted), calls)
+    return Scene(checkout, tracked, settings, specs, copy.replace(live, run=counted), calls)
 
 
 def test_must_ask_git_once_for_the_tree_of_an_unchanged_dirty_checkout(scene: Scene) -> None:

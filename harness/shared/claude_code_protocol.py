@@ -1,5 +1,7 @@
 import re
 
+from harness.shared import deferred_pattern
+
 ASSISTANT = "assistant"
 USER = "user"
 PERMISSIONS = "permissions"
@@ -154,8 +156,8 @@ SYSTEM_REMINDER_OPEN = "<system-reminder>"
 PERSISTED_OPEN = "<persisted-output>"
 SAVED_TO = "Full output saved to: "
 SAVED_PATH_GROUP = 1
-SAVED_OUTPUT = re.compile(
-    r"\A\s*" + re.escape(PERSISTED_OPEN) + r"\s*\r?\n[^\r\n]*" + re.escape(SAVED_TO) + r"([^\r\n]+)"
+SAVED_OUTPUT = deferred_pattern.deferred(
+    lambda: re.compile(r"\A\s*" + re.escape(PERSISTED_OPEN) + r"\s*\r?\n[^\r\n]*" + re.escape(SAVED_TO) + r"([^\r\n]+)")
 )
 PASTED_CONTENT = "pasted_content"
 TAG_OPEN = "<"

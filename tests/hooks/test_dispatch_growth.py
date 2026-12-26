@@ -1,4 +1,4 @@
-import dataclasses
+import copy
 import functools
 import importlib
 import json
@@ -94,7 +94,7 @@ def imported(module_name: str, _path: str) -> types.ModuleType:
 
 
 def loading(held: Adapters) -> Adapters:
-    return dataclasses.replace(held, load=imported)
+    return copy.replace(held, load=imported)
 
 
 def dispatched(adapters: Adapters, clock: SteppingClock) -> dispatcher.Dispatch:

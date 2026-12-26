@@ -3,7 +3,7 @@ import re
 from typing import Any
 
 from harness.ports import PathProbes
-from harness.shared import claude_code_protocol, claude_temp, messages
+from harness.shared import claude_code_protocol, claude_temp, deferred_pattern, messages
 
 DENY = "deny"
 DEFER = "defer"
@@ -18,8 +18,10 @@ FILE_TOOLS = (
 WILDCARD_MARKS = "*?[{"
 SHORT_MARK = "~"
 SHORT_STEM_LONGEST = 8
-SHORT_SEGMENT = re.compile(
-    r"(^|[\\/])[^\\/" + SHORT_MARK + r"]{1," + str(SHORT_STEM_LONGEST) + r"}" + SHORT_MARK + r"\d+([.\\/]|$)"
+SHORT_SEGMENT = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"(^|[\\/])[^\\/" + SHORT_MARK + r"]{1," + str(SHORT_STEM_LONGEST) + r"}" + SHORT_MARK + r"\d+([.\\/]|$)"
+    )
 )
 
 REASON = messages.Message(

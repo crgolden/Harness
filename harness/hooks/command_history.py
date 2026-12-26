@@ -7,6 +7,7 @@ from typing import Any
 
 from harness.shared import (
     claude_code_protocol,
+    deferred_pattern,
     json_fields,
     judge_names,
     plain_words,
@@ -65,33 +66,35 @@ PREFIX_PATH = r'"[^"]+"|[^\s"]+'
 OPTION_VALUE = r'(?:[=\s](?!-)(?:"[^"]*"|[^\s"-][^\s"]*))?'
 NOT_A_TARGET = "(?!" + "|".join(re.escape(option) + r"\b" for option in TARGET_OPTIONS) + ")"
 PREFIX = re.escape(PREFIX_OPTION) + r"\s+"
-RE_PLAIN_BUILD = re.compile(
-    r"^\s*(?:"
-    + plain_words.phrase_pattern((DOTNET, BUILD_WORD))
-    + r"\s+(?P<dotnet>"
-    + DOTNET_PATH
-    + r")(?:\s+"
-    + NOT_A_TARGET
-    + r"-{1,2}[\w:.-]+"
-    + OPTION_VALUE
-    + r")*|"
-    + re.escape(NPM)
-    + r"\s+(?:"
-    + PREFIX
-    + r"(?P<before>"
-    + PREFIX_PATH
-    + r")\s+)?"
-    + re.escape(RUN_WORD)
-    + "(?:"
-    + re.escape(RUN_SCRIPT_SUFFIX)
-    + r")?\s+"
-    + re.escape(BUILD_WORD)
-    + r"(?:\s+"
-    + PREFIX
-    + r"(?P<after>"
-    + PREFIX_PATH
-    + r"))?)\s*$",
-    re.IGNORECASE,
+RE_PLAIN_BUILD = deferred_pattern.deferred(
+    lambda: re.compile(
+        r"^\s*(?:"
+        + plain_words.phrase_pattern((DOTNET, BUILD_WORD))
+        + r"\s+(?P<dotnet>"
+        + DOTNET_PATH
+        + r")(?:\s+"
+        + NOT_A_TARGET
+        + r"-{1,2}[\w:.-]+"
+        + OPTION_VALUE
+        + r")*|"
+        + re.escape(NPM)
+        + r"\s+(?:"
+        + PREFIX
+        + r"(?P<before>"
+        + PREFIX_PATH
+        + r")\s+)?"
+        + re.escape(RUN_WORD)
+        + "(?:"
+        + re.escape(RUN_SCRIPT_SUFFIX)
+        + r")?\s+"
+        + re.escape(BUILD_WORD)
+        + r"(?:\s+"
+        + PREFIX
+        + r"(?P<after>"
+        + PREFIX_PATH
+        + r"))?)\s*$",
+        re.IGNORECASE,
+    )
 )
 REST_OF_LINE = r"[^\r\n]*"
 LATER = REST_OF_LINE + r"\s"
@@ -133,12 +136,14 @@ IMPORT_FIX_COMMAND = (
     + REST_OF_LINE
 )
 COMMAND_ALTERNATION = "|"
-RE_EDITING_COMMAND = re.compile(
-    COMMAND_ALTERNATION.join((CLEANUP_COMMAND, FORMAT_COMMAND, IMPORT_FIX_COMMAND)), re.IGNORECASE
+RE_EDITING_COMMAND = deferred_pattern.deferred(
+    lambda: re.compile(COMMAND_ALTERNATION.join((CLEANUP_COMMAND, FORMAT_COMMAND, IMPORT_FIX_COMMAND)), re.IGNORECASE)
 )
-RE_FORMAT_COMMAND = re.compile(FORMAT_COMMAND, re.IGNORECASE)
-RE_IMPORT_FIX_COMMAND = re.compile(IMPORT_FIX_COMMAND, re.IGNORECASE)
-RE_ABSOLUTE_ARGUMENT = re.compile(r'"([A-Za-z]:[\\/][^"]+)"|(?<!\S)([A-Za-z]:[\\/][^\s"]+)')
+RE_FORMAT_COMMAND = deferred_pattern.deferred(lambda: re.compile(FORMAT_COMMAND, re.IGNORECASE))
+RE_IMPORT_FIX_COMMAND = deferred_pattern.deferred(lambda: re.compile(IMPORT_FIX_COMMAND, re.IGNORECASE))
+RE_ABSOLUTE_ARGUMENT = deferred_pattern.deferred(
+    lambda: re.compile(r'"([A-Za-z]:[\\/][^"]+)"|(?<!\S)([A-Za-z]:[\\/][^\s"]+)')
+)
 
 EDIT_TOOLS = {
     claude_code_protocol.EDIT,

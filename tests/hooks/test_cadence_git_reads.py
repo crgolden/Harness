@@ -1,4 +1,4 @@
-import dataclasses
+import copy
 import os
 
 import pytest
@@ -92,7 +92,7 @@ def test_must_hand_the_parking_lot_the_status_the_decision_already_read() -> Non
 def test_control_any_other_parking_lot_command_runs_through_the_adapters() -> None:
     git = FakeGit(lambda *_: (exit_codes.SUCCEEDED, word()))
     bench, arguments = Bench(), (word(), word())
-    adapters = dataclasses.replace(bench.adapters, git=git)
+    adapters = copy.replace(bench.adapters, git=git)
     check.DecisionGit(adapters, bench.cadence).git(bench.checkout, *arguments)
     assert (git.calls, bench.git.calls) == ([(bench.checkout, arguments)], [])
 

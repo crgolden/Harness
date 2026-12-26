@@ -1,4 +1,4 @@
-import dataclasses
+import copy
 import functools
 import os
 import types
@@ -89,7 +89,7 @@ def test_must_build_the_state_root_and_slot_root_from_the_handed_adapters() -> N
 def test_must_judge_the_owed_message_by_the_status_the_decision_already_read() -> None:
     entry = generated.uppercase_token(git_args.STATUS_PATH_START) + generated.lowercase_token()
     git = FakeGit(lambda *_: (exit_codes.SUCCEEDED, entry))
-    adapters = dataclasses.replace(workspace_adapters(), git=git)
+    adapters = copy.replace(workspace_adapters(), git=git)
     repo, session = generated.repo_name(), generated.session_id()
     cadence, checkout = check.process_cadence(adapters), folder(session, repo)
     adapters.files.make_dirs(os.path.join(cadence.workspace, repo, session_home.DOT_GIT))

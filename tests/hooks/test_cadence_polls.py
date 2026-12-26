@@ -1,4 +1,4 @@
-import dataclasses
+import copy
 import os
 
 import pytest
@@ -375,8 +375,8 @@ def test_control_a_declaration_the_cli_did_not_write_names_none() -> None:
     bench = Bench()
     transcript = bench.transcript()
     bench.open_item(transcript, word())
-    reads = dataclasses.replace(bench.cadence.declarations, view=unreadable)
-    cadence = dataclasses.replace(bench.cadence, declarations=reads)
+    reads = copy.replace(bench.cadence.declarations, view=unreadable)
+    cadence = copy.replace(bench.cadence, declarations=reads)
     assert check.next_open_item(transcript, cadence=cadence) is None
 
 

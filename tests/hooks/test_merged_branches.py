@@ -1,3 +1,4 @@
+import copy
 import dataclasses
 import json
 import os
@@ -261,7 +262,7 @@ class Branch:
             self.files.make_dirs(self.worktree)
 
     def answers(self, **changed: Any) -> Answers:
-        return dataclasses.replace(Answers(self.tip, self.made_at), **changed)
+        return copy.replace(Answers(self.tip, self.made_at), **changed)
 
     def owed(self, worktree: str | None, answers: Answers | None = None) -> str | None:
         runner = FakeGit(git_answers(answers or self.answers()))
