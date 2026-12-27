@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from harness.shared import (
+    checkout_status,
     claude_temp,
     env_names,
     exit_codes,
@@ -148,6 +149,6 @@ class Bench:
         return moment.isoformat()
 
     def clean_at_origin(self, checkout: str, head: str) -> None:
-        self.route(checkout, gate_status.STATUS_ARGUMENTS, (exit_codes.SUCCEEDED, printed()))
+        self.route(checkout, checkout_status.ARGUMENTS, (exit_codes.SUCCEEDED, printed()))
         self.route(checkout, (gate_status.REV_PARSE, gate_status.HEAD), (exit_codes.SUCCEEDED, head))
         self.route(checkout, (gate_status.REV_PARSE, git_args.ORIGIN_HEAD), (exit_codes.SUCCEEDED, head))

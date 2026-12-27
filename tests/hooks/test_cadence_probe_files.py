@@ -12,7 +12,7 @@ from harness.hooks import gate_cadence_check as check
 from harness.shared import plain_words, pwsh_args, pytest_args, workspace_names
 from harness.testing import generated
 from harness.transcripts import handle, session
-from tests.fakes import WholeDriveListedError
+from tests.fakes import LookedUpFiles, WholeDriveListedError
 from tests.hooks.cadence_bench import ASSIGN, COMMA, Bench, python_harness, single_quoted, source
 from tests.transcripts import transcript_fixtures
 from tests.words import folder, line, quoted, word
@@ -386,6 +386,15 @@ def test_must_list_every_recent_peer_transcript_and_subagent_but_this_sessions_o
     found = peer_world(bench, now)
     own, peer, helper = found.own, found.peer, found.helper
     assert Counter(check.peer_files(own, now, cadence=bench.cadence)) == Counter([peer, helper])
+
+
+def test_must_find_the_recent_peers_from_the_folder_listings_alone() -> None:
+    files = LookedUpFiles()
+    bench, now = Bench(files=files), float(generated.number())
+    found = peer_world(bench, now)
+    files.looked_up.clear()
+    peers = check.peer_files(found.own, now, cadence=bench.cadence)
+    assert (Counter(peers), files.looked_up) == (Counter([found.peer, found.helper]), [])
 
 
 def test_control_a_peer_written_at_the_window_edge_is_still_a_peer() -> None:

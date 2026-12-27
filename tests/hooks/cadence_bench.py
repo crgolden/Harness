@@ -178,6 +178,7 @@ class Bench:
         self.state_root = folder(word())
         self.environ: dict[str, str] = {}
         self.greens: dict[str, dict[str, Any]] = {}
+        self.committed_at: dict[tuple[str, str], tuple[str, str]] = {}
         self.green_asks: list[tuple[str, str, str]] = []
         self.reader = folder(word(), python_script())
         self.git = FakeGit(self.reply)
@@ -225,6 +226,7 @@ class Bench:
                 read=self.gate_record,
                 green=self.green,
                 cli=self.reader_cli,
+                committed=self.committed_moment,
             ),
             state_root=self.state_root,
             environ=self.environ,
@@ -250,6 +252,9 @@ class Bench:
         if checkout in self.unreadable_greens:
             raise ValueError(checkout)
         return self.greens.get(checkout)
+
+    def committed_moment(self, checkout: str, name: str) -> tuple[str, str] | None:
+        return self.committed_at.get((checkout, name))
 
     def reader_cli(self) -> str:
         return self.reader

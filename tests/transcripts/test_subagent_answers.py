@@ -7,7 +7,7 @@ import pytest
 from harness.shared import claude_code_protocol as protocol
 from harness.testing import generated
 from harness.transcripts import columns, handle, session, store, transcript_file
-from tests.fakes import NOTHING_COUNTED, FakeFiles, FakeStores, fake_adapters
+from tests.fakes import NOTHING_COUNTED, FakeFiles, FakeStores, LookedUpFiles, fake_adapters
 from tests.transcript_records import (
     Record,
     background_launch,
@@ -288,6 +288,28 @@ def test_control_questions_outside_one_read_each_work_the_store_out() -> None:
     bench = Bench(CountedPaths())
     once = resolved_asking(bench, store.NEWEST)
     assert resolved_asking(bench, store.PREVIOUS) == once * store.PREVIOUS
+
+
+def helper_lookups(ask: Callable[[Bench, handle.Session], object]) -> int:
+    files = LookedUpFiles()
+    bench = Bench(files)
+    helper = bench.subagent(*edit(folder(word())))
+    bench.edited()
+    files.looked_up.clear()
+    with session.one_read():
+        ask(bench, helper)
+    return files.looked_up.count(transcript_fixtures.cli_path(helper))
+
+
+def test_must_know_a_finished_subagents_file_from_its_folder_listing_alone() -> None:
+    assert helper_lookups(lambda bench, _: bench.edited()) == NOTHING_COUNTED
+
+
+def test_control_a_subagent_asked_about_by_itself_is_looked_up() -> None:
+    def ask(bench: Bench, helper: handle.Session) -> object:
+        return session.edited_paths(helper, EDIT_TOOLS, transcripts=bench.adapters)
+
+    assert helper_lookups(ask) > NOTHING_COUNTED
 
 
 def test_must_name_the_session_transcript_a_subagent_transcript_belongs_to() -> None:

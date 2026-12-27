@@ -27,7 +27,16 @@ from harness.hooks.declared_verdicts import (
     open_items,
     waits_on_question,
 )
-from harness.ports import AtomicWrites, ByteLines, FileChecks, FolderListing, GitCalls, PathChecks, RealPaths
+from harness.ports import (
+    AtomicWrites,
+    ByteLines,
+    FileChecks,
+    FolderEntries,
+    FolderListing,
+    GitCalls,
+    PathChecks,
+    RealPaths,
+)
 from harness.shared import (
     argparse_words,
     atomic_write,
@@ -212,7 +221,7 @@ type Declared = Any
 type View = dict[str, Any]
 
 
-class AuditFiles(AtomicWrites, ByteLines, FileChecks, FolderListing, PathChecks, RealPaths, Protocol):
+class AuditFiles(AtomicWrites, ByteLines, FileChecks, FolderEntries, FolderListing, PathChecks, RealPaths, Protocol):
     def size(self, path: str) -> int: ...
 
     def modified(self, path: str) -> float: ...

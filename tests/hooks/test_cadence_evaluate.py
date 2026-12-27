@@ -10,7 +10,7 @@ from tests import picks
 from tests.fakes import narrowed
 from tests.hooks.cadence_bench import Bench, powershell_command, printed, single_quoted
 from tests.transcripts import transcript_fixtures
-from tests.words import folder, line, word
+from tests.words import folder, line, status_entry, word
 
 
 def iso(seconds: float) -> str:
@@ -44,7 +44,7 @@ class Launch:
         bench.views[path] = {declaration_fields.REPOS: {self.repo: [entry]}, declaration_fields.DROPPED: {}}
         bench.replies[git_args.STATUS] = (
             exit_codes.SUCCEEDED,
-            generated.uppercase_token(git_args.STATUS_PATH_START) + word(),
+            status_entry(word()),
         )
         self.earlier = float(generated.number())
         self.now = self.earlier + generated.number() + generated.number()

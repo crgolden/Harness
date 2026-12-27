@@ -2,10 +2,10 @@ from datetime import UTC, datetime
 from typing import Any
 
 from harness.hooks import gate_cadence_check as check
-from harness.shared import exit_codes, git_args, plain_words
+from harness.shared import checkout_status, exit_codes, git_args, plain_words
 from harness.testing import generated
 from tests.hooks.cadence_bench import Bench
-from tests.words import folder, word
+from tests.words import folder, status_entry, word
 
 
 def moment() -> datetime:
@@ -51,7 +51,7 @@ def test_must_find_a_sibling_s_newer_green_change_still_uncommitted() -> None:
     world = Siblings(bench)
     bench.replies[git_args.STATUS] = (
         exit_codes.SUCCEEDED,
-        generated.uppercase_token(git_args.STATUS_PATH_START) + word(),
+        status_entry(word()),
     )
     bench.replies[git_args.MERGE_BASE] = (exit_codes.SUCCEEDED, word())
     assert world.found() == (world.peer, world.record, world.head())
@@ -71,7 +71,7 @@ def test_control_a_sibling_holding_only_a_gate_build_s_leftovers_holds_nothing()
     bench.leftovers.add(leftover)
     bench.replies[git_args.STATUS] = (
         exit_codes.SUCCEEDED,
-        generated.uppercase_token(git_args.STATUS_PATH_START) + leftover,
+        status_entry(leftover),
     )
     bench.replies[git_args.MERGE_BASE] = (exit_codes.SUCCEEDED, word())
     assert world.found() is None
@@ -80,7 +80,7 @@ def test_control_a_sibling_holding_only_a_gate_build_s_leftovers_holds_nothing()
 def test_control_a_sibling_whose_status_cannot_be_read_holds_nothing() -> None:
     bench = Bench()
     world = Siblings(bench)
-    bench.replies[git_args.STATUS] = (exit_codes.FAILED, generated.uppercase_token(git_args.STATUS_PATH_START) + word())
+    bench.replies[git_args.STATUS] = (exit_codes.FAILED, status_entry(word()))
     assert world.found() is None
 
 
@@ -96,7 +96,7 @@ def test_must_ask_the_sibling_s_status_of_every_changed_and_untracked_file() -> 
     bench = Bench()
     world = Siblings(bench)
     world.found()
-    assert (world.peer, check.STATUS_ARGUMENTS) in bench.git.calls
+    assert (world.peer, checkout_status.ARGUMENTS) in bench.git.calls
 
 
 def test_control_a_sibling_pass_older_than_origin_s_head_holds_nothing() -> None:
@@ -236,16 +236,22 @@ def test_must_read_a_checkout_with_nothing_changed_and_its_head_in_origin_as_lan
     assert check.landed(folder(word()), generated.hex_token(), cadence=bench.cadence) is True
 
 
-def test_must_read_a_leftover_on_a_status_line_opening_with_a_space_whole() -> None:
+def landed_at(bench: Bench, head: str, asked: str) -> bool:
+    checkout = folder(word())
+    bench.committed_at[(checkout, git_args.HEAD)] = (head, moment().isoformat())
+    return check.landed(checkout, asked, cadence=bench.cadence)
+
+
+def test_must_read_a_checkout_at_the_very_head_asked_about_as_landed_with_no_ancestor_asked() -> None:
+    bench, sha = Bench(), generated.commit_sha()
+    bench.replies[git_args.MERGE_BASE] = (exit_codes.FAILED, word())
+    assert landed_at(bench, sha, sha) is True
+
+
+def test_control_a_checkout_at_another_commit_is_judged_by_its_ancestor() -> None:
     bench = Bench()
-    leftover = word()
-    bench.leftovers.add(leftover)
-    bench.replies[git_args.STATUS] = (
-        exit_codes.SUCCEEDED,
-        plain_words.SPACE + generated.uppercase_token(git_args.STATUS_PATH_START - len(plain_words.SPACE)) + leftover,
-    )
-    bench.replies[git_args.MERGE_BASE] = (exit_codes.SUCCEEDED, word())
-    assert check.landed(folder(word()), generated.hex_token(), cadence=bench.cadence) is True
+    bench.replies[git_args.MERGE_BASE] = (exit_codes.FAILED, word())
+    assert landed_at(bench, generated.commit_sha(), generated.commit_sha()) is False
 
 
 def test_must_ask_for_the_green_entry_of_the_sibling() -> None:
@@ -253,3 +259,11 @@ def test_must_ask_for_the_green_entry_of_the_sibling() -> None:
     world = Siblings(bench)
     check.green_after(world.repo, bench.workspace, world.peer, world.origin.timestamp(), cadence=bench.cadence)
     assert bench.green_asks == [(world.repo, bench.workspace, world.peer)]
+
+
+def test_must_take_origin_s_head_from_the_kept_commit_time_with_no_git() -> None:
+    bench = Bench()
+    checkout, sha, at = folder(word()), generated.commit_sha(), moment()
+    bench.committed_at[(checkout, git_args.ORIGIN_HEAD)] = (sha, at.isoformat())
+    found = check.origin_head(checkout, cadence=bench.cadence)
+    assert (found, bench.git.calls) == ((sha, at.timestamp(), at.isoformat()), [])

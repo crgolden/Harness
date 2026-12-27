@@ -1,24 +1,14 @@
-import copy
 import os
 
 import pytest
 
 from harness.hooks import gate_cadence_check as check
 from harness.hooks import parking_lot_commits
-from harness.shared import exit_codes, git_args, plain_words, session_home
+from harness.shared import checkout_status, exit_codes, git_args, session_home
 from harness.testing import generated
-from tests.fakes import FakeGit
+from tests.hooks import commits_bench
 from tests.hooks.cadence_bench import Bench, python_script
-from tests.words import folder, line, word
-
-
-def status_line(path: str) -> str:
-    return (
-        generated.uppercase_token(git_args.STATUS_PATH_START - len(plain_words.SPACE))
-        + plain_words.SPACE
-        + path
-        + check.READING_SEPARATOR
-    )
+from tests.words import folder, line, status_printed, word
 
 
 def changed(path: str) -> str:
@@ -28,14 +18,14 @@ def changed(path: str) -> str:
 def test_must_answer_one_status_per_checkout_while_a_decision_is_open() -> None:
     bench = Bench()
     path = changed(python_script())
-    bench.replies[git_args.STATUS] = (exit_codes.SUCCEEDED, status_line(path))
+    bench.replies[git_args.STATUS] = (exit_codes.SUCCEEDED, status_printed(path))
     check.begin_decision(cadence=bench.cadence)
     first = check.uncommitted_paths(bench.checkout, cadence=bench.cadence)
     again = check.uncommitted_paths(bench.checkout, cadence=bench.cadence)
     assert (first, again, bench.git.calls) == (
         frozenset({path}),
         frozenset({path}),
-        [(bench.checkout, check.STATUS_ARGUMENTS)],
+        [(bench.checkout, checkout_status.ARGUMENTS)],
     )
 
 
@@ -70,7 +60,7 @@ def test_control_each_checkout_has_its_own_status_in_a_decision() -> None:
 def test_must_ask_only_for_the_checkouts_the_decision_has_not_read() -> None:
     bench, unread = Bench(), folder(word())
     path = changed(python_script())
-    bench.replies[git_args.STATUS] = (exit_codes.SUCCEEDED, status_line(path))
+    bench.replies[git_args.STATUS] = (exit_codes.SUCCEEDED, status_printed(path))
     check.begin_decision(cadence=bench.cadence)
     check.uncommitted_paths(bench.checkout, cadence=bench.cadence)
     found = check.uncommitted_in([bench.checkout, unread], cadence=bench.cadence)
@@ -81,39 +71,31 @@ def test_must_ask_only_for_the_checkouts_the_decision_has_not_read() -> None:
 
 
 def test_must_hand_the_parking_lot_the_status_the_decision_already_read() -> None:
-    bench = Bench()
-    bench.replies[git_args.STATUS] = (exit_codes.SUCCEEDED, status_line(changed(python_script())))
+    bench, lot, path = Bench(), commits_bench.Bench(), changed(python_script())
+    bench.replies[git_args.STATUS] = (exit_codes.SUCCEEDED, status_printed(path))
     check.begin_decision(cadence=bench.cadence)
-    read = check.read_status(bench.checkout, cadence=bench.cadence)
-    handed = check.DecisionGit(bench.adapters, bench.cadence).git(bench.checkout, *parking_lot_commits.STATUS_ARGUMENTS)
-    assert (handed, bench.git_calls()) == (read, len([read]))
-
-
-def test_control_any_other_parking_lot_command_runs_through_the_adapters() -> None:
-    git = FakeGit(lambda *_: (exit_codes.SUCCEEDED, word()))
-    bench, arguments = Bench(), (word(), word())
-    adapters = copy.replace(bench.adapters, git=git)
-    check.DecisionGit(adapters, bench.cadence).git(bench.checkout, *arguments)
-    assert (git.calls, bench.git.calls) == ([(bench.checkout, arguments)], [])
+    check.read_status(bench.checkout, cadence=bench.cadence)
+    handed = parking_lot_commits.dirty_files(bench.checkout, commits=lot.commits())
+    assert (handed, lot.git.calls) == ([path], [])
 
 
 def test_must_ask_git_for_the_status_in_the_checkout_with_the_status_arguments() -> None:
     bench = Bench()
     check.uncommitted_paths(bench.checkout, cadence=bench.cadence)
-    assert bench.git.calls == [(bench.checkout, check.STATUS_ARGUMENTS)]
+    assert bench.git.calls == [(bench.checkout, checkout_status.ARGUMENTS)]
 
 
-def test_must_read_every_path_of_a_status_and_skip_an_entry_too_short_to_hold_one() -> None:
+def test_must_read_every_path_of_a_status_and_skip_an_entry_of_a_kind_it_does_not_know() -> None:
     bench = Bench()
     first, second = changed(python_script()), changed(python_script())
-    short = generated.uppercase_token(git_args.STATUS_PATH_START) + check.READING_SEPARATOR
-    bench.replies[git_args.STATUS] = (exit_codes.SUCCEEDED, status_line(first) + short + status_line(second))
+    unknown = word() + checkout_status.SEPARATOR
+    bench.replies[git_args.STATUS] = (exit_codes.SUCCEEDED, status_printed(first) + unknown + status_printed(second))
     assert check.uncommitted_paths(bench.checkout, cadence=bench.cadence) == {first, second}
 
 
 def test_control_a_status_that_failed_names_no_path() -> None:
     bench = Bench()
-    bench.replies[git_args.STATUS] = (exit_codes.FAILED, status_line(changed(python_script())))
+    bench.replies[git_args.STATUS] = (exit_codes.FAILED, status_printed(changed(python_script())))
     assert check.uncommitted_paths(bench.checkout, cadence=bench.cadence) == frozenset()
 
 

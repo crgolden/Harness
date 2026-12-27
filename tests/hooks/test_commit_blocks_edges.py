@@ -6,11 +6,11 @@ from dataclasses import dataclass
 import pytest
 
 from harness.hooks import commit_blocks
-from harness.shared import exit_codes, git_args, plain_words, session_home, text_lines, workspace_names
+from harness.shared import checkout_status, exit_codes, git_args, plain_words, session_home, text_lines, workspace_names
 from harness.testing import generated
 from tests import picks
 from tests.fakes import FakeFiles, FakeGit, exactly
-from tests.words import drive, status_code
+from tests.words import drive, status_code, status_printed
 
 LF = b"\n"
 
@@ -194,9 +194,9 @@ def test_control_blank_repo_names_ask_git_nothing() -> None:
 def test_must_read_a_repos_dirty_paths_from_its_status_in_its_checkout() -> None:
     workspace, leaf = drive_folder(), token()
     repo = generated.repo_name()
-    git = Git((exit_codes.SUCCEEDED, porcelain(leaf)))
+    git = Git((exit_codes.SUCCEEDED, status_printed(leaf)))
     assert commit_blocks.dirty_paths([repo], workspace, git=git, record=list[BaseException]().append) == {repo: [leaf]}
-    assert git.calls == [(os.path.join(workspace, repo), commit_blocks.STATUS)]
+    assert git.calls == [(os.path.join(workspace, repo), checkout_status.ARGUMENTS)]
 
 
 def test_must_leave_out_a_repo_whose_git_status_fails() -> None:

@@ -8,7 +8,7 @@ from harness.shared import exit_codes, git_args, plain_words, pytest_args, works
 from harness.testing import generated
 from harness.transcripts import handle
 from tests.hooks.cadence_bench import CLOSE_CALL, COMMA, OPEN_CALL, Bench, powershell_command, printed, single_quoted
-from tests.words import folder, line, quoted, word
+from tests.words import folder, line, quoted, status_entry, word
 
 
 def param_block(*names: str) -> str:
@@ -55,7 +55,7 @@ class Probe:
         self.now = float(generated.number())
         bench.replies[git_args.STATUS] = (
             exit_codes.SUCCEEDED,
-            generated.uppercase_token(git_args.STATUS_PATH_START) + word(),
+            status_entry(word()),
         )
 
     def edited(self) -> None:

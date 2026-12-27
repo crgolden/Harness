@@ -804,11 +804,23 @@ Whether a passed gate still covers a checkout is its tree id, which takes four g
 root, keyed by the excluded paths, the HEAD commit, every entry of one `git status` and each listed file's size and
 modified time (`working_state`). An unchanged checkout therefore answers from that one `git status`, and any commit, new
 file, rewrite or removal writes the tree again. No tree is kept over an entry whose contents git does not list, such as
-an untracked folder that is its own repository. The files two trees differ by (`tree_changes`) are kept the same way,
-keyed by the two tree ids. `integration/shared/test_gate_status_git.py` holds both the one-process answer and every kind
-of change to a real repository.
+an untracked folder that is its own repository, nor when a second `git status` after the writing differs from the first,
+since the tree then holds a change its key does not. The files two trees differ by (`tree_changes`) are kept the same
+way, keyed by the two tree ids. `integration/shared/test_gate_status_git.py` holds both the one-process answer and every
+kind of change to a real repository.
+
+A fact that holds for as long as a commit does is kept beside the tree under that commit's id: when a commit was made
+(`commit_moment`) and which files the log since an edit names (`kept_at_head`, one file per checkout holding every edit
+time asked about, started over when `HEAD` moves). A checkout at origin's own commit holds no commit origin lacks, so
+`git_files.level_with` answers that with no process. The commit `HEAD` or a remote branch names is read from git's own
+files (`harness/shared/git_files.py`), with no process. A repository whose files name no full commit id, such as one keeping its refs in a reftable, is asked through git instead, and an answer git could not
+give is never kept. `integration/shared/test_git_files.py` holds the files' answer to git's own.
 
 ### One decision reads each checkout once
+
+Every check that asks what a checkout holds uncommitted reads it through `harness/shared/checkout_status.py`: one
+`git status` per checkout, one parser, and one memo that `begin_decision` opens and `end_decision` closes, so the
+closure, the parking lot, the commit blocks, the cadence rules and the gate state share the same reading.
 
 A decision changes no file, so the machine state its closure checks read is cached for that decision only:
 `decide()` empties `DECISION_STATE` and marks a decision in progress as it starts, and `decision_cache(kind)` hands

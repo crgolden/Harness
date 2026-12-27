@@ -105,6 +105,16 @@ def test_must_list_each_entry_with_its_stamp(directory: str) -> None:
     assert file_io.list_stamps(directory) == [(name, *(file_io.stamp(path) or ()))]
 
 
+def test_must_list_each_entry_with_what_a_lookup_of_it_answers(directory: str) -> None:
+    folder, name = generated.lowercase_token(), generated.lowercase_token()
+    path = os.path.join(directory, name)
+    file_io.make_dirs(os.path.join(directory, folder))
+    file_io.write_text(path, generated.text())
+    found = {entry.name: entry for entry in file_io.listed_entries(directory)}
+    assert found[name] == (name, False, file_io.modified(path), file_io.stamp(path))
+    assert found[folder].is_folder
+
+
 def test_must_date_each_entry_telling_a_folder_from_a_file(directory: str) -> None:
     folder, name = generated.lowercase_token(), generated.lowercase_token()
     file_io.make_dirs(os.path.join(directory, folder))

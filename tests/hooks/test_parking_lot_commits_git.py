@@ -4,10 +4,10 @@ import os
 import pytest
 
 from harness.hooks import parking_lot_commits as commits
-from harness.shared import git_args, plain_words, session_home
+from harness.shared import checkout_status, git_args, git_files, plain_words, session_home
 from harness.testing import generated
 from tests.fakes import FakeGit
-from tests.hooks.commits_bench import Bench, blank_lead, later, moment, repo_file, status_text
+from tests.hooks.commits_bench import Bench, later, moment, repo_file
 
 
 def commit_subject() -> str:
@@ -23,20 +23,13 @@ def test_must_list_every_uncommitted_path_once_sorted() -> None:
 
 def test_must_advise_the_status_options_the_check_lists_paths_by() -> None:
     options = plain_words.SPACE.join((git_args.NO_RENAMES, commits.UNTRACKED_ALL))
-    assert (options in commits.STATUS_COMMAND, commits.UNTRACKED_ALL in commits.STATUS_ARGUMENTS) == (True, True)
-
-
-def test_must_keep_the_first_path_whole_when_its_status_opens_with_a_space() -> None:
-    bench = Bench()
-    name = repo_file()
-    bench.status[bench.main] = status_text([name], blank_lead())
-    assert commits.dirty_files(bench.main, commits=bench.commits()) == [name]
+    assert (options in commits.STATUS_COMMAND, commits.UNTRACKED_ALL in checkout_status.ARGUMENTS) == (True, True)
 
 
 def test_must_ask_git_for_every_file_without_renames_or_quoted_paths() -> None:
     bench = Bench()
     commits.dirty_files(bench.main, commits=bench.commits())
-    assert bench.git.calls == [(bench.main, commits.STATUS_ARGUMENTS)]
+    assert bench.git.calls == [(bench.main, checkout_status.ARGUMENTS)]
 
 
 def test_must_raise_naming_the_command_the_checkout_and_its_error_when_git_fails() -> None:
@@ -46,7 +39,7 @@ def test_must_raise_naming_the_command_the_checkout_and_its_error_when_git_fails
     given = bench.commits()
     with pytest.raises(RuntimeError) as raised:
         commits.dirty_files(bench.main, commits=given)
-    command = plain_words.SPACE.join(commits.STATUS_ARGUMENTS)
+    command = plain_words.SPACE.join(checkout_status.ARGUMENTS)
     assert str(raised.value) == commits.GIT_FAILED.format(command=command, path=bench.main, stderr=stderr)
 
 
@@ -106,14 +99,14 @@ def test_control_a_checkout_that_exists_lists_its_uncommitted_files() -> None:
 def test_must_read_a_main_checkouts_git_folder_as_its_own_and_common_folder() -> None:
     bench = Bench()
     dot_git = os.path.join(bench.main, session_home.DOT_GIT)
-    assert commits.git_dirs(bench.main, commits=bench.commits()) == (dot_git, dot_git)
+    assert git_files.git_dirs(bench.main, bench.files) == (dot_git, dot_git)
 
 
 def test_must_follow_a_worktrees_git_file_to_its_own_and_common_folder() -> None:
     bench = Bench()
     checkout = bench.own_worktree()
     own, common = bench.git_layout(checkout, moment(), commit_subject())
-    assert commits.git_dirs(checkout, commits=bench.commits()) == (os.path.normpath(own), os.path.normpath(common))
+    assert git_files.git_dirs(checkout, bench.files) == (os.path.normpath(own), os.path.normpath(common))
 
 
 def test_control_a_worktree_with_no_common_folder_named_is_its_own_common_folder() -> None:
@@ -121,27 +114,27 @@ def test_control_a_worktree_with_no_common_folder_named_is_its_own_common_folder
     checkout = bench.own_worktree()
     own, _ = bench.git_layout(checkout, moment(), commit_subject())
     bench.files.write_bytes(os.path.join(own, git_args.COMMONDIR), b"")
-    assert commits.git_dirs(checkout, commits=bench.commits()) == (os.path.normpath(own), os.path.normpath(own))
+    assert git_files.git_dirs(checkout, bench.files) == (os.path.normpath(own), os.path.normpath(own))
 
 
 def test_must_read_no_git_folder_from_a_git_file_that_points_nowhere() -> None:
     bench = Bench()
     checkout = bench.own_worktree()
     bench.files.write_text(os.path.join(checkout, session_home.DOT_GIT), generated.text())
-    assert commits.git_dirs(checkout, commits=bench.commits()) is None
+    assert git_files.git_dirs(checkout, bench.files) is None
 
 
 def test_must_read_a_ref_from_packed_refs_when_it_has_no_loose_file() -> None:
     bench = Bench()
     common, ref, sha = bench.root, generated.lowercase_token(), generated.hex_token()
     packed = plain_words.SPACE.join([sha, ref])
-    bench.files.write_text(os.path.join(common, commits.PACKED_REFS), packed)
-    assert commits.ref_sha(common, common, ref, commits=bench.commits()) == sha
+    bench.files.write_text(os.path.join(common, git_files.PACKED_REFS), packed)
+    assert git_files.ref_sha(common, common, ref, bench.files) == sha
 
 
 def test_control_a_ref_no_file_names_has_no_commit() -> None:
     bench = Bench()
-    assert commits.ref_sha(bench.root, bench.root, generated.lowercase_token(), commits=bench.commits()) is None
+    assert git_files.ref_sha(bench.root, bench.root, generated.lowercase_token(), bench.files) is None
 
 
 def test_must_give_up_on_a_symbolic_ref_loop() -> None:
@@ -149,7 +142,7 @@ def test_must_give_up_on_a_symbolic_ref_loop() -> None:
     first, second = generated.lowercase_token(), generated.lowercase_token()
     bench.files.write_text(os.path.join(bench.root, first), git_args.SYMREF_PREFIX + second)
     bench.files.write_text(os.path.join(bench.root, second), git_args.SYMREF_PREFIX + first)
-    assert commits.ref_sha(bench.root, bench.root, first, commits=bench.commits()) is None
+    assert git_files.ref_sha(bench.root, bench.root, first, bench.files) is None
 
 
 def test_must_read_when_head_last_moved_by_a_commit_from_its_reflog() -> None:

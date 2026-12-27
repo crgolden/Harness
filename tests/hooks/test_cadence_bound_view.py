@@ -6,11 +6,11 @@ from typing import Any
 
 from harness.hooks import gate_cadence_check as check
 from harness.hooks import parking_lot_commits
-from harness.shared import claude_temp, exit_codes, git_args, session_home
+from harness.shared import checkout_status, claude_temp, exit_codes, session_home
 from harness.testing import generated
 from tests.fakes import FakeFiles, FakeGit, fake_adapters, generated_environ
 from tests.hooks.cadence_bench import Bench
-from tests.words import folder
+from tests.words import folder, status_entry
 
 
 def module_with(function: Any) -> types.ModuleType:
@@ -87,7 +87,7 @@ def test_must_build_the_state_root_and_slot_root_from_the_handed_adapters() -> N
 
 
 def test_must_judge_the_owed_message_by_the_status_the_decision_already_read() -> None:
-    entry = generated.uppercase_token(git_args.STATUS_PATH_START) + generated.lowercase_token()
+    entry = status_entry(generated.lowercase_token())
     git = FakeGit(lambda *_: (exit_codes.SUCCEEDED, entry))
     adapters = copy.replace(workspace_adapters(), git=git)
     repo, session = generated.repo_name(), generated.session_id()
@@ -100,7 +100,7 @@ def test_must_judge_the_owed_message_by_the_status_the_decision_already_read() -
     why = parking_lot_commits.WORKED_WHY.format(checkout=checkout)
     owed = parking_lot_commits.MISSING_MESSAGE_PROBLEM.format(repo=repo, why=why)
     flag = parking_lot_commits.CHECKOUT_FLAG.format(checkout=checkout)
-    assert (problems, git.calls) == ([owed + flag], [(checkout, check.STATUS_ARGUMENTS)])
+    assert (problems, git.calls) == ([owed + flag], [(checkout, checkout_status.ARGUMENTS)])
 
 
 def test_must_share_one_decision_memo_between_two_views_of_one_set_of_adapters() -> None:

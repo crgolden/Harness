@@ -14,12 +14,14 @@ from harness import ports
 from harness.shared import (
     allowed_paths,
     atomic_write,
+    checkout_status,
     claude_code_protocol,
     claude_temp,
     deferred_pattern,
     env_names,
     gates_checkout,
     git_args,
+    git_files,
     harness_root,
     plain_words,
     process_liveness,
@@ -51,7 +53,6 @@ LANDING_PULL = 'git -C "{main}" pull --ff-only'
 LANDING_STEP_JOIN = "; then "
 LANDING_WRITE = 'pwsh -File "{entry}" -RepoPath "{main}"'
 LANDING_COMMAND = LANDING_PULL + LANDING_STEP_JOIN + LANDING_WRITE
-UNTRACKED_FILES_ALL = "--untracked-files=all"
 LANDED = "landed"
 
 SUPERSEDED_RUN = "superseded_run"
@@ -94,7 +95,6 @@ GATED_GREEN = "gatedGreen"
 RECORD_SUFFIX = ".last.json"
 LEFTOVER_FOLDERS = ("StrykerOutput", ".sonarqube")
 LEFTOVER = deferred_pattern.deferred(r"(^|/)" + plain_words.either(LEFTOVER_FOLDERS) + "/")
-PATH_QUOTE = '"'
 
 FIELD_VERDICT = "verdict"
 FIELD_STEPS = "steps"
@@ -114,27 +114,13 @@ WRITE_TREE = ("write-tree",)
 DIFF_NAMES = ("diff", "--name-only", "--no-renames")
 HEAD = "HEAD"
 REV_PARSE = "rev-parse"
-HEAD_COMMIT_TIME = ("log", "-1", "--format=%cI", HEAD)
-STATUS_ARGUMENTS = (git_args.STATUS, git_args.PORCELAIN, UNTRACKED_FILES_ALL)
+COMMIT_TIME = ("log", "-1", "--format=%cI")
+HEAD_COMMIT_TIME = (*COMMIT_TIME, HEAD)
 TREE_SCRATCH_PREFIX = "gate-tree-"
-STATE_ARGUMENTS = (
-    git_args.STATUS,
-    git_args.PORCELAIN + "=v2",
-    "--branch",
-    git_args.NO_RENAMES,
-    UNTRACKED_FILES_ALL,
-    "-z",
-)
-STATE_SEPARATOR = "\0"
-STATE_HEADER = "# "
-STATE_COMMIT = STATE_HEADER + "branch.oid "
-ORDINARY_ENTRY = "1"
-UNMERGED_ENTRY = "u"
-UNTRACKED_ENTRY = "?"
-STATE_FIELDS_BEFORE_PATH = {ORDINARY_ENTRY: 8, UNMERGED_ENTRY: 10, UNTRACKED_ENTRY: 1}
-FOLDER_END = "/"
 KEPT_TREE = "tree"
 KEPT_CHANGES = "changes"
+KEPT_COMMITTED = "committed-{ref}"
+REF_JOIN = "-"
 KEPT_KEY = "key"
 KEPT_VALUE = "value"
 KEPT_SUFFIX = ".json"
@@ -399,6 +385,14 @@ def git_in(checkout: str, *arguments: str, statuses: Statuses | Adapters) -> por
     return chosen(statuses).run(git_command(checkout, arguments))
 
 
+def asked_status(checkout: str, *, statuses: Statuses | Adapters) -> ports.Reported:
+    return git_in(checkout, *checkout_status.ARGUMENTS, statuses=statuses)
+
+
+def working_status(checkout: str, *, statuses: Statuses | Adapters) -> ports.Reported:
+    return checkout_status.read(checkout, functools.partial(asked_status, statuses=statuses))
+
+
 def git_checked(
     checkout: str, arguments: Sequence[str], statuses: Statuses, env: Mapping[str, str] | None = None
 ) -> str:
@@ -417,40 +411,39 @@ def kept_path(checkout: str, name: str, found: Statuses) -> str:
     return claude_temp.long_path_form(os.path.join(folder, name + KEPT_SUFFIX), found.platform)
 
 
-def kept(checkout: str, name: str, key: str, read: Callable[[], Any], found: Statuses) -> Any:
-    path = kept_path(checkout, name, found)
+def kept_value(checkout: str, name: str, key: str, found: Statuses) -> Any:
     try:
-        held = parsed_json(path, found)
+        held = parsed_json(kept_path(checkout, name, found), found)
     except OSError, ValueError:
-        held = None
-    if isinstance(held, dict) and held.get(KEPT_KEY) == key and KEPT_VALUE in held:
-        return held[KEPT_VALUE]
-    value = read()
+        return None
+    return held.get(KEPT_VALUE) if isinstance(held, dict) and held.get(KEPT_KEY) == key else None
+
+
+def keep(checkout: str, name: str, key: str, value: Any, found: Statuses) -> None:
+    held = json.dumps({KEPT_KEY: key, KEPT_VALUE: value}).encode(text_lines.UTF8)
     with contextlib.suppress(OSError):
-        atomic_write.write(path, json.dumps({KEPT_KEY: key, KEPT_VALUE: value}).encode(text_lines.UTF8), found.files)
+        atomic_write.write(kept_path(checkout, name, found), held, found.files)
+
+
+def kept(checkout: str, name: str, key: str, read: Callable[[], Any], found: Statuses) -> Any:
+    held = kept_value(checkout, name, key, found)
+    if held is not None:
+        return held
+    value = read()
+    if value is not None:
+        keep(checkout, name, key, value, found)
     return value
 
 
-def state_path(entry: str) -> str | None:
-    kind, *_ = entry.split(plain_words.SPACE, ONE_SPLIT)
-    before = STATE_FIELDS_BEFORE_PATH.get(kind)
-    if before is None:
-        return None
-    *_, path = entry.split(plain_words.SPACE, before)
-    return None if path.endswith(FOLDER_END) else path
-
-
-def working_state(checkout: str, specs: Sequence[str], found: Statuses) -> str | None:
-    printed = run_output.succeeded_output(git_in(checkout, *STATE_ARGUMENTS, statuses=found))
+def working_state(checkout: str, specs: Sequence[str], status: ports.Reported, found: Statuses) -> str | None:
+    printed = run_output.succeeded_output(status)
     if printed is None:
         return None
-    lines = [line for line in printed.split(STATE_SEPARATOR) if line]
-    commits = [line for line in lines if line.startswith(STATE_COMMIT)]
-    entries = [line for line in lines if not line.startswith(STATE_HEADER)]
-    paths = [state_path(entry) for entry in entries]
-    if not commits or None in paths:
+    commits, entries = checkout_status.commits(printed), checkout_status.entries(printed)
+    paths = [path for entry in entries if (path := checkout_status.entry_path(entry)) is not None]
+    if not commits or len(paths) != len(entries) or any(path.endswith(checkout_status.FOLDER_END) for path in paths):
         return None
-    stamps = [found.files.stamp(os.path.join(checkout, path)) for path in paths if path is not None]
+    stamps = [found.files.stamp(os.path.join(checkout, path)) for path in paths]
     state = json.dumps([list(specs), commits, entries, stamps])
     return sha256_digest.hex_of(state.encode(text_lines.UTF8))
 
@@ -458,16 +451,29 @@ def working_state(checkout: str, specs: Sequence[str], found: Statuses) -> str |
 def tree_id(checkout: str, settings_path: str | None = None, *, statuses: Statuses | Adapters) -> str:
     found = chosen(statuses)
     specs = tree_excluded_pathspecs(settings_path, statuses=found)
-    state = working_state(checkout, specs, found)
+    state = working_state(checkout, specs, working_status(checkout, statuses=found), found)
     if state is None:
         return written_tree(checkout, specs, found)
-    return str(kept(checkout, KEPT_TREE, state, lambda: written_tree(checkout, specs, found), found))
+    held = kept_value(checkout, KEPT_TREE, state, found)
+    if held is not None:
+        return str(held)
+    tree = written_tree(checkout, specs, found)
+    after = checkout_status.read_afresh(checkout, functools.partial(asked_status, statuses=found))
+    if working_state(checkout, specs, after, found) == state:
+        keep(checkout, KEPT_TREE, state, tree, found)
+    return tree
+
+
+def index_path(checkout: str, found: Statuses) -> str:
+    own = git_files.own_dir(checkout, found.files)
+    if own is not None:
+        return os.path.join(own, INDEX_NAME)
+    index = git_checked(checkout, INDEX_PATH, found)
+    return index if os.path.isabs(index) else os.path.join(checkout, index)
 
 
 def written_tree(checkout: str, specs: Sequence[str], found: Statuses) -> str:
-    index = git_checked(checkout, INDEX_PATH, found)
-    if not os.path.isabs(index):
-        index = os.path.join(checkout, index)
+    index = index_path(checkout, found)
     scratch = found.make_scratch(TREE_SCRATCH_PREFIX)
     try:
         copy = os.path.join(scratch, INDEX_NAME)
@@ -583,30 +589,69 @@ def latest_checkout(
     return best
 
 
+def commit_at(checkout: str, name: str, *, statuses: Statuses | Adapters) -> str | None:
+    found = chosen(statuses)
+    return git_files.commit_of(checkout, name, found.files) or run_output.succeeded_stripped(
+        git_in(checkout, REV_PARSE, name, statuses=found)
+    )
+
+
 def origin_head(checkout: str, *, statuses: Statuses | Adapters) -> str | None:
-    head = run_output.succeeded_stripped(git_in(checkout, REV_PARSE, HEAD, statuses=statuses))
-    origin = run_output.succeeded_stripped(git_in(checkout, REV_PARSE, git_args.ORIGIN_HEAD, statuses=statuses))
+    head = checkout_head(checkout, statuses=statuses)
+    origin = commit_at(checkout, git_args.ORIGIN_HEAD, statuses=statuses)
     return head if head is not None and head == origin else None
 
 
-def status_path(line: str) -> str:
-    return line[git_args.STATUS_PATH_START :].strip(PATH_QUOTE)
-
-
 def uncommitted(checkout: str, *, statuses: Statuses | Adapters) -> list[str] | None:
-    printed = run_output.succeeded_output(git_in(checkout, *STATUS_ARGUMENTS, statuses=statuses))
-    if printed is None:
-        return None
-    lines = printed.splitlines()
-    return [status_path(line) for line in lines if line and not LEFTOVER.search(status_path(line))]
+    paths = checkout_status.changed_paths(working_status(checkout, statuses=statuses))
+    return None if paths is None else [path for path in paths if not LEFTOVER.search(path)]
 
 
 def pushed_and_clean(checkout: str, *, statuses: Statuses | Adapters) -> bool:
     return uncommitted(checkout, statuses=statuses) == [] and origin_head(checkout, statuses=statuses) is not None
 
 
+def kept_at_head(
+    checkout: str, name: str, asked: str, read: Callable[[str], Any], *, statuses: Statuses | Adapters
+) -> Any:
+    found = chosen(statuses)
+    head = git_files.commit_of(checkout, HEAD, found.files)
+    if head is None:
+        return read(HEAD)
+    held = kept_value(checkout, name, head, found)
+    answers = held if isinstance(held, dict) else {}
+    if asked in answers:
+        return answers[asked]
+    value = read(head)
+    if value is not None:
+        keep(checkout, name, head, {**answers, asked: value}, found)
+    return value
+
+
+def commit_moment(checkout: str, name: str, *, statuses: Statuses | Adapters) -> tuple[str, str] | None:
+    found = chosen(statuses)
+    commit = git_files.commit_of(checkout, name, found.files)
+    if commit is None:
+        return None
+
+    def read() -> str | None:
+        return run_output.succeeded_stripped(git_in(checkout, *COMMIT_TIME, commit, statuses=found)) or None
+
+    ref = name.replace(git_files.REF_SEPARATOR, REF_JOIN)
+    moment = kept(checkout, KEPT_COMMITTED.format(ref=ref), commit, read, found)
+    return (commit, moment) if isinstance(moment, str) else None
+
+
+def head_moment(checkout: str, *, statuses: Statuses | Adapters) -> str | None:
+    kept_moment = commit_moment(checkout, HEAD, statuses=statuses)
+    if kept_moment is not None:
+        _, moment = kept_moment
+        return moment
+    return run_output.succeeded_stripped(git_in(checkout, *HEAD_COMMIT_TIME, statuses=statuses))
+
+
 def head_committed_at(checkout: str, *, statuses: Statuses | Adapters) -> datetime | None:
-    stamp = run_output.succeeded_stripped(git_in(checkout, *HEAD_COMMIT_TIME, statuses=statuses))
+    stamp = head_moment(checkout, statuses=statuses)
     try:
         return datetime.fromisoformat(stamp) if stamp else None
     except ValueError:
@@ -636,14 +681,14 @@ def with_implicit(entry: dict[str, Any], checkout: str, *, statuses: Statuses | 
 
 
 def checkout_head(checkout: str, *, statuses: Statuses | Adapters) -> str | None:
-    return run_output.succeeded_stripped(git_in(checkout, REV_PARSE, HEAD, statuses=statuses))
+    return commit_at(checkout, HEAD, statuses=statuses)
 
 
 def is_green(entry: dict[str, Any] | None) -> bool:
     return entry is not None and entry.get(STATUS_STATE) in GREEN_STATES
 
 
-def checkout_status(repo: str, workspace: str, checkout: str, *, statuses: Statuses | Adapters) -> dict[str, Any]:
+def status_of_checkout(repo: str, workspace: str, checkout: str, *, statuses: Statuses | Adapters) -> dict[str, Any]:
     found = chosen(statuses)
     entry = {
         **status(repo, workspace, checkout_state_dir(checkout, statuses=found), statuses=statuses),
@@ -658,7 +703,7 @@ def latest_status(
     found = chosen(statuses)
     workspace = workspace_or_root(workspace, statuses=found)
     checkout, _ = latest_checkout(repo, workspace, session_id, statuses=found)
-    return checkout_status(repo, workspace, checkout, statuses=statuses)
+    return status_of_checkout(repo, workspace, checkout, statuses=statuses)
 
 
 def checkout_statuses(
@@ -669,7 +714,7 @@ def checkout_statuses(
     entries = []
     for checkout in checkouts(repo, workspace, statuses=found):
         try:
-            entries.append(checkout_status(repo, workspace, checkout, statuses=statuses))
+            entries.append(status_of_checkout(repo, workspace, checkout, statuses=statuses))
         except (OSError, ValueError) as error:
             entries.append({REPO: repo, STATUS_STATE: UNREADABLE, CHECKOUT: checkout, ERROR: str(error)})
     return sorted(
@@ -737,11 +782,13 @@ DECISION_STATUSES: dict[tuple[str, str, str | None, int], dict[str, Any]] | None
 def begin_decision() -> None:
     global DECISION_STATUSES
     DECISION_STATUSES = {}
+    checkout_status.begin_decision()
 
 
 def end_decision() -> None:
     global DECISION_STATUSES
     DECISION_STATUSES = None
+    checkout_status.end_decision()
 
 
 def status(

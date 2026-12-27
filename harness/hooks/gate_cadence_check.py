@@ -34,15 +34,16 @@ from harness.ports import (
     ErrorRecorder,
     FileChecks,
     FirstLines,
+    FolderEntries,
     FolderListing,
     LogAppends,
     PathChecks,
     Ran,
     RealPaths,
-    Reported,
 )
 from harness.shared import (
     allowed_paths,
+    checkout_status,
     claude_code_protocol,
     claude_temp,
     data_scripts,
@@ -62,7 +63,6 @@ from harness.shared import (
     run_output,
     session_home,
     sha256_digest,
-    side_by_side,
     skill_commands,
     stop_tokens,
     text_lines,
@@ -150,7 +150,6 @@ BACKGROUND = "background"
 STATE = "state"
 FINISHED = "finished"
 
-ALL_UNTRACKED = "--untracked-files=all"
 
 MYPY = "mypy"
 PWSH = "pwsh"
@@ -1041,14 +1040,12 @@ def hook_state_root(*, cadence: Cadence) -> str:
     return cadence.state_root
 
 
-class CadenceFiles(FileChecks, PathChecks, FirstLines, RealPaths, FolderListing, LogAppends, Protocol):
+class CadenceFiles(FileChecks, PathChecks, FirstLines, RealPaths, FolderListing, FolderEntries, LogAppends, Protocol):
     def read_text(self, path: str, *, errors: str = ...) -> str: ...
 
     def stamp(self, path: str) -> tuple[int, int] | None: ...
 
     def modified(self, path: str) -> float: ...
-
-    def subfolders_and_files(self, path: str) -> list[tuple[str, bool]]: ...
 
     def read_first_byte(self, path: str) -> bytes: ...
 
@@ -1142,9 +1139,7 @@ def live_commit_problems(
 ) -> list[messages.Text]:
     from harness.hooks import parking_lot_commits
 
-    commits = dataclasses.replace(
-        parking_lot_commits.process_commits(adapters), git=DecisionGit(adapters, process_cadence(adapters))
-    )
+    commits = parking_lot_commits.process_commits(adapters)
     return parking_lot_commits.problems(
         workspace, session, worked={repo: [checkout]}, readiness=False, only={repo}, commits=commits
     )
@@ -3507,19 +3502,6 @@ READ_ONLY_GIT = frozenset(
         SHOW,
     }
 )
-NUL_TERMINATED = "-z"
-PORCELAIN_V1 = "--porcelain=v1"
-STATUS_ARGUMENTS = (
-    git_args.CONFIG_OPTION,
-    git_args.NO_FSMONITOR,
-    git_args.CONFIG_OPTION,
-    git_args.QUOTE_PATH_OFF,
-    git_args.STATUS,
-    NUL_TERMINATED,
-    PORCELAIN_V1,
-    git_args.NO_RENAMES,
-    ALL_UNTRACKED,
-)
 EXISTS_OPTION = "-e"
 REVISION_PATH_SEPARATOR = ":"
 
@@ -3530,10 +3512,12 @@ def checkout_key(checkout: str) -> str:
 
 def begin_decision(*, cadence: Cadence) -> None:
     cadence.readings.memo = {}
+    checkout_status.begin_decision()
 
 
 def end_decision(*, cadence: Cadence) -> None:
     cadence.readings.memo = None
+    checkout_status.end_decision()
 
 
 def git_subcommand(arguments: list[str]) -> str | None:
@@ -3554,13 +3538,7 @@ def uncommitted_in(repo_roots: Iterable[str], *, cadence: Cadence) -> dict[str, 
 
 
 def read_statuses(repo_roots: Iterable[str], *, cadence: Cadence) -> dict[str, Ran]:
-    keys = {root: checkout_key(root) for root in repo_roots}
-    memo = cadence.readings.memo
-    readings: dict[str, Any] = {} if memo is None else memo
-    unread = {key: root for root, key in keys.items() if key not in readings}
-    ran = side_by_side.answers(lambda root: cadence.git(root, list(STATUS_ARGUMENTS)), list(unread.values()))
-    readings.update(zip(unread, ran, strict=True))
-    return {root: readings[key] for root, key in keys.items()}
+    return checkout_status.read_all(repo_roots, lambda root: cadence.git(root, list(checkout_status.ARGUMENTS)))
 
 
 def read_status(checkout: str, *, cadence: Cadence) -> Ran:
@@ -3568,31 +3546,11 @@ def read_status(checkout: str, *, cadence: Cadence) -> Ran:
 
 
 def status_files(status: Ran) -> list[str]:
-    printed = run_output.succeeded_output(status)
-    if printed is None:
-        return []
-    return [
-        entry[git_args.STATUS_PATH_START :]
-        for entry in printed.split(READING_SEPARATOR)
-        if len(entry) > git_args.STATUS_PATH_START
-    ]
+    return checkout_status.changed_paths(status) or []
 
 
 def holds_work(status: Ran, *, cadence: Cadence) -> bool:
     return any(not cadence.records.leftover(name) for name in status_files(status))
-
-
-@dataclasses.dataclass(frozen=True)
-class DecisionGit:
-    adapters: Adapters
-    cadence: Cadence
-
-    def git(self, checkout: str | None, *arguments: str) -> Reported:
-        from harness.hooks import parking_lot_commits
-
-        if checkout is not None and arguments == parking_lot_commits.STATUS_ARGUMENTS:
-            return cast(Reported, read_status(checkout, cadence=self.cadence))
-        return cast(Reported, self.adapters.git.git(checkout, *arguments))
 
 
 def gate_checkouts(repo: str, workspace: str, *, cadence: Cadence) -> list[str]:
@@ -4538,6 +4496,7 @@ class RecordReads:
     read: Callable[[str, str], object]
     green: Callable[[str, str, str], dict[str, Any] | None]
     cli: Callable[[], str]
+    committed: Callable[[str, str], tuple[str, str] | None]
 
 
 def live_record_reads(adapters: Adapters) -> RecordReads:
@@ -4561,6 +4520,7 @@ def live_record_reads(adapters: Adapters) -> RecordReads:
         read=read,
         green=green,
         cli=lambda: str(gate_status_module().CLI),
+        committed=lambda checkout, name: gate_status_module().commit_moment(checkout, name, statuses=adapters),
     )
 
 
@@ -4602,6 +4562,10 @@ IS_ANCESTOR = "--is-ancestor"
 
 def origin_head(checkout: str, *, cadence: Cadence) -> tuple[str, float | None, str] | None:
     for ref in ORIGIN_REFS:
+        known = cadence.records.committed(checkout, ref)
+        if known is not None:
+            commit, moment = known
+            return commit, parse_timestamp(moment), moment
         done = run_git(checkout, [LOG, LAST_COMMIT, FORMAT_H_CI, ref], cadence=cadence)
         line = run_output.succeeded_stripped(done)
         if line is not None and plain_words.SPACE in line:
@@ -4616,6 +4580,9 @@ def landed(checkout: str, head: str, *, cadence: Cadence) -> bool:
         return True
     if holds_work(listed, cadence=cadence):
         return False
+    at_head = cadence.records.committed(checkout, git_args.HEAD)
+    if at_head is not None and head in at_head:
+        return True
     return (
         run_git(checkout, [git_args.MERGE_BASE, IS_ANCESTOR, git_args.HEAD, head], cadence=cadence).returncode
         == exit_codes.SUCCEEDED
@@ -5221,6 +5188,15 @@ LAST_COMMIT = "-1"
 HEAD_TIME_ARGUMENTS = (LOG, LAST_COMMIT, FORMAT_CT)
 
 
+def head_committed(checkout: str, *, cadence: Cadence) -> float | None:
+    known = cadence.records.committed(checkout, git_args.HEAD)
+    if known is not None:
+        _, moment = known
+        return parse_timestamp(moment)
+    head = run_output.succeeded_stripped(run_git(checkout, HEAD_TIME_ARGUMENTS, cadence=cadence))
+    return float(head) if head is not None and head.isdigit() else None
+
+
 def checkout_changed_since(command: str | None, since: float, *, cadence: Cadence) -> bool:
     match = script_call(command) if command else None
     path = match.group(PATH_GROUP).strip(PATH_QUOTE) if match else None
@@ -5229,8 +5205,7 @@ def checkout_changed_since(command: str | None, since: float, *, cadence: Cadenc
     checkout = os.path.dirname(os.path.abspath(path))
     if not cadence.files.exists(os.path.join(checkout, session_home.DOT_GIT)):
         return False
-    head = run_output.succeeded_stripped(run_git(checkout, HEAD_TIME_ARGUMENTS, cadence=cadence))
-    if head is not None and head.isdigit() and int(head) > since:
+    if (committed := head_committed(checkout, cadence=cadence)) is not None and committed > since:
         return True
     names = status_files(read_status(checkout, cadence=cadence))
     return any(written_after(os.path.join(checkout, name), since, cadence=cadence) for name in names)

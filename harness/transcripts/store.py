@@ -1678,6 +1678,7 @@ class Scope:
     pins: dict[tuple[Stores, str], Pin | Missing] = dataclasses.field(default_factory=dict)
     subagents: dict[tuple[Stores, str], Subagent | None] = dataclasses.field(default_factory=dict)
     once: dict[tuple[int, str], tuple[object, Any]] = dataclasses.field(default_factory=dict)
+    stamps: dict[str, tuple[int, int]] = dataclasses.field(default_factory=dict)
     turn: threading.Lock = dataclasses.field(default_factory=threading.Lock)
     users: int = 0
 
@@ -1696,6 +1697,11 @@ def once_per_read[R](owner: object, asked: str, found: Callable[[], R]) -> R:
     _, held = scope.once[key]
     kept: R = held
     return kept
+
+
+def note_stamps(stamps: Mapping[str, tuple[int, int]]) -> None:
+    for scope in SCOPES:
+        scope.stamps.update(stamps)
 
 
 def closed_pins(scope: Scope) -> None:
@@ -1951,7 +1957,7 @@ def found_subagent(path: str, store: str, source: Source, transcripts: Transcrip
     parent = transcript_file.session_transcript(path)
     if parent is None:
         return None
-    stamp = transcripts.files.stamp(path)
+    stamp = SCOPES[0].stamps.get(path) or transcripts.files.stamp(path)
     _, session_store = SCOPES[0].places.of(parent, source)
     try:
         pin = pinned(parent, session_store, transcripts)

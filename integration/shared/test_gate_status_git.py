@@ -10,7 +10,7 @@ import pytest
 
 from harness.adapters import file_io, process_io
 from harness.entries import live_adapters
-from harness.shared import exit_codes, gate_status, git_args
+from harness.shared import checkout_status, exit_codes, gate_status, git_args
 from harness.testing import generated
 from tests.words import word
 
@@ -89,7 +89,7 @@ def test_must_ask_git_once_for_the_tree_of_an_unchanged_dirty_checkout(scene: Sc
     again = scene.tree()
     assert (again, scene.calls[asked:]) == (
         first,
-        [gate_status.git_command(scene.checkout, gate_status.STATE_ARGUMENTS)],
+        [gate_status.git_command(scene.checkout, checkout_status.ARGUMENTS)],
     )
 
 

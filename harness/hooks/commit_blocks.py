@@ -6,6 +6,7 @@ from typing import Protocol
 
 from harness.ports import ErrorRecorder, FolderChecks, GitCalls, PathChecks, Ran
 from harness.shared import (
+    checkout_status,
     deferred_pattern,
     exit_codes,
     git_args,
@@ -141,17 +142,15 @@ def dirty_paths(names: Iterable[str], workspace: str, *, git: GitCalls, record: 
     names = sorted({n for n in names if n.strip()})
     if not names:
         return {}
-    runner = git
 
     def check(name: str) -> tuple[str, list[str] | None]:
         checkout = os.path.join(workspace, name)
         try:
-            out: Ran = runner.git(checkout, *STATUS)
+            out: Ran = checkout_status.read(checkout, lambda asked: git.git(asked, *checkout_status.ARGUMENTS))
             if out.returncode is None:
                 raise OSError(STATUS_DID_NOT_START.format(checkout=checkout))
-            if out.returncode != exit_codes.SUCCEEDED:
-                return name, None
-            return name, porcelain_paths(out.stdout)
+            paths = checkout_status.changed_paths(out)
+            return name, None if paths is None else [path.rstrip(SLASH) for path in paths]
         except Exception as hook_error:
             record(hook_error)
             return name, None

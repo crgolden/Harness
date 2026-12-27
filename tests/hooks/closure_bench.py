@@ -1,15 +1,15 @@
 import dataclasses
 import os
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from datetime import datetime
 from typing import Any
 
 from harness.hooks import work_product_closure as closure
-from harness.shared import exit_codes, workspace_names
+from harness.shared import checkout_status, exit_codes, git_args, session_home, workspace_names
 from harness.testing import generated
 from harness.transcripts import handle
 from tests.fakes import FakeFiles, FakeGit
-from tests.words import status_code
+from tests.words import status_printed
 
 type Record = dict[str, Any]
 type Route = tuple[str | None, tuple[str, ...]]
@@ -29,14 +29,21 @@ def absolute(checkout: str, relative_path: str) -> str:
 
 
 def status_routes(checkout: str, answer: Answer) -> dict[Route, Answer]:
-    return {(checkout, closure.STATUS_ARGUMENTS): answer}
+    return {(checkout, checkout_status.ARGUMENTS): answer}
 
 
 def status_output(*paths: str) -> str:
-    return "".join(status_code() + path + closure.COMMIT_MARK for path in paths)
+    return status_printed(*paths)
 
 
 CLEAN: Answer = (exit_codes.SUCCEEDED, status_output())
+
+
+def level_with_origin(files: FakeFiles, checkout: str) -> None:
+    git_folder, sha = os.path.join(checkout, session_home.DOT_GIT), generated.commit_sha()
+    files.make_dirs(git_folder)
+    files.write_text(os.path.join(git_folder, git_args.HEAD), sha)
+    files.write_text(os.path.join(git_folder, git_args.REMOTES_PREFIX + git_args.ORIGIN_HEAD), sha)
 
 
 @dataclasses.dataclass
@@ -107,6 +114,15 @@ class Bench:
     master: bool = False
     worktrees: str = dataclasses.field(default_factory=folder)
     ledger_root: str | None = dataclasses.field(default_factory=folder)
+    kept: dict[tuple[str, str, str], closure.KeptTimes] = dataclasses.field(default_factory=dict)
+    revision: str = git_args.HEAD
+
+    def kept_at_head(
+        self, checkout: str, name: str, asked: str, read: Callable[[str], closure.KeptTimes]
+    ) -> closure.KeptTimes:
+        if (checkout, name, asked) not in self.kept:
+            self.kept[(checkout, name, asked)] = read(self.revision)
+        return self.kept[(checkout, name, asked)]
 
     def closure(self) -> closure.Closure:
         return closure.Closure(
@@ -118,5 +134,6 @@ class Bench:
             audit=self.audit,
             master=self.master,
             worktrees=self.worktrees,
+            kept_at_head=self.kept_at_head,
             ledger_root=self.ledger_root,
         )

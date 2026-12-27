@@ -9,14 +9,16 @@ from types import ModuleType
 from typing import Any, Protocol
 
 from harness.hooks import commit_blocks, declaration, declaration_fields, parking_lot_fields, work_product_items
-from harness.ports import ErrorRecorder, FileChecks, FolderListing, RealPaths, ReportedGit
+from harness.ports import ErrorRecorder, FileChecks, FolderListing, RealPaths, Reported, ReportedGit
 from harness.shared import (
     allowed_paths,
+    checkout_status,
     claude_temp,
     deferred_pattern,
     env_names,
     exit_codes,
     git_args,
+    git_files,
     json_fields,
     messages,
     plain_words,
@@ -79,24 +81,13 @@ GATE_STATUS_PREFIX = "gate_status."
 TIMED_FLAG = "_stop_timed"
 REPO_NAME_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
 
-PACKED_REFS = "packed-refs"
 REFLOG_FOLDER = "logs"
 REFLOG_COMMIT = "commit"
 REFLOG_FIELD_SEPARATOR = "\t"
 REFLOG_TIME_FROM_END = 2
-SYMBOLIC_HOPS = 3
 SESSION_STASH_REF = "refs/sessions/{session}/stash"
 QUOTE_PATH_OFF = ("-c", "core.quotePath=false")
 UNTRACKED_ALL = "--untracked-files=all"
-STATUS_ARGUMENTS = (
-    *QUOTE_PATH_OFF,
-    "status",
-    "-z",
-    "--porcelain=v1",
-    git_args.NO_RENAMES,
-    UNTRACKED_ALL,
-)
-STATUS_SEPARATOR = "\0"
 FETCH = ("fetch", "--quiet", "origin")
 COUNT = "--count"
 BEHIND_RANGE = "{head}..{branch}"
@@ -241,7 +232,7 @@ class LiveGates:
 
     def landed_state(self, repo: str, workspace: str, checkout: str) -> str:
         gate_status = gate_status_module()
-        found = gate_status.checkout_status(repo, workspace, checkout, statuses=self.adapters)
+        found = gate_status.status_of_checkout(repo, workspace, checkout, statuses=self.adapters)
         return str(found[gate_status.STATUS_STATE])
 
 
@@ -334,7 +325,10 @@ def read_mapping(path: str, files: LotFiles) -> dict[str, Any]:
 
 
 def git_stdout(path: str, arguments: tuple[str, ...], c: Commits) -> str:
-    result = c.git.git(path, *arguments)
+    return checked_output(path, arguments, c.git.git(path, *arguments))
+
+
+def checked_output(path: str, arguments: tuple[str, ...], result: Reported) -> str:
     command = plain_words.SPACE.join(arguments)
     if result.returncode is None or result.stdout is None:
         raise RuntimeError(GIT_DID_NOT_START.format(command=command, path=path))
@@ -348,9 +342,9 @@ def git_output(path: str, *arguments: str, commits: Commits) -> str:
 
 
 def dirty_files(path: str, *, commits: Commits) -> list[str]:
-    status = git_stdout(path, STATUS_ARGUMENTS, commits)
-    entries = status.split(STATUS_SEPARATOR)
-    return sorted({entry[git_args.STATUS_PATH_START :] for entry in entries if len(entry) > git_args.STATUS_PATH_START})
+    status = checkout_status.read(path, lambda asked: commits.git.git(asked, *checkout_status.ARGUMENTS))
+    checked_output(path, checkout_status.ARGUMENTS, status)
+    return sorted(set(checkout_status.changed_paths(status) or []))
 
 
 def commits_behind_origin(path: str, *, commits: Commits) -> tuple[str, int]:
@@ -717,47 +711,13 @@ def mark_worktree_edit(session_id: str, path: str, *, commits: Commits) -> None:
             stamp_edited(os.path.join(commits_dir(session_id, commits=c), key + session_home.JSON_SUFFIX), commits=c)
 
 
-def read_git_text(path: str, files: LotFiles) -> str | None:
-    try:
-        return files.read_text(path).strip()
-    except OSError:
-        return None
-
-
-def git_dirs(checkout: str, *, commits: Commits) -> tuple[str, str] | None:
-    c = commits
-    dot_git = os.path.join(checkout, session_home.DOT_GIT)
-    if c.files.is_dir(dot_git):
-        return dot_git, dot_git
-    pointer = read_git_text(dot_git, c.files)
-    if pointer is None or not pointer.startswith(git_args.GITDIR_PREFIX):
-        return None
-    own = os.path.normpath(os.path.join(checkout, pointer.removeprefix(git_args.GITDIR_PREFIX).strip()))
-    common = read_git_text(os.path.join(own, git_args.COMMONDIR), c.files)
-    return own, os.path.normpath(os.path.join(own, common)) if common else own
-
-
-def ref_sha(git_dir: str, common: str, ref: str, *, commits: Commits) -> str | None:
-    c = commits
-    for _ in range(SYMBOLIC_HOPS):
-        text = read_git_text(os.path.join(git_dir if ref == git_args.HEAD else common, ref), c.files)
-        if text is None:
-            packed = read_git_text(os.path.join(common, PACKED_REFS), c.files)
-            lines = packed.splitlines() if packed else []
-            return next((next(iter(line.split())) for line in lines if line.endswith(plain_words.SPACE + ref)), None)
-        if not text.startswith(git_args.SYMREF_PREFIX):
-            return text
-        ref = text.removeprefix(git_args.SYMREF_PREFIX).strip()
-    return None
-
-
 def head_sha(checkout: str, *, commits: Commits | Adapters) -> str | None:
     c = built(commits, process_commits)
-    dirs = git_dirs(checkout, commits=c)
+    dirs = git_files.git_dirs(checkout, c.files)
     if dirs is None:
         return None
     git_dir, common_dir = dirs
-    return ref_sha(git_dir, common_dir, git_args.HEAD, commits=c)
+    return git_files.ref_sha(git_dir, common_dir, git_args.HEAD, c.files)
 
 
 def session_stash_ref(session_id: str) -> str:
@@ -766,16 +726,16 @@ def session_stash_ref(session_id: str) -> str:
 
 def set_aside(checkout: str, session_id: str, *, commits: Commits | Adapters) -> bool:
     c = built(commits, process_commits)
-    dirs = git_dirs(checkout, commits=c)
+    dirs = git_files.git_dirs(checkout, c.files)
     if dirs is None:
         return False
     git_dir, common_dir = dirs
-    return ref_sha(git_dir, common_dir, session_stash_ref(session_id), commits=c) is not None
+    return git_files.ref_sha(git_dir, common_dir, session_stash_ref(session_id), c.files) is not None
 
 
 def head_committed_at(git_dir: str, *, commits: Commits) -> float | None:
     c = commits
-    reflog = read_git_text(os.path.join(git_dir, REFLOG_FOLDER, git_args.HEAD), c.files)
+    reflog = git_files.git_text(os.path.join(git_dir, REFLOG_FOLDER, git_args.HEAD), c.files)
     lines = reflog.splitlines() if reflog else []
     if not lines:
         return None
@@ -791,16 +751,16 @@ def head_committed_at(git_dir: str, *, commits: Commits) -> float | None:
 
 def landed_since(checkout: str, written_at: object, *, commits: Commits) -> bool:
     c = commits
-    dirs = git_dirs(checkout, commits=c)
+    dirs = git_files.git_dirs(checkout, c.files)
     written = declaration.parse_at(written_at)
     if dirs is None or written is None:
         return False
     git_dir, common_dir = dirs
-    head = ref_sha(git_dir, common_dir, git_args.HEAD, commits=c)
+    head = git_files.ref_sha(git_dir, common_dir, git_args.HEAD, c.files)
     moved = head_committed_at(git_dir, commits=c)
     return (
         head is not None
-        and head == ref_sha(git_dir, common_dir, git_args.ORIGIN_HEAD_REF, commits=c)
+        and head == git_files.ref_sha(git_dir, common_dir, git_args.ORIGIN_HEAD_REF, c.files)
         and moved is not None
         and moved > written.timestamp()
     )

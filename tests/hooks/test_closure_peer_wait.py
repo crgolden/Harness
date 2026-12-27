@@ -3,12 +3,21 @@ from datetime import UTC, datetime
 
 from harness.hooks import declaration, declaration_fields, parking_lot_commits, parking_lot_fields
 from harness.hooks import work_product_closure as closure
-from harness.shared import env_names, exit_codes, safe_names, text_lines
+from harness.shared import checkout_status, env_names, exit_codes, safe_names, text_lines
 from harness.testing import generated
 from tests import picks
 from tests.fakes import FakeFiles, bound, fake_adapters
-from tests.hooks.closure_bench import CLEAN, Answer, Bench, RoutedGit, folder, relative
-from tests.words import status_code
+from tests.hooks.closure_bench import (
+    CLEAN,
+    Answer,
+    Bench,
+    RoutedGit,
+    folder,
+    level_with_origin,
+    relative,
+    status_output,
+    status_routes,
+)
 
 
 def spoken(*words: str) -> str:
@@ -31,7 +40,7 @@ class PeerWorld:
         self.items: list[closure.Record] = [
             {declaration_fields.ITEM: generated.text(), declaration_fields.NAMED: spoken(self.waited)}
         ]
-        self.status: Answer = (exit_codes.SUCCEEDED, status_code() + self.waited + text_lines.LINE_END)
+        self.status: Answer = (exit_codes.SUCCEEDED, status_output(self.waited))
         self.ahead: Answer = CLEAN
 
     def peer_item(self, done: bool, names_waited: bool = True) -> None:
@@ -50,7 +59,7 @@ class PeerWorld:
         files.stamps[os.path.normpath(waited)] = self.now - self.age
         git = RoutedGit(
             {
-                (self.checkout, closure.peer_status_arguments([self.waited])): self.status,
+                **status_routes(self.checkout, self.status),
                 (self.checkout, closure.peer_log_arguments([self.waited])): self.ahead,
             }
         )
@@ -111,7 +120,7 @@ def main_world() -> PeerWorld:
 def main_bench(world: PeerWorld, status: Answer, ahead: Answer) -> Bench:
     bench = world.bench()
     bench.git.routes = {
-        (world.checkout, closure.peer_status_arguments(())): status,
+        **status_routes(world.checkout, status),
         (world.checkout, closure.peer_log_arguments(())): ahead,
     }
     return bench
@@ -292,7 +301,7 @@ def changed(status: Answer, ahead: Answer, waited: list[str]) -> set[str] | None
     checkout = folder()
     git = RoutedGit(
         {
-            (checkout, closure.peer_status_arguments(waited)): status,
+            **status_routes(checkout, status),
             (checkout, closure.peer_log_arguments(waited)): ahead,
         }
     )
@@ -302,7 +311,7 @@ def changed(status: Answer, ahead: Answer, waited: list[str]) -> set[str] | None
 
 def test_must_name_a_waited_file_the_peer_holds_uncommitted() -> None:
     held, other = relative(), relative()
-    assert changed((exit_codes.SUCCEEDED, status_code() + held + text_lines.LINE_END), CLEAN, [other, held]) == {held}
+    assert changed((exit_codes.SUCCEEDED, status_output(held)), CLEAN, [other, held]) == {held}
 
 
 def test_must_name_a_waited_file_in_a_commit_origin_lacks() -> None:
@@ -310,11 +319,24 @@ def test_must_name_a_waited_file_in_a_commit_origin_lacks() -> None:
     assert changed(CLEAN, (exit_codes.SUCCEEDED, held.upper() + text_lines.LINE_END), [other, held]) == {held}
 
 
-def test_must_name_the_new_side_of_a_rename() -> None:
-    old, new = relative(), relative()
-    quoted_old, quoted_new = closure.QUOTE + old + closure.QUOTE, closure.QUOTE + new + closure.QUOTE
-    renamed = status_code() + quoted_old + closure.RENAME_ARROW + quoted_new + text_lines.LINE_END
-    assert changed((exit_codes.SUCCEEDED, renamed), CLEAN, [old, new]) == {new}
+def held_twice(level: bool) -> list[tuple[str, ...]]:
+    world = main_world()
+    bench = main_bench(world, world.status, CLEAN)
+    if level:
+        level_with_origin(bench.files, world.checkout)
+    checkout_status.begin_decision()
+    closure.main_checkout_held(world.repo, world.peer, world.checkout, closure=bench.closure())
+    closure.main_checkout_held(world.repo, world.peer, world.checkout, closure=bench.closure())
+    return [arguments for _, arguments in bench.git.calls]
+
+
+def test_must_judge_every_wait_on_a_checkout_at_origin_s_commit_by_one_status() -> None:
+    assert held_twice(level=True) == [checkout_status.ARGUMENTS]
+
+
+def test_control_a_checkout_off_origin_s_commit_is_asked_for_its_own_commits() -> None:
+    log = closure.peer_log_arguments(())
+    assert held_twice(level=False) == [checkout_status.ARGUMENTS, log, log]
 
 
 def test_control_a_peer_holding_no_waited_change_names_nothing() -> None:

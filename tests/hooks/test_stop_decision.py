@@ -3,8 +3,8 @@ import os
 import types
 from collections.abc import Sequence
 
-from harness.hooks import commit_blocks
 from harness.hooks import stop_check as check
+from harness.shared import checkout_status
 from harness.shared.adapter_set import Adapters
 from harness.testing import generated
 from tests.fakes import FakeByteRun, FakeFiles, FakeRun, fake_adapters
@@ -72,7 +72,7 @@ def test_must_read_the_dirty_repos_through_the_decisions_git() -> None:
         safe_id=word(),
     )
     check.dirty_and_landed(stop)
-    assert git.asked == [(os.path.join(workspace, repo), commit_blocks.STATUS)]
+    assert git.asked == [(os.path.join(workspace, repo), checkout_status.ARGUMENTS)]
 
 
 def test_must_read_the_dirty_repos_through_the_stops_git_when_the_decision_holds_none() -> None:
@@ -88,7 +88,7 @@ def test_must_read_the_dirty_repos_through_the_stops_git_when_the_decision_holds
         safe_id=word(),
     )
     check.dirty_and_landed(stop)
-    assert git.asked == [(os.path.join(workspace, repo), commit_blocks.STATUS)]
+    assert git.asked == [(os.path.join(workspace, repo), checkout_status.ARGUMENTS)]
 
 
 def test_must_keep_a_refused_stops_state_in_the_decisions_refused_store() -> None:

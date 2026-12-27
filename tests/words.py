@@ -1,7 +1,7 @@
 import os
 import string
 
-from harness.shared import git_args, plain_words
+from harness.shared import checkout_status, git_args, plain_words
 from harness.testing import generated
 
 QUOTE = '"'
@@ -44,3 +44,11 @@ def quoted(text: str) -> str:
 
 def status_code() -> str:
     return generated.uppercase_token(git_args.STATUS_PATH_START)
+
+
+def status_entry(path: str) -> str:
+    return line(checkout_status.UNTRACKED_ENTRY, path)
+
+
+def status_printed(*paths: str) -> str:
+    return "".join(status_entry(path) + checkout_status.SEPARATOR for path in paths)

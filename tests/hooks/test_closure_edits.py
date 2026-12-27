@@ -2,7 +2,7 @@ import os
 
 from harness.hooks import declaration_fields
 from harness.hooks import work_product_closure as closure
-from harness.shared import exit_codes, session_home, text_lines
+from harness.shared import checkout_status, exit_codes, git_args, session_home, text_lines
 from harness.testing import generated
 from harness.transcripts import handle
 from tests import picks
@@ -82,7 +82,7 @@ def test_must_judge_an_edit_in_the_checkout_it_targeted_never_another() -> None:
         **status_routes(main, (exit_codes.SUCCEEDED, status_output(path))),
     }
     bench = Bench(git=RoutedGit(routes))
-    assert (session_edits(cadence, transcript, bench), (main, closure.STATUS_ARGUMENTS) in bench.git.calls) == (
+    assert (session_edits(cadence, transcript, bench), (main, checkout_status.ARGUMENTS) in bench.git.calls) == (
         [(repo, worktree, path)],
         False,
     )
@@ -153,7 +153,7 @@ def test_must_leave_out_a_file_a_commit_changed_after_the_edit() -> None:
     checkout, path, since = folder(), relative(), float(generated.number())
     cadence, transcript = edited_world(checkout, path, since)
     routes = status_routes(checkout, (exit_codes.SUCCEEDED, status_output(path)))
-    routes[(checkout, closure.log_since_arguments(since))] = (
+    routes[(checkout, closure.log_since_arguments(since, git_args.HEAD))] = (
         exit_codes.SUCCEEDED,
         commit(since + generated.number(), path),
     )
@@ -168,7 +168,7 @@ def test_must_keep_a_file_in_the_sessions_own_worktree_a_later_commit_changed() 
         checkouts=[(checkout, repo)], repo_edits=[(repo, edited)], edit_times={closure.checkout_key(edited): since}
     )
     routes = status_routes(checkout, (exit_codes.SUCCEEDED, status_output(path)))
-    routes[(checkout, closure.log_since_arguments(since))] = (
+    routes[(checkout, closure.log_since_arguments(since, git_args.HEAD))] = (
         exit_codes.SUCCEEDED,
         commit(since + generated.number(), path),
     )

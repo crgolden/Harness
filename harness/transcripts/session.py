@@ -724,7 +724,7 @@ class _DatedFiles(Protocol):
     def modified(self, path: str) -> float: ...
 
 
-class ListedFiles(_DatedFiles, Protocol):
+class NamedFiles(_DatedFiles, Protocol):
     def is_dir(self, path: str) -> bool: ...
 
     def list_dir(self, path: str) -> list[str]: ...
@@ -732,8 +732,7 @@ class ListedFiles(_DatedFiles, Protocol):
     def is_file(self, path: str) -> bool: ...
 
 
-class PeerFiles(_DatedFiles, Protocol):
-    def subfolders_and_files(self, path: str) -> list[tuple[str, bool]]: ...
+class ListedFiles(NamedFiles, ports.FolderEntries, Protocol): ...
 
 
 class WalkedFiles(_DatedFiles, Protocol):
@@ -759,30 +758,47 @@ def _dated(paths: Iterable[str], files: _DatedFiles) -> list[TranscriptFile]:
     return found
 
 
-def _names_in(folder: str, files: ListedFiles) -> list[str]:
+def _names_in(folder: str, files: NamedFiles) -> list[str]:
     try:
         return sorted(files.list_dir(folder))
     except OSError:
         return []
 
 
-def _listed(folder: str, files: ListedFiles) -> list[str]:
+def _listed(folder: str, files: NamedFiles) -> list[str]:
     return _names_in(folder, files) if files.is_dir(folder) else []
 
 
-def _transcripts_named(folder: str, names: list[str], files: ListedFiles) -> list[TranscriptFile]:
-    paths = (os.path.join(folder, name) for name in names if _transcript_named(name))
-    return _dated((path for path in paths if files.is_file(path)), files)
+type _PathEntry = tuple[str, ports.ListedEntry]
 
 
-def _found_in(folder: str, files: ListedFiles) -> list[TranscriptFile]:
-    return _transcripts_named(folder, _listed(folder, files), files)
+def _entries_in(folders: Iterable[str], files: ports.FolderEntries) -> list[_PathEntry]:
+    found: list[_PathEntry] = []
+    for folder in folders:
+        try:
+            found.extend((os.path.join(folder, entry.name), entry) for entry in sorted(files.listed_entries(folder)))
+        except OSError:
+            continue
+    return found
+
+
+def _transcripts_of(entries: Iterable[_PathEntry]) -> list[_PathEntry]:
+    return [(path, entry) for path, entry in entries if not entry.is_folder and _transcript_named(entry.name)]
+
+
+def _folders_of(entries: Iterable[_PathEntry]) -> list[str]:
+    return [path for path, entry in entries if entry.is_folder]
+
+
+def _found_in(folder: str, files: ports.FolderEntries) -> list[TranscriptFile]:
+    return [
+        TranscriptFile(handle.named(path), datetime.fromtimestamp(entry.modified, UTC))
+        for path, entry in _transcripts_of(_entries_in([folder], files))
+    ]
 
 
 def transcripts_in(folder: str, *, files: ListedFiles) -> list[TranscriptFile] | Unavailable:
-    if not files.is_dir(folder):
-        return Unavailable.MISSING
-    return _transcripts_named(folder, _names_in(folder, files), files)
+    return _found_in(folder, files) if files.is_dir(folder) else Unavailable.MISSING
 
 
 def _transcript_name(session_id: str) -> str:
@@ -845,9 +861,10 @@ def _subagents_folder(transcript: handle.Session) -> str:
     return os.path.join(_session_folder(transcript), protocol.SUBAGENTS)
 
 
-def with_subagents(transcript: handle.Session, *, files: ListedFiles) -> list[handle.Session]:
-    folder = _subagents_folder(transcript)
-    return [transcript, *(found.transcript for found in _found_in(folder, files))]
+def with_subagents(transcript: handle.Session, *, files: ports.FolderEntries) -> list[handle.Session]:
+    found = _transcripts_of(_entries_in([_subagents_folder(transcript)], files))
+    store.note_stamps({path: entry.stamp for path, entry in found})
+    return [transcript, *(handle.named(path) for path, _ in found)]
 
 
 def _covered(transcript: handle.Session, transcripts: Adapters, *, alone: bool = False) -> list[handle.Session]:
@@ -876,28 +893,17 @@ def _across[R](
     return found
 
 
-def _entries_in(folder: str, files: PeerFiles) -> list[tuple[str, bool]]:
-    try:
-        return sorted(files.subfolders_and_files(folder))
-    except OSError:
-        return []
-
-
-def _folders_and_transcripts(folders: Iterable[str], files: PeerFiles) -> tuple[list[str], list[str]]:
-    entries = [entry for folder in folders for entry in _entries_in(folder, files)]
-    return (
-        [path for path, is_folder in entries if is_folder],
-        [path for path, is_folder in entries if not is_folder and _transcript_named(path)],
-    )
-
-
-def recent_peers(transcript: handle.Session, now: float, window: float, *, files: PeerFiles) -> list[handle.Session]:
+def recent_peers(
+    transcript: handle.Session, now: float, window: float, *, files: ports.FolderEntries
+) -> list[handle.Session]:
     own = os.path.normcase(owner_id(transcript))
-    projects, _ = _folders_and_transcripts([os.path.dirname(_project_folder(transcript))], files)
-    held, sessions = _folders_and_transcripts(projects, files)
-    _, subagents = _folders_and_transcripts([os.path.join(folder, protocol.SUBAGENTS) for folder in held], files)
-    others = (path for path in [*sessions, *subagents] if os.path.normcase(owner_id(handle.named(path))) != own)
-    return [found.transcript for found in _dated(others, files) if now - found.modified.timestamp() <= window]
+    projects = _folders_of(_entries_in([os.path.dirname(_project_folder(transcript))], files))
+    held = _entries_in(projects, files)
+    subagents = _entries_in([os.path.join(folder, protocol.SUBAGENTS) for folder in _folders_of(held)], files)
+    recent = (
+        handle.named(path) for path, entry in _transcripts_of([*held, *subagents]) if now - entry.modified <= window
+    )
+    return [peer for peer in recent if os.path.normcase(owner_id(peer)) != own]
 
 
 def projects_folder(environ: Mapping[str, str], *, home: str | None = None) -> str:
@@ -913,9 +919,7 @@ def workspace_projects(workspace: str, environ: Mapping[str, str], *, home: str 
     return os.path.join(projects_folder(environ, home=home), slug)
 
 
-def by_id(
-    session_id: str, environ: Mapping[str, str], *, files: ListedFiles, home: str | None = None
-) -> handle.Session:
+def by_id(session_id: str, environ: Mapping[str, str], *, files: NamedFiles, home: str | None = None) -> handle.Session:
     projects = projects_folder(environ, home=home)
     name = _transcript_name(session_id)
     paths = (os.path.join(projects, project, name) for project in _listed(projects, files))
@@ -929,7 +933,7 @@ def transcript_for(
     session_id: str | None,
     environ: Mapping[str, str],
     *,
-    files: ListedFiles,
+    files: NamedFiles,
     home: str | None = None,
 ) -> handle.Session:
     if named:

@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from typing import BinaryIO, NoReturn
 
 from harness.hooks import transcript_read_lint
-from harness.ports import StoreError
+from harness.ports import ListedEntry, StoreError
 from harness.shared import allowed_paths, claude_temp, env_names, harness_root, sqlite_words, text_lines
 from harness.shared.adapter_set import Adapters
 from harness.testing import generated
@@ -282,6 +282,9 @@ class FakeFiles:
         self.noted(path)
         if not self.exists(path):
             raise FileNotFoundError(path)
+        return self.moment_of(path)
+
+    def moment_of(self, path: str) -> float:
         entry = os.path.normpath(path)
         if entry in self.stamps:
             return self.stamps[entry]
@@ -306,6 +309,9 @@ class FakeFiles:
         return len(self.stored_bytes(path))
 
     def stamp(self, path: str) -> tuple[int, int] | None:
+        return self.content_stamp(path)
+
+    def content_stamp(self, path: str) -> tuple[int, int] | None:
         try:
             data = self.stored_bytes(path)
         except FileNotFoundError:
@@ -397,7 +403,19 @@ class FakeFiles:
         return [(name, self.is_dir(entry), self.modified(entry)) for name, entry in named]
 
     def entry_stamp(self, path: str) -> tuple[int, int]:
-        return self.stamp(path) or (len(self.list_dir(path)), hash(os.path.normpath(path)))
+        return self.content_stamp(path) or (len(self.list_dir(path)), hash(os.path.normpath(path)))
+
+    def listed_entries(self, path: str) -> list[ListedEntry]:
+        if is_whole_drive(path):
+            raise WholeDriveListedError(path)
+        folder = os.path.normpath(path)
+        named = [(name, os.path.join(folder, name)) for name in self.list_dir(folder)]
+        return [
+            ListedEntry(
+                name, self.is_dir(entry) and entry not in self.links, self.moment_of(entry), self.entry_stamp(entry)
+            )
+            for name, entry in named
+        ]
 
     def walk(self, root: str) -> Iterator[tuple[str, list[str], list[str]]]:
         root = os.path.normpath(root)
@@ -422,6 +440,24 @@ class FakeFiles:
 
     def file_names(self, folder: str) -> set[str]:
         return {os.path.basename(path) for path in self.file_paths() if os.path.dirname(path) == folder}
+
+
+class LookedUpFiles(FakeFiles):
+    def __init__(self) -> None:
+        super().__init__()
+        self.looked_up: list[str] = []
+
+    def is_file(self, path: str) -> bool:
+        self.looked_up.append(os.path.normpath(path))
+        return super().is_file(path)
+
+    def modified(self, path: str) -> float:
+        self.looked_up.append(os.path.normpath(path))
+        return super().modified(path)
+
+    def stamp(self, path: str) -> tuple[int, int] | None:
+        self.looked_up.append(os.path.normpath(path))
+        return super().stamp(path)
 
 
 class RefusingFolders(FakeFiles):

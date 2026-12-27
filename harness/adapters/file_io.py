@@ -15,6 +15,7 @@ from collections.abc import Callable, Iterator, Sequence
 from typing import BinaryIO, Final, Protocol
 
 from harness.adapters import module_io
+from harness.ports import ListedEntry
 from harness.shared import os_names, text_lines
 
 READ_BYTES: Final = "rb"
@@ -122,7 +123,7 @@ def list_dir(path: str) -> list[str]:
 
 def subfolders_and_files(path: str) -> list[tuple[str, bool]]:
     with os.scandir(path) as listing:
-        return [(entry.path, entry.is_dir(follow_symlinks=False) and not entry.is_junction()) for entry in listing]
+        return [(entry.path, is_own_folder(entry)) for entry in listing]
 
 
 @functools.cache
@@ -240,6 +241,21 @@ def list_stamps(path: str) -> list[tuple[str, int, int]]:
         for entry in entries:
             status = entry.stat()
             found.append((entry.name, status.st_size, status.st_mtime_ns))
+    return found
+
+
+def is_own_folder(entry: os.DirEntry[str]) -> bool:
+    return entry.is_dir(follow_symlinks=False) and not entry.is_junction()
+
+
+def listed_entries(path: str) -> list[ListedEntry]:
+    found = []
+    with os.scandir(path) as listing:
+        for entry in listing:
+            with contextlib.suppress(FileNotFoundError):
+                status = entry.stat()
+                stamp = status.st_size, status.st_mtime_ns
+                found.append(ListedEntry(entry.name, is_own_folder(entry), status.st_mtime, stamp))
     return found
 
 

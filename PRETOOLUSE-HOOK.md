@@ -570,8 +570,9 @@ a reference no check makes a session read; what belongs here is the wiring, the 
   no message, so a probe mid-edit never asks for one, and `parking_lot.py commit` refuses to write it until the
   last edit is done. The transcript is searched for the session's edits only when the parking lot owes a message,
   since the search changes nothing otherwise. The launch's clean-checkout, linting, commit-message and re-run rules
-  all judge one `git status` of the checkout (`read_status`), kept for that one decision. Rows:
-  `test_edits_in_flight.py`, `test_cadence_unparked_commit.py`, `test_cadence_git_reads.py`.
+  all judge one `git status` of the checkout (`checkout_status.read`), kept for that one decision. Rows:
+  `test_edits_in_flight.py`, `test_cadence_unparked_commit.py`, `test_cadence_git_reads.py`,
+  `tests/shared/test_checkout_status.py`.
 - **A session audit after the last edit.** A `session_audit.py` run is denied while the session has an item still
   being edited (`audit_in_flight`), unless an operator message naming an audit is newer than the declaration's last
   change; `work_product_closure.audited_problem` owes no audit then either. Rows: `test_edits_in_flight.py`.

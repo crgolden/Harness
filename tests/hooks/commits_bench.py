@@ -5,10 +5,11 @@ from typing import Any
 
 from harness.hooks import commit_blocks, declaration, declaration_fields
 from harness.hooks import parking_lot_commits as rule
-from harness.shared import exit_codes, git_args, plain_words, session_home, text_lines
+from harness.shared import checkout_status, exit_codes, git_args, plain_words, session_home, text_lines
 from harness.testing import generated
 from tests import picks
 from tests.fakes import FakeFiles, FakeGit
+from tests.words import status_printed
 
 type Record = dict[str, Any]
 
@@ -23,18 +24,6 @@ def later(than: datetime) -> datetime:
 
 def repo_file() -> str:
     return generated.file_name(session_home.JSON_SUFFIX)
-
-
-def status_lead() -> str:
-    return generated.uppercase_token(git_args.STATUS_PATH_START)
-
-
-def blank_lead() -> str:
-    return (generated.blank() + status_lead())[: git_args.STATUS_PATH_START]
-
-
-def status_text(paths: list[str], lead: str | None = None) -> str:
-    return "".join((lead or status_lead()) + path + rule.STATUS_SEPARATOR for path in paths)
 
 
 def log_text(stamp: str | None) -> str:
@@ -138,8 +127,8 @@ class Bench:
         key = str(checkout)
         if key in self.failing:
             return generated.number(), generated.lowercase_token(), self.failing[key]
-        if arguments == rule.STATUS_ARGUMENTS:
-            return exit_codes.SUCCEEDED, self.status.get(key, status_text([])), generated.lowercase_token()
+        if arguments == checkout_status.ARGUMENTS:
+            return exit_codes.SUCCEEDED, self.status.get(key, status_printed()), generated.lowercase_token()
         if arguments == rule.FETCH:
             return self.fetch_code, generated.lowercase_token(), self.branch
         if arguments and picks.first(arguments) == git_args.REV_PARSE:
@@ -150,7 +139,7 @@ class Bench:
 
     def dirty(self, checkout: str, *paths: str) -> list[str]:
         self.files.make_dirs(checkout)
-        self.status[checkout] = status_text(list(paths))
+        self.status[checkout] = status_printed(*paths)
         return list(paths)
 
     def worktree(self, owner: str | None = None) -> str:

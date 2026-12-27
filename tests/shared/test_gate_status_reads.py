@@ -10,14 +10,17 @@ import pytest
 
 from harness.shared import (
     allowed_paths,
+    checkout_status,
     claude_temp,
     env_names,
     exit_codes,
     gate_status,
     gates_checkout,
+    git_args,
     plain_words,
     process_liveness,
     session_home,
+    text_lines,
     utc_marks,
     workspace_names,
 )
@@ -34,7 +37,7 @@ from tests.shared.gate_status_bench import (
     round_trip_moment,
     running_since,
 )
-from tests.words import folder, word
+from tests.words import folder, status_entry, word
 
 
 def running_record(bench: Bench, pid: int, machine: str | None = None) -> dict[str, object]:
@@ -508,7 +511,7 @@ def test_must_add_everything_but_the_excluded_then_uncache_the_excluded_then_wri
     case = tree_bench()
     gate_status.tree_id(case.checkout, statuses=case.bench.statuses)
     expected = [
-        gate_status.git_command(case.checkout, gate_status.STATE_ARGUMENTS),
+        gate_status.git_command(case.checkout, checkout_status.ARGUMENTS),
         gate_status.git_command(case.checkout, gate_status.INDEX_PATH),
         gate_status.git_command(
             case.checkout, [*gate_status.ADD_ALL, *(gate_status.excluding(spec) for spec in case.specs)]
@@ -593,15 +596,11 @@ def test_must_name_the_failed_git_step_and_its_error() -> None:
 
 
 def state_entries(*entries: str) -> str:
-    return gate_status.STATE_SEPARATOR.join((gate_status.STATE_COMMIT + generated.hex_token(), *entries))
-
-
-def untracked(name: str) -> str:
-    return plain_words.SPACE.join((gate_status.UNTRACKED_ENTRY, name))
+    return checkout_status.SEPARATOR.join((checkout_status.COMMIT_HEADER + generated.hex_token(), *entries))
 
 
 def show_state(case: TreeBench, printed_state: str) -> None:
-    case.bench.route(case.checkout, gate_status.STATE_ARGUMENTS, (exit_codes.SUCCEEDED, printed_state))
+    case.bench.route(case.checkout, checkout_status.ARGUMENTS, (exit_codes.SUCCEEDED, printed_state))
 
 
 def tree_again(case: TreeBench) -> tuple[str, str]:
@@ -619,7 +618,7 @@ def test_must_answer_an_unchanged_checkout_from_the_kept_tree_with_one_git_call(
     assert (first, again, case.bench.git_calls()[asked:]) == (
         case.tree,
         case.tree,
-        [gate_status.git_command(case.checkout, gate_status.STATE_ARGUMENTS)],
+        [gate_status.git_command(case.checkout, checkout_status.ARGUMENTS)],
     )
 
 
@@ -628,7 +627,7 @@ def test_must_write_the_tree_again_once_a_listed_file_is_rewritten() -> None:
     name = word()
     path = os.path.join(case.checkout, name)
     case.bench.files.write_text(path, word())
-    show_state(case, state_entries(untracked(name)))
+    show_state(case, state_entries(status_entry(name)))
     gate_status.tree_id(case.checkout, statuses=case.bench.statuses)
     case.bench.files.write_text(path, word() + word())
     again, later = tree_again(case)
@@ -655,7 +654,7 @@ def test_must_write_the_tree_again_once_the_excluded_paths_change() -> None:
 
 def test_must_keep_no_tree_over_an_untracked_folder_whose_contents_git_does_not_list() -> None:
     case = tree_bench()
-    show_state(case, state_entries(untracked(word() + gate_status.FOLDER_END)))
+    show_state(case, state_entries(status_entry(word() + checkout_status.FOLDER_END)))
     gate_status.tree_id(case.checkout, statuses=case.bench.statuses)
     again, later = tree_again(case)
     assert again == later
@@ -663,7 +662,7 @@ def test_must_keep_no_tree_over_an_untracked_folder_whose_contents_git_does_not_
 
 def test_control_a_tree_over_an_unchanged_untracked_file_is_kept() -> None:
     case = tree_bench()
-    show_state(case, state_entries(untracked(word())))
+    show_state(case, state_entries(status_entry(word())))
     gate_status.tree_id(case.checkout, statuses=case.bench.statuses)
     again, _ = tree_again(case)
     assert again == case.tree
@@ -687,13 +686,6 @@ def test_must_write_the_tree_when_the_kept_one_is_unreadable() -> None:
     assert again == later
 
 
-@pytest.mark.parametrize("kind", sorted(gate_status.STATE_FIELDS_BEFORE_PATH))
-def test_must_read_the_path_after_the_fields_of_each_entry_kind(kind: str) -> None:
-    path = plain_words.SPACE.join((word(), word()))
-    fields = [word() for _ in range(gate_status.STATE_FIELDS_BEFORE_PATH[kind] - len([kind]))]
-    assert gate_status.state_path(plain_words.SPACE.join((kind, *fields, path))) == path
-
-
 class UnwritableFiles(RecordingFiles):
     def write_temp_bytes(self, folder: str, suffix: str, data: bytes) -> str:
         raise PermissionError(folder)
@@ -704,7 +696,7 @@ def test_must_answer_with_the_written_tree_when_it_cannot_be_kept() -> None:
     checkout = bench.checkout()
     bench.settings([glob_spec(word())])
     tree = generated.hex_token()
-    bench.route(checkout, gate_status.STATE_ARGUMENTS, (exit_codes.SUCCEEDED, state_entries()))
+    bench.route(checkout, checkout_status.ARGUMENTS, (exit_codes.SUCCEEDED, state_entries()))
     bench.route(checkout, gate_status.WRITE_TREE, (exit_codes.SUCCEEDED, tree))
     assert gate_status.tree_id(checkout, statuses=bench.statuses) == tree
 
@@ -848,3 +840,136 @@ def test_must_refuse_a_report_naming_no_repo_folder_before_reading_anything() ->
         [gate_status.REFUSED.format(refusal=refusal)],
         [],
     )
+
+
+def committed_checkout(bench: Bench) -> tuple[str, str]:
+    checkout, sha = bench.checkout(), generated.commit_sha()
+    bench.files.write_text(os.path.join(checkout, session_home.DOT_GIT, git_args.HEAD), sha + text_lines.LINE_END)
+    return checkout, sha
+
+
+def test_must_copy_the_index_git_s_own_folder_holds_with_no_git_asked_for_it() -> None:
+    case = tree_bench()
+    index = os.path.join(case.checkout, session_home.DOT_GIT, gate_status.INDEX_NAME)
+    case.bench.files.write_text(index, word())
+    gate_status.tree_id(case.checkout, statuses=case.bench.statuses)
+    asked = gate_status.git_command(case.checkout, gate_status.INDEX_PATH)
+    copied = picks.first(picks.first(narrowed(case.bench.files, RecordingFiles).copies))
+    assert (copied, asked in case.bench.git_calls()) == (index, False)
+
+
+def test_must_read_a_checkout_s_head_from_git_s_files_with_no_git() -> None:
+    bench = Bench()
+    checkout, sha = committed_checkout(bench)
+    assert (gate_status.checkout_head(checkout, statuses=bench.statuses), bench.git_calls()) == (sha, [])
+
+
+def test_must_ask_git_one_time_for_when_a_commit_was_made() -> None:
+    bench = Bench()
+    checkout, sha = committed_checkout(bench)
+    asked = (*gate_status.COMMIT_TIME, sha)
+    bench.route(checkout, asked, (exit_codes.SUCCEEDED, bench.at(bench.moment)))
+    found = [gate_status.head_committed_at(checkout, statuses=bench.statuses) for _ in (checkout, sha)]
+    assert (found, bench.git_calls()) == ([bench.moment, bench.moment], [gate_status.git_command(checkout, asked)])
+
+
+def test_must_ask_git_again_once_head_moves() -> None:
+    bench = Bench()
+    checkout, sha = committed_checkout(bench)
+    bench.route(checkout, (*gate_status.COMMIT_TIME, sha), (exit_codes.SUCCEEDED, bench.at(bench.moment)))
+    gate_status.commit_moment(checkout, git_args.HEAD, statuses=bench.statuses)
+    moved, at = generated.commit_sha(), bench.at(bench.moment + timedelta(seconds=generated.number()))
+    bench.files.write_text(os.path.join(checkout, session_home.DOT_GIT, git_args.HEAD), moved)
+    bench.route(checkout, (*gate_status.COMMIT_TIME, moved), (exit_codes.SUCCEEDED, at))
+    assert gate_status.commit_moment(checkout, git_args.HEAD, statuses=bench.statuses) == (moved, at)
+
+
+def test_must_keep_no_commit_time_git_could_not_give() -> None:
+    bench = Bench()
+    checkout, sha = committed_checkout(bench)
+    asked = (*gate_status.COMMIT_TIME, sha)
+    bench.route(checkout, asked, (exit_codes.FAILED, word()))
+    failed = gate_status.commit_moment(checkout, git_args.HEAD, statuses=bench.statuses)
+    bench.route(checkout, asked, (exit_codes.SUCCEEDED, bench.at(bench.moment)))
+    again = gate_status.commit_moment(checkout, git_args.HEAD, statuses=bench.statuses)
+    assert (failed, again) == (None, (sha, bench.at(bench.moment)))
+
+
+def test_control_a_commit_git_s_files_do_not_name_has_no_kept_time() -> None:
+    bench = Bench()
+    assert gate_status.commit_moment(bench.checkout(), git_args.HEAD, statuses=bench.statuses) is None
+
+
+def test_must_answer_a_fact_kept_at_this_head_without_reading_it_again() -> None:
+    bench = Bench()
+    checkout, _ = committed_checkout(bench)
+    name, asked, first, second = word(), word(), word(), word()
+    reads = iter((first, second))
+    found = [
+        gate_status.kept_at_head(checkout, name, asked, lambda _: next(reads), statuses=bench.statuses)
+        for _ in (first, second)
+    ]
+    assert found == [first, first]
+
+
+def test_must_read_a_fact_of_the_commit_it_is_kept_under() -> None:
+    bench = Bench()
+    checkout, sha = committed_checkout(bench)
+    assert gate_status.kept_at_head(checkout, word(), word(), str, statuses=bench.statuses) == sha
+
+
+def test_must_keep_every_question_asked_of_a_fact_at_this_head_beside_the_others() -> None:
+    bench = Bench()
+    checkout, _ = committed_checkout(bench)
+    name, first, second = word(), word(), word()
+    reads = iter((first, second))
+    found = [
+        gate_status.kept_at_head(checkout, name, asked, lambda _: next(reads), statuses=bench.statuses)
+        for asked in (first, second, first)
+    ]
+    assert found == [first, second, first]
+
+
+def test_control_a_moved_head_starts_a_fact_over() -> None:
+    bench = Bench()
+    checkout, _ = committed_checkout(bench)
+    name, asked, first, second = word(), word(), word(), word()
+    gate_status.kept_at_head(checkout, name, asked, lambda _: first, statuses=bench.statuses)
+    bench.files.write_text(os.path.join(checkout, session_home.DOT_GIT, git_args.HEAD), generated.commit_sha())
+    assert gate_status.kept_at_head(checkout, name, asked, lambda _: second, statuses=bench.statuses) == second
+
+
+def test_control_a_checkout_whose_head_no_file_names_reads_its_fact_every_time() -> None:
+    bench = Bench()
+    checkout, name, asked, first, second = bench.checkout(), word(), word(), word(), word()
+    reads = iter((first, second))
+    found = [
+        gate_status.kept_at_head(checkout, name, asked, lambda _: next(reads), statuses=bench.statuses)
+        for _ in (first, second)
+    ]
+    assert found == [first, second]
+
+
+def test_must_keep_no_tree_written_after_the_checkout_changed_from_the_status_its_decision_read() -> None:
+    case = tree_bench()
+    before = state_entries()
+    show_state(case, before)
+    gate_status.begin_decision()
+    gate_status.uncommitted(case.checkout, statuses=case.bench.statuses)
+    show_state(case, state_entries(status_entry(word())))
+    gate_status.tree_id(case.checkout, statuses=case.bench.statuses)
+    gate_status.end_decision()
+    show_state(case, before)
+    again, later = tree_again(case)
+    assert again == later
+
+
+def test_must_read_one_status_for_the_tree_and_the_uncommitted_files_of_a_decision() -> None:
+    case = tree_bench()
+    show_state(case, state_entries())
+    gate_status.begin_decision()
+    gate_status.tree_id(case.checkout, statuses=case.bench.statuses)
+    asked = len(case.bench.git_calls())
+    found = gate_status.uncommitted(case.checkout, statuses=case.bench.statuses)
+    gate_status.end_decision()
+    assert (found, case.bench.git_calls()[asked:]) == ([], [])

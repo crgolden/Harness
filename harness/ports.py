@@ -1,6 +1,6 @@
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
-from typing import Any, BinaryIO, Protocol
+from typing import Any, BinaryIO, NamedTuple, Protocol
 
 from harness.shared import text_lines
 
@@ -175,6 +175,17 @@ class FolderListing(FolderChecks, Protocol):
 
 
 class RecordListing(FolderListing, PathProbes, Protocol): ...
+
+
+class ListedEntry(NamedTuple):
+    name: str
+    is_folder: bool
+    modified: float
+    stamp: tuple[int, int]
+
+
+class FolderEntries(Protocol):
+    def listed_entries(self, path: str) -> list[ListedEntry]: ...
 
 
 class FirstLines(Protocol):

@@ -15,7 +15,7 @@ from harness.testing import generated
 from harness.transcripts import handle
 from tests.fakes import FakeFiles
 from tests.hooks.cadence_bench import COMMA, Bench, CountingFiles, LinkedFiles, single_quoted
-from tests.words import folder, line, quoted, status_code, word
+from tests.words import folder, line, quoted, status_printed, word
 
 
 def moment() -> datetime:
@@ -85,8 +85,8 @@ def ruffed_manifest(bench: Bench, checkout: str) -> None:
 
 
 def dirty(bench: Bench, checkout: str, *paths: str) -> None:
-    entries = [status_code() + os.path.relpath(path, checkout) for path in paths]
-    bench.replies[git_args.STATUS] = (exit_codes.SUCCEEDED, check.READING_SEPARATOR.join(entries))
+    changed = [os.path.relpath(path, checkout) for path in paths]
+    bench.replies[git_args.STATUS] = (exit_codes.SUCCEEDED, status_printed(*changed))
 
 
 def ruff_world(files: FakeFiles | None = None) -> tuple[Bench, handle.Session, str, str]:
