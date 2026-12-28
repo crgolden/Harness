@@ -876,6 +876,16 @@ own `main()` calls, so every check keeps its harness.
   `integration/hooks/test_launch_failure_process.py` runs them in a clone holding nothing else.
   `tests/hooks/test_launch_failures.py` pins their names and folder to the hooks' own. A line that cannot be written
   changes no answer. A bootstrap that finds no launcher file writes no line.
+- **A hook finishes on the version it started.** Most modules load when a check first needs them, so a pull that lands
+  while a hook runs would hand it one module of the old version and the next of the new. Before it loads its hook, each
+  launcher (and `message_display_hook.py`, which has none) calls `hold` in `adapters/started_version_io.py`, which
+  notes the time and the size of git's `HEAD` log. From then on a `harness` module whose source was written later, or
+  that the pull removed, is loaded from the commit the checkout was on when the hook started; one
+  `git cat-file --batch`, started at the first such module, answers for all of them. `hold` returns the function that
+  runs the hook's entry file, so the entry is held too. When a pull was already writing at the start, the time is the
+  one its index lock was taken. The decisions are `harness/started_version.py`, and
+  `integration/hooks/test_started_version_process.py` pulls under a running hook of every launcher. A checkout whose `.git` is a file (a worktree), or that keeps no `HEAD` log, is not held, a data
+  file read at run time is read as it is then, and an edit made by hand under a running hook reads as the commit's.
 - **Live hooks run from the checkout `HARNESS_ROOT` names.** `LAUNCHER` loads the dispatcher from `harness/`
   under `CLAUDE_PROJECT_DIR` joined with `HARNESS_ROOT` (settings.json `env`, relative to the project directory
   or absolute), since Claude Code copies an `env` value as written. With it unset, the launcher denies like a

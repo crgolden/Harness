@@ -1,4 +1,5 @@
 import contextlib
+import functools
 import io
 import json
 import os
@@ -23,6 +24,10 @@ ENTRIES_FOLDER = "entries"
 STOP_HOOK_FILE = "stop_hook.py"
 FAILURE_LOG = os.path.join("adapters", "launch_failure_io.py")
 RECORD = "record"
+STARTED_VERSION = os.path.join("adapters", "started_version_io.py")
+HOLD = "hold"
+STOP_STATUSES = os.path.join(ENTRIES_FOLDER, "stop_statuses.py")
+START = "start"
 DECISION = "decision"
 BLOCK = "block"
 REASON = "reason"
@@ -33,17 +38,29 @@ LOAD_FAILED_REASON = (
 )
 
 
+def started_nothing(raw: bytes) -> None:
+    return None
+
+
+def start_statuses(load: Callable[..., Any], raw: bytes) -> None:
+    here = os.path.dirname(os.path.abspath(__file__))
+    with contextlib.suppress(Exception):
+        load(os.path.join(here, STOP_STATUSES), run_name=START)[START](raw)
+
+
 def run(
     raw: bytes,
     path: str,
     load: Callable[..., object] = runpy.run_path,
     clock: Callable[[], float] = time.perf_counter,
     streams: Any = None,
+    ahead: Callable[[bytes], None] = started_nothing,
 ) -> BaseException | None:
     streams = sys if streams is None else streams
     try:
         streams.stdin = io.TextIOWrapper(io.BytesIO(raw), encoding=UTF8)
         streams.argv = [path, LOAD_STARTED, repr(clock())]
+        ahead(raw)
         load(path, run_name=RUN_NAME)
     except SystemExit as stop:
         if stop.code not in CLEAN_EXITS:
@@ -62,7 +79,11 @@ def failure_response(failure: BaseException) -> str:
 def main() -> None:
     raw = sys.stdin.buffer.read()
     here = os.path.dirname(os.path.abspath(__file__))
-    failure = run(raw, os.path.join(here, ENTRIES_FOLDER, STOP_HOOK_FILE))
+    load: Callable[..., Any] = runpy.run_path
+    with contextlib.suppress(Exception):
+        load = runpy.run_path(os.path.join(here, STARTED_VERSION))[HOLD](os.path.dirname(here))
+    ahead = functools.partial(start_statuses, load)
+    failure = run(raw, os.path.join(here, ENTRIES_FOLDER, STOP_HOOK_FILE), load, ahead=ahead)
     if failure is not None:
         response = failure_response(failure)
         sys.stdout.write(response)

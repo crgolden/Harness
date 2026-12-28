@@ -119,7 +119,6 @@ FORMAT_H_CI = "--format=%H %cI"
 FORMAT_CT = "--format=%ct"
 NAME_ONLY = "--name-only"
 OFFSET = "offset"
-SLOTRELEASED = "slotReleased"
 IN_TURN_POLL = "in_turn_poll"
 EVALUATE_PROBE = "evaluate_probe"
 CLASSIFY = "classify"
@@ -127,7 +126,6 @@ SCRIPT_ABUSE = "script_abuse"
 OUTPUT_FILE = "output_file"
 PASSED = "PASSED"
 VERDICT = "verdict"
-RUNNING = "RUNNING"
 HARNESS = "harness"
 INPUTS = "inputs"
 SHELL_ID = "shell_id"
@@ -3222,11 +3220,6 @@ def gate_record(command: str | None, *, cadence: Cadence) -> dict[str, Any] | No
     return record if isinstance(record, dict) else None
 
 
-def slot_released(command: str | None, *, cadence: Cadence) -> bool:
-    record = gate_record(command, cadence=cadence)
-    return record is not None and record.get(VERDICT) == RUNNING and record.get(SLOTRELEASED) is True
-
-
 def gate_started_at(command: str | None, *, cadence: Cadence) -> float | None:
     record = gate_record(command, cadence=cadence)
     return parse_timestamp(record.get(STARTED_AT)) if record is not None else None
@@ -4225,7 +4218,6 @@ def live_peer_gate(
             for gate in peer_gates
             if not is_probe_command(gate.get(command_history.GATE_COMMAND))
             and is_live(gate, now, session.temp_folder(peer, temp_root), cadence=cadence)
-            and not slot_released(gate.get(command_history.GATE_COMMAND), cadence=cadence)
         ]
         theirs = launched_elsewhere(live, transcript, cadence=cadence)
         if theirs:

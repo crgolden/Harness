@@ -7,7 +7,7 @@ import subprocess
 import sys
 from typing import Any
 
-from harness.adapters import file_io
+from harness.adapters import file_io, process_io
 from harness.hooks import hook_timings, session_start
 from harness.hooks.session_start import GitRun, SkillAction, SkillEntry, SkillSource
 from harness.shared import (
@@ -54,8 +54,6 @@ CALL_FAILED_FOR_PATH = "{call} failed for {path}"
 NO_BUFFER_LENGTH = 0
 GIT_PROMPT_VARIABLE = "GIT_TERMINAL_PROMPT"
 PROMPT_OFF = "0"
-GIT = "git"
-CHECKOUT_OPTION = "-C"
 REPLACING_DECODING = "replace"
 GH_CREDENTIAL_HELPER = ("-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential")
 HASH_OBJECT = "hash-object"
@@ -355,14 +353,17 @@ class CheckoutGit:
         self.begun: subprocess.Popen[str] | None = None
 
     def _started(self, arguments: tuple[str, ...]) -> subprocess.Popen[str]:
+        command, environment = process_io.started_directly(
+            [git_args.GIT, git_args.CHECKOUT_OPTION, self.checkout, *arguments], self.environ
+        )
         return subprocess.Popen(
-            [GIT, CHECKOUT_OPTION, self.checkout, *arguments],
+            command,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
             encoding=text_lines.UTF8,
             errors=REPLACING_DECODING,
-            env=self.environ,
+            env=environment,
             stdin=subprocess.DEVNULL,
         )
 

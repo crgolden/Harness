@@ -1,10 +1,11 @@
+import functools
 import os
 import subprocess
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from harness.shared import git_args, machine_name, os_names, process_facts, text_lines
+from harness.shared import env_names, git_args, git_program, machine_name, os_names, process_facts, text_lines
 
 KERNEL32 = "kernel32"
 PROCESS_TIME_FIELDS = 4
@@ -30,6 +31,23 @@ class ByteRun:
     stderr: str | None
 
 
+@functools.cache
+def program_for_git(search_path: str) -> str:
+    return git_program.resolved(search_path, os.path.isfile)
+
+
+def started_directly(arguments: Sequence[str], environment: Mapping[str, str]) -> tuple[list[str], dict[str, str]]:
+    if next(iter(arguments), None) != git_args.GIT:
+        return [*arguments], {**environment}
+    _, *rest = arguments
+    search_path = os.environ.get(env_names.PATH, os.defpath)
+    direct = program_for_git(search_path)
+    if direct == git_args.GIT:
+        return [*arguments], {**environment}
+    handed = git_program.search_path_for(direct, environment.get(env_names.PATH, search_path))
+    return [direct, *rest], {**environment, env_names.PATH: handed}
+
+
 def run(
     arguments: Sequence[str],
     *,
@@ -38,13 +56,16 @@ def run(
     env: Mapping[str, str] | None = None,
     timeout: float | None = None,
 ) -> ProcessRun:
+    command, environment = started_directly(
+        arguments, {**(os.environ if env is None else env), **git_args.WITHOUT_OPTIONAL_LOCKS}
+    )
     try:
         done = subprocess.run(
-            list(arguments),
+            command,
             input=input_text,
             stdin=None if input_text is not None else subprocess.DEVNULL,
             cwd=cwd,
-            env={**(os.environ if env is None else env), **git_args.WITHOUT_OPTIONAL_LOCKS},
+            env=environment,
             capture_output=True,
             text=True,
             encoding=text_lines.UTF8,
@@ -195,12 +216,13 @@ def git(checkout: str | None, *arguments: str, input_text: str | None = None) ->
 
 
 def git_bytes(checkout: str, arguments: Sequence[str], input_bytes: bytes) -> ByteRun:
+    command, environment = started_directly(git_command(checkout, arguments), git_environment())
     try:
         done = subprocess.run(
-            git_command(checkout, arguments),
+            command,
             input=input_bytes,
             capture_output=True,
-            env=git_environment(),
+            env=environment,
             creationflags=CREATE_NO_WINDOW,
             check=False,
         )

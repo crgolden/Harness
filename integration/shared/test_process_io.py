@@ -1,11 +1,12 @@
 import os
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
 from harness.adapters import file_io, process_io
-from harness.shared import env_names, exit_codes, git_args, python_args, text_lines
+from harness.shared import env_names, exit_codes, git_args, python_args, recover_claude_files, text_lines
 from harness.testing import generated
 
 PRINT_TEXT = """\
@@ -99,6 +100,15 @@ def test_must_run_git_with_its_prompt_off(directory: str) -> None:
         exit_codes.SUCCEEDED,
         process_io.PROMPT_OFF,
     )
+
+
+def test_must_read_the_same_repository_directly_as_through_the_git_on_the_path(directory: str) -> None:
+    process_io.git(directory, git_args.INIT, git_args.QUIET)
+    asked = (git_args.CHECKOUT_OPTION, directory, git_args.CONFIG, recover_claude_files.LIST_OPTION)
+    arguments = [git_args.GIT, *asked]
+    through_path = subprocess.run(arguments, capture_output=True, text=True, encoding=text_lines.UTF8, check=True)
+    done = process_io.run(arguments)
+    assert (bool(done.stdout), done.stdout) == (True, through_path.stdout)
 
 
 def test_must_return_a_byte_call_unchanged(directory: str) -> None:

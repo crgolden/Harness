@@ -118,6 +118,7 @@ from harness.shared import (
     plain_words,
     process_liveness,
     pwsh_args,
+    read_checkouts,
     run_output,
     session_home,
     sha256_digest,
@@ -8366,22 +8367,11 @@ def checkouts_read_ahead(stop: Judging, state_root: str, session_id: str) -> Ite
         stop_timings.timed(KEEP_READ_SPAN, stop.keep_read)(state_root, session_id)
 
 
-READ_CHECKOUTS_SUFFIX = ".checkouts.json"
-
-
-def read_checkouts_path(state_root: str, session_id: str) -> str:
-    return os.path.join(state_root, session_id + READ_CHECKOUTS_SUFFIX)
-
-
 def read_kept_checkouts(state_root: str, session_id: str, *, adapters: Adapters) -> None:
     from harness.hooks import work_product_closure
 
-    try:
-        kept = json.loads(adapters.files.read_text(read_checkouts_path(state_root, session_id)))
-    except OSError, ValueError:
-        return
-    if isinstance(kept, list):
-        work_product_closure.plan_ahead(map(str, kept), closure=adapters)
+    kept = read_checkouts.kept(state_root, session_id, adapters.files)
+    work_product_closure.plan_ahead(kept, closure=adapters)
 
 
 def keep_read_checkouts(state_root: str, session_id: str, *, adapters: Adapters) -> None:
@@ -8391,7 +8381,7 @@ def keep_read_checkouts(state_root: str, session_id: str, *, adapters: Adapters)
         return
     try:
         adapters.files.make_dirs(state_root)
-        adapters.files.write_text(read_checkouts_path(state_root, session_id), json.dumps(read))
+        adapters.files.write_text(read_checkouts.kept_path(state_root, session_id), json.dumps(read))
     except OSError as hook_error:
         adapters.record(hook_error)
 

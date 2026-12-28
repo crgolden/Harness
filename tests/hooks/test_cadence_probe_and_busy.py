@@ -369,12 +369,3 @@ def test_control_a_peer_gate_from_another_machine_holds_nothing_here() -> None:
     peers.launched(bench.gate_command())
     peers.temp_root = folder(word())
     assert peers.judged() is None
-
-
-def test_control_a_peer_gate_in_a_slot_free_step_holds_nothing() -> None:
-    bench = Bench()
-    peers = Peers(bench, generated.number())
-    command, checkout = bench.workspace_gate(generated.repo_name())
-    peers.launched(command)
-    bench.record(checkout, {check.VERDICT: check.RUNNING, check.SLOTRELEASED: True})
-    assert peers.judged() is None

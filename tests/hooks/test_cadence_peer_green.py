@@ -115,7 +115,7 @@ def test_control_a_sibling_pass_completed_at_origin_s_head_holds_nothing() -> No
 
 def test_control_a_sibling_record_that_did_not_pass_holds_nothing() -> None:
     world = Siblings(Bench())
-    world.record[check.VERDICT] = check.RUNNING
+    world.record[check.VERDICT] = word()
     assert world.found() is None
 
 

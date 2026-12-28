@@ -471,6 +471,45 @@ def test_must_list_only_the_files_a_command_measurably_wrote_in_a_shared_checkou
     assert session_edits(cadence, transcript_fixtures.placed(folder(), session), bench) == [(repo, checkout, written)]
 
 
+def reached_with_no_write() -> tuple[FakeCadence, handle.Session, Bench]:
+    session, checkout = generated.session_id(), folder()
+    cadence = FakeCadence(checkouts=[(checkout, generated.repo_name())], commanded={checkout})
+    bench = Bench(git=RoutedGit(status_routes(checkout, (exit_codes.SUCCEEDED, status_output(relative())))))
+    return cadence, transcript_fixtures.placed(folder(), session), bench
+
+
+def commands_left(cadence: FakeCadence, transcript: handle.Session, bench: Bench) -> list[closure.Edit]:
+    return closure.command_changed_files(
+        cadence,
+        transcript,
+        folder(),
+        {},
+        session.session_id(transcript),
+        cadence.checkouts,
+        set(),
+        closure=bench.closure(),
+    )
+
+
+def test_must_ask_no_status_of_a_shared_checkout_no_command_wrote_a_file_in() -> None:
+    cadence, transcript, bench = reached_with_no_write()
+    assert (session_edits(cadence, transcript, bench), bench.git.calls) == ([], [])
+
+
+def test_must_ask_no_status_for_this_turns_commands_in_a_shared_checkout_they_wrote_nothing_in() -> None:
+    cadence, transcript, bench = reached_with_no_write()
+    assert (commands_left(cadence, transcript, bench), bench.git.calls) == ([], [])
+
+
+def test_must_list_a_file_this_turns_commands_wrote_in_a_shared_checkout() -> None:
+    cadence, transcript, bench = reached_with_no_write()
+    checkout, repo = picks.first(cadence.checkouts)
+    path = relative()
+    bench.git.routes.update(status_routes(checkout, (exit_codes.SUCCEEDED, status_output(path, relative()))))
+    bench.written[session.session_id(transcript)] = {checkout: {path}}
+    assert commands_left(cadence, transcript, bench) == [(repo, checkout, path)]
+
+
 def test_must_list_a_file_the_journal_holds_in_a_checkout_no_git_command_reached() -> None:
     session, repo, checkout, written = generated.session_id(), generated.repo_name(), folder(), relative()
     bench = Bench(

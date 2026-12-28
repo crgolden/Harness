@@ -6,7 +6,7 @@ import pytest
 from harness.adapters import file_io, process_io
 from harness.entries import live_adapters
 from harness.hooks import work_product_closure as closure
-from harness.shared import checkout_status, claude_temp, env_names, exit_codes, git_args, session_home
+from harness.shared import checkout_status, claude_temp, env_names, exit_codes, git_args, git_files, session_home
 from harness.testing import generated
 from tests.words import word
 
@@ -34,7 +34,7 @@ class Checkout:
         self.git(git_args.ADD, git_args.ALL)
         self.git(git_args.COMMIT, git_args.QUIET, git_args.MESSAGE_OPTION, word())
 
-    def stamp(self) -> closure.CheckoutStamp:
+    def stamp(self) -> git_files.CheckoutStamp:
         found = closure.checkout_stamp(self.path, closure=closure.process_closure(live_adapters.live()))
         assert found is not None
         return found
@@ -47,7 +47,7 @@ class Checkout:
         moment = float(generated.number())
         os.utime(self.file, (moment, moment))
 
-    def stamps_around(self, *arguments: str) -> tuple[closure.CheckoutStamp, closure.CheckoutStamp]:
+    def stamps_around(self, *arguments: str) -> tuple[git_files.CheckoutStamp, git_files.CheckoutStamp]:
         before = self.stamp()
         self.git(*arguments)
         return before, self.stamp()

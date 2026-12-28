@@ -101,6 +101,7 @@ type StatusCache = dict[str, set[str] | None]
 type EditsCache = dict[tuple[str, str], list[Edit]]
 type Dirty = tuple[str, str, str, float | None]
 type Located = tuple[str, str]
+type FileStamp = tuple[int, int]
 type Record = dict[str, Any]
 
 UNCOVERED_REASON = messages.Message(
@@ -281,6 +282,8 @@ class ClosureFiles(
     def read_text(self, path: str, *, errors: str = text_lines.STRICT) -> str: ...
 
     def modified(self, path: str) -> float: ...
+
+    def stamp(self, path: str) -> FileStamp | None: ...
 
     def make_dirs(self, path: str) -> None: ...
 
@@ -624,12 +627,17 @@ class SessionEdit(NamedTuple):
 
 type Edits = Mapping[str, SessionEdit]
 type Places = Mapping[str, Edit]
-type CheckoutStamp = tuple[str, float]
 
 
 class SettledCheckout(NamedTuple):
-    stamp: CheckoutStamp
+    stamp: git_files.CheckoutStamp
     edits: Edits
+
+
+class KnownWrites(NamedTuple):
+    stamp: git_files.CheckoutStamp
+    files: Mapping[str, FileStamp | None]
+    dirty: tuple[str, ...]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -638,6 +646,7 @@ class EditLedger:
     unsettled: Edits
     settled: Mapping[str, SettledCheckout]
     worked: frozenset[str]
+    known: Mapping[str, KnownWrites] = dataclasses.field(default_factory=dict)
 
 
 class Folded(NamedTuple):
@@ -651,6 +660,7 @@ MARKS = "marks"
 UNSETTLED = "unsettled"
 SETTLED = "settled"
 WORKED = "worked"
+KNOWN = "known"
 
 
 def edit_ledger_path(root: str, stem: str) -> str:
@@ -659,6 +669,13 @@ def edit_ledger_path(root: str, stem: str) -> str:
 
 def kept_edits(held: Mapping[str, Any]) -> dict[str, SessionEdit]:
     return {target: SessionEdit(path, since) for target, (path, since) in held.items()}
+
+
+def kept_writes(stamp: Iterable[Any], files: Mapping[str, Any], dirty: Iterable[str]) -> KnownWrites:
+    head, indexed = stamp
+    absent: dict[str, FileStamp | None] = {path: None for path, held in files.items() if held is None}
+    present = {path: (size, at) for path, held in files.items() if held is not None for size, at in [held]}
+    return KnownWrites((head, indexed), {**absent, **present}, tuple(dirty))
 
 
 def read_edit_ledger(path: str, *, closure: Closure) -> EditLedger:
@@ -672,6 +689,7 @@ def read_edit_ledger(path: str, *, closure: Closure) -> EditLedger:
                 for checkout, ((head, indexed), edits) in held[SETTLED].items()
             },
             frozenset(held[WORKED]),
+            {checkout: kept_writes(*kept) for checkout, kept in held.get(KNOWN, {}).items()},
         )
     except AttributeError, KeyError, TypeError, ValueError:
         return EditLedger({}, {}, {}, frozenset())
@@ -691,19 +709,13 @@ def write_edit_ledger(path: str, ledger: EditLedger, *, closure: Closure) -> Non
         UNSETTLED: dict(ledger.unsettled),
         SETTLED: dict(ledger.settled),
         WORKED: sorted(ledger.worked),
+        KNOWN: dict(ledger.known),
     }
     write_ledger(path, held, closure=closure)
 
 
-def checkout_stamp(checkout: str, *, closure: Closure) -> CheckoutStamp | None:
-    head = git_files.commit_of(checkout, git_args.HEAD, closure.files)
-    folder = git_files.own_dir(checkout, closure.files)
-    if head is None or folder is None:
-        return None
-    try:
-        return head, closure.files.modified(os.path.join(folder, git_args.INDEX))
-    except OSError:
-        return None
+def checkout_stamp(checkout: str, *, closure: Closure) -> git_files.CheckoutStamp | None:
+    return git_files.checkout_stamp(checkout, closure.files)
 
 
 def plan_ahead(checkouts: Iterable[str], *, closure: Closure | Adapters) -> None:
@@ -715,9 +727,9 @@ def plan_ahead(checkouts: Iterable[str], *, closure: Closure | Adapters) -> None
     )
 
 
-def stamp_before_status(checkout: str, cache: StatusCache, *, closure: Closure) -> CheckoutStamp | None:
+def stamp_before_status(checkout: str, cache: StatusCache, *, closure: Closure) -> git_files.CheckoutStamp | None:
     if checkout_status.is_ahead(checkout):
-        ahead: CheckoutStamp | None = checkout_status.stamp_ahead(checkout)
+        ahead: git_files.CheckoutStamp | None = checkout_status.stamp_ahead(checkout)
         return ahead
     if checkout_key(checkout) in cache or checkout_status.already_read(checkout):
         return None
@@ -784,7 +796,7 @@ def settled_ledger(
     folded: Folded,
     places: Places,
     changed: Mapping[str, set[str] | None],
-    stamps: Mapping[str, CheckoutStamp | None],
+    stamps: Mapping[str, git_files.CheckoutStamp | None],
     may_join: Callable[[str], bool],
 ) -> EditLedger:
     earlier = folded.ledger.settled
@@ -874,11 +886,25 @@ def uncommitted_session_edits(
     places = edit_places(edits, checkouts)
     edited = dict.fromkeys(checkout for _, checkout, _ in places.values())
     written = closure.written(session_id)
-    targets = {*cadence.session_command_checkouts(transcript, workspace), *written}
-    stamps = {checkout: stamp_before_status(checkout, cache, closure=closure) for checkout in edited}
-    read_statuses([*edited, *targeted(checkouts, targets)], cache, closure=closure)
+    reached = {*cadence.session_command_checkouts(transcript, workspace), *written}
+    targets = holding_command_files(checkouts, reached, written, session_id)
+    files = {
+        checkout: written_stamps(checkout, written[checkout], closure=closure)
+        for checkout in targets
+        if checkout not in edited and not own(checkout)
+    }
+    known = still_known(folded.held.known, files, closure=closure)
+    unknown = [checkout for checkout in files if checkout not in known]
+    begun = {checkout for checkout in unknown if checkout_status.is_ahead(checkout)}
+    stamps = {checkout: stamp_before_status(checkout, cache, closure=closure) for checkout in [*edited, *unknown]}
+    read_statuses([*edited, *(checkout for checkout in targets if checkout not in known)], cache, closure=closure)
     changed = changed_in(edited, cache)
-    ledger = settled_ledger(folded, places, changed, stamps, may_join)
+    fresh = {checkout: stamps[checkout] for checkout in unknown if checkout not in begun}
+    learned = learned_writes(fresh, files, cache)
+    checkout_status.leave_unplanned([*begun, *learned])
+    ledger = dataclasses.replace(settled_ledger(folded, places, changed, stamps, may_join), known={**known, **learned})
+    remembered: StatusCache = {checkout_key(checkout): set(kept.dirty) for checkout, kept in known.items()}
+    answers = {**remembered, **cache}
     if ledger != folded.held:
         write_edit_ledger(session_edit_ledger(cadence, transcript, closure=closure), ledger, closure=closure)
     dirty = dirty_edits(edits, places, changed)
@@ -889,7 +915,7 @@ def uncommitted_session_edits(
             found.append((repo, checkout, relative))
     found += [
         entry
-        for entry in files_commands_left(targets, written, session_id, checkouts, cache, seen, closure=closure)
+        for entry in files_commands_left(targets, written, session_id, checkouts, answers, seen, closure=closure)
         if not from_the_merge(entry[CHECKOUT_PART], entry[RELATIVE_PART])
     ]
     return found
@@ -907,18 +933,55 @@ def command_changed_files(
     *,
     closure: Closure | Adapters,
 ) -> list[Edit]:
-    targets = {*cadence.session_command_checkouts(transcript, workspace), *journaled}
-    if not targets:
+    reached = {*cadence.session_command_checkouts(transcript, workspace), *journaled}
+    if not reached:
         return []
     closure = built(closure, process_closure)
-    read_statuses(targeted(checkouts, targets), cache, closure=closure)
-    return files_commands_left(
-        targets, closure.written(session_id), session_id, checkouts, cache, seen, closure=closure
-    )
+    written = closure.written(session_id)
+    targets = holding_command_files(checkouts, reached, written, session_id)
+    read_statuses(targets, cache, closure=closure)
+    return files_commands_left(targets, written, session_id, checkouts, cache, seen, closure=closure)
 
 
-def targeted(checkouts: Iterable[tuple[str, str]], targets: Collection[str]) -> list[str]:
-    return [checkout for checkout, _ in checkouts if checkout in targets]
+def holding_command_files(
+    checkouts: Iterable[tuple[str, str]], reached: Collection[str], written: Mapping[str, set[str]], session_id: str
+) -> list[str]:
+    return [
+        checkout
+        for checkout, _ in checkouts
+        if checkout in reached and (written.get(checkout) or session_home.own_worktree(checkout, session_id))
+    ]
+
+
+def written_stamps(checkout: str, paths: Iterable[str], *, closure: Closure) -> dict[str, FileStamp | None]:
+    return {path: closure.files.stamp(os.path.normpath(os.path.join(checkout, path))) for path in paths}
+
+
+def still_known(
+    held: Mapping[str, KnownWrites], files: Mapping[str, Mapping[str, FileStamp | None]], *, closure: Closure
+) -> dict[str, KnownWrites]:
+    return {
+        checkout: kept
+        for checkout, kept in held.items()
+        if kept.files == files.get(checkout) and kept.stamp == checkout_stamp(checkout, closure=closure)
+    }
+
+
+def learned_writes(
+    stamps: Mapping[str, git_files.CheckoutStamp | None],
+    files: Mapping[str, Mapping[str, FileStamp | None]],
+    cache: StatusCache,
+) -> dict[str, KnownWrites]:
+    return {
+        checkout: KnownWrites(stamp, files[checkout], dirty_among(files[checkout], paths))
+        for checkout, stamp in stamps.items()
+        if stamp is not None and (paths := cache[checkout_key(checkout)]) is not None
+    }
+
+
+def dirty_among(written: Iterable[str], dirty: Iterable[str]) -> tuple[str, ...]:
+    measured = {path_case(path) for path in written}
+    return tuple(sorted(path for path in dirty if path_case(path) in measured))
 
 
 def files_commands_left(

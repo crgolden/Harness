@@ -70,34 +70,6 @@ def test_control_a_missing_record_is_none() -> None:
     assert check.gate_record(gate_command(folder(word())), cadence=Bench().cadence) is None
 
 
-def test_must_read_a_running_gate_that_gave_its_slot_back_as_holding_none() -> None:
-    bench = Bench()
-    bench.record(bench.checkout, {check.VERDICT: check.RUNNING, check.SLOTRELEASED: True})
-    assert check.slot_released(gate_command(bench.checkout), cadence=bench.cadence) is True
-
-
-def test_control_a_running_gate_still_holding_its_slot_holds_it() -> None:
-    bench = Bench()
-    bench.record(bench.checkout, {check.VERDICT: check.RUNNING, check.SLOTRELEASED: False})
-    assert check.slot_released(gate_command(bench.checkout), cadence=bench.cadence) is False
-
-
-def test_control_a_running_gate_whose_record_says_nothing_of_its_slot_holds_it() -> None:
-    bench = Bench()
-    bench.record(bench.checkout, {check.VERDICT: check.RUNNING})
-    assert check.slot_released(gate_command(bench.checkout), cadence=bench.cadence) is False
-
-
-def test_control_a_finished_gate_marked_released_holds_nothing_to_give_back() -> None:
-    bench = Bench()
-    bench.record(bench.checkout, {check.VERDICT: word(), check.SLOTRELEASED: True})
-    assert check.slot_released(gate_command(bench.checkout), cadence=bench.cadence) is False
-
-
-def test_control_a_gate_whose_record_cannot_be_read_holds_its_slot() -> None:
-    assert check.slot_released(gate_command(folder(word())), cadence=Bench().cadence) is False
-
-
 def test_must_read_when_the_newest_gate_started_from_its_record() -> None:
     bench = Bench()
     seconds = generated.number()

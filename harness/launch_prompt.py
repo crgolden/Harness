@@ -28,6 +28,8 @@ ENTRIES_FOLDER = "entries"
 PROMPT_HOOK_FILE = "prompt_hook.py"
 FAILURE_LOG = os.path.join("adapters", "launch_failure_io.py")
 RECORD = "record"
+STARTED_VERSION = os.path.join("adapters", "started_version_io.py")
+HOLD = "hold"
 LOAD_FAILED = "The prompt check in the Harness checkout could not load ({error}: {detail})"
 TOKENS_FAILED = "; stop_tokens could not load either ({error}: {detail})"
 GOAL_HELD_BACK = (
@@ -94,7 +96,10 @@ def failure_response(raw: bytes, failure: BaseException) -> str | None:
 def main() -> None:
     raw = sys.stdin.buffer.read()
     here = os.path.dirname(os.path.abspath(__file__))
-    failure = run(raw, os.path.join(here, ENTRIES_FOLDER, PROMPT_HOOK_FILE))
+    load: Callable[..., object] = runpy.run_path
+    with contextlib.suppress(Exception):
+        load = runpy.run_path(os.path.join(here, STARTED_VERSION))[HOLD](os.path.dirname(here))
+    failure = run(raw, os.path.join(here, ENTRIES_FOLDER, PROMPT_HOOK_FILE), load)
     if failure is not None:
         response = failure_response(raw, failure)
         if response:

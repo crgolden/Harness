@@ -7,7 +7,11 @@ RUN_NAME = "__main__"
 
 
 def main() -> None:
-    sys.path.insert(FIRST_SEARCH_PATH, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    sys.path.insert(FIRST_SEARCH_PATH, root)
+    from harness.adapters import started_version_io
+
+    started_version_io.hold(root)
     from harness.adapters import console_io
     from harness.entries import live_adapters, live_paths
     from harness.hooks import hook_timings, message_display_check

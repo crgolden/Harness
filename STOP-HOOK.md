@@ -852,15 +852,21 @@ Every check that asks what a checkout holds uncommitted reads it through `harnes
 `git status` per checkout, one parser, and one memo that `begin_decision` opens and `end_decision` closes, so the
 closure, the parking lot, the commit blocks, the cadence rules and the gate state share the same reading.
 
-The first check that asks about a checkout starts every reading the stop is likely to need (`checkouts_read_ahead`). A
-stop keeps the checkouts it read as `<session>.checkouts.json` in the hook's state folder, and the session's next stop
-plans one `git status` for each (`checkout_status.plan_ahead`): they start together with the first status asked, on
-threads of their own, so a check that asks later waits only for what is left of its status, and a stop that asks about
-no checkout starts none. A checkout not on the list is read when it is asked about. The list is what the last stop to
+A stop starts every reading it is likely to need before the hook itself loads. A stop keeps the checkouts it read as
+`<session>.checkouts.json` in the hook's state folder (`harness/shared/read_checkouts.py`). When the session's next stop
+carries a token that ends work (`stop_tokens.RE_WORK_ENDING`), `launch_stop.py` runs `entries/stop_statuses.py` first,
+which starts one `git status` for each on threads of their own (`checkout_status.start_early`), so they run while the
+hook loads and a check that asks waits only for what is left of its status. A stop with no such token plans the same
+statuses instead (`checkouts_read_ahead`, `checkout_status.plan_ahead`): they start with the first status asked, and a
+stop that asks about no checkout starts none. A checkout not on the list is read when it is asked about. The list is what the last stop to
 read any checkout read and nothing else, so a checkout no check asks about any more leaves it. The stop waits for a
 status nobody asked for before it writes its timing (`checkout_status.finish_ahead`), since the process could not exit
 before it anyway. Each checkout's stamp is taken before its status starts, so a status read ahead settles an edit as
 any other does, and one whose stamp could not be read settles nothing.
+
+On Windows the `git` on the path is a wrapper that starts the real program, so every git a hook waits for would start two
+processes. `adapters/process_io.py` starts the real one, found beside the wrapper (`harness/shared/git_program.py`),
+with the folders the wrapper puts on the path; a `git` that is no such wrapper is started by name.
 
 A decision changes no file, so the machine state its closure checks read is cached for that decision only:
 `decide()` empties `DECISION_STATE` and marks a decision in progress as it starts, and `decision_cache(kind)` hands
@@ -874,7 +880,13 @@ the verdict on a `QUEUED:` line's declared peer waits (`measured_wait_problem`),
 the answer the allow check already measured. Statuses several
 checkouts owe are read at the same time (`side_by_side.answers`), as are their commit logs, and a checkout whose
 `HEAD` log has not changed since the session's earliest edit there owes no `git log`: no commit can have landed the
-edit. A checkout that keeps no such log is asked. `merge_in_progress` reads `MERGE_HEAD` from the git directory,
+edit. A checkout that keeps no such log is asked. A checkout the session's commands reached owes a status only when it
+is the session's own worktree or the command journal holds a file written there (`holding_command_files`): in any other,
+no dirty file is the session's, whatever git would say. A shared checkout read only for its journaled files is remembered
+in the session's edit ledger (`KnownWrites`): its commit and index stamp, each file's size and time, and which were
+dirty. While all of them stand it owes no status. The files are stamped before the status starts, so a status read
+ahead is not remembered, and its checkout leaves the list the next stop plans (`checkout_status.leave_unplanned`).
+`merge_in_progress` reads `MERGE_HEAD` from the git directory,
 following a worktree's `gitdir:` file, with no process. `test_closure_git_calls.py` counts the git calls through a fake `run_git`.
 
 ### The state lives under the account root, out of every session's tools

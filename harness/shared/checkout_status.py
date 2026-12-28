@@ -35,32 +35,50 @@ class Ahead(NamedTuple):
 
 
 AHEAD: dict[str, Ahead] = {}
+EARLY: dict[str, Ahead] = {}
 PLANNED: list[Callable[[], None]] = []
+UNPLANNED: set[str] = set()
 
 
 def begin_decision() -> None:
     READINGS[:] = [{}]
     AHEAD.clear()
+    AHEAD.update(EARLY)
     PLANNED.clear()
+    UNPLANNED.clear()
 
 
 def end_decision() -> None:
     READINGS.clear()
     AHEAD.clear()
+    EARLY.clear()
     PLANNED.clear()
+    UNPLANNED.clear()
 
 
 def checkout_key(checkout: str) -> str:
     return os.path.normcase(os.path.abspath(checkout))
 
 
-def read_ahead[Status: Ran](
+def begun[Status: Ran](
     checkouts: Iterable[str], ask: Callable[[str], Status], stamp: Callable[[str], object]
-) -> None:
+) -> dict[str, Ahead]:
     unread = {key: checkout for checkout in checkouts if (key := checkout_key(checkout)) not in AHEAD}
     stamps = [stamp(checkout) for checkout in unread.values()]
     statuses = side_by_side.started(ask, list(unread.values()))
-    AHEAD.update(zip(unread, map(Ahead, stamps, statuses, strict=True), strict=True))
+    return dict(zip(unread, map(Ahead, stamps, statuses, strict=True), strict=True))
+
+
+def read_ahead[Status: Ran](
+    checkouts: Iterable[str], ask: Callable[[str], Status], stamp: Callable[[str], object]
+) -> None:
+    AHEAD.update(begun(checkouts, ask, stamp))
+
+
+def start_early[Status: Ran](
+    checkouts: Iterable[str], ask: Callable[[str], Status], stamp: Callable[[str], object]
+) -> None:
+    EARLY.update(begun(checkouts, ask, stamp))
 
 
 def plan_ahead[Status: Ran](
@@ -88,8 +106,12 @@ def stamp_ahead(checkout: str) -> Any:
     return None if ahead is None else ahead.stamp
 
 
+def leave_unplanned(checkouts: Iterable[str]) -> None:
+    UNPLANNED.update(map(checkout_key, checkouts))
+
+
 def read_checkouts() -> list[str]:
-    return sorted(next(iter(READINGS), {}))
+    return sorted(next(iter(READINGS), {}).keys() - UNPLANNED)
 
 
 def already_read(checkout: str) -> bool:

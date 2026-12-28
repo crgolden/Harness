@@ -15,6 +15,13 @@ class GitFiles(FolderChecks, Protocol):
     def read_text(self, path: str) -> str: ...
 
 
+class StampedFiles(GitFiles, Protocol):
+    def modified(self, path: str) -> float: ...
+
+
+type CheckoutStamp = tuple[str, float]
+
+
 def git_text(path: str, files: GitFiles) -> str | None:
     try:
         return files.read_text(path).strip()
@@ -64,6 +71,17 @@ def commit_of(checkout: str, name: str, files: GitFiles) -> str | None:
     own, common = dirs
     found = ref_sha(own, common, name if name == git_args.HEAD else git_args.REMOTES_PREFIX + name, files)
     return found if is_commit_id(found) else None
+
+
+def checkout_stamp(checkout: str, files: StampedFiles) -> CheckoutStamp | None:
+    head = commit_of(checkout, git_args.HEAD, files)
+    folder = own_dir(checkout, files)
+    if head is None or folder is None:
+        return None
+    try:
+        return head, files.modified(os.path.join(folder, git_args.INDEX))
+    except OSError:
+        return None
 
 
 def level_with(checkout: str, name: str, files: GitFiles) -> bool:

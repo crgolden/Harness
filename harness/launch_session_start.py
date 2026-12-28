@@ -16,6 +16,8 @@ TIMINGS_HOOK = "session-start"
 HOOK = os.path.join("adapters", "session_start_io.py")
 FAILURE_LOG = os.path.join("adapters", "launch_failure_io.py")
 RECORD = "record"
+STARTED_VERSION = os.path.join("adapters", "started_version_io.py")
+HOLD = "hold"
 RULES_CARD_LABEL = "harness/hooks/stop-hook-rules.txt"
 ERROR_WIDTH = 200
 UTF8 = "utf-8"
@@ -82,7 +84,10 @@ def failure_response(failure: BaseException) -> str:
 def main() -> None:
     raw = sys.stdin.buffer.read()
     here = os.path.dirname(os.path.abspath(__file__))
-    failure = run(raw, os.path.join(here, HOOK))
+    load: Callable[..., object] = runpy.run_path
+    with contextlib.suppress(Exception):
+        load = runpy.run_path(os.path.join(here, STARTED_VERSION))[HOLD](os.path.dirname(here))
+    failure = run(raw, os.path.join(here, HOOK), load)
     if failure is not None:
         response = failure_response(failure)
         sys.stdout.write(response)

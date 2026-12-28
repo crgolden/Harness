@@ -27,6 +27,9 @@ RE_TRAILING_QUESTION = deferred_pattern.deferred(re.escape(QUESTION_MARK) + r"[\
 GOAL_TOKEN = "GOAL"
 RE_GOAL_LINE = token_line(GOAL_TOKEN)
 HANDOFF_TOKENS = (QUEUED, WAITING, NEEDED)
+RE_WORK_ENDING = deferred_pattern.deferred(
+    TOKEN_LEAD + plain_words.either((*HANDOFF_TOKENS, DONE)) + TOKEN_COLON + TOKEN_PAYLOAD, re.MULTILINE
+)
 REASON_SUFFIX = "_REASON"
 
 

@@ -36,6 +36,8 @@ ENTRIES_FOLDER = "entries"
 DISPATCHER_FILE = "hook_dispatcher.py"
 FAILURE_LOG = os.path.join("adapters", "launch_failure_io.py")
 RECORD = "record"
+STARTED_VERSION = os.path.join("adapters", "started_version_io.py")
+HOLD = "hold"
 LOAD_FAILED_REASON = (
     "Blocked: the hook dispatcher in the Harness checkout could not load ({error}: {detail}), and a check that cannot "
     "run never lets a call through, so every tool call is denied until the operator repairs it. Do not retry and do "
@@ -91,7 +93,10 @@ def failure_response(raw: bytes, failure: BaseException, tools: str) -> str | No
 def main() -> None:
     raw = sys.stdin.buffer.read()
     here = os.path.dirname(os.path.abspath(__file__))
-    failure = run(raw, os.path.join(here, ENTRIES_FOLDER, DISPATCHER_FILE))
+    load: Callable[..., object] = runpy.run_path
+    with contextlib.suppress(Exception):
+        load = runpy.run_path(os.path.join(here, STARTED_VERSION))[HOLD](os.path.dirname(here))
+    failure = run(raw, os.path.join(here, ENTRIES_FOLDER, DISPATCHER_FILE), load)
     if failure is not None:
         response = failure_response(raw, failure, os.path.dirname(here))
         if response:

@@ -13,6 +13,7 @@ How the Harness code is laid out and the rules each part holds. The hooks' own d
 | `harness/hooks/`, `harness/shared/`, `harness/skills/<skill>/` | Logic: it takes data or a port, never an adapter |
 | `harness/launch_*.py` | The launchers settings.json names; each loads with the standard library alone, so a broken checkout still fails closed |
 | `harness/failed_launches.py` | The line a launcher logs when its hook cannot load |
+| `harness/started_version.py` | Which commit a running hook started on, and which modules it loads from that commit |
 | `skills/<skill-name>/` | `SKILL.md` and thin `scripts/<cli>.py` bootstraps that put the clone on `sys.path` and call an entry |
 | `tests/` | The unit tier, mirroring the package: generated data and in-memory fakes (`tests/fakes.py`), no disk |
 | `integration/` | Adapters against their real dependency and entry wiring over checked-in data (`integration/data/`) |

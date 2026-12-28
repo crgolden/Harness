@@ -142,6 +142,47 @@ def test_must_take_the_stamp_of_a_checkout_before_its_status_is_asked() -> None:
     assert (checkout_status.stamp_ahead(checkout), asks.checkouts) == ((), [checkout])
 
 
+def started_early(asks: Asks, checkout: str, stamp: str) -> None:
+    checkout_status.end_decision()
+    checkout_status.start_early([checkout], asks.status, lambda _: stamp)
+
+
+def test_must_answer_a_status_started_before_the_decision_with_no_other_status() -> None:
+    asks, checkout, stamp = Asks(), folder(word()), word()
+    started_early(asks, checkout, stamp)
+    checkout_status.begin_decision()
+    checkout_status.read(checkout, asks.status)
+    assert (checkout_status.stamp_ahead(checkout), asks.checkouts) == (stamp, [checkout])
+
+
+def test_must_keep_a_status_started_early_when_each_reader_opens_the_decision() -> None:
+    asks, checkout = Asks(), folder(word())
+    started_early(asks, checkout, word())
+    checkout_status.begin_decision()
+    checkout_status.begin_decision()
+    checkout_status.read(checkout, asks.status)
+    assert asks.checkouts == [checkout]
+
+
+def test_must_not_plan_a_second_status_for_one_started_before_the_decision() -> None:
+    asks, checkout = Asks(), folder(word())
+    started_early(asks, checkout, word())
+    planned(asks, checkout)
+    checkout_status.read(checkout, asks.status)
+    assert asks.checkouts == [checkout]
+
+
+def test_control_the_next_decision_reads_again_a_checkout_started_before_the_last_one() -> None:
+    asks, checkout = Asks(), folder(word())
+    started_early(asks, checkout, word())
+    checkout_status.begin_decision()
+    checkout_status.finish_ahead()
+    checkout_status.end_decision()
+    checkout_status.begin_decision()
+    checkout_status.read(checkout, asks.status)
+    assert asks.checkouts == [checkout, checkout]
+
+
 def test_control_a_checkout_not_read_ahead_has_no_stamp() -> None:
     begun_ahead(Asks(), folder(word()), word())
     assert checkout_status.stamp_ahead(folder(word())) is None
@@ -152,6 +193,25 @@ def test_must_list_only_the_checkouts_the_decision_asked_for() -> None:
     begun_ahead(asks, ahead, word())
     checkout_status.read(asked, asks.status)
     assert checkout_status.read_checkouts() == [checkout_status.checkout_key(asked)]
+
+
+def read_and_left_unplanned(checkout: str) -> None:
+    checkout_status.begin_decision()
+    checkout_status.leave_unplanned([checkout])
+    checkout_status.read(checkout, Asks().status)
+
+
+def test_must_leave_out_of_the_list_a_checkout_the_next_stop_must_not_plan() -> None:
+    read_and_left_unplanned(folder(word()))
+    assert checkout_status.read_checkouts() == []
+
+
+def test_control_the_next_decision_lists_a_checkout_the_last_one_left_unplanned() -> None:
+    checkout = folder(word())
+    read_and_left_unplanned(checkout)
+    checkout_status.begin_decision()
+    checkout_status.read(checkout, Asks().status)
+    assert checkout_status.read_checkouts() == [checkout_status.checkout_key(checkout)]
 
 
 def test_control_no_open_decision_lists_no_checkout() -> None:

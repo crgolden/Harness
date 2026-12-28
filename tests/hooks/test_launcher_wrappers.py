@@ -196,6 +196,19 @@ def test_control_a_stop_hook_that_ends_cleanly_ends_the_launch() -> None:
         launched(launch_stop.run, given)
 
 
+def test_must_start_the_stop_s_statuses_with_its_payload_before_the_hook_loads() -> None:
+    streams, raw, seen = Streams(), generated.text().encode(), list[tuple[bytes, int]]()
+    loader = Loader(streams)
+    launch_stop.run(
+        raw,
+        generated.lowercase_token(),
+        loader,
+        streams=streams,
+        ahead=lambda given: seen.append((given, len(loader.calls))),
+    )
+    assert (seen, len(loader.calls)) == ([(raw, len(()))], len(seen))
+
+
 def test_must_tell_the_stop_hook_when_its_load_began() -> None:
     streams, path, began = Streams(), generated.lowercase_token(), float(generated.number())
     loader = Loader(streams)
