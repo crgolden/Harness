@@ -7948,7 +7948,13 @@ def save_full_reason(
 
 GOAL_HELD_STOP_REASON = messages.Message(
     "stop_check.GOAL_HELD_STOP_REASON",
-    "the turn ended on an earned stop ({signal}) while /goal is not met, because {clause}.",
+    "the turn ended on an earned stop ({signal}) while /goal is not met, because {clause}. {rule}",
+)
+GOAL_FEEDBACK_RULE = messages.Message(
+    "stop_check.GOAL_FEEDBACK_RULE",
+    "This stop was judged on the work the session declared. When goal feedback beside this line names unfinished work "
+    "that waits on no gate, landing or answer, declare that work and start it in the next turn. When everything it "
+    "names waits, act on whatever started the turn and end it on the same stop.",
 )
 ENDED_HEAD = "Stop hook: "
 GOAL_HELD_CLAUSES = {
@@ -7971,7 +7977,9 @@ REFUSAL_CLAUSE = messages.Message(
 
 def goal_held_reason(signal: str) -> str:
     clause = said(REFUSAL_CLAUSE) if refused_signal(signal) else GOAL_HELD_CLAUSES[signal]
-    return ENDED_HEAD + said(GOAL_HELD_STOP_REASON, signal=signal[len(ALLOW_PREFIX) :], clause=clause)
+    return ENDED_HEAD + said(
+        GOAL_HELD_STOP_REASON, signal=signal[len(ALLOW_PREFIX) :], clause=clause, rule=said(GOAL_FEEDBACK_RULE)
+    )
 
 
 class GoalEnds(NamedTuple):
@@ -8588,10 +8596,29 @@ WAIT_PROMISE_REASON = messages.Message(
     "promise is false. Do that work now with a tool call, or drop the promise; a plan that waits on the same thing "
     "(once, when, after, as soon as, until, if) is no promise.\n{rules_pointer}",
 )
+WAIT_UNDONE_SIGNAL = "block:wait-undone"
+WAIT_UNDONE_REASON = messages.Message(
+    "stop_check.WAIT_UNDONE_REASON",
+    "this QUEUED:/WAITING: stop also says work of yours is not done ({undone!r}), so the wait is not all that is "
+    "left. Declare that work as an item and do it now with a tool call; leaving the sentence out hides the work and "
+    "is the violation. Work that waits on something first says so in that sentence (once, when, after, as soon as, "
+    "until, if).\n{rules_pointer}",
+)
 WAIT_TOKENS = (stop_tokens.QUEUED, stop_tokens.WAITING)
 FUTURE_WORK_PHRASES = ("I'll", "I will", "I'm going to", "I am going to", "next I", "next, I")
+UNDONE_WORK_PHRASES = (
+    "I haven't",
+    "I have not",
+    "I also haven't",
+    "I also have not",
+    "I still haven't",
+    "I still have not",
+    "I still need to",
+    "I still have to",
+)
 WAITS_FIRST_WORDS = ("once", "when", "after", "as soon as", "until", "if")
 RE_FUTURE_WORK = phrase_pattern(FUTURE_WORK_PHRASES)
+RE_UNDONE_WORK = phrase_pattern(UNDONE_WORK_PHRASES)
 RE_WAITS_FIRST = deferred_pattern.deferred(
     r"\b(?:" + plain_words.alternation(WAITS_FIRST_WORDS) + r")\b", re.IGNORECASE
 )
@@ -8615,14 +8642,22 @@ RANGED_COUNT_REASON = messages.Message(
 )
 
 
-def promise_beside_wait(text: str | None) -> str | None:
+def said_beside_wait(text: str | None, patterns: tuple[re.Pattern[str], ...]) -> str | None:
     if text is None or not any(stop_tokens.token_line(token).search(text) for token in WAIT_TOKENS):
         return None
     for sentence in RE_PROSE_SENTENCE.split(text):
-        found = RE_ANNOUNCE.search(sentence) or RE_FUTURE_WORK.search(sentence)
+        found = next((match for pattern in patterns if (match := pattern.search(sentence))), None)
         if found and not RE_WAITS_FIRST.search(sentence):
             return found.group()
     return None
+
+
+def promise_beside_wait(text: str | None) -> str | None:
+    return said_beside_wait(text, (RE_ANNOUNCE, RE_FUTURE_WORK))
+
+
+def undone_beside_wait(text: str | None) -> str | None:
+    return said_beside_wait(text, (RE_UNDONE_WORK,))
 
 
 def vetoed(
@@ -8643,6 +8678,9 @@ def vetoed(
     promise = promise_beside_wait(text) if ending else None
     if promise:
         return WAIT_PROMISE_SIGNAL, refused(WAIT_PROMISE_REASON, promise=promise)
+    undone = undone_beside_wait(text) if ending else None
+    if undone:
+        return WAIT_UNDONE_SIGNAL, refused(WAIT_UNDONE_REASON, undone=undone)
     goal = report() if signal in REPORT_OWED_SIGNALS else None
     if goal:
         return AUDIT_REPORT_SIGNAL, refused(AUDIT_REPORT_REASON, goal=goal)

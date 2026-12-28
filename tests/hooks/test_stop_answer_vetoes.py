@@ -149,3 +149,37 @@ def test_must_read_the_first_promise_of_a_later_sentence(future_work_phrase: str
         (phrase() + picks.first(check.SENTENCE_MARKS), line(promise, phrase()), token_line(stop_tokens.WAITING))
     )
     assert check.promise_beside_wait(text) == promise
+
+
+@pytest.mark.parametrize("wait_token", check.WAIT_TOKENS)
+@pytest.mark.parametrize("undone_work_phrase", check.UNDONE_WORK_PHRASES)
+def test_must_refuse_a_wait_that_names_undone_work(undone_work_phrase: str, wait_token: str) -> None:
+    undone = undone_work_phrase
+    text = text_lines.LINE_END.join((line(undone, phrase()), token_line(wait_token)))
+    found = check.vetoed((check.QUEUED_GATE_SIGNAL, word()), text, False, Report(), asked=Asked())
+    assert found == (check.WAIT_UNDONE_SIGNAL, check.refused(check.WAIT_UNDONE_REASON, undone=undone))
+
+
+@pytest.mark.parametrize("undone_work_phrase", check.UNDONE_WORK_PHRASES)
+def test_control_the_operators_grant_beside_undone_work_stands(undone_work_phrase: str) -> None:
+    decided = (check.GRANT_SIGNAL, word())
+    text = text_lines.LINE_END.join((line(undone_work_phrase, phrase()), token_line(stop_tokens.QUEUED)))
+    assert check.vetoed(decided, text, False, Report(), asked=Asked()) == decided
+
+
+@pytest.mark.parametrize("waits_first_word", check.WAITS_FIRST_WORDS)
+@pytest.mark.parametrize("undone_work_phrase", check.UNDONE_WORK_PHRASES)
+def test_control_undone_work_that_waits_first_is_a_wait(waits_first_word: str, undone_work_phrase: str) -> None:
+    waiting = line(undone_work_phrase, phrase(), waits_first_word, phrase())
+    text = text_lines.LINE_END.join((waiting, token_line(stop_tokens.QUEUED)))
+    assert check.undone_beside_wait(text) is None
+
+
+@pytest.mark.parametrize("undone_work_phrase", check.UNDONE_WORK_PHRASES)
+def test_control_undone_work_with_no_wait_line_is_left_to_the_other_checks(undone_work_phrase: str) -> None:
+    text = text_lines.LINE_END.join((line(undone_work_phrase, phrase()), token_line(stop_tokens.NEEDED)))
+    assert check.undone_beside_wait(text) is None
+
+
+def test_control_a_wait_naming_no_undone_work_is_none() -> None:
+    assert check.undone_beside_wait(text_lines.LINE_END.join((phrase(), token_line(stop_tokens.WAITING)))) is None

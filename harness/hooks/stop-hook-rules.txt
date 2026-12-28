@@ -103,6 +103,8 @@ line except the question:
   Waiting on something nobody started, or on your own unfinished edit, is neither QUEUED: nor WAITING:. A QUEUED: or
   WAITING: stop that also promises more work ("I'll read X next", "next I'll") is refused: the wait ends the turn, so
   the promise is false. A plan that waits on the same thing ("once the slot frees", "if it fails") is no promise.
+  One that says work of yours is not done ("I haven't compared the backup") is refused too: declare that work and do
+  it, never leave the sentence out. Work that waits on something first says so in that sentence.
 - **`BUGGED:`** is the last resort, for a defect in this hook that refuses every honest token: the line names the
   check that refuses them and why no other token applies. It earns a stop only once a fresh headless session has
   reviewed the claim against your declaration and this hook's recent refusals and agreed: run

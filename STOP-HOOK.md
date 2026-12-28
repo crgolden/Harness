@@ -213,6 +213,12 @@ sentence of future work (`FUTURE_WORK_PHRASES`) that names nothing it waits on f
 ends the turn, so the promised work is never done. Rows: `tests/hooks/test_stop_answer_vetoes.py`,
 `tests/hooks/test_stop_entry.py`.
 
+**A QUEUED: or WAITING: stop that says work of the session's own is not done is refused** (`undone_beside_wait()`,
+`block:wait-undone`), under the same terms: a sentence in `UNDONE_WORK_PHRASES` ("I haven't compared the backup") that
+names nothing it waits on first. The queued-open check reads only declared items, so undeclared work would otherwise
+end the turn as a wait. Work the reply leaves out is invisible here; the `/goal` evaluator names it, and
+`GOAL_FEEDBACK_RULE` sends the next turn to it. Rows: `tests/hooks/test_stop_answer_vetoes.py`.
+
 **A ranged answer to a how-many question is refused** (`ranged_answer()`, `block:ranged-count`) when `decide()`
 allowed the stop and it is no operator ending (`OPERATOR_ENDINGS`); a refusal `decide()` made keeps its own reasons.
 It applies when the reply holds a range (two numerals joined by `to` or a dash, two number words joined by `or` or
@@ -997,7 +1003,15 @@ nothing. Any other `DONE:` is the `/goal` evaluator's question, and a refused `D
 hook, so it changes nothing. `decide()` keeps returning the same `allow:` signals, so the decision log and every
 reader of it are unchanged; the `stopReason` text in the transcript is the trace. Pinned by
 `tests/hooks/test_stop_goal_ends.py` (`ends_over_goal` and the retirement, on a `GoalEnds` of fakes) and
-`tests/hooks/test_stop_goal_held_reason.py` (the reason's clause).
+`tests/hooks/test_stop_goal_held_reason.py` (the reason's clause and its rule for the next turn).
+
+**The evaluator's feedback outlives the stop it lost to.** Claude Code still writes the `/goal` hook's `Stop hook
+feedback:` record when `continue: false` ended the turn (`preventedContinuation: true` in the `stop_hook_summary`), and
+the next turn, whatever starts it, opens with that record. A queued peer message or idle notice starts one at once,
+which reads as `/goal` reopening the stop: the `dequeue` record right after the summary tells the two apart. No hook can
+remove the record, but the `stopReason` reaches the same turn as a system message beside it, so the reason ends on
+`GOAL_FEEDBACK_RULE`: unfinished work the feedback names that waits on no gate, landing or answer is declared and
+started, and only when everything it names waits does the turn end on the same stop.
 
 **A review goal closes on verdicts, not on the reviewed thing being ready.** The `/goal` evaluator judges the
 condition from the transcript's own words. When a review reports that the implementation is not ready and calls
