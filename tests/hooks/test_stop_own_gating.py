@@ -15,7 +15,6 @@ def cadence(gates: list[dict[str, Any]], checkouts: dict[str, str]) -> Any:
     hook = types.SimpleNamespace(
         STATE=cadence_hook.STATE,
         BACKGROUND=cadence_hook.BACKGROUND,
-        COMMAND=claude_code_protocol.COMMAND,
         collected=[],
         asked=[],
     )

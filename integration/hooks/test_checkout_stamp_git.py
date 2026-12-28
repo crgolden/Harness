@@ -43,6 +43,10 @@ class Checkout:
         moment = float(generated.number())
         os.utime(os.path.join(self.path, session_home.DOT_GIT, git_args.INDEX), (moment, moment))
 
+    def touch(self) -> None:
+        moment = float(generated.number())
+        os.utime(self.file, (moment, moment))
+
     def stamps_around(self, *arguments: str) -> tuple[closure.CheckoutStamp, closure.CheckoutStamp]:
         before = self.stamp()
         self.git(*arguments)
@@ -81,6 +85,7 @@ def test_must_move_the_stamp_when_a_stash_is_popped(checkout: Checkout) -> None:
 
 
 def test_control_a_decision_s_own_status_leaves_the_stamp_of_an_unchanged_checkout(checkout: Checkout) -> None:
-    checkout.git(*checkout_status.ARGUMENTS)
+    checkout.age_the_index()
+    checkout.touch()
     before, after = checkout.stamps_around(*checkout_status.ARGUMENTS)
     assert before == after

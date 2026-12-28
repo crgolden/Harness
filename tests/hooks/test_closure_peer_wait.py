@@ -339,6 +339,59 @@ def test_control_a_checkout_off_origin_s_commit_is_asked_for_its_own_commits() -
     assert held_twice(level=False) == [checkout_status.ARGUMENTS, log, log]
 
 
+def statuses_read(bench: Bench) -> list[str | None]:
+    return [checkout for checkout, arguments in bench.git.calls if arguments == checkout_status.ARGUMENTS]
+
+
+def read_for_the_wait(world: PeerWorld) -> list[str | None]:
+    bench = world.bench()
+    waits = [(world.repo, world.entry)]
+    closure.read_waited(waits, lambda peer: world.declaration, world.workspace, {}, closure=bench.closure())
+    return statuses_read(bench)
+
+
+def test_must_read_the_checkout_a_wait_is_judged_by() -> None:
+    world = PeerWorld()
+    world.peer_item(done=True)
+    assert read_for_the_wait(world) == [world.checkout]
+
+
+def test_must_read_the_main_checkout_of_a_peer_with_no_worktree() -> None:
+    world = main_world()
+    assert read_for_the_wait(world) == [world.checkout]
+
+
+def test_control_a_peer_s_open_item_naming_the_file_needs_no_status() -> None:
+    world = PeerWorld()
+    world.peer_item(done=False)
+    assert read_for_the_wait(world) == []
+
+
+def test_control_a_wait_naming_no_file_needs_no_status() -> None:
+    world = PeerWorld()
+    world.entry[declaration_fields.WAITS_ON] = {declaration_fields.PEER: world.peer, declaration.FILES: []}
+    assert read_for_the_wait(world) == []
+
+
+def test_must_judge_a_wait_already_read_with_no_other_status() -> None:
+    world = PeerWorld()
+    world.peer_item(done=True)
+    bench = world.bench()
+    checkout_status.begin_decision()
+    waits = [(world.repo, world.entry)]
+    closure.read_waited(waits, lambda peer: world.declaration, world.workspace, {}, closure=bench.closure())
+    world.judge(bench=bench)
+    assert statuses_read(bench) == [world.checkout]
+
+
+def test_must_read_the_shared_checkouts_the_peer_wrote_in_beside_its_worktrees() -> None:
+    world, other, worktree = main_world(), folder(), folder()
+    bench = world.bench()
+    shared = [(world.repo, world.peer, world.checkout), (generated.repo_name(), world.peer, other)]
+    closure.read_peer_statuses(shared, [worktree], {}, closure=bench.closure())
+    assert set(statuses_read(bench)) == {world.checkout, worktree}
+
+
 def test_control_a_peer_holding_no_waited_change_names_nothing() -> None:
     assert changed(CLEAN, CLEAN, [relative()]) == set()
 

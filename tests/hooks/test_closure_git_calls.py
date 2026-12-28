@@ -9,7 +9,9 @@ from harness.hooks import parking_lot_commits
 from harness.hooks import stop_check as check
 from harness.shared import gate_status
 from harness.testing import generated
+from tests import picks
 from tests.fakes import fake_adapters
+from tests.hooks import items_bench
 from tests.hooks import test_stop_peer_waits as peer_waits
 from tests.hooks import test_stop_queued_gate as queued_gate
 from tests.hooks.stop_bench import Recorder
@@ -83,6 +85,25 @@ def test_a_decision_judges_a_queued_lines_peer_waits_once() -> None:
 def test_control_outside_a_decision_a_queued_lines_peer_waits_are_judged_each_time() -> None:
     closure = refused_queued_line()
     assert [args for args, _ in closure.calls] == [closure.args, closure.args]
+
+
+def workable_twice() -> items_bench.Bench:
+    bench = items_bench.Bench()
+    bench.cadence.declare({word(): [(word(), False)]})
+    check.workable_item_or_holds(bench.transcript, items=bench.items)
+    check.workable_item_or_holds(bench.transcript, items=bench.items)
+    return bench
+
+
+def test_a_decision_finds_its_workable_item_once() -> None:
+    check.DECISION_STATE[check.DECIDING] = True
+    bench = workable_twice()
+    assert bench.gating.calls == [bench.gating.last_call]
+
+
+def test_control_outside_a_decision_the_workable_item_is_found_each_time() -> None:
+    bench = workable_twice()
+    assert [picks.first(args) for args, _ in bench.gating.calls] == [bench.transcript, bench.transcript]
 
 
 def test_must_hand_the_landing_read_the_checkout_and_the_adapters() -> None:

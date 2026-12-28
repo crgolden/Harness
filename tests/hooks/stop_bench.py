@@ -62,6 +62,7 @@ class FakeCadence:
         self.live = live
         self.holder = holder
         self.slot_reads: list[str | None] = []
+        self.gate_searches: list[handle.Session] = []
         self.declaration = folder(word(), word())
 
     def hook_state_root(self) -> str:
@@ -71,6 +72,7 @@ class FakeCadence:
         return self.declaration
 
     def live_peer_gate(self, transcript: handle.Session, temp_root: str | None = None) -> object:
+        self.gate_searches.append(transcript)
         return self.live
 
     def gate_slot_holder(self, directory: str | None = None) -> object:

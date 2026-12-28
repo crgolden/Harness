@@ -1,7 +1,7 @@
 import dataclasses
 import os
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -316,13 +316,11 @@ def keep_judged(
     transcript: handle.Session,
     judges: Judges,
     ask: HistoryAsk,
-    edits: Iterable[session.EditJudging],
+    edits: Sequence[session.EditJudging],
     *,
     transcripts: Adapters,
 ) -> None:
-    session.keep_history(transcript, history_judging(judges, ask), transcripts=transcripts)
-    for judging in edits:
-        session.keep_edits(transcript, judging, transcripts=transcripts)
+    session.keep_judged(transcript, history_judging(judges, ask), edits, transcripts=transcripts)
 
 
 def shell_edit_targets(call: session.ToolCall) -> list[str | None] | None:

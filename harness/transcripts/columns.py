@@ -216,6 +216,10 @@ class Row:
         return self.judged(ends_operator_turn)
 
     @functools.cached_property
+    def gives_prose(self) -> bool:
+        return self.judged(gives_prose)
+
+    @functools.cached_property
     def operator_wrote(self) -> bool:
         return self.judged(operator_wrote)
 
@@ -1332,6 +1336,10 @@ def refuses(text: str | None) -> bool:
 def user_prose(record: dict[str, Any]) -> bool:
     is_prose = isinstance(content_of(record), str) or carries_text(record)
     return is_prose and record.get(protocol.IS_COMPACT_SUMMARY) is not True
+
+
+def gives_prose(record: dict[str, Any]) -> bool:
+    return record.get(protocol.TYPE) == protocol.USER and user_prose(record)
 
 
 def ends_operator_turn(record: dict[str, Any]) -> bool:

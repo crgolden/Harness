@@ -83,6 +83,10 @@ FIXED_READS = (
     (store.CHECKOUT_PAGE, marked(store.CHECKOUT_PAGE, store.FURTHEST, store.PAGE_ROWS)),
     (store.TOOL_EDITS_NAMED, marked(store.TOOL_EDITS_NAMED)),
     (store.TOOL_EDITS_FROM, marked(store.TOOL_EDITS_FROM, store.NO_ROW)),
+    (store.EDIT_USES_FROM, marked(store.EDIT_USES_FROM, store.NO_ROW)),
+    (store.NEWEST_CALLS_AFTER, (store.NO_ROW, store.PAGE_ROWS)),
+    (store.edit_uses_of(store.PREVIOUS), marked(store.edit_uses_of(store.PREVIOUS))),
+    (store.records_at(store.PREVIOUS), marked(store.records_at(store.PREVIOUS))),
     (store.SHELL_EDITS_NAMED, marked(store.SHELL_EDITS_NAMED)),
     (store.SHELL_EDITS_FROM, marked(store.SHELL_EDITS_FROM, store.NO_ROW)),
 )

@@ -241,8 +241,9 @@ QUESTIONS: dict[Callable[..., object], Question] = {
     ),
     session.edits_named: lambda t, a, m: session.edits_named(t, EDITED_FILE, EDIT_JUDGING, transcripts=a),
     session.edits_since: lambda t, a, m: session.edits_since(t, m.at, EDIT_JUDGING, transcripts=a),
-    session.keep_history: lambda t, a, m: session.keep_history(t, KEPT_HISTORY_JUDGING, transcripts=a),
-    session.keep_edits: lambda t, a, m: session.keep_edits(t, KEPT_EDIT_JUDGING, transcripts=a),
+    session.keep_judged: lambda t, a, m: session.keep_judged(
+        t, KEPT_HISTORY_JUDGING, (KEPT_EDIT_JUDGING,), transcripts=a
+    ),
 }
 
 

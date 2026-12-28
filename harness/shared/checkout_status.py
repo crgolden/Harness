@@ -1,6 +1,7 @@
+import functools
 import os
 from collections.abc import Callable, Iterable
-from typing import Any
+from typing import Any, NamedTuple
 
 from harness.ports import Ran
 from harness.shared import git_args, plain_words, run_output, side_by_side
@@ -28,16 +29,67 @@ ONE_SPLIT = 1
 READINGS: list[dict[str, Any]] = []
 
 
+class Ahead(NamedTuple):
+    stamp: Any
+    status: Callable[[], Any]
+
+
+AHEAD: dict[str, Ahead] = {}
+PLANNED: list[Callable[[], None]] = []
+
+
 def begin_decision() -> None:
     READINGS[:] = [{}]
+    AHEAD.clear()
+    PLANNED.clear()
 
 
 def end_decision() -> None:
     READINGS.clear()
+    AHEAD.clear()
+    PLANNED.clear()
 
 
 def checkout_key(checkout: str) -> str:
     return os.path.normcase(os.path.abspath(checkout))
+
+
+def read_ahead[Status: Ran](
+    checkouts: Iterable[str], ask: Callable[[str], Status], stamp: Callable[[str], object]
+) -> None:
+    unread = {key: checkout for checkout in checkouts if (key := checkout_key(checkout)) not in AHEAD}
+    stamps = [stamp(checkout) for checkout in unread.values()]
+    statuses = side_by_side.started(ask, list(unread.values()))
+    AHEAD.update(zip(unread, map(Ahead, stamps, statuses, strict=True), strict=True))
+
+
+def plan_ahead[Status: Ran](
+    checkouts: Iterable[str], ask: Callable[[str], Status], stamp: Callable[[str], object]
+) -> None:
+    PLANNED.append(functools.partial(read_ahead, list(checkouts), ask, stamp))
+
+
+def start_planned() -> None:
+    while PLANNED:
+        PLANNED.pop()()
+
+
+def finish_ahead() -> None:
+    for ahead in AHEAD.values():
+        ahead.status()
+
+
+def is_ahead(checkout: str) -> bool:
+    return checkout_key(checkout) in AHEAD
+
+
+def stamp_ahead(checkout: str) -> Any:
+    ahead = AHEAD.get(checkout_key(checkout))
+    return None if ahead is None else ahead.stamp
+
+
+def read_checkouts() -> list[str]:
+    return sorted(next(iter(READINGS), {}))
 
 
 def already_read(checkout: str) -> bool:
@@ -48,7 +100,11 @@ def read_all[Status: Ran](checkouts: Iterable[str], ask: Callable[[str], Status]
     keys = {checkout: checkout_key(checkout) for checkout in checkouts}
     readings: dict[str, Any] = next(iter(READINGS), {})
     unread = {key: checkout for checkout, key in keys.items() if key not in readings}
-    readings.update(zip(unread, side_by_side.answers(ask, list(unread.values())), strict=True))
+    if unread:
+        start_planned()
+    unasked = {key: checkout for key, checkout in unread.items() if key not in AHEAD}
+    readings.update(zip(unasked, side_by_side.answers(ask, list(unasked.values())), strict=True))
+    readings.update({key: AHEAD[key].status() for key in unread if key in AHEAD})
     return {checkout: readings[key] for checkout, key in keys.items()}
 
 
@@ -59,6 +115,7 @@ def read[Status: Ran](checkout: str, ask: Callable[[str], Status]) -> Status:
 def read_afresh[Status: Ran](checkout: str, ask: Callable[[str], Status]) -> Status:
     for readings in READINGS:
         readings.pop(checkout_key(checkout), None)
+    AHEAD.pop(checkout_key(checkout), None)
     return read(checkout, ask)
 
 

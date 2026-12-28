@@ -248,6 +248,59 @@ def test_must_not_settle_a_file_from_a_status_its_decision_read_before_the_index
     assert world.ask() == [world.edit]
 
 
+def started_ahead(checkout: str, bench: Bench, begin: Callable[[], None]) -> None:
+    begin()
+    closure.plan_ahead([checkout], closure=bench.closure())
+    checkout_status.start_planned()
+
+
+def asked_ahead(world: Settling, begin: Callable[[], None]) -> None:
+    started_ahead(world.checkout, world.bench, begin)
+    world.ask()
+    checkout_status.end_decision()
+
+
+def test_must_not_settle_a_file_whose_checkout_had_no_index_when_its_status_was_read_ahead(
+    begin_decision: Callable[[], None],
+) -> None:
+    world = Settling()
+    world.ask()
+    world.bench.files.remove(world.git_file(git_args.INDEX))
+    started_ahead(world.checkout, world.bench, begin_decision)
+    world.stage()
+    world.ask()
+    checkout_status.end_decision()
+    world.dirty()
+    assert world.ask() == [world.edit]
+
+
+def test_must_settle_a_file_from_a_status_its_decision_read_ahead(begin_decision: Callable[[], None]) -> None:
+    world = Settling()
+    world.ask()
+    asked_ahead(world, begin_decision)
+    world.bench.git.calls.clear()
+    assert (world.ask(), world.bench.git.calls) == ([], [])
+
+
+def test_must_list_a_file_the_index_changed_under_after_its_status_was_read_ahead(
+    begin_decision: Callable[[], None],
+) -> None:
+    world = Settling()
+    world.ask()
+    asked_ahead(world, begin_decision)
+    world.stage()
+    world.dirty()
+    assert world.ask() == [world.edit]
+
+
+def test_control_reading_ahead_a_checkout_since_removed_asks_nothing_of_the_decision(
+    begin_decision: Callable[[], None],
+) -> None:
+    world, removed = Settling(), folder()
+    started_ahead(removed, world.bench, begin_decision)
+    assert (checkout_status.stamp_ahead(removed), checkout_status.read_checkouts()) == (None, [])
+
+
 def test_control_a_checkout_with_no_index_to_stamp_is_read_at_every_decision() -> None:
     world = Settling()
     world.bench.files.remove(world.git_file(git_args.INDEX))

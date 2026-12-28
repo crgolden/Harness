@@ -137,6 +137,12 @@ def test_must_judge_them_under_the_names_a_gate_launch_asks_for() -> None:
     assert asked == [(launch.gate_name, launch.history_name)]
 
 
+def test_must_judge_them_for_no_one_checkout() -> None:
+    bench = Bench()
+    ran(bench, protocol.POWERSHELL, line(word(), word()), bench.transcript())
+    assert [(ask.checkout, ask.before) for _, _, ask, _ in bench.kept_judged] == [(None, None)]
+
+
 def test_control_a_gate_launch_judges_nothing_ahead_of_its_own_reading() -> None:
     bench = Bench()
     ran(bench, protocol.POWERSHELL, workspace_gate(bench), bench.transcript())

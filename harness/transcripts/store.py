@@ -368,6 +368,13 @@ TEXT_ELSEWHERE_BRANCH = Branch(
     all_of(f"{TYPE} NOT IN ({listed((*USERS, *ASSISTANTS))})", HOLDS_TEXT),
     excluded=frozenset((*USERS, *ASSISTANTS)),
 )
+OPERATOR_TURN_END_BRANCH = typed_branch(
+    "operator_turn_end",
+    USERS,
+    f"{IS_COMPACT_SUMMARY} = 0",
+    lacks_kind(claude_code_protocol.TOOL_RESULT),
+    any_of(HOLDS_TEXT, holds_kind(columns.STRING_CONTENT_KIND)),
+)
 LINE_FLAG_BRANCHES: dict[str, tuple[Branch, ...]] = {
     "carries_result": (Branch("holds_result", holds_kind(claude_code_protocol.TOOL_RESULT)),),
     "has_text": (USER_TEXT_BRANCH, ASSISTANT_TEXT_BRANCH, TEXT_ELSEWHERE_BRANCH),
@@ -435,15 +442,8 @@ LINE_FLAG_BRANCHES: dict[str, tuple[Branch, ...]] = {
         Branch("peer_message_text", blocks=string_text_opening(claude_code_protocol.PEER_MESSAGE_OPEN)),
         NOTIFICATION_TEXT_BRANCH,
     ),
-    "ends_operator_turn": (
-        typed_branch(
-            "operator_turn_end",
-            USERS,
-            f"{IS_COMPACT_SUMMARY} = 0",
-            lacks_kind(claude_code_protocol.TOOL_RESULT),
-            any_of(HOLDS_TEXT, holds_kind(columns.STRING_CONTENT_KIND)),
-        ),
-    ),
+    "ends_operator_turn": (OPERATOR_TURN_END_BRANCH,),
+    "gives_prose": (OPERATOR_TURN_END_BRANCH, RIDER_BRANCH),
     "operator_wrote": (HUMAN_BRANCH, typed_branch("goal_pin", ATTACHMENTS, GOAL_STATUS, f"{GOAL_SENTINEL} = 1")),
     "takes_input": (
         typed_branch("queue_operation", QUEUE_OPERATIONS),
@@ -958,6 +958,7 @@ class Query(NamedTuple):
     opens_with_origin: bool | None = None
     opens_any_turn: bool | None = None
     ends_operator_turn: bool | None = None
+    gives_prose: bool | None = None
     operator_wrote: bool | None = None
     takes_input: bool | None = None
     main_request: bool | None = None
@@ -1043,6 +1044,7 @@ class Plan:
     values: tuple[Any, ...] = ()
     index: str | None = None
     blocks: bool = False
+    nested: bool = False
     lower: int = NO_ROW
     upper: int = FURTHEST
     types: frozenset[str] | None = None
@@ -1100,12 +1102,23 @@ def with_set_value(plan: Plan, column: str, value: str) -> Plan:
     return driven_by(joined_term(plan, f"{column} = ?", (value,)), SET_INDEXES[column][0], blocks=False)
 
 
+RECORDS_OF_USES = (
+    f"{RECORDS}.{START} IN "
+    f"(SELECT {RECORD} FROM {BLOCKS} INDEXED BY {USE_INDEX[0]} WHERE {TOOL_USE_ID} IN ({{values}}))"
+)
+
+
+def grouped[V](values: Sequence[V]) -> Iterator[tuple[V, ...]]:
+    return itertools.batched(values, PAGE_ROWS, strict=False)
+
+
 def id_plans(plan: Plan, query: Query) -> list[Plan]:
     if query.tool_use_ids is None:
         return [plan]
     ids = sorted(query.tool_use_ids)
     if plan.index is None:
-        return [with_block_condition(plan, f"{TOOL_USE_ID} = ?", (used,), USE_INDEX[0]) for used in ids]
+        seeking = copy.replace(plan, index=USE_INDEX[0], nested=True)
+        return [joined_term(seeking, RECORDS_OF_USES.format(values=marks(len(group))), group) for group in grouped(ids)]
     return [joined_term(plan, block_term(VALUES_IN.format(column=TOOL_USE_ID, values=marks(len(ids)))), ids)]
 
 
@@ -1200,7 +1213,7 @@ def candidate_statement(plan: Plan, order: str) -> str:
     key = f"{BLOCKS}.{RECORD}" if plan.blocks else f"{RECORDS}.{START}"
     bounds = (f"{key} < ?", f"{key} > ?") if order == DESCENDING else (f"{key} > ?", f"{key} < ?")
     where = AND.join(f"({term})" for term in (*plan.terms, *bounds))
-    source = CANDIDATE_SOURCES[(plan.blocks, plan.index is not None)].format(index=plan.index)
+    source = CANDIDATE_SOURCES[(plan.blocks, plan.index is not None and not plan.nested)].format(index=plan.index)
     return CANDIDATES.format(source=source, where=where, key=key, order=order)
 
 
@@ -2902,9 +2915,93 @@ SHELL_EDITS_NAMED = edit_select(SHELL_EDITS, SHELL_EDIT_NAME_INDEX, all_of(f"{JU
 SHELL_EDITS_FROM = edit_select(SHELL_EDITS, SHELL_EDIT_RECORD_INDEX, all_of(f"{JUDGE} = ?", f"{RECORD} >= ?"))
 
 
+USE_ROW = "used"
+ANSWER_ROW = "answer"
+EDIT_USES = (
+    f"SELECT {USES}.{RECORD}, {USES}.{TOOL_USE_ID}, {USE_ROW}.{TARGET}, {USES}.{ANSWERED}, {ANSWER_ROW}.{IS_ERROR} "
+    f"FROM {{source}} LEFT JOIN {BLOCKS} AS {USE_ROW} INDEXED BY {USE_INDEX[0]} ON "
+    f"{USE_ROW}.{TOOL_USE_ID} = {USES}.{TOOL_USE_ID} AND {USE_ROW}.{RECORD} = {USES}.{RECORD} AND "
+    f"{equals(f'{USE_ROW}.{KIND}', claude_code_protocol.TOOL_USE)} "
+    f"LEFT JOIN {BLOCKS} AS {ANSWER_ROW} INDEXED BY {USE_INDEX[0]} ON "
+    f"{ANSWER_ROW}.{TOOL_USE_ID} = {USES}.{TOOL_USE_ID} AND {ANSWER_ROW}.{RECORD} = {USES}.{ANSWERED} AND "
+    f"{equals(f'{ANSWER_ROW}.{KIND}', claude_code_protocol.TOOL_RESULT)} WHERE {{terms}}"
+)
+EDIT_USES_FROM = EDIT_USES.format(
+    source=f"{USES} INDEXED BY {USE_NAMED_INDEX[0]}", terms=all_of(f"{USES}.{NAME} = ?", f"{USES}.{RECORD} >= ?")
+)
+
+
+NAMED_USES = f"{USES}.{TOOL_USE_ID} IN ({{values}})"
+RECORDS_AT = f"SELECT {START}, {LENGTH}, {BODY} FROM {RECORDS} WHERE {START} IN ({{values}})"
+
+
+CALLS_AFTER = all_of(f"{RECORD} > ?", USE_BLOCK, TOOL_USE_ID + IS_NOT_NULL, CALLED_BY_ASSISTANT)
+NEWEST_CALLS_AFTER = (
+    f"SELECT {TOOL_USE_ID} FROM {BLOCKS} WHERE {CALLS_AFTER} ORDER BY {RECORD} DESC, {ORDINAL} DESC LIMIT ?"
+)
+
+
+def newest_calls_after(path: str | None, after: int, count: int, *, transcripts: Source) -> list[str] | Missing | None:
+    def read(held: Held) -> list[str]:
+        return [str(used) for (used,) in held.read(NEWEST_CALLS_AFTER, (after, count))]
+
+    return in_snapshot(path, transcripts, read, [])
+
+
+def edit_uses_of(count: int) -> str:
+    return EDIT_USES.format(source=USES, terms=NAMED_USES.format(values=marks(count)))
+
+
+def records_at(count: int) -> str:
+    return RECORDS_AT.format(values=marks(count))
+
+
+class EditUse(NamedTuple):
+    record: int
+    tool_use_id: str
+    target: str | None
+    answered: bool
+    failed: bool
+
+
+def edit_uses(
+    path: str | None, tools: Collection[str], floor: int, ids: Collection[str], *, transcripts: Source
+) -> list[EditUse] | Missing | None:
+    asks: list[Statement] = [(EDIT_USES_FROM, (tool, floor)) for tool in sorted(tools)]
+    asks.extend((edit_uses_of(len(group)), group) for group in grouped(sorted(ids)))
+
+    def read(held: Held) -> list[EditUse]:
+        return [
+            EditUse(int(at), str(used), target, answered is not None, bool(failed))
+            for statement, values in asks
+            for at, used, target, answered, failed in held.read(statement, values)
+        ]
+
+    return in_snapshot(path, transcripts, read, [])
+
+
+def rows_at(path: str | None, starts: Collection[int], *, transcripts: Source) -> list[Stored] | Missing | None:
+    def read(held: Held) -> list[Stored]:
+        rows = Rows(held.read)
+        return [
+            rows.stored((int(start), int(length), str(body)))[0]
+            for group in grouped(sorted(starts))
+            for start, length, body in held.read(records_at(len(group)), group)
+        ]
+
+    return in_snapshot(path, transcripts, read, [])
+
+
 class Unjudged(NamedTuple):
     through: int
     uses: list[tuple[str, int]]
+
+
+class JudgeAsk(NamedTuple):
+    judge: str
+    scope: str
+    statement: str
+    names: Collection[str]
 
 
 def first_pin(path: str | None, condition: str, *, transcripts: Source) -> int | Missing | None:
@@ -2938,6 +3035,13 @@ def unjudged_uses(
         return unjudged_read(held, judge, scope, statement, names)
 
     return in_snapshot(path, transcripts, read, Unjudged(NO_ROW, []))
+
+
+def unjudged_by(path: str | None, asks: Sequence[JudgeAsk], *, transcripts: Source) -> list[Unjudged] | Missing | None:
+    def read(held: Held) -> list[Unjudged]:
+        return [unjudged_read(held, *ask) for ask in asks]
+
+    return in_snapshot(path, transcripts, read, [])
 
 
 class UnjudgedWrites(NamedTuple):
@@ -2976,6 +3080,33 @@ def save_judged(
 
     def write(held: Held) -> bool:
         return bool(held.written_then_read(written, JUDGED_THROUGH, (judge, scope)))
+
+    return in_snapshot(path, transcripts, write, False)
+
+
+type Verdicts = tuple[str, Mapping[str, bool]]
+
+
+def save_judged_by(
+    path: str | None,
+    reached: Sequence[tuple[str, str, int]],
+    saved: Sequence[Statement],
+    verdicts: Sequence[Verdicts],
+    *,
+    transcripts: Source,
+) -> bool | Missing | None:
+    written = [
+        *((SAVE_VERDICT, (judge, used, verdict)) for judge, fresh in verdicts for used, verdict in fresh.items()),
+        *saved,
+        *((SAVE_JUDGED, through) for through in reached),
+    ]
+
+    def write(held: Held) -> bool:
+        *judging, _ = reached[-1]
+        found = bool(held.written_then_read(written, JUDGED_THROUGH, judging))
+        for judge, fresh in verdicts:
+            held.opening.written().setdefault(judge, {}).update(fresh)
+        return found
 
     return in_snapshot(path, transcripts, write, False)
 

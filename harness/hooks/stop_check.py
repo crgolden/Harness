@@ -103,6 +103,7 @@ from harness.ports import ErrorRecorder
 from harness.shared import (
     allowed_paths,
     artifact_db_calls,
+    checkout_status,
     claude_code_protocol,
     claude_temp,
     cli_paths,
@@ -749,6 +750,7 @@ GIT_STATE = "git"
 SESSION_EDITS = "session edits"
 LANDING_STATE = "landing"
 PEER_WAIT_STATE = "peer waits"
+WORKABLE_STATE = "workable item"
 DECIDING = "deciding"
 CADENCE_LOADER = "cadence-loader"
 CATALOG = "catalog"
@@ -2222,6 +2224,7 @@ class Queues(NamedTuple):
     declared_repo_names: Callable[[handle.Session], set[str]]
     checkout_unlanded: Callable[[str], bool]
     main_checkout_held: Callable[[str, str, str], bool]
+    read_peer_statuses: Callable[[list[tuple[str, str, str]], list[str]], None]
     files: ports.WorktreeFolders
     worktrees: str
     workspace_root: Callable[[], str]
@@ -2238,6 +2241,7 @@ QUEUE_CHECKS = (
     "declared_repo_names",
     "checkout_unlanded",
     "main_checkout_held",
+    "read_peer_statuses",
 )
 
 
@@ -2275,9 +2279,9 @@ def queued_for_a_gate(
         if reads.declaration_problem(cadence, transcript, workspace, allow_pending_approval=True) is not None:
             return False
         if (
-            (messaged and cadence.live_peer_gate(transcript, temp_root=root) is not None)
-            or cadence.gate_slot_holder(slot_directory) is not None
+            cadence.gate_slot_holder(slot_directory) is not None
             or reads.queued_behind_a_turn(transcript, slot_directory) is not None
+            or (messaged and cadence.live_peer_gate(transcript, temp_root=root) is not None)
         ):
             return reads.closure_problem(cadence, transcript, workspace, text, waits_on_gate=True) is None
         if queued_on_operator_landing(text):
@@ -2379,6 +2383,7 @@ class PeerWaits(NamedTuple):
     handoff_rows_read: Callable[[handle.Session, str | None], dict[str, Any]]
     closure_problem: Callable[..., str | None]
     read_declaration: Callable[[str], Any]
+    read_waited: Callable[[list[tuple[str, dict[str, Any]]], Callable[[str], str], str], None]
     verify_peer_wait: Callable[..., tuple[str, str]]
     verify_handoff_wait: Callable[..., tuple[str, str]]
     peer_declaration: Callable[[str], str]
@@ -2400,6 +2405,9 @@ def process_peer_waits(adapters: Adapters) -> PeerWaits:
     return PeerWaits(
         **live_checks(PEER_WAIT_CHECKS, adapters),
         read_declaration=functools.partial(work_product_closure.read_declaration, closure=adapters),
+        read_waited=functools.partial(
+            work_product_closure.read_waited, cache=decision_cache(GIT_STATE), closure=adapters
+        ),
         verify_peer_wait=functools.partial(work_product_closure.verify_peer_wait, closure=adapters),
         verify_handoff_wait=work_product_closure.verify_handoff_wait,
         peer_declaration=functools.partial(session_home.declaration_path, adapters=adapters),
@@ -2429,6 +2437,12 @@ def declared_peer_waits(
     judge = PeerWaitJudge(transcript, waits)
     measured: list[PeerWait] = []
     unwaited: list[str] = []
+    waited = [
+        (repo, entry)
+        for repo, entry in declared_entries(repos)
+        if is_open(entry) and declaration_fields.WAITS_ON in entry and judge.may_wait(entry)
+    ]
+    waits.read_waited(waited, waits.peer_declaration, waits.workspace_root())
     for repo, entry in declared_entries(repos):
         text = item_text(entry)
         if text is None or not is_open(entry):
@@ -2438,6 +2452,10 @@ def declared_peer_waits(
         else:
             unwaited.append(text)
     return measured, unwaited
+
+
+def waited_peer(wait: Mapping[str, Any]) -> str | None:
+    return trimmed_lower(json_fields.text(wait, declaration_fields.PEER))
 
 
 class PeerWaitJudge:
@@ -2461,10 +2479,13 @@ class PeerWaitJudge:
             return None
         return slot_owner_session(holder)
 
+    def may_wait(self, entry: dict[str, Any]) -> bool:
+        peer = waited_peer(json_fields.mapping(entry, declaration_fields.WAITS_ON))
+        return self.max_age is not None and peer in {live.lower() for live in self.live}
+
     def judge(self, repo: str, entry: dict[str, Any], text: str) -> PeerWait:
-        wait = entry[declaration_fields.WAITS_ON]
-        named = wait if isinstance(wait, dict) else {}
-        peer = trimmed_lower(json_fields.text(named, declaration_fields.PEER))
+        named = json_fields.mapping(entry, declaration_fields.WAITS_ON)
+        peer = waited_peer(named)
         if declaration_fields.HANDOFF in named:
             handoff = trimmed_lower(json_fields.text(named, declaration_fields.HANDOFF))
             state, detail = self.waits.verify_handoff_wait(
@@ -3194,28 +3215,38 @@ def peer_unlanded_checkouts(
     session_ids = sessions_named(peer, reads.reachable_peers(transcript))
     folders = [os.path.join(base, session_id) for session_id in session_ids]
     main = reads.workspace_root() if workspace is None else workspace
-    shared = [
-        os.path.join(main, name)
+    names = [
+        name
         for name in (sorted(reads.files.list_dir(main)) if reads.files.is_dir(main) else ())
         if name.lower() in repos
-        and any(holds_in_main_checkout(name, session_id, base, main, reads) for session_id in session_ids)
     ]
-    return shared + [
+    own = [
         checkout
         for folder in folders
         if reads.files.is_dir(folder)
         for name in sorted(reads.files.list_dir(folder))
         for checkout in [os.path.join(folder, name)]
-        if name.lower() in repos
-        and reads.files.exists(os.path.join(checkout, session_home.DOT_GIT))
-        and reads.checkout_unlanded(checkout)
+        if name.lower() in repos and reads.files.exists(os.path.join(checkout, session_home.DOT_GIT))
     ]
+    in_main = [
+        (name, session_id, os.path.join(main, name))
+        for name in names
+        for session_id in session_ids
+        if works_in_main_checkout(name, session_id, base, reads)
+    ]
+    reads.read_peer_statuses(in_main, own)
+    held = [checkout for name, session_id, checkout in in_main if reads.main_checkout_held(name, session_id, checkout)]
+    return list(dict.fromkeys(held)) + [checkout for checkout in own if reads.checkout_unlanded(checkout)]
+
+
+def works_in_main_checkout(repo: str, session_id: str, base: str, reads: Queues) -> bool:
+    return not reads.files.is_dir(os.path.join(base, session_id, repo))
 
 
 def holds_in_main_checkout(repo: str, session_id: str, base: str, main: str, reads: Queues) -> bool:
-    if reads.files.is_dir(os.path.join(base, session_id, repo)):
-        return False
-    return reads.main_checkout_held(repo, session_id, os.path.join(main, repo))
+    return works_in_main_checkout(repo, session_id, base, reads) and reads.main_checkout_held(
+        repo, session_id, os.path.join(main, repo)
+    )
 
 
 def peer_change_blocks(
@@ -3258,6 +3289,12 @@ def main_checkout_held(repo: str, peer: str, checkout: str, *, adapters: Adapter
     from harness.hooks import work_product_closure
 
     return work_product_closure.main_checkout_held(repo, peer, checkout, closure=adapters)
+
+
+def read_peer_statuses(shared: list[tuple[str, str, str]], own: list[str], *, adapters: Adapters) -> None:
+    from harness.hooks import work_product_closure
+
+    work_product_closure.read_peer_statuses(shared, own, decision_cache(GIT_STATE), closure=adapters)
 
 
 def bugged_claims(text: str | None) -> list[str]:
@@ -4242,12 +4279,19 @@ def open_question_waits(transcript: handle.Session, *, items: Items | Adapters) 
         return {}
 
 
-def workable_item_or_holds(
-    transcript: handle.Session, *, items: Items | Adapters
-) -> tuple[str | None, str | None, list[str]]:
+type Workable = tuple[str | None, str | None, list[str]]
+
+
+def workable_item_or_holds(transcript: handle.Session, *, items: Items | Adapters) -> Workable:
     if not transcript:
         return None, None, []
-    reads = built(items, process_items)
+    held: dict[handle.Session, Workable] = decision_cache(WORKABLE_STATE)
+    if transcript not in held:
+        held[transcript] = read_workable_item(transcript, built(items, process_items))
+    return held[transcript]
+
+
+def read_workable_item(transcript: handle.Session, reads: Items) -> Workable:
     held: list[str] = []
     try:
         cadence = reads.cadence_module()
@@ -4302,7 +4346,7 @@ def own_gating_repos(
     repos = set()
     for gate in gates:
         found = (
-            cadence.gate_checkout(gate[cadence.COMMAND], workspace)
+            cadence.gate_checkout(gate[claude_code_protocol.COMMAND], workspace)
             if gate[cadence.STATE] == cadence.BACKGROUND
             else None
         )
@@ -4531,6 +4575,9 @@ def open_claims_about_answered(
             return []
         own = facts.get(ASSISTANT_TEXT)
         texts = [(YOUR_MESSAGE, own)] + [(A_SENDMESSAGE_THIS_TURN, body) for body in facts.get(MESSAGES, ())]
+        written = [said for _, said in (*texts, *facts.get(TURN_TEXTS, ()))]
+        if not any(short_ids(said) for said in written):
+            return []
         sources = reads.quoted_sources(transcript)
         corpus = functools.partial(reads.operator_corpus, transcript)
         parked = reads.own_parked_lookup(transcript)
@@ -8106,6 +8153,16 @@ stop_timings.wrap(globals(), TIMED_CHECKS)
 USAGE_EXIT = 2
 
 
+SWEEP_SPAN = "sweep"
+LOAD_CADENCE_SPAN = "load_cadence"
+ANSWERING_SPAN = "answering"
+MARK_STOPPED_SPAN = "mark_stopped"
+FACTS_ROW_SPAN = "facts_row"
+NOTE_WAIT_SPAN = "note_wait"
+READ_AHEAD_SPAN = "read_ahead"
+KEEP_READ_SPAN = "keep_read"
+
+
 class StopEntry(NamedTuple):
     read_stdin: Callable[[], bytes]
     judge: Callable[[dict[str, Any], handle.Session, str, int], str | None]
@@ -8116,6 +8173,7 @@ class StopEntry(NamedTuple):
 
 
 def run(argv: Sequence[str], entry: StopEntry) -> tuple[int, str | None, str | None]:
+    stop_timings.reset()
     try:
         args = stop_arguments(argv)
     except StopUsageError:
@@ -8136,7 +8194,8 @@ def run(argv: Sequence[str], entry: StopEntry) -> tuple[int, str | None, str | N
         state_root = args.state_directory or entry.live_root()
         with session.one_read():
             if not args.state_directory:
-                entry.sweep(payload.get(claude_code_protocol.SESSION_ID), transcript)
+                session_id = payload.get(claude_code_protocol.SESSION_ID)
+                stop_timings.spanned(SWEEP_SPAN, lambda: entry.sweep(session_id, transcript))
             judged = entry.judge(payload, transcript, state_root, args.max_blocks)
         return ALLOW_STOP, judged, None
     except Exception as exc:
@@ -8165,18 +8224,18 @@ def judged_stop(
     stop: Judging | Adapters,
 ) -> str | None:
     stop = built(stop, process_judging)
-    cadence = (load_cadence or stop.load_cadence)()
+    cadence = stop_timings.spanned(LOAD_CADENCE_SPAN, load_cadence or stop.load_cadence)
     if cadence is not None:
         cadence.begin_decision()
     stopping_id = session.safe_id(transcript, payload.get(claude_code_protocol.SESSION_ID))
     final = [ERROR_SIGNAL]
     try:
-        with decision_statuses(stop.statuses):
-            stop.reset_timings()
+        with decision_statuses(stop.statuses), checkouts_read_ahead(stop, state_root, stopping_id):
             text = payload.get(claude_code_protocol.LAST_ASSISTANT_MESSAGE)
-            answered = stop.answering(transcript, state_root, stopping_id, text)
-            token_answer = stop.answering_token(transcript, state_root, stopping_id, text)
-            stop.mark_stopped(state_root, stopping_id, transcript)
+            asked = (transcript, state_root, stopping_id, text)
+            answered = stop_timings.timed(ANSWERING_SPAN, stop.answering)(*asked)
+            token_answer = stop_timings.timed(ANSWERING_SPAN, stop.answering_token)(*asked)
+            stop_timings.timed(MARK_STOPPED_SPAN, stop.mark_stopped)(state_root, stopping_id, transcript)
             DEFERRED_FACTS.clear()
             DEFERRED_FACTS[DEFER_FACTS] = True
             return stop.envelope(
@@ -8192,9 +8251,10 @@ def judged_stop(
                 token_answer=token_answer,
             )
     finally:
-        stop_timings.settled(stopping_id, next(iter(final)))
-        stop.facts_row(state_root, stopping_id, next(iter(final)), payload, transcript)
-        stop.note_wait(stopping_id, next(iter(final)), payload, transcript)
+        settled = (stopping_id, next(iter(final)))
+        stop_timings.settled(*settled)
+        stop_timings.timed(FACTS_ROW_SPAN, stop.facts_row)(state_root, *settled, payload, transcript)
+        stop_timings.timed(NOTE_WAIT_SPAN, stop.note_wait)(*settled, payload, transcript)
 
 
 class DecisionStatuses(Protocol):
@@ -8206,7 +8266,8 @@ class DecisionStatuses(Protocol):
 class Judging(NamedTuple):
     load_cadence: Callable[[], types.ModuleType | None]
     statuses: DecisionStatuses
-    reset_timings: Callable[[], None]
+    read_ahead: Callable[[str, str], None]
+    keep_read: Callable[[str, str], None]
     answering: Callable[[handle.Session, str, str, Any], bool]
     answering_token: Callable[[handle.Session, str, str, Any], bool]
     mark_stopped: Callable[[str, str, handle.Session], None]
@@ -8222,7 +8283,8 @@ def process_judging(adapters: Adapters) -> Judging:
     return Judging(
         load_cadence=functools.partial(cadence_module, adapters=adapters),
         statuses=parking_lot_commits.gate_status_module(),
-        reset_timings=stop_timings.reset,
+        read_ahead=functools.partial(read_kept_checkouts, adapters=adapters),
+        keep_read=functools.partial(keep_read_checkouts, adapters=adapters),
         answering=functools.partial(answered_ask, adapters=adapters),
         answering_token=functools.partial(answered_token, adapters=adapters),
         mark_stopped=functools.partial(answer_owed.mark_stopped, owed=adapters),
@@ -8285,6 +8347,45 @@ def decision_statuses(statuses: DecisionStatuses) -> Iterator[None]:
         yield
     finally:
         statuses.end_decision()
+
+
+@contextlib.contextmanager
+def checkouts_read_ahead(stop: Judging, state_root: str, session_id: str) -> Iterator[None]:
+    stop_timings.timed(READ_AHEAD_SPAN, stop.read_ahead)(state_root, session_id)
+    try:
+        yield
+    finally:
+        stop_timings.timed(KEEP_READ_SPAN, stop.keep_read)(state_root, session_id)
+
+
+READ_CHECKOUTS_SUFFIX = ".checkouts.json"
+
+
+def read_checkouts_path(state_root: str, session_id: str) -> str:
+    return os.path.join(state_root, session_id + READ_CHECKOUTS_SUFFIX)
+
+
+def read_kept_checkouts(state_root: str, session_id: str, *, adapters: Adapters) -> None:
+    from harness.hooks import work_product_closure
+
+    try:
+        kept = json.loads(adapters.files.read_text(read_checkouts_path(state_root, session_id)))
+    except OSError, ValueError:
+        return
+    if isinstance(kept, list):
+        work_product_closure.plan_ahead(map(str, kept), closure=adapters)
+
+
+def keep_read_checkouts(state_root: str, session_id: str, *, adapters: Adapters) -> None:
+    checkout_status.finish_ahead()
+    read = checkout_status.read_checkouts()
+    if not read:
+        return
+    try:
+        adapters.files.make_dirs(state_root)
+        adapters.files.write_text(read_checkouts_path(state_root, session_id), json.dumps(read))
+    except OSError as hook_error:
+        adapters.record(hook_error)
 
 
 DEFERRED_FACTS: dict[str, Any] = {}

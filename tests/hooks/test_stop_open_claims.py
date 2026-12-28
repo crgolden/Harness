@@ -142,13 +142,24 @@ def test_control_an_earlier_line_this_message_corrects_is_not_charged() -> None:
 
 def test_must_ask_every_reader_for_this_transcript() -> None:
     bench = Bench()
+    bench.facts[check.ASSISTANT_TEXT] = open_claim(bench.short)
     bench.found()
     asked = (bench.sources.args, bench.parked.args, bench.settled.args, bench.answered.args)
     assert asked == ((bench.transcript,), (bench.transcript,), (bench.transcript,), (bench.transcript,))
 
 
+def test_must_read_nothing_when_no_text_of_the_turn_names_a_question() -> None:
+    bench = Bench()
+    bench.facts[check.MESSAGES] = [word()]
+    bench.facts[check.TURN_TEXTS] = [(after_answer(), word())]
+    found = bench.found()
+    readers = (bench.sources, bench.parked, bench.settled, bench.answered)
+    assert (found, [reader.asked for reader in readers]) == ([], [False] * len(readers))
+
+
 def test_must_record_a_reader_that_raised_and_find_no_claim() -> None:
     bench, raising = Bench(), Raising()
     bench.sources = raising
+    bench.facts[check.ASSISTANT_TEXT] = open_claim(bench.short)
     found = bench.found()
     assert (found, str(picks.first(bench.errors))) == ([], raising.message)

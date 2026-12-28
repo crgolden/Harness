@@ -61,10 +61,11 @@ class Bench:
         self.peers = Recorder([])
         self.rows = Recorder({})
         self.closure: Any = Recorder(None)
+        self.waited = Recorder()
         self.peer_verdict = Recorder((closure.WAITING, word()))
         self.handoff_verdict = Recorder((closure.WAITING, word()))
         self.peer_declaration = Recorder(folder(word(), word()))
-        self.max_age = float(generated.number())
+        self.max_age: float | None = float(generated.number())
         self.now = float(generated.number())
         self.board = word()
         self.errors: list[BaseException] = []
@@ -81,6 +82,7 @@ class Bench:
             handoff_rows_read=self.rows,
             closure_problem=self.closure,
             read_declaration=self.declaration,
+            read_waited=self.waited,
             verify_peer_wait=self.peer_verdict,
             verify_handoff_wait=self.handoff_verdict,
             peer_declaration=self.peer_declaration,
@@ -165,6 +167,50 @@ def test_must_read_nothing_from_no_declaration() -> None:
     bench = Bench()
     bench.data = None
     assert bench.found() is None
+
+
+def running(bench: Bench) -> str:
+    peer = generated.session_id()
+    bench.peers.answer = [*bench.peers.answer, {claude_code_protocol.REGISTRY_SESSION_ID: peer}]
+    return peer
+
+
+def waited_repos(bench: Bench) -> list[str]:
+    asked, peer_declaration, workspace = bench.waited.args
+    assert (peer_declaration, workspace) == (bench.peer_declaration, bench.workspace)
+    return [repo for repo, _ in asked]
+
+
+def test_must_read_every_waited_checkout_in_one_ask() -> None:
+    bench, first, second = Bench(), generated.repo_name(), generated.repo_name()
+    bench.item(first, **peer_wait(running(bench)))
+    bench.item(second, **peer_wait(running(bench)))
+    bench.found()
+    assert (waited_repos(bench), bench.waited.calls) == ([first, second], [bench.waited.last_call])
+
+
+def test_control_a_wait_on_a_peer_not_running_reads_no_checkout() -> None:
+    bench = Bench()
+    running(bench)
+    bench.item(generated.repo_name(), **peer_wait(generated.session_id()))
+    bench.found()
+    assert waited_repos(bench) == []
+
+
+def test_control_a_wait_with_no_age_allowed_reads_no_checkout() -> None:
+    bench = Bench()
+    bench.max_age = None
+    bench.item(generated.repo_name(), **peer_wait(running(bench)))
+    bench.found()
+    assert waited_repos(bench) == []
+
+
+def test_control_a_done_wait_and_an_item_with_none_ask_for_no_checkout() -> None:
+    bench = Bench()
+    bench.item(generated.repo_name(), **peer_wait(generated.session_id()), **done())
+    bench.item(generated.repo_name())
+    bench.found()
+    assert waited_repos(bench) == []
 
 
 def test_must_list_an_open_item_with_no_wait_as_unwaited() -> None:

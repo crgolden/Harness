@@ -706,7 +706,19 @@ def checkout_stamp(checkout: str, *, closure: Closure) -> CheckoutStamp | None:
         return None
 
 
+def plan_ahead(checkouts: Iterable[str], *, closure: Closure | Adapters) -> None:
+    reads = built(closure, process_closure)
+    checkout_status.plan_ahead(
+        checkouts,
+        lambda checkout: reads.git.git(checkout, *checkout_status.ARGUMENTS),
+        lambda checkout: checkout_stamp(checkout, closure=reads),
+    )
+
+
 def stamp_before_status(checkout: str, cache: StatusCache, *, closure: Closure) -> CheckoutStamp | None:
+    if checkout_status.is_ahead(checkout):
+        ahead: CheckoutStamp | None = checkout_status.stamp_ahead(checkout)
+        return ahead
     if checkout_key(checkout) in cache or checkout_status.already_read(checkout):
         return None
     return checkout_stamp(checkout, closure=closure)
@@ -1235,6 +1247,43 @@ def peer_items_naming(peer_declaration: str, files: list[str], *, closure: Closu
     ]
 
 
+def holds_an_open_item(items: Iterable[Record]) -> bool:
+    return any(item.get(declaration_fields.DONE) is not True for item in items)
+
+
+def read_waited(
+    waits: Iterable[tuple[str, Record]],
+    peer_declaration: Callable[[str], str],
+    workspace: str,
+    cache: StatusCache,
+    *,
+    closure: Closure | Adapters,
+) -> None:
+    closure = built(closure, process_closure)
+    waited: list[str] = []
+    for repo, entry in waits:
+        peer, files = waited_peer_and_files(entry.get(declaration_fields.WAITS_ON))
+        if peer is None or not RE_SESSION_ID.fullmatch(peer) or not files:
+            continue
+        checkout = peer_checkout_of(repo, peer, workspace, closure=closure)
+        theirs = peer_items_naming(peer_declaration(peer), files, closure=closure)
+        if closure.files.is_dir(checkout) and not holds_an_open_item(theirs):
+            waited.append(checkout)
+    read_statuses(waited, cache, closure=closure)
+
+
+def read_peer_statuses(
+    shared: Iterable[tuple[str, str, str]],
+    own: Iterable[str],
+    cache: StatusCache,
+    *,
+    closure: Closure | Adapters,
+) -> None:
+    closure = built(closure, process_closure)
+    wrote = [checkout for repo, peer, checkout in shared if closure.session_written(peer, repo, checkout)]
+    read_statuses([*wrote, *own], cache, closure=closure)
+
+
 def live_peer_ids(live_peers: Iterable[str]) -> set[str]:
     return {str(live).lower() for live in live_peers}
 
@@ -1279,7 +1328,7 @@ def peer_released_work(
     repo: str, peer: str, files: list[str], peer_declaration: str, peer_checkout: str, *, closure: Closure
 ) -> tuple[str, str] | None:
     theirs = peer_items_naming(peer_declaration, files, closure=closure)
-    if theirs and any(item.get(declaration_fields.DONE) is not True for item in theirs):
+    if holds_an_open_item(theirs):
         return None
     changed = peer_held_files(repo, peer, peer_checkout, files, closure=closure)
     short = peer[: safe_names.SHORT_ID_LENGTH]
@@ -1363,12 +1412,13 @@ def folder_leftovers(
     *,
     closure: Closure,
 ) -> tuple[list[str], list[str]]:
-    children = sorted(closure.files.list_dir(folder))
+    children = [os.path.join(folder, name) for name in sorted(closure.files.list_dir(folder))]
+    worktrees = [child for child in children if closure.files.exists(os.path.join(child, session_home.DOT_GIT))]
+    read_statuses(worktrees, cache, closure=closure)
     left: list[str] = []
     unlanded: list[str] = []
-    for name in children:
-        child = os.path.join(folder, name)
-        if not closure.files.exists(os.path.join(child, session_home.DOT_GIT)):
+    for child in children:
+        if child not in worktrees:
             left.append(child)
             continue
         if checkout_unlanded(child, cache, closure=closure):

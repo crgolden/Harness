@@ -17,6 +17,7 @@ SETTING_JOIN = "="
 FSMONITOR = "core.fsmonitor"
 OFF = "false"
 NO_FSMONITOR = SETTING_JOIN.join((FSMONITOR, OFF))
+WITHOUT_OPTIONAL_LOCKS = {"GIT_OPTIONAL_LOCKS": "0"}
 USER_NAME = "user.name"
 USER_EMAIL = "user.email"
 ADD = "add"

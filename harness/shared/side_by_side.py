@@ -19,6 +19,17 @@ def finished(works: Sequence[Callable[[], None]]) -> None:
         thread.join()
 
 
+def started[A, R](ask: Callable[[A], R], asked: Sequence[A]) -> list[Callable[[], R]]:
+    if not asked:
+        return []
+    from concurrent.futures import ThreadPoolExecutor
+
+    pool = ThreadPoolExecutor(max_workers=min(MOST_AT_ONCE, len(asked)))
+    asks = [pool.submit(ask, each) for each in asked]
+    pool.shutdown(wait=False)
+    return [found.result for found in asks]
+
+
 def answers[A, R](ask: Callable[[A], R], asked: Sequence[A]) -> list[R]:
     if len(asked) <= ONE_ASK:
         return [ask(each) for each in asked]

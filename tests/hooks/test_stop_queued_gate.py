@@ -26,6 +26,7 @@ class Bench:
     closure: Recorder
     files: FakeFiles
     errors: list[BaseException]
+    statuses: Recorder
     queues: check.Queues
 
 
@@ -44,6 +45,7 @@ def bench(
     declaration_check, closure_check = Recorder(declaration), Recorder(closure)
     files = FakeFiles()
     errors: list[BaseException] = []
+    statuses = Recorder()
     queues = check.Queues(
         cadence_module=lambda: hook,
         declaration_problem=declaration_check,
@@ -54,12 +56,13 @@ def bench(
         declared_repo_names=lambda transcript: set(declared or set()),
         checkout_unlanded=lambda checkout: unlanded,
         main_checkout_held=lambda repo, peer, checkout: (repo, peer, checkout) in held,
+        read_peer_statuses=statuses,
         files=files,
         worktrees=folder(word()),
         workspace_root=lambda: folder(word()),
         record=errors.append,
     )
-    return Bench(hook, declaration_check, closure_check, files, errors, queues)
+    return Bench(hook, declaration_check, closure_check, files, errors, statuses, queues)
 
 
 def without_cadence() -> Bench:
@@ -151,6 +154,24 @@ def test_control_a_live_peer_gate_with_no_message_this_turn_earns_nothing() -> N
 
 def test_must_earn_a_queued_stop_behind_a_held_slot_with_no_message() -> None:
     assert queued(queued_line(word()), bench(cadence=FakeCadence(holder=word()))) is True
+
+
+def test_must_search_no_peer_for_a_gate_behind_a_held_slot() -> None:
+    found = bench(cadence=FakeCadence(holder=word()))
+    queued(queued_line(word()), found, messaged=True)
+    assert found.cadence.gate_searches == []
+
+
+def test_must_search_no_peer_for_a_gate_behind_a_turn_the_queue_handed_one() -> None:
+    found = bench(turn=word())
+    queued(queued_line(word()), found, messaged=True)
+    assert found.cadence.gate_searches == []
+
+
+def test_control_a_free_slot_searches_the_peers_for_a_gate() -> None:
+    found = bench()
+    queued(queued_line(word()), found, messaged=True)
+    assert found.cadence.gate_searches != []
 
 
 def test_must_earn_a_queued_stop_behind_a_turn_the_queue_handed_a_peer() -> None:
@@ -399,6 +420,18 @@ def shared_checkout(writer: str | None = None, declared: set[str] | None = None)
 def test_must_wait_on_a_main_checkout_the_peer_changes_with_no_worktree_of_it() -> None:
     shared = shared_checkout()
     assert shared.unlanded() == [shared.checkout]
+
+
+def test_must_read_a_peer_s_shared_checkouts_and_worktrees_in_one_ask() -> None:
+    peer, apart, workspace = new_peer(), word(), folder(word())
+    found = peer_bench(peer, declared={peer.repo, apart})
+    checkout = os.path.join(workspace, apart)
+    found.files.make_dirs(checkout)
+    found.files.make_dirs(os.path.join(workspace, peer.repo))
+    own = handle.named(folder(word()))
+    check.peer_unlanded_checkouts(peer.session, own, workspace=workspace, queues=found.queues)
+    asked = ([(apart, peer.session, checkout)], [peer.worktree(found.queues.worktrees)])
+    assert found.statuses.calls == [(asked, {})]
 
 
 def test_control_a_main_checkout_another_session_changes_is_not_waited_on() -> None:

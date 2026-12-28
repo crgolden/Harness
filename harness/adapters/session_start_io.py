@@ -13,6 +13,7 @@ from harness.hooks.session_start import GitRun, SkillAction, SkillEntry, SkillSo
 from harness.shared import (
     claude_temp,
     exit_codes,
+    git_args,
     harness_root,
     messages,
     os_names,
@@ -346,7 +347,7 @@ def listing(started: subprocess.Popen[str]) -> GitRun:
 class CheckoutGit:
     def __init__(self, checkout: str) -> None:
         self.checkout = checkout
-        self.environ = {**os.environ, GIT_PROMPT_VARIABLE: PROMPT_OFF}
+        self.environ = {**os.environ, **git_args.WITHOUT_OPTIONAL_LOCKS, GIT_PROMPT_VARIABLE: PROMPT_OFF}
         token = os.environ.get(TOKEN_VARIABLE)
         if token:
             self.environ[GH_TOKEN] = token

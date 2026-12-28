@@ -7,14 +7,15 @@ import pytest
 
 from harness.hooks import answer_owed, stop_timings
 from harness.hooks import stop_check as check
+from harness.shared import checkout_status, cli_paths, gate_status, plain_words, text_lines
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import cli_paths, gate_status, plain_words, text_lines
 from harness.testing import generated
 from harness.transcripts import handle
 from tests import picks
 from tests.fakes import bound, fake_adapters
+from tests.hooks.stop_bench import Recorder
 from tests.transcripts import transcript_fixtures
-from tests.words import word
+from tests.words import folder, word
 
 
 @dataclasses.dataclass(frozen=True)
@@ -138,8 +139,11 @@ class Stop:
     def end_decision(self) -> None:
         self.log.append(self.end_decision)
 
-    def reset(self) -> None:
-        self.log.append(self.reset)
+    def read_ahead(self, *_: Any) -> None:
+        self.log.append(self.read_ahead)
+
+    def keep_read(self, *_: Any) -> None:
+        self.log.append(self.keep_read)
 
     def answering(self, *_: Any) -> bool:
         self.log.append(self.answering)
@@ -191,7 +195,8 @@ class Stop:
         return check.Judging(
             load_cadence=self.load,
             statuses=self,
-            reset_timings=self.reset,
+            read_ahead=self.read_ahead,
+            keep_read=self.keep_read,
             answering=self.answering,
             answering_token=self.answering_token,
             mark_stopped=self.mark,
@@ -210,11 +215,12 @@ def order(stop: Stop) -> list[object]:
         stop.load,
         stop.begin_cadence,
         stop.begin_decision,
-        stop.reset,
+        stop.read_ahead,
         stop.answering,
         stop.answering_token,
         stop.mark,
         stop.envelope,
+        stop.keep_read,
         stop.end_decision,
         stop.facts,
         stop.note_wait,
@@ -225,6 +231,70 @@ def test_must_judge_a_stop_in_its_one_order() -> None:
     stop = Stop()
     out = stop.judge()
     assert (out, stop.log) == (stop.out, order(stop))
+
+
+def test_must_time_every_step_around_the_decision() -> None:
+    stop_timings.reset()
+    Stop().judge()
+    assert stop_timings.TIMINGS.keys() >= {
+        check.LOAD_CADENCE_SPAN,
+        check.READ_AHEAD_SPAN,
+        check.ANSWERING_SPAN,
+        check.MARK_STOPPED_SPAN,
+        check.KEEP_READ_SPAN,
+        check.FACTS_ROW_SPAN,
+        check.NOTE_WAIT_SPAN,
+    }
+
+
+class ReadStops:
+    def __init__(self) -> None:
+        self.adapters = fake_adapters()
+        self.place = (folder(word()), generated.session_id())
+
+    def stop(self, *asked: str) -> None:
+        checkout_status.begin_decision()
+        check.read_kept_checkouts(*self.place, adapters=self.adapters)
+        checkout_status.read_all(asked, self.adapters.git.git)
+        check.keep_read_checkouts(*self.place, adapters=self.adapters)
+
+    def ahead(self) -> set[str]:
+        checkout_status.begin_decision()
+        check.read_kept_checkouts(*self.place, adapters=self.adapters)
+        checkout_status.start_planned()
+        return set(checkout_status.AHEAD)
+
+
+def test_must_read_ahead_every_checkout_the_last_stop_read() -> None:
+    stops, first, second = ReadStops(), folder(word()), folder(word())
+    stops.stop(first, second)
+    assert stops.ahead() == {checkout_status.checkout_key(first), checkout_status.checkout_key(second)}
+
+
+def test_must_drop_a_checkout_the_last_stop_no_longer_read() -> None:
+    stops, dropped, kept = ReadStops(), folder(word()), folder(word())
+    stops.stop(dropped, kept)
+    stops.stop(kept)
+    assert stops.ahead() == {checkout_status.checkout_key(kept)}
+
+
+def test_control_a_stop_that_read_no_checkout_keeps_the_last_list() -> None:
+    stops, checkout = ReadStops(), folder(word())
+    stops.stop(checkout)
+    stops.stop()
+    assert stops.ahead() == {checkout_status.checkout_key(checkout)}
+
+
+def test_must_finish_every_status_read_ahead_before_the_stop_is_timed() -> None:
+    checkout_status.begin_decision()
+    stops, finished = ReadStops(), Recorder()
+    checkout_status.AHEAD[word()] = checkout_status.Ahead(word(), finished)
+    check.keep_read_checkouts(*stops.place, adapters=stops.adapters)
+    assert finished.asked
+
+
+def test_control_a_first_stop_reads_nothing_ahead() -> None:
+    assert ReadStops().ahead() == set()
 
 
 def test_must_record_the_signal_the_envelope_settled_on() -> None:
@@ -432,6 +502,12 @@ def test_must_judge_under_the_live_root_and_sweep_the_cleared_goal() -> None:
     entry = Entry(sent(transcript_fixtures.carrying(transcript, {protocol.SESSION_ID: session})))
     entry.run([])
     assert (picks.first(entry.judged).root, entry.swept) == (entry.root, [(session, transcript)])
+
+
+def test_must_time_the_sweep_and_drop_the_times_an_earlier_stop_left() -> None:
+    stop_timings.spanned(word(), word)
+    Entry().run([])
+    assert list(stop_timings.TIMINGS) == [check.SWEEP_SPAN]
 
 
 def test_must_write_the_judged_envelope_and_allow_the_stop() -> None:

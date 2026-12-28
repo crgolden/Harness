@@ -1,5 +1,6 @@
 import ast
 import contextlib
+import copy
 import dataclasses
 import functools
 import json
@@ -1059,7 +1060,7 @@ type HistoryScan = Callable[
     dict[str, Any] | session.Unavailable,
 ]
 type KeepJudged = Callable[
-    [handle.Session, command_history.Judges, command_history.HistoryAsk, Iterable[session.EditJudging]], None
+    [handle.Session, command_history.Judges, command_history.HistoryAsk, Sequence[session.EditJudging]], None
 ]
 type CommandWrites = Callable[[str], Mapping[str, Mapping[str, float]]]
 type EditsNamed = Callable[[handle.Session, str], list[Edit] | session.Unavailable]
@@ -4720,13 +4721,14 @@ def history_checkout(command: str | None, workspace: str, *, cadence: Cadence) -
     return None if not found else cadence.resolved(found)
 
 
+def every_history(workspace: str, *, cadence: Cadence) -> command_history.HistoryAsk:
+    checkout_of = functools.partial(history_checkout, workspace=workspace, cadence=cadence)
+    return command_history.HistoryAsk(checkout_of, is_probe_command, None, None)
+
+
 def history_ask(command: str, workspace: str, started: float | None, *, cadence: Cadence) -> command_history.HistoryAsk:
-    return command_history.HistoryAsk(
-        functools.partial(history_checkout, workspace=workspace, cadence=cadence),
-        is_probe_command,
-        history_checkout(command, workspace, cadence=cadence),
-        started,
-    )
+    checkout = history_checkout(command, workspace, cadence=cadence)
+    return copy.replace(every_history(workspace, cadence=cadence), checkout=checkout, before=started)
 
 
 def is_live(gate: dict[str, Any], now: float, local_session_dir: str | None = None, *, cadence: Cadence) -> bool:
@@ -5435,8 +5437,7 @@ def keep_commands_judged(
     judges = scan_judges(caching_classifier(cadence=cadence), cadence)
     try:
         with timed(COMMANDS_JUDGED):
-            ask = history_ask(command, workspace, None, cadence=cadence)
-            cadence.keep_judged(transcript, judges, ask, KEPT_EDITS)
+            cadence.keep_judged(transcript, judges, every_history(workspace, cadence=cadence), KEPT_EDITS)
     except Exception as hook_error:
         cadence.record(hook_error)
 

@@ -27,6 +27,20 @@ def test_control_no_ask_has_no_answer() -> None:
     assert side_by_side.answers(asking_thread, []) == []
 
 
+def test_must_hand_back_each_started_ask_s_answer_in_the_order_asked() -> None:
+    asked = [generated.lowercase_token(), generated.lowercase_token(), generated.lowercase_token()]
+    assert [answer() for answer in side_by_side.started(str.upper, asked)] == [each.upper() for each in asked]
+
+
+def test_must_start_even_one_ask_away_from_the_asking_thread() -> None:
+    [answer] = side_by_side.started(asking_thread, [generated.lowercase_token()])
+    assert answer() is not threading.current_thread()
+
+
+def test_control_starting_no_ask_starts_nothing() -> None:
+    assert side_by_side.started(asking_thread, []) == []
+
+
 def test_must_return_only_once_every_work_has_run_on_a_thread_of_its_own() -> None:
     ran: list[threading.Thread] = []
     works = [lambda: ran.append(threading.current_thread()), lambda: ran.append(threading.current_thread())]

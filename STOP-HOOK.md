@@ -824,7 +824,9 @@ An edited file that two decisions in a row find clean is settled: no later decis
 (`work_product_closure.settled_ledger`). Its checkout is kept with the commit `HEAD` names and the modified time of its
 index (`checkout_stamp`), both read from git's own files with no process. When either changes, as a reset, a popped
 stash, a commit or a checkout changes them, the settled files are judged again from that decision's one `git status`
-(`integration/hooks/test_checkout_stamp_git.py` holds this to real git). The stamp is taken before the status it vouches
+(`integration/hooks/test_checkout_stamp_git.py` holds this to real git). A `git status` may rewrite the index it
+refreshes, so every git process a hook starts runs with `GIT_OPTIONAL_LOCKS=0` (`git_args.WITHOUT_OPTIONAL_LOCKS`):
+the hooks' own reads leave the index, and the stamp, as they were. The stamp is taken before the status it vouches
 for: a checkout another check of the decision already read, or one with no readable stamp, settles nothing new. A patch
 applied to the working tree alone (`git apply`) and `git restore --source` move neither, so a file they change counts as
 the session's again only once it is edited or the command journal records the session's command writing it, which it does
@@ -835,6 +837,16 @@ for a `git -C <checkout>` command.
 Every check that asks what a checkout holds uncommitted reads it through `harness/shared/checkout_status.py`: one
 `git status` per checkout, one parser, and one memo that `begin_decision` opens and `end_decision` closes, so the
 closure, the parking lot, the commit blocks, the cadence rules and the gate state share the same reading.
+
+The first check that asks about a checkout starts every reading the stop is likely to need (`checkouts_read_ahead`). A
+stop keeps the checkouts it read as `<session>.checkouts.json` in the hook's state folder, and the session's next stop
+plans one `git status` for each (`checkout_status.plan_ahead`): they start together with the first status asked, on
+threads of their own, so a check that asks later waits only for what is left of its status, and a stop that asks about
+no checkout starts none. A checkout not on the list is read when it is asked about. The list is what the last stop to
+read any checkout read and nothing else, so a checkout no check asks about any more leaves it. The stop waits for a
+status nobody asked for before it writes its timing (`checkout_status.finish_ahead`), since the process could not exit
+before it anyway. Each checkout's stamp is taken before its status starts, so a status read ahead settles an edit as
+any other does, and one whose stamp could not be read settles nothing.
 
 A decision changes no file, so the machine state its closure checks read is cached for that decision only:
 `decide()` empties `DECISION_STATE` and marks a decision in progress as it starts, and `decision_cache(kind)` hands

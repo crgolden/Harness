@@ -3,7 +3,15 @@ from datetime import UTC, datetime
 
 from harness.hooks import declaration_fields
 from harness.hooks import work_product_closure as closure
-from harness.shared import exit_codes, messages, safe_names, session_home, text_lines, workspace_names
+from harness.shared import (
+    checkout_status,
+    exit_codes,
+    messages,
+    safe_names,
+    session_home,
+    text_lines,
+    workspace_names,
+)
 from harness.testing import generated
 from harness.transcripts import handle
 from tests import picks
@@ -106,6 +114,15 @@ def test_must_name_a_landed_worktree_a_session_command_changed() -> None:
     child = world.worktree()
     world.cadence.commanded.add(closure.checkout_key(child))
     assert world.problem() == world.reason(messages.text(closure.LANDED_WORKTREE, path=child))
+
+
+def test_must_read_every_worktree_s_status_before_asking_any_for_its_commits() -> None:
+    world = LeftoverWorld()
+    world.worktree()
+    world.worktree()
+    world.problem()
+    status, ahead = checkout_status.ARGUMENTS, closure.AHEAD_ARGUMENTS
+    assert [arguments for _, arguments in world.bench.git.calls] == [status, status, ahead, ahead]
 
 
 def test_control_a_landed_worktree_the_session_never_worked_in_is_live() -> None:

@@ -575,6 +575,14 @@ def test_must_end_the_operator_turn_on_string_and_text_block_content_alike() -> 
     assert held.lines(store.Query(ends_operator_turn=True)) == [compact_line(typed), compact_line(blocks)]
 
 
+def test_must_find_the_user_prose_of_a_string_a_text_block_and_a_rider_and_no_bare_result() -> None:
+    typed, riding = user(word()), tool_result()
+    riding[protocol.MESSAGE][protocol.CONTENT].append({protocol.TYPE: protocol.TEXT, protocol.TEXT: word()})
+    blocks = {**typed, protocol.MESSAGE: {protocol.CONTENT: [{protocol.TYPE: protocol.TEXT, protocol.TEXT: word()}]}}
+    held = bench(compact_lines(typed, tool_result(), blocks, assistant(word()), riding))
+    assert held.lines(store.Query(gives_prose=True)) == [compact_line(record) for record in (typed, blocks, riding)]
+
+
 def test_must_keep_a_bookkeeping_record_out_of_a_query_naming_no_type() -> None:
     meta = {**user(word()), protocol.IS_META: True}
     held = bench(compact_lines(bookkeeping(), meta))

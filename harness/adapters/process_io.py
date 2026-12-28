@@ -44,7 +44,7 @@ def run(
             input=input_text,
             stdin=None if input_text is not None else subprocess.DEVNULL,
             cwd=cwd,
-            env=dict(env) if env is not None else None,
+            env={**(os.environ if env is None else env), **git_args.WITHOUT_OPTIONAL_LOCKS},
             capture_output=True,
             text=True,
             encoding=text_lines.UTF8,
@@ -187,7 +187,7 @@ def git_command(checkout: str | None, arguments: Sequence[str]) -> list[str]:
 
 
 def git_environment() -> dict[str, str]:
-    return dict(os.environ, **{GIT_TERMINAL_PROMPT: PROMPT_OFF})
+    return {**os.environ, **git_args.WITHOUT_OPTIONAL_LOCKS, GIT_TERMINAL_PROMPT: PROMPT_OFF}
 
 
 def git(checkout: str | None, *arguments: str, input_text: str | None = None) -> ProcessRun:

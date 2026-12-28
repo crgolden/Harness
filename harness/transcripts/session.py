@@ -164,8 +164,10 @@ def _call_lines(path: str | None, ids: Collection[str], transcripts: Adapters) -
     if not ids:
         return _CallLines({}, {})
     found = _asked(store.records(path, _lines_of_calls(ids), transcripts=transcripts))
-    if isinstance(found, Unavailable):
-        return found
+    return found if isinstance(found, Unavailable) else _lines_among(found, ids)
+
+
+def _lines_among(found: Iterable[tuple[store.Stored, bytes]], ids: Collection[str]) -> _CallLines:
     inputs: dict[str, Mapping[str, Any]] = {}
     texts: dict[str, str | None] = {}
     for stored, _ in found:
@@ -1076,19 +1078,36 @@ def judged_calls(
     *,
     transcripts: Adapters,
 ) -> dict[str, bool] | Unavailable:
-    if not commands:
-        return {}
     path = _path_of(transcript)
+    found = _verdicts(path, judge, commands, verdict_of, transcripts)
+    if isinstance(found, Unavailable):
+        return found
+    if not found.fresh:
+        return found.every
+    kept = _asked(store.kept_verdicts(path, judge, found.fresh, transcripts=transcripts))
+    return kept if isinstance(kept, Unavailable) else found.every | kept
+
+
+class _Verdicts(NamedTuple):
+    every: dict[str, bool]
+    fresh: dict[str, bool]
+
+
+def _verdicts(
+    path: str | None,
+    judge: str,
+    commands: Mapping[str, str],
+    verdict_of: Callable[[str], object],
+    transcripts: Adapters,
+) -> _Verdicts | Unavailable:
+    if not commands:
+        return _Verdicts({}, {})
     stored = _asked(store.stored_verdicts(path, judge, commands.keys(), transcripts=transcripts))
     if isinstance(stored, Unavailable):
         return stored
     fresh = {call_id: bool(verdict_of(command)) for call_id, command in commands.items() if call_id not in stored}
-    if fresh:
-        kept = _asked(store.kept_verdicts(path, judge, fresh, transcripts=transcripts))
-        if isinstance(kept, Unavailable):
-            return kept
-        stored = stored | kept
-    return {call_id: stored[call_id] for call_id in commands}
+    every = {**stored, **fresh}
+    return _Verdicts({call_id: every[call_id] for call_id in commands}, fresh)
 
 
 class Said(enum.StrEnum):
@@ -1602,7 +1621,7 @@ _TURN_INPUT = store.Query(
         _ABSORBED_LINES,
     )
 )
-_TURN_LINES = store.Query(either=(*_TURN_INPUT.either, _ASSISTANT_LINES))
+_NEWEST_SHOWN = store.Query(shows_words=True, newest=1)
 _RECENT_CALLS = 64
 
 
@@ -1611,10 +1630,6 @@ def _operator_said(record: dict[str, Any]) -> str | None:
 
 
 _TURN_BOUNDARY = store.Boundary(store.Query(starts_turn=True))
-
-
-def _shown(block: object) -> bool:
-    return columns.shown_words(block) is not None
 
 
 _LAST_CALLS_BOUNDARY = store.Boundary(store.Query(makes_a_call=True), store.PREVIOUS)
@@ -1648,23 +1663,10 @@ def _absorbed_command(record: dict[str, Any]) -> str | None:
     return json_fields.text(record, protocol.COMMAND_UUID)
 
 
-def _turn_after_assistant(turn: Turn, record: dict[str, Any]) -> Turn:
-    for block in columns.blocks_of(record):
-        if columns.is_tool_use(block):
-            called = columns.use_id(block)
-            calls = turn.calls if called is None else (*turn.calls, called)[-_RECENT_CALLS:]
-            turn = copy.replace(turn, calls=calls)
-        elif _shown(block):
-            turn = copy.replace(turn, spoken=True)
-    return turn
-
-
 def _turn_step(turn: Turn, stored: store.Stored | None, record: dict[str, Any], absorbed: set[str]) -> Turn:
     said = columns.turn_said(record)
     kind = record.get(protocol.TYPE)
-    if said is None:
-        return _turn_after_assistant(turn, record) if turn.said is not None and kind == protocol.ASSISTANT else turn
-    if kind == protocol.ATTACHMENT and columns.source_uuid(record) in absorbed:
+    if said is None or (kind == protocol.ATTACHMENT and columns.source_uuid(record) in absorbed):
         return turn
     start = None if stored is None else TranscriptMark(stored.row.start)
     return Turn(said, start, kind in _MID_TURN_TYPES, False, ())
@@ -1686,8 +1688,24 @@ def _turn_of(placed: list[store.Placed]) -> Turn:
 
 def current_turn(transcript: handle.Session, *, transcripts: Adapters) -> Turn | Unavailable:
     path = _path_of(transcript)
-    placed = _asked(store.since_stored(path, _TURN_BOUNDARY, _TURN_LINES, transcripts=transcripts))
-    return placed if isinstance(placed, Unavailable) else _turn_of(placed)
+    placed = _asked(store.since_stored(path, _TURN_BOUNDARY, _TURN_INPUT, transcripts=transcripts))
+    if isinstance(placed, Unavailable):
+        return placed
+    turn = _turn_of(placed)
+    if turn.start is None:
+        return turn
+    spoken = _shown_after(path, turn.start, transcripts=transcripts) if turn.mid_turn else False
+    if isinstance(spoken, Unavailable):
+        return spoken
+    calls = _asked(store.newest_calls_after(path, turn.start, _RECENT_CALLS, transcripts=transcripts))
+    if isinstance(calls, Unavailable):
+        return calls
+    return copy.replace(turn, spoken=spoken, calls=tuple(reversed(calls)))
+
+
+def _shown_after(path: str | None, start: TranscriptMark, *, transcripts: Adapters) -> bool | Unavailable:
+    shown = _asked(store.records(path, copy.replace(_NEWEST_SHOWN, after=start), transcripts=transcripts))
+    return shown if isinstance(shown, Unavailable) else bool(shown)
 
 
 class TurnOrigin(NamedTuple):
@@ -2220,7 +2238,16 @@ def _facts_step(facts: TurnFacts, record: dict[str, Any]) -> tuple[TurnFacts, bo
 
 
 _TURN_END = store.Boundary(store.Query(ends_operator_turn=True))
-_FACT_LINES = store.Query(either=(store.Query(types=store.BROAD_TYPES), store.Query(unparsed=True)))
+_FACT_LINES = store.Query(
+    either=(
+        store.Query(gives_prose=True),
+        copy.replace(_ASSISTANT_LINES, has_text=True),
+        store.Query(makes_a_call=True),
+        store.Query(gives_stop_feedback=True),
+        store.Query(unparsed=True),
+    )
+)
+_NEWEST_SPOKEN = store.Query(types=frozenset({protocol.USER, protocol.ASSISTANT}), newest=store.NEWEST)
 
 
 def _facts_of(placed: list[store.Placed]) -> TurnFacts:
@@ -2238,10 +2265,22 @@ def _facts_of(placed: list[store.Placed]) -> TurnFacts:
     return facts
 
 
+def _place_of(line: store.Placed) -> int:
+    stored, _ = line
+    return store.FURTHEST if stored is None else stored.rowid
+
+
+def _in_order(placed: list[store.Placed], newest: list[store.Placed]) -> list[store.Placed]:
+    return sorted({_place_of(line): line for line in (*placed, *newest)}.values(), key=_place_of)
+
+
 def turn_facts(transcript: handle.Session, *, transcripts: Adapters) -> TurnFacts | Unavailable:
     path = _path_of(transcript)
     placed = _asked(store.since_stored(path, _TURN_END, _FACT_LINES, transcripts=transcripts, include_partial=True))
-    return placed if isinstance(placed, Unavailable) else _facts_of(placed)
+    newest = _asked(store.since_stored(path, None, _NEWEST_SPOKEN, transcripts=transcripts))
+    if isinstance(placed, Unavailable):
+        return placed
+    return newest if isinstance(newest, Unavailable) else _facts_of(_in_order(placed, newest))
 
 
 class InputMarker(str):
@@ -2712,28 +2751,52 @@ type _PastEdits = tuple[dict[str, EditedFile], dict[str, EditedFile], EditMark |
 def _edits_past_in(
     path: str | None, tools: Collection[str], mark: EditMark | None, transcripts: Adapters
 ) -> _PastEdits | Unavailable:
-    floor = store.NO_ROW if mark is None else mark.at
-    asks = [(store.TOOL_EDITS_FROM, (tool, floor)) for tool in sorted(tools)]
-    rows = _asked(store.edit_rows(path, asks, transcripts=transcripts))
+    floor, pending = (store.NO_ROW, ()) if mark is None else (mark.at, mark.waiting)
+    rows = _asked(store.edit_uses(path, tools, floor, pending, transcripts=transcripts))
     if isinstance(rows, Unavailable):
         return rows
-    uses = {(at, used) for at, _, used in rows}
-    if mark is not None and (mark.at, mark.used) not in uses:
+    places = {(row.record, row.tool_use_id) for row in rows}
+    if mark is not None and (mark.at, mark.used) not in places:
         return _edits_past_in(path, tools, None, transcripts)
-    fresh = {used for at, used in uses if mark is None or at > mark.at}
-    calls = _calls_by_id(path, fresh.union(() if mark is None else mark.waiting), tools, transcripts)
-    if isinstance(calls, Unavailable):
-        return calls
-    landed: dict[str, EditedFile] = {}
-    waiting: dict[str, EditedFile] = {}
-    for call in calls.values():
-        named = columns.named_path(call.input)
-        if named is not None and _landed(call):
-            found = waiting if call.result is None else landed
-            _keep_newest(found, columns.spelled_path(named), EditedFile(named, call.at, call.position))
-    unanswered = tuple(sorted(call.id for call in calls.values() if call.result is None))
-    newest = max(uses, default=None)
-    return landed, waiting, None if newest is None else EditMark(*newest, unanswered)
+    fresh = {row.tool_use_id: row for row in rows if row.record > floor or row.tool_use_id in pending}
+    landed = _newest_uses(row for row in fresh.values() if row.answered and not row.failed)
+    waiting = _newest_uses(row for row in fresh.values() if not row.answered)
+    files = _files_of_uses(path, [*landed.values(), *waiting.values()], transcripts)
+    if isinstance(files, Unavailable):
+        return files
+    unanswered = tuple(sorted(row.tool_use_id for row in fresh.values() if not row.answered))
+    newest = max(places, default=None)
+    return (
+        {target: files[row.tool_use_id] for target, row in landed.items() if row.tool_use_id in files},
+        {target: files[row.tool_use_id] for target, row in waiting.items() if row.tool_use_id in files},
+        None if newest is None else EditMark(*newest, unanswered),
+    )
+
+
+def _newest_uses(rows: Iterable[store.EditUse]) -> dict[str, store.EditUse]:
+    return {row.target: row for row in sorted(rows, key=_edit_place) if row.target is not None}
+
+
+def _edit_place(row: store.EditUse) -> int:
+    return row.record
+
+
+def _files_of_uses(
+    path: str | None, uses: list[store.EditUse], transcripts: Adapters
+) -> dict[str, EditedFile] | Unavailable:
+    if not uses:
+        return {}
+    places = {(use.record, use.tool_use_id) for use in uses}
+    rows = _asked(store.rows_at(path, {use.record for use in uses}, transcripts=transcripts))
+    if isinstance(rows, Unavailable):
+        return rows
+    return {
+        call.tool_use_id: EditedFile(named, stored.row.timestamp, TranscriptOrder(stored.rowid))
+        for stored in rows
+        for call in stored.row.calls
+        if call.role == columns.CallRole.USE and (stored.rowid, call.tool_use_id) in places
+        if (named := columns.named_path(_kept(call.kept_input))) is not None
+    }
 
 
 def edits_past(
@@ -3879,34 +3942,119 @@ class _JudgedGate(NamedTuple):
 _HISTORY_FIRST_PAGE = 4
 
 
+class _NewCalls(NamedTuple):
+    rows: list[store.Stored]
+    lines: _CallLines
+
+    def among(self, unjudged: store.Unjudged, names: Collection[str]) -> dict[str, ToolCall]:
+        ids = {used for used, _ in unjudged.uses}
+        return {call.id: call for call in _assembled(self.rows, names) if call.id in ids}
+
+
+class _Verdicted[Found](NamedTuple):
+    fresh: list[Found]
+    saved: list[ports.Statement]
+    verdicts: list[store.Verdicts]
+
+
+def _new_calls(path: str | None, unjudged: list[store.Unjudged], transcripts: Adapters) -> _NewCalls | Unavailable:
+    ids = {used for found in unjudged for used, _ in found.uses}
+    read = _asked(store.records(path, _lines_of_calls(ids), transcripts=transcripts)) if ids else []
+    if isinstance(read, Unavailable):
+        return read
+    return _NewCalls([stored for stored, _ in read], _lines_among(read, ids))
+
+
+def _reached(asks: list[store.JudgeAsk], unjudged: list[store.Unjudged]) -> list[tuple[str, str, int]]:
+    return [
+        (ask.judge, ask.scope, max(at for _, at in found.uses))
+        for ask, found in zip(asks, unjudged, strict=False)
+        if found.uses
+    ]
+
+
+def _history_ask(judging: HistoryJudging) -> store.JudgeAsk:
+    return store.JudgeAsk(judging.gate_name, judging.history_name, store.SETTLED_USES, judging.names)
+
+
 def _judged_history(
     transcript: handle.Session, judging: HistoryJudging, transcripts: Adapters
 ) -> list[_JudgedGate] | Unavailable:
+    found = _judged_anew(transcript, (judging,), (), transcripts)
+    if isinstance(found, Unavailable):
+        return found
+    gates, _ = found
+    return gates
+
+
+def _judged_edits(
+    transcript: handle.Session, judging: EditJudging, transcripts: Adapters
+) -> list[_JudgedEdit] | Unavailable:
+    found = _judged_anew(transcript, (), (judging,), transcripts)
+    if isinstance(found, Unavailable):
+        return found
+    _, edits = found
+    return edits
+
+
+def _judged_anew(
+    transcript: handle.Session,
+    histories: Sequence[HistoryJudging],
+    editings: Sequence[EditJudging],
+    transcripts: Adapters,
+) -> tuple[list[_JudgedGate], list[_JudgedEdit]] | Unavailable:
     path = _path_of(transcript)
-    unjudged = _asked(
-        store.unjudged_uses(
-            path, judging.gate_name, judging.history_name, store.SETTLED_USES, judging.names, transcripts=transcripts
-        )
-    )
+    asks = [*map(_history_ask, histories), *map(_edit_ask, editings)]
+    unjudged = _asked(store.unjudged_by(path, asks, transcripts=transcripts))
     if isinstance(unjudged, Unavailable):
         return unjudged
-    if not unjudged.uses:
-        return []
-    calls = _calls_by_id(path, [used for used, _ in unjudged.uses], judging.names, transcripts)
+    reached = _reached(asks, unjudged)
+    if not reached:
+        return [], []
+    calls = _new_calls(path, unjudged, transcripts)
     if isinstance(calls, Unavailable):
         return calls
+    gates = _gates_among(path, list(zip(histories, unjudged, strict=False)), calls, transcripts)
+    if isinstance(gates, Unavailable):
+        return gates
+    edits = _edits_among(zip(editings, unjudged[len(histories) :], strict=False), calls)
+    saved = [*gates.saved, *edits.saved]
+    written = _asked(store.save_judged_by(path, reached, saved, gates.verdicts, transcripts=transcripts))
+    return written if isinstance(written, Unavailable) else (gates.fresh, edits.fresh)
+
+
+def _gates_among(
+    path: str | None,
+    asked: list[tuple[HistoryJudging, store.Unjudged]],
+    calls: _NewCalls,
+    transcripts: Adapters,
+) -> _Verdicted[_JudgedGate] | Unavailable:
+    every = _Verdicted[_JudgedGate]([], [], [])
+    for judging, unjudged in asked:
+        judged = _judged_gates(path, judging, calls.among(unjudged, judging.names), transcripts)
+        if isinstance(judged, Unavailable):
+            return judged
+        every.fresh.extend(judged.fresh)
+        every.saved.extend(judged.saved)
+        every.verdicts.extend(judged.verdicts)
+    return every
+
+
+def _judged_gates(
+    path: str | None, judging: HistoryJudging, calls: Mapping[str, ToolCall], transcripts: Adapters
+) -> _Verdicted[_JudgedGate] | Unavailable:
     commands = {call.id: command for call in calls.values() if (command := judging.launch_of(call)) is not None}
-    gated = judged_calls(transcript, judging.gate_name, commands, judging.gate, transcripts=transcripts)
+    gated = _verdicts(path, judging.gate_name, commands, judging.gate, transcripts)
     if isinstance(gated, Unavailable):
         return gated
-    gates = {call_id: command for call_id, command in commands.items() if gated[call_id]}
-    kept = judged_calls(transcript, judging.history_name, gates, judging.history, transcripts=transcripts)
+    gates = {call_id: command for call_id, command in commands.items() if gated.every[call_id]}
+    kept = _verdicts(path, judging.history_name, gates, judging.history, transcripts)
     if isinstance(kept, Unavailable):
         return kept
     fresh = [
         _JudgedGate(HistoryGate(calls[call_id], command), judging.checkout_of(command), bool(judging.probe(command)))
         for call_id, command in gates.items()
-        if kept[call_id]
+        if kept.every[call_id]
     ]
     saved: list[ports.Statement] = [
         (
@@ -3922,21 +4070,17 @@ def _judged_history(
         )
         for judged in fresh
     ]
-    through = max(at for _, at in unjudged.uses)
-    written = _asked(
-        store.save_judged(path, judging.gate_name, judging.history_name, through, saved, transcripts=transcripts)
-    )
-    return written if isinstance(written, Unavailable) else fresh
+    return _Verdicted(fresh, saved, [(judging.gate_name, gated.fresh), (judging.history_name, kept.fresh)])
 
 
-def keep_history(transcript: handle.Session, judging: HistoryJudging, *, transcripts: Adapters) -> int | Unavailable:
-    fresh = _judged_history(transcript, judging, transcripts)
-    return fresh if isinstance(fresh, Unavailable) else len(fresh)
-
-
-def keep_edits(transcript: handle.Session, judging: EditJudging, *, transcripts: Adapters) -> int | Unavailable:
-    fresh = _judged_edits(transcript, judging, transcripts)
-    return fresh if isinstance(fresh, Unavailable) else len(fresh)
+def keep_judged(
+    transcript: handle.Session, history: HistoryJudging, edits: Sequence[EditJudging], *, transcripts: Adapters
+) -> int | Unavailable:
+    fresh = _judged_anew(transcript, (history,), edits, transcripts)
+    if isinstance(fresh, Unavailable):
+        return fresh
+    gates, edited = fresh
+    return len(gates) + len(edited)
 
 
 def _stored_history(
@@ -4051,43 +4195,21 @@ class _JudgedEdit(NamedTuple):
     target: str | None
 
 
-def _judged_edits(
-    transcript: handle.Session, judging: EditJudging, transcripts: Adapters
-) -> list[_JudgedEdit] | Unavailable:
-    path = _path_of(transcript)
-    unjudged = _asked(
-        store.unjudged_uses(
-            path,
-            judging.judge_name,
-            _SHELL_EDIT_SCOPE,
-            store.NAMED_USES_AFTER,
-            judging.shell_tools,
-            transcripts=transcripts,
-        )
-    )
-    if isinstance(unjudged, Unavailable):
-        return unjudged
-    if not unjudged.uses:
-        return []
-    ids = {used for used, _ in unjudged.uses}
-    calls = _calls_by_id(path, ids, judging.shell_tools, transcripts)
-    if isinstance(calls, Unavailable):
-        return calls
-    lines = _call_lines(path, ids, transcripts)
-    if isinstance(lines, Unavailable):
-        return lines
-    fresh: list[_JudgedEdit] = []
-    saved: list[ports.Statement] = []
-    for call in calls.values():
-        for ordinal, target in enumerate(judging.targets_of(_whole_input(call, ids, lines)) or ()):
-            named = None if target is None else columns.spelled_name(target)
-            saved.append((store.SAVE_SHELL_EDIT, (judging.judge_name, call.id, ordinal, call.position, target, named)))
-            fresh.append(_JudgedEdit(call, target))
-    through = max(at for _, at in unjudged.uses)
-    written = _asked(
-        store.save_judged(path, judging.judge_name, _SHELL_EDIT_SCOPE, through, saved, transcripts=transcripts)
-    )
-    return written if isinstance(written, Unavailable) else fresh
+def _edit_ask(judging: EditJudging) -> store.JudgeAsk:
+    return store.JudgeAsk(judging.judge_name, _SHELL_EDIT_SCOPE, store.NAMED_USES_AFTER, judging.shell_tools)
+
+
+def _edits_among(asked: Iterable[tuple[EditJudging, store.Unjudged]], calls: _NewCalls) -> _Verdicted[_JudgedEdit]:
+    every = _Verdicted[_JudgedEdit]([], [], [])
+    for judging, unjudged in asked:
+        among = calls.among(unjudged, judging.shell_tools)
+        for call in among.values():
+            for ordinal, target in enumerate(judging.targets_of(_whole_input(call, among, calls.lines)) or ()):
+                named = None if target is None else columns.spelled_name(target)
+                values = (judging.judge_name, call.id, ordinal, call.position, target, named)
+                every.saved.append((store.SAVE_SHELL_EDIT, values))
+                every.fresh.append(_JudgedEdit(call, target))
+    return every
 
 
 type _EditAsk = tuple[str, Sequence[Any]]

@@ -1,3 +1,4 @@
+import functools
 import os
 from collections.abc import Callable
 
@@ -73,6 +74,105 @@ def test_must_read_a_checkout_afresh_and_hand_that_reading_to_the_rest_of_the_de
     checkout_status.read(checkout, asks.status)
     fresh = checkout_status.read_afresh(checkout, asks.status)
     assert (checkout_status.read(checkout, asks.status), asks.checkouts) == (fresh, [checkout, checkout])
+
+
+def begun_ahead(asks: Asks, checkout: str, stamp: str) -> None:
+    checkout_status.begin_decision()
+    checkout_status.read_ahead([checkout], asks.status, lambda _: stamp)
+
+
+def planned(asks: Asks, checkout: str) -> None:
+    checkout_status.begin_decision()
+    checkout_status.plan_ahead([checkout], asks.status, lambda _: word())
+
+
+def test_control_a_decision_that_asks_for_no_status_starts_none_it_planned() -> None:
+    asks = Asks()
+    planned(asks, folder(word()))
+    checkout_status.read_all([], asks.status)
+    checkout_status.finish_ahead()
+    assert asks.checkouts == []
+
+
+def test_must_start_every_planned_status_with_the_first_one_asked() -> None:
+    asks, ahead, asked = Asks(), folder(word()), folder(word())
+    planned(asks, ahead)
+    checkout_status.read(asked, asks.status)
+    checkout_status.finish_ahead()
+    assert sorted(asks.checkouts) == sorted([ahead, asked])
+
+
+def test_must_ask_a_planned_checkout_once_when_it_is_the_first_one_asked() -> None:
+    asks, checkout = Asks(), folder(word())
+    planned(asks, checkout)
+    checkout_status.read(checkout, asks.status)
+    checkout_status.read_all([checkout, folder(word())], asks.status)
+    assert asks.checkouts.count(checkout) == len([checkout])
+
+
+def test_must_wait_for_a_status_read_ahead_that_no_check_asked_for() -> None:
+    asks, checkout = Asks(), folder(word())
+    checkout_status.begin_decision()
+    checkout_status.AHEAD[checkout] = checkout_status.Ahead(word(), functools.partial(asks.status, checkout))
+    checkout_status.finish_ahead()
+    assert asks.checkouts == [checkout]
+
+
+@pytest.mark.parametrize("closing", [checkout_status.begin_decision, checkout_status.end_decision])
+def test_control_the_next_decision_or_none_starts_nothing_the_last_one_planned(closing: Callable[[], None]) -> None:
+    asks, ahead, asked = Asks(), folder(word()), folder(word())
+    planned(asks, ahead)
+    closing()
+    checkout_status.read(asked, asks.status)
+    assert asks.checkouts == [asked]
+
+
+def test_must_answer_a_checkout_read_ahead_with_no_other_status() -> None:
+    asks, checkout = Asks(), folder(word())
+    begun_ahead(asks, checkout, word())
+    checkout_status.read_all([checkout], asks.status)
+    assert asks.checkouts == [checkout]
+
+
+def test_must_take_the_stamp_of_a_checkout_before_its_status_is_asked() -> None:
+    asks, checkout = Asks(), folder(word())
+    checkout_status.begin_decision()
+    checkout_status.read_ahead([checkout], asks.status, lambda _: tuple(asks.checkouts))
+    checkout_status.read(checkout, asks.status)
+    assert (checkout_status.stamp_ahead(checkout), asks.checkouts) == ((), [checkout])
+
+
+def test_control_a_checkout_not_read_ahead_has_no_stamp() -> None:
+    begun_ahead(Asks(), folder(word()), word())
+    assert checkout_status.stamp_ahead(folder(word())) is None
+
+
+def test_must_list_only_the_checkouts_the_decision_asked_for() -> None:
+    asks, ahead, asked = Asks(), folder(word()), folder(word())
+    begun_ahead(asks, ahead, word())
+    checkout_status.read(asked, asks.status)
+    assert checkout_status.read_checkouts() == [checkout_status.checkout_key(asked)]
+
+
+def test_control_no_open_decision_lists_no_checkout() -> None:
+    checkout_status.read(folder(word()), Asks().status)
+    assert checkout_status.read_checkouts() == []
+
+
+def test_must_read_a_checkout_read_ahead_afresh() -> None:
+    asks, checkout = Asks(), folder(word())
+    begun_ahead(asks, checkout, word())
+    held = checkout_status.read(checkout, asks.status)
+    fresh = checkout_status.read_afresh(checkout, asks.status)
+    assert (fresh is held, asks.checkouts) == (False, [checkout, checkout])
+
+
+@pytest.mark.parametrize("closing", [checkout_status.begin_decision, checkout_status.end_decision])
+def test_control_the_next_decision_or_none_holds_nothing_read_ahead(closing: Callable[[], None]) -> None:
+    checkout = folder(word())
+    begun_ahead(Asks(), checkout, word())
+    closing()
+    assert checkout_status.stamp_ahead(checkout) is None
 
 
 @pytest.mark.parametrize("closing", [checkout_status.begin_decision, checkout_status.end_decision])

@@ -474,6 +474,13 @@ def test_must_refuse_a_call_after_a_mid_turn_directive_with_no_text_after_it() -
     assert bench.judged(called) == (owed_module.DENY, owed_module.MID_TURN_REASON.format(said=said))
 
 
+def test_must_refuse_a_call_after_a_mid_turn_directive_with_text_only_before_it() -> None:
+    bench, said, called = Bench(), directive(), generated.lowercase_token()
+    before = [typed(directive()), assistant(text(generated.text()))]
+    bench.write(*before, queued(said), assistant(call(called)))
+    assert bench.judged(called) == (owed_module.DENY, owed_module.MID_TURN_REASON.format(said=said))
+
+
 def test_control_text_after_a_mid_turn_directive_lets_the_call_through() -> None:
     bench, called = Bench(), generated.lowercase_token()
     bench.write(typed(directive()), queued(directive()), assistant(text(generated.text()), call(called)))
