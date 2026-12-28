@@ -11,8 +11,6 @@ from harness.shared import exit_codes, harness_root, json_fields, messages, pyth
 from harness.shared.adapter_set import Adapters
 from harness.transcripts import session
 
-TIMINGS_HOOK = "dispatcher"
-
 
 def live_dispatch(clock: hook_timings.Clock, adapters: Adapters) -> dispatcher.Dispatch:
     return dispatcher.Dispatch(
@@ -39,7 +37,7 @@ def main() -> int:
     payload = dispatcher.parse_payload(raw)
     output = dispatcher.unreadable_output(dispatch) if payload is None else dispatcher.respond(payload, dispatch)
     hook_timings.finish(
-        TIMINGS_HOOK,
+        dispatcher.TIMINGS_HOOK,
         clock,
         dispatcher.timing_fields(payload or {}, output),
         None if output is None else json.dumps(output, separators=json_fields.COMPACT_SEPARATORS),

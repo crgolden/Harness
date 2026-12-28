@@ -1,9 +1,11 @@
 import contextlib
+import functools
 import os
 import stat
 import subprocess
 import sys
 from collections.abc import Iterator
+from concurrent import futures
 from ctypes import wintypes
 from pathlib import Path
 from typing import Protocol
@@ -17,6 +19,7 @@ from integration.checked_in import LAYOUT, ROOT
 from tests.contracts import file_reads
 
 NUL = "\0"
+FEWEST_APPENDS = generated.BYTE_SPAN * generated.TOKEN_LENGTH
 HOLDER_READY = b"."
 WHOLE_FILE_LOCK = """{locks}.flock(handle, {locks}.LOCK_EX)
 """
@@ -62,6 +65,15 @@ def test_must_read_the_bytes_written_after_a_file_was_opened_and_read_to_its_end
         handle.read()
         file_io.append_text(path, grown)
         assert handle.read() == grown.encode(text_lines.UTF8)
+
+
+def test_must_keep_every_line_that_writers_append_at_once(directory: str) -> None:
+    path = os.path.join(directory, generated.lowercase_token())
+    appends = generated.above(FEWEST_APPENDS, FEWEST_APPENDS * generated.SMALLEST_COUNT)
+    lines = [generated.session_id() + text_lines.LINE_END for _ in range(appends)]
+    with futures.ThreadPoolExecutor() as writers:
+        list(writers.map(functools.partial(file_io.append_text, path), lines))
+    assert sorted(file_io.read_lines(path)) == sorted(lines)
 
 
 def lock_taken(path: str) -> bool:

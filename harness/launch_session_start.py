@@ -1,3 +1,4 @@
+import contextlib
 import io
 import json
 import os
@@ -11,7 +12,10 @@ FIRST_SEARCH_PATH = 0
 sys.path.insert(FIRST_SEARCH_PATH, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 RUN_NAME = "__main__"
+TIMINGS_HOOK = "session-start"
 HOOK = os.path.join("adapters", "session_start_io.py")
+FAILURE_LOG = os.path.join("adapters", "launch_failure_io.py")
+RECORD = "record"
 RULES_CARD_LABEL = "harness/hooks/stop-hook-rules.txt"
 ERROR_WIDTH = 200
 UTF8 = "utf-8"
@@ -77,9 +81,13 @@ def failure_response(failure: BaseException) -> str:
 
 def main() -> None:
     raw = sys.stdin.buffer.read()
-    failure = run(raw, os.path.join(os.path.dirname(os.path.abspath(__file__)), HOOK))
+    here = os.path.dirname(os.path.abspath(__file__))
+    failure = run(raw, os.path.join(here, HOOK))
     if failure is not None:
-        sys.stdout.write(failure_response(failure))
+        response = failure_response(failure)
+        sys.stdout.write(response)
+        with contextlib.suppress(Exception):
+            runpy.run_path(os.path.join(here, FAILURE_LOG))[RECORD](TIMINGS_HOOK, raw, failure, response)
 
 
 if __name__ == RUN_NAME:

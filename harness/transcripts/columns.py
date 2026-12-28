@@ -56,6 +56,7 @@ LAUNCH_OPEN, LAUNCH_BETWEEN, *_ = protocol.BACKGROUND_LAUNCH_TEXT.split("{}")
 HOOK_REFUSAL_OPEN = protocol.PRE_TOOL_USE + protocol.EVENT_SEPARATOR
 MATRIX_REQUEST_BYTES = hook_marks.MATRIX_REQUEST_WORDS.encode()
 MATRIX_REQUEST_TYPES = frozenset({protocol.USER, protocol.ATTACHMENT, protocol.QUEUE_OPERATION})
+DELIVERING_TYPES = frozenset({protocol.USER, protocol.ATTACHMENT})
 TASK_JOIN = "\n"
 LAUNCH_ID_KEYS = (protocol.BACKGROUND_TASK_ID, protocol.RESULT_AGENT_ID, protocol.RESUMED_AGENT_ID)
 
@@ -568,7 +569,7 @@ def native_of(record: dict[str, Any]) -> Native:
         prompt_lead=lead_of(attachment.get(protocol.PROMPT)),
         result_lead=lead_of(record.get(protocol.TOOL_USE_RESULT)),
         content=content if isinstance(content, str) else None,
-        said=plain_content(record) if origin_kind(record) == protocol.HUMAN else None,
+        said=plain_content(record) if record.get(protocol.TYPE) in DELIVERING_TYPES else None,
         blocks=blocks,
         deliveries=tuple(address for text in delivered_texts(record) for address, _, _ in peer_block_texts(text)),
         docs=record_docs(record),
@@ -1034,6 +1035,10 @@ def plain_content(record: dict[str, Any]) -> str | None:
     if prompt is not None:
         return prompt
     return json_fields.text(json_fields.mapping(record, protocol.MESSAGE), protocol.CONTENT)
+
+
+def queue_text(text: str | None) -> str | None:
+    return None if text is None else protocol.PEER_HOPS.sub(protocol.BEFORE_PEER_HOPS, text)
 
 
 def goal_status_attachment(record: dict[str, Any]) -> dict[str, Any] | None:

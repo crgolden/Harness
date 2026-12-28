@@ -432,7 +432,6 @@ BLOCKER_SIGNAL = "allow:blocker-token"
 QUESTION_SIGNAL = "allow:question-mark"
 NO_TEXT_SIGNAL = "allow:no-assistant-text"
 GRANT_SIGNAL = "allow:operator-grant"
-QUEUED_INPUT_SIGNAL = "yield:operator-input-queued"
 OPERATOR_ENDINGS = (GRANT_SIGNAL,)
 WORK_COMPLETE_SIGNAL = "allow:work-complete"
 QUEUED_GATE_SIGNAL = "allow:queued-for-gate"
@@ -1246,10 +1245,6 @@ def operator_granted_stop(text: str | None) -> bool:
 
 def grants_in_clause(sentence: str) -> bool:
     return any(RE_GRANT_CLAUSE_END.match(sentence, found.end()) for found in RE_GRANT.finditer(sentence))
-
-
-def operator_input_queued(transcript: handle.Session, *, adapters: Adapters) -> bool:
-    return session.otherwise(session.operator_input_waiting(transcript, transcripts=adapters), False)
 
 
 def declares_a_blocker(text: str) -> bool:
@@ -6348,7 +6343,6 @@ def parked_question_vetoes(
 
 class Allows(NamedTuple):
     operator_granted_stop: Callable[..., Any]
-    operator_input_queued: Callable[..., Any]
     continuing_is_impossible: Callable[..., Any]
     work_is_complete: Callable[..., Any]
     queued_for_a_gate: Callable[..., Any]
@@ -6743,9 +6737,8 @@ def decided(
         allowed, unsaved = allowed_verdict(v)
         if allowed is not None:
             return allowed
-    yielded = saved_then_yielded(v, unsaved, earned)
-    if yielded is not None:
-        return yielded
+    if not earned:
+        save_refused_asks(v)
     return refused_verdict(
         v, bool(payload.get(claude_code_protocol.STOP_HOOK_ACTIVE, False)), max_blocks, unsaved, answer_stop
     )
@@ -6761,27 +6754,6 @@ def judged_before_verdict(v: types.SimpleNamespace, payload: dict[str, Any]) -> 
     run_phases(v)
     vars(v).update(streak_state(v, bool(payload.get(claude_code_protocol.STOP_HOOK_ACTIVE, False))))
     return None
-
-
-def saved_then_yielded(
-    v: Any, unsaved: str | None, earned: bool, save: Callable[[Any], None] | None = None
-) -> Verdict | None:
-    if not earned:
-        (save or save_refused_asks)(v)
-    return queued_input_yield(v, unsaved)
-
-
-def queued_input_yield(v: Any, unsaved: str | None) -> Verdict | None:
-    checks = v.decision.allows or process_allows(v.adapters)
-    if not checks.operator_input_queued(v.transcript):
-        return None
-    reason, _ = refusal_reason(v, unsaved)
-    refused = refused_store(v)
-    write_decision(
-        v.state_root, v.safe_id, QUEUED_INPUT_SIGNAL, files=refused.files, now=refused.clock(), record=refused.record
-    )
-    write_facts(v.state_root, v.safe_id, QUEUED_INPUT_SIGNAL, v.facts, v.transcript, refused=refused)
-    return QUEUED_INPUT_SIGNAL, reason
 
 
 def run_phases(v: Any) -> None:
@@ -7765,9 +7737,6 @@ def envelope(
 ) -> str | None:
     if signal and signal.startswith(EJECT_PREFIX):
         return json.dumps({CONTINUE: False, claude_code_protocol.STOP_REASON: reason}, separators=(",", ":"))
-    if signal == QUEUED_INPUT_SIGNAL and reason:
-        notice = said(YIELDED_TO_QUEUED_INPUT, claimed=claimed_stop(text))
-        return json.dumps({claude_code_protocol.SYSTEM_MESSAGE: notice}, separators=(",", ":"))
     if reason and deferred and routine_refusal(signal, reason):
         notice = unearned_text(reason, text, reason_file) + " " + said(DEFERRED_TO_GOAL)
         return json.dumps({claude_code_protocol.SYSTEM_MESSAGE: notice}, separators=(",", ":"))
@@ -7884,11 +7853,6 @@ def first_sentence(body: str) -> str:
 
 EARNED_MARK = "\U0001f7e2 EARNED"
 UNEARNED_MARK = "\U0001f534 UNEARNED"
-YIELDED_TO_QUEUED_INPUT = messages.Message(
-    "stop_check.YIELDED_TO_QUEUED_INPUT",
-    "\U0001f7e1 YIELDED ({claimed}): the turn ended only so the operator's queued message is delivered. This stop "
-    "earned nothing and is not refused. Answer that message first; the next stop is judged on its own.",
-)
 REFUSAL_FILE_SUFFIX = ".refusal.txt"
 REFUSAL_HISTORY_SUFFIX = ".refusal-history.txt"
 REASON_LINE_CHARS = 160
@@ -8442,6 +8406,9 @@ def stop_output(
         else None
     )
     if deferred and reason is not None:
+        yielded = GOAL_MET_SIGNAL_PREFIX + signal.removeprefix(BLOCK_SIGNAL_PREFIX)
+        final[:] = [yielded]
+        log_settled(state_root, session_id, yielded, out.refused)
         defer_refusal(
             state_root,
             session_id,
@@ -8462,6 +8429,7 @@ def stop_output(
 
 
 WORKABLE_REPEAT_SIGNAL = "eject:workable-repeat"
+GOAL_MET_SIGNAL_PREFIX = "yield:goal-met:"
 
 
 def answered_ask(

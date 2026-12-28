@@ -50,6 +50,7 @@ EJECT_SPAN = "eject"
 SWEEP_SPAN = "sweep"
 CACHE_SWEEP_SPAN = "cache sweep"
 
+TIMINGS_HOOK = "dispatcher"
 TOOL_FIELD = "tool"
 HALT = "halt"
 

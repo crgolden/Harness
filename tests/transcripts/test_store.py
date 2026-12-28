@@ -1207,11 +1207,6 @@ def queue_step(operation: str, content: str | None = None) -> Record:
     return record
 
 
-def waiting(*records: Record) -> bool | store.Missing | None:
-    held = bench(compact_lines(*records))
-    return store.input_waiting(held.path, transcripts=held.transcripts)
-
-
 def reads(*records: Record) -> store.InputReads | store.Missing | None:
     held = bench(compact_lines(*records))
     return store.input_reads(held.path, transcripts=held.transcripts)
@@ -1221,30 +1216,55 @@ def starts(*records: Record) -> list[int]:
     return list(itertools.accumulate((len(compact_line(record)) for record in records), initial=text_lines.FILE_START))
 
 
-def test_must_hold_an_enqueued_operator_text_as_waiting() -> None:
-    assert waiting(queue_step(protocol.ENQUEUE, word())) is True
+def reads_when_marked_the_operator_s(queued: Record, taken: Record) -> store.InputReads | store.Missing | None:
+    held = bench(compact_lines(queued, taken))
+    held.lines(USERS)
+    entry, taken_by, _ = starts(queued, taken)
+    emptied = (store.EMPTIED.format(table=store.QUEUE), store.NO_VALUES)
+    marked = (store.ENQUEUE, (entry, queued[protocol.CONTENT], True))
+    held.stores.write(held.store_file(), [emptied, marked, (store.TAKE_HEAD, (taken_by,))])
+    return store.input_reads(held.path, transcripts=held.transcripts)
 
 
-def test_control_an_enqueued_notice_is_no_operator_input_waiting() -> None:
-    notice = picks.first(protocol.NOT_OPERATOR_QUEUE_OPENS) + word()
-    assert waiting(queue_step(protocol.ENQUEUE, notice)) is False
+def test_must_take_no_notice_an_older_store_marked_as_operator_input() -> None:
+    notice, taken = queue_step(protocol.ENQUEUE, protocol.PEER_NOTICE_OPEN + word()), queue_step(protocol.DEQUEUE)
+    assert reads_when_marked_the_operator_s(notice, taken) == store.NO_INPUT_READS
+
+
+def test_control_a_message_an_older_store_marked_as_operator_input_is_taken() -> None:
+    queued, taken = queue_step(protocol.ENQUEUE, word()), queue_step(protocol.DEQUEUE)
+    entry, taken_by, _ = starts(queued, taken)
+    found = store.InputReads(store.InputLine(entry, taken_by, queued, entry))
+    assert reads_when_marked_the_operator_s(queued, taken) == found
 
 
 def test_must_take_the_head_on_a_dequeue() -> None:
-    assert waiting(queue_step(protocol.ENQUEUE, word()), queue_step(protocol.DEQUEUE)) is False
+    head, later, taken = (
+        queue_step(protocol.ENQUEUE, word()),
+        queue_step(protocol.ENQUEUE, word()),
+        queue_step(protocol.DEQUEUE),
+    )
+    entry, _, taken_by, _ = starts(head, later, taken)
+    assert reads(head, later, taken) == store.InputReads(store.InputLine(entry, taken_by, head, entry))
 
 
 def test_must_close_every_waiting_entry_on_a_pop_all() -> None:
     entries = [queue_step(protocol.ENQUEUE, word()) for _ in range(generated.count())]
-    assert waiting(*entries, queue_step(protocol.POP_ALL)) is False
+    assert reads(*entries, queue_step(protocol.POP_ALL), queue_step(protocol.DEQUEUE)) == store.NO_INPUT_READS
 
 
-def test_must_take_the_entry_a_removal_names_and_leave_the_head_waiting() -> None:
+def test_must_take_the_entry_a_removal_names() -> None:
     head, named = queue_step(protocol.ENQUEUE, word()), queue_step(protocol.ENQUEUE, word())
     removal = queue_step(protocol.REMOVE, named[protocol.CONTENT])
     _, entry, taken_by, _ = starts(head, named, removal)
-    taken = store.InputLine(entry, taken_by, named, entry)
-    assert (reads(head, named, removal), waiting(head, named, removal)) == (store.InputReads(taken), True)
+    assert reads(head, named, removal) == store.InputReads(store.InputLine(entry, taken_by, named, entry))
+
+
+def test_must_leave_the_head_waiting_when_a_removal_names_a_later_entry() -> None:
+    head, named = queue_step(protocol.ENQUEUE, word()), queue_step(protocol.ENQUEUE, word())
+    removal, taken = queue_step(protocol.REMOVE, named[protocol.CONTENT]), queue_step(protocol.DEQUEUE)
+    entry, _, _, taken_by, _ = starts(head, named, removal, taken)
+    assert reads(head, named, removal, taken) == store.InputReads(store.InputLine(entry, taken_by, head, entry))
 
 
 def test_control_a_removal_naming_nothing_takes_the_head() -> None:

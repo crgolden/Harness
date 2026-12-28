@@ -38,7 +38,6 @@ FIXED_READS = (
     (store.READ_RECORD, (text_lines.FILE_START,)),
     (store.CLOSED_MATCH, (text_lines.FILE_START, generated.text())),
     (store.NEWEST_TAKEN, (store.FURTHEST,)),
-    (store.OPERATOR_WAITING, store.NO_VALUES),
     (store.UNANSWERED_ADDRESSES, store.NO_VALUES),
     (store.DELIVERED_AFTER, (generated.text(), store.NO_ROW)),
     (store.JUDGED_THROUGH, (generated.text(), generated.text())),

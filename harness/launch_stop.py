@@ -1,3 +1,4 @@
+import contextlib
 import io
 import json
 import os
@@ -8,6 +9,7 @@ from collections.abc import Callable
 from typing import Any
 
 RUN_NAME = "__main__"
+TIMINGS_HOOK = "stop"
 LOAD_STARTED = "--load-started"
 ERROR_WIDTH = 200
 FIRST_SEARCH_PATH = 0
@@ -19,6 +21,8 @@ CLEAN_EXITS = (0, None)
 EXITED_WITH = "the stop hook exited with code "
 ENTRIES_FOLDER = "entries"
 STOP_HOOK_FILE = "stop_hook.py"
+FAILURE_LOG = os.path.join("adapters", "launch_failure_io.py")
+RECORD = "record"
 DECISION = "decision"
 BLOCK = "block"
 REASON = "reason"
@@ -57,9 +61,13 @@ def failure_response(failure: BaseException) -> str:
 
 def main() -> None:
     raw = sys.stdin.buffer.read()
-    failure = run(raw, os.path.join(os.path.dirname(os.path.abspath(__file__)), ENTRIES_FOLDER, STOP_HOOK_FILE))
+    here = os.path.dirname(os.path.abspath(__file__))
+    failure = run(raw, os.path.join(here, ENTRIES_FOLDER, STOP_HOOK_FILE))
     if failure is not None:
-        sys.stdout.write(failure_response(failure))
+        response = failure_response(failure)
+        sys.stdout.write(response)
+        with contextlib.suppress(Exception):
+            runpy.run_path(os.path.join(here, FAILURE_LOG))[RECORD](TIMINGS_HOOK, raw, failure, response)
 
 
 if __name__ == RUN_NAME:

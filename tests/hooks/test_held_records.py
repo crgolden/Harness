@@ -5,7 +5,7 @@ import pytest
 from harness.hooks import held_records
 from harness.hooks import stop_check as check
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import text_lines
+from harness.shared import plain_words, text_lines
 from harness.shared.adapter_set import Adapters
 from harness.testing import generated
 from harness.transcripts import handle, session
@@ -43,11 +43,6 @@ def held(*records: Record) -> list[session.HeldCall]:
 def operator(*records: Record) -> session.OperatorInput | None:
     path, adapters = written(*records)
     return session.known(session.newest_operator_input(path, transcripts=adapters))
-
-
-def waiting(*records: Record) -> bool:
-    path, adapters = written(*records)
-    return session.known(session.operator_input_waiting(path, transcripts=adapters))
 
 
 def peer_text() -> str:
@@ -102,6 +97,10 @@ def typed(text: str) -> Record:
         protocol.ORIGIN: {protocol.ORIGIN_KIND: protocol.HUMAN},
         protocol.MESSAGE: {protocol.ROLE: protocol.USER, protocol.CONTENT: text},
     }
+
+
+def unmarked(text: str) -> Record:
+    return {name: value for name, value in typed(text).items() if name != protocol.ORIGIN}
 
 
 def carried(text: str) -> Record:
@@ -466,30 +465,59 @@ def test_must_take_nothing_from_an_operator_line_that_does_not_parse() -> None:
     assert session.newest_operator_input(transcript, transcripts=fake_adapters(files)) is None
 
 
-def test_must_see_operator_input_waiting_in_the_queue() -> None:
-    assert waiting(queued(protocol.ENQUEUE, word()))
+def test_must_deliver_the_waiting_message_after_a_text_never_queued_is_removed() -> None:
+    text = word()
+    found = operator(queued(protocol.ENQUEUE, text), queued(protocol.REMOVE, peer_text()), queued(protocol.DEQUEUE))
+    assert found is not None
+    assert found.text == text
 
 
-def test_control_operator_input_taken_by_its_text_is_no_longer_waiting() -> None:
-    said = word()
-    assert not waiting(queued(protocol.ENQUEUE, said), queued(protocol.REMOVE, said))
+def peer_message(attributes: list[str], body: str) -> str:
+    head = plain_words.SPACE.join([protocol.PEER_MESSAGE_OPEN, *attributes])
+    return head + protocol.TAG_CLOSE + body
 
 
-def test_control_a_queue_holding_only_a_peer_message_holds_no_operator_input() -> None:
-    assert not waiting(queued(protocol.ENQUEUE, peer_text()))
+def attribute(name: str) -> str:
+    return protocol.TAG_ATTRIBUTE.format(name, word())
 
 
-def test_control_operator_input_is_gone_once_the_queue_is_emptied() -> None:
-    assert not waiting(queued(protocol.ENQUEUE, word()), queued(protocol.POP_ALL))
+def test_must_take_the_peer_message_whose_removal_drops_its_hops() -> None:
+    address, name, body = attribute(protocol.PEER_FROM_ATTRIBUTE), attribute(protocol.PEER_NAME_ATTRIBUTE), word()
+    arrived, text = peer_message([address, attribute(protocol.PEER_HOPS_ATTRIBUTE), name], body), word()
+    found = operator(
+        queued(protocol.ENQUEUE, arrived),
+        queued(protocol.REMOVE, peer_message([address, name], body)),
+        queued(protocol.ENQUEUE, text),
+        queued(protocol.DEQUEUE),
+    )
+    assert found is not None
+    assert found.text == text
 
 
-def test_must_keep_operator_input_waiting_when_a_text_never_queued_is_removed() -> None:
-    assert waiting(queued(protocol.ENQUEUE, word()), queued(protocol.REMOVE, peer_text()))
+def after_a_lost_entry(notice: str, delivered: str, text: str) -> session.OperatorInput | None:
+    return operator(
+        queued(protocol.ENQUEUE, peer_text()),
+        queued(protocol.ENQUEUE, notice),
+        queued(protocol.DEQUEUE),
+        unmarked(delivered),
+        queued(protocol.ENQUEUE, text),
+        queued(protocol.DEQUEUE),
+    )
 
 
-def test_must_keep_operator_input_waiting_when_the_peer_message_ahead_of_it_is_dequeued() -> None:
-    assert waiting(queued(protocol.ENQUEUE, peer_text()), queued(protocol.ENQUEUE, word()), queued(protocol.DEQUEUE))
+def test_must_close_the_notice_its_record_delivers_when_a_lost_entry_took_its_dequeue() -> None:
+    notice, text = peer_text(), word()
+    found = after_a_lost_entry(notice, notice, text)
+    assert found is not None
+    assert found.text == text
 
 
-def test_control_a_dequeue_naming_no_text_takes_the_oldest_operator_input() -> None:
-    assert not waiting(queued(protocol.ENQUEUE, word()), queued(protocol.DEQUEUE))
+def test_control_a_record_saying_another_text_leaves_the_notice_waiting() -> None:
+    assert after_a_lost_entry(peer_text(), word(), word()) is None
+
+
+def test_control_a_record_with_no_origin_leaves_the_taken_message_the_newest() -> None:
+    text = word()
+    found = operator(typed(word()), queued(protocol.ENQUEUE, text), queued(protocol.DEQUEUE), unmarked(word()))
+    assert found is not None
+    assert found.text == text

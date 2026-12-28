@@ -66,16 +66,6 @@ def test_must_allow_the_operators_grant_read_from_their_own_words() -> None:
     assert narrowed(allows.operator_granted_stop, Recorder).asked == [(v.facts[check.LAST_USER_TEXT],)]
 
 
-def test_must_never_allow_a_stop_because_the_operator_queued_input() -> None:
-    v, (allows, _) = spoken(), checks(operator_input_queued=True)
-    assert (check.allow_signal(v, allows), narrowed(allows.operator_input_queued, Recorder).asked) == (None, [])
-
-
-def test_must_report_the_grant_when_the_operator_both_granted_and_queued_input() -> None:
-    v, (allows, _) = spoken(), checks(operator_granted_stop=True, operator_input_queued=True)
-    assert check.allow_signal(v, allows) == check.GRANT_SIGNAL
-
-
 def test_must_ask_no_later_check_once_an_earlier_one_holds() -> None:
     allows, log = checks(operator_granted_stop=True)
     check.allow_signal(spoken(), allows)
@@ -189,7 +179,7 @@ def test_control_nothing_holding_earns_no_signal() -> None:
     allows, log = checks()
     assert check.allow_signal(spoken(), allows) is None
     asked = set(allows)
-    assert set(log) == asked - {allows.bugged_problem, allows.operator_input_queued}
+    assert set(log) == asked - {allows.bugged_problem}
 
 
 def test_must_ask_the_decisions_checks_when_none_are_handed_in() -> None:
@@ -254,19 +244,11 @@ def test_must_bind_the_handed_adapters_to_every_live_check_that_reads() -> None:
     adapters = fake_adapters()
     allows = check.process_allows(adapters)
     queued, peers, own = allows.queued_for_a_gate, allows.queued_on_peer_waits, allows.waiting_on_own_gate
-    idle, bugged, queued_input = allows.master_idle, allows.bugged_problem, allows.operator_input_queued
-    assert (
-        bound(queued),
-        bound(peers),
-        bound(own),
-        bound(idle),
-        bound(bugged),
-        bound(queued_input),
-    ) == (
+    idle, bugged = allows.master_idle, allows.bugged_problem
+    assert (bound(queued), bound(peers), bound(own), bound(idle), bound(bugged)) == (
         (check.queued_for_a_gate, dict(queues=adapters)),
         (check.queued_on_peer_waits, dict(peer_waits=adapters)),
         (check.waiting_on_own_gate, dict(waits=adapters)),
         (check.master_idle, dict(idles=adapters, environ=adapters.environ)),
         (check.bugged_problem, dict(bugged=adapters)),
-        (check.operator_input_queued, dict(adapters=adapters)),
     )

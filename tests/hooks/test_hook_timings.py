@@ -4,7 +4,9 @@ import threading
 from collections.abc import Callable
 from datetime import UTC, datetime
 
-from harness.hooks import gate_cadence_check, hook_timings
+import pytest
+
+from harness.hooks import gate_cadence_check, hook_latency_report, hook_timings, span_report, stop_check
 from harness.shared import (
     claude_code_protocol,
     claude_temp,
@@ -324,6 +326,81 @@ def test_must_show_the_alarm_of_a_run_over_its_budget_that_had_no_output() -> No
     shown, _ = finished(ran_for(elapsed), event, None, budget)
     said = alarm_text(event, total, budget, hook_timings.UNTIMED_CHECK, total)
     assert [written(output) for output in shown] == [{claude_code_protocol.SYSTEM_MESSAGE: said}]
+
+
+def denied(reason: str) -> dict[str, object]:
+    return {claude_code_protocol.HOOK_SPECIFIC_OUTPUT: {claude_code_protocol.PERMISSION_DECISION_REASON: reason}}
+
+
+def blocked(reason: str) -> dict[str, object]:
+    return {claude_code_protocol.DECISION_REASON: reason}
+
+
+def halted(reason: str) -> dict[str, object]:
+    return {claude_code_protocol.STOP_REASON: reason}
+
+
+def logged_reasons(output: str | None) -> list[str]:
+    elapsed = spent()
+    _, [entry] = finished(ran_for(elapsed), word(), output, milliseconds(elapsed))
+    mark = hook_timings.REASON_FIELD + hook_timings.FIELD_MARK
+    return [
+        json.loads(part.removeprefix(mark)) for part in entry.split(hook_timings.FIELD_JOIN) if part.startswith(mark)
+    ]
+
+
+@pytest.mark.parametrize("shape", [denied, blocked, halted])
+def test_must_log_why_the_hook_refused(shape: Callable[[str], dict[str, object]]) -> None:
+    reason = generated.text()
+    assert logged_reasons(json.dumps(shape(reason))) == [reason]
+
+
+def added_context(event: str, context: str) -> str:
+    specific = {claude_code_protocol.HOOK_EVENT_NAME_OUTPUT: event, claude_code_protocol.ADDITIONAL_CONTEXT: context}
+    return json.dumps({claude_code_protocol.HOOK_SPECIFIC_OUTPUT: specific})
+
+
+def test_must_log_the_refusal_the_stop_hook_prints() -> None:
+    reason = generated.text()
+    output = stop_check.envelope(stop_check.block_signal(None, generated.number()), reason)
+    specific = written(output)[claude_code_protocol.HOOK_SPECIFIC_OUTPUT]
+    [logged] = logged_reasons(output)
+    assert (logged, reason in logged) == (specific[claude_code_protocol.ADDITIONAL_CONTEXT], True)
+
+
+@pytest.mark.parametrize("event", [claude_code_protocol.SESSION_START, claude_code_protocol.USER_PROMPT_SUBMIT])
+def test_control_context_another_event_adds_is_no_reason(event: str) -> None:
+    assert logged_reasons(added_context(event, generated.text())) == []
+
+
+def test_must_keep_a_reason_of_several_lines_and_tabs_in_one_field() -> None:
+    reason = word() + text_lines.LINE_END + hook_timings.FIELD_JOIN + word()
+    assert logged_reasons(json.dumps(denied(reason))) == [reason]
+
+
+def test_must_cut_a_reason_at_its_width() -> None:
+    reason = generated.lowercase_token(hook_timings.REASON_WIDTH + generated.count())
+    assert logged_reasons(json.dumps(blocked(reason))) == [reason[: hook_timings.REASON_WIDTH]]
+
+
+def test_control_a_run_with_no_output_logs_no_reason() -> None:
+    assert logged_reasons(None) == []
+
+
+def test_control_a_run_that_only_says_something_logs_no_reason() -> None:
+    assert logged_reasons(json.dumps({claude_code_protocol.SYSTEM_MESSAGE: generated.text()})) == []
+
+
+def test_control_a_reason_that_reads_like_a_span_adds_none_to_either_report() -> None:
+    timed = hook_timings.SPAN_FIELD.format(name=word(), spent=generated.number())
+    started, elapsed = spent(), spent()
+    clock = hook_timings.Clock(now=ticking(started, started + elapsed))
+    entry = hook_timings.line(clock, hook_timings.reason_fields(json.dumps(blocked(timed))), moment())
+    _, spans = span_report.line_spans(entry)
+    parsed = hook_latency_report.run_spans(entry)
+    assert parsed is not None
+    _, _, timed_spans = parsed
+    assert (spans, timed_spans) == ({}, [])
 
 
 def bound(bench: Bench) -> gate_cadence_check.BoundCadence:

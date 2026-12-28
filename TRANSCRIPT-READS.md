@@ -12,7 +12,7 @@ enforcing it cannot see. The design is in STOP-HOOK.md, "No stop re-reads the wh
 |---|---|
 | `harness/transcripts/session.py` | The handler: every question and its typed answer; every other definition in it opens with an underscore |
 | `harness/transcripts/handle.py` | The one other module reached from outside: `Session`, the opaque handle every question takes first, holding its transcript's path in a private field; `split` gives a hook payload's handle and the payload without its transcript key, `of` the handle alone, `named` one from a command line's path, `EMPTY` the handle of no transcript. It alone spells that key, and it imports no other part, so importing it loads nothing else |
-| `harness/transcripts/store.py` | All SQL: `Query`, `Boundary`, `records`, `since_stored`, `indexed_rows`, `goal_reads`, `input_reads`, `input_waiting`, `pending_peer_asks`; each rule flag's partial indexes; the cursor and its fingerprints |
+| `harness/transcripts/store.py` | All SQL: `Query`, `Boundary`, `records`, `since_stored`, `indexed_rows`, `goal_reads`, `input_reads`, `pending_peer_asks`; each rule flag's partial indexes; the cursor and its fingerprints |
 | `harness/transcripts/columns.py` | `native_of(record)`: a record's own fields, stored once at append; `row_of(line, start)`: its row, parsed once, whose every rule flag is judged from the stored line only when a question asks for it |
 | `harness/transcripts/audit_rows.py` | The session-audit catalog's parsers and its independent recount route |
 | `harness/transcripts/transcript_file.py` | The raw primitives: `placed_lines`, `scan`, the fingerprints |

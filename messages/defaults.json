@@ -470,7 +470,6 @@
   "stop_check.WAKE_OPENING": "a peer or a task started this turn",
   "stop_check.WORKSPACE_MISSING_REASON": "the stop hook cannot find the workspace at {path}, so it cannot judge any stop, and a NEEDED: line or question is refused while it is missing.\nOnly the operator can restore it, or point {workspace_variable} at the folder of repos this Harness checkout serves. End the turn with one line opening REFUSING: that quotes at least four words of the operator's message, for example:\nREFUSING: to continue \"<their words>\" until the workspace exists at {path}.\n{rules_pointer}",
   "stop_check.WRONG_CASE_NOTE": "your {token}: is not in capitals; a token counts only as {capitals}:",
-  "stop_check.YIELDED_TO_QUEUED_INPUT": "🟡 YIELDED ({claimed}): the turn ended only so the operator's queued message is delivered. This stop earned nothing and is not refused. Answer that message first; the next stop is judged on its own.",
   "triage_check.AZ_REASON": "read-only az show/list.",
   "triage_check.DRAFT_NOT_EDITABLE": "your draft_repo '{draft}' was not editable for this job ({repos}). Name the repo you drafted in, or null with the reason in the report.",
   "triage_check.DRAFT_UNCHANGED": "your draft_repo '{draft}' names a worktree with no changes. Write the draft there, or give draft_repo null and say in the report why no fix can be drafted.",

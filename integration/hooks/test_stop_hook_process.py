@@ -3,12 +3,14 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from harness.adapters import file_io
 from harness.hooks import stop_check as check
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import exit_codes, plain_words
 from harness.testing import generated
 from harness.transcripts import handle
 from integration.entry_runs import entry_environment, entry_run, legacy_encoding
+from tests import transcript_records
 from tests.transcripts import transcript_fixtures
 
 NON_ASCII = plain_words.CURLY_OPEN + plain_words.CURLY_CLOSE
@@ -34,6 +36,28 @@ def judged(done: subprocess.CompletedProcess[bytes]) -> tuple[int, str, bool]:
 
 def test_must_judge_a_stop_through_the_real_launcher_and_entry(tmp_path: Path) -> None:
     done = entry_run(check.STOP_LAUNCHER, stop_payload(generated.text()), entry_environment(str(tmp_path)))
+    assert judged(done) == (exit_codes.SUCCEEDED, protocol.STOP_EVENT, True)
+
+
+def stopped_while_queued(state: Path, text: str) -> subprocess.CompletedProcess[bytes]:
+    waiting = {
+        protocol.TYPE: protocol.QUEUE_OPERATION,
+        protocol.OPERATION: protocol.ENQUEUE,
+        protocol.CONTENT: text,
+    }
+    transcript = transcript_fixtures.placed(str(state))
+    transcript_fixtures.write_bytes(file_io, transcript, transcript_records.compact_lines(waiting))
+    payload = transcript_fixtures.carrying(transcript, stop_payload(generated.text()))
+    return entry_run(check.STOP_LAUNCHER, payload, entry_environment(str(state)))
+
+
+def test_must_refuse_an_unearned_stop_while_the_operators_message_waits(tmp_path: Path) -> None:
+    done = stopped_while_queued(tmp_path, generated.text())
+    assert judged(done) == (exit_codes.SUCCEEDED, protocol.STOP_EVENT, True)
+
+
+def test_must_refuse_an_unearned_stop_while_a_peer_notice_waits(tmp_path: Path) -> None:
+    done = stopped_while_queued(tmp_path, protocol.PEER_NOTICE_OPEN + generated.text())
     assert judged(done) == (exit_codes.SUCCEEDED, protocol.STOP_EVENT, True)
 
 

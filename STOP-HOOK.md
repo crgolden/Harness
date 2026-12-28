@@ -104,7 +104,8 @@ The prompt hook writes two lines to `<account root>\hook-timings\prompt-<UTC dat
 (`harness/hooks/hook_timings.py`): one as it starts, with the event, the short session and `stage=started`, and one
 as it ends, with the decision, the total and every span. Claude Code kills the hook at its 30-second limit before the
 second line, so a `started` line with no ending line after it for the same session is a run that never finished. Both
-log readers skip the `started` line: it carries no `total=` and no span.
+log readers skip the `started` line: it carries no `total=` and no span. They skip a `stage=load-failed` line the same
+way (PRETOOLUSE-HOOK.md, "The dispatcher").
 
 ## Eject
 
@@ -187,8 +188,8 @@ never the operator's). The operator marker reads riders too (`session.newest_ope
 so a question that rides a long tool result is an ask the answer is owed for, and a refusal before it never
 counts as a repeat of one after it. The session-audit skill catalogs the same channel (`with-tool-result`). The
 signal a stop ends on is written to the decisions log a second time when it settles after decide's line
-(`log_settled`): `continue:answer-checkpoint` and `eject:workable-repeat`, so the log's newest line for a session is
-how its stop ended, and an unearned refusal with no other tag is logged as `block:unearned:<n>`.
+(`log_settled`): `continue:answer-checkpoint`, `eject:workable-repeat` and, for a refusal a met goal let through,
+`yield:goal-met:<tag><n>`, so the log's newest line for a session is how its stop ended, and an unearned refusal with no other tag is logged as `block:unearned:<n>`.
 Before the stop, the answer-owed PreToolUse check ([PRETOOLUSE-HOOK.md](PRETOOLUSE-HOOK.md)) holds every call, so
 the answer is a reply with no tool call and this stop is what lifts the hold. Rows: `tests/hooks/test_answer_owed.py`, `tests/hooks/test_stop_decide_workable.py`, `tests/hooks/test_stop_hook_streak.py`.
 
@@ -274,8 +275,7 @@ A reader of assistant records alone sees a held turn do nothing, and a reader of
 message the operator writes in it, so two refused stops in a held turn read as the same stop with no work between
 them and the second is ejected while the session works and the operator writes.
 
-The handler reads the real-time records instead (`session.held_calls`, `session.newest_operator_input`,
-`session.operator_input_waiting`):
+The handler reads the real-time records instead (`session.held_calls`, `session.newest_operator_input`):
 
 - **Held calls.** The tool_use blocks of assistant-role blobs that no assistant record carries yet. A main-thread
   assistant record clears them, and the blobs between an `api-request-shape` record and the next main-thread
@@ -293,7 +293,10 @@ The handler reads the real-time records instead (`session.held_calls`, `session.
   is kept in order with the notices Claude Code queues beside it, so a `dequeue` naming no text delivers the oldest
   waiting entry, a `popAll` pulls the messages still waiting back into the input box and cancels them, and the
   queued_command attachment or user record carrying the same text later keeps the enqueue's identity, so the flush
-  starts no second message.
+  starts no second message. An idle or delivery notice about a peer is never operator input, and a peer message is
+  matched without its `hop-chain` attribute, which its removal drops. A restart loses the queue without a record, so a
+  lost entry can take a later `dequeue`: a user or attachment record therefore closes the entry carrying its text,
+  whichever entry the `dequeue` took.
 
 Outside a hold no stop sees a held call, and a flush writes exactly the held calls as assistant records.
 `test_held_records.py` pins both readers, the held turn that is not ejected and the held turn
@@ -326,13 +329,10 @@ Stopping is the exception and takes one of these signals:
 | A poke process | A turn that called `SendMessage`, in a process a poke utility started (`HARNESS_SESSION_POKE=1`, on any machine) | Only by a poke process. It has no operator, goal, page or board row, so the no-page, peer-owed and registration vetoes skip it |
 | The hook itself is defective | A line beginning `BUGGED:` naming the check that refuses every other token, while the newest review in the verdict file under the hook's state (`bugged/<session>.json`, written by `review_bugged_stop.py`, every review kept in order) carries the digest of exactly that payload and of the declaration as it is on disk, quotes only refusals this hook logged, says `AGREE`, names a reviewer session other than this one whose transcript beside this session's opens with the review prompt (the instruction sentence and the fenced claim), holds no tool use and ends in `AGREE`, and was reviewed after the operator's newest message; no `DISAGREE` since that message; no open declared item waiting on nothing | Only with a fresh headless session's agreement, and only once per claim per operator turn. The reviewer gets the claim fenced as data, the declaration, this hook's recent refusals and the rules, no tools and none of the claimant's context, through an executable the script resolves itself. A forged transcript would have to carry the hook's own prompt around this claim and this declaration and still agree, which is the review itself; the reviewer's judgment is the forgeable part, so the token is the last resort and the rules tell the session to be sure first |
 
-**Queued operator input earns nothing; a refused stop yields to it.** The reply is judged on its own terms first. An
-earned stop ends as earned, whatever is queued. A refused stop reads Claude Code's queue records once more after every
-check has run (`queued_input_yield()`), so a message the operator pulled back while the stop was judged does not
-count. When input is still queued, the stop ends so that input is delivered, logged as `yield:operator-input-queued`
-and shown as `YIELDED`, that one verdict alone: it never shows as `EARNED`, and it carries no refusal, since the turn
-has ended and the next stop is judged on its own. The refusal streak is untouched. Rows:
-`tests/hooks/test_stop_queued_input.py`, `tests/hooks/test_stop_allow_signal.py`.
+**Queued input changes no verdict.** A stop is judged on its own terms whatever waits in Claude Code's queue: one that
+fails a check is refused and shows its reason, and Claude Code delivers the queued message with the next tool result.
+`integration/hooks/test_stop_hook_process.py` runs the hook on a transcript holding a queued operator message, and on
+one holding a queued peer notice.
 
 **A block names what failed and what clears it, in five lines or fewer; the rules live in the card.** Every
 block reason states the failed check, the facts the agent needs to fix it (the first open item, the dirty files,
@@ -777,8 +777,8 @@ earns nothing. What ends a run of refusals is the filler streak, the idle run an
 ### Where a stop's time goes: the shared timing log
 
 Every stop appends one line to `hook-timings\stop-<UTC date>.log` under the account root through
-`hook_timings.finish`, which every registered hook ends with: when, the event, the session, the signal, the whole
-run's time, then `name=ms/calls` for `setup` (the launcher's start to the entry's), building the adapters and every
+`hook_timings.finish`, which every registered hook ends with: when, the event, the session, the signal, the reason of
+a block (`reason=`, one JSON string cut at `hook_timings.REASON_WIDTH`), the whole run's time, then `name=ms/calls` for `setup` (the launcher's start to the entry's), building the adapters and every
 timed check that ran, slowest first, with `untimed` for what no check covers. `TIMED_CHECKS` is derived at import, never listed:
 every plain function `decide()` and the `ALLOW_SIGNALS` checks call by name, and every function those call, generator
 functions aside (`stop_timings.callees`). `stop_timings.wrap` rebinds them to timed copies, so no call site changes and
@@ -793,7 +793,9 @@ function `decide()` or `closure_problem` calls directly is not timed. The lines 
 
 A stop that runs longer than `HARNESS_HOOK_BUDGET_MILLISECONDS`, the one budget every hook shares, says so to the
 operator: its output carries a `systemMessage` naming the time, the budget and the slowest span, beside whatever the
-decision returned (`hook_timings.with_alarm`). A slow check is seen at the stop it slowed, never only in a log nobody
+decision returned (`hook_timings.with_alarm`). Hooks end at the same moment, so a line is appended through
+`adapters/appending_io.py`, whose handle may only append: Windows then finds the end and writes in one step, and no
+writer lands on another's line. A slow check is seen at the stop it slowed, never only in a log nobody
 reads. The rows are in `tests/hooks/test_hook_timings.py`, and `integration/hooks/test_registered_hooks_are_timed.py`
 runs every registered hook and requires a timed run of each.
 

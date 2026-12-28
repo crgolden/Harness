@@ -45,6 +45,8 @@ INPUT_SPAN = "reading-input"
 RESPOND_SPAN = "respond"
 EVENT_FIELD = "event"
 SESSION_FIELD = "session"
+REASON_FIELD = "reason"
+REASON_WIDTH = 4096
 STAGE = "stage"
 STARTED = "started"
 HOOK_BUDGET_MILLISECONDS = 2000.0
@@ -197,6 +199,30 @@ def with_alarm(output: str | None, said: str | None) -> str | None:
     return json.dumps(shown, separators=json_fields.COMPACT_SEPARATORS)
 
 
+def stop_refusal(specific: Mapping[str, object]) -> object:
+    stopping = specific.get(claude_code_protocol.HOOK_EVENT_NAME_OUTPUT) == claude_code_protocol.STOP_EVENT
+    return specific.get(claude_code_protocol.ADDITIONAL_CONTEXT) if stopping else None
+
+
+def given_reason(output: str | None) -> str | None:
+    if output is None:
+        return None
+    printed = json.loads(output)
+    specific = printed.get(claude_code_protocol.HOOK_SPECIFIC_OUTPUT, {})
+    reason = (
+        specific.get(claude_code_protocol.PERMISSION_DECISION_REASON)
+        or stop_refusal(specific)
+        or printed.get(claude_code_protocol.DECISION_REASON)
+        or printed.get(claude_code_protocol.STOP_REASON)
+    )
+    return reason if isinstance(reason, str) else None
+
+
+def reason_fields(output: str | None) -> list[tuple[str, object]]:
+    reason = given_reason(output)
+    return [] if reason is None else [(REASON_FIELD, json.dumps(reason[:REASON_WIDTH]))]
+
+
 def finish(
     hook: str,
     clock: Clock,
@@ -212,4 +238,5 @@ def finish(
     if shown is not None:
         show(shown)
     root = claude_temp.account_root_of(adapters)
-    write(hook, clock, ran, root=root, files=adapters.files, record=adapters.record)
+    logged = [*ran, *reason_fields(output)]
+    write(hook, clock, logged, root=root, files=adapters.files, record=adapters.record)

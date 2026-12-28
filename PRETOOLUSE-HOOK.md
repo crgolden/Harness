@@ -834,7 +834,8 @@ own `main()` calls, so every check keeps its harness.
 - **Every call records where its time went.** The entry (`harness/entries/hook_dispatcher.py`) writes one line per
   call through `harness/hooks/hook_timings.py` to
   `<account root>\hook-timings\dispatcher-<UTC date>.log`: the event, tool, session and the decision
-  printed, the total, then every span slowest first: the setup (`setup`), the wait for Claude Code's payload
+  printed, the reason printed with it when there is one (`reason=`, one JSON string, so a line break or tab in it stays
+  inside the field, cut at `hook_timings.REASON_WIDTH`), the total, then every span slowest first: the setup (`setup`), the wait for Claude Code's payload
   (`reading-input`), the quarantine check's import
   (`import:harness.hooks.session_quarantine`, the first load of the transcripts package) and the stages before the
   checks (`quarantine`, `eject`, `sweep`), each check's import (`import:<check>`) and judgment (`check:<check>`, noted with
@@ -862,6 +863,14 @@ own `main()` calls, so every check keeps its harness.
   repair command is exempt: a pull runs the checkout's git hooks, which would not pass through the checks that
   failed to load. The deny names the commands the operator runs outside Claude Code: put the Harness checkout
   back on its default branch, then pull it.
+- **A hook that could not load is logged by its launcher.** After it has answered, each launcher appends one line to
+  the log its hook writes, with `stage=load-failed`, the decision it printed (`failed` when it held nothing back) and
+  the error as the reason. The launcher loads `adapters/launch_failure_io.py` by path, as it does its hook, and calls
+  its `record`; `harness/failed_launches.py` builds the line. Beside the standard library the two need only
+  `adapters/appending_io.py` and `shared/os_names.py`, since the rest of the package may be what is broken, and
+  `integration/hooks/test_launch_failure_process.py` runs them in a clone holding nothing else.
+  `tests/hooks/test_launch_failures.py` pins their names and folder to the hooks' own. A line that cannot be written
+  changes no answer. A bootstrap that finds no launcher file writes no line.
 - **Live hooks run from the checkout `HARNESS_ROOT` names.** `LAUNCHER` loads the dispatcher from `harness/`
   under `CLAUDE_PROJECT_DIR` joined with `HARNESS_ROOT` (settings.json `env`, relative to the project directory
   or absolute), since Claude Code copies an `env` value as written. With it unset, the launcher denies like a

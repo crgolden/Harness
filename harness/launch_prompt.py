@@ -1,3 +1,4 @@
+import contextlib
 import io
 import json
 import os
@@ -8,6 +9,7 @@ from collections.abc import Callable
 from typing import Any
 
 RUN_NAME = "__main__"
+TIMINGS_HOOK = "prompt"
 PROMPT = "prompt"
 GOAL_TOKEN = "GOAL"
 GOAL_LINE = GOAL_TOKEN + ":"
@@ -24,6 +26,8 @@ ERROR_WIDTH = 200
 EXITED_WITH = "the prompt check exited with code "
 ENTRIES_FOLDER = "entries"
 PROMPT_HOOK_FILE = "prompt_hook.py"
+FAILURE_LOG = os.path.join("adapters", "launch_failure_io.py")
+RECORD = "record"
 LOAD_FAILED = "The prompt check in the Harness checkout could not load ({error}: {detail})"
 TOKENS_FAILED = "; stop_tokens could not load either ({error}: {detail})"
 GOAL_HELD_BACK = (
@@ -72,13 +76,10 @@ def given_prompt(raw: bytes) -> str | None:
     return prompt if isinstance(prompt, str) else None
 
 
-def main() -> None:
-    raw = sys.stdin.buffer.read()
-    here = os.path.dirname(os.path.abspath(__file__))
-    failure = run(raw, os.path.join(here, ENTRIES_FOLDER, PROMPT_HOOK_FILE))
+def failure_response(raw: bytes, failure: BaseException) -> str | None:
     prompt = given_prompt(raw)
-    if failure is None or prompt is None:
-        return
+    if prompt is None:
+        return None
     reason = LOAD_FAILED.format(error=type(failure).__name__, detail=str(failure)[:ERROR_WIDTH])
     try:
         from harness.shared import stop_tokens
@@ -87,8 +88,19 @@ def main() -> None:
     except Exception as error:
         pins = fallback_pins(prompt)
         reason += TOKENS_FAILED.format(error=type(error).__name__, detail=str(error)[:ERROR_WIDTH])
-    if holds_back(prompt, pins):
-        sys.stdout.write(json.dumps({DECISION: BLOCK, REASON: reason + GOAL_HELD_BACK}))
+    return json.dumps({DECISION: BLOCK, REASON: reason + GOAL_HELD_BACK}) if holds_back(prompt, pins) else None
+
+
+def main() -> None:
+    raw = sys.stdin.buffer.read()
+    here = os.path.dirname(os.path.abspath(__file__))
+    failure = run(raw, os.path.join(here, ENTRIES_FOLDER, PROMPT_HOOK_FILE))
+    if failure is not None:
+        response = failure_response(raw, failure)
+        if response:
+            sys.stdout.write(response)
+        with contextlib.suppress(Exception):
+            runpy.run_path(os.path.join(here, FAILURE_LOG))[RECORD](TIMINGS_HOOK, raw, failure, response)
 
 
 if __name__ == RUN_NAME:

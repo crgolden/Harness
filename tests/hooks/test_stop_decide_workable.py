@@ -194,6 +194,19 @@ def test_must_keep_a_refusal_the_goal_decided_over_for_the_next_tool_result() ->
     assert kept.startswith(hook_marks.STOP_HOOK_MARK)
 
 
+def test_must_settle_a_refusal_the_goal_decided_over_under_a_signal_that_is_no_block() -> None:
+    bench = Out(met=True)
+    bench.judged(refused())
+    settled = picks.first(bench.final)
+    assert (settled.startswith(check.GOAL_MET_SIGNAL_PREFIX), logged(bench, settled)) == (True, True)
+
+
+def test_control_a_refusal_the_goal_did_not_decide_over_settles_nothing_else() -> None:
+    bench = Out()
+    bench.judged(refused())
+    assert bench.final == [check.ERROR_SIGNAL]
+
+
 def test_control_a_refusal_the_goal_did_not_decide_over_keeps_nothing() -> None:
     bench = Out()
     bench.judged(refused())

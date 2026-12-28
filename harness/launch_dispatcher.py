@@ -1,3 +1,4 @@
+import contextlib
 import io
 import json
 import os
@@ -7,6 +8,7 @@ from collections.abc import Callable
 from typing import Any
 
 RUN_NAME = "__main__"
+TIMINGS_HOOK = "dispatcher"
 POSTTOOLUSE = "PostToolUse"
 PRETOOLUSE = "PreToolUse"
 FIRST_SEARCH_PATH = 0
@@ -32,6 +34,8 @@ DENY = "deny"
 SYSTEM_MESSAGE = "systemMessage"
 ENTRIES_FOLDER = "entries"
 DISPATCHER_FILE = "hook_dispatcher.py"
+FAILURE_LOG = os.path.join("adapters", "launch_failure_io.py")
+RECORD = "record"
 LOAD_FAILED_REASON = (
     "Blocked: the hook dispatcher in the Harness checkout could not load ({error}: {detail}), and a check that cannot "
     "run never lets a call through, so every tool call is denied until the operator repairs it. Do not retry and do "
@@ -92,6 +96,8 @@ def main() -> None:
         response = failure_response(raw, failure, os.path.dirname(here))
         if response:
             sys.stdout.write(response)
+        with contextlib.suppress(Exception):
+            runpy.run_path(os.path.join(here, FAILURE_LOG))[RECORD](TIMINGS_HOOK, raw, failure, response)
 
 
 if __name__ == RUN_NAME:

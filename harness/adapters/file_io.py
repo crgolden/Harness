@@ -14,7 +14,7 @@ import zipfile
 from collections.abc import Callable, Iterator, Sequence
 from typing import BinaryIO, Final, Protocol
 
-from harness.adapters import module_io
+from harness.adapters import appending_io, module_io
 from harness.ports import ListedEntry
 from harness.shared import os_names, text_lines
 
@@ -40,7 +40,6 @@ NO_REPLACE_FLAGS = 0
 LONG_PATH_CHARACTERS = 32768
 INVALID_HANDLE = -1
 WRITE_TEXT = "w"
-APPEND_TEXT = "a"
 ZIP_WRITE: Final = "w"
 INTERNAL_FIELD = "internal"
 INTERNAL_HIGH_FIELD = "internal_high"
@@ -460,8 +459,7 @@ def stream_lines(path: str, errors: str = text_lines.STRICT) -> Iterator[str]:
 
 
 def append_text(path: str, text: str, newline: str | None = None) -> None:
-    with open(path, APPEND_TEXT, encoding=text_lines.UTF8, newline=newline) as handle:
-        handle.write(text)
+    appending_io.append_text(path, text, text_lines.UTF8, newline)
 
 
 def replace(source: str, target: str) -> None:

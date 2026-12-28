@@ -2396,11 +2396,6 @@ def call_results_since_operator(
     return _call_results_since(path, _HUMAN_BOUNDARY, names, wanted, transcripts)
 
 
-def operator_input_waiting(transcript: handle.Session, *, transcripts: Adapters) -> bool | Unavailable:
-    path = _path_of(transcript)
-    return _asked(store.input_waiting(path, transcripts=transcripts))
-
-
 _HUMAN_BOUNDARY = store.Boundary(_HUMAN_LINES)
 _NEWEST_REQUEST_WORK = copy.replace(_ASSISTANT_LINES, works_request=True, newest=1)
 

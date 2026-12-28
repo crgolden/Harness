@@ -215,7 +215,6 @@ QUESTIONS: dict[Callable[..., object], Question] = {
     session.call_results_since_operator: lambda t, a, m: session.call_results_since_operator(
         t, NAMES, every_call, transcripts=a
     ),
-    session.operator_input_waiting: lambda t, a, m: session.operator_input_waiting(t, transcripts=a),
     session.worked_since_operator: lambda t, a, m: session.worked_since_operator(t, transcripts=a),
     session.work_since: lambda t, a, m: session.work_since(t, session.WorkMark(m.offset), transcripts=a),
     session.silently_rejected: lambda t, a, m: session.silently_rejected(t, transcripts=a),

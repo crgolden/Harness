@@ -1,5 +1,6 @@
 import json
 import os
+import types
 import uuid
 from datetime import UTC, datetime
 
@@ -348,6 +349,33 @@ def test_control_asks_an_earned_stop_recorded_are_no_refused_stops() -> None:
 def test_control_no_pending_record_holds_no_refused_asks() -> None:
     bench = Bench()
     assert not check.pending_asks_from_refused_stop(bench.root, bench.safe_id, word(), refused=bench.refused)
+
+
+def asked_while_refused(bench: Bench, marker: str, ask: str, relayed: bool) -> list[str]:
+    stop = types.SimpleNamespace(
+        decision=check.Decision(refused=bench.refused),
+        state_root=bench.root,
+        safe_id=bench.safe_id,
+        operator_marker=marker,
+        signal=check.QUESTION_SIGNAL,
+        shown=[ask],
+        pending=[],
+        unparked=[],
+        unparked_ask=None,
+        relayed=relayed,
+    )
+    check.save_refused_asks(stop)
+    return check.load_pending_asks(bench.root, bench.safe_id, marker, refused=bench.refused)
+
+
+def test_must_record_the_ask_a_refused_stop_showed() -> None:
+    bench, marker, ask = Bench(), word(), word()
+    assert asked_while_refused(bench, marker, ask, False) == [ask]
+    assert check.pending_asks_from_refused_stop(bench.root, bench.safe_id, marker, refused=bench.refused)
+
+
+def test_control_a_relayed_ask_of_a_refused_stop_is_not_recorded() -> None:
+    assert asked_while_refused(Bench(), word(), word(), True) == []
 
 
 def reason_of(bench: Bench) -> str:

@@ -563,10 +563,6 @@ QUEUE_WAITING_INDEX = (INDEX_JOIN.join((QUEUE, WAITING_NAME)), f"{QUEUE}({ENTRY}
 TAKEN_NAME = "taken"
 QUEUE_TAKEN_INDEX = (INDEX_JOIN.join((QUEUE, TAKEN_NAME)), f"{QUEUE}({ENTRY}) WHERE {TAKEN_OPEN}")
 OPERATOR_QUEUED = f"{OPERATOR_ENTRY} = 1"
-OPERATOR_WAITING_INDEX = (
-    INDEX_JOIN.join((QUEUE, OPERATOR_ENTRY, WAITING_NAME)),
-    f"{QUEUE}({ENTRY}) WHERE {all_of(WAITING, OPERATOR_QUEUED)}",
-)
 OPERATOR_TAKEN_INDEX = (
     INDEX_JOIN.join((QUEUE, OPERATOR_ENTRY, TAKEN_BY)),
     f"{QUEUE}({TAKEN_BY}) WHERE {all_of(TAKEN_OPEN, OPERATOR_QUEUED)}",
@@ -702,7 +698,6 @@ NATIVE_INDEXES = (
     QUEUE_CONTENT_INDEX,
     QUEUE_WAITING_INDEX,
     QUEUE_TAKEN_INDEX,
-    OPERATOR_WAITING_INDEX,
     OPERATOR_TAKEN_INDEX,
     QUEUE_CLOSED_INDEX,
     DELIVERY_INDEX,
@@ -1466,13 +1461,14 @@ def queue_statements(start: int, native: columns.Native) -> list[Statement]:
         return []
     match native.operation:
         case claude_code_protocol.ENQUEUE:
-            return [(ENQUEUE, (start, native.content, int(operator_queued(native.content))))]
+            text = columns.queue_text(native.content)
+            return [(ENQUEUE, (start, text, int(operator_queued(text))))]
         case claude_code_protocol.DEQUEUE:
             return [(TAKE_HEAD, (start,))]
         case claude_code_protocol.REMOVE if native.content is None:
             return [(TAKE_HEAD, (start,))]
         case claude_code_protocol.REMOVE:
-            return [(TAKE_EQUAL, (start, native.content))]
+            return [(TAKE_EQUAL, (start, columns.queue_text(native.content)))]
         case claude_code_protocol.POP_ALL:
             return [(CLOSE_WAITING, (start,))]
     return []
@@ -1485,10 +1481,14 @@ def goal_run_statements(start: int, native: columns.Native) -> list[Statement]:
     return [(NOTE_GOAL_RUN, (start, condition, condition, start, start))]
 
 
-def human_statements(start: int, native: columns.Native) -> list[Statement]:
-    if native.origin_kind != claude_code_protocol.HUMAN:
-        return []
-    return [(CLOSE_TAKEN_BEFORE, (start, native.said)), (CLOSE_MATCH, (start, native.said))]
+def said_statements(start: int, native: columns.Native) -> list[Statement]:
+    text = columns.queue_text(native.said)
+    statements: list[Statement] = []
+    if native.origin_kind == claude_code_protocol.HUMAN:
+        statements.append((CLOSE_TAKEN_BEFORE, (start, text)))
+    if text is not None:
+        statements.append((CLOSE_MATCH, (start, text)))
+    return statements
 
 
 def block_statements(start: int, native: columns.Native) -> list[Statement]:
@@ -1611,7 +1611,7 @@ def native_statements(start: int, native: columns.Native, ended: tuple[str, ...]
         *doc_statements(start, native),
         *queue_statements(start, native),
         *goal_run_statements(start, native),
-        *human_statements(start, native),
+        *said_statements(start, native),
     ]
 
 
@@ -2322,7 +2322,7 @@ def input_base(held: Held) -> InputLine | None:
         if record is None:
             continue
         if columns.origin_kind(record) == claude_code_protocol.HUMAN:
-            matched = held.read(CLOSED_MATCH, (stored.rowid, columns.plain_content(record)))
+            matched = held.read(CLOSED_MATCH, (stored.rowid, columns.queue_text(columns.plain_content(record))))
             if not matched:
                 return InputLine(stored.rowid, stored.rowid, record)
             [(entry, taken_by)] = matched
@@ -2337,23 +2337,11 @@ def newest_taken(held: Held) -> InputLine | None:
     before = FURTHEST
     while found := held.read(NEWEST_TAKEN, (before,)):
         [(entry, taken_by)] = found
-        if (record := Rows(held.read).at(int(entry))[0].row.record) is not None:
+        record = Rows(held.read).at(int(entry))[0].row.record
+        if record is not None and operator_queued(record.get(claude_code_protocol.CONTENT)):
             return InputLine(int(entry), int(taken_by), record, int(entry))
         before = int(taken_by)
     return None
-
-
-OPERATOR_WAITING = (
-    f"SELECT {ENTRY} FROM {QUEUE} INDEXED BY {OPERATOR_WAITING_INDEX[0]} WHERE "
-    f"{all_of(WAITING, OPERATOR_QUEUED)} LIMIT 1"
-)
-
-
-def input_waiting(path: str | None, *, transcripts: Source) -> bool | Missing | None:
-    def read(held: Held) -> bool:
-        return bool(held.read(OPERATOR_WAITING, NO_VALUES))
-
-    return in_snapshot(path, transcripts, read, False)
 
 
 def input_reads(path: str | None, *, transcripts: Source) -> InputReads | Missing | None:
