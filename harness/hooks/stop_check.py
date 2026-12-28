@@ -8489,7 +8489,8 @@ def stop_output(
     out = built(output, process_output)
     text = payload.get(claude_code_protocol.LAST_ASSISTANT_MESSAGE)
     routine = routine_refusal(signal, reason)
-    deferred = deferred_to_goal(signal, reason, functools.partial(out.goal_met, transcript))
+    yields = goal_yields_on(signal, reason, functools.partial(out.goal_yields, payload, transcript, state_root))
+    deferred = yields is not None
     if checkpoint_owed(answered, routine, deferred):
         workable = out.workable(transcript, session_id)
         checkpoint = answer_checkpoint(workable)
@@ -8506,7 +8507,12 @@ def stop_output(
             log_settled(state_root, session_id, ANSWER_CHECKPOINT_SIGNAL, out.refused)
             return checkpoint
     ended, listing = refusal_listing(
-        transcript, state_root, session_id, routine and not deferred, answered and routine, output=out
+        transcript,
+        state_root,
+        session_id,
+        routine and yields != GOAL_MET_SIGNAL_PREFIX,
+        answered and routine,
+        output=out,
     )
     if ended is not None:
         final[:] = [WORKABLE_REPEAT_SIGNAL]
@@ -8519,8 +8525,8 @@ def stop_output(
         if routine and reason is not None
         else None
     )
-    if deferred and reason is not None:
-        yielded = GOAL_MET_SIGNAL_PREFIX + signal.removeprefix(BLOCK_SIGNAL_PREFIX)
+    if yields is not None and reason is not None:
+        yielded = yields + signal.removeprefix(BLOCK_SIGNAL_PREFIX)
         final[:] = [yielded]
         log_settled(state_root, session_id, yielded, out.refused)
         defer_refusal(
@@ -8544,6 +8550,7 @@ def stop_output(
 
 WORKABLE_REPEAT_SIGNAL = "eject:workable-repeat"
 GOAL_MET_SIGNAL_PREFIX = "yield:goal-met:"
+GOAL_JUDGING_SIGNAL_PREFIX = "yield:goal-judging:"
 
 
 def answered_ask(
@@ -8705,8 +8712,8 @@ def deferred_notice(reason: str, text: str | None) -> str:
     return unearned_text(reason, text)
 
 
-def deferred_to_goal(signal: str | None, reason: str | None, met: Callable[[], bool]) -> bool:
-    return routine_refusal(signal, reason) and met()
+def goal_yields_on(signal: str | None, reason: str | None, yields: Callable[[], str | None]) -> str | None:
+    return yields() if routine_refusal(signal, reason) else None
 
 
 def checkpoint_owed(answered: bool, routine: bool, deferred: bool) -> bool:
@@ -8717,23 +8724,37 @@ def routine_refusal(signal: str | None, reason: str | None) -> bool:
     return bool(reason and signal and signal.startswith(BLOCK_SIGNAL_PREFIX) and not signal.startswith(ERROR_SIGNAL))
 
 
-def goal_met_on_this_stop(
+def goal_is_judged(payload: Mapping[str, Any]) -> bool:
+    tasks = payload.get(claude_code_protocol.BACKGROUND_TASKS)
+    return isinstance(tasks, list) and not tasks
+
+
+def goal_yield(
+    payload: Mapping[str, Any],
     transcript: handle.Session,
+    state_root: str,
     *,
+    goal: Callable[[handle.Session, str, str], str | None],
     verdict: Callable[[handle.Session], bool | None],
     record: ErrorRecorder,
-) -> bool:
+) -> str | None:
     try:
-        return verdict(transcript) is True
+        safe_id = session.safe_id(transcript, payload.get(claude_code_protocol.SESSION_ID))
+        judging = goal_is_judged(payload) and bool(goal(transcript, state_root, safe_id))
+        met = verdict(transcript)
     except Exception as hook_error:
         record(hook_error)
-        return False
+        return None
+    if met is None:
+        return GOAL_JUDGING_SIGNAL_PREFIX if judging else None
+    return GOAL_MET_SIGNAL_PREFIX if met else None
 
 
 DEFERRED_REFUSAL_SUFFIX = ".deferred-refusal.json"
 DEFERRED_TO_GOAL = messages.Message(
     "stop_check.DEFERRED_TO_GOAL",
-    "/goal judged this stop met, so this refusal does not hold the turn; it comes back on your next tool result.",
+    "/goal decides whether this stop ends the turn, so this refusal does not hold it; it comes back on your next "
+    "tool result.",
 )
 
 
@@ -8791,20 +8812,22 @@ class Output(NamedTuple):
     workable: Callable[[handle.Session, str], Sequence[str]]
     work_mark: Callable[[handle.Session], workable_now.Work | None]
     operator_marker: Callable[[handle.Session], str | None]
-    goal_met: Callable[[handle.Session], bool]
+    goal_yields: Callable[[Mapping[str, Any], handle.Session, str], str | None]
     ends: Callable[[str | None, handle.Session, str, str | None, str | None], bool]
     refused: Refused
 
 
 def process_output(adapters: Adapters) -> Output:
+    pins = goal_pin.process_pins(adapters)
     return Output(
         files=adapters.files,
         workable=functools.partial(workable_under_goal, adapters=adapters),
         work_mark=functools.partial(workable_now.work_mark, place=adapters),
         operator_marker=functools.partial(last_operator_marker, adapters=adapters),
-        goal_met=functools.partial(
-            goal_met_on_this_stop,
-            verdict=functools.partial(goal_pin.stop_verdict, pins=goal_pin.process_pins(adapters)),
+        goal_yields=functools.partial(
+            goal_yield,
+            goal=functools.partial(active_goal_command, pins=pins),
+            verdict=functools.partial(goal_pin.stop_verdict, pins=pins),
             record=adapters.record,
         ),
         ends=functools.partial(ends_over_goal, ends=adapters),

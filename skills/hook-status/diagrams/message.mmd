@@ -37,7 +37,9 @@ flowchart TD
   POST -- no --> AGENT
   STOPHOOK[Turn ends: Stop hooks fire] --> SG[Stop hook: launch_stop.py -> stop_check.py]
   SG --> VERDICT{Earned, vetoed or ejected?<br/>see the Stop hook chart}
-  VERDICT -- block --> AGENT
+  VERDICT -- block --> JUDGING{/goal evaluator judging this stop?}
+  JUDGING -- no --> AGENT
+  JUDGING -- yes, the refusal waits for the next tool result --> EVAL
   VERDICT -- allow --> GOALHOOK{/goal active?}
   GOALHOOK -- no --> END([Turn ended])
   GOALHOOK -- yes, wait signal --> END

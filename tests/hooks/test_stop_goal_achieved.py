@@ -16,7 +16,7 @@ from harness.transcripts import handle, session
 from tests.fakes import FakeFiles, FakeStores, dropped, fake_adapters, narrowed
 from tests.hooks.stop_bench import written
 from tests.hooks.test_session_quarantine import Bench
-from tests.transcript_records import compact_lines, tool_result, tool_use
+from tests.transcript_records import assistant, compact_lines, tool_result, tool_use
 from tests.transcripts import transcript_fixtures
 from tests.words import folder, phrase, word
 
@@ -225,26 +225,53 @@ def routine() -> str:
     return check.block_signal(check.DONE_OPEN_TAG, check.ONE_REFUSAL)
 
 
-class Met:
-    def __init__(self, met: bool) -> None:
-        self.met, self.asked = met, list[bool]()
+class Yields:
+    def __init__(self, prefix: str | None) -> None:
+        self.prefix, self.asked = prefix, list[str | None]()
 
-    def __call__(self) -> bool:
-        self.asked.append(self.met)
-        return self.met
-
-
-def test_must_defer_a_routine_refusal_to_a_goal_met_on_this_stop() -> None:
-    assert check.deferred_to_goal(routine(), refusal(word()), Met(True)) is True
+    def __call__(self) -> str | None:
+        self.asked.append(self.prefix)
+        return self.prefix
 
 
-def test_control_a_routine_refusal_under_a_goal_not_met_is_not_deferred() -> None:
-    assert check.deferred_to_goal(routine(), refusal(word()), Met(False)) is False
+def test_must_yield_a_routine_refusal_to_the_goal_deciding_this_stop() -> None:
+    prefix = word()
+    assert check.goal_yields_on(routine(), refusal(word()), Yields(prefix)) == prefix
+
+
+def test_control_a_routine_refusal_no_goal_decides_over_yields_nothing() -> None:
+    assert check.goal_yields_on(routine(), refusal(word()), Yields(None)) is None
 
 
 def test_control_an_earned_stop_never_asks_for_the_goal_s_verdict() -> None:
-    met = Met(True)
-    assert (check.deferred_to_goal(check.OWN_GATE_SIGNAL, None, met), met.asked) == (False, [])
+    yields = Yields(word())
+    assert (check.goal_yields_on(check.OWN_GATE_SIGNAL, None, yields), yields.asked) == (None, [])
+
+
+def live_yield(*records: Record) -> str | None:
+    files = FakeFiles()
+    transcript = transcript_of(files, records)
+    yields = check.process_output(fake_adapters(files=files)).goal_yields
+    return yields({protocol.BACKGROUND_TASKS: []}, transcript, folder(word()))
+
+
+def test_must_yield_live_while_the_active_goal_has_no_verdict_on_the_stop() -> None:
+    assert live_yield(status(phrase(), sentinel=True), assistant(phrase())) == check.GOAL_JUDGING_SIGNAL_PREFIX
+
+
+def test_must_yield_live_to_the_verdict_written_after_the_stop_s_reply() -> None:
+    goal = phrase()
+    records = [status(goal, sentinel=True), assistant(phrase()), status(goal, met=True)]
+    assert live_yield(*records) == check.GOAL_MET_SIGNAL_PREFIX
+
+
+def test_control_an_unmet_verdict_on_the_stop_yields_nothing_live() -> None:
+    goal = phrase()
+    assert live_yield(status(goal, sentinel=True), assistant(phrase()), status(goal)) is None
+
+
+def test_control_a_session_with_no_goal_yields_nothing_live() -> None:
+    assert live_yield(assistant(phrase())) is None
 
 
 def test_must_end_a_deferred_refusal_with_a_message_and_no_hold() -> None:

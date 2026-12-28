@@ -140,16 +140,24 @@ with no state file has refused nothing, so its streak is clear; a state file tha
 leaves the stop to every check. Pinned by `tests/hooks/test_stop_auto_react.py` and
 `tests/hooks/test_stop_refused_state.py`.
 
-**Under `/goal`, a routine refusal holds the turn as it does without one, unless the evaluator has already judged
-this stop met** (`goal_met_on_this_stop()` in `judged_stop`, over `goal_pin.stop_verdict`). The `/goal` evaluator is
-a Stop hook Claude Code runs in parallel with this hook, and Claude Code gives the session every hook's
-`additionalContext` for an event, so the refusal reaches the session beside the evaluator's own reason and the
-session acts on what this hook refused, not only on the goal's verdict. A met verdict already written means a refusal
-that continued the turn would hold the session in a turn the goal check refuses every tool in, so that refusal is
-sent as a `systemMessage` and saved with the operator's newest message (`defer_refusal()`,
-`invoke_deferred_refusal_reminder.py`): the first tool result after it carries it once, and the operator's next
-message retires it unread. A met verdict that lands after this hook judged costs one continuation; the next stop is
-allowed by `goal_achieved()` ahead of every check. An earned stop under `/goal` still writes `continue: false`. A `block:error` is reported as it is. A stop the hook fails to judge is still allowed over
+**While the `/goal` evaluator judges a stop, a routine refusal of that stop never holds the turn** (`goal_yield()`
+in `stop_output`). The evaluator is a Stop hook Claude Code runs in parallel with this hook, and an `additionalContext`
+from either continues the turn, so a refusal sent that way would outvote a met verdict that lands after it and hold the
+session in a turn the goal check refuses every tool in. The refusal is instead sent as a `systemMessage` and saved with
+the operator's newest message (`defer_refusal()`, `invoke_deferred_refusal_reminder.py`): an unmet verdict continues
+the turn and the first tool result carries the refusal once, a met one ends the turn, and the operator's next message
+retires the refusal unread. This hook decides alone, and the refusal holds the turn as it does without a goal, in the
+two cases where the evaluator decides nothing more:
+
+- it does not run: Claude Code skips it while a subagent or background command runs, which the payload's
+  `background_tasks` lists (`goal_is_judged()`; a payload without that list counts as skipped), and no evaluator exists
+  without an active `/goal`;
+- it already wrote an unmet verdict for this stop (`goal_pin.stop_verdict`), so the turn continues either way and the
+  session reads the refusal beside it.
+
+The goal is read before the verdict, so a verdict landing between the two reads is seen as met. An evaluator that fails
+without a verdict ends the turn with the goal still set, and the saved refusal comes back on the next tool result. The
+stop after a met verdict is allowed by `goal_achieved()` ahead of every check. An earned stop under `/goal` still writes `continue: false`. A `block:error` is reported as it is. A stop the hook fails to judge is still allowed over
 a met goal (`achieved_despite_error()` in `failed_stop`, ahead of `block:error`). A goal pinned after the
 met record (a new `/goal`, an operator `GOAL:` line) is judged as usual. Rows: `tests/hooks/test_stop_goal_achieved.py`,
 `tests/hooks/test_stop_failed.py`.
@@ -161,8 +169,8 @@ over `workable_now.py`). Workable means the first declared item whose block noth
 `db_write set` is not listed (`page_writes_held`): the artifact check refuses that write there
 (`master_turn_problem`), so it waits for the next typed turn. Nor is an owed action listed that quotes the script
 and the two words after it (the subcommand and the repo) of a call the operator rejected without a word since they last wrote (`rejection_hold.refused_scripts`, the same
-question the PreToolUse hold asks), since that hook refuses the call until they write. The refusal goes out as `additionalContext` with that list; a refusal deferred past a met verdict
-lists nothing. Its list and the session's count of working calls are saved (`<session>.workable.json`); a later stop
+question the PreToolUse hold asks), since that hook refuses the call until they write. The refusal goes out with that list, whether it holds the turn or waits for the next
+tool result; a refusal deferred past a met verdict lists nothing. Its list and the session's count of working calls are saved (`<session>.workable.json`); a later stop
 with the same list and no working call since ends the turn (`eject:workable-repeat`), naming the list, since a third
 stop would only repeat the same text. The list, the work count and the saved state are read through a `Workable` of
 ports (`process_workable()` for the live hooks). Rows: `tests/hooks/test_workable_now.py` on fakes, and
@@ -188,8 +196,8 @@ never the operator's). The operator marker reads riders too (`session.newest_ope
 so a question that rides a long tool result is an ask the answer is owed for, and a refusal before it never
 counts as a repeat of one after it. The session-audit skill catalogs the same channel (`with-tool-result`). The
 signal a stop ends on is written to the decisions log a second time when it settles after decide's line
-(`log_settled`): `continue:answer-checkpoint`, `eject:workable-repeat` and, for a refusal a met goal let through,
-`yield:goal-met:<tag><n>`, so the log's newest line for a session is how its stop ended, and an unearned refusal with no other tag is logged as `block:unearned:<n>`.
+(`log_settled`): `continue:answer-checkpoint`, `eject:workable-repeat`, for a refusal a met goal let through
+`yield:goal-met:<tag><n>`, and for one the evaluator was still judging `yield:goal-judging:<tag><n>`, so the log's newest line for a session is how its stop ended, and an unearned refusal with no other tag is logged as `block:unearned:<n>`.
 Before the stop, the answer-owed PreToolUse check ([PRETOOLUSE-HOOK.md](PRETOOLUSE-HOOK.md)) holds every call, so
 the answer is a reply with no tool call and this stop is what lifts the hold. Rows: `tests/hooks/test_answer_owed.py`, `tests/hooks/test_stop_decide_workable.py`, `tests/hooks/test_stop_hook_streak.py`.
 

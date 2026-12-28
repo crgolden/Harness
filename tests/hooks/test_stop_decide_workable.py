@@ -4,6 +4,8 @@ import os
 from datetime import UTC, datetime
 from typing import Any
 
+import pytest
+
 from harness.hooks import answer_owed, workable_now
 from harness.hooks import stop_check as check
 from harness.shared import claude_code_protocol as protocol
@@ -17,8 +19,8 @@ from tests.words import folder, phrase, word
 
 
 class Out:
-    def __init__(self, items: list[str] | None = None, met: bool = False, ends: bool = False) -> None:
-        self.files, self.items, self.met, self.ended = FakeFiles(), list(items or []), met, ends
+    def __init__(self, items: list[str] | None = None, yields: str | None = None, ends: bool = False) -> None:
+        self.files, self.items, self.yields, self.ended = FakeFiles(), list(items or []), yields, ends
         self.mark: workable_now.Work = [generated.number()]
         self.marker = word()
         self.root, self.session, self.transcript = folder(word()), generated.session_id(), handle.named(folder(word()))
@@ -31,7 +33,7 @@ class Out:
             workable=lambda transcript, session: list(self.items),
             work_mark=lambda transcript: self.mark,
             operator_marker=lambda transcript: self.marker,
-            goal_met=lambda transcript: self.met,
+            goal_yields=lambda *handed: self.yields,
             ends=lambda *handed: self.ended,
             refused=check.Refused(files=self.files, clock=lambda: self.moment, record=dropped),
         )
@@ -186,19 +188,43 @@ def test_must_save_the_full_reason_of_a_routine_refusal() -> None:
     assert bench.files.is_file(os.path.join(bench.root, bench.session + check.REFUSAL_FILE_SUFFIX))
 
 
-def test_must_keep_a_refusal_the_goal_decided_over_for_the_next_tool_result() -> None:
-    bench = Out(met=True)
+YIELDS = [check.GOAL_MET_SIGNAL_PREFIX, check.GOAL_JUDGING_SIGNAL_PREFIX]
+
+
+@pytest.mark.parametrize("yields", YIELDS)
+def test_must_not_hold_the_turn_on_a_refusal_the_goal_decides_over(yields: str) -> None:
+    assert list(Out([word()], yields=yields).judged(refused())) == [protocol.SYSTEM_MESSAGE]
+
+
+@pytest.mark.parametrize("yields", YIELDS)
+def test_must_not_hold_the_turn_on_an_answer_the_goal_decides_over(yields: str) -> None:
+    assert list(Out([word()], yields=yields).judged(refused(), answered=True)) == [protocol.SYSTEM_MESSAGE]
+
+
+def test_must_keep_the_workable_list_with_a_refusal_the_goal_is_judging() -> None:
+    item = word()
+    bench = Out([item], yields=check.GOAL_JUDGING_SIGNAL_PREFIX)
+    bench.judged(refused())
+    kept = check.take_deferred_refusal(bench.root, bench.session, bench.marker, bench.files)
+    assert kept is not None
+    assert item in kept
+
+
+@pytest.mark.parametrize("yields", YIELDS)
+def test_must_keep_a_refusal_the_goal_decides_over_for_the_next_tool_result(yields: str) -> None:
+    bench = Out(yields=yields)
     bench.judged(refused())
     kept = check.take_deferred_refusal(bench.root, bench.session, bench.marker, bench.files)
     assert kept is not None
     assert kept.startswith(hook_marks.STOP_HOOK_MARK)
 
 
-def test_must_settle_a_refusal_the_goal_decided_over_under_a_signal_that_is_no_block() -> None:
-    bench = Out(met=True)
+@pytest.mark.parametrize("yields", YIELDS)
+def test_must_settle_a_refusal_the_goal_decides_over_under_a_signal_that_is_no_block(yields: str) -> None:
+    bench = Out(yields=yields)
     bench.judged(refused())
     settled = picks.first(bench.final)
-    assert (settled.startswith(check.GOAL_MET_SIGNAL_PREFIX), logged(bench, settled)) == (True, True)
+    assert (settled.startswith(yields), logged(bench, settled)) == (True, True)
 
 
 def test_control_a_refusal_the_goal_did_not_decide_over_settles_nothing_else() -> None:
@@ -218,24 +244,78 @@ def test_must_end_the_turn_on_an_earned_stop_the_goal_still_holds() -> None:
     assert out[check.CONTINUE] is False
 
 
-def test_must_read_a_goal_met_on_this_stop() -> None:
-    transcript = handle.named(folder(word()))
-    assert check.goal_met_on_this_stop(transcript, verdict=lambda transcript: True, record=dropped) is True
+NOTHING_RUNS: dict[str, Any] = {protocol.BACKGROUND_TASKS: []}
 
 
-def test_control_a_stop_with_no_verdict_is_not_met() -> None:
-    transcript = handle.named(folder(word()))
-    assert check.goal_met_on_this_stop(transcript, verdict=lambda transcript: None, record=dropped) is False
+def yielded(payload: dict[str, Any], met: bool | None, goal: str | None) -> str | None:
+    return check.goal_yield(
+        payload,
+        handle.named(folder(word())),
+        folder(word()),
+        goal=lambda *handed: goal,
+        verdict=lambda transcript: met,
+        record=dropped,
+    )
+
+
+def test_must_yield_to_a_goal_already_judged_met_on_this_stop() -> None:
+    assert yielded(NOTHING_RUNS, True, None) == check.GOAL_MET_SIGNAL_PREFIX
+
+
+def test_must_yield_to_a_goal_whose_verdict_on_this_stop_is_still_to_come() -> None:
+    assert yielded(NOTHING_RUNS, None, phrase()) == check.GOAL_JUDGING_SIGNAL_PREFIX
+
+
+def test_control_a_goal_already_judged_unmet_on_this_stop_yields_nothing() -> None:
+    assert yielded(NOTHING_RUNS, False, phrase()) is None
+
+
+def test_control_a_stop_under_no_goal_yields_nothing() -> None:
+    assert yielded(NOTHING_RUNS, None, None) is None
+
+
+def test_control_a_running_task_leaves_the_goal_unjudged_and_yields_nothing() -> None:
+    running = {protocol.BACKGROUND_TASKS: [{protocol.BLOCK_ID: word()}]}
+    assert yielded(running, None, phrase()) is None
+
+
+def test_control_a_payload_that_lists_no_tasks_field_yields_nothing() -> None:
+    assert yielded({}, None, phrase()) is None
+
+
+def test_must_see_a_met_verdict_that_lands_between_the_two_reads() -> None:
+    landed: list[bool] = []
+
+    def goal(*handed: object) -> str | None:
+        landed.append(True)
+        return phrase()
+
+    found = check.goal_yield(
+        NOTHING_RUNS,
+        handle.named(folder(word())),
+        folder(word()),
+        goal=goal,
+        verdict=lambda transcript: bool(landed) or None,
+        record=dropped,
+    )
+    assert found == check.GOAL_MET_SIGNAL_PREFIX
 
 
 def unreadable_verdict(transcript: handle.Session) -> bool | None:
     raise OSError(word())
 
 
-def test_must_read_a_verdict_that_cannot_be_read_as_unmet_and_record_why() -> None:
+def test_must_yield_nothing_to_a_verdict_that_cannot_be_read_and_record_why() -> None:
     errors: list[BaseException] = []
-    found = check.goal_met_on_this_stop(handle.named(folder(word())), verdict=unreadable_verdict, record=errors.append)
-    assert (found, [type(error) for error in errors]) == (False, [OSError])
+    found = check.goal_yield(
+        NOTHING_RUNS,
+        handle.named(folder(word())),
+        folder(word()),
+        goal=lambda *handed: phrase(),
+        verdict=unreadable_verdict,
+        record=errors.append,
+    )
+    assert (found, [type(error) for error in errors]) == (None, [OSError])
 
 
 def facts_store(files: FakeFiles, deferred: dict[str, Any]) -> check.Refused:

@@ -42,7 +42,9 @@ flowchart TD
   E -- no --> CONT[Turn continues]
   B1 & B2 & B3 & B4 & B5 & B6 & B7 & V0 & V1 & V2 & V3 & V4 & V5 & V6 & V7 & V8 & V9 & V10 --> FIL
   FIL{Fourth refusal in a row<br/>with no working tool call between?} -- yes --> FILL([eject:filler-streak<br/>continue:false, the reason shown])
-  FIL -- no --> CONT
+  FIL -- no --> J{Is the /goal evaluator judging this stop?<br/>active goal, no background task, no verdict yet}
+  J -- no --> CONT
+  J -- yes, the refusal waits for the next tool result --> E
   CONT --> CAP{Nine consecutive blocks?}
   CAP -- yes --> OVER([Claude Code overrides and ends the turn])
   CAP -- no --> S
