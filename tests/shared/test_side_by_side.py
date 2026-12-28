@@ -1,3 +1,4 @@
+import sys
 import threading
 
 from harness.shared import side_by_side
@@ -24,3 +25,16 @@ def test_must_answer_one_ask_in_the_asking_thread() -> None:
 
 def test_control_no_ask_has_no_answer() -> None:
     assert side_by_side.answers(asking_thread, []) == []
+
+
+def test_must_return_only_once_every_work_has_run_on_a_thread_of_its_own() -> None:
+    ran: list[threading.Thread] = []
+    works = [lambda: ran.append(threading.current_thread()), lambda: ran.append(threading.current_thread())]
+    side_by_side.finished(works)
+    assert len(set(ran) - {threading.current_thread()}) == len(works)
+
+
+def test_must_finish_the_other_work_when_one_exits() -> None:
+    ran: list[threading.Thread] = []
+    side_by_side.finished([sys.exit, lambda: ran.append(threading.current_thread())])
+    assert ran

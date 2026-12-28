@@ -1,18 +1,23 @@
 import os
+from collections.abc import Callable, Iterator
+
+import pytest
 
 from harness.hooks import declaration_fields
 from harness.hooks import work_product_closure as closure
 from harness.shared import checkout_status, exit_codes, git_args, session_home, text_lines
 from harness.testing import generated
-from harness.transcripts import handle
+from harness.transcripts import handle, session
 from tests import picks
 from tests.fakes import FakeFiles
 from tests.hooks.closure_bench import (
+    Answer,
     Bench,
     FakeCadence,
     RoutedGit,
     absolute,
     folder,
+    level_with_origin,
     relative,
     status_output,
     status_routes,
@@ -104,22 +109,215 @@ def test_must_list_an_edit_made_twice_once() -> None:
     assert session_edits(cadence, transcript, bench) == [(picks.second(picks.first(cadence.checkouts)), checkout, path)]
 
 
-def test_must_ask_the_landed_edits_of_only_the_paths_now_dirty() -> None:
-    checkout, path, clean = folder(), relative(), relative()
-    cadence, transcript = edited_world(checkout, path, float(generated.number()))
-    cadence.repo_edits.append((picks.second(picks.first(cadence.checkouts)), absolute(checkout, clean)))
-    session_edits(
-        cadence,
-        transcript,
-        Bench(git=RoutedGit(status_routes(checkout, (exit_codes.SUCCEEDED, status_output(path))))),
+def test_must_read_one_status_for_every_edited_file_of_a_checkout() -> None:
+    checkout, first, second = folder(), relative(), relative()
+    cadence, transcript = edited_world(checkout, first, float(generated.number()))
+    repo = picks.second(picks.first(cadence.checkouts))
+    cadence.repo_edits.append((repo, absolute(checkout, second)))
+    cadence.edit_times.clear()
+    bench = Bench(git=RoutedGit(status_routes(checkout, (exit_codes.SUCCEEDED, status_output(first, second)))))
+    assert (set(session_edits(cadence, transcript, bench)), bench.git.calls) == (
+        {(repo, checkout, first), (repo, checkout, second)},
+        [(checkout, checkout_status.ARGUMENTS)],
     )
-    assert cadence.landed_asks == [[absolute(checkout, path)]]
 
 
-def test_must_ask_no_landed_edit_while_nothing_edited_is_dirty() -> None:
-    cadence, transcript = edited_world(folder(), relative(), float(generated.number()))
-    session_edits(cadence, transcript, Bench())
-    assert cadence.landed_asks == []
+class Settling:
+    def __init__(self) -> None:
+        self.checkout, self.path = folder(), relative()
+        self.cadence, self.transcript = edited_world(self.checkout, self.path, float(generated.number()))
+        self.repo = picks.second(picks.first(self.cadence.checkouts))
+        self.bench = Bench()
+        self.edit = (self.repo, self.checkout, self.path)
+        self.commit()
+        self.stage()
+
+    def git_file(self, name: str) -> str:
+        return os.path.join(self.checkout, session_home.DOT_GIT, name)
+
+    def commit(self) -> None:
+        level_with_origin(self.bench.files, self.checkout)
+
+    def stage(self) -> None:
+        self.bench.files.write_text(self.git_file(git_args.INDEX), generated.text())
+
+    def ask(self) -> list[closure.Edit]:
+        return session_edits(self.cadence, self.transcript, self.bench)
+
+    def settle(self) -> None:
+        self.ask()
+        self.ask()
+        self.bench.git.calls.clear()
+
+    def status(self, answer: Answer) -> None:
+        self.bench.git.routes.update(status_routes(self.checkout, answer))
+
+    def dirty(self) -> None:
+        self.status((exit_codes.SUCCEEDED, status_output(self.path)))
+
+
+def test_must_ask_no_status_for_an_edit_an_earlier_decision_found_clean() -> None:
+    world = Settling()
+    world.settle()
+    assert (world.ask(), world.bench.git.calls) == ([], [])
+
+
+def test_control_an_edit_first_seen_in_this_decision_is_read_again_in_the_next() -> None:
+    world = Settling()
+    world.ask()
+    world.dirty()
+    assert world.ask() == [world.edit]
+
+
+def test_must_keep_listing_a_file_still_dirty_with_no_edit_since() -> None:
+    world = Settling()
+    world.dirty()
+    world.settle()
+    assert world.ask() == [world.edit]
+
+
+def test_must_list_a_settled_file_edited_again() -> None:
+    world = Settling()
+    world.settle()
+    world.cadence.repo_edits.append((world.repo, absolute(world.checkout, world.path)))
+    world.dirty()
+    assert world.ask() == [world.edit]
+
+
+def test_must_list_a_settled_file_a_moved_head_left_dirty_again() -> None:
+    world = Settling()
+    world.settle()
+    world.commit()
+    world.dirty()
+    assert world.ask() == [world.edit]
+
+
+def test_must_list_a_settled_file_a_changed_index_left_dirty_again() -> None:
+    world = Settling()
+    world.settle()
+    world.stage()
+    world.dirty()
+    assert world.ask() == [world.edit]
+
+
+def test_must_read_one_status_after_a_change_that_left_a_settled_file_clean() -> None:
+    world = Settling()
+    world.settle()
+    world.commit()
+    assert (world.ask(), world.ask(), world.bench.git.calls) == ([], [], [(world.checkout, checkout_status.ARGUMENTS)])
+
+
+def test_must_keep_a_settled_file_beside_one_settled_later() -> None:
+    world, later = Settling(), relative()
+    world.settle()
+    world.cadence.repo_edits.append((world.repo, absolute(world.checkout, later)))
+    world.settle()
+    world.commit()
+    world.status((exit_codes.SUCCEEDED, status_output(world.path, later)))
+    assert set(world.ask()) == {world.edit, (world.repo, world.checkout, later)}
+
+
+def test_must_not_settle_a_file_from_a_status_cached_before_the_index_changed() -> None:
+    world = Settling()
+    world.ask()
+    cache: closure.StatusCache = {closure.checkout_key(world.checkout): set()}
+    world.stage()
+    asked = (world.cadence, world.transcript, folder(), cache)
+    closure.dirty_session_edits(*asked, closure=world.bench.closure())
+    world.dirty()
+    assert world.ask() == [world.edit]
+
+
+@pytest.fixture
+def begin_decision() -> Iterator[Callable[[], None]]:
+    yield checkout_status.begin_decision
+    checkout_status.end_decision()
+
+
+def test_must_not_settle_a_file_from_a_status_its_decision_read_before_the_index_changed(
+    begin_decision: Callable[[], None],
+) -> None:
+    world = Settling()
+    world.ask()
+    begin_decision()
+    checkout_status.read(world.checkout, lambda asked: world.bench.git.git(asked, *checkout_status.ARGUMENTS))
+    world.stage()
+    world.ask()
+    checkout_status.end_decision()
+    world.dirty()
+    assert world.ask() == [world.edit]
+
+
+def test_control_a_checkout_with_no_index_to_stamp_is_read_at_every_decision() -> None:
+    world = Settling()
+    world.bench.files.remove(world.git_file(git_args.INDEX))
+    world.settle()
+    world.dirty()
+    assert world.ask() == [world.edit]
+
+
+def test_must_keep_an_edit_whose_checkout_git_could_not_read() -> None:
+    world = Settling()
+    world.status((generated.number(), None))
+    world.settle()
+    world.dirty()
+    assert world.ask() == [world.edit]
+
+
+def test_must_list_an_edit_with_no_result_yet_and_drop_it_once_it_failed() -> None:
+    world = Settling()
+    edited = absolute(world.checkout, world.path)
+    world.dirty()
+    world.cadence.unanswered.add(edited)
+    waiting = world.ask()
+    world.cadence.unanswered.clear()
+    world.cadence.failed.add(edited)
+    assert (waiting, world.ask()) == ([world.edit], [])
+
+
+def test_must_list_an_edit_whose_result_landed_after_its_file_was_seen_clean() -> None:
+    world = Settling()
+    world.cadence.unanswered.add(absolute(world.checkout, world.path))
+    world.settle()
+    world.cadence.unanswered.clear()
+    world.dirty()
+    assert world.ask() == [world.edit]
+
+
+def test_must_find_every_edit_again_when_the_kept_ones_cannot_be_read() -> None:
+    world = Settling()
+    world.settle()
+    root = closure.ledger_root_of(world.cadence, closure=world.bench.closure())
+    kept = closure.edit_ledger_path(root, session.session_id(world.transcript))
+    world.bench.files.write_text(kept, generated.text())
+    world.dirty()
+    assert world.ask() == [world.edit]
+
+
+def asked_once_joined(world: Settling) -> list[closure.Edit]:
+    workspace = os.path.dirname(world.checkout)
+    checkouts, world.cadence.checkouts = world.cadence.checkouts, []
+    closure.dirty_session_edits(world.cadence, world.transcript, workspace, {}, closure=world.bench.closure())
+    world.cadence.checkouts = checkouts
+    world.dirty()
+    return world.ask()
+
+
+def test_must_list_an_edit_whose_folder_became_a_checkout_later() -> None:
+    world = Settling()
+    world.bench.files.write_text(absolute(world.checkout, world.path), generated.text())
+    assert asked_once_joined(world) == [world.edit]
+
+
+def test_control_an_edit_in_no_checkout_whose_file_is_gone_is_dropped() -> None:
+    assert asked_once_joined(Settling()) == []
+
+
+def test_must_keep_the_newer_time_of_a_file_an_older_edit_lands_for_later() -> None:
+    since = float(generated.number())
+    older = closure.SessionEdit(generated.text(), since)
+    newer = closure.SessionEdit(older.path, since + generated.number())
+    assert (closure.edited_before(older, newer), closure.edited_before(newer, older)) == (True, False)
 
 
 def test_control_a_dirty_file_whose_every_edit_failed_is_no_edit() -> None:
@@ -141,12 +339,12 @@ def edits_asked_twice(held: closure.EditsCache | None) -> tuple[FakeCadence, lis
 
 def test_must_find_the_sessions_edits_once_for_one_decision() -> None:
     cadence, first, again = edits_asked_twice({})
-    assert (again, len(cadence.path_asks)) == (first, len(first))
+    assert (again, len(cadence.edit_asks)) == (first, len(first))
 
 
 def test_control_with_no_decision_every_ask_finds_the_edits_again() -> None:
     cadence, first, again = edits_asked_twice(None)
-    assert len(cadence.path_asks) == len([*first, *again])
+    assert len(cadence.edit_asks) == len([*first, *again])
 
 
 def test_must_leave_out_a_file_a_commit_changed_after_the_edit() -> None:

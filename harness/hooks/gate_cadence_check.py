@@ -8,7 +8,6 @@ import re
 import shlex
 import threading
 import time
-import traceback
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 from types import FunctionType, ModuleType
@@ -1059,6 +1058,9 @@ type HistoryScan = Callable[
     [handle.Session, command_history.Judges, command_history.HistoryAsk],
     dict[str, Any] | session.Unavailable,
 ]
+type KeepJudged = Callable[
+    [handle.Session, command_history.Judges, command_history.HistoryAsk, Iterable[session.EditJudging]], None
+]
 type CommandWrites = Callable[[str], Mapping[str, Mapping[str, float]]]
 type EditsNamed = Callable[[handle.Session, str], list[Edit] | session.Unavailable]
 type EditsSince = Callable[[handle.Session, float], list[Edit] | session.Unavailable]
@@ -1068,6 +1070,7 @@ type KnownLaunches = Callable[[handle.Session, set[str]], set[str] | session.Una
 type EditedFiles = Callable[[handle.Session, Collection[str]], dict[str, session.EditedFile]]
 type EditedNamed = Callable[[handle.Session, Collection[str], Collection[str]], dict[str, session.EditedFile]]
 type EditedPaths = Callable[[handle.Session, Collection[str]], list[str]]
+type EditsPast = Callable[[handle.Session, Collection[str], Mapping[str, session.EditMark]], session.EditsPast]
 type JudgedTargets = Callable[[handle.Session, session.EditJudging], dict[str, session.EditedFile]]
 type JudgedSince = Callable[[handle.Session, datetime, session.EditJudging], dict[str, session.EditedFile]]
 type RecentCalls = Callable[[handle.Session], list[session.CalledWith]]
@@ -1095,6 +1098,13 @@ def live_edited_at(
     transcript: handle.Session, names: Collection[str], targets: Collection[str], *, adapters: Adapters
 ) -> dict[str, session.EditedFile]:
     return session.known_unless_missing(session.edited_files_at(transcript, names, targets, transcripts=adapters), {})
+
+
+def live_edits_past(
+    transcript: handle.Session, names: Collection[str], marks: Mapping[str, session.EditMark], *, adapters: Adapters
+) -> session.EditsPast:
+    found = session.edits_past(transcript, names, marks, transcripts=adapters)
+    return session.known_unless_missing(found, session.EditsPast({}, {}, dict(marks)))
 
 
 def live_judged(
@@ -1139,10 +1149,7 @@ def live_commit_problems(
 ) -> list[messages.Text]:
     from harness.hooks import parking_lot_commits
 
-    commits = parking_lot_commits.process_commits(adapters)
-    return parking_lot_commits.problems(
-        workspace, session, worked={repo: [checkout]}, readiness=False, only={repo}, commits=commits
-    )
+    return parking_lot_commits.launch_problems(workspace, session, repo, checkout, commits=adapters)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1201,6 +1208,7 @@ class Cadence:
     record_file: Callable[[str], str]
     checkouts: Callable[[str, str], list[str]]
     history_scan: HistoryScan
+    keep_judged: KeepJudged
     edits_named: EditsNamed
     edits_since: EditsSince
     open_scan: OpenScan
@@ -1212,6 +1220,7 @@ class Cadence:
     edited_named: EditedNamed
     edited_paths: EditedPaths
     edited_at: EditedNamed
+    edits_past: EditsPast
     judged: JudgedTargets
     judged_since: JudgedSince
     recent: RecentCalls
@@ -1269,6 +1278,7 @@ def process_cadence(adapters: Adapters) -> Cadence:
         ),
         checkouts=lambda repo, workspace: gate_status_module().checkouts(repo, workspace, statuses=adapters),
         history_scan=functools.partial(command_history.history_scan, transcripts=adapters),
+        keep_judged=functools.partial(command_history.keep_judged, transcripts=adapters),
         edits_named=functools.partial(command_history.edits_named, transcripts=adapters),
         edits_since=functools.partial(command_history.edits_since, transcripts=adapters),
         open_scan=functools.partial(command_history.open_gate_scan, transcripts=adapters),
@@ -1280,6 +1290,7 @@ def process_cadence(adapters: Adapters) -> Cadence:
         edited_named=functools.partial(live_edited_named, adapters=adapters),
         edited_paths=functools.partial(live_edited_paths, adapters=adapters),
         edited_at=functools.partial(live_edited_at, adapters=adapters),
+        edits_past=functools.partial(live_edits_past, adapters=adapters),
         judged=functools.partial(live_judged, adapters=adapters),
         judged_since=functools.partial(live_judged_since, adapters=adapters),
         recent=functools.partial(live_recent, adapters=adapters),
@@ -2783,16 +2794,17 @@ def poll_verdict(name: str, given: Mapping[str, Any], wanted: str) -> bool | Non
 def measuring_script(command: str | None, workspace: str | None = None, *, cadence: Cadence) -> bool:
     workspace = cadence.workspace if workspace is None else workspace
     path = called_script(command)
-    if (
-        not path
-        or not cadence.files.is_file(path)
-        or is_harness(path)
-        or not uncommitted_in_repo(cadence.files.real_path(path), workspace, cadence=cadence)
-    ):
+    if not path or not cadence.files.is_file(path) or is_harness(path):
         return False
     code = read_code(path, cadence=cadence)
-    if code is None:
-        return False
+    return (
+        code is not None
+        and only_measures(code)
+        and uncommitted_in_repo(cadence.files.real_path(path), workspace, cadence=cadence)
+    )
+
+
+def only_measures(code: str) -> bool:
     return bool(RE_MEASURING_CALL.search(code)) and not RE_ACTING_CALL.search(code) and not RE_FILE_WRITE.search(code)
 
 
@@ -3821,17 +3833,10 @@ def edit_times(edits: Iterable[session.EditedFile]) -> dict[str, float]:
     return latest
 
 
-def session_edited_paths(transcript: handle.Session, *, cadence: Cadence) -> list[str]:
-    return list(cadence.edited_paths(transcript, REPO_WRITE_TOOLS))
-
-
-def session_landed_edits(
-    transcript: handle.Session, paths: Collection[str], *, cadence: Cadence
-) -> dict[str, float | None]:
-    return {
-        edited.path: None if edited.at is None else edited.at.timestamp()
-        for edited in cadence.edited_at(transcript, REPO_WRITE_TOOLS, paths).values()
-    }
+def session_edits_past(
+    transcript: handle.Session, marks: Mapping[str, session.EditMark], *, cadence: Cadence
+) -> session.EditsPast:
+    return cadence.edits_past(transcript, REPO_WRITE_TOOLS, marks)
 
 
 def item_edit_times(transcript: handle.Session, items: Iterable[str | None], *, cadence: Cadence) -> dict[str, float]:
@@ -4214,20 +4219,27 @@ def live_peer_gate(
         peer_gates = open_gates(peer, classifier, cadence=cadence, alone=True)
         if isinstance(peer_gates, session.Unavailable):
             continue
-        own_ids = session.otherwise(
-            cadence.known_launches(transcript, {gate[command_history.GATE_ID] for gate in peer_gates}), set()
-        )
         live = [
             gate
             for gate in peer_gates
-            if gate[command_history.GATE_ID] not in own_ids
-            and not is_probe_command(gate.get(command_history.GATE_COMMAND))
+            if not is_probe_command(gate.get(command_history.GATE_COMMAND))
             and is_live(gate, now, session.temp_folder(peer, temp_root), cadence=cadence)
             and not slot_released(gate.get(command_history.GATE_COMMAND), cadence=cadence)
         ]
-        if live:
-            return next(reversed(live))[command_history.GATE_COMMAND], peer
+        theirs = launched_elsewhere(live, transcript, cadence=cadence)
+        if theirs:
+            return next(reversed(theirs))[command_history.GATE_COMMAND], peer
     return None
+
+
+def launched_elsewhere(
+    gates: list[dict[str, Any]], transcript: handle.Session, *, cadence: Cadence
+) -> list[dict[str, Any]]:
+    if not gates:
+        return []
+    ids = {gate[command_history.GATE_ID] for gate in gates}
+    own = session.otherwise(cadence.known_launches(transcript, ids), set())
+    return [gate for gate in gates if gate[command_history.GATE_ID] not in own]
 
 
 def probe_parameter_launch(command: str | None, workspace: str, *, cadence: Cadence) -> bool:
@@ -5405,12 +5417,33 @@ def timed_decision(
     with timed(CLASSIFY):
         kind = classify(command, cadence=cadence)
     if kind is None or command is None:
+        keep_commands_judged(tool_name, command, transcript, workspace, cadence=cadence)
         return DEFER, None
     with timed(SPAN_EVALUATE):
         return evaluator(command, transcript, tool_use_id)
 
 
+COMMANDS_JUDGED = "commands_judged"
+KEPT_EDITS = (command_history.EDIT_JUDGING, *RUFF_RUNS)
+
+
+def keep_commands_judged(
+    tool_name: str, command: str | None, transcript: handle.Session, workspace: str, *, cadence: Cadence
+) -> None:
+    if tool_name not in tool_work.SHELL_TOOLS or command is None or not transcript:
+        return
+    judges = scan_judges(caching_classifier(cadence=cadence), cadence)
+    try:
+        with timed(COMMANDS_JUDGED):
+            ask = history_ask(command, workspace, None, cadence=cadence)
+            cadence.keep_judged(transcript, judges, ask, KEPT_EDITS)
+    except Exception as hook_error:
+        cadence.record(hook_error)
+
+
 def failure_text(error: BaseException) -> str:
+    import traceback
+
     frames = traceback.extract_tb(error.__traceback__)
     said = FAILURE_TEXT.format(kind=type(error).__name__, error=error)
     if not frames:

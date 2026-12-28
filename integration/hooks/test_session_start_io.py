@@ -1,8 +1,10 @@
+import contextlib
 import json
 import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -89,17 +91,24 @@ def test_control_a_missing_temp_root_is_created_secured(directory: str) -> None:
     assert os.path.isdir(root)
 
 
-def test_must_make_a_junction_read_it_back_and_remove_it_keeping_its_target(directory: str) -> None:
+@pytest.fixture
+def link(directory: str) -> Iterator[str]:
+    destination = named(directory)
+    os.makedirs(destination)
+    path = named(destination)
+    yield path
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(path)
+
+
+def test_must_make_a_junction_read_it_back_and_remove_it_keeping_its_target(directory: str, link: str) -> None:
     target = named(named(directory))
     os.makedirs(target)
     file_io.write_text(os.path.join(target, session_start.SKILL_FILE), generated.text())
-    destination = named(directory)
-    link = named(destination)
-    os.makedirs(destination)
     made = session_start.SkillAction(session_start.LINK, link, target, messages.Text(generated.text()))
     removed = session_start.SkillAction(session_start.REMOVE, link, target, messages.Text(generated.text()))
     assert session_start_io.apply_skill_action(made) is None
-    (entry,) = session_start_io.skill_entries(destination)
+    (entry,) = session_start_io.skill_entries(os.path.dirname(link))
     assert entry.target is not None
     assert (os.path.normcase(entry.target), entry.target_has_skill) == (os.path.normcase(target), True)
     assert session_start_io.apply_skill_action(removed) is None
@@ -114,15 +123,12 @@ def skill_folder(directory: str) -> str:
     return folder
 
 
-def test_must_repoint_a_junction_to_the_new_target_keeping_both_targets(directory: str) -> None:
+def test_must_repoint_a_junction_to_the_new_target_keeping_both_targets(directory: str, link: str) -> None:
     old_target, new_target = skill_folder(directory), skill_folder(directory)
-    destination = named(directory)
-    link = named(destination)
-    os.makedirs(destination)
     made = session_start.SkillAction(session_start.LINK, link, old_target, messages.Text(generated.text()))
     moved = session_start.SkillAction(session_start.REPOINT, link, new_target, messages.Text(generated.text()))
     assert (session_start_io.apply_skill_action(made), session_start_io.apply_skill_action(moved)) == (None, None)
-    (entry,) = session_start_io.skill_entries(destination)
+    (entry,) = session_start_io.skill_entries(os.path.dirname(link))
     assert entry.target is not None
     kept = [os.path.isfile(os.path.join(target, session_start.SKILL_FILE)) for target in (old_target, new_target)]
     assert (os.path.normcase(entry.target), kept) == (os.path.normcase(new_target), [True, True])

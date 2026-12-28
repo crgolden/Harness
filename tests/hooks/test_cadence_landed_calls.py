@@ -61,8 +61,8 @@ def git_changing(checkout: str, git_changing_verb: str = picks.first(check.GIT_C
 
 
 def landed_times(bench: Bench, transcript: handle.Session) -> dict[str, float | None]:
-    paths = check.session_edited_paths(transcript, cadence=bench.cadence)
-    return check.session_landed_edits(transcript, paths, cadence=bench.cadence)
+    past = check.session_edits_past(transcript, {}, cadence=bench.cadence)
+    return {file.path: None if file.at is None else file.at.timestamp() for file in past.landed.values()}
 
 
 def ran(bench: Bench, transcript: handle.Session, command: str) -> str:

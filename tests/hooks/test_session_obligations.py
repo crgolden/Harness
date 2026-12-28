@@ -3,7 +3,7 @@ import json
 import os
 from typing import Any
 
-from harness.hooks import parked_questions, parking_lot_fields, session_obligations, session_start
+from harness.hooks import parked_questions, parking_lot_fields, session_obligations, start_lines
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import plain_words, session_home, text_lines
 from harness.testing import generated
@@ -113,7 +113,7 @@ def start_record(saved: str | None, text: str) -> session.SessionStart:
 
 
 def marked_line() -> str:
-    return session_start.OPERATOR_ACTION + generated.blank() + generated.text()
+    return start_lines.OPERATOR_ACTION + generated.blank() + generated.text()
 
 
 def parked_context(page: str, line: str) -> list[Record]:
@@ -284,7 +284,7 @@ def test_control_a_marked_line_a_parked_context_quotes_in_full_is_parked() -> No
 
 def test_must_return_a_marked_line_a_parked_context_quotes_only_in_part() -> None:
     duties, line = Duties(), marked_line()
-    duties.bench.write(parked_context(duties.bench.page, picks.last(line.split(session_start.OPERATOR_ACTION))))
+    duties.bench.write(parked_context(duties.bench.page, picks.last(line.split(start_lines.OPERATOR_ACTION))))
     assert duties.decision(line) == line
 
 

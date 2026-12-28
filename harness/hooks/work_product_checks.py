@@ -181,7 +181,7 @@ def process_checks(adapters: Adapters) -> Checks:
 
 
 def quote_said(text: str, quote: str) -> bool:
-    return quote in normalised_words(text)
+    return normalised_words(quote) in normalised_words(text)
 
 
 def operator_corpus(transcript: handle.Session, quote: str, *, checks: Checks | Adapters) -> list[str]:
@@ -256,7 +256,7 @@ type Corpus = Callable[[str], list[str]]
 
 
 def said_quote(quotes: Sequence[str], corpus: Corpus) -> bool:
-    return any(corpus(normalised_words(quote)) for quote in quotes)
+    return any(corpus(quote) for quote in quotes)
 
 
 def unquoted_claim(line: str, corpus: Corpus) -> str | None:

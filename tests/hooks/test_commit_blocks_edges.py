@@ -2,6 +2,7 @@ import json
 import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 import pytest
 
@@ -48,14 +49,8 @@ class Git(FakeGit):
         self,
         answer: tuple[int | None, str | None] = (exit_codes.SUCCEEDED, porcelain()),
         batch: tuple[int | None, bytes] = (exit_codes.SUCCEEDED, b""),
-        tracked: Sequence[str] | None = None,
     ) -> None:
-        listing = (exit_codes.SUCCEEDED, "".join(name + commit_blocks.PATH_SEPARATOR for name in tracked or []))
-
-        def answering(checkout: str | None, arguments: tuple[str, ...]) -> tuple[int | None, str | None]:
-            return listing if tracked is not None and arguments == commit_blocks.LS_FILES else answer
-
-        super().__init__(answering)
+        super().__init__(lambda checkout, arguments: answer)
         self.batch = batch
         self.stderr = generated.text()
         self.batches: list[tuple[str, list[str], bytes]] = []
@@ -64,6 +59,20 @@ class Git(FakeGit):
         self.batches.append((checkout, list(arguments), input_bytes))
         code, output = self.batch
         return ByteAnswer(code, output, self.stderr)
+
+
+def read_afresh(
+    checkout: str, name: str, asked: Sequence[str], read: commit_blocks.LandingsRead
+) -> commit_blocks.Landings:
+    return read(git_args.HEAD, list(asked))
+
+
+def superseded(checkout: str, digests: dict[str, str], since: float | None, **ports: Any) -> set[str]:
+    return commit_blocks.superseded_after_landing(checkout, digests, since, kept=read_afresh, **ports)
+
+
+def landed_times(checkout: str, digests: dict[str, str], since: float | None, **ports: Any) -> dict[str, str]:
+    return commit_blocks.landed_times(checkout, digests, since, kept=read_afresh, **ports)
 
 
 def batch_line(name: str, held: bytes | None) -> bytes:
@@ -325,9 +334,7 @@ def test_must_return_the_written_digests_when_their_record_cannot_be_written(rec
 def test_must_supersede_nothing_and_record_for_a_file_that_cannot_be_read(recorded: list[BaseException]) -> None:
     git = Git()
     assert (
-        commit_blocks.superseded_after_landing(
-            drive_folder(), {token(): token()}, None, files=FakeFiles(), git=git, record=recorded.append
-        )
+        superseded(drive_folder(), {token(): token()}, None, files=FakeFiles(), git=git, record=recorded.append)
         == set()
     )
     assert [type(error) for error in recorded] == [FileNotFoundError]
@@ -338,12 +345,7 @@ def test_control_a_working_copy_still_holding_the_write_asks_git_nothing() -> No
     files.write_bytes(os.path.join(checkout, leaf), mine)
     git = Git()
     digests = {leaf: commit_blocks.content_digest(mine)}
-    assert (
-        commit_blocks.superseded_after_landing(
-            checkout, digests, None, files=files, git=git, record=list[BaseException]().append
-        )
-        == set()
-    )
+    assert superseded(checkout, digests, None, files=files, git=git, record=list[BaseException]().append) == set()
     assert (git.calls, git.batches) == ([], [])
 
 
@@ -353,12 +355,9 @@ def test_must_supersede_a_write_a_later_writer_changed_after_it_landed() -> None
     git = Git(
         (exit_codes.SUCCEEDED, history_output((blob, leaf))),
         (exit_codes.SUCCEEDED, batch_output({blob: mine})),
-        tracked=[leaf],
     )
     digests = {leaf: commit_blocks.content_digest(mine)}
-    assert commit_blocks.superseded_after_landing(
-        checkout, digests, None, files=files, git=git, record=list[BaseException]().append
-    ) == {leaf}
+    assert superseded(checkout, digests, None, files=files, git=git, record=list[BaseException]().append) == {leaf}
 
 
 def changed_checkout(*leaves: str) -> tuple[FakeFiles, str]:
@@ -375,14 +374,11 @@ def test_must_ask_git_once_for_the_history_and_once_for_the_contents_of_every_ch
     git = Git(
         (exit_codes.SUCCEEDED, history_output(*((blobs[leaf], leaf) for leaf in leaves))),
         (exit_codes.SUCCEEDED, batch_output({blob: content() for blob in sorted(blobs.values())})),
-        tracked=leaves,
     )
     digests = {leaf: commit_blocks.content_digest(content()) for leaf in leaves}
-    commit_blocks.superseded_after_landing(
-        checkout, digests, None, files=files, git=git, record=list[BaseException]().append
-    )
+    superseded(checkout, digests, None, files=files, git=git, record=list[BaseException]().append)
     assert (git.calls, [called for called, _, _ in git.batches]) == (
-        [(checkout, commit_blocks.LS_FILES), (checkout, commit_blocks.history_command(leaves, None))],
+        [(checkout, commit_blocks.history_command(leaves, None))],
         [checkout],
     )
 
@@ -393,49 +389,59 @@ def test_must_keep_only_each_paths_own_history_when_one_call_reads_several() -> 
     git = Git(
         (exit_codes.SUCCEEDED, history_output((blob, other_leaf))),
         (exit_codes.SUCCEEDED, batch_output({blob: mine})),
-        tracked=[mine_leaf, other_leaf],
     )
     digests = {mine_leaf: commit_blocks.content_digest(mine), other_leaf: commit_blocks.content_digest(content())}
-    assert (
-        commit_blocks.superseded_after_landing(
-            checkout, digests, None, files=files, git=git, record=list[BaseException]().append
-        )
-        == set()
+    assert superseded(checkout, digests, None, files=files, git=git, record=list[BaseException]().append) == set()
+
+
+class Keeping:
+    def __init__(self, held: commit_blocks.Landings) -> None:
+        self.held = held
+        self.asked: list[tuple[str, str, list[str]]] = []
+
+    def __call__(
+        self, checkout: str, name: str, asked: Sequence[str], read: commit_blocks.LandingsRead
+    ) -> commit_blocks.Landings:
+        self.asked.append((checkout, name, list(asked)))
+        return self.held
+
+
+def test_must_judge_a_changed_file_by_its_kept_history_without_asking_git() -> None:
+    leaf, mine, committed, since = token(), content(), token(), float(generated.number())
+    files, checkout = changed_checkout(leaf)
+    digests = {leaf: commit_blocks.content_digest(mine)}
+    kept, git = Keeping({leaf: [(digests[leaf], committed)]}), Git()
+    found = commit_blocks.landed_times(
+        checkout, digests, since, files=files, git=git, record=list[BaseException]().append, kept=kept
     )
+    assert (found, git.calls, git.batches) == ({leaf: committed}, [], [])
+    assert kept.asked == [(checkout, commit_blocks.kept_name(since), [leaf])]
 
 
-def test_control_an_untracked_changed_file_asks_git_for_no_history() -> None:
+def test_control_two_record_times_keep_their_histories_apart() -> None:
+    since = float(generated.number())
+    moments = (None, since, since + since)
+    assert len({commit_blocks.kept_name(moment) for moment in moments}) == len(moments)
+
+
+def test_must_read_the_history_and_no_contents_of_a_file_no_commit_holds() -> None:
     files, checkout, leaf = FakeFiles(), drive_folder(), token()
     files.write_bytes(os.path.join(checkout, leaf), content())
-    git = Git(tracked=[token()])
+    git = Git()
     digests = {leaf: commit_blocks.content_digest(content())}
-    found = commit_blocks.superseded_after_landing(
-        checkout, digests, None, files=files, git=git, record=list[BaseException]().append
+    found = superseded(checkout, digests, None, files=files, git=git, record=list[BaseException]().append)
+    asked = [(checkout, commit_blocks.history_command([leaf], None))]
+    assert (found, git.calls, git.batches) == (set(), asked, [])
+
+
+def test_must_give_a_blob_the_batch_could_not_read_no_digest() -> None:
+    rel, blob, committed = token(), token(), token()
+    git = Git(
+        (exit_codes.SUCCEEDED, commit_output(committed, (blob, rel))),
+        (exit_codes.SUCCEEDED, batch_output({blob: None})),
     )
-    assert (found, git.calls, git.batches) == (set(), [(checkout, commit_blocks.LS_FILES)], [])
-
-
-def test_must_list_the_tracked_paths_once_for_every_changed_file() -> None:
-    files, checkout, first, second = FakeFiles(), drive_folder(), token(), token()
-    files.write_bytes(os.path.join(checkout, first), content())
-    files.write_bytes(os.path.join(checkout, second), content())
-    git = Git(tracked=[])
-    digests = {first: commit_blocks.content_digest(content()), second: commit_blocks.content_digest(content())}
-    commit_blocks.superseded_after_landing(
-        checkout, digests, None, files=files, git=git, record=list[BaseException]().append
-    )
-    assert git.calls == [(checkout, commit_blocks.LS_FILES)]
-
-
-def test_control_a_failed_listing_still_reads_each_changed_files_history() -> None:
-    files, checkout, leaf = FakeFiles(), drive_folder(), token()
-    files.write_bytes(os.path.join(checkout, leaf), content())
-    git = Git((exit_codes.FAILED, None))
-    digests = {leaf: commit_blocks.content_digest(content())}
-    commit_blocks.superseded_after_landing(
-        checkout, digests, None, files=files, git=git, record=list[BaseException]().append
-    )
-    assert git.calls == [(checkout, commit_blocks.LS_FILES), (checkout, commit_blocks.history_command([leaf], None))]
+    found = commit_blocks.landings(drive_folder(), [rel], None, git_args.HEAD, git)
+    assert found == {rel: [(None, committed)]}
 
 
 def test_control_a_write_no_recent_commit_holds_is_not_superseded() -> None:
@@ -444,15 +450,9 @@ def test_control_a_write_no_recent_commit_holds_is_not_superseded() -> None:
     git = Git(
         (exit_codes.SUCCEEDED, history_output((blob, leaf))),
         (exit_codes.SUCCEEDED, batch_output({blob: content()})),
-        tracked=[leaf],
     )
     digests = {leaf: commit_blocks.content_digest(content())}
-    assert (
-        commit_blocks.superseded_after_landing(
-            checkout, digests, None, files=files, git=git, record=list[BaseException]().append
-        )
-        == set()
-    )
+    assert superseded(checkout, digests, None, files=files, git=git, record=list[BaseException]().append) == set()
 
 
 def test_must_read_each_paths_blob_ids_with_their_commit_times() -> None:
@@ -493,6 +493,7 @@ def test_must_bound_the_history_to_a_margin_before_the_record_was_written() -> N
     assert commit_blocks.history_command([rel], since) == (
         *commit_blocks.HISTORY,
         bound,
+        git_args.HEAD,
         commit_blocks.PATHSPEC_END,
         rel,
     )
@@ -500,7 +501,8 @@ def test_must_bound_the_history_to_a_margin_before_the_record_was_written() -> N
 
 def test_control_no_record_time_reads_the_whole_history() -> None:
     rel = token()
-    assert commit_blocks.history_command([rel], None) == (*commit_blocks.HISTORY, commit_blocks.PATHSPEC_END, rel)
+    expected = (*commit_blocks.HISTORY, git_args.HEAD, commit_blocks.PATHSPEC_END, rel)
+    assert commit_blocks.history_command([rel], None) == expected
 
 
 def test_must_keep_at_most_the_history_depth_of_blobs_for_one_path() -> None:
@@ -527,12 +529,9 @@ def test_must_give_each_superseded_write_its_newest_commit_time() -> None:
     git = Git(
         (exit_codes.SUCCEEDED, output),
         (exit_codes.SUCCEEDED, batch_output({name: held[name] for name in sorted(held)})),
-        tracked=[leaf],
     )
     digests = {leaf: commit_blocks.content_digest(mine)}
-    found = commit_blocks.landed_times(
-        checkout, digests, None, files=files, git=git, record=list[BaseException]().append
-    )
+    found = landed_times(checkout, digests, None, files=files, git=git, record=list[BaseException]().append)
     assert found == {leaf: newest}
 
 
@@ -540,9 +539,9 @@ def test_must_hand_the_record_time_to_the_history_read() -> None:
     files, checkout, leaf = FakeFiles(), drive_folder(), token()
     files.write_bytes(os.path.join(checkout, leaf), content())
     since = float(generated.number())
-    git = Git(tracked=[leaf])
+    git = Git()
     digests = {leaf: commit_blocks.content_digest(content())}
-    commit_blocks.landed_times(checkout, digests, since, files=files, git=git, record=list[BaseException]().append)
+    landed_times(checkout, digests, since, files=files, git=git, record=list[BaseException]().append)
     assert picks.last(git.calls) == (checkout, commit_blocks.history_command([leaf], since))
 
 

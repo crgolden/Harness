@@ -21,6 +21,10 @@ def item(text: object, done: bool = False, **extra: object) -> dict[str, object]
     return {declaration_fields.ITEM: text, declaration_fields.DONE: done, **extra}
 
 
+def listing(path: str) -> str:
+    return declaration.named_text({declaration.FILES_KEY: [path]})
+
+
 def stamp(bench: Bench) -> str:
     return datetime.fromtimestamp(bench.now, UTC).isoformat()
 
@@ -292,6 +296,24 @@ def test_must_owe_a_file_one_of_this_sessions_items_names_in_a_shared_checkout()
     assert found == [named]
 
 
+def test_must_owe_a_file_one_of_this_sessions_items_lists_by_its_full_path() -> None:
+    bench = Bench()
+    listed = repo_file()
+    bench.dirty(bench.main, listed, repo_file())
+    bench.items({declaration_fields.NAMED: listing(os.path.join(bench.main, listed))})
+    found = commits.owed_files(bench.main, bench.repo, bench.session, bench.state_root, None, commits=bench.commits())
+    assert found == [listed]
+
+
+def test_control_an_item_listing_the_same_file_of_another_checkout_owes_nothing_here() -> None:
+    bench = Bench()
+    listed = repo_file()
+    bench.dirty(bench.main, listed)
+    bench.items({declaration_fields.NAMED: listing(os.path.join(bench.worktree(), listed))})
+    found = commits.owed_files(bench.main, bench.repo, bench.session, bench.state_root, None, commits=bench.commits())
+    assert found == []
+
+
 def test_must_owe_a_file_a_command_of_this_session_wrote_in_a_shared_checkout() -> None:
     bench = Bench()
     mine = repo_file()
@@ -397,19 +419,23 @@ def test_must_keep_a_superseded_file_a_command_of_this_session_wrote_after_its_l
 
 def test_control_a_write_before_the_files_last_commit_reclaims_nothing() -> None:
     mine, written = repo_file(), moment()
-    found = commits.reclaimed_files({mine: later(written).isoformat()}, [], {mine: written.timestamp()})
+    landed = {mine: later(written).isoformat()}
+    found = commits.reclaimed_files(generated.lowercase_token(), landed, [], {mine: written.timestamp()})
     assert found == set()
 
 
 def test_must_reclaim_a_file_written_after_its_last_commit() -> None:
     mine, committed = repo_file(), moment()
-    found = commits.reclaimed_files({mine: committed.isoformat()}, [], {mine: later(committed).timestamp()})
+    landed = {mine: committed.isoformat()}
+    found = commits.reclaimed_files(generated.lowercase_token(), landed, [], {mine: later(committed).timestamp()})
     assert found == {mine}
 
 
 def test_control_a_file_with_no_readable_commit_time_is_never_reclaimed() -> None:
     mine = repo_file()
-    assert commits.reclaimed_files({mine: generated.lowercase_token()}, [], {mine: float(generated.number())}) == set()
+    unread = {mine: generated.lowercase_token()}
+    found = commits.reclaimed_files(generated.lowercase_token(), unread, [], {mine: float(generated.number())})
+    assert found == set()
 
 
 def test_must_read_each_approved_item_of_the_repo_with_its_named_files() -> None:

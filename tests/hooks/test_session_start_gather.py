@@ -4,7 +4,7 @@ import os
 from contextlib import AbstractContextManager
 from typing import Any
 
-from harness.hooks import hook_timings, session_start, span_report
+from harness.hooks import hook_timings, session_start, span_report, start_lines
 from harness.hooks.session_start import GitRun, SkillAction, SkillEntry, SkillSource, SyncResult
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import claude_temp, env_names, exit_codes, gates_checkout, plain_words
@@ -265,7 +265,7 @@ def test_must_tell_the_operator_a_gate_library_naming_no_file() -> None:
 
 def test_must_open_a_missing_gate_library_report_with_the_operator_action_marker() -> None:
     report = session_start.gate_library_report(word(), folder(word()), False)
-    assert picks.first(report.context).startswith(session_start.OPERATOR_ACTION)
+    assert picks.first(report.context).startswith(start_lines.OPERATOR_ACTION)
 
 
 def test_must_warn_an_unset_gate_library_without_an_operator_action() -> None:
@@ -300,7 +300,7 @@ def test_must_tell_the_operator_each_problem_an_override_holds() -> None:
 def test_must_open_a_broken_override_report_with_the_operator_action_marker() -> None:
     path, problem = folder(word()), generated.text()
     report = session_start.messages_report(path, [problem], None)
-    assert picks.first(report.context).startswith(session_start.OPERATOR_ACTION)
+    assert picks.first(report.context).startswith(start_lines.OPERATOR_ACTION)
 
 
 def test_control_an_override_with_no_problem_reports_nothing() -> None:

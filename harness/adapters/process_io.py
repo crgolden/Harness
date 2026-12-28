@@ -1,6 +1,4 @@
 import os
-import shutil
-import socket
 import subprocess
 import time
 from collections.abc import Mapping, Sequence
@@ -162,14 +160,24 @@ else:
 
 
 def program_on_path(name: str) -> str | None:
+    import shutil
+
     return shutil.which(name)
 
 
+def host_name() -> str:
+    import socket
+
+    return socket.gethostname()
+
+
 def environment() -> Mapping[str, str]:
-    return machine_name.named(os.environ, socket.gethostname())
+    return machine_name.named(os.environ, host_name)
 
 
 def resolve_host(host: str, port: None) -> list[tuple[object, ...]]:
+    import socket
+
     return [tuple(info) for info in socket.getaddrinfo(host, port)]
 
 

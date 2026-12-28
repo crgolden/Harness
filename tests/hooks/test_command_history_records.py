@@ -532,6 +532,41 @@ def test_control_a_history_judge_of_another_name_judges_a_kept_launch_again() ->
     assert judged_twice(first, second, shell_call(call), own_result(call))[scan.GATES] == {}
 
 
+def test_must_answer_from_the_verdicts_kept_as_each_command_ran() -> None:
+    call, first = word(), judges()
+    held, adapters = written(shell_call(call), own_result(call))
+    scan.keep_judged(held, first, ANY_CHECKOUT, (), transcripts=adapters)
+    second = copy.replace(first, gate=refused, history=refused)
+    assert list(history_by(second, held, adapters)[scan.GATES]) == [call]
+
+
+def test_control_a_command_never_judged_as_it_ran_is_judged_when_asked() -> None:
+    call = word()
+    held, adapters = written(shell_call(call), own_result(call))
+    refusing = judges(gate=refused, history=refused)
+    assert history_by(refusing, held, adapters)[scan.GATES] == {}
+
+
+def no_target(_call: session.ToolCall) -> tuple[str, ...]:
+    return ()
+
+
+def test_must_answer_the_shell_edits_kept_as_each_command_ran() -> None:
+    at, target = instant(), folder(word(), word())
+    held, adapters = written(format_call(target, at))
+    scan.keep_judged(held, judges(), ANY_CHECKOUT, (scan.EDIT_JUDGING,), transcripts=adapters)
+    judging = scan.EDIT_JUDGING._replace(targets_of=no_target)
+    found = session.known(session.edits_named(held, target, judging, transcripts=adapters))
+    assert [edit.target for edit in found] == [target]
+
+
+def test_control_a_shell_edit_never_kept_is_judged_when_asked() -> None:
+    target = folder(word(), word())
+    held, adapters = written(format_call(target, instant()))
+    judging = scan.EDIT_JUDGING._replace(targets_of=no_target)
+    assert session.edits_named(held, target, judging, transcripts=adapters) == []
+
+
 def test_must_answer_only_the_newest_settled_gate_when_no_checkout_is_asked() -> None:
     newer, older = word(), word()
     held, adapters = written(shell_call(older), own_result(older), shell_call(newer), own_result(newer))

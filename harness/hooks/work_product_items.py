@@ -1,3 +1,4 @@
+import os
 from collections.abc import Collection, Iterable
 
 from harness.shared import deferred_pattern, plain_words
@@ -41,9 +42,15 @@ def item_paths(item: str | None) -> list[str]:
     return quoted_paths(item) + [path for path in tokens if plain_words.SPACE not in path]
 
 
-def path_in(token: str, paths: Iterable[str]) -> bool:
-    return any(path == token or path.endswith(SLASH + token) for path in paths)
+def path_named(path: str, named: Collection[str]) -> bool:
+    parts = path.split(SLASH)
+    return any(SLASH.join(parts[start:]) in named for start in range(len(parts)))
 
 
-def names_path(item: str | None, paths: Collection[str]) -> bool:
-    return any(path_in(token, paths) for token in item_paths(item))
+def files_named(checkout: str, files: Iterable[str], items: Iterable[str | None]) -> set[str]:
+    named = {token for item in items if item for token in item_paths(os.path.normcase(item))}
+    return {
+        name
+        for name in files
+        if path_named(os.path.normcase(os.path.join(checkout, name)).replace(BACKSLASH, SLASH), named)
+    }

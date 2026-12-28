@@ -371,6 +371,29 @@ def test_must_pass_a_claim_quoting_the_operator_in_curly_quotes() -> None:
     assert bench.claim(claim_line(curly)) is None
 
 
+def contracted() -> str:
+    return generated.lowercase_token() + plain_words.APOSTROPHE + generated.lowercase_token()
+
+
+def test_must_pass_a_claim_quoting_operator_words_that_hold_an_apostrophe() -> None:
+    bench, request = Workbench(), phrase(contracted(), words(work_product_checks.REFUSAL_QUOTE_WORDS))
+    bench.said(human(phrase(generated.text(), request, generated.text())))
+    assert bench.claim(claim_line(quoted(request))) is None
+
+
+def test_must_pass_a_quote_whose_apostrophe_the_operator_wrote_curly() -> None:
+    bench, request = Workbench(), phrase(contracted(), words(work_product_checks.REFUSAL_QUOTE_WORDS))
+    bench.said(human(request.replace(plain_words.APOSTROPHE, picks.first(plain_words.CURLY_APOSTROPHES))))
+    assert bench.claim(claim_line(quoted(request))) is None
+
+
+def test_must_refuse_invented_words_that_hold_an_apostrophe() -> None:
+    bench, invented = Workbench(), phrase(contracted(), words(work_product_checks.REFUSAL_QUOTE_WORDS))
+    bench.said(human(phrase(contracted(), generated.text())))
+    shown = invented[: work_product_checks.QUOTE_WIDTH]
+    assert bench.claim(claim_line(quoted(invented))) == work_product_checks.NOT_THEIR_WORDS.format(quote=shown)
+
+
 def test_must_refuse_a_claim_that_quotes_nothing_naming_its_line() -> None:
     bench, line = Workbench(), claim_line()
     bench.said(human(generated.text()))

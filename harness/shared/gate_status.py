@@ -105,8 +105,7 @@ GIT_INDEX_FILE = "GIT_INDEX_FILE"
 GATE_SETTINGS_JSON = "gate-settings.json"
 
 CHECKOUT_OPTION = "-C"
-INDEX_NAME = "index"
-INDEX_PATH = ("rev-parse", "--git-path", INDEX_NAME)
+INDEX_PATH = ("rev-parse", "--git-path", git_args.INDEX)
 ADD_ALL = ("add", "-A", OPTION_MARK, ".")
 FORCE_OPTION = "-f"
 UNCACHE = ("rm", "--cached", "-r", "-q", FORCE_OPTION, "--ignore-unmatch", OPTION_MARK)
@@ -467,7 +466,7 @@ def tree_id(checkout: str, settings_path: str | None = None, *, statuses: Status
 def index_path(checkout: str, found: Statuses) -> str:
     own = git_files.own_dir(checkout, found.files)
     if own is not None:
-        return os.path.join(own, INDEX_NAME)
+        return os.path.join(own, git_args.INDEX)
     index = git_checked(checkout, INDEX_PATH, found)
     return index if os.path.isabs(index) else os.path.join(checkout, index)
 
@@ -476,7 +475,7 @@ def written_tree(checkout: str, specs: Sequence[str], found: Statuses) -> str:
     index = index_path(checkout, found)
     scratch = found.make_scratch(TREE_SCRATCH_PREFIX)
     try:
-        copy = os.path.join(scratch, INDEX_NAME)
+        copy = os.path.join(scratch, git_args.INDEX)
         if found.files.is_file(index):
             found.files.copy_file(index, copy)
         env = {**found.environ, GIT_INDEX_FILE: copy}
@@ -611,21 +610,41 @@ def pushed_and_clean(checkout: str, *, statuses: Statuses | Adapters) -> bool:
     return uncommitted(checkout, statuses=statuses) == [] and origin_head(checkout, statuses=statuses) is not None
 
 
-def kept_at_head(
-    checkout: str, name: str, asked: str, read: Callable[[str], Any], *, statuses: Statuses | Adapters
+type HeadAnswers = Callable[[str, list[str]], Mapping[str, Any]]
+
+
+def kept_answers(
+    checkout: str, name: str, asked: Sequence[str], read: HeadAnswers, *, statuses: Statuses | Adapters
+) -> dict[str, Any]:
+    found = chosen(statuses)
+    head = git_files.commit_of(checkout, HEAD, found.files)
+    if head is None:
+        return dict(read(HEAD, list(asked)))
+    held = kept_value(checkout, name, head, found)
+    answers = held if isinstance(held, dict) else {}
+    unread = [each for each in asked if each not in answers]
+    fresh = read(head, unread) if unread else {}
+    if fresh:
+        answers = {**answers, **fresh}
+        keep(checkout, name, head, answers, found)
+    return {each: answers[each] for each in asked if each in answers}
+
+
+def kept_since(
+    checkout: str, name: str, since: int, read: Callable[[str], Any], *, statuses: Statuses | Adapters
 ) -> Any:
     found = chosen(statuses)
     head = git_files.commit_of(checkout, HEAD, found.files)
     if head is None:
         return read(HEAD)
     held = kept_value(checkout, name, head, found)
-    answers = held if isinstance(held, dict) else {}
-    if asked in answers:
-        return answers[asked]
-    value = read(head)
-    if value is not None:
-        keep(checkout, name, head, {**answers, asked: value}, found)
-    return value
+    for start, value in (held if isinstance(held, dict) else {}).items():
+        if int(start) <= since:
+            return value
+    fresh = read(head)
+    if fresh is not None:
+        keep(checkout, name, head, {str(since): fresh}, found)
+    return fresh
 
 
 def commit_moment(checkout: str, name: str, *, statuses: Statuses | Adapters) -> tuple[str, str] | None:

@@ -1,7 +1,7 @@
 import json
 import os
 import time
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import datetime
 from typing import Any, NamedTuple
 
@@ -154,6 +154,11 @@ class Bench:
         self.worktrees: dict[str, list[str]] = {}
         self.scans: dict[handle.Session, dict[str, Any]] = {}
         self.edits: dict[handle.Session, list[tuple[str, str | None]]] = {}
+        self.kept_judged: list[
+            tuple[handle.Session, command_history.Judges, command_history.HistoryAsk, list[session.EditJudging]]
+        ] = []
+        self.keep_error: Exception | None = None
+        self.launch_asks: list[set[str]] = []
         self.scripted: dict[str, dict[str, dict[str, float]]] = {}
         self.not_gates: set[str] = set()
         self.declared = folder(word())
@@ -195,6 +200,7 @@ class Bench:
             record_file=self.record_file,
             checkouts=self.listed_checkouts,
             history_scan=self.history_scan,
+            keep_judged=self.keep_judged,
             edits_named=self.edits_named,
             edits_since=self.edits_since,
             open_scan=self.open_scan,
@@ -213,6 +219,7 @@ class Bench:
             edited_named=self.edited_named,
             edited_paths=self.edited_paths,
             edited_at=self.edited_at,
+            edits_past=self.edits_past,
             judged=self.judged,
             judged_since=self.judged_since,
             recent=self.recent,
@@ -282,6 +289,11 @@ class Bench:
         self, transcript: handle.Session, names: Collection[str], targets: Collection[str]
     ) -> dict[str, session.EditedFile]:
         return check.live_edited_at(self.flushed(transcript), names, targets, adapters=self.adapters)
+
+    def edits_past(
+        self, transcript: handle.Session, names: Collection[str], marks: Mapping[str, session.EditMark]
+    ) -> session.EditsPast:
+        return check.live_edits_past(self.flushed(transcript), names, marks, adapters=self.adapters)
 
     def judged(self, transcript: handle.Session, judging: session.EditJudging) -> dict[str, session.EditedFile]:
         return check.live_judged(self.flushed(transcript), judging, adapters=self.adapters)
@@ -412,6 +424,17 @@ class Bench:
         kept = {call: found for call, found in merged[command_history.GATES].items() if found[command_history.HISTORY]}
         return {**merged, command_history.GATES: kept}
 
+    def keep_judged(
+        self,
+        transcript: handle.Session,
+        judges: command_history.Judges,
+        ask: command_history.HistoryAsk,
+        edits: Iterable[session.EditJudging],
+    ) -> None:
+        self.kept_judged.append((transcript, judges, ask, list(edits)))
+        if self.keep_error is not None:
+            raise self.keep_error
+
     def planted_edits(self, transcript: handle.Session) -> list[check.Edit] | session.Unavailable:
         if transcript not in self.scans and not transcript_fixtures.present(self.files, transcript):
             return session.Unavailable.MISSING
@@ -499,6 +522,7 @@ class Bench:
         }
 
     def known_launches(self, transcript: handle.Session, ids: set[str]) -> set[str]:
+        self.launch_asks.append(ids)
         return {
             call
             for held in self.covered(transcript)

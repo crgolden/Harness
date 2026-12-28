@@ -337,7 +337,9 @@ a reference no check makes a session read; what belongs here is the wiring, the 
   launch's checkout and whether it is a probe, and keeps the launches both judges accept as rows keyed by those two
   judges' names, the checkout and the probe flag. The answer is three seeks over those rows: the newest gate that is
   no probe, the newest of the asked checkout, and the newest of that checkout launched by the time the running gate
-  started. So a gate launch costs the launches settled since the last one plus a seek, never the session's length. A
+  started. Every shell command that launches no gate has the calls before it judged as it runs
+  (`gate_cadence_check.keep_commands_judged`), under the names a launch asks for, so a gate launch finds the verdicts
+  kept and costs a seek, never the session's length; a judging that fails is recorded and refuses nothing. A
   shell edit is a verdict of the same kind (`session.edits_named`, `session.edits_since`): a shell call is judged once
   for the paths it edits, kept by the judge's name; an `Edit`, `Write` or `NotebookEdit` call is read from its own
   input, by the edited file's name or from the first record stamped at or after the moment asked. Classifying a shell
@@ -808,8 +810,9 @@ own `main()` calls, so every check keeps its harness.
 - **What a module does at load, every call pays for.** Nothing carries over from one hook process to the next, so
   a module under `harness/hooks`, `harness/shared` or `harness/transcripts` keeps its load small: a plain record is
   a `NamedTuple`, since a dataclass generates and compiles its methods at every start; a module-level pattern is
-  `deferred_pattern.deferred(lambda: re.compile(...))`, compiled at its first use; and a digest comes from
-  `harness/shared/sha256_digest.py`, since importing `hashlib` loads OpenSSL.
+  `deferred_pattern.deferred(lambda: re.compile(...))`, compiled at its first use; a digest comes from
+  `harness/shared/sha256_digest.py`, since importing `hashlib` loads OpenSSL; and a library or a module only some
+  calls reach (`subprocess`, `ctypes`, `traceback`) is imported inside the function that needs it.
 - **A `python -c` program is content-scanned at every process start**, so its cost grows with what the text
   says, not only its length, and a file it runs is not rescanned that way. The registered `LAUNCHER` is
   therefore a short bootstrap that runs `Hooks\launch_dispatcher.py`, which holds the fail-closed logic below;

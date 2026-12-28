@@ -44,6 +44,8 @@ FIXED_READS = (
     (store.ASK_BOUNDS, (generated.text(), generated.text(), store.NO_ROW, store.FURTHEST) * len(store.ASK_ENDS)),
     (store.ECHOED, (generated.text(), store.FURTHEST, generated.text(), store.FURTHEST)),
     (store.PHRASE_RECORDS, marked(store.PHRASE_RECORDS, store.FURTHEST)),
+    (store.PROMPTS_AFTER, (store.NO_ROW,)),
+    (store.PHRASE_HELD, marked(store.PHRASE_HELD)),
     (store.SOURCED, (generated.text(), store.FURTHEST)),
     (store.TALLY_HELD, (generated.text(), generated.text())),
     (store.KEY_DOCS, marked(store.KEY_DOCS, store.FURTHEST, store.PAGE_ROWS)),

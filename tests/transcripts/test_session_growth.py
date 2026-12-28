@@ -14,6 +14,7 @@ from harness.testing import generated
 from harness.transcripts import columns, handle, session, store
 from tests.transcripts.growth_traffic import (
     CALLED_TOOLS,
+    EDIT_MARKS,
     EDITED_FILE,
     FEEDBACK_MARK,
     PAGE_COLLECTION,
@@ -22,6 +23,7 @@ from tests.transcripts.growth_traffic import (
     PLANTED_ID,
     PLANTED_SAID,
     QUESTION_ID,
+    REPEATED_PROMPT,
     REREAD_BYTES,
     RUNNING_CALL,
     RUNNING_TASK,
@@ -39,6 +41,8 @@ JUDGE = generated.lowercase_token()
 HISTORY_JUDGE = generated.lowercase_token()
 EDIT_JUDGE = generated.lowercase_token()
 EVERY_SHELL_JUDGE = generated.uppercase_token()
+KEPT_HISTORY_JUDGE = generated.hex_token()
+KEPT_EDIT_JUDGE = generated.hex_token()
 JUDGED_COMMAND = generated.text()
 UNPLANTED_MARK = generated.lowercase_token()
 
@@ -117,6 +121,8 @@ HISTORY_JUDGING = session.HistoryJudging(
 NEWEST_OF_ANY = session.HistoryAsk(None, None)
 EDIT_JUDGING = session.EditJudging((protocol.EDIT,), (protocol.POWERSHELL,), planted_target, EDIT_JUDGE)
 EVERY_SHELL_JUDGING = session.EditJudging((), (protocol.POWERSHELL,), edited_target, EVERY_SHELL_JUDGE)
+KEPT_HISTORY_JUDGING = HISTORY_JUDGING._replace(gate_name=KEPT_HISTORY_JUDGE)
+KEPT_EDIT_JUDGING = EVERY_SHELL_JUDGING._replace(judge_name=KEPT_EDIT_JUDGE)
 
 
 QUESTIONS: dict[Callable[..., object], Question] = {
@@ -197,6 +203,9 @@ QUESTIONS: dict[Callable[..., object], Question] = {
     session.edited_files_at: lambda t, a, m: session.edited_files_at(
         t, (protocol.EDIT,), (columns.spelled_path(EDITED_FILE),), transcripts=a
     ),
+    session.edits_past: lambda t, a, m: EDIT_MARKS.past(
+        t, lambda marks: session.edits_past(t, (protocol.EDIT,), marks, transcripts=a)
+    ),
     session.store_sweep: lambda t, a, m: session.store_sweep(transcripts=a),
     session.judged_targets: lambda t, a, m: session.judged_targets(t, EDIT_JUDGING, transcripts=a),
     session.judged_targets_since: lambda t, a, m: session.judged_targets_since(
@@ -232,6 +241,8 @@ QUESTIONS: dict[Callable[..., object], Question] = {
     ),
     session.edits_named: lambda t, a, m: session.edits_named(t, EDITED_FILE, EDIT_JUDGING, transcripts=a),
     session.edits_since: lambda t, a, m: session.edits_since(t, m.at, EDIT_JUDGING, transcripts=a),
+    session.keep_history: lambda t, a, m: session.keep_history(t, KEPT_HISTORY_JUDGING, transcripts=a),
+    session.keep_edits: lambda t, a, m: session.keep_edits(t, KEPT_EDIT_JUDGING, transcripts=a),
 }
 
 
@@ -351,6 +362,23 @@ def planted_phrase(transcript: handle.Session, adapters: Adapters, _mark: Mark) 
 def test_must_cost_a_phrase_never_asked_before_the_same_after_the_traffic_grows() -> None:
     grown = sized(TIMES * session.WALK_ROWS).asked_after(unplanted_phrase, planted_phrase)
     assert grown.grown_from(sized(TIMES).asked_after(unplanted_phrase, planted_phrase)) == {}
+
+
+def repeated_prompt(transcript: handle.Session, adapters: Adapters, _mark: Mark) -> object:
+    return session.operator_messages_saying(transcript, said_exactly, REPEATED_PROMPT, transcripts=adapters)
+
+
+def test_must_cost_a_prompt_every_turn_records_again_the_same_after_the_traffic_grows() -> None:
+    grown = sized(TIMES * session.WALK_ROWS).asked_after(unplanted_phrase, repeated_prompt)
+    assert grown.grown_from(sized(TIMES).asked_after(unplanted_phrase, repeated_prompt)) == {}
+
+
+def test_control_a_prompt_every_turn_records_again_is_answered_once() -> None:
+    held = sized(TIMES)
+    found = session.known(
+        session.operator_messages_saying(held.transcript(), said_exactly, REPEATED_PROMPT, transcripts=held.adapters)
+    )
+    assert [message.text for message in found] == [REPEATED_PROMPT]
 
 
 def swept(transcript: handle.Session, adapters: Adapters, _mark: Mark) -> object:

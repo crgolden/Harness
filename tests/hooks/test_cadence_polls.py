@@ -269,6 +269,28 @@ def test_control_a_session_script_that_runs_a_program_is_no_measuring_call(actin
     )
 
 
+def test_must_ask_nothing_about_whether_a_script_that_measures_nothing_is_committed() -> None:
+    bench = Bench()
+    command = powershell_command(bench.script(powershell_script(), line(word(), word())))
+    check.measuring_call(
+        claude_code_protocol.POWERSHELL, shell_input(command), [], bench.workspace, cadence=bench.cadence
+    )
+    assert (bench.asked, bench.git_calls()) == ([], len(bench.asked))
+
+
+def test_control_a_script_that_only_measures_is_asked_about() -> None:
+    bench = Bench()
+    script = bench.script(powershell_script(), measuring())
+    check.measuring_call(
+        claude_code_protocol.POWERSHELL,
+        shell_input(powershell_command(script)),
+        [],
+        bench.workspace,
+        cadence=bench.cadence,
+    )
+    assert script in [asked for asked, _ in bench.asked]
+
+
 def test_control_a_committed_script_is_no_measuring_call() -> None:
     bench = Bench()
     script = bench.script(powershell_script(), measuring())

@@ -40,6 +40,10 @@ def checkout_key(checkout: str) -> str:
     return os.path.normcase(os.path.abspath(checkout))
 
 
+def already_read(checkout: str) -> bool:
+    return any(checkout_key(checkout) in readings for readings in READINGS)
+
+
 def read_all[Status: Ran](checkouts: Iterable[str], ask: Callable[[str], Status]) -> dict[str, Status]:
     keys = {checkout: checkout_key(checkout) for checkout in checkouts}
     readings: dict[str, Any] = next(iter(READINGS), {})

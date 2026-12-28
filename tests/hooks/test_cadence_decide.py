@@ -108,6 +108,60 @@ def test_must_refuse_a_third_poll_of_a_running_task_before_classifying_the_comma
     assert (decision, evaluations.commands) == ((check.DENY, refusal(item)), [])
 
 
+def ran(bench: Bench, tool: str, command: str, transcript: handle.Session) -> check.Decision:
+    evaluations = Evaluations((check.ASK, messages.Text(word())))
+    return check.decide(
+        command,
+        transcript,
+        None,
+        tool_name=tool,
+        tool_input=shell_input(command),
+        evaluator=evaluations,
+        cadence=bench.cadence,
+        workspace=bench.workspace,
+    )
+
+
+def test_must_have_the_commands_before_an_ordinary_one_judged_as_it_runs() -> None:
+    bench = Bench()
+    transcript = bench.transcript()
+    ran(bench, protocol.POWERSHELL, line(word(), word()), transcript)
+    assert [(held, tuple(edits)) for held, _, _, edits in bench.kept_judged] == [(transcript, check.KEPT_EDITS)]
+
+
+def test_must_judge_them_under_the_names_a_gate_launch_asks_for() -> None:
+    bench = Bench()
+    ran(bench, protocol.POWERSHELL, line(word(), word()), bench.transcript())
+    launch = check.scan_judges(check.caching_classifier(cadence=bench.cadence), bench.cadence)
+    asked = [(judges.gate_name, judges.history_name) for _, judges, _, _ in bench.kept_judged]
+    assert asked == [(launch.gate_name, launch.history_name)]
+
+
+def test_control_a_gate_launch_judges_nothing_ahead_of_its_own_reading() -> None:
+    bench = Bench()
+    ran(bench, protocol.POWERSHELL, workspace_gate(bench), bench.transcript())
+    assert bench.kept_judged == []
+
+
+def test_control_a_tool_that_runs_no_command_judges_nothing() -> None:
+    bench = Bench()
+    ran(bench, protocol.READ, line(word(), word()), bench.transcript())
+    assert bench.kept_judged == []
+
+
+def test_control_a_call_with_no_transcript_judges_nothing() -> None:
+    bench = Bench()
+    ran(bench, protocol.POWERSHELL, line(word(), word()), handle.EMPTY)
+    assert bench.kept_judged == []
+
+
+def test_must_record_a_judging_that_fails_and_let_the_command_run() -> None:
+    bench = Bench()
+    bench.keep_error = LookupError(word())
+    decision = ran(bench, protocol.POWERSHELL, line(word(), word()), bench.transcript())
+    assert (decision, bench.errors) == ((check.DEFER, None), [bench.keep_error])
+
+
 def test_must_hand_a_gate_after_a_compaction_to_the_evaluator_with_nothing_read() -> None:
     bench = Bench()
     command = workspace_gate(bench)

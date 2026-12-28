@@ -23,6 +23,7 @@ from tests.transcript_records import (
     background_launch,
     compact_line,
     compact_lines,
+    last_prompt,
     task_notification,
     tool_result,
     tool_use,
@@ -434,10 +435,6 @@ def surfaced(text: str) -> Record:
     block = {protocol.TYPE: protocol.TEXT, protocol.TEXT: protocol.MID_TURN_PREFIX + text + protocol.MID_TURN_SUFFIX}
     message = {protocol.ROLE: protocol.USER, protocol.CONTENT: [block]}
     return {protocol.TYPE: protocol.API_REQUEST_BLOB, protocol.MESSAGE: message}
-
-
-def last_prompt(text: str) -> Record:
-    return {protocol.TYPE: protocol.LAST_PROMPT_RECORD, protocol.LAST_PROMPT: text}
 
 
 def test_must_answer_each_kind_of_operator_message_in_transcript_order() -> None:

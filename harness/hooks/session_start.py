@@ -8,7 +8,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple, Protocol
 
-from harness.hooks import hook_timings
+from harness.hooks import hook_timings, start_lines
 from harness.shared import (
     claude_code_protocol,
     deferred_pattern,
@@ -27,7 +27,6 @@ from harness.transcripts import handle
 DEFAULT_BRANCH_GROUP = 1
 NO_REVISIONS = 0
 
-OPERATOR_ACTION = messages.Fixed("session_start.OPERATOR_ACTION", "OPERATOR ACTION:")
 STALE_TAIL = messages.Message(
     "session_start.STALE_TAIL",
     "Hooks, skills and settings in this session may be older than origin's; a file this checkout lacks is a stale "
@@ -286,7 +285,7 @@ def joined(reports: Iterable[Report]) -> Report:
 
 
 def action_line(body: messages.Text) -> messages.Text:
-    return messages.joined(plain_words.SPACE, [messages.text(OPERATOR_ACTION), body])
+    return messages.joined(plain_words.SPACE, [messages.text(start_lines.OPERATOR_ACTION), body])
 
 
 def machine_report(machine_type: str | None) -> Report:

@@ -1,3 +1,5 @@
+import os
+
 from harness.hooks import work_product_items as items
 from harness.testing import generated
 from tests.words import line, word
@@ -95,23 +97,29 @@ def test_must_list_backticked_paths_before_the_text_s() -> None:
 
 def test_must_match_a_named_file_by_its_full_path() -> None:
     named = path()
-    assert items.path_in(named, [path(), named])
+    assert items.path_named(named, {path(), named})
 
 
 def test_must_match_a_named_file_by_its_file_name() -> None:
     file = name()
-    assert items.path_in(file, [word() + items.SLASH + file])
+    assert items.path_named(word() + items.SLASH + file, {file})
 
 
 def test_control_a_name_ending_another_file_s_name_is_no_match() -> None:
     file = name()
-    assert not items.path_in(file, [word() + items.SLASH + word() + file])
+    assert not items.path_named(word() + items.SLASH + word() + file, {file})
 
 
-def test_must_find_an_item_naming_one_of_the_paths() -> None:
+def test_must_find_the_file_an_item_names_by_its_file_name() -> None:
     file = name()
-    assert items.names_path(line(word(), file), [path(), word() + items.SLASH + file])
+    listed = word() + items.SLASH + file
+    assert items.files_named(word(), [path(), listed], [None, line(word(), file)]) == {listed}
 
 
-def test_control_an_item_naming_none_of_the_paths() -> None:
-    assert not items.names_path(line(word(), name()), [path()])
+def test_must_find_the_file_an_item_names_by_its_path_with_the_checkout() -> None:
+    checkout, listed = word(), path()
+    assert items.files_named(checkout, [path(), listed], [quoted(os.path.join(checkout, listed))]) == {listed}
+
+
+def test_control_an_item_naming_none_of_the_files() -> None:
+    assert items.files_named(word(), [path()], [line(word(), name())]) == set()

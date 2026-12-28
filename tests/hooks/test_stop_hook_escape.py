@@ -24,7 +24,7 @@ SAYING = {goal_pin.normalised_words(OPERATOR_ASK): [goal_pin.normalised_words(OP
 
 
 def operator_said(quote: str) -> list[str]:
-    return SAYING.get(quote, [])
+    return SAYING.get(goal_pin.normalised_words(quote), [])
 
 
 def claims(
@@ -76,10 +76,21 @@ def test_must_ask_the_operator_corpus_for_the_quote_the_turn_sources_lack() -> N
 
     def operator_words(quote: str) -> list[str]:
         calls.append(quote)
-        return SAYING.get(quote, [])
+        return operator_said(quote)
 
     claims(line(word(), quoted(OPERATOR_ASK)), operator_words)
-    assert calls == [goal_pin.normalised_words(OPERATOR_ASK)]
+    assert calls == [OPERATOR_ASK]
+
+
+def test_control_a_quote_of_marks_alone_asks_the_operator_corpus_nothing() -> None:
+    calls: list[str] = []
+
+    def operator_words(quote: str) -> list[str]:
+        calls.append(quote)
+        return []
+
+    claims(line(SHORT, quoted(stop_tokens.QUESTION_MARK), OPEN_WORD), operator_words)
+    assert calls == []
 
 
 def test_control_a_new_token_after_an_answered_claim_refusal_is_no_switch() -> None:

@@ -34,6 +34,7 @@ from tests.transcript_records import (
     background_launch,
     compact_lines,
     goal_status,
+    last_prompt,
     rejection,
     task_notification,
     tool_result,
@@ -63,6 +64,7 @@ TURN_EDITED = folder(generated.lowercase_token(), generated.lowercase_token())
 FEEDBACK_MARK = generated.lowercase_token()
 PLANTED_SAID = generated.text()
 PLANTED_GOAL = generated.text()
+REPEATED_PROMPT = generated.text()
 RUNNING_TASK = generated.lowercase_token()
 RUNNING_CALL = generated.lowercase_token()
 AFTER_GENERATED = chr(ord(string.ascii_lowercase[-1]) + 1)
@@ -387,6 +389,7 @@ def turns(times: int, silent: str) -> list[Record]:
         for _ in range(times)
         for record in (
             stamped(user(word())),
+            last_prompt(REPEATED_PROMPT),
             main_request(),
             *traffic_unanswered_by(TRAFFIC_PER_TURN, silent),
             *page_turn(),
@@ -405,6 +408,21 @@ class Mark:
 
 
 type Question = Callable[[handle.Session, Adapters, Mark], object]
+type EditsAfter = Callable[[Mapping[str, session.EditMark]], session.EditsPast | session.Unavailable]
+
+
+@dataclasses.dataclass(frozen=True)
+class EditMarks:
+    kept: dict[str, Mapping[str, session.EditMark]] = dataclasses.field(default_factory=dict)
+
+    def past(self, transcript: handle.Session, ask: EditsAfter) -> session.EditsPast:
+        name = session.session_id(transcript)
+        found = session.known(ask(self.kept.get(name, {})))
+        self.kept[name] = found.marks
+        return found
+
+
+EDIT_MARKS = EditMarks()
 
 
 @dataclasses.dataclass(frozen=True)

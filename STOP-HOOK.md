@@ -519,7 +519,7 @@ parking-lot URL is `block:no-page:`, whatever earned it; the goal check lets the
 always be made first. Only the operator's grant, a `REFUSING:`, the ask for a goal and a `NEEDED:` a hook told the
 session to end on are exempt. A `DONE:` with the page recorded is `block:unparked-start-decision:` while a line of
 that context handing the operator a decision or an action is quoted in full by no parked question's question or
-context (`parked_writes`). `session_start.py` opens each such line with `OPERATOR ACTION:` (`OPERATOR_ACTION`) and
+context (`parked_writes`). `session_start.py` opens each such line with `OPERATOR ACTION:` (`start_lines.OPERATOR_ACTION`) and
 `RE_START_DECISION`, built from that constant, matches only the marker at a line's start: the same context carries the rules card and
 the operator's restored answers, so matching on wording would refuse a `DONE:` for text that hands the operator nothing.
 The context is read from the file Claude Code saved it to when an older hook's output was too large to show. Rows:
@@ -812,11 +812,23 @@ way, keyed by the two tree ids. `integration/shared/test_gate_status_git.py` hol
 kind of change to a real repository.
 
 A fact that holds for as long as a commit does is kept beside the tree under that commit's id: when a commit was made
-(`commit_moment`) and which files the log since an edit names (`kept_at_head`, one file per checkout holding every edit
-time asked about, started over when `HEAD` moves). A checkout at origin's own commit holds no commit origin lacks, so
+(`commit_moment`), which files the log since an edit names (`kept_since`, one log per checkout from the earliest edit
+asked about, which answers every later edit too and is started over when `HEAD` moves), and what each file this session wrote held in the commits since
+(`commit_blocks.landings`, read through `gate_status.kept_answers`, so only a file not asked about at that commit costs
+git a read). A checkout at origin's own commit holds no commit origin lacks, so
 `git_files.level_with` answers that with no process. The commit `HEAD` or a remote branch names is read from git's own
 files (`harness/shared/git_files.py`), with no process. A repository whose files name no full commit id, such as one keeping its refs in a reftable, is asked through git instead, and an answer git could not
 give is never kept. `integration/shared/test_git_files.py` holds the files' answer to git's own.
+
+An edited file that two decisions in a row find clean is settled: no later decision asks git about it
+(`work_product_closure.settled_ledger`). Its checkout is kept with the commit `HEAD` names and the modified time of its
+index (`checkout_stamp`), both read from git's own files with no process. When either changes, as a reset, a popped
+stash, a commit or a checkout changes them, the settled files are judged again from that decision's one `git status`
+(`integration/hooks/test_checkout_stamp_git.py` holds this to real git). The stamp is taken before the status it vouches
+for: a checkout another check of the decision already read, or one with no readable stamp, settles nothing new. A patch
+applied to the working tree alone (`git apply`) and `git restore --source` move neither, so a file they change counts as
+the session's again only once it is edited or the command journal records the session's command writing it, which it does
+for a `git -C <checkout>` command.
 
 ### One decision reads each checkout once
 

@@ -1,5 +1,5 @@
 import dataclasses
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 
 import pytest
@@ -255,6 +255,94 @@ def test_control_a_shell_edit_whose_result_failed_is_not_answered() -> None:
     bench.write(bench.transcript, *failed_shell(later))
     judged = judging(folder(word()))
     assert session.judged_targets_since(bench.transcript, since, judged, transcripts=bench.adapters) == {}
+
+
+def edits_past(bench: Bench, marks: Mapping[str, session.EditMark]) -> session.EditsPast:
+    return session.known(session.edits_past(bench.transcript, EDIT_TOOLS, marks, transcripts=bench.adapters))
+
+
+def failed_edit(target: str) -> list[Record]:
+    called, answered = edit(target)
+    answered[protocol.MESSAGE][protocol.CONTENT][0][protocol.IS_ERROR] = True
+    return [called, answered]
+
+
+def test_must_answer_only_the_edits_recorded_past_the_marks() -> None:
+    bench, first, second = Bench(), folder(word()), folder(word())
+    held = edit(first)
+    bench.write(bench.transcript, *held)
+    before = edits_past(bench, {})
+    bench.write(bench.transcript, *held, *edit(second))
+    after = edits_past(bench, before.marks)
+    assert (list(before.landed), list(after.landed)) == ([columns.spelled_path(first)], [columns.spelled_path(second)])
+
+
+def test_control_with_nothing_recorded_past_the_marks_no_edit_is_answered() -> None:
+    bench = Bench()
+    bench.write(bench.transcript, *edit(folder(word())))
+    before = edits_past(bench, {})
+    assert edits_past(bench, before.marks) == session.EditsPast({}, {}, before.marks)
+
+
+def test_must_answer_every_edit_of_a_transcript_rewritten_since_the_marks() -> None:
+    bench, second = Bench(), folder(word())
+    bench.write(bench.transcript, *edit(folder(word())))
+    before = edits_past(bench, {})
+    bench.write(bench.transcript, *edit(second))
+    assert list(edits_past(bench, before.marks).landed) == [columns.spelled_path(second)]
+
+
+def test_must_answer_an_edit_as_waiting_until_its_result_lands_past_the_marks() -> None:
+    bench, target = Bench(), folder(word())
+    called, answered = edit(target)
+    bench.write(bench.transcript, called)
+    before = edits_past(bench, {})
+    bench.write(bench.transcript, called, answered)
+    after = edits_past(bench, before.marks)
+    key = columns.spelled_path(target)
+    assert (list(before.waiting), list(before.landed), list(after.waiting), list(after.landed)) == (
+        [key],
+        [],
+        [],
+        [key],
+    )
+
+
+def test_control_a_waiting_edit_whose_result_failed_is_answered_no_more() -> None:
+    bench = Bench()
+    called, answered = failed_edit(folder(word()))
+    bench.write(bench.transcript, called)
+    before = edits_past(bench, {})
+    bench.write(bench.transcript, called, answered)
+    after = edits_past(bench, before.marks)
+    assert (after.waiting, after.landed) == ({}, {})
+
+
+def test_must_mark_a_finished_subagents_edits_apart_from_the_sessions_own() -> None:
+    bench, target = Bench(), folder(word())
+    helper = bench.subagent(*edit(target))
+    before = edits_past(bench, {})
+    after = edits_past(bench, before.marks)
+    assert (list(before.landed), set(before.marks), after.landed) == (
+        [columns.spelled_path(target)],
+        {session.session_id(helper)},
+        {},
+    )
+
+
+def test_must_open_no_finished_subagent_again_once_its_edits_are_marked() -> None:
+    bench = Bench()
+    helper = bench.subagent(*edit(folder(word())))
+    marks = edits_past(bench, {}).marks
+    edits_past(bench, marks)
+    assert bench.opened(helper, lambda: edits_past(bench, marks)) == NOTHING_COUNTED
+
+
+def test_must_answer_no_edits_past_the_marks_of_a_missing_transcript() -> None:
+    bench = Bench()
+    transcript_fixtures.remove(bench.files, bench.transcript)
+    found = session.edits_past(bench.transcript, EDIT_TOOLS, {}, transcripts=bench.adapters)
+    assert found is session.Unavailable.MISSING
 
 
 class CountedPaths(FakeFiles):

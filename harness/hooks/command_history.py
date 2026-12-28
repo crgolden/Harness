@@ -1,7 +1,7 @@
 import dataclasses
 import os
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -310,6 +310,19 @@ def history_scan(
         if launched is not None:
             keep_ending(scan, launched)
     return scan
+
+
+def keep_judged(
+    transcript: handle.Session,
+    judges: Judges,
+    ask: HistoryAsk,
+    edits: Iterable[session.EditJudging],
+    *,
+    transcripts: Adapters,
+) -> None:
+    session.keep_history(transcript, history_judging(judges, ask), transcripts=transcripts)
+    for judging in edits:
+        session.keep_edits(transcript, judging, transcripts=transcripts)
 
 
 def shell_edit_targets(call: session.ToolCall) -> list[str | None] | None:

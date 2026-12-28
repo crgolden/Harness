@@ -2506,23 +2506,6 @@ def past(prefix: str) -> str:
     return prefix[:-NEXT_CHARACTER] + chr(ord(prefix[-NEXT_CHARACTER]) + NEXT_CHARACTER)
 
 
-def phrase_starts(held: Held, judge: str, query: Query, leads: RecordLeads, seek: str) -> set[int]:
-    through = held.read(JUDGED_THROUGH, (judge, PHRASES))
-    floor = int(through[0][0]) if through else NO_ROW
-    asked = (judge, seek, past(seek), held.reached())
-    unjudged = after_row(held, query, floor)
-    if not unjudged:
-        return {int(record) for (record,) in held.read(PHRASE_RECORDS, asked)}
-    saved: list[Statement] = [
-        (SAVE_PHRASE, (judge, lead, stored.rowid))
-        for stored, _ in unjudged
-        if stored.row.record is not None
-        for lead in leads(stored.row.record)
-    ]
-    saved.append((SAVE_JUDGED, (judge, PHRASES, newest_judged(unjudged))))
-    return {int(record) for (record,) in held.written_then_read(saved, PHRASE_RECORDS, asked)}
-
-
 class Phrase(NamedTuple):
     judge: str
     leads: RecordLeads
@@ -2530,12 +2513,87 @@ class Phrase(NamedTuple):
     test: RecordTest
 
 
+class NewLines(NamedTuple):
+    through: int
+    rows: list[tuple[Stored, bytes]]
+    saved: list[Statement]
+
+
+type FindNewLines = Callable[[Held, int], NewLines | None]
+
+
+def lines_of(query: Query) -> FindNewLines:
+    def find(held: Held, floor: int) -> NewLines | None:
+        rows = after_row(held, query, floor)
+        return NewLines(newest_judged(rows), rows, []) if rows else None
+
+    return find
+
+
+PROMPTS_AFTER = (
+    f"SELECT {START}, {BODY} ->> {literal(claude_code_protocol.LAST_PROMPT)} FROM {RECORDS} "
+    f"INDEXED BY {SET_INDEXES[TYPE][0]} WHERE {equals(TYPE, claude_code_protocol.LAST_PROMPT_RECORD)} "
+    f"AND {START} > ? ORDER BY {START}"
+)
+PHRASE_HELD = f"SELECT 1 FROM {PHRASES} WHERE {JUDGE} = ? AND {LEAD} = ? LIMIT 1"
+WHOLE_PROMPT = ".whole"
+
+
+def distinct_prompts(judge: str) -> FindNewLines:
+    whole = judge + WHOLE_PROMPT
+
+    def find(held: Held, floor: int) -> NewLines | None:
+        written = held.read(PROMPTS_AFTER, (floor,))
+        if not written:
+            return None
+        first: dict[str, int] = {}
+        for start, text in written:
+            if text is not None:
+                first.setdefault(str(text), int(start))
+        fresh = {text: start for text, start in first.items() if not held.read(PHRASE_HELD, (whole, text))}
+        rows = Rows(held.read)
+        kept: list[Statement] = [(SAVE_PHRASE, (whole, text, start)) for text, start in fresh.items()]
+        return NewLines(int(written[-1][0]), [rows.at(start) for start in fresh.values()], kept)
+
+    return find
+
+
+def phrase_starts(held: Held, find: FindNewLines, phrase: Phrase) -> set[int]:
+    judge, leads, seek, _ = phrase
+    through = held.read(JUDGED_THROUGH, (judge, PHRASES))
+    floor = int(through[0][0]) if through else NO_ROW
+    asked = (judge, seek, past(seek), held.reached())
+    unjudged = find(held, floor)
+    if unjudged is None:
+        return {int(record) for (record,) in held.read(PHRASE_RECORDS, asked)}
+    saved: list[Statement] = [
+        (SAVE_PHRASE, (judge, lead, stored.rowid))
+        for stored, _ in unjudged.rows
+        if stored.row.record is not None
+        for lead in leads(stored.row.record)
+    ]
+    saved += [*unjudged.saved, (SAVE_JUDGED, (judge, PHRASES, unjudged.through))]
+    return {int(record) for (record,) in held.written_then_read(saved, PHRASE_RECORDS, asked)}
+
+
 def phrase_matches(
     path: str | None, query: Query, phrase: Phrase, *, transcripts: Source
 ) -> list[tuple[Stored, bytes]] | Missing | None:
+    return found_phrases(path, lines_of(query), phrase, transcripts=transcripts)
+
+
+def prompt_matches(
+    path: str | None, phrase: Phrase, *, transcripts: Source
+) -> list[tuple[Stored, bytes]] | Missing | None:
+    return found_phrases(path, distinct_prompts(phrase.judge), phrase, transcripts=transcripts)
+
+
+def found_phrases(
+    path: str | None, find: FindNewLines, phrase: Phrase, *, transcripts: Source
+) -> list[tuple[Stored, bytes]] | Missing | None:
     def read(held: Held) -> list[tuple[Stored, bytes]]:
         rows = Rows(held.read)
-        starts = sorted(phrase_starts(held, phrase.judge, query, phrase.leads, phrase.seek))
+        starts = sorted(phrase_starts(held, find, phrase))
         found = [
             (stored, line)
             for stored, line in (rows.at(start) for start in starts)

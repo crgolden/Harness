@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 
 import pytest
 
-from harness.hooks import session_start
+from harness.hooks import session_start, start_lines
 from harness.hooks.session_start import GitRun, RendererFacts, Report, SkillEntry, SkillSource, SyncResult
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import env_names, exit_codes, git_args, messages, plain_words, stop_tokens, text_lines
@@ -177,13 +177,13 @@ def test_must_warn_an_unset_board_url_is_unknown_not_absent() -> None:
 
 def test_must_open_an_action_line_with_the_operator_action_marker() -> None:
     body = messages.Text(generated.text())
-    assert session_start.action_line(body) == line(session_start.OPERATOR_ACTION, body)
+    assert session_start.action_line(body) == line(start_lines.OPERATOR_ACTION, body)
 
 
 def test_must_keep_the_operator_action_marker_under_an_override_of_it() -> None:
     action = session_start.action_line(messages.Text(generated.text()))
-    rendered = messages.render(action, {session_start.OPERATOR_ACTION.key: generated.text()})
-    assert rendered.startswith(session_start.OPERATOR_ACTION)
+    rendered = messages.render(action, {start_lines.OPERATOR_ACTION.key: generated.text()})
+    assert rendered.startswith(start_lines.OPERATOR_ACTION)
 
 
 def test_must_link_a_skill_with_no_entry() -> None:
@@ -407,7 +407,7 @@ def test_must_set_the_renderer_and_tell_the_operator_on_server_2019_without_it()
 def test_must_open_the_unset_renderer_line_with_the_operator_action_marker() -> None:
     plan = session_start.renderer_plan(RendererFacts(*SERVER_2019, None, None), RESTORE)
     unset = line(
-        session_start.OPERATOR_ACTION,
+        start_lines.OPERATOR_ACTION,
         session_start.RENDERER_UNSET.format(variable=env_names.CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN),
     )
     restore = RESTORE
@@ -656,7 +656,7 @@ def test_must_tell_the_operator_a_checkout_not_brought_to_origin() -> None:
     note = session_start.SYNC_STATE_DETAIL.format(checkout=checkout, state=session_start.BLOCKED, detail=detail)
     blocked = session_start.SYNC_BLOCKED.format(note=note, stale=session_start.STALE_TAIL)
     expected = (
-        (line(session_start.OPERATOR_ACTION, blocked),),
+        (line(start_lines.OPERATOR_ACTION, blocked),),
         (session_start.SYNC_BLOCKED_MESSAGE.format(note=note),),
     )
     actual = (report.context, report.told)
@@ -819,7 +819,7 @@ def test_must_warn_answers_that_could_not_be_read() -> None:
 def test_must_report_an_override_that_could_not_be_checked_to_both() -> None:
     path, error = folder(word()), word()
     report = session_start.messages_report(path, None, error)
-    unread = line(session_start.OPERATOR_ACTION, session_start.MESSAGES_UNREAD.format(path=path, error=error))
+    unread = line(start_lines.OPERATOR_ACTION, session_start.MESSAGES_UNREAD.format(path=path, error=error))
     assert (report.context, report.told) == ((unread,), (unread,))
 
 
@@ -828,7 +828,7 @@ def test_must_report_every_problem_an_override_holds_in_one_line() -> None:
     report = session_start.messages_report(path, found, None)
     problems = session_start.MESSAGE_PROBLEM_JOIN.join(found)
     body = session_start.MESSAGES_BROKEN.format(path=path, count=len(found), problems=problems)
-    assert report.told == (line(session_start.OPERATOR_ACTION, body),)
+    assert report.told == (line(start_lines.OPERATOR_ACTION, body),)
 
 
 def test_control_an_override_with_no_problem_reports_nothing() -> None:

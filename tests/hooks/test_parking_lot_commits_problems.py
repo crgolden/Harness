@@ -13,6 +13,10 @@ def problems(bench: Bench, **options: Any) -> Sequence[str]:
     return commits.problems(bench.workspace, bench.session, commits=bench.commits(), **options)
 
 
+def launching(bench: Bench, checkout: str) -> Sequence[str]:
+    return commits.launch_problems(bench.workspace, bench.session, bench.repo, checkout, commits=bench.commits())
+
+
 def mine(bench: Bench, checkout: str) -> str:
     name = repo_file()
     bench.dirty(checkout, name)
@@ -109,14 +113,46 @@ def test_control_a_gate_about_to_run_owes_no_refreshed_card() -> None:
     bench.record(bench.main)
     bench.card(**{commits.GATESTATE: commits.GREEN_CURRENT, commits.GATECOMPLETEDAT: moment().isoformat()})
     mine(bench, bench.main)
-    assert problems(bench, worked={}, readiness=False) == []
+    assert launching(bench, bench.main) == []
 
 
 def test_must_owe_a_missing_message_even_before_a_gate() -> None:
     bench = Bench()
     bench.record(bench.main)
     mine(bench, bench.main)
-    assert problems(bench, worked={}, readiness=False) == [missing(bench, green_why(commits.GREEN_BY_SESSION))]
+    assert launching(bench, bench.main) == [missing(bench, commits.WORKED_WHY.format(checkout=bench.main))]
+
+
+def test_must_ask_no_gate_state_of_any_checkout_before_a_gate() -> None:
+    bench = Bench()
+    bench.record(bench.main)
+    bench.record(bench.own_worktree())
+    bench.items({declaration_fields.NAMED: naming(mine(bench, bench.main)), declaration_fields.DONE: True})
+    launching(bench, bench.main)
+    assert bench.gates.asked == []
+
+
+def test_must_name_a_message_still_held_for_a_committed_tree_before_a_gate() -> None:
+    bench = Bench()
+    bench.card()
+    bench.dirty(bench.main)
+    assert launching(bench, bench.main) == [commits.COMMITTED_PROBLEM.format(key=bench.repo, repo=bench.repo)]
+
+
+def test_control_a_repo_still_being_edited_owes_no_message_before_a_gate() -> None:
+    bench = Bench()
+    mine(bench, bench.main)
+    bench.items({declaration_fields.ITEM: generated.text(), declaration_fields.DONE: False})
+    assert launching(bench, bench.main) == []
+
+
+def test_control_another_repos_held_message_is_not_judged_before_a_gate() -> None:
+    bench = Bench()
+    other = generated.repo_name()
+    bench.card(other, **{commits.CARD_REPO: other})
+    mine(bench, bench.main)
+    bench.card()
+    assert launching(bench, bench.main) == []
 
 
 def test_control_a_card_showing_a_red_records_state_owes_nothing() -> None:
@@ -265,19 +301,6 @@ def test_must_name_a_message_held_for_a_committed_tree_while_the_repo_is_still_e
     bench.items({declaration_fields.ITEM: generated.text(), declaration_fields.DONE: False})
     expected = commits.COMMITTED_PROBLEM.format(key=bench.repo, repo=bench.repo)
     assert problems(bench, worked={}) == [expected]
-
-
-def test_control_a_repo_left_out_of_only_is_never_judged() -> None:
-    bench = Bench()
-    mine(bench, bench.main)
-    assert problems(bench, worked={bench.repo: []}, only={generated.repo_name()}) == []
-
-
-def test_control_a_repo_named_in_only_is_judged_as_without_it() -> None:
-    bench = Bench()
-    mine(bench, bench.main)
-    expected = missing(bench, commits.WORKED_WHY.format(checkout=bench.main))
-    assert problems(bench, worked={bench.repo: []}, only={bench.repo}) == [expected]
 
 
 def test_control_a_landed_edit_a_peer_changed_since_owes_this_session_nothing() -> None:

@@ -537,7 +537,7 @@ def index_files(bench: Bench) -> set[str | None]:
 def test_must_point_every_tree_step_at_the_copied_index() -> None:
     case = tree_bench()
     gate_status.tree_id(case.checkout, statuses=case.bench.statuses)
-    assert index_files(case.bench) == {os.path.join(picks.first(case.bench.scratches), gate_status.INDEX_NAME)}
+    assert index_files(case.bench) == {os.path.join(picks.first(case.bench.scratches), git_args.INDEX)}
 
 
 def test_must_copy_the_index_into_the_scratch_folder() -> None:
@@ -547,7 +547,7 @@ def test_must_copy_the_index_into_the_scratch_folder() -> None:
     case.bench.files.write_text(index, text)
     gate_status.tree_id(case.checkout, statuses=case.bench.statuses)
     assert narrowed(case.bench.files, RecordingFiles).copies == [
-        (index, os.path.join(picks.first(case.bench.scratches), gate_status.INDEX_NAME))
+        (index, os.path.join(picks.first(case.bench.scratches), git_args.INDEX))
     ]
 
 
@@ -850,7 +850,7 @@ def committed_checkout(bench: Bench) -> tuple[str, str]:
 
 def test_must_copy_the_index_git_s_own_folder_holds_with_no_git_asked_for_it() -> None:
     case = tree_bench()
-    index = os.path.join(case.checkout, session_home.DOT_GIT, gate_status.INDEX_NAME)
+    index = os.path.join(case.checkout, session_home.DOT_GIT, git_args.INDEX)
     case.bench.files.write_text(index, word())
     gate_status.tree_id(case.checkout, statuses=case.bench.statuses)
     asked = gate_status.git_command(case.checkout, gate_status.INDEX_PATH)
@@ -900,54 +900,93 @@ def test_control_a_commit_git_s_files_do_not_name_has_no_kept_time() -> None:
     assert gate_status.commit_moment(bench.checkout(), git_args.HEAD, statuses=bench.statuses) is None
 
 
-def test_must_answer_a_fact_kept_at_this_head_without_reading_it_again() -> None:
+class SinceReads:
+    def __init__(self, bench: Bench, checkout: str) -> None:
+        self.bench, self.checkout, self.name = bench, checkout, word()
+        self.first, self.second = word(), word()
+        self.reads = iter((self.first, self.second))
+
+    def ask(self, since: int) -> str:
+        found: str = gate_status.kept_since(
+            self.checkout, self.name, since, lambda _: next(self.reads), statuses=self.bench.statuses
+        )
+        return found
+
+
+def committed_reads() -> SinceReads:
     bench = Bench()
-    checkout, _ = committed_checkout(bench)
-    name, asked, first, second = word(), word(), word(), word()
-    reads = iter((first, second))
-    found = [
-        gate_status.kept_at_head(checkout, name, asked, lambda _: next(reads), statuses=bench.statuses)
-        for _ in (first, second)
-    ]
-    assert found == [first, first]
+    return SinceReads(bench, picks.first(committed_checkout(bench)))
+
+
+def test_must_answer_a_later_start_from_what_an_earlier_one_kept_at_this_head() -> None:
+    world, since = committed_reads(), generated.number()
+    asked = (since, since, since + generated.number())
+    assert [world.ask(each) for each in asked] == [world.first, world.first, world.first]
+
+
+def test_must_read_an_earlier_start_once_and_answer_the_later_one_from_it() -> None:
+    world, since = committed_reads(), generated.number()
+    later = since + generated.number()
+    assert [world.ask(each) for each in (later, since, later)] == [world.first, world.second, world.second]
 
 
 def test_must_read_a_fact_of_the_commit_it_is_kept_under() -> None:
     bench = Bench()
     checkout, sha = committed_checkout(bench)
-    assert gate_status.kept_at_head(checkout, word(), word(), str, statuses=bench.statuses) == sha
+    assert gate_status.kept_since(checkout, word(), generated.number(), str, statuses=bench.statuses) == sha
 
 
-def test_must_keep_every_question_asked_of_a_fact_at_this_head_beside_the_others() -> None:
-    bench = Bench()
-    checkout, _ = committed_checkout(bench)
-    name, first, second = word(), word(), word()
-    reads = iter((first, second))
-    found = [
-        gate_status.kept_at_head(checkout, name, asked, lambda _: next(reads), statuses=bench.statuses)
-        for asked in (first, second, first)
-    ]
-    assert found == [first, second, first]
+def test_must_keep_nothing_a_read_could_not_answer() -> None:
+    world, since = committed_reads(), generated.number()
+    gate_status.kept_since(world.checkout, world.name, since, lambda _: None, statuses=world.bench.statuses)
+    assert world.ask(since) == world.first
 
 
 def test_control_a_moved_head_starts_a_fact_over() -> None:
-    bench = Bench()
-    checkout, _ = committed_checkout(bench)
-    name, asked, first, second = word(), word(), word(), word()
-    gate_status.kept_at_head(checkout, name, asked, lambda _: first, statuses=bench.statuses)
-    bench.files.write_text(os.path.join(checkout, session_home.DOT_GIT, git_args.HEAD), generated.commit_sha())
-    assert gate_status.kept_at_head(checkout, name, asked, lambda _: second, statuses=bench.statuses) == second
+    world, since = committed_reads(), generated.number()
+    before = world.ask(since)
+    head = os.path.join(world.checkout, session_home.DOT_GIT, git_args.HEAD)
+    world.bench.files.write_text(head, generated.commit_sha())
+    assert (before, world.ask(since)) == (world.first, world.second)
 
 
 def test_control_a_checkout_whose_head_no_file_names_reads_its_fact_every_time() -> None:
     bench = Bench()
-    checkout, name, asked, first, second = bench.checkout(), word(), word(), word(), word()
-    reads = iter((first, second))
-    found = [
-        gate_status.kept_at_head(checkout, name, asked, lambda _: next(reads), statuses=bench.statuses)
-        for _ in (first, second)
-    ]
-    assert found == [first, second]
+    world, since = SinceReads(bench, bench.checkout()), generated.number()
+    assert [world.ask(each) for each in (since, since)] == [world.first, world.second]
+
+
+class HeadReads:
+    def __init__(self) -> None:
+        self.asked: list[tuple[str, list[str]]] = []
+
+    def __call__(self, commit: str, unread: list[str]) -> dict[str, str]:
+        self.asked.append((commit, unread))
+        return {each: each for each in unread}
+
+
+def test_must_read_only_the_questions_no_earlier_ask_kept_at_this_head() -> None:
+    bench, read = Bench(), HeadReads()
+    checkout, sha = committed_checkout(bench)
+    name, first, second = word(), word(), word()
+    gate_status.kept_answers(checkout, name, [first], read, statuses=bench.statuses)
+    found = gate_status.kept_answers(checkout, name, [first, second], read, statuses=bench.statuses)
+    assert (found, read.asked) == ({first: first, second: second}, [(sha, [first]), (sha, [second])])
+
+
+def test_must_leave_out_a_question_its_read_could_not_answer() -> None:
+    bench = Bench()
+    checkout, _ = committed_checkout(bench)
+    found = gate_status.kept_answers(checkout, word(), [word()], lambda *_: {}, statuses=bench.statuses)
+    assert found == {}
+
+
+def test_control_a_checkout_whose_head_no_file_names_reads_every_question_again() -> None:
+    bench, read = Bench(), HeadReads()
+    checkout, name, asked = bench.checkout(), word(), word()
+    gate_status.kept_answers(checkout, name, [asked], read, statuses=bench.statuses)
+    gate_status.kept_answers(checkout, name, [asked], read, statuses=bench.statuses)
+    assert read.asked == [(git_args.HEAD, [asked]), (git_args.HEAD, [asked])]
 
 
 def test_must_keep_no_tree_written_after_the_checkout_changed_from_the_status_its_decision_read() -> None:

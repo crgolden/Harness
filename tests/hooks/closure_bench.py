@@ -1,13 +1,13 @@
 import dataclasses
 import os
-from collections.abc import Callable, Collection, Mapping
-from datetime import datetime
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
 from typing import Any
 
 from harness.hooks import work_product_closure as closure
-from harness.shared import checkout_status, exit_codes, git_args, session_home, workspace_names
+from harness.shared import checkout_status, exit_codes, git_args, session_home, text_lines, workspace_names
 from harness.testing import generated
-from harness.transcripts import handle
+from harness.transcripts import handle, session
 from tests.fakes import FakeFiles, FakeGit
 from tests.words import status_printed
 
@@ -55,8 +55,8 @@ class FakeCadence:
     repo_edits: list[tuple[str, str]] = dataclasses.field(default_factory=list)
     commanded: set[str] = dataclasses.field(default_factory=set)
     failed: set[str] = dataclasses.field(default_factory=set)
-    landed_asks: list[list[str]] = dataclasses.field(default_factory=list)
-    path_asks: list[handle.Session] = dataclasses.field(default_factory=list)
+    unanswered: set[str] = dataclasses.field(default_factory=set)
+    edit_asks: list[handle.Session] = dataclasses.field(default_factory=list)
 
     def hook_state_root(self) -> str:
         return self.state_root
@@ -64,13 +64,25 @@ class FakeCadence:
     def workspace_checkouts(self, workspace: str) -> list[tuple[str, str]]:
         return list(self.checkouts)
 
-    def session_edited_paths(self, transcript: handle.Session) -> list[str]:
-        self.path_asks.append(transcript)
-        return [path for _, path in self.repo_edits]
+    def edited(self, path: str) -> session.EditedFile:
+        since = self.edit_times.get(closure.checkout_key(path))
+        at = None if since is None else datetime.fromtimestamp(since, UTC)
+        return session.EditedFile(path, at, session.TranscriptOrder(len(self.repo_edits)))
 
-    def session_landed_edits(self, transcript: handle.Session, paths: Collection[str]) -> dict[str, float | None]:
-        self.landed_asks.append(list(paths))
-        return {path: self.edit_times.get(closure.checkout_key(path)) for path in paths if path not in self.failed}
+    def session_edits_past(
+        self, transcript: handle.Session, marks: Mapping[str, session.EditMark]
+    ) -> session.EditsPast:
+        self.edit_asks.append(transcript)
+        name = session.session_id(transcript)
+        mark = marks.get(name, session.EditMark(text_lines.FILE_START, name))
+        asked = [*mark.waiting, *(path for _, path in self.repo_edits[mark.at :])]
+        landed = [path for path in asked if path not in self.failed | self.unanswered]
+        waiting = [path for path in asked if path in self.unanswered]
+        return session.EditsPast(
+            {closure.checkout_key(path): self.edited(path) for path in landed},
+            {closure.checkout_key(path): self.edited(path) for path in waiting},
+            {**marks, name: session.EditMark(len(self.repo_edits), name, tuple(waiting))},
+        )
 
     def session_command_checkouts(self, transcript: handle.Session, workspace: str) -> set[str]:
         return set(self.commanded)
@@ -114,15 +126,15 @@ class Bench:
     master: bool = False
     worktrees: str = dataclasses.field(default_factory=folder)
     ledger_root: str | None = dataclasses.field(default_factory=folder)
-    kept: dict[tuple[str, str, str], closure.KeptTimes] = dataclasses.field(default_factory=dict)
+    kept: dict[tuple[str, str, int], closure.KeptTimes] = dataclasses.field(default_factory=dict)
     revision: str = git_args.HEAD
 
-    def kept_at_head(
-        self, checkout: str, name: str, asked: str, read: Callable[[str], closure.KeptTimes]
+    def kept_since(
+        self, checkout: str, name: str, since: int, read: Callable[[str], closure.KeptTimes]
     ) -> closure.KeptTimes:
-        if (checkout, name, asked) not in self.kept:
-            self.kept[(checkout, name, asked)] = read(self.revision)
-        return self.kept[(checkout, name, asked)]
+        if (checkout, name, since) not in self.kept:
+            self.kept[(checkout, name, since)] = read(self.revision)
+        return self.kept[(checkout, name, since)]
 
     def closure(self) -> closure.Closure:
         return closure.Closure(
@@ -134,6 +146,6 @@ class Bench:
             audit=self.audit,
             master=self.master,
             worktrees=self.worktrees,
-            kept_at_head=self.kept_at_head,
+            kept_since=self.kept_since,
             ledger_root=self.ledger_root,
         )

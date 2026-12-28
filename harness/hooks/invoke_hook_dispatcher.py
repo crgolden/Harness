@@ -1,4 +1,3 @@
-import concurrent.futures
 import functools
 import json
 from collections.abc import Callable, Mapping, Sequence
@@ -15,6 +14,7 @@ from harness.shared import (
     json_fields,
     messages,
     session_home,
+    side_by_side,
     text_lines,
     utc_marks,
 )
@@ -536,7 +536,7 @@ class CheckRun:
         self.results: dict[str, tuple[Any, messages.Text | str | None]] = {}
         self.modules: dict[str, Any] = {}
         self.attempted: list[str] = []
-        self.judges: dict[str, concurrent.futures.Future[None]] = {}
+        self.judged: list[str] = []
 
     def timed(self, name: str, began: float, note: str | None) -> None:
         clock = self.dispatch.clock
@@ -575,17 +575,15 @@ class CheckRun:
     def unfinished(self, name: str) -> messages.Text:
         if name not in self.attempted:
             return messages.text(NOT_ATTEMPTED)
-        if name not in self.judges:
+        if name not in self.judged:
             return ended(name, ENDED_WITHOUT_BEING_IMPORTED, self.dispatch.record)
         return ended(name, ENDED_WITHOUT_A_VERDICT, self.dispatch.record)
 
     def outcomes(self) -> list[Outcome]:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=SERIAL_WORKERS) as pool:
-            pool.submit(self.load)
+        side_by_side.finished([self.load])
         loaded = [(name, adapter) for name, adapter in self.selected if name in self.modules]
-        if loaded:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=len(loaded)) as pool:
-                self.judges = {name: pool.submit(self.judge, name, adapter) for name, adapter in loaded}
+        self.judged = [name for name, _ in loaded]
+        side_by_side.finished([functools.partial(self.judge, name, adapter) for name, adapter in loaded])
         return [
             (name, *(self.results[name] if name in self.results else (None, self.unfinished(name))))
             for name, _ in self.selected
@@ -610,8 +608,7 @@ def guarded(call: Callable[[], Any], record: ErrorRecorder) -> Guarded:
             record(hook_error)
             outcome[FAILURE] = failure_detail()
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=SERIAL_WORKERS) as pool:
-        pool.submit(work)
+    side_by_side.finished([work])
     if VALUE in outcome:
         return outcome[VALUE], None
     return None, outcome.get(FAILURE) or ended(call.__name__, ENDED_WITHOUT_RETURNING, record)
@@ -619,7 +616,6 @@ def guarded(call: Callable[[], Any], record: ErrorRecorder) -> Guarded:
 
 VALUE = "value"
 FAILURE = "failure"
-SERIAL_WORKERS = 1
 
 
 def describe(failures: Sequence[tuple[str, messages.Text | str | None]]) -> messages.Text:

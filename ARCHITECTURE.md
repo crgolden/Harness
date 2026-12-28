@@ -91,7 +91,8 @@ does not hold is computed again.
   path to either command resolves inside this clone.
 - `python harness/entries/messages_cli.py check [<file>]` names each override key no message holds, each value that
   is not text or no template, each placeholder set that differs, and each message keyed for another module; with no
-  file it checks the one the settings name.
+  file it checks the one the settings name. SessionStart checks the file the settings name against the shipped
+  export (`messages.problems_against_export`), so a session starts without loading every hook module.
 - The `Hook source lint` step holds every message to its key, to one owner of each key, to being rendered, to
   holding no text a hook matches unless it is `Fixed`, to never being formatted directly (`.format` on the message by
   its own name or through its module's import alias), since only `messages.render` reads the override, and to never

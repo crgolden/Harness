@@ -247,7 +247,13 @@ def process_commits(adapters: Adapters) -> Commits:
         declared=lambda session: declaration.load(session_home.declaration_path(session, adapters=adapters), adapters),
         write_times=functools.partial(live_write_times, adapters=adapters),
         landed_over=lambda checkout, digests, since: commit_blocks.landed_times(
-            checkout, digests, since, files=adapters.files, git=adapters.git, record=adapters.record
+            checkout,
+            digests,
+            since,
+            files=adapters.files,
+            git=adapters.git,
+            record=adapters.record,
+            kept=functools.partial(gate_status_module().kept_answers, statuses=adapters),
         ),
         account_root=claude_temp.account_root_of(adapters),
         state_root=str(claude_temp.stop_hook_state_root_of(adapters)),
@@ -646,7 +652,8 @@ def owed_files(
         return files
     named = declared_items(session_id, commits=c).get(repo, []) if items is None else items
     own = session_written(session_id, repo, checkout, state_root, commits=c)
-    return [name for name in files if name in own or any(work_product_items.names_path(item, [name]) for item in named)]
+    answered = own | work_product_items.files_named(checkout, files, named)
+    return [name for name in files if name in answered]
 
 
 def session_written(
@@ -847,7 +854,10 @@ def answered_files(
     superseded = superseded_files(checkout, repo, session_id, state_root, owed=files, commits=c)
     reclaimed = (
         reclaimed_files(
-            superseded, item_approvals(session_id, repo, commits=c), command_written(session_id, checkout, commits=c)
+            checkout,
+            superseded,
+            item_approvals(session_id, repo, commits=c),
+            command_written(session_id, checkout, commits=c),
         )
         if superseded
         else set()
@@ -873,6 +883,7 @@ def item_approvals(session_id: str, repo: str, *, commits: Commits) -> list[tupl
 
 
 def reclaimed_files(
+    checkout: str,
     superseded: dict[str, str],
     approvals: list[tuple[str, str]],
     written: dict[str, float] | None = None,
@@ -886,8 +897,8 @@ def reclaimed_files(
             reclaimed.add(relative)
         for named, at in approvals:
             approved = declaration.parse_at(at)
-            if approved is not None and approved > committed and work_product_items.names_path(named, [relative]):
-                reclaimed.add(relative)
+            if approved is not None and approved > committed:
+                reclaimed |= work_product_items.files_named(checkout, [relative], [named])
     return reclaimed
 
 
@@ -1056,22 +1067,16 @@ def problems(
     session_id: str,
     worked: Worked | None = None,
     state_root: str | None = None,
-    readiness: bool = True,
-    only: Collection[str] | None = None,
     *,
     commits: Commits | Adapters,
 ) -> list[messages.Text]:
     c = built(commits, process_commits)
     written = dict(worked) if worked is not None else worked_checkouts(session_id, state_root, commits=c)
     found: list[messages.Text] = []
-    held: dict[str, list[tuple[str, Record]]] = {}
-    for key, entry in held_messages(session_id, commits=c):
-        held.setdefault(key_repo(key, entry), []).append((key, entry))
+    held = messages_by_repo(session_id, commits=c)
     declared = declared_items(session_id, commits=c)
     in_flight = items_in_flight(session_id, commits=c)
     for repo in repos_in(workspace, c):
-        if only is not None and repo not in only:
-            continue
         scope = RepoScope(
             repo,
             workspace,
@@ -1085,12 +1090,29 @@ def problems(
         owed = owed_checkouts(scope, written)
         if not entries and not owed:
             continue
-        editing = repo in in_flight
-        held_found, covered = held_message_problems(scope, entries, readiness and not editing)
-        found.extend(held_found)
-        if not editing:
-            found.extend(missing_message_problems(scope, owed, covered))
+        found.extend(scope_problems(scope, entries, owed, editing=repo in in_flight, readiness=True))
     return found
+
+
+def messages_by_repo(session_id: str, *, commits: Commits) -> dict[str, list[tuple[str, Record]]]:
+    held: dict[str, list[tuple[str, Record]]] = {}
+    for key, entry in held_messages(session_id, commits=commits):
+        held.setdefault(key_repo(key, entry), []).append((key, entry))
+    return held
+
+
+NOT_PROVEN: Green = (False, None, None)
+
+
+def launch_problems(
+    workspace: str, session_id: str, repo: str, checkout: str, *, commits: Commits | Adapters
+) -> list[messages.Text]:
+    c = built(commits, process_commits)
+    items = declared_items(session_id, commits=c).get(repo, [])
+    scope = RepoScope(repo, workspace, session_id, None, items, NOT_PROVEN, c)
+    entries = messages_by_repo(session_id, commits=c).get(repo, [])
+    editing = repo in items_in_flight(session_id, commits=c)
+    return scope_problems(scope, entries, owed_checkouts(scope, {repo: [checkout]}), editing=editing, readiness=False)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1116,6 +1138,18 @@ class RepoScope:
         if same_path(checkout, self.main, commits=self.commits):
             return command
         return messages.concatenated(command, messages.Text(CHECKOUT_FLAG.format(checkout=checkout)))
+
+
+def scope_problems(
+    scope: RepoScope,
+    entries: list[tuple[str, Record]],
+    owed: dict[str, tuple[str, messages.Text]],
+    *,
+    editing: bool,
+    readiness: bool,
+) -> list[messages.Text]:
+    held_found, covered = held_message_problems(scope, entries, readiness and not editing)
+    return held_found if editing else [*held_found, *missing_message_problems(scope, owed, covered)]
 
 
 def green_checkout_of(

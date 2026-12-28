@@ -28,7 +28,7 @@ from tests.hooks import artifact_bench
 from tests.hooks.dispatch_bench import SteppingClock
 from tests.transcripts import transcript_fixtures
 from tests.transcripts.growth_traffic import (
-    EDITED_FILE,
+    EDIT_MARKS,
     PAGE_URL,
     QUESTION_ID,
     SESSION_ID,
@@ -207,17 +207,11 @@ def edits_call(transcript: handle.Session, held: Adapters, _mark: Mark) -> objec
         )
 
 
-def edited_paths_call(transcript: handle.Session, held: Adapters, _mark: Mark) -> object:
+def edits_past_call(transcript: handle.Session, held: Adapters, _mark: Mark) -> object:
+    cadence = gate_cadence_check.process_cadence(loading(held))
     with session.one_read():
-        return gate_cadence_check.session_edited_paths(
-            transcript, cadence=gate_cadence_check.process_cadence(loading(held))
-        )
-
-
-def landed_edits_call(transcript: handle.Session, held: Adapters, _mark: Mark) -> object:
-    with session.one_read():
-        return gate_cadence_check.session_landed_edits(
-            transcript, [EDITED_FILE], cadence=gate_cadence_check.process_cadence(loading(held))
+        return EDIT_MARKS.past(
+            transcript, lambda marks: gate_cadence_check.session_edits_past(transcript, marks, cadence=cadence)
         )
 
 
@@ -239,8 +233,7 @@ def ruff_runs_call(transcript: handle.Session, held: Adapters, mark: Mark) -> ob
 CADENCE_QUESTIONS = {
     gate_cadence_check.session_history_decision.__name__: history_call,
     gate_cadence_check.session_file_edits.__name__: edits_call,
-    gate_cadence_check.session_edited_paths.__name__: edited_paths_call,
-    gate_cadence_check.session_landed_edits.__name__: landed_edits_call,
+    gate_cadence_check.session_edits_past.__name__: edits_past_call,
     gate_cadence_check.session_command_checkouts.__name__: checkout_changes_call,
     gate_cadence_check.unruffed_files.__name__: ruff_runs_call,
 }

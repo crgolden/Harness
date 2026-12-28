@@ -351,6 +351,7 @@ class CheckoutGit:
         if token:
             self.environ[GH_TOKEN] = token
         self.asked: subprocess.Popen[str] | None = None
+        self.begun: subprocess.Popen[str] | None = None
 
     def _started(self, arguments: tuple[str, ...]) -> subprocess.Popen[str]:
         return subprocess.Popen(
@@ -375,10 +376,14 @@ class CheckoutGit:
         return GitRun(started.returncode, plain_words.spaced(output + errors))
 
     def listed(self, *arguments: str) -> GitRun:
+        begun, self.begun = self.begun, None
+        if begun is not None and arguments == session_start.LOCAL_REFS:
+            return listing(begun)
         return listing(self._started(arguments))
 
     def ask_origin(self) -> None:
         self.asked = self._started(GH_CREDENTIAL_HELPER + session_start.LS_REMOTE_HEAD)
+        self.begun = self._started(session_start.LOCAL_REFS)
 
     def origin_answer(self) -> GitRun:
         if self.asked is None:
@@ -423,12 +428,7 @@ def answered_digest(transcript: handle.Session, *, adapters: Adapters) -> str | 
 
 
 def message_problems(path: str) -> list[str]:
-    from harness.adapters import module_io
-
-    with open(path, encoding=text_lines.UTF8) as opened:
-        text = opened.read()
-    names = messages.module_names(messages.HOOKS_PACKAGE, os.listdir(harness_root.HOOKS))
-    return messages.check(text, [module_io.imported(name) for name in names])
+    return messages.problems_against_export(file_io.read_text(path), file_io.read_text(harness_root.MESSAGES_DEFAULTS))
 
 
 def process_start(adapters: Adapters) -> session_start.Start:

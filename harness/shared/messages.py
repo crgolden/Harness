@@ -13,6 +13,7 @@ KEY_JOIN = "."
 FIELD_BREAKS = (".", "[")
 UNKNOWN_KEY = "{key}: no message has this key"
 FIXED_KEY = "{key}: a hook reads this message back, so it takes no override"
+NOT_EXPORTED = "{key}: no message an override may change has this key"
 NOT_TEXT = "{key}: the override is not text"
 UNPARSABLE = "{key}: the override is no valid template ({error})"
 PLACEHOLDERS_DIFFER = "{key}: the override's placeholders {found} differ from the default's {expected}"
@@ -251,6 +252,21 @@ def check(text: str | None, modules: Iterable[ModuleType]) -> list[str]:
     except ValueError as error:
         return [*found, str(error)]
     return found + problems(overrides, registered(loaded))
+
+
+def exported_problem(key: str, value: object, default: object) -> str | None:
+    if not isinstance(default, str):
+        return NOT_EXPORTED.format(key=key)
+    return template_problem(key, value, Message(key, default))
+
+
+def problems_against_export(text: str, exported: str) -> list[str]:
+    try:
+        overrides, defaults = parse_override(text), parse_override(exported)
+    except ValueError as error:
+        return [str(error)]
+    judged = (exported_problem(key, value, defaults.get(key)) for key, value in overrides.items())
+    return [problem for problem in judged if problem is not None]
 
 
 def template_text(message: Message, catalog: Mapping[str, object]) -> str:

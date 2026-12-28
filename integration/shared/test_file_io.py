@@ -4,6 +4,7 @@ import os
 import stat
 import subprocess
 import sys
+import threading
 from collections.abc import Iterator
 from concurrent import futures
 from ctypes import wintypes
@@ -13,7 +14,7 @@ from typing import Protocol
 import pytest
 
 from harness.adapters import file_io
-from harness.shared import claude_temp, os_names, python_args, text_lines
+from harness.shared import atomic_write, claude_temp, os_names, python_args, text_lines
 from harness.testing import generated
 from integration.checked_in import LAYOUT, ROOT
 from tests.contracts import file_reads
@@ -76,6 +77,18 @@ def test_must_keep_every_line_that_writers_append_at_once(directory: str) -> Non
     assert sorted(file_io.read_lines(path)) == sorted(lines)
 
 
+def longest_plain_path(directory: str) -> str:
+    name = generated.lowercase_token()
+    others = os.path.join(directory, name) + os.sep + os.sep
+    return os.path.join(directory, generated.lowercase_token(claude_temp.LONG_PATH_THRESHOLD - len(others)), name)
+
+
+def test_must_write_whole_the_longest_path_given_no_extended_form(directory: str) -> None:
+    path, data = longest_plain_path(directory), generated.text().encode(text_lines.UTF8)
+    atomic_write.write(path, data, file_io)
+    assert (claude_temp.long_path_form(path), file_io.read_bytes(path)) == (path, data)
+
+
 def lock_taken(path: str) -> bool:
     with file_io.try_exclusive(path) as held:
         return held
@@ -85,6 +98,32 @@ def test_must_refuse_a_second_lock_while_a_path_is_held_exclusive(directory: str
     path = os.path.join(directory, generated.lowercase_token())
     with file_io.exclusive(path):
         assert lock_taken(path) is False
+
+
+def test_must_hold_the_lock_a_waiting_caller_was_given(directory: str) -> None:
+    path = os.path.join(directory, generated.lowercase_token())
+    with open(path + file_io.LOCK_SUFFIX, file_io.APPEND_BYTES) as handle:
+        file_io.wait_for_windows_lock(handle)
+        assert lock_taken(path) is False
+
+
+def test_must_wait_for_a_held_path_to_be_released(directory: str) -> None:
+    path = os.path.join(directory, generated.lowercase_token())
+    holder, waiter = generated.distinct_letters(len((str, str)))
+    asking, order = threading.Event(), list[str]()
+
+    def wait_for_it() -> None:
+        asking.set()
+        with file_io.exclusive(path):
+            order.append(waiter)
+
+    thread = threading.Thread(target=wait_for_it)
+    with file_io.exclusive(path):
+        thread.start()
+        asking.wait()
+        order.append(holder)
+    thread.join()
+    assert order == [holder, waiter]
 
 
 def test_control_a_released_path_takes_a_second_lock(directory: str) -> None:

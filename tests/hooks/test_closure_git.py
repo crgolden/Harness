@@ -128,7 +128,7 @@ def test_control_a_log_git_cannot_answer_lands_nothing() -> None:
 
 def test_must_answer_the_landed_files_from_the_log_kept_at_this_head_with_no_git() -> None:
     checkout, path, since = folder(), relative(), float(generated.number())
-    kept = {(checkout, closure.KEPT_LANDED, str(int(since))): {os.path.normcase(path): int(since) + 1}}
+    kept = {(checkout, closure.KEPT_LANDED, int(since)): {os.path.normcase(path): int(since) + 1}}
     bench = Bench(kept={**kept})
     assert (landed_in(checkout, {path: since}, bench), bench.git.calls) == ({path}, [])
 
@@ -139,7 +139,7 @@ def test_must_hand_over_nothing_to_keep_when_git_cannot_answer_the_log() -> None
         git=RoutedGit({(checkout, closure.log_since_arguments(since, git_args.HEAD)): (generated.number(), None)})
     )
     landed_in(checkout, {relative(): since}, bench)
-    assert bench.kept == {(checkout, closure.KEPT_LANDED, str(int(since))): None}
+    assert bench.kept == {(checkout, closure.KEPT_LANDED, int(since)): None}
 
 
 def test_must_answer_every_edited_file_of_a_checkout_with_one_git_log() -> None:
@@ -340,31 +340,6 @@ def test_must_locate_an_edit_in_the_innermost_checkout_holding_it() -> None:
 
 def test_control_an_edit_beside_every_checkout_is_located_nowhere() -> None:
     assert closure.edit_place([(folder(), generated.repo_name())], absolute(folder(), relative())) is None
-
-
-def now_dirty(checkout: str, paths: list[str], status: Answer) -> tuple[list[str], RoutedGit]:
-    git = RoutedGit(status_route(checkout, status))
-    checkouts = [(checkout, generated.repo_name())]
-    return closure.paths_now_dirty(paths, checkouts, {}, closure=Bench(git=git).closure()), git
-
-
-def test_must_find_a_dirty_path_spelled_in_another_case() -> None:
-    checkout, path = folder(), relative()
-    edited = absolute(checkout, path)
-    assert picks.first(now_dirty(checkout, [edited], (exit_codes.SUCCEEDED, status_output(path.upper())))) == [edited]
-
-
-def test_control_an_unreadable_status_holds_nothing_dirty() -> None:
-    checkout, path = folder(), relative()
-    unreadable = (generated.number(), status_output(path))
-    assert picks.first(now_dirty(checkout, [absolute(checkout, path)], unreadable)) == []
-
-
-def test_must_read_one_status_for_every_edited_path_of_a_checkout() -> None:
-    checkout, first, second = folder(), relative(), relative()
-    paths = [absolute(checkout, first), absolute(checkout, second)]
-    found, git = now_dirty(checkout, paths, (exit_codes.SUCCEEDED, status_output(first, second)))
-    assert (found, git.calls) == (paths, [(checkout, checkout_status.ARGUMENTS)])
 
 
 def test_must_read_a_positive_peer_wait_budget_from_the_environment() -> None:

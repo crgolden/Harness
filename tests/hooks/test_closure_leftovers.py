@@ -124,7 +124,24 @@ def test_must_ask_no_edit_while_no_worktree_has_landed() -> None:
     world = LeftoverWorld()
     world.dirty(world.edited_worktree())
     world.problem()
-    assert (world.cadence.path_asks, world.cadence.landed_asks) == ([], [])
+    assert world.cadence.edit_asks == []
+
+
+def test_must_name_a_landed_worktree_whose_only_edit_an_earlier_decision_settled() -> None:
+    world = LeftoverWorld()
+    child = world.edited_worktree()
+    transcript = handle.named(generated.text())
+    asked = (world.cadence, transcript, world.workspace)
+    closure.dirty_session_edits(*asked, {}, closure=world.bench.closure())
+    closure.dirty_session_edits(*asked, {}, closure=world.bench.closure())
+    assert closure.worked_in(*asked, closure.checkout_key(child), closure=world.bench.closure()) is True
+
+
+def test_must_name_a_landed_worktree_an_edit_with_no_result_yet_lies_in() -> None:
+    world = LeftoverWorld()
+    child = world.edited_worktree()
+    world.cadence.unanswered.update(path for _, path in world.cadence.repo_edits)
+    assert world.problem() == world.reason(messages.text(closure.LANDED_WORKTREE, path=child))
 
 
 def test_control_a_landed_worktree_whose_every_edit_failed_is_live() -> None:

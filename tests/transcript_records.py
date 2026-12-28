@@ -27,6 +27,10 @@ def user(text: str, prompt_id: str = FIRST_PROMPT) -> Record:
     }
 
 
+def last_prompt(text: str) -> Record:
+    return {protocol.TYPE: protocol.LAST_PROMPT_RECORD, protocol.LAST_PROMPT: text}
+
+
 def assistant(text: str) -> Record:
     return {
         protocol.TYPE: protocol.ASSISTANT,

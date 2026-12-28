@@ -323,6 +323,22 @@ def test_must_refuse_a_gate_while_a_peer_on_this_machine_runs_one() -> None:
     )
 
 
+def test_must_ask_this_sessions_own_launches_only_about_a_live_peer_gate() -> None:
+    bench = Bench()
+    peers = Peers(bench, generated.number())
+    call = peers.launched(bench.gate_command())
+    peers.judged()
+    assert bench.launch_asks == [{call}]
+
+
+def test_control_a_peer_running_no_live_gate_asks_nothing_of_this_sessions_own_launches() -> None:
+    bench = Bench()
+    peers = Peers(bench, generated.number())
+    peers.launched(probe_of(folder(word(), workspace_names.GATE_PS1)))
+    peers.judged()
+    assert bench.launch_asks == []
+
+
 def test_control_a_peers_probe_is_no_gate_to_wait_on() -> None:
     bench = Bench()
     peers = Peers(bench, generated.number())

@@ -10,7 +10,7 @@ import time
 import types
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
-from typing import Any, NamedTuple, Protocol, cast
+from typing import TYPE_CHECKING, Any, NamedTuple, Protocol, cast
 
 from harness import ports
 from harness.hooks import (
@@ -19,7 +19,6 @@ from harness.hooks import (
     count_answers,
     declaration_fields,
     gate_handover,
-    gate_turn,
     goal_pin,
     held_records,
     landing_claims,
@@ -33,6 +32,7 @@ from harness.hooks.commit_blocks import (
     WRITTEN_SUFFIX,
     CommitFiles,
     CommitGit,
+    KeptLandings,
     RepoPaths,
     SessionPaths,
     content_digest,
@@ -130,6 +130,9 @@ from harness.shared.adapter_set import Adapters, built
 from harness.shared.plain_words import phrase_alternation
 from harness.shared.stop_tokens import CLOSING_WINDOW, RE_GOAL_LINE, closing_question, token_line
 from harness.transcripts import handle, session
+
+if TYPE_CHECKING:
+    from harness.hooks import gate_turn
 
 ACTION_KEY = "action"
 NONE_COUNTED = 0
@@ -649,17 +652,22 @@ def refusal_fact(kind: str | None, open_items: list[tuple[str, str]]) -> list[st
     return sorted(f"{repo}\t{item}" for repo, item in open_items)
 
 
-def live_check(check: Callable[..., Any], adapters: Adapters) -> Callable[..., Any]:
+@functools.cache
+def adapter_parameters(check: Callable[..., Any]) -> tuple[str, ...]:
     import annotationlib
     import inspect
 
-    bound = {
-        name: adapters
+    return tuple(
+        name
         for name, parameter in inspect.signature(
             check, annotation_format=annotationlib.Format.STRING
         ).parameters.items()
         if parameter.kind is inspect.Parameter.KEYWORD_ONLY and Adapters.__name__ in str(parameter.annotation)
-    }
+    )
+
+
+def live_check(check: Callable[..., Any], adapters: Adapters) -> Callable[..., Any]:
+    bound = dict.fromkeys(adapter_parameters(check), adapters)
     return functools.partial(check, **bound) if bound else check
 
 
@@ -746,7 +754,7 @@ CADENCE_LOADER = "cadence-loader"
 CATALOG = "catalog"
 TEMPLATE_SLOT_OPEN = "{"
 CADENCE_TIMING_PREFIX = "cadence."
-CADENCE_READS = (RUN_GIT, "uncommitted_in", "session_edited_paths", "session_landed_edits")
+CADENCE_READS = (RUN_GIT, "uncommitted_in", "session_edits_past")
 PENDING_ASKS_KEPT = 20
 
 
@@ -4401,8 +4409,7 @@ def without_quoted_sources(
     said = None if operator_words is None else functools.cache(operator_words)
 
     def operator_repeats(quoted: str) -> bool:
-        words = normalised_words(quoted)
-        return said is not None and bool(words) and bool(said(words))
+        return said is not None and bool(normalised_words(quoted).strip()) and bool(said(quoted))
 
     def dropped(match: re.Match[str]) -> bool:
         quoted = match.group(STRAIGHT_QUOTED_GROUP) or match.group(CURLY_QUOTED_GROUP)
@@ -7171,6 +7178,8 @@ def hands_off(signal: str | None) -> bool:
 def open_gate_turn(v: types.SimpleNamespace) -> str | None:
     if not isinstance(v.session_id, str) or not v.session_id:
         return None
+    from harness.hooks import gate_turn
+
     try:
         turns = v.decision.turns or gate_turn.process_turns(v.adapters)
         entry = gate_turn.open_turn(v.session_id, v.transcript, turns)
@@ -7304,11 +7313,14 @@ def workspace_missing(v: types.SimpleNamespace, carved_out: bool) -> bool:
 
 
 def dirty_and_landed(v: types.SimpleNamespace) -> tuple[dict[str, list[str]], dict[str, set[str]]]:
+    from harness.hooks import parking_lot_commits
+
     git, record = v.decision.git or v.adapters.git, v.adapters.record
     dirty = dirty_paths(v.session_paths, v.workspace, git=git, record=record)
     files = v.decision.files or v.adapters.files
     since = written_since(os.path.join(v.state_root, v.safe_id + WRITTEN_SUFFIX), files=files)
-    return dirty, landed_writes(dirty, v.written, v.workspace, since, files=files, git=git, record=record)
+    kept = functools.partial(parking_lot_commits.gate_status_module().kept_answers, statuses=v.adapters)
+    return dirty, landed_writes(dirty, v.written, v.workspace, since, files=files, git=git, record=record, kept=kept)
 
 
 def refused_store(v: types.SimpleNamespace) -> Refused:
@@ -7357,6 +7369,7 @@ def landed_writes(
     files: CommitFiles,
     git: CommitGit,
     record: ErrorRecorder,
+    kept: KeptLandings,
 ) -> dict[str, set[str]]:
     landed = {}
     for repo, present in dirty.items():
@@ -7368,7 +7381,7 @@ def landed_writes(
         if candidates:
             repo_path = os.path.join(workspace, repo)
             landed[repo] = landed_in_head(repo_path, candidates, git=git, record=record) | superseded_after_landing(
-                repo_path, candidates, since, files=files, git=git, record=record
+                repo_path, candidates, since, files=files, git=git, record=record, kept=kept
             )
     return landed
 

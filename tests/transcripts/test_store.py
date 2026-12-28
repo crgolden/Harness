@@ -15,7 +15,7 @@ from harness.ports import StoreError
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import plain_words, text_lines
 from harness.testing import generated, sql_words
-from harness.transcripts import columns, store
+from harness.transcripts import audit_rows, columns, store
 from tests import picks
 from tests.fakes import FakeSnapshot, FakeStores, GrowingFiles, RecordedFiles, RefusingOpens
 from tests.transcript_records import (
@@ -24,6 +24,7 @@ from tests.transcript_records import (
     compact_line,
     compact_lines,
     goal_status,
+    last_prompt,
     task_notification,
     tool_result,
     tool_use,
@@ -335,6 +336,49 @@ def test_control_another_judge_reads_every_record_again() -> None:
     asked = store.Phrase(word(), leading, other, every_record)
     listed(store.phrase_matches(held.path, HUMANS, asked, transcripts=held.transcripts))
     assert leading.led == [other, other]
+
+
+@dataclasses.dataclass
+class LeadingPrompt:
+    led: list[str | None] = dataclasses.field(default_factory=list)
+
+    def __call__(self, record: dict[str, Any]) -> set[str]:
+        prompt = audit_rows.last_prompt_text(record)
+        self.led.append(prompt)
+        return set() if prompt is None else {prompt}
+
+
+def prompted(held: Bench, seek: str, leads: store.RecordLeads) -> list[str | None]:
+    asked = store.Phrase(JUDGE, leads, seek, every_record)
+    found = listed(store.prompt_matches(held.path, asked, transcripts=held.transcripts))
+    return [audit_rows.last_prompt_text(stored.row.record or {}) for stored, _ in found]
+
+
+def test_must_judge_one_copy_of_a_prompt_recorded_many_times() -> None:
+    repeated, other, leading = word(), word(), LeadingPrompt()
+    held = bench(compact_lines(*map(last_prompt, (repeated, repeated, other, repeated))))
+    assert (prompted(held, repeated, leading), leading.led) == ([repeated], [repeated, other])
+
+
+def test_must_judge_no_copy_of_a_prompt_recorded_again_after_it_was_judged() -> None:
+    repeated, leading = word(), LeadingPrompt()
+    held = bench(compact_line(last_prompt(repeated)))
+    prompted(held, repeated, leading)
+    held.append(compact_line(last_prompt(repeated)))
+    assert (prompted(held, repeated, leading), leading.led) == ([repeated], [repeated])
+
+
+def test_control_a_new_prompt_recorded_after_the_last_ask_is_judged_and_answered() -> None:
+    first, second, leading = word(), word(), LeadingPrompt()
+    held = bench(compact_line(last_prompt(first)))
+    prompted(held, first, leading)
+    held.append(compact_line(last_prompt(second)))
+    assert (prompted(held, second, leading), leading.led) == ([second], [first, second])
+
+
+def test_control_a_typed_message_is_no_recorded_prompt() -> None:
+    typed, leading = word(), LeadingPrompt()
+    assert (prompted(bench(compact_line(user(typed))), typed, leading), leading.led) == ([], [])
 
 
 @dataclasses.dataclass

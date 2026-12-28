@@ -459,6 +459,37 @@ def test_must_check_the_keys_alone_when_no_override_is_named() -> None:
     assert messages.check(None, [module]) == [expected]
 
 
+def exported_text(*defaults: messages.Message) -> str:
+    return messages.template({default.key: default for default in defaults})
+
+
+def test_must_name_an_override_key_the_export_does_not_hold() -> None:
+    _, default = keyed_module()
+    key = generated.lowercase_token()
+    override = json.dumps({key: generated.text()})
+    found = messages.problems_against_export(override, exported_text(default))
+    assert found == [messages.NOT_EXPORTED.format(key=key)]
+
+
+def test_must_name_an_exported_message_whose_override_is_not_text() -> None:
+    _, default = keyed_module()
+    override = json.dumps({default.key: generated.number()})
+    found = messages.problems_against_export(override, exported_text(default))
+    assert found == [messages.NOT_TEXT.format(key=default.key)]
+
+
+def test_must_name_an_override_of_an_export_that_is_not_an_object() -> None:
+    _, default = keyed_module()
+    override = json.dumps([generated.text()])
+    assert messages.problems_against_export(override, exported_text(default)) == [messages.NOT_A_MAPPING]
+
+
+def test_control_the_export_itself_is_an_override_with_no_problem() -> None:
+    _, default = keyed_module()
+    exported = exported_text(default)
+    assert messages.problems_against_export(exported, exported) == []
+
+
 def test_must_name_an_override_that_is_not_an_object() -> None:
     module, _ = keyed_module()
     assert messages.check("[]", [module]) == [messages.NOT_A_MAPPING]

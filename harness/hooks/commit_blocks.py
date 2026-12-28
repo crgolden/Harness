@@ -1,7 +1,7 @@
 import json
 import os
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from typing import Protocol
 
 from harness.ports import ErrorRecorder, FolderChecks, GitCalls, PathChecks, Ran
@@ -235,6 +235,22 @@ def remember_written_digests(
     return written
 
 
+type Landings = dict[str, list[tuple[str | None, str]]]
+type LandingsRead = Callable[[str, list[str]], Landings]
+
+
+class KeptLandings(Protocol):
+    def __call__(self, checkout: str, name: str, asked: Sequence[str], read: LandingsRead) -> Landings: ...
+
+
+KEPT_WRITES = "landed-writes"
+KEPT_SINCE = KEPT_WRITES + "-{since}"
+
+
+def kept_name(since: float | None) -> str:
+    return KEPT_WRITES if since is None else KEPT_SINCE.format(since=int(since))
+
+
 def superseded_after_landing(
     repo_path: str,
     digests: dict[str, str],
@@ -243,8 +259,9 @@ def superseded_after_landing(
     files: CommitFiles,
     git: CommitGit,
     record: ErrorRecorder,
+    kept: KeptLandings,
 ) -> set[str]:
-    return set(landed_times(repo_path, digests, since, files=files, git=git, record=record))
+    return set(landed_times(repo_path, digests, since, files=files, git=git, record=record, kept=kept))
 
 
 def landed_times(
@@ -255,6 +272,7 @@ def landed_times(
     files: CommitFiles,
     git: CommitGit,
     record: ErrorRecorder,
+    kept: KeptLandings,
 ) -> dict[str, str]:
     changed: list[str] = []
     for rel in sorted(digests):
@@ -265,31 +283,31 @@ def landed_times(
             record(hook_error)
     if not changed:
         return {}
+
+    def read(revision: str, rels: list[str]) -> Landings:
+        return landings(repo_path, rels, since, revision, git)
+
     try:
-        tracked = tracked_paths(repo_path, git)
-        asked = [rel for rel in changed if tracked is None or rel in tracked]
-        if not asked:
-            return {}
-        history = history_records(repo_path, asked, since, git)
-        objects = sorted({blob for records in history.values() for blob, _ in records})
-        if not objects:
-            return {}
-        held = {
-            blob: content_digest(body)
-            for blob, body in zip(objects, batch_contents(repo_path, objects, git), strict=True)
-            if body is not None
-        }
+        history = kept(repo_path, kept_name(since), changed, read)
     except Exception as hook_error:
         record(hook_error)
         return {}
     return {
         rel: picks_newest(history[rel])
-        for rel in asked
-        if digests[rel] in {held.get(blob) for blob, _ in history.get(rel, [])}
+        for rel in changed
+        if digests[rel] in {digest for digest, _ in history.get(rel, [])}
     }
 
 
-def picks_newest(records: list[tuple[str, str]]) -> str:
+def landings(repo_path: str, rels: Sequence[str], since: float | None, revision: str, git: CommitGit) -> Landings:
+    history = history_records(repo_path, rels, since, git, revision)
+    objects = sorted({blob for records in history.values() for blob, _ in records})
+    contents = batch_contents(repo_path, objects, git) if objects else []
+    held = {blob: content_digest(body) for blob, body in zip(objects, contents, strict=True) if body is not None}
+    return {rel: [(held.get(blob), committed) for blob, committed in records] for rel, records in history.items()}
+
+
+def picks_newest(records: Sequence[tuple[str | None, str]]) -> str:
     _, committed = next(iter(records))
     return committed
 
@@ -297,17 +315,7 @@ def picks_newest(records: list[tuple[str, str]]) -> str:
 class BatchFailed(Exception): ...
 
 
-LS_FILES = ("ls-files", "-z")
 PATH_SEPARATOR = "\0"
-
-
-def tracked_paths(repo_path: str, git: GitCalls) -> set[str] | None:
-    listed = git.git(repo_path, *LS_FILES)
-    if listed.returncode != exit_codes.SUCCEEDED or listed.stdout is None:
-        return None
-    return {name for name in listed.stdout.split(PATH_SEPARATOR) if name}
-
-
 RAW_LINE = ":"
 RAW_FIELDS = 4
 RAW_BLOB_FIELD = 3
@@ -319,15 +327,15 @@ PATHSPEC_END = "--"
 LANDED_SINCE_MARGIN_SECONDS = 86400
 
 
-def history_command(rels: Sequence[str], since: float | None) -> tuple[str, ...]:
+def history_command(rels: Sequence[str], since: float | None, revision: str = git_args.HEAD) -> tuple[str, ...]:
     bound = () if since is None else (git_args.SINCE_EPOCH.format(int(since) - LANDED_SINCE_MARGIN_SECONDS),)
-    return (*HISTORY, *bound, PATHSPEC_END, *rels)
+    return (*HISTORY, *bound, revision, PATHSPEC_END, *rels)
 
 
 def history_records(
-    repo_path: str, rels: Sequence[str], since: float | None, git: GitCalls
+    repo_path: str, rels: Sequence[str], since: float | None, git: GitCalls, revision: str = git_args.HEAD
 ) -> dict[str, list[tuple[str, str]]]:
-    log = git.git(repo_path, *history_command(rels, since))
+    log = git.git(repo_path, *history_command(rels, since, revision))
     if log.returncode != exit_codes.SUCCEEDED or log.stdout is None:
         return {}
     found: dict[str, list[tuple[str, str]]] = {rel: [] for rel in rels}

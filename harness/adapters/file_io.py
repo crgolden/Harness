@@ -1,16 +1,12 @@
 import contextlib
-import ctypes
 import errno
 import functools
 import glob as globbing
 import itertools
 import os
-import shutil
 import stat
 import struct
 import sys
-import tempfile
-import zipfile
 from collections.abc import Callable, Iterator, Sequence
 from typing import BinaryIO, Final, Protocol
 
@@ -20,6 +16,7 @@ from harness.shared import os_names, text_lines
 
 READ_BYTES: Final = "rb"
 WRITE_BYTES: Final = "wb"
+CREATE_BYTES: Final = "xb"
 FILE_SHARE_READ = 1
 FILE_SHARE_WRITE = 2
 FILE_SHARE_DELETE = 4
@@ -33,11 +30,10 @@ NO_SECURITY_ATTRIBUTES = 0
 NO_FLAGS = 0
 NO_TEMPLATE = 0
 NO_ACCESS = 0
-NO_LENGTH = 0
 NO_BYTES_RETURNED = 0
 NO_INPUT_BYTES = 0
 NO_REPLACE_FLAGS = 0
-LONG_PATH_CHARACTERS = 32768
+TEMPORARY_NAME_BYTES = 6
 INVALID_HANDLE = -1
 WRITE_TEXT = "w"
 ZIP_WRITE: Final = "w"
@@ -86,8 +82,8 @@ def opened(path: str) -> Iterator[BinaryIO]:
 
 
 def write_temp_bytes(folder: str, suffix: str, data: bytes) -> str:
-    descriptor, path = tempfile.mkstemp(dir=folder, suffix=suffix)
-    with os.fdopen(descriptor, WRITE_BYTES) as handle:
+    path = os.path.join(folder, os.urandom(TEMPORARY_NAME_BYTES).hex() + suffix)
+    with open(path, CREATE_BYTES) as handle:
         handle.write(data)
     return path
 
@@ -129,12 +125,12 @@ def subfolders_and_files(path: str) -> list[tuple[str, bool]]:
 def long_name(path: str) -> str:
     if not os_names.ON_WINDOWS:
         return path
+    import _winapi
+
     try:
-        buffer = ctypes.create_unicode_buffer(LONG_PATH_CHARACTERS)
-        length = ctypes.windll.kernel32.GetLongPathNameW(path, buffer, len(buffer))
-    except AttributeError, OSError:
+        return _winapi.GetLongPathName(path)
+    except OSError:
         return path
-    return buffer.value if NO_LENGTH < length < len(buffer) else path
 
 
 DELETE_ACCESS = 0x00010000
@@ -153,6 +149,8 @@ def unlink_posix(path: str) -> None:
         else:
             os.unlink(path)
         return
+    import ctypes
+
     kernel32 = ctypes.WinDLL(KERNEL32, use_last_error=True)
     kernel32.CreateFileW.restype = ctypes.c_void_p
     handle = kernel32.CreateFileW(
@@ -184,6 +182,8 @@ REPARSE_BUFFER_BYTES = 16 * 1024
 def attributes(path: str) -> int | None:
     if not os_names.ON_WINDOWS:
         return None
+    import ctypes
+
     found = ctypes.windll.kernel32.GetFileAttributesW(path)
     return None if found == INVALID_FILE_ATTRIBUTES else int(found)
 
@@ -198,6 +198,8 @@ def symlink_target(path: str) -> str | None:
 def reparse_data(path: str) -> bytes | None:
     if not os_names.ON_WINDOWS:
         return None
+    import ctypes
+
     kernel32 = ctypes.WinDLL(KERNEL32, use_last_error=True)
     kernel32.CreateFileW.restype = ctypes.c_void_p
     handle = kernel32.CreateFileW(
@@ -294,6 +296,8 @@ def size(path: str) -> int:
 
 
 def make_temp_dir(prefix: str, folder: str) -> str:
+    import tempfile
+
     return tempfile.mkdtemp(prefix=prefix, dir=folder)
 
 
@@ -303,10 +307,14 @@ def clear_read_only_and_retry(func: Callable[[str], object], path: str, _: BaseE
 
 
 def remove_tree(path: str) -> None:
+    import shutil
+
     shutil.rmtree(path, onexc=clear_read_only_and_retry)
 
 
 def write_temp_text(folder: str, suffix: str, text: str) -> str:
+    import tempfile
+
     descriptor, path = tempfile.mkstemp(dir=folder, suffix=suffix)
     with os.fdopen(descriptor, WRITE_TEXT, encoding=text_lines.UTF8) as handle:
         handle.write(text)
@@ -330,6 +338,8 @@ def cwd() -> str:
 
 
 def temp_dir() -> str:
+    import tempfile
+
     return tempfile.gettempdir()
 
 
@@ -470,6 +480,8 @@ def replace_file(source: str, target: str) -> None:
     if not os_names.ON_WINDOWS:
         os.replace(source, target)
         return
+    import ctypes
+
     kernel = ctypes.WinDLL(KERNEL32, use_last_error=True)
     if not kernel.ReplaceFileW(target, source, None, NO_REPLACE_FLAGS, None, None):
         raise ctypes.WinError(ctypes.get_last_error())
@@ -480,21 +492,38 @@ replace_existing = replace_file if os_names.ON_WINDOWS else replace
 LOCK_SUFFIX: Final = ".lock"
 APPEND_BYTES: Final = "ab"
 LOCKFILE_EXCLUSIVE_LOCK = 2
-LOCKFILE_FAIL_IMMEDIATELY = 1
-ERROR_LOCK_VIOLATION = 33
 LOCK_RESERVED = 0
 LOCKED_RANGE_LOW = 1
 LOCKED_RANGE_HIGH = 0
 
 
-class Overlapped(ctypes.Structure):
-    _fields_ = (
-        (INTERNAL_FIELD, ctypes.c_void_p),
-        (INTERNAL_HIGH_FIELD, ctypes.c_void_p),
-        (OFFSET_FIELD, ctypes.c_ulong),
-        (OFFSET_HIGH_FIELD, ctypes.c_ulong),
-        (EVENT_FIELD, ctypes.c_void_p),
-    )
+def wait_for_windows_lock(handle: BinaryIO) -> None:
+    if not os_names.ON_WINDOWS:
+        posix_lock(handle)
+        return
+    import ctypes
+    import msvcrt
+
+    class Overlapped(ctypes.Structure):
+        _fields_ = (
+            (INTERNAL_FIELD, ctypes.c_void_p),
+            (INTERNAL_HIGH_FIELD, ctypes.c_void_p),
+            (OFFSET_FIELD, ctypes.c_ulong),
+            (OFFSET_HIGH_FIELD, ctypes.c_ulong),
+            (EVENT_FIELD, ctypes.c_void_p),
+        )
+
+    kernel = ctypes.WinDLL(KERNEL32, use_last_error=True)
+    region = Overlapped()
+    if not kernel.LockFileEx(
+        ctypes.c_void_p(msvcrt.get_osfhandle(handle.fileno())),
+        LOCKFILE_EXCLUSIVE_LOCK,
+        LOCK_RESERVED,
+        LOCKED_RANGE_LOW,
+        LOCKED_RANGE_HIGH,
+        ctypes.byref(region),
+    ):
+        raise ctypes.WinError(ctypes.get_last_error())
 
 
 def windows_lock(handle: BinaryIO, waits: bool = True) -> bool:
@@ -502,24 +531,14 @@ def windows_lock(handle: BinaryIO, waits: bool = True) -> bool:
         return posix_lock(handle, waits)
     import msvcrt
 
-    kernel = ctypes.WinDLL(KERNEL32, use_last_error=True)
-    native = msvcrt.get_osfhandle(handle.fileno())
-    region = Overlapped()
-    flags = LOCKFILE_EXCLUSIVE_LOCK if waits else LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY
-    locked = kernel.LockFileEx(
-        ctypes.c_void_p(native),
-        flags,
-        LOCK_RESERVED,
-        LOCKED_RANGE_LOW,
-        LOCKED_RANGE_HIGH,
-        ctypes.byref(region),
-    )
-    if locked:
-        return True
-    error = ctypes.get_last_error()
-    if not waits and error == ERROR_LOCK_VIOLATION:
-        return False
-    raise ctypes.WinError(error)
+    handle.seek(FIRST_BYTE_START)
+    try:
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, LOCKED_RANGE_LOW)
+    except PermissionError:
+        if waits:
+            wait_for_windows_lock(handle)
+        return waits
+    return True
 
 
 def posix_lock(handle: BinaryIO, waits: bool = True) -> bool:
@@ -572,32 +591,44 @@ def try_exclusive(path: str) -> Iterator[bool]:
 
 
 def zip_names(path: str) -> list[str]:
+    import zipfile
+
     with zipfile.ZipFile(path) as archive:
         return archive.namelist()
 
 
 def zip_sizes(path: str) -> list[tuple[str, int]]:
+    import zipfile
+
     with zipfile.ZipFile(path) as archive:
         return [(info.filename, info.file_size) for info in archive.infolist()]
 
 
 def write_zip(path: str, members: Sequence[tuple[str, str]]) -> None:
+    import zipfile
+
     with zipfile.ZipFile(path, ZIP_WRITE, zipfile.ZIP_DEFLATED) as archive:
         for source, name in members:
             archive.write(source, name)
 
 
 def zip_first_bad_entry(path: str) -> str | None:
+    import zipfile
+
     with zipfile.ZipFile(path) as archive:
         return archive.testzip()
 
 
 def zip_read(path: str, name: str) -> bytes:
+    import zipfile
+
     with zipfile.ZipFile(path) as archive:
         return archive.read(name)
 
 
 def copy_file(source: str, target: str) -> None:
+    import shutil
+
     shutil.copy2(source, target)
 
 

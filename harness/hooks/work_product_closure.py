@@ -6,7 +6,7 @@ import os
 import re
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from datetime import datetime
-from typing import Any, Final, Protocol
+from typing import Any, Final, NamedTuple, Protocol
 
 from harness import ports
 from harness.hooks import (
@@ -304,11 +304,9 @@ class CadenceReads(CommandReads, Protocol):
 
     def workspace_checkouts(self, workspace: str) -> list[tuple[str, str]]: ...
 
-    def session_edited_paths(self, transcript: handle.Session) -> Iterable[str]: ...
-
-    def session_landed_edits(
-        self, transcript: handle.Session, paths: Collection[str]
-    ) -> Mapping[str, float | None]: ...
+    def session_edits_past(
+        self, transcript: handle.Session, marks: Mapping[str, session.EditMark]
+    ) -> session.EditsPast: ...
 
     def work_product_path(self, transcript: handle.Session) -> object: ...
 
@@ -323,7 +321,7 @@ class Closure:
     audit: AuditReads
     master: bool
     worktrees: str
-    kept_at_head: Callable[[str, str, str, Callable[[str], KeptTimes]], KeptTimes]
+    kept_since: Callable[[str, str, int, Callable[[str], KeptTimes]], KeptTimes]
     ledger_root: str | None = None
 
 
@@ -378,7 +376,7 @@ def process_closure(adapters: Adapters) -> Closure:
         audit=LiveAudits(adapters),
         master=master_session.runs_as(master_session.MASTER_SESSION_VARIABLE, adapters.environ),
         worktrees=session_home.worktrees_in(adapters.environ),
-        kept_at_head=functools.partial(gate_status.kept_at_head, statuses=adapters),
+        kept_since=functools.partial(gate_status.kept_since, statuses=adapters),
     )
 
 
@@ -554,7 +552,7 @@ def landed_by_checkout(dirty: Iterable[Dirty], *, closure: Closure) -> dict[str,
             done = closure.git.git(checkout, *log_since_arguments(since, revision))
             return newest_commit_times(done) if done.returncode == exit_codes.SUCCEEDED else None
 
-        return closure.kept_at_head(checkout, KEPT_LANDED, str(int(since)), read) or {}
+        return closure.kept_since(checkout, KEPT_LANDED, int(since), read) or {}
 
     answered = side_by_side.answers(logged, asks)
     times = {checkout: found for (checkout, _), found in zip(asks, answered, strict=True)}
@@ -619,38 +617,198 @@ def edit_place(checkouts: Iterable[tuple[str, str]], file_path: str) -> Edit | N
     return matched[checkout], checkout, relative
 
 
-def paths_now_dirty(
-    paths: Iterable[str],
-    checkouts: list[tuple[str, str]],
-    cache: StatusCache,
-    *,
-    closure: Closure,
-) -> list[str]:
-    placed = [
-        (file_path, checkout, relative)
-        for file_path in paths
-        if (place := edit_place(checkouts, file_path)) is not None
-        for _, checkout, relative in [place]
-    ]
-    edited = dict.fromkeys(checkout for _, checkout, _ in placed)
-    read_statuses(edited, cache, closure=closure)
-    dirty = {checkout: {path_case(path) for path in cache[checkout_key(checkout)] or ()} for checkout in edited}
-    return [file_path for file_path, checkout, relative in placed if path_case(relative) in dirty[checkout]]
+class SessionEdit(NamedTuple):
+    path: str
+    since: float | None
 
 
-def dirty_edits(
-    landed: Mapping[str, float | None], checkouts: list[tuple[str, str]], seen: set[Located]
-) -> list[Dirty]:
-    dirty: list[Dirty] = []
-    for file_path, since in landed.items():
-        place = edit_place(checkouts, file_path)
+type Edits = Mapping[str, SessionEdit]
+type Places = Mapping[str, Edit]
+type CheckoutStamp = tuple[str, float]
+
+
+class SettledCheckout(NamedTuple):
+    stamp: CheckoutStamp
+    edits: Edits
+
+
+@dataclasses.dataclass(frozen=True)
+class EditLedger:
+    marks: Mapping[str, session.EditMark]
+    unsettled: Edits
+    settled: Mapping[str, SettledCheckout]
+    worked: frozenset[str]
+
+
+class Folded(NamedTuple):
+    held: EditLedger
+    ledger: EditLedger
+    seen: Edits
+    waiting: Edits
+
+
+MARKS = "marks"
+UNSETTLED = "unsettled"
+SETTLED = "settled"
+WORKED = "worked"
+
+
+def edit_ledger_path(root: str, stem: str) -> str:
+    return os.path.join(root, claude_temp.WORK_PRODUCTS, stem + claude_temp.EDITS_SUFFIX)
+
+
+def kept_edits(held: Mapping[str, Any]) -> dict[str, SessionEdit]:
+    return {target: SessionEdit(path, since) for target, (path, since) in held.items()}
+
+
+def read_edit_ledger(path: str, *, closure: Closure) -> EditLedger:
+    held = read_ledger(path, closure=closure)
+    try:
+        return EditLedger(
+            {name: session.EditMark(at, used, tuple(waiting)) for name, (at, used, waiting) in held[MARKS].items()},
+            kept_edits(held[UNSETTLED]),
+            {
+                checkout: SettledCheckout((head, indexed), kept_edits(edits))
+                for checkout, ((head, indexed), edits) in held[SETTLED].items()
+            },
+            frozenset(held[WORKED]),
+        )
+    except AttributeError, KeyError, TypeError, ValueError:
+        return EditLedger({}, {}, {}, frozenset())
+
+
+def write_ledger(path: str, held: object, *, closure: Closure) -> None:
+    try:
+        closure.files.make_dirs(os.path.dirname(path))
+        closure.files.write_text(path, json.dumps(held))
+    except OSError:
+        pass
+
+
+def write_edit_ledger(path: str, ledger: EditLedger, *, closure: Closure) -> None:
+    held = {
+        MARKS: dict(ledger.marks),
+        UNSETTLED: dict(ledger.unsettled),
+        SETTLED: dict(ledger.settled),
+        WORKED: sorted(ledger.worked),
+    }
+    write_ledger(path, held, closure=closure)
+
+
+def checkout_stamp(checkout: str, *, closure: Closure) -> CheckoutStamp | None:
+    head = git_files.commit_of(checkout, git_args.HEAD, closure.files)
+    folder = git_files.own_dir(checkout, closure.files)
+    if head is None or folder is None:
+        return None
+    try:
+        return head, closure.files.modified(os.path.join(folder, git_args.INDEX))
+    except OSError:
+        return None
+
+
+def stamp_before_status(checkout: str, cache: StatusCache, *, closure: Closure) -> CheckoutStamp | None:
+    if checkout_key(checkout) in cache or checkout_status.already_read(checkout):
+        return None
+    return checkout_stamp(checkout, closure=closure)
+
+
+def timed_edits(edited: Mapping[str, session.EditedFile]) -> dict[str, SessionEdit]:
+    return {
+        target: SessionEdit(file.path, None if file.at is None else file.at.timestamp())
+        for target, file in edited.items()
+    }
+
+
+def edited_before(edit: SessionEdit, held: SessionEdit | None) -> bool:
+    return held is not None and held.since is not None and (edit.since is None or edit.since < held.since)
+
+
+def edit_places(edits: Edits, checkouts: list[tuple[str, str]]) -> dict[str, Edit]:
+    return {target: place for target, edit in edits.items() if (place := edit_place(checkouts, edit.path)) is not None}
+
+
+def worked_checkouts(edits: Edits, checkouts: list[tuple[str, str]]) -> set[str]:
+    return {checkout for _, checkout, _ in edit_places(edits, checkouts).values()}
+
+
+def folded_edits(
+    cadence: CadenceReads, transcript: handle.Session, checkouts: list[tuple[str, str]], *, closure: Closure
+) -> Folded:
+    held = read_edit_ledger(session_edit_ledger(cadence, transcript, closure=closure), closure=closure)
+    past = cadence.session_edits_past(transcript, held.marks)
+    settled = {
+        checkout: kept
+        for checkout, kept in held.settled.items()
+        if checkout_stamp(checkout, closure=closure) == kept.stamp
+    }
+    reopened = {
+        target: edit
+        for checkout, kept in held.settled.items()
+        if checkout not in settled
+        for target, edit in kept.edits.items()
+    }
+    seen = {**reopened, **held.unsettled}
+    landed = {
+        target: edit for target, edit in timed_edits(past.landed).items() if not edited_before(edit, seen.get(target))
+    }
+    unsettled = {**seen, **landed}
+    ledger = EditLedger(past.marks, unsettled, settled, held.worked | worked_checkouts(unsettled, checkouts))
+    return Folded(held, ledger, seen, timed_edits(past.waiting))
+
+
+def session_edit_ledger(cadence: CadenceReads, transcript: handle.Session, *, closure: Closure) -> str:
+    return edit_ledger_path(ledger_root_of(cadence, closure=closure), session.session_id(transcript))
+
+
+def changed_in(checkouts: Iterable[str], cache: StatusCache) -> dict[str, set[str] | None]:
+    found: dict[str, set[str] | None] = {}
+    for checkout in checkouts:
+        paths = cache[checkout_key(checkout)]
+        found[checkout] = None if paths is None else {path_case(path) for path in paths}
+    return found
+
+
+def settled_ledger(
+    folded: Folded,
+    places: Places,
+    changed: Mapping[str, set[str] | None],
+    stamps: Mapping[str, CheckoutStamp | None],
+    may_join: Callable[[str], bool],
+) -> EditLedger:
+    earlier = folded.ledger.settled
+    held_stamps = {**stamps, **{checkout: kept.stamp for checkout, kept in earlier.items()}}
+    unsettled: dict[str, SessionEdit] = {}
+    settling: dict[str, dict[str, SessionEdit]] = {}
+
+    def found_clean(target: str, edit: SessionEdit, checkout: str, relative: str) -> bool:
+        paths = changed[checkout]
+        return paths is not None and path_case(relative) not in paths and folded.seen.get(target) == edit
+
+    for target, edit in folded.ledger.unsettled.items():
+        place = places.get(target)
         if place is None:
+            if may_join(edit.path):
+                unsettled[target] = edit
             continue
-        repo, checkout, relative = place
-        if (checkout, relative) not in seen:
-            seen.add((checkout, relative))
-            dirty.append((repo, checkout, relative, since))
-    return dirty
+        _, checkout, relative = place
+        if held_stamps[checkout] is not None and found_clean(target, edit, checkout, relative):
+            settling.setdefault(checkout, {})[target] = edit
+        else:
+            unsettled[target] = edit
+    settled = {
+        checkout: SettledCheckout(stamp, {**(earlier[checkout].edits if checkout in earlier else {}), **edits})
+        for checkout, edits in settling.items()
+        if (stamp := held_stamps[checkout]) is not None
+    }
+    return EditLedger(folded.ledger.marks, unsettled, {**earlier, **settled}, folded.ledger.worked)
+
+
+def dirty_edits(edits: Edits, places: Places, changed: Mapping[str, set[str] | None]) -> list[Dirty]:
+    return [
+        (repo, checkout, relative, edits[target].since)
+        for target, (repo, checkout, relative) in sorted(places.items())
+        if path_case(relative) in (changed[checkout] or ())
+    ]
 
 
 def dirty_session_edits(
@@ -681,7 +839,6 @@ def uncommitted_session_edits(
     session_id = session.session_id(transcript)
     checkouts = cadence.workspace_checkouts(workspace)
     found: list[Edit] = []
-    seen: set[Located] = set()
     merging: dict[str, bool] = {}
     owned: dict[str, bool] = {}
 
@@ -695,25 +852,32 @@ def uncommitted_session_edits(
             owned[checkout] = session_home.own_worktree(checkout, session_id)
         return owned[checkout]
 
-    now_dirty = paths_now_dirty(cadence.session_edited_paths(transcript), checkouts, cache, closure=closure)
-    dirty = dirty_edits(cadence.session_landed_edits(transcript, now_dirty) if now_dirty else {}, checkouts, seen)
+    def may_join(path: str) -> bool:
+        roots = (workspace, closure.worktrees)
+        placed = any(allowed_paths.beneath(checkout_key(path), checkout_key(root)) for root in roots)
+        return placed and closure.files.is_file(path)
+
+    folded = folded_edits(cadence, transcript, checkouts, closure=closure)
+    edits = {**folded.ledger.unsettled, **folded.waiting}
+    places = edit_places(edits, checkouts)
+    edited = dict.fromkeys(checkout for _, checkout, _ in places.values())
+    written = closure.written(session_id)
+    targets = {*cadence.session_command_checkouts(transcript, workspace), *written}
+    stamps = {checkout: stamp_before_status(checkout, cache, closure=closure) for checkout in edited}
+    read_statuses([*edited, *targeted(checkouts, targets)], cache, closure=closure)
+    changed = changed_in(edited, cache)
+    ledger = settled_ledger(folded, places, changed, stamps, may_join)
+    if ledger != folded.held:
+        write_edit_ledger(session_edit_ledger(cadence, transcript, closure=closure), ledger, closure=closure)
+    dirty = dirty_edits(edits, places, changed)
+    seen = {(checkout, relative) for _, checkout, relative, _ in dirty}
     landed = landed_by_checkout([entry for entry in dirty if not own(entry[CHECKOUT_PART])], closure=closure)
     for repo, checkout, relative, _ in dirty:
         if relative not in landed.get(checkout, set()) and not from_the_merge(checkout, relative):
             found.append((repo, checkout, relative))
     found += [
         entry
-        for entry in command_changed_files(
-            cadence,
-            transcript,
-            workspace,
-            cache,
-            session_id,
-            checkouts,
-            seen,
-            closure.written(session_id),
-            closure=closure,
-        )
+        for entry in files_commands_left(targets, written, session_id, checkouts, cache, seen, closure=closure)
         if not from_the_merge(entry[CHECKOUT_PART], entry[RELATIVE_PART])
     ]
     return found
@@ -735,10 +899,27 @@ def command_changed_files(
     if not targets:
         return []
     closure = built(closure, process_closure)
-    written = closure.written(session_id)
+    read_statuses(targeted(checkouts, targets), cache, closure=closure)
+    return files_commands_left(
+        targets, closure.written(session_id), session_id, checkouts, cache, seen, closure=closure
+    )
+
+
+def targeted(checkouts: Iterable[tuple[str, str]], targets: Collection[str]) -> list[str]:
+    return [checkout for checkout, _ in checkouts if checkout in targets]
+
+
+def files_commands_left(
+    targets: Collection[str],
+    written: Mapping[str, set[str]],
+    session_id: str,
+    checkouts: Iterable[tuple[str, str]],
+    cache: StatusCache,
+    seen: set[Located],
+    *,
+    closure: Closure,
+) -> list[Edit]:
     found: list[Edit] = []
-    targeted = [checkout for checkout, _ in checkouts if checkout in targets]
-    read_statuses(targeted, cache, closure=closure)
     for checkout, repo in checkouts:
         if checkout in targets:
             for relative in sessions_dirty_files(
@@ -877,7 +1058,7 @@ def cli_written(data: Record) -> bool:
     return isinstance(data.get(declaration_fields.ASKS), list)
 
 
-def read_ledger(path: str, *, closure: Closure) -> object:
+def read_ledger(path: str, *, closure: Closure) -> Any:
     try:
         return json.loads(closure.files.read_text(path))
     except OSError, ValueError:
@@ -910,11 +1091,7 @@ def open_standing(data: Record, ledger_path: str, *, closure: Closure) -> list[t
         for key, held in seen.items()
         if key not in dropped and held_text(held, declaration_fields.ITEM) not in dropped
     }
-    try:
-        closure.files.make_dirs(os.path.dirname(ledger_path))
-        closure.files.write_text(ledger_path, json.dumps(seen))
-    except OSError:
-        pass
+    write_ledger(ledger_path, seen, closure=closure)
     open_items = [held for held in seen.values() if held.get(declaration_fields.DONE) is not True]
     named = [
         (json_fields.text(held, declaration_fields.ITEM), json_fields.text(held, declaration_fields.PEER))
@@ -1167,15 +1344,14 @@ def branch_exists(main: str, branch: str, *, closure: Closure) -> bool:
         return False
 
 
-def worked_in(cadence: CadenceReads, transcript: handle.Session, workspace: str, key: str) -> bool:
+def worked_in(cadence: CadenceReads, transcript: handle.Session, workspace: str, key: str, *, closure: Closure) -> bool:
     if key in cadence.session_command_checkouts(transcript, workspace):
         return True
-    if key not in {checkout for checkout, _ in cadence.workspace_checkouts(workspace)}:
+    checkouts = cadence.workspace_checkouts(workspace)
+    if key not in {checkout for checkout, _ in checkouts}:
         return False
-    paths = [
-        path for path in cadence.session_edited_paths(transcript) if allowed_paths.beneath(checkout_key(path), key)
-    ]
-    return bool(paths and cadence.session_landed_edits(transcript, paths))
+    folded = folded_edits(cadence, transcript, checkouts, closure=closure)
+    return key in folded.ledger.worked | worked_checkouts(folded.waiting, checkouts)
 
 
 def folder_leftovers(
@@ -1197,7 +1373,7 @@ def folder_leftovers(
             continue
         if checkout_unlanded(child, cache, closure=closure):
             unlanded.append(child)
-        elif worked_in(cadence, transcript, workspace, checkout_key(child)):
+        elif worked_in(cadence, transcript, workspace, checkout_key(child), closure=closure):
             left.append(messages.text(LANDED_WORKTREE, path=child))
     if not children:
         left.append(messages.text(EMPTY_FOLDER, path=folder))

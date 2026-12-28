@@ -1116,17 +1116,18 @@ _PROMPT = "prompt"
 _ABSORBED_LINES = store.Query(
     operations=frozenset({protocol.REMOVE}), operation_reasons=frozenset({protocol.ABSORBED_MID_TURN})
 )
+_SAID_KINDS = (
+    store.Query(origin_kinds=frozenset({protocol.HUMAN, protocol.AUTO_CONTINUATION})),
+    _REJECTION_WORDS_LINES,
+    store.Query(answers_question=True),
+    _GOAL_STATUS_LINES,
+    _ABSORBED_LINES,
+    store.Query(surfaces_mid_turn=True),
+    _RIDER_LINES,
+)
+_SAID_LINES = store.Query(either=_SAID_KINDS)
 _OPERATOR_LINES = store.Query(
-    either=(
-        store.Query(origin_kinds=frozenset({protocol.HUMAN, protocol.AUTO_CONTINUATION})),
-        _REJECTION_WORDS_LINES,
-        store.Query(answers_question=True),
-        _GOAL_STATUS_LINES,
-        store.Query(types=frozenset({protocol.LAST_PROMPT_RECORD})),
-        _ABSORBED_LINES,
-        store.Query(surfaces_mid_turn=True),
-        _RIDER_LINES,
-    )
+    either=(*_SAID_KINDS, store.Query(types=frozenset({protocol.LAST_PROMPT_RECORD}))),
 )
 
 _GOAL_EVENT_LINES = store.Query(
@@ -1300,8 +1301,17 @@ def _phrase_leads(record: dict[str, Any]) -> set[str]:
     return leads
 
 
+def _said_leads(record: dict[str, Any]) -> set[str]:
+    return _phrase_leads(record)
+
+
+def _prompt_leads(record: dict[str, Any]) -> set[str]:
+    return _phrase_leads(record)
+
+
 _PREVIOUS_CHARACTER = 1
-_PHRASE_LEADS = judge_names.judge_name(_phrase_leads)
+_SAID_JUDGE = judge_names.judge_name(_said_leads)
+_PROMPT_JUDGE = judge_names.judge_name(_prompt_leads)
 _OUTSIDE_RUNS = plain_words.APOSTROPHE + plain_words.SPACE
 
 
@@ -1313,8 +1323,13 @@ def _phrased(path: str | None, phrase: str, test: store.RecordTest, transcripts:
     seek = _phrase_seek(phrase)
     if not seek:
         return []
-    asked = store.Phrase(_PHRASE_LEADS, _phrase_leads, seek, test)
-    return _asked(store.phrase_matches(path, _OPERATOR_LINES, asked, transcripts=transcripts))
+    said = store.Phrase(_SAID_JUDGE, _said_leads, seek, test)
+    lines = _asked(store.phrase_matches(path, _SAID_LINES, said, transcripts=transcripts))
+    if isinstance(lines, Unavailable):
+        return lines
+    prompted = store.Phrase(_PROMPT_JUDGE, _prompt_leads, seek, test)
+    prompts = _asked(store.prompt_matches(path, prompted, transcripts=transcripts))
+    return prompts if isinstance(prompts, Unavailable) else _merged(lines, prompts)
 
 
 def _merged(first: _Judged, second: _Judged) -> _Judged:
@@ -2608,8 +2623,10 @@ def _edited_later(edited: EditedFile, kept: EditedFile) -> bool:
 
 
 def _newest_edited(found: list[dict[str, EditedFile]] | Unavailable) -> dict[str, EditedFile] | Unavailable:
-    if isinstance(found, Unavailable):
-        return found
+    return found if isinstance(found, Unavailable) else _newest_across(found)
+
+
+def _newest_across(found: list[dict[str, EditedFile]]) -> dict[str, EditedFile]:
     newest: dict[str, EditedFile] = {}
     for edits in found:
         for target, edited in sorted(edits.items(), key=_edited_place):
@@ -2675,6 +2692,70 @@ def edited_files_at(
         )
 
     return _newest_edited(_across(transcript, transcripts, ask))
+
+
+class EditMark(NamedTuple):
+    at: int
+    used: str
+    waiting: tuple[str, ...] = ()
+
+
+class EditsPast(NamedTuple):
+    landed: dict[str, EditedFile]
+    waiting: dict[str, EditedFile]
+    marks: dict[str, EditMark]
+
+
+type _PastEdits = tuple[dict[str, EditedFile], dict[str, EditedFile], EditMark | None]
+
+
+def _edits_past_in(
+    path: str | None, tools: Collection[str], mark: EditMark | None, transcripts: Adapters
+) -> _PastEdits | Unavailable:
+    floor = store.NO_ROW if mark is None else mark.at
+    asks = [(store.TOOL_EDITS_FROM, (tool, floor)) for tool in sorted(tools)]
+    rows = _asked(store.edit_rows(path, asks, transcripts=transcripts))
+    if isinstance(rows, Unavailable):
+        return rows
+    uses = {(at, used) for at, _, used in rows}
+    if mark is not None and (mark.at, mark.used) not in uses:
+        return _edits_past_in(path, tools, None, transcripts)
+    fresh = {used for at, used in uses if mark is None or at > mark.at}
+    calls = _calls_by_id(path, fresh.union(() if mark is None else mark.waiting), tools, transcripts)
+    if isinstance(calls, Unavailable):
+        return calls
+    landed: dict[str, EditedFile] = {}
+    waiting: dict[str, EditedFile] = {}
+    for call in calls.values():
+        named = columns.named_path(call.input)
+        if named is not None and _landed(call):
+            found = waiting if call.result is None else landed
+            _keep_newest(found, columns.spelled_path(named), EditedFile(named, call.at, call.position))
+    unanswered = tuple(sorted(call.id for call in calls.values() if call.result is None))
+    newest = max(uses, default=None)
+    return landed, waiting, None if newest is None else EditMark(*newest, unanswered)
+
+
+def edits_past(
+    transcript: handle.Session, tools: Collection[str], marks: Mapping[str, EditMark], *, transcripts: Adapters
+) -> EditsPast | Unavailable:
+    reached = dict(marks)
+
+    def ask(held: handle.Session) -> _PastEdits | Unavailable:
+        name = session_id(held)
+        past = _edits_past_in(_path_of(held), tools, marks.get(name), transcripts)
+        if not isinstance(past, Unavailable):
+            *_, mark = past
+            if mark is not None:
+                reached[name] = mark
+        return past
+
+    found = _across(transcript, transcripts, ask)
+    if isinstance(found, Unavailable):
+        return found
+    landed = _newest_across([edits for edits, _, _ in found])
+    waiting = _newest_across([edits for _, edits, _ in found])
+    return EditsPast(landed, waiting, reached)
 
 
 def _keep_newest(found: dict[str, EditedFile], target: str, edited: EditedFile) -> None:
@@ -3846,6 +3927,16 @@ def _judged_history(
         store.save_judged(path, judging.gate_name, judging.history_name, through, saved, transcripts=transcripts)
     )
     return written if isinstance(written, Unavailable) else fresh
+
+
+def keep_history(transcript: handle.Session, judging: HistoryJudging, *, transcripts: Adapters) -> int | Unavailable:
+    fresh = _judged_history(transcript, judging, transcripts)
+    return fresh if isinstance(fresh, Unavailable) else len(fresh)
+
+
+def keep_edits(transcript: handle.Session, judging: EditJudging, *, transcripts: Adapters) -> int | Unavailable:
+    fresh = _judged_edits(transcript, judging, transcripts)
+    return fresh if isinstance(fresh, Unavailable) else len(fresh)
 
 
 def _stored_history(
