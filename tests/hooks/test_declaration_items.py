@@ -461,6 +461,26 @@ def test_must_refuse_a_second_acceptance_check_of_the_same_name() -> None:
     ) == declaration.ACCEPTANCE_EXISTS.format(check)
 
 
+def test_must_refuse_an_acceptance_check_named_as_an_item_s_id() -> None:
+    doc, item_id = with_item()
+    assert refusal_of(
+        lambda: declaration.accept(
+            doc,
+            generated.blank() + item_id,
+            [generated.lowercase_token()],
+            generated.lowercase_token(),
+            acceptance_approval(),
+        )
+    ) == declaration.ACCEPTANCE_NAMES_ITEM.format(item_id)
+
+
+def test_must_never_give_an_item_the_name_of_an_acceptance_check() -> None:
+    doc, repo, text = declaration.empty(), generated.repo_name(), generated.text()
+    taken = declaration.new_id(doc, repo, text)
+    declaration.accept(doc, taken, [generated.lowercase_token()], generated.lowercase_token(), acceptance_approval())
+    assert declaration.new_id(doc, repo, text) != taken
+
+
 def test_control_an_acceptance_check_is_stored_under_its_stripped_name() -> None:
     doc, check, command, expect, approval = (
         declaration.empty(),

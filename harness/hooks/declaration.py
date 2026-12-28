@@ -52,6 +52,7 @@ CLEAR_OPTION = "--clear-"
 FILES_KEY = "files"
 NEWFILES = "newFiles"
 DROP_APPROVAL = "dropApproval"
+DROPPED_ACCEPTANCE = "droppedAcceptance"
 MESSAGEID = "messageId"
 OPTIONS = "options"
 DEFERRED = "deferred"
@@ -187,7 +188,8 @@ ACCEPTANCE_FEW_WORDS = "an acceptance check quotes at least {} of the operator's
 ACCEPTANCE_INCOMPLETE = "an acceptance check needs its name, its command and its expected output"
 ACCEPTANCE_BAD_PATTERN = "expect is not a valid pattern ({})"
 ACCEPTANCE_EXISTS = "an acceptance check named '{}' exists"
-DROP_NEEDS_WORDS = "dropping an item needs the operator's words"
+ACCEPTANCE_NAMES_ITEM = "'{}' is an item's id, and a drop names either by it: give the check another name"
+DROP_NEEDS_WORDS = "dropping an item or an acceptance check needs the operator's words"
 DROP_SAME_MESSAGE = (
     "a drop needs a newer operator message withdrawing the item, never the message that directed it, and {} is that "
     "message"
@@ -428,6 +430,7 @@ def new_id(doc: Doc, repo: str, text: str) -> str:
     while (
         stem + ID_JOIN + str(number) in doc[declaration_fields.ITEMS]
         or stem + ID_JOIN + str(number) in doc[declaration_fields.DROPPED]
+        or accepted(doc, stem + ID_JOIN + str(number)) is not None
     ):
         number += NUMBER_STEP
     return stem + ID_JOIN + str(number)
@@ -617,10 +620,11 @@ def accept(doc: Doc, check: str, command: Iterable[str], expect: str, approval: 
         re.compile(expect)
     except re.error as error:
         raise DeclarationError(ACCEPTANCE_BAD_PATTERN.format(error)) from error
-    checks = doc.setdefault(declaration_fields.ACCEPTANCE, [])
-    if any(entry[declaration_fields.CHECK] == check.strip() for entry in checks):
+    if accepted(doc, check) is not None:
         raise DeclarationError(ACCEPTANCE_EXISTS.format(check.strip()))
-    checks.append(
+    if check.strip() in doc[declaration_fields.ITEMS]:
+        raise DeclarationError(ACCEPTANCE_NAMES_ITEM.format(check.strip()))
+    doc.setdefault(declaration_fields.ACCEPTANCE, []).append(
         {
             declaration_fields.CHECK: check.strip(),
             declaration_fields.EVENT_COMMAND: argv,
@@ -631,9 +635,19 @@ def accept(doc: Doc, check: str, command: Iterable[str], expect: str, approval: 
     return check.strip()
 
 
+def accepted(doc: Doc, check: str) -> dict[str, Any] | None:
+    checks: list[dict[str, Any]] = doc.get(declaration_fields.ACCEPTANCE, [])
+    return next((entry for entry in checks if entry[declaration_fields.CHECK] == check.strip()), None)
+
+
 def drop(doc: Doc, item_id: str, approval: Approval | None) -> None:
     if approval is None:
         raise DeclarationError(DROP_NEEDS_WORDS)
+    check = accepted(doc, item_id)
+    if check is not None:
+        doc[declaration_fields.ACCEPTANCE].remove(check)
+        doc.setdefault(DROPPED_ACCEPTANCE, []).append({**check, DROP_APPROVAL: approval})
+        return
     found = item(doc, item_id)
     del doc[declaration_fields.ITEMS][item_id]
     doc[declaration_fields.DROPPED][item_id] = {**found, DROP_APPROVAL: approval}
@@ -1405,7 +1419,7 @@ def apply_link(doc: Doc, options: argparse.Namespace, approval: Approval | None,
 
 def apply_drop(doc: Doc, options: argparse.Namespace, approval: Approval | None, cli: Cli) -> None:
     if approval is not None:
-        found = item(doc, options.id)
+        found = accepted(doc, options.id) or item(doc, options.id)
         directed = directed_at(found, options.id, events(options.path, cli.store))
         problem = withdrawal_problem(found, approval, directed)
         if problem is not None:

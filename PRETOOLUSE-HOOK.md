@@ -615,9 +615,11 @@ a reference no check makes a session read; what belongs here is the wiring, the 
   matches the question that quoted the item. Judged only when an item is changed, never at gate time.
 - **Scope never narrows without the operator.** `declaration_cli.py` refuses two narrowings. A drop's approval
   must quote, verbatim, an operator message newer than the one that directed the item (`withdrawal_problem`): the
-  message that asked for the work never also drops it. No list of words decides whether a message withdraws the item:
-  the quote proves only that the operator wrote those words, and reading what they meant is the session's. A reword
-  keeps every word of the old item (`REWORD_LOSES_WORDS`), so it can add to an item but never cut from it.
+  message that asked for the work never also drops it. An acceptance check drops by its name under the same
+  rule, and no check and item share a name (`ACCEPTANCE_NAMES_ITEM`, `new_id`). No list of words decides whether a
+  message withdraws the item: the quote proves only that the operator wrote those words, and reading what they meant
+  is the session's. A reword keeps every word of the old item (`REWORD_LOSES_WORDS`), so it can add to an item but
+  never cut from it.
 - **The declaration itself.** `work_product_edit_problem` denies every Edit or Write of a declaration or its
   event log, naming `harness/entries/declaration_cli.py` as their only writer. An item is the deliverable in the operator's
   words and names no file: an edit is covered while its repo has an item, or while any item tied to no repo is

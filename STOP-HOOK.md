@@ -1439,9 +1439,11 @@ unapproved or does not exit 0 with stdout matching its pattern. Each command run
 command or a git call a timeout, since a timeout only turns a slow machine into a refusal (CODE-STYLE.md rule 17).
 A launch failure, more than `ACCEPTANCE_MAX_CHECKS` entries or a malformed entry fails the check rather than the
 open way, because a `DONE:` rests on the check having passed. The commands run only on a `DONE:`, so ordinary
-stops pay nothing. A declaration with no `acceptance` key owes none.
+stops pay nothing. A declaration with no `acceptance` key owes none. `declaration_cli.py drop "<check>"` removes a
+check by its name under the rule that drops an item: the approval quotes an operator message newer than the one that
+approved the check, and the dropped check stays on record under `droppedAcceptance`.
 
-Rows: `tests/hooks/test_stop_acceptance.py`.
+Rows: `tests/hooks/test_stop_acceptance.py`, `tests/hooks/test_declaration_commands.py`.
 
 ### A merged branch is cleaned up before the turn ends
 

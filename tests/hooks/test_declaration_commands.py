@@ -645,6 +645,79 @@ def test_must_store_an_acceptance_check_quoting_the_operator() -> None:
     ]
 
 
+def accepted(place: Bench, check: str) -> Approved:
+    said, said_at = words(declaration_fields.ACCEPTANCE_APPROVAL_MIN_WORDS), place.later()
+    message_id = place.says(said, said_at)
+    place.ok(
+        declaration.ACCEPT,
+        check,
+        declaration.COMMAND,
+        generated.lowercase_token(),
+        declaration.EXPECT,
+        generated.lowercase_token(),
+        declaration.APPROVAL,
+        said,
+    )
+    return Approved(check, said, message_id, said_at)
+
+
+def test_must_drop_only_the_named_acceptance_check_and_keep_it_on_record() -> None:
+    place = bench().declared()
+    first, named, last = sorted([generated.text(), generated.text(), generated.text()])
+    kept = [accepted(place, last).item_id, accepted(place, first).item_id]
+    added = accepted(place, named)
+    said = sentence()
+    message_id = place.says(said, (datetime.fromisoformat(added.said_at) + span()).isoformat())
+    place.ok(declaration_fields.DROP, named, declaration.APPROVAL, quote_of(said))
+    doc = place.doc()
+    dropped = picks.first(doc[declaration.DROPPED_ACCEPTANCE])
+    assert (
+        [entry[declaration_fields.CHECK] for entry in doc[declaration_fields.ACCEPTANCE]],
+        dropped[declaration_fields.CHECK],
+        dropped[declaration.DROP_APPROVAL][declaration.MESSAGEID],
+    ) == (kept, named, message_id)
+
+
+def test_must_refuse_a_drop_quoting_the_message_that_accepted_the_check() -> None:
+    place = bench().declared()
+    added = accepted(place, generated.text())
+    actual = place.run(declaration_fields.DROP, added.item_id, declaration.APPROVAL, added.quote)
+    assert actual == refusal(declaration.DROP_SAME_MESSAGE.format(added.message_id))
+
+
+def test_must_refuse_dropping_an_acceptance_check_on_an_older_message() -> None:
+    place = bench().declared()
+    added = accepted(place, generated.text())
+    said, older = sentence(), (datetime.fromisoformat(added.said_at) - span()).isoformat()
+    place.says(said, older)
+    actual = place.run(declaration_fields.DROP, added.item_id, declaration.APPROVAL, quote_of(said))
+    assert actual == refusal(declaration.DROP_NOT_NEWER.format(added.said_at, older))
+
+
+def test_must_drop_an_acceptance_check_named_with_the_padding_it_was_accepted_with() -> None:
+    place = bench().declared()
+    padded = generated.blank() + generated.text()
+    added = accepted(place, padded)
+    said = sentence()
+    place.says(said, (datetime.fromisoformat(added.said_at) + span()).isoformat())
+    place.ok(declaration_fields.DROP, padded, declaration.APPROVAL, quote_of(said))
+    assert place.doc()[declaration_fields.ACCEPTANCE] == []
+
+
+def test_must_refuse_dropping_an_acceptance_check_with_no_approval() -> None:
+    place = bench().declared()
+    added = accepted(place, generated.text())
+    assert place.run(declaration_fields.DROP, added.item_id) == refusal(declaration.DROP_NEEDS_WORDS)
+
+
+def test_control_a_drop_naming_neither_an_item_nor_a_check_is_refused() -> None:
+    place, missing, said = bench().declared(), generated.lowercase_token(), sentence()
+    accepted(place, generated.text())
+    place.says(said)
+    actual = place.run(declaration_fields.DROP, missing, declaration.APPROVAL, quote_of(said))
+    assert actual == refusal(declaration.NO_SUCH_ITEM_ERROR.format(missing))
+
+
 def test_must_defer_and_undefer_a_finding() -> None:
     place, key, reason = bench().declared(), generated.lowercase_token(), generated.text()
     place.ok(declaration.DEFER, key, declaration.REASON_2, reason)

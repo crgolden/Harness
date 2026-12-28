@@ -191,7 +191,8 @@ line except the question:
   transcript holds no Edit or Write into a repo or one of its worktrees. When the
   declaration carries an `acceptance` list, every check in it must also pass when the `DONE:` is written: the
   items are your deliverables, in the operator's words, the acceptance checks are the goal. Each check's `approval` quotes the operator's own
-  words asking for that state; a check you approved yourself counts for nothing. When the whole
+  words asking for that state; a check you approved yourself counts for nothing. A check the operator withdrew goes
+  through `declaration_cli.py drop "<check>"` with their newer words. When the whole
   ask is not finished, the token is not yours to write: report what you closed in plain prose, without it.
 
 Prose does not count: "your call", "blocked on you", "do you want me to", "I won't" earn nothing.
