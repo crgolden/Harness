@@ -68,6 +68,8 @@ REPEATED_PROMPT = generated.text()
 RUNNING_TASK = generated.lowercase_token()
 RUNNING_CALL = generated.lowercase_token()
 AFTER_GENERATED = chr(ord(string.ascii_lowercase[-1]) + 1)
+LATE_WORD = string.ascii_lowercase[-1] * generated.TOKEN_LENGTH
+LATE_PHRASE = LATE_WORD + generated.lowercase_token()
 CALLED_TOOLS = (
     protocol.READ,
     protocol.SEND_MESSAGE,
@@ -330,6 +332,7 @@ def index_ends() -> list[Record]:
         task_notification(task_id),
         goal_status(last_sorting()),
         user(last_sorting()),
+        user(LATE_WORD + LATE_WORD),
     ]
 
 

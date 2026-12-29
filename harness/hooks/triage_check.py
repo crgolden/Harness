@@ -6,8 +6,7 @@ import re
 import shlex
 import urllib.parse
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from harness import ports
 from harness.hooks import shell_command_rules as shell_rules
@@ -79,8 +78,7 @@ class TriageFiles(ports.RealPaths, ports.FileChecks, Protocol):
     def read_text(self, path: str) -> str: ...
 
 
-@dataclass(frozen=True)
-class Triage:
+class Triage(NamedTuple):
     files: TriageFiles
     runs: ports.ReportedRuns
     resolve: Resolve

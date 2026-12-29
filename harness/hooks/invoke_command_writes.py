@@ -1,8 +1,7 @@
 import json
 import os
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from harness import ports
 from harness.hooks import commit_blocks
@@ -44,8 +43,7 @@ class WriteFiles(ports.RealPaths, ports.FolderListing, ports.FirstLines, ports.P
     def read_lines(self, path: str) -> list[str]: ...
 
 
-@dataclass(frozen=True)
-class Writes:
+class Writes(NamedTuple):
     files: WriteFiles
     status: Callable[[str, Sequence[str]], ports.Ran]
     targets: Callable[[str | None], Sequence[str]]

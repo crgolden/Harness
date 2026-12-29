@@ -2,9 +2,8 @@ import json
 import os
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from harness import ports
 from harness.shared import atomic_write, deferred_pattern, json_fields, plain_words, text_lines
@@ -26,8 +25,7 @@ type Record = dict[str, Any]
 class PinFiles(ports.LatchFiles, ports.FileChecks, Protocol): ...
 
 
-@dataclass(frozen=True)
-class Pins:
+class Pins(NamedTuple):
     files: PinFiles
     set_at: Callable[[handle.Session], datetime | None]
     pinned: Callable[[handle.Session], session.PinnedGoal | None]

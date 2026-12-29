@@ -2,9 +2,8 @@ import functools
 import json
 import os
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from harness import ports
 from harness.hooks import declaration, declaration_fields, parking_lot_commits, session_name_check
@@ -165,8 +164,7 @@ class CardFiles(ports.RecordFolders, Protocol):
     def modified(self, path: str) -> float: ...
 
 
-@dataclass(frozen=True)
-class Cards:
+class Cards(NamedTuple):
     files: CardFiles
     commits_dir: Callable[[str], str]
     held_messages: Callable[[str], list[tuple[str, Record]]]
@@ -636,8 +634,7 @@ def record_paths(session_id: str, cards: Cards) -> list[str]:
     return paths
 
 
-@dataclass(frozen=True)
-class Held:
+class Held(NamedTuple):
     key: str
     entry: Record
     checkout: str

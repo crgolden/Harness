@@ -2,8 +2,7 @@ import functools
 import json
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
-from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from harness.hooks import hook_timings
 from harness.ports import ErrorRecorder
@@ -101,8 +100,7 @@ class Clock(Protocol):
     def span(self, name: str) -> AbstractContextManager[object]: ...
 
 
-@dataclass(frozen=True)
-class Dispatch:
+class Dispatch(NamedTuple):
     importer: Importer
     record: ErrorRecorder
     environ: Mapping[str, str]
@@ -115,8 +113,7 @@ class Dispatch:
     reading: Callable[[], AbstractContextManager[None]]
 
 
-@dataclass(frozen=True)
-class Call:
+class Call(NamedTuple):
     payload: Payload
     transcript: handle.Session
     environ: Mapping[str, str]

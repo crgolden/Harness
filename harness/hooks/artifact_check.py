@@ -3,8 +3,7 @@ import json
 import os
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from dataclasses import dataclass
-from typing import Any, Protocol, cast
+from typing import Any, NamedTuple, Protocol, cast
 
 from harness.hooks import (
     declaration_fields,
@@ -429,8 +428,7 @@ class PageReads(Protocol):
     def published_pages(self, transcript: handle.Session, publishes: Callable[[str], bool]) -> set[str]: ...
 
 
-@dataclass(frozen=True)
-class SessionPageReads:
+class SessionPageReads(NamedTuple):
     adapters: Adapters
 
     def newest_write(
@@ -471,8 +469,7 @@ class SessionPageReads:
         return session.known_unless_missing(found, set())
 
 
-@dataclass(frozen=True)
-class Page:
+class Page(NamedTuple):
     files: PageFiles
     parking_dirs: Callable[[], list[str]]
     session_dir: Callable[[str], str]
@@ -1142,8 +1139,7 @@ def answered_document(data: Mapping[str, Any]) -> bool:
     )
 
 
-@dataclass
-class AnswerVersions:
+class AnswerVersions(NamedTuple):
     transcript: handle.Session
     page: Page
     found: dict[str | None, list[session.DocCall]]

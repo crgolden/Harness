@@ -1,7 +1,6 @@
 import re
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
-from typing import Any, TypeGuard
+from typing import Any, NamedTuple, TypeGuard
 
 from harness import ports
 from harness.shared import audit_catalog, claude_code_protocol, deferred_pattern, json_fields, plain_words, text_lines
@@ -87,8 +86,7 @@ def tool_result_messages(content: list[Any]) -> list[Row]:
     return found
 
 
-@dataclass(frozen=True)
-class Cataloged:
+class Cataloged(NamedTuple):
     at: str
     uuid: str
     found: list[Row]

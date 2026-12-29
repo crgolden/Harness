@@ -1,6 +1,8 @@
 import argparse
 import concurrent.futures
 import ctypes
+import dataclasses
+import inspect
 import os
 import shutil
 import socket
@@ -21,6 +23,7 @@ from harness.hooks import (
     invoke_hook_dispatcher,
     merged_branches,
     parking_lot_commits,
+    session_start,
     stop_bugged,
     work_product_closure,
 )
@@ -44,6 +47,7 @@ FIRST_USE_MODULES = (
 FIRST_USE_LIBRARIES = tuple(
     library.__name__ for library in (ctypes, shutil, socket, tempfile, zipfile, concurrent.futures)
 )
+RECORD_LIBRARIES = (dataclasses.__name__, inspect.__name__)
 ORDINARY_USE = """import sys
 from harness.adapters import file_io
 folder = file_io.long_name(sys.argv[{folder}])
@@ -80,6 +84,24 @@ def test_must_not_load_a_library_most_calls_never_use_with_a_hook_entry(entry: s
     added = added_imports(entry)
     assert entry in added
     assert not set(FIRST_USE_LIBRARIES) & set(added)
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        hook_dispatcher.__name__,
+        stop_hook.__name__,
+        invoke_hook_dispatcher.INVOKE_GATE_CADENCE_CHECK,
+        gate_status.__name__,
+        work_product_closure.__name__,
+        parking_lot_commits.__name__,
+        session_start.__name__,
+    ],
+)
+def test_must_not_load_a_library_that_builds_records_with_any_hook_module(module: str) -> None:
+    added = added_imports(module)
+    assert module in added
+    assert not set(RECORD_LIBRARIES) & set(added)
 
 
 def test_must_not_load_a_library_to_name_a_folder_take_a_free_lock_or_write_a_file(tmp_path: Path) -> None:

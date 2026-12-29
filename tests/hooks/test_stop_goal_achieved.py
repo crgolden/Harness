@@ -126,7 +126,7 @@ def test_must_build_the_live_goal_reader_over_the_handed_adapters() -> None:
 
 def stopping(achieved_goal: bool) -> tuple[types.SimpleNamespace, FakeFiles]:
     bench, files = Bench(), FakeFiles()
-    refused = check.Refused(files=files, clock=lambda: bench.moment, record=dropped)
+    refused = check.Refused(files=files, clock=lambda: bench.moment, record=dropped, deferred={})
     decision = check.Decision(
         files=files,
         refused=refused,

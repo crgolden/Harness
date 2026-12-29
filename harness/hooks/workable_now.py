@@ -2,8 +2,7 @@ import functools
 import json
 import os
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from harness import ports
 from harness.shared import messages, sha256_digest, text_lines
@@ -36,8 +35,7 @@ class StateFiles(ports.TextFiles, Protocol):
     def make_dirs(self, path: str) -> None: ...
 
 
-@dataclass(frozen=True)
-class Workable:
+class Workable(NamedTuple):
     item_or_holds: Callable[[handle.Session], tuple[str | None, str | None, Any]]
     owed: Callable[[str], Sequence[str]]
     is_master: Callable[[], bool]

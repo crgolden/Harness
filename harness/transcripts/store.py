@@ -1,6 +1,5 @@
 import contextlib
 import copy
-import dataclasses
 import enum
 import functools
 import heapq
@@ -139,8 +138,7 @@ TARGET_NAME = "target_name"
 CALLED = "called"
 ENDED = "ended"
 STOPPED = "stopped"
-NATIVE_COLUMNS = tuple(field.name for field in dataclasses.fields(columns.Native) if columns.record_column(field))
-RECORD_COLUMNS = (START, LENGTH, *NATIVE_COLUMNS, BODY)
+RECORD_COLUMNS = (START, LENGTH, *columns.RECORD_COLUMNS, BODY)
 BLOCK_COLUMNS = (RECORD, *columns.NativeBlock._fields)
 DOC_FIELD_NAMES = "fields"
 DOC_FIELDS = tuple(name for name in columns.NativeDoc._fields if name != DOC_FIELD_NAMES)
@@ -231,7 +229,7 @@ def tables(*created: tuple[str, str]) -> dict[str, str]:
 DERIVED_TABLES = tables(
     created_table(
         RECORDS,
-        f"{START} INTEGER PRIMARY KEY, {LENGTH} INTEGER NOT NULL, {COLUMN_JOIN.join(NATIVE_COLUMNS)}, "
+        f"{START} INTEGER PRIMARY KEY, {LENGTH} INTEGER NOT NULL, {COLUMN_JOIN.join(columns.RECORD_COLUMNS)}, "
         f"{BODY} TEXT NOT NULL",
     ),
     created_table(BLOCKS, f"{COLUMN_JOIN.join(BLOCK_COLUMNS)}, PRIMARY KEY({RECORD}, {ORDINAL})", WITHOUT_ROWID),
@@ -1039,11 +1037,10 @@ def process_transcripts(adapters: Adapters) -> Transcripts:
     )
 
 
-@dataclasses.dataclass(frozen=True)
-class Plan:
+class Plan(NamedTuple):
     terms: tuple[str, ...] = ()
     values: tuple[Any, ...] = ()
-    index: str | None = None
+    seeks: str | None = None
     blocks: bool = False
     nested: bool = False
     lower: int = NO_ROW
@@ -1063,7 +1060,7 @@ def joined_term(plan: Plan, term: str, values: Sequence[Any] = NO_VALUES) -> Pla
 
 
 def driven_by(plan: Plan, index: str, blocks: bool) -> Plan:
-    return plan if plan.index is not None else copy.replace(plan, index=index, blocks=blocks)
+    return plan if plan.seeks is not None else copy.replace(plan, seeks=index, blocks=blocks)
 
 
 HELD_BLOCK = "held"
@@ -1077,8 +1074,8 @@ def block_term(sql: str) -> str:
 
 
 def with_block_condition(plan: Plan, sql: str, values: Sequence[Any], index: str) -> Plan:
-    if plan.index is None:
-        return joined_term(copy.replace(plan, index=index, blocks=True), sql, values)
+    if plan.seeks is None:
+        return joined_term(copy.replace(plan, seeks=index, blocks=True), sql, values)
     return joined_term(plan, block_term(sql), values)
 
 
@@ -1117,8 +1114,8 @@ def id_plans(plan: Plan, query: Query) -> list[Plan]:
     if query.tool_use_ids is None:
         return [plan]
     ids = sorted(query.tool_use_ids)
-    if plan.index is None:
-        seeking = copy.replace(plan, index=USE_INDEX[0], nested=True)
+    if plan.seeks is None:
+        seeking = copy.replace(plan, seeks=USE_INDEX[0], nested=True)
         return [joined_term(seeking, RECORDS_OF_USES.format(values=marks(len(group))), group) for group in grouped(ids)]
     return [joined_term(plan, block_term(VALUES_IN.format(column=TOOL_USE_ID, values=marks(len(ids)))), ids)]
 
@@ -1214,7 +1211,7 @@ def candidate_statement(plan: Plan, order: str) -> str:
     key = f"{BLOCKS}.{RECORD}" if plan.blocks else f"{RECORDS}.{START}"
     bounds = (f"{key} < ?", f"{key} > ?") if order == DESCENDING else (f"{key} > ?", f"{key} < ?")
     where = AND.join(f"({term})" for term in (*plan.terms, *bounds))
-    source = CANDIDATE_SOURCES[(plan.blocks, plan.index is not None and not plan.nested)].format(index=plan.index)
+    source = CANDIDATE_SOURCES[(plan.blocks, plan.seeks is not None and not plan.nested)].format(index=plan.seeks)
     return CANDIDATES.format(source=source, where=where, key=key, order=order)
 
 
@@ -1268,10 +1265,10 @@ def candidates(read: Reader, query: Query, paged: Paging) -> Iterator[Candidate]
     return (next(same) for _, same in itertools.groupby(merged, key=lambda found: found[0]))
 
 
-@dataclasses.dataclass
 class Rows:
-    read: Reader
-    called: dict[str, str | None] = dataclasses.field(default_factory=dict)
+    def __init__(self, read: Reader) -> None:
+        self.read = read
+        self.called: dict[str, str | None] = {}
 
     def stored(self, candidate: Candidate) -> tuple[Stored, bytes]:
         start, length, body = candidate
@@ -1608,7 +1605,7 @@ def line_statements(line: bytes, start: int) -> list[Statement]:
     body = line.removesuffix(LINE_BREAK)
     native, ended = record_facts(body)
     text = body.decode(text_lines.UTF8, errors=text_lines.REPLACE)
-    stored = (start, len(line), *(getattr(native, column) for column in NATIVE_COLUMNS), text)
+    stored = (start, len(line), *(getattr(native, column) for column in columns.RECORD_COLUMNS), text)
     return [(INSERT_RECORD, stored), *native_statements(start, native, ended)]
 
 
@@ -1662,19 +1659,18 @@ class Missing(enum.Enum):
     TRANSCRIPT = enum.auto()
 
 
-@dataclasses.dataclass(frozen=True)
-class Pin:
+class Pin(NamedTuple):
     reached: int
     partial: bytes | None
-    snapshot: object = dataclasses.field(compare=False, repr=False)
-    closing: contextlib.ExitStack = dataclasses.field(compare=False, repr=False)
-    written: dict[str, dict[str, bool]] = dataclasses.field(default_factory=dict, compare=False, repr=False)
+    snapshot: object
+    closing: contextlib.ExitStack
+    written: dict[str, dict[str, bool]]
 
 
-@dataclasses.dataclass
 class Places:
-    sources: dict[int, tuple[Source, Transcripts]] = dataclasses.field(default_factory=dict)
-    stores: dict[tuple[int, str], str] = dataclasses.field(default_factory=dict)
+    def __init__(self) -> None:
+        self.sources: dict[int, tuple[Source, Transcripts]] = {}
+        self.stores: dict[tuple[int, str], str] = {}
 
     def of(self, path: str, source: Source) -> tuple[Transcripts, str]:
         asked = id(source)
@@ -1686,15 +1682,15 @@ class Places:
         return transcripts, self.stores[asked, path]
 
 
-@dataclasses.dataclass
 class Scope:
-    places: Places = dataclasses.field(default_factory=Places)
-    pins: dict[tuple[Stores, str], Pin | Missing] = dataclasses.field(default_factory=dict)
-    subagents: dict[tuple[Stores, str], Subagent | None] = dataclasses.field(default_factory=dict)
-    once: dict[tuple[int, str], tuple[object, Any]] = dataclasses.field(default_factory=dict)
-    stamps: dict[str, tuple[int, int]] = dataclasses.field(default_factory=dict)
-    turn: threading.Lock = dataclasses.field(default_factory=threading.Lock)
-    users: int = 0
+    def __init__(self) -> None:
+        self.places = Places()
+        self.pins: dict[tuple[Stores, str], Pin | Missing] = {}
+        self.subagents: dict[tuple[Stores, str], Subagent | None] = {}
+        self.once: dict[tuple[int, str], tuple[object, Any]] = {}
+        self.stamps: dict[str, tuple[int, int]] = {}
+        self.turn = threading.Lock()
+        self.users = 0
 
 
 SCOPES: list[Scope] = []
@@ -1772,7 +1768,7 @@ def opened_pin(path: str, store: str, transcripts: Transcripts) -> Pin | Missing
     except BaseException:
         closing.close()
         raise
-    return Pin(reached, partial, snapshot, closing)
+    return Pin(reached, partial, snapshot, closing, {})
 
 
 def scope_key(store: str, transcripts: Transcripts) -> tuple[Stores, str]:
@@ -1886,19 +1882,22 @@ def listed_reads() -> dict[str, Listed]:
 NO_FLOOR: tuple[Any, ...] = (None,)
 
 
-@dataclasses.dataclass
 class Subagent:
-    path: str
-    store: str
-    transcripts: Transcripts
-    session: Opened
-    stamp: tuple[int, int]
-    generation: int | None
-    gathered: dict[AnswerKey, str] = dataclasses.field(default_factory=dict)
-    opened: bool = False
-    changed: bool = False
-    listings: dict[str, frozenset[Any]] = dataclasses.field(default_factory=dict)
-    verdicts: dict[str, dict[str, bool]] = dataclasses.field(default_factory=dict)
+    def __init__(
+        self,
+        path: str,
+        store: str,
+        transcripts: Transcripts,
+        session: Opened,
+        stamp: tuple[int, int],
+        generation: int | None,
+    ) -> None:
+        self.path, self.store, self.transcripts = path, store, transcripts
+        self.session, self.stamp, self.generation = session, stamp, generation
+        self.gathered: dict[AnswerKey, str] = {}
+        self.opened = self.changed = False
+        self.listings: dict[str, frozenset[Any]] = {}
+        self.verdicts: dict[str, dict[str, bool]] = {}
 
     def pin(self) -> Pin:
         pin = pinned(self.path, self.store, self.transcripts)

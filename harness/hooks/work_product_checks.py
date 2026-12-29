@@ -2,8 +2,7 @@ import functools
 import os
 import re
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from harness import ports
 from harness.hooks.goal_pin import normalised_words
@@ -161,8 +160,7 @@ class RuleFiles(ports.FileChecks, ports.PathChecks, Protocol):
     def read_text(self, path: str, *, errors: str) -> str: ...
 
 
-@dataclass(frozen=True)
-class Checks:
+class Checks(NamedTuple):
     files: RuleFiles
     saying: Callable[[handle.Session, session.Says, str], list[session.OperatorMessage]]
     newest: Callable[[handle.Session], session.OperatorMessage | None]

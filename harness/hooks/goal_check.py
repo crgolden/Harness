@@ -3,9 +3,8 @@ import functools
 import os
 import re
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from harness.hooks import coordination, goal_clear, goal_pin, hook_timings
 from harness.ports import FileChecks, OpenedFiles, PathProbes, RealPaths
@@ -128,8 +127,7 @@ class GoalFiles(PathProbes, RealPaths, FileChecks, OpenedFiles, Protocol):
     def write_text(self, path: str, text: str) -> None: ...
 
 
-@dataclass(frozen=True)
-class Registration:
+class Registration(NamedTuple):
     config: Callable[[], tuple[str | None, str | None]]
     registered: Callable[[handle.Session, str | None, str], bool]
     consented: Callable[[handle.Session, str | None, str], bool]
@@ -137,8 +135,7 @@ class Registration:
     unconsented_reason: Callable[[str | None], messages.Text]
 
 
-@dataclass(frozen=True)
-class Goals:
+class Goals(NamedTuple):
     files: GoalFiles
     profile: str | None
     workspace: str

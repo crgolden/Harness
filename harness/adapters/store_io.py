@@ -1,10 +1,9 @@
 import contextlib
-import dataclasses
 import os
 import sqlite3
 import threading
 from collections.abc import Iterator, Sequence
-from typing import Any, Final
+from typing import Any, Final, NamedTuple
 
 from harness.adapters import file_io
 from harness.ports import StoreError
@@ -36,8 +35,7 @@ def raised_as_os_error() -> Iterator[None]:
 HELD_CONNECTIONS: dict[tuple[str, int], sqlite3.Connection | None] = {}
 
 
-@dataclasses.dataclass(frozen=True)
-class Shared:
+class Shared(NamedTuple):
     connection: sqlite3.Connection
     turn: threading.Lock
 

@@ -1,7 +1,6 @@
 import os
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from harness.hooks import user_settings
 from harness.ports import PathProbes, RealPaths, TextFiles
@@ -28,8 +27,7 @@ class ScopeFiles(PathProbes, RealPaths, TextFiles, Protocol):
     def cwd(self) -> str: ...
 
 
-@dataclass(frozen=True)
-class Scope:
+class Scope(NamedTuple):
     environ: Mapping[str, str]
     home: str
     files: ScopeFiles

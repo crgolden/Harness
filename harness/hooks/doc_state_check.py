@@ -2,8 +2,7 @@ import functools
 import os
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from dataclasses import dataclass
-from typing import Protocol
+from typing import NamedTuple, Protocol
 
 from harness.ports import ErrorRecorder
 from harness.shared import (
@@ -195,8 +194,7 @@ class DocFiles(Protocol):
     def read_text(self, path: str, *, errors: str) -> str: ...
 
 
-@dataclass(frozen=True)
-class Docs:
+class Docs(NamedTuple):
     files: DocFiles
     state_roots: Callable[[], tuple[str, ...]]
     widening: Widening

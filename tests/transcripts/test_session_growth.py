@@ -17,6 +17,7 @@ from tests.transcripts.growth_traffic import (
     EDIT_MARKS,
     EDITED_FILE,
     FEEDBACK_MARK,
+    LATE_PHRASE,
     PAGE_COLLECTION,
     PAGE_URL,
     PLANTED_GOAL,
@@ -363,6 +364,15 @@ def planted_phrase(transcript: handle.Session, adapters: Adapters, _mark: Mark) 
 def test_must_cost_a_phrase_never_asked_before_the_same_after_the_traffic_grows() -> None:
     grown = sized(TIMES * session.WALK_ROWS).asked_after(unplanted_phrase, planted_phrase)
     assert grown.grown_from(sized(TIMES).asked_after(unplanted_phrase, planted_phrase)) == {}
+
+
+def late_phrase(transcript: handle.Session, adapters: Adapters, _mark: Mark) -> object:
+    return session.operator_messages_saying(transcript, said_exactly, LATE_PHRASE, transcripts=adapters)
+
+
+def test_must_cost_a_phrase_sorting_after_every_generated_word_the_same_as_any_other() -> None:
+    late = sized(TIMES).asked_after(planted_phrase, late_phrase)
+    assert late.grown_from(sized(TIMES).asked_after(planted_phrase, unplanted_phrase)) == {}
 
 
 def repeated_prompt(transcript: handle.Session, adapters: Adapters, _mark: Mark) -> object:

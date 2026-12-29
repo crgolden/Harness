@@ -71,7 +71,7 @@ def verdict(bare: bool, streak: int, achieved: bool = False) -> tuple[check.Verd
     root, safe_id = folder(word()), word()
     held.files.write_text(os.path.join(root, safe_id + session_home.JSON_SUFFIX), json.dumps({check.STREAK: streak}))
     moment = datetime.fromtimestamp(generated.number(), UTC)
-    refused = check.Refused(files=held.files, clock=lambda: moment, record=held.errors.append)
+    refused = check.Refused(files=held.files, clock=lambda: moment, record=held.errors.append, deferred={})
     decision = check.Decision(
         files=held.files,
         refused=refused,

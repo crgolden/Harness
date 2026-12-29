@@ -1,8 +1,7 @@
 import json
 import os
 from collections.abc import Callable
-from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from harness.ports import ErrorRecorder
 from harness.shared import claude_code_protocol as protocol
@@ -44,8 +43,7 @@ class TurnFiles(Protocol):
     def write_text(self, path: str, text: str) -> None: ...
 
 
-@dataclass(frozen=True)
-class Turns:
+class Turns(NamedTuple):
     files: TurnFiles
     slot_root: str
     latch_root: str

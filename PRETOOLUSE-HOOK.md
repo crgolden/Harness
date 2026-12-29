@@ -354,7 +354,8 @@ a reference no check makes a session read; what belongs here is the wiring, the 
 - **The peer check reads only what is live.** A gate launch reads this session's transcripts and every peer's; the
   peer check, the probe check, the master's stop check and the Stop hook's own-gate reads ask `open_gates()`, which
   judges only the calls with no result yet and the launches whose task is still open (`session.open_launches`,
-  `session.task_launch`), never a finished call. The gate-step patterns run as one merged regex (`RE_GATE_STEP`), and `script_body` reads each script once
+  `session.task_launch`), never a finished call. One decision reads them once per classifier, however many checks ask.
+  The gate-step patterns run as one merged regex (`RE_GATE_STEP`), and `script_body` reads each script once
   per file version within a call.
 - **Classification.** *Inline*: a gate-step verb in the command itself (`dotnet test`, `npm run lint`,
   `pytest`, `jb inspectcode`, a `*.Tests.*.exe` ...). A plain build is not inline: one `dotnet build <path>`
@@ -809,7 +810,9 @@ own `main()` calls, so every check keeps its harness.
   set is not a baseline.
 - **What a module does at load, every call pays for.** Nothing carries over from one hook process to the next, so
   a module under `harness/hooks`, `harness/shared` or `harness/transcripts` keeps its load small: a plain record is
-  a `NamedTuple`, since a dataclass generates and compiles its methods at every start; a module-level pattern is
+  a `NamedTuple`, and one whose fields change is a plain class, since a dataclass generates and compiles its methods
+  at every start and brings `inspect` with it (`integration/hooks/test_stop_hook_import_process.py` refuses both on
+  the load); a module-level pattern is
   `deferred_pattern.deferred(lambda: re.compile(...))`, compiled at its first use; a digest comes from
   `harness/shared/sha256_digest.py`, since importing `hashlib` loads OpenSSL; and a library or a module only some
   calls reach (`subprocess`, `ctypes`, `traceback`) is imported inside the function that needs it.

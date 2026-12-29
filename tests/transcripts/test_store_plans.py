@@ -191,7 +191,7 @@ def plan_problems_of(found: Held, plans: list[store.Plan]) -> list[str]:
         statement = store.candidate_statement(plan, store.DESCENDING)
         details = found.details(statement, newest_page(plan))
         problems.extend(line for line in details if line.startswith(SCANNED) or SORTED in line)
-        problems.extend([] if any(f"{plan.index}" in line for line in details) else [statement])
+        problems.extend([] if any(f"{plan.seeks}" in line for line in details) else [statement])
     return problems
 
 
@@ -245,7 +245,7 @@ def test_must_seek_a_named_tool_s_rows_through_its_own_index(laid_out: Held) -> 
 def test_control_a_plan_whose_index_the_statement_never_names_is_reported(laid_out: Held) -> None:
     ask = store.Query(tool_names=frozenset({generated.text()}))
     plan = picks.first(store.plans_of(laid_out.read, ask, [store.Plan()]))
-    unnamed = copy.replace(plan, index=None)
+    unnamed = copy.replace(plan, seeks=None)
     assert plan_problems_of(laid_out, [unnamed]) != []
 
 

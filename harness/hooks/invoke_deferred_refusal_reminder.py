@@ -1,7 +1,6 @@
-import dataclasses
 import functools
 from collections.abc import Callable
-from typing import Any
+from typing import Any, NamedTuple
 
 from harness.hooks import stop_check
 from harness.shared import claude_code_protocol, messages
@@ -14,8 +13,7 @@ PREFIX = messages.Message(
 )
 
 
-@dataclasses.dataclass(frozen=True)
-class Deferred:
+class Deferred(NamedTuple):
     files: stop_check.DeferredFiles
     marker: Callable[[handle.Session], str | None]
     state_root: Callable[[], str]

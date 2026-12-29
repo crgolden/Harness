@@ -1,8 +1,7 @@
 import functools
 import json
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 
 from harness.hooks import hook_timings
 from harness.ports import ErrorRecorder
@@ -26,8 +25,7 @@ except OSError:
 )
 
 
-@dataclass(frozen=True)
-class Prompts:
+class Prompts(NamedTuple):
     sweep: Callable[[object, handle.Session], object]
     reminder: Callable[[dict[str, Any], handle.Session], messages.Text | None]
     prompted: Callable[[dict[str, Any], handle.Session], None]

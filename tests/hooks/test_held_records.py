@@ -26,7 +26,7 @@ def written(*records: Record) -> tuple[handle.Session, Adapters]:
 def work(*records: Record, after: session.WorkMark = session.NO_WORK) -> int | None:
     path, adapters = written(*records)
     found = held_records.work_since(path, after, counted=adapters)
-    return None if found is None else found.count
+    return None if found is None else found.moved
 
 
 def mark(*records: Record) -> session.WorkMark | None:

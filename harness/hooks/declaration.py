@@ -1,4 +1,3 @@
-import argparse
 import collections
 import contextlib
 import copy
@@ -7,9 +6,8 @@ import json
 import os
 import re
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
 
 from harness.hooks import (
     declaration_fields,
@@ -38,6 +36,9 @@ from harness.shared import (
 from harness.shared.adapter_set import Adapters, built
 from harness.shared.stop_tokens import RE_GOAL_LINE
 from harness.transcripts import handle, session
+
+if TYPE_CHECKING:
+    import argparse
 
 HELD_STAMP = 0
 INCLUSIVE_END = 1
@@ -280,12 +281,11 @@ class DeclarationFiles(Protocol):
     def append_text(self, path: str, text: str) -> None: ...
 
 
-@dataclass(frozen=True)
-class Store:
+class Store(NamedTuple):
     files: DeclarationFiles
     clock: Callable[[], datetime]
-    parsed: dict[str, tuple[Stamp, Any]] = field(default_factory=dict)
-    views: dict[str, tuple[Stamp, dict[str, Any]]] = field(default_factory=dict)
+    parsed: dict[str, tuple[Stamp, Any]]
+    views: dict[str, tuple[Stamp, dict[str, Any]]]
 
 
 DECLARATION_PARSES: dict[str, tuple[Stamp, Any]] = {}
@@ -871,8 +871,7 @@ TYPED_KINDS = frozenset({session.Said.TYPED, session.Said.REJECTED})
 ANSWERED_KINDS = frozenset({session.Said.ANSWERED})
 
 
-@dataclass(frozen=True)
-class Spoken:
+class Spoken(NamedTuple):
     saying: operator_words.Saying
     since: operator_words.Since
 
@@ -1022,8 +1021,7 @@ def parked_question_ids(transcript: handle.Session, *, adapters: Adapters) -> se
     return {doc_id for _, doc_id in parked_questions.parked_questions(transcript, parked=adapters)}
 
 
-@dataclass(frozen=True)
-class CadenceReads:
+class CadenceReads(NamedTuple):
     docs_key: str | None
     workspace: Callable[[], str]
     workspace_repo: Callable[[str], bool]
@@ -1123,8 +1121,7 @@ def unheld(_path: str) -> contextlib.AbstractContextManager[None]:
     return contextlib.nullcontext()
 
 
-@dataclass(frozen=True)
-class Cli:
+class Cli(NamedTuple):
     store: Store
     environ: Mapping[str, str]
     home: str
@@ -1141,7 +1138,7 @@ class Cli:
     landed_for: Callable[[], Callable[[str], bool]]
     clear_wait: Callable[[str], None]
     register_wait: Callable[[str, str, list[str]], None]
-    exclusive: Callable[[str], contextlib.AbstractContextManager[None]] = field(default=unheld)
+    exclusive: Callable[[str], contextlib.AbstractContextManager[None]] = unheld
 
 
 def process_cli(adapters: Adapters) -> Cli:
@@ -1187,6 +1184,8 @@ def approvals(command: argparse.ArgumentParser) -> None:
 
 
 def parser() -> argparse.ArgumentParser:
+    import argparse
+
     top = argparse.ArgumentParser(prog=PROG)
     top.add_argument(PATH)
     top.add_argument(cli_paths.TRANSCRIPT_FLAG, dest=TRANSCRIPT_NAMED)

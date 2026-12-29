@@ -1,12 +1,10 @@
 import base64
 import copy
-import dataclasses
 import enum
 import functools
 import json
 import os
 import string
-import types
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any, NamedTuple, TypeGuard
@@ -84,16 +82,17 @@ class PeerBlock(NamedTuple):
     echo_of: str | None
 
 
-@dataclasses.dataclass(frozen=True)
-class Row:
+class RowParts(NamedTuple):
     start: int
     length: int
-    record: dict[str, Any] | None = dataclasses.field(hash=False, repr=False)
-    line: bytes = dataclasses.field(repr=False)
+    record: dict[str, Any] | None
+    line: bytes
     unparsed: bool = False
     borrowed: datetime | None = None
     resent: bool = False
 
+
+class Row(RowParts):
     def text_of(self, field: str) -> str | None:
         return None if self.record is None else json_fields.text(self.record, field)
 
@@ -394,12 +393,7 @@ def record_docs(record: dict[str, Any]) -> tuple[NativeDoc, ...]:
     return tuple(found)
 
 
-APPENDED = "appended"
-APPENDED_FIELD = types.MappingProxyType({APPENDED: True})
-
-
-@dataclasses.dataclass(frozen=True)
-class Native:
+class Native(NamedTuple):
     type: str | None = None
     subtype: str | None = None
     attachment_type: str | None = None
@@ -422,16 +416,16 @@ class Native:
     content_lead: str | None = None
     prompt_lead: str | None = None
     result_lead: str | None = None
-    content: str | None = dataclasses.field(default=None, metadata=APPENDED_FIELD)
-    said: str | None = dataclasses.field(default=None, metadata=APPENDED_FIELD)
-    blocks: tuple[NativeBlock, ...] = dataclasses.field(default=(), metadata=APPENDED_FIELD)
-    deliveries: tuple[str, ...] = dataclasses.field(default=(), metadata=APPENDED_FIELD)
-    docs: tuple[NativeDoc, ...] = dataclasses.field(default=(), metadata=APPENDED_FIELD)
-    tasks: tuple[NativeTask, ...] = dataclasses.field(default=(), metadata=APPENDED_FIELD)
+    content: str | None = None
+    said: str | None = None
+    blocks: tuple[NativeBlock, ...] = ()
+    deliveries: tuple[str, ...] = ()
+    docs: tuple[NativeDoc, ...] = ()
+    tasks: tuple[NativeTask, ...] = ()
 
 
-def record_column(field: dataclasses.Field[object]) -> bool:
-    return not field.metadata.get(APPENDED, False)
+APPENDED_COLUMNS = frozenset({"content", "said", "blocks", "deliveries", "docs", "tasks"})
+RECORD_COLUMNS = tuple(name for name in Native._fields if name not in APPENDED_COLUMNS)
 
 
 UNPARSED_NATIVE = Native()

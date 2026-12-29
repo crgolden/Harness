@@ -1,12 +1,11 @@
 from collections.abc import Callable
-from dataclasses import dataclass
+from typing import NamedTuple
 
 from harness.shared.adapter_set import Adapters, built
 from harness.transcripts import handle, session
 
 
-@dataclass(frozen=True)
-class Turns:
+class Turns(NamedTuple):
     origin: Callable[[handle.Session], session.TurnOrigin | None]
 
 

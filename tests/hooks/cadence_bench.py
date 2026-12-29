@@ -237,6 +237,9 @@ class Bench:
             ),
             state_root=self.state_root,
             environ=self.environ,
+            readings=check.DecisionReadings(),
+            scripts={},
+            real_paths={},
             history_judge=self.judge_history,
         )
 

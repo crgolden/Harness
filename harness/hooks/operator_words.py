@@ -1,7 +1,6 @@
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, NamedTuple
 
 from harness.shared import plain_words
 from harness.shared.adapter_set import Adapters, built
@@ -15,8 +14,7 @@ type Saying = Callable[[handle.Session, session.Says, str], list[session.Operato
 type Since = Callable[[handle.Session, datetime], list[session.OperatorMessage] | session.Unavailable]
 
 
-@dataclass(frozen=True)
-class Words:
+class Words(NamedTuple):
     saying: Saying
     since: Since
     answers: Callable[[handle.Session], list[tuple[str, Any]]]

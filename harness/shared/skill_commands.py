@@ -1,8 +1,7 @@
 import json
 import os
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
-from typing import Protocol
+from typing import NamedTuple, Protocol
 
 from harness.shared import env_names, plain_words, session_home, workspace_names
 
@@ -22,14 +21,12 @@ class CommandFiles(Protocol):
     def read_text(self, path: str) -> str: ...
 
 
-@dataclass(frozen=True)
-class Runnable:
+class Runnable(NamedTuple):
     command: list[str]
     workspace: str
 
 
-@dataclass(frozen=True)
-class Refused:
+class Refused(NamedTuple):
     refusal: str
 
 

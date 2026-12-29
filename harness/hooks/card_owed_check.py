@@ -2,8 +2,7 @@ import functools
 import os
 import re
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 
 from harness.hooks import (
     card_owed,
@@ -125,8 +124,7 @@ RE_SET_ASIDE = deferred_pattern.deferred(
 RE_ABSOLUTE_PATH = deferred_pattern.deferred(r"[A-Za-z]:[\\/][^\"'\s]*")
 
 
-@dataclass(frozen=True)
-class Owing:
+class Owing(NamedTuple):
     cards: card_owed.Cards
     master: bool
     own_page: Callable[[str], str | None]

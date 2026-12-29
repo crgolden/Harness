@@ -129,6 +129,39 @@ def test_must_read_an_open_launch_with_no_result_as_pending() -> None:
     assert open_states(bench, transcript) == [(call, declaration_fields.PENDING)]
 
 
+def test_must_read_the_open_launches_once_in_a_decision() -> None:
+    bench = Bench()
+    transcript = bench.transcript()
+    call = bench.launch(transcript, bench.gate_command())
+    check.begin_decision(cadence=bench.cadence)
+    open_states(bench, transcript)
+    bench.launch(transcript, bench.gate_command())
+    assert open_states(bench, transcript) == [(call, declaration_fields.PENDING)]
+
+
+def test_control_the_next_decision_reads_the_open_launches_again() -> None:
+    bench = Bench()
+    transcript = bench.transcript()
+    call = bench.launch(transcript, bench.gate_command())
+    check.begin_decision(cadence=bench.cadence)
+    open_states(bench, transcript)
+    check.end_decision(cadence=bench.cadence)
+    later = bench.launch(transcript, bench.gate_command())
+    check.begin_decision(cadence=bench.cadence)
+    assert sorted(open_states(bench, transcript)) == sorted(
+        [(call, declaration_fields.PENDING), (later, declaration_fields.PENDING)]
+    )
+
+
+def test_must_read_the_open_launches_apart_for_each_classifier_in_a_decision() -> None:
+    bench = Bench()
+    transcript = bench.transcript()
+    call = bench.launch(transcript, bench.gate_command())
+    check.begin_decision(cadence=bench.cadence)
+    none_seen = session.known(check.open_gates(transcript, no_call, cadence=bench.cadence))
+    assert (none_seen, open_states(bench, transcript)) == ([], [(call, declaration_fields.PENDING)])
+
+
 def test_must_leave_out_an_open_gate_whose_finish_a_subagent_of_the_session_holds() -> None:
     bench = Bench()
     transcript = bench.transcript()

@@ -5,8 +5,7 @@ import re
 import shlex
 import string
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from harness import ports
 from harness.hooks import user_settings
@@ -473,8 +472,7 @@ class ShellFiles(ports.FileChecks, Protocol):
     def read_lines(self, path: str) -> list[str]: ...
 
 
-@dataclass(frozen=True)
-class Shell:
+class Shell(NamedTuple):
     files: ShellFiles
     git: ports.GitCalls
     reviewed: Callable[[str], bool]

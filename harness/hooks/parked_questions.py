@@ -1,8 +1,7 @@
 import re
 import string
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 
 from harness.hooks import parking_lot_fields
 from harness.hooks.goal_pin import normalised_words
@@ -54,8 +53,7 @@ ASCII_WORD = frozenset(string.ascii_lowercase + string.digits)
 type Record = dict[str, Any]
 
 
-@dataclass(frozen=True)
-class Parked:
+class Parked(NamedTuple):
     question_docs: Callable[[handle.Session, str | None, session.DocTest], list[session.DocCall]]
     page_calls: Callable[[handle.Session, str | None], list[session.PageCall]]
     operator_lines_at_most: Callable[[handle.Session, int], bool]

@@ -2,9 +2,8 @@ import functools
 import json
 import os
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from harness import ports
 from harness.hooks import goal_pin, stop_bugged
@@ -45,8 +44,7 @@ class SweepFiles(ports.TreeRemoval, Protocol):
     def append_text(self, path: str, text: str) -> None: ...
 
 
-@dataclass(frozen=True)
-class Sweep:
+class Sweep(NamedTuple):
     root: str
     local_root: str
     files: SweepFiles

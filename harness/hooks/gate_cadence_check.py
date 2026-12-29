@@ -1,7 +1,6 @@
 import ast
 import contextlib
 import copy
-import dataclasses
 import functools
 import json
 import os
@@ -12,7 +11,7 @@ import time
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 from types import FunctionType, ModuleType
-from typing import Any, Protocol, cast
+from typing import Any, NamedTuple, Protocol, cast
 
 from harness.hooks import (
     command_history,
@@ -63,6 +62,7 @@ from harness.shared import (
     run_output,
     session_home,
     sha256_digest,
+    signatures,
     skill_commands,
     stop_tokens,
     text_lines,
@@ -1151,8 +1151,7 @@ def live_commit_problems(
     return parking_lot_commits.launch_problems(workspace, session, repo, checkout, commits=adapters)
 
 
-@dataclasses.dataclass(frozen=True)
-class DeclarationReads:
+class DeclarationReads(NamedTuple):
     path: Callable[[str], str]
     load: Callable[[str], dict[str, Any] | None]
     events: Callable[[str], list[dict[str, Any]]]
@@ -1161,8 +1160,7 @@ class DeclarationReads:
     error: type[Exception]
 
 
-@dataclasses.dataclass(frozen=True)
-class OperatorReads:
+class OperatorReads(NamedTuple):
     texts: Callable[[handle.Session, session.Says, str, float | None, bool], list[str] | session.Unavailable]
     wrote: Callable[[handle.Session, float], bool]
 
@@ -1194,8 +1192,7 @@ class DecisionReadings:
         self.memo: dict[object, Any] | None = None
 
 
-@dataclasses.dataclass(frozen=True, eq=False)
-class Cadence:
+class Cadence(NamedTuple):
     files: CadenceFiles
     git: GitRun
     reviewed: Reviewed
@@ -1230,10 +1227,10 @@ class Cadence:
     records: RecordReads
     state_root: str
     environ: Mapping[str, str]
+    readings: DecisionReadings
+    scripts: dict[str, tuple[bool, str, bool]]
+    real_paths: dict[str, str]
     history_judge: Classifier | None = None
-    readings: DecisionReadings = dataclasses.field(default_factory=DecisionReadings)
-    scripts: dict[str, tuple[bool, str, bool]] = dataclasses.field(default_factory=dict)
-    real_paths: dict[str, str] = dataclasses.field(default_factory=dict)
 
     def resolved(self, path: str) -> str:
         if path not in self.real_paths:
@@ -1299,6 +1296,9 @@ def process_cadence(adapters: Adapters) -> Cadence:
         commit_problems=functools.partial(live_commit_problems, adapters=adapters),
         records=live_record_reads(adapters),
         environ=adapters.environ,
+        readings=DecisionReadings(),
+        scripts={},
+        real_paths={},
     )
     CADENCES[id(adapters)] = (adapters, cadence)
     return cadence
@@ -1309,10 +1309,8 @@ CADENCE_TAKERS: dict[FunctionType, bool] = {}
 
 
 def takes_cadence(found: FunctionType) -> bool:
-    import inspect
-
     if found not in CADENCE_TAKERS:
-        CADENCE_TAKERS[found] = CADENCE_PORT in inspect.signature(found).parameters
+        CADENCE_TAKERS[found] = CADENCE_PORT in signatures.parameters(found)
     return CADENCE_TAKERS[found]
 
 
@@ -4517,8 +4515,7 @@ def gate_status_module() -> ModuleType:
     return gate_status
 
 
-@dataclasses.dataclass(frozen=True)
-class RecordReads:
+class RecordReads(NamedTuple):
     leftover: Callable[[str], bool]
     pushed: Callable[[str], bool]
     read: Callable[[str, str], object]
@@ -4707,10 +4704,16 @@ def mark_gate_states(
         gate[STATE] = BACKGROUND if running else FINISHED
 
 
+OPEN_LAUNCHES_READING = "open-launches"
+
+
 def open_gates(
     transcript: handle.Session, classifier: Classifier, *, cadence: Cadence, alone: bool = False
 ) -> list[dict[str, Any]] | session.Unavailable:
-    scan = cadence.open_scan(transcript, scan_judges(classifier, cadence), alone)
+    judges = scan_judges(classifier, cadence)
+    asked = (OPEN_LAUNCHES_READING, transcript, judges.gate_name, judges.history_name, alone)
+    read = functools.partial(cadence.open_scan, transcript, judges, alone)
+    scan = once_a_decision(asked, read, cadence=cadence)
     if isinstance(scan, session.Unavailable):
         return scan
     gates = {gate_id: dict(gate) for gate_id, gate in scan[command_history.GATES].items()}

@@ -1,7 +1,6 @@
 import os
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
-from typing import Protocol
+from typing import NamedTuple, Protocol
 
 from harness import ports
 from harness.shared import artifact_db_calls, env_names, messages, tool_work
@@ -48,8 +47,7 @@ class BoardFiles(ports.FileChecks, Protocol):
     def write_text(self, path: str, text: str) -> None: ...
 
 
-@dataclass(frozen=True)
-class Board:
+class Board(NamedTuple):
     files: BoardFiles
     row_writes: Callable[[handle.Session, session.DocKey], list[session.ToolCall]]
     calls: Callable[[handle.Session, Sequence[str], session.CallWindow], list[session.ToolCall]]

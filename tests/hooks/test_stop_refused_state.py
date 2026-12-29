@@ -31,7 +31,9 @@ class Bench:
         self.moment = datetime.now(UTC)
         self.root = os.path.join(word(), word())
         self.safe_id = generated.session_id()
-        self.refused = check.Refused(files=self.files, clock=lambda: self.moment, record=self.errors.append)
+        self.refused = check.Refused(
+            files=self.files, clock=lambda: self.moment, record=self.errors.append, deferred={}
+        )
 
     @property
     def path(self) -> str:

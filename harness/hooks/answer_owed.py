@@ -3,8 +3,7 @@ import json
 import os
 import re
 from collections.abc import Callable, Collection
-from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import deferred_pattern, messages, plain_words, stop_tokens
@@ -103,8 +102,7 @@ class MarkFiles(Protocol):
     def read_text(self, path: str) -> str: ...
 
 
-@dataclass(frozen=True)
-class Owed:
+class Owed(NamedTuple):
     files: MarkFiles
     turn: Callable[[handle.Session], session.Turn | session.Unavailable]
     judge: Callable[[], WorkJudge]

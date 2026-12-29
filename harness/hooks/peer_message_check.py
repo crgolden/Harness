@@ -1,8 +1,7 @@
 import functools
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from harness import ports
 from harness.hooks import session_name_check
@@ -69,8 +68,7 @@ class PeerFiles(ports.FileChecks, Protocol):
     def read_text(self, path: str) -> str: ...
 
 
-@dataclass(frozen=True)
-class Peers:
+class Peers(NamedTuple):
     files: PeerFiles
     slot_holder: Holder
     registry: str

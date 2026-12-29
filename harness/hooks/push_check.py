@@ -1,8 +1,7 @@
 import functools
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 
 from harness.hooks import landing_words, parked_questions, parking_lot_fields
 from harness.ports import ErrorRecorder
@@ -51,8 +50,7 @@ REPEATED_IDS_REASON = messages.Message(
 )
 
 
-@dataclass(frozen=True)
-class Pushes:
+class Pushes(NamedTuple):
     repeated: Callable[[handle.Session, str, str | None], bool]
     named_before: Callable[[handle.Session, str, str | None], bool]
     parked: Callable[[handle.Session], list[tuple[Any, str]]]

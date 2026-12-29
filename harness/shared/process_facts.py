@@ -1,5 +1,5 @@
-from dataclasses import dataclass
 from datetime import timedelta
+from typing import NamedTuple
 
 from harness.shared import deferred_pattern
 
@@ -19,8 +19,7 @@ RE_ELAPSED = deferred_pattern.deferred(
 )
 
 
-@dataclass(frozen=True)
-class Liveness:
+class Liveness(NamedTuple):
     opened: bool
     access_denied: bool
     active: bool

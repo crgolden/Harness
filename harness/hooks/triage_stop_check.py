@@ -1,8 +1,7 @@
 import functools
 import json
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from harness import ports
 from harness.hooks import triage_root
@@ -25,8 +24,7 @@ UNJUDGED = messages.Message(
 class StopFiles(ports.RealPaths, ports.FileChecks, Protocol): ...
 
 
-@dataclass(frozen=True)
-class Stops:
+class Stops(NamedTuple):
     files: StopFiles
     environ: Mapping[str, str]
     outputs: Callable[[handle.Session], list[session.ToolCall] | session.Unavailable]

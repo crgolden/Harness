@@ -1,4 +1,3 @@
-import dataclasses
 import functools
 import json
 import os
@@ -6,7 +5,7 @@ import re
 from collections.abc import Callable, Collection, Sequence
 from datetime import UTC, datetime
 from types import ModuleType
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from harness.hooks import commit_blocks, declaration, declaration_fields, parking_lot_fields, work_product_items
 from harness.ports import ErrorRecorder, FileChecks, FolderListing, RealPaths, Reported, ReportedGit
@@ -175,8 +174,7 @@ class GateRecords(Protocol):
     def landed_state(self, repo: str, workspace: str, checkout: str) -> str: ...
 
 
-@dataclasses.dataclass(frozen=True)
-class Commits:
+class Commits(NamedTuple):
     files: LotFiles
     git: ReportedGit
     gates: GateRecords
@@ -190,7 +188,7 @@ class Commits:
     home: str
     clock: Callable[[], float]
     record_error: ErrorRecorder
-    gate_states: dict[GateKey, str] = dataclasses.field(default_factory=dict)
+    gate_states: dict[GateKey, str]
 
 
 GATE_STATES: dict[GateKey, str] = {}
@@ -206,8 +204,7 @@ def gate_status_module() -> ModuleType:
     return gate_status
 
 
-@dataclasses.dataclass(frozen=True)
-class LiveGates:
+class LiveGates(NamedTuple):
     adapters: Adapters
 
     def checkouts(self, repo: str, workspace: str) -> list[str]:
@@ -265,8 +262,7 @@ def process_commits(adapters: Adapters) -> Commits:
     )
 
 
-@dataclasses.dataclass(frozen=True)
-class Rule:
+class Rule(NamedTuple):
     REPO_NAME: re.Pattern[str]
     items_in_flight: Callable[..., dict[str, list[str]]]
     resolve_checkout: Callable[..., str]
@@ -1115,8 +1111,7 @@ def launch_problems(
     return scope_problems(scope, entries, owed_checkouts(scope, {repo: [checkout]}), editing=editing, readiness=False)
 
 
-@dataclasses.dataclass(frozen=True)
-class RepoScope:
+class RepoScope(NamedTuple):
     repo: str
     workspace: str
     session_id: str

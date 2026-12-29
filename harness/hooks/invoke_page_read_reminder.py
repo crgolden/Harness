@@ -2,8 +2,7 @@ import functools
 import json
 import os
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from harness.hooks import declaration_fields, hook_timings, parking_lot_fields
 from harness.shared import claude_code_protocol as protocol
@@ -46,8 +45,7 @@ class NoticeFiles(Protocol):
     def create_new(self, path: str) -> None: ...
 
 
-@dataclass(frozen=True)
-class Notices:
+class Notices(NamedTuple):
     files: NoticeFiles
     root: str
     marker: Callable[[handle.Session], str | None]

@@ -3,8 +3,7 @@ import json
 import os
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from harness.hooks import parked_questions, parking_lot_fields, start_lines
 from harness.ports import ErrorRecorder
@@ -23,8 +22,7 @@ class ObligationFiles(Protocol):
     def read_text(self, path: str, *, errors: str) -> str: ...
 
 
-@dataclass(frozen=True)
-class Obligations:
+class Obligations(NamedTuple):
     files: ObligationFiles
     parking_dirs: Callable[[str], list[str]]
     parked: parked_questions.Parked

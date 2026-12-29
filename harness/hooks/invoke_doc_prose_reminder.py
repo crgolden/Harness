@@ -1,7 +1,6 @@
 import os
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 
 from harness.hooks.doc_state_check import EXEMPT_PREFIXES, FENCE, state_roots_under, status_docs_in, under_root
 from harness.hooks.invoke_comment_reminder import added_lines
@@ -38,8 +37,7 @@ TELLS_HEADER = messages.Message(
 type ScanLine = Callable[[str], Iterable[tuple[str, str]]]
 
 
-@dataclass(frozen=True)
-class Prose:
+class Prose(NamedTuple):
     transient: tuple[str, ...]
     status_docs: frozenset[str]
 

@@ -3,7 +3,7 @@ import os
 import subprocess
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from typing import NamedTuple
 
 from harness.shared import env_names, git_args, git_program, machine_name, os_names, process_facts, text_lines
 
@@ -17,15 +17,13 @@ PROMPT_OFF = "0"
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
-@dataclass(frozen=True)
-class ProcessRun:
+class ProcessRun(NamedTuple):
     returncode: int | None
     stdout: str | None
     stderr: str | None
 
 
-@dataclass(frozen=True)
-class ByteRun:
+class ByteRun(NamedTuple):
     returncode: int | None
     stdout: bytes | None
     stderr: str | None
@@ -112,8 +110,7 @@ CLOCK_TICKS = "SC_CLK_TCK"
 PS_ELAPSED = ("ps", "-o", "etime=", "-p")
 
 
-@dataclass(frozen=True)
-class ProcessStatus:
+class ProcessStatus(NamedTuple):
     opened: bool
     access_denied: bool
     created: int | None

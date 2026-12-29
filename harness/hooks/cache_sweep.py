@@ -1,10 +1,9 @@
 import contextlib
-import dataclasses
 import json
 import os
 import time
 from collections.abc import Callable, Sequence
-from typing import Protocol
+from typing import NamedTuple, Protocol
 
 from harness.shared import atomic_write, claude_temp
 from harness.shared.adapter_set import Adapters, built
@@ -32,8 +31,7 @@ class SweepFiles(Protocol):
     def write_text(self, path: str, text: str) -> None: ...
 
 
-@dataclasses.dataclass(frozen=True)
-class Sweep:
+class Sweep(NamedTuple):
     files: SweepFiles
     roots: Sequence[str]
     stamp: str
@@ -45,15 +43,13 @@ class Sweep:
     stale_after: float = STALE_AFTER_SECONDS
 
 
-@dataclasses.dataclass(frozen=True)
-class Stale:
+class Stale(NamedTuple):
     path: str
     folder: bool
     store: bool = False
 
 
-@dataclasses.dataclass(frozen=True)
-class Window:
+class Window(NamedTuple):
     stale: list[Stale]
     following: int
 

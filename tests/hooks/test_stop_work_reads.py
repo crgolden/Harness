@@ -38,6 +38,7 @@ class ScanCadence(FakeCadence):
         self.ended: list[dict[str, Any]] = []
         self.moments: list[float] = []
         self.opened: list[handle.Session] = []
+        self.launches: list[Any] = []
         self.work_product: Any = None
         self.unreadable = False
         self.recorded: dict[str, list[str]] = {}
@@ -47,6 +48,7 @@ class ScanCadence(FakeCadence):
 
     def open_gates(self, transcript: handle.Session, launches: Any) -> list[dict[str, Any]]:
         self.opened.append(transcript)
+        self.launches.append(launches)
         return [task for task in self.tasks if launches(task[claude_code_protocol.COMMAND])]
 
     def is_live(self, task: dict[str, Any], now: float) -> bool:
@@ -197,6 +199,13 @@ def test_must_ask_once_for_the_open_launches_of_the_session() -> None:
     bench = Bench()
     bench.running()
     assert bench.cadence.opened == [bench.transcript]
+
+
+def test_must_ask_the_same_read_whether_it_looks_for_a_gate_or_for_any_work() -> None:
+    bench = Bench()
+    bench.running()
+    bench.working()
+    assert bench.cadence.launches == [check.any_command, check.any_command]
 
 
 def test_must_count_any_live_background_task_as_its_own_work() -> None:

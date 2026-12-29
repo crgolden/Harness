@@ -90,7 +90,7 @@ class Bench:
         self.path = os.path.join(self.folder, generated.lowercase_token())
         self.transcript = transcript_fixtures.placed(self.folder)
         self.home = os.path.join(self.files.working, generated.lowercase_token())
-        self.store = declaration.Store(self.files, lambda: self.now)
+        self.store = declaration.Store(self.files, lambda: self.now, parsed={}, views={})
 
     def later(self) -> str:
         return (self.now + span()).isoformat()

@@ -1,8 +1,7 @@
 import contextlib
-import dataclasses
 import os
 from collections.abc import Callable, Iterator
-from typing import BinaryIO, Protocol
+from typing import BinaryIO, NamedTuple, Protocol
 
 from harness import ports
 from harness.shared import claude_code_protocol, sha256_digest, text_lines
@@ -17,8 +16,7 @@ DATA_START = 0
 NO_BYTES = 0
 
 
-@dataclasses.dataclass(frozen=True)
-class PlacedLine:
+class PlacedLine(NamedTuple):
     start: int
     end: int
     raw: bytes

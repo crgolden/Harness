@@ -163,6 +163,11 @@ def test_control_the_derivation_skips_a_generator_function() -> None:
     assert stop_timings.callees([generator_caller.__code__], namespace_of(rows, generator_caller)) == []
 
 
+def test_must_name_every_generator_kind_as_the_interpreter_does() -> None:
+    named = inspect.CO_GENERATOR | inspect.CO_ITERABLE_COROUTINE | inspect.CO_ASYNC_GENERATOR
+    assert named == stop_timings.GENERATOR_FLAGS
+
+
 def test_a_timed_copy_returns_what_the_check_returned_and_counts_the_call() -> None:
     name, answer = word(), word()
     copy = stop_timings.timed(name, lambda value: value)

@@ -1,9 +1,8 @@
 import os
 import sys
 from collections.abc import Mapping
-from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, NamedTuple, Protocol
 
 from harness.ports import ErrorRecorder, LogAppends
 
@@ -52,8 +51,7 @@ def caught_at(error: BaseException, depth: int = HANDLER_DEPTH) -> str:
     return CAUGHT_AT.format(file=os.path.basename(frame.filename), line=frame.lineno, name=frame.name)
 
 
-@dataclass(frozen=True)
-class Occasion:
+class Occasion(NamedTuple):
     moment: datetime
     pid: int
     caught: str

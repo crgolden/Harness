@@ -1,6 +1,6 @@
 import os
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from typing import NamedTuple
 
 from harness.ports import RealPaths
 from harness.shared import claude_code_protocol, claude_temp, session_home
@@ -11,8 +11,7 @@ OUTSIDE = "path {path!r} is outside every folder a command may open"
 SEPARATORS = "\\/"
 
 
-@dataclass(frozen=True)
-class StateRoots:
+class StateRoots(NamedTuple):
     scratch: str
     account: str
     gates: str

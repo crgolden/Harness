@@ -3,9 +3,8 @@ import json
 import os
 import re
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from harness import ports
 from harness.hooks import declaration_fields as fields
@@ -233,8 +232,7 @@ def deferral_problem(text: str | None, view: dict[str, Any] | None, blocks: Bloc
     return messages.text(REASON, how=messages.text(how), phrase=phrase, count=len(open_ids), items=items)
 
 
-@dataclass(frozen=True)
-class Session:
+class Session(NamedTuple):
     declaration_path: Callable[[str], str]
     view: Callable[[str], dict[str, Any] | None]
     blocks: Callable[[handle.Session, str, str], BlockChecks]

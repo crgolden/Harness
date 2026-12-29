@@ -3,8 +3,7 @@ import functools
 import json
 import os
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from harness import ports
 from harness.hooks import goal_clear, parking_lot_fields
@@ -47,8 +46,7 @@ class AuditFiles(ports.RealPaths, ports.OpenedFiles, Protocol):
     def read_lines(self, path: str) -> list[str]: ...
 
 
-@dataclass(frozen=True)
-class Audits:
+class Audits(NamedTuple):
     root: str
     files: AuditFiles
     link: Callable[[handle.Session, str], handle.Session]

@@ -35,7 +35,7 @@ class Out:
             operator_marker=lambda transcript: self.marker,
             goal_yields=lambda *handed: self.yields,
             ends=lambda *handed: self.ended,
-            refused=check.Refused(files=self.files, clock=lambda: self.moment, record=dropped),
+            refused=check.Refused(files=self.files, clock=lambda: self.moment, record=dropped, deferred={}),
         )
 
     def judged(self, decided: check.Verdict, answered: bool = False, said: str | None = None) -> dict[str, Any]:

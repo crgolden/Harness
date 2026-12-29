@@ -1,9 +1,8 @@
-import dataclasses
 import os
 import re
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, NamedTuple
 
 from harness.shared import (
     claude_code_protocol,
@@ -152,8 +151,7 @@ AGENT_TOOLS = {claude_code_protocol.AGENT, claude_code_protocol.TASK}
 type Judge = Callable[[str], object]
 
 
-@dataclasses.dataclass(frozen=True)
-class Judges:
+class Judges(NamedTuple):
     gate: Judge
     history: Judge
     gate_name: str
@@ -255,8 +253,7 @@ def history_launch(call: session.ToolCall) -> str | None:
     return launch_command(call)
 
 
-@dataclasses.dataclass(frozen=True)
-class HistoryAsk:
+class HistoryAsk(NamedTuple):
     checkout_of: session.CheckoutOf
     probe: Judge
     checkout: str | None

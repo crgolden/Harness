@@ -1,13 +1,11 @@
-import dataclasses
 import types
 from collections.abc import Callable, Mapping
-from typing import Any
+from typing import Any, NamedTuple
 
 from harness.ports import ErrorRecorder
 
 
-@dataclasses.dataclass(frozen=True)
-class Adapters:
+class Adapters(NamedTuple):
     files: Any
     git: Any
     run: Callable[..., Any]

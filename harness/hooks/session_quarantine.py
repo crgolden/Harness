@@ -2,9 +2,8 @@ import json
 import os
 import re
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from harness import ports
 from harness.ports import ErrorRecorder
@@ -51,8 +50,7 @@ class QuarantineFiles(ports.AtomicWrites, ports.PathChecks, Protocol):
     def read_text(self, path: str) -> str: ...
 
 
-@dataclass(frozen=True)
-class Quarantine:
+class Quarantine(NamedTuple):
     root: str
     files: QuarantineFiles
     halts: Callable[[handle.Session], list[session.Halt]]

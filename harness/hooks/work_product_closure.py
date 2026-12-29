@@ -1,4 +1,3 @@
-import dataclasses
 import functools
 import json
 import operator
@@ -314,8 +313,7 @@ class CadenceReads(CommandReads, Protocol):
     def work_product_path(self, transcript: handle.Session) -> object: ...
 
 
-@dataclasses.dataclass(frozen=True)
-class Closure:
+class Closure(NamedTuple):
     files: ClosureFiles
     git: ports.GitCalls
     read_view: Callable[[str], Record | None]
@@ -640,13 +638,12 @@ class KnownWrites(NamedTuple):
     dirty: tuple[str, ...]
 
 
-@dataclasses.dataclass(frozen=True)
-class EditLedger:
+class EditLedger(NamedTuple):
     marks: Mapping[str, session.EditMark]
     unsettled: Edits
     settled: Mapping[str, SettledCheckout]
     worked: frozenset[str]
-    known: Mapping[str, KnownWrites] = dataclasses.field(default_factory=dict)
+    known: Mapping[str, KnownWrites]
 
 
 class Folded(NamedTuple):
@@ -692,7 +689,7 @@ def read_edit_ledger(path: str, *, closure: Closure) -> EditLedger:
             {checkout: kept_writes(*kept) for checkout, kept in held.get(KNOWN, {}).items()},
         )
     except AttributeError, KeyError, TypeError, ValueError:
-        return EditLedger({}, {}, {}, frozenset())
+        return EditLedger({}, {}, {}, frozenset(), {})
 
 
 def write_ledger(path: str, held: object, *, closure: Closure) -> None:
@@ -776,7 +773,7 @@ def folded_edits(
         target: edit for target, edit in timed_edits(past.landed).items() if not edited_before(edit, seen.get(target))
     }
     unsettled = {**seen, **landed}
-    ledger = EditLedger(past.marks, unsettled, settled, held.worked | worked_checkouts(unsettled, checkouts))
+    ledger = EditLedger(past.marks, unsettled, settled, held.worked | worked_checkouts(unsettled, checkouts), {})
     return Folded(held, ledger, seen, timed_edits(past.waiting))
 
 
@@ -824,7 +821,7 @@ def settled_ledger(
         for checkout, edits in settling.items()
         if (stamp := held_stamps[checkout]) is not None
     }
-    return EditLedger(folded.ledger.marks, unsettled, {**earlier, **settled}, folded.ledger.worked)
+    return EditLedger(folded.ledger.marks, unsettled, {**earlier, **settled}, folded.ledger.worked, {})
 
 
 def dirty_edits(edits: Edits, places: Places, changed: Mapping[str, set[str] | None]) -> list[Dirty]:
@@ -1618,8 +1615,7 @@ def unapproved_standing(
     ]
 
 
-@dataclasses.dataclass(frozen=True)
-class ClosureJudges:
+class ClosureJudges(NamedTuple):
     approved: Callable[[str], bool] | None = None
     failed_here: Callable[[str, str, str, str], bool] | None = None
     blocked: Callable[[str, str], bool] | None = None

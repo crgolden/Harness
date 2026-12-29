@@ -6,9 +6,8 @@ import json
 import os
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from harness import ports
 from harness.shared import (
@@ -212,8 +211,7 @@ class StatusFiles(
     def remove_tree(self, path: str) -> None: ...
 
 
-@dataclass(frozen=True)
-class Statuses:
+class Statuses(NamedTuple):
     files: StatusFiles
     run: Callable[..., ports.Reported]
     process_status: Callable[[int], ports.ProcessState]
@@ -221,8 +219,8 @@ class Statuses:
     now: Callable[[], datetime]
     make_scratch: Callable[[str], str]
     workspace: Callable[[], str]
+    parsed: dict[str, tuple[tuple[int, int], Any]]
     platform: str = os.name
-    parsed: dict[str, tuple[tuple[int, int], Any]] = field(default_factory=dict)
 
 
 MEMO: list[Statuses] = []
@@ -257,6 +255,7 @@ def process_statuses(adapters: Adapters) -> Statuses:
         now=utc_now,
         make_scratch=functools.partial(scratch_in, adapters.files),
         workspace=functools.partial(session_home.workspace_root, adapters.environ),
+        parsed={},
     )
     MEMO[:] = [made]
     return made

@@ -1,5 +1,4 @@
 import functools
-import inspect
 import time
 import types
 from collections.abc import Callable, Iterable
@@ -16,7 +15,10 @@ UNTIMED_SPAN = "untimed"
 TIMINGS: dict[Any, Any] = {}
 CHILD_TIME: list[Any] = []
 SETTLED: dict[str, str] = {}
-GENERATOR_FLAGS = inspect.CO_GENERATOR | inspect.CO_ASYNC_GENERATOR | inspect.CO_ITERABLE_COROUTINE
+GENERATOR = 0x20
+ITERABLE_COROUTINE = 0x100
+ASYNC_GENERATOR = 0x200
+GENERATOR_FLAGS = GENERATOR | ITERABLE_COROUTINE | ASYNC_GENERATOR
 
 
 def reset() -> None:

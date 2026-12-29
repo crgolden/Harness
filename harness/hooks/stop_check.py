@@ -1,6 +1,5 @@
 import collections
 import contextlib
-import dataclasses
 import functools
 import itertools
 import json
@@ -122,6 +121,7 @@ from harness.shared import (
     run_output,
     session_home,
     sha256_digest,
+    signatures,
     stop_tokens,
     text_lines,
     tool_work,
@@ -656,16 +656,7 @@ def refusal_fact(kind: str | None, open_items: list[tuple[str, str]]) -> list[st
 
 @functools.cache
 def adapter_parameters(check: Callable[..., Any]) -> tuple[str, ...]:
-    import annotationlib
-    import inspect
-
-    return tuple(
-        name
-        for name, parameter in inspect.signature(
-            check, annotation_format=annotationlib.Format.STRING
-        ).parameters.items()
-        if parameter.kind is inspect.Parameter.KEYWORD_ONLY and Adapters.__name__ in str(parameter.annotation)
-    )
+    return signatures.keyword_only_naming(check, Adapters.__name__)
 
 
 def live_check(check: Callable[..., Any], adapters: Adapters) -> Callable[..., Any]:
@@ -680,12 +671,11 @@ def live_checks(names: Iterable[str], adapters: Adapters) -> dict[str, Any]:
 class RefusedFiles(ports.TextFiles, ports.FileChecks, ports.LogAppends, Protocol): ...
 
 
-@dataclasses.dataclass(frozen=True)
-class Refused:
+class Refused(NamedTuple):
     files: RefusedFiles
     clock: Callable[[], datetime]
     record: ErrorRecorder
-    deferred: dict[str, Any] = dataclasses.field(default_factory=dict)
+    deferred: dict[str, Any]
 
 
 def process_refused(adapters: Adapters) -> Refused:
@@ -3509,9 +3499,10 @@ def process_work_reads(adapters: Adapters) -> WorkReads:
 def live_scripts(
     cadence: Any, transcript: handle.Session, reads: WorkReads, launches: Callable[..., Any]
 ) -> list[dict[str, Any]]:
-    found: list[dict[str, Any]] = session.otherwise(cadence.open_gates(transcript, launches), [])
+    found: list[dict[str, Any]] = session.otherwise(cadence.open_gates(transcript, any_command), [])
     now = reads.clock()
-    return [task for task in found if task[cadence.STATE] == cadence.BACKGROUND and cadence.is_live(task, now)]
+    running = [task for task in found if task[cadence.STATE] == cadence.BACKGROUND]
+    return [task for task in running if launches(task[claude_code_protocol.COMMAND]) and cadence.is_live(task, now)]
 
 
 def any_command(_command: str | None) -> bool:
@@ -4844,9 +4835,9 @@ class CheckoutReads(Protocol):
     def session_command_checkouts(self, transcript: handle.Session, workspace: str) -> frozenset[str]: ...
 
 
-@dataclasses.dataclass(frozen=True)
 class CommandTargets(CheckoutReads):
-    checkouts: frozenset[str]
+    def __init__(self, checkouts: frozenset[str]) -> None:
+        self.checkouts = checkouts
 
     def session_command_checkouts(self, transcript: handle.Session, workspace: str) -> frozenset[str]:
         return self.checkouts
@@ -7470,9 +7461,9 @@ def work_since_saved_mark(
     counted: tuple[int | None, int], after: session.WorkMark | None, found: session.WorkSince | None
 ) -> tuple[int | None, int]:
     since_block, work_since = counted
-    if found is None or after is None or not found.count:
+    if found is None or after is None or not found.moved:
         return since_block, work_since
-    moved = found.count
+    moved = found.moved
     return (moved if since_block == NO_COUNT else since_block), (moved if work_since == NO_COUNT else work_since)
 
 

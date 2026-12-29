@@ -5,7 +5,6 @@ import re
 import stat
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager
-from dataclasses import dataclass, field
 from typing import Any, NamedTuple, Protocol
 
 from harness.hooks import hook_timings, start_lines
@@ -275,6 +274,9 @@ class Report(NamedTuple):
     told: tuple[messages.Text, ...] = ()
 
 
+NO_REPORT = Report()
+
+
 def joined(reports: Iterable[Report]) -> Report:
     context: list[messages.Text] = []
     told: list[messages.Text] = []
@@ -488,14 +490,20 @@ def renderer_plan(facts: RendererFacts, quick_edit: messages.Text | None) -> Ren
     )
 
 
-@dataclass
 class SyncResult:
-    state: str = CURRENT
-    branch: str | None = None
-    default: str | None = None
-    head: str | None = None
-    target: str | None = None
-    detail: messages.Text | None = None
+    def __init__(
+        self,
+        state: str = CURRENT,
+        default: str | None = None,
+        head: str | None = None,
+        target: str | None = None,
+        detail: messages.Text | None = None,
+    ) -> None:
+        self.state = state
+        self.branch: str | None = None
+        self.default = default
+        self.head, self.target = head, target
+        self.detail = detail
 
 
 class GitRun(NamedTuple):
@@ -743,12 +751,11 @@ def answered_report(source: str, digest: str | None, error: str | None) -> Repor
     return Report((digest if isinstance(digest, messages.Text) else messages.Text(digest),))
 
 
-@dataclass(frozen=True)
-class StartFacts:
+class StartFacts(NamedTuple):
     reports: Sequence[Report]
     cwd: str | None
     verdict: str
-    answered: Report = field(default_factory=Report)
+    answered: Report = NO_REPORT
 
 
 def rendered_lines(texts: Sequence[messages.Text], catalog: Mapping[str, object]) -> str:

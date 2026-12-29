@@ -105,6 +105,7 @@ class Bench:
             now=lambda: self.moment,
             make_scratch=self.scratch,
             workspace=lambda: self.workspace,
+            parsed={},
             platform=os_names.WINDOWS,
         )
 

@@ -1,6 +1,5 @@
 import contextlib
 import copy
-import dataclasses
 import enum
 import functools
 import json
@@ -997,9 +996,8 @@ class CallsFrom(NamedTuple):
     order: TranscriptOrder
 
 
-@dataclasses.dataclass(frozen=True)
-class NewestCalls:
-    count: int
+class NewestCalls(NamedTuple):
+    calls: int
 
 
 class CallsSince(NamedTuple):
@@ -1030,11 +1028,11 @@ def _window_uses(
         window = CallsAfter(TranscriptOrder(window.order - _NEXT_ROW))
     if isinstance(window, CallsAfter):
         return _asked(store.named_uses(path, store.NAMED_USES_AFTER, names, (window.order,), transcripts=transcripts))
-    values = (store.FURTHEST, window.count)
+    values = (store.FURTHEST, window.calls)
     found = _asked(store.named_uses(path, store.NEWEST_USES, names, values, transcripts=transcripts))
     if isinstance(found, Unavailable):
         return found
-    return sorted(found, key=_use_place)[-window.count :]
+    return sorted(found, key=_use_place)[-window.calls :]
 
 
 def tool_calls(
@@ -2493,10 +2491,9 @@ def saved_work_mark(saved: object) -> WorkMark | None:
     return WorkMark(after, tuple(held))
 
 
-@dataclasses.dataclass(frozen=True)
-class WorkSince:
+class WorkSince(NamedTuple):
     mark: WorkMark
-    count: int
+    moved: int
 
 
 def work_since(transcript: handle.Session, after: WorkMark | None, *, transcripts: Adapters) -> WorkSince | Unavailable:
@@ -2989,7 +2986,6 @@ class StopFeedback(NamedTuple):
     text: str
 
 
-@dataclasses.dataclass(frozen=True)
 class MidTurnInput:
     pass
 
@@ -3003,7 +2999,6 @@ class StopSummary(NamedTuple):
     hooks: int | None
 
 
-@dataclasses.dataclass(frozen=True)
 class TurnEnded:
     pass
 
@@ -3027,7 +3022,6 @@ class PeerText(NamedTuple):
     text: str
 
 
-@dataclasses.dataclass(frozen=True)
 class Notification:
     pass
 
@@ -3473,34 +3467,33 @@ class SweptStores(ports.StoreReads, Protocol):
     def remove_lock(self, store: str) -> None: ...
 
 
-@dataclasses.dataclass(frozen=True)
-class StoreSweep:
+class StoreSweep(NamedTuple):
     root: str
-    _stores: SweptStores
-    _files: ports.FileChecks
+    stores: SweptStores
+    files: ports.FileChecks
 
     def group(self, root: str, name: str) -> str | None:
         member = _store_group(name)
         return None if root != self.root or member is None else os.path.join(self.root, member)
 
     def newest(self, group: str) -> float | None:
-        return self._stores.newest_change(group)
+        return self.stores.newest_change(group)
 
     def removed(self, group: str, moment: float, stale_after: float) -> bool:
         try:
-            with self._stores.try_locked(group) as held:
-                newest = self._stores.newest_change(group)
+            with self.stores.try_locked(group) as held:
+                newest = self.stores.newest_change(group)
                 if not held or (newest is not None and moment - newest <= stale_after):
                     return False
-                path = store.named_transcript(group, self._stores)
-                if path is not None and self._files.is_file(path):
-                    self._stores.refresh(group)
+                path = store.named_transcript(group, self.stores)
+                if path is not None and self.files.is_file(path):
+                    self.stores.refresh(group)
                     return False
-                self._stores.remove(group)
+                self.stores.remove(group)
         except OSError:
             return False
         with contextlib.suppress(OSError):
-            self._stores.remove_lock(group)
+            self.stores.remove_lock(group)
         return True
 
 
