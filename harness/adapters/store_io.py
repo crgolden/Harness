@@ -12,6 +12,7 @@ from harness.shared import sqlite_words
 
 NO_BUSY_WAIT: Final = 0
 WAL_SUFFIX: Final = "-wal"
+CHECKPOINT_LOG_BYTES: Final = 1024 * 1024
 SHARED_MEMORY_SUFFIX: Final = "-shm"
 CORRUPT_PREFIX: Final = "SQLITE_CORRUPT"
 NOT_A_DATABASE: Final = "SQLITE_NOTADB"
@@ -80,6 +81,18 @@ def pinned_connection(store: str) -> sqlite3.Connection:
     return connection
 
 
+def log_owes_a_checkpoint(store: str) -> bool:
+    try:
+        return os.path.getsize(store + WAL_SUFFIX) >= CHECKPOINT_LOG_BYTES
+    except FileNotFoundError:
+        return False
+
+
+def closed_keeping_the_log(connection: sqlite3.Connection) -> None:
+    connection.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
+    connection.close()
+
+
 @contextlib.contextmanager
 def snapshot(store: str) -> Iterator[Shared]:
     shared = SNAPSHOTS[store] = Shared(pinned_connection(store), threading.Lock())
@@ -89,14 +102,17 @@ def snapshot(store: str) -> Iterator[Shared]:
         with shared.turn:
             if SNAPSHOTS.get(store) is shared:
                 del SNAPSHOTS[store]
-            with file_io.exclusive(store):
-                shared.connection.close()
+            if log_owes_a_checkpoint(store):
+                with file_io.exclusive(store):
+                    shared.connection.close()
+            else:
+                closed_keeping_the_log(shared.connection)
 
 
 def closed_held(store: str) -> None:
     connection = HELD_CONNECTIONS.get(held_key(store))
     if connection is not None:
-        connection.close()
+        closed_keeping_the_log(connection)
         HELD_CONNECTIONS[held_key(store)] = None
 
 

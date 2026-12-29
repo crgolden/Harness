@@ -74,7 +74,9 @@ go; every later question, from any thread, reads that snapshot, so one hook call
 agree on one transcript state. A question asked outside one is its own scope. A write (a judge's verdict) takes the
 lock on a connection of its own and reads its result back there, since the snapshot cannot see it; the pin keeps the
 verdicts written in its scope, so a later question in that scope reads them too. The snapshot is
-closed under its turn and the lock when the scope ends. A question reads only through its pin's own snapshot: one that
+closed under its turn when the scope ends, leaving the write-ahead log beside the store, so a closing hook neither
+waits for the lock nor writes to disk while the calls beside it wait; one that finds the log at
+`CHECKPOINT_LOG_BYTES` takes the lock and folds it into the store. A question reads only through its pin's own snapshot: one that
 finds that snapshot closed or replaced (`StoreError.stale`) drops that pin and takes a new one, keeping the store, where a corrupt
 store is removed and built again. Where a transcript's store is, and which subagents a session has, are worked out once
 in that scope.

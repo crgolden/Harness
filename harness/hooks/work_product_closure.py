@@ -902,7 +902,8 @@ def uncommitted_session_edits(
     fresh = {checkout: stamps[checkout] for checkout in unknown if checkout not in begun}
     learned = learned_writes(fresh, files, cache)
     checkout_status.leave_unplanned([*begun, *learned])
-    ledger = dataclasses.replace(settled_ledger(folded, places, changed, stamps, may_join), known={**known, **learned})
+    after = settled_ledger(folded, places, changed, stamps, may_join)
+    ledger = EditLedger(after.marks, after.unsettled, after.settled, after.worked, {**known, **learned})
     remembered: StatusCache = {checkout_key(checkout): set(kept.dirty) for checkout, kept in known.items()}
     answers = {**remembered, **cache}
     if ledger != folded.held:

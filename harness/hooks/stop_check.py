@@ -5085,10 +5085,8 @@ READING_JOIN = ";"
 READING_MARK = "="
 UNPARKED_READING = "unparked"
 SLOT_READING = "slot"
-PEER_READING = "peer"
 READING_ERROR = "error"
 READING_NONE = "none"
-READING_SKIPPED = "skipped"
 RE_READING_BREAK = deferred_pattern.deferred(r"[\t\r\n" + re.escape(READING_JOIN) + "]+")
 
 
@@ -5096,11 +5094,10 @@ def reading(name: str, value: str) -> str:
     return name + READING_MARK + value
 
 
-UNPARKED_ERROR_SLOT_ERROR_PEER_ERROR = READING_JOIN.join(
+UNPARKED_ERROR_SLOT_ERROR = READING_JOIN.join(
     (
         reading(UNPARKED_READING, READING_ERROR),
         reading(SLOT_READING, READING_ERROR),
-        reading(PEER_READING, READING_ERROR),
     )
 )
 
@@ -5134,9 +5131,7 @@ def held_words(entry: object, key: str) -> bool:
 
 def wait_readings(
     transcript: handle.Session,
-    temp_root: str | None = None,
     slot_directory: str | None = None,
-    peer_gate: bool = True,
     *,
     readings: Readings | Adapters,
 ) -> str:
@@ -5144,15 +5139,13 @@ def wait_readings(
         reads = built(readings, process_readings)
         cadence = reads.cadence_module()
         if cadence is None:
-            return UNPARKED_ERROR_SLOT_ERROR_PEER_ERROR
-        root = cadence.hook_state_root() if temp_root is None else temp_root
+            return UNPARKED_ERROR_SLOT_ERROR
     except Exception as hook_error:
         hook_errors.record_through(readings, hook_error)
-        return UNPARKED_ERROR_SLOT_ERROR_PEER_ERROR
+        return UNPARKED_ERROR_SLOT_ERROR
     found = [
         unparked_reading(transcript, cadence, reads),
         slot_reading(slot_directory, cadence, reads),
-        peer_reading(transcript, root, cadence, reads) if peer_gate else reading(PEER_READING, READING_SKIPPED),
     ]
     return READING_JOIN.join(found)
 
@@ -5178,18 +5171,6 @@ def slot_reading(slot_directory: str | None, cadence: Any, reads: Readings) -> s
     except Exception as hook_error:
         reads.record(hook_error)
         return reading(SLOT_READING, READING_ERROR)
-
-
-def peer_reading(transcript: handle.Session, root: str, cadence: Any, reads: Readings) -> str:
-    try:
-        live = cadence.live_peer_gate(transcript, temp_root=root)
-        if not live:
-            return reading(PEER_READING, READING_NONE)
-        _, peer_transcript = live
-        return reading(PEER_READING, session.owner_id(peer_transcript))
-    except Exception as hook_error:
-        reads.record(hook_error)
-        return reading(PEER_READING, READING_ERROR)
 
 
 def unaccepted_wait_claim(
@@ -7719,14 +7700,7 @@ def generic_refusal(v: types.SimpleNamespace) -> tuple[str, str | None]:
         peer_waits=v.decision.peer_waits or v.adapters,
     )
     if rejected:
-        rejected_token, _ = rejected
-        v.facts[WAIT_FACT] = wait_readings(
-            v.transcript,
-            v.temp_root,
-            v.slot_directory,
-            peer_gate=rejected_token == QUEUED_TOKEN,
-            readings=v.decision.readings or v.adapters,
-        )
+        v.facts[WAIT_FACT] = wait_readings(v.transcript, v.slot_directory, readings=v.decision.readings or v.adapters)
     return generic_reason(text, action, rejected, held)
 
 

@@ -1076,8 +1076,12 @@ closed declaration, and every other declaration check (an unapproved addition, a
 is running comes before the declaration audit, on the allow path and on the refusal's reason
 (`unaccepted_wait_claim`). Readings a decision repeats are made once per hook process: `operator_texts` filters
 one transcript scan per file state, `uncommitted_paths` reads one status per checkout, and `own_work_running` is
-read once. `wait_readings` writes only to facts.log, so it never reads a peer's
-gate for a `WAITING:` (`peer=skipped`).
+read once. `wait_readings` writes only to facts.log, so it opens no peer's transcript: a gate holds the slot to its
+end, and `slot=` names the session holding it.
+
+**A long turn costs little more than a short one.** `turn_facts` asks SQLite for each of the turn's assistant records
+already cut to its texts and calls (`include_spoken`, `SPOKEN_SINCE`): the reasoning, the usage figures and the text a
+file write carries are never handed to Python. A record SQLite's strict parser refuses is handed over whole.
 
 **No stop re-reads the whole transcript.** Every transcript read in a hook is a question to one handler,
 `harness.transcripts.session`, which returns typed values; no record, line or offset leaves it. Each transcript has

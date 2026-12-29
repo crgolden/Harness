@@ -64,6 +64,22 @@ def test_must_keep_a_snapshot_its_lock_holder_took_open_after_the_lock_and_blind
     store_contract.a_snapshot_the_lock_holder_took_outlives_the_lock_and_misses_a_later_write(store_io, store)
 
 
+def test_must_leave_a_short_log_in_place_when_the_last_snapshot_closes(store: str) -> None:
+    store_contract.created_table(store_io, store)
+    with store_io.snapshot(store):
+        rows = store_contract.written(store_io, store)
+    assert os.path.getsize(store + store_io.WAL_SUFFIX) > text_lines.FILE_START
+    assert store_contract.selected(store_io, store) == rows
+
+
+def test_must_fold_a_long_log_into_the_store_when_the_last_snapshot_closes(store: str) -> None:
+    store_contract.created_table(store_io, store)
+    with store_io.snapshot(store):
+        rows = store_contract.written(store_io, store, generated.lowercase_token(store_io.CHECKPOINT_LOG_BYTES))
+    assert not os.path.exists(store + store_io.WAL_SUFFIX)
+    assert store_contract.selected(store_io, store) == rows
+
+
 def test_must_raise_a_stale_store_error_from_a_snapshot_read_after_it_closed(store: str) -> None:
     store_contract.a_snapshot_read_after_it_closed_raises_a_stale_store_error(store_io, store)
 

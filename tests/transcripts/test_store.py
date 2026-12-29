@@ -3,6 +3,7 @@ import copy
 import dataclasses
 import itertools
 import json
+import math
 import re
 from collections import Counter
 from collections.abc import Callable, Sequence
@@ -649,6 +650,62 @@ def test_must_hand_over_whole_an_unended_tail_written_while_the_transcript_is_re
     turn = turn_of(mark, ASSISTANTS)
     found = lines_since(held.path, boundary_of(mark), turn, held.transcripts, include_partial=True)
     assert found == [compact_line(marked), bytes(writing)]
+
+
+def spoken(record: Record) -> bytes:
+    held = bench(compact_lines(record))
+    found = store.since_stored(held.path, never(), USERS, transcripts=held.transcripts, include_spoken=True)
+    return picks.first([line for _, line in listed(found)])
+
+
+def spoken_blocks(record: Record) -> list[dict[str, Any]]:
+    return columns.blocks_of(json.loads(spoken(record)))
+
+
+def speech(*blocks: Record) -> Record:
+    return {protocol.TYPE: protocol.ASSISTANT, protocol.MESSAGE: {protocol.CONTENT: [*blocks]}}
+
+
+def text_block() -> Record:
+    return {protocol.TYPE: protocol.TEXT, protocol.TEXT: word()}
+
+
+@pytest.mark.parametrize("field", [protocol.CONTENT, protocol.OLD_STRING, protocol.NEW_STRING, protocol.NEW_SOURCE])
+def test_must_hand_over_a_call_without_the_text_it_writes(field: str) -> None:
+    kept = {protocol.FILE_PATH: folder(word())}
+    block = picks.first(spoken_blocks(tool_use(protocol.EDIT, {**kept, field: word()})))
+    assert columns.tool_use(block) == (protocol.EDIT, kept)
+
+
+def test_must_hand_over_every_other_input_a_call_carries() -> None:
+    given = {protocol.COMMAND: word(), protocol.MESSAGE: word(), generated.lowercase_token(): [word()]}
+    assert columns.tool_use(picks.first(spoken_blocks(tool_use(protocol.POWERSHELL, given)))) == (
+        protocol.POWERSHELL,
+        given,
+    )
+
+
+def test_must_hand_over_the_texts_in_order_and_leave_the_reasoning_out() -> None:
+    first, second = text_block(), text_block()
+    thought = {protocol.TYPE: protocol.THINKING, protocol.THINKING: word()}
+    assert spoken_blocks(speech(first, thought, second)) == [first, second]
+
+
+def test_must_hand_over_when_a_record_was_written() -> None:
+    stamp = datetime.now(UTC).isoformat()
+    record = json.loads(spoken({**assistant(word()), protocol.TIMESTAMP: stamp}))
+    assert columns.record_at(record) == datetime.fromisoformat(stamp)
+
+
+def test_must_hand_over_whole_a_record_the_strict_parser_refuses() -> None:
+    record = tool_use(protocol.POWERSHELL, {protocol.COMMAND: word(), generated.lowercase_token(): math.nan})
+    assert spoken(record) == compact_line(record)
+
+
+def test_control_a_record_silent_but_for_reasoning_is_not_handed_over() -> None:
+    held = bench(compact_lines(speech({protocol.TYPE: protocol.THINKING, protocol.THINKING: word()})))
+    found = store.since_stored(held.path, never(), USERS, transcripts=held.transcripts, include_spoken=True)
+    assert found == []
 
 
 def chunk_long_user() -> Record:

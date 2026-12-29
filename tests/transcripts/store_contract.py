@@ -14,8 +14,8 @@ def created_table(stores: Stores, path: str) -> None:
     stores.write(path, [(store.TABLES[store.CURSOR_TABLE], store.NO_VALUES)])
 
 
-def written(stores: Stores, path: str) -> list[tuple[Any, ...]]:
-    held = (generated.number(), generated.text(), generated.text())
+def written(stores: Stores, path: str, long_text: str | None = None) -> list[tuple[Any, ...]]:
+    held = (generated.number(), generated.text(), long_text or generated.text())
     stores.write(path, [(store.SAVE_CURSOR, (*KEY, *held))])
     return [held]
 

@@ -363,6 +363,7 @@ NOTIFICATION_TEXT_BRANCH = Branch(
 )
 USER_TEXT_BRANCH = typed_branch("user_text", USERS, HOLDS_TEXT)
 ASSISTANT_TEXT_BRANCH = typed_branch("assistant_text", ASSISTANTS, HOLDS_TEXT)
+ASSISTANT_USE_BRANCH = typed_branch("assistant_use", ASSISTANTS, holds_kind(claude_code_protocol.TOOL_USE))
 TEXT_ELSEWHERE_BRANCH = Branch(
     "text_elsewhere",
     all_of(f"{TYPE} NOT IN ({listed((*USERS, *ASSISTANTS))})", HOLDS_TEXT),
@@ -429,7 +430,7 @@ LINE_FLAG_BRANCHES: dict[str, tuple[Branch, ...]] = {
         ABSORBED_BRANCH,
         RIDER_BRANCH,
     ),
-    "makes_a_call": (typed_branch("assistant_use", ASSISTANTS, holds_kind(claude_code_protocol.TOOL_USE)),),
+    "makes_a_call": (ASSISTANT_USE_BRANCH,),
     "shows_words": (
         ASSISTANT_TEXT_BRANCH,
         typed_branch("assistant_thinking", ASSISTANTS, holds_kind(claude_code_protocol.THINKING)),
@@ -2116,6 +2117,7 @@ def since_stored(
     *,
     transcripts: Source,
     include_partial: bool = False,
+    include_spoken: bool = False,
 ) -> list[Placed] | Missing | None:
     if not query.bounded():
         raise ValueError(UNBOUNDED_QUERY)
@@ -2125,12 +2127,62 @@ def since_stored(
     def read(held: Held) -> list[Placed]:
         found = None if boundary is None else boundary_found(held, boundary)
         lines: list[Placed] = [] if found is None else [found]
-        lines.extend(after_row(held, query, NO_ROW if found is None else found[0].rowid))
+        after = NO_ROW if found is None else found[0].rowid
+        lines.extend(after_row(held, query, after))
+        if include_spoken:
+            lines.extend(spoken_after(held, after))
         if include_partial and held.pin.partial:
             lines.append((None, held.pin.partial))
         return lines
 
     return in_snapshot(path, transcripts, read, [])
+
+
+JSON_ROOT = "$"
+JSON_PATH_JOIN = "."
+
+
+def json_path(*keys: str) -> str:
+    return literal(JSON_PATH_JOIN.join((JSON_ROOT, *keys)))
+
+
+MESSAGE_CONTENT = json_path(claude_code_protocol.MESSAGE, claude_code_protocol.CONTENT)
+WRITTEN_BODIES = COLUMN_JOIN.join(
+    json_path(claude_code_protocol.TOOL_INPUT_FIELD, field)
+    for field in (
+        claude_code_protocol.CONTENT,
+        claude_code_protocol.OLD_STRING,
+        claude_code_protocol.NEW_STRING,
+        claude_code_protocol.NEW_SOURCE,
+    )
+)
+SPOKEN_KINDS = listed((claude_code_protocol.TEXT, claude_code_protocol.TOOL_USE))
+SPOKEN_BLOCKS = (
+    f"SELECT json_group_array(json_remove(piece.value, {WRITTEN_BODIES}) ORDER BY piece.id) "
+    f"FROM json_each({BODY}, {MESSAGE_CONTENT}) AS piece "
+    f"WHERE CASE piece.type WHEN 'object' THEN piece.value ->> {json_path(claude_code_protocol.TYPE)} END "
+    f"IN ({SPOKEN_KINDS})"
+)
+SPOKEN_RECORD = (
+    f"json_object({literal(claude_code_protocol.TYPE)}, {TYPE}, "
+    f"{literal(claude_code_protocol.TIMESTAMP)}, {BODY} -> {json_path(claude_code_protocol.TIMESTAMP)}, "
+    f"{literal(claude_code_protocol.MESSAGE)}, "
+    f"json_object({literal(claude_code_protocol.CONTENT)}, json(({SPOKEN_BLOCKS}))))"
+)
+SPOKEN_BODY = f"CASE json_valid({BODY}) WHEN 1 THEN {SPOKEN_RECORD} ELSE {BODY} END"
+SPOKEN_STARTS = " UNION ".join(
+    f"SELECT {START} FROM {RECORDS} INDEXED BY {branch_index_name(branch)} WHERE ({branch.records}) AND {START} > ?"
+    for branch in (ASSISTANT_TEXT_BRANCH, ASSISTANT_USE_BRANCH)
+)
+SPOKEN_SINCE = f"SELECT {START}, {SPOKEN_BODY} FROM {RECORDS} WHERE {START} IN ({SPOKEN_STARTS}) ORDER BY {START}"
+
+
+def spoken_after(held: Held, after: int) -> list[Placed]:
+    lines = (
+        (int(start), str(body).encode(text_lines.UTF8) + LINE_BREAK)
+        for start, body in held.read(SPOKEN_SINCE, (after, after))
+    )
+    return [(Stored(start, columns.row_of(line, start)), line) for start, line in lines]
 
 
 class SurfacedPin(NamedTuple):

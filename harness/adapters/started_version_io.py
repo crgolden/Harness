@@ -94,8 +94,10 @@ class RemovedFinder:
         source = started_version.missing_source(fullname, list(path or ()))
         if source is None or StartedLoader.sources.committed(source) is None:
             return None
-        loader: Any = StartedLoader(fullname, source)
-        return spec_from_file_location(fullname, source, loader=loader)
+        spec = spec_from_file_location(fullname, source)
+        if spec is not None:
+            spec.loader = StartedLoader(fullname, source)
+        return spec
 
 
 def born(path: str) -> float | None:

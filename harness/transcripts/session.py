@@ -2238,11 +2238,9 @@ def _facts_step(facts: TurnFacts, record: dict[str, Any]) -> tuple[TurnFacts, bo
 
 
 _TURN_END = store.Boundary(store.Query(ends_operator_turn=True))
-_FACT_LINES = store.Query(
+_FACTS_BESIDE_SPEECH = store.Query(
     either=(
         store.Query(gives_prose=True),
-        copy.replace(_ASSISTANT_LINES, has_text=True),
-        store.Query(makes_a_call=True),
         store.Query(gives_stop_feedback=True),
         store.Query(unparsed=True),
     )
@@ -2276,7 +2274,16 @@ def _in_order(placed: list[store.Placed], newest: list[store.Placed]) -> list[st
 
 def turn_facts(transcript: handle.Session, *, transcripts: Adapters) -> TurnFacts | Unavailable:
     path = _path_of(transcript)
-    placed = _asked(store.since_stored(path, _TURN_END, _FACT_LINES, transcripts=transcripts, include_partial=True))
+    placed = _asked(
+        store.since_stored(
+            path,
+            _TURN_END,
+            _FACTS_BESIDE_SPEECH,
+            transcripts=transcripts,
+            include_partial=True,
+            include_spoken=True,
+        )
+    )
     newest = _asked(store.since_stored(path, None, _NEWEST_SPOKEN, transcripts=transcripts))
     if isinstance(placed, Unavailable):
         return placed
