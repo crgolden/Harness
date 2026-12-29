@@ -1191,7 +1191,7 @@ def live_operator_reads(adapters: Adapters) -> OperatorReads:
 
 class DecisionReadings:
     def __init__(self) -> None:
-        self.memo: dict[str, Any] | None = None
+        self.memo: dict[object, Any] | None = None
 
 
 @dataclasses.dataclass(frozen=True, eq=False)
@@ -3781,7 +3781,25 @@ def plant_in_place(workspace: str, repo: str, plant: str | None, *, cadence: Cad
     return text is not None and PLANT_MARKER in text
 
 
+def once_a_decision[T](asked: tuple[object, ...], read: Callable[[], T], *, cadence: Cadence) -> T:
+    readings = cadence.readings.memo
+    if readings is None:
+        return read()
+    if asked not in readings:
+        readings[asked] = read()
+    return cast(T, readings[asked])
+
+
+CHECKOUTS_READING = "checkouts"
+COMMAND_CHECKOUTS_READING = "command-checkouts"
+
+
 def workspace_checkouts(workspace: str, *, cadence: Cadence) -> list[tuple[str, str]]:
+    read = functools.partial(read_workspace_checkouts, workspace, cadence=cadence)
+    return list(once_a_decision((CHECKOUTS_READING, workspace), read, cadence=cadence))
+
+
+def read_workspace_checkouts(workspace: str, *, cadence: Cadence) -> list[tuple[str, str]]:
     found: list[tuple[str, str]] = []
     try:
         names = sorted(cadence.files.list_dir(workspace))
@@ -3914,6 +3932,11 @@ CHECKOUT_CHANGES = shell_judging(changed_checkouts)
 
 
 def session_command_checkouts(transcript: handle.Session, workspace: str, *, cadence: Cadence) -> set[str]:
+    read = functools.partial(read_command_checkouts, transcript, workspace, cadence=cadence)
+    return set(once_a_decision((COMMAND_CHECKOUTS_READING, transcript, workspace), read, cadence=cadence))
+
+
+def read_command_checkouts(transcript: handle.Session, workspace: str, *, cadence: Cadence) -> set[str]:
     checkouts = workspace_checkouts(workspace, cadence=cadence)
     if not checkouts:
         return set()

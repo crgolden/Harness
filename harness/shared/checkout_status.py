@@ -106,6 +106,12 @@ def stamp_ahead(checkout: str) -> Any:
     return None if ahead is None else ahead.stamp
 
 
+def status_ahead(checkout: str) -> Callable[[], Any] | None:
+    key = checkout_key(checkout)
+    ahead = AHEAD.get(key) or EARLY.get(key)
+    return None if ahead is None else ahead.status
+
+
 def leave_unplanned(checkouts: Iterable[str]) -> None:
     UNPLANNED.update(map(checkout_key, checkouts))
 

@@ -34,6 +34,7 @@ FIXED_READS = (
     (store.SHELL_TARGET_NAMES, store.NO_VALUES),
     (store.TOOL_TARGET_PATHS, store.NO_VALUES),
     (store.SHELL_TARGET_PATHS, store.NO_VALUES),
+    (store.CHECKOUTS_GATED, store.NO_VALUES),
     (store.CALLED_NAME, (generated.text(),)),
     (store.READ_RECORD, (text_lines.FILE_START,)),
     (store.CLOSED_MATCH, (text_lines.FILE_START, generated.text())),

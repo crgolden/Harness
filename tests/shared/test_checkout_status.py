@@ -183,6 +183,24 @@ def test_control_the_next_decision_reads_again_a_checkout_started_before_the_las
     assert asks.checkouts == [checkout, checkout]
 
 
+@pytest.mark.parametrize("before", [checkout_status.begin_decision, checkout_status.finish_ahead])
+def test_must_hand_out_a_status_started_early_whether_or_not_the_decision_has_opened(
+    before: Callable[[], None],
+) -> None:
+    asks, checkout = Asks(), folder(word())
+    started_early(asks, checkout, word())
+    before()
+    status = checkout_status.status_ahead(checkout)
+    assert status is not None
+    status()
+    assert asks.checkouts == [checkout]
+
+
+def test_control_a_checkout_nothing_started_has_no_status_ahead() -> None:
+    started_early(Asks(), folder(word()), word())
+    assert checkout_status.status_ahead(folder(word())) is None
+
+
 def test_control_a_checkout_not_read_ahead_has_no_stamp() -> None:
     begun_ahead(Asks(), folder(word()), word())
     assert checkout_status.stamp_ahead(folder(word())) is None

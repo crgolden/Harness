@@ -310,6 +310,27 @@ def test_must_list_each_workspace_repo_with_its_worktrees() -> None:
     assert check.workspace_checkouts(bench.workspace, cadence=bench.cadence) == expected
 
 
+def test_must_list_the_workspace_checkouts_once_within_one_decision_whatever_a_caller_does_with_the_list() -> None:
+    bench = Bench()
+    repo = generated.repo_name()
+    main = bench.repo(os.path.join(bench.workspace, repo))
+    check.begin_decision(cadence=bench.cadence)
+    check.workspace_checkouts(bench.workspace, cadence=bench.cadence).clear()
+    bench.repo(os.path.join(bench.workspace, generated.repo_name()))
+    again = check.workspace_checkouts(bench.workspace, cadence=bench.cadence)
+    check.end_decision(cadence=bench.cadence)
+    assert again == [(os.path.normcase(main), repo)]
+
+
+def test_control_with_no_decision_open_the_workspace_checkouts_are_listed_every_time() -> None:
+    bench = Bench()
+    before = check.workspace_checkouts(bench.workspace, cadence=bench.cadence)
+    repo = generated.repo_name()
+    main = bench.repo(os.path.join(bench.workspace, repo))
+    after = check.workspace_checkouts(bench.workspace, cadence=bench.cadence)
+    assert (before, after) == ([], [(os.path.normcase(main), repo)])
+
+
 def test_control_a_folder_holding_no_git_is_no_repo() -> None:
     bench = Bench()
     bench.files.make_dirs(os.path.join(bench.workspace, generated.repo_name()))

@@ -1,6 +1,7 @@
 import contextlib
 import copy
 import dataclasses
+import functools
 import json
 import os
 from collections.abc import Iterator
@@ -1001,6 +1002,75 @@ def test_must_keep_no_tree_written_after_the_checkout_changed_from_the_status_it
     show_state(case, before)
     again, later = tree_again(case)
     assert again == later
+
+
+def gated_bench(verdict: str) -> TreeBench:
+    case = tree_bench()
+    show_state(case, state_entries())
+    case.bench.record(os.path.basename(case.checkout), case.checkout, {gate_status.FIELD_VERDICT: verdict})
+    return case
+
+
+def start_tree(case: TreeBench) -> None:
+    ask = functools.partial(gate_status.asked_status, statuses=case.bench.statuses)
+    gate_status.end_decision()
+    checkout_status.start_early([case.checkout], ask, lambda _: word())
+    gate_status.start_trees([case.checkout], statuses=case.bench.statuses)
+
+
+def test_must_answer_a_tree_started_before_the_decision_with_no_other_git_call() -> None:
+    case = gated_bench(gate_status.VERDICT_PASSED)
+    start_tree(case)
+    gate_status.finish_trees()
+    asked = len(case.bench.git_calls())
+    gate_status.begin_decision()
+    tree = gate_status.tree_id(case.checkout, statuses=case.bench.statuses)
+    gate_status.end_decision()
+    assert (tree, case.bench.git_calls()[asked:]) == (case.tree, [])
+
+
+@pytest.mark.parametrize("verdict", [gate_status.VERDICT_FAILED, gate_status.VERDICT_RUNNING])
+def test_control_a_checkout_whose_last_gate_did_not_pass_starts_no_tree(verdict: str) -> None:
+    case = gated_bench(verdict)
+    start_tree(case)
+    gate_status.end_decision()
+    assert case.bench.git_calls() == [gate_status.git_command(case.checkout, checkout_status.ARGUMENTS)]
+
+
+def test_control_a_checkout_with_no_status_ahead_starts_no_tree() -> None:
+    case = gated_bench(gate_status.VERDICT_PASSED)
+    gate_status.end_decision()
+    gate_status.start_trees([case.checkout], statuses=case.bench.statuses)
+    assert gate_status.TREES_AHEAD == {}
+
+
+def test_must_leave_a_failed_tree_ahead_to_the_check_that_asks_for_it() -> None:
+    case = gated_bench(gate_status.VERDICT_PASSED)
+    case.bench.route(case.checkout, gate_status.WRITE_TREE, (exit_codes.FAILED, word(), word()))
+    start_tree(case)
+    gate_status.finish_trees()
+    with pytest.raises(gate_status.GitFailed):
+        gate_status.tree_id(case.checkout, statuses=case.bench.statuses)
+
+
+def awaited(checkout: str) -> list[str]:
+    waited: list[str] = []
+    gate_status.TREES_AHEAD[checkout_status.checkout_key(checkout)] = functools.partial(waited.append, checkout)
+    return waited
+
+
+def test_must_wait_for_the_started_tree_of_the_checkout_it_reads() -> None:
+    case = tree_bench()
+    waited = awaited(case.checkout)
+    gate_status.tree_id(case.checkout, statuses=case.bench.statuses)
+    assert (waited, gate_status.TREES_AHEAD) == ([case.checkout], {})
+
+
+def test_must_wait_at_the_end_of_the_decision_for_a_started_tree_no_check_asked_for() -> None:
+    checkout = folder(word())
+    waited = awaited(checkout)
+    gate_status.end_decision()
+    assert (waited, gate_status.TREES_AHEAD) == ([checkout], {})
 
 
 def test_must_read_one_status_for_the_tree_and_the_uncommitted_files_of_a_decision() -> None:

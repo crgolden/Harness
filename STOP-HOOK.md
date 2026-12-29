@@ -864,6 +864,14 @@ status nobody asked for before it writes its timing (`checkout_status.finish_ahe
 before it anyway. Each checkout's stamp is taken before its status starts, so a status read ahead settles an edit as
 any other does, and one whose stamp could not be read settles nothing.
 
+A checkout whose last gate passed also has its tree id asked for, which costs a set of git processes once for each
+state its files take. `entries/stop_statuses.py` starts those beside the statuses (`gate_status.start_trees`), each as
+soon as its own status is in, so several changed checkouts are written at the same time. `tree_id` waits for a tree
+started for its checkout and then reads the kept one; a tree that could not be written is left for that check to ask
+again and report. `gate_status.end_decision` waits for a tree nobody asked for. The threads are plain ones
+(`side_by_side.started`): the standard library's thread pool loads a native queue and `logging`, which every hook that
+waits on git would pay for.
+
 On Windows the `git` on the path is a wrapper that starts the real program, so every git a hook waits for would start two
 processes. `adapters/process_io.py` starts the real one, found beside the wrapper (`harness/shared/git_program.py`),
 with the folders the wrapper puts on the path; a `git` that is no such wrapper is started by name.

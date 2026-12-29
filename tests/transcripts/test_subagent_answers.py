@@ -172,6 +172,47 @@ def test_must_drop_a_subagents_kept_answers_when_another_judge_writes_its_verdic
     assert found == [[first], [first], [second], [second]]
 
 
+def commanded(call: session.ToolCall) -> str:
+    return str(call.input[protocol.COMMAND])
+
+
+def judged_gate(_command: str) -> bool:
+    return True
+
+
+def no_probe(_command: str) -> bool:
+    return False
+
+
+def gates_of(bench: Bench, judged: session.HistoryJudging, checkout: str) -> list[str]:
+    ask = session.HistoryAsk(checkout, None)
+    found = session.known(session.newest_history_gates(bench.transcript, judged, ask, transcripts=bench.adapters))
+    return [gate.command for gate in found]
+
+
+def gate_judging(checkout_of: session.CheckoutOf) -> session.HistoryJudging:
+    return session.HistoryJudging(
+        (protocol.POWERSHELL,), commanded, word(), judged_gate, word(), judged_gate, checkout_of, no_probe
+    )
+
+
+def test_must_open_no_finished_subagent_for_a_checkout_never_asked_about_that_it_never_gated() -> None:
+    bench, judged = Bench(), gate_judging(lambda command: command)
+    helper = bench.subagent(*shell())
+    first = [gates_of(bench, judged, word()) for _ in range(store.PREVIOUS)]
+    opened = bench.opened(helper, lambda: gates_of(bench, judged, word()))
+    assert ([len(found) for found in first], opened) == ([store.NEWEST] * store.PREVIOUS, NOTHING_COUNTED)
+
+
+def test_control_a_checkout_never_asked_about_that_a_finished_subagent_gated_is_found() -> None:
+    bench, judged = Bench(), gate_judging(lambda command: command)
+    older, newer = shell(), shell()
+    bench.subagent(*older, *newer)
+    gated = older[0][protocol.MESSAGE][protocol.CONTENT][0][protocol.TOOL_INPUT_FIELD][protocol.COMMAND]
+    before = [gated in gates_of(bench, judged, word()) for _ in range(store.PREVIOUS)]
+    assert (before, gated in gates_of(bench, judged, gated)) == ([False] * store.PREVIOUS, True)
+
+
 def test_must_save_no_answer_under_a_generation_that_moved_on() -> None:
     bench = Bench()
     helper = bench.subagent(*edit(folder(word())))

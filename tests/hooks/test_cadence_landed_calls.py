@@ -395,6 +395,31 @@ def test_must_drop_a_changing_command_whose_failed_result_lands_after_an_earlier
     assert check.session_command_checkouts(transcript, bench.workspace, cadence=bench.cadence) == set()
 
 
+def test_must_read_the_command_checkouts_once_within_one_decision() -> None:
+    bench = Bench()
+    main = workspace_repo(bench)
+    transcript = bench.transcript()
+    check.begin_decision(cadence=bench.cadence)
+    first = check.session_command_checkouts(transcript, bench.workspace, cadence=bench.cadence)
+    ran(bench, transcript, git_changing(main))
+    again = check.session_command_checkouts(transcript, bench.workspace, cadence=bench.cadence)
+    check.end_decision(cadence=bench.cadence)
+    assert (first, again) == (set(), set())
+
+
+def test_control_the_next_decision_reads_the_command_checkouts_again() -> None:
+    bench = Bench()
+    main = workspace_repo(bench)
+    transcript = bench.transcript()
+    check.begin_decision(cadence=bench.cadence)
+    check.session_command_checkouts(transcript, bench.workspace, cadence=bench.cadence)
+    ran(bench, transcript, git_changing(main))
+    check.begin_decision(cadence=bench.cadence)
+    again = check.session_command_checkouts(transcript, bench.workspace, cadence=bench.cadence)
+    check.end_decision(cadence=bench.cadence)
+    assert again == {os.path.normcase(main)}
+
+
 def test_control_another_tool_naming_a_changing_command_names_no_checkout() -> None:
     bench = Bench()
     main = workspace_repo(bench)

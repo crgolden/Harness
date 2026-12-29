@@ -28,6 +28,7 @@ from harness.shared import (
     run_output,
     session_home,
     sha256_digest,
+    side_by_side,
     text_lines,
     utc_marks,
     workspace_names,
@@ -449,18 +450,69 @@ def working_state(checkout: str, specs: Sequence[str], status: ports.Reported, f
 
 def tree_id(checkout: str, settings_path: str | None = None, *, statuses: Statuses | Adapters) -> str:
     found = chosen(statuses)
+    finish_tree(checkout)
     specs = tree_excluded_pathspecs(settings_path, statuses=found)
     state = working_state(checkout, specs, working_status(checkout, statuses=found), found)
     if state is None:
         return written_tree(checkout, specs, found)
+    ask = functools.partial(asked_status, statuses=found)
+    return tree_of_state(checkout, specs, state, functools.partial(checkout_status.read_afresh, checkout, ask), found)
+
+
+def tree_of_state(
+    checkout: str, specs: Sequence[str], state: str, status_after: Callable[[], ports.Reported], found: Statuses
+) -> str:
     held = kept_value(checkout, KEPT_TREE, state, found)
     if held is not None:
         return str(held)
     tree = written_tree(checkout, specs, found)
-    after = checkout_status.read_afresh(checkout, functools.partial(asked_status, statuses=found))
-    if working_state(checkout, specs, after, found) == state:
+    if working_state(checkout, specs, status_after(), found) == state:
         keep(checkout, KEPT_TREE, state, tree, found)
     return tree
+
+
+type StatusAhead = tuple[str, Callable[[], ports.Reported]]
+
+TREES_AHEAD: dict[str, Callable[[], None]] = {}
+
+
+def last_gate_passed(checkout: str, found: Statuses) -> bool:
+    state_dir = checkout_state_dir(checkout, statuses=found)
+    record = read_record(os.path.basename(checkout), state_dir, statuses=found)
+    return record is not None and record.get(FIELD_VERDICT) == VERDICT_PASSED
+
+
+def settle_tree(ahead: StatusAhead, *, found: Statuses) -> None:
+    checkout, status = ahead
+    with contextlib.suppress(OSError, RuntimeError, ValueError):
+        if not last_gate_passed(checkout, found):
+            return
+        specs = tree_excluded_pathspecs(statuses=found)
+        state = working_state(checkout, specs, status(), found)
+        if state is not None:
+            status_after = functools.partial(asked_status, checkout, statuses=found)
+            tree_of_state(checkout, specs, state, status_after, found)
+
+
+def start_trees(checkouts: Iterable[str], *, statuses: Statuses | Adapters) -> None:
+    ahead = [
+        (checkout, status) for checkout in checkouts if (status := checkout_status.status_ahead(checkout)) is not None
+    ]
+    settling = side_by_side.started(functools.partial(settle_tree, found=chosen(statuses)), ahead)
+    keys = [checkout_status.checkout_key(checkout) for checkout, _ in ahead]
+    TREES_AHEAD.update(zip(keys, settling, strict=True))
+
+
+def finish_tree(checkout: str) -> None:
+    settled = TREES_AHEAD.pop(checkout_status.checkout_key(checkout), None)
+    if settled is not None:
+        settled()
+
+
+def finish_trees() -> None:
+    while TREES_AHEAD:
+        _, settled = TREES_AHEAD.popitem()
+        settled()
 
 
 def index_path(checkout: str, found: Statuses) -> str:
@@ -807,6 +859,7 @@ def begin_decision() -> None:
 def end_decision() -> None:
     global DECISION_STATUSES
     DECISION_STATUSES = None
+    finish_trees()
     checkout_status.end_decision()
 
 
