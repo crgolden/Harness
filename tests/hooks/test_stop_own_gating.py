@@ -4,8 +4,9 @@ from typing import Any
 
 from harness.hooks import gate_cadence_check as cadence_hook
 from harness.hooks import stop_check as check
-from harness.shared import claude_code_protocol, session_home
+from harness.shared import session_home
 from harness.transcripts import handle
+from tests.hooks import cadence_bench
 from tests.words import folder, word
 
 FOREGROUND = cadence_hook.BACKGROUND + cadence_hook.BACKGROUND
@@ -30,9 +31,9 @@ def cadence(gates: list[dict[str, Any]], checkouts: dict[str, str]) -> Any:
     return hook
 
 
-def launch(state: str) -> tuple[dict[str, str], str, str]:
+def launch(state: str) -> tuple[dict[str, Any], str, str]:
     command, repo = word(), word()
-    return {cadence_hook.STATE: state, claude_code_protocol.COMMAND: command}, command, repo
+    return {**cadence_bench.Bench().opened(command), cadence_hook.STATE: state}, command, repo
 
 
 def unknown_workspace() -> str:

@@ -10,6 +10,7 @@ from typing import Any, NamedTuple, Protocol
 from harness.hooks import hook_timings, start_lines
 from harness.shared import (
     claude_code_protocol,
+    commit_page_server,
     deferred_pattern,
     env_names,
     exit_codes,
@@ -68,7 +69,7 @@ RULES_CARD_LINE = messages.Message(
     "- When the operator asks something, answer it before any other call, in a reply with no tool call and no stop "
     "token.\n"
     "- An ask to commit or push carries the drafted message in the reply, with no attribution trailer, and the same "
-    "message is parked on the page.\n"
+    "message is saved with parking_lot.py commit, which puts it on the operator's page of changes.\n"
     "- A refusal names the step it owes: take that step before the next stop.\n"
     "- Name every session by its session id, never by its name.\n"
     "- On a parking-lot page, write only your own page, never an answer to a question, pin each write with "
@@ -823,6 +824,16 @@ SPAN_RENDERER = "renderer"
 SPAN_ANSWERED_DIGEST = "answered_digest"
 SPAN_MESSAGES = "messages"
 SPAN_GATE_LIBRARY = "gate_library"
+SPAN_COMMIT_PAGE = "commit_page"
+COMMIT_PAGE_LINE = messages.Message(
+    "session_start.COMMIT_PAGE_LINE",
+    "The operator reads what to commit on this machine at {address}, computed from git and the gate records.",
+)
+COMMIT_PAGE_MESSAGE = messages.Message("session_start.COMMIT_PAGE_MESSAGE", "Changes to commit: {address}")
+COMMIT_PAGE_UNREADABLE = messages.Message(
+    "session_start.COMMIT_PAGE_UNREADABLE",
+    "{variable}={value} is not a port from {first} to {last}, so the page of changes to commit was not started.",
+)
 GATE_LIBRARY_UNSET = messages.Message(
     "session_start.GATE_LIBRARY_UNSET",
     "WARNING: {variable} is not set in this session, so every gate.ps1 stops at its first line; the account's "
@@ -869,6 +880,7 @@ class Start(NamedTuple):
     user_variable: Callable[[str], str | None]
     set_user_variable: Callable[[str, str | None], None]
     start_quick_edit: Callable[[list[str], str], None]
+    start_commit_page: Callable[[], None]
     answered_digest: Callable[[handle.Session], str | None]
     message_problems: Callable[[str], list[str]]
     library_file: Callable[[str], bool]
@@ -1009,6 +1021,25 @@ def gate_library_step(start: Start) -> Report:
     return gate_library_report(value, path, start.library_file(path))
 
 
+def commit_page_step(start: Start) -> Report:
+    variable = env_names.HARNESS_COMMIT_PAGE_PORT
+    value = setting(start.environ, variable)
+    if value is None:
+        return Report()
+    port = commit_page_server.port_in(start.environ)
+    if port is None:
+        first, last = commit_page_server.FIRST_USER_PORT, commit_page_server.LAST_PORT
+        line = action_line(
+            messages.text(COMMIT_PAGE_UNREADABLE, variable=variable, value=value, first=first, last=last)
+        )
+        return Report((line,), (line,))
+    start.start_commit_page()
+    address = commit_page_server.address(port)
+    return Report(
+        (messages.text(COMMIT_PAGE_LINE, address=address),), (messages.text(COMMIT_PAGE_MESSAGE, address=address),)
+    )
+
+
 WHILE_ORIGIN_ANSWERS: NamedSteps = (
     (SPAN_MACHINE_TYPE, machine_step),
     (SPAN_BOARD, board_step),
@@ -1016,6 +1047,7 @@ WHILE_ORIGIN_ANSWERS: NamedSteps = (
     (SPAN_TEMP_ROOT, temp_root_step),
     (SPAN_RENDERER, renderer_step),
     (SPAN_GATE_LIBRARY, gate_library_step),
+    (SPAN_COMMIT_PAGE, commit_page_step),
 )
 ONCE_SYNCED: NamedSteps = (
     (SPAN_MESSAGES, messages_step),

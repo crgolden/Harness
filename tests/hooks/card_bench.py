@@ -40,11 +40,9 @@ class Bench:
         self.checkout = os.path.join(self.root, generated.lowercase_token())
         self.declaration = os.path.join(self.root, generated.lowercase_token())
         self.held: list[tuple[str, Record]] = []
-        self.in_flight: dict[str, list[str]] = {}
         self.open_repos: set[str] = set()
         self.view: Record | None = None
         self.events: list[Record] = []
-        self.gone = False
         self.launch: list[str] = []
         self.watch: list[str] = []
         self.budget: float | None = float(generated.number())
@@ -79,14 +77,12 @@ class Bench:
             files=self.files,
             commits_dir=lambda session: self.commits,
             held_messages=self.held_messages,
-            items_in_flight=lambda session: self.in_flight,
             repos_with_open_items=lambda session: self.open_repos,
             head=lambda checkout: self.commit,
             uncommitted=self.uncommitted,
             set_aside=self.set_aside,
             record_path=self.record_path,
             read_record=self.read_record,
-            run_is_gone=lambda record: self.gone,
             declaration_path=lambda session: self.declaration,
             read_view=lambda path: self.view,
             events=lambda path: self.events,
@@ -119,13 +115,10 @@ class Bench:
         return [call for call in self.asked if picks.first(call) == self.read_record.__name__]
 
     def seen(self, **fields: Any) -> str:
-        path = self.card_path() + card_owed.SEEN_SUFFIX
+        path = os.path.join(self.commits, self.repo + card_owed.SEEN_SUFFIX)
         stamp = self.files.stamp(self.record_path(self.repo, self.checkout))
         self.files.write_text(path, json.dumps({card_owed.STAMP: list(stamp or ()), **fields}))
         return path
-
-    def edited(self, at: datetime) -> None:
-        self.files.write_text(self.card_path() + parking_lot_commits.EDITED_SUFFIX, at.isoformat())
 
     def starting(self, session: str, checkout: str) -> list[str]:
         self.asked.append((self.starting.__name__, session, checkout))
@@ -147,36 +140,14 @@ class Bench:
         self.files.write_text(self.record_path(self.repo, self.checkout), json.dumps(record))
         return record
 
-    def card(
-        self,
-        verdict: str | None,
-        completed: object,
-        published: bool = True,
-        pending: bool = True,
-        extra: Mapping[str, object] | None = None,
-    ) -> str:
-        fields = dict(extra or {})
-        written = str(fields.pop(parking_lot_commits.WRITTEN_AT, generated.lowercase_token()))
+    def message(self, extra: Mapping[str, object] | None = None) -> None:
         entry = {
             parking_lot_commits.CARD_REPO: self.repo,
             parking_lot_commits.CHECKOUT: self.checkout,
-            parking_lot_commits.GATE_VERDICT: verdict,
-            parking_lot_commits.GATECOMPLETEDAT: completed,
-            parking_lot_commits.WRITTEN_AT: written,
-            **fields,
+            parking_lot_commits.WRITTEN_AT: generated.lowercase_token(),
+            **(extra or {}),
         }
         self.held = [(self.repo, entry)]
-        if pending:
-            self.files.write_text(self.card_path() + parking_lot_commits.PENDING_SUFFIX, written)
-        if published:
-            self.files.write_text(self.card_path() + card_owed.PUBLISHED_SUFFIX, written)
-        return written
-
-    def card_path(self) -> str:
-        return os.path.join(self.commits, self.repo)
-
-    def refresh(self) -> messages.Text:
-        return messages.text(card_owed.REFRESH, repo=self.repo, checkout=self.checkout, key=self.repo)
 
     def waiter(self, at: float | None = None, peer: str | None = None) -> str:
         waiter = generated.session_id()
@@ -221,7 +192,7 @@ class Bench:
 
     def passed(self, completed: str) -> None:
         self.record(gate_status.VERDICT_PASSED, completed)
-        self.card(gate_status.VERDICT_PASSED, completed)
+        self.message()
 
     def wait_rows(self) -> Record:
         try:

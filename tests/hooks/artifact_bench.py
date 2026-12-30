@@ -236,7 +236,6 @@ class Bench:
         self.lots: list[str] = []
         self.template = os.path.join(self.files.temp, generated.lowercase_token(), parking_lot_fields.PAGE_FILE)
         self.transcript = transcript_fixtures.placed(self.files.temp, self.session)
-        self.messages: dict[str, list[str]] = {}
         self.cadence = Cadence()
         self.made: set[str] = set()
         self.environ: dict[str, str] = {}
@@ -255,7 +254,6 @@ class Bench:
             session_dir=self.session_dir,
             parking_root=self.root,
             template=self.template,
-            written_messages=lambda key: list(self.messages.get(key, [])),
             cadence=lambda: self.cadence,
             made_work_item=lambda named, edit_times, since: named in self.made and since == self.cadence.seen,
             environ=self.environ,
@@ -296,11 +294,6 @@ class Bench:
 
     def write(self, records: list[Record]) -> None:
         transcript_fixtures.write_bytes(self.files, self.transcript, compact_lines(*records))
-
-    def message(self, key: str, data: Record) -> None:
-        path = os.path.join(self.files.temp, generated.file_name(session_home.JSON_SUFFIX))
-        self.files.write_text(path, json.dumps(data))
-        self.messages.setdefault(key, []).append(path)
 
     def published(self, url: str) -> list[Record]:
         path = os.path.join(self.files.temp, parking_lot_fields.PAGE_FILE)

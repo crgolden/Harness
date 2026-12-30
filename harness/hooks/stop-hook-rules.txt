@@ -153,16 +153,16 @@ line except the question:
   A `DONE:` owes more: it is refused while that worktree still holds work that has not landed (uncommitted, or a
   commit origin lacks), since a change waiting on the operator's commit is not done. Your session scratchpad is
   never a leftover: temp cleanup removes it, so leave it there and never move or delete its files.
-- **Every gate verdict owes its actions before any other work.** Green or red, a verdict reaches its commit card on
-  the page (the operator reads the card, not the chat), every session waiting on yours is told it (each one in the gate
+- **Every gate verdict owes its actions before any other work.** Green or red, every session waiting on
+  yours is told it (each one in the gate
   queue, each one stopped on a `QUEUED:` naming you, and each one that declared the wait, never only the first), and a
   red one gets an item for its failing steps, unless an item of that repo was marked done after it. While a waiting
-  session is untold, work in every checkout and your next gate launch are refused. An edit after a card reads ready
-  makes that card owed again. A gate you cancel before it releases the slot (TaskStop) owes every running session on
+  session is untold, work in every checkout and your next gate launch are refused. A gate you
+  cancel before it releases the slot (TaskStop) owes every running session on
   this machine one message needing no reply, queued or not, saying it was cancelled and the slot is free. While any of
   these is owed, every tool but the ones that discharge it (the git
   catch-up, a revert and the stash rule's set-aside under your own ref included) and work naming only paths
-  outside each owed card's checkout is refused (`harness/hooks/card_owed_check.py`), and so is every
+  outside each owed line's checkout is refused (`harness/hooks/card_owed_check.py`), and so is every
   stop but the grant and `REFUSING:`. A wait on files a peer changes in its own worktree counts only while that
   peer's gate holds the slot: otherwise the work goes in your own worktree, and whichever of you lands second
   rebases. A repo changed in its main checkout gives you no tree of your own, so a wait on a peer's change there
@@ -348,24 +348,19 @@ A `DONE:` owes one drafted commit message per repo that still holds your uncommi
   says. This workspace never uses them; strip them as the last step of writing any message block.
 - **A repo whose gate is not GREEN-CURRENT opens its message with its UNGATED line**: `UNGATED: <Repo> <state>:
   failed: <steps>; not reached: <steps>`, so an ungated tree never reads as ready to land. A parked message
-  carries no such line: its card shows the gate state as data.
+  carries no such line: the operator's page of changes reads the gate state itself.
 - **A repo you wrote a file in, or gated green, and left dirty keeps its current commit message in your parking
-  lot, gated or not** (`parking_lot.py commit <Repo> <message file>`, then the page's `commits` collection): the
-  operator commits a tree without a gate, so the console is never the only copy. The message is only its subject
-  and description, and its card carries no file list, only a count of your own files (every one in your worktree;
-  in a shared checkout the ones you wrote), never a peer's in the same checkout. A committed one's message leaves it
-  (`parking_lot.py committed <Repo>`). The message is owed when you hand the work over to land: a stop that asks
-  for, or waits on, a landing, and DONE:. While `parking_lot.py check` fails, such a stop is refused; any other stop
-  leaves the tree still changing and owes no re-park. A repo with an item still being edited (`"done": false`, no
-  `pending`, no `waitsOn`) owes no new message yet, but a card it already holds always shows the truth: the page is
-  the operator's only view, so a card is published before the change it shows (a full gate launch waits for a card
-  showing it starting, `--gate-starting`; an edit into a checkout whose card reads ready waits for a not-ready one),
-  and `parking_lot.py commit` computes readiness, never ready while an item is edited, a gate runs, or gate-covered
-  files lack a pass on the current tree.
+  lot, gated or not** (`parking_lot.py commit <Repo> <message file>`): the operator commits a tree without a gate,
+  so the console is never the only copy. The message is only its subject and description. Saving it puts it on the
+  operator's page of changes, which reads git, the gates and the running sessions on every load: no session writes
+  to that page, and a committed change leaves it by itself. The message is owed when you hand the work over to
+  land: a stop that asks for, or waits on, a landing, and DONE:. While `parking_lot.py check` fails, such a stop is
+  refused; any other stop leaves the tree still changing and owes no message, and so does a repo with an item still
+  being edited (`"done": false`, no `pending`, no `waitsOn`).
 - **A branch you made is cleaned up once it is merged**: while one is on origin/main and its worktree or local
   branch is still present, no stop is earned but the operator's grant and `REFUSING:`; the block names the
   commands to run, the landing record first (it keeps the worktree's green gate), then `worktree remove` and
-  `branch -d`.
+  `branch -d`. A branch reset inside the worktree that holds it (`checkout -B`) counts once, under that worktree.
 
 ## Sessions by id
 

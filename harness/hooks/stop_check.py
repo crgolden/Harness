@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, Protocol, cast
 from harness import ports
 from harness.hooks import (
     answer_owed,
+    command_history,
     coordination,
     count_answers,
     declaration_fields,
@@ -496,7 +497,7 @@ GATE_TURN_OPEN = "gate_turn_open"
 GATE_TURN_BLOCK = messages.Message(
     "stop_check.GATE_TURN_BLOCK",
     "no live process holds the gate slot and this session is first in this account's gate queue for {repo}: launch "
-    "its gate now, publishing its card with --gate-starting first, rather than handing off.\n{rules_card}",
+    "its gate now rather than handing off.\n{rules_card}",
 )
 PENDING_REASK_TAG = "pending-reask:"
 DEFERRAL_TAG = "deferral:"
@@ -3502,7 +3503,7 @@ def live_scripts(
     found: list[dict[str, Any]] = session.otherwise(cadence.open_gates(transcript, any_command), [])
     now = reads.clock()
     running = [task for task in found if task[cadence.STATE] == cadence.BACKGROUND]
-    return [task for task in running if launches(task[claude_code_protocol.COMMAND]) and cadence.is_live(task, now)]
+    return [task for task in running if launches(task[command_history.GATE_COMMAND]) and cadence.is_live(task, now)]
 
 
 def any_command(_command: str | None) -> bool:
@@ -3520,7 +3521,7 @@ def own_gate_covers_open_items(
 
     running = set()
     for gate in live_scripts(cadence, transcript, reads, cadence.classify):
-        command = json_fields.text(gate, claude_code_protocol.COMMAND)
+        command = json_fields.text(gate, command_history.GATE_COMMAND)
         match = cadence.script_call(command) if command else None
         if match:
             running.add(os.path.dirname(folder(match.group(cadence.PATH_GROUP).strip(cadence.PATH_QUOTE))))
@@ -4338,7 +4339,7 @@ def own_gating_repos(
     repos = set()
     for gate in gates:
         found = (
-            cadence.gate_checkout(gate[claude_code_protocol.COMMAND], workspace)
+            cadence.gate_checkout(gate[command_history.GATE_COMMAND], workspace)
             if gate[cadence.STATE] == cadence.BACKGROUND
             else None
         )
@@ -4804,14 +4805,12 @@ DONE_UNACCEPTED_REASON = messages.Message(
 )
 UNPARKED_COMMIT_REASON = messages.Message(
     "stop_check.UNPARKED_COMMIT_REASON",
-    "a repo this session worked in or gated green is still uncommitted and its current commit message is not in "
-    'the parking lot, gated or not (parking-lot SKILL.md, "Commit messages"):\n{problems}\nFor a missing or stale '
-    'message: run git -C "<checkout>" -c core.quotePath=false status --porcelain --no-renames '
+    "a repo this session worked in or gated green is still uncommitted and its commit message is not saved, "
+    'gated or not (parking-lot SKILL.md, "Commit messages"):\n{problems}\n'
+    'Run git -C "<checkout>" -c core.quotePath=false status --porcelain --no-renames '
     "--untracked-files=all to see what the change holds, Write the message to a scratchpad file as a subject line "
-    "and a description, never a list of file names (parking_lot.py records the files itself), run the parking-lot "
-    "skill's scripts/parking_lot.py commit <Repo> <message file>, and db_write set the object it prints on "
-    "commits/<Repo>, inline as data. For a message still held after its commit: run the same script with committed "
-    "<Repo>, then send the landed copy it prints as a db_write update of commits/<Repo>.\n{rules_pointer}",
+    "and a description, never a list of file names, and run the parking-lot skill's scripts/parking_lot.py commit "
+    "<Repo> <message file>, which puts it on the operator's page of changes.\n{rules_pointer}",
 )
 VERDICT_ACTIONS_REASON = messages.Message(
     "stop_check.VERDICT_ACTIONS_REASON",

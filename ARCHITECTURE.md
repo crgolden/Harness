@@ -142,9 +142,28 @@ entry judges the shipped files:
   the report names a denial by carries a reason long enough to find it by; each flowchart is a top-down `.mmd`;
   `page.html` carries its title and its dark tokens both ways.
 - **`Parking-lot page lint`** (`parking_lot_page_lint`): the page template carries the session's name in its title and
-  its id in the header as slots, the commit cards with their readiness (never ready beside a running gate) and written
-  time, the withdrawn and answered questions, the ledger and the asks each with its fold, the Committed button and
-  section, and no folded section that starts open.
+  its id in the header as slots, the withdrawn and answered questions, the ledger and the asks each with its fold,
+  and no folded section that starts open.
+
+## The page of changes
+
+The operator commits and pushes every change, so one page lists each checkout of the workspace with something left
+to commit or push, and says for each `Commit and push this`, or `Nothing to do yet` and why. No session writes it or
+keeps it true: every load reads git, the gate records, the gate slot and queue, the sessions running on the machine
+and the saved commit messages, and a change leaves the page once it is on origin.
+
+- `harness/shared/commit_page.py` decides what each checkout is told and builds the markup from the `Reads` it is
+  handed; `harness/hooks/commit_page_reads.py` makes the live ones. A checkout whose files or commits git could not
+  read is listed with the error, never left out.
+- `harness/entries/commit_page_cli.py serve` listens on the loopback address alone, at the port
+  `HARNESS_COMMIT_PAGE_PORT` names, and answers only a request whose `Host` is its own address, so a page from
+  another site cannot read it through a name that resolves here (`harness/shared/commit_page_server.py`). It has no
+  control and takes no input. Each load renders in a process of its own (`render`), so an edit to the code shows on
+  the next load.
+- SessionStart starts it and gives the operator its address (`session_start.commit_page_step`); a second start finds
+  the port in use and ends. With the variable unset there is no page.
+- `parking_lot.py commit <Repo> <message file>` saves the message the page shows. The newest message any session
+  saved for the checkout is shown, unless the checkout has a commit made since.
 
 A doc never restates a fact the code owns: it names the constant or file that holds it, so no step compares a
 document with code. The `Tree source lint` step (`markdown_read_lint`) enforces that: no file under `tests/` or

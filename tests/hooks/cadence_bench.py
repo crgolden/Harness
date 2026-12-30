@@ -22,6 +22,7 @@ from harness.shared import (
 )
 from harness.testing import generated
 from harness.transcripts import handle, session
+from tests import picks
 from tests.fakes import FakeFiles, FakeGit, FakeRun, fake_adapters
 from tests.transcript_records import compact_lines
 from tests.transcripts import transcript_fixtures
@@ -104,6 +105,10 @@ class BrokenDeclaration(Exception): ...
 
 def empty_scan() -> dict[str, Any]:
     return command_history.empty_scan()
+
+
+def any_launch(command: object) -> str:
+    return check.SCRIPT
 
 
 def launched(call: str, command: str, at: str | None = None) -> dict[str, Any]:
@@ -670,6 +675,11 @@ class Bench:
         self.files.write_text(path, source(*lines))
         self.environ[session_home.WORKSPACE_VARIABLE] = self.workspace
         return relative, path
+
+    def opened(self, command: str) -> dict[str, Any]:
+        transcript = self.transcript()
+        self.background(transcript, self.launch(transcript, command))
+        return picks.first(session.known(check.open_gates(transcript, any_launch, cadence=self.cadence)))
 
     def data_script(self, name: str, *lines: str) -> str:
         relative, path = self.workspace_script(name, *lines)

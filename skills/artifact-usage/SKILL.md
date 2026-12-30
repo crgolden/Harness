@@ -1,6 +1,6 @@
 ---
 name: artifact-usage
-description: The rules for writing to a parking-lot page (the per-session artifact holding the session's parked questions and the operator's answers, the operator's own questions for the session and the session's replies in asks, the ledger and commit messages) and to any artifact store an agent shares with the operator. Use before any db_write (set, merge, update, delete) or db_str_replace, before publishing or republishing a parking-lot page, when a write is refused by the artifact check ("Blocked: ... The artifact-usage skill holds the rules"), when unsure which status a question may take ("addressed", "resolved", "done" are not statuses), when the operator answered in chat and the page still shows the question open, when a write is refused as "another session's parking-lot page", when a commit message or ledger entry does not show on your page, when the Stop hook refuses with block:unconsented, when the operator asks a question in chat (record it in asks with its answer), or when the operator says "I asked you on the page", "answer my question on the parking lot", "your answer scrolled away", "you marked it answered yourself", "use the artifact correctly", "that status is wrong", "don't answer your own question".
+description: The rules for writing to a parking-lot page (the per-session artifact holding the session's parked questions and the operator's answers, the operator's own questions for the session and the session's replies in asks, and the ledger) and to any artifact store an agent shares with the operator. Use before any db_write (set, merge, update, delete) or db_str_replace, before publishing or republishing a parking-lot page, when a write is refused by the artifact check ("Blocked: ... The artifact-usage skill holds the rules"), when unsure which status a question may take ("addressed", "resolved", "done" are not statuses), when the operator answered in chat and the page still shows the question open, when a write is refused as "another session's parking-lot page", when a commit message is refused on the page, when a ledger entry does not show on your page, when the Stop hook refuses with block:unconsented, when the operator asks a question in chat (record it in asks with its answer), or when the operator says "I asked you on the page", "answer my question on the parking lot", "your answer scrolled away", "you marked it answered yourself", "use the artifact correctly", "that status is wrong", "don't answer your own question".
 ---
 
 # Artifact usage
@@ -12,7 +12,7 @@ write to a recorded parking-lot page to the rules below, so every answer on a pa
 count an answer this session read back from its own page the same as a message typed in chat.
 
 **Write only your own page.** Its URL is the one `parking_lot.py show` prints. A peer's page (the master's, when
-monitoring its questions) is read, never written: a question, ledger entry or commit message sent there lands on
+monitoring its questions) is read, never written: a question or ledger entry sent there lands on
 the peer's page while yours stays stale, so the check refuses any write to a recorded page that is not this session's.
 
 ## Questions (`questions`)
@@ -42,7 +42,7 @@ the peer's page while yours stays stale, so the check refuses any write to a rec
 - **A question never asks about putting a change on origin, in any word for it.** Its `question`, `recommendation`
   and `options` never contain a verb from `harness/hooks/landing_words.py` (`LANDING_VERBS`), in any form or case (a
   push notification, `PushNotification` included, is no push): those acts are the operator's, and a green, dirty
-  repo owes its message in `commits`, never a question. A synonym is the same ask, so reaching for one to get past
+  repo owes its saved message (`parking_lot.py commit`), never a question. A synonym is the same ask, so reaching for one to get past
   this rule is the violation, not a way around it. `context` may still cite a commit or a push as evidence.
 - **Pin every write** to the version last read (`ifVersion`); a mismatch means someone else wrote it, so re-read.
 
@@ -61,9 +61,8 @@ The operator asks the session questions on the page, so the answer stays there i
 ## The rest of the page
 
 - **Ledger (`log`):** `set` with id `NN-slug`, a measured `at`, `summary` and `evidence`. Entries are never deleted.
-- **Commit messages (`commits`):** only the object `parking_lot.py commit` wrote (it prints it), sent inline as
-  `data`, unchanged. Once committed, the landed copy `parking_lot.py committed` prints, sent as an `update`, folds the
-  card into the page's committed section, as answered questions fold.
+- **Commit messages never go here.** `parking_lot.py commit` saves one, and the operator's own page of changes shows it
+  (the parking-lot skill).
 - **Consent is asked at session start.** Claude Code can ask the operator to allow an artifact write in any turn,
   and records the answer on the write's result (`permissionDecision`). The Stop hook gets that approval at session
   start (`block:unconsented`, the coordination skill), so an unattended turn never stalls on the first prompt.

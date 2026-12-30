@@ -243,6 +243,17 @@ def own_session_worktree(branch: str, worktree: str | None, session_id: str | No
     return os.path.normcase(folder) == os.path.normcase(session_id)
 
 
+def same_folder(one: str, other: str) -> bool:
+    return os.path.normcase(os.path.normpath(one)) == os.path.normcase(os.path.normpath(other))
+
+
+def reset_in_its_worktree(made: Branch, branches: Iterable[Branch]) -> bool:
+    repo, branch, worktree = made
+    return worktree is None and any(
+        held is not None and name == branch and same_folder(held, repo) for _, name, held in branches
+    )
+
+
 def problems(
     transcript: handle.Session,
     state_root: str,
@@ -258,6 +269,8 @@ def problems(
     found = []
     branches = branches_made(transcript, state_root, session_id, files, record=record, made=made)
     for repo, branch, worktree in branches:
+        if reset_in_its_worktree((repo, branch, worktree), branches):
+            continue
         if not finishing and own_session_worktree(branch, worktree, session_id):
             continue
         owed = merged_and_present(repo, branch, worktree, files, runner, landing)

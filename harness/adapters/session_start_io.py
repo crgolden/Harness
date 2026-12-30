@@ -59,6 +59,8 @@ GH_CREDENTIAL_HELPER = ("-c", "credential.helper=", "-c", "credential.helper=!gh
 HASH_OBJECT = "hash-object"
 END_OF_OPTIONS = "--"
 SKILLS_FOLDER = "skills"
+COMMIT_PAGE_ENTRY = ("entries", "commit_page_cli.py")
+SERVE = "serve"
 
 
 def user_variable(name: str) -> str | None:
@@ -120,6 +122,11 @@ def start_quick_edit_restore(command: list[str], workspace: str) -> None:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
+
+
+def start_commit_page() -> None:
+    entry = os.path.join(harness_root.PACKAGE, *COMMIT_PAGE_ENTRY)
+    process_io.start_detached([sys.executable, entry, SERVE], cwd=harness_root.ROOT)
 
 
 def junction_target(path: str) -> str:
@@ -454,6 +461,7 @@ def process_start(adapters: Adapters) -> session_start.Start:
         user_variable=user_variable,
         set_user_variable=set_user_variable,
         start_quick_edit=start_quick_edit_restore,
+        start_commit_page=start_commit_page,
         answered_digest=functools.partial(answered_digest, adapters=adapters),
         message_problems=message_problems,
         library_file=os.path.isfile,

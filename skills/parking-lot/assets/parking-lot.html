@@ -58,15 +58,6 @@
     <h2 id="open-h">Waiting on you</h2>
     <div id="open"><p class="text-ink-2 m-0 bg-surface border border-dashed border-rule rounded-md px-[18px] py-4">Connecting to the question store. Questions parked by the session appear here.</p></div>
   </section>
-  <section aria-labelledby="commits-h">
-    <h2 id="commits-h">Commit messages waiting on you</h2>
-    <p class="text-ink-2 m-0 max-w-[65ch]">One per repo that passed its gate and is not yet committed, with every file it covers. Mark one committed once you have used it; it folds away below, and folds there by itself once the session finds the repo committed.</p>
-    <div id="commits"><p class="text-ink-2 m-0 bg-surface border border-dashed border-rule rounded-md px-[18px] py-4">No commit message is waiting.</p></div>
-  </section>
-  <details class="grid gap-3.5 [&[open]>summary]:mb-3.5">
-    <summary id="committed-h">Committed messages</summary>
-    <div id="committed"><p class="text-ink-2 m-0 bg-surface border border-dashed border-rule rounded-md px-[18px] py-4">No commit message is committed yet.</p></div>
-  </details>
   <details class="grid gap-3.5 [&[open]>summary]:mb-3.5">
     <summary id="done-h">Answered and withdrawn questions</summary>
     <div id="done"><p class="text-ink-2 m-0 bg-surface border border-dashed border-rule rounded-md px-[18px] py-4">No answered questions yet.</p></div>
@@ -104,15 +95,12 @@
     "what": "m-0 wrap-anywhere",
     "ev mono": "col-start-2 m-0 text-[0.82rem] text-ink-2 wrap-anywhere font-mono",
     "at": "col-start-2 text-[0.78rem] text-muted",
-    "warn": "m-0 text-wait font-semibold",
-    "msg": "m-0 bg-bg rounded-[5px] px-3 py-2.5 font-mono text-[0.85rem] leading-normal whitespace-pre-wrap wrap-anywhere",
     "fold": "grid gap-3.5 [&[open]>summary]:mb-3.5",
     "empty": "text-ink-2 m-0 bg-surface border border-dashed border-rule rounded-md px-[18px] py-4"
   };
   var openEl = document.getElementById("open"), doneEl = document.getElementById("done");
   var goalEl = document.getElementById("goal"), logEl = document.getElementById("log");
-  var commitsEl = document.getElementById("commits"), doneSummary = document.getElementById("done-h");
-  var committedEl = document.getElementById("committed"), committedSummary = document.getElementById("committed-h");
+  var doneSummary = document.getElementById("done-h");
   var logSummary = document.getElementById("log-h");
   var askForm = document.getElementById("ask-form"), asksEl = document.getElementById("asks");
   var asksReadEl = document.getElementById("asks-read"), asksReadSummary = document.getElementById("asks-read-h");
@@ -181,108 +169,6 @@
     asksReadEl.replaceChildren();
     if (!read.length) { asksReadEl.appendChild(el("p", C["empty"], "No reply read yet.")); }
     read.forEach(function (d) { asksReadEl.appendChild(askCard(d, true)); });
-  }
-
-  function markCommitted(id, btns, statusEl) {
-    if (!db) { return; }
-    btns.forEach(function (b) { b.disabled = true; });
-    statusEl.textContent = "Saving";
-    db.collection("commits").doc(id).update({ committedAt: new Date().toISOString() })
-      .then(function () { statusEl.textContent = "Saved"; })
-      .catch(function (e) {
-        btns.forEach(function (b) { b.disabled = false; });
-        statusEl.textContent = e && e.code === "invalid_argument" ? "You can read this page but not mark it here. Ask the owner for Contributor access." : "Not saved. Try again.";
-      });
-  }
-
-  function after(ts, since) { var t = new Date(ts), s = new Date(since); return !Number.isNaN(t.getTime()) && (Number.isNaN(s.getTime()) || t >= s); }
-  function committedAtOf(c) {
-    var marks = [c.committedAt, c.landedAt].filter(function (ts) { return ts && after(ts, c.writtenAt); });
-    return marks.sort().pop() || null;
-  }
-
-  function committedCard(d) {
-    var c = d.data(), card = el("article", C["card answered"]);
-    card.appendChild(el("p", C["q"], c.repo || d.id));
-    var meta = el("div", C["meta"]);
-    if (c.committedAt && after(c.committedAt, c.writtenAt)) { meta.appendChild(el("span", "", "Marked committed " + when(c.committedAt))); }
-    if (c.landedAt && after(c.landedAt, c.writtenAt)) { meta.appendChild(el("span", "", "Found committed " + when(c.landedAt))); }
-    card.appendChild(meta);
-    card.appendChild(el("pre", C["msg"], c.message || ""));
-    return card;
-  }
-
-  function gateLine(c, fileCount) {
-    var covered = null;
-    if (typeof c.gateCoveredCount === "number") { covered = c.gateCoveredCount; }
-    else if (Array.isArray(c.gateCoveredFiles)) { covered = c.gateCoveredFiles.length; }
-    var reach = covered === null ? "these files" : covered + " of its " + fileCount + " file(s)";
-    if (covered === 0) { return el("p", "", "Gate: no gate covers these files (markdown, .github/)."); }
-    if (!c.gateState) { return null; }
-    if (c.gateState !== "GREEN-CURRENT") { return el("p", "", "Gate: UNGATED. The state is " + c.gateState + ", and the gate covers " + reach + "."); }
-    return el("p", "", "Gate: " + c.gateState + ", covering " + reach + ".");
-  }
-
-  function asOf(c) {
-    return c.writtenAt ? " (as of " + when(c.writtenAt) + ")" : "";
-  }
-
-  function appendReadiness(card, c) {
-    if (c.ready === false) {
-            card.appendChild(el("p", C["warn"], "Not ready to commit: " + (c.notReadyReason || "the session gave no reason.") + asOf(c)));
-    } else if (c.ready === true && c.gateState === "RUNNING") {
-            card.appendChild(el("p", C["warn"], "Not ready to commit: a gate is running on this checkout." + asOf(c)));
-    } else if (c.ready === true) {
-      card.appendChild(el("p", "", "Ready to commit." + asOf(c)));
-    } else {
-      card.appendChild(el("p", C["warn"], "Readiness not recorded: this card was written before cards carried it."));
-    }
-  }
-
-  function renderCommits(snap) {
-    var rows = [], marked = [];
-    snap.docs.forEach(function (d) { if (d.exists) { (committedAtOf(d.data()) ? marked : rows).push(d); } });
-    rows.sort(function (a, b) { return String(a.id).localeCompare(String(b.id)); });
-    marked.sort(function (a, b) { return String(committedAtOf(b.data())).localeCompare(String(committedAtOf(a.data()))); });
-    committedSummary.textContent = "Committed messages (" + marked.length + ")";
-    committedEl.replaceChildren();
-    if (!marked.length) { committedEl.appendChild(el("p", C["empty"], "No commit message is committed yet.")); }
-    marked.forEach(function (d) { committedEl.appendChild(committedCard(d)); });
-    if (!rows.length) { commitsEl.replaceChildren(el("p", C["empty"], "No commit message is waiting.")); return; }
-    commitsEl.replaceChildren();
-    rows.forEach(function (d) {
-      var c = d.data(), card = el("article", C["card"]);
-      card.appendChild(el("p", C["q"], c.repo || d.id));
-      var meta = el("div", C["meta"]);
-      if (c.checkout) { meta.appendChild(el("span", "", c.checkout)); }
-      var fileCount = 0;
-      if (typeof c.fileCount === "number") { fileCount = c.fileCount; }
-      else if (Array.isArray(c.files)) { fileCount = c.files.length; }
-      meta.appendChild(el("span", "", fileCount + " file(s)"));
-      if (c.gateCompletedAt) { meta.appendChild(el("span", "", "Gate " + (c.gateVerdict || "") + " " + when(c.gateCompletedAt))); }
-      if (c.writtenAt) { meta.appendChild(el("span", "", "Written " + when(c.writtenAt))); }
-      card.appendChild(meta);
-      var gate = gateLine(c, fileCount);
-      if (gate) { card.appendChild(gate); }
-      if (Array.isArray(c.gateUnproven) && c.gateUnproven.length) {
-        card.appendChild(el("p", C["meta"], "Unproven steps: " + c.gateUnproven.join(", ")));
-      }
-      appendReadiness(card, c);
-      card.appendChild(el("pre", C["msg"], c.message || ""));
-      var status = el("span", C["status"]), copy = el("button", C["primary"], "Copy message"); copy.type = "button";
-      copy.addEventListener("click", function () {
-        if (!navigator.clipboard) { status.textContent = "Select the text above to copy it."; return; }
-        navigator.clipboard.writeText(c.message || "").then(function () { status.textContent = "Copied"; }, function () { status.textContent = "Copy failed: select the text above."; });
-      });
-      var row = el("div", C["row"]); row.appendChild(copy);
-      if (canWrite) {
-        var mark = el("button", "", "Committed"); mark.type = "button";
-        mark.addEventListener("click", function () { markCommitted(d.id, [mark], status); });
-        row.appendChild(mark);
-      }
-      row.appendChild(status); card.appendChild(row);
-      commitsEl.appendChild(card);
-    });
   }
 
   function renderGoal(snap) {
@@ -392,7 +278,6 @@
       db.collection("questions").onSnapshot(render, lost);
       db.doc("session/goal").onSnapshot(renderGoal, lost);
       db.collection("log").onSnapshot(renderLog, lost);
-      db.collection("commits").onSnapshot(renderCommits, lost);
       db.collection("asks").onSnapshot(renderAsks, lost);
       buildAskForm();
     };

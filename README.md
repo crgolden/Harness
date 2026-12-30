@@ -91,6 +91,7 @@ outside that folder.
 | `HARNESS_FLEET_MANIFEST` | the docs-audit repository checks refuse, naming this variable | a workspace-relative JSON file whose `repos` rows each carry a repository `name` |
 | `HARNESS_MASTER_WAKE_TASK` | a master session's `IDLE:` is refused, since no wake task is known | the scheduled task that wakes a master session |
 | `HARNESS_QUICK_EDIT_COMMAND` | nothing restores the console's quick-edit mode after the classic renderer is set on Windows Server 2019 | a JSON list of words, run detached in the workspace at session start on that platform, that restores quick-edit mode |
+| `HARNESS_COMMIT_PAGE_PORT` | no page of changes to commit | a free port from 1024 to 65535: session start serves that page on `127.0.0.1` at that port, computed from git and the gate records at every load |
 | `HARNESS_TRIAGE_ROOT` | the triage hooks refuse everything | the triage account's state folder ([TRIAGE.md](TRIAGE.md)) |
 | `GATE_LIBRARY` | no gate runs; the cadence check judges no library load | the gate library script (see Gate) |
 | `GATE_STATE_ROOT` | `gate-state` inside the account's `claude` temp folder | the folder the gate library writes its slot, queue and records in; `%VAR%` is expanded |

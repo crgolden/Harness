@@ -28,7 +28,6 @@ NEVER_REMEMBERED = 0.0
 type Record = dict[str, Any]
 
 SEEN_SUFFIX = ".seen"
-PUBLISHED_SUFFIX = ".published"
 WAITERS_FILE = "gate-waiters.json"
 STOP_WAITS_FOLDER = "stop-waits"
 TOLD_FILE = "verdicts.told"
@@ -81,79 +80,13 @@ RED_LINE = messages.Message(
     "your {repo} gate finished {verdict} at {at} and no {repo} item is open to fix it; declare one per failing "
     "step with declaration_cli.py add",
 )
-REFRESH = messages.Message(
-    "card_owed.REFRESH",
-    'run parking_lot.py commit {repo} with its message file --checkout "{checkout}", then db_write set the '
-    "object it prints on commits/{key}",
-)
-STALE_LINE = messages.Message(
-    "card_owed.STALE_LINE",
-    "{key}: its gate finished a run the card does not show; {refresh}",
-)
-RUNNING_UNSHOWN_LINE = messages.Message(
-    "card_owed.RUNNING_UNSHOWN_LINE",
-    "{key}: a gate is running on its checkout and the card does not show it; {refresh}",
-)
-NOT_THERE_LINE = messages.Message(
-    "card_owed.NOT_THERE_LINE",
-    "{key}: the card shows a gate running and none is; {refresh}",
-)
-EDITED_LINE = messages.Message(
-    "card_owed.EDITED_LINE",
-    "{key}: an edit followed this card while it read ready to commit; run parking_lot.py commit {repo} with its "
-    "message file, then db_write set the object it prints on commits/{key}, so the page stops offering an "
-    "ungated tree",
-)
-EDITING_LINE = messages.Message(
-    "card_owed.EDITING_LINE",
-    "{key}: an item of {repo} is being edited while the card reads ready to commit; {refresh}",
-)
-UNPUBLISHED_LINE = messages.Message(
-    "card_owed.UNPUBLISHED_LINE",
-    "{key}: the page does not hold this card; db_write set {card}.json on commits/{key}",
-)
-LANDED_LINE = messages.Message(
-    "card_owed.LANDED_LINE",
-    "{key}: its checkout holds no uncommitted file, so the change this card shows has landed; run parking_lot.py "
-    "committed {repo}, then send the landed copy it prints as a db_write update of commits/{key}",
-)
 SET_ASIDE_LINE = messages.Message(
     "card_owed.SET_ASIDE_LINE",
     "{key}: its checkout holds no uncommitted file only because your work is set aside under {ref}, so nothing "
     'has landed; restore it with git -C "{checkout}" stash apply {ref} and resolve any conflict, then git -C '
     '"{checkout}" update-ref -d {ref}',
 )
-LAUNCH_REFUSAL = messages.Message(
-    "card_owed.LAUNCH_REFUSAL",
-    "Blocked: the page must show this gate starting before it runs, since the operator reads only the page and its "
-    "card {key} would read as before while the gate decides. Run parking_lot.py commit {repo} with its message "
-    'file --checkout "{checkout}" --gate-starting, db_write set the object it prints on commits/{key}, then '
-    "launch the gate.",
-)
-EDIT_REFUSAL = messages.Message(
-    "card_owed.EDIT_REFUSAL",
-    "Blocked: the page shows card {key} as ready to commit, and this edit would change that tree while the "
-    "operator reads it as ready. Declare the item this edit serves (declaration_cli.py add {repo} ...), run "
-    'parking_lot.py commit {repo} with its message file --checkout "{checkout}", db_write set the object it '
-    "prints on commits/{key}, then make the edit.",
-)
-LINE_MESSAGES = {
-    message.key: message
-    for message in (
-        VERDICT_OWED,
-        DRIFTED_LINE,
-        RED_LINE,
-        REFRESH,
-        STALE_LINE,
-        RUNNING_UNSHOWN_LINE,
-        NOT_THERE_LINE,
-        EDITED_LINE,
-        EDITING_LINE,
-        UNPUBLISHED_LINE,
-        LANDED_LINE,
-        SET_ASIDE_LINE,
-    )
-}
+LINE_MESSAGES = {message.key: message for message in (VERDICT_OWED, DRIFTED_LINE, RED_LINE, SET_ASIDE_LINE)}
 
 
 class CardFiles(ports.RecordFolders, Protocol):
@@ -168,14 +101,12 @@ class Cards(NamedTuple):
     files: CardFiles
     commits_dir: Callable[[str], str]
     held_messages: Callable[[str], list[tuple[str, Record]]]
-    items_in_flight: Callable[[str], dict[str, list[str]]]
     repos_with_open_items: Callable[[str], set[str]]
     head: Callable[[str], str | None]
     uncommitted: Callable[[str], list[str]]
     set_aside: Callable[[str, str], bool]
     record_path: Callable[[str, str], str]
     read_record: Callable[[str, str], Record | None]
-    run_is_gone: Callable[[Record], bool]
     declaration_path: Callable[[str], str]
     read_view: Callable[[str], Record | None]
     events: Callable[[str], list[Record]]
@@ -187,13 +118,6 @@ class Cards(NamedTuple):
     account_root: str
     clock: Callable[[], float]
     record_error: ErrorRecorder
-
-
-def read_text(path: str, files: CardFiles) -> str | None:
-    try:
-        return files.read_text(path).strip()
-    except OSError:
-        return None
 
 
 def read_json(path: str, files: CardFiles) -> Any:
@@ -233,14 +157,6 @@ def record_finish(repo: str, checkout: str, seen_path: str, cards: Cards) -> Rec
     finish = {name: record.get(name) for name in FINISHED_FIELDS}
     write_json(seen_path, {STAMP: stamp, **finish}, cards)
     return finish
-
-
-def stale(entry: Record, finish: Record | None, session_id: str) -> bool:
-    if finish is None or not finish.get(gate_status.COMPLETEDAT):
-        return False
-    own = finish.get(gate_status.SESSION) == session_id
-    shown = (finish.get(gate_status.COMPLETEDAT), finish.get(gate_status.FIELD_VERDICT)) if own else (None, None)
-    return shown != (entry.get(parking_lot_commits.GATECOMPLETEDAT), entry.get(parking_lot_commits.GATE_VERDICT))
 
 
 def waiters_path(cards: Cards) -> str:
@@ -444,25 +360,11 @@ def queued_for(session_id: str, repo: str, cards: Cards) -> bool:
     )
 
 
-def card_shows_running(session_id: str, checkout: str, cards: Cards) -> bool:
-    for _, entry in cards.held_messages(session_id):
-        held = entry.get(parking_lot_commits.CHECKOUT)
-        if (
-            entry.get(parking_lot_commits.GATESTATE) == gate_status.VERDICT_RUNNING
-            and isinstance(held, str)
-            and same_checkout(held, checkout)
-        ):
-            return True
-    return False
-
-
 def rerun_started(session_id: str, repo: str, checkout: str | None, watched: list[str], cards: Cards) -> bool:
     if queued_for(session_id, repo, cards):
         return True
     if checkout is None:
         return False
-    if card_shows_running(session_id, checkout, cards):
-        return True
     starting = cards.starting(session_id, checkout)
     watched.extend(starting or cards.launch_watch(session_id))
     return bool(starting)
@@ -540,30 +442,6 @@ def red_owed(session_id: str, newest: Record | None, watched: list[str], cards: 
     return [messages.text(RED_LINE, repo=repo, verdict=verdict, at=at, checkout=checkout)]
 
 
-def running_unshown(entry: Record, finish: Record | None, session_id: str, cards: Cards) -> bool:
-    if (
-        finish is None
-        or finish.get(gate_status.FIELD_VERDICT) != gate_status.VERDICT_RUNNING
-        or finish.get(gate_status.SESSION) != session_id
-    ):
-        return False
-    return entry.get(parking_lot_commits.GATESTATE) != gate_status.VERDICT_RUNNING and not cards.run_is_gone(finish)
-
-
-def running_not_there(entry: Record, finish: Record | None, session_id: str, watched: list[str], cards: Cards) -> bool:
-    if entry.get(parking_lot_commits.GATESTATE) != gate_status.VERDICT_RUNNING:
-        return False
-    if finish is not None and finish.get(gate_status.FIELD_VERDICT) == gate_status.VERDICT_RUNNING:
-        if not cards.run_is_gone(finish):
-            return False
-    elif finish is not None and finish.get(gate_status.COMPLETEDAT) != entry.get(parking_lot_commits.GATECOMPLETEDAT):
-        return False
-    checkout = json_fields.text(entry, parking_lot_commits.CHECKOUT)
-    starting = cards.starting(session_id, checkout) if checkout else []
-    watched.extend(starting or cards.launch_watch(session_id))
-    return not starting
-
-
 def launch_checkout(command: str | None) -> str | None:
     if not command or workspace_names.GATE_PS1 not in command.lower():
         return None
@@ -576,14 +454,6 @@ def launch_checkout(command: str | None) -> str | None:
     if os.path.basename(path).lower() != workspace_names.GATE_PS1 or gate_cadence_check.is_probe_command(command):
         return None
     return os.path.dirname(path)
-
-
-def edited_after_ready(entry: Record, card: str, cards: Cards) -> bool:
-    if entry.get(parking_lot_commits.READY) is not True:
-        return False
-    edited = declaration.parse_at(read_text(card + parking_lot_commits.EDITED_SUFFIX, cards.files))
-    written = declaration.parse_at(entry.get(parking_lot_commits.WRITTEN_AT))
-    return edited is not None and (written is None or edited > written)
 
 
 def memo_path(session_id: str, cards: Cards) -> str:
@@ -634,61 +504,24 @@ def record_paths(session_id: str, cards: Cards) -> list[str]:
     return paths
 
 
-class Held(NamedTuple):
-    key: str
-    entry: Record
-    checkout: str
-    card: str
-
-    @property
-    def repo(self) -> str:
-        return parking_lot_commits.key_repo(self.key, self.entry)
-
-
-def card_line(
-    held: Held, session_id: str, editing: dict[str, list[str]], watched: list[str], cards: Cards
-) -> messages.Text | None:
-    entry, key, repo, checkout = held.entry, held.key, held.repo, held.checkout
-    finish = record_finish(repo, checkout, held.card + SEEN_SUFFIX, cards)
-    refresh = messages.text(REFRESH, repo=repo, checkout=checkout, key=key)
-    if not holds_uncommitted(session_id, checkout, cards):
-        if cards.set_aside(checkout, session_id):
-            ref = parking_lot_commits.session_stash_ref(session_id)
-            return messages.text(SET_ASIDE_LINE, key=key, ref=ref, checkout=checkout)
-        return messages.text(LANDED_LINE, key=key, repo=repo, checkout=checkout)
-    if stale(entry, finish, session_id):
-        return messages.text(STALE_LINE, key=key, refresh=refresh, checkout=checkout)
-    if running_unshown(entry, finish, session_id, cards):
-        return messages.text(RUNNING_UNSHOWN_LINE, key=key, refresh=refresh, checkout=checkout)
-    if running_not_there(entry, finish, session_id, watched, cards):
-        return messages.text(NOT_THERE_LINE, key=key, refresh=refresh, checkout=checkout)
-    if edited_after_ready(entry, held.card, cards):
-        return messages.text(EDITED_LINE, key=key, repo=repo, checkout=checkout)
-    if editing.get(repo) and entry.get(parking_lot_commits.READY) is True:
-        return messages.text(EDITING_LINE, key=key, repo=repo, refresh=refresh, checkout=checkout)
-    if read_text(held.card + PUBLISHED_SUFFIX, cards.files) != entry.get(parking_lot_commits.WRITTEN_AT):
-        return messages.text(UNPUBLISHED_LINE, key=key, card=held.card, checkout=checkout)
-    return None
+def set_aside_lines(session_id: str, cards: Cards) -> list[messages.Text]:
+    ref = parking_lot_commits.session_stash_ref(session_id)
+    return [
+        messages.text(SET_ASIDE_LINE, key=key, ref=ref, checkout=checkout)
+        for key, entry in cards.held_messages(session_id)
+        if (checkout := json_fields.text(entry, parking_lot_commits.CHECKOUT))
+        and cards.set_aside(checkout, session_id)
+        and not holds_uncommitted(session_id, checkout, cards)
+    ]
 
 
 def owed_now(session_id: str, watched: list[str], cards: Cards) -> list[messages.Text]:
-    folder = cards.commits_dir(session_id)
-    editing = cards.items_in_flight(session_id)
     newest = newest_own_verdict(session_id, cards)
-    found = verdict_owed(session_id, newest, cards) + red_owed(session_id, newest, watched, cards)
-    for key, entry in cards.held_messages(session_id):
-        checkout = entry.get(parking_lot_commits.CHECKOUT)
-        card = os.path.join(folder, key)
-        if not isinstance(checkout, str) or not checkout:
-            continue
-        if read_text(card + parking_lot_commits.PENDING_SUFFIX, cards.files) != entry.get(
-            parking_lot_commits.WRITTEN_AT
-        ):
-            continue
-        line = card_line(Held(key, entry, checkout, card), session_id, editing, watched, cards)
-        if line is not None:
-            found.append(line)
-    return found
+    return [
+        *verdict_owed(session_id, newest, cards),
+        *red_owed(session_id, newest, watched, cards),
+        *set_aside_lines(session_id, cards),
+    ]
 
 
 def owed_checkouts(lines: Sequence[messages.Text]) -> list[str] | None:
@@ -709,44 +542,6 @@ def inside(path: str, checkout: str) -> bool:
     target = os.path.normcase(os.path.normpath(path))
     root = os.path.normcase(os.path.normpath(checkout))
     return allowed_paths.within(target, root)
-
-
-def launch_unshown(session_id: str, checkout: str, cards: Cards | Adapters) -> messages.Text | None:
-    cards = built(cards, process_cards)
-    folder = cards.commits_dir(session_id)
-    for key, entry in cards.held_messages(session_id):
-        held = entry.get(parking_lot_commits.CHECKOUT)
-        if not isinstance(held, str) or not held or not same_checkout(held, checkout):
-            continue
-        published = read_text(os.path.join(folder, key + PUBLISHED_SUFFIX), cards.files) == entry.get(
-            parking_lot_commits.WRITTEN_AT
-        )
-        if published and entry.get(parking_lot_commits.GATESTATE) == gate_status.VERDICT_RUNNING:
-            return None
-        return messages.text(LAUNCH_REFUSAL, key=key, repo=parking_lot_commits.key_repo(key, entry), checkout=held)
-    return None
-
-
-def edit_unshown(session_id: str, path: str, cards: Cards | Adapters) -> messages.Text | None:
-    cards = built(cards, process_cards)
-    for key, entry in cards.held_messages(session_id):
-        held = entry.get(parking_lot_commits.CHECKOUT)
-        if (
-            not isinstance(held, str)
-            or not held
-            or not inside(path, held)
-            or entry.get(parking_lot_commits.READY) is not True
-        ):
-            continue
-        return messages.text(EDIT_REFUSAL, key=key, repo=parking_lot_commits.key_repo(key, entry), checkout=held)
-    return None
-
-
-def stamp_published(session_id: str, key: str, written_at: object, cards: Cards | Adapters) -> None:
-    if not isinstance(written_at, str) or not written_at:
-        return
-    cards = built(cards, process_cards)
-    write(os.path.join(cards.commits_dir(session_id), key + PUBLISHED_SUFFIX), written_at, cards)
 
 
 def launches_path(session_id: str, account_root: str) -> str:
@@ -861,7 +656,6 @@ def process_cards(adapters: Adapters) -> Cards:
         files=adapters.files,
         commits_dir=lambda session: parking_lot_commits.commits_dir(session, commits=lot()),
         held_messages=lambda session: parking_lot_commits.held_messages(session, commits=lot()),
-        items_in_flight=lambda session: parking_lot_commits.items_in_flight(session, commits=lot()),
         repos_with_open_items=lambda session: parking_lot_commits.repos_with_open_items(session, commits=lot()),
         head=lambda checkout: parking_lot_commits.head_sha(checkout, commits=lot()),
         uncommitted=lambda checkout: parking_lot_commits.landed_files(checkout, commits=lot()),
@@ -872,7 +666,6 @@ def process_cards(adapters: Adapters) -> Cards:
         read_record=lambda repo, checkout: gate_status.read_record(
             repo, gate_status.checkout_state_dir(checkout, statuses=adapters), statuses=adapters
         ),
-        run_is_gone=functools.partial(gate_status.run_is_gone, statuses=adapters),
         declaration_path=functools.partial(session_home.declaration_path, adapters=adapters),
         read_view=lambda path: declaration.read_view(path, adapters),
         events=lambda path: declaration.events(path, adapters),

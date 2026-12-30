@@ -3,7 +3,6 @@ import json
 import os
 import re
 from collections.abc import Callable, Collection, Sequence
-from datetime import UTC, datetime
 from types import ModuleType
 from typing import Any, NamedTuple, Protocol
 
@@ -38,12 +37,7 @@ READ_RECORD = "read_record"
 
 MACHINE = "machine"
 CHECKOUTS = "checkouts"
-COMPLETEDAT = "completedAt"
 PASSED = "PASSED"
-GATECOMPLETEDAT = "gateCompletedAt"
-GATESTATE = "gateState"
-GATE_VERDICT = "gateVerdict"
-READY = "ready"
 WRITTEN_AT = "writtenAt"
 CARD_REPO = "repo"
 CHECKOUT = "checkout"
@@ -95,9 +89,6 @@ GIT_DID_NOT_START = "git {command} did not start in {path}"
 
 WINDOWS_SEPARATOR = "\\"
 KEY_SEPARATOR = "@"
-EDITED_SUFFIX = ".edited"
-PENDING_SUFFIX = ".pending"
-LANDED_SUFFIX = ".landed"
 KEY_REPLACEMENT = "-"
 
 STATUS_COMMAND = (
@@ -118,25 +109,7 @@ UNREADABLE_PROBLEM = messages.Message(
     "that error names if this session caused it, otherwise end on a REFUSING: line quoting the error "
     "and four or more of the operator's words",
 )
-COMMITTED_PROBLEM = messages.Message(
-    "parking_lot_commits.COMMITTED_PROBLEM",
-    "{key}: committed, but its message is still in the parking lot; run committed {repo}",
-)
-STALE_PROBLEM = messages.Message(
-    "parking_lot_commits.STALE_PROBLEM",
-    "{key}: the card's readiness data is out of date ({stale}); run commit {repo} again with the same message file",
-)
-STALE_PUBLISH = messages.Message(
-    "parking_lot_commits.STALE_PUBLISH", ", and db_write set the object it prints on commits/{key}"
-)
 CHECKOUT_FLAG = ' --checkout "{checkout}"'
-STATE_CHANGED = messages.Message(
-    "parking_lot_commits.STATE_CHANGED", "the gate state is {state}, the card shows {shown}"
-)
-COMPLETED_CHANGED = messages.Message(
-    "parking_lot_commits.COMPLETED_CHANGED", "a gate completed at {completed}, the card shows {shown}"
-)
-NOTHING_SHOWN = messages.Message("parking_lot_commits.NOTHING_SHOWN", "none")
 GREEN_WHY = messages.Message("parking_lot_commits.GREEN_WHY", "its latest gate passed {by} and it is dirty")
 GREEN_BY_SESSION = messages.Message("parking_lot_commits.GREEN_BY_SESSION", "in this session")
 GREEN_BY_PEER = messages.Message(
@@ -159,8 +132,6 @@ REPO_NAME = deferred_pattern.deferred(REPO_NAME_PATTERN)
 class LotFiles(commit_blocks.CommitFiles, FolderListing, FileChecks, RealPaths, Protocol):
     def make_dirs(self, path: str) -> None: ...
 
-    def remove(self, path: str) -> None: ...
-
 
 class GateRecords(Protocol):
     def checkouts(self, repo: str, workspace: str) -> list[str]: ...
@@ -170,8 +141,6 @@ class GateRecords(Protocol):
     def record_moment(self, record: Record) -> str | None: ...
 
     def state(self, repo: str, workspace: str, checkout: str) -> str | None: ...
-
-    def landed_state(self, repo: str, workspace: str, checkout: str) -> str: ...
 
 
 class Commits(NamedTuple):
@@ -186,7 +155,6 @@ class Commits(NamedTuple):
     state_root: str
     machine: str | None
     home: str
-    clock: Callable[[], float]
     record_error: ErrorRecorder
     gate_states: dict[GateKey, str]
 
@@ -227,15 +195,8 @@ class LiveGates(NamedTuple):
         found = gate_status.status(repo, workspace, state_dir, statuses=self.adapters).get(gate_status.STATUS_STATE)
         return None if found is None else str(found)
 
-    def landed_state(self, repo: str, workspace: str, checkout: str) -> str:
-        gate_status = gate_status_module()
-        found = gate_status.status_of_checkout(repo, workspace, checkout, statuses=self.adapters)
-        return str(found[gate_status.STATUS_STATE])
-
 
 def process_commits(adapters: Adapters) -> Commits:
-    import time
-
     return Commits(
         files=adapters.files,
         git=adapters.git,
@@ -256,7 +217,6 @@ def process_commits(adapters: Adapters) -> Commits:
         state_root=str(claude_temp.stop_hook_state_root_of(adapters)),
         machine=adapters.environ.get(env_names.COMPUTERNAME),
         home=claude_temp.home_in(adapters.environ),
-        clock=time.time,
         record_error=adapters.record,
         gate_states=GATE_STATES,
     )
@@ -264,50 +224,28 @@ def process_commits(adapters: Adapters) -> Commits:
 
 class Rule(NamedTuple):
     REPO_NAME: re.Pattern[str]
-    items_in_flight: Callable[..., dict[str, list[str]]]
     resolve_checkout: Callable[..., str]
     commits_behind_origin: Callable[..., tuple[str, int]]
     dirty_files: Callable[..., list[str]]
     answered_files: Callable[..., list[str]]
-    gate_state: Callable[..., tuple[str, Record | None]]
     this_machine: Callable[..., str | None]
     commit_key: Callable[..., str]
     commit_path: Callable[..., str]
-    landed_path: Callable[..., str]
-    landed_state: Callable[..., str]
-    mark_pending: Callable[..., None]
-    clear_pending: Callable[..., None]
-    held_messages: Callable[..., list[tuple[str, Record]]]
-    key_repo: Callable[[str, object], str]
-    judged_elsewhere: Callable[..., bool]
-    message_checkout: Callable[..., str]
     problems: Callable[..., Sequence[str]]
-    unproven: Callable[[str, Record], tuple[str, str, list[str]]]
 
 
 def process_rule(adapters: Adapters) -> Rule:
     commits = process_commits(adapters)
     return Rule(
         REPO_NAME=REPO_NAME,
-        items_in_flight=functools.partial(items_in_flight, commits=commits),
         resolve_checkout=functools.partial(resolve_checkout, commits=commits),
         commits_behind_origin=functools.partial(commits_behind_origin, commits=commits),
         dirty_files=functools.partial(dirty_files, commits=commits),
         answered_files=functools.partial(answered_files, commits=commits),
-        gate_state=functools.partial(gate_state, commits=commits),
         this_machine=functools.partial(this_machine, commits=commits),
         commit_key=functools.partial(commit_key, commits=commits),
         commit_path=functools.partial(commit_path, commits=commits),
-        landed_path=functools.partial(landed_path, commits=commits),
-        landed_state=functools.partial(landed_state, commits=commits),
-        mark_pending=functools.partial(mark_pending, commits=commits),
-        clear_pending=functools.partial(clear_pending, commits=commits),
-        held_messages=functools.partial(held_messages, commits=commits),
-        key_repo=key_repo,
-        judged_elsewhere=functools.partial(judged_elsewhere, commits=commits),
-        message_checkout=functools.partial(message_checkout, commits=commits),
         problems=functools.partial(problems, commits=commits),
-        unproven=unproven,
     )
 
 
@@ -668,7 +606,6 @@ def record_write(
     session_id: str, path: str, workspace: str, state_root: str | None = None, *, commits: Commits | Adapters
 ) -> None:
     c = built(commits, process_commits)
-    mark_worktree_edit(session_id, path, commits=c)
     located = commit_blocks.repo_relative(path, workspace, files=c.files, record=c.record_error)
     if located is None:
         return
@@ -682,36 +619,6 @@ def record_write(
     safe = safe_names.safe_name(session_id)
     commit_blocks.remember_edited_paths(root, safe, {repo: {relative}}, files=c.files, record=c.record_error)
     commit_blocks.remember_written_digests(root, safe, {repo: {relative: digest}}, files=c.files, record=c.record_error)
-    mark_edited_after_ready(session_id, repo, commits=c)
-
-
-def card_marker(card: str, suffix: str) -> str:
-    return card.removesuffix(session_home.JSON_SUFFIX) + suffix
-
-
-def mark_pending(card: str, written_at: str, *, commits: Commits) -> None:
-    commits.files.write_text(card_marker(card, PENDING_SUFFIX), written_at)
-
-
-def clear_pending(card: str, *, commits: Commits) -> None:
-    c = commits
-    marker = card_marker(card, PENDING_SUFFIX)
-    if c.files.is_file(marker):
-        c.files.remove(marker)
-
-
-def mark_worktree_edit(session_id: str, path: str, *, commits: Commits) -> None:
-    c = commits
-    target = canonical_path(path, commits=c)
-    for key, entry in held_messages(session_id, commits=c):
-        checkout = entry.get(CHECKOUT)
-        if (
-            KEY_SEPARATOR in key
-            and isinstance(checkout, str)
-            and target.startswith(canonical_path(checkout, commits=c) + os.sep)
-            and not landed_since(checkout, entry.get(WRITTEN_AT), commits=c)
-        ):
-            stamp_edited(os.path.join(commits_dir(session_id, commits=c), key + session_home.JSON_SUFFIX), commits=c)
 
 
 def head_sha(checkout: str, *, commits: Commits | Adapters) -> str | None:
@@ -767,25 +674,6 @@ def landed_since(checkout: str, written_at: object, *, commits: Commits) -> bool
         and moved is not None
         and moved > written.timestamp()
     )
-
-
-def mark_edited_after_ready(session_id: str, repo: str, *, commits: Commits) -> None:
-    c = commits
-    stamp_edited(commit_path(session_id, repo, commits=c), commits=c)
-
-
-def stamp_edited(card: str, *, commits: Commits) -> None:
-    c = commits
-    try:
-        entry = read_json(card, c.files)
-    except OSError, ValueError:
-        return
-    if not isinstance(entry, dict) or entry.get(GATESTATE) != GREEN_CURRENT:
-        return
-    try:
-        c.files.write_text(card_marker(card, EDITED_SUFFIX), datetime.fromtimestamp(c.clock(), UTC).isoformat())
-    except OSError as hook_error:
-        c.record_error(hook_error)
 
 
 def peer_green_is_ours(
@@ -912,32 +800,6 @@ def key_repo(key: str, entry: object) -> str:
     return repo if isinstance(repo, str) and REPO_NAME.fullmatch(repo) else plain_words.before(key, KEY_SEPARATOR)
 
 
-def landed_path(session_id: str, repo: str, key: str | None = None, *, commits: Commits) -> str:
-    return os.path.join(commits_dir(session_id, commits=commits), (key or repo) + LANDED_SUFFIX)
-
-
-def landed_state(repo: str, workspace: str, checkout: str, *, commits: Commits) -> str:
-    gate_status = gate_status_module()
-    if not commits.files.is_dir(checkout):
-        return str(gate_status.CURRENT_IMPLICIT)
-    try:
-        return commits.gates.landed_state(repo, workspace, checkout)
-    except OSError, ValueError:
-        return str(gate_status.UNREADABLE)
-
-
-def written_messages(key: str, *, commits: Commits | Adapters) -> list[str]:
-    c = built(commits, process_commits)
-    repo = key_repo(key, {})
-    try:
-        sessions = sorted(c.files.list_dir(session_home.parking_root(c.account_root)))
-    except OSError:
-        return []
-    messages = [commit_path(session, repo, key, commits=c) for session in sessions]
-    landed = [landed_path(session, repo, key, commits=c) for session in sessions]
-    return [path for path in messages + landed if c.files.is_file(path)]
-
-
 def held_messages(session_id: str, *, commits: Commits | Adapters) -> list[tuple[str, Record]]:
     c = built(commits, process_commits)
     held: list[tuple[str, Record]] = []
@@ -1033,22 +895,6 @@ def unproven(state: str, record: Record) -> tuple[str, str, list[str]]:
     return state, detail, failed + unreached
 
 
-def shown_on_card(entry: Record, field: str) -> object:
-    return entry.get(field) or messages.text(NOTHING_SHOWN)
-
-
-def readiness_change(
-    entry: Record, repo: str, workspace: str, session_id: str, checkout: str | None, *, commits: Commits
-) -> messages.Text | None:
-    state, record = gate_state(repo, workspace, session_id, checkout, commits=commits)
-    completed = (record or {}).get(COMPLETEDAT)
-    if state != entry.get(GATESTATE):
-        return messages.text(STATE_CHANGED, state=state, shown=shown_on_card(entry, GATESTATE))
-    if completed != entry.get(GATECOMPLETEDAT):
-        return messages.text(COMPLETED_CHANGED, completed=completed, shown=shown_on_card(entry, GATECOMPLETEDAT))
-    return None
-
-
 def commit_key(repo: str, checkout: str | None, workspace: str, *, commits: Commits) -> str:
     if not checkout or same_path(checkout, os.path.join(workspace, repo), commits=commits):
         return repo
@@ -1086,7 +932,7 @@ def problems(
         owed = owed_checkouts(scope, written)
         if not entries and not owed:
             continue
-        found.extend(scope_problems(scope, entries, owed, editing=repo in in_flight, readiness=True))
+        found.extend(scope_problems(scope, entries, owed, editing=repo in in_flight))
     return found
 
 
@@ -1108,7 +954,7 @@ def launch_problems(
     scope = RepoScope(repo, workspace, session_id, None, items, NOT_PROVEN, c)
     entries = messages_by_repo(session_id, commits=c).get(repo, [])
     editing = repo in items_in_flight(session_id, commits=c)
-    return scope_problems(scope, entries, owed_checkouts(scope, {repo: [checkout]}), editing=editing, readiness=False)
+    return scope_problems(scope, entries, owed_checkouts(scope, {repo: [checkout]}), editing=editing)
 
 
 class RepoScope(NamedTuple):
@@ -1141,10 +987,8 @@ def scope_problems(
     owed: dict[str, tuple[str, messages.Text]],
     *,
     editing: bool,
-    readiness: bool,
 ) -> list[messages.Text]:
-    held_found, covered = held_message_problems(scope, entries, readiness and not editing)
-    return held_found if editing else [*held_found, *missing_message_problems(scope, owed, covered)]
+    return [] if editing else missing_message_problems(scope, owed, covered_checkouts(scope, entries))
 
 
 def green_checkout_of(
@@ -1194,35 +1038,19 @@ def owed_checkouts(scope: RepoScope, worked: Worked) -> dict[str, tuple[str, mes
     return owed
 
 
-def held_message_problems(
-    scope: RepoScope, entries: list[tuple[str, Record]], judge_readiness: bool
-) -> tuple[list[messages.Text], set[str]]:
+def covered_checkouts(scope: RepoScope, entries: list[tuple[str, Record]]) -> set[str]:
     c = scope.commits
-    found: list[messages.Text] = []
-    covered: set[str] = set()
     _, _, green_checkout = scope.green
-    for key, entry in entries:
-        if judged_elsewhere(entry, commits=c):
-            continue
-        judged = message_checkout(entry, scope.repo, scope.workspace, scope.session_id, green_checkout, commits=c)
-        covered.add(canonical_path(judged, commits=c))
-        try:
-            files = scope.answered_for(judged)
-        except RuntimeError as error:
-            found.append(messages.text(UNREADABLE_PROBLEM, key=key, error=error))
-            continue
-        if not files:
-            found.append(messages.text(COMMITTED_PROBLEM, key=key, repo=scope.repo))
-            continue
-        stale = (
-            readiness_change(entry, scope.repo, scope.workspace, scope.session_id, judged, commits=c)
-            if judge_readiness
-            else None
-        )
-        if stale:
-            command = scope.with_checkout(messages.text(STALE_PROBLEM, key=key, stale=stale, repo=scope.repo), judged)
-            found.append(messages.concatenated(command, messages.text(STALE_PUBLISH, key=key)))
-    return found, covered
+    judged = [
+        (message_checkout(entry, scope.repo, scope.workspace, scope.session_id, green_checkout, commits=c), entry)
+        for _, entry in entries
+        if not judged_elsewhere(entry, commits=c)
+    ]
+    return {
+        canonical_path(checkout, commits=c)
+        for checkout, entry in judged
+        if not landed_since(checkout, entry.get(WRITTEN_AT), commits=c)
+    }
 
 
 def missing_message_problems(

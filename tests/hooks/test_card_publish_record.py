@@ -2,33 +2,13 @@ import json
 import os
 from typing import Any, NamedTuple
 
-from harness.hooks import card_owed, gate_cadence_check, gate_handover, parking_lot_commits, parking_lot_fields
+from harness.hooks import card_owed, gate_cadence_check, gate_handover
 from harness.hooks import invoke_card_publish_record as recorder
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import gate_status, pwsh_args, workspace_names
 from harness.testing import generated
 from harness.transcripts import handle
-from tests.artifact_results import as_text, written
 from tests.hooks.card_bench import Bench
-
-
-def page_write(bench: Bench, written: str, response: str, **tool_input: Any) -> dict[str, Any]:
-    return {
-        protocol.TOOL_NAME: protocol.ARTIFACT_DATA,
-        protocol.SESSION_ID: bench.session,
-        protocol.TOOL_INPUT: {
-            protocol.ACTION: protocol.ARTIFACT_SET,
-            protocol.COLLECTION: parking_lot_fields.COMMITS,
-            protocol.DOC_ID: bench.repo,
-            protocol.DOCUMENT_DATA: {parking_lot_commits.WRITTEN_AT: written},
-            **tool_input,
-        },
-        protocol.TOOL_RESPONSE: response,
-    }
-
-
-def committed() -> str:
-    return as_text(written())
 
 
 def sent(bench: Bench, transcript: handle.Session, to: str, response: object) -> tuple[dict[str, Any], handle.Session]:
@@ -65,73 +45,17 @@ class ToldWaiter(NamedTuple):
 def told_waiter(bench: Bench) -> ToldWaiter:
     completed, socket, transcript = generated.lowercase_token(), generated.lowercase_token(), bench.transcript()
     bench.record(gate_status.VERDICT_PASSED, completed)
-    bench.card(gate_status.VERDICT_PASSED, completed)
+    bench.message()
     waiter = bench.waiter()
     bench.registry(transcript, waiter, socket)
     return ToldWaiter(waiter, socket, transcript)
 
 
-def test_must_stamp_a_card_whose_page_write_committed() -> None:
-    bench, written = Bench(), generated.lowercase_token()
-    recorder.record(page_write(bench, written, committed()), handle.EMPTY, cards=bench.cards())
-    assert bench.files.read_text(bench.card_path() + card_owed.PUBLISHED_SUFFIX) == written
-
-
-def test_must_stamp_a_card_a_committed_update_wrote() -> None:
-    bench, written = Bench(), generated.lowercase_token()
-    payload = page_write(bench, written, committed(), **{protocol.ACTION: protocol.ARTIFACT_UPDATE})
-    recorder.record(payload, handle.EMPTY, cards=bench.cards())
-    assert bench.files.read_text(bench.card_path() + card_owed.PUBLISHED_SUFFIX) == written
-
-
-def test_must_stamp_each_card_of_a_committed_batch() -> None:
-    bench, written = Bench(), generated.lowercase_token()
-    entry = {
-        protocol.WRITE_OP: protocol.ARTIFACT_SET,
-        protocol.COLLECTION: parking_lot_fields.COMMITS,
-        protocol.DOC_ID: bench.repo,
-        protocol.DOCUMENT_DATA: {parking_lot_commits.WRITTEN_AT: written},
-    }
-    batch = {protocol.ACTION: protocol.ARTIFACT_BATCH, protocol.WRITES: [entry, generated.text()]}
-    write = page_write(bench, generated.lowercase_token(), committed(), **batch)
-    recorder.record(write, handle.EMPTY, cards=bench.cards())
-    assert bench.files.read_text(bench.card_path() + card_owed.PUBLISHED_SUFFIX) == written
-
-
-def test_control_a_refused_page_write_stamps_nothing() -> None:
-    bench = Bench()
-    recorder.record(page_write(bench, generated.lowercase_token(), generated.text()), handle.EMPTY, cards=bench.cards())
-    assert not bench.files.exists(bench.card_path() + card_owed.PUBLISHED_SUFFIX)
-
-
-def test_control_a_committed_write_of_another_collection_stamps_nothing() -> None:
-    bench = Bench()
-    payload = page_write(
-        bench, generated.lowercase_token(), committed(), **{protocol.COLLECTION: parking_lot_fields.QUESTIONS}
-    )
-    recorder.record(payload, handle.EMPTY, cards=bench.cards())
-    assert not bench.files.exists(bench.card_path() + card_owed.PUBLISHED_SUFFIX)
-
-
-def test_control_a_committed_delete_stamps_nothing() -> None:
-    bench = Bench()
-    payload = page_write(bench, generated.lowercase_token(), committed(), **{protocol.ACTION: protocol.ARTIFACT_DELETE})
-    recorder.record(payload, handle.EMPTY, cards=bench.cards())
-    assert not bench.files.exists(bench.card_path() + card_owed.PUBLISHED_SUFFIX)
-
-
-def test_control_a_write_with_no_session_stamps_nothing() -> None:
-    bench = Bench()
-    payload = {**page_write(bench, generated.lowercase_token(), committed()), protocol.SESSION_ID: None}
-    recorder.record(payload, handle.EMPTY, cards=bench.cards())
-    assert not bench.files.exists(bench.card_path() + card_owed.PUBLISHED_SUFFIX)
-
-
 def test_control_another_tool_records_nothing() -> None:
     bench = Bench()
-    payload = {**page_write(bench, generated.lowercase_token(), committed()), protocol.TOOL_NAME: protocol.READ}
-    recorder.record(payload, handle.EMPTY, cards=bench.cards())
-    assert bench.files.texts == {}
+    payload, transcript = sent(bench, bench.transcript(), handover(bench), delivery(generated.text()))
+    recorder.record({**payload, protocol.TOOL_NAME: protocol.READ}, transcript, cards=bench.cards())
+    assert not handed_over(bench)
 
 
 def test_must_record_the_launch_a_shell_call_backgrounded() -> None:

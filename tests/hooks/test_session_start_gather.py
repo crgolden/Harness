@@ -7,7 +7,7 @@ from typing import Any
 from harness.hooks import hook_timings, session_start, span_report, start_lines
 from harness.hooks.session_start import GitRun, SkillAction, SkillEntry, SkillSource, SyncResult
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import claude_temp, env_names, exit_codes, gates_checkout, plain_words
+from harness.shared import claude_temp, commit_page_server, env_names, exit_codes, gates_checkout, plain_words
 from harness.testing import generated
 from harness.transcripts import handle
 from tests import picks
@@ -103,6 +103,7 @@ class Desk:
         self.message_paths: list[str] = []
         self.library_present = False
         self.library_paths: list[str] = []
+        self.pages_started: list[str] = []
         self.spans = Spans()
 
     def git(self, checkout: str) -> Repo:
@@ -154,6 +155,9 @@ class Desk:
     def start_quick_edit(self, command: list[str], workspace: str) -> None:
         self.quick_edits.append((command, workspace))
 
+    def start_commit_page(self) -> None:
+        self.pages_started.append(self.environ[env_names.HARNESS_COMMIT_PAGE_PORT])
+
     def quick_edit_command(self) -> list[str]:
         command = [word(), word()]
         self.environ[env_names.HARNESS_QUICK_EDIT_COMMAND] = json.dumps(command)
@@ -196,6 +200,7 @@ class Desk:
             user_variable=self.user_variable,
             set_user_variable=self.set_user_variable,
             start_quick_edit=self.start_quick_edit,
+            start_commit_page=self.start_commit_page,
             answered_digest=self.answered_digest,
             message_problems=self.message_problems,
             library_file=self.library_file,
@@ -223,6 +228,7 @@ def test_must_time_every_step_under_its_own_span_in_order() -> None:
         session_start.SPAN_TEMP_ROOT,
         session_start.SPAN_RENDERER,
         session_start.SPAN_GATE_LIBRARY,
+        session_start.SPAN_COMMIT_PAGE,
         session_start.SPAN_CHECKOUT_SYNC,
         session_start.SPAN_MESSAGES,
         session_start.SPAN_LEGACY_SKILLS,
@@ -274,6 +280,34 @@ def test_must_warn_an_unset_gate_library_without_an_operator_action() -> None:
     warning = picks.first(session_start.gate_library_report(None, None, False).context)
     shown = warning in gathered[protocol.HOOK_SPECIFIC_OUTPUT][protocol.ADDITIONAL_CONTEXT]
     assert (shown, desk.library_paths, protocol.SYSTEM_MESSAGE in gathered) == (True, [], False)
+
+
+def test_must_start_the_page_of_changes_and_tell_the_operator_its_address() -> None:
+    desk = Desk()
+    port = generated.number(commit_page_server.FIRST_USER_PORT, commit_page_server.LAST_PORT)
+    desk.environ[env_names.HARNESS_COMMIT_PAGE_PORT] = str(port)
+    told = session_start.COMMIT_PAGE_MESSAGE.format(address=commit_page_server.address(port))
+    shown = told in desk.gather()[protocol.SYSTEM_MESSAGE]
+    assert (desk.pages_started, shown) == ([str(port)], True)
+
+
+def test_control_no_port_named_starts_no_page_and_says_nothing() -> None:
+    desk = Desk()
+    gathered = desk.gather()
+    assert (desk.pages_started, protocol.SYSTEM_MESSAGE in gathered) == ([], False)
+
+
+def test_must_tell_the_operator_a_port_that_is_none_and_start_no_page() -> None:
+    desk, value = Desk(), word()
+    desk.environ[env_names.HARNESS_COMMIT_PAGE_PORT] = value
+    unreadable = session_start.COMMIT_PAGE_UNREADABLE.format(
+        variable=env_names.HARNESS_COMMIT_PAGE_PORT,
+        value=value,
+        first=commit_page_server.FIRST_USER_PORT,
+        last=commit_page_server.LAST_PORT,
+    )
+    shown = unreadable in desk.gather()[protocol.SYSTEM_MESSAGE]
+    assert (desk.pages_started, shown) == ([], True)
 
 
 def test_control_no_override_named_checks_no_messages() -> None:

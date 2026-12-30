@@ -3,12 +3,14 @@ import os
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from harness.hooks import command_history
 from harness.hooks import gate_cadence_check as cadence_words
 from harness.hooks import stop_check as check
-from harness.shared import claude_code_protocol, claude_temp, hook_marks, plain_words, session_home, utc_marks
+from harness.shared import claude_temp, hook_marks, plain_words, session_home, utc_marks
 from harness.testing import generated
 from harness.transcripts import handle
 from tests.fakes import FakeFiles, fake_adapters
+from tests.hooks import cadence_bench
 from tests.hooks.stop_bench import FakeCadence, Recorder
 from tests.transcript_records import compact_lines, user
 from tests.transcripts import transcript_fixtures
@@ -49,7 +51,7 @@ class ScanCadence(FakeCadence):
     def open_gates(self, transcript: handle.Session, launches: Any) -> list[dict[str, Any]]:
         self.opened.append(transcript)
         self.launches.append(launches)
-        return [task for task in self.tasks if launches(task[claude_code_protocol.COMMAND])]
+        return [task for task in self.tasks if launches(task[command_history.GATE_COMMAND])]
 
     def is_live(self, task: dict[str, Any], now: float) -> bool:
         self.moments.append(now)
@@ -117,7 +119,7 @@ class Bench:
 
 
 def background(bench: Bench, command: str) -> dict[str, Any]:
-    task = {claude_code_protocol.COMMAND: command, cadence_words.STATE: cadence_words.BACKGROUND}
+    task = cadence_bench.Bench().opened(command)
     bench.cadence.tasks.append(task)
     return task
 

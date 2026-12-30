@@ -1,5 +1,6 @@
 import os
 from collections.abc import Sequence
+from datetime import datetime
 from typing import Any
 
 from harness.hooks import declaration_fields
@@ -29,18 +30,17 @@ def missing(bench: Bench, why: str, checkout: str | None = None) -> str:
     return problem + commits.CHECKOUT_FLAG.format(checkout=checkout) if checkout else problem
 
 
-def stale_main(bench: Bench, stale: str) -> str:
-    problem = commits.STALE_PROBLEM.format(key=bench.repo, stale=stale, repo=bench.repo)
-    return problem + commits.STALE_PUBLISH.format(key=bench.repo)
-
-
 def green_why(by: str) -> str:
     return commits.GREEN_WHY.format(by=by)
 
 
-def current_card(bench: Bench, record: dict[str, Any], key: str | None = None, **fields: Any) -> None:
-    state = {commits.GATESTATE: commits.GREEN_CURRENT, commits.GATECOMPLETEDAT: record[commits.COMPLETEDAT]}
-    bench.card(key, **{**state, **fields})
+def worktree_message(bench: Bench, written: datetime, moved: datetime) -> str:
+    own = bench.own_worktree()
+    key = commits.commit_key(bench.repo, own, bench.workspace, commits=bench.commits())
+    bench.card(key, **{commits.CHECKOUT: own, commits.WRITTEN_AT: written.isoformat()})
+    bench.git_layout(own, moved, commits.REFLOG_COMMIT + generated.blank() + generated.text())
+    bench.dirty(own, repo_file())
+    return own
 
 
 def test_must_owe_a_message_for_a_repo_green_in_this_session_and_dirty_with_its_file() -> None:
@@ -50,9 +50,10 @@ def test_must_owe_a_message_for_a_repo_green_in_this_session_and_dirty_with_its_
     assert problems(bench, worked={}) == [missing(bench, green_why(commits.GREEN_BY_SESSION))]
 
 
-def test_control_the_same_repo_with_its_current_message_parked_owes_nothing() -> None:
+def test_control_the_same_repo_with_its_message_parked_owes_nothing() -> None:
     bench = Bench()
-    current_card(bench, bench.record(bench.main))
+    bench.record(bench.main)
+    bench.card()
     mine(bench, bench.main)
     assert problems(bench, worked={}) == []
 
@@ -88,30 +89,10 @@ def test_control_a_green_stale_record_of_this_sessions_owes_no_message() -> None
     assert problems(bench, worked={}) == []
 
 
-def test_must_name_a_card_whose_gate_state_changed_since_it_was_written() -> None:
-    bench = Bench()
-    state = generated.uppercase_token()
-    bench.record(bench.main, state, verdict=generated.uppercase_token())
-    bench.card(**{commits.GATESTATE: commits.GREEN_CURRENT})
-    mine(bench, bench.main)
-    stale = commits.STATE_CHANGED.format(state=state, shown=commits.GREEN_CURRENT)
-    assert problems(bench, worked={}) == [stale_main(bench, stale)]
-
-
-def test_must_name_a_card_written_before_the_newest_gate() -> None:
-    bench = Bench()
-    record = bench.record(bench.main)
-    shown = moment().isoformat()
-    bench.card(**{commits.GATESTATE: commits.GREEN_CURRENT, commits.GATECOMPLETEDAT: shown})
-    mine(bench, bench.main)
-    stale = commits.COMPLETED_CHANGED.format(completed=record[commits.COMPLETEDAT], shown=shown)
-    assert problems(bench, worked={}) == [stale_main(bench, stale)]
-
-
-def test_control_a_gate_about_to_run_owes_no_refreshed_card() -> None:
+def test_control_a_parked_message_owes_nothing_before_a_gate() -> None:
     bench = Bench()
     bench.record(bench.main)
-    bench.card(**{commits.GATESTATE: commits.GREEN_CURRENT, commits.GATECOMPLETEDAT: moment().isoformat()})
+    bench.card()
     mine(bench, bench.main)
     assert launching(bench, bench.main) == []
 
@@ -132,13 +113,6 @@ def test_must_ask_no_gate_state_of_any_checkout_before_a_gate() -> None:
     assert bench.gates.asked == []
 
 
-def test_must_name_a_message_still_held_for_a_committed_tree_before_a_gate() -> None:
-    bench = Bench()
-    bench.card()
-    bench.dirty(bench.main)
-    assert launching(bench, bench.main) == [commits.COMMITTED_PROBLEM.format(key=bench.repo, repo=bench.repo)]
-
-
 def test_control_a_repo_still_being_edited_owes_no_message_before_a_gate() -> None:
     bench = Bench()
     mine(bench, bench.main)
@@ -146,40 +120,25 @@ def test_control_a_repo_still_being_edited_owes_no_message_before_a_gate() -> No
     assert launching(bench, bench.main) == []
 
 
-def test_control_another_repos_held_message_is_not_judged_before_a_gate() -> None:
+def test_must_owe_a_message_before_a_gate_when_only_another_repos_is_parked() -> None:
     bench = Bench()
     other = generated.repo_name()
     bench.card(other, **{commits.CARD_REPO: other})
     mine(bench, bench.main)
-    bench.card()
-    assert launching(bench, bench.main) == []
+    assert launching(bench, bench.main) == [missing(bench, commits.WORKED_WHY.format(checkout=bench.main))]
 
 
-def test_control_a_card_showing_a_red_records_state_owes_nothing() -> None:
-    bench = Bench()
-    state = generated.uppercase_token()
-    record = bench.record(bench.main, state, verdict=generated.uppercase_token())
-    bench.card(**{commits.GATESTATE: state, commits.GATECOMPLETEDAT: record[commits.COMPLETEDAT]})
-    mine(bench, bench.main)
-    assert problems(bench, worked={}) == []
+def test_must_owe_a_new_message_for_files_edited_after_the_parked_one_landed() -> None:
+    bench, written = Bench(), moment()
+    own = worktree_message(bench, written, later(written))
+    expected = missing(bench, commits.WORKED_WHY.format(checkout=own), own)
+    assert problems(bench, worked={bench.repo: [own]}) == [expected]
 
 
-def test_must_name_a_message_still_held_for_a_committed_tree() -> None:
-    bench = Bench()
-    current_card(bench, bench.record(bench.main))
-    bench.dirty(bench.main)
-    expected = commits.COMMITTED_PROBLEM.format(key=bench.repo, repo=bench.repo)
-    assert problems(bench, worked={}) == [expected]
-
-
-def test_must_name_a_held_message_whose_checkout_cannot_be_read_by_its_key() -> None:
-    bench = Bench()
-    bench.card()
-    stderr = generated.lowercase_token()
-    bench.failing[bench.main] = stderr
-    command = plain_words.SPACE.join(checkout_status.ARGUMENTS)
-    error = commits.GIT_FAILED.format(command=command, path=bench.main, stderr=stderr)
-    assert problems(bench, worked={}) == [commits.UNREADABLE_PROBLEM.format(key=bench.repo, error=error)]
+def test_control_a_message_parked_after_the_last_landing_owes_nothing() -> None:
+    bench, moved = Bench(), moment()
+    own = worktree_message(bench, later(moved), moved)
+    assert problems(bench, worked={bench.repo: [own]}) == []
 
 
 def test_must_owe_a_message_for_an_ungated_repo_this_session_wrote_in() -> None:
@@ -214,7 +173,7 @@ def test_control_a_written_worktree_whose_message_is_parked_owes_nothing() -> No
     own = bench.own_worktree()
     bench.dirty(own, repo_file())
     key = commits.commit_key(bench.repo, own, bench.workspace, commits=bench.commits())
-    bench.card(key, **{commits.CHECKOUT: own, commits.GATESTATE: commits.UNKNOWN})
+    bench.card(key, **{commits.CHECKOUT: own})
     assert problems(bench, worked={bench.repo: [own]}) == []
 
 
@@ -224,7 +183,7 @@ def test_must_owe_a_second_written_checkout_of_the_repo_its_own_message() -> Non
     bench.dirty(own, repo_file())
     mine(bench, bench.main)
     key = commits.commit_key(bench.repo, own, bench.workspace, commits=bench.commits())
-    bench.card(key, **{commits.CHECKOUT: own, commits.GATESTATE: commits.UNKNOWN})
+    bench.card(key, **{commits.CHECKOUT: own})
     expected = missing(bench, commits.WORKED_WHY.format(checkout=bench.main))
     assert problems(bench, worked={bench.repo: [own, bench.main]}) == [expected]
 
@@ -271,11 +230,19 @@ def test_control_a_declared_checkout_holding_a_file_this_session_wrote_has_its_g
     assert bench.gates.asked == [bench.main]
 
 
-def test_control_a_message_written_on_another_machine_is_never_judged_here() -> None:
+def test_must_owe_a_message_here_when_the_parked_one_was_written_on_another_machine() -> None:
     bench = Bench()
     bench.card(**{commits.MACHINE: generated.uppercase_token()})
-    bench.dirty(bench.main)
-    assert problems(bench, worked={}) == []
+    mine(bench, bench.main)
+    expected = missing(bench, commits.WORKED_WHY.format(checkout=bench.main))
+    assert problems(bench, worked={bench.repo: []}) == [expected]
+
+
+def test_control_a_message_written_on_this_machine_covers_the_checkout() -> None:
+    bench = Bench()
+    bench.card(**{commits.MACHINE: bench.machine})
+    mine(bench, bench.main)
+    assert problems(bench, worked={bench.repo: []}) == []
 
 
 def test_control_a_repo_still_being_edited_owes_no_message_yet() -> None:
@@ -283,24 +250,6 @@ def test_control_a_repo_still_being_edited_owes_no_message_yet() -> None:
     mine(bench, bench.main)
     bench.items({declaration_fields.ITEM: generated.text(), declaration_fields.DONE: False})
     assert problems(bench, worked={bench.repo: []}) == []
-
-
-def test_control_a_stale_card_of_a_repo_still_being_edited_is_not_judged_yet() -> None:
-    bench = Bench()
-    bench.record(bench.main)
-    bench.card(**{commits.GATESTATE: generated.uppercase_token()})
-    mine(bench, bench.main)
-    bench.items({declaration_fields.ITEM: generated.text(), declaration_fields.DONE: False})
-    assert problems(bench, worked={}) == []
-
-
-def test_must_name_a_message_held_for_a_committed_tree_while_the_repo_is_still_edited() -> None:
-    bench = Bench()
-    bench.card()
-    bench.dirty(bench.main)
-    bench.items({declaration_fields.ITEM: generated.text(), declaration_fields.DONE: False})
-    expected = commits.COMMITTED_PROBLEM.format(key=bench.repo, repo=bench.repo)
-    assert problems(bench, worked={}) == [expected]
 
 
 def test_control_a_landed_edit_a_peer_changed_since_owes_this_session_nothing() -> None:

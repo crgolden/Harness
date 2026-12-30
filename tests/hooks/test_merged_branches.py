@@ -371,3 +371,57 @@ def test_problems_counts_the_own_worktree_when_finishing() -> None:
 def test_control_problems_counts_a_feature_branch_mid_session() -> None:
     found, line = merged_problems(branch_is_session=False, finishing=False)
     assert found == [line]
+
+
+class ResetWorktree:
+    def __init__(self) -> None:
+        self.files, self.session, self.landing = FakeFiles(), generated.session_id(), generated.text()
+        self.repo, self.worktree = folder(), own_worktree(self.session)
+        self.files.make_dirs(self.worktree)
+
+    def problems(self, reset_in: str, reset_branch: str, finishing: bool) -> list[str]:
+        transcript = handle.named(folder())
+        append(
+            self.files,
+            transcript,
+            shell(worktree_add(self.repo, self.session, self.worktree)),
+            shell(git_in(reset_in, merged.CHECKOUT, git_args.RESET_BRANCH, reset_branch, git_args.ORIGIN_MAIN)),
+        )
+        return merged.problems(
+            transcript,
+            folder(),
+            self.session,
+            self.files,
+            FakeGit(git_answers(Answers(commit(), commit()))),
+            lambda _: self.landing,
+            finishing=finishing,
+            record=dropped,
+            made=merged.process_branches(fake_adapters(files=self.files)),
+        )
+
+    def owed(self, repo: str, branch: str, *commands: str) -> str:
+        delete = merged.BRANCH_DELETE.format(repo=repo, branch=branch)
+        return merged.OWED.format(
+            branch=branch, repo=repo, commands=merged.THEN.join([self.landing, *commands, delete])
+        )
+
+
+def test_a_branch_reset_inside_its_own_worktree_owes_nothing_mid_session() -> None:
+    made = ResetWorktree()
+    assert made.problems(made.worktree, made.session, finishing=False) == []
+
+
+def test_a_branch_reset_inside_its_own_worktree_is_owed_once_when_finishing() -> None:
+    made = ResetWorktree()
+    remove = merged.WORKTREE_REMOVE.format(repo=made.repo, worktree=made.worktree)
+    assert made.problems(made.worktree, made.session, finishing=True) == [made.owed(made.repo, made.session, remove)]
+
+
+def test_control_a_branch_reset_outside_its_worktree_is_still_owed() -> None:
+    made, elsewhere = ResetWorktree(), folder()
+    assert made.problems(elsewhere, made.session, finishing=False) == [made.owed(elsewhere, made.session)]
+
+
+def test_control_another_branch_made_inside_the_worktree_is_still_owed() -> None:
+    made, other = ResetWorktree(), generated.lowercase_token()
+    assert made.problems(made.worktree, other, finishing=False) == [made.owed(made.worktree, other)]

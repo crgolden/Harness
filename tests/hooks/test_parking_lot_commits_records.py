@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 
 from harness.hooks import parking_lot_commits as commits
-from harness.shared import session_home
+from harness.shared import gate_status, session_home
 from harness.testing import generated
 from tests import picks
 from tests.fakes import exactly
@@ -13,7 +13,7 @@ from tests.hooks.commits_bench import Bench, later, moment
 
 
 def stamped(bench: Bench, checkout: str, at: datetime, session: str | None = None) -> dict[str, object]:
-    return bench.record(checkout, session=session, **{commits.COMPLETEDAT: at.isoformat()})
+    return bench.record(checkout, session=session, **{gate_status.COMPLETEDAT: at.isoformat()})
 
 
 def test_must_take_this_sessions_newest_record_among_the_repos_checkouts() -> None:
@@ -277,40 +277,6 @@ def test_must_skip_a_step_with_no_name_or_no_shape() -> None:
 def test_must_say_a_record_of_a_state_it_cannot_name_is_no_pass_on_these_inputs() -> None:
     state = generated.uppercase_token()
     assert commits.unproven(state, {}) == (state, commits.NOT_A_PASS, [])
-
-
-def test_must_name_a_changed_gate_state_and_what_the_card_shows() -> None:
-    bench = Bench()
-    shown, state = generated.uppercase_token(), generated.uppercase_token()
-    bench.record(bench.main, state)
-    entry = {commits.GATESTATE: shown}
-    found = commits.readiness_change(entry, bench.repo, bench.workspace, bench.session, None, commits=bench.commits())
-    assert found == commits.STATE_CHANGED.format(state=state, shown=shown)
-
-
-def test_must_say_a_card_showing_no_state_shows_none() -> None:
-    bench = Bench()
-    state = generated.uppercase_token()
-    bench.record(bench.main, state)
-    found = commits.readiness_change({}, bench.repo, bench.workspace, bench.session, None, commits=bench.commits())
-    assert found == commits.STATE_CHANGED.format(state=state, shown=commits.NOTHING_SHOWN)
-
-
-def test_must_name_a_gate_completed_since_the_card_was_written() -> None:
-    bench = Bench()
-    record = bench.record(bench.main)
-    shown = moment().isoformat()
-    entry = {commits.GATESTATE: commits.GREEN_CURRENT, commits.GATECOMPLETEDAT: shown}
-    found = commits.readiness_change(entry, bench.repo, bench.workspace, bench.session, None, commits=bench.commits())
-    assert found == commits.COMPLETED_CHANGED.format(completed=record[commits.COMPLETEDAT], shown=shown)
-
-
-def test_control_a_card_showing_the_records_state_and_completion_is_current() -> None:
-    bench = Bench()
-    record = bench.record(bench.main)
-    entry = {commits.GATESTATE: commits.GREEN_CURRENT, commits.GATECOMPLETEDAT: record[commits.COMPLETEDAT]}
-    found = commits.readiness_change(entry, bench.repo, bench.workspace, bench.session, None, commits=bench.commits())
-    assert found is None
 
 
 def test_must_find_a_green_current_main_checkout_whoever_gated_it() -> None:
