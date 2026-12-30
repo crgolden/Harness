@@ -27,6 +27,7 @@ class Ungated:
         failed_here: Callable[[str, str, str, str], bool] | None = None,
         blocked: Callable[[str, str], bool] | None = None,
         cancelled_by: Sequence[tuple[str, str | None]] = (),
+        lined_up: Callable[[str], bool] | None = None,
     ) -> str | None:
         return closure.ungated_problem(
             self.data,
@@ -39,6 +40,7 @@ class Ungated:
             failed_here=failed_here,
             blocked=blocked,
             cancelled_by=cancelled_by,
+            lined_up=lined_up,
         )
 
     def reason(self) -> str:
@@ -81,6 +83,17 @@ def test_must_ask_coverage_of_the_edit_s_repo_relative_path() -> None:
 
 def test_must_excuse_an_unproven_tree_while_the_stop_waits_on_a_gate() -> None:
     assert unproven().problem(gate_wait=True) is None
+
+
+def test_must_refuse_a_gate_wait_for_a_repo_not_lined_up() -> None:
+    world = unproven()
+    found = world.problem(gate_wait=True, lined_up=lambda _: False)
+    assert found == closure.UNLINED_REASON.format(repos=world.repo)
+
+
+def test_control_a_gate_wait_excuses_a_blocked_checkout_not_lined_up() -> None:
+    world = unproven()
+    assert world.problem(gate_wait=True, blocked=lambda *_: True, lined_up=lambda _: False) is None
 
 
 def test_must_refuse_a_gate_wait_on_a_tree_that_failed_here() -> None:

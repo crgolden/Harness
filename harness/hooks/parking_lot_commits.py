@@ -182,6 +182,7 @@ class Commits(NamedTuple):
     declared: Callable[[str], dict[str, Any] | None]
     write_times: Callable[[str], dict[str, dict[str, float]]]
     landed_over: Callable[[str, dict[str, str], float | None], dict[str, str]]
+    running: Callable[[str], Collection[str]]
     account_root: str
     state_root: str
     machine: str | None
@@ -252,6 +253,7 @@ def process_commits(adapters: Adapters) -> Commits:
             record=adapters.record,
             kept=functools.partial(gate_status_module().kept_answers, statuses=adapters),
         ),
+        running=functools.partial(live_running, adapters=adapters),
         account_root=claude_temp.account_root_of(adapters),
         state_root=str(claude_temp.stop_hook_state_root_of(adapters)),
         machine=adapters.environ.get(env_names.COMPUTERNAME),
@@ -269,6 +271,7 @@ class Rule(NamedTuple):
     commits_behind_origin: Callable[..., tuple[str, int]]
     dirty_files: Callable[..., list[str]]
     answered_files: Callable[..., list[str]]
+    unowned_files: Callable[..., list[str]]
     gate_state: Callable[..., tuple[str, Record | None]]
     this_machine: Callable[..., str | None]
     commit_key: Callable[..., str]
@@ -294,6 +297,7 @@ def process_rule(adapters: Adapters) -> Rule:
         commits_behind_origin=functools.partial(commits_behind_origin, commits=commits),
         dirty_files=functools.partial(dirty_files, commits=commits),
         answered_files=functools.partial(answered_files, commits=commits),
+        unowned_files=functools.partial(unowned_files, commits=commits),
         gate_state=functools.partial(gate_state, commits=commits),
         this_machine=functools.partial(this_machine, commits=commits),
         commit_key=functools.partial(commit_key, commits=commits),
@@ -315,6 +319,12 @@ def live_write_times(session_id: str, *, adapters: Adapters) -> dict[str, dict[s
     from harness.hooks import invoke_command_writes
 
     return invoke_command_writes.write_times(session_id, writes=adapters)
+
+
+def live_running(session_id: str, *, adapters: Adapters) -> Collection[str]:
+    from harness.hooks import stop_check
+
+    return stop_check.running_addresses(session_id, adapters=adapters)
 
 
 def read_json(path: str, files: LotFiles) -> object:
@@ -646,10 +656,34 @@ def owed_files(
     files = landed_files(checkout, commits=c)
     if not files or str(session_id) in os.path.normcase(os.path.normpath(checkout)):
         return files
-    named = declared_items(session_id, commits=c).get(repo, []) if items is None else items
-    own = session_written(session_id, repo, checkout, state_root, commits=c)
-    answered = own | work_product_items.files_named(checkout, files, named)
+    answered = owned_files(checkout, repo, session_id, files, state_root, items, commits=c)
     return [name for name in files if name in answered]
+
+
+def owned_files(
+    checkout: str,
+    repo: str,
+    session_id: str,
+    files: list[str],
+    state_root: str | None = None,
+    items: list[str] | None = None,
+    *,
+    commits: Commits,
+) -> set[str]:
+    c = commits
+    named = declared_items(session_id, commits=c).get(repo, []) if items is None else items
+    written = session_written(session_id, repo, checkout, state_root, commits=c)
+    return written | work_product_items.files_named(checkout, files, named)
+
+
+def unowned_files(checkout: str, repo: str, session_id: str, files: list[str], *, commits: Commits) -> list[str]:
+    c = commits
+    if not files:
+        return files
+    held: set[str] = set()
+    for peer in c.running(session_id):
+        held |= owned_files(checkout, repo, peer, files, commits=c)
+    return [name for name in files if name not in held]
 
 
 def session_written(
@@ -967,8 +1001,8 @@ def checkout_gate(
     if record and record.get(SESSION) == session_id:
         return state or UNKNOWN, record
     owned = same_path(checkout, os.path.join(workspace, repo), commits=c) or str(session_id) in checkout
-    if record and owned and state == GREEN_CURRENT:
-        return GREEN_CURRENT, None
+    if record and owned:
+        return state or UNKNOWN, None
     return UNKNOWN, None
 
 

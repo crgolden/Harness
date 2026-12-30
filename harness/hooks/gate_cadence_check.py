@@ -9,7 +9,7 @@ import shlex
 import threading
 import time
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import datetime
 from types import FunctionType, ModuleType
 from typing import Any, NamedTuple, Protocol, cast
 
@@ -1071,7 +1071,6 @@ type EditedNamed = Callable[[handle.Session, Collection[str], Collection[str]], 
 type EditedPaths = Callable[[handle.Session, Collection[str]], list[str]]
 type EditsPast = Callable[[handle.Session, Collection[str], Mapping[str, session.EditMark]], session.EditsPast]
 type JudgedTargets = Callable[[handle.Session, session.EditJudging], dict[str, session.EditedFile]]
-type JudgedSince = Callable[[handle.Session, datetime, session.EditJudging], dict[str, session.EditedFile]]
 type RecentCalls = Callable[[handle.Session], list[session.CalledWith]]
 type RunningWork = Callable[[handle.Session], dict[str, str]]
 type ParkedWrites = Callable[[handle.Session, Collection[str]], list[session.DocCall]]
@@ -1110,14 +1109,6 @@ def live_judged(
     transcript: handle.Session, judging: session.EditJudging, *, adapters: Adapters
 ) -> dict[str, session.EditedFile]:
     return session.known_unless_missing(session.judged_targets(transcript, judging, transcripts=adapters), {})
-
-
-def live_judged_since(
-    transcript: handle.Session, since: datetime, judging: session.EditJudging, *, adapters: Adapters
-) -> dict[str, session.EditedFile]:
-    return session.known_unless_missing(
-        session.judged_targets_since(transcript, since, judging, transcripts=adapters), {}
-    )
 
 
 def live_recent(transcript: handle.Session, *, adapters: Adapters) -> list[session.CalledWith]:
@@ -1218,7 +1209,6 @@ class Cadence(NamedTuple):
     edited_at: EditedNamed
     edits_past: EditsPast
     judged: JudgedTargets
-    judged_since: JudgedSince
     recent: RecentCalls
     running: RunningWork
     parked_writes: ParkedWrites
@@ -1288,7 +1278,6 @@ def process_cadence(adapters: Adapters) -> Cadence:
         edited_at=functools.partial(live_edited_at, adapters=adapters),
         edits_past=functools.partial(live_edits_past, adapters=adapters),
         judged=functools.partial(live_judged, adapters=adapters),
-        judged_since=functools.partial(live_judged_since, adapters=adapters),
         recent=functools.partial(live_recent, adapters=adapters),
         running=functools.partial(live_running, adapters=adapters),
         parked_writes=functools.partial(live_parked_writes, adapters=adapters),
@@ -4019,8 +4008,7 @@ def unruffed_files(checkout: str, transcript: handle.Session, *, cadence: Cadenc
     edited = edit_times(cadence.edited_at(transcript, REPO_WRITE_TOOLS, dirty).values())
     if not edited:
         return []
-    since = datetime.fromtimestamp(min(edited.values()), UTC)
-    runs = [edit_times(cadence.judged_since(transcript, since, judging).values()) for judging in RUFF_RUNS]
+    runs = [edit_times(cadence.judged(transcript, judging).values()) for judging in RUFF_RUNS]
     return sorted(
         path for path, at in edited.items() if not all(ruffed(path, at, times, cadence=cadence) for times in runs)
     )
@@ -5444,7 +5432,7 @@ def timed_decision(
 
 
 COMMANDS_JUDGED = "commands_judged"
-KEPT_EDITS = (command_history.EDIT_JUDGING, *RUFF_RUNS)
+KEPT_EDITS = (command_history.EDIT_JUDGING, CHECKOUT_CHANGES, *RUFF_RUNS)
 
 
 def keep_commands_judged(

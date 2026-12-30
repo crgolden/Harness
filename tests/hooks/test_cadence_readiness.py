@@ -13,8 +13,9 @@ from harness.shared import (
 )
 from harness.testing import generated
 from harness.transcripts import handle
-from tests.fakes import FakeFiles
+from tests.fakes import NOTHING_COUNTED, FakeFiles, FakeStores
 from tests.hooks.cadence_bench import COMMA, Bench, CountingFiles, LinkedFiles, single_quoted
+from tests.transcripts import transcript_fixtures
 from tests.words import folder, line, quoted, status_printed, word
 
 
@@ -219,6 +220,39 @@ def test_control_ruff_runs_through_a_link_to_the_checkout_clear_the_file() -> No
     edited(bench, transcript, path, at)
     ran(bench, transcript, formatted(linked), later(at))
     ran(bench, transcript, imports_fixed(linked), later(at))
+    assert check.unruffed_files(checkout, transcript, cadence=bench.cadence) == []
+
+
+def helper_opens(bench: Bench, checkout: str, transcript: handle.Session, helper: handle.Session) -> int:
+    stores = bench.adapters.stores
+    assert isinstance(stores, FakeStores)
+    held = transcript_fixtures.store_of(bench.adapters, helper)
+    before = stores.snapshots.count(held)
+    check.unruffed_files(checkout, transcript, cadence=bench.cadence)
+    return stores.snapshots.count(held) - before
+
+
+def test_must_open_no_finished_subagent_again_when_an_older_edit_joins_the_unlanded_ones() -> None:
+    bench, transcript, _, checkout = ruff_world()
+    first, second, at = python_file(checkout), python_file(checkout), moment()
+    helper = bench.subagent(transcript)
+    dirty(bench, checkout, first)
+    edited(bench, transcript, first, at)
+    ran(bench, helper, formatted(python_file(checkout)), later(at))
+    opened = [helper_opens(bench, checkout, transcript, helper) for _ in range(transcript_fixtures.READS_UNTIL_KEPT)]
+    dirty(bench, checkout, first, second)
+    edited(bench, transcript, second, earlier(at))
+    assert (max(opened) > NOTHING_COUNTED, helper_opens(bench, checkout, transcript, helper)) == (True, NOTHING_COUNTED)
+
+
+def test_must_clear_a_file_a_finished_subagents_ruff_runs_cover() -> None:
+    bench, transcript, _, checkout = ruff_world()
+    path, at = python_file(checkout), moment()
+    helper = bench.subagent(transcript)
+    dirty(bench, checkout, path)
+    edited(bench, transcript, path, at)
+    ran(bench, helper, formatted(path), later(at))
+    ran(bench, helper, imports_fixed(path), later(at))
     assert check.unruffed_files(checkout, transcript, cadence=bench.cadence) == []
 
 

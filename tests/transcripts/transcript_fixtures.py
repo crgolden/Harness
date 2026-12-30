@@ -3,10 +3,13 @@ from collections.abc import Mapping
 from typing import Any, Protocol
 
 from harness.shared import claude_code_protocol as protocol
+from harness.shared.adapter_set import Adapters
 from harness.testing import generated
-from harness.transcripts import handle, session
+from harness.transcripts import handle, session, store
 from tests import words
 from tests.fakes import FakeFiles
+
+READS_UNTIL_KEPT = store.PREVIOUS + store.NEWEST
 
 
 def transcript_name(stem: str | None = None) -> str:
@@ -90,3 +93,7 @@ def without(payload: Mapping[str, Any]) -> dict[str, Any]:
 
 def cli_path(transcript: handle.Session) -> str:
     return session._file_of(transcript)
+
+
+def store_of(adapters: Adapters, transcript: handle.Session) -> str:
+    return store.store_file(store.process_transcripts(adapters).root, cli_path(transcript), adapters.files)

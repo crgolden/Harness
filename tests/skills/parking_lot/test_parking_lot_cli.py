@@ -34,6 +34,7 @@ class FakeRule:
         self.branch = generated.lowercase_token()
         self.dirty: list[str] = []
         self.answered: list[str] = []
+        self.unowned: list[str] = []
         self.state: tuple[str, dict[str, Any] | None] = (lot_cli.GREEN_CURRENT, {lot_cli.VERDICT: generated.text()})
         self.landed = gate_status.CURRENT_IMPLICIT
         self.judged: list[str] = []
@@ -65,6 +66,9 @@ class FakeRule:
 
     def answered_files(self, checkout: str, repo: str, workspace: str, session_id: str) -> list[str]:
         return self.answered
+
+    def unowned_files(self, checkout: str, repo: str, session_id: str, files: list[str]) -> list[str]:
+        return [name for name in files if name in self.unowned]
 
     def gate_state(
         self, repo: str, workspace: str, session_id: str, checkout: str | None = None
@@ -332,7 +336,23 @@ def test_must_report_a_peers_file_in_a_shared_checkout_as_left_out() -> None:
     store = Store()
     peer = generated.file_name(workspace_names.PYTHON_SUFFIX)
     store.rule.dirty = [*store.rule.answered, peer]
-    assert lot_cli.LEFT_OUT.format(files=peer) in store.commit().lines
+    lines = store.commit().lines
+    assert lot_cli.LEFT_OUT.format(files=peer) in lines
+    assert store.card()[lot_cli.FILE_COUNT] == len(store.rule.answered)
+
+
+def test_must_count_a_file_no_running_session_owns_on_the_card() -> None:
+    store = Store()
+    peer, unowned = (
+        generated.file_name(workspace_names.PYTHON_SUFFIX),
+        generated.file_name(workspace_names.PYTHON_SUFFIX),
+    )
+    store.rule.unowned = [unowned]
+    store.rule.dirty = [*store.rule.answered, unowned, peer]
+    lines = store.commit().lines
+    counted = [*store.rule.answered, unowned]
+    assert (store.card()[lot_cli.FILE_COUNT], store.card()[lot_cli.COVERED_COUNT]) == (len(counted), len(counted))
+    assert {lot_cli.UNOWNED.format(count=len(store.rule.unowned)), lot_cli.LEFT_OUT.format(files=peer)} <= set(lines)
 
 
 def test_must_copy_the_records_tree_and_unproven_steps_onto_the_card() -> None:

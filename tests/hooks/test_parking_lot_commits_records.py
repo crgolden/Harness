@@ -149,9 +149,17 @@ def test_control_a_peers_green_record_on_its_own_worktree_is_unknown_here() -> N
     assert found == (commits.UNKNOWN, None)
 
 
-def test_control_a_peers_stale_record_on_the_main_checkout_is_unknown_here() -> None:
+def test_must_show_the_state_of_a_peers_record_on_the_main_checkout_whatever_it_is() -> None:
     bench = Bench()
-    bench.record(bench.main, commits.GREEN_STALE, generated.session_id())
+    state = generated.uppercase_token()
+    bench.record(bench.main, state, generated.session_id())
+    found = commits.checkout_gate(bench.repo, bench.workspace, bench.session, bench.main, commits=bench.commits())
+    assert found == (state, None)
+
+
+def test_control_a_peers_record_with_no_state_on_the_main_checkout_is_unknown() -> None:
+    bench = Bench()
+    bench.record(bench.main, None, generated.session_id())
     found = commits.checkout_gate(bench.repo, bench.workspace, bench.session, bench.main, commits=bench.commits())
     assert found == (commits.UNKNOWN, None)
 

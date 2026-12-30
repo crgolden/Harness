@@ -2,7 +2,6 @@ import json
 import os
 import time
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from datetime import datetime
 from typing import Any, NamedTuple
 
 from harness.hooks import command_history, declaration_fields, operator_words
@@ -226,7 +225,6 @@ class Bench:
             edited_at=self.edited_at,
             edits_past=self.edits_past,
             judged=self.judged,
-            judged_since=self.judged_since,
             recent=self.recent,
             running=self.running,
             parked_writes=self.parked_writes,
@@ -305,11 +303,6 @@ class Bench:
 
     def judged(self, transcript: handle.Session, judging: session.EditJudging) -> dict[str, session.EditedFile]:
         return check.live_judged(self.flushed(transcript), judging, adapters=self.adapters)
-
-    def judged_since(
-        self, transcript: handle.Session, since: datetime, judging: session.EditJudging
-    ) -> dict[str, session.EditedFile]:
-        return check.live_judged_since(self.flushed(transcript), since, judging, adapters=self.adapters)
 
     def recent(self, transcript: handle.Session) -> list[session.CalledWith]:
         return check.live_recent(self.flushed(transcript), adapters=self.adapters)

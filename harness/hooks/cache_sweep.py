@@ -73,13 +73,19 @@ def starts(sweep: Sweep) -> dict[str, int]:
         return {}
 
 
-def judged(root: str, name: str, folder: bool, stamp: float, sweep: Sweep) -> tuple[Stale, float]:
+def entry_of(root: str, name: str, folder: bool, sweep: Sweep) -> Stale:
     held = sweep.store_root
     group = None if held is None else held.group(root, name)
-    if held is None or group is None:
-        return Stale(os.path.join(root, name), folder), stamp
-    newest = held.newest(group)
-    return Stale(group, folder=False, store=True), stamp if newest is None else max(stamp, newest)
+    return Stale(os.path.join(root, name), folder) if group is None else Stale(group, folder=False, store=True)
+
+
+def store_changed(entry: Stale, sweep: Sweep, moment: float, asked: dict[str, bool]) -> bool:
+    if not entry.store or sweep.store_root is None:
+        return False
+    if entry.path not in asked:
+        newest = sweep.store_root.newest(entry.path)
+        asked[entry.path] = newest is not None and moment - newest <= sweep.stale_after
+    return asked[entry.path]
 
 
 def window(root: str, start: int, sweep: Sweep, moment: float) -> Window:
@@ -88,16 +94,17 @@ def window(root: str, start: int, sweep: Sweep, moment: float) -> Window:
     except OSError:
         return Window(stale=[], following=TOP_OF_ROOT)
     stale: list[Stale] = []
+    asked: dict[str, bool] = {}
     covered = 0
     examined = len(listed)
     for position, (name, folder, stamp) in enumerate(listed):
         if not cache_entry(name):
             continue
-        entry, newest = judged(root, name, folder, stamp, sweep)
+        entry = entry_of(root, name, folder, sweep)
         if entry in stale:
             covered += 1
             continue
-        if moment - newest <= sweep.stale_after:
+        if moment - stamp <= sweep.stale_after or store_changed(entry, sweep, moment, asked):
             continue
         if len(stale) == sweep.batch:
             examined = position

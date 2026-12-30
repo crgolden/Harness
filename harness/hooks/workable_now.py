@@ -23,6 +23,11 @@ PAGE_WRITE = "db_write set"
 ITEM_LEAD = messages.Message("workable_now.ITEM_LEAD", "the declared item {item}")
 EXPIRED_LEAD = messages.Message("workable_now.EXPIRED_LEAD", "a wait whose cause is gone: {wait}")
 OWED_LEAD = messages.Message("workable_now.OWED_LEAD", "owed by a gate verdict: {line}")
+UNLINED_LEAD = messages.Message(
+    "workable_now.UNLINED_LEAD",
+    "the finished edits in {repo}, which no passing gate covers and no queue entry of yours names: gate them, or join "
+    "the gate queue for them",
+)
 ITEM_JOIN = "; "
 FINGERPRINT = "fingerprint"
 WORK = "work"
@@ -42,7 +47,29 @@ class Workable(NamedTuple):
     holds_writes: Callable[[handle.Session], bool]
     work_mark: Callable[[handle.Session], Work | None]
     rejected: Callable[[handle.Session], Sequence[str]]
+    unlined: Callable[[handle.Session], Sequence[str]]
     files: StateFiles
+
+
+def unlined(transcript: handle.Session, *, adapters: Adapters) -> list[str]:
+    from harness.hooks import stop_check, work_product_closure
+
+    items = stop_check.process_items(adapters)
+    cadence = items.cadence_module()
+    if cadence is None:
+        return []
+    workspace = items.workspace_root()
+    return work_product_closure.unlined_repos(
+        cadence,
+        transcript,
+        workspace,
+        items.decision_landing_state,
+        stop_check.covered_by_gate(items),
+        stop_check.decision_cache(stop_check.GIT_STATE),
+        stop_check.decision_cache(stop_check.SESSION_EDITS),
+        stop_check.gate_blocked(cadence, transcript, workspace, None, handoffs=adapters),
+        closure=adapters,
+    )
 
 
 def process_workable(adapters: Adapters) -> Workable:
@@ -58,6 +85,7 @@ def process_workable(adapters: Adapters) -> Workable:
         holds_writes=functools.partial(turn_origin.holds_writes, turns=adapters),
         work_mark=functools.partial(held_records.work_mark, counted=adapters),
         rejected=functools.partial(rejection_hold.refused_scripts, adapters=adapters),
+        unlined=functools.partial(unlined, adapters=adapters),
         files=adapters.files,
     )
 
@@ -70,6 +98,7 @@ def workable(transcript: handle.Session, session_id: str, *, place: Workable | A
         found.append(messages.text(ITEM_LEAD, item=item))
     if expired:
         found.append(messages.text(EXPIRED_LEAD, wait=expired))
+    found += [messages.text(UNLINED_LEAD, repo=repo) for repo in place.unlined(transcript)]
     held = page_writes_held(transcript, place)
     rejected = place.rejected(transcript)
     found += [

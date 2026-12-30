@@ -2837,38 +2837,6 @@ def _keep_judged(found: dict[str, EditedFile], edits: Iterable[_JudgedEdit]) -> 
             _keep_newest(found, judged.target, EditedFile(judged.target, judged.call.at, judged.call.position))
 
 
-def judged_targets_since(
-    transcript: handle.Session, since: datetime, judging: EditJudging, *, transcripts: Adapters
-) -> dict[str, EditedFile] | Unavailable:
-    return _newest_edited(
-        _across(transcript, transcripts, lambda held: _judged_since(held, since, judging, transcripts))
-    )
-
-
-def _judged_since(
-    transcript: handle.Session, since: datetime, judging: EditJudging, transcripts: Adapters
-) -> dict[str, EditedFile] | Unavailable:
-    fresh = _judged_edits(transcript, judging, transcripts)
-    if isinstance(fresh, Unavailable):
-        return fresh
-    path = _path_of(transcript)
-    floor = _asked(store.floor_since(path, since, transcripts=transcripts))
-    if isinstance(floor, Unavailable):
-        return floor
-    rows = _asked(
-        store.edit_rows(path, [(store.SHELL_EDITS_FROM, (judging.judge_name, floor))], transcripts=transcripts)
-    )
-    if isinstance(rows, Unavailable):
-        return rows
-    calls = _calls_by_id(path, {used for _, _, used in rows}, judging.shell_tools, transcripts)
-    if isinstance(calls, Unavailable):
-        return calls
-    found: dict[str, EditedFile] = {}
-    _keep_judged(found, (_JudgedEdit(calls[used], target) for _, target, used in rows if used in calls))
-    _keep_judged(found, (judged for judged in fresh if judged.call.position >= floor))
-    return found
-
-
 def judged_targets(
     transcript: handle.Session, judging: EditJudging, *, transcripts: Adapters, alone: bool = False
 ) -> dict[str, EditedFile] | Unavailable:

@@ -51,9 +51,11 @@ published artifact per session.
   session's work-product declaration names and that is GREEN-CURRENT on its main checkout or this session's
   worktree from any session's gate, while still dirty with a file this session wrote there; a file a declared item
   merely names claims no peer's edit of it. The operator commits a tree without a gate to reach
-  CURRENT-IMPLICIT, so a message that exists only in the console is a violation. The message covers this session's
-  own files: in its own worktree every uncommitted file, in a checkout it shares the files it wrote or its items
-  name; a peer's or a sync's files in the same checkout are left out, and the CLI names them as left out. The
+  CURRENT-IMPLICIT, so a message that exists only in the console is a violation. A message is owed for this
+  session's own files: in its own worktree every uncommitted file, in a checkout it shares the files it wrote or its
+  items name. The card counts those and every other uncommitted file there that no running session wrote or declared,
+  since the operator commits them together; a running peer's files are left out, and the CLI names them. The gate
+  state is the checkout's record's, whichever session ran that gate. The
   message is only its subject and description, as the operator writes one: no file list, no gate state, no
   attribution trailer. Write it to a file, then `parking_lot.py commit <Repo> <message file>` (add `--checkout
   <path>` when the message covers a worktree of that repo rather than its main checkout; any other repository is

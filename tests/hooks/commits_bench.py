@@ -94,6 +94,7 @@ class Bench:
         self.view: object = None
         self.declared: Record | None = None
         self.written: dict[str, dict[str, float]] = {}
+        self.peers: list[str] = []
         self.landed: set[str] = set()
         self.landed_asked: list[tuple[str, dict[str, str], float | None]] = []
         self.now = float(generated.number())
@@ -110,6 +111,7 @@ class Bench:
             declared=lambda session: self.declared,
             write_times=lambda session: self.written,
             landed_over=self.landed_over,
+            running=lambda session: self.peers,
             account_root=self.account_root,
             state_root=self.state_root,
             machine=self.machine,

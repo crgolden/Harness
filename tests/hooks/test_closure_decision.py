@@ -1,9 +1,12 @@
+import json
 import os
+from collections.abc import Callable
 
 from harness.hooks import declaration_fields
 from harness.hooks import work_product_closure as closure
-from harness.shared import exit_codes, safe_names, session_home
+from harness.shared import claude_temp, exit_codes, safe_names, session_home, stop_tokens
 from harness.testing import generated
+from tests.fakes import FakeFiles, fake_adapters
 from tests.hooks.closure_bench import (
     Bench,
     FakeAudits,
@@ -100,11 +103,157 @@ def test_must_refuse_a_done_items_repo_its_gate_has_not_proven() -> None:
     assert (world.problem(generated.text()), world.landings) == (expected, [repo])
 
 
-def test_must_excuse_an_unproven_repo_while_the_stop_waits_on_a_gate() -> None:
+def finished(*repos: str) -> closure.Record:
+    return {
+        declaration_fields.REPOS: {
+            repo: [{declaration_fields.ITEM: generated.text(), declaration_fields.DONE: True}] for repo in repos
+        }
+    }
+
+
+def waiting_line(*words: str) -> str:
+    return closure.HANDOFF_LINE.format(token=stop_tokens.WAITING, payload=generated.blank().join(words))
+
+
+def test_must_name_the_finished_repo_a_gate_in_another_repo_does_not_cover() -> None:
+    gating, forgotten = generated.repo_name(), generated.repo_name()
+    world = World(finished(gating, forgotten))
+    world.edit(gating)
+    world.edit(forgotten)
+    world.bench.line = closure.GateLine(gating=frozenset((gating.lower(),)))
+    found = world.problem(waiting_line(generated.text(), forgotten), waits_on_gate=True, own_gate_runs=True)
+    assert found == closure.UNLINED_REASON.format(repos=forgotten)
+
+
+def test_must_excuse_the_repo_gating_and_the_repo_queued() -> None:
+    gating, queued = generated.repo_name(), generated.repo_name()
+    world = World(finished(gating, queued))
+    world.edit(gating)
+    world.edit(queued)
+    world.bench.line = closure.GateLine(frozenset((gating.lower(),)), frozenset((queued.lower(),)))
+    assert world.problem(generated.text(), waits_on_gate=True) is None
+
+
+def test_must_excuse_a_repo_the_stop_names_once_the_queue_place_is_taken() -> None:
+    queued, named = generated.repo_name(), generated.repo_name()
+    world = World(finished(queued, named))
+    world.edit(queued)
+    world.edit(named)
+    world.bench.line = closure.GateLine(queued=frozenset((queued.lower(),)))
+    assert world.problem(waiting_line(generated.text(), named), waits_on_gate=True) is None
+
+
+def test_control_an_unnamed_repo_is_refused_though_the_queue_place_is_taken() -> None:
+    queued, unnamed = generated.repo_name(), generated.repo_name()
+    world = World(finished(queued, unnamed))
+    world.edit(queued)
+    world.edit(unnamed)
+    world.bench.line = closure.GateLine(queued=frozenset((queued.lower(),)))
+    found = world.problem(waiting_line(generated.text()), waits_on_gate=True)
+    assert found == closure.UNLINED_REASON.format(repos=unnamed)
+
+
+def test_control_a_repo_with_an_open_item_is_no_finished_repo() -> None:
     repo = generated.repo_name()
-    world = World(done_item(repo))
+    data = done_item(repo)
+    data[declaration_fields.REPOS][repo].append(
+        {declaration_fields.ITEM: generated.text(), declaration_fields.DONE: False}
+    )
+    world = World(data)
     world.edit(repo)
     assert world.problem(generated.text(), waits_on_gate=True) is None
+
+
+def none_blocked(_repo: str, _checkout: str) -> bool:
+    return False
+
+
+def unlined(world: World, blocked: Callable[[str, str], bool] = none_blocked) -> list[str]:
+    return closure.unlined_repos(
+        world.cadence,
+        world.transcript,
+        world.workspace,
+        world.landing,
+        closure.every_path,
+        {},
+        {},
+        blocked,
+        closure=world.bench.closure(),
+    )
+
+
+def test_control_a_checkout_no_gate_may_run_in_yet_is_not_listed() -> None:
+    repo = generated.repo_name()
+    world = World(finished(repo))
+    checkout, _ = world.edit(repo)
+    assert unlined(world, lambda *asked: asked == (repo, checkout)) == []
+
+
+def test_must_list_each_finished_repo_no_gate_and_no_queue_entry_covers() -> None:
+    one, other = generated.repo_name(), generated.repo_name()
+    world = World(finished(one, other))
+    world.edit(one)
+    world.edit(other)
+    assert unlined(world) == sorted((one, other))
+
+
+def test_control_a_finished_repo_its_gate_has_proven_is_not_listed() -> None:
+    repo = generated.repo_name()
+    world = World(finished(repo))
+    world.edit(repo)
+    world.state = closure.GREEN_CURRENT
+    assert unlined(world) == []
+
+
+def test_control_the_repo_gating_now_is_not_listed() -> None:
+    repo = generated.repo_name()
+    world = World(finished(repo))
+    world.edit(repo)
+    world.bench.line = closure.GateLine(gating=frozenset((repo.lower(),)))
+    assert unlined(world) == []
+
+
+def test_control_a_session_with_its_queue_place_taken_has_none_to_line_up() -> None:
+    repo = generated.repo_name()
+    world = World(finished(repo))
+    world.edit(repo)
+    world.bench.line = closure.GateLine(queued=frozenset((generated.repo_name().lower(),)))
+    assert unlined(world) == []
+
+
+def test_control_a_session_with_no_declaration_lists_none() -> None:
+    world = World({})
+    world.bench.views.clear()
+    assert unlined(world) == []
+
+
+def queue_of(*entries: object) -> tuple[str, FakeFiles]:
+    files, path = FakeFiles(), folder()
+    files.write_text(path, json.dumps(entries))
+    return path, files
+
+
+def queue_entry(session: str, repo: str) -> dict[str, str]:
+    return {claude_temp.GATE_QUEUE_SESSION: session, claude_temp.GATE_QUEUE_REPO: repo}
+
+
+def test_must_read_the_repo_this_session_queued_and_no_peers() -> None:
+    session, repo = generated.session_id(), generated.repo_name()
+    path, files = queue_of(queue_entry(generated.session_id(), generated.repo_name()), queue_entry(session, repo))
+    assert closure.queued_repos(path, session, files) == {repo.lower()}
+
+
+def test_must_read_the_queue_the_gates_keep_with_no_cadence_to_name_a_running_gate() -> None:
+    adapters, repo = fake_adapters(FakeFiles()), generated.repo_name()
+    session = generated.session_id()
+    queue = os.path.join(claude_temp.gate_slot_root_of(adapters), claude_temp.GATE_QUEUE_RECORD)
+    adapters.files.write_text(queue, json.dumps([queue_entry(session, repo)]))
+    line = closure.gate_line(transcript_fixtures.placed(folder(), session), adapters=adapters)
+    assert line == closure.GateLine(queued=frozenset((repo.lower(),)))
+
+
+def test_control_no_queue_file_is_nothing_queued() -> None:
+    assert closure.queued_repos(folder(), generated.session_id(), FakeFiles()) == frozenset()
 
 
 def test_must_refuse_a_hand_off_naming_no_open_standing_items_peer() -> None:
@@ -138,6 +287,7 @@ def test_must_let_a_wait_on_its_own_running_gate_pass_an_item_that_follows_the_l
     repo = generated.repo_name()
     world = World(following(repo, generated.text()))
     world.edit(repo)
+    world.bench.line = closure.GateLine(gating=frozenset((repo.lower(),)))
     assert world.problem(generated.text(), waits_on_gate=True, own_gate_runs=True) is None
 
 

@@ -92,7 +92,8 @@ EDITING_REASON = "item(s) still being edited: {items}"
 RUNNING_REASON = "a gate is running on this checkout; wait for its verdict"
 UNGATED_REASON = "the gate covers {covered} of its files and its state is {state}"
 CHECKOUT_LINE = "CHECKOUT: {path}"
-LEFT_OUT = "LEFT OUT (not this session's, a peer's or a sync's): {files}"
+UNOWNED = "COUNTED TOO: {count} uncommitted file(s) that no running session wrote or declared"
+LEFT_OUT = "LEFT OUT (a running peer's): {files}"
 OUTSIDE_MANIFEST = (
     "NOTE: every uncommitted file in {repo} is outside the gate manifest (markdown, .github/), so no gate covers"
     " this change and the page marks it ready to commit"
@@ -167,6 +168,8 @@ class CommitRule(Protocol):
     def dirty_files(self, path: str) -> list[str]: ...
 
     def answered_files(self, checkout: str, repo: str, workspace: str, session_id: str) -> list[str]: ...
+
+    def unowned_files(self, checkout: str, repo: str, session_id: str, files: list[str]) -> list[str]: ...
 
     def gate_state(
         self, repo: str, workspace: str, session_id: str, checkout: str | None = None
@@ -388,9 +391,13 @@ def commit(lot: Lot, request: CommitRequest) -> Outcome:
         if left_out:
             refusal += NOT_THIS_SESSIONS.format(files=LIST_SEPARATOR.join(left_out))
         return refused(refusal, lines)
-    if left_out:
-        lines.append(LEFT_OUT.format(files=LIST_SEPARATOR.join(left_out)))
-    entry, reported = card(lot, request, path, message, files)
+    unowned = rule.unowned_files(path, request.repo, lot.session, left_out)
+    if unowned:
+        lines.append(UNOWNED.format(count=len(unowned)))
+    held = [name for name in left_out if name not in unowned]
+    if held:
+        lines.append(LEFT_OUT.format(files=LIST_SEPARATOR.join(held)))
+    entry, reported = card(lot, request, path, message, files + unowned)
     lines += reported
     key = rule.commit_key(request.repo, path, lot.workspace)
     out = rule.commit_path(lot.session, request.repo, key)

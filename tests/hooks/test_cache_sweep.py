@@ -341,6 +341,68 @@ def test_must_remove_a_store_listed_by_several_of_its_files_once() -> None:
     assert stores.removed == [group]
 
 
+class AskedStores(FakeStores):
+    def __init__(self) -> None:
+        super().__init__()
+        self.asked: list[str] = []
+
+    def newest_change(self, store: str) -> float | None:
+        self.asked.append(store)
+        return super().newest_change(store)
+
+
+def test_must_never_ask_a_store_its_listing_already_shows_fresh() -> None:
+    root = word()
+    held, group = store_group(root)
+    stores = AskedStores()
+    stores.changes[group] = STALE_AT
+    roots = Roots(files={group: FRESH_AT, member(root, held): FRESH_AT})
+    assert cache_sweep.swept(store_sweep_of(roots, stores, root)) == []
+    assert stores.asked == []
+
+
+def test_must_ask_a_store_once_however_many_of_its_files_are_old() -> None:
+    root = word()
+    held, group = store_group(root)
+    stores = AskedStores()
+    stores.changes[group] = FRESH_AT
+    roots = Roots(files={group: STALE_AT, member(root, held): STALE_AT, member(root, held): STALE_AT})
+    assert cache_sweep.swept(store_sweep_of(roots, stores, root)) == []
+    assert stores.asked == [group]
+
+
+def test_control_two_stores_with_old_files_are_each_asked() -> None:
+    root = word()
+    groups = sorted(group for _, group in (store_group(root), store_group(root)))
+    stores = AskedStores()
+    stores.changes.update(dict.fromkeys(groups, FRESH_AT))
+    assert cache_sweep.swept(store_sweep_of(Roots(files=dict.fromkeys(groups, STALE_AT)), stores, root)) == []
+    assert stores.asked == groups
+
+
+def test_control_an_entry_listed_exactly_at_the_limit_is_kept() -> None:
+    root = word()
+    roots = Roots(files={keyed(root): NOW - STALE_AFTER})
+    assert cache_sweep.swept(sweep_of(roots, root)) == []
+
+
+def test_control_a_store_changed_exactly_at_the_limit_is_kept() -> None:
+    root = word()
+    _, group = store_group(root)
+    stores = AskedStores()
+    stores.changes[group] = NOW - STALE_AFTER
+    assert cache_sweep.swept(store_sweep_of(Roots(files={group: STALE_AT}), stores, root)) == []
+    assert stores.lock_files == set()
+
+
+def test_must_never_ask_a_store_about_a_file_of_another_kind() -> None:
+    root = word()
+    alone = os.path.join(root, key() + generated.extension())
+    stores = AskedStores()
+    assert cache_sweep.swept(store_sweep_of(Roots(files={alone: STALE_AT}), stores, root)) == [alone]
+    assert stores.asked == []
+
+
 def test_control_a_key_named_file_of_another_kind_in_the_store_root_is_swept_alone() -> None:
     root = word()
     alone = os.path.join(root, key() + generated.extension())

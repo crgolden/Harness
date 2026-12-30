@@ -41,8 +41,7 @@ class Bench:
         return self.write(transcript_fixtures.subagent(self.transcript, word()), *records)
 
     def store_of(self, transcript: handle.Session) -> str:
-        root = store.process_transcripts(self.adapters).root
-        return store.store_file(root, transcript_fixtures.cli_path(transcript), self.files)
+        return transcript_fixtures.store_of(self.adapters, transcript)
 
     def opened(self, transcript: handle.Session, ask: Callable[[], object]) -> int:
         held = self.store_of(transcript)
@@ -264,38 +263,28 @@ def test_must_answer_unavailable_when_the_session_itself_is_missing() -> None:
     assert found is session.Unavailable.MISSING
 
 
-def test_must_answer_the_newest_landed_shell_edit_since_a_moment() -> None:
-    bench, target, since = Bench(), folder(word()), moment()
-    first = datetime.fromtimestamp(since.timestamp() + generated.number(), UTC)
+def judged_edits(bench: Bench, target: str) -> dict[str, session.EditedFile]:
+    return session.known(session.judged_targets(bench.transcript, judging(target), transcripts=bench.adapters))
+
+
+def test_must_answer_the_newest_landed_shell_edit() -> None:
+    bench, target, first = Bench(), folder(word()), moment()
     second = datetime.fromtimestamp(first.timestamp() + generated.number(), UTC)
     bench.write(bench.transcript, *shell(first), *shell(second))
-    found = session.judged_targets_since(bench.transcript, since, judging(target), transcripts=bench.adapters)
-    assert session.known(found)[target].at == second
-
-
-def test_control_a_shell_edit_before_the_moment_is_not_answered() -> None:
-    bench, earlier = Bench(), moment()
-    since = datetime.fromtimestamp(earlier.timestamp() + generated.number(), UTC)
-    bench.write(bench.transcript, *shell(earlier))
-    judged = judging(folder(word()))
-    assert session.judged_targets_since(bench.transcript, since, judged, transcripts=bench.adapters) == {}
+    assert judged_edits(bench, target)[target].at == second
 
 
 def test_must_answer_a_shell_edit_with_no_result_yet() -> None:
-    bench, target, since = Bench(), folder(word()), moment()
-    later = datetime.fromtimestamp(since.timestamp() + generated.number(), UTC)
-    called, _ = shell(later)
+    bench, target, at = Bench(), folder(word()), moment()
+    called, _ = shell(at)
     bench.write(bench.transcript, called)
-    found = session.judged_targets_since(bench.transcript, since, judging(target), transcripts=bench.adapters)
-    assert session.known(found)[target].at == later
+    assert judged_edits(bench, target)[target].at == at
 
 
 def test_control_a_shell_edit_whose_result_failed_is_not_answered() -> None:
-    bench, since = Bench(), moment()
-    later = datetime.fromtimestamp(since.timestamp() + generated.number(), UTC)
-    bench.write(bench.transcript, *failed_shell(later))
-    judged = judging(folder(word()))
-    assert session.judged_targets_since(bench.transcript, since, judged, transcripts=bench.adapters) == {}
+    bench = Bench()
+    bench.write(bench.transcript, *failed_shell(moment()))
+    assert judged_edits(bench, folder(word())) == {}
 
 
 def edits_past(bench: Bench, marks: Mapping[str, session.EditMark]) -> session.EditsPast:

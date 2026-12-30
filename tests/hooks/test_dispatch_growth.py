@@ -221,13 +221,10 @@ def checkout_changes_call(transcript: handle.Session, held: Adapters, _mark: Mar
         return list(cadence.judged(transcript, gate_cadence_check.CHECKOUT_CHANGES))
 
 
-def ruff_runs_call(transcript: handle.Session, held: Adapters, mark: Mark) -> object:
+def ruff_runs_call(transcript: handle.Session, held: Adapters, _mark: Mark) -> object:
     cadence = gate_cadence_check.process_cadence(loading(held))
     with session.one_read():
-        return [
-            list(cadence.judged_since(transcript, mark.at, judging).values())
-            for judging in gate_cadence_check.RUFF_RUNS
-        ]
+        return [list(cadence.judged(transcript, judging).values()) for judging in gate_cadence_check.RUFF_RUNS]
 
 
 CADENCE_QUESTIONS = {

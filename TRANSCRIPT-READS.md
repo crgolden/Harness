@@ -82,7 +82,7 @@ store is removed and built again. Where a transcript's store is, and which subag
 in that scope.
 
 A caller asks about a session, never about its files: the questions whose answer spans a session's work
-(`edited_files` and its narrower forms, `judged_targets`, `judged_targets_since`, `edits_named`, `edits_since`,
+(`edited_files` and its narrower forms, `judged_targets`, `edits_named`, `edits_since`,
 `running_tasks`, `open_launches`, `task_launch`, `known_uses`, `newest_history_gates`, `matrix_requests`) cover its
 subagents themselves, and one that can be asked about the session alone takes `alone=True`. A session's store keeps
 what each subagent answered, in `answers`, by the statement and its values under the stored layout, beside the

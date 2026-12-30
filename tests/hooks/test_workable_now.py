@@ -17,6 +17,7 @@ class Place:
         self.expired: str | None = None
         self.owed_lines: list[str] = []
         self.rejected_scripts: list[str] = []
+        self.unlined_repos: list[str] = []
         self.master = False
         self.held = False
         self.mark: workable_now.Work = [generated.number(), generated.text()]
@@ -34,11 +35,15 @@ class Place:
             holds_writes=self.holds_writes,
             work_mark=self.work_mark,
             rejected=self.rejected,
+            unlined=self.unlined,
             files=self.files,
         )
 
     def rejected(self, transcript: handle.Session) -> list[str]:
         return list(self.rejected_scripts)
+
+    def unlined(self, transcript: handle.Session) -> list[str]:
+        return list(self.unlined_repos)
 
     def item_or_holds(self, transcript: handle.Session) -> tuple[str | None, str | None, Any]:
         self.asked.append(transcript)
@@ -83,6 +88,22 @@ def test_must_list_the_item_the_wait_and_each_owed_action_in_that_order() -> Non
         workable_now.EXPIRED_LEAD.format(wait=place.expired),
         workable_now.OWED_LEAD.format(line=picks.first(place.owed_lines)),
     ]
+
+
+def test_must_list_each_finished_repo_nobody_has_gated_or_queued() -> None:
+    place = Place()
+    one, other = generated.repo_name(), generated.repo_name()
+    place.unlined_repos = [one, other]
+    assert place.found() == [
+        workable_now.UNLINED_LEAD.format(repo=one),
+        workable_now.UNLINED_LEAD.format(repo=other),
+    ]
+
+
+def test_must_read_the_finished_repos_through_the_handed_adapters() -> None:
+    adapters = fake_adapters()
+    found = workable_now.process_workable(adapters).unlined
+    assert bound(found) == (workable_now.unlined, dict(adapters=adapters))
 
 
 def test_control_nothing_open_and_nothing_owed_is_nothing_workable() -> None:

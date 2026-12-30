@@ -41,7 +41,6 @@ QUESTION_KEY = session.DocKey(parking_lot_fields.QUESTIONS, QUESTION_ID, PAGE_KE
 JUDGE = generated.lowercase_token()
 HISTORY_JUDGE = generated.lowercase_token()
 EDIT_JUDGE = generated.lowercase_token()
-EVERY_SHELL_JUDGE = generated.uppercase_token()
 KEPT_HISTORY_JUDGE = generated.hex_token()
 KEPT_EDIT_JUDGE = generated.hex_token()
 JUDGED_COMMAND = generated.text()
@@ -121,9 +120,8 @@ HISTORY_JUDGING = session.HistoryJudging(
 )
 NEWEST_OF_ANY = session.HistoryAsk(None, None)
 EDIT_JUDGING = session.EditJudging((protocol.EDIT,), (protocol.POWERSHELL,), planted_target, EDIT_JUDGE)
-EVERY_SHELL_JUDGING = session.EditJudging((), (protocol.POWERSHELL,), edited_target, EVERY_SHELL_JUDGE)
 KEPT_HISTORY_JUDGING = HISTORY_JUDGING._replace(gate_name=KEPT_HISTORY_JUDGE)
-KEPT_EDIT_JUDGING = EVERY_SHELL_JUDGING._replace(judge_name=KEPT_EDIT_JUDGE)
+KEPT_EDIT_JUDGING = session.EditJudging((), (protocol.POWERSHELL,), edited_target, KEPT_EDIT_JUDGE)
 
 
 QUESTIONS: dict[Callable[..., object], Question] = {
@@ -209,9 +207,6 @@ QUESTIONS: dict[Callable[..., object], Question] = {
     ),
     session.store_sweep: lambda t, a, m: session.store_sweep(transcripts=a),
     session.judged_targets: lambda t, a, m: session.judged_targets(t, EDIT_JUDGING, transcripts=a),
-    session.judged_targets_since: lambda t, a, m: session.judged_targets_since(
-        t, m.at, EVERY_SHELL_JUDGING, transcripts=a
-    ),
     session.said_before: lambda t, a, m: session.said_before(
         t, protocol.PUSH_NOTIFICATION, generated.text(), None, transcripts=a
     ),

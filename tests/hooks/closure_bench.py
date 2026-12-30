@@ -128,6 +128,7 @@ class Bench:
     ledger_root: str | None = dataclasses.field(default_factory=folder)
     kept: dict[tuple[str, str, int], closure.KeptTimes] = dataclasses.field(default_factory=dict)
     revision: str = git_args.HEAD
+    line: closure.GateLine = dataclasses.field(default_factory=closure.GateLine)
 
     def kept_since(
         self, checkout: str, name: str, since: int, read: Callable[[str], closure.KeptTimes]
@@ -147,5 +148,6 @@ class Bench:
             master=self.master,
             worktrees=self.worktrees,
             kept_since=self.kept_since,
+            gate_line=lambda _transcript: self.line,
             ledger_root=self.ledger_root,
         )

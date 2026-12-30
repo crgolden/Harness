@@ -26,6 +26,7 @@ from harness.shared import (
     git_files,
     json_fields,
     messages,
+    plain_words,
     run_output,
     safe_names,
     session_home,
@@ -113,6 +114,12 @@ UNGATED_REASON = messages.Message(
     "work_product_closure.UNGATED_REASON",
     "your work product is not closed: {repo} holds uncommitted file(s) a gate covers ({files}) and its gate record "
     "in {checkout} is {state}, so a done item there is written, not proven. Run its gate, or keep working.",
+)
+UNLINED_REASON = messages.Message(
+    "work_product_closure.UNLINED_REASON",
+    "your work product is not closed: {repos} hold(s) finished edits no passing gate covers. A wait on a gate excuses "
+    "only the repo that gate runs in and the one this session has queued. Join the gate queue for one of them; when "
+    "your place in the queue is taken, name each of the others on this stop's own line.",
 )
 STANDING_CANCELS_REASON = messages.Message(
     "work_product_closure.STANDING_CANCELS_REASON",
@@ -313,6 +320,11 @@ class CadenceReads(CommandReads, Protocol):
     def work_product_path(self, transcript: handle.Session) -> object: ...
 
 
+class GateLine(NamedTuple):
+    gating: frozenset[str] = frozenset()
+    queued: frozenset[str] = frozenset()
+
+
 class Closure(NamedTuple):
     files: ClosureFiles
     git: ports.GitCalls
@@ -323,6 +335,7 @@ class Closure(NamedTuple):
     master: bool
     worktrees: str
     kept_since: Callable[[str, str, int, Callable[[str], KeptTimes]], KeptTimes]
+    gate_line: Callable[[handle.Session], GateLine]
     ledger_root: str | None = None
 
 
@@ -378,6 +391,37 @@ def process_closure(adapters: Adapters) -> Closure:
         master=master_session.runs_as(master_session.MASTER_SESSION_VARIABLE, adapters.environ),
         worktrees=session_home.worktrees_in(adapters.environ),
         kept_since=functools.partial(gate_status.kept_since, statuses=adapters),
+        gate_line=functools.partial(gate_line, adapters=adapters),
+    )
+
+
+def gate_line(transcript: handle.Session, *, adapters: Adapters) -> GateLine:
+    from harness.hooks import stop_check
+
+    items = stop_check.process_items(adapters)
+    cadence = items.cadence_module()
+    gating = (
+        items.own_gating_repos(transcript, cadence, items.workspace_root, items.record)
+        if cadence is not None
+        else set[str]()
+    )
+    queue = os.path.join(claude_temp.gate_slot_root_of(adapters), claude_temp.GATE_QUEUE_RECORD)
+    return GateLine(
+        frozenset(repo.lower() for repo in gating),
+        queued_repos(queue, session.session_id(transcript), adapters.files),
+    )
+
+
+def queued_repos(path: str, session_id: str, files: ClosureFiles) -> frozenset[str]:
+    try:
+        queue = json.loads(files.read_text(path).removeprefix(plain_words.BYTE_ORDER_MARK))
+    except OSError, ValueError:
+        return frozenset()
+    return frozenset(
+        repo.lower()
+        for entry in (queue if isinstance(queue, list) else [queue])
+        if json_fields.same_text(entry, claude_temp.GATE_QUEUE_SESSION, session_id)
+        and (repo := json_fields.text(entry, claude_temp.GATE_QUEUE_REPO))
     )
 
 
@@ -1058,16 +1102,82 @@ def ungated_problem(
     failed_here: Callable[[str, str, str, str], bool] | None = None,
     blocked: Callable[[str, str], bool] | None = None,
     cancelled_by: Sequence[tuple[str, str | None]] = (),
+    lined_up: Callable[[str], bool] | None = None,
 ) -> str | None:
-    for (repo, checkout), files in sorted(gated_edits_by_checkout(edits, done_repos(data), covered).items()):
-        state, *_ = landing_state(repo, workspace, session_id, checkout)
-        if state == GREEN_CURRENT:
-            continue
+    unlined: list[str] = []
+    for repo, checkout, state, files in unproven_checkouts(data, edits, workspace, session_id, landing_state, covered):
         if failed_here is not None and failed_here(repo, workspace, session_id, checkout):
             return messages.text(FAILED_HERE_REASON, repo=repo, checkout=checkout)
-        if not gate_wait and not (blocked is not None and blocked(repo, checkout)):
+        if blocked is not None and blocked(repo, checkout):
+            continue
+        if not gate_wait:
             return ungated_reason(repo, checkout, state, files, cancelled_by)
-    return None
+        if lined_up is not None and not lined_up(repo):
+            unlined.append(repo)
+    return unlined_reason(unlined)
+
+
+def unlined_reason(repos: Collection[str]) -> str | None:
+    return messages.text(UNLINED_REASON, repos=LIST_SEPARATOR.join(sorted(set(repos)))) if repos else None
+
+
+def unproven_checkouts(
+    data: Record,
+    edits: list[Edit],
+    workspace: str,
+    session_id: str,
+    landing_state: Callable[[str, str, str, str], tuple[Any, ...]],
+    covered: Callable[[str], bool],
+) -> Iterator[tuple[str, str, str, list[str]]]:
+    for (repo, checkout), files in sorted(gated_edits_by_checkout(edits, done_repos(data), covered).items()):
+        state, *_ = landing_state(repo, workspace, session_id, checkout)
+        if state != GREEN_CURRENT:
+            yield repo, checkout, state, files
+
+
+def open_repos(data: Record) -> frozenset[str]:
+    repos = json_fields.mapping(data, declaration_fields.REPOS)
+    return frozenset(
+        repo.lower()
+        for repo, entries in repos.items()
+        if isinstance(entries, list)
+        and any(isinstance(entry, dict) and entry.get(declaration_fields.DONE) is not True for entry in entries)
+    )
+
+
+def lined_up_in(data: Record, line: GateLine, text: str | None) -> Callable[[str], bool]:
+    named = line_words(handoff_line(text)) if line.queued else set[str]()
+    excused = open_repos(data) | line.gating | line.queued | named
+
+    def lined_up(repo: str) -> bool:
+        return repo.lower() in excused
+
+    return lined_up
+
+
+def unlined_repos(
+    cadence: CadenceReads,
+    transcript: handle.Session,
+    workspace: str,
+    landing_state: Callable[[str, str, str, str], tuple[Any, ...]],
+    covered: Callable[[str], bool],
+    cache: StatusCache,
+    held_edits: EditsCache,
+    blocked: Callable[[str, str], bool],
+    *,
+    closure: Closure | Adapters,
+) -> list[str]:
+    closure = built(closure, process_closure)
+    data = read_declaration(str(cadence.work_product_path(transcript)), closure=closure)
+    if data is None:
+        return []
+    line = closure.gate_line(transcript)
+    if line.queued:
+        return []
+    lined_up = lined_up_in(data, line, None)
+    edits = dirty_session_edits(cadence, transcript, workspace, cache, held_edits, closure=closure)
+    unproven = unproven_checkouts(data, edits, workspace, session.session_id(transcript), landing_state, covered)
+    return sorted({repo for repo, checkout, *_ in unproven if not (lined_up(repo) or blocked(repo, checkout))})
 
 
 every_path: Callable[[str], bool] = functools.partial(operator.is_not, None)
@@ -1183,8 +1293,11 @@ def peer_names(peer: str | None) -> set[str]:
 
 
 def line_names_peer(text: str | None, peer: str | None) -> bool:
-    words = {word.lower().rstrip(PEER_TRAILING) for word in (RE_PEER_NAME.findall(text) if text else [])}
-    return bool(peer_names(peer) & words)
+    return bool(peer_names(peer) & line_words(text))
+
+
+def line_words(text: str | None) -> set[str]:
+    return {word.lower().rstrip(PEER_TRAILING) for word in (RE_PEER_NAME.findall(text) if text else [])}
 
 
 def audited_problem(data: Record, session_id: str, path: str, *, closure: Closure) -> str | None:
@@ -1669,6 +1782,7 @@ def closure_problem(
         return standing_reason(unnamed, held_after, handoff=True, line=handoff_line(text))
     parked = asking | held_after | (gate_bound_standing(data, judges.gate_bound) if waits_on_gate else set())
     unparked = [(item, peer) for item, peer in standing if item not in parked]
+    waits = waits_on_gate and not unparked
     return ungated_problem(
         data,
         edits,
@@ -1676,10 +1790,11 @@ def closure_problem(
         session_id,
         landing_state,
         covered,
-        gate_wait=waits_on_gate and not unparked,
+        gate_wait=waits,
         failed_here=judges.failed_here,
         blocked=judges.blocked,
         cancelled_by=unparked if waits_on_gate else (),
+        lined_up=lined_up_in(data, closure.gate_line(transcript), text) if waits else None,
     )
 
 

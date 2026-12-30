@@ -349,6 +349,25 @@ def test_control_a_clean_checkout_owes_no_file() -> None:
     assert found == []
 
 
+def test_must_leave_a_file_a_running_peer_wrote_or_declared_to_that_peer() -> None:
+    bench = Bench()
+    written, named, unowned = repo_file(), repo_file(), repo_file()
+    bench.peers = [generated.session_id()]
+    bench.written = {os.path.normcase(bench.main): {written: bench.now}}
+    bench.items({declaration_fields.NAMED: naming(named)})
+    files = [written, named, unowned]
+    found = commits.unowned_files(bench.main, bench.repo, bench.session, files, commits=bench.commits())
+    assert found == [unowned]
+
+
+def test_must_count_a_file_only_a_session_no_longer_running_wrote_as_no_ones() -> None:
+    bench = Bench()
+    written = repo_file()
+    bench.written = {os.path.normcase(bench.main): {written: bench.now}}
+    found = commits.unowned_files(bench.main, bench.repo, bench.session, [written], commits=bench.commits())
+    assert found == [written]
+
+
 def test_must_answer_for_every_uncommitted_file_of_a_worktree() -> None:
     bench = Bench()
     peer = bench.worktree()

@@ -16,7 +16,7 @@ file mapping each skill's actions to command lines (`../skill-commands.schema.js
 python "<this skill's base directory>\scripts\run.py" audit [arguments]
 ```
 
-The `audit` action reports each service's running and latest versions and, when asked, upgrades one with a rollback snapshot. The arguments follow the configured command line, which runs in the workspace; its
+The `audit` action reports each service's running and latest versions and, when asked, upgrades one. The arguments follow the configured command line, which runs in the workspace; its
 output and exit code are the command's own. With no command configured for this skill and action, the run prints one
 line naming what to configure and exits 2: report that to the operator, never improvise an implementation.
 

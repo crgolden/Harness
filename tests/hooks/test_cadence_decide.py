@@ -1,10 +1,13 @@
 import os
 
+import pytest
+
+from harness.hooks import command_history
 from harness.hooks import gate_cadence_check as check
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import messages, workspace_names
 from harness.testing import generated
-from harness.transcripts import handle
+from harness.transcripts import handle, session
 from tests.hooks.cadence_bench import Bench, powershell_command
 from tests.hooks.test_cadence_polls import measuring, output_file, polled_twice, refusal, shell_input
 from tests.words import line, word
@@ -127,6 +130,13 @@ def test_must_have_the_commands_before_an_ordinary_one_judged_as_it_runs() -> No
     transcript = bench.transcript()
     ran(bench, protocol.POWERSHELL, line(word(), word()), transcript)
     assert [(held, tuple(edits)) for held, _, _, edits in bench.kept_judged] == [(transcript, check.KEPT_EDITS)]
+
+
+@pytest.mark.parametrize("judging", [command_history.EDIT_JUDGING, check.CHECKOUT_CHANGES, *check.RUFF_RUNS])
+def test_must_judge_them_for_every_edit_question_a_stop_or_launch_asks(judging: session.EditJudging) -> None:
+    bench = Bench()
+    ran(bench, protocol.POWERSHELL, line(word(), word()), bench.transcript())
+    assert [judging in edits for *_, edits in bench.kept_judged] == [True]
 
 
 def test_must_judge_them_under_the_names_a_gate_launch_asks_for() -> None:

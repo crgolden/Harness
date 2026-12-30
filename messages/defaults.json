@@ -546,6 +546,7 @@
   "work_product_closure.UNCOVERED_REASON": "your work product is not closed: {count} file(s) this session edited are still uncommitted in a repo no declared item or ask covers: {files}. Add an item for that repo, the deliverable in the operator's words that asked for it, in {path}.",
   "work_product_closure.UNGATED_REASON": "your work product is not closed: {repo} holds uncommitted file(s) a gate covers ({files}) and its gate record in {checkout} is {state}, so a done item there is written, not proven. Run its gate, or keep working.",
   "work_product_closure.UNLANDED_REASON": "your work product is not closed: your DONE: claims the work finished while this session's worktree {items} still holds work that has not landed. A change waiting on the operator's commit is not done: stop with a QUEUED: line that waits on that landing and carries its commit message block.",
+  "work_product_closure.UNLINED_REASON": "your work product is not closed: {repos} hold(s) finished edits no passing gate covers. A wait on a gate excuses only the repo that gate runs in and the one this session has queued. Join the gate queue for one of them; when your place in the queue is taken, name each of the others on this stop's own line.",
   "work_product_closure.UNRECORDED_REASON": "your work product is not closed: this session's audit has no verdict for {count} operator message(s) other than the newest: {ids}. An unrecorded message is an ask nobody has checked was met. Run scripts/session_audit.py sync,then record each one, before handing off.",
   "work_product_closure.WAIT_NAMES_NO_FILE": "the item names none of the files it waits on",
   "work_product_closure.WAIT_NEEDS_PEER": "waitsOn needs a peer session id and the files you wait on",
@@ -553,5 +554,6 @@
   "workable_now.ITEM_LEAD": "the declared item {item}",
   "workable_now.LISTING": "Workable now, so this stop is not a wait: {items}. Take the first one with a tool call.",
   "workable_now.OWED_LEAD": "owed by a gate verdict: {line}",
-  "workable_now.REPEAT_REASON": "ejected: this stop repeats the last one with nothing done between them while these stay workable: {items}. The turn ends here rather than repeat the same text again; the session takes them up when the operator writes."
+  "workable_now.REPEAT_REASON": "ejected: this stop repeats the last one with nothing done between them while these stay workable: {items}. The turn ends here rather than repeat the same text again; the session takes them up when the operator writes.",
+  "workable_now.UNLINED_LEAD": "the finished edits in {repo}, which no passing gate covers and no queue entry of yours names: gate them, or join the gate queue for them"
 }
