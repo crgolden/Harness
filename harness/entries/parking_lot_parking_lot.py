@@ -1,3 +1,4 @@
+import functools
 import os
 import sys
 from datetime import UTC, datetime
@@ -5,7 +6,7 @@ from datetime import UTC, datetime
 from harness.adapters import console_io, file_io
 from harness.entries import live_adapters, live_paths
 from harness.hooks import parking_lot_commits
-from harness.shared import harness_root, python_args, session_home
+from harness.shared import gate_status, harness_root, python_args, session_home
 from harness.skills.parking_lot import parking_lot
 
 TEMPLATE = os.path.join(harness_root.skill_folder(parking_lot.SKILL), *parking_lot.TEMPLATE_PARTS)
@@ -24,6 +25,7 @@ def live_lot(session: str) -> parking_lot.Lot:
         template=TEMPLATE,
         files=file_io,
         rule=parking_lot_commits.process_rule(adapters),
+        fingerprinted=functools.partial(gate_status.fingerprinted, statuses=adapters),
         allowed=live_paths.roots(),
         now=utc_now,
     )

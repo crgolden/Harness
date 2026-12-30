@@ -1,6 +1,6 @@
 ---
 name: parking-lot
-description: Keep one published parking-lot page per session that shows the operator's goal verbatim, every open question parked with its full context and a recommendation, and an evidence-cited ledger of what the session has done; and save each repo's commit message for the operator's page of changes to commit and push. Use before a gate of a dirty repo (save its commit message), when the operator asks for commit messages, what is ready to commit or where the commit list is. The session keeps working while a question waits there. Use at session start, the first time a question for the operator comes up, whenever a decision only the operator can make blocks one piece of work, before restating any earlier question, after finishing any piece of work (append a ledger entry), when reading the operator's own questions in asks to reply, when the operator asks a question in chat (record it and the answer in asks), or when the operator asks where a question is, where your answer is, "I asked you on the page", what was asked before, what has been done so far, or says "park it", "parking lot", "don't make me scroll back", "needle in a haystack", "you asked that already, where is it".
+description: Keep one published parking-lot page per session that shows the operator's goal verbatim, every open question parked with its full context and a recommendation, the current commit message of every repo gated green and still uncommitted, and an evidence-cited ledger of what the session has done. Use after any gate passes on a dirty repo (park its commit message), after a commit lands (remove it), and when the operator asks for commit messages. The session keeps working while a question waits there. Use at session start, the first time a question for the operator comes up, whenever a decision only the operator can make blocks one piece of work, before restating any earlier question, after finishing any piece of work (append a ledger entry), when reading the operator's own questions in asks to reply, when the operator asks a question in chat (record it and the answer in asks), or when the operator asks where a question is, where your answer is, "I asked you on the page", what was asked before, what has been done so far, or says "park it", "parking lot", "don't make me scroll back", "needle in a haystack", "you asked that already, where is it".
 ---
 
 # Parking lot
@@ -46,24 +46,44 @@ published artifact per session.
   context and the page link, and go on with the work it does not block. A defect in the work is never a question:
   fix it at its cause and report its cost.
 - **Commit messages.** Every repo this session wrote a file in and left dirty, gated or not, has its current
-  commit message saved once the work is handed over to land (a stop that asks for or waits on a landing, and
+  commit message on the page once the work is handed over to land (a stop that asks for or waits on a landing, and
   `DONE:`); so does a repo whose gate passed in this session, or that this
   session's work-product declaration names and that is GREEN-CURRENT on its main checkout or this session's
   worktree from any session's gate, while still dirty with a file this session wrote there; a file a declared item
   merely names claims no peer's edit of it. The operator commits a tree without a gate to reach
-  CURRENT-IMPLICIT, so a message that exists only in the console is a violation. The
+  CURRENT-IMPLICIT, so a message that exists only in the console is a violation. The message covers this session's
+  own files: in its own worktree every uncommitted file, in a checkout it shares the files it wrote or its items
+  name; a peer's or a sync's files in the same checkout are left out, and the CLI names them as left out. The
   message is only its subject and description, as the operator writes one: no file list, no gate state, no
   attribution trailer. Write it to a file, then `parking_lot.py commit <Repo> <message file>` (add `--checkout
   <path>` when the message covers a worktree of that repo rather than its main checkout; any other repository is
-  refused). It goes in `%TEMP%\claude\parking-lot\<session>\commits\<key>.json`, the key being the repo's name for
-  its main checkout and `<Repo>@<worktree>` for a worktree. `parking_lot.py check` exits non-zero while a message is
-  owed. No check owes one while an item of the repo is being edited, so the text is written once, after the last
-  edit, and again only when what the change does has changed.
-- **The operator's page of changes needs nothing from a session.** It runs on the operator's machine, at the address
-  SessionStart gives them, and every load reads git, the gate records, the gate slot and queue and the running
-  sessions: each checkout with something left to commit or push says `Commit and push this`, or `Nothing to do yet`
-  and why, with its saved message to copy, and leaves the page once it is on origin. Never write its state anywhere
-  or tell the operator to mark anything there.
+  refused). The card carries the readiness data beside the text, never a file list: how many files it covers, how
+  many of them the gate covers, the gate's verdict and state, and whether it is ready to commit, which `commit`
+  computes: never ready while an item of the repo is being edited (`"done": false` with no `pending` question and
+  no `waitsOn` peer), a gate runs on the checkout, or gate-covered files lack a pass on the current tree; files no
+  gate covers never make it unready, and `--not-ready "<reason>"` only adds a reason. Publish the object it prints
+  with `db_write` `set` on `commits/<Repo>`, as the op's `data`. The live page is the operator's only view and the source of truth, so a held card is published before the
+  change it shows: run `commit --gate-starting` and publish before launching a full gate (the launch is refused
+  until the page shows it starting), and publish a not-ready card before editing a checkout whose card reads ready
+  (the edit is refused until then). No check owes a new message while an item is being edited, so the text is
+  written once, after the last edit; only the readiness data is refreshed after that, with the same message file.
+  Once the repo is committed,
+  `parking_lot.py committed <Repo>` removes the held message and prints its landed copy (stamped `landedAt`); send
+  that as an `update` of `commits/<Repo>`, which folds the card into the committed section. Every check
+  judges the checkout this session gated (the message records it), never a peer's worktree of the same repo:
+  `committed` refuses while that checkout still holds uncommitted files, and a checkout removed after its merge
+  counts as landed. `parking_lot.py check` exits non-zero while any dirty checkout this session wrote in, or
+  whose newest gate record from this session is PASSED, lacks a message, while a card's gate state differs from
+  the record, or while a committed repo's message is still held. Every message goes in
+  `%TEMP%\claude\parking-lot\<session>\commits\<key>.json`, the key being the repo's name for its main checkout and
+  `<Repo>@<worktree>` for a worktree.
+- **The operator marks a message committed** with the page's Committed button, which adds `committedAt` to
+  `commits/<Repo>` and folds the card into the closed Committed messages section, as answered questions fold. Read
+  the marks with the answers (`db_query` on `commits`); for each one, run `parking_lot.py committed
+  <Repo>` and send the landed copy it prints as an `update`. When it refuses, the repo still holds the files it
+  names: report them to the operator. A mark or a landed time folds a card only while it is newer than the card's
+  `writtenAt`, so a message parked again after a landing shows as waiting. A mark is the operator's, like an
+  answer: an agent never writes `committedAt`.
 - **Answered and withdrawn questions fold away** under a closed section at the bottom of the page, so the open
   list holds only what waits on the operator. The Done so far ledger folds the same way, its entry count in the
   section title.

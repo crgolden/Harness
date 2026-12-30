@@ -497,7 +497,7 @@ GATE_TURN_OPEN = "gate_turn_open"
 GATE_TURN_BLOCK = messages.Message(
     "stop_check.GATE_TURN_BLOCK",
     "no live process holds the gate slot and this session is first in this account's gate queue for {repo}: launch "
-    "its gate now rather than handing off.\n{rules_card}",
+    "its gate now, publishing its card with --gate-starting first, rather than handing off.\n{rules_card}",
 )
 PENDING_REASK_TAG = "pending-reask:"
 DEFERRAL_TAG = "deferral:"
@@ -4805,12 +4805,14 @@ DONE_UNACCEPTED_REASON = messages.Message(
 )
 UNPARKED_COMMIT_REASON = messages.Message(
     "stop_check.UNPARKED_COMMIT_REASON",
-    "a repo this session worked in or gated green is still uncommitted and its commit message is not saved, "
-    'gated or not (parking-lot SKILL.md, "Commit messages"):\n{problems}\n'
-    'Run git -C "<checkout>" -c core.quotePath=false status --porcelain --no-renames '
+    "a repo this session worked in or gated green is still uncommitted and its current commit message is not in "
+    'the parking lot, gated or not (parking-lot SKILL.md, "Commit messages"):\n{problems}\nFor a missing or stale '
+    'message: run git -C "<checkout>" -c core.quotePath=false status --porcelain --no-renames '
     "--untracked-files=all to see what the change holds, Write the message to a scratchpad file as a subject line "
-    "and a description, never a list of file names, and run the parking-lot skill's scripts/parking_lot.py commit "
-    "<Repo> <message file>, which puts it on the operator's page of changes.\n{rules_pointer}",
+    "and a description, never a list of file names (parking_lot.py records the files itself), run the parking-lot "
+    "skill's scripts/parking_lot.py commit <Repo> <message file>, and db_write set the object it prints on "
+    "commits/<Repo>, inline as data. For a message still held after its commit: run the same script with committed "
+    "<Repo>, then send the landed copy it prints as a db_write update of commits/<Repo>.\n{rules_pointer}",
 )
 VERDICT_ACTIONS_REASON = messages.Message(
     "stop_check.VERDICT_ACTIONS_REASON",

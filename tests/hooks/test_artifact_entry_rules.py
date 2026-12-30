@@ -7,6 +7,7 @@ from harness.shared import claude_code_protocol as protocol
 from harness.testing import generated
 from tests import picks
 from tests.hooks.artifact_bench import (
+    Bench,
     chat_ask_data,
     chat_ask_id,
     entry,
@@ -165,6 +166,41 @@ def test_control_a_zulu_instant_is_measured() -> None:
     assert check.log_problem(protocol.ARTIFACT_SET, log_id(), log_data(**{check.LOG_AT: measured})) is None
 
 
+def test_control_deleting_a_commit_message_is_accepted() -> None:
+    bench = Bench()
+    assert check.commit_problem(protocol.ARTIFACT_DELETE, generated.repo_name(), {}, bench.page()) is None
+
+
+def test_control_the_written_commit_message_is_accepted() -> None:
+    bench, repo, data = Bench(), generated.repo_name(), {generated.lowercase_token(): generated.text()}
+    bench.message(repo, data)
+    assert check.commit_problem(protocol.ARTIFACT_SET, repo, {protocol.DOCUMENT_DATA: data}, bench.page()) is None
+
+
+def test_must_refuse_a_commit_message_parking_lot_did_not_write() -> None:
+    bench, repo = Bench(), generated.repo_name()
+    bench.message(repo, {generated.lowercase_token(): generated.text()})
+    data = {generated.lowercase_token(): generated.text()}
+    expected = check.NOT_WRITTEN_MESSAGE.format(key=repo)
+    assert check.commit_problem(protocol.ARTIFACT_SET, repo, {protocol.DOCUMENT_DATA: data}, bench.page()) == expected
+
+
+def test_must_refuse_a_commit_message_written_for_another_repo() -> None:
+    bench, repo, data = Bench(), generated.repo_name(), {generated.lowercase_token(): generated.text()}
+    bench.message(generated.repo_name(), data)
+    expected = check.NOT_WRITTEN_MESSAGE.format(key=repo)
+    assert check.commit_problem(protocol.ARTIFACT_SET, repo, {protocol.DOCUMENT_DATA: data}, bench.page()) == expected
+
+
+def test_must_refuse_a_commit_message_that_is_no_object() -> None:
+    bench, repo = Bench(), generated.repo_name()
+    expected = check.NOT_WRITTEN_MESSAGE.format(key=repo)
+    assert (
+        check.commit_problem(protocol.ARTIFACT_SET, repo, {protocol.DOCUMENT_DATA: generated.text()}, bench.page())
+        == expected
+    )
+
+
 def test_control_a_session_write_other_than_the_goal_is_not_judged() -> None:
     assert check.session_problem(protocol.ARTIFACT_SET, generated.lowercase_token(), None) is None
 
@@ -193,7 +229,7 @@ def test_control_a_complete_goal_is_accepted() -> None:
 def test_must_refuse_any_write_sending_its_data_as_a_file() -> None:
     path = generated.file_name(session_home.JSON_SUFFIX)
     written = entry(protocol.ARTIFACT_SET, check.LOG, log_id(), log_data(), **{protocol.FILE_PATH: path})
-    assert check.entry_problem(written) == messages.text(check.FILE_PATH_WRITE)
+    assert check.entry_problem(written, Bench().page()) == messages.text(check.FILE_PATH_WRITE)
 
 
 def test_must_refuse_a_collection_the_page_does_not_read() -> None:
@@ -201,13 +237,15 @@ def test_must_refuse_a_collection_the_page_does_not_read() -> None:
     expected = check.UNREAD_COLLECTION.format(
         collections=check.LIST_JOIN.join(check.PAGE_COLLECTIONS), collection=collection
     )
-    assert check.entry_problem(entry(protocol.ARTIFACT_SET, collection, log_id(), log_data())) == expected
+    assert (
+        check.entry_problem(entry(protocol.ARTIFACT_SET, collection, log_id(), log_data()), Bench().page()) == expected
+    )
 
 
 def test_must_judge_a_question_entry_by_the_question_rules() -> None:
     doc = generated.lowercase_token()
     written = entry(protocol.ARTIFACT_SET, parking_lot_fields.QUESTIONS, doc, question_data())
-    assert check.entry_problem(written) == check.BAD_QUESTION_ID.format(id=doc)
+    assert check.entry_problem(written, Bench().page()) == check.BAD_QUESTION_ID.format(id=doc)
 
 
 def test_must_judge_a_question_edit_in_place_by_its_field() -> None:
@@ -218,7 +256,7 @@ def test_must_judge_a_question_edit_in_place_by_its_field() -> None:
         None,
         **{protocol.ARTIFACT_FIELD: parking_lot_fields.ANSWER},
     )
-    assert check.entry_problem(written) == check.EDITED_IN_PLACE.format(field=parking_lot_fields.ANSWER)
+    assert check.entry_problem(written, Bench().page()) == check.EDITED_IN_PLACE.format(field=parking_lot_fields.ANSWER)
 
 
 def test_must_hand_a_question_entry_the_made_work() -> None:
@@ -230,32 +268,34 @@ def test_must_hand_a_question_entry_the_made_work() -> None:
         question_data(**{parking_lot_fields.QUESTION: item}),
     )
     expected = check.MADE_WORK_QUESTION_PROBLEM.format(item=item[: check.MADE_WORK_ITEM_WIDTH])
-    assert check.entry_problem(written, None, [item]) == expected
+    assert check.entry_problem(written, Bench().page(), None, [item]) == expected
 
 
 def test_must_judge_an_ask_entry_by_the_ask_rules() -> None:
-    assert check.entry_problem(entry(protocol.ARTIFACT_DELETE, check.ASKS, chat_ask_id())) == messages.text(
-        check.DELETED_ASK
-    )
+    assert check.entry_problem(
+        entry(protocol.ARTIFACT_DELETE, check.ASKS, chat_ask_id()), Bench().page()
+    ) == messages.text(check.DELETED_ASK)
 
 
 def test_must_judge_an_ask_edit_in_place_by_its_field() -> None:
     written = entry(
         protocol.STR_REPLACE, check.ASKS, chat_ask_id(), reply_data(), **{protocol.ARTIFACT_FIELD: check.SOURCE}
     )
-    assert check.entry_problem(written) == check.ASK_FIELD_EDIT.format(field=check.SOURCE)
+    assert check.entry_problem(written, Bench().page()) == check.ASK_FIELD_EDIT.format(field=check.SOURCE)
 
 
 def test_must_judge_a_ledger_entry_by_the_ledger_rules() -> None:
-    assert check.entry_problem(entry(protocol.ARTIFACT_DELETE, check.LOG, log_id())) == messages.text(check.DELETED_LOG)
-
-
-def test_must_refuse_a_commit_message_sent_to_the_page() -> None:
-    written = entry(protocol.ARTIFACT_SET, parking_lot_fields.COMMITS, generated.repo_name(), log_data())
-    expected = check.UNREAD_COLLECTION.format(
-        collections=check.LIST_JOIN.join(check.PAGE_COLLECTIONS), collection=parking_lot_fields.COMMITS
+    assert check.entry_problem(entry(protocol.ARTIFACT_DELETE, check.LOG, log_id()), Bench().page()) == messages.text(
+        check.DELETED_LOG
     )
-    assert check.entry_problem(written) == expected
+
+
+def test_must_judge_a_commit_entry_by_the_commit_rule() -> None:
+    repo = generated.repo_name()
+    written = entry(
+        protocol.ARTIFACT_SET, parking_lot_fields.COMMITS, repo, {generated.lowercase_token(): generated.text()}
+    )
+    assert check.entry_problem(written, Bench().page()) == check.NOT_WRITTEN_MESSAGE.format(key=repo)
 
 
 def test_must_judge_a_session_entry_by_the_goal_rule() -> None:
@@ -263,13 +303,13 @@ def test_must_judge_a_session_entry_by_the_goal_rule() -> None:
         protocol.ARTIFACT_SET, check.SESSION_COLLECTION, check.GOAL_DOC, goal_data(**{parking_lot_fields.STATUS: None})
     )
     expected = check.MISSING_GOAL_FIELDS.format(fields=parking_lot_fields.STATUS)
-    assert check.entry_problem(written) == expected
+    assert check.entry_problem(written, Bench().page()) == expected
 
 
 def test_control_a_goal_entry_that_is_no_object_reads_as_missing_fields() -> None:
     written = entry(protocol.ARTIFACT_SET, check.SESSION_COLLECTION, check.GOAL_DOC, generated.text())
     expected = check.MISSING_GOAL_FIELDS.format(fields=check.LIST_JOIN.join(check.SESSION_TEXT_FIELDS))
-    assert check.entry_problem(written) == expected
+    assert check.entry_problem(written, Bench().page()) == expected
 
 
 def test_must_read_an_entrys_inline_object() -> None:

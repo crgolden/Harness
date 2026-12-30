@@ -9,6 +9,8 @@ from harness.hooks import (
     command_history,
     gate_turn,
     master_session,
+    parking_lot_commits,
+    parking_lot_fields,
     stop_bugged,
 )
 from harness.ports import ErrorRecorder
@@ -23,8 +25,11 @@ from harness.shared import (
     json_fields,
     messages,
     plain_words,
+    pwsh_args,
+    session_home,
     text_lines,
     tool_work,
+    workspace_names,
 )
 from harness.shared.adapter_set import Adapters, built
 from harness.transcripts import handle
@@ -53,7 +58,8 @@ OWED_LINE = messages.Message("card_owed_check.OWED_LINE", "- {line}")
 
 REFUSAL = messages.Message(
     "card_owed_check.REFUSAL",
-    "Blocked: a gate verdict of this session still owes a step, and it comes before any other work:\n{lines}",
+    "Blocked: a commit card is owed. The operator reads the parking-lot page, not the chat, to know when a change "
+    "can be committed, so every gate verdict reaches its card before any other work:\n{lines}",
 )
 
 CATCH_UP_VERBS = ("fetch", "merge", "pull", "rebase", git_args.STATUS)
@@ -124,6 +130,7 @@ class Owing(NamedTuple):
     own_page: Callable[[str], str | None]
     scratch_root: str
     record: ErrorRecorder
+    launch_refused: Callable[[str, handle.Session], messages.Text | None]
 
 
 def process_owing(adapters: Adapters) -> Owing:
@@ -135,6 +142,7 @@ def process_owing(adapters: Adapters) -> Owing:
         own_page=functools.partial(session_obligations.recorded_parking_url, obligations=adapters),
         scratch_root=claude_temp.scratch_root_in(adapters.environ, adapters.files),
         record=adapters.record,
+        launch_refused=functools.partial(launch_refusal_for_card, adapters=adapters),
     )
 
 
@@ -200,6 +208,73 @@ def launched_checkout(tool_name: object, tool_input: dict[str, Any]) -> str | No
     return card_owed.launch_checkout(json_fields.text(tool_input, claude_code_protocol.COMMAND))
 
 
+def unshown_change(tool_name: object, arguments: dict[str, Any], session_id: str, owing: Owing) -> messages.Text | None:
+    checkout = launched_checkout(tool_name, arguments)
+    if checkout is not None:
+        return card_owed.launch_unshown(session_id, checkout, owing.cards)
+    written = json_fields.text(arguments, claude_code_protocol.FILE_PATH) if tool_name in FILE_TOOLS else None
+    if not written or scratch_write(tool_name, arguments, owing.scratch_root):
+        return None
+    return card_owed.edit_unshown(session_id, written, owing.cards)
+
+
+STARTING_CARD_REFUSED = messages.Message(
+    "card_owed_check.STARTING_CARD_REFUSED",
+    "Blocked: this card shows a gate starting on {checkout}, but the launch check would refuse that launch now. Take "
+    "the step it names first, then publish the card and launch, so the page never shows a gate the launch check "
+    "will refuse. The launch check says: {reason}",
+)
+
+
+def starting_checkouts(tool_name: object, arguments: dict[str, Any]) -> list[str]:
+    if tool_name != claude_code_protocol.ARTIFACT_DATA:
+        return []
+    from harness.hooks import invoke_card_publish_record
+
+    found = []
+    for entry in invoke_card_publish_record.writes(arguments):
+        data = entry.get(claude_code_protocol.DOCUMENT_DATA)
+        if (
+            entry.get(claude_code_protocol.COLLECTION) == parking_lot_fields.COMMITS
+            and isinstance(data, dict)
+            and data.get(parking_lot_commits.GATESTATE) == parking_lot_commits.RUNNING
+        ):
+            checkout = json_fields.text(data, parking_lot_commits.CHECKOUT)
+            found.extend([checkout] if checkout else [])
+    return found
+
+
+def launch_command(checkout: str) -> str:
+    return pwsh_args.FILE_COMMAND.format(os.path.join(checkout, workspace_names.GATE_PS1))
+
+
+def launch_refusal_for_card(checkout: str, transcript: handle.Session, *, adapters: Adapters) -> messages.Text | None:
+    from harness.hooks import gate_cadence_check
+
+    refusal = gate_cadence_check.ruff_refusal(
+        launch_command(checkout),
+        transcript,
+        session_home.workspace_root(adapters.environ),
+        cadence=gate_cadence_check.process_cadence(adapters),
+    )
+    if refusal is None:
+        return None
+    _, reason = refusal
+    return reason
+
+
+def starting_card_refusal(
+    tool_name: object, arguments: dict[str, Any], transcript: handle.Session, owing: Owing
+) -> tuple[str, messages.Text] | None:
+    if not transcript:
+        return None
+    for checkout in starting_checkouts(tool_name, arguments):
+        reason = owing.launch_refused(checkout, transcript)
+        if reason is not None:
+            return DENY, messages.text(STARTING_CARD_REFUSED, checkout=checkout, reason=reason)
+    return None
+
+
 def refusal(lines: Sequence[messages.Text]) -> tuple[str, messages.Text]:
     listed = messages.joined(text_lines.LINE_END, [messages.text(OWED_LINE, line=line) for line in lines])
     return DENY, messages.text(REFUSAL, lines=listed)
@@ -221,9 +296,15 @@ def evaluate(
         owing = built(owing, process_owing)
         if owing.master:
             return None
+        unshown = unshown_change(tool_name, arguments, session_id, owing)
+        premature = starting_card_refusal(tool_name, arguments, transcript, owing)
     except Exception as hook_error:
         hook_errors.record_through(owing, hook_error)
         return None
+    if premature:
+        return premature
+    if unshown:
+        return DENY, unshown
     launches = launched_checkout(tool_name, arguments) is not None
     if discharges(tool_name, arguments, owing.scratch_root) and not launches:
         return None
@@ -234,6 +315,22 @@ def evaluate(
         untold = card_owed.untold_waiters(found)
         return refusal(untold) if untold else None
     return owed_refusal(tool_name, arguments, session_id, transcript, found, turns=turns)
+
+
+def writes_into_a_card(tool_input: object, session_id: object, *, owing: Owing | Adapters) -> bool:
+    arguments = tool_input if isinstance(tool_input, dict) else {}
+    path = json_fields.text(arguments, claude_code_protocol.FILE_PATH) or json_fields.text(
+        arguments, claude_code_protocol.NOTEBOOK_PATH
+    )
+    if not isinstance(session_id, str) or not session_id or not path:
+        return False
+    owing = built(owing, process_owing)
+    return any(
+        isinstance(checkout := entry.get(parking_lot_commits.CHECKOUT), str)
+        and bool(checkout)
+        and card_owed.inside(path, checkout)
+        for _, entry in owing.cards.held_messages(session_id)
+    )
 
 
 def owed_cards(

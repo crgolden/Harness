@@ -5,7 +5,7 @@ from typing import Any
 
 from harness.hooks import commit_blocks, declaration, declaration_fields
 from harness.hooks import parking_lot_commits as rule
-from harness.shared import checkout_status, exit_codes, gate_status, git_args, plain_words, session_home, text_lines
+from harness.shared import checkout_status, exit_codes, git_args, plain_words, session_home, text_lines
 from harness.testing import generated
 from tests import picks
 from tests.fakes import FakeFiles, FakeGit
@@ -55,7 +55,7 @@ class FakeGates:
         return self.records.get(checkout)
 
     def record_moment(self, record: Record) -> str | None:
-        moment = record.get(gate_status.COMPLETEDAT)
+        moment = record.get(rule.COMPLETEDAT)
         return moment if isinstance(moment, str) else None
 
     def state(self, repo: str, workspace: str, checkout: str) -> str | None:
@@ -63,6 +63,11 @@ class FakeGates:
         if checkout in self.unreadable | self.unjudged:
             raise OSError(checkout)
         return self.states.get(checkout)
+
+    def landed_state(self, repo: str, workspace: str, checkout: str) -> str:
+        if checkout in self.unreadable:
+            raise OSError(checkout)
+        return self.states[checkout]
 
 
 class Bench:
@@ -91,6 +96,7 @@ class Bench:
         self.written: dict[str, dict[str, float]] = {}
         self.landed: set[str] = set()
         self.landed_asked: list[tuple[str, dict[str, str], float | None]] = []
+        self.now = float(generated.number())
         self.errors: list[BaseException] = []
         self.gate_states: dict[Any, str] = {}
         self.files.make_dirs(os.path.join(self.main, session_home.DOT_GIT))
@@ -108,6 +114,7 @@ class Bench:
             state_root=self.state_root,
             machine=self.machine,
             home=self.home,
+            clock=lambda: self.now,
             record_error=self.errors.append,
             gate_states=self.gate_states,
         )
@@ -155,7 +162,7 @@ class Bench:
         record = {
             rule.SESSION: session or self.session,
             rule.VERDICT: verdict,
-            gate_status.COMPLETEDAT: moment().isoformat(),
+            rule.COMPLETEDAT: moment().isoformat(),
             **extra,
         }
         self.gates.records[checkout] = record

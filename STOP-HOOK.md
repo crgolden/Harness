@@ -442,14 +442,15 @@ the signal: an open item, a landing ask, an unquoted operator claim), since thos
 is `allow:woken-with-ask-pending`. The reasons open with `REFUSED_OPENING` there instead of naming a peer or a task
 (`turn_reason`).
 
-**A repo left dirty has its commit message saved** (`block:unparked-commit:` through `parking_lot_commits.problems`).
-The message text carries no file list and no gate state, so neither a new file nor a gate result asks for it to be
-rewritten: the page of changes reads both itself.
+**A parked card's readiness data matches the gate record** (`block:unparked-commit:` through
+`parking_lot_commits.problems`, `readiness_change`): the gate state and completion time the card shows are the
+record's, else the same message is run through `parking_lot.py commit` again. The message text carries no file list
+and no gate state, so neither a new file nor a gate result asks for it to be rewritten.
 The parked messages are owed only by a stop that hands the work over to land (`owes_commit_message`): one asking
 for, or waiting on, a landing, and `DONE:`. Any other stop leaves the tree still changing, so it owes no re-park.
 
 **A gate verdict's owed actions refuse every stop but the grant and a refusal** (`block:verdict-actions:`, through
-`card_owed.owed`): every waiting session told, and a fix item declared for a red verdict unless one
+`card_owed.owed`): its card refreshed, every waiting session told, and a fix item declared for a red verdict unless one
 of its repo's items was marked done after it (`fixed_since`). The refusal is headlined as that duty, never as a missing
 commit message, so the reason names the check that failed.
 
@@ -471,7 +472,7 @@ A waiter is owed only while its process runs on this machine and its registry en
 (`stop_check.running_addresses`), so nothing is owed to a session no message can reach. The line names the waiter's
 address, a delivered `SendMessage` to it stamps it told for that run, and until each one is told the PreToolUse check
 refuses every tool that does not discharge the debt, in any checkout, the next gate launch included. The run is read
-from the checkouts this session saved a commit message for, so a gate run with none owes only the queue head its handover (the fourth veto).
+from this session's parked cards, so a gate run with no card owes only the queue head its handover (the fourth veto).
 Rows: `tests/hooks/test_card_owed.py`, `tests/hooks/test_card_owed_check.py`, `tests/hooks/test_stop_waits.py`.
 
 **With no goal pinned, an ask for one ends the turn** (`asks_for_a_goal`). The goal check runs no tool until a goal

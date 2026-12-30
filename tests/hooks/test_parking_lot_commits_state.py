@@ -1,14 +1,20 @@
 import copy
 import json
 import os
+from datetime import UTC, datetime
 
 from harness.hooks import commit_blocks, declaration, declaration_fields, parking_lot_fields
 from harness.hooks import parking_lot_commits as commits
-from harness.shared import safe_names, session_home
+from harness.shared import gate_status, safe_names, session_home
 from harness.testing import generated
 from tests import picks
-from tests.fakes import RefusingFolders
+from tests.fakes import FakeFiles, RefusingFolders
 from tests.hooks.commits_bench import Bench, later, moment, naming, repo_file
+
+
+class RefusingWrites(FakeFiles):
+    def write_text(self, path: str, text: str) -> None:
+        raise PermissionError(path)
 
 
 def item(text: object, done: bool = False, **extra: object) -> dict[str, object]:
@@ -17,6 +23,10 @@ def item(text: object, done: bool = False, **extra: object) -> dict[str, object]
 
 def listing(path: str) -> str:
     return declaration.named_text({declaration.FILES_KEY: [path]})
+
+
+def stamp(bench: Bench) -> str:
+    return datetime.fromtimestamp(bench.now, UTC).isoformat()
 
 
 def test_must_read_each_items_named_files_by_repo() -> None:
@@ -308,7 +318,7 @@ def test_must_owe_a_file_a_command_of_this_session_wrote_in_a_shared_checkout() 
     bench = Bench()
     mine = repo_file()
     bench.dirty(bench.main, mine, repo_file())
-    bench.written = {os.path.normcase(bench.main): {mine: moment().timestamp()}}
+    bench.written = {os.path.normcase(bench.main): {mine: bench.now}}
     found = commits.owed_files(bench.main, bench.repo, bench.session, bench.state_root, None, commits=bench.commits())
     assert found == [mine]
 
@@ -317,7 +327,7 @@ def test_control_a_command_write_in_another_checkout_owes_nothing_here() -> None
     bench = Bench()
     mine = repo_file()
     bench.dirty(bench.main, mine)
-    bench.written = {os.path.normcase(bench.own_worktree()): {mine: moment().timestamp()}}
+    bench.written = {os.path.normcase(bench.own_worktree()): {mine: bench.now}}
     found = commits.owed_files(bench.main, bench.repo, bench.session, bench.state_root, None, commits=bench.commits())
     assert found == []
 
@@ -508,6 +518,105 @@ def test_must_record_the_path_and_the_error_when_the_written_file_cannot_be_read
     assert (found, bench.errors) == ({name}, [picks.first(bench.errors)])
 
 
+def test_must_stamp_a_ready_main_checkout_card_a_write_follows() -> None:
+    bench = Bench()
+    bench.card(**{commits.GATESTATE: commits.GREEN_CURRENT})
+    path = os.path.join(bench.main, repo_file())
+    bench.files.write_text(path, generated.text())
+    commits.record_write(bench.session, path, bench.workspace, None, commits=bench.commits())
+    assert bench.files.read_text(commits.card_marker(bench.card_path(), commits.EDITED_SUFFIX)) == stamp(bench)
+
+
+def test_control_a_card_that_is_not_ready_is_never_stamped() -> None:
+    bench = Bench()
+    bench.card(**{commits.GATESTATE: commits.GREEN_STALE})
+    commits.stamp_edited(bench.card_path(), commits=bench.commits())
+    assert bench.files.exists(commits.card_marker(bench.card_path(), commits.EDITED_SUFFIX)) is False
+
+
+def test_control_an_unreadable_card_is_never_stamped() -> None:
+    bench = Bench()
+    bench.files.write_text(bench.card_path(), generated.text())
+    commits.stamp_edited(bench.card_path(), commits=bench.commits())
+    assert bench.files.exists(commits.card_marker(bench.card_path(), commits.EDITED_SUFFIX)) is False
+
+
+def test_control_a_card_holding_no_mapping_is_never_stamped() -> None:
+    bench = Bench()
+    bench.files.write_text(bench.card_path(), json.dumps([commits.GREEN_CURRENT]))
+    commits.stamp_edited(bench.card_path(), commits=bench.commits())
+    assert bench.files.exists(commits.card_marker(bench.card_path(), commits.EDITED_SUFFIX)) is False
+
+
+def test_must_record_the_error_when_a_stamp_cannot_be_written() -> None:
+    bench = Bench()
+    card = bench.card_path()
+    refusing = RefusingWrites({card: json.dumps({commits.GATESTATE: commits.GREEN_CURRENT})})
+    commits.stamp_edited(card, commits=copy.replace(bench.commits(), files=refusing))
+    assert bench.errors == [picks.first(bench.errors)]
+
+
+def test_must_mark_beside_a_card_when_commit_wrote_it() -> None:
+    bench = Bench()
+    written = moment().isoformat()
+    commits.mark_pending(bench.card_path(), written, commits=bench.commits())
+    assert bench.files.read_text(commits.card_marker(bench.card_path(), commits.PENDING_SUFFIX)) == written
+
+
+def test_must_clear_the_pending_mark_beside_a_card() -> None:
+    bench = Bench()
+    commits.mark_pending(bench.card_path(), moment().isoformat(), commits=bench.commits())
+    commits.clear_pending(bench.card_path(), commits=bench.commits())
+    assert bench.files.exists(commits.card_marker(bench.card_path(), commits.PENDING_SUFFIX)) is False
+
+
+def test_control_clearing_a_card_with_no_mark_changes_nothing() -> None:
+    bench = Bench()
+    before = dict(bench.files.texts)
+    commits.clear_pending(bench.card_path(), commits=bench.commits())
+    assert bench.files.texts == before
+
+
+def worktree_card(bench: Bench, written: datetime) -> tuple[str, str]:
+    own = bench.own_worktree()
+    key = commits.commit_key(bench.repo, own, bench.workspace, commits=bench.commits())
+    bench.card(
+        key,
+        **{commits.CHECKOUT: own, commits.GATESTATE: commits.GREEN_CURRENT, commits.WRITTEN_AT: written.isoformat()},
+    )
+    return own, key
+
+
+def test_must_stamp_a_ready_worktree_card_an_edit_inside_its_worktree_follows() -> None:
+    bench = Bench()
+    own, key = worktree_card(bench, moment())
+    commits.mark_worktree_edit(bench.session, os.path.join(own, repo_file()), commits=bench.commits())
+    assert bench.files.read_text(commits.card_marker(bench.card_path(key), commits.EDITED_SUFFIX)) == stamp(bench)
+
+
+def test_control_an_edit_outside_the_worktree_stamps_nothing() -> None:
+    bench = Bench()
+    _, key = worktree_card(bench, moment())
+    commits.mark_worktree_edit(bench.session, os.path.join(bench.main, repo_file()), commits=bench.commits())
+    assert bench.files.exists(commits.card_marker(bench.card_path(key), commits.EDITED_SUFFIX)) is False
+
+
+def test_control_a_worktree_card_whose_tree_landed_after_it_is_never_stamped() -> None:
+    bench = Bench()
+    written = moment()
+    own, key = worktree_card(bench, written)
+    bench.git_layout(own, later(written), commits.REFLOG_COMMIT + generated.blank() + generated.text())
+    commits.mark_worktree_edit(bench.session, os.path.join(own, repo_file()), commits=bench.commits())
+    assert bench.files.exists(commits.card_marker(bench.card_path(key), commits.EDITED_SUFFIX)) is False
+
+
+def test_control_the_main_checkouts_card_is_no_worktree_card() -> None:
+    bench = Bench()
+    bench.card(**{commits.CHECKOUT: bench.main, commits.GATESTATE: commits.GREEN_CURRENT})
+    commits.mark_worktree_edit(bench.session, os.path.join(bench.main, repo_file()), commits=bench.commits())
+    assert bench.files.exists(commits.card_marker(bench.card_path(), commits.EDITED_SUFFIX)) is False
+
+
 def test_must_keep_every_card_in_the_sessions_parking_lot_under_the_account_root() -> None:
     bench = Bench()
     found = commits.commits_dir(bench.session, commits=bench.commits())
@@ -529,6 +638,38 @@ def test_must_file_a_card_under_its_key_or_its_repo() -> None:
     )
 
 
+def test_must_keep_a_landed_copy_beside_the_cards_under_a_name_no_card_reader_reads() -> None:
+    bench = Bench()
+    folder = commits.commits_dir(bench.session, commits=bench.commits())
+    found = commits.landed_path(bench.session, bench.repo, None, commits=bench.commits())
+    assert found == os.path.join(folder, bench.repo + commits.LANDED_SUFFIX)
+
+
+def test_must_judge_a_landed_change_in_the_checkout_it_was_made_in() -> None:
+    bench, state = Bench(), generated.lowercase_token()
+    checkout = os.path.join(bench.workspace, generated.lowercase_token())
+    bench.files.make_dirs(checkout)
+    bench.gates.states = {checkout: state}
+    assert commits.landed_state(bench.repo, bench.workspace, checkout, commits=bench.commits()) == state
+
+
+def test_must_count_a_removed_worktree_s_change_as_landed_whatever_the_main_checkout_holds() -> None:
+    bench = Bench()
+    removed = os.path.join(bench.workspace, generated.lowercase_token())
+    bench.gates.states = {os.path.join(bench.workspace, bench.repo): gate_status.RED}
+    found = commits.landed_state(bench.repo, bench.workspace, removed, commits=bench.commits())
+    assert found == gate_status.CURRENT_IMPLICIT
+
+
+def test_must_call_a_landed_state_it_cannot_read_unreadable() -> None:
+    bench = Bench()
+    checkout = os.path.join(bench.workspace, generated.lowercase_token())
+    bench.files.make_dirs(checkout)
+    bench.gates.unreadable = {checkout}
+    found = commits.landed_state(bench.repo, bench.workspace, checkout, commits=bench.commits())
+    assert found == gate_status.UNREADABLE
+
+
 def test_must_read_a_cards_repo_from_the_card() -> None:
     repo = generated.repo_name()
     key = generated.repo_name() + commits.KEY_SEPARATOR + generated.lowercase_token()
@@ -546,15 +687,30 @@ def test_control_a_card_that_is_no_mapping_is_read_by_its_key() -> None:
     assert commits.key_repo(repo, generated.text()) == repo
 
 
-def test_must_read_each_held_card_by_key_an_unreadable_one_as_empty_and_no_other_file() -> None:
+def test_must_list_every_sessions_message_then_its_landed_copy_under_one_key() -> None:
+    bench = Bench()
+    bench.card()
+    message, landed = bench.card_path(), commits.landed_path(bench.session, bench.repo, None, commits=bench.commits())
+    bench.files.write_text(landed, generated.text())
+    bench.files.make_dirs(session_home.parking_dir(bench.account_root, generated.session_id()))
+    assert commits.written_messages(bench.repo, commits=bench.commits()) == [message, landed]
+
+
+def test_control_no_parking_lot_holds_no_message() -> None:
+    bench = Bench()
+    assert commits.written_messages(bench.repo, commits=bench.commits()) == []
+
+
+def test_must_read_each_held_card_by_key_an_unreadable_one_as_empty_and_no_landed_copy() -> None:
     bench = Bench()
     entry = bench.card()
     broken = bench.repo + commits.KEY_SEPARATOR + generated.lowercase_token()
     listed = bench.repo + commits.KEY_SEPARATOR + generated.lowercase_token()
     bench.files.write_text(bench.card_path(broken), generated.text())
     bench.files.write_text(bench.card_path(listed), json.dumps([generated.text()]))
-    folder = commits.commits_dir(bench.session, commits=bench.commits())
-    bench.files.write_text(os.path.join(folder, generated.lowercase_token()), json.dumps(entry))
+    bench.files.write_text(
+        commits.landed_path(bench.session, bench.repo, None, commits=bench.commits()), json.dumps(entry)
+    )
     found = dict(commits.held_messages(bench.session, commits=bench.commits()))
     assert found == {bench.repo: entry, broken: {}, listed: {}}
 

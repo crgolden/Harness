@@ -85,7 +85,7 @@ COMMIT_QUESTION_PROBLEM = messages.Message(
     "artifact_check.COMMIT_QUESTION_PROBLEM",
     'a parking-lot question never asks about putting a change on origin, and found "{verb}" in "{word}" in '
     "{where}: none of the words landing_words.py lists ({verbs}) may appear there, since those acts are the "
-    "operator's, and a repo gated green owes its saved message (parking_lot.py commit), never a question",
+    "operator's, and a repo gated green owes its message in commits (parking_lot.py commit), never a question",
 )
 LANDING_VERB_FORMS = tuple(
     (verb, re.compile(r"\A" + landing_words.inflected(verb) + r"\Z", re.IGNORECASE))
@@ -162,7 +162,7 @@ DEFECT_WORDING_PROBLEM = messages.Message(
 )
 LOG_TEXT_FIELDS = (SUMMARY, EVIDENCE)
 SESSION_TEXT_FIELDS = (GOAL_DOC, SESSION_COLLECTION, parking_lot_fields.STATUS)
-PAGE_COLLECTIONS = (parking_lot_fields.QUESTIONS, ASKS, LOG, SESSION_COLLECTION)
+PAGE_COLLECTIONS = (parking_lot_fields.QUESTIONS, ASKS, LOG, parking_lot_fields.COMMITS, SESSION_COLLECTION)
 ASK_REPLY_FIELDS = (REPLY, REPLIEDAT, parking_lot_fields.STATUS)
 CHAT_ASK_LETTER = "c"
 LOG_ID_DIGITS = 2
@@ -302,6 +302,10 @@ MISSING_LOG_FIELDS = messages.Message("artifact_check.MISSING_LOG_FIELDS", "a le
 UNMEASURED_LOG_AT = messages.Message(
     "artifact_check.UNMEASURED_LOG_AT",
     "a ledger entry's at is a measured UTC time, not {value!r}: run Get-Date -AsUTC -Format o and send what it prints",
+)
+NOT_WRITTEN_MESSAGE = messages.Message(
+    "artifact_check.NOT_WRITTEN_MESSAGE",
+    "a commit message is the object parking_lot.py commit wrote for {key}, sent inline as data, unchanged",
 )
 MISSING_GOAL_FIELDS = messages.Message("artifact_check.MISSING_GOAL_FIELDS", "session/goal carries its {fields}")
 UNMEASURED_SET_AT = messages.Message(
@@ -471,6 +475,7 @@ class Page(NamedTuple):
     session_dir: Callable[[str], str]
     parking_root: str
     template: str
+    written_messages: Callable[[str], list[str]]
     cadence: Callable[[], CadenceReads]
     made_work_item: Callable[[Any, Mapping[str, float | None], float | None], bool]
     environ: Mapping[str, str]
@@ -814,6 +819,16 @@ def log_problem(op: object, doc_id: str | None, data: dict[str, Any] | None) -> 
     return None
 
 
+def commit_problem(op: object, doc_id: object, entry: dict[str, Any], page: Page) -> messages.Text | None:
+    if op == claude_code_protocol.ARTIFACT_DELETE:
+        return None
+    data = entry.get(claude_code_protocol.DOCUMENT_DATA)
+    written = [read_json_file(path, page.files) for path in page.written_messages(str(doc_id))]
+    if not isinstance(data, dict) or data not in written:
+        return messages.text(NOT_WRITTEN_MESSAGE, key=doc_id)
+    return None
+
+
 def session_problem(op: object, doc_id: object, data: dict[str, Any] | None) -> messages.Text | None:
     if op != claude_code_protocol.ARTIFACT_SET or doc_id != GOAL_DOC:
         return None
@@ -828,6 +843,7 @@ def session_problem(op: object, doc_id: object, data: dict[str, Any] | None) -> 
 
 def entry_problem(
     entry: dict[str, Any],
+    page: Page,
     answered: AnsweredRows | None = None,
     made_work: Iterable[str] = (),
 ) -> messages.Text | None:
@@ -858,6 +874,8 @@ def entry_problem(
         )
     if collection == LOG:
         return log_problem(op, doc_id, None if op == claude_code_protocol.ARTIFACT_DELETE else document(entry))
+    if collection == parking_lot_fields.COMMITS:
+        return commit_problem(op, doc_id, entry, page)
     return session_problem(op, doc_id, None if op == claude_code_protocol.ARTIFACT_DELETE else document(entry))
 
 
@@ -1083,7 +1101,7 @@ def page_write_problem(
         made_work = made_work_items(transcript, page) if asks else []
     with clock.span(ENTRIES_SPAN):
         return next(
-            (found for found in (entry_problem(entry, answered, made_work) for entry in entries) if found), None
+            (found for found in (entry_problem(entry, page, answered, made_work) for entry in entries) if found), None
         )
 
 
@@ -1233,6 +1251,11 @@ def process_page(adapters: Adapters) -> Page:
     from harness.hooks import turn_origin
     from harness.shared import claude_temp, harness_root, session_home
 
+    def written_messages(key: str) -> list[str]:
+        from harness.hooks import parking_lot_commits
+
+        return parking_lot_commits.written_messages(key, commits=adapters)
+
     def cadence() -> CadenceReads:
         from harness.hooks import gate_cadence_check
 
@@ -1252,6 +1275,7 @@ def process_page(adapters: Adapters) -> Page:
         session_dir=session_dir,
         parking_root=session_home.parking_root(claude_temp.account_root_of(adapters)),
         template=os.path.join(harness_root.skill_folder(session_home.PARKING_LOT_NAME), *TEMPLATE_PARTS),
+        written_messages=written_messages,
         cadence=cadence,
         made_work_item=made_work_item,
         environ=adapters.environ,

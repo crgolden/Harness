@@ -1,8 +1,8 @@
 # Design
 
-Harness ships three HTML pages: the parking-lot page (`skills/parking-lot/assets/parking-lot.html`), published once per
-session as an artifact, the hook-status page (`harness/skills/hook_status/page.html`), written by the hook-status
-skill, and the page of changes (`skills/parking-lot/assets/commit-page.html`), served on this machine alone.
+Harness ships two HTML pages: the parking-lot page (`skills/parking-lot/assets/parking-lot.html`), published once per
+session as an artifact, and the hook-status page (`harness/skills/hook_status/page.html`), written by the hook-status
+skill.
 
 ## Styling
 

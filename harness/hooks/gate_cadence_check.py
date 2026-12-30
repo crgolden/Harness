@@ -1677,8 +1677,9 @@ UNDECLARED_PARAMETER_REASON = messages.Message(
 UNPARKED_COMMIT_REASON = messages.Message(
     "gate_cadence_check.UNPARKED_COMMIT_REASON",
     ' (skills/parking-lot/SKILL.md, "Commit messages"): this session wrote files '
-    "in {checkout} and has saved no commit message for them: {problems}. Write the message, run "
-    "parking_lot.py commit with it, then run this again.",
+    "in {checkout} and its parking lot holds no current commit message for them: {problems}. Write the message, run "
+    "parking_lot.py commit with it, db_write set the object it prints on the page's commits collection, then run "
+    "this again.",
 )
 
 AUDIT_IN_FLIGHT_REASON = messages.Message(

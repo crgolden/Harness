@@ -3,7 +3,7 @@
     "event": "SessionStart",
     "tools": "startup, resume, clear, compact",
     "module": "`launch_session_start.py` -> `session_start_io.py`",
-    "judges": "Fast-forwards this Harness checkout on its default branch, puts a short card of the Stop-hook rules and the board URL in context, under the size Claude Code shows inline, links every skill under this checkout's `skills` folder into `<workspace>\\.claude\\skills` (never `~/.claude/skills`, whose leftovers it only reports), secures the Claude temp root's ACL, starts the operator's page of changes to commit and push at the port `HARNESS_COMMIT_PAGE_PORT` names, and on Windows Server 2019 keeps the console usable",
+    "judges": "Fast-forwards this Harness checkout on its default branch, puts a short card of the Stop-hook rules and the board URL in context, under the size Claude Code shows inline, links every skill under this checkout's `skills` folder into `<workspace>\\.claude\\skills` (never `~/.claude/skills`, whose leftovers it only reports), secures the Claude temp root's ACL, and on Windows Server 2019 keeps the console usable",
     "decisions": "context only; it cannot block",
     "harness": "`test_session_start.py`, `test_session_start_gather.py`"
   },
@@ -131,7 +131,7 @@
     "event": "PreToolUse",
     "tools": "every tool",
     "module": "card_owed_check.py",
-    "judges": "Whether a gate verdict's steps were taken before the work goes on: a waiting session not yet told, a red gate with no item to fix it, a drifted gate not run again, work set aside under the session's own ref and not restored. While one is owed only the calls that discharge it run, and a full gate launch waits until every waiting session is told.",
+    "judges": "Whether the page shows the truth before the work goes on: a card that does not show the record's verdict or this session's running gate, a card showing a gate running when none is, a card reading ready while its repo is edited, a card the page does not hold, a waiting session not yet told, a red gate with no item to fix it. While one is owed only the calls that discharge it run. A full gate launch waits for a published card showing it starting, and a Write or Edit into a checkout whose card reads ready waits for a not-ready one.",
     "decisions": "deny, defer",
     "harness": "test_card_owed.py, test_card_owed_check.py"
   },
@@ -219,7 +219,7 @@
     "event": "PostToolUse",
     "tools": "claude-artifacts db_write, SendMessage, PowerShell, Bash",
     "module": "invoke_card_publish_record.py",
-    "judges": "Records a waiting session told when a message to it was delivered, and a backgrounded gate launch in the session's launch marker under its checkout.",
+    "judges": "Stamps a commit card published when the page write's result says it committed, a waiting session told when a message to it was delivered, and a backgrounded gate launch in the session's launch marker under its checkout.",
     "decisions": "context only",
     "harness": "test_card_publish_record.py"
   },

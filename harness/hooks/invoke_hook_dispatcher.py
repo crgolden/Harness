@@ -476,6 +476,7 @@ POST_REMINDERS: Checks = (
     (
         INVOKE_CARD_PUBLISH_RECORD,
         (
+            claude_code_protocol.ARTIFACT_DATA,
             claude_code_protocol.SEND_MESSAGE,
             claude_code_protocol.POWERSHELL,
             claude_code_protocol.BASH,

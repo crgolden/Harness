@@ -1,9 +1,10 @@
 import json
 from typing import Any
 
-from harness.hooks import goal_check, rejection_hold
+from harness.hooks import card_owed, goal_check, rejection_hold
 from harness.shared import artifact_db_calls, messages, plain_words, text_lines
 from harness.shared import claude_code_protocol as protocol
+from harness.skills.parking_lot import parking_lot
 from harness.testing import generated
 from harness.transcripts import handle
 from tests import picks
@@ -113,6 +114,39 @@ def test_must_name_the_script_and_its_words_a_rejection_with_no_word_refused() -
     script, words = word() + picks.first(rejection_hold.SCRIPT_SUFFIXES), word()
     call = script_call(script, words)
     assert refused_scripts([typed(word()), called(call), rejected(call)]) == [plain_words.SPACE.join((script, words))]
+
+
+def test_must_name_a_rejected_landed_card_command_in_the_words_its_owed_line_quotes() -> None:
+    repo = word()
+    command = plain_words.SPACE.join(
+        (word(), json.dumps(folder(word(), goal_check.PARKING_LOT_SCRIPT)), parking_lot.COMMITTED, repo)
+    )
+    owed = card_owed.LANDED_LINE.format(key=word(), repo=repo, checkout=folder(word()))
+    script = rejection_hold.script_call({protocol.COMMAND: command})
+    assert script is not None
+    assert script in owed
+
+
+def test_must_name_a_rejected_card_refresh_command_in_the_words_its_owed_line_quotes() -> None:
+    repo, checkout = word(), folder(word())
+    script_path = json.dumps(folder(word(), goal_check.PARKING_LOT_SCRIPT))
+    message_file = json.dumps(folder(word(), word()))
+    command = plain_words.SPACE.join(
+        (word(), script_path, parking_lot.COMMIT, repo, message_file, parking_lot.CHECKOUT_OPTION, json.dumps(checkout))
+    )
+    owed = card_owed.REFRESH.format(repo=repo, checkout=checkout, key=word())
+    script = rejection_hold.script_call({protocol.COMMAND: command})
+    assert script is not None
+    assert script in owed
+
+
+def test_control_a_rejected_call_of_another_repo_is_not_in_the_refresh_line() -> None:
+    script_path = json.dumps(folder(word(), goal_check.PARKING_LOT_SCRIPT))
+    command = plain_words.SPACE.join((word(), script_path, parking_lot.COMMIT, word()))
+    owed = card_owed.REFRESH.format(repo=word(), checkout=folder(word()), key=word())
+    script = rejection_hold.script_call({protocol.COMMAND: command})
+    assert script is not None
+    assert script not in owed
 
 
 def test_control_a_rejection_with_feedback_names_no_refused_script() -> None:
