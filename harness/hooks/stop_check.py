@@ -24,6 +24,7 @@ from harness.hooks import (
     landing_claims,
     parking_lot_fields,
     question_mentions,
+    recorded_questions,
     session_name_check,
     stop_timings,
     workable_now,
@@ -1340,9 +1341,10 @@ def loud_wake_problem(text: str | None, pending: list[str]) -> str | None:
 
 NO_PAGE_STOP_REASON = messages.Message(
     "stop_check.NO_PAGE_STOP_REASON",
-    "this session has no parking-lot page, and no stop is earned before it has one: the operator answers the "
-    "session's questions and audits its work there. Set it up with the parking-lot skill (parking_lot.py render, "
-    "its publish_files publish, parking_lot.py record-url and the session/goal write), then end the turn.\n"
+    "this session has neither a session record nor a parking-lot page, and no stop is earned before it has one: the "
+    "operator answers the session's questions and audits its work there. Set one up with the parking-lot skill (a "
+    "record: session_record_cli.py start; a page: parking_lot.py render, its publish_files publish, parking_lot.py "
+    "record-url and the session/goal write), then end the turn.\n"
     "{rules_pointer}",
 )
 UNPARKED_START_DECISION_REASON = messages.Message(
@@ -1520,6 +1522,7 @@ class Declared(NamedTuple):
     marks: Callable[[handle.Session, str], list[session.ToolCall]]
     unrecorded_messages: Callable[[str], list[str]]
     stale_page: Callable[[str], Any]
+    recorded: Callable[[handle.Session], list[dict[str, Any]] | None]
 
 
 DECLARED_CHECKS = ("cadence_module", "declaration_data")
@@ -1535,6 +1538,7 @@ def process_declared(adapters: Adapters) -> Declared:
         marks=functools.partial(declaration_edits, adapters=adapters),
         unrecorded_messages=functools.partial(declared_items.unrecorded_messages, audits=adapters),
         stale_page=functools.partial(declared_items.stale_page, audits=adapters),
+        recorded=functools.partial(recorded_questions.of_transcript, adapters=adapters),
     )
 
 
@@ -1628,6 +1632,9 @@ def parked_before_marked(
 ) -> bool:
     reads = built(declared, process_declared)
     wanted = {pending.lower() for pending in pending_ids}
+    recorded = reads.recorded(transcript)
+    if recorded is not None:
+        return wanted <= {doc[parking_lot_fields.ROW_ID].lower() for doc in recorded}
     try:
         cadence = reads.cadence_module()
         declaration = None if cadence is None else cadence.work_product_path(transcript)
@@ -4663,20 +4670,21 @@ HANDOFF_CLOSURE_REASON = messages.Message(
 
 UNPARKED_QUESTION_REASON = messages.Message(
     "stop_check.UNPARKED_QUESTION_REASON",
-    "your closing question is not on your parking-lot page (stop-hook-rules.txt).\n1. Park it: db_write, op set, "
-    "path questions/qN-slug, with question, context, recommendation, options (the recommended one "
-    "first), authority (the authority only the operator holds: credential, production-tradeoff, scope, "
-    "outward-action, operator-fact or design-choice), askedBy, askedAt (from Get-Date -AsUTC -Format o) and status "
-    "open; the write's result counts as reading it. A defect in the work is never a question: fix it at its "
+    "your closing question is not parked (stop-hook-rules.txt).\n1. Park it: session_record_cli.py park in a session "
+    "with a record, else db_write, op set, path questions/qN-slug on your parking-lot page, with question, context, "
+    "recommendation, options (the recommended one first), authority (the authority only the operator "
+    "holds: credential, production-tradeoff, scope, outward-action, operator-fact or design-choice), askedBy, "
+    "askedAt (from Get-Date -AsUTC -Format o) and status open; the write's result counts as reading "
+    "it. A defect in the work is never a question: fix it at its "
     "cause.\n2. End on the question as you parked it, naming its qN (it must share at least half the parked "
     "question's words).{rules_pointer}",
 )
 UNPARKED_NEEDED_REASON = messages.Message(
     "stop_check.UNPARKED_NEEDED_REASON",
-    'your NEEDED: line names no question on your parking-lot page:\n  "{ask}"\nA NEEDED: is an ask of the '
-    "operator, so it is parked first, as a closing question is: park it with the parking-lot skill (db_write "
-    "set on questions, with its context and a recommendation), then name its id (such as q6) on the NEEDED: line.\n"
-    "{rules_pointer}",
+    'your NEEDED: line names no parked question:\n  "{ask}"\nA NEEDED: is an ask of the '
+    "operator, so it is parked first, as a closing question is: park it with the parking-lot skill (in the session "
+    "record or on the page, with its context and a recommendation), then name its id (such as q6) on the NEEDED: "
+    "line.\n{rules_pointer}",
 )
 PEER_QUESTION_REASON = messages.Message(
     "stop_check.PEER_QUESTION_REASON",
@@ -4810,9 +4818,9 @@ UNPARKED_COMMIT_REASON = messages.Message(
     'message: run git -C "<checkout>" -c core.quotePath=false status --porcelain --no-renames '
     "--untracked-files=all to see what the change holds, Write the message to a scratchpad file as a subject line "
     "and a description, never a list of file names (parking_lot.py records the files itself), run the parking-lot "
-    "skill's scripts/parking_lot.py commit <Repo> <message file>, and db_write set the object it prints on "
-    "commits/<Repo>, inline as data. For a message still held after its commit: run the same script with committed "
-    "<Repo>, then send the landed copy it prints as a db_write update of commits/<Repo>.\n{rules_pointer}",
+    "skill's scripts/parking_lot.py commit <Repo> <message file>, and take the page step it prints. For a message "
+    "still held after its commit: run the same script with committed <Repo>, then take the page step it prints.\n"
+    "{rules_pointer}",
 )
 VERDICT_ACTIONS_REASON = messages.Message(
     "stop_check.VERDICT_ACTIONS_REASON",
@@ -5854,7 +5862,7 @@ PROSE_ASK_TAG = "prose-ask:"
 PROSE_ASK_REASON = messages.Message(
     "stop_check.PROSE_ASK_REASON",
     'your reply asks the operator to act in prose: "{line}". An ask of the operator is parked first: park it with '
-    "the parking-lot skill (db_write set on questions, with its context and a recommendation), then end with a "
+    "the parking-lot skill (with its context and a recommendation), then end with a "
     "NEEDED: line naming its id (such as q6).\n{rules_pointer}",
 )
 
@@ -6131,7 +6139,10 @@ def start_obligations(
     start, start_text = session_start_context(transcript, adapters)
     if start is None:
         return False, None
-    if page_url is None:
+    if (
+        page_url is None
+        and recorded_questions.recorded_place(session.session_id(transcript), adapters=adapters) is None
+    ):
         return True, None
     if text is None or not RE_DONE_LINE.search(text):
         return False, None

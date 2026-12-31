@@ -3,6 +3,7 @@
     "HARNESS_ROOT": "Harness",
     "HARNESS_WORKSPACE": ".",
     "HARNESS_BOARD_URL": "https://claude.ai/artifact/<board id>",
+    "HARNESS_OPERATOR_PUBLIC_KEY": "<base64 RSA modulus>",
     "HARNESS_MESSAGES": "config/messages.json",
     "HARNESS_REPO_GUIDE": "docs/repos/{repo}.md",
     "HARNESS_DOCS_FOLDER": "docs",

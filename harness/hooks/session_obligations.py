@@ -5,7 +5,7 @@ import re
 from collections.abc import Callable
 from typing import Any, NamedTuple, Protocol
 
-from harness.hooks import parked_questions, parking_lot_fields, start_lines
+from harness.hooks import parked_questions, parking_lot_fields, recorded_questions, start_lines
 from harness.ports import ErrorRecorder
 from harness.shared import deferred_pattern, hook_errors, json_fields, plain_words, text_lines
 from harness.shared.adapter_set import Adapters, built
@@ -53,6 +53,12 @@ def recorded_parking_url(session_id: str | None, obligations: Obligations | Adap
         if isinstance(url, str) and url:
             return url
     return None
+
+
+def question_place(session_id: str | None, *, adapters: Adapters) -> str | None:
+    return recorded_questions.recorded_place(session_id, adapters=adapters) or recorded_parking_url(
+        session_id, adapters
+    )
 
 
 def session_start_context(
@@ -107,6 +113,9 @@ def session_withdrawn_ids(
     parked = built(obligations, process_obligations).parked
     if not transcript:
         return set()
+    recorded = parked.recorded(transcript)
+    if recorded is not None:
+        return recorded_questions.ids_with(parking_lot_fields.WITHDRAWN, recorded)
     return {call.row.doc for call in parked.question_docs(transcript, page_url, withdraws) if call.row.doc is not None}
 
 

@@ -1073,7 +1073,8 @@ type EditsPast = Callable[[handle.Session, Collection[str], Mapping[str, session
 type JudgedTargets = Callable[[handle.Session, session.EditJudging], dict[str, session.EditedFile]]
 type RecentCalls = Callable[[handle.Session], list[session.CalledWith]]
 type RunningWork = Callable[[handle.Session], dict[str, str]]
-type ParkedWrites = Callable[[handle.Session, Collection[str]], list[session.DocCall]]
+type ParkedDocument = tuple[str | None, Mapping[str, Any] | None]
+type ParkedWrites = Callable[[handle.Session, Collection[str]], list[ParkedDocument]]
 
 
 def live_edited(
@@ -1122,10 +1123,21 @@ def live_running(transcript: handle.Session, *, adapters: Adapters) -> dict[str,
 
 def live_parked_writes(
     transcript: handle.Session, prefixes: Collection[str], *, adapters: Adapters
-) -> list[session.DocCall]:
-    return session.known_unless_missing(
+) -> list[ParkedDocument]:
+    from harness.hooks import recorded_questions
+
+    written = session.known_unless_missing(
         session.prefixed_writes(transcript, parking_lot_fields.QUESTIONS, prefixes, transcripts=adapters), []
     )
+    recorded = recorded_questions.of_transcript(transcript, adapters=adapters) or []
+    return [
+        *((call.row.doc, call.data) for call in written if sets_document(call)),
+        *(
+            (doc[parking_lot_fields.ROW_ID], doc)
+            for doc in recorded
+            if doc[parking_lot_fields.ROW_ID].startswith(tuple(prefixes))
+        ),
+    ]
 
 
 def live_command_writes(session_id: str, *, adapters: Adapters) -> Mapping[str, Mapping[str, float]]:
@@ -1667,8 +1679,7 @@ UNPARKED_COMMIT_REASON = messages.Message(
     "gate_cadence_check.UNPARKED_COMMIT_REASON",
     ' (skills/parking-lot/SKILL.md, "Commit messages"): this session wrote files '
     "in {checkout} and its parking lot holds no current commit message for them: {problems}. Write the message, run "
-    "parking_lot.py commit with it, db_write set the object it prints on the page's commits collection, then run "
-    "this again.",
+    "parking_lot.py commit with it, take the page step it prints, then run this again.",
 )
 
 AUDIT_IN_FLIGHT_REASON = messages.Message(
@@ -1734,8 +1745,9 @@ PLANT_MARKER = "PLANTED"
 
 APPROVAL_ROUTE = messages.Message(
     "gate_cadence_check.APPROVAL_ROUTE",
-    "To ask: park a question on your parking-lot page (db_write set on path questions/qN-slug), read the "
-    "page once the operator answers (a db_query on questions where status == answered), and copy at least three "
+    "To ask: park a question (session_record_cli.py park in a session with a record, else db_write set on path "
+    "questions/qN-slug of your page), read the answer (session_record_cli.py answers, or a db_query on questions "
+    "where status == answered), and copy at least three "
     'consecutive words of their answer or chat message into "approval".',
 )
 
@@ -3697,8 +3709,8 @@ def parked_question_texts(transcript: handle.Session, approval: str, *, cadence:
         return {}
     prefix = question + QUESTION_SLUG_SEPARATOR
     found: dict[str, str] = {}
-    for call in cadence.parked_writes(transcript, {prefix, prefix.upper()}):
-        if sets_document(call) and (entry := parked_entry(call.row.doc, call.data)):
+    for doc_id, data in cadence.parked_writes(transcript, {prefix, prefix.upper()}):
+        if entry := parked_entry(doc_id, data):
             found.update([entry])
     return found
 

@@ -20,6 +20,7 @@ from harness.ports import ListedEntry, StoreError
 from harness.shared import allowed_paths, claude_temp, env_names, harness_root, sqlite_words, text_lines
 from harness.shared.adapter_set import Adapters
 from harness.testing import generated
+from tests import operator_signer
 from tests.words import DRIVE_MARK, folder, word
 
 CR = "\r"
@@ -930,7 +931,11 @@ def unresolvable(host: str, port: None) -> list[object]:
 
 def generated_environ(files: FakeFiles) -> dict[str, str]:
     local = os.path.join(files.temp, generated.lowercase_token())
-    return {env_names.LOCALAPPDATA: local, env_names.TEMP: os.path.join(local, claude_temp.TEMP_FOLDER)}
+    return {
+        env_names.LOCALAPPDATA: local,
+        env_names.TEMP: os.path.join(local, claude_temp.TEMP_FOLDER),
+        env_names.HARNESS_OPERATOR_PUBLIC_KEY: operator_signer.operator().public_key,
+    }
 
 
 def within(path: str, top: str) -> bool:

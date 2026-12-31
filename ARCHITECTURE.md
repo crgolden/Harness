@@ -119,6 +119,54 @@ question is one index seek, or one step per distinct key, so its cost follows th
 the transcript's length. Every rule (an answered status, an unchanged write, a refusal's marker) runs on those rows at
 read time. A call counts as landed only when its result has a success shape (`landed`).
 
+## Session records
+
+`harness/hooks/session_record.py` keeps one JSON record per session on its own machine, and
+`python harness/entries/session_record_cli.py <verb>` is the only writer an agent uses. The verbs are `start`, `park`,
+`withdraw`, `log`, `reply`, `answers`, `wait` and `show`. Nothing here calls the network: a sync service on the machine
+sends the record to a store and brings back what the operator wrote.
+
+| File under the records folder | Writer | Holds |
+|---|---|---|
+| `<session id>.json` | the command | the goal, items, questions, replies, log and commit messages, in the shape the store takes |
+| `operator/<session id>.json` | the sync service | `answered` questions, what the operator `asked`, and each parked commit message seen on origin (`committed`) |
+| `read/<session id>.json` | the command | which of those the session has printed |
+| `told/<session id>.json` | the activity hook | which of those a tool result has announced, and the operator file's stamp then |
+| `restore/<session id>.json` | `start` | a request for the record the store holds; the sync service deletes it once it has restored that record, or found none |
+| `sync/status.json` | the sync service | `checkedAt`, when it last ran, and `failure`, what went wrong then or null |
+
+- **The records folder is `agent-sessions` under the account root** (`claude_temp.account_root_of`), with the rest of
+  the machine's state.
+- **A session opts in with `start`**, which first asks the sync service for the record the store holds and keeps it if
+  there is one. It is refused with no operator key set, or where the sync is failing, stopped or never ran, since a
+  question parked there would reach nobody. Without a record, `refresh` writes nothing, so a session that began on its
+  parking-lot page is unaffected.
+- **Items and commit messages are projections**, never typed twice: each write rebuilds them from the declaration (its
+  archive included) and the commit cards. The declaration and parking-lot commands refresh the record after they run. A
+  refresh that fails is recorded as a hook error and fails neither command.
+- **A parked question names the items it blocks**, and only those become pending. Printing its answer, or withdrawing
+  it, frees them. The question, log and reply rules are `artifact_check`'s own.
+- **A session with a record owes no page.** `recorded_questions.py` turns its questions into the documents a page would
+  hold, each with its status, and every hook that judges a question reads those first: the Stop hook, the approval and
+  declaration checks, the pending-item notice and the display mark. A session without a record is judged from its page's
+  documents in the transcript. Answers already read from a page keep counting after `start`.
+- **A commit card counts as shown once the record holds it**, so each save writes the card's published stamp
+  (`card_owed.stamp_published`) that a page write otherwise earns.
+- **Words count as the operator's only with a signature** (`signed_words.py`). A row's `signature` holds `signed`, the
+  exact JSON text of its kind, session id, row id, words and time, and for an answer what was asked, and `value`, the
+  RSA-PSS signature of that text (SHA-256, 32-byte salt, `rsa_pss.py`). Every reader takes the words and the question
+  from the signed text, never from the row beside it, so an answer written by a script, or moved to another question
+  or session, is no answer. `HARNESS_OPERATOR_PUBLIC_KEY` holds the public key. `committed` is unsigned: it only
+  tells a session its commit landed. `protected_path_check` also refuses a file tool's write under `operator/`.
+- **A lost declaration is rebuilt from the record.** When the declaration and its archive are both gone, the next
+  save, declaration command or session start writes them back from the record's items before projecting them.
+- **A working session is told of activity at its next tool result** (`invoke_session_activity.py`), once per entry. An
+  idle one is woken by `wait`, which needs no open question.
+- **`wait` prints what arrived and leaves it unread**, so `answers` still prints it if the waiting process's output is
+  lost.
+- **SessionStart reads these files** to restore a session's open work after a compaction or a resume (`open_work.py`)
+  and to report a sync that is failing, stopped or never ran (`record_sync.py`). It marks nothing as read.
+
 ## Docs checks
 
 Each is a fast manifest step of its own, in no test tier. Its matchers are unit-tested over generated data, and its

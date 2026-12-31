@@ -140,6 +140,7 @@ class Store:
         self.rule.dirty = list(self.rule.answered)
         self.covered = covered
         self.moment = datetime.fromtimestamp(generated.number(), UTC)
+        self.recorded = False
 
     def fingerprinted(self, name: str) -> bool:
         return self.covered and not name.endswith(workspace_names.MARKDOWN_SUFFIX)
@@ -155,6 +156,7 @@ class Store:
             fingerprinted=self.fingerprinted,
             allowed=[self.root],
             now=lambda: self.moment,
+            recorded=self.recorded,
         )
 
     def message(self, text: str | None = None) -> str:
@@ -312,6 +314,22 @@ def test_must_store_a_green_current_card_with_its_machine_and_gate_and_ask_to_pu
     assert (card[lot_cli.MACHINE], card[lot_cli.GATE_VERDICT]) == (store.rule.machine, verdict)
     publish = lot_cli.PUBLISH.format(key=store.repo)
     assert outcome.lines[outcome.lines.index(publish) :] == [publish, json.dumps(card)]
+
+
+def test_must_owe_no_page_write_for_a_card_a_session_record_holds() -> None:
+    store = Store()
+    store.recorded = True
+    outcome = store.commit()
+    assert picks.last(outcome.lines) == lot_cli.IN_RECORD.format(key=store.repo)
+    assert lot_cli.PUBLISH.format(key=store.repo) not in outcome.lines
+
+
+def test_must_owe_no_page_write_for_a_landed_card_a_session_record_holds() -> None:
+    store = Store()
+    store.recorded = True
+    hold(store, store.repo, held_entry(store))
+    store.rule.answered = []
+    assert store.run(lot_cli.COMMITTED, store.repo).lines == [lot_cli.IN_RECORD.format(key=store.repo)]
 
 
 def test_must_not_ask_to_publish_a_card_the_page_already_holds_unchanged() -> None:

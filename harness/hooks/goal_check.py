@@ -72,6 +72,8 @@ PAGE_SETUP_TOOLS = (
 PYTHON = "python"
 PARKING_LOT_SCRIPT = "parking_lot.py"
 SETUP_COMMANDS = ("render", "record-url", "show")
+SESSION_RECORD_SCRIPT = "session_record_cli.py"
+START_COMMAND = "start"
 PAGE_SETUP_COMMAND = deferred_pattern.deferred(
     r"^\s*("
     + PYTHON
@@ -80,6 +82,12 @@ PAGE_SETUP_COMMAND = deferred_pattern.deferred(
     + r"[\"']?\s+("
     + "|".join(re.escape(command) for command in SETUP_COMMANDS)
     + r")\b|"
+    + PYTHON
+    + r"\s+\S*"
+    + re.escape(SESSION_RECORD_SCRIPT)
+    + r"[\"']?\s+"
+    + re.escape(START_COMMAND)
+    + r"\b|"
     + re.escape(GET_DATE)
     + r"\b)",
     re.IGNORECASE,
@@ -87,11 +95,12 @@ PAGE_SETUP_COMMAND = deferred_pattern.deferred(
 
 NO_PAGE_REASON = messages.Message(
     "goal_check.NO_PAGE_REASON",
-    "Blocked: this session has no parking-lot page yet, and no work runs before it does. Set it up with the "
-    "parking-lot skill: parking_lot.py render <session id>, publish the file with publish_files, then "
-    "parking_lot.py record-url <url> and the session/goal write. Until the URL is recorded only those setup calls "
-    "run: Read, Skill, the claude-artifacts publish and db tools, and the parking_lot.py render, record-url and "
-    "show and Get-Date commands.",
+    "Blocked: this session has nowhere to park a question yet, and no work runs before it does. Where a sync "
+    "service carries session records from this machine, run session_record_cli.py start and nothing else is owed. "
+    "Elsewhere set up a page with the parking-lot skill: parking_lot.py render <session id>, publish the file with "
+    "publish_files, then parking_lot.py record-url <url> and the session/goal write. Until one of them is done only "
+    "those setup calls run: Read, Skill, the claude-artifacts publish and db tools, session_record_cli.py start, and "
+    "the parking_lot.py render, record-url and show and Get-Date commands.",
 )
 
 CONSENT_FREE_TOOLS = (protocol.READ, protocol.GREP, protocol.GLOB)
@@ -193,7 +202,7 @@ def process_goals(adapters: Adapters) -> Goals:
         pinned=lambda transcript: session.pinned_goal(transcript, transcripts=adapters),
         start=functools.partial(available, session.session_start, adapters),
         first_stamped=functools.partial(available, session.first_stamp, adapters),
-        recorded_page=functools.partial(session_obligations.recorded_parking_url, obligations=adapters),
+        recorded_page=functools.partial(session_obligations.question_place, adapters=adapters),
         timings=lambda hook, clock, fields: hook_timings.write(
             hook,
             clock,

@@ -77,4 +77,4 @@ The chart: [diagrams/gate.mmd](diagrams/gate.mmd).
 
 `<account root>` is what `claude_temp.account_root_of` and `Get-ClaudeAccountRoot` return: the account's `claude` temp
 folder, in its long spelling, the same for every logon even where Remote Desktop gives each session a numbered temp
-folder of its own; it is temp, swept like any temp file. Nothing reads session state anywhere else.
+folder of its own. Nothing machine-specific is written outside it, and nothing reads session state anywhere else.

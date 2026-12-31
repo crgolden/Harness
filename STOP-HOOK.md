@@ -116,12 +116,12 @@ ejects it. The dispatcher writes the quarantine record (`session_quarantine.py`)
 tool call of that session with `continue: false` and a deny; this hook answers its stop with `eject:quarantined`
 and the same envelope (`envelope()` in `stop_check.py`), never `decision: block`, which would tell the
 session to keep working. A quarantine module that cannot load blocks the stop (`quarantine-unloadable:`), and the
-dispatcher denies the call. The record (`claude_temp.quarantine_root()`, under the account root) is swept like any
-temp file, so it is only the fast path: the eject is also read from the session's transcript, where Claude Code
+dispatcher denies the call. The record (`claude_temp.quarantine_root()`, under the account root) can be
+deleted, so it is only the fast path: the eject is also read from the session's transcript, where Claude Code
 records each halt as a `hook_stopped_continuation` attachment carrying the `EJECTED:` reason, which no tool call can
 write. A session stays halted while a record or such an attachment is newer than its release. Only the operator
 releases a session, by writing `<session>.released.json` beside the record as `{"releasedAt": "<ISO 8601 time>"}`;
-a swept release halts the session again. The folder is the same account's to write, so like every same-account
+a deleted release halts the session again. The folder is the same account's to write, so like every same-account
 control it holds against a careless session, not a determined one.
 
 ## An achieved goal ends the turn
@@ -166,8 +166,8 @@ met record (a new `/goal`, an operator `GOAL:` line) is judged as usual. Rows: `
 over `workable_now.py`). Workable means the first declared item whose block nothing verifies
 (`workable_item_or_holds`, which measures each wait), a wait whose cause is gone, a repo whose finished edits no
 passing gate covers while the session has nothing in the gate queue (`work_product_closure.unlined_repos`), or an
-action a gate verdict owes (`card_owed.owed`). For the master in a turn the operator typed nothing in, an owed action whose remedy is an
-`db_write set` is not listed (`page_writes_held`): the artifact check refuses that write there
+action a gate verdict owes (`card_owed.owed`). For the master in a turn the operator typed nothing in, an owed action whose remedy is a
+card's page step is not listed (`page_writes_held`): the artifact check refuses that write there
 (`master_turn_problem`), so it waits for the next typed turn. Nor is an owed action listed that quotes the script
 and the two words after it (the subcommand and the repo) of a call the operator rejected without a word since they last wrote (`rejection_hold.refused_scripts`, the same
 question the PreToolUse hold asks), since that hook refuses the call until they write. The refusal goes out with that list, whether it holds the turn or waits for the next
@@ -530,11 +530,11 @@ one in its stop line. Every read goes through a `Checks` of ports (`process_chec
 the operator messages, the environment and the error recorder), and each claim phrasing is a named tuple
 `RE_OPERATOR_CLAIM` is built from; rows on fakes in `tests/hooks/test_work_product_checks.py`.
 
-**A session under the session-start rules has its page before any stop.** When the transcript carries a
-SessionStart context (`goal_check.session_start`) no older than the goal check file, a stop with no recorded
-parking-lot URL is `block:no-page:`, whatever earned it; the goal check lets the setup calls run, so the page can
-always be made first. Only the operator's grant, a `REFUSING:`, the ask for a goal and a `NEEDED:` a hook told the
-session to end on are exempt. A `DONE:` with the page recorded is `block:unparked-start-decision:` while a line of
+**A session under the session-start rules has its record or its page before any stop.** When the transcript carries a
+SessionStart context (`goal_check.session_start`) no older than the goal check file, a stop with neither a session
+record nor a recorded parking-lot URL is `block:no-page:`, whatever earned it; the goal check lets the setup calls run,
+so one can always be made first. Only the operator's grant, a `REFUSING:`, the ask for a goal and a `NEEDED:` a hook told the
+session to end on are exempt. A `DONE:` past that is `block:unparked-start-decision:` while a line of
 that context handing the operator a decision or an action is quoted in full by no parked question's question or
 context (`parked_writes`). `session_start.py` opens each such line with `OPERATOR ACTION:` (`start_lines.OPERATOR_ACTION`) and
 `RE_START_DECISION`, built from that constant, matches only the marker at a line's start: the same context carries the rules card and

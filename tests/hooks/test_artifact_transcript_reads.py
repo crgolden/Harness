@@ -7,6 +7,7 @@ from harness.hooks import declaration_fields, master_session, parking_lot_fields
 from harness.shared import artifact_db_calls, claude_code_protocol, messages
 from harness.testing import generated
 from harness.transcripts import handle, session
+from tests.hooks import parked_bench
 from tests.hooks.artifact_bench import (
     Bench,
     Cadence,
@@ -243,6 +244,23 @@ def test_control_an_answer_read_from_another_page_settles_nothing() -> None:
     bench.own()
     bench.write(data_call(read(bench.peer()), store_rows((question_id(), answered()))))
     assert check.answered_rows(bench.transcript, bench.page()) == []
+
+
+def test_must_add_the_answers_of_the_session_record_to_those_read_from_the_page() -> None:
+    bench, doc, settled, waiting = Bench(), question_id(), question_id(), question_id()
+    url, row, answer = bench.own(), answered(), parked_bench.recorded_answer(settled)
+    bench.write(data_call(read(url), store_rows((doc, row))))
+    held = parked_bench.recorded_question(settled)
+    parked_bench.keep_record(
+        bench.files,
+        bench.adapters,
+        bench.transcript,
+        held,
+        parked_bench.recorded_question(waiting),
+        answers=(answer,),
+    )
+    recorded = {**held, **answer, parking_lot_fields.STATUS: parking_lot_fields.ANSWERED}
+    assert check.answered_rows(bench.transcript, bench.page()) == [(doc, row), (settled, recorded)]
 
 
 def test_control_no_recorded_page_and_no_publish_settles_nothing() -> None:

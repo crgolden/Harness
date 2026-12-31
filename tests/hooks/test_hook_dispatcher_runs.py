@@ -47,6 +47,10 @@ def test_must_run_the_deferred_refusal_reminder_after_every_tool() -> None:
     assert dispatcher.INVOKE_DEFERRED_REFUSAL_REMINDER in reminders
 
 
+def test_must_run_the_session_activity_notice_after_every_tool() -> None:
+    assert dispatcher.INVOKE_SESSION_ACTIVITY in routed(dispatcher.POST_REMINDERS, generated.uppercase_token())
+
+
 def test_must_route_a_monitor_call_to_the_main_checkout_check() -> None:
     assert dispatcher.INVOKE_MAIN_CHECKOUT_CHECK in routed(dispatcher.PRE_CHECKS, dispatcher.MONITOR)
 

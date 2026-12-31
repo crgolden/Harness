@@ -8,9 +8,11 @@ from harness.hooks import message_display_check as display
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import text_lines
 from harness.testing import generated
-from harness.transcripts import handle, session
+from harness.transcripts import handle
+from tests import picks
 from tests.artifact_results import fetched
 from tests.fakes import FakeFiles, fake_adapters, narrowed
+from tests.hooks import parked_bench
 from tests.transcripts import transcript_fixtures
 from tests.words import folder, line, word
 
@@ -71,9 +73,10 @@ class Turns:
         written = [json.dumps(record, separators=protocol.RECORD_SEPARATORS) for record in records]
         joined = "".join(text + text_lines.LINE_END for text in written)
         transcript_fixtures.write_text(self.files, self.transcript, joined)
-        self.read = display.process_turns(fake_adapters(self.files))
+        self.adapters = fake_adapters(self.files)
+        self.read = display.process_turns(self.adapters)
 
-    def __call__(self, transcript: handle.Session) -> list[session.CallResult]:
+    def __call__(self, transcript: handle.Session) -> display.Statuses:
         self.asked.append(transcript)
         return self.read(self.transcript)
 
@@ -100,6 +103,16 @@ def test_must_mark_a_line_whose_question_a_read_showed_answered() -> None:
     text = waiting(asked)
     records = [human(word()), *read_of(asked + display.ID_JOIN + word(), parking_lot_fields.ANSWERED)]
     assert displayed(text, records) == text + display.MARK.format(ids=asked)
+
+
+def test_must_take_the_status_from_the_session_record_with_no_read_of_a_page() -> None:
+    waits, settled = short_id(), short_id()
+    held = [parked_bench.recorded_question(short + display.ID_JOIN + word()) for short in (waits, settled)]
+    answer = parked_bench.recorded_answer(picks.last(held)[parking_lot_fields.ROW_ID])
+    turns = Turns(human(word()))
+    parked_bench.keep_record(turns.files, turns.adapters, turns.transcript, *held, answers=(answer,))
+    text = waiting(waits) + text_lines.LINE_END + waiting(settled)
+    assert display.displayed(text, turns(turns.transcript)) == text + display.MARK.format(ids=settled)
 
 
 def test_control_a_question_id_inside_a_double_quoted_quote_names_nothing() -> None:

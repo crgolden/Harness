@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from harness.hooks import coordination, goal_check, goal_clear, hook_timings
+from harness.hooks import coordination, goal_check, goal_clear, hook_timings, session_record
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import (
     claude_temp,
@@ -813,6 +813,19 @@ def test_must_take_a_parking_lot_setup_command_as_setup(setup_command: str) -> N
     words = [goal_check.PYTHON, script, setup_command, generated.session_id()]
     command = {protocol.COMMAND: generated.blank().join(words)}
     assert goal_check.is_page_setup(protocol.POWERSHELL, command)
+
+
+def record_command(verb: str) -> dict[str, str]:
+    script = '"' + os.path.join(generated.lowercase_token(), goal_check.SESSION_RECORD_SCRIPT) + '"'
+    return {protocol.COMMAND: generated.blank().join([goal_check.PYTHON, script, verb])}
+
+
+def test_must_take_starting_a_session_record_as_setup() -> None:
+    assert goal_check.is_page_setup(protocol.POWERSHELL, record_command(session_record.START))
+
+
+def test_control_another_session_record_command_is_no_setup() -> None:
+    assert not goal_check.is_page_setup(protocol.POWERSHELL, record_command(generated.uppercase_token()))
 
 
 def test_must_take_get_date_as_setup() -> None:

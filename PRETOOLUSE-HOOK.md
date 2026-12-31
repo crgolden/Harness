@@ -12,7 +12,7 @@ are one check each:
 | Tools | Check | Rows |
 |---|---|---|
 | every tool | `peer_message_check.py`: a peer's question waits for its `SendMessage` reply | `test_peer_message_check.py` |
-| every tool | `goal_check.py`: no goal, no registration, no consent, no parking-lot page | `tests/hooks/test_goal_check.py` |
+| every tool | `goal_check.py`: no goal, no registration, no consent, neither a session record nor a parking-lot page | `tests/hooks/test_goal_check.py` |
 | `Edit`, `Write`, `NotebookEdit` | `main_checkout_check.py`: no file-tool write in the hooks' own checkout on its default branch; a hook change ejects | `test_main_checkout_check.py` |
 | `PowerShell`, `Monitor` | `shell_command_rules.py`: shell-command deny branches plus the allow tail | `test_shell_command_rules.py`, `test_shell_command_scripts.py`, `test_shell_command_worktrees.py`, `test_stash_rule.py` |
 | `PowerShell`, `Monitor` | `gate_cadence_check.py`: hold every quality-check command to the gate protocol | `test_cadence_*.py`, `test_command_history_*.py` |
@@ -20,7 +20,7 @@ are one check each:
 | `Read`, `Grep`, `Glob` | `read_scope_check.py`: no read a permission prompt would freeze the session on | `test_read_scope_check.py` |
 | the claude-artifacts db and publish tools, `Edit`, `Write` | `artifact_check.py`: the parking-lot page's shape; an agent never answers a question | `test_artifact_*.py` |
 | file tools | `short_path_check.py`: no 8.3 short spelling | `test_short_path_check.py` |
-| `Edit`, `Write`, `NotebookEdit` | `protected_path_check.py`: the master's writes to paths Claude Code protects | `test_protected_path_check.py` |
+| `Edit`, `Write`, `NotebookEdit` | `protected_path_check.py`: the master's writes to paths Claude Code protects; any session's write to the operator's part of a session record | `test_protected_path_check.py` |
 | every tool | `card_owed_check.py`: while a gate verdict's actions are owed (`card_owed.py`, which reads and writes only through the `Cards` its caller hands in, `process_cards()` the live one: a commit card the verdict or the page left behind, a card not showing this session's running gate, a card showing a gate running when none is (its process gone, or its launch refused; a launch whose background task is still live is a gate starting, not a refused one), a card reading ready while an item of its repo is edited, an edit after a card read ready, each waiting session not told the verdict (one that declared its wait, one in the gate queue since before the run finished, one whose last stop was a `QUEUED:` naming this session), a running session on this machine not told this session's gate was cancelled before it released the slot (`gate_turn.handover_owed`, one line per session, queued or not), a red gate with no item to fix it, a drifted gate not run again, a card whose checkout holds no uncommitted file, which owes its landed copy unless this session's own `refs/sessions/<id>/stash` exists in that checkout (`parking_lot_commits.set_aside`), when it owes the restore instead, since the work is set aside, not landed), every tool is refused but reads, the page, messages, a write in a session scratchpad, a probe, a full gate run once its starting card is published, the card, declaration, queue and status CLIs, the git catch-up, the revert of a file (`git restore`, `git checkout --`) and the steps that set uncommitted work aside under the session's own ref and restore it, as the stash rule names them (`git add -A`, `git stash create`, `git update-ref refs/sessions/...`, `git apply --3way <patch>`, `git stash apply refs/sessions/...` with or without `--index`): every remedy an owed line names. While every owed line is a card's, an Edit, Write or shell command naming only absolute paths outside each owed card's checkout runs too, so a card owes only its own checkout's work; a waiting session's line names no checkout, so work in every checkout waits for that message, and so does the next full gate launch. A card is judged only when `parking_lot.py commit` wrote it (its `.pending` marker holds the card's `writtenAt`), so a card an earlier version left behind owes nothing. The page is the operator's only view, so two changes wait for it first, owed or not: a full `gate.ps1` launch (not a `-Only` probe) of a checkout with a card is refused until that card is published showing the gate starting (`parking_lot.py commit --gate-starting`), and a Write or Edit into a checkout whose card reads ready to commit is refused until a not-ready card is published | `tests/hooks/test_card_owed.py` (the judgment, on a `card_bench.Bench`), `tests/hooks/test_card_owed_check.py` (the check) |
 | claude-artifacts `db_write`, `SendMessage`, `PowerShell`, `Bash` (`PostToolUse`) | `invoke_card_publish_record.py`: a commits write whose result says it committed stamps the card published; a delivered message to a waiting session stamps it told, and one to the gate queue's head marks the slot's handover delivered; a backgrounded `gate.ps1` launch is recorded in the session's launch marker under its checkout (`card_owed.record_launch`) | `tests/hooks/test_card_publish_record.py` |
 | `Edit`, `Write`, `NotebookEdit` (`PostToolUse`) | `invoke_write_record.py`: adds the written file and its digest to the session's write record (`<session>.repos.json`, `<session>.written.json`) as it lands, so `parking_lot.py commit` never reads the transcript and an interrupted turn loses no edit | `test_write_record.py` |
@@ -934,7 +934,11 @@ own `main()` calls, so every check keeps its harness.
   session or hook reads. A session outside the workspace gets one short line and none of the context, since the
   board and the rules are the workspace's. After a compaction, the operator's answers read back from the session's
   parking-lot page (`answered_questions.py`) go back in context, each cut to one line, since the summary
-  paraphrases or drops them; a failure to read them is reported, never fatal.
+  paraphrases or drops them; a failure to read them is reported, never fatal. After a compaction or a resume, the
+  session's open items, open questions, unread answers and goal go back too (`open_work.py`), read from its
+  declaration and its session record, with the goal last since it can be long. At every start, a session record sync
+  that is failing, has stopped or never ran is told to both readers (`record_sync.py`), since the sync cannot report
+  its own silence.
 - **`main_checkout_check.py` keeps the hooks' own checkout out of a session's reach.** It denies an
   `Edit`, `Write` or `NotebookEdit` of any path in the checkout on `main` (resolved, so a skill edited through a
   skills junction counts), pointing to the session's branch worktree, and an `Edit` or
@@ -960,7 +964,8 @@ own `main()` calls, so every check keeps its harness.
   hook holds every earned stop to restating the goal (`stop-hook-rules.txt`, "The goal").
 - **With a goal in force, the session's page comes before any work, and no document does.** No check makes a session
   read a file first: a guide or a rules file is a reference it opens when it needs one. Until
-  `%TEMP%\claude\parking-lot\<session>\state.json` records a URL, only the setup calls run: `Read`, `Skill`,
+  `%TEMP%\claude\parking-lot\<session>\state.json` records a URL or the session has a record
+  (`session_obligations.question_place`), only the setup calls run: `session_record_cli.py start`, `Read`, `Skill`,
   `ToolSearch`, the claude-artifacts publish and db tools, `declare_capabilities`, and a PowerShell command opening `python ...parking_lot.py render|record-url|show` or
   `Get-Date`. The rule holds a session whose newest `hook_additional_context` attachment for `SessionStart`
   (`goal_check.session_start`) is no older than the goal check file's modification time; a transcript with none
@@ -1008,6 +1013,10 @@ which a call does not show, so they stay denied: a deny never hangs the master. 
 script run through PowerShell; for the rest, whose files can run as code or change how a tool runs later, it says to
 leave the write out and report it for a session the operator attends, since no route may stand in for that approval.
 Every other session is left to the normal permission flow, where the operator answers.
+
+**No session's file tool writes the operator's part of a session record.** A path holding `agent-sessions\operator` in
+any spelling is denied to every session, the master included. The check reads file-tool paths only; what a shell
+command writes there carries no signature, so no hook counts it (ARCHITECTURE.md, "Session records").
 
 ## The read-scope check: `Read|Grep|Glob` -> `read_scope_check.py`
 

@@ -867,7 +867,7 @@ def read_view(path: str, store: Store | Adapters) -> dict[str, Any] | None:
     return copy.deepcopy(value)
 
 
-TYPED_KINDS = frozenset({session.Said.TYPED, session.Said.REJECTED})
+TYPED_KINDS = frozenset({session.Said.TYPED, session.Said.REJECTED, session.Said.RIDER})
 ANSWERED_KINDS = frozenset({session.Said.ANSWERED})
 
 
@@ -914,7 +914,7 @@ def records_of(messages: list[session.OperatorMessage], answers: Iterable[Answer
     records += [
         (claude_code_protocol.LAST_PROMPT, None, kept)
         for at, text in said
-        if at is None and text not in timed
+        if at is None and text not in timed | carried
         for kept in [without_goal(text)]
         if kept is not None
     ]

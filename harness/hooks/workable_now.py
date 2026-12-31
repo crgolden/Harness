@@ -19,7 +19,7 @@ REPEAT_REASON = messages.Message(
     "{items}. The turn ends here rather than repeat the same text again; the session takes them up when the "
     "operator writes.",
 )
-PAGE_WRITE = "db_write set"
+PAGE_WRITE = "page step"
 ITEM_LEAD = messages.Message("workable_now.ITEM_LEAD", "the declared item {item}")
 EXPIRED_LEAD = messages.Message("workable_now.EXPIRED_LEAD", "a wait whose cause is gone: {wait}")
 OWED_LEAD = messages.Message("workable_now.OWED_LEAD", "owed by a gate verdict: {line}")

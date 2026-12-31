@@ -117,6 +117,7 @@ ANOTHER_MACHINE = "another machine"
 STILL_DIRTY = "{key} still has {count} uncommitted file(s) in {path}, so its message stays: {files}"
 NO_MESSAGE = "No message of {repo} is held under {key}, so there is no card to fold"
 FOLD = "Fold it on the page: db_write, op update, path commits/{key}, with this object as data, unchanged:"
+IN_RECORD = "RECORDED: {key} is in this session's record, so no page write is owed"
 MISSING_LINE = "MISSING: {problem}"
 CHECK_OK = (
     "OK: every repo this session worked in or gated green and still dirty has its current commit message in the"
@@ -213,6 +214,7 @@ class Lot:
     fingerprinted: Callable[[str], bool]
     allowed: Sequence[str]
     now: Callable[[], datetime]
+    recorded: bool = False
 
 
 @dataclass(frozen=True)
@@ -406,7 +408,11 @@ def commit(lot: Lot, request: CommitRequest) -> Outcome:
     lot.files.make_dirs(os.path.dirname(out))
     lot.files.write_text(out, json.dumps(entry, indent=JSON_INDENT))
     rule.mark_pending(out, entry[WRITTEN_AT])
-    return Outcome(SUCCEEDED_EXIT, [*lines, COMMIT_LINE.format(path=out), PUBLISH.format(key=key), json.dumps(entry)])
+    return Outcome(SUCCEEDED_EXIT, [*lines, COMMIT_LINE.format(path=out), *page_step(lot, PUBLISH, key, entry)])
+
+
+def page_step(lot: Lot, step: str, key: str, entry: Record) -> list[str]:
+    return [IN_RECORD.format(key=key)] if lot.recorded else [step.format(key=key), json.dumps(entry)]
 
 
 def landed_card(lot: Lot, repo: str, path: str, entry: Record) -> Record:
@@ -452,7 +458,7 @@ def committed(lot: Lot, repo: str) -> Outcome:
             lines.append(NO_MESSAGE.format(repo=repo, key=key))
             continue
         lot.files.write_text(rule.landed_path(lot.session, repo, key), json.dumps(landed, indent=JSON_INDENT))
-        lines += [FOLD.format(key=key), json.dumps(landed)]
+        lines += page_step(lot, FOLD, key, landed)
     return refused(text_lines.LINE_END.join(kept), lines) if kept else Outcome(SUCCEEDED_EXIT, lines)
 
 

@@ -3,9 +3,9 @@
     "event": "SessionStart",
     "tools": "startup, resume, clear, compact",
     "module": "`launch_session_start.py` -> `session_start_io.py`",
-    "judges": "Fast-forwards this Harness checkout on its default branch, puts a short card of the Stop-hook rules and the board URL in context, under the size Claude Code shows inline, links every skill under this checkout's `skills` folder into `<workspace>\\.claude\\skills` (never `~/.claude/skills`, whose leftovers it only reports), secures the Claude temp root's ACL, and on Windows Server 2019 keeps the console usable",
+    "judges": "Fast-forwards this Harness checkout on its default branch, puts a short card of the Stop-hook rules and the board URL in context, under the size Claude Code shows inline, links every skill under this checkout's `skills` folder into `<workspace>\\.claude\\skills` (never `~/.claude/skills`, whose leftovers it only reports), secures the Claude temp root's ACL, on Windows Server 2019 keeps the console usable, restores the session's open work after a compaction or a resume, and reports a session record sync that stopped",
     "decisions": "context only; it cannot block",
-    "harness": "`test_session_start.py`, `test_session_start_gather.py`"
+    "harness": "`test_session_start.py`, `test_session_start_gather.py`, `test_open_work.py`, `test_record_sync.py`"
   },
   {
     "event": "PreToolUse",
@@ -139,7 +139,7 @@
     "event": "PreToolUse",
     "tools": "Edit, Write, NotebookEdit",
     "module": "`protected_path_check.py`",
-    "judges": "The master session's file-tool write to any path Claude Code protects (its protected folders, such as `.claude`, `.git`, `.vscode` and `.config\\git`, and protected files, such as `.npmrc`, `.mcp.json` and a worktree's `.git`), which Claude Code asks approval for whatever `settings.json` allows and nobody answers for the master, except Claude's own worktrees and the session's own project memory markdown; the reason names the allowed route",
+    "judges": "The master session's file-tool write to any path Claude Code protects (its protected folders, such as `.claude`, `.git`, `.vscode` and `.config\\git`, and protected files, such as `.npmrc`, `.mcp.json` and a worktree's `.git`), which Claude Code asks approval for whatever `settings.json` allows and nobody answers for the master, except Claude's own worktrees and the session's own project memory markdown; the reason names the allowed route. Any session's file-tool write to the operator's part of a session record (`agent-sessions\\operator`), which only the sync service writes",
     "decisions": "deny, defer",
     "harness": "`test_protected_path_check.py`"
   },
@@ -179,7 +179,7 @@
     "event": "PostToolUse",
     "tools": "all",
     "module": "`invoke_page_read_reminder.py`",
-    "judges": "An open item still pending on a question the page shows answered is named on the next tool result, once per operator message; no read of the page is ever owed. The answers come from the transcript store's artifact calls; while no open item waits on a question the notice is skipped and the store is never asked",
+    "judges": "An open item still pending on a question the session record or the page shows answered is named on the next tool result, once per operator message; no read of the page is ever owed. The answers come from the session record, or without one from the transcript store's artifact calls; while no open item waits on a question the notice is skipped and the store is never asked",
     "decisions": "context only",
     "harness": "`test_page_read_reminder.py`"
   },
@@ -190,6 +190,14 @@
     "judges": "A Stop-hook refusal that `/goal` decided over comes back on the first tool result after that stop, once, unless the operator has written since",
     "decisions": "context only",
     "harness": "`test_stop_goal_achieved.py`"
+  },
+  {
+    "event": "PostToolUse",
+    "tools": "all",
+    "module": "`invoke_session_activity.py`",
+    "judges": "What the operator answered or asked, and each commit seen on origin, is told to a session that keeps a record on its next tool result, once per entry. Only signed words count; a subagent is told nothing, and while the operator's file is unchanged nothing else is read",
+    "decisions": "context only",
+    "harness": "`test_session_activity.py`"
   },
   {
     "event": "PostToolUse",

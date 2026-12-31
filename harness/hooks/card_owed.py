@@ -83,8 +83,8 @@ RED_LINE = messages.Message(
 )
 REFRESH = messages.Message(
     "card_owed.REFRESH",
-    'run parking_lot.py commit {repo} with its message file --checkout "{checkout}", then db_write set the '
-    "object it prints on commits/{key}",
+    'run parking_lot.py commit {repo} with its message file --checkout "{checkout}", then take the page step it '
+    "prints for commits/{key}",
 )
 STALE_LINE = messages.Message(
     "card_owed.STALE_LINE",
@@ -101,8 +101,7 @@ NOT_THERE_LINE = messages.Message(
 EDITED_LINE = messages.Message(
     "card_owed.EDITED_LINE",
     "{key}: an edit followed this card while it read ready to commit; run parking_lot.py commit {repo} with its "
-    "message file, then db_write set the object it prints on commits/{key}, so the page stops offering an "
-    "ungated tree",
+    "message file, then take the page step it prints for commits/{key}, so the page stops offering an ungated tree",
 )
 EDITING_LINE = messages.Message(
     "card_owed.EDITING_LINE",
@@ -110,12 +109,13 @@ EDITING_LINE = messages.Message(
 )
 UNPUBLISHED_LINE = messages.Message(
     "card_owed.UNPUBLISHED_LINE",
-    "{key}: the page does not hold this card; db_write set {card}.json on commits/{key}",
+    "{key}: the operator cannot see this card yet; its page step is owed: db_write set {card}.json on commits/{key}, "
+    "or parking_lot.py show in a session with a record, which writes the card there",
 )
 LANDED_LINE = messages.Message(
     "card_owed.LANDED_LINE",
     "{key}: its checkout holds no uncommitted file, so the change this card shows has landed; run parking_lot.py "
-    "committed {repo}, then send the landed copy it prints as a db_write update of commits/{key}",
+    "committed {repo}, then take the page step it prints for commits/{key}",
 )
 SET_ASIDE_LINE = messages.Message(
     "card_owed.SET_ASIDE_LINE",
@@ -127,15 +127,15 @@ LAUNCH_REFUSAL = messages.Message(
     "card_owed.LAUNCH_REFUSAL",
     "Blocked: the page must show this gate starting before it runs, since the operator reads only the page and its "
     "card {key} would read as before while the gate decides. Run parking_lot.py commit {repo} with its message "
-    'file --checkout "{checkout}" --gate-starting, db_write set the object it prints on commits/{key}, then '
-    "launch the gate.",
+    'file --checkout "{checkout}" --gate-starting, take the page step it prints for commits/{key}, then launch the '
+    "gate.",
 )
 EDIT_REFUSAL = messages.Message(
     "card_owed.EDIT_REFUSAL",
     "Blocked: the page shows card {key} as ready to commit, and this edit would change that tree while the "
     "operator reads it as ready. Declare the item this edit serves (declaration_cli.py add {repo} ...), run "
-    'parking_lot.py commit {repo} with its message file --checkout "{checkout}", db_write set the object it '
-    "prints on commits/{key}, then make the edit.",
+    'parking_lot.py commit {repo} with its message file --checkout "{checkout}", take the page step it prints for '
+    "commits/{key}, then make the edit.",
 )
 LINE_MESSAGES = {
     message.key: message

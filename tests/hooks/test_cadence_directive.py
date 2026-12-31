@@ -3,6 +3,7 @@ from harness.hooks import operator_approval, parking_lot_fields
 from harness.shared import claude_code_protocol, messages, plain_words, stop_tokens, text_lines
 from harness.testing import generated
 from harness.transcripts import handle
+from tests.hooks import parked_bench
 from tests.hooks.cadence_bench import Bench, python_script
 from tests.words import folder, line, word
 
@@ -176,6 +177,17 @@ def test_must_read_the_newest_wording_of_the_approved_question() -> None:
 def test_must_read_a_question_whose_id_was_written_in_capitals() -> None:
     question, text = question_id(), phrase()
     assert parked(approved(question), parked_set(doc_id(question).upper(), question_data(text))) == {question: text}
+
+
+def test_must_read_only_the_approved_question_of_a_session_record() -> None:
+    bench, question = Bench(), question_id()
+    transcript = bench.transcript()
+    held = parked_bench.recorded_question(doc_id(question))
+    other = parked_bench.recorded_question(doc_id(question + str(generated.number())))
+    parked_bench.keep_record(bench.files, bench.adapters, transcript, held, other)
+    found = check.parked_question_texts(transcript, approved(question), cadence=bench.cadence)
+    asked, advice = held[parking_lot_fields.QUESTION], held[parking_lot_fields.RECOMMENDATION]
+    assert found == {question: line(asked, advice, *held[parking_lot_fields.OPTIONS])}
 
 
 def test_control_another_parked_question_is_not_the_approved_one() -> None:

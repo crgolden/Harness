@@ -45,6 +45,7 @@ DISCHARGING_TOOLS = (
 DISCHARGING_COMMANDS = (
     "parking_lot.py",
     "declaration_cli.py",
+    "session_record_cli.py",
     "Join-GateQueue.ps1",
     "gate_status_cli.py",
     gate_status.LANDING_ENTRY,

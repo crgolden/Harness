@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -5,10 +6,14 @@ from harness.hooks import (
     parked_questions,
     parking_lot_fields,
     question_mentions,
+    recorded_questions,
 )
-from harness.shared import artifact_db_calls, hook_marks, stop_tokens, text_lines
+from harness.shared import artifact_db_calls, claude_temp, hook_marks, stop_tokens, text_lines
 from harness.shared import claude_code_protocol as protocol
+from harness.shared.adapter_set import Adapters
 from harness.testing import generated
+from harness.transcripts import handle, session
+from tests import operator_signer
 from tests.artifact_results import as_text, listed
 from tests.fakes import FakeFiles, fake_adapters
 from tests.transcript_records import compact_lines
@@ -52,6 +57,45 @@ def short(document: str) -> str:
     return parked_questions.short_id(document)
 
 
+def recorded_question(document: str, *, withdrawn_at: str | None = None) -> Record:
+    return {
+        parking_lot_fields.ROW_ID: document,
+        parking_lot_fields.QUESTION: question_of(parked_questions.PARKED_NEEDED_MIN_WORDS),
+        parking_lot_fields.CONTEXT: generated.text(),
+        parking_lot_fields.RECOMMENDATION: generated.text(),
+        parking_lot_fields.OPTIONS: [generated.text()],
+        recorded_questions.WITHDRAWN_AT: withdrawn_at,
+    }
+
+
+def recorded_answer(document: str) -> Record:
+    return {
+        parking_lot_fields.ROW_ID: document,
+        parking_lot_fields.ANSWER: generated.text(),
+        parking_lot_fields.ANSWERED_AT: stamp(moment()),
+    }
+
+
+def answered_question(asked: dict[str, Record], answer: Record) -> Record:
+    document = answer[parking_lot_fields.ROW_ID]
+    return {**asked.get(document, recorded_question(document)), **answer}
+
+
+def keep_record(
+    files: FakeFiles, adapters: Adapters, transcript: handle.Session, *held: Record, answers: tuple[Record, ...] = ()
+) -> None:
+    folder = recorded_questions.records_folder(claude_temp.account_root_of(adapters))
+    session_id = session.session_id(transcript)
+    asked = {row[parking_lot_fields.ROW_ID]: row for row in held}
+    signed = [operator_signer.answered(session_id, answered_question(asked, row)) for row in answers]
+    files.write_text(
+        recorded_questions.record_path(folder, session_id), json.dumps({parking_lot_fields.QUESTIONS: held})
+    )
+    files.write_text(
+        recorded_questions.operator_path(folder, session_id), json.dumps({parking_lot_fields.ANSWERED: signed})
+    )
+
+
 class Bench:
     def __init__(self) -> None:
         self.files = FakeFiles()
@@ -59,6 +103,9 @@ class Bench:
         self.session = generated.session_id()
         self.page = generated.host()
         self.adapters = fake_adapters(self.files)
+
+    def keep_record(self, *held: Record, answers: tuple[Record, ...] = ()) -> None:
+        keep_record(self.files, self.adapters, self.transcript, *held, answers=answers)
 
     def parked(self) -> parked_questions.Parked:
         return parked_questions.process_parked(self.adapters)

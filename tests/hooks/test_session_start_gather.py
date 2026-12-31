@@ -4,10 +4,12 @@ import os
 from contextlib import AbstractContextManager
 from typing import Any
 
+import pytest
+
 from harness.hooks import hook_timings, session_start, span_report, start_lines
 from harness.hooks.session_start import GitRun, SkillAction, SkillEntry, SkillSource, SyncResult
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import claude_temp, env_names, exit_codes, gates_checkout, plain_words
+from harness.shared import claude_temp, env_names, exit_codes, gates_checkout, messages, plain_words
 from harness.testing import generated
 from harness.transcripts import handle
 from tests import picks
@@ -88,6 +90,11 @@ class Desk:
         self.user_value: str | None = None
         self.digest: str | None = generated.text()
         self.digest_raises: Exception | None = None
+        self.open_work: str | None = generated.text()
+        self.open_work_raises: Exception | None = None
+        self.open_work_asked: list[str] = []
+        self.sync_warning: messages.Text | None = None
+        self.sync_warning_raises: Exception | None = None
         self.gits: list[str] = []
         self.synced: list[tuple[object, str | None]] = []
         self.listed_sources: list[str] = []
@@ -165,6 +172,17 @@ class Desk:
             raise self.digest_raises
         return self.digest
 
+    def open_work_digest(self, session_id: str) -> str | None:
+        self.open_work_asked.append(session_id)
+        if self.open_work_raises is not None:
+            raise self.open_work_raises
+        return self.open_work
+
+    def record_sync_warning(self) -> messages.Text | None:
+        if self.sync_warning_raises is not None:
+            raise self.sync_warning_raises
+        return self.sync_warning
+
     def message_problems(self, path: str) -> list[str]:
         self.message_paths.append(path)
         if self.message_raises is not None:
@@ -197,6 +215,8 @@ class Desk:
             set_user_variable=self.set_user_variable,
             start_quick_edit=self.start_quick_edit,
             answered_digest=self.answered_digest,
+            open_work_digest=self.open_work_digest,
+            record_sync_warning=self.record_sync_warning,
             message_problems=self.message_problems,
             library_file=self.library_file,
             catalog=self.read_catalog,
@@ -223,6 +243,7 @@ def test_must_time_every_step_under_its_own_span_in_order() -> None:
         session_start.SPAN_TEMP_ROOT,
         session_start.SPAN_RENDERER,
         session_start.SPAN_GATE_LIBRARY,
+        session_start.SPAN_RECORD_SYNC,
         session_start.SPAN_CHECKOUT_SYNC,
         session_start.SPAN_MESSAGES,
         session_start.SPAN_LEGACY_SKILLS,
@@ -549,6 +570,60 @@ def test_must_warn_answers_that_could_not_be_read() -> None:
     assert picks.first(session_start.answered_report(session_start.COMPACT, None, error).context) in desk.context(
         payload
     )
+
+
+@pytest.mark.parametrize("source", session_start.CARRYING_ON)
+def test_must_restore_the_open_work_of_a_session_that_carries_on(source: str) -> None:
+    desk, session_id = Desk(), generated.session_id()
+    context = desk.context({protocol.SOURCE: source, protocol.SESSION_ID: session_id})
+    assert (desk.open_work_asked, narrowed(desk.open_work, str) in context) == ([session_id], True)
+
+
+def test_control_a_new_session_restores_no_open_work() -> None:
+    desk = Desk()
+    desk.gather({protocol.SOURCE: word(), protocol.SESSION_ID: generated.session_id()})
+    assert desk.open_work_asked == []
+
+
+def test_control_a_payload_naming_no_session_restores_no_open_work() -> None:
+    desk = Desk()
+    desk.gather({protocol.SOURCE: session_start.COMPACT})
+    assert desk.open_work_asked == []
+
+
+def test_control_a_session_with_no_open_work_adds_no_line() -> None:
+    desk = Desk()
+    desk.open_work = None
+    payload = {protocol.SOURCE: session_start.RESUME, protocol.SESSION_ID: generated.session_id()}
+    assert desk.context(payload) == desk.context()
+
+
+def test_must_warn_open_work_that_could_not_be_read() -> None:
+    desk, text = Desk(), word()
+    desk.open_work_raises = LookupError(text)
+    context = desk.context({protocol.SOURCE: session_start.RESUME, protocol.SESSION_ID: generated.session_id()})
+    error = LookupError.__name__ + session_start.ERROR_JOIN + text
+    assert picks.first(session_start.open_work_report(None, error).context) in context
+
+
+def told_and_context(desk: Desk) -> tuple[str, str]:
+    gathered = desk.gather()
+    return gathered[protocol.SYSTEM_MESSAGE], gathered[protocol.HOOK_SPECIFIC_OUTPUT][protocol.ADDITIONAL_CONTEXT]
+
+
+def test_must_tell_both_readers_a_record_sync_warning_at_every_start() -> None:
+    desk, warning = Desk(), messages.Text(generated.text())
+    desk.sync_warning = warning
+    told, context = told_and_context(desk)
+    assert (warning in told, warning in context) == (True, True)
+
+
+def test_must_tell_both_readers_a_record_sync_status_that_could_not_be_read() -> None:
+    desk, text = Desk(), word()
+    desk.sync_warning_raises = LookupError(text)
+    unread = session_start.RECORD_SYNC_UNREAD.format(error=LookupError.__name__ + session_start.ERROR_JOIN + text)
+    told, context = told_and_context(desk)
+    assert (unread in told, unread in context) == (True, True)
 
 
 def test_must_tell_the_operator_a_session_started_in_the_checkout() -> None:

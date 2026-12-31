@@ -1,9 +1,10 @@
 import contextlib
+import itertools
 import os
 from collections.abc import Collection, Mapping
 from typing import Protocol
 
-from harness.hooks import master_session
+from harness.hooks import master_session, recorded_questions
 from harness.ports import PathProbes, RealPaths
 from harness.shared import claude_code_protocol, claude_temp, messages, session_home, workspace_names
 from harness.transcripts import handle, session
@@ -99,6 +100,15 @@ CODE_FOLDER_REASON = messages.Message(
 )
 
 
+OPERATOR_RECORDS = (recorded_questions.RECORDS_FOLDER, recorded_questions.OPERATOR_FOLDER)
+OPERATOR_RECORD_REASON = messages.Message(
+    "protected_path_check.OPERATOR_RECORD_REASON",
+    "Blocked: {path} holds what the operator answered and asked. Only the sync service writes it, and an answer "
+    "without the operator's signature counts for nothing. Read it with session_record_cli.py answers, and park "
+    "what you need decided with session_record_cli.py park.",
+)
+
+
 class SpellingFiles(RealPaths, PathProbes, Protocol): ...
 
 
@@ -155,6 +165,14 @@ def protected_folder(path: str, transcript: handle.Session, *, files: SpellingFi
     return None
 
 
+def holds_the_operators_words(path: str, *, files: SpellingFiles) -> bool:
+    try:
+        forms = spellings(path, files=files)
+    except TypeError, ValueError:
+        return False
+    return any(OPERATOR_RECORDS in itertools.pairwise(parts_of(form)) for form in forms)
+
+
 def evaluate(
     tool_name: object,
     tool_input: object,
@@ -165,10 +183,12 @@ def evaluate(
 ) -> tuple[str, messages.Text | None]:
     if tool_name not in WRITE_TOOLS or not isinstance(tool_input, dict):
         return DEFER, None
-    if not master_session.runs_as(master_session.MASTER_SESSION_VARIABLE, environ):
-        return DEFER, None
     target = tool_input.get(claude_code_protocol.FILE_PATH) or tool_input.get(claude_code_protocol.NOTEBOOK_PATH)
     if not isinstance(target, str) or not target.strip():
+        return DEFER, None
+    if holds_the_operators_words(target, files=files):
+        return DENY, messages.text(OPERATOR_RECORD_REASON, path=target)
+    if not master_session.runs_as(master_session.MASTER_SESSION_VARIABLE, environ):
         return DEFER, None
     try:
         folder = protected_folder(target, transcript, files=files)

@@ -128,6 +128,7 @@ class Bench:
         self.marks: Any = self.planted.marks
         self.unrecorded = Recorder([])
         self.stale = Recorder(None)
+        self.recorded: list[dict[str, Any]] | None = None
 
     def declaration_data(self, path: str) -> Any:
         self.reads.append(path)
@@ -143,6 +144,7 @@ class Bench:
             marks=self.marks,
             unrecorded_messages=self.unrecorded,
             stale_page=self.stale,
+            recorded=lambda transcript: self.recorded if transcript == self.transcript else None,
         )
 
     def pending(self) -> tuple[int, list[str]] | None:
@@ -404,6 +406,19 @@ def parked_then_marked(bench: Bench, page: str) -> str:
 def test_must_count_a_question_parked_before_its_item_was_marked() -> None:
     bench, page = Bench(), word()
     assert bench.marked([parked_then_marked(bench, page)], page) is True
+
+
+def test_must_count_a_question_the_session_record_holds_with_no_page_write() -> None:
+    bench, (doc, _) = Bench(), question()
+    bench.recorded = [{parking_lot_fields.ROW_ID: doc}]
+    assert bench.marked([doc.upper()], None) is True
+
+
+def test_control_a_question_missing_from_the_session_record_does_not_count() -> None:
+    bench, page = Bench(), word()
+    doc = parked_then_marked(bench, page)
+    bench.recorded = [{parking_lot_fields.ROW_ID: picks.first(question())}]
+    assert bench.marked([doc], page) is False
 
 
 def test_control_a_question_parked_after_its_item_was_marked_does_not_count() -> None:

@@ -57,6 +57,7 @@ GOAL_CLEAR = "harness.hooks.goal_clear"
 CACHE_SWEEP = "harness.hooks.cache_sweep"
 INVOKE_PAGE_READ_REMINDER = "harness.hooks.invoke_page_read_reminder"
 INVOKE_DEFERRED_REFUSAL_REMINDER = "harness.hooks.invoke_deferred_refusal_reminder"
+INVOKE_SESSION_ACTIVITY = "harness.hooks.invoke_session_activity"
 INVOKE_COMMENT_REMINDER = "harness.hooks.invoke_comment_reminder"
 INVOKE_DEFERRAL_CHECK = "harness.hooks.deferral_check"
 INVOKE_ANSWER_OWED_CHECK = "harness.hooks.answer_owed"
@@ -287,6 +288,10 @@ def deferred_refusal_reminder(module: Any, call: Call) -> Any:
     return module.after_tool(call.payload, call.transcript, deferred=call.adapters)
 
 
+def session_activity(module: Any, call: Call) -> Any:
+    return module.after_tool(call.payload, adapters=call.adapters)
+
+
 def command_writes_before(module: Any, call: Call) -> Any:
     return module.evaluate(call.payload, writes=call.adapters)
 
@@ -487,6 +492,7 @@ POST_REMINDERS: Checks = (
     (INVOKE_DOC_PROSE_REMINDER, EDIT_TOOLS, doc_prose_reminder),
     (INVOKE_PAGE_READ_REMINDER, ALL_TOOLS, page_read_reminder),
     (INVOKE_DEFERRED_REFUSAL_REMINDER, ALL_TOOLS, deferred_refusal_reminder),
+    (INVOKE_SESSION_ACTIVITY, ALL_TOOLS, session_activity),
     (INVOKE_COMMAND_WRITES, SHELL_TOOLS, command_writes_after),
     (INVOKE_GATE_TURN_REMINDER, ALL_TOOLS, gate_turn_reminder),
 )

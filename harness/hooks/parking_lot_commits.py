@@ -127,7 +127,7 @@ STALE_PROBLEM = messages.Message(
     "{key}: the card's readiness data is out of date ({stale}); run commit {repo} again with the same message file",
 )
 STALE_PUBLISH = messages.Message(
-    "parking_lot_commits.STALE_PUBLISH", ", and db_write set the object it prints on commits/{key}"
+    "parking_lot_commits.STALE_PUBLISH", ", and take the page step it prints for commits/{key}"
 )
 CHECKOUT_FLAG = ' --checkout "{checkout}"'
 STATE_CHANGED = messages.Message(

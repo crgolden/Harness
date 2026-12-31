@@ -481,6 +481,7 @@ class Page(NamedTuple):
     environ: Mapping[str, str]
     holds_writes: Callable[[handle.Session], bool]
     reads: PageReads
+    recorded: Callable[[handle.Session], list[dict[str, Any]] | None]
     record: ErrorRecorder
     timings: Callable[[str, hook_timings.Clock, Iterable[tuple[str, object]]], object]
 
@@ -1212,7 +1213,8 @@ def answered_rows(transcript: handle.Session, page: Page | Adapters) -> list[tup
         if version not in held:
             held.add(version)
             rows.append((doc_id, dict(data)))
-    return rows
+    local = page.recorded(transcript) or []
+    return [*rows, *((doc[parking_lot_fields.ROW_ID], doc) for doc in local if answered_document(doc))]
 
 
 def parks_question(call: session.DocCall) -> bool:
@@ -1248,7 +1250,7 @@ def withdrawn_rows(transcript: handle.Session, page: Page) -> list[tuple[str, di
 
 
 def process_page(adapters: Adapters) -> Page:
-    from harness.hooks import turn_origin
+    from harness.hooks import recorded_questions, turn_origin
     from harness.shared import claude_temp, harness_root, session_home
 
     def written_messages(key: str) -> list[str]:
@@ -1281,6 +1283,7 @@ def process_page(adapters: Adapters) -> Page:
         environ=adapters.environ,
         holds_writes=functools.partial(turn_origin.holds_writes, turns=adapters),
         reads=SessionPageReads(adapters),
+        recorded=functools.partial(recorded_questions.of_transcript, adapters=adapters),
         record=adapters.record,
         timings=lambda hook, clock, fields: hook_timings.write(
             hook,

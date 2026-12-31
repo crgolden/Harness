@@ -78,6 +78,20 @@ def test_must_drop_a_rejection_holding_only_its_goal_line() -> None:
     assert records_of(message(session.Said.REJECTED, goal_line(), instant())) == []
 
 
+def test_must_take_words_sent_while_a_tool_ran() -> None:
+    sent = message(session.Said.RIDER, generated.text(), TIMED)
+    assert records_of(sent) == [stamped(sent, sent.text)]
+
+
+def test_must_drop_words_sent_while_a_tool_ran_holding_only_a_goal_line() -> None:
+    assert records_of(message(session.Said.RIDER, goal_line(), TIMED)) == []
+
+
+def test_must_skip_a_last_prompt_words_sent_while_a_tool_ran_already_hold() -> None:
+    sent = message(session.Said.RIDER, generated.text(), TIMED)
+    assert records_of(sent, message(session.Said.PROMPT_ONLY, sent.text)) == [stamped(sent, sent.text)]
+
+
 def test_must_skip_a_timed_message_a_record_already_carries() -> None:
     written = typed(generated.text())
     assert records_of(written, message(session.Said.MID_TURN, written.text, instant())) == [

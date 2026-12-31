@@ -78,6 +78,7 @@ outside that folder.
 | `HARNESS_ROOT` | the settings launchers fail closed | the clone, relative to the project folder or absolute |
 | `HARNESS_WORKSPACE` | a skill script run from a tool call refuses (`set HARNESS_WORKSPACE`); hooks use `CLAUDE_PROJECT_DIR` | the workspace folder, for skill scripts (Claude Code gives `CLAUDE_PROJECT_DIR` to hooks only): `.` when sessions start in the workspace, or absolute. A relative value resolves against `CLAUDE_PROJECT_DIR` in a hook, whatever folder the session has moved to, and against the tool call's working folder in a skill script |
 | `HARNESS_BOARD_URL` | no registration rule | an artifact used as a coordination board; every session registers a row on it before taking a goal |
+| `HARNESS_OPERATOR_PUBLIC_KEY` | no session record starts, and no answer in one counts | the public key of the app the operator answers in: its RSA modulus, big-endian, in base64, with exponent 65537 (ARCHITECTURE.md, "Session records") |
 | `HARNESS_MESSAGES` | the built-in messages | a message override file, relative to the workspace or absolute |
 | `HARNESS_REPO_GUIDE` | the audits know no guide folder | a workspace-relative template naming `{repo}`, each repo's agent guide; the docs, memory and repos audits take the guide folder from it, and no hook makes a session read one |
 | `HARNESS_DOCS_FOLDER` | no workspace docs folder | the workspace-relative folder holding the workspace's private docs |
@@ -100,8 +101,8 @@ goal), `MASTER_WAKE` (a turn its wake task started) or `HARNESS_SESSION_POKE` (a
 started). With none set, a session is an ordinary one.
 
 State lives in the account root, a `claude` folder in the account's local temp folder that
-`harness/shared/claude_temp.py` alone computes (`CLAUDE_CODE_TMPDIR` names Claude Code's own scratch), where Windows
-sweeps it like any other temp file. Every reader treats a missing file as a fresh start.
+`harness/shared/claude_temp.py` alone computes (`CLAUDE_CODE_TMPDIR` names Claude Code's own scratch). Nothing
+machine-specific is written outside it. Every reader treats a missing file as a fresh start.
 
 ### Messages
 

@@ -99,8 +99,8 @@ TEMP_UNSET = messages.Message(
     "session_start.TEMP_UNSET",
     "CLAUDE_CODE_TMPDIR is not set: Claude Code keeps this session's scratchpad and task output in {scratch_root}, "
     "the account's own temp folder on this machine, and every scratch file goes there. The hooks and gates keep "
-    "their working state (declarations, parking-lot state, audits, handoffs, gate records) in {account_root}, the "
-    "same folder for every logon of this account; it is temp, swept like any temp file.",
+    "their working state (declarations, session records, parking-lot state, audits, handoffs, gate records) in "
+    "{account_root}, the same folder for every logon of this account. Nothing machine-specific is written outside it.",
 )
 TEMP_NOT_SECURED = messages.Message(
     "session_start.TEMP_NOT_SECURED",
@@ -212,10 +212,20 @@ ANSWERS_UNRESTORED = messages.Message(
     "WARNING: the operator's parking-lot answers were not restored after the compaction ({error}). Read the page's "
     "answered questions before asking anything.",
 )
+OPEN_WORK_UNRESTORED = messages.Message(
+    "session_start.OPEN_WORK_UNRESTORED",
+    "WARNING: this session's open work was not read back ({error}). List it with declaration_cli.py open before "
+    "calling anything finished.",
+)
+RECORD_SYNC_UNREAD = messages.Message(
+    "session_start.RECORD_SYNC_UNREAD",
+    "WARNING: the session record sync's status could not be read on this machine ({error}).",
+)
 ANSWERS_CUT = messages.Message(
     "session_start.ANSWERS_CUT",
-    "The answers were cut here to fit, so the last one shown may be incomplete. The page's questions with status "
-    "answered hold them all: query it before asking anything or relying on a cut answer.",
+    "This was cut here to fit, so the last line shown may be incomplete. declaration_cli.py open lists every open "
+    "item, and the operator's part of the session record, or the page's questions with status answered, holds every "
+    "answer: read them before asking anything or relying on a cut line.",
 )
 CONTEXT_CUT = messages.Message(
     "session_start.CONTEXT_CUT",
@@ -244,6 +254,8 @@ SERVER_2019_BUILD = "17763"
 SKILL_FILE = "SKILL.md"
 LEGACY_KEPT = "synced"
 COMPACT = "compact"
+RESUME = "resume"
+CARRYING_ON = (COMPACT, RESUME)
 UNKNOWN_SOURCE = "unknown"
 SDDL_ACE = deferred_pattern.deferred(r"\(([^)]*)\)")
 SDDL_PROTECTED = "P"
@@ -751,6 +763,14 @@ def answered_report(source: str, digest: str | None, error: str | None) -> Repor
     return Report((digest if isinstance(digest, messages.Text) else messages.Text(digest),))
 
 
+def open_work_report(digest: str | None, error: str | None) -> Report:
+    if error is not None:
+        return Report((messages.text(OPEN_WORK_UNRESTORED, error=error),))
+    if not digest:
+        return Report()
+    return Report((digest if isinstance(digest, messages.Text) else messages.Text(digest),))
+
+
 class StartFacts(NamedTuple):
     reports: Sequence[Report]
     cwd: str | None
@@ -821,6 +841,8 @@ SPAN_LEGACY_SKILLS = "legacy_skills"
 SPAN_TEMP_ROOT = "temp_root"
 SPAN_RENDERER = "renderer"
 SPAN_ANSWERED_DIGEST = "answered_digest"
+SPAN_OPEN_WORK = "open_work"
+SPAN_RECORD_SYNC = "record_sync"
 SPAN_MESSAGES = "messages"
 SPAN_GATE_LIBRARY = "gate_library"
 GATE_LIBRARY_UNSET = messages.Message(
@@ -870,6 +892,8 @@ class Start(NamedTuple):
     set_user_variable: Callable[[str, str | None], None]
     start_quick_edit: Callable[[list[str], str], None]
     answered_digest: Callable[[handle.Session], str | None]
+    open_work_digest: Callable[[str], str | None]
+    record_sync_warning: Callable[[], messages.Text | None]
     message_problems: Callable[[str], list[str]]
     library_file: Callable[[str], bool]
     catalog: Callable[[], Mapping[str, object]]
@@ -1009,6 +1033,14 @@ def gate_library_step(start: Start) -> Report:
     return gate_library_report(value, path, start.library_file(path))
 
 
+def record_sync_step(start: Start) -> Report:
+    try:
+        line = start.record_sync_warning()
+    except Exception as error:
+        line = messages.text(RECORD_SYNC_UNREAD, error=error_text(error))
+    return Report() if line is None else Report((line,), (line,))
+
+
 WHILE_ORIGIN_ANSWERS: NamedSteps = (
     (SPAN_MACHINE_TYPE, machine_step),
     (SPAN_BOARD, board_step),
@@ -1016,6 +1048,7 @@ WHILE_ORIGIN_ANSWERS: NamedSteps = (
     (SPAN_TEMP_ROOT, temp_root_step),
     (SPAN_RENDERER, renderer_step),
     (SPAN_GATE_LIBRARY, gate_library_step),
+    (SPAN_RECORD_SYNC, record_sync_step),
 )
 ONCE_SYNCED: NamedSteps = (
     (SPAN_MESSAGES, messages_step),
@@ -1040,6 +1073,17 @@ def answered_step(payload: Mapping[str, Any], start: Start, clock: Spans) -> Rep
             return answered_report(source, None, error_text(error))
 
 
+def open_work_step(payload: Mapping[str, Any], start: Start, clock: Spans) -> Report:
+    session_id = payload.get(claude_code_protocol.SESSION_ID)
+    if source_of(payload) not in CARRYING_ON or not session_id:
+        return Report()
+    with clock.span(SPAN_OPEN_WORK):
+        try:
+            return open_work_report(start.open_work_digest(str(session_id)), None)
+        except Exception as error:
+            return open_work_report(None, error_text(error))
+
+
 def reports_of(steps: NamedSteps, start: Start, clock: Spans) -> list[Report]:
     reports: list[Report] = []
     for name, step in steps:
@@ -1052,7 +1096,7 @@ def gather(payload: Mapping[str, Any], clock: Spans, start: Start) -> dict[str, 
     with clock.span(SPAN_ORIGIN_ASKED):
         synced = origin_asked(start)
     reports = reports_of(WHILE_ORIGIN_ANSWERS, start, clock)
-    answered = answered_step(payload, start, clock)
+    answered = joined((open_work_step(payload, start, clock), answered_step(payload, start, clock)))
     reports += reports_of(((SPAN_CHECKOUT_SYNC, synced), *ONCE_SYNCED), start, clock)
     named = payload.get(claude_code_protocol.CWD)
     cwd = str(named) if named else None

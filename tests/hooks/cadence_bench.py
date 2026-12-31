@@ -310,7 +310,7 @@ class Bench:
     def running(self, transcript: handle.Session) -> dict[str, str]:
         return check.live_running(self.flushed(transcript), adapters=self.adapters)
 
-    def parked_writes(self, transcript: handle.Session, prefixes: Collection[str]) -> list[session.DocCall]:
+    def parked_writes(self, transcript: handle.Session, prefixes: Collection[str]) -> list[check.ParkedDocument]:
         return check.live_parked_writes(self.flushed(transcript), prefixes, adapters=self.adapters)
 
     def command_writes(self, session_id: str) -> dict[str, dict[str, float]]:

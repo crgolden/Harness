@@ -27,8 +27,9 @@ STALE_ITEM = messages.Message("invoke_page_read_reminder.STALE_ITEM", "{item} on
 ITEM_SEPARATOR = ", "
 PENDING_NOTICE = messages.Message(
     "invoke_page_read_reminder.PENDING_NOTICE",
-    "open items still pending on a question your page shows answered: {items}. Clear each with declaration_cli.py "
-    "pending <id> and declare the work its answer directs",
+    "open items still pending on a question the operator answered: {items}. Clear each with declaration_cli.py "
+    "pending <id>, or all of them with session_record_cli.py answers where this session keeps a record, and declare "
+    "the work its answer directs",
 )
 
 type View = dict[str, Any]
@@ -72,7 +73,7 @@ def process_notices(adapters: Adapters) -> Notices:
         files=adapters.files,
         root=os.path.join(claude_temp.account_root_of(adapters), NOTICE_STATE_FOLDER),
         marker=functools.partial(stop_check.last_operator_marker, adapters=adapters),
-        page_url=functools.partial(session_obligations.recorded_parking_url, obligations=adapters),
+        page_url=functools.partial(session_obligations.question_place, adapters=adapters),
         view=view,
         answered=answered,
         timings=lambda hook, clock, fields: hook_timings.write(

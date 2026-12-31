@@ -241,7 +241,8 @@ class Bench:
         self.made: set[str] = set()
         self.environ: dict[str, str] = {}
         self.holds = False
-        self.handled = check.process_page(fake_adapters(self.files))
+        self.adapters = fake_adapters(self.files)
+        self.handled = check.process_page(self.adapters)
         self.errors: list[BaseException] = []
         self.timed: list[tuple[str, dict[str, float], list[tuple[str, object]]]] = []
 
@@ -261,6 +262,7 @@ class Bench:
             environ=self.environ,
             holds_writes=lambda transcript: self.holds and transcript == self.transcript,
             reads=self.handled.reads,
+            recorded=self.handled.recorded,
             record=self.errors.append,
             timings=self.timings,
         )

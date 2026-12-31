@@ -429,6 +429,25 @@ def answered_digest(transcript: handle.Session, *, adapters: Adapters) -> str | 
     return answered_questions.render(questions) if questions else None
 
 
+def open_work_digest(session_id: str, *, adapters: Adapters) -> str | None:
+    from harness.hooks import open_work, session_record
+
+    records = session_record.records_of(session_id, adapters)
+    if records is None:
+        return None
+    session_record.refresh_or_record(records, adapters)
+    return open_work.render(records)
+
+
+def record_sync_warning(*, adapters: Adapters) -> messages.Text | None:
+    from datetime import UTC, datetime
+
+    from harness.hooks import record_sync, recorded_questions
+
+    folder = recorded_questions.records_folder(claude_temp.account_root_of(adapters))
+    return record_sync.warning(folder, adapters.files, datetime.now(UTC))
+
+
 def message_problems(path: str) -> list[str]:
     return messages.problems_against_export(file_io.read_text(path), file_io.read_text(harness_root.MESSAGES_DEFAULTS))
 
@@ -455,6 +474,8 @@ def process_start(adapters: Adapters) -> session_start.Start:
         set_user_variable=set_user_variable,
         start_quick_edit=start_quick_edit_restore,
         answered_digest=functools.partial(answered_digest, adapters=adapters),
+        open_work_digest=functools.partial(open_work_digest, adapters=adapters),
+        record_sync_warning=functools.partial(record_sync_warning, adapters=adapters),
         message_problems=message_problems,
         library_file=os.path.isfile,
         catalog=functools.partial(messages.process_catalog, adapters),

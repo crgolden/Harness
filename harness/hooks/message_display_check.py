@@ -3,7 +3,7 @@ import json
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
-from harness.hooks import hook_timings, question_mentions
+from harness.hooks import hook_timings, question_mentions, recorded_questions
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import messages, plain_words, text_lines
 from harness.shared.adapter_set import Adapters, built
@@ -26,20 +26,24 @@ except OSError:pass
 
 PAGE_TOOLS = (protocol.ARTIFACT_DATA,)
 
-type TurnReader = Callable[[handle.Session], list[session.CallResult]]
+type Statuses = tuple[bool, Mapping[str, Any]]
+type TurnReader = Callable[[handle.Session], Statuses]
 
 
 def any_page_call(_name: str, _given: Mapping[str, Any]) -> bool:
     return True
 
 
-def live_turn_calls(transcript: handle.Session, *, adapters: Adapters) -> list[session.CallResult]:
+def live_statuses(transcript: handle.Session, *, adapters: Adapters) -> Statuses:
+    recorded = recorded_questions.of_transcript(transcript, adapters=adapters)
+    if recorded is not None:
+        return True, recorded_questions.statuses(recorded)
     found = session.call_results_since_operator(transcript, PAGE_TOOLS, any_page_call, transcripts=adapters)
-    return session.otherwise(found, [])
+    return page_reads(session.otherwise(found, []))
 
 
 def process_turns(adapters: Adapters) -> TurnReader:
-    return functools.partial(live_turn_calls, adapters=adapters)
+    return functools.partial(live_statuses, adapters=adapters)
 
 
 def page_reads(calls: Iterable[session.CallResult]) -> tuple[bool, dict[str, Any]]:
@@ -75,8 +79,8 @@ def marked(line: str, named: list[str]) -> messages.Text:
     return messages.concatenated(messages.Text(line), messages.text(MARK, ids=MARK_JOIN.join(named)))
 
 
-def displayed(delta: str, calls: Iterable[session.CallResult]) -> messages.Text | None:
-    covers_all, statuses = page_reads(calls)
+def displayed(delta: str, read: Statuses) -> messages.Text | None:
+    covers_all, statuses = read
     lines = [(line, unshown(line, covers_all, statuses)) for line in delta.split(text_lines.LINE_END)]
     if not any(named for _, named in lines):
         return None

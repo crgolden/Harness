@@ -1,0 +1,4 @@
+{
+  "command": ["pwsh", "-NoProfile", "-File"],
+  "script": "test_dotnet_signature/New-Signature.ps1"
+}

@@ -9,7 +9,29 @@ One page per session. The operator answers questions on it, asks the session que
 audits the session from it, so an earlier question, its context or an answer is never more than one click away and
 never buried in scrollback.
 
-## Set up, once per session
+## Without a page: the session record
+
+On a machine whose sync service carries session records to the operator's own app, a session keeps a record in place of
+a page, and nothing on this page of instructions that writes a document applies to it:
+
+| Step | Command: `python "<Harness checkout>\harness\entries\session_record_cli.py"` and |
+|---|---|
+| Set up, once | `start` |
+| Park a question | `park <qN-slug> <JSON file> --blocks <item id>`; the file holds `question`, `context`, `recommendation`, `options` and `authority` |
+| Withdraw one | `withdraw <qN-slug> "<reason>"` |
+| Add a ledger entry | `log "<summary>" "<evidence>"` |
+| Read answers and the operator's own questions | `answers` |
+| Reply to one | `reply <id> "<text>"` |
+| Be woken when the operator acts | `wait`, run in the background before going idle; it ends when an answer, a question or a landed commit arrives |
+
+`start` is refused where no sync service runs or no operator key is set; set up a page there. While you work, a tool
+result names anything new from the operator: run `answers` then. A `LANDED` line means the commit is on origin.
+`parking_lot.py commit` and `committed` work as below and print that the card is recorded, so no page step follows them.
+The hooks read this session's questions, their statuses and its answers from the record, and never owe a page read. A
+session that began on a page may finish on it. One that runs `start` parks any question still open on its page again,
+since the record alone is read from then on; answers already read from the page still count.
+
+## Set up a page, once per session
 
 1. Render the page: `python "<this skill's base directory>\scripts\parking_lot.py" render <session id>` (the
    base directory is the one Claude Code names when it loads this skill, so the path is right on every machine),

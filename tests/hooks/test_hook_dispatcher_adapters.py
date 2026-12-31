@@ -186,6 +186,13 @@ def test_must_hand_the_deferred_refusal_reminder_the_whole_payload_the_transcrip
     reminder.after_tool.assert_called_once_with(call.payload, call.transcript, deferred=call.adapters)
 
 
+def test_must_hand_the_session_activity_notice_the_whole_payload_and_the_calls_adapters() -> None:
+    notice = mock.Mock()
+    call = call_of(call_payload(tool(), event=protocol.POST_TOOL_USE))
+    assert dispatcher.session_activity(notice, call) is notice.after_tool.return_value
+    notice.after_tool.assert_called_once_with(call.payload, adapters=call.adapters)
+
+
 def test_must_hand_a_record_the_whole_payload_and_say_nothing() -> None:
     recorder = mock.Mock()
     call = call_of(call_payload(protocol.WRITE, event=protocol.POST_TOOL_USE))

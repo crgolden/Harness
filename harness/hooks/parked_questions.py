@@ -1,9 +1,10 @@
+import functools
 import re
 import string
 from collections.abc import Callable, Iterable
 from typing import Any, NamedTuple
 
-from harness.hooks import parking_lot_fields
+from harness.hooks import parking_lot_fields, recorded_questions
 from harness.hooks.goal_pin import normalised_words
 from harness.hooks.landing_claims import asks_to_land
 from harness.hooks.question_mentions import (
@@ -59,6 +60,7 @@ class Parked(NamedTuple):
     operator_lines_at_most: Callable[[handle.Session, int], bool]
     newest_result: Callable[[handle.Session], session.NewestResult | None]
     pushed: Callable[[handle.Session, str, str | None], bool]
+    recorded: Callable[[handle.Session], list[Record] | None]
 
 
 def question_words(text: str | None) -> set[str]:
@@ -111,6 +113,9 @@ def parked_writes(
     parked = built(parked, process_parked)
     if not transcript:
         return []
+    recorded = parked.recorded(transcript)
+    if recorded is not None:
+        return [(doc, doc[parking_lot_fields.ROW_ID]) for doc in recorded]
     return [
         (dict(data), call.row.doc)
         for call in parked.question_docs(transcript, page_url, parks_question)
@@ -186,6 +191,9 @@ def page_reads_this_turn(
     transcript: handle.Session, page_url: str | None = None, *, parked: Parked | Adapters
 ) -> tuple[bool, Record]:
     parked = built(parked, process_parked)
+    recorded = parked.recorded(transcript)
+    if recorded is not None:
+        return True, dict(recorded_questions.statuses(recorded))
     history = ReadHistory()
     reads = PageReads(page_url, history)
     turn_begun = False
@@ -309,4 +317,5 @@ def process_parked(adapters: Adapters) -> Parked:
         operator_lines_at_most=at_most,
         newest_result=newest,
         pushed=pushed,
+        recorded=functools.partial(recorded_questions.of_transcript, adapters=adapters),
     )
