@@ -9,7 +9,9 @@ from harness.hooks import (
     caretaker_run,
     caretaker_state,
     declaration_fields,
+    goal_pin,
     master_session,
+    record_rules,
     recorded_questions,
     redaction,
 )
@@ -234,6 +236,14 @@ def test_control_a_follow_up_naming_no_known_section_is_refused() -> None:
     assert found == (exit_codes.FAILED, caretaker_run.NO_SECTION.format(section=named, sections=section))
 
 
+def test_must_offer_an_event_the_workspaces_skills_without_its_hooks() -> None:
+    bench = Bench()
+    bench.outcome()
+    arguments = bench.started_run.arguments
+    given = (caretaker_run.EVENT_SETTING_SOURCES in arguments, caretaker_run.EVERY_SETTING_SOURCE in arguments)
+    assert given == (True, False)
+
+
 def test_must_run_a_commanded_session_with_the_workspaces_own_hooks() -> None:
     bench = Bench()
     bench.outcome(commanded=True)
@@ -276,6 +286,25 @@ def test_control_a_message_that_sets_a_goal_itself_is_sent_as_written() -> None:
     bench, body = Bench(), caretaker_run.GOAL_COMMAND + generated.text()
     bench.outcome(commanded=True, body=body)
     assert bench.started_run.prompt == body
+
+
+def recorded_goal(bench: Bench) -> object:
+    path = recorded_questions.record_path(bench.folder, bench.session)
+    return json.loads(bench.files.read_text(path))[record_rules.GOAL]
+
+
+@pytest.mark.parametrize("message", ["{}", caretaker_run.GOAL_COMMAND + "{}"], ids=["message", "goal-command"])
+def test_must_record_the_goal_before_the_commanded_run_ends(message: str) -> None:
+    bench, goal, found = Bench(), generated.text(), list[object]()
+    bench.during = lambda: found.append(recorded_goal(bench))
+    bench.outcome(commanded=True, body=message.format(goal))
+    assert (found, recorded_goal(bench)) == ([goal], goal)
+
+
+def test_control_a_message_that_retires_the_goal_records_none() -> None:
+    bench = Bench()
+    bench.outcome(commanded=True, body=caretaker_run.GOAL_COMMAND + picks.first(goal_pin.RETIRING_WORDS))
+    assert recorded_goal(bench) is None
 
 
 def test_must_refuse_a_message_too_long_to_be_a_goal() -> None:

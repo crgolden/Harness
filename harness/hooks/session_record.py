@@ -367,6 +367,11 @@ def refresh(records: Records) -> None:
         save(records, started(records))
 
 
+def take_goal(records: Records, goal: str) -> None:
+    with records.files.exclusive(record_path(records)):
+        save(records, {**started(records), record_rules.GOAL: goal, GOAL_ASKED_AT: stamp(records)})
+
+
 def cut_off(records: Records) -> str | None:
     if records.operator_key is None:
         return NO_KEY.format(env_names.HARNESS_OPERATOR_PUBLIC_KEY)

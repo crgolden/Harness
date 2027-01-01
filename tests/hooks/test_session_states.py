@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from harness.hooks import permission_requests, redaction, session_states, user_settings
+from harness.hooks import caretaker_state, permission_requests, redaction, session_states, user_settings
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import claude_temp, utc_marks
 from harness.testing import generated
@@ -39,6 +39,11 @@ def texts(post: Post) -> list[str]:
 
 def entry(at: datetime, kind: str, text: str) -> dict[str, str]:
     return {session_states.AT: utc_marks.record_stamp(at), session_states.KIND: kind, session_states.TEXT: text}
+
+
+def run_by(post: Post) -> dict[str, Any]:
+    pid = post.adapters.pid
+    return {caretaker_state.PID: pid, caretaker_state.CREATED: post.adapters.process_status(pid).created}
 
 
 def test_must_report_a_running_sessions_steps_newest_first() -> None:
@@ -76,6 +81,19 @@ def test_must_date_a_stopped_session_by_its_newest_step() -> None:
 
 def test_must_date_a_stopped_session_with_no_transcript_by_its_record() -> None:
     post = started()
+    assert only(post)[session_states.STOPPED_AT] == last_seen(post)
+
+
+def test_must_report_a_session_running_while_the_program_that_started_it_lives() -> None:
+    post = started()
+    caretaker_state.change(post.session, post.adapters, lambda doc: {**doc, **run_by(post)})
+    assert only(post)[session_states.STOPPED_AT] is None
+
+
+def test_control_a_session_whose_starting_program_ended_is_not_running() -> None:
+    post = started()
+    caretaker_state.change(post.session, post.adapters, lambda doc: {**doc, **run_by(post)})
+    post.processes.clear()
     assert only(post)[session_states.STOPPED_AT] == last_seen(post)
 
 

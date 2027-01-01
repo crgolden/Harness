@@ -11,6 +11,7 @@ from harness.hooks import (
     declaration,
     declaration_fields,
     goal_check,
+    goal_pin,
     master_session,
     redaction,
     session_record,
@@ -24,7 +25,6 @@ from harness.shared import (
     messages,
     permission_host,
     plugin_hooks,
-    process_liveness,
     session_home,
     utc_marks,
 )
@@ -76,12 +76,13 @@ SESSION_OPTION = "--session-id"
 OUTPUT_OPTIONS = ("--output-format", "json")
 SETTING_SOURCES_OPTION = "--setting-sources"
 SETTINGS_OPTION = "--settings"
+EVENT_SETTING_SOURCES = "user,project"
 EVERY_SETTING_SOURCE = "user,project,local"
 EVENT_OPTIONS = (
     "--permission-mode",
     claude_code_protocol.DEFAULT_PERMISSION_MODE,
     SETTING_SOURCES_OPTION,
-    claude_code_protocol.USER,
+    EVENT_SETTING_SOURCES,
     "--strict-mcp-config",
 )
 GOAL_COMMAND = "/goal "
@@ -157,11 +158,7 @@ def ended(kind: str, **more: object) -> Doc:
 
 
 def running(session_id: str, adapters: Adapters) -> bool:
-    state = caretaker_state.read(session_id, adapters)
-    pid = state.get(caretaker_state.PID)
-    if pid is not None and process_liveness.runs(adapters.process_status(pid), state[caretaker_state.CREATED]):
-        return True
-    return session_id in session_states.running_sessions(adapters)
+    return caretaker_state.run_lives(session_id, adapters) or session_id in session_states.running_sessions(adapters)
 
 
 def start_record(records: session_record.Records, place: Place) -> None:
@@ -365,12 +362,19 @@ def has_goal(session_id: str, adapters: Adapters) -> bool:
     return goals.goal_in_force(transcript, goals.state_root, session_id, pinned) is not None
 
 
+def record_goal(session_id: str, said: str, adapters: Adapters) -> None:
+    goal, records = said.removeprefix(GOAL_COMMAND).strip(), session_record.records_of(session_id, adapters)
+    if records is not None and said.startswith(GOAL_COMMAND) and goal.lower() not in goal_pin.RETIRING_WORDS:
+        session_record.take_goal(records, goal)
+
+
 def commanded(request: Doc, place: Place) -> tuple[Doc, Doc]:
     adapters, session_id, said = place.adapters, request[SESSION_ID], request[BODY]
     if not said.startswith(GOAL_COMMAND) and not has_goal(session_id, adapters):
         if len(said) > LONGEST_GOAL:
             return ended(FAILED, failure=GOAL_TOO_LONG.format(limit=LONGEST_GOAL, length=len(said))), {}
         said = GOAL_COMMAND + said
+    record_goal(session_id, said, adapters)
     ran = adapters.run(
         commanded_command(session_id, place),
         input_text=said,

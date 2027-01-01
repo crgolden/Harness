@@ -3,7 +3,14 @@ from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from harness.hooks import permission_requests, recorded_questions, redaction, session_board, session_name_check
+from harness.hooks import (
+    caretaker_state,
+    permission_requests,
+    recorded_questions,
+    redaction,
+    session_board,
+    session_name_check,
+)
 from harness.shared import (
     claude_code_protocol,
     claude_temp,
@@ -132,9 +139,10 @@ def report(adapters: Adapters) -> str:
     for session_id in recorded_ids(folder, adapters):
         path = recorded_questions.record_path(folder, session_id)
         record = recorded_questions.read_doc(path, adapters.files)
-        if record is None or (session_id not in running and not recent(record, now)):
+        alive = session_id in running or caretaker_state.run_lives(session_id, adapters)
+        if record is None or (not alive and not recent(record, now)):
             continue
         if json_fields.sequence(record, permission_requests.PERMISSIONS):
             permission_requests.close_abandoned(permission_requests.Desk(session_id, folder, adapters))
-        states.append(state(session_id, record, session_id in running, credentials, adapters))
+        states.append(state(session_id, record, alive, credentials, adapters))
     return json.dumps(states)

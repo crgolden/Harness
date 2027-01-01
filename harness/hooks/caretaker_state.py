@@ -10,7 +10,7 @@ from harness.hooks import (
     recorded_questions,
     signed_words,
 )
-from harness.shared import atomic_write, claude_temp, session_home
+from harness.shared import atomic_write, claude_temp, process_liveness, session_home
 from harness.shared.adapter_set import Adapters
 
 CARETAKER_FOLDER = "caretaker"
@@ -46,6 +46,12 @@ def event_path(session_id: str, event_id: object, adapters: Adapters) -> str:
 
 def read(session_id: str, adapters: Adapters) -> Doc:
     return recorded_questions.read_doc(state_path(session_id, adapters), adapters.files) or {}
+
+
+def run_lives(session_id: str, adapters: Adapters) -> bool:
+    state = read(session_id, adapters)
+    pid = state.get(PID)
+    return pid is not None and process_liveness.runs(adapters.process_status(pid), state[CREATED])
 
 
 def change(session_id: str, adapters: Adapters, changed: Callable[[Doc], Doc]) -> None:

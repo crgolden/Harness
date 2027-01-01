@@ -233,8 +233,9 @@ standard input, starts or resumes a headless `claude -p` session for it, and pri
   that denies every request. A headless session is offered `AskUserQuestion` only when it has one.
 - **The run gets its hooks on its command line**: the dispatcher and tool-result hooks, the question hook, its own Stop
   hook and a `StopFailure` hook. The interactive Stop hook, prompt check and permission hook are left out. The
-  user's settings load; the workspace's do not, so the environment of the calling service is the run's whole
-  configuration.
+  user's settings load, and the workspace's shared ones, without which no workspace skill is offered. The
+  workspace's `settings.local.json` does not, so hooks registered there never run a second time. Register none in the
+  other two, and put what the hooks need in the user's settings or the calling service's environment.
 - **Its Stop hook refuses while an item can be worked**, `MAX_BLOCKS` times. After that the outcome is `failed` and the
   caller decides on another attempt.
 - **`follow-up <name> <due> <body>`** queues later work from inside a run. It leaves with the outcome of the completed
