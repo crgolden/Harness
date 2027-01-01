@@ -5,10 +5,10 @@ from typing import Protocol
 from harness.hooks import answered_questions, recorded_questions
 from harness.shared import messages, session_home
 
-SYNC_FOLDER = "sync"
 STATUS_NAME = "status"
 CHECKED_AT = "checkedAt"
 FAILURE = "failure"
+PROBLEMS = "problems"
 EXPECTED_WITHIN = timedelta(minutes=5)
 
 NEVER_RAN = messages.Message(
@@ -20,6 +20,11 @@ FAILING = messages.Message(
     "record_sync.FAILING",
     "WARNING: the session record sync is failing on this machine, so parked questions and their answers may be late: "
     "{failure}",
+)
+PARTLY_FAILING = messages.Message(
+    "record_sync.PARTLY_FAILING",
+    "WARNING: the session record sync runs on this machine but could not carry everything, so some of what is recorded "
+    "or answered may be late: {problems}",
 )
 STOPPED = messages.Message(
     "record_sync.STOPPED",
@@ -35,7 +40,7 @@ class SyncFiles(recorded_questions.RecordText, Protocol):
 
 
 def status_path(folder: str) -> str:
-    return os.path.join(folder, SYNC_FOLDER, STATUS_NAME + session_home.JSON_SUFFIX)
+    return os.path.join(folder, recorded_questions.SYNC_FOLDER, STATUS_NAME + session_home.JSON_SUFFIX)
 
 
 def holds_records(folder: str, files: SyncFiles) -> bool:
@@ -54,5 +59,10 @@ def problem(folder: str, files: SyncFiles, now: datetime) -> messages.Text | Non
 
 
 def warning(folder: str, files: SyncFiles, now: datetime) -> messages.Text | None:
-    unread = recorded_questions.read_doc(status_path(folder), files) is None
-    return None if unread and not holds_records(folder, files) else problem(folder, files, now)
+    status = recorded_questions.read_doc(status_path(folder), files)
+    if status is None and not holds_records(folder, files):
+        return None
+    found = problem(folder, files, now)
+    if found is None and status is not None and status.get(PROBLEMS):
+        return messages.text(PARTLY_FAILING, problems=answered_questions.one_line(status[PROBLEMS]))
+    return found

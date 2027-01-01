@@ -3,7 +3,6 @@ import bisect
 import collections
 import difflib
 import hashlib
-import html
 import itertools
 import json
 import os
@@ -46,6 +45,7 @@ from harness.shared import (
     cli_paths,
     exit_codes,
     plain_words,
+    report_page,
     safe_names,
     session_home,
     text_lines,
@@ -123,7 +123,6 @@ MISSING_FIELD = "missing"
 NEW_FIELD = "new"
 OFFSET_FIELD = "offset"
 OLD_FIELD = "old"
-PAGE_URL_FIELD = "page_url"
 QUESTION_FIELD = "question"
 QUESTION_TOTAL_FIELD = "question_total"
 QUESTIONS_FIELD = "questions"
@@ -249,6 +248,7 @@ class Audit:
     read_view: Callable[[str], View | None]
     clock: Callable[[], datetime]
     scratch: Callable[[], str]
+    report_head: Callable[[], str]
     commits: dict[tuple[str, tuple[str, ...]], bool] = field(default_factory=dict)
 
     def now(self) -> str:
@@ -354,6 +354,7 @@ class Cache:
         self.files = audit.files
         self.session = os.path.basename(os.path.normpath(self.dir))
         self.state_path = os.path.join(self.dir, STATE_JSON)
+        self.page_path = os.path.join(self.dir, PAGE_FILE)
         self.messages_path = os.path.join(self.dir, claude_temp.MESSAGES_JSONL)
         self.verdicts_path = os.path.join(self.dir, claude_temp.AUDIT_VERDICTS)
         self.residue_path = os.path.join(self.dir, RESIDUE_JSONL)
@@ -1376,8 +1377,8 @@ COUNT_SEPARATOR = "   "
 STATUS_COUNT = "{status}: {count}"
 DEMOTED = "  DEMOTED to stale-evidence: {id}"
 PAGE_STALE_DEMOTED = (
-    "PAGE STALE: {url} no longer shows these verdicts; re-record them, run page, then republish that file to that url "
-    "before handing off"
+    "PAGE STALE: {path} no longer shows these verdicts; re-record them, run page, then report that file again before "
+    "handing off"
 )
 NO_ACTION_ROW = "  [no-action] {id}: {text}  <- {evidence}"
 NO_ACTION_TEXT = 120
@@ -1405,8 +1406,8 @@ def report_head_lines(
         ),
     ]
     lines += [DEMOTED.format(id=short_id(message_id)) for message_id in demoted]
-    if demoted and state.get(PAGE_URL_FIELD):
-        lines.append(PAGE_STALE_DEMOTED.format(url=state[PAGE_URL_FIELD]))
+    if demoted and cache.files.exists(cache.page_path):
+        lines.append(PAGE_STALE_DEMOTED.format(path=cache.page_path))
     for m in sorted(messages, key=position_key(state)):
         verdict = verdicts.get(m[claude_code_protocol.BLOCK_ID])
         if verdict and verdict[STATUS_FIELD] == NO_ACTION:
@@ -1816,131 +1817,50 @@ def prompt_only_rows(
     return rows
 
 
-TITLE_SLOT = "__TITLE__"
 DATA_SLOT = "__DATA__"
 DATA_OPEN = '<script type="application/json" id="audit-data">'
 DATA_CLOSE = "</script>"
 PAGE_TITLE = "Session audit {session}"
-TITLE_OPEN = "<title>"
-TITLE_CLOSE = "</title>"
 TITLE_ID_WIDTH = 8
 PAYLOAD_ESCAPES = (("<", "\\u003c"), (">", "\\u003e"), ("&", "\\u0026"))
 MESSAGE_TEXT = 600
 VERDICT_TEXT = 400
 VARIANT_TEXT = 300
-PAGE_TEMPLATE = (
-    TITLE_OPEN
-    + TITLE_SLOT
-    + TITLE_CLOSE
-    + """
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
-<style>
-/* One reading column: the verdict and tiles, the repeated-question ledger, then the open list. */
-:root {
-  --bg: #f6f6f3; --surface: #fcfcfb; --ink: #16181d; --ink-2: #4c4f57; --muted: #7f8188; --rule: #e1e0d9;
-  --track: #ecebe6; --accent: #2a78d6;
-  --closed: #0ca30c; --waiting: #fab219; --outstanding: #d03b3b; --unexamined: #a3a19a;
-  --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #111110; --surface: #1a1a19; --ink: #f2f1ed; --ink-2: #c3c2b7; --muted: #8f8d86; --rule: #2c2c2a;
-    --track: #262624; --accent: #3987e5; --unexamined: #6e6c66; color-scheme: dark;
-  }
-}
-:root[data-theme="dark"] {
-  --bg: #111110; --surface: #1a1a19; --ink: #f2f1ed; --ink-2: #c3c2b7; --muted: #8f8d86; --rule: #2c2c2a;
-  --track: #262624; --accent: #3987e5; --unexamined: #6e6c66; color-scheme: dark;
-}
-body { background: var(--bg); color: var(--ink); font: 15px/1.55 var(--sans); }
-.wrap { max-width: 1040px; margin: 0 auto; padding-inline: 16px; padding-block: 28px 56px; display: grid; gap: 36px; }
-h1, h2 { text-wrap: balance; margin: 0; font-weight: 600; }
-h1 { font-size: 1.75rem; letter-spacing: -0.01em; }
-h2 { font-size: 1.15rem; }
-section { display: grid; gap: 14px; min-width: 0; }
-.mono { font-family: var(--mono); font-size: 0.85em; }
-.label { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
-.lede { color: var(--ink-2); margin: 0; max-width: 68ch; }
-header { display: grid; gap: 10px; }
-.meta { display: flex; flex-wrap: wrap; gap: 8px 18px; color: var(--ink-2); font-size: 0.9rem; }
-.verdict { font-size: 1.05rem; font-weight: 600; margin: 0; }
-.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
-.tile { background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; padding: 12px 16px;
-  display: grid; gap: 2px; }
-.tile .value { font-size: 1.9rem; font-weight: 600; line-height: 1.2; }
-.statusbar { display: flex; gap: 2px; height: 14px; }
-.statusbar span { border-radius: 2px; min-width: 3px; }
-.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 0.88rem; color: var(--ink-2); }
-.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px;
-  vertical-align: baseline; }
-.questions { display: grid; gap: 10px; }
-.q { background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; padding: 12px 16px;
-  display: grid; grid-template-columns: 4.5rem minmax(0, 1fr); gap: 4px 16px; }
-.q .count { font-size: 1.6rem; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.1; }
-.q .body { display: grid; gap: 8px; min-width: 0; }
-.q .text { margin: 0; overflow-wrap: anywhere; }
-.track { height: 6px; background: var(--track); border-radius: 3px; overflow: hidden; }
-.track span { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
-.chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.chip { font-size: 0.78rem; color: var(--ink-2); border: 1px solid var(--rule); border-radius: 999px;
-  padding: 1px 9px; }
-.chip.alarm { color: var(--ink); border-color: var(--outstanding); }
-details summary { cursor: pointer; color: var(--ink-2); font-size: 0.88rem; }
-details summary:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-details ul, ul.stops { margin: 8px 0 0; padding-left: 18px; color: var(--ink-2); font-size: 0.88rem;
-  display: grid; gap: 4px; overflow-wrap: anywhere; }
-.table-wrap { overflow-x: auto; border: 1px solid var(--rule); border-radius: 6px; background: var(--surface); }
-table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
-th, td { text-align: left; vertical-align: top; padding: 8px 12px; border-bottom: 1px solid var(--rule); }
-th { font-weight: 500; color: var(--muted); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; }
-tr:last-child td { border-bottom: 0; }
-td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
-td.text { min-width: 18rem; overflow-wrap: anywhere; }
-.pill { white-space: nowrap; font-size: 0.8rem; }
-.empty { color: var(--ink-2); margin: 0; }
-@media (max-width: 520px) { .q { grid-template-columns: minmax(0, 1fr); } }
-</style>
-<div class="wrap" id="page">
-  <header>
-    <span class="label">Session audit</span>
+PAGE_MARKUP = """<div class="{{page}}">
+  <header class="{{header}}">
+    <span class="{{label}}">Session audit</span>
     <h1 id="heading"></h1>
-    <p class="verdict" id="verdict"></p>
-    <div class="meta" id="meta"></div>
+    <p class="m-0 font-semibold" id="verdict"></p>
+    <div class="{{meta}}" id="meta"></div>
   </header>
-  <div class="tiles" id="tiles"></div>
+  <div class="{{tiles}}" id="tiles"></div>
   <section aria-labelledby="status-heading">
     <h2 id="status-heading">Operator messages by status</h2>
-    <div class="statusbar" id="statusbar" role="img"></div>
-    <div class="legend" id="legend"></div>
+    <div class="{{track}}" id="statusbar" role="img"></div>
+    <div class="{{legend}}" id="legend"></div>
   </section>
   <section aria-labelledby="questions-heading">
     <h2 id="questions-heading">Questions asked more than once</h2>
-    <p class="lede" id="questions-lede"></p>
-    <div class="questions" id="questions"></div>
+    <p class="{{lede}}" id="questions-lede"></p>
+    <div class="{{stack}}" id="questions"></div>
   </section>
   <section aria-labelledby="streaks-heading">
     <h2 id="streaks-heading">Asked again before you replied</h2>
-    <p class="lede" id="streaks-lede"></p>
-    <div class="questions" id="streaks"></div>
+    <p class="{{lede}}" id="streaks-lede"></p>
+    <div class="{{stack}}" id="streaks"></div>
   </section>
   <section aria-labelledby="open-heading">
     <h2 id="open-heading">Still open</h2>
-    <div id="open"></div>
+    <div class="min-w-0" id="open"></div>
   </section>
 </div>
 """
-    + DATA_OPEN
-    + DATA_SLOT
-    + DATA_CLOSE
-    + """
+PAGE_SCRIPT = """
 <script>
 (function () {
   var data = JSON.parse(document.getElementById("audit-data").textContent);
-  var GROUPS = [["closed", "Closed"], ["waiting", "Needs a decision or a gate"], ["outstanding", "Outstanding"],
-                ["unexamined", "Unexamined"]];
+  var GROUPS = [["closed", "Closed", "bg-done"], ["waiting", "Needs a decision or a gate", "bg-wait"],
+                ["outstanding", "Outstanding", "bg-critical"], ["unexamined", "Unexamined", "bg-muted"]];
   function el(tag, cls, text) {
     var node = document.createElement(tag);
     if (cls) { node.className = cls; }
@@ -1951,9 +1871,16 @@ td.text { min-width: 18rem; overflow-wrap: anywhere; }
     for (var i = 1; i < arguments.length; i++) { parent.appendChild(arguments[i]); }
     return parent;
   }
-  function swatch(group) { var s = el("span", "swatch"); s.style.background = "var(--" + group + ")"; return s; }
+  function swatch(group) {
+    var found = GROUPS.filter(function (g) { return g[0] === group; })[0];
+    return el("span", "{{swatch}} " + found[2]);
+  }
   function stamp(ts) {
     return ts ? String(ts).replace("T", " ").replace(/\\.\\d+/, "").replace("Z", " UTC") : "unknown";
+  }
+  function repeat(count, body) {
+    return add(el("article", "{{card}} border-l-wait"),
+               add(el("div", "{{card-head}}"), el("span", "{{badge}} text-wait", "\\u00d7" + count)), body);
   }
 
   document.getElementById("heading").textContent = data.session;
@@ -1964,10 +1891,10 @@ td.text { min-width: 18rem; overflow-wrap: anywhere; }
       ? "Nothing outstanding: every operator message is closed with evidence."
       : openCount + " of " + data.total + " operator messages are not closed.");
   var meta = document.getElementById("meta");
-  add(meta, el("span", null,"Transcripts: " + data.chain.join(" \\u2192 ")),
-      el("span", null,"Synced " + stamp(data.synced_at)),
-      el("span", null,data.reconciled ? "Reconcile matched at this sync" : "Reconcile not run since the last sync"),
-      el("span", null,"Generated " + stamp(data.generated_at)));
+  add(meta, el("span", null, "Transcripts: " + data.chain.join(" \\u2192 ")),
+      el("span", null, "Synced " + stamp(data.synced_at)),
+      el("span", null, data.reconciled ? "Reconcile matched at this sync" : "Reconcile not run since the last sync"),
+      el("span", null, "Generated " + stamp(data.generated_at)));
 
   var repeated = data.questions.filter(function (c) { return c.count > 1; });
   var repeatAsks = repeated.reduce(function (n, c) { return n + c.count - 1; }, 0);
@@ -1977,7 +1904,8 @@ td.text { min-width: 18rem; overflow-wrap: anywhere; }
                ["Questions asked", data.question_total], ["Asked more than once", repeated.length],
                ["Asked again before a reply", repeatStops]];
   tiles.forEach(function (t) {
-    add(document.getElementById("tiles"), add(el("div", "tile"), el("span", "label", t[0]), el("span", "value", t[1])));
+    add(document.getElementById("tiles"),
+        add(el("div", "{{tile}}"), el("span", "{{label}}", t[0]), el("span", "{{tile-value}}", t[1])));
   });
 
   var counts = data.counts;
@@ -1986,13 +1914,11 @@ td.text { min-width: 18rem; overflow-wrap: anywhere; }
   GROUPS.forEach(function (g) {
     var n = counts[g[0]] || 0;
     if (n) {
-      var seg = el("span");
-      seg.style.flex = String(n);
-      seg.style.background = "var(--" + g[0] + ")";
+      var seg = el("span", "min-w-[3px] grow-[" + n + "] " + g[2]);
       seg.title = g[1] + ": " + n;
       bar.appendChild(seg);
     }
-    var item = el("span", null,g[1] + " " + n); item.insertBefore(swatch(g[0]), item.firstChild);
+    var item = el("span", null, g[1] + " " + n); item.insertBefore(swatch(g[0]), item.firstChild);
     document.getElementById("legend").appendChild(item);
   });
 
@@ -2001,31 +1927,30 @@ td.text { min-width: 18rem; overflow-wrap: anywhere; }
       + " of those came with no operator message since the previous ask. A closing ask ended a turn; an inline ask"
       + " was followed by more work; an ask-tool ask is an AskUserQuestion prompt."
     : "No question was asked more than once.";
-  var most = repeated.length ? repeated[0].count : 1;
   repeated.forEach(function (c) {
-    var body = el("div", "body");
-    var fill = el("span"); fill.style.width = (100 * c.count / most) + "%";
-    add(body, el("p", "text", c.text), add(el("div", "track"), fill));
-    var chips = el("div", "chips");
-    add(chips, el("span", "chip", c.verbatim + " verbatim"));
-    if (c.reworded) { chips.appendChild(el("span", "chip", c.reworded + " reworded")); }
+    var body = el("div", "{{stack}}");
+    body.appendChild(el("p", "{{text}}", c.text));
+    var badges = el("div", "{{badges}}");
+    badges.appendChild(el("span", "{{badge}} text-muted", c.verbatim + " verbatim"));
+    if (c.reworded) { badges.appendChild(el("span", "{{badge}} text-muted", c.reworded + " reworded")); }
     ["closing", "inline", "ask-tool"].forEach(function (k) {
-      if (c.kinds[k]) { chips.appendChild(el("span", "chip", c.kinds[k] + " " + k)); }
+      if (c.kinds[k]) { badges.appendChild(el("span", "{{badge}} text-muted", c.kinds[k] + " " + k)); }
     });
-    if (c.unanswered) { chips.appendChild(el("span", "chip alarm", c.unanswered + " with no reply between")); }
-    body.appendChild(chips);
+    if (c.unanswered) {
+      badges.appendChild(el("span", "{{badge}} text-critical", c.unanswered + " with no reply between"));
+    }
+    body.appendChild(badges);
     var details = el("details");
-    details.appendChild(el("summary", null,"First " + stamp(c.first) + ", last " + stamp(c.last)));
-    var list = el("ul");
-    c.variants.forEach(function (v) { list.appendChild(el("li", null,"Reworded \\u00d7" + v[0] + ": " + v[1])); });
+    details.appendChild(el("summary", "{{fold-small}}", "First " + stamp(c.first) + ", last " + stamp(c.last)));
+    var list = el("ul", "{{bullets}} mt-2");
+    c.variants.forEach(function (v) { list.appendChild(el("li", null, "Reworded \\u00d7" + v[0] + ": " + v[1])); });
     c.asks.forEach(function (a) {
-      var li = el("li", null,stamp(a.ts) + "  " + a.kind + "  ");
-      li.appendChild(el("span", "mono", a.uuid));
+      var li = el("li", null, stamp(a.ts) + "  " + a.kind + "  ");
+      li.appendChild(el("span", "{{mono}}", a.uuid));
       list.appendChild(li);
     });
     details.appendChild(list); body.appendChild(details);
-    add(document.getElementById("questions"),
-        add(el("article", "q"), el("span", "count", "\\u00d7" + c.count), body));
+    add(document.getElementById("questions"), repeat(c.count, body));
   });
 
   document.getElementById("streaks-lede").textContent = data.streaks.length
@@ -2033,37 +1958,38 @@ td.text { min-width: 18rem; overflow-wrap: anywhere; }
       + data.streaks.length + " runs. This counts stops, whatever the wording of each ask."
     : "Every stop that ended on an ask was answered before the next one.";
   data.streaks.forEach(function (streak) {
-    var body = el("div", "body"), list = el("ul", "stops");
-    body.appendChild(el("p", "text", "First " + stamp(streak[0].ts) + ", last " + stamp(streak[streak.length - 1].ts)));
-    streak.forEach(function (stop) { list.appendChild(el("li", null,stamp(stop.ts) + "  " + stop.asks.join(" / "))); });
+    var body = el("div", "{{stack}}"), list = el("ul", "{{bullets}}");
+    body.appendChild(el("p", "{{text}}",
+                        "First " + stamp(streak[0].ts) + ", last " + stamp(streak[streak.length - 1].ts)));
+    streak.forEach(function (stop) {
+      list.appendChild(el("li", null, stamp(stop.ts) + "  " + stop.asks.join(" / ")));
+    });
     body.appendChild(list);
-    add(document.getElementById("streaks"),
-        add(el("article", "q"), el("span", "count", "\\u00d7" + streak.length), body));
+    add(document.getElementById("streaks"), repeat(streak.length, body));
   });
 
-  function table(rows, withEvidence) {
-    var wrap = el("div", "table-wrap"), t = el("table"), head = el("tr");
-    ["#", "Status", "Id", "Channel", "Message"].concat(withEvidence ? ["Evidence"] : []).forEach(function (h) {
-      head.appendChild(el("th", null,h));
+  function table(rows) {
+    var wrap = el("div", "{{table}}"), t = el("table"), head = el("tr");
+    ["#", "Status", "Id", "Channel", "Message", "Evidence"].forEach(function (h) {
+      head.appendChild(el("th", null, h));
     });
     add(t, add(el("thead"), head));
     var tbody = el("tbody");
     rows.forEach(function (m) {
-      var tr = el("tr"), pill = el("span", "pill", m.status);
-      pill.insertBefore(swatch(m.group), pill.firstChild);
-      add(tr, el("td", "num", m.seq), add(el("td"), pill), add(el("td"), el("span", "mono", m.id)),
-          el("td", null,m.channel), el("td", "text", m.text));
-      if (withEvidence) { tr.appendChild(el("td", "text", m.evidence)); }
-      tbody.appendChild(tr);
+      var status = el("span", "whitespace-nowrap", m.status);
+      status.insertBefore(swatch(m.group), status.firstChild);
+      tbody.appendChild(add(el("tr"), el("td", "tabular-nums whitespace-nowrap", m.seq), add(el("td"), status),
+          add(el("td"), el("span", "{{mono}}", m.id)), el("td", null, m.channel),
+          el("td", "min-w-72 wrap-anywhere", m.text), el("td", "min-w-72 wrap-anywhere", m.evidence)));
     });
     return add(wrap, add(t, tbody));
   }
   document.getElementById("open").appendChild(
-    openCount ? table(data.messages, true) : el("p", "empty", "Nothing is open."));
+    openCount ? table(data.messages) : el("p", "{{empty}}", "Nothing is open."));
 })();
 </script>
 """
-)
+PAGE_TEMPLATE = report_page.styled(PAGE_MARKUP) + DATA_OPEN + DATA_SLOT + DATA_CLOSE + report_page.styled(PAGE_SCRIPT)
 
 
 def page_data(cache: Cache) -> dict[str, Any]:
@@ -2139,12 +2065,12 @@ def page_data(cache: Cache) -> dict[str, Any]:
     }
 
 
-def render_page(data: dict[str, Any]) -> str:
+def render_page(data: dict[str, Any], head: str) -> str:
     payload = json.dumps(data, ensure_ascii=False, indent=JSON_INDENT)
     for character, escaped in PAYLOAD_ESCAPES:
         payload = payload.replace(character, escaped)
-    title = html.escape(PAGE_TITLE.format(session=data[SESSION_FIELD][:TITLE_ID_WIDTH]))
-    return PAGE_TEMPLATE.replace(TITLE_SLOT, title, ONE_REPLACEMENT).replace(DATA_SLOT, payload, ONE_REPLACEMENT)
+    title = PAGE_TITLE.format(session=data[SESSION_FIELD][:TITLE_ID_WIDTH])
+    return report_page.opening(title, head) + PAGE_TEMPLATE.replace(DATA_SLOT, payload, ONE_REPLACEMENT)
 
 
 NO_SESSION = "no session id: pass --session or run inside Claude Code ($CLAUDE_CODE_SESSION_ID)"
@@ -2389,7 +2315,7 @@ def cmd_context(options: argparse.Namespace, audit: Audit) -> tuple[int, list[st
 REJECTED = "REJECTED: {problem}"
 RECORDED = "recorded {status} for {id}"
 PAGE_STALE_RECORDED = (
-    "PAGE STALE: {url} no longer shows this verdict; run page, then republish that file to that url before handing off"
+    "PAGE STALE: {path} no longer shows this verdict; run page, then report that file again before handing off"
 )
 
 
@@ -2401,9 +2327,8 @@ def cmd_record(options: argparse.Namespace, audit: Audit) -> tuple[int, list[str
         return exit_codes.FAILED, [REJECTED.format(problem=problem)]
     lines = [RECORDED.format(status=options.status, id=options.id)]
     publish_open_findings(cache)
-    url = cache.state().get(PAGE_URL_FIELD)
-    if url:
-        lines.append(PAGE_STALE_RECORDED.format(url=url))
+    if cache.files.exists(cache.page_path):
+        lines.append(PAGE_STALE_RECORDED.format(path=cache.page_path))
     return exit_codes.SUCCEEDED, lines
 
 
@@ -2519,33 +2444,25 @@ def cmd_questions(options: argparse.Namespace, audit: Audit) -> tuple[int, list[
     return exit_codes.SUCCEEDED, lines
 
 
-RECORDED_URL = "recorded page url {url}"
 UNEXAMINED_LEFT = "{count} message(s) have no verdict (`pending` lists them)"
 NOT_RECONCILED = "reconcile has not matched at the current sync"
 PAGE_NOT_WRITTEN = "PAGE NOT WRITTEN: the page reports a finished audit, and {missing}"
 PAGE_LINE = "PAGE: {path}"
-PUBLISHED_BEFORE = "Published before at {url}: republish this file to that url"
-NOT_PUBLISHED = "Not published yet: publish this file, then record its url with page --record-url URL"
+HAND_OVER = "Hand it over: session_record_cli.py report session-audit with a title, a summary and this file"
 
 
 def cmd_page(options: argparse.Namespace, audit: Audit) -> tuple[int, list[str]]:
     _, cache = resolve(options, audit)
     state = cache.state()
-    if options.record_url:
-        state[PAGE_URL_FIELD] = options.record_url
-        cache.write_state(state)
-        return exit_codes.SUCCEEDED, [RECORDED_URL.format(url=options.record_url)]
     unexamined = [m for m, status in open_messages(cache) if status == UNEXAMINED]
     missing = [UNEXAMINED_LEFT.format(count=len(unexamined))] if unexamined else []
     if not reconciled_now(state):
         missing.append(NOT_RECONCILED)
     if missing:
         return exit_codes.FAILED, [PAGE_NOT_WRITTEN.format(missing=PROBLEM_SEPARATOR.join(missing))]
-    out = options.out or os.path.join(cache.dir, PAGE_FILE)
-    atomic_write.write(out, render_page(page_data(cache)).encode(text_lines.UTF8), audit.files)
-    lines = [PAGE_LINE.format(path=out)]
-    lines.append(PUBLISHED_BEFORE.format(url=state[PAGE_URL_FIELD]) if state.get(PAGE_URL_FIELD) else NOT_PUBLISHED)
-    return exit_codes.SUCCEEDED, lines
+    out = options.out or cache.page_path
+    atomic_write.write(out, render_page(page_data(cache), audit.report_head()).encode(text_lines.UTF8), audit.files)
+    return exit_codes.SUCCEEDED, [PAGE_LINE.format(path=out), HAND_OVER]
 
 
 MISMATCH_HEAD = "=== {name}"
@@ -2620,7 +2537,6 @@ THROUGH_FLAG = "--through"
 MESSAGES_FLAG = "--messages"
 EVIDENCE_FILE_FLAG = "--evidence-file"
 OUT_FLAG = "--out"
-RECORD_URL_FLAG = "--record-url"
 PROJECT_DIR_FLAG = "--project-dir"
 DEFAULT_MAX_CHARS = 8000
 
@@ -2683,7 +2599,6 @@ def parser() -> argparse.ArgumentParser:
     page_parser = sub.add_parser(PAGE_COMMAND)
     common(page_parser)
     page_parser.add_argument(OUT_FLAG)
-    page_parser.add_argument(RECORD_URL_FLAG)
     sweep_parser = sub.add_parser(SWEEP_COMMAND)
     common(sweep_parser)
     sweep_parser.add_argument(PROJECT_DIR_FLAG)

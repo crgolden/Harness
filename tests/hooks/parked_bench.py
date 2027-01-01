@@ -5,16 +5,15 @@ from typing import Any
 from harness.hooks import (
     parked_questions,
     parking_lot_fields,
-    question_mentions,
+    record_rules,
     recorded_questions,
 )
-from harness.shared import artifact_db_calls, claude_temp, hook_marks, stop_tokens, text_lines
 from harness.shared import claude_code_protocol as protocol
+from harness.shared import claude_temp, stop_tokens, text_lines
 from harness.shared.adapter_set import Adapters
 from harness.testing import generated
 from harness.transcripts import handle, session
 from tests import operator_signer
-from tests.artifact_results import as_text, listed
 from tests.fakes import FakeFiles, fake_adapters
 from tests.transcript_records import compact_lines
 from tests.transcripts import transcript_fixtures
@@ -64,8 +63,13 @@ def recorded_question(document: str, *, withdrawn_at: str | None = None) -> Reco
         parking_lot_fields.CONTEXT: generated.text(),
         parking_lot_fields.RECOMMENDATION: generated.text(),
         parking_lot_fields.OPTIONS: [generated.text()],
+        record_rules.ASKEDAT: stamp(moment()),
         recorded_questions.WITHDRAWN_AT: withdrawn_at,
     }
+
+
+def recorded_as(document: str, question: str) -> Record:
+    return {**recorded_question(document), parking_lot_fields.QUESTION: question}
 
 
 def recorded_answer(document: str) -> Record:
@@ -101,7 +105,6 @@ class Bench:
         self.files = FakeFiles()
         self.transcript = transcript_fixtures.placed(self.files.temp)
         self.session = generated.session_id()
-        self.page = generated.host()
         self.adapters = fake_adapters(self.files)
 
     def keep_record(self, *held: Record, answers: tuple[Record, ...] = ()) -> None:
@@ -110,23 +113,11 @@ class Bench:
     def parked(self) -> parked_questions.Parked:
         return parked_questions.process_parked(self.adapters)
 
-    def resumed_reads(self, records: list[Record], split: int) -> tuple[bool, Record]:
-        self.write(records[:split])
-        self.reads()
-        self.write(records)
-        return self.reads()
-
     def write(self, records: list[Record]) -> None:
         transcript_fixtures.write_bytes(self.files, self.transcript, compact_lines(*records))
 
-    def reads(self) -> tuple[bool, Record]:
-        return parked_questions.page_reads_this_turn(self.transcript, self.page, parked=self.parked())
-
-    def writes(self) -> list[tuple[Record, str]]:
-        return parked_questions.parked_writes(self.transcript, self.page, parked=self.parked())
-
     def questions(self) -> list[tuple[str, str]]:
-        return parked_questions.parked_questions(self.transcript, self.page, parked=self.parked())
+        return parked_questions.parked_questions(self.transcript, parked=self.parked())
 
 
 def use_id() -> str:
@@ -142,10 +133,6 @@ def user(content: Any, at: datetime | None = None, **marks: Any) -> Record:
 
 def typed(at: datetime | None = None) -> Record:
     return user(generated.text(), at, **{protocol.ORIGIN: {protocol.ORIGIN_KIND: protocol.HUMAN}})
-
-
-def peer_turn(at: datetime | None = None) -> Record:
-    return user(generated.text(), at, **{protocol.ORIGIN: {protocol.ORIGIN_KIND: protocol.PEER}})
 
 
 def rider(at: datetime | None = None) -> Record:
@@ -165,23 +152,6 @@ def feedback(body: str) -> Record:
     return user([part], None, **{protocol.IS_META: True})
 
 
-def hook_feedback() -> Record:
-    return feedback(hook_marks.STOP_HOOK_MARK + generated.blank() + generated.text())
-
-
-def call(identifier: str, tool_input: Record, at: datetime | None = None) -> Record:
-    part = {
-        protocol.TYPE: protocol.TOOL_USE,
-        protocol.TOOL_NAME_FIELD: protocol.ARTIFACT_DATA,
-        protocol.BLOCK_ID: identifier,
-        protocol.TOOL_INPUT_FIELD: tool_input,
-    }
-    record: Record = {protocol.TYPE: protocol.ASSISTANT, protocol.MESSAGE: {protocol.CONTENT: [part]}}
-    if at is not None:
-        record[protocol.TIMESTAMP] = stamp(at)
-    return record
-
-
 def result(identifier: str, text: str, at: datetime | None = None, is_error: bool = False) -> Record:
     part = {
         protocol.TYPE: protocol.TOOL_RESULT,
@@ -190,54 +160,3 @@ def result(identifier: str, text: str, at: datetime | None = None, is_error: boo
         protocol.IS_ERROR: is_error,
     }
     return user([part], at)
-
-
-def park_input(page: str, document: str, question: str) -> Record:
-    return {
-        protocol.ACTION: protocol.ARTIFACT_SET,
-        protocol.ARTIFACT_URL: page,
-        protocol.COLLECTION: parking_lot_fields.QUESTIONS,
-        protocol.DOC_ID: document,
-        protocol.DOCUMENT_DATA: {
-            parking_lot_fields.QUESTION: question,
-            parking_lot_fields.STATUS: parking_lot_fields.OPEN,
-        },
-    }
-
-
-def landed_park(page: str, document: str, question: str) -> list[Record]:
-    identifier = use_id()
-    return [call(identifier, park_input(page, document, question)), result(identifier, generated.text())]
-
-
-def full_read(page: str) -> Record:
-    return {
-        protocol.ACTION: protocol.ARTIFACT_QUERY,
-        protocol.ARTIFACT_URL: page,
-        protocol.COLLECTION: parking_lot_fields.QUESTIONS,
-        protocol.ARTIFACT_QUERY: {
-            protocol.ARTIFACT_WHERE: [question_mentions.ANSWERED_FILTER],
-            protocol.ARTIFACT_LIMIT: question_mentions.FULL_PAGE_LIMIT,
-        },
-    }
-
-
-def incremental_read(page: str, since: datetime) -> Record:
-    clause = [parking_lot_fields.ANSWERED_AT, artifact_db_calls.AFTER, stamp(since)]
-    return {
-        protocol.ACTION: protocol.ARTIFACT_QUERY,
-        protocol.ARTIFACT_URL: page,
-        protocol.COLLECTION: parking_lot_fields.QUESTIONS,
-        protocol.ARTIFACT_QUERY: {
-            protocol.ARTIFACT_WHERE: [question_mentions.ANSWERED_FILTER, clause],
-            protocol.ARTIFACT_LIMIT: question_mentions.FULL_PAGE_LIMIT,
-        },
-    }
-
-
-def documents(document: str, status: str, cursor: str | None = None) -> str:
-    return as_text(listed([(document, {parking_lot_fields.STATUS: status})], cursor))
-
-
-def read_records(identifier: str, tool_input: Record, answer: str, called: datetime, landed: datetime) -> list[Record]:
-    return [call(identifier, tool_input, called), result(identifier, answer, landed)]

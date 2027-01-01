@@ -13,6 +13,7 @@ from harness.hooks import (
     declaration_fields,
     landing_claims,
     parking_lot_fields,
+    recorded_questions,
     stop_timings,
 )
 from harness.shared import (
@@ -80,9 +81,6 @@ RE_QUESTION_ID = deferred_pattern.deferred(parking_lot_fields.QUESTION_LETTER + 
 RE_PEER_NAME = deferred_pattern.deferred(r"[A-Za-z0-9][\w.-]*")
 OPERATOR_PEER = "operator"
 RE_SESSION_ID = deferred_pattern.deferred(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-ROW_FROM = "from"
-ROW_TO = "to"
-ROW_AT = "at"
 ONE_MATCH = 1
 NO_COMMIT_TIME = 0
 SEPARATOR_LENGTH = len(os.sep)
@@ -185,11 +183,11 @@ UNRECORDED_REASON = messages.Message(
     "than the newest: {ids}. An unrecorded message is an ask nobody has checked was met. Run "
     "scripts/session_audit.py sync,then record each one, before handing off.",
 )
-STALE_PAGE_REASON = messages.Message(
-    "work_product_closure.STALE_PAGE_REASON",
-    "your work product is not closed: this session's audit page was published before its newest verdict ({at}), so "
-    "the operator reads verdicts older than the audit's. Run scripts/session_audit.py page, then publish that file "
-    "to the url it names, before handing off.",
+STALE_REPORT_REASON = messages.Message(
+    "work_product_closure.STALE_REPORT_REASON",
+    "your work product is not closed: this session's audit report was recorded before its newest verdict ({at}), so "
+    "the operator reads verdicts older than the audit's. Run scripts/session_audit.py page, then the "
+    "session_record_cli.py report command it prints, before handing off.",
 )
 LEFTOVER_REASON = messages.Message(
     "work_product_closure.LEFTOVER_REASON",
@@ -257,29 +255,25 @@ PEER_ITEM_LANDED = messages.Message(
 )
 HANDOFF_NEEDS_PEER = messages.Message(
     "work_product_closure.HANDOFF_NEEDS_PEER",
-    "a handoff wait needs a peer session id and the board handoffs row id",
+    "a handoff wait needs a peer session id and the id of a hand-off in this session's record",
 )
 HANDOFF_UNREAD = messages.Message(
     "work_product_closure.HANDOFF_UNREAD",
-    "no read in this turn shows handoffs/{handoff}: read it on the board",
+    "this session's record holds no hand-off {handoff}: session_record_cli.py show lists them",
 )
 HANDOFF_NOT_OURS = messages.Message(
     "work_product_closure.HANDOFF_NOT_OURS",
-    "handoffs/{handoff} is not from this session to peer {peer}",
+    "hand-off {handoff} is not to peer {peer}",
 )
 HANDOFF_CLOSED = messages.Message(
     "work_product_closure.HANDOFF_CLOSED",
-    "handoffs/{handoff} is {status}: read its answer and work the item",
-)
-HANDOFF_NO_TIME = messages.Message(
-    "work_product_closure.HANDOFF_NO_TIME",
-    "handoffs/{handoff} carries no readable at",
+    "peer {peer} took hand-off {handoff}: read its outcome and work the item",
 )
 HANDOFF_STALE = messages.Message(
     "work_product_closure.HANDOFF_STALE",
-    "handoffs/{handoff} has waited over {seconds} seconds: check the peer and work the item",
+    "hand-off {handoff} has waited over {seconds} seconds: check the peer and work the item",
 )
-HANDOFF_OWED = messages.Message("work_product_closure.HANDOFF_OWED", "peer {peer} owes handoffs/{handoff}")
+HANDOFF_OWED = messages.Message("work_product_closure.HANDOFF_OWED", "peer {peer} owes hand-off {handoff}")
 
 
 class ClosureFiles(
@@ -363,7 +357,7 @@ class LiveAudits:
     def stale(self, session_id: str) -> datetime | None:
         from harness.hooks import declared_items
 
-        return declared_items.stale_page(session_id, audits=self.audits)
+        return declared_items.stale_report(session_id, audits=self.audits)
 
 
 def peer_wait_max_in(environ: Mapping[str, str]) -> float | None:
@@ -1320,7 +1314,7 @@ def audited_problem(data: Record, session_id: str, path: str, *, closure: Closur
         )
         return messages.text(AUDITED_REASON, count=len(rows), rows=shown, path=path)
     stale = closure.audit.stale(session_id)
-    return messages.text(STALE_PAGE_REASON, at=stale.isoformat()) if stale else None
+    return messages.text(STALE_REPORT_REASON, at=stale.isoformat()) if stale else None
 
 
 def checkout_unlanded(checkout: str, cache: StatusCache | None = None, *, closure: Closure | Adapters) -> bool:
@@ -1519,8 +1513,7 @@ def peer_released_work(
 def verify_handoff_wait(
     wait: Record,
     live_peers: Iterable[str],
-    row: object,
-    own_session: str | None,
+    row: Record | None,
     max_age: float | None,
     now: float,
 ) -> tuple[str, str]:
@@ -1534,24 +1527,13 @@ def verify_handoff_wait(
     short = peer[: safe_names.SHORT_ID_LENGTH]
     if peer not in live_peer_ids(live_peers):
         return INVALID, messages.text(PEER_NOT_RUNNING, peer=short)
-    if not isinstance(row, dict):
+    if row is None:
         return INVALID, messages.text(HANDOFF_UNREAD, handoff=handoff)
-    sender, recipient = json_fields.text(row, ROW_FROM), json_fields.text(row, ROW_TO)
-    if (
-        sender is None
-        or own_session is None
-        or sender.lower() != own_session.lower()
-        or recipient is None
-        or recipient.lower() != peer
-    ):
+    if row[recorded_questions.TO_SESSION_ID] != peer:
         return INVALID, messages.text(HANDOFF_NOT_OURS, handoff=handoff, peer=short)
-    if row.get(parking_lot_fields.STATUS) != parking_lot_fields.OPEN:
-        return EXPIRED, messages.text(HANDOFF_CLOSED, handoff=handoff, status=row.get(parking_lot_fields.STATUS))
-    try:
-        written = datetime.fromisoformat(str(row.get(ROW_AT))).timestamp()
-    except TypeError, ValueError:
-        return INVALID, messages.text(HANDOFF_NO_TIME, handoff=handoff)
-    if now - written > max_age:
+    if row[recorded_questions.TAKEN_AT] is not None:
+        return EXPIRED, messages.text(HANDOFF_CLOSED, handoff=handoff, peer=short)
+    if now - datetime.fromisoformat(row[recorded_questions.HANDED_AT]).timestamp() > max_age:
         return EXPIRED, messages.text(HANDOFF_STALE, handoff=handoff, seconds=int(max_age))
     return WAITING, messages.text(HANDOFF_OWED, peer=short, handoff=handoff)
 

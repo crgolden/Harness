@@ -85,7 +85,7 @@ SCRIPT_ROUTE_FOLDERS = (claude_temp.CLAUDE_FOLDER,)
 REASON = messages.Message(
     "protected_path_check.REASON",
     "Blocked: {path} is inside a {folder} folder, where Claude Code asks for approval on every file-tool write "
-    "whatever settings.json allows, and nobody answers the master session's prompts, so this call would wait for "
+    "whatever settings.json allows, and nobody answers an unattended session's prompts, so this call would wait for "
     'good. Write the file from a script run through PowerShell (python "<script>" with the script in your '
     "scratchpad), which the allow rules approve, or leave the write out.",
 )
@@ -94,7 +94,7 @@ CODE_FOLDER_REASON = messages.Message(
     "protected_path_check.CODE_FOLDER_REASON",
     "Blocked: {path} is a protected path ({folder}), where Claude Code asks for approval on every file-tool write "
     "whatever settings.json allows, because a file there can run as code or change how a tool runs later (git and "
-    "husky hooks, shell and package-manager startup files, editor tasks). Nobody answers the master session's "
+    "husky hooks, shell and package-manager startup files, editor tasks). Nobody answers an unattended session's "
     "prompts, and no other route may stand in for that approval: leave the write out, and name it in your report "
     "as work for a session the operator attends.",
 )
@@ -188,7 +188,7 @@ def evaluate(
         return DEFER, None
     if holds_the_operators_words(target, files=files):
         return DENY, messages.text(OPERATOR_RECORD_REASON, path=target)
-    if not master_session.runs_as(master_session.MASTER_SESSION_VARIABLE, environ):
+    if not master_session.unattended(environ):
         return DEFER, None
     try:
         folder = protected_folder(target, transcript, files=files)

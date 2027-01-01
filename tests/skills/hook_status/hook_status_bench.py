@@ -273,7 +273,6 @@ class Bench:
         self.declarations = place()
         self.views: dict[str, Record | None] = {}
         self.broken_views: dict[str, Exception] = {}
-        self.urls: dict[str, str] = {}
         self.ejections: dict[str, str] = {}
         self.decision: tuple[str, str] = (protocol.ALLOW, generated.text())
         self.peer_failure: Exception | None = None
@@ -318,7 +317,6 @@ class Bench:
             progress=self.progress_of,
             declaration_path=self.declaration_path,
             read_view=self.read_view,
-            parking_url=self.urls.get,
             ejected=lambda session_id, transcript: self.ejections.get(session_id),
             peer_decision=self.peer_decision,
             transcript_by_id=self.transcript_by_id,

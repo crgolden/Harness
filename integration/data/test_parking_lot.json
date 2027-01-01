@@ -1,5 +1,7 @@
 {
   "temp": "parking_lot",
   "session": "00000000-0000-4000-8000-000000000001",
-  "state": "claude/parking-lot/00000000-0000-4000-8000-000000000001/state.json"
+  "key": "Fixture",
+  "checkout": "fixture-checkout",
+  "subject": "Fixture subject"
 }

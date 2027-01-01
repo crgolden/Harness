@@ -1,5 +1,6 @@
 import json
 import os
+from datetime import timedelta
 
 import pytest
 
@@ -8,6 +9,7 @@ from harness.shared import claude_temp, exit_codes, git_args, session_home, text
 from harness.testing import generated
 from tests import picks
 from tests.fakes import FakeFiles, FakeGit
+from tests.hooks import parked_bench
 from tests.hooks.declaration_bench import Bench, bench, repo_file
 
 
@@ -26,7 +28,7 @@ class HeldFiles(FakeFiles):
         super().__init__()
         self.tries: list[str] = []
 
-    def replace_existing(self, source: str, target: str) -> None:
+    def replace(self, source: str, target: str) -> None:
         self.tries.append(target)
         raise PermissionError(target)
 
@@ -201,6 +203,52 @@ def test_must_fail_at_once_and_leave_the_old_declaration_when_its_replace_is_ref
     with pytest.raises(PermissionError):
         declaration.write_whole(place.path, given, place.store)
     assert (files.texts, files.tries) == ({place.path: old}, [place.path])
+
+
+def pending_item(place: Bench) -> tuple[declaration.Doc, str, str]:
+    doc, asked = declaration.empty(), parked_bench.doc_id()
+    item_id = declaration.add(doc, generated.repo_name(), generated.text(), None, baseline=True)
+    declaration.set_pending(doc, item_id, asked)
+    return doc, item_id, asked
+
+
+def marking(item_id: str) -> dict[str, str]:
+    return {declaration_fields.EVENT_COMMAND: declaration_fields.PENDING, declaration_fields.ID: item_id}
+
+
+def test_must_date_a_pending_item_by_its_newest_mark() -> None:
+    place = bench().declared()
+    doc, item_id, asked = pending_item(place)
+    declaration.save(place.path, doc, marking(item_id), place.store)
+    place.now += timedelta(seconds=generated.number())
+    declaration.save(place.path, doc, marking(item_id), place.store)
+    assert declaration.pending_marks(place.path, place.store) == {asked: [place.now]}
+
+
+def test_control_a_mark_of_another_item_dates_nothing() -> None:
+    place = bench().declared()
+    declared, (doc, _, asked) = place.now, pending_item(place)
+    place.now += timedelta(seconds=generated.number())
+    declaration.save(place.path, doc, marking(generated.lowercase_token()), place.store)
+    assert declaration.pending_marks(place.path, place.store) == {asked: [declared]}
+
+
+def test_control_a_pending_item_no_event_dates_has_no_time() -> None:
+    place = bench()
+    doc, _, asked = pending_item(place)
+    written(place, doc)
+    assert declaration.pending_marks(place.path, place.store) == {asked: [None]}
+
+
+def test_control_an_item_waiting_on_nothing_has_no_mark() -> None:
+    place = bench()
+    declaration.save(place.path, a_doc(), {}, place.store)
+    assert declaration.pending_marks(place.path, place.store) == {}
+
+
+def test_control_an_absent_declaration_has_no_marks() -> None:
+    place = bench()
+    assert declaration.pending_marks(place.path, place.store) == {}
 
 
 def test_must_read_the_time_of_the_declare_event() -> None:

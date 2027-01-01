@@ -1,7 +1,7 @@
 import os
 from datetime import UTC, datetime
 
-from harness.hooks import declaration, declaration_fields, parking_lot_commits, parking_lot_fields
+from harness.hooks import declaration, declaration_fields, parking_lot_commits, recorded_questions
 from harness.hooks import work_product_closure as closure
 from harness.shared import checkout_status, env_names, exit_codes, safe_names, text_lines
 from harness.testing import generated
@@ -422,72 +422,65 @@ def test_control_no_file_there_has_no_newest_change() -> None:
 
 class HandoffWorld:
     def __init__(self) -> None:
-        self.own: str | None = generated.session_id()
         self.peer = generated.session_id()
         self.handoff: str | None = generated.lowercase_token()
         self.budget = float(generated.number())
         self.now = self.budget + float(generated.number())
-        self.row: object = self.read_row(self.own, self.peer, parking_lot_fields.OPEN, self.fresh())
+        self.row: closure.Record | None = self.read_row(self.peer, float(generated.natural_below(int(self.budget))))
 
-    def fresh(self) -> float:
-        return float(generated.natural_below(int(self.budget)))
-
-    def read_row(self, sender: str | None, receiver: str, status: str, age: float) -> closure.Record:
-        written = datetime.fromtimestamp(self.now - age, UTC).isoformat()
+    def read_row(self, receiver: str, age: float, taken_at: str | None = None) -> closure.Record:
         return {
-            closure.ROW_FROM: sender,
-            closure.ROW_TO: receiver,
-            parking_lot_fields.STATUS: status,
-            closure.ROW_AT: written,
+            recorded_questions.TO_SESSION_ID: receiver,
+            recorded_questions.HANDED_AT: datetime.fromtimestamp(self.now - age, UTC).isoformat(),
+            recorded_questions.TAKEN_AT: taken_at,
         }
 
-    def judge(self, live: bool = True, budget: float | None = None) -> tuple[str, str]:
+    def judge(self, live: bool = True) -> tuple[str, str]:
         wait = {declaration_fields.PEER: self.peer, declaration_fields.HANDOFF: self.handoff}
-        held = self.budget if budget is None else budget
-        return closure.verify_handoff_wait(wait, [self.peer] if live else [], self.row, self.own, held, self.now)
+        return closure.verify_handoff_wait(wait, [self.peer] if live else [], self.row, self.budget, self.now)
+
+    @property
+    def short(self) -> str:
+        return self.peer[: safe_names.SHORT_ID_LENGTH]
 
 
-def test_must_wait_on_an_open_fresh_row_to_a_live_peer() -> None:
+def test_must_wait_on_an_untaken_fresh_handoff_to_a_live_peer() -> None:
     world = HandoffWorld()
-    expected = closure.HANDOFF_OWED.format(peer=world.peer[: safe_names.SHORT_ID_LENGTH], handoff=world.handoff)
+    expected = closure.HANDOFF_OWED.format(peer=world.short, handoff=world.handoff)
     assert world.judge() == (closure.WAITING, expected)
 
 
-def test_must_refuse_a_handoff_wait_with_no_read_of_the_row() -> None:
+def test_must_refuse_a_wait_on_a_handoff_the_record_does_not_hold() -> None:
     world = HandoffWorld()
     world.row = None
     assert world.judge() == (closure.INVALID, closure.HANDOFF_UNREAD.format(handoff=world.handoff))
 
 
-def test_must_expire_a_wait_on_a_closed_row() -> None:
-    world, status = HandoffWorld(), generated.lowercase_token()
-    world.row = world.read_row(world.own, world.peer, status, world.fresh())
-    assert world.judge() == (closure.EXPIRED, closure.HANDOFF_CLOSED.format(handoff=world.handoff, status=status))
-
-
-def test_must_refuse_a_row_to_another_peer() -> None:
+def test_must_expire_a_wait_on_a_taken_handoff() -> None:
     world = HandoffWorld()
-    world.row = world.read_row(world.own, generated.session_id(), parking_lot_fields.OPEN, world.fresh())
-    expected = closure.HANDOFF_NOT_OURS.format(handoff=world.handoff, peer=world.peer[: safe_names.SHORT_ID_LENGTH])
+    taken = datetime.fromtimestamp(world.now, UTC).isoformat()
+    world.row = world.read_row(world.peer, float(generated.natural_below(int(world.budget))), taken)
+    expected = closure.HANDOFF_CLOSED.format(handoff=world.handoff, peer=world.short)
+    assert world.judge() == (closure.EXPIRED, expected)
+
+
+def test_must_refuse_a_handoff_to_another_peer() -> None:
+    world = HandoffWorld()
+    world.row = world.read_row(generated.session_id(), float(generated.natural_below(int(world.budget))))
+    expected = closure.HANDOFF_NOT_OURS.format(handoff=world.handoff, peer=world.short)
     assert world.judge() == (closure.INVALID, expected)
 
 
 def test_must_refuse_a_handoff_wait_on_a_peer_not_running_here() -> None:
     world = HandoffWorld()
-    assert picks.first(world.judge(live=False)) == closure.INVALID
+    assert world.judge(live=False) == (closure.INVALID, closure.PEER_NOT_RUNNING.format(peer=world.short))
 
 
-def test_must_expire_a_stale_row() -> None:
+def test_must_expire_a_stale_handoff() -> None:
     world = HandoffWorld()
-    world.row = world.read_row(world.own, world.peer, parking_lot_fields.OPEN, world.budget + generated.number())
+    world.row = world.read_row(world.peer, world.budget + generated.number())
     expected = closure.HANDOFF_STALE.format(handoff=world.handoff, seconds=int(world.budget))
     assert world.judge() == (closure.EXPIRED, expected)
-
-
-def test_must_refuse_a_row_with_no_readable_time() -> None:
-    world = HandoffWorld()
-    world.row = {**world.read_row(world.own, world.peer, parking_lot_fields.OPEN, world.fresh()), closure.ROW_AT: None}
-    assert world.judge() == (closure.INVALID, closure.HANDOFF_NO_TIME.format(handoff=world.handoff))
 
 
 def test_must_refuse_a_handoff_wait_naming_no_row() -> None:
@@ -502,22 +495,8 @@ def test_must_refuse_a_handoff_wait_naming_a_blank_row() -> None:
     assert world.judge() == (closure.INVALID, closure.HANDOFF_NEEDS_PEER)
 
 
-def test_must_refuse_a_row_judged_with_no_session_of_its_own() -> None:
-    world = HandoffWorld()
-    world.row = world.read_row(None, world.peer, parking_lot_fields.OPEN, world.fresh())
-    world.own = None
-    expected = closure.HANDOFF_NOT_OURS.format(handoff=world.handoff, peer=world.peer[: safe_names.SHORT_ID_LENGTH])
-    assert world.judge() == (closure.INVALID, expected)
-
-
 def test_must_refuse_a_handoff_wait_with_no_budget() -> None:
     world = HandoffWorld()
-    found = closure.verify_handoff_wait(
-        {declaration_fields.PEER: world.peer, declaration_fields.HANDOFF: world.handoff},
-        [world.peer],
-        world.row,
-        world.own,
-        None,
-        world.now,
-    )
+    wait = {declaration_fields.PEER: world.peer, declaration_fields.HANDOFF: world.handoff}
+    found = closure.verify_handoff_wait(wait, [world.peer], world.row, None, world.now)
     assert found == (closure.INVALID, closure.NO_PEER_WAIT_MAX.format(setting=env_names.HARNESS_PEER_WAIT_MAX_SECONDS))

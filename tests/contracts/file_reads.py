@@ -124,16 +124,16 @@ class KindFiles(ListedTextFiles, Protocol):
 class ReplacingFiles(Protocol):
     def is_file(self, path: str) -> bool: ...
 
-    def replace_existing(self, source: str, target: str) -> None: ...
+    def replace(self, source: str, target: str) -> None: ...
 
 
-def replacing_a_missing_target_raises_file_not_found_and_keeps_the_source(
+def replacing_with_a_missing_source_raises_file_not_found_and_keeps_the_target(
     files: ReplacingFiles, root: str, layout: Layout
 ) -> None:
-    source = os.path.join(root, layout.kinds, layout.kind_file)
+    target = os.path.join(root, layout.kinds, layout.kind_file)
     with pytest.raises(FileNotFoundError):
-        files.replace_existing(source, os.path.join(root, layout.missing))
-    assert files.is_file(source)
+        files.replace(os.path.join(root, layout.missing), target)
+    assert files.is_file(target)
 
 
 def a_missing_file_raises_file_not_found(files: ListedTextFiles, root: str, layout: Layout) -> None:

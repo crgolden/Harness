@@ -9,18 +9,16 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any, NamedTuple, TypeGuard
 
+from harness.shared import claude_code_protocol as protocol
 from harness.shared import (
-    artifact_db_calls,
     hook_marks,
     json_fields,
     plain_words,
-    sha256_digest,
     stop_tokens,
     text_lines,
     tool_work,
     utc_marks,
 )
-from harness.shared import claude_code_protocol as protocol
 
 
 class CallRole(enum.StrEnum):
@@ -35,13 +33,6 @@ KEPT_INPUT_KEYS = (
     protocol.TASK_ID,
     protocol.RUN_IN_BACKGROUND,
     protocol.DESCRIPTION,
-    protocol.ACTION,
-    protocol.COLLECTION,
-    protocol.DOC_ID,
-    protocol.ARTIFACT_URL,
-    protocol.ARTIFACT_ASSET,
-    protocol.ARTIFACT_TYPE_URL,
-    protocol.ARTIFACT_QUERY,
     protocol.PATTERN,
     protocol.SEND_TO,
     protocol.SEARCH_PATH,
@@ -207,10 +198,6 @@ class Row(RowParts):
         return self.judged(opens_with_origin)
 
     @functools.cached_property
-    def opens_any_turn(self) -> bool:
-        return self.judged(opens_any_turn)
-
-    @functools.cached_property
     def ends_operator_turn(self) -> bool:
         return self.judged(ends_operator_turn)
 
@@ -270,127 +257,11 @@ class NativeBlock(NamedTuple):
     target_name: str | None = None
 
 
-class DocKind(enum.StrEnum):
-    WRITE = "write"
-    READ = "read"
-    FOUND = "found"
-    PUBLISH = "publish"
-    PUBLISHED = "published"
-    RESULT = "result"
-
-
 class NativeTask(NamedTuple):
     task: str
     tool_use_id: str
     output_file: str | None
     agent: bool
-
-
-USE_DOC_KINDS = frozenset({DocKind.WRITE, DocKind.READ, DocKind.PUBLISH})
-FIRST_ENTRY = 0
-DOCUMENT_MARK = protocol.TAG_OPEN + protocol.DB_DOCUMENT_TAG
-
-
-class NativeDoc(NamedTuple):
-    ordinal: int
-    entry: int
-    tool_use_id: str | None
-    kind: str
-    action: str | None = None
-    op: str | None = None
-    page: str | None = None
-    collection: str | None = None
-    doc: str | None = None
-    version: str | None = None
-    data: str | None = None
-    target: str | None = None
-    is_error: bool | None = None
-    fields: tuple[str, ...] = ()
-
-
-def canonical(data: object) -> str:
-    return json.dumps(data, sort_keys=True, separators=json_fields.COMPACT_SEPARATORS, ensure_ascii=False)
-
-
-def version_of(text: str | None) -> str | None:
-    return None if text is None else sha256_digest.hex_of(text.encode(text_lines.UTF8))
-
-
-def written_fields(given: object, replaced: str | None) -> tuple[str, ...]:
-    if isinstance(given, dict):
-        return tuple(sorted(given))
-    return (replaced,) if replaced else ()
-
-
-def written_doc(
-    ordinal: int, entry: int, identifier: str | None, call: tuple[str | None, str | None], found: dict[str, Any]
-) -> NativeDoc:
-    action, page = call
-    given = found.get(protocol.DOCUMENT_DATA)
-    data = canonical(given) if isinstance(given, dict) else None
-    return NativeDoc(
-        ordinal,
-        entry,
-        identifier,
-        DocKind.WRITE,
-        action,
-        json_fields.text(found, protocol.WRITE_OP),
-        page,
-        json_fields.text(found, protocol.COLLECTION),
-        json_fields.text(found, protocol.DOC_ID),
-        version_of(data),
-        data,
-        fields=written_fields(given, json_fields.text(found, protocol.ARTIFACT_FIELD)),
-    )
-
-
-def use_docs(ordinal: int, block: dict[str, Any]) -> list[NativeDoc]:
-    name, given = tool_use(block)
-    identifier = use_id(block)
-    action = json_fields.text(given, protocol.ACTION)
-    page = artifact_db_calls.page_key(given.get(protocol.ARTIFACT_URL))
-    if name == protocol.ARTIFACT:
-        target = input_target(given)
-        return [NativeDoc(ordinal, FIRST_ENTRY, identifier, DocKind.PUBLISH, action, page=page, target=target)]
-    if name != protocol.ARTIFACT_DATA:
-        return []
-    if action in artifact_db_calls.READ_ACTIONS.values():
-        collection, doc = json_fields.text(given, protocol.COLLECTION), json_fields.text(given, protocol.DOC_ID)
-        return [
-            NativeDoc(ordinal, FIRST_ENTRY, identifier, DocKind.READ, action, page=page, collection=collection, doc=doc)
-        ]
-    entries = artifact_db_calls.write_entries(given)
-    return [written_doc(ordinal, entry, identifier, (action, page), found) for entry, found in enumerate(entries)]
-
-
-def result_docs(ordinal: int, block: dict[str, Any]) -> list[NativeDoc]:
-    text = artifact_db_calls.result_text(block)
-    identifier = result_id(block)
-    if identifier is None:
-        return []
-    unnumbered = NativeDoc(ordinal, FIRST_ENTRY, identifier, DocKind.RESULT, is_error=failed(block))
-    found = [unnumbered, copy.replace(unnumbered, kind=DocKind.PUBLISHED)]
-    if text is not None and DOCUMENT_MARK in text:
-        for doc, given in artifact_db_calls.document_pairs(block):
-            data = canonical(given)
-            found.append(copy.replace(unnumbered, kind=DocKind.FOUND, doc=doc, version=version_of(data), data=data))
-    if text is not None and protocol.ARTIFACT_HOST in text:
-        found.extend(
-            copy.replace(unnumbered, kind=DocKind.PUBLISHED, page=artifact_db_calls.page_key(url))
-            for url in dict.fromkeys(artifact_db_calls.RE_ARTIFACT_URL.findall(text))
-        )
-    return [copy.replace(doc, entry=entry) for entry, doc in enumerate(found)]
-
-
-def record_docs(record: dict[str, Any]) -> tuple[NativeDoc, ...]:
-    kind = json_fields.text(record, protocol.TYPE)
-    found: list[NativeDoc] = []
-    for ordinal, block in enumerate(blocks_of(record)):
-        if kind == protocol.ASSISTANT and is_tool_use(block):
-            found.extend(use_docs(ordinal, block))
-        elif kind == protocol.USER and is_tool_result(block):
-            found.extend(result_docs(ordinal, block))
-    return tuple(found)
 
 
 class Native(NamedTuple):
@@ -420,11 +291,10 @@ class Native(NamedTuple):
     said: str | None = None
     blocks: tuple[NativeBlock, ...] = ()
     deliveries: tuple[str, ...] = ()
-    docs: tuple[NativeDoc, ...] = ()
     tasks: tuple[NativeTask, ...] = ()
 
 
-APPENDED_COLUMNS = frozenset({"content", "said", "blocks", "deliveries", "docs", "tasks"})
+APPENDED_COLUMNS = frozenset({"content", "said", "blocks", "deliveries", "tasks"})
 RECORD_COLUMNS = tuple(name for name in Native._fields if name not in APPENDED_COLUMNS)
 
 
@@ -510,7 +380,7 @@ def block_target(name: str | None, held: dict[str, Any]) -> str | None:
 def native_block(ordinal: int, block: dict[str, Any]) -> NativeBlock:
     kind = json_fields.text(block, protocol.TYPE)
     _, held = tool_use(block)
-    text = artifact_db_calls.result_text(block) if kind == protocol.TOOL_RESULT else block.get(protocol.TEXT)
+    text = result_text(block) if kind == protocol.TOOL_RESULT else block.get(protocol.TEXT)
     path = input_path(held)
     name = tool_name(block)
     return NativeBlock(
@@ -570,7 +440,6 @@ def native_of(record: dict[str, Any]) -> Native:
         said=plain_content(record) if record.get(protocol.TYPE) in DELIVERING_TYPES else None,
         blocks=blocks,
         deliveries=tuple(address for text in delivered_texts(record) for address, _, _ in peer_block_texts(text)),
-        docs=record_docs(record),
         tasks=native_tasks(record),
     )
 
@@ -607,9 +476,18 @@ def origin_kind(record: dict[str, Any]) -> str | None:
 def tool_use(block: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
     name = tool_name(block)
     raw = block.get(protocol.TOOL_INPUT_FIELD)
-    given = raw if isinstance(raw, dict) else {}
-    form = artifact_db_calls.artifact_form(name, given)
-    return (name, given) if form is None else form
+    return name, raw if isinstance(raw, dict) else {}
+
+
+def result_text(content: object) -> str | None:
+    if isinstance(content, dict):
+        content = content.get(protocol.CONTENT)
+    if isinstance(content, list):
+        texts = [
+            said for block in content if isinstance(block, dict) and isinstance(said := block.get(protocol.TEXT), str)
+        ]
+        return text_lines.LINE_END.join(texts) if texts else None
+    return content if isinstance(content, str) else None
 
 
 def kept_input(given: dict[str, Any]) -> KeptInput:
@@ -694,7 +572,7 @@ def is_word(text: str) -> bool:
 
 
 def hook_refusal(block: dict[str, Any]) -> HookRefusal | None:
-    text = artifact_db_calls.result_text(block)
+    text = result_text(block)
     rest = None if text is None or not failed(block) else opening_rest(text, HOOK_REFUSAL_OPEN)
     if rest is None:
         return None
@@ -703,7 +581,7 @@ def hook_refusal(block: dict[str, Any]) -> HookRefusal | None:
 
 
 def result_call(block: dict[str, Any], found: str, tool_use_result: object) -> Call:
-    text = artifact_db_calls.result_text(block)
+    text = result_text(block)
     is_error = failed(block)
     launch = launched_work(text, tool_use_result)
     refused = hook_refusal(block) is not None
@@ -734,7 +612,7 @@ def block_call(block: object, tool_use_result: object = None) -> Call | None:
             name,
             kept_input=kept_input(given),
             is_work=working,
-            works_request=working and name not in tool_work.ARTIFACT_TOOLS,
+            works_request=working and not tool_work.keeps_the_record(name, given),
         )
     return None if answered is None else result_call(block, answered, tool_use_result)
 
@@ -1269,15 +1147,6 @@ def machine_wake(record: dict[str, Any], text: str) -> bool:
     if record.get(protocol.IS_META) is True and opens_with(text, protocol.IDLE_NOTICE):
         return True
     return peer_message_text(text) or opens_with(text, protocol.NOTIFICATION_OPEN)
-
-
-def starts_woken_turn(record: dict[str, Any]) -> bool:
-    content = content_of(record)
-    return record.get(protocol.TYPE) == protocol.USER and isinstance(content, str) and machine_wake(record, content)
-
-
-def opens_any_turn(record: dict[str, Any]) -> bool:
-    return origin_kind(record) == protocol.HUMAN or starts_woken_turn(record)
 
 
 def stop_feedback(text: str) -> str | None:

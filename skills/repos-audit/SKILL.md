@@ -62,8 +62,7 @@ from GitHub, never from a list:
 - **The unit of work is one repo.** Verify it (step 7) before starting the next; its ledger survives a compaction.
 - **The run folder** defaults to `%TEMP%\claude\audits\repos-audit\<run-id>` (`claude_temp.audits_root_of`), outside
   every repo and every `.claude` folder, so no write there prompts. Verdict files for `findings_ledger.py bulk` go in the session
-  scratchpad. A run's summary and report link go on the coordination board's `audits` collection, which every machine
-  reads.
+  scratchpad.
 - `repos_manifest.py status --run <dir>` answers "where was I" after any compaction.
 - **Verification fans out; editing never does.** A subagent may verify one repo's findings and append verdicts; the
   parent re-derives a sample before applying any edit, and makes every edit itself.
@@ -137,13 +136,14 @@ Run the repo's own gate once, after its last edit, as the gate protocol requires
 `python scripts/repos_manifest.py verified --run <run> <Repo>` refuses without a complete ledger and a current receipt.
 Verified means every finding has a verdict, not that anything is fixed; what is still broken is the work list.
 
-### 8. Publish the run page
+### 8. Hand over the run page
 
 ```
 python scripts/report.py <run> --out <scratchpad>/repos-audit.html
 ```
 
-Publish that file with `publish_files`, `icon: chart`, and republish the same path after each repo so the URL stays.
+Hand that file over with `session_record_cli.py report repos-audit "<title>" "<summary>" <file>`. Do it again after
+each repo: a later report of the same kind replaces the page.
 The page reads only the run folder and leads with the work list (`remedies.py` over the data in `remedies.json`):
 one item per distinct fix, in exposure order (secrets and private content, the operator's repository settings,
 history, private-doc references, coupling to other apps and to the workspace, missing docs, links and nesting,
@@ -165,7 +165,7 @@ Unresolved: <finding> -> settle by <probe>
 Outside the repo: <finding> (not acted on)
 ```
 
-At the end: `repos_manifest.py status`, the page URL, and the drafted commit messages for every repo edited.
+At the end: `repos_manifest.py status`, the report handed over, and the drafted commit messages for every repo edited.
 
 ## Delegating verification
 

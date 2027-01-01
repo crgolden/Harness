@@ -2,8 +2,8 @@ import json
 from typing import Any
 
 from harness.hooks import card_owed, goal_check, rejection_hold
-from harness.shared import artifact_db_calls, messages, plain_words, text_lines
 from harness.shared import claude_code_protocol as protocol
+from harness.shared import messages, plain_words, text_lines
 from harness.skills.parking_lot import parking_lot
 from harness.testing import generated
 from harness.transcripts import handle
@@ -116,37 +116,25 @@ def test_must_name_the_script_and_its_words_a_rejection_with_no_word_refused() -
     assert refused_scripts([typed(word()), called(call), rejected(call)]) == [plain_words.SPACE.join((script, words))]
 
 
-def test_must_name_a_rejected_landed_card_command_in_the_words_its_owed_line_quotes() -> None:
-    repo = word()
-    command = plain_words.SPACE.join(
-        (word(), json.dumps(folder(word(), goal_check.PARKING_LOT_SCRIPT)), parking_lot.COMMITTED, repo)
-    )
-    owed = card_owed.LANDED_LINE.format(key=word(), repo=repo, checkout=folder(word()))
-    script = rejection_hold.script_call({protocol.COMMAND: command})
-    assert script is not None
-    assert script in owed
-
-
-def test_must_name_a_rejected_card_refresh_command_in_the_words_its_owed_line_quotes() -> None:
-    repo, checkout = word(), folder(word())
-    script_path = json.dumps(folder(word(), goal_check.PARKING_LOT_SCRIPT))
+def commit_call(repo: str) -> str | None:
+    script_path = json.dumps(folder(word(), parking_lot.PROGRAM_NAME))
     message_file = json.dumps(folder(word(), word()))
-    command = plain_words.SPACE.join(
-        (word(), script_path, parking_lot.COMMIT, repo, message_file, parking_lot.CHECKOUT_OPTION, json.dumps(checkout))
-    )
-    owed = card_owed.REFRESH.format(repo=repo, checkout=checkout, key=word())
-    script = rejection_hold.script_call({protocol.COMMAND: command})
-    assert script is not None
-    assert script in owed
+    checkout = json.dumps(folder(word()))
+    parts = (word(), script_path, parking_lot.COMMIT, repo, message_file, parking_lot.CHECKOUT_OPTION, checkout)
+    return rejection_hold.script_call({protocol.COMMAND: plain_words.SPACE.join(parts)})
 
 
-def test_control_a_rejected_call_of_another_repo_is_not_in_the_refresh_line() -> None:
-    script_path = json.dumps(folder(word(), goal_check.PARKING_LOT_SCRIPT))
-    command = plain_words.SPACE.join((word(), script_path, parking_lot.COMMIT, word()))
-    owed = card_owed.REFRESH.format(repo=word(), checkout=folder(word()), key=word())
-    script = rejection_hold.script_call({protocol.COMMAND: command})
+def test_must_name_a_rejected_commit_command_in_the_words_its_owed_line_quotes() -> None:
+    repo = word()
+    script = commit_call(repo)
     assert script is not None
-    assert script not in owed
+    assert script in card_owed.STALE_LINE.format(key=word(), repo=repo, checkout=folder(word()))
+
+
+def test_control_a_rejected_commit_command_of_another_repo_is_not_in_the_owed_line() -> None:
+    script = commit_call(word())
+    assert script is not None
+    assert script not in card_owed.STALE_LINE.format(key=word(), repo=word(), checkout=folder(word()))
 
 
 def test_control_a_rejection_with_feedback_names_no_refused_script() -> None:
@@ -215,7 +203,7 @@ def test_control_a_tool_result_quoting_the_rejection_sentence_holds_nothing() ->
 
 def test_control_a_hook_denial_is_no_rejection() -> None:
     call = Call()
-    denied = result(call.id, goal_check.BLOCKED + word(), error=True)
+    denied = result(call.id, goal_check.REASON + word(), error=True)
     assert not again(call, [typed(word()), called(call), denied])
 
 
@@ -273,14 +261,6 @@ def test_must_hold_only_the_calls_rejected_since_the_newest_operator_line() -> N
     first, second = Call(), Call()
     records = [typed(word()), called(first), rejected(first), typed(word()), called(second), rejected(second)]
     assert [again(first, records), again(second, [*records, goal_reprompt()])] == [False, True]
-
-
-def test_must_hold_a_rejected_db_call_in_the_form_the_dispatcher_judges() -> None:
-    call = Call()
-    call.name, call.input = protocol.DB_LIST, {protocol.DB_SLUG: word(), protocol.COLLECTION: word()}
-    judged = artifact_db_calls.translated_payload({protocol.TOOL_NAME: call.name, protocol.TOOL_INPUT: call.input})
-    records = [typed(word()), called(call), rejected(call)]
-    assert refused(records, judged[protocol.TOOL_NAME], judged[protocol.TOOL_INPUT])
 
 
 def test_must_hold_a_rejected_call_made_behind_many_other_calls() -> None:

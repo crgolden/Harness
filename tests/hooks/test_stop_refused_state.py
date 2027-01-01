@@ -257,30 +257,6 @@ def test_control_an_earned_stop_clears_the_idle_run() -> None:
     assert check.idle_run(state, marker, check.NO_COUNT) == check.ONE_REFUSAL
 
 
-def test_must_read_a_missing_state_as_a_clear_streak_and_record_nothing() -> None:
-    bench = Bench()
-    assert (check.streak_clear(bench.root, bench.safe_id, refused=bench.refused), bench.errors) == (True, [])
-
-
-def test_must_read_a_zero_streak_as_clear() -> None:
-    bench = Bench()
-    bench.holds({check.STREAK: check.NO_COUNT})
-    assert check.streak_clear(bench.root, bench.safe_id, refused=bench.refused)
-
-
-def test_control_a_refused_streak_is_not_clear() -> None:
-    bench = Bench()
-    bench.holds({check.STREAK: generated.number()})
-    assert not check.streak_clear(bench.root, bench.safe_id, refused=bench.refused)
-
-
-def test_must_record_an_unreadable_streak_and_read_it_not_clear() -> None:
-    bench = Bench()
-    bench.files.write_text(bench.path, word())
-    clear = check.streak_clear(bench.root, bench.safe_id, refused=bench.refused)
-    assert (clear, [type(error) for error in bench.errors]) == (False, [json.JSONDecodeError])
-
-
 def pending(bench: Bench, record: object) -> None:
     bench.files.write_text(os.path.join(bench.root, bench.safe_id + session_home.QUESTION_SUFFIX), json.dumps(record))
 
@@ -353,7 +329,7 @@ def test_control_no_pending_record_holds_no_refused_asks() -> None:
     assert not check.pending_asks_from_refused_stop(bench.root, bench.safe_id, word(), refused=bench.refused)
 
 
-def asked_while_refused(bench: Bench, marker: str, ask: str, relayed: bool) -> list[str]:
+def asked_while_refused(bench: Bench, marker: str, ask: str, relayed: dict[str, str]) -> list[str]:
     stop = types.SimpleNamespace(
         decision=check.Decision(refused=bench.refused),
         state_root=bench.root,
@@ -372,12 +348,12 @@ def asked_while_refused(bench: Bench, marker: str, ask: str, relayed: bool) -> l
 
 def test_must_record_the_ask_a_refused_stop_showed() -> None:
     bench, marker, ask = Bench(), word(), word()
-    assert asked_while_refused(bench, marker, ask, False) == [ask]
+    assert asked_while_refused(bench, marker, ask, {}) == [ask]
     assert check.pending_asks_from_refused_stop(bench.root, bench.safe_id, marker, refused=bench.refused)
 
 
 def test_control_a_relayed_ask_of_a_refused_stop_is_not_recorded() -> None:
-    assert asked_while_refused(Bench(), word(), word(), True) == []
+    assert asked_while_refused(Bench(), word(), word(), {word(): generated.session_id()}) == []
 
 
 def reason_of(bench: Bench) -> str:

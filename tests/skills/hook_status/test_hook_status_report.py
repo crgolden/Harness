@@ -49,7 +49,6 @@ def session_row(**fields: object) -> Record:
         status.WORK_PRODUCT: None,
         status.PENDING_ASKS: [],
         status.GATE_RUNNING: None,
-        status.PARKING_LOT: None,
         status.BLOCKS_THIS_TURN: status.NO_COUNT,
         status.LAST_ACTIVITY: None,
         **fields,
@@ -91,7 +90,7 @@ def page_data() -> status.PageData:
     template = generated.blank().join(f"{{{slot}}}" for slot in status.PAGE_SLOTS)
     row = {field: generated.text() for field in status.HOOK_TABLE_FIELDS}
     charts = tuple((title, generated.text()) for title in status.DIAGRAM_TITLES)
-    return status.PageData(template=template, rows=(row,), charts=charts)
+    return status.PageData(template=template, head=generated.text(), rows=(row,), charts=charts)
 
 
 def running_gate(alive: bool = True) -> Record:
@@ -251,18 +250,13 @@ def test_control_a_session_with_no_stop_decision_has_none() -> None:
     assert picks.first(status.collect(bench.status())[status.SESSIONS])[status.LAST_STOP] == {}
 
 
-def test_must_carry_the_stop_blocks_asks_and_page() -> None:
-    bench, blocks, ask, url = Bench(), generated.number(), generated.text(), status.HTTPS + generated.host()
+def test_must_carry_the_stop_blocks_and_asks() -> None:
+    bench, blocks, ask = Bench(), generated.number(), generated.text()
     session_id = live_session(bench)
     bench.blocks(session_id, blocks)
     bench.asks(session_id, [ask])
-    bench.urls[session_id] = url
     session = picks.first(status.collect(bench.status())[status.SESSIONS])
-    assert (session[status.BLOCKS_THIS_TURN], session[status.PENDING_ASKS], session[status.PARKING_LOT]) == (
-        blocks,
-        [ask],
-        url,
-    )
+    assert (session[status.BLOCKS_THIS_TURN], session[status.PENDING_ASKS]) == (blocks, [ask])
 
 
 def test_must_carry_the_sessions_work_product() -> None:
@@ -739,13 +733,10 @@ def test_must_show_no_more_items_than_the_card_holds() -> None:
     ]
 
 
-def test_must_carry_the_newest_pending_ask_and_the_page_link() -> None:
-    ask, url = generated.text(), status.HTTPS + generated.host()
-    row = session_row(**{status.PENDING_ASKS: [generated.text(), ask], status.PARKING_LOT: url})
-    assert status.card_work_rows(row) == [
-        (status.CARD_PENDING_ASK, ask),
-        (status.CARD_PARKING_LOT, status.CARD_PAGE_LINK.format(url)),
-    ]
+def test_must_carry_the_newest_pending_ask() -> None:
+    ask = generated.text()
+    row = session_row(**{status.PENDING_ASKS: [generated.text(), ask]})
+    assert status.card_work_rows(row) == [(status.CARD_PENDING_ASK, ask)]
 
 
 def test_must_show_the_running_gates_step() -> None:
@@ -760,12 +751,6 @@ def test_must_show_a_running_gate_between_steps() -> None:
     row = session_row(**{status.GATE_RUNNING: gate})
     value = status.CARD_GATE_VALUE.format(repo=gate[status.REPO], step=status.BETWEEN_STEPS_WORDS)
     assert status.card_work_rows(row) == [(status.CARD_GATE, value)]
-
-
-def test_must_link_the_parking_lot_on_the_card_unescaped() -> None:
-    url = status.HTTPS + generated.host()
-    card = status.session_card(session_row(**{status.PARKING_LOT: url}), Bench().now)
-    assert status.CARD_PAGE_LINK.format(url) in card
 
 
 def test_must_show_how_long_ago_the_last_record_was() -> None:
@@ -805,11 +790,6 @@ def test_must_count_this_machines_sessions_blocks_denials_waits_and_gates() -> N
 def test_must_load_mermaid_and_the_page_skeleton_on_the_full_page() -> None:
     page = status.render_html(report_of(Bench()), page_data())
     assert (status.MERMAID_TAGS in page, status.DOCTYPE in page, status.BODY_CLOSE in page) == (True, True, True)
-
-
-def test_must_leave_the_mermaid_script_and_skeleton_off_the_artifact_page() -> None:
-    page = status.render_html(report_of(Bench()), page_data(), for_artifact=True)
-    assert (status.MERMAID_SCRIPT in page, status.DOCTYPE in page, status.BODY_OPEN in page) == (False, False, False)
 
 
 def test_must_draw_one_mermaid_block_per_flowchart() -> None:
@@ -886,7 +866,7 @@ def test_must_print_every_flowchart_titled_and_fenced() -> None:
 
 def test_control_the_parser_reads_no_option_as_the_text_report() -> None:
     options = status.parser().parse_args([])
-    assert (options.json, options.out, options.for_artifact, options.diagrams) == (False, None, False, False)
+    assert (options.json, options.out, options.diagrams) == (False, None, False)
 
 
 def test_must_print_the_report_as_json() -> None:
@@ -920,9 +900,9 @@ def test_must_print_the_flowcharts_and_read_no_status() -> None:
 
 def test_must_write_the_page_where_asked() -> None:
     bench, data, out = Bench(), page_data(), place()
-    options = status.parser().parse_args([status.OUT_OPTION, out, status.ARTIFACT_OPTION])
+    options = status.parser().parse_args([status.OUT_OPTION, out])
     lines, page = status.run(options, bench.status, lambda: data)
-    expected = status.render_html(status.collect(bench.status()), data, for_artifact=True)
+    expected = status.render_html(status.collect(bench.status()), data)
     assert (lines, page) == ([status.WROTE.format(path=out)], expected)
 
 

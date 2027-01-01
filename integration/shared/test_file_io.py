@@ -221,8 +221,24 @@ def test_must_replace_a_file_a_delete_sharing_reader_holds_open(directory: str) 
     staged, target, text = staged_and_target(directory)
     file_io.write_text(target, generated.text())
     with open(target, file_io.READ_BYTES, opener=file_io.READER):
-        file_io.replace_existing(staged, target)
+        file_io.replace(staged, target)
     assert (file_io.read_text(target), file_io.exists(staged)) == (text, False)
+
+
+def written_in_turn(path: str, texts: list[str]) -> None:
+    for text in texts:
+        atomic_write.write(path, text.encode(text_lines.UTF8), file_io)
+
+
+def test_must_read_a_whole_file_at_every_moment_another_thread_replaces_it(directory: str) -> None:
+    path = os.path.join(directory, generated.lowercase_token())
+    first, *later = [generated.session_id() for _ in range(FEWEST_APPENDS)]
+    file_io.write_text(path, first)
+    with futures.ThreadPoolExecutor() as writers:
+        writing = writers.submit(written_in_turn, path, later)
+        seen = {file_io.read_text(path) for _ in iter(writing.done, True)}
+    writing.result()
+    assert (seen <= {first, *later}, file_io.read_text(path)) == (True, later[-generated.SMALLEST_POSITIVE])
 
 
 @pytest.fixture
@@ -304,8 +320,8 @@ def test_must_unlink_a_file_whose_path_is_past_max_path(directory: str) -> None:
     assert (length > wintypes.MAX_PATH, left) == (True, False)
 
 
-def test_file_io_raises_file_not_found_replacing_a_missing_target_and_keeps_the_source() -> None:
-    file_reads.replacing_a_missing_target_raises_file_not_found_and_keeps_the_source(file_io, ROOT, LAYOUT)
+def test_file_io_raises_file_not_found_replacing_with_a_missing_source_and_keeps_the_target() -> None:
+    file_reads.replacing_with_a_missing_source_raises_file_not_found_and_keeps_the_target(file_io, ROOT, LAYOUT)
 
 
 def test_file_io_raises_file_not_found_for_a_missing_file() -> None:

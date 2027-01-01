@@ -15,11 +15,6 @@ def from_origin(kind: str) -> Record:
     return user(generated.text(), **{protocol.ORIGIN: {protocol.ORIGIN_KIND: kind}})
 
 
-def result(text: str) -> Record:
-    identifier = generated.lowercase_token()
-    return user([{protocol.TYPE: protocol.TOOL_RESULT, protocol.TOOL_USE_ID: identifier, protocol.CONTENT: text}])
-
-
 def test_must_read_a_peer_origin_as_a_machine_wake() -> None:
     assert columns.machine_wake(from_origin(protocol.PEER), generated.text())
 
@@ -46,11 +41,3 @@ def test_must_read_a_peer_message_tag_as_a_machine_wake() -> None:
 def test_must_read_a_task_notification_as_a_machine_wake() -> None:
     text = protocol.NOTIFICATION_OPEN + generated.text()
     assert columns.machine_wake(user(text), text)
-
-
-def test_must_read_a_peer_message_record_as_a_woken_turn() -> None:
-    assert columns.starts_woken_turn(user(protocol.PEER_MESSAGE_OPEN + generated.blank() + generated.text()))
-
-
-def test_control_a_tool_result_record_starts_no_woken_turn() -> None:
-    assert not columns.starts_woken_turn(result(generated.text()))

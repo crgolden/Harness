@@ -50,51 +50,22 @@ never lets a stop through, and Claude Code's own block limit ends the turn. Hook
 worktree judges the real workspace; a stop whose workspace is missing is `block:workspace-missing`, because the
 commit-state and gate-claim vetoes cannot judge without it. The operator's grant and `REFUSING:` still end the turn.
 
-## Registration before a goal
+## A session record before any work
 
-A session registers on the coordination board (the `coordination` skill) before it takes a goal, so that the
-operator approves its artifact writes at session start. The rule is in force exactly when `HARNESS_BOARD_URL` names
-a board (`coordination.in_force`); unset, no hook asks for registration. Three hooks share one reader,
-`coordination.registered()`, so none can disagree about it. It asks `session.tool_calls` for the board-writing
-calls only, over a `coordination.Board` (the files, the call reader and the machine name) that `process_board()`
-builds for the live hooks; its rows are in
-`tests/hooks/test_coordination_registration.py`:
+A session keeps its questions, replies, ledger, hand-offs, reports and commit messages in its session record
+([ARCHITECTURE.md](ARCHITECTURE.md), "Session records"), so it starts one before it works. Two hooks hold it to that,
+each only for a transcript carrying a SessionStart context no older than the goal check's file:
 
-- The `UserPromptSubmit` hook (`launch_prompt.py` -> `entries/prompt_hook.py` -> `prompt_check.py`) holds back no
-  prompt for registration: a session's first `/goal` or `GOAL:` is taken registered or not, and the goal check and the
-  Stop hook below hold the session to registering. When the hook cannot load, the launcher holds back goal prompts
-  only, so the operator can always reach the session.
-- The goal check lets the registration calls run before a goal: the `coordination` skill by its bare name, its files
-  (in this checkout or through a skills junction that resolves into it), `db_get`, `db_list` and `db_query` reads of
-  the board and `db_write` calls whose every op is a set or update of the session's own `sessions` row, and `Get-Date` with
-  at most `-AsUTC -Format o`. It also denies work while the session is unregistered, or registered without artifact-write
-consent (the own-row write that obtains it still runs), even with a goal pinned, so a goal
-  set through a channel the prompt hook does not see is no way past registering. A registration it has once seen is
-  latched (`<session>.registered` in the Stop hook's state root), so later calls do not rescan the transcript.
-- This hook refuses every stop but the operator's grant, a refusal and a stop with no text (`block:unregistered`)
-  while the session is unregistered. Its reason carries the board URL, the session id and `COMPUTERNAME`, which the
-  session cannot read for itself before a goal.
-- Once registered, it refuses the same stops (`block:unconsented`) until the session has artifact-write consent
-  (`coordination.consented()`, latched as `<session>.consented`). Its remedy is a write of the session's own row,
-  which raises Claude Code's consent prompt at session start in whatever turn it runs.
+- With a goal pinned and no record, the goal check runs only its setup calls (`is_setup`): Read, Grep, Glob, Skill,
+  ToolSearch, a bare `Get-Date` and `session_record_cli.py start` (`NO_RECORD_REASON`).
+- This hook refuses the stop (`block:no-record:`, "What the hook does" below).
 
-Registered means the transcript holds a successful `db_write` of the session's own row (path `sessions/<session id>`)
-on the board, in any turn. Consent is a separate fact: the transcript holds a successful artifact write (a `db_write`
-or `db_str_replace`, or a page tool: `publish_files`, `publish_version`, `edit_version`, `delete_artifact`,
-`upload_asset`, `copy_asset` or `copy_file`; `declare_capabilities` and pinning count for nothing) whose tool-result record carries
-Claude Code's `permissionDecision` with `decision` `accept`, in any turn.
-The operator's approval of a prompt records `source` `user_temporary`, and a write the settings allow records
-`source` `config`; a typed turn prompts too, so the turn a write ran in decides nothing. Only for a result that
-records no decision does the turn decide: the write must have run in a turn the operator did not type, one that
-Stop hook feedback, a peer's message (a `user` record with `origin.kind` `peer`) or a task notification started.
-A typed `user` record of human origin with no `tool_result`, an interrupt (`[Request interrupted by user`) and a
-`!` shell command (`<bash-input>`) each make the turn the operator's again; a message queued mid-turn, the
-operator's or a peer's, is a `queued_command` attachment and starts no turn. The goal check's consent denial never
-holds back a Read, Grep or Glob (`CONSENT_FREE_TOOLS`, `goal_check.py`), since a read writes nothing. A compaction
-that keeps the transcript keeps the registration; a transcript that opens with a `compact_boundary` continuing
-another file is a new session id, so it registers again under that id.
+The `UserPromptSubmit` hook (`launch_prompt.py` -> `entries/prompt_hook.py` -> `prompt_check.py`) holds back no prompt:
+it sweeps a cleared goal's state and marks that the operator wrote, for the answer check. When it cannot load, the
+launcher holds back goal prompts only, so the operator can always reach the session. Rows:
+`tests/hooks/test_goal_check.py`, `tests/hooks/test_prompt_check.py`.
 
-`settings.json` registers the hook as `python -c` with `PROMPT_LAUNCHER`, never a bare `python launch_prompt.py`:
+`settings.json` registers the prompt hook as `python -c` with `PROMPT_LAUNCHER`, never a bare `python launch_prompt.py`:
 Python exits 2 on a missing script, and exit 2 from a `UserPromptSubmit` hook blocks the prompt, so a machine without
 the file would refuse every message. The bootstrap catches the missing file and holds back goal prompts only.
 `settings.json` syncs to every machine, so a launcher is registered only once every machine's checkout holds it. The
@@ -128,17 +99,8 @@ control it holds against a careless session, not a determined one.
 
 **Right after the eject check, a stop is allowed with `allow:goal-achieved` when the newest goal record in the
 transcript is Claude Code's `goal_status` with `met: true` and no goal is in force after it** (`goal_achieved()`
-in `stop_check.py`, over `goal_pin.goal_achieved`), before any other check. It asks `session.goal_events`, which
+in `stop_check.py`, over `goal_pin.goal_achieved`), before any other check. It asks `session.pinned_goal`, which
 reads the indexed goal records only; an unreadable transcript or store is recorded and the check passes nothing.
-
-**Before that, a turn opened by an artifact auto-react notice that has made no tool call ends quietly with
-`allow:auto-react-notice` while the session's last stop was earned** (`bare_auto_react_turn()` and `streak_clear()`
-in `early_verdict`). The notice (`<task-type>artifact-auto-react</task-type>`) says only that a page's comment watch
-paused, so it asks for nothing, and demanding a stop token there only makes the session repeat its last stop once per
-notice. A tool call in the turn, any other notification, or a refusal streak leaves the stop to every check. A session
-with no state file has refused nothing, so its streak is clear; a state file that cannot be read is recorded and
-leaves the stop to every check. Pinned by `tests/hooks/test_stop_auto_react.py` and
-`tests/hooks/test_stop_refused_state.py`.
 
 **While the `/goal` evaluator judges a stop, a routine refusal of that stop never holds the turn** (`goal_yield()`
 in `stop_output`). The evaluator is a Stop hook Claude Code runs in parallel with this hook, and an `additionalContext`
@@ -166,9 +128,7 @@ met record (a new `/goal`, an operator `GOAL:` line) is judged as usual. Rows: `
 over `workable_now.py`). Workable means the first declared item whose block nothing verifies
 (`workable_item_or_holds`, which measures each wait), a wait whose cause is gone, a repo whose finished edits no
 passing gate covers while the session has nothing in the gate queue (`work_product_closure.unlined_repos`), or an
-action a gate verdict owes (`card_owed.owed`). For the master in a turn the operator typed nothing in, an owed action whose remedy is a
-card's page step is not listed (`page_writes_held`): the artifact check refuses that write there
-(`master_turn_problem`), so it waits for the next typed turn. Nor is an owed action listed that quotes the script
+action a gate verdict owes (`card_owed.owed`). An owed action is not listed when it quotes the script
 and the two words after it (the subcommand and the repo) of a call the operator rejected without a word since they last wrote (`rejection_hold.refused_scripts`, the same
 question the PreToolUse hold asks), since that hook refuses the call until they write. The refusal goes out with that list, whether it holds the turn or waits for the next
 tool result; a refusal deferred past a met verdict lists nothing. Its list and the session's count of working calls are saved (`<session>.workable.json`); a later stop
@@ -321,10 +281,9 @@ with nothing done between two refusals that still is.
 
 **Every question-id check judges a mention by one kind** (`question_mentions.mention_kind`): an *ask* (a stop-token
 line, a closing question mark, a prose re-ask or a wait on the operator), a *status claim* (open, unanswered, pending
-or awaited) or a *report* (anything else). No check owes a read of the page for a mention. The answered-claim check
-refuses a status claim only when a read the session made shows that question answered or withdrawn
-(`claims_open`), and the peer-relay check counts only an ask, so a report ("the hook rejected q6 because...") is
-never refused for its id. `test_question_mentions.py` pins each kind and the reads `PageReads` counts.
+or awaited) or a *report* (anything else). The answered-claim check refuses a status claim only when the session
+record shows that question answered or withdrawn (`claims_open`), so a report ("the hook rejected q6 because...") is
+never refused for its id. `test_question_mentions.py` pins each kind.
 
 ## What the hook does
 
@@ -342,8 +301,8 @@ Stopping is the exception and takes one of these signals:
 | Queued on another session | A line beginning `QUEUED:`, while every declared work-product item is done and either (in a turn that sent a `SendMessage`) a peer's gate is live on this machine or the line names a messaged session running on this machine whose own worktree holds a change origin lacks, or this account's gate slot lock is held | Yes; the requirements guarantee a wake-up and a written, closed work product, not that each item marked done really is. The goal veto judges it as it judges `DONE:`; the commit-block veto does not |
 | Waiting on its own work | A line beginning `WAITING:`, while something this session started is still running (a background task with no completion notice, its own gate holding the slot, or a permission matrix it requested whose run is open) and every declared work-product item is done | Yes; a live background task's completion notice will wake it, and the matrix verdict lands where the session reads it. Vetoes as for `QUEUED:` |
 | The master between cycles | A line beginning `IDLE:` in the master session (`MASTER_SESSION=1`, set only by its watchdog), while every declared work-product item is done, every daily audit ran today with each open row covered by its key, and the wake task `HARNESS_MASTER_WAKE_TASK` names is enabled with a next run time | Only by the master; the variable is in the claude process's environment, which its tool calls cannot change, and the wake task's next run guarantees the wake-up |
-| The master's wake process | A turn that called `SendMessage`, in a process the wake task started (`MASTER_WAKE=1`, set only by that task) | Only by the wake process. It has no operator, goal, page or board row, so the no-page, peer-owed and registration vetoes skip it |
-| A poke process | A turn that called `SendMessage`, in a process a poke utility started (`HARNESS_SESSION_POKE=1`, on any machine) | Only by a poke process. It has no operator, goal, page or board row, so the no-page, peer-owed and registration vetoes skip it |
+| The master's wake process | A turn that called `SendMessage`, in a process the wake task started (`MASTER_WAKE=1`, set only by that task) | Only by the wake process. It has no operator, goal or session record, so the no-record and peer-owed vetoes skip it |
+| A poke process | A turn that called `SendMessage`, in a process a poke utility started (`HARNESS_SESSION_POKE=1`, on any machine) | Only by a poke process. It has no operator, goal or session record, so the no-record and peer-owed vetoes skip it |
 | The hook itself is defective | A line beginning `BUGGED:` naming the check that refuses every other token, while the newest review in the verdict file under the hook's state (`bugged/<session>.json`, written by `review_bugged_stop.py`, every review kept in order) carries the digest of exactly that payload and of the declaration as it is on disk, quotes only refusals this hook logged, says `AGREE`, names a reviewer session other than this one whose transcript beside this session's opens with the review prompt (the instruction sentence and the fenced claim), holds no tool use and ends in `AGREE`, and was reviewed after the operator's newest message; no `DISAGREE` since that message; no open declared item waiting on nothing | Only with a fresh headless session's agreement, and only once per claim per operator turn. The reviewer gets the claim fenced as data, the declaration, this hook's recent refusals and the rules, no tools and none of the claimant's context, through an executable the script resolves itself. A forged transcript would have to carry the hook's own prompt around this claim and this declaration and still agree, which is the review itself; the reviewer's judgment is the forgeable part, so the token is the last resort and the rules tell the session to be sure first |
 
 **Queued input changes no verdict.** A stop is judged on its own terms whatever waits in Claude Code's queue: one that
@@ -383,41 +342,26 @@ naming the short id (`q3`) of the same question the session parked are one ask h
 a turn the operator started, a pending ask buys no later stop: a status earns nothing.
 
 **A `NEEDED:` is parked first, as a closing question is** (`unparked_needed`, `block:unparked-needed:`). Each
-`NEEDED:` line names the short id of a question the session parked on its page, whose row holds a question of at
-least `PARKED_NEEDED_MIN_WORDS` words, or asks that parked question again; otherwise the blocker it claims is on
-no page the operator can open, answer or check, and a session can end turn after turn on a question it never put
+`NEEDED:` line names the short id of a question the session parked in its record, whose row holds a question of at
+least `PARKED_NEEDED_MIN_WORDS` words, or asks that parked question again; otherwise the blocker it claims is nowhere
+the operator can open, answer or check, and a session can end turn after turn on a question it never put
 to anyone. Three asks are exempt because no park can come first: an ask to commit or push (a parked question
 never asks that), an ask for the goal while none is pinned (`goal_ask`), and a `NEEDED:` the newest tool result,
-a hook's denial, told the session to end on (`told_to_end_on_needed`), since that hook refuses the page write too.
+a hook's denial, told the session to end on (`told_to_end_on_needed`), since that hook refuses the parking call too.
 
-**No stop owes a read of the page.** An answer lands on the page with no transcript record, so a session learns of
-it only by reading; the page-read reminder (`invoke_page_read_reminder.py`) names an open item still pending on an
-answered question without asking for a read, and no stop and no tool call is refused for a read the session did not
-make. A read the session did make is still used:
-`page_reads_this_turn` counts the reads of the page's `questions` store since the operator's newest message (a
-refused stop and a wake keep them), a question a read shows answered or withdrawn is called open at its cost
-(`block:answered-claim:`), and the master's push owes nothing for a question a read shows settled. A question a read
-did not return counts as still open only when the read returns every question (`reads_every_question`: a list, or
-the answered query with no `order_by` and no limit below `FULL_PAGE_LIMIT`). **The /goal hook's refusal of the same
-stop is not a new attempt**: Claude Code can write its "Stop hook feedback:" record, whose reason opens with the
-bracketed goal condition, before this hook runs, and counting it would discard the reads the stop being judged rests
-on. A feedback record carrying a line of this hook's own `STOP HOOK:` reason, or any other shape, still starts a new
-attempt. `test_stop_decide_page_reads.py` pins that a stop which read nothing passes on each kind of line naming a
-parked question.
+**A parked question's status is read from the session record** (`parked_questions.question_statuses`, over
+`recorded_questions`): answered once the record holds an answer the operator's app signed, withdrawn, or open. An
+answer therefore counts from the moment the sync service writes it, whatever the session has read, and no stop owes a
+read. A question the record shows answered or withdrawn is called open at its cost (`block:answered-claim:`), and the
+master's push owes nothing for it. An answer whose signature does not match its question is no answer.
 
-**Another session's question is never relayed** (`relayed_peer_questions`, `block:peer-question:`). Every check above
-reads only the session's own page, so without this one a session that read another session's page can put that
-session's open question to the operator as its own wait ("once you answer q18 on its page"). That asks the operator
-twice, once from a page whose answers never reach the relaying session's hooks. `peer_page_questions` takes the short
-ids the stop's asking lines name (`asked_shorts`) and asks the handler for the `questions` docs whose ids open with
-one of them, in either case, that the session read without an error (`session.found_docs`); a doc read from a page
-other than its recorded page is a peer's, named by that page's canonical url (`read_from_peers`). Only a doc id
-shaped `qN-...` can be relayed, since the seek is by that prefix. A
-`NEEDED:`, `QUEUED:` or `WAITING:` line or the closing question naming one by its short id or its whole doc id is
-refused, and so is any other line that names one with an asking cue (`RE_PROSE_ASK_CUE`) and reports no answer
-(`RE_PROSE_REPORT`). A short id the session parked on its own page is its own question, so a collision is told apart
-only by the whole doc id. The master is exempt (`runs_as(MASTER_SESSION_VARIABLE)`): telling the operator what blocks
-the fleet is its job. With no recorded page the check cannot tell whose store a read hit, and judges nothing.
+**Another session's question is never relayed** (`relayed_peer_questions`, `block:peer-question:`). Relaying one asks
+the operator twice, once through a session whose hooks never see the answer. `asked_shorts` takes the short ids the
+stop's asking lines name: a `NEEDED:`, `QUEUED:` or `WAITING:` line, the closing question, or a line with an asking cue
+that reports no answer (`question_mentions.mention_kind`). `recorded_questions.asked_by_peers` looks those up in every
+other session record on this machine. A short id this session parked itself is its own question, so a shared number is
+told apart only by the whole id. The master is exempt (`runs_as(MASTER_SESSION_VARIABLE)`): telling the operator what
+blocks the fleet is its job.
 
 **A turn a peer or a task woke ends quietly while the ask is pending** (`allow:woken-with-ask-pending`). When the
 newest prose record is a peer's message, a task notification or Claude Code's `[Cross-session idle notice]` (a
@@ -488,12 +432,13 @@ before.
 
 **The wait the declaration records is the exception** (`waits_on_parked_answers`): a `NEEDED:` naming parked
 questions by id and asking nothing new may stand again while every item that is open, or done but awaiting the
-approval a parked question asks for, carries `"pending": "<qN-slug>"`, and each question was parked before its id
-was first written into the declaration. Only a question that holds back work counts (`blocking_pending_ids`): one an
+approval a parked question asks for, carries `"pending": "<qN-slug>"`, and each question was parked before its item
+was last marked with it (`declaration.pending_marks`, read from the declaration's event log). A mark with no event
+counts from the declaration's own, so a mark no command wrote is too early. Only a question that holds back work counts (`blocking_pending_ids`): one an
 open item names whose files this session has not all edited yet. An item whose every named file is already edited
 is made work, whatever its done flag says, so a question about it asks approval of edits that exist and earns its one
-stop per operator message like any ask, never a wait that stands again; the artifact check refuses to park such a
-question (`made_work_items`). A done item counts because finishing the edits is exactly what leaves an
+stop per operator message like any ask, never a wait that stands again
+(`made_work_item`). A done item counts because finishing the edits is exactly what leaves an
 approval to wait on, and a session whose every item is done but unapproved has no other legal stop. A quoted
 span holding exactly the pinned goal is ignored by the asks-nothing-new test, since the goal veto asks the line to
 carry the goal and a goal may end in a question mark; with no goal pinned no span is ignored. The judgment reads its
@@ -509,7 +454,7 @@ beside that quote as grounds; `rule_corpus` and the earlier messages are read on
 reason. **A refusal comes in place of work on the request.** `worked_newest_request` (`harness/hooks/stop_check.py`)
 asks `session.worked_since_operator`, and a tool call after the operator's newest message that
 `tool_work.call_is_work` counts,
-other than a write to an artifact page, refuses the line: a session that did what was asked and then writes
+other than a `session_record_cli.py` command, refuses the line: a session that did what was asked and then writes
 `REFUSING:` over a quote of the ask is using the token as the exit for finished work, which has none but a plain
 sentence of state. A missing workspace waives this one check, since its refusal is the only stop left there.
 The card governs how a turn ends and declines nothing the operator asked, so a `REFUSING:` quoting its re-ask rule
@@ -530,9 +475,9 @@ one in its stop line. Every read goes through a `Checks` of ports (`process_chec
 the operator messages, the environment and the error recorder), and each claim phrasing is a named tuple
 `RE_OPERATOR_CLAIM` is built from; rows on fakes in `tests/hooks/test_work_product_checks.py`.
 
-**A session under the session-start rules has its record or its page before any stop.** When the transcript carries a
-SessionStart context (`goal_check.session_start`) no older than the goal check file, a stop with neither a session
-record nor a recorded parking-lot URL is `block:no-page:`, whatever earned it; the goal check lets the setup calls run,
+**A session under the session-start rules has its record before any stop.** When the transcript carries a
+SessionStart context (`goal_check.session_start`) no older than the goal check file, a stop with no session
+record is `block:no-record:`, whatever earned it; the goal check lets `session_record_cli.py start` run,
 so one can always be made first. Only the operator's grant, a `REFUSING:`, the ask for a goal and a `NEEDED:` a hook told the
 session to end on are exempt. A `DONE:` past that is `block:unparked-start-decision:` while a line of
 that context handing the operator a decision or an action is quoted in full by no parked question's question or
@@ -573,14 +518,14 @@ carrying the line, with what it needs from the session passed in as calls made o
 `question_mentions.py` is: `commit_blocks.py` (what a message's blocks name, what git says is dirty, which of the
 session's writes landed) and `landing_claims.py` (an ask to commit or push and its commit message, a peer's
 landing, a not-on-origin claim with no fetch), which reads the closing question through `stop_tokens.py`, the
-token grammar every hook shares, and `parked_questions.py` (a question or `NEEDED:` parked first, the page reads a
-session made, and the transcript records those rest on, each read through a `Parked` of ports, `process_parked()` for
-the live hooks: the files and the handler's questions about question writes, page calls, operator lines, the newest
+token grammar every hook shares, and `parked_questions.py` (a question or `NEEDED:` parked first and each parked
+question's status, read through a `Parked` of ports, `process_parked()` for
+the live hooks: the session record's questions, the operator lines, the newest
 result and pushes; rows on fakes
 in `tests/hooks/test_parked_questions.py`),
-`session_obligations.py` (the start decisions parked, the page recorded, the session's own withdrawals, the master's
-pushes, each read through an `Obligations` of ports, `process_obligations()` for the live hooks: the files, the
-parking-lot folders, the `Parked` reads, the newest session start, the allowed payload paths and the error recorder; rows on fakes in `tests/hooks/test_session_obligations.py`) and
+`session_obligations.py` (the start decisions parked and the master's
+pushes, each read through an `Obligations` of ports, `process_obligations()` for the live hooks: the files,
+the `Parked` reads, the newest session start, the allowed payload paths and the error recorder; rows on fakes in `tests/hooks/test_session_obligations.py`) and
 `work_product_checks.py` (a refusal's basis in the operator's words, a claim about what the operator did, read
 through a `Checks`). A group of
 vetoes keeps its composer in the hook (`parked_question_vetoes`, `session_obligation_vetoes`, `work_product_vetoes`),
@@ -609,8 +554,8 @@ session a name means; the session id is unique and permanent. `named_sessions` f
 hyphen and two hex characters outside a double-quoted span (a quote of someone's words keeps its words) and refuses
 the stop (`block:session-name`), naming the names; backticks do not exempt one. Like the trailer veto it overrides an
 earned stop, and the operator's grant and `REFUSING:` are carved out. `<workspace>-curator`, `<workspace>-gates` and
-the like are no session names and pass. The PreToolUse twin is `session_name_check.py`, which judges SendMessage,
-board and page writes. A `QUEUED:` line on a messaged peer counts only when it names that peer's session id
+the like are no session names and pass. The PreToolUse twin is `session_name_check.py`, which judges SendMessage
+and PushNotification. A `QUEUED:` line on a messaged peer counts only when it names that peer's session id
 (`names_session_id`: the full id or its first eight characters) and the message went to its address. Rows:
 `tests/hooks/test_stop_hook_message_vetoes.py`, `tests/hooks/test_landing_claims.py`.
 
@@ -720,7 +665,7 @@ reads it for this hook, the goal check and the gate-cadence check alike:
   `<cross-session-message>` records never set one. A `GOAL:` riding a `tool_result` mid-turn does, because that
   is still the operator typing.
 
-**How it is read.** `goal_pin` asks `session.goal_events`, which selects only the operator records and goal
+**How it is read.** `goal_pin` asks `session.pinned_goal`, which selects only the operator records and goal
 attachments the store indexes, and folds them into the goal in force. The result is latched into
 `<session>.goal.json`, which answers only while the transcript is missing or its store unreadable.
 
@@ -1015,11 +960,11 @@ holds: the stop was allowed as `NEEDED:`, a question, `REFUSING:`, `QUEUED:` or 
 `goal_pin.active_goal_command()` finds an active `/goal`. Each of those waits on someone other than the session, so
 the goal cannot be met until the wait is over. A `DONE:` ends over the goal only when the operator retired it
 (`goal_retired_by_operator`): the `DONE:` line quotes, in double quotes and verbatim, four or more words the operator
-said, or answered on the session's page and the session read back, since the goal was pinned, and the quote names the
+said, or answered in the session's record, since the goal was pinned, and the quote names the
 goal and calls it finished (`finished`, `complete`, `done`, `over`, `retired`) with no negation, a contraction such
 as `isn't` included in either apostrophe. The quote's words keep their apostrophes: a negation is judged whole, and the
 goal and finished words by the stem before the apostrophe, so `goal's` names the goal. The evaluator reads
-neither the page nor the operator's retirement of a goal whose steps cannot happen, so it would reopen every stop. The
+neither the record nor the operator's retirement of a goal whose steps cannot happen, so it would reopen every stop. The
 pinned goal's own words never count, since every `DONE:` restates them, and neither does a quote that retires
 nothing. Any other `DONE:` is the `/goal` evaluator's question, and a refused `DONE:` means there is work left. A
 `GOAL:` line has no evaluator
@@ -1040,15 +985,15 @@ started, and only when everything it names waits does the turn end on the same s
 condition from the transcript's own words. When a review reports that the implementation is not ready and calls
 its own checks unfinished, the evaluator keeps refusing it, however complete the review is, and the session can
 only ask the operator to step in. So a review, audit or measurement goal is closed this way:
-- every item gets a verdict with evidence, in a published report;
+- every item gets a verdict with evidence, in a report handed over;
 - a gap in the reviewed thing is a finding, not open work;
 - an item the session cannot settle is settled as not met, or as unverified with what would settle it;
 - the `DONE:` names that report.
 The rules card states the same rule under "The goal". **The report is measured, not trusted to the declaration**:
 under a `/goal` naming a review, audit, measurement or assessment (`audit_report.audit_goal`), a stop `decide()`
-allowed as `QUEUED:`, `WAITING:` or `DONE:` is refused (`block:audit-report`, `report_owed()`) until the transcript
-holds a `publish_files` or `publish_version` after the goal's first `goal_status` record, other than the parking-lot page, whose result
-carries no error (`audit_report.published_report`, over the handler's goal pins and calls). The declaration
+allowed as `QUEUED:`, `WAITING:` or `DONE:` is refused (`block:audit-report`, `report_owed()`) until the session's
+record holds a report handed over with `session_record_cli.py report` at or after the goal's first `goal_status` record
+(`audit_report.reported_since_goal`, over the handler's goal pins and the record's reports). The declaration
 lists only what the session wrote down; work it never declared still belongs to the goal. Rows:
 `tests/hooks/test_audit_report.py`, `tests/hooks/test_stop_answer_vetoes.py`.
 
@@ -1214,7 +1159,7 @@ are about making sure that message comes, and about the work really being finish
    **The operator's landing is a queue too** (`queued_on_operator_landing`): a `QUEUED:` line waiting on it ("until
    you commit") needs no message and no peer, because landing is the operator's alone. It still owes requirement 4
    and the closure check with no excuse, so every repo it covers is GREEN-CURRENT, and the commit-ask and
-   unparked-commit vetoes hold it to the commit message block in the reply and a current message on the page. A
+   unparked-commit vetoes hold it to the commit message block in the reply and a current parked message. A
    session whose part is finished stops this way, never with `DONE:` and never with a question.
    **A declared peer wait is a queue with open items** (`queued_on_peer_waits`, `allow:queued-on-peer-wait`). An
    open item may carry `"waitsOn": {"peer": "<session id>", "files": [...]}`. `work_product_closure.verify_peer_wait`
@@ -1231,12 +1176,12 @@ are about making sure that message comes, and about the work really being finish
    line names each peer by id, the stop is earned with no message, since the peer's files are the evidence, and the
    closure check excuses the waited repos' gate. The cadence hook still refuses a gate while the item is open. Rows:
    `tests/hooks/test_closure_peer_wait.py`, `tests/hooks/test_stop_peer_waits.py`.
-   **A wait on a peer's answer names its board row** (`"waitsOn": {"peer": ..., "handoff": "<handoffs row id>"}`).
-   No hook can read the board, so `handoff_rows_read` takes the row from a `db_get`, `db_list` or `db_query` of the board's
-   `handoffs` collection in this turn (since the operator's newest message, typed or queued, or the record that woke
-   the turn; a refused stop carries nothing about any row, so it does not start the reads over), and `work_product_closure.verify_handoff_wait` reads it as WAITING only
-   while that row is open, from this session to the peer, and written within `HARNESS_PEER_WAIT_MAX_SECONDS`, and the peer runs
-   here. A closed or aged-out row is EXPIRED: its answer is in, or the reason to wait may be gone, so the item is the
+   **A wait on a peer's work names its hand-off** (`"waitsOn": {"peer": ..., "handoff": "<hand-off id>"}`).
+   `handoff_rows_read` takes the hand-offs this session made from its own record, and
+   `work_product_closure.verify_handoff_wait` reads one as WAITING only
+   while it was handed to that peer, the peer has not taken it, it was handed within `HARNESS_PEER_WAIT_MAX_SECONDS`,
+   and the peer runs
+   here. A taken or aged-out hand-off is EXPIRED: the peer has it, or the reason to wait may be gone, so the item is the
    next step. Rows: `tests/hooks/test_stop_handoff_wait.py`.
    **An open item that waits on nothing refuses a `QUEUED:` first** (`open_unwaited_items`, `queued-open-item:`): an
    item with no `pending` and no `waitsOn` keeps both queue allow paths from running their closure checks, and the
@@ -1306,7 +1251,7 @@ finding the task `HARNESS_MASTER_WAKE_TASK` names neither disabled nor without a
 /FO CSV /V`); with the setting unset no idle stop is earned. The master's launcher sets the variable in the claude
 process it starts, never at user or machine scope, so no other session carries it and no tool call can add it. The wake task's process gets `MASTER_WAKE=1` and
 earns its stop by the turn's `SendMessage` (`master_wake_sent`). It is a headless `claude -p` with no operator
-message, goal, page or board row, so the no-page, peer-owed and registration vetoes skip that signal.
+message, goal or session record, so the no-record and peer-owed vetoes skip that signal.
 
 A `DONE:` from the master is refused every time (`master-done`, `master_claims_done`): a line beginning `DONE:`, fences
 stripped, under the same `runs_as(MASTER_SESSION_VARIABLE)` test. It is the second row of the refusal table, so no
@@ -1318,28 +1263,26 @@ An `IDLE:` is refused while the daily audits are unworked (`idle-audits`). The a
 write each one's open rows to `<claude temp>\audits\open-findings\<skill>.json`, keyed `<skill>:<host>:<check>`, and
 `audit_findings.uncovered_rows` names each of `fleet-audit` and `version-audit` with no run in the last day, and each
 row of a fresh run whose key the declaration does not hold in an item, a dropped entry, or a `deferred` entry
-(`{"key": ..., "reason": ...}`) whose reason names a board hand-off (`handoff:<row id>`) or a parked question (`qN`)
-that is live: a board read in this turn shows that hand-off row open (`handoff_rows_read`), or the question is one
-the session parked and did not withdraw and no page read shows answered or withdrawn (`unsettled_of`), as
-`deferral_holder_check` judges it. No page read is owed. A withdrawn hand-off, an answered or withdrawn question, an
-id the session never parked and a hand-off no board read showed cover nothing.
+(`{"key": ..., "reason": ...}`) whose reason names a hand-off (`handoff:<id>`) or a parked question (`qN`)
+that is live: the session's record holds that hand-off untaken (`handoff_rows_read`), or shows that question open, as
+`deferral_holder_check` judges it. A taken hand-off, an answered or withdrawn question and an
+id the record does not hold cover nothing.
 A report alone is no fix: an audit row nothing reads at the stop never gets worked. Only a master `IDLE:` reads the
 files. Rows: `tests/hooks/test_audit_findings.py`, `tests/hooks/test_stop_idle_audits.py`,
 `tests/hooks/test_stop_master_stops.py`.
 
 A poke process (an optional utility, outside Harness, that messages a session on any machine) is the same kind of
-messenger: a headless `claude -p` that delivers one read-the-board message and exits. Its launcher sets
+messenger: a headless `claude -p` that delivers one message and exits. Its launcher sets
 `HARNESS_SESSION_POKE=1` in the claude process's environment, and `poke_sent` earns its stop by the turn's
-`SendMessage`. It never registers on the board, so the registration veto skips that signal along with the no-page
-and peer-owed vetoes. Rows: `tests/hooks/test_stop_master_stops.py`.
+`SendMessage`. It keeps no session record, so the no-record and peer-owed vetoes skip that signal.
+Rows: `tests/hooks/test_stop_master_stops.py`.
 
 ### The master's questions reach the operator by push
 
-Nobody watches the master's conversation, and a question parked on its page raises no notification, so every stop
+Nobody watches the master's conversation, and a parked question raises no notification, so every stop
 the master earns (any allowed signal but the operator's grant, an empty message and the wake process's) is
 refused while `unpushed_parked_ids` finds a parked question open that no `PushNotification` has named by its `qN`
-id. Every question it parked counts as open, less those the session withdrew and those a read of the page this turn
-shows answered or withdrawn (`page_reads_this_turn`); no read is owed, so with none the push names each of them. A
+id. A question the record shows answered or withdrawn needs no push. A
 push counts whatever its
 result: "not sent" means the operator was already looking. An id matches only whole, so `q70` does not name `q7`.
 
@@ -1357,35 +1300,34 @@ stop that hands off calls it after the declaration reads closed: `QUEUED:`, `WAI
 | uncovered | a file the session edited that is still uncommitted in a repo with no item, while no item tied to no repo is declared (no item lists its files ahead); a file a repo-changing command of the session wrote (`git -C <checkout> apply`, `checkout`, `restore`, `merge` and the like, or `npm ci`/`install --prefix <checkout>`; `session_command_checkouts`) counts as edited when it is dirty in the session's own worktree, or dirty elsewhere and named by one of its items (`command_changed_files`), and the Stop hook's owed commit message takes the same files (`command_written_files`) | an edit since landed, which is clean in its checkout; a dry run (`--check`); mid-merge (`MERGE_HEAD`), a file whose bytes equal the merged commit's (`merged_in`), which the merge brought |
 | ungated | a hand-off while a done item's repo holds session-written, gate-covered dirty files (the paths the record's `treeExcludedPathspecs` name are not covered) in a checkout whose record is not GREEN-CURRENT (`parking_lot_commits.landing_state`) | a `QUEUED:`/`WAITING:` that waits on a gate (the slot, a peer's live gate, its own gate running) with nothing else open, since one slot serializes every gate, for the repo that gate runs in, the repo this session has queued, a repo with an item still open, and, once the session's one queue place is taken, a repo the stop's own line names (`lined_up_in`); any hand-off for a repo `gate_blocked` measures as blocked: one of its items waits on a parked question (the cadence hook refuses a gate while an item is open), or a peer's PASSED change is not on origin (`peer_green_unlanded`) and the ask names that checkout; a `QUEUED:` on the operator's landing, the stop for finished work, whose parked message's UNGATED line discloses what is unproven (`landing_discloses_the_gate`), only while a live peer is ahead of the session in the gate queue (`peer_ahead_in_queue`); with the slot free and the session first or alone, the repo's gate is work it can start now (`gate_can_start_now`) and the stop is refused. Never a repo whose last gate failed on exactly its current tree (`failed_on_this_tree`): its next step is a fix |
 | standing | an open item in the declaration's top-level `standing` list: `DONE:` always, any other hand-off unless the line names its `peer` by the full session id the item records (a session name is neither unique nor stable) | a `WAITING:` on the session's own running gate names no peer for an item its `after` link holds (`own_gate_runs`), since the gate comes before the landing that item follows; otherwise `"done": true` only; a ledger under the cadence cache keeps every standing item seen, so deleting one leaves it open |
-| audited | an operator message the session's audit has no verdict for (the newest excepted), an open verdict whose evidence quotes no open item (`declared_items.py`), and, once the audit's page url is recorded, a verdict newer than the page's last successful publish in the transcript (`stale_page`, reading only the tail after that verdict, and skipping an untimestamped api-request-blob copy of a call) | a session never audited here; a page never published; every stop but `DONE:`, the one claim that every ask was met: the audit is judged in `done_problem` alone, so no other stop owes a sync, a verdict or a republish |
+| audited | an operator message the session's audit has no verdict for (the newest excepted), an open verdict whose evidence quotes no open item (`declared_items.py`), and, once the record holds a `session-audit` report, a verdict newer than it (`declared_items.stale_report`) | a session never audited here; an audit never handed over; every stop but `DONE:`, the one claim that every ask was met: the audit is judged in `done_problem` alone, so no other stop owes a sync, a verdict or a report |
 | leftover | the session's worktree folder (`%USERPROFILE%\source\worktrees\<session id>`) or branch outliving its work (`leftover_problem`): a worktree the session wrote in, or ran a repo-changing command in, that is clean with every commit on origin (`checkout_unlanded`); anything else in the folder, such as a scratch file; the folder left empty; a branch named for the session in a workspace repo, loose or packed, with no worktree of it left | a worktree holding an uncommitted file or a commit origin lacks; one the session has not written in yet |
 
-A standing item carries the approval `harness/hooks/declaration.py` bound when it was added: the operator's words or a page
-answer read back, checked once at that write and stored with the message it bound to (`standing_approved` reads the
+A standing item carries the approval `harness/hooks/declaration.py` bound when it was added: the operator's words or their
+signed answer in the session's record, checked once at that write and stored with the message it bound to (`standing_approved` reads the
 binding, never the transcript). An item with no binding refuses every hand-off but one: the `NEEDED:` naming, by its qN id,
-the parked question its `pending` holds while a read shows that question open (`needed_names_pending`), since that
+the parked question its `pending` holds while the record shows that question open (`needed_names_pending`), since that
 ask for the missing approval is the one stop the item leaves. The declaration-edit check judges only `repos` items, so this check is the standing items' own. An open one cancels the gate-wait excuse for an ungated repo
-unless it carries `pending`, naming a parked question no read shows answered or withdrawn (`parked_standing`, judged by
-`waits_on_open_question`). The id must be known (`known_lookup`): a question the session parked on its own page, or
-one a read in this stop attempt shows open on any page, another session's included. An id never parked and shown open
-by no read this attempt waits on nothing, for a repo item as for a standing one, since a made-up id, or another
-session's question nobody re-read, would otherwise excuse the item for good. Pending that way, the work waits on the operator, so a `WAITING:` on the session's own running gate beside it still earns its stop. Or it carries `after`, quoting four or more words of one declared repo item that is done while a file of the session's that the item names is still uncommitted (`after_held_standing`): its next step is that item's gate and landing, so it leaves the excuse standing too, and once those files land it waits on nothing. Beside a wait on a gate, a standing item whose `peer`, by session id, runs on this machine (`reachable_peers`) and whose own declaration holds items, every one done, leaves the excuse standing as well (`standing_peer_gate_bound`, `gate_bound_standing`): that peer's only next step is its gate, which the same held slot blocks, so the standing work waits on the slot and nothing else. Both facts are read from the registry and the peer's declaration, never from a message. In the session's own worktree (`worktrees\<session id>\<Repo>`) every dirty file counts as the session's edit, since no other session writes there, so a commit it fast-forwarded onto never hides its reapplied bytes (`own_worktree`). Rows: `tests/hooks/test_closure_edits.py`, `tests/hooks/test_closure_ungated.py`,
+unless it carries `pending`, naming a parked question the record shows open (`parked_standing`, judged by
+`waits_on_open_question`). An id the session's own record does not hold
+waits on nothing, for a repo item as for a standing one, since a made-up id, or another
+session's question, would otherwise excuse the item for good. Pending that way, the work waits on the operator, so a `WAITING:` on the session's own running gate beside it still earns its stop. Or it carries `after`, quoting four or more words of one declared repo item that is done while a file of the session's that the item names is still uncommitted (`after_held_standing`): its next step is that item's gate and landing, so it leaves the excuse standing too, and once those files land it waits on nothing. Beside a wait on a gate, a standing item whose `peer`, by session id, runs on this machine (`reachable_peers`) and whose own declaration holds items, every one done, leaves the excuse standing as well (`standing_peer_gate_bound`, `gate_bound_standing`): that peer's only next step is its gate, which the same held slot blocks, so the standing work waits on the slot and nothing else. Both facts are read from the registry and the peer's declaration, never from a message. In the session's own worktree (`worktrees\<session id>\<Repo>`) every dirty file counts as the session's edit, since no other session writes there, so a commit it fast-forwarded onto never hides its reapplied bytes (`own_worktree`). Rows: `tests/hooks/test_closure_edits.py`, `tests/hooks/test_closure_ungated.py`,
 `tests/hooks/test_closure_standing.py`, `tests/hooks/test_closure_decision.py`, `tests/hooks/test_stop_closure_vetoes.py`.
 
 **A peer's landing is the peer's hand-off.** A `NEEDED:` or closing question asking to commit, push or check in
 (`landing_asks`) that names another session, by a registered session's id (full or its first eight characters) or by a
 <workspace>-* name that is not this session's (`peer_landing_asked`, `PEER_LANDING_REASON`, tag `peer-landing:`), is
-refused with or without a commit block: that session's message is parked on its own page, so the ask hands the operator
+refused with or without a commit block: that session's message is parked in its own record, so the ask hands the operator
 nothing, and the line to write while the gate waits on that change is a `QUEUED:` naming the session by id, which the
 measured-worktree rule above judges. **A landing claim is a read of origin.** A `QUEUED:` or `NEEDED:` line saying a
 change is not on origin, landed, pushed or merged (`RE_UNLANDED_CLAIM`) is refused unless a command of this turn ran a
 git fetch or pull (`unlanded_claim_without_fetch`, `STALE_LANDING_REASON`, tag `stale-landing:`): origin as last fetched
 is the only origin the session can speak for. Rows: `tests/hooks/test_landing_claims.py`.
 
-**A parked question a read showed settled is never called open.** A clause of the final text, or of any `SendMessage` body
+**A settled question is never called open.** A clause of the final text, or of any `SendMessage` body
 sent this turn (`facts["messages"]`), that names a parked question by its short id and calls it open, unanswered,
 pending or awaited (`RE_OPEN_CLAIM_WORDS`) is refused while `settled_question_ids` holds that question, answered or
-withdrawn in a read of the page (`answered_question_claimed_open`, `ANSWERED_CLAIM_REASON`, tag `answered-claim:`).
+withdrawn in the session's record (`answered_question_claimed_open`, `ANSWERED_CLAIM_REASON`, tag `answered-claim:`).
 A clause is a sentence split at commas, semicolons and "and" (`split_clauses`), so an open word charges only the ids
 in its own clause: "q6 answered, and q8 is the open follow-up" charges q8 alone. A clause that negates the open word
 ("not open", "no longer open") or reports the question answered or withdrawn (`RE_CLAIM_CLEARED`) charges nothing,
@@ -1396,15 +1338,14 @@ of the final message saying the question is answered settles them (`corrected_id
 a peer message since the operator's newest message (`quoted_sources`, `without_quoted_sources`) is someone else's
 words, so it is dropped before the clauses are read; a quote of the session's own text is no such source and stays
 charged.
-No read is owed for the claim: with none, nothing is settled and no clause is charged. Rows:
+A question the record does not hold is not settled, so no clause is charged for it. Rows:
 `tests/hooks/test_answered_claim_reports.py`, `tests/hooks/test_stop_open_claims.py`.
 
 **Landing is the last step.** A `NEEDED:` or closing question asking to commit or push (`landing_asked`, the same
 reading the commit-ask rule uses) is refused while an open item waits on no parked question (`LANDING_WORK_REASON`),
 since the operator landing work the session is still changing lands a tree nobody gated. An item waits on its
-`pending` question only while no read shows that question settled (`settled_question_ids`: answered in any read of
-the session's own page, answered or withdrawn in this stop attempt's reads, or withdrawn by the session's own landed
-write; computed once per stop), so a stale `pending` left after the
+`pending` question only while the record shows that question open (`settled_question_ids`, computed once per stop), so
+a stale `pending` left after the
 operator answered excuses neither a landing ask nor an ungated repo. An item is held, and
 counts for neither the landing ask nor the hand-off closure, while its repo's main checkout holds another session's
 PASSED record completed after origin's newest commit and not on origin, and the ask names that checkout

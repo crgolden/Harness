@@ -7,13 +7,13 @@ from harness.testing import generated
 from tests import picks
 from tests.words import folder, word
 
-type Held = dict[str, tuple[str, bool]]
+type Held = dict[str, tuple[str, str | None]]
 
 
 def launchers() -> Held:
     return {
-        generated.uppercase_token(): (generated.text(), False),
-        generated.uppercase_token(): (generated.text(), True),
+        generated.uppercase_token(): (generated.text(), None),
+        generated.uppercase_token(): (generated.text(), claude_code_protocol.HANDLER_ASYNC),
     }
 
 
@@ -30,7 +30,7 @@ def shifted(held: Held) -> Held:
 
 
 def foreground(held: Held) -> Held:
-    return {event: (launcher, False) for event, (launcher, _) in held.items()}
+    return {event: (launcher, None) for event, (launcher, _) in held.items()}
 
 
 def lacked_entry(held: Held) -> str:
@@ -50,18 +50,27 @@ def test_must_name_a_launcher_one_character_off_the_sample() -> None:
 
 def test_must_name_a_background_launcher_the_sample_runs_in_the_foreground() -> None:
     event, launcher, path = generated.uppercase_token(), generated.text(), folder(word())
-    held = {event: (launcher, True)}
+    held: Held = {event: (launcher, claude_code_protocol.HANDLER_ASYNC)}
     found = settings_sample_lint.problems(path, sample(foreground(held), rooted()), held)
     assert found == [settings_sample_lint.LACKS_LAUNCHER.format(path=path, entry=lacked_entry(held))]
 
 
 def test_control_a_background_launcher_the_sample_runs_in_the_background_is_no_problem() -> None:
-    held = {generated.uppercase_token(): (generated.text(), True)}
+    held: Held = {generated.uppercase_token(): (generated.text(), claude_code_protocol.HANDLER_ASYNC)}
     assert settings_sample_lint.problems(folder(word()), sample(held, rooted()), held) == []
 
 
+def test_must_name_a_waking_launcher_the_sample_runs_without_waking() -> None:
+    event, launcher, path = generated.uppercase_token(), generated.text(), folder(word())
+    held: Held = {event: (launcher, claude_code_protocol.HANDLER_ASYNC_REWAKE)}
+    asleep: Held = {event: (launcher, claude_code_protocol.HANDLER_ASYNC)}
+    found = settings_sample_lint.problems(path, sample(asleep, rooted()), held)
+    assert found == [settings_sample_lint.LACKS_LAUNCHER.format(path=path, entry=lacked_entry(held))]
+
+
 def test_must_name_the_entry_the_sample_lacks() -> None:
-    held, path = {generated.uppercase_token(): (generated.text(), False)}, folder(word())
+    path = folder(word())
+    held: Held = {generated.uppercase_token(): (generated.text(), None)}
     found = settings_sample_lint.problems(path, sample({}, rooted()), held)
     assert found == [settings_sample_lint.LACKS_LAUNCHER.format(path=path, entry=lacked_entry(held))]
 

@@ -1,23 +1,22 @@
 import copy
 import json
 import os
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 
-from harness.hooks import coordination, goal_check, goal_clear, hook_timings, session_record
+from harness.hooks import goal_check, goal_clear, hook_timings, master_session, session_record
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import (
     claude_temp,
-    env_names,
     messages,
     safe_names,
     session_home,
     stop_tokens,
     text_lines,
-    workspace_names,
+    tool_work,
 )
 from harness.shared.safe_names import safe_name
 from harness.testing import generated
@@ -31,38 +30,27 @@ type Record = dict[str, Any]
 PIN_MARK = stop_tokens.GOAL_TOKEN + stop_tokens.TOKEN_COLON
 
 
-def test_must_take_the_home_folder_from_home_where_no_profile_is_set() -> None:
-    files = FakeFiles()
-    home = os.path.join(files.temp, generated.lowercase_token())
-    environ = {env_names.HOME: home, session_home.WORKSPACE_VARIABLE: files.temp}
-    goals = goal_check.process_goals(fake_adapters(files, environ=environ))
-    assert goals.profile == home
-
-
 class Bench:
-    def __init__(self, files: FakeFiles | None = None, stores: FakeStores | None = None) -> None:
+    def __init__(
+        self,
+        files: FakeFiles | None = None,
+        stores: FakeStores | None = None,
+        environ: Mapping[str, str] | None = None,
+    ) -> None:
         self.files = files or FakeFiles()
         self.workspace = self.place()
-        self.profile: str | None = self.place()
-        self.skill_folder = self.place()
         self.check_file = os.path.join(self.place(), generated.lowercase_token())
         self.account_root = self.place()
         self.transcript = transcript_fixtures.placed(self.place())
         self.session: str | None = generated.session_id()
-        self.board: tuple[str | None, str | None] = (generated.host(), generated.lowercase_token())
-        self.registered = True
-        self.consented = True
-        self.under_rule = True
         self.goal: str | None = generated.text()
-        self.page: str | None = generated.host()
-        self.unregistered = generated.text()
-        self.unconsented = generated.text()
+        self.recorded: str | None = generated.lowercase_token()
         self.asked: list[tuple[Any, ...]] = []
         self.handed: list[session.PinnedGoal | None] = []
         self.pinned_read: list[session.PinnedGoal | session.Unavailable] = []
         self.timed: list[tuple[str, set[str], list[tuple[str, object]]]] = []
-        environ = generated_environ(self.files) | {session_home.WORKSPACE_VARIABLE: self.workspace}
-        self.handled = goal_check.process_goals(fake_adapters(self.files, environ=environ, stores=stores))
+        held = {**generated_environ(self.files), session_home.WORKSPACE_VARIABLE: self.workspace, **(environ or {})}
+        self.handled = goal_check.process_goals(fake_adapters(self.files, environ=held, stores=stores))
         self.write([status(generated.text())])
 
     def place(self) -> str:
@@ -75,44 +63,16 @@ class Bench:
     def goals(self) -> goal_check.Goals:
         return copy.replace(
             self.handled,
-            profile=self.profile,
-            workspace=self.workspace,
-            skill_folder=self.skill_folder,
             check_file=self.check_file,
             account_root=self.account_root,
-            registration=goal_check.Registration(
-                config=self.config,
-                registered=self.is_registered,
-                consented=self.is_consented,
-                unregistered_reason=self.unregistered_reason,
-                unconsented_reason=self.unconsented_reason,
-            ),
-            rule_in_force=self.under_rule,
             goal_in_force=self.in_force,
             pinned=self.pinned,
-            recorded_page=self.recorded_page,
+            recorded_place=self.recorded_place,
             timings=self.timings,
         )
 
     def timings(self, hook: str, clock: hook_timings.Clock, fields: Iterable[tuple[str, object]]) -> None:
         self.timed.append((hook, set(clock.spans), list(fields)))
-
-    def config(self) -> tuple[str | None, str | None]:
-        return self.board
-
-    def is_registered(self, transcript: handle.Session, session: str | None, root: str) -> bool:
-        self.asked.append((self.is_registered, transcript, session, root))
-        return self.registered
-
-    def is_consented(self, transcript: handle.Session, session: str | None, root: str) -> bool:
-        self.asked.append((self.is_consented, transcript, session, root))
-        return self.consented
-
-    def unregistered_reason(self, session: str | None) -> messages.Text:
-        return messages.Text(self.unregistered)
-
-    def unconsented_reason(self, session: str | None) -> messages.Text:
-        return messages.Text(self.unconsented)
 
     def in_force(
         self, transcript: handle.Session, root: str, session: str, pinned: session.PinnedGoal | None
@@ -132,8 +92,8 @@ class Bench:
     def opening_of(self, transcript: handle.Session) -> str | session.Unavailable | None:
         return goal_check.opening_goal(goal_check.transcript_opening(transcript, self.goals()))
 
-    def recorded_page(self, session: str | None) -> str | None:
-        return self.page
+    def recorded_place(self, session: str | None) -> str | None:
+        return self.recorded
 
     def write(self, records: list[Record]) -> None:
         transcript_fixtures.write_text(self.files, self.transcript, "".join(line(record) for record in records))
@@ -148,9 +108,6 @@ class Bench:
 
     def judge(self, tool: object, tool_input: Record | None = None) -> tuple[str, messages.Text | None]:
         return goal_check.evaluate(tool, self.transcript, self.session, tool_input, goals=self.goals())
-
-    def registration(self, tool: object, tool_input: object) -> bool:
-        return goal_check.is_registration_call(tool, tool_input, self.session, self.goals())
 
     def start(self) -> session.SessionStart | None:
         return goal_check.session_start(self.transcript, self.goals())
@@ -235,16 +192,8 @@ def test_must_defer_an_exempt_tool_before_any_read(exempt_tool: str) -> None:
     )
 
 
-def test_must_defer_a_registered_session_with_a_goal_and_a_page() -> None:
+def test_must_defer_a_session_with_a_goal_and_a_record() -> None:
     assert Bench().judge(generated.uppercase_token()) == (goal_check.DEFER, None)
-
-
-def test_must_defer_a_registration_call_with_no_goal_set() -> None:
-    bench = Bench()
-    bench.goal = None
-    bench.write([operator(generated.text()), operator(generated.text())])
-    skill = {protocol.SKILL_FIELD: goal_check.COORDINATION_SKILL}
-    assert bench.judge(protocol.SKILL, skill) == (goal_check.DEFER, None)
 
 
 def test_must_deny_a_session_that_did_not_open_with_a_goal() -> None:
@@ -275,6 +224,13 @@ def test_must_deny_a_session_with_no_goal_in_force() -> None:
     bench = Bench()
     bench.goal = None
     assert bench.judge(generated.uppercase_token()) == (goal_check.DENY, messages.text(goal_check.REASON))
+
+
+def test_control_a_caretaker_run_works_an_event_and_owes_no_goal() -> None:
+    environ = {master_session.CARETAKER_RUN_VARIABLE: master_session.SET}
+    bench = Bench(environ=environ)
+    bench.goal = None
+    assert bench.judge(generated.uppercase_token()) == (goal_check.DEFER, None)
 
 
 def test_must_ask_the_goal_pin_with_the_stop_hook_state_and_the_session() -> None:
@@ -316,175 +272,6 @@ def test_control_a_cleared_session_may_not_write_its_own_state() -> None:
     bench.clear()
     target = {protocol.FILE_PATH: os.path.join(bench.account_root, generated.lowercase_token())}
     assert bench.judge(generated.uppercase_token(), target) == (goal_check.DENY, messages.text(goal_check.REASON))
-
-
-def test_must_deny_an_unregistered_session_under_the_prompt_rule() -> None:
-    bench = Bench()
-    bench.registered = False
-    assert bench.judge(generated.uppercase_token()) == (
-        goal_check.DENY,
-        messages.text(goal_check.BLOCKED, reason=bench.unregistered),
-    )
-
-
-def test_must_ask_registration_with_the_stop_hook_state() -> None:
-    bench = Bench()
-    bench.judge(generated.uppercase_token())
-    assert (bench.is_registered, bench.transcript, bench.session, bench.state_root) in bench.asked
-
-
-def test_must_deny_an_unconsented_session_its_work() -> None:
-    bench = Bench()
-    bench.consented = False
-    assert bench.judge(generated.uppercase_token()) == (
-        goal_check.DENY,
-        messages.text(goal_check.BLOCKED, reason=bench.unconsented),
-    )
-
-
-def test_must_ask_consent_with_the_stop_hook_state() -> None:
-    bench = Bench()
-    bench.judge(generated.uppercase_token())
-    assert (bench.is_consented, bench.transcript, bench.session, bench.state_root) in bench.asked
-
-
-@pytest.mark.parametrize("consent_free_tool", goal_check.CONSENT_FREE_TOOLS)
-def test_control_an_unconsented_session_still_reads(consent_free_tool: str) -> None:
-    bench = Bench()
-    bench.consented = False
-    assert bench.judge(consent_free_tool) == (goal_check.DEFER, None)
-
-
-def test_control_no_board_configured_owes_no_registration() -> None:
-    bench = Bench()
-    bench.under_rule = False
-    bench.registered = False
-    assert bench.judge(generated.uppercase_token()) == (goal_check.DEFER, None)
-
-
-def test_must_take_loading_the_coordination_skill_as_registration() -> None:
-    assert Bench().registration(protocol.SKILL, {protocol.SKILL_FIELD: goal_check.COORDINATION_SKILL})
-
-
-def test_control_loading_another_skill_is_no_registration() -> None:
-    assert not Bench().registration(protocol.SKILL, {protocol.SKILL_FIELD: generated.lowercase_token()})
-
-
-def test_control_a_call_with_no_input_mapping_is_no_registration() -> None:
-    assert not Bench().registration(protocol.SKILL, generated.text())
-
-
-@pytest.mark.parametrize("read_action", coordination.READ_ACTIONS)
-def test_must_take_a_read_of_the_board_as_registration(read_action: str) -> None:
-    bench = Bench()
-    call = {protocol.ARTIFACT_URL: picks.first(bench.board), protocol.ACTION: read_action}
-    assert bench.registration(protocol.ARTIFACT_DATA, call)
-
-
-@pytest.mark.parametrize("own_row_action", coordination.OWN_ROW_ACTIONS)
-def test_must_take_a_write_of_the_sessions_own_row_as_registration(own_row_action: str) -> None:
-    bench = Bench()
-    call = {
-        protocol.ARTIFACT_URL: picks.first(bench.board),
-        protocol.ACTION: own_row_action,
-        protocol.COLLECTION: picks.second(bench.board),
-        protocol.DOC_ID: bench.session,
-    }
-    assert bench.registration(protocol.ARTIFACT_DATA, call)
-
-
-@pytest.mark.parametrize("own_row_action", coordination.OWN_ROW_ACTIONS)
-def test_control_a_write_of_another_row_is_no_registration(own_row_action: str) -> None:
-    bench = Bench()
-    call = {
-        protocol.ARTIFACT_URL: picks.first(bench.board),
-        protocol.ACTION: own_row_action,
-        protocol.COLLECTION: picks.second(bench.board),
-        protocol.DOC_ID: generated.session_id(),
-    }
-    assert not bench.registration(protocol.ARTIFACT_DATA, call)
-
-
-@pytest.mark.parametrize("read_action", coordination.READ_ACTIONS)
-def test_control_a_read_of_another_artifact_is_no_registration(read_action: str) -> None:
-    call = {protocol.ARTIFACT_URL: generated.host(), protocol.ACTION: read_action}
-    assert not Bench().registration(protocol.ARTIFACT_DATA, call)
-
-
-@pytest.mark.parametrize("read_action", coordination.READ_ACTIONS)
-def test_control_no_board_named_takes_no_artifact_call_as_registration(read_action: str) -> None:
-    bench = Bench()
-    bench.board = (None, None)
-    call = {protocol.ARTIFACT_URL: None, protocol.ACTION: read_action}
-    assert not bench.registration(protocol.ARTIFACT_DATA, call)
-
-
-def test_must_take_a_read_of_the_skill_in_this_checkout_as_registration() -> None:
-    bench = Bench()
-    path = os.path.join(bench.skill_folder, generated.lowercase_token())
-    assert bench.registration(protocol.READ, {protocol.FILE_PATH: path})
-
-
-def test_must_take_a_read_of_the_skill_through_the_workspace_junction_as_registration() -> None:
-    bench = Bench()
-    folder = os.path.join(
-        bench.workspace, claude_temp.CLAUDE_FOLDER, workspace_names.SKILLS_FOLDER, goal_check.COORDINATION_SKILL
-    )
-    assert bench.registration(protocol.READ, {protocol.FILE_PATH: os.path.join(folder, generated.lowercase_token())})
-
-
-def test_must_take_a_read_of_the_skill_through_the_profile_as_registration() -> None:
-    bench = Bench()
-    folder = os.path.join(
-        str(bench.profile), claude_temp.CLAUDE_FOLDER, workspace_names.SKILLS_FOLDER, goal_check.COORDINATION_SKILL
-    )
-    assert bench.registration(protocol.READ, {protocol.FILE_PATH: os.path.join(folder, generated.lowercase_token())})
-
-
-def test_control_with_no_profile_no_profile_skill_read_is_registration() -> None:
-    bench = Bench()
-    profile = bench.place()
-    bench.profile = None
-    folder = os.path.join(
-        profile, claude_temp.CLAUDE_FOLDER, workspace_names.SKILLS_FOLDER, goal_check.COORDINATION_SKILL
-    )
-    assert not bench.registration(
-        protocol.READ, {protocol.FILE_PATH: os.path.join(folder, generated.lowercase_token())}
-    )
-
-
-def test_control_a_read_of_the_skill_folder_itself_is_no_registration() -> None:
-    bench = Bench()
-    assert not bench.registration(protocol.READ, {protocol.FILE_PATH: bench.skill_folder})
-
-
-def test_control_a_read_of_a_folder_the_skill_folder_prefixes_is_no_registration() -> None:
-    bench = Bench()
-    sibling = bench.skill_folder + generated.lowercase_token()
-    assert not bench.registration(
-        protocol.READ, {protocol.FILE_PATH: os.path.join(sibling, generated.lowercase_token())}
-    )
-
-
-def test_control_a_read_naming_no_file_is_no_registration() -> None:
-    assert not Bench().registration(protocol.READ, {})
-
-
-def test_must_take_a_bare_get_date_as_registration() -> None:
-    assert Bench().registration(protocol.POWERSHELL, get_date())
-
-
-def test_must_take_a_round_trip_utc_get_date_as_registration() -> None:
-    command = get_date(goal_check.AS_UTC, goal_check.FORMAT, goal_check.ROUND_TRIP)
-    assert Bench().registration(protocol.POWERSHELL, command)
-
-
-def test_control_get_date_with_other_arguments_is_no_registration() -> None:
-    assert not Bench().registration(protocol.POWERSHELL, get_date(generated.lowercase_token()))
-
-
-def test_control_another_tool_is_no_registration() -> None:
-    assert not Bench().registration(generated.uppercase_token(), get_date())
 
 
 def test_must_name_the_file_a_read_reads() -> None:
@@ -796,52 +583,52 @@ def test_must_hold_every_start_to_the_rule_with_no_rule_time() -> None:
     assert goal_check.started_under_the_rule(session.SessionStart(moment(), None, generated.text()), Bench().goals())
 
 
-@pytest.mark.parametrize("page_setup_tool", goal_check.PAGE_SETUP_TOOLS)
-def test_must_take_a_page_setup_tool_as_setup(page_setup_tool: str) -> None:
-    assert goal_check.is_page_setup(page_setup_tool, None)
+@pytest.mark.parametrize("setup_tool", goal_check.SETUP_TOOLS)
+def test_must_take_a_reading_or_loading_tool_as_setup(setup_tool: str) -> None:
+    assert goal_check.is_setup(setup_tool, None)
 
 
-@pytest.mark.parametrize("member", [protocol.TOOL_SEARCH, protocol.DECLARE_CAPABILITIES])
-def test_must_take_loading_tools_and_declaring_the_pages_store_as_setup(member: str) -> None:
-    tool = member
-    assert goal_check.is_page_setup(tool, None)
-
-
-@pytest.mark.parametrize("setup_command", goal_check.SETUP_COMMANDS)
-def test_must_take_a_parking_lot_setup_command_as_setup(setup_command: str) -> None:
-    script = os.path.join(generated.lowercase_token(), goal_check.PARKING_LOT_SCRIPT)
-    words = [goal_check.PYTHON, script, setup_command, generated.session_id()]
-    command = {protocol.COMMAND: generated.blank().join(words)}
-    assert goal_check.is_page_setup(protocol.POWERSHELL, command)
-
-
-def record_command(verb: str) -> dict[str, str]:
-    script = '"' + os.path.join(generated.lowercase_token(), goal_check.SESSION_RECORD_SCRIPT) + '"'
-    return {protocol.COMMAND: generated.blank().join([goal_check.PYTHON, script, verb])}
+def record_command(verb: str, *options: str) -> dict[str, str]:
+    script = '"' + os.path.join(generated.lowercase_token(), tool_work.SESSION_RECORD_SCRIPT) + '"'
+    return {protocol.COMMAND: generated.blank().join([goal_check.PYTHON, script, verb, *options])}
 
 
 def test_must_take_starting_a_session_record_as_setup() -> None:
-    assert goal_check.is_page_setup(protocol.POWERSHELL, record_command(session_record.START))
+    assert goal_check.is_setup(protocol.POWERSHELL, record_command(session_record.START))
 
 
 def test_control_another_session_record_command_is_no_setup() -> None:
-    assert not goal_check.is_page_setup(protocol.POWERSHELL, record_command(generated.uppercase_token()))
+    assert not goal_check.is_setup(protocol.POWERSHELL, record_command(generated.uppercase_token()))
 
 
-def test_must_take_get_date_as_setup() -> None:
-    assert goal_check.is_page_setup(protocol.POWERSHELL, get_date(generated.lowercase_token()))
+def test_control_a_start_command_carrying_more_words_is_no_setup() -> None:
+    command = record_command(session_record.START, generated.lowercase_token())
+    assert not goal_check.is_setup(protocol.POWERSHELL, command)
+
+
+def test_must_take_a_bare_get_date_as_setup() -> None:
+    assert goal_check.is_setup(protocol.POWERSHELL, get_date())
+
+
+def test_must_take_a_round_trip_utc_get_date_as_setup() -> None:
+    command = get_date(goal_check.AS_UTC, goal_check.FORMAT, goal_check.ROUND_TRIP)
+    assert goal_check.is_setup(protocol.POWERSHELL, command)
+
+
+def test_control_get_date_with_other_arguments_is_no_setup() -> None:
+    assert not goal_check.is_setup(protocol.POWERSHELL, get_date(generated.lowercase_token()))
 
 
 def test_control_another_command_is_no_setup() -> None:
-    assert not goal_check.is_page_setup(protocol.POWERSHELL, {protocol.COMMAND: generated.text()})
+    assert not goal_check.is_setup(protocol.POWERSHELL, {protocol.COMMAND: generated.text()})
 
 
 def test_control_a_shell_call_with_no_command_is_no_setup() -> None:
-    assert not goal_check.is_page_setup(protocol.POWERSHELL, None)
+    assert not goal_check.is_setup(protocol.POWERSHELL, None)
 
 
 def test_control_another_tool_is_no_setup() -> None:
-    assert not goal_check.is_page_setup(generated.uppercase_token(), get_date())
+    assert not goal_check.is_setup(generated.uppercase_token(), get_date())
 
 
 def test_must_let_work_run_with_a_saved_start_nobody_read() -> None:
@@ -850,24 +637,42 @@ def test_must_let_work_run_with_a_saved_start_nobody_read() -> None:
     assert bench.judge(generated.uppercase_token(), {}) == (goal_check.DEFER, None)
 
 
-def test_must_deny_work_until_the_page_is_recorded() -> None:
+def unrecorded() -> Bench:
     bench = Bench()
-    bench.page = None
+    bench.recorded = None
     start_saved(bench)
-    assert bench.judge(generated.uppercase_token(), {}) == (goal_check.DENY, messages.text(goal_check.NO_PAGE_REASON))
+    return bench
 
 
-@pytest.mark.parametrize("page_setup_tool", goal_check.PAGE_SETUP_TOOLS)
-def test_must_let_page_setup_run_before_the_page_is_recorded(page_setup_tool: str) -> None:
-    bench = Bench()
-    bench.page = None
+def test_must_deny_work_until_the_session_has_a_record() -> None:
+    denied = (goal_check.DENY, messages.text(goal_check.NO_RECORD_REASON))
+    assert unrecorded().judge(generated.uppercase_token(), {}) == denied
+
+
+@pytest.mark.parametrize("setup_tool", goal_check.SETUP_TOOLS)
+def test_must_let_setup_run_before_the_session_has_a_record(setup_tool: str) -> None:
+    assert unrecorded().judge(setup_tool, {}) == (goal_check.DEFER, None)
+
+
+def test_must_let_a_session_with_no_record_start_one() -> None:
+    assert unrecorded().judge(protocol.POWERSHELL, record_command(session_record.START)) == (goal_check.DEFER, None)
+
+
+def test_control_a_session_with_no_record_runs_no_other_record_command() -> None:
+    verdict, _ = unrecorded().judge(protocol.POWERSHELL, record_command(session_record.ANSWERS))
+    assert verdict == goal_check.DENY
+
+
+def test_control_a_caretaker_run_owes_no_record() -> None:
+    bench = Bench(environ={master_session.CARETAKER_RUN_VARIABLE: master_session.SET})
+    bench.recorded = None
     start_saved(bench)
-    assert bench.judge(page_setup_tool, {}) == (goal_check.DEFER, None)
+    assert bench.judge(generated.uppercase_token(), {}) == (goal_check.DEFER, None)
 
 
-def test_control_a_start_before_the_rule_owes_no_page() -> None:
+def test_control_a_start_before_the_rule_owes_no_record() -> None:
     bench = Bench()
-    bench.page = None
+    bench.recorded = None
     at = moment()
     bench.rule_at(later(at))
     bench.write([status(generated.text()), context([generated.text()], at.isoformat())])
@@ -875,11 +680,10 @@ def test_control_a_start_before_the_rule_owes_no_page() -> None:
 
 
 def test_must_judge_the_start_of_a_session_with_no_id() -> None:
-    bench = Bench()
-    bench.page = None
+    bench = unrecorded()
     bench.session = None
-    start_saved(bench)
-    assert bench.judge(generated.uppercase_token(), {}) == (goal_check.DENY, messages.text(goal_check.NO_PAGE_REASON))
+    denied = (goal_check.DENY, messages.text(goal_check.NO_RECORD_REASON))
+    assert bench.judge(generated.uppercase_token(), {}) == denied
 
 
 def test_must_time_each_question_a_judged_call_asks_the_transcript() -> None:
@@ -890,8 +694,6 @@ def test_must_time_each_question_a_judged_call_asks_the_transcript() -> None:
         goal_check.SPAN_FIRST_STAMP,
         goal_check.SPAN_OPENING,
         goal_check.SPAN_PINNED,
-        goal_check.SPAN_REGISTERED,
-        goal_check.SPAN_CONSENTED,
         goal_check.SPAN_START,
     }
     fields = [(goal_check.TIMING_TOOL, tool), (goal_check.TIMING_DECISION, verdict)]

@@ -1,20 +1,24 @@
 import json
 import os
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 
 from harness.hooks import (
-    artifact_check,
     card_owed,
     declaration,
     declaration_fields,
+    operator_approval,
     parking_lot_commits,
     parking_lot_fields,
     question_authority,
+    record_rules,
     recorded_questions,
+    redaction,
+    session_board,
     session_record,
     signed_words,
 )
@@ -24,7 +28,11 @@ from harness.shared import (
     claude_temp,
     env_names,
     exit_codes,
+    messages,
+    plain_words,
+    run_queue,
     session_home,
+    text_lines,
     utc_marks,
 )
 from harness.skills.parking_lot import parking_lot
@@ -69,13 +77,17 @@ def card() -> dict[str, Any]:
 
 
 class Desk:
-    def __init__(self) -> None:
+    def __init__(self, files: FakeFiles | None = None) -> None:
         self.root = os.path.join(generated.upper_letter() + COLON + os.sep, generated.lowercase_token())
-        self.files = FakeFiles()
+        self.files = FakeFiles() if files is None else files
         self.moment = datetime.fromtimestamp(generated.number(), UTC)
         self.goal: str | None = generated.text()
+        self.goal_asked: str | None = None
+        self.said: list[declaration.OperatorRecord] = []
+        self.credential = generated.lowercase_token()
         self.cards: list[tuple[str, dict[str, Any]]] = []
-        self.shown: list[tuple[str, str]] = []
+        self.outdated: dict[str, messages.Text] = {}
+        self.asked: list[tuple[str, dict[str, Any]]] = []
         self.declarations = declaration.Store(self.files, lambda: self.moment, {}, {})
         self.records = session_record.Records(
             session_id=generated.session_id(),
@@ -83,20 +95,32 @@ class Desk:
             files=self.files,
             clock=lambda: self.moment,
             goal=lambda: self.goal,
+            goal_asked=lambda: self.goal_asked,
+            said=lambda _: self.said,
             declaration_path=os.path.join(self.root, generated.file_name(session_home.JSON_SUFFIX)),
             declarations=self.declarations,
             cards=lambda: self.cards,
-            shown=lambda key, written_at: self.shown.append((key, written_at)),
+            outdated=self.outdated_reason,
             allowed=lambda: [self.root],
             operator_key=operator_signer.operator().modulus,
             sync_problem=lambda: self.sync_problem,
+            clean=lambda text: redaction.redacted(text, [self.credential]),
         )
         self.sync_problem: str | None = None
         self.stored: dict[str, Any] | None = None
         self.doc = declaration.empty()
 
+    def outdated_reason(self, key: str, entry: dict[str, Any]) -> messages.Text | None:
+        self.asked.append((key, entry))
+        return self.outdated.get(key)
+
     def run(self, *arguments: str) -> tuple[int, str]:
-        return session_record.run(list(arguments), self.records, self.synced)
+        return self.run_pausing(self.synced, *arguments)
+
+    def run_pausing(self, pause: Callable[[], None], *arguments: str) -> tuple[int, str]:
+        told: list[str] = []
+        code = session_record.run(list(arguments), self.records, pause, told.append)
+        return code, text_lines.LINE_END.join(told)
 
     def synced(self) -> None:
         if self.stored is not None:
@@ -161,8 +185,8 @@ class Desk:
         row = {
             parking_lot_fields.ROW_ID: str(uuid.uuid4()),
             parking_lot_fields.QUESTION: generated.text(),
-            artifact_check.ASKEDAT: session_record.stamp(self.records),
-            artifact_check.REPLY: None,
+            record_rules.ASKEDAT: session_record.stamp(self.records),
+            record_rules.REPLY: None,
         }
         self.operator_wrote(session_record.ASKED, operator_signer.asked(self.records.session_id, row))
         return row
@@ -173,9 +197,21 @@ class Desk:
         self.operator_wrote(session_record.COMMITTED, row)
         return at
 
+    def mark(self, key: str, written_at: str, taken_back: bool = False) -> None:
+        at = None if taken_back else session_record.stamp(self.records)
+        row = {
+            parking_lot_fields.ROW_ID: key,
+            parking_lot.WRITTEN_AT: written_at,
+            session_record.MARKED_AT: at,
+        }
+        self.operator_wrote(session_record.MARKED, row)
 
-def started() -> Desk:
-    desk = Desk()
+    def commit_messages(self) -> list[dict[str, Any]]:
+        return list(self.record()[session_record.COMMIT_MESSAGES])
+
+
+def started(files: FakeFiles | None = None) -> Desk:
+    desk = Desk(files)
     desk.done(session_record.START)
     return desk
 
@@ -197,7 +233,7 @@ def asked_line(row: dict[str, Any]) -> str:
 def test_must_start_a_record_with_the_goal_and_the_time() -> None:
     desk = started()
     at = session_record.stamp(desk.records)
-    assert desk.record() == {**session_record.new_record(at), artifact_check.GOAL_DOC: desk.goal}
+    assert desk.record() == {**session_record.new_record(at), record_rules.GOAL: desk.goal}
 
 
 def test_must_refuse_a_second_start() -> None:
@@ -209,46 +245,60 @@ def test_must_start_from_the_record_the_store_holds() -> None:
     desk = Desk()
     at = session_record.stamp(desk.records)
     logged = {parking_lot_fields.ROW_ID: generated.lowercase_token()}
-    desk.stored = {**session_record.new_record(at), artifact_check.LOG: [logged], session_record.ENDED_AT: at}
+    desk.stored = {**session_record.new_record(at), record_rules.LOG: [logged], session_board.ENDED_AT: at}
     desk.later()
     desk.done(session_record.START)
     record = desk.record()
-    found = (record[session_record.STARTED_AT], record[session_record.ENDED_AT], record[artifact_check.LOG])
+    found = (record[session_record.STARTED_AT], record[session_board.ENDED_AT], record[record_rules.LOG])
     assert found == (at, None, [logged])
 
 
-def test_must_refuse_a_start_with_no_operator_key() -> None:
+def started_here(desk: Desk, problem: str) -> str:
+    return session_record.STARTED_HERE_LINE.format(path=session_record.record_path(desk.records), problem=problem)
+
+
+def test_must_start_a_record_with_no_operator_key_and_say_no_answer_counts() -> None:
     desk = Desk()
     desk.records = desk.records._replace(operator_key=None)
     reason = session_record.NO_KEY.format(env_names.HARNESS_OPERATOR_PUBLIC_KEY)
-    assert desk.refused(session_record.START) == session_record.REFUSED.format(reason)
+    assert desk.done(session_record.START) == started_here(desk, reason)
+    assert desk.record()[record_rules.GOAL] == desk.goal
 
 
-def test_must_refuse_a_start_where_nothing_syncs_and_ask_for_no_record() -> None:
+def test_must_start_a_record_where_nothing_syncs_and_ask_for_no_stored_one() -> None:
+    desk, problem = Desk(), generated.text()
+    desk.sync_problem = problem
+    said = desk.done(session_record.START)
+    asked = desk.files.is_file(session_record.restore_path(desk.records))
+    assert (said, asked, desk.record()[record_rules.GOAL]) == (started_here(desk, problem), False, desk.goal)
+
+
+def test_must_take_every_other_verb_on_a_record_started_where_nothing_syncs() -> None:
     desk = Desk()
     desk.sync_problem = generated.text()
-    refusal = desk.refused(session_record.START)
-    asked = desk.files.is_file(session_record.restore_path(desk.records))
-    assert (refusal, asked) == (session_record.REFUSED.format(desk.sync_problem), False)
+    desk.done(session_record.START)
+    parked = desk.park(desk.declare())
+    found = [row[parking_lot_fields.ROW_ID] for row in desk.record()[parking_lot_fields.QUESTIONS]]
+    assert found == [parked]
 
 
-def test_must_end_a_start_whose_sync_stops_before_it_answers() -> None:
+def test_must_start_here_once_the_sync_stops_before_it_answers() -> None:
     desk, problem = Desk(), generated.text()
-    outcome = session_record.run([session_record.START], desk.records, lambda: setattr(desk, "sync_problem", problem))
-    assert outcome == (exit_codes.FAILED, session_record.REFUSED.format(problem))
+    outcome = desk.run_pausing(lambda: setattr(desk, "sync_problem", problem), session_record.START)
+    assert outcome == (exit_codes.SUCCEEDED, started_here(desk, problem))
 
 
 def test_must_refuse_a_verb_before_the_record_is_started() -> None:
     desk = Desk()
-    refusal = desk.refused(artifact_check.LOG, generated.text(), generated.text())
+    refusal = desk.refused(record_rules.LOG, generated.text(), generated.text())
     assert refusal == session_record.REFUSED.format(session_record.NOT_STARTED)
 
 
 def test_must_refuse_every_verb_without_a_session() -> None:
-    assert session_record.run([declaration.SHOW], None, unexpected_pause) == (
-        exit_codes.FAILED,
-        session_record.REFUSED.format(session_record.NO_SESSION.format(claude_code_protocol.SESSION_ENV)),
-    )
+    told: list[str] = []
+    code = session_record.run([declaration.SHOW], None, unexpected_pause, told.append)
+    reason = session_record.NO_SESSION.format(claude_code_protocol.SESSION_ENV)
+    assert (code, told) == (exit_codes.FAILED, [session_record.REFUSED.format(reason)])
 
 
 def test_must_keep_the_last_goal_once_none_is_pinned() -> None:
@@ -256,7 +306,33 @@ def test_must_keep_the_last_goal_once_none_is_pinned() -> None:
     held = desk.goal
     desk.goal = None
     session_record.refresh(desk.records)
-    assert desk.record()[artifact_check.GOAL_DOC] == held
+    assert desk.record()[record_rules.GOAL] == held
+
+
+def test_must_carry_the_time_the_goal_was_asked() -> None:
+    desk = Desk()
+    desk.goal_asked = session_record.stamp(desk.records)
+    desk.done(session_record.START)
+    assert desk.record()[session_record.GOAL_ASKED_AT] == desk.goal_asked
+
+
+def test_control_an_unchanged_goal_keeps_its_time() -> None:
+    desk = Desk()
+    asked = session_record.stamp(desk.records)
+    desk.goal_asked = asked
+    desk.done(session_record.START)
+    desk.goal_asked = None
+    session_record.refresh(desk.records)
+    assert desk.record()[session_record.GOAL_ASKED_AT] == asked
+
+
+def test_must_never_give_a_new_goal_the_time_of_the_last_one() -> None:
+    desk = Desk()
+    desk.goal_asked = session_record.stamp(desk.records)
+    desk.done(session_record.START)
+    desk.goal, desk.goal_asked = generated.text(), None
+    session_record.refresh(desk.records)
+    assert desk.record()[session_record.GOAL_ASKED_AT] is None
 
 
 def test_must_move_the_last_seen_time_and_keep_the_start_time_on_a_refresh() -> None:
@@ -265,7 +341,7 @@ def test_must_move_the_last_seen_time_and_keep_the_start_time_on_a_refresh() -> 
     second = desk.later()
     session_record.refresh(desk.records)
     record = desk.record()
-    assert (record[session_record.STARTED_AT], record[session_record.LAST_SEEN_AT]) == (first, second)
+    assert (record[session_record.STARTED_AT], record[session_board.LAST_SEEN_AT]) == (first, second)
 
 
 def test_control_a_refresh_starts_no_record() -> None:
@@ -282,11 +358,11 @@ def test_must_carry_an_open_item_with_its_declaration_as_detail() -> None:
     assert desk.record()[declaration_fields.ITEMS] == [
         {
             parking_lot_fields.ROW_ID: item_id,
-            session_record.REPOSITORY: found[declaration_fields.REPO],
-            artifact_check.SUMMARY: found[declaration_fields.TEXT],
+            session_board.REPOSITORY: found[declaration_fields.REPO],
+            record_rules.SUMMARY: found[declaration_fields.TEXT],
             session_record.STATE: parking_lot_fields.OPEN,
             session_record.QUESTION_ID: None,
-            session_record.DETAIL: found,
+            session_board.DETAIL: found,
             session_record.UPDATED_AT: session_record.stamp(desk.records),
         }
     ]
@@ -297,7 +373,7 @@ def test_must_carry_an_ask_with_no_repository() -> None:
     declaration.add_ask(desk.doc, generated.text(), None, baseline=True)
     desk.write_declaration()
     session_record.refresh(desk.records)
-    assert picks.first(desk.record()[declaration_fields.ITEMS])[session_record.REPOSITORY] is None
+    assert picks.first(desk.record()[declaration_fields.ITEMS])[session_board.REPOSITORY] is None
 
 
 def test_must_carry_a_finished_item_as_done_with_the_time_it_changed() -> None:
@@ -380,10 +456,10 @@ def test_must_carry_a_commit_card_with_its_other_fields_as_detail() -> None:
     assert desk.record()[session_record.COMMIT_MESSAGES] == [
         {
             parking_lot_fields.ROW_ID: key,
-            session_record.REPOSITORY: held[parking_lot.REPO],
+            session_board.REPOSITORY: held[parking_lot.REPO],
             parking_lot.MESSAGE: held[parking_lot.MESSAGE],
             parking_lot.READY: held[parking_lot.READY],
-            session_record.DETAIL: {
+            session_board.DETAIL: {
                 parking_lot.REPO: held[parking_lot.REPO],
                 parking_lot.GATE_STATE: held[parking_lot.GATE_STATE],
             },
@@ -393,19 +469,36 @@ def test_must_carry_a_commit_card_with_its_other_fields_as_detail() -> None:
     ]
 
 
-def test_must_count_a_card_as_shown_at_the_time_it_was_written() -> None:
-    desk = started()
-    key, held = generated.repo_name(), card()
-    desk.cards = [(key, held)]
+def shown_ready(desk: Desk, held: dict[str, Any]) -> tuple[bool, str | None]:
+    desk.cards = [(generated.repo_name(), held)]
+    desk.outdated = {key: messages.Text(generated.text()) for key, _ in desk.cards}
     session_record.refresh(desk.records)
-    assert desk.shown == [(key, held[parking_lot.WRITTEN_AT])]
+    row = picks.first(desk.record()[session_record.COMMIT_MESSAGES])
+    return row[parking_lot.READY], row[session_board.DETAIL].get(parking_lot.NOT_READY_REASON)
 
 
-def test_control_a_landed_card_is_not_counted_as_shown() -> None:
+def test_must_show_an_outdated_card_as_not_ready_with_the_reason() -> None:
     desk = started()
-    desk.cards = [(generated.repo_name(), {**card(), parking_lot.LANDED_AT: generated.text()})]
+    assert shown_ready(desk, card()) == (False, picks.first(desk.outdated.values()))
+
+
+def test_control_a_current_card_stays_ready() -> None:
+    desk = started()
+    desk.cards = [(generated.repo_name(), card())]
     session_record.refresh(desk.records)
-    assert desk.shown == []
+    assert picks.first(desk.record()[session_record.COMMIT_MESSAGES])[parking_lot.READY] is True
+
+
+def test_control_a_card_not_ready_keeps_its_own_reason() -> None:
+    desk, reason = started(), generated.text()
+    held = {**card(), parking_lot.READY: False, parking_lot.NOT_READY_REASON: reason}
+    assert (shown_ready(desk, held), desk.asked) == ((False, reason), [])
+
+
+def test_control_a_landed_card_is_never_judged_outdated() -> None:
+    desk = started()
+    held = {**card(), parking_lot.LANDED_AT: generated.text()}
+    assert (shown_ready(desk, held), desk.asked) == ((True, None), [])
 
 
 def test_must_keep_a_commit_message_whose_card_is_gone() -> None:
@@ -446,6 +539,108 @@ def test_control_a_landing_the_session_already_recorded_is_not_new() -> None:
     assert desk.done(session_record.ANSWERS) == session_record.NOTHING_NEW
 
 
+def carded() -> tuple[Desk, str, dict[str, Any]]:
+    desk, key, held = started(), generated.repo_name(), card()
+    desk.cards = [(key, held)]
+    session_record.refresh(desk.records)
+    return desk, key, held
+
+
+def rewritten(desk: Desk, key: str, held: dict[str, Any]) -> dict[str, Any]:
+    changed = {**held, parking_lot.WRITTEN_AT: desk.later(), parking_lot.GATE_STATE: generated.lowercase_token()}
+    desk.cards = [(key, changed)]
+    session_record.refresh(desk.records)
+    return changed
+
+
+def test_must_tell_the_operators_mark_apart_from_a_landing_and_only_once() -> None:
+    desk, key, held = carded()
+    desk.mark(key, held[parking_lot.WRITTEN_AT])
+    line = session_record.MARKED_LINE.format(id=key, repo=held[parking_lot.REPO])
+    printed = (desk.done(session_record.ANSWERS), desk.done(session_record.ANSWERS))
+    assert (printed, picks.first(desk.commit_messages())[parking_lot.LANDED_AT]) == (
+        (line, session_record.NOTHING_NEW),
+        None,
+    )
+
+
+def test_must_tell_that_a_mark_it_told_was_taken_back_and_only_once() -> None:
+    desk, key, held = carded()
+    desk.mark(key, held[parking_lot.WRITTEN_AT])
+    desk.done(session_record.ANSWERS)
+    desk.mark(key, held[parking_lot.WRITTEN_AT], taken_back=True)
+    printed = (desk.done(session_record.ANSWERS), desk.done(session_record.ANSWERS))
+    assert printed == (session_record.UNMARKED_LINE.format(id=key), session_record.NOTHING_NEW)
+
+
+def test_control_a_mark_taken_back_before_it_was_told_is_not_news() -> None:
+    desk, key, held = carded()
+    desk.mark(key, held[parking_lot.WRITTEN_AT], taken_back=True)
+    assert desk.done(session_record.ANSWERS) == session_record.NOTHING_NEW
+
+
+def test_control_a_mark_on_an_earlier_message_is_not_the_later_ones() -> None:
+    desk, key, _ = carded()
+    desk.mark(key, desk.later())
+    assert desk.done(session_record.ANSWERS) == session_record.NOTHING_NEW
+
+
+def test_must_keep_the_time_of_a_message_whose_card_was_written_again() -> None:
+    desk, key, held = carded()
+    changed = rewritten(desk, key, held)
+    row = picks.first(desk.commit_messages())
+    assert (row[parking_lot.WRITTEN_AT], row[session_board.DETAIL][parking_lot.GATE_STATE]) == (
+        held[parking_lot.WRITTEN_AT],
+        changed[parking_lot.GATE_STATE],
+    )
+
+
+def test_control_a_changed_message_takes_its_own_time() -> None:
+    desk, key, held = carded()
+    changed = rewritten(desk, key, {**held, parking_lot.MESSAGE: generated.text()})
+    assert picks.first(desk.commit_messages())[parking_lot.WRITTEN_AT] == changed[parking_lot.WRITTEN_AT]
+
+
+def test_control_a_message_used_again_after_it_landed_takes_its_own_time() -> None:
+    desk, key, held = carded()
+    desk.land(key, held[parking_lot.WRITTEN_AT])
+    desk.done(session_record.ANSWERS)
+    changed = rewritten(desk, key, held)
+    row = picks.first(desk.commit_messages())
+    assert (row[parking_lot.WRITTEN_AT], row[parking_lot.LANDED_AT]) == (changed[parking_lot.WRITTEN_AT], None)
+
+
+def test_must_keep_a_known_credential_out_of_everything_the_record_holds() -> None:
+    desk = started()
+    desk.goal = desk.credential
+    item_id = declaration.add(desk.doc, generated.repo_name(), desk.credential, [], baseline=True)
+    desk.write_declaration()
+    desk.cards = [(generated.repo_name(), {**card(), parking_lot.MESSAGE: desk.credential})]
+    desk.park(item_id, {**question(), parking_lot_fields.CONTEXT: desk.credential})
+    desk.done(record_rules.LOG, desk.credential, desk.credential)
+    record = desk.record()
+    held = [
+        record[record_rules.GOAL],
+        picks.first(record[declaration_fields.ITEMS])[record_rules.SUMMARY],
+        picks.first(desk.commit_messages())[parking_lot.MESSAGE],
+        picks.first(record[parking_lot_fields.QUESTIONS])[parking_lot_fields.CONTEXT],
+        picks.first(record[record_rules.LOG])[record_rules.EVIDENCE],
+    ]
+    assert set(held) == {redaction.REDACTED}
+    assert desk.credential not in picks.first(record[record_rules.LOG])[parking_lot_fields.ROW_ID]
+
+
+def test_control_an_unchanged_item_that_names_a_credential_keeps_its_time() -> None:
+    desk = started()
+    declaration.add(desk.doc, generated.repo_name(), desk.credential, [], baseline=True)
+    desk.write_declaration()
+    session_record.refresh(desk.records)
+    at = session_record.stamp(desk.records)
+    desk.later()
+    session_record.refresh(desk.records)
+    assert picks.first(desk.record()[declaration_fields.ITEMS])[session_record.UPDATED_AT] == at
+
+
 def test_control_an_unreadable_card_is_left_out() -> None:
     desk = started()
     desk.cards = [(generated.repo_name(), {})]
@@ -474,7 +669,7 @@ def test_must_park_a_question_and_mark_the_item_it_blocks() -> None:
         {
             parking_lot_fields.ROW_ID: parked,
             **asked,
-            artifact_check.ASKEDAT: session_record.stamp(desk.records),
+            record_rules.ASKEDAT: session_record.stamp(desk.records),
             recorded_questions.WITHDRAWN_AT: None,
             parking_lot_fields.WITHDRAWN_REASON: None,
         }
@@ -586,23 +781,23 @@ def test_must_refuse_to_withdraw_an_answered_question() -> None:
 def test_must_log_an_entry_with_its_evidence_under_a_numbered_id() -> None:
     desk = started()
     summary, evidence = generated.text(), generated.text()
-    desk.done(artifact_check.LOG, summary, evidence)
-    assert desk.record()[artifact_check.LOG] == [
+    desk.done(record_rules.LOG, summary, evidence)
+    assert desk.record()[record_rules.LOG] == [
         {
             parking_lot_fields.ROW_ID: session_record.LOG_ID.format(
                 number=session_record.FIRST_ENTRY, slug=declaration.slug(summary)
             ),
             session_record.LOGGED_AT: session_record.stamp(desk.records),
-            artifact_check.SUMMARY: summary,
-            artifact_check.EVIDENCE: evidence,
+            record_rules.SUMMARY: summary,
+            record_rules.EVIDENCE: evidence,
         }
     ]
 
 
 def test_must_refuse_a_log_entry_without_evidence() -> None:
     desk = started()
-    desk.refused(artifact_check.LOG, generated.text(), generated.blank())
-    assert desk.record()[artifact_check.LOG] == []
+    desk.refused(record_rules.LOG, generated.text(), generated.blank())
+    assert desk.record()[record_rules.LOG] == []
 
 
 def test_must_print_a_new_answer_once_and_free_the_item_it_blocked() -> None:
@@ -618,51 +813,134 @@ def test_must_print_an_operator_question_and_carry_its_reply() -> None:
     desk = started()
     row, text = desk.ask(), generated.text()
     assert desk.done(session_record.ANSWERS) == asked_line(row)
-    desk.done(artifact_check.REPLY, row[parking_lot_fields.ROW_ID], text)
+    desk.done(record_rules.REPLY, row[parking_lot_fields.ROW_ID], text)
     assert desk.record()[session_record.REPLIES] == [
         {
             parking_lot_fields.ROW_ID: row[parking_lot_fields.ROW_ID],
-            artifact_check.REPLY: text,
-            artifact_check.REPLIEDAT: session_record.stamp(desk.records),
+            record_rules.REPLY: text,
+            record_rules.REPLIEDAT: session_record.stamp(desk.records),
         }
     ]
 
 
 def test_control_an_operator_question_with_its_reply_is_not_new() -> None:
     desk = started()
-    desk.done(artifact_check.REPLY, desk.ask()[parking_lot_fields.ROW_ID], generated.text())
+    desk.done(record_rules.REPLY, desk.ask()[parking_lot_fields.ROW_ID], generated.text())
     assert desk.done(session_record.ANSWERS) == session_record.NOTHING_NEW
 
 
 def test_must_refuse_a_second_reply() -> None:
     desk = started()
     ask_id = desk.ask()[parking_lot_fields.ROW_ID]
-    desk.done(artifact_check.REPLY, ask_id, generated.text())
-    refusal = desk.refused(artifact_check.REPLY, ask_id, generated.text())
+    desk.done(record_rules.REPLY, ask_id, generated.text())
+    refusal = desk.refused(record_rules.REPLY, ask_id, generated.text())
     assert refusal == session_record.REFUSED.format(session_record.ALREADY_REPLIED.format(ask_id))
 
 
 def test_must_refuse_a_reply_to_what_the_operator_never_asked() -> None:
     desk = started()
     ask_id = generated.lowercase_token()
-    refusal = desk.refused(artifact_check.REPLY, ask_id, generated.text())
+    refusal = desk.refused(record_rules.REPLY, ask_id, generated.text())
     assert refusal == session_record.REFUSED.format(session_record.NOT_ASKED.format(ask_id))
 
 
-def test_must_wait_until_the_operator_answers_and_leave_the_answer_unread() -> None:
+def chat_question() -> str:
+    return plain_words.SPACE.join(generated.lowercase_token() for _ in range(operator_approval.MIN_QUOTED_WORDS))
+
+
+def chatted() -> tuple[Desk, str, str]:
+    desk, question_text = started(), chat_question()
+    at = session_record.stamp(desk.records)
+    message = plain_words.SPACE.join((generated.lowercase_token(), question_text, generated.lowercase_token()))
+    desk.said = [(str(uuid.uuid4()), at, message)]
+    desk.later()
+    return desk, question_text, at
+
+
+def test_must_record_a_question_asked_in_chat_with_its_reply_and_both_times() -> None:
+    desk, asked, at = chatted()
+    text = generated.text()
+    desk.done(session_record.CHAT, asked, text)
+    assert desk.record()[session_record.CHAT_ASKS] == [
+        {
+            parking_lot_fields.ROW_ID: session_record.chat_id(desk.records, at, asked),
+            parking_lot_fields.QUESTION: asked,
+            record_rules.ASKEDAT: at,
+            record_rules.REPLY: text,
+            record_rules.REPLIEDAT: session_record.stamp(desk.records),
+        }
+    ]
+
+
+def test_must_take_the_newest_message_that_holds_the_question() -> None:
+    desk, asked, _ = chatted()
+    newest = session_record.stamp(desk.records)
+    desk.said.append((str(uuid.uuid4()), newest, asked))
+    desk.done(session_record.CHAT, asked, generated.text())
+    assert picks.first(desk.record()[session_record.CHAT_ASKS])[record_rules.ASKEDAT] == newest
+
+
+def test_must_refuse_a_chat_question_the_operator_never_wrote() -> None:
+    desk, _, _ = chatted()
+    asked = chat_question()
+    refusal = desk.refused(session_record.CHAT, asked, generated.text())
+    reason = session_record.NOT_SAID.format(operator_approval.MIN_QUOTED_WORDS, asked)
+    assert refusal == session_record.REFUSED.format(reason)
+
+
+def test_must_refuse_a_chat_question_recorded_twice() -> None:
+    desk, asked, at = chatted()
+    desk.done(session_record.CHAT, asked, generated.text())
+    refusal = desk.refused(session_record.CHAT, asked, generated.text())
+    ask_id = session_record.chat_id(desk.records, at, asked)
+    assert refusal == session_record.REFUSED.format(session_record.ALREADY_REPLIED.format(ask_id))
+
+
+def test_must_refuse_a_chat_question_with_a_blank_reply() -> None:
+    desk, asked, _ = chatted()
+    desk.refused(session_record.CHAT, asked, generated.blank())
+    assert session_record.CHAT_ASKS not in desk.record()
+
+
+def broken_output(text: str) -> None:
+    raise BrokenPipeError(text)
+
+
+def test_must_leave_an_answer_unread_when_it_could_not_be_printed() -> None:
     desk = started()
-    parked = desk.park(desk.declare())
-    rows: list[dict[str, Any]] = []
-    outcome = session_record.run([session_record.WAIT], desk.records, lambda: rows.append(desk.answer(parked)))
-    line = answered_line(picks.first(rows))
-    assert outcome == (exit_codes.SUCCEEDED, line)
-    assert desk.done(session_record.ANSWERS) == line
+    row = desk.answer(desk.park(desk.declare()))
+    with pytest.raises(BrokenPipeError):
+        session_record.run([session_record.ANSWERS], desk.records, unexpected_pause, broken_output)
+    assert desk.done(session_record.ANSWERS) == answered_line(row)
 
 
-def test_must_wait_for_an_operator_question_with_none_of_its_own_open() -> None:
-    desk, rows = started(), list[dict[str, Any]]()
-    outcome = session_record.run([session_record.WAIT], desk.records, lambda: rows.append(desk.ask()))
-    assert outcome == (exit_codes.SUCCEEDED, asked_line(picks.first(rows)))
+def turn_of(session_id: str) -> dict[str, Any]:
+    return {
+        run_queue.SESSION_FIELD: session_id,
+        run_queue.REPOSITORY_FIELD: generated.repo_name(),
+        run_queue.HEAD_SINCE_FIELD: generated.text(),
+    }
+
+
+def turn_line(turn: dict[str, Any]) -> str:
+    return session_record.TURN_LINE.format(
+        repo=turn[run_queue.REPOSITORY_FIELD], since=turn[run_queue.HEAD_SINCE_FIELD]
+    )
+
+
+def test_must_tell_this_session_once_that_the_run_queue_reached_it() -> None:
+    desk = started()
+    turn, path = turn_of(desk.records.session_id), recorded_questions.turn_path(desk.records.folder)
+    desk.files.write_text(path, json.dumps(turn))
+    printed = (desk.done(session_record.ANSWERS), desk.done(session_record.ANSWERS))
+    assert printed == (turn_line(turn), session_record.NOTHING_NEW)
+
+
+def test_control_another_sessions_turn_is_not_this_ones() -> None:
+    desk = started()
+    path = recorded_questions.turn_path(desk.records.folder)
+    desk.files.write_text(path, json.dumps(turn_of(generated.session_id())))
+    assert desk.done(session_record.ANSWERS) == session_record.NOTHING_NEW
 
 
 def test_control_an_unsigned_answer_and_question_are_not_the_operators() -> None:
@@ -703,15 +981,30 @@ def test_must_keep_records_under_the_account_root() -> None:
     assert records.folder == os.path.join(claude_temp.account_root_of(adapters), recorded_questions.RECORDS_FOLDER)
 
 
-def test_must_mark_a_card_as_shown_once_the_record_holds_it() -> None:
+def saved_card(edited: bool) -> dict[str, Any]:
     files, session_id, key, held = FakeFiles(), generated.session_id(), generated.repo_name(), card()
     adapters = fake_adapters(files, environ=generated_environ(files))
     path = os.path.join(parking_lot_commits.commits_dir(session_id, commits=adapters), key)
     files.write_text(path + session_home.JSON_SUFFIX, json.dumps(held))
+    written = datetime.fromisoformat(held[parking_lot.WRITTEN_AT])
+    if edited:
+        later = written + timedelta(seconds=generated.number())
+        files.write_text(path + parking_lot_commits.EDITED_SUFFIX, utc_marks.record_stamp(later))
     records = session_record.records_of(session_id, adapters)
     assert records is not None
     session_record.save(records, session_record.new_record(session_record.stamp(records)))
-    assert files.read_text(path + card_owed.PUBLISHED_SUFFIX) == held[parking_lot.WRITTEN_AT]
+    record = json.loads(files.read_text(session_record.record_path(records)))
+    return dict(picks.first(record[session_record.COMMIT_MESSAGES]))
+
+
+def test_must_save_a_card_an_edit_followed_as_not_ready() -> None:
+    row = saved_card(edited=True)
+    shown = (row[parking_lot.READY], row[session_board.DETAIL][parking_lot.NOT_READY_REASON])
+    assert shown == (False, card_owed.EDITED_REASON)
+
+
+def test_control_a_card_no_edit_followed_is_saved_ready() -> None:
+    assert saved_card(edited=False)[parking_lot.READY] is True
 
 
 def test_control_a_run_outside_a_session_has_no_records() -> None:

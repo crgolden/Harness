@@ -2,14 +2,21 @@ import json
 import os
 from datetime import UTC, datetime, timezone
 
-from harness.shared import artifact_db_calls, hook_marks, plain_words, stop_tokens, text_lines, utc_marks
 from harness.shared import claude_code_protocol as protocol
+from harness.shared import (
+    hook_marks,
+    plain_words,
+    stop_tokens,
+    text_lines,
+    tool_work,
+    utc_marks,
+    workspace_names,
+)
 from harness.testing import generated
 from harness.transcripts import columns
 from tests import picks
-from tests.hooks import artifact_bench
 from tests.transcript_records import Record, assistant, compact_line, goal_status, signed, tool_result, tool_use, user
-from tests.words import drive, word
+from tests.words import drive, folder, word
 
 
 def moment() -> datetime:
@@ -61,18 +68,23 @@ def test_must_keep_typed_rejection_feedback_up_to_the_last_note() -> None:
     assert columns.said_in_rejection(result) == feedback
 
 
-def test_must_index_a_db_tool_use_under_its_artifact_name() -> None:
-    record = tool_use(protocol.DB_LIST, {protocol.DB_SLUG: word(), protocol.COLLECTION: word()})
-    assert picks.first(row(record).calls).name == protocol.ARTIFACT_DATA
-
-
 def test_must_count_a_changing_tool_use_as_work_on_the_request() -> None:
     call = picks.first(row(tool_use(protocol.EDIT, {protocol.FILE_PATH: word()})).calls)
     assert (call.is_work, call.works_request) == (True, True)
 
 
-def test_control_a_page_write_is_work_but_not_on_the_request() -> None:
-    call = picks.first(row(tool_use(protocol.ARTIFACT_DATA, {protocol.ACTION: protocol.ARTIFACT_SET})).calls)
+def shell_call(script: str) -> columns.Call:
+    command = plain_words.SPACE.join((tool_work.PYTHON, folder(word(), script), word()))
+    return picks.first(row(tool_use(protocol.POWERSHELL, {protocol.COMMAND: command})).calls)
+
+
+def test_must_count_another_script_as_work_on_the_request() -> None:
+    call = shell_call(word() + workspace_names.PYTHON_SUFFIX)
+    assert (call.is_work, call.works_request) == (True, True)
+
+
+def test_control_a_session_record_command_is_work_but_not_on_the_request() -> None:
+    call = shell_call(tool_work.SESSION_RECORD_SCRIPT)
     assert (call.is_work, call.works_request) == (True, False)
 
 
@@ -615,19 +627,6 @@ def test_control_the_stop_hook_mark_past_the_opening_is_not_the_gate_writing() -
     assert columns.stop_gate_written(word() + hook_marks.STOP_HOOK_MARK) is False
 
 
-def test_must_open_any_turn_on_a_peer_message_line() -> None:
-    record = {protocol.TYPE: protocol.USER, protocol.MESSAGE: {protocol.CONTENT: protocol.PEER_MESSAGE_OPEN}}
-    assert row(record).opens_any_turn is True
-
-
-def test_must_open_any_turn_on_an_operator_line() -> None:
-    assert row(user(word())).opens_any_turn is True
-
-
-def test_control_a_tool_result_opens_no_turn() -> None:
-    assert row(tool_result()).opens_any_turn is False
-
-
 def absorbed(content: str) -> Record:
     record = queue_record(protocol.REMOVE, content)
     record[protocol.OPERATION_REASON] = protocol.ABSORBED_MID_TURN
@@ -655,83 +654,3 @@ def test_must_take_each_text_a_request_surfaces_in_its_order() -> None:
 
 def test_control_the_surfacing_words_in_a_user_record_surface_nothing() -> None:
     assert row(user(protocol.MID_TURN_PREFIX + word() + protocol.MID_TURN_SUFFIX)).surfaces_mid_turn is False
-
-
-def data_use(tool_input: Record) -> Record:
-    return tool_use(protocol.ARTIFACT_DATA, tool_input, generated.lowercase_token())
-
-
-def test_must_keep_one_write_row_per_batch_entry_with_the_fields_each_names() -> None:
-    url, data = artifact_bench.page_url(), {word(): word(), word(): word()}
-    first = artifact_bench.entry(protocol.ARTIFACT_SET, word(), word(), data)
-    second = {
-        **artifact_bench.entry(protocol.STR_REPLACE, word(), word()),
-        protocol.ARTIFACT_FIELD: word(),
-    }
-    batch = {protocol.ACTION: protocol.ARTIFACT_BATCH, protocol.ARTIFACT_URL: url, protocol.WRITES: [first, second]}
-    found = [(doc.kind, doc.page, doc.collection, doc.doc, doc.fields) for doc in columns.record_docs(data_use(batch))]
-    page = artifact_db_calls.page_key(url)
-    assert found == [
-        (columns.DocKind.WRITE, page, first[protocol.COLLECTION], first[protocol.DOC_ID], tuple(sorted(data))),
-        (
-            columns.DocKind.WRITE,
-            page,
-            second[protocol.COLLECTION],
-            second[protocol.DOC_ID],
-            (second[protocol.ARTIFACT_FIELD],),
-        ),
-    ]
-
-
-def test_must_keep_a_read_with_its_page_and_collection() -> None:
-    url, collection = artifact_bench.page_url(), word()
-    found = picks.first(columns.record_docs(data_use(artifact_bench.read(url, collection))))
-    assert (found.kind, found.page, found.collection) == (
-        columns.DocKind.READ,
-        artifact_db_calls.page_key(url),
-        collection,
-    )
-
-
-def test_control_a_tool_that_is_no_page_tool_keeps_no_doc_row() -> None:
-    assert columns.record_docs(tool_use(protocol.READ, {protocol.FILE_PATH: word()})) == ()
-
-
-def result_kinds(record: Record) -> list[tuple[str, bool | None]]:
-    return [(doc.kind, doc.is_error) for doc in columns.record_docs(record)]
-
-
-def test_must_keep_a_result_row_and_a_publish_row_for_every_result() -> None:
-    assert result_kinds(tool_result(word())) == [(columns.DocKind.RESULT, False), (columns.DocKind.PUBLISHED, False)]
-
-
-def test_must_mark_every_row_of_a_failed_result() -> None:
-    record = tool_result(word())
-    picks.first(record[protocol.MESSAGE][protocol.CONTENT])[protocol.IS_ERROR] = True
-    assert result_kinds(record) == [(columns.DocKind.RESULT, True), (columns.DocKind.PUBLISHED, True)]
-
-
-def test_must_keep_each_document_a_read_result_returns_with_its_version() -> None:
-    doc, data = word(), {word(): word()}
-    found = [
-        (row.doc, row.version)
-        for row in columns.record_docs(tool_result(artifact_bench.store_rows((doc, data))))
-        if row.kind == columns.DocKind.FOUND
-    ]
-    assert found == [(doc, columns.version_of(columns.canonical(data)))]
-
-
-def test_must_keep_each_page_a_publish_result_names() -> None:
-    url = artifact_bench.page_url()
-    found = [
-        row.page
-        for row in columns.record_docs(tool_result(word() + plain_words.SPACE + url))
-        if row.kind == columns.DocKind.PUBLISHED
-    ]
-    assert found == [None, artifact_db_calls.page_key(url)]
-
-
-def test_control_a_result_naming_no_call_keeps_no_doc_row() -> None:
-    record = tool_result(word())
-    picks.first(record[protocol.MESSAGE][protocol.CONTENT]).pop(protocol.TOOL_USE_ID)
-    assert columns.record_docs(record) == ()

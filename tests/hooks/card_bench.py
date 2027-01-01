@@ -40,11 +40,9 @@ class Bench:
         self.checkout = os.path.join(self.root, generated.lowercase_token())
         self.declaration = os.path.join(self.root, generated.lowercase_token())
         self.held: list[tuple[str, Record]] = []
-        self.in_flight: dict[str, list[str]] = {}
         self.open_repos: set[str] = set()
         self.view: Record | None = None
         self.events: list[Record] = []
-        self.gone = False
         self.launch: list[str] = []
         self.watch: list[str] = []
         self.budget: float | None = float(generated.number())
@@ -79,14 +77,12 @@ class Bench:
             files=self.files,
             commits_dir=lambda session: self.commits,
             held_messages=self.held_messages,
-            items_in_flight=lambda session: self.in_flight,
             repos_with_open_items=lambda session: self.open_repos,
             head=lambda checkout: self.commit,
             uncommitted=self.uncommitted,
             set_aside=self.set_aside,
             record_path=self.record_path,
             read_record=self.read_record,
-            run_is_gone=lambda record: self.gone,
             declaration_path=lambda session: self.declaration,
             read_view=lambda path: self.view,
             events=lambda path: self.events,
@@ -151,7 +147,6 @@ class Bench:
         self,
         verdict: str | None,
         completed: object,
-        published: bool = True,
         pending: bool = True,
         extra: Mapping[str, object] | None = None,
     ) -> str:
@@ -168,15 +163,13 @@ class Bench:
         self.held = [(self.repo, entry)]
         if pending:
             self.files.write_text(self.card_path() + parking_lot_commits.PENDING_SUFFIX, written)
-        if published:
-            self.files.write_text(self.card_path() + card_owed.PUBLISHED_SUFFIX, written)
         return written
 
     def card_path(self) -> str:
         return os.path.join(self.commits, self.repo)
 
-    def refresh(self) -> messages.Text:
-        return messages.text(card_owed.REFRESH, repo=self.repo, checkout=self.checkout, key=self.repo)
+    def stale_line(self) -> messages.Text:
+        return messages.text(card_owed.STALE_LINE, key=self.repo, repo=self.repo, checkout=self.checkout)
 
     def waiter(self, at: float | None = None, peer: str | None = None) -> str:
         waiter = generated.session_id()
@@ -269,6 +262,10 @@ class Bench:
 
     def watched(self) -> str:
         return os.path.join(self.root, generated.lowercase_token())
+
+    def outdated(self) -> messages.Text | None:
+        _, entry = picks.first(self.held)
+        return card_owed.outdated(self.session, self.repo, entry, self.cards())
 
     def owed(self) -> list[messages.Text]:
         return card_owed.owed(self.session, self.cards())

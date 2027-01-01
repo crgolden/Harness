@@ -24,9 +24,8 @@ from tests.words import folder, word
 def test_must_build_the_live_bundle_from_the_parked_question_readers() -> None:
     adapters = fake_adapters()
     items = check.process_items(adapters)
-    assert [original(items.parked_questions), original(items.page_reads_this_turn), bound(items.gate_coverage)] == [
-        (parked_questions.parked_questions, dict(parked=adapters)),
-        (parked_questions.page_reads_this_turn, dict(parked=adapters)),
+    assert [original(items.question_statuses), bound(items.gate_coverage)] == [
+        (parked_questions.question_statuses, dict(parked=adapters)),
         (check.gate_coverage, dict(adapters=adapters)),
     ]
 
@@ -299,7 +298,7 @@ def test_must_map_each_item_to_the_open_question_it_waits_on() -> None:
 def test_must_record_a_read_that_raises_and_map_no_item() -> None:
     bench, raising = Bench(), Raising()
     bench.data = declaration({word(): [pending(question())]})
-    bench.parked = raising
+    bench.statuses = raising
     found = check.open_question_waits(bench.transcript, items=bench.items)
     assert (found, [str(error) for error in bench.errors]) == ({}, [raising.message])
 
@@ -310,34 +309,20 @@ def test_control_no_declaration_maps_no_item() -> None:
     assert check.open_question_waits(bench.transcript, items=bench.items) == {}
 
 
-def test_must_settle_every_answered_withdrawn_and_read_settled_question() -> None:
-    bench, answered, withdrawn, read_answered, read_withdrawn = Bench(), question(), question(), question(), question()
-    bench.answered.answer = [(answered.upper(), word())]
-    bench.withdrawn.answer = {withdrawn}
-    bench.read(
-        {
-            read_answered: parking_lot_fields.ANSWERED,
-            read_withdrawn: parking_lot_fields.WITHDRAWN,
-            question(): parking_lot_fields.OPEN,
-        }
-    )
-    found = check.settled_question_ids(bench.transcript, items=bench.items)
-    assert found == {answered, withdrawn, read_answered, read_withdrawn}
+def test_must_settle_every_answered_and_withdrawn_question() -> None:
+    bench, answered, withdrawn = Bench(), question(), question()
+    bench.statuses.answer = {
+        answered: parking_lot_fields.ANSWERED,
+        withdrawn: parking_lot_fields.WITHDRAWN,
+        question(): parking_lot_fields.OPEN,
+    }
+    assert check.settled_question_ids(bench.transcript, items=bench.items) == {answered, withdrawn}
 
 
-def test_must_ask_each_settled_read_for_this_transcript() -> None:
+def test_must_read_the_statuses_of_this_transcript() -> None:
     bench = Bench()
     check.settled_question_ids(bench.transcript, items=bench.items)
-    asked = (bench.transcript,)
-    assert (bench.answered.args, bench.withdrawn.args, bench.page_reads.args) == (asked, asked, asked)
-
-
-def test_must_record_page_answers_that_cannot_be_read_and_keep_the_rest() -> None:
-    bench, raising, withdrawn = Bench(), Raising(), question()
-    bench.answered = raising
-    bench.withdrawn.answer = {withdrawn}
-    found = check.settled_question_ids(bench.transcript, items=bench.items)
-    assert (found, [str(error) for error in bench.errors]) == ({withdrawn}, [raising.message])
+    assert bench.statuses.args == (bench.transcript,)
 
 
 def test_must_hand_back_a_settled_reader_the_caller_holds() -> None:
@@ -355,33 +340,18 @@ def test_must_read_the_settled_ids_once_however_often_asked() -> None:
     settled = check.settled_lookup(bench.transcript, items=bench.items)
     settled()
     settled()
-    assert bench.answered.calls == [bench.answered.last_call]
+    assert bench.statuses.calls == [bench.statuses.last_call]
 
 
 def test_control_no_settled_read_runs_until_asked() -> None:
     bench = Bench()
     check.settled_lookup(bench.transcript, items=bench.items)
-    assert bench.answered.asked is False
-
-
-def test_must_know_each_question_parked_here_and_each_read_open_this_attempt() -> None:
-    bench, parked, read_open = Bench(), question(), question()
-    bench.known(parked.upper())
-    bench.read({read_open: parking_lot_fields.OPEN, question(): parking_lot_fields.ANSWERED})
-    assert check.known_lookup(bench.transcript, items=bench.items)() == {parked, read_open}
-
-
-def test_must_read_the_known_ids_once_however_often_asked() -> None:
-    bench = Bench()
-    known = check.known_lookup(bench.transcript, items=bench.items)
-    known()
-    known()
-    assert (bench.parked.calls, bench.parked.args) == ([bench.parked.last_call], (bench.transcript,))
+    assert bench.statuses.asked is False
 
 
 def test_must_record_a_settled_read_that_raises_and_settle_nothing() -> None:
     bench, raising = Bench(), Raising()
-    bench.page_reads = raising
+    bench.statuses = raising
     settled = check.settled_reader(bench.transcript, items=bench.items)
     assert (settled(), [str(error) for error in bench.errors]) == (set(), [raising.message])
 
@@ -391,7 +361,7 @@ def test_control_a_settled_reader_reads_once() -> None:
     settled = check.settled_reader(bench.transcript, items=bench.items)
     settled()
     settled()
-    assert bench.page_reads.calls == [bench.page_reads.last_call]
+    assert bench.statuses.calls == [bench.statuses.last_call]
 
 
 def peer_bound(bench: Bench, peer: str) -> bool:

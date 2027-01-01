@@ -132,7 +132,7 @@ def test_must_run_the_dispatcher_in_the_background_after_every_batch_of_tool_cal
 
 
 def test_control_a_foreground_handler_carries_no_async_flag() -> None:
-    assert claude_code_protocol.HANDLER_ASYNC not in plugin_hooks.handler(plugin_hooks.DISPATCHER, False)
+    assert claude_code_protocol.HANDLER_ASYNC not in plugin_hooks.handler(plugin_hooks.DISPATCHER, None)
 
 
 def test_control_an_event_with_no_tool_takes_no_matcher() -> None:

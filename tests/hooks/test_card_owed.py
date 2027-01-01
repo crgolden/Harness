@@ -1,5 +1,6 @@
 import json
 import os
+from datetime import datetime
 from typing import Any
 
 from harness.hooks import card_owed, gate_cadence_check, parking_lot_commits
@@ -12,15 +13,11 @@ from tests.hooks import card_bench
 from tests.hooks.card_bench import Bench
 
 
-def stale_line(bench: Bench) -> str:
-    return card_owed.STALE_LINE.format(key=bench.repo, refresh=bench.refresh())
-
-
 def launch(bench: Bench) -> str:
     return pwsh_args.FILE_COMMAND.format(os.path.join(bench.checkout, workspace_names.GATE_PS1))
 
 
-def test_must_owe_nothing_for_a_card_in_step_with_its_record_and_the_page() -> None:
+def test_must_owe_nothing_for_a_card_in_step_with_its_record() -> None:
     bench, completed = Bench(), generated.lowercase_token()
     bench.record(gate_status.VERDICT_PASSED, completed)
     bench.card(gate_status.VERDICT_PASSED, completed)
@@ -31,14 +28,14 @@ def test_must_owe_a_card_whose_gate_finished_a_run_it_does_not_show() -> None:
     bench = Bench()
     bench.record(gate_status.VERDICT_PASSED, generated.lowercase_token())
     bench.card(gate_status.VERDICT_PASSED, generated.lowercase_token())
-    assert bench.owed_now() == [stale_line(bench)]
+    assert bench.owed_now() == [bench.stale_line()]
 
 
 def test_must_owe_a_card_whose_record_finished_another_verdict_at_the_same_time() -> None:
     bench, completed = Bench(), generated.lowercase_token()
     bench.record(gate_status.VERDICT_PASSED, completed)
     bench.card(gate_status.VERDICT_FAILED, completed)
-    assert bench.owed_now() == [stale_line(bench)]
+    assert bench.owed_now() == [bench.stale_line()]
 
 
 def test_must_owe_nothing_for_a_card_showing_no_run_over_another_sessions_record() -> None:
@@ -52,14 +49,14 @@ def test_control_a_card_showing_no_run_over_this_sessions_record_is_owed() -> No
     bench = Bench()
     bench.record(gate_status.VERDICT_PASSED, generated.lowercase_token())
     bench.card(None, None)
-    assert bench.owed_now() == [stale_line(bench)]
+    assert bench.owed_now() == [bench.stale_line()]
 
 
 def test_must_owe_a_card_showing_its_own_run_once_another_sessions_record_replaced_it() -> None:
     bench, completed = Bench(), generated.lowercase_token()
     bench.record(gate_status.VERDICT_PASSED, completed, session=generated.session_id())
     bench.card(gate_status.VERDICT_PASSED, completed)
-    assert bench.owed_now() == [stale_line(bench)]
+    assert bench.owed_now() == [bench.stale_line()]
 
 
 def test_must_owe_nothing_for_a_card_with_no_record_behind_it() -> None:
@@ -82,32 +79,17 @@ def test_control_another_sessions_running_gate_owes_this_card_nothing() -> None:
     assert bench.owed_now() == []
 
 
-def test_must_owe_a_card_the_page_does_not_hold() -> None:
-    bench, completed = Bench(), generated.lowercase_token()
-    bench.record(gate_status.VERDICT_PASSED, completed)
-    bench.card(gate_status.VERDICT_PASSED, completed, published=False)
-    assert bench.owed_now() == [card_owed.UNPUBLISHED_LINE.format(key=bench.repo, card=bench.card_path())]
-
-
-def test_must_owe_a_card_the_page_holds_an_older_version_of() -> None:
-    bench, completed = Bench(), generated.lowercase_token()
-    bench.record(gate_status.VERDICT_PASSED, completed)
-    bench.card(gate_status.VERDICT_PASSED, completed, published=False)
-    bench.files.write_text(bench.card_path() + card_owed.PUBLISHED_SUFFIX, generated.lowercase_token())
-    assert bench.owed_now() == [card_owed.UNPUBLISHED_LINE.format(key=bench.repo, card=bench.card_path())]
-
-
 def test_must_owe_nothing_for_a_card_an_earlier_version_left_unmarked() -> None:
     bench = Bench()
     bench.record(gate_status.VERDICT_PASSED, generated.lowercase_token())
-    bench.card(gate_status.VERDICT_FAILED, generated.lowercase_token(), published=False, pending=False)
+    bench.card(gate_status.VERDICT_FAILED, generated.lowercase_token(), pending=False)
     assert bench.owed_now() == []
 
 
 def test_must_owe_nothing_for_a_card_the_current_commit_marked_for_another_version() -> None:
     bench = Bench()
     bench.record(gate_status.VERDICT_PASSED, generated.lowercase_token())
-    bench.card(gate_status.VERDICT_FAILED, generated.lowercase_token(), published=False)
+    bench.card(gate_status.VERDICT_FAILED, generated.lowercase_token())
     bench.files.write_text(bench.card_path() + parking_lot_commits.PENDING_SUFFIX, generated.lowercase_token())
     assert bench.owed_now() == []
 
@@ -119,33 +101,15 @@ def test_must_owe_nothing_for_a_card_naming_no_checkout() -> None:
     assert bench.owed_now() == []
 
 
-def test_must_owe_a_verdict_the_card_does_not_show_while_its_repo_is_still_being_edited() -> None:
+def test_control_a_card_whose_checkout_holds_no_uncommitted_file_owes_nothing() -> None:
     bench = Bench()
     bench.record(gate_status.VERDICT_PASSED, generated.lowercase_token())
     bench.card(gate_status.VERDICT_PASSED, generated.lowercase_token())
-    bench.in_flight = {bench.repo: [generated.lowercase_token()]}
-    assert bench.owed_now() == [stale_line(bench)]
-
-
-def test_must_owe_a_card_reading_ready_while_an_item_of_its_repo_is_being_edited() -> None:
-    bench, completed = Bench(), generated.lowercase_token()
-    bench.record(gate_status.VERDICT_PASSED, completed)
-    bench.card(gate_status.VERDICT_PASSED, completed, extra={parking_lot_commits.READY: True})
-    bench.in_flight = {bench.repo: [generated.lowercase_token()]}
-    expected = card_owed.EDITING_LINE.format(key=bench.repo, repo=bench.repo, refresh=bench.refresh())
-    assert bench.owed_now() == [expected]
-
-
-def test_must_owe_the_landed_fold_for_a_card_whose_checkout_holds_no_uncommitted_file() -> None:
-    bench, completed = Bench(), generated.lowercase_token()
-    bench.record(gate_status.VERDICT_PASSED, completed)
-    bench.card(gate_status.VERDICT_PASSED, completed, extra={parking_lot_commits.READY: True})
-    bench.in_flight = {bench.repo: [generated.lowercase_token()]}
     bench.dirty = []
-    assert bench.owed_now() == [card_owed.LANDED_LINE.format(key=bench.repo, repo=bench.repo)]
+    assert bench.owed_now() == []
 
 
-def test_must_owe_the_restore_not_the_landed_fold_while_the_session_s_work_is_set_aside() -> None:
+def test_must_owe_the_restore_while_the_session_s_work_is_set_aside() -> None:
     bench, completed = Bench(), generated.lowercase_token()
     bench.record(gate_status.VERDICT_PASSED, completed)
     bench.card(gate_status.VERDICT_PASSED, completed)
@@ -155,13 +119,13 @@ def test_must_owe_the_restore_not_the_landed_fold_while_the_session_s_work_is_se
     assert bench.owed_now() == [card_owed.SET_ASIDE_LINE.format(key=bench.repo, ref=ref, checkout=bench.checkout)]
 
 
-def test_control_another_session_s_set_aside_work_leaves_the_landed_fold_owed() -> None:
+def test_control_another_session_s_set_aside_work_owes_this_one_nothing() -> None:
     bench, completed = Bench(), generated.lowercase_token()
     bench.record(gate_status.VERDICT_PASSED, completed)
     bench.card(gate_status.VERDICT_PASSED, completed)
     bench.dirty = []
     bench.stashed = {(bench.checkout, generated.session_id())}
-    assert bench.owed_now() == [card_owed.LANDED_LINE.format(key=bench.repo, repo=bench.repo)]
+    assert bench.owed_now() == []
 
 
 def test_must_ask_the_card_s_own_checkout_whether_it_holds_uncommitted_files() -> None:
@@ -184,27 +148,30 @@ def test_must_ask_git_once_while_the_uncommitted_file_it_found_stays_as_it_was()
     assert (owed, bench.statuses()) == ([[], []], [(bench.uncommitted.__name__, bench.checkout)])
 
 
-def test_control_a_moved_head_is_asked_again_and_owes_the_landed_fold() -> None:
+def test_control_a_moved_head_is_asked_again() -> None:
     bench, _ = edited_bench()
-    bench.owed_now()
+    asked = [bench.owed_now()]
     bench.commit, bench.dirty = generated.commit_sha(), []
-    assert bench.owed_now() == [card_owed.LANDED_LINE.format(key=bench.repo, repo=bench.repo)]
+    asked.append(bench.owed_now())
+    assert len(bench.statuses()) == len(asked)
 
 
-def test_control_a_changed_file_is_asked_again_and_owes_the_landed_fold() -> None:
+def test_control_a_changed_file_is_asked_again() -> None:
     bench, path = edited_bench()
-    bench.owed_now()
+    asked = [bench.owed_now()]
     bench.files.write_text(path, generated.lowercase_token())
     bench.dirty = []
-    assert bench.owed_now() == [card_owed.LANDED_LINE.format(key=bench.repo, repo=bench.repo)]
+    asked.append(bench.owed_now())
+    assert len(bench.statuses()) == len(asked)
 
 
-def test_control_a_removed_file_is_asked_again_and_owes_the_landed_fold() -> None:
+def test_control_a_removed_file_is_asked_again() -> None:
     bench, path = edited_bench()
-    bench.owed_now()
+    asked = [bench.owed_now()]
     bench.files.remove(path)
     bench.dirty = []
-    assert bench.owed_now() == [card_owed.LANDED_LINE.format(key=bench.repo, repo=bench.repo)]
+    asked.append(bench.owed_now())
+    assert len(bench.statuses()) == len(asked)
 
 
 def test_control_a_file_written_while_git_answered_is_no_witness() -> None:
@@ -222,38 +189,6 @@ def test_control_a_checkout_whose_head_cannot_be_read_is_asked_each_time() -> No
     assert len(bench.statuses()) == len(asked)
 
 
-def test_control_a_card_reading_not_ready_while_an_item_is_being_edited_owes_nothing() -> None:
-    bench, completed = Bench(), generated.lowercase_token()
-    bench.record(gate_status.VERDICT_PASSED, completed)
-    bench.card(gate_status.VERDICT_PASSED, completed, extra={parking_lot_commits.READY: False})
-    bench.in_flight = {bench.repo: [generated.lowercase_token()]}
-    assert bench.owed_now() == []
-
-
-def test_control_a_ready_card_while_only_another_repo_is_being_edited_owes_nothing() -> None:
-    bench, completed = Bench(), generated.lowercase_token()
-    bench.record(gate_status.VERDICT_PASSED, completed)
-    bench.card(gate_status.VERDICT_PASSED, completed, extra={parking_lot_commits.READY: True})
-    bench.in_flight = {generated.repo_name(): [generated.lowercase_token()]}
-    assert bench.owed_now() == []
-
-
-def test_must_owe_a_card_that_does_not_show_this_sessions_running_gate() -> None:
-    bench = Bench()
-    bench.record(gate_status.VERDICT_RUNNING, None)
-    bench.card(gate_status.VERDICT_PASSED, generated.lowercase_token())
-    expected = card_owed.RUNNING_UNSHOWN_LINE.format(key=bench.repo, refresh=bench.refresh())
-    assert bench.owed_now() == [expected]
-
-
-def test_control_a_card_not_showing_a_running_gate_whose_process_is_gone_owes_nothing() -> None:
-    bench = Bench()
-    bench.gone = True
-    bench.record(gate_status.VERDICT_RUNNING, None)
-    bench.card(gate_status.VERDICT_PASSED, generated.lowercase_token())
-    assert bench.owed_now() == []
-
-
 def test_control_a_card_showing_the_running_gate_owes_nothing_until_it_finishes() -> None:
     bench = Bench()
     bench.record(gate_status.VERDICT_RUNNING, None)
@@ -265,88 +200,13 @@ def test_control_a_card_showing_the_running_gate_owes_nothing_until_it_finishes(
     assert bench.owed_now() == []
 
 
-def test_must_owe_a_card_showing_a_gate_running_whose_process_is_gone() -> None:
-    bench = Bench()
-    bench.gone = True
-    bench.record(gate_status.VERDICT_RUNNING, None)
-    bench.card(
-        gate_status.VERDICT_PASSED,
-        generated.lowercase_token(),
-        extra={parking_lot_commits.GATESTATE: gate_status.VERDICT_RUNNING},
-    )
-    assert bench.owed_now() == [card_owed.NOT_THERE_LINE.format(key=bench.repo, refresh=bench.refresh())]
-
-
-def test_must_owe_nothing_for_a_relaunch_starting_over_the_stopped_gates_gone_run() -> None:
-    bench = Bench()
-    bench.gone = True
-    bench.launch = [generated.lowercase_token()]
-    bench.record(gate_status.VERDICT_RUNNING, None)
-    bench.card(
-        gate_status.VERDICT_PASSED,
-        generated.lowercase_token(),
-        extra={parking_lot_commits.GATESTATE: gate_status.VERDICT_RUNNING},
-    )
-    assert bench.owed_now() == []
-
-
-def test_control_a_card_showing_a_stopped_gate_over_its_gone_run_owes_nothing() -> None:
-    bench = Bench()
-    bench.gone = True
-    bench.record(gate_status.VERDICT_RUNNING, None)
-    bench.card(
-        gate_status.VERDICT_PASSED,
-        generated.lowercase_token(),
-        extra={parking_lot_commits.GATESTATE: gate_status.STOPPED},
-    )
-    assert bench.owed_now() == []
-
-
-def test_must_owe_a_card_showing_a_gate_starting_whose_launch_never_ran() -> None:
-    bench, completed = Bench(), generated.lowercase_token()
-    bench.record(gate_status.VERDICT_PASSED, completed)
-    bench.card(
-        gate_status.VERDICT_PASSED, completed, extra={parking_lot_commits.GATESTATE: gate_status.VERDICT_RUNNING}
-    )
-    assert bench.owed_now() == [card_owed.NOT_THERE_LINE.format(key=bench.repo, refresh=bench.refresh())]
-
-
-def test_must_owe_nothing_for_a_card_whose_gate_is_still_in_its_startup() -> None:
-    bench, completed = Bench(), generated.lowercase_token()
-    bench.launch = [generated.lowercase_token()]
-    bench.record(gate_status.VERDICT_PASSED, completed)
-    bench.card(
-        gate_status.VERDICT_PASSED, completed, extra={parking_lot_commits.GATESTATE: gate_status.VERDICT_RUNNING}
-    )
-    assert bench.owed_now() == []
-
-
-def test_must_look_for_the_starting_gate_on_the_cards_own_checkout() -> None:
-    bench, completed = Bench(), generated.lowercase_token()
-    bench.record(gate_status.VERDICT_PASSED, completed)
-    bench.card(
-        gate_status.VERDICT_PASSED, completed, extra={parking_lot_commits.GATESTATE: gate_status.VERDICT_RUNNING}
-    )
-    bench.owed_now()
-    assert (bench.starting.__name__, bench.session, bench.checkout) in bench.asked
-
-
-def test_must_owe_nothing_for_a_starting_card_over_no_record() -> None:
-    bench = Bench()
-    bench.launch = [generated.lowercase_token()]
-    bench.card(None, None, extra={parking_lot_commits.GATESTATE: gate_status.VERDICT_RUNNING})
-    assert bench.owed_now() == []
-
-
 def test_must_judge_a_launch_that_lands_after_the_memo_judged_none_running() -> None:
     bench, completed = Bench(), generated.lowercase_token()
     watched = bench.watched()
     bench.files.write_text(watched, generated.text())
     bench.watch = [watched]
-    bench.record(gate_status.VERDICT_PASSED, completed)
-    bench.card(
-        gate_status.VERDICT_PASSED, completed, extra={parking_lot_commits.GATESTATE: gate_status.VERDICT_RUNNING}
-    )
+    bench.record(gate_status.VERDICT_DRIFTED, completed)
+    bench.card(gate_status.VERDICT_DRIFTED, completed)
     bench.owed()
     bench.launch = [generated.lowercase_token()]
     bench.files.write_text(watched, generated.text())
@@ -358,13 +218,11 @@ def test_control_the_memo_holds_its_answer_while_the_watched_transcript_is_uncha
     watched = bench.watched()
     bench.files.write_text(watched, generated.text())
     bench.watch = [watched]
-    bench.record(gate_status.VERDICT_PASSED, completed)
-    bench.card(
-        gate_status.VERDICT_PASSED, completed, extra={parking_lot_commits.GATESTATE: gate_status.VERDICT_RUNNING}
-    )
+    bench.record(gate_status.VERDICT_DRIFTED, completed)
+    bench.card(gate_status.VERDICT_DRIFTED, completed)
     bench.owed()
     bench.launch = [generated.lowercase_token()]
-    assert bench.owed() == [card_owed.NOT_THERE_LINE.format(key=bench.repo, refresh=bench.refresh())]
+    assert bench.owed() == [card_owed.DRIFTED_LINE.format(repo=bench.repo, at=completed)]
 
 
 def test_must_answer_from_the_memo_while_nothing_it_reads_changed() -> None:
@@ -383,7 +241,7 @@ def test_control_a_new_verdict_on_the_record_is_judged_through_the_memo() -> Non
     bench.card(gate_status.VERDICT_PASSED, completed)
     bench.owed()
     bench.record(gate_status.VERDICT_PASSED, generated.lowercase_token())
-    assert bench.owed() == [stale_line(bench)]
+    assert bench.owed() == [bench.stale_line()]
 
 
 def test_must_judge_again_once_the_memo_is_as_old_as_its_window() -> None:
@@ -719,12 +577,12 @@ def test_must_owe_an_item_for_this_sessions_red_gate_when_none_is_open() -> None
     ]
 
 
-def test_must_owe_only_the_landed_fold_once_a_red_gates_change_has_landed() -> None:
+def test_control_a_red_gate_whose_change_has_landed_owes_nothing() -> None:
     bench, completed = Bench(), generated.lowercase_token()
     bench.record(gate_status.VERDICT_FAILED, completed)
     bench.card(gate_status.VERDICT_FAILED, completed)
     bench.dirty = []
-    assert bench.owed_now() == [card_owed.LANDED_LINE.format(key=bench.repo, repo=bench.repo)]
+    assert bench.owed_now() == []
 
 
 def test_control_a_red_gate_whose_change_is_set_aside_still_owes_its_item() -> None:
@@ -871,42 +729,79 @@ def test_control_another_sessions_verdict_is_no_newest_verdict_of_this_one() -> 
     assert card_owed.newest_own_verdict(bench.session, bench.cards()) is None
 
 
-def test_must_owe_a_ready_card_an_edit_followed_even_while_items_are_edited() -> None:
-    bench, completed, written = Bench(), generated.lowercase_token(), card_bench.moment()
+def judged_card(bench: Bench, ready: bool, written: datetime) -> None:
+    completed = generated.lowercase_token()
     bench.record(gate_status.VERDICT_PASSED, completed)
-    bench.card(
-        gate_status.VERDICT_PASSED,
-        completed,
-        extra={parking_lot_commits.READY: True, parking_lot_commits.WRITTEN_AT: written.isoformat()},
-    )
+    fields = {parking_lot_commits.READY: ready, parking_lot_commits.WRITTEN_AT: written.isoformat()}
+    bench.card(gate_status.VERDICT_PASSED, completed, extra=fields)
+
+
+def test_must_call_a_ready_card_an_edit_followed_outdated() -> None:
+    bench, written = Bench(), card_bench.moment()
+    judged_card(bench, True, written)
     bench.edited(card_bench.later(written))
-    bench.in_flight = {bench.repo: [generated.lowercase_token()]}
-    assert bench.owed_now() == [card_owed.EDITED_LINE.format(key=bench.repo, repo=bench.repo)]
+    assert bench.outdated() == messages.text(card_owed.EDITED_REASON)
 
 
-def test_control_an_edit_before_the_ready_card_was_written_owes_nothing() -> None:
-    bench, completed, edited = Bench(), generated.lowercase_token(), card_bench.moment()
-    bench.record(gate_status.VERDICT_PASSED, completed)
-    written = card_bench.later(edited).isoformat()
-    bench.card(
-        gate_status.VERDICT_PASSED,
-        completed,
-        extra={parking_lot_commits.READY: True, parking_lot_commits.WRITTEN_AT: written},
-    )
+def test_control_an_edit_before_the_ready_card_was_written_leaves_it_current() -> None:
+    bench, edited = Bench(), card_bench.moment()
+    judged_card(bench, True, card_bench.later(edited))
     bench.edited(edited)
-    assert bench.owed_now() == []
+    assert bench.outdated() is None
 
 
-def test_control_an_edit_after_a_card_that_read_not_ready_owes_nothing() -> None:
-    bench, completed, written = Bench(), generated.lowercase_token(), card_bench.moment()
-    bench.record(gate_status.VERDICT_PASSED, completed)
-    bench.card(
-        gate_status.VERDICT_PASSED,
-        completed,
-        extra={parking_lot_commits.READY: False, parking_lot_commits.WRITTEN_AT: written.isoformat()},
-    )
+def test_control_an_edit_after_a_card_that_read_not_ready_leaves_it_current() -> None:
+    bench, written = Bench(), card_bench.moment()
+    judged_card(bench, False, written)
     bench.edited(card_bench.later(written))
-    assert bench.owed_now() == []
+    assert bench.outdated() is None
+
+
+def test_control_a_card_in_step_with_its_record_is_current() -> None:
+    bench = Bench()
+    judged_card(bench, True, card_bench.moment())
+    assert bench.outdated() is None
+
+
+def test_must_call_a_card_outdated_once_its_gate_finished_another_run() -> None:
+    bench = Bench()
+    judged_card(bench, True, card_bench.moment())
+    bench.record(gate_status.VERDICT_PASSED, generated.lowercase_token())
+    assert bench.outdated() == messages.text(card_owed.MOVED_ON_REASON)
+
+
+def test_must_call_a_card_outdated_once_its_gate_started_again() -> None:
+    bench = Bench()
+    judged_card(bench, True, card_bench.moment())
+    bench.record(gate_status.VERDICT_RUNNING, None)
+    assert bench.outdated() == messages.text(card_owed.MOVED_ON_REASON)
+
+
+def test_must_call_a_card_outdated_once_another_sessions_run_replaced_its_record() -> None:
+    bench = Bench()
+    judged_card(bench, True, card_bench.moment())
+    bench.record(gate_status.VERDICT_PASSED, generated.lowercase_token(), session=generated.session_id())
+    assert bench.outdated() == messages.text(card_owed.MOVED_ON_REASON)
+
+
+def test_control_a_card_with_no_record_behind_it_is_current() -> None:
+    bench = Bench()
+    bench.card(gate_status.VERDICT_PASSED, generated.lowercase_token(), extra={parking_lot_commits.READY: True})
+    assert bench.outdated() is None
+
+
+def test_control_a_card_naming_no_checkout_is_judged_by_its_edits_alone() -> None:
+    bench = Bench()
+    bench.record(gate_status.VERDICT_PASSED, generated.lowercase_token())
+    bench.card(gate_status.VERDICT_PASSED, generated.lowercase_token(), extra={parking_lot_commits.CHECKOUT: None})
+    assert bench.outdated() is None
+
+
+def test_must_judge_a_card_outdated_with_no_question_to_git() -> None:
+    bench = Bench()
+    judged_card(bench, True, card_bench.moment())
+    bench.outdated()
+    assert bench.statuses() == []
 
 
 def test_must_name_the_checkout_of_each_card_the_owed_lines_name() -> None:
@@ -932,71 +827,6 @@ def test_must_name_the_gated_checkout_for_a_drifted_gates_rerun() -> None:
 
 def test_control_a_line_naming_no_checkout_names_no_checkouts() -> None:
     assert card_owed.owed_checkouts([messages.Text(generated.lowercase_token())]) is None
-
-
-def test_must_refuse_a_gate_launch_until_the_published_card_shows_it_starting() -> None:
-    bench, completed = Bench(), generated.lowercase_token()
-    bench.card(gate_status.VERDICT_PASSED, completed, extra={parking_lot_commits.READY: True})
-    expected = card_owed.LAUNCH_REFUSAL.format(key=bench.repo, repo=bench.repo, checkout=bench.checkout)
-    assert card_owed.launch_unshown(bench.session, bench.checkout, bench.cards()) == expected
-
-
-def test_control_a_gate_launch_runs_once_the_published_card_shows_it_starting() -> None:
-    bench = Bench()
-    bench.card(
-        gate_status.VERDICT_PASSED,
-        generated.lowercase_token(),
-        extra={parking_lot_commits.GATESTATE: gate_status.VERDICT_RUNNING},
-    )
-    assert card_owed.launch_unshown(bench.session, bench.checkout, bench.cards()) is None
-
-
-def test_must_refuse_a_gate_launch_while_its_starting_card_is_written_but_unpublished() -> None:
-    bench = Bench()
-    bench.card(
-        gate_status.VERDICT_PASSED,
-        generated.lowercase_token(),
-        published=False,
-        extra={parking_lot_commits.GATESTATE: gate_status.VERDICT_RUNNING},
-    )
-    expected = card_owed.LAUNCH_REFUSAL.format(key=bench.repo, repo=bench.repo, checkout=bench.checkout)
-    assert card_owed.launch_unshown(bench.session, bench.checkout, bench.cards()) == expected
-
-
-def test_must_refuse_a_gate_launch_on_the_cards_checkout_spelled_with_a_trailing_separator() -> None:
-    bench = Bench()
-    bench.card(gate_status.VERDICT_PASSED, generated.lowercase_token(), extra={parking_lot_commits.READY: True})
-    expected = card_owed.LAUNCH_REFUSAL.format(key=bench.repo, repo=bench.repo, checkout=bench.checkout)
-    assert card_owed.launch_unshown(bench.session, bench.checkout + os.sep, bench.cards()) == expected
-
-
-def test_control_a_gate_launch_on_a_checkout_with_no_card_runs() -> None:
-    bench = Bench()
-    bench.card(gate_status.VERDICT_PASSED, generated.lowercase_token(), extra={parking_lot_commits.READY: True})
-    other = os.path.join(bench.root, generated.lowercase_token())
-    assert card_owed.launch_unshown(bench.session, other, bench.cards()) is None
-
-
-def test_must_refuse_an_edit_into_a_checkout_whose_card_reads_ready() -> None:
-    bench = Bench()
-    bench.card(gate_status.VERDICT_PASSED, generated.lowercase_token(), extra={parking_lot_commits.READY: True})
-    path = os.path.join(bench.checkout, generated.lowercase_token())
-    expected = card_owed.EDIT_REFUSAL.format(key=bench.repo, repo=bench.repo, checkout=bench.checkout)
-    assert card_owed.edit_unshown(bench.session, path, bench.cards()) == expected
-
-
-def test_control_an_edit_into_a_checkout_whose_card_reads_not_ready_runs() -> None:
-    bench = Bench()
-    bench.card(gate_status.VERDICT_PASSED, generated.lowercase_token(), extra={parking_lot_commits.READY: False})
-    path = os.path.join(bench.checkout, generated.lowercase_token())
-    assert card_owed.edit_unshown(bench.session, path, bench.cards()) is None
-
-
-def test_control_an_edit_into_a_sibling_sharing_the_checkouts_name_runs() -> None:
-    bench = Bench()
-    bench.card(gate_status.VERDICT_PASSED, generated.lowercase_token(), extra={parking_lot_commits.READY: True})
-    path = os.path.join(bench.checkout + generated.lowercase_token(), generated.lowercase_token())
-    assert card_owed.edit_unshown(bench.session, path, bench.cards()) is None
 
 
 def test_must_read_a_full_gate_launch_as_its_checkout() -> None:
@@ -1121,18 +951,6 @@ def test_control_no_marker_names_no_launch() -> None:
     adapters = fake_adapters()
     checkout = os.path.join(generated.lowercase_token(), generated.lowercase_token())
     assert card_owed.live_starting(generated.session_id(), checkout, adapters=adapters) == []
-
-
-def test_must_stamp_a_card_published_at_the_moment_it_was_written() -> None:
-    bench, written = Bench(), generated.lowercase_token()
-    card_owed.stamp_published(bench.session, bench.repo, written, bench.cards())
-    assert bench.files.read_text(bench.card_path() + card_owed.PUBLISHED_SUFFIX) == written
-
-
-def test_control_a_card_with_no_written_moment_stamps_nothing() -> None:
-    bench = Bench()
-    card_owed.stamp_published(bench.session, bench.repo, None, bench.cards())
-    assert not bench.files.exists(bench.card_path() + card_owed.PUBLISHED_SUFFIX)
 
 
 def test_must_stamp_told_the_waiter_whose_registered_socket_the_recipient_names() -> None:

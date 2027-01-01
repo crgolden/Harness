@@ -172,13 +172,6 @@ def test_control_the_prose_reminder_loads_no_lint_for_a_payload_out_of_its_scope
     reminder.load_lint.assert_not_called()
 
 
-def test_must_hand_the_page_read_reminder_the_whole_payload_and_the_transcript() -> None:
-    reminder = mock.Mock()
-    call = call_of(call_payload(tool(), event=protocol.POST_TOOL_USE))
-    assert dispatcher.page_read_reminder(reminder, call) is reminder.after_tool.return_value
-    reminder.after_tool.assert_called_once_with(call.payload, call.transcript, notices=call.adapters)
-
-
 def test_must_hand_the_deferred_refusal_reminder_the_whole_payload_the_transcript_and_the_calls_adapters() -> None:
     reminder = mock.Mock()
     call = call_of(call_payload(tool(), event=protocol.POST_TOOL_USE))
@@ -200,10 +193,10 @@ def test_must_hand_a_record_the_whole_payload_and_say_nothing() -> None:
     recorder.record.assert_called_once_with(call.payload, write=call.adapters)
 
 
-def test_must_hand_a_card_publish_record_the_whole_payload_the_transcript_and_its_adapters() -> None:
+def test_must_hand_a_gate_record_the_whole_payload_the_transcript_and_its_adapters() -> None:
     recorder = mock.Mock()
-    call = call_of(call_payload(protocol.ARTIFACT_DATA, event=protocol.POST_TOOL_USE))
-    assert dispatcher.card_publish_record(recorder, call) is None
+    call = call_of(call_payload(protocol.POWERSHELL, event=protocol.POST_TOOL_USE))
+    assert dispatcher.gate_record(recorder, call) is None
     recorder.record.assert_called_once_with(call.payload, call.transcript, cards=call.adapters)
 
 
@@ -289,20 +282,6 @@ def test_must_hand_the_read_scope_check_the_tool_input_cwd_and_adapters() -> Non
     assert dispatcher.read_scope_check(check, call) is check.evaluate.return_value
     check.evaluate.assert_called_once_with(
         payload[protocol.TOOL_NAME], payload[protocol.TOOL_INPUT], payload[dispatcher.CWD], scope=call.adapters
-    )
-
-
-def test_must_hand_the_artifact_check_the_tool_input_session_and_transcript() -> None:
-    check = mock.Mock()
-    payload = call_payload(protocol.ARTIFACT_DATA)
-    call = call_of(payload)
-    assert dispatcher.artifact_check(check, call) is check.evaluate.return_value
-    check.evaluate.assert_called_once_with(
-        payload[protocol.TOOL_NAME],
-        payload[protocol.TOOL_INPUT],
-        session_id=payload[protocol.SESSION_ID],
-        transcript=call.transcript,
-        page=call.adapters,
     )
 
 

@@ -132,7 +132,8 @@ class Blocks:
         from harness.hooks import declaration
 
         return question in {
-            str(answer.get(fields.ID)) for answer in declaration.page_answers(self.transcript, adapters=self.adapters)
+            str(answer.get(fields.ID))
+            for answer in declaration.recorded_answers(self.transcript, adapters=self.adapters)
         }
 
     def peer_wait_measured(self, item: str) -> bool:

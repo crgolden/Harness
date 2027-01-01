@@ -30,8 +30,7 @@ def missing(bench: Bench, why: str, checkout: str | None = None) -> str:
 
 
 def stale_main(bench: Bench, stale: str) -> str:
-    problem = commits.STALE_PROBLEM.format(key=bench.repo, stale=stale, repo=bench.repo)
-    return problem + commits.STALE_PUBLISH.format(key=bench.repo)
+    return commits.STALE_PROBLEM.format(key=bench.repo, stale=stale, repo=bench.repo)
 
 
 def green_why(by: str) -> str:

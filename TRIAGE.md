@@ -18,7 +18,7 @@ The agent's `settings.json` is filled from a template that `triage_settings_temp
 - `enabledPlugins`: exactly `{{TRIAGE_PLUGIN}}` and `{{LOCAL_TRIAGE_PLUGIN}}`.
 
 The filler replaces `{{TOOL_HOOK}}` and `{{STOP_HOOK}}` with the two entry paths, `{{HOOK_CONFIG}}` with the hook config
-file and `{{TRIAGE_ROOT}}` with the account's state folder. Both hooks refuse a config or transcript path that
+file and `{{TRIAGE_ROOT}}` with the account's profile folder. Both hooks refuse a config or transcript path that
 resolves outside `HARNESS_TRIAGE_ROOT`, and refuse everything when it is unset.
 
 ## The hook config

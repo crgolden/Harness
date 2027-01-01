@@ -2,11 +2,11 @@ import datetime
 import functools
 import json
 import os
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable
 from typing import Any, NamedTuple, Protocol
 
 from harness import ports
-from harness.hooks import goal_clear, parking_lot_fields
+from harness.hooks import goal_clear, parking_lot_fields, recorded_questions
 from harness.hooks.declared_verdicts import (
     DECLARED_OPEN,
     OUTSTANDING,
@@ -28,15 +28,8 @@ from harness.transcripts import handle, session
 TS = "ts"
 AT = "at"
 FILES = "files"
-PAGE_URL = "page_url"
 EVIDENCE = "evidence"
 STATUS = "status"
-ACTION = "action"
-PUBLISH = "publish"
-URL = "url"
-AUDIT_PAGE_NAME = "session-audit.html"
-PUBLISH_TOOLS = (claude_code_protocol.ARTIFACT,)
-
 type Record = dict[str, Any]
 
 
@@ -52,7 +45,7 @@ class Audits(NamedTuple):
     link: Callable[[handle.Session, str], handle.Session]
     by_id: Callable[[str], handle.Session]
     messages: Callable[[handle.Session, session.TranscriptMark], list[session.AuditedMessage]]
-    published: Callable[[handle.Session, datetime.datetime], list[session.ToolCall]]
+    reported: Callable[[str], str | None]
 
 
 def audit_verdicts_path(session_id: str, root: str) -> str:
@@ -180,55 +173,14 @@ def parse_time(text: object) -> datetime.datetime | None:
     return stamp if stamp.tzinfo else stamp.replace(tzinfo=datetime.UTC)
 
 
-def timed_publishes(
-    tokens: Iterable[str], root: handle.Session, since: datetime.datetime, audits: Audits
-) -> Iterator[session.ToolCall]:
-    for token in tokens:
-        found = audits.link(root, token)
-        if not found:
-            continue
-        yield from (call for call in audits.published(found, since) if call.at is not None and call.at >= since)
-
-
-def publishes_the_page(args: Mapping[str, Any], url: object, page: str) -> bool:
-    if args.get(ACTION, PUBLISH) != PUBLISH or args.get(claude_code_protocol.ARTIFACT_ASSET):
-        return False
-    target = args.get(claude_code_protocol.FILE_PATH)
-    return bool(url and args.get(URL) == url) or (
-        isinstance(target, str) and os.path.normcase(os.path.normpath(target)) == page
-    )
-
-
-def page_publishes(
-    folder: str, state: Record, root: handle.Session, since: datetime.datetime, audits: Audits
-) -> list[datetime.datetime]:
-    url = state.get(PAGE_URL)
-    page = os.path.normcase(os.path.normpath(os.path.join(folder, AUDIT_PAGE_NAME)))
-    return [
-        call.at
-        for call in timed_publishes(state.get(FILES) or {}, root, since, audits)
-        if call.at is not None
-        and publishes_the_page(call.input, url, page)
-        and not (call.result is not None and call.result.is_error)
-    ]
-
-
-def stale_page(session_id: str, *, audits: Audits | Adapters) -> datetime.datetime | None:
+def stale_report(session_id: str, *, audits: Audits | Adapters) -> datetime.datetime | None:
     audits = built(audits, process_audits)
-    verdicts_path = audit_verdicts_path(session_id, audits.root)
-    folder = os.path.dirname(verdicts_path)
-    state = read_record(os.path.join(folder, parking_lot_fields.STATE_FILE), audits.files)
-    if not isinstance(state, dict) or not state.get(PAGE_URL):
+    reported = parse_time(audits.reported(session_id))
+    if reported is None:
         return None
-    parsed = [parse_time(row.get(AT)) for row in latest_verdicts(verdicts_path, audits.files).values()]
-    stamps = [stamp for stamp in parsed if stamp is not None]
-    if not stamps:
-        return None
-    newest = max(stamps)
-    root = audits.by_id(session_id)
-    if any(published >= newest for published in page_publishes(folder, state, root, newest, audits)):
-        return None
-    return newest
+    path = audit_verdicts_path(session_id, audits.root)
+    parsed = [parse_time(row.get(AT)) for row in latest_verdicts(path, audits.files).values()]
+    return max((stamp for stamp in parsed if stamp is not None and stamp > reported), default=None)
 
 
 def undeclared_open_rows(data: object, verdicts_path: str, files: AuditFiles) -> list[tuple[str, Any]]:
@@ -246,11 +198,8 @@ def process_audits(adapters: Adapters, root: str | None = None) -> Audits:
     def messages(transcript: handle.Session, mark: session.TranscriptMark) -> list[session.AuditedMessage]:
         return session.known_unless_missing(session.audited_messages(transcript, mark, transcripts=adapters), [])
 
-    def published(transcript: handle.Session, since: datetime.datetime) -> list[session.ToolCall]:
-        window = session.CallsSince(since)
-        return session.known_unless_missing(
-            session.tool_calls(transcript, PUBLISH_TOOLS, window, transcripts=adapters), []
-        )
+    def reported(session_id: str) -> str | None:
+        return recorded_questions.report_times(session_id, adapters=adapters).get(claude_temp.SESSION_AUDIT)
 
     return Audits(
         root=root or os.path.join(claude_temp.audits_root_of(adapters), claude_temp.SESSION_AUDIT),
@@ -258,5 +207,5 @@ def process_audits(adapters: Adapters, root: str | None = None) -> Audits:
         link=functools.partial(session.chain_link, files=adapters.files),
         by_id=functools.partial(session.by_id, environ=adapters.environ, files=adapters.files),
         messages=messages,
-        published=published,
+        reported=reported,
     )

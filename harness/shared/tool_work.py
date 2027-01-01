@@ -1,8 +1,8 @@
 import re
 from typing import Any
 
-from harness.shared import artifact_db_calls, deferred_pattern, git_args, json_fields, plain_words, workspace_names
 from harness.shared import claude_code_protocol as protocol
+from harness.shared import deferred_pattern, git_args, json_fields, plain_words, workspace_names
 
 READ_ONLY_TOOLS = frozenset(
     (
@@ -13,6 +13,7 @@ READ_ONLY_TOOLS = frozenset(
         protocol.TOOL_SEARCH,
         protocol.WEB_FETCH,
         protocol.WEB_SEARCH,
+        *protocol.DB_READ_TOOLS,
     )
 )
 READ_ONLY_ARTIFACT_ACTIONS = frozenset(
@@ -24,7 +25,7 @@ READ_ONLY_ARTIFACT_ACTIONS = frozenset(
         protocol.OPEN_ACTION,
     )
 )
-ARTIFACT_TOOLS = (protocol.ARTIFACT, protocol.ARTIFACT_DATA)
+ACTION_TOOLS = (protocol.ARTIFACT, protocol.ARTIFACT_DATA)
 SHELL_TOOLS = (protocol.POWERSHELL, protocol.BASH)
 CALL_OPERATOR = "&"
 CMDLET_JOIN = "-"
@@ -54,6 +55,7 @@ FILE_OPTION = "-File"
 GATE_STATE_SCRIPTS = (("Join-GateQueue.ps1", "-Show"), ("GateSlot.ps1", "-Status"))
 PYTHON = "python"
 STATUS_SCRIPTS = ("gate_status_cli", "gate_status", "hook_status")
+SESSION_RECORD_SCRIPT = "session_record_cli.py"
 
 
 CALLED = r"^\s*(?:" + re.escape(CALL_OPERATOR) + r"\s*)?"
@@ -100,6 +102,16 @@ RE_READ_ONLY_SCRIPT = deferred_pattern.deferred(
     + r"\b)",
     re.IGNORECASE,
 )
+RE_RECORD_COMMAND = deferred_pattern.deferred(
+    r"^\s*"
+    + re.escape(PYTHON)
+    + r"(?:"
+    + re.escape(EXE_SUFFIX)
+    + r")?\s+[\"']?(?:[^\"'\s]*[\\/])?"
+    + re.escape(SESSION_RECORD_SCRIPT)
+    + r"[\"']?(?:\s|$)",
+    re.IGNORECASE,
+)
 
 
 def read_only_command(command: str) -> bool:
@@ -108,15 +120,18 @@ def read_only_command(command: str) -> bool:
     )
 
 
+def keeps_the_record(tool_name: object, tool_input: dict[str, Any]) -> bool:
+    command = json_fields.text(tool_input, protocol.COMMAND) if tool_name in SHELL_TOOLS else None
+    return command is not None and bool(RE_RECORD_COMMAND.match(command))
+
+
 def call_is_work(tool_name: object, tool_input: dict[str, Any]) -> bool:
-    form = artifact_db_calls.artifact_form(tool_name, tool_input)
-    name, arguments = (tool_name, tool_input) if form is None else form
-    if name in READ_ONLY_TOOLS:
+    if tool_name in READ_ONLY_TOOLS:
         return False
-    if name in ARTIFACT_TOOLS:
-        action = str(arguments.get(protocol.ACTION) or protocol.PUBLISH_ACTION)
+    if tool_name in ACTION_TOOLS:
+        action = str(tool_input.get(protocol.ACTION) or protocol.PUBLISH_ACTION)
         return action.strip().lower() not in READ_ONLY_ARTIFACT_ACTIONS
-    if name in SHELL_TOOLS:
-        command = json_fields.text(arguments, protocol.COMMAND)
+    if tool_name in SHELL_TOOLS:
+        command = json_fields.text(tool_input, protocol.COMMAND)
         return command is None or not read_only_command(command)
     return True

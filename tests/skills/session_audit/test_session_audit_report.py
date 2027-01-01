@@ -258,13 +258,19 @@ def test_must_demote_a_verdict_recorded_before_line_hashing() -> None:
     assert (code, seen.verdict(seen.ask)[audit.EVIDENCE_FIELD]) == (exit_codes.FAILED, reason)
 
 
-def test_must_say_the_published_page_no_longer_shows_a_demoted_verdict() -> None:
+def test_must_say_the_written_page_no_longer_shows_a_demoted_verdict() -> None:
     seen = Stale()
-    url = generated.url(generated.host(), generated.lowercase_token())
-    seen.cache.write_state(dict(seen.cache.state(), page_url=url))
+    seen.bench.files.write_text(seen.cache.page_path, words())
     seen.rewrite([])
     _, lines = seen.report()
-    assert audit.PAGE_STALE_DEMOTED.format(url=url) in lines
+    assert audit.PAGE_STALE_DEMOTED.format(path=seen.cache.page_path) in lines
+
+
+def test_control_a_demoted_verdict_names_no_stale_page_before_one_was_written() -> None:
+    seen = Stale()
+    seen.rewrite([])
+    _, lines = seen.report()
+    assert audit.PAGE_STALE_DEMOTED.format(path=seen.cache.page_path) not in lines
 
 
 class Empty:

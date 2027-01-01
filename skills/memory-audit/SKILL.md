@@ -294,13 +294,15 @@ is usually the index gaps.
 
 ### 8. Deliver the ledger
 
-Publish a report artifact so the exercise is inspectable: summary tiles (files/bytes before and after,
+Hand over a report page so the exercise is inspectable (`session_record_cli.py report
+memory-audit "<title>" "<summary>" <file>`), styled as every report page is: start it with
+`harness/shared/report-head.html` and take its class lists from `STYLES` in `harness/shared/report_page.py`.
+It shows summary tiles (files/bytes before and after,
 retired count, anecdote markers removed), **the index measured against the 25KB/200-line session budget**,
 word cloud, bigram soup, theme co-occurrence heatmap, collapse map (old file -> destination, expandable),
 anecdote-load chart, retire list with reasons, **a corrections table (stale claim -> ground truth on
 disk -> action)**, a verification table naming each control that was run, and a flags section for
-judgment calls the operator should see. Keep it updated if follow-up passes change the end state (same
-artifact URL).
+judgment calls the operator should see. Hand it over again if follow-up passes change the end state.
 
 - **The corrections table is the part the operator actually acts on.** Lead with it over the compression
   figures: which claims were wrong and which were steering behaviour is the finding, while a percentage

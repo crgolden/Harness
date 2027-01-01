@@ -67,8 +67,7 @@ class Repo:
 class Desk:
     def __init__(self) -> None:
         self.machine = word()
-        self.board = generated.host()
-        self.environ = {env_names.AGENT_MACHINE_TYPE: self.machine, env_names.HARNESS_BOARD_URL: self.board}
+        self.environ = {env_names.AGENT_MACHINE_TYPE: self.machine}
         self.checkout = folder(word())
         self.workspace = folder(word())
         self.source = folder(word())
@@ -95,6 +94,9 @@ class Desk:
         self.open_work_asked: list[str] = []
         self.sync_warning: messages.Text | None = None
         self.sync_warning_raises: Exception | None = None
+        self.watched: list[str] = []
+        self.watched_raises: Exception | None = None
+        self.watched_asked: list[str] = []
         self.gits: list[str] = []
         self.synced: list[tuple[object, str | None]] = []
         self.listed_sources: list[str] = []
@@ -183,6 +185,12 @@ class Desk:
             raise self.sync_warning_raises
         return self.sync_warning
 
+    def watched_files(self, session_id: str) -> list[str]:
+        self.watched_asked.append(session_id)
+        if self.watched_raises is not None:
+            raise self.watched_raises
+        return self.watched
+
     def message_problems(self, path: str) -> list[str]:
         self.message_paths.append(path)
         if self.message_raises is not None:
@@ -217,6 +225,7 @@ class Desk:
             answered_digest=self.answered_digest,
             open_work_digest=self.open_work_digest,
             record_sync_warning=self.record_sync_warning,
+            watched_files=self.watched_files,
             message_problems=self.message_problems,
             library_file=self.library_file,
             catalog=self.read_catalog,
@@ -238,7 +247,6 @@ def test_must_time_every_step_under_its_own_span_in_order() -> None:
     order = [
         session_start.SPAN_ORIGIN_ASKED,
         session_start.SPAN_MACHINE_TYPE,
-        session_start.SPAN_BOARD,
         session_start.SPAN_RULES_CARD,
         session_start.SPAN_TEMP_ROOT,
         session_start.SPAN_RENDERER,
@@ -250,6 +258,27 @@ def test_must_time_every_step_under_its_own_span_in_order() -> None:
         session_start.SPAN_SKILL_LINKS,
     ]
     assert desk.spans.names == order
+
+
+def test_must_name_the_files_whose_change_wakes_the_session() -> None:
+    desk, session_id = Desk(), generated.session_id()
+    desk.watched = [folder(word())]
+    gathered = desk.gather({protocol.SESSION_ID: session_id})
+    named = gathered[protocol.HOOK_SPECIFIC_OUTPUT][protocol.WATCH_PATHS]
+    assert (named, desk.watched_asked) == (desk.watched, [session_id])
+
+
+def test_control_a_start_with_no_session_watches_nothing() -> None:
+    desk = Desk()
+    gathered = desk.gather()
+    assert (protocol.WATCH_PATHS in gathered[protocol.HOOK_SPECIFIC_OUTPUT], desk.watched_asked) == (False, [])
+
+
+def test_must_warn_when_the_operators_file_cannot_be_watched() -> None:
+    desk, error = Desk(), OSError(word())
+    desk.watched_raises = error
+    expected = session_start.NOT_WATCHED.format(error=session_start.error_text(error))
+    assert expected in desk.context({protocol.SESSION_ID: generated.session_id()})
 
 
 def test_must_look_for_a_relative_gate_library_under_the_workspace() -> None:
@@ -340,9 +369,9 @@ def test_must_report_an_override_check_that_raised() -> None:
 
 
 def test_must_render_the_output_under_the_catalog_the_start_reads() -> None:
-    desk, override = Desk(), line(word(), session_start.BOARD_LINE, word())
-    desk.catalog = {session_start.BOARD_LINE.key: override}
-    assert override.format(url=desk.board, variable=env_names.HARNESS_BOARD_URL) in desk.context()
+    desk, override = Desk(), line(word(), session_start.SETTING_LINE, word())
+    desk.catalog = {session_start.SETTING_LINE.key: override}
+    assert override.format(variable=env_names.AGENT_MACHINE_TYPE, value=desk.machine) in desk.context()
 
 
 def test_must_hand_the_sync_no_holder_when_no_gate_holds_the_slot() -> None:
@@ -385,16 +414,10 @@ def test_must_report_a_sync_that_raised_as_not_checked() -> None:
     assert picks.first(session_start.sync_failure_report(desk.checkout, error).context) in desk.context()
 
 
-def test_must_report_the_board_the_environment_names() -> None:
-    desk = Desk()
-    assert picks.first(session_start.board_report(desk.board).context) in desk.context()
-
-
-def test_must_point_the_rules_card_at_the_checkouts_own_files() -> None:
+def test_must_point_the_rules_card_at_the_checkouts_own_file() -> None:
     desk = Desk()
     rules = os.path.normpath(os.path.join(desk.checkout, session_start.RULES_CARD_LABEL))
-    skill = os.path.normpath(os.path.join(desk.checkout, session_start.ARTIFACT_SKILL_LABEL))
-    assert picks.first(session_start.rules_card_report(rules, skill).context) in desk.context()
+    assert picks.first(session_start.rules_card_report(rules).context) in desk.context()
 
 
 def compacted() -> dict[str, Any]:
@@ -407,16 +430,17 @@ def test_control_an_ordinary_start_is_shown_whole() -> None:
     assert (session_start.CONTEXT_CUT in context, session_start.ANSWERS_CUT in context) == (False, False)
 
 
-def test_must_show_the_board_and_the_card_inline_however_long_every_other_step_runs() -> None:
+def test_must_show_the_machine_type_and_the_card_inline_however_long_every_other_step_runs() -> None:
     desk = Desk()
     long = generated.lowercase_token(protocol.ADDITIONAL_CONTEXT_LIMIT)
     desk.environ[env_names.HARNESS_MESSAGES] = word()
     desk.message_found, desk.legacy_names, desk.digest = [long], [long], long
     desk.sources = [SkillSource(long, folder(word()), True)]
     context = desk.context(compacted())
-    board = picks.first(session_start.board_report(desk.board).context)
+    machine = picks.first(session_start.machine_report(desk.machine).context)
     card = picks.first(session_start.rules_card_step(desk.start()).context)
-    assert (len(context) <= protocol.ADDITIONAL_CONTEXT_LIMIT, board in context, card in context) == (True, True, True)
+    shown = (len(context) <= protocol.ADDITIONAL_CONTEXT_LIMIT, machine in context, card in context)
+    assert shown == (True, True, True)
 
 
 def test_must_list_skills_from_the_source_and_into_the_workspace() -> None:

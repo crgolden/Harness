@@ -7,7 +7,7 @@ import os
 import re
 import time
 import types
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, NamedTuple, Protocol, cast
 
@@ -15,7 +15,6 @@ from harness import ports
 from harness.hooks import (
     answer_owed,
     command_history,
-    coordination,
     count_answers,
     declaration_fields,
     gate_handover,
@@ -24,6 +23,7 @@ from harness.hooks import (
     landing_claims,
     parking_lot_fields,
     question_mentions,
+    record_rules,
     recorded_questions,
     session_name_check,
     stop_timings,
@@ -66,13 +66,13 @@ from harness.hooks.operator_words import operator_texts, says_phrase
 from harness.hooks.parked_questions import (
     GOAL_WORD,
     RE_NEEDED_NEGATED,
+    answered_asks,
     asks_for_a_goal,
     asks_for_the_goal,
     earning_asks,
     is_parked,
-    page_reads_this_turn,
-    parked_ask_states,
     parked_questions,
+    question_statuses,
     same_question,
     told_to_end_on_needed,
     unparked_needed,
@@ -87,9 +87,7 @@ from harness.hooks.question_mentions import (
     STRAIGHT_QUOTED_GROUP,
 )
 from harness.hooks.session_obligations import (
-    recorded_parking_url,
     session_start_context,
-    session_withdrawn_ids,
     unparked_start_decision,
     unpushed_parked_ids,
 )
@@ -103,7 +101,6 @@ from harness.hooks.work_product_checks import (
 from harness.ports import ErrorRecorder
 from harness.shared import (
     allowed_paths,
-    artifact_db_calls,
     checkout_status,
     claude_code_protocol,
     claude_temp,
@@ -157,7 +154,6 @@ CLAIM_PROBLEM = "claim_problem"
 COMMIT_ASK = "commit_ask"
 DECLARATION_PLACE_KEY = "declaration_place"
 DEFERRAL = "deferral"
-FALSE_WRITE_BLOCK = "false_write_block"
 GATE_WAIT = "gate_wait"
 GOAL = "goal"
 GOAL_ASK = "goal_ask"
@@ -166,15 +162,14 @@ LANDING_LEFT = "landing_left"
 MISSING_BLOCK = "missing_block"
 MISSTATED = "misstated"
 NEXT_ITEM_LEAD_KEY = "next_item_lead"
-NO_PAGE = "no_page"
+NO_RECORD = "no_record"
 OFFSET_FIELD = "offset"
 OPEN_CLAIMS = "open_claims"
 OPEN_ITEMS = "open_items"
 OPERATOR_MARKER = "operator_marker"
 OWED_EJECT = "owed_eject"
 OWED_FILES = "owed"
-PAGE_ANSWERED = "page_answered"
-PAGE_URL = "page_url"
+RECORD_ANSWERED = "record_answered"
 PATH_GROUP = "path"
 PEER_LANDING = "peer_landing"
 PENDING = "pending"
@@ -198,10 +193,8 @@ START_DECISION = "start_decision"
 SWITCHED = "switched"
 TOKEN_MENU_KEY = "token_menu"
 TS_FIELD = "ts"
-UNCONSENTED = "unconsented"
 UNDECLARED = "undeclared"
 UNKNOWN_SESSION = "unknown"
-UNREGISTERED = "unregistered"
 WAIT_FACT = "wait"
 WOKEN = "woken"
 WOKEN_LOUD = "woken_loud"
@@ -291,7 +284,6 @@ STATE_DIRECTORY = "--state-directory"
 DECIDE = "decide"
 DECIDED = "decided"
 MISSING = "missing"
-JOINEDAT = "joinedAt"
 CONTINUE = "continue"
 FINISHED = "finished"
 STREAKMARKER = "streakMarker"
@@ -473,15 +465,13 @@ DONE_UNACCEPTED_TAG = "done-unaccepted:"
 GOAL_TAG = "goal:"
 PEER_LANDING_TAG = "peer-landing:"
 MERGED_BRANCH_TAG = "merged-branch:"
-NO_PAGE_TAG = "no-page:"
+NO_RECORD_TAG = "no-record:"
 PEER_QUESTION_TAG = "peer-question:"
 REPEAT_QUESTION_TAG = "repeat-question:"
 UNPARKED_NEEDED_TAG = "unparked-needed:"
 UNPARKED_START_DECISION_TAG = "unparked-start-decision:"
 UNPARKED_QUESTION_TAG = "unparked-question:"
 TRAILER_TAG = "trailer:"
-UNCONSENTED_TAG = "unconsented:"
-UNREGISTERED_TAG = "unregistered:"
 WORKSPACE_MISSING_TAG = "workspace-missing:"
 PEER_OWED_TAG = "peer-owed:"
 REFUSAL_UNQUOTED_TAG = "refusal-unquoted:"
@@ -489,7 +479,6 @@ SESSION_NAME_TAG = "session-name:"
 STALE_LANDING_TAG = "stale-landing:"
 UNPARKED_COMMIT_TAG = "unparked-commit:"
 VERDICT_ACTIONS_TAG = "verdict-actions:"
-FALSE_WRITE_BLOCK_TAG = "false-write-block:"
 LANDING_WORK_TAG = "landing-work:"
 HANDOFF_CLOSURE_TAG = "handoff-closure:"
 UNREPORTED_GATE_TAG = "unreported-gate:"
@@ -498,7 +487,7 @@ GATE_TURN_OPEN = "gate_turn_open"
 GATE_TURN_BLOCK = messages.Message(
     "stop_check.GATE_TURN_BLOCK",
     "no live process holds the gate slot and this session is first in this account's gate queue for {repo}: launch "
-    "its gate now, publishing its card with --gate-starting first, rather than handing off.\n{rules_card}",
+    "its gate now, rather than handing off.\n{rules_card}",
 )
 PENDING_REASK_TAG = "pending-reask:"
 DEFERRAL_TAG = "deferral:"
@@ -992,8 +981,8 @@ SESSION_NAME_REASON = messages.Message(
     "stop_check.SESSION_NAME_REASON",
     "your message names a session by its name ({names}). Refer to every session, your own included, by its session "
     "id: a session name is not unique (two live sessions can carry the same one) and a restart or reset changes "
-    "it, so the reader cannot tell which session you mean. The id is in the peer's message, its worktree folder or "
-    "its board row, and ~/.claude/sessions/*.json maps a name to the ids carrying it now. Only a double-quoted "
+    "it, so the reader cannot tell which session you mean. The id is in the peer's message or its "
+    "worktree folder, and ~/.claude/sessions/*.json maps a name to the ids carrying it now. Only a double-quoted "
     "quote of someone's words may keep a name.\n{rules_pointer}",
 )
 
@@ -1339,19 +1328,17 @@ def loud_wake_problem(text: str | None, pending: list[str]) -> str | None:
     return None
 
 
-NO_PAGE_STOP_REASON = messages.Message(
-    "stop_check.NO_PAGE_STOP_REASON",
-    "this session has neither a session record nor a parking-lot page, and no stop is earned before it has one: the "
-    "operator answers the session's questions and audits its work there. Set one up with the parking-lot skill (a "
-    "record: session_record_cli.py start; a page: parking_lot.py render, its publish_files publish, parking_lot.py "
-    "record-url and the session/goal write), then end the turn.\n"
+NO_RECORD_STOP_REASON = messages.Message(
+    "stop_check.NO_RECORD_STOP_REASON",
+    "this session has no session record, and no stop is earned before it has one: the operator answers the "
+    "session's questions and audits its work there. Run session_record_cli.py start, then end the turn.\n"
     "{rules_pointer}",
 )
 UNPARKED_START_DECISION_REASON = messages.Message(
     "stop_check.UNPARKED_START_DECISION_REASON",
-    "your DONE: walks past a decision the SessionStart hook handed the operator, and no question on your "
-    'parking-lot page quotes it:\n  "{line}"\nPark it with the parking-lot skill, quoting the whole line in its '
-    "context, and ask it; withdraw it with the operator's words if they answer in chat.\n{rules_pointer}",
+    "your DONE: walks past a decision the SessionStart hook handed the operator, and no question in the "
+    'session record quotes it:\n  "{line}"\nPark it with session_record_cli.py park, quoting the whole line '
+    "in its context, and ask it; withdraw it with the operator's words if they answer in chat.\n{rules_pointer}",
 )
 
 
@@ -1422,64 +1409,18 @@ def unmeasured_gate_wait(
     return said(UNHELD_GATE_WAIT, claim=claim[:GATE_WAIT_CLAIM_WIDTH])
 
 
-def peer_page_questions(
-    transcript: handle.Session, page_url: str | None, shorts: Collection[str], *, adapters: Adapters
-) -> dict[str, str]:
-    if not transcript or not shorts:
-        return {}
-    prefixes = {f"{spelled}{parking_lot_fields.ID_JOIN}" for short in shorts for spelled in (short, short.upper())}
-    docs = session.known(session.found_docs(transcript, parking_lot_fields.QUESTIONS, prefixes, transcripts=adapters))
-    own = artifact_db_calls.page_key(page_url)
-    found: dict[str, list[str]] = {}
-    for read in docs:
-        url = artifact_db_calls.page_url(read.page)
-        if read.page != own and url is not None:
-            urls = found.setdefault(read.doc.lower(), [])
-            if url not in urls:
-                urls.append(url)
-    return read_from_peers(found, page_url)
+def short_question_id(doc_id: str) -> str:
+    return plain_words.before(doc_id, parking_lot_fields.ID_JOIN)
 
 
 def asked_shorts(text: str | None) -> set[str]:
+    return {short for line in asking_lines(text) for short in RE_SHORT_ID_MENTION.findall(line)}
+
+
+def asking_lines(text: str | None) -> list[str]:
     question = closing_question(text)
     closing = question.strip() if question is not None else None
-    return {
-        short
-        for line in unfenced_lines(text)
-        if asking_line(line, closing)
-        for short in RE_SHORT_ID_MENTION.findall(line.lower())
-    }
-
-
-def read_from_peers(found: dict[str, list[str]], page_url: str | None) -> dict[str, str]:
-    peers = {doc_id: next((url for url in urls if url != page_url), None) for doc_id, urls in found.items()}
-    return {doc_id: url for doc_id, url in peers.items() if url is not None}
-
-
-def relayed_peer_questions(
-    text: str | None, transcript: handle.Session, page_url: str | None, *, adapters: Adapters
-) -> list[str]:
-    if not page_url:
-        return []
-    peers = peer_page_questions(transcript, page_url, asked_shorts(text), adapters=adapters)
-    if not peers:
-        return []
-    own = {short_question_id(doc_id).lower() for _, doc_id in parked_questions(transcript, page_url, parked=adapters)}
-    return relayed_of(text, peers, own)
-
-
-def relayed_of(text: str | None, peers: Iterable[str], own: set[str]) -> list[str]:
-    question = closing_question(text)
-    closing = question.strip() if question is not None else None
-    return sorted(
-        {
-            doc_id
-            for line in unfenced_lines(text)
-            if asking_line(line, closing)
-            for doc_id in peers
-            if names_peer_question(line.lower(), doc_id, own)
-        }
-    )
+    return [line.lower() for line in unfenced_lines(text) if asking_line(line, closing)]
 
 
 def asking_line(line: str, closing: str | None) -> bool:
@@ -1491,14 +1432,23 @@ def asking_line(line: str, closing: str | None) -> bool:
     )
 
 
-def short_question_id(doc_id: str) -> str:
-    return plain_words.before(doc_id, parking_lot_fields.ID_JOIN)
+def relayed_peer_questions(text: str | None, transcript: handle.Session, *, adapters: Adapters) -> dict[str, str]:
+    peers = recorded_questions.asked_by_peers(transcript, asked_shorts(text), adapters=adapters)
+    own = {doc_id.lower() for _, doc_id in parked_questions(transcript, parked=adapters)} if peers else set[str]()
+    return {doc_id: peers[doc_id] for doc_id in relayed_of(text, peers, own)}
 
 
-def names_peer_question(lowered: str, doc_id: str, own: set[str]) -> bool:
+def relayed_of(text: str | None, peers: Iterable[str], own: set[str]) -> list[str]:
+    lines, shorts = asking_lines(text), {short_question_id(doc_id) for doc_id in own}
+    return sorted(
+        doc_id for doc_id in set(peers) - own if any(names_peer_question(line, doc_id, shorts) for line in lines)
+    )
+
+
+def names_peer_question(lowered: str, doc_id: str, own_shorts: set[str]) -> bool:
     lead = short_question_id(doc_id)
     return doc_id in lowered or bool(
-        RE_PARKED_SHORT_ID.match(lead) and lead not in own and lead in RE_SHORT_ID_MENTION.findall(lowered)
+        RE_PARKED_SHORT_ID.match(lead) and lead not in own_shorts and lead in RE_SHORT_ID_MENTION.findall(lowered)
     )
 
 
@@ -1518,27 +1468,25 @@ class Declared(NamedTuple):
     cadence_module: Callable[[], Any]
     declaration_data: Callable[[str], Any]
     made_work_item: Callable[[str | None, Mapping[str, Any], Any], bool]
-    parks: Callable[[handle.Session, Collection[str]], list[session.DocCall]]
-    marks: Callable[[handle.Session, str], list[session.ToolCall]]
     unrecorded_messages: Callable[[str], list[str]]
-    stale_page: Callable[[str], Any]
+    stale_report: Callable[[str], Any]
     recorded: Callable[[handle.Session], list[dict[str, Any]] | None]
+    pending_marks: Callable[[str], Mapping[str, Sequence[datetime | None]]]
 
 
 DECLARED_CHECKS = ("cadence_module", "declaration_data")
 
 
 def process_declared(adapters: Adapters) -> Declared:
-    from harness.hooks import declared_items, work_product_closure
+    from harness.hooks import declaration, declared_items, work_product_closure
 
     return Declared(
         **live_checks(DECLARED_CHECKS, adapters),
         made_work_item=work_product_closure.made_work_item,
-        parks=functools.partial(question_writes, adapters=adapters),
-        marks=functools.partial(declaration_edits, adapters=adapters),
         unrecorded_messages=functools.partial(declared_items.unrecorded_messages, audits=adapters),
-        stale_page=functools.partial(declared_items.stale_page, audits=adapters),
+        stale_report=functools.partial(declared_items.stale_report, audits=adapters),
         recorded=functools.partial(recorded_questions.of_transcript, adapters=adapters),
+        pending_marks=functools.partial(declaration.pending_marks, store=adapters),
     )
 
 
@@ -1624,103 +1572,27 @@ def parked_id(entry: dict[str, Any]) -> str | None:
 
 
 def parked_before_marked(
-    transcript: handle.Session,
-    pending_ids: Iterable[str],
-    page_url: str | None = None,
-    *,
-    declared: Declared | Adapters,
+    transcript: handle.Session, pending_ids: Iterable[str], *, declared: Declared | Adapters
 ) -> bool:
     reads = built(declared, process_declared)
-    wanted = {pending.lower() for pending in pending_ids}
-    recorded = reads.recorded(transcript)
-    if recorded is not None:
-        return wanted <= {doc[parking_lot_fields.ROW_ID].lower() for doc in recorded}
-    try:
-        cadence = reads.cadence_module()
-        declaration = None if cadence is None else cadence.work_product_path(transcript)
-        parks = reads.parks(transcript, wanted)
-        marks = reads.marks(transcript, declaration) if declaration else []
-    except OSError, TypeError:
-        return False
-    parked_at = park_positions(parks, wanted, page_url)
-    return parked_in_order(wanted, parked_at, mark_positions(marks, wanted), landed_park_ids(parks))
-
-
-def parked_in_order(
-    wanted: set[str],
-    parked_at: Mapping[str, list[tuple[session.TranscriptOrder, Any]]],
-    marked_at: Mapping[str, session.TranscriptOrder],
-    landed: set[Any],
-) -> bool:
-    return all(
-        pending in marked_at
-        and any(at < marked_at[pending] and use_id in landed for at, use_id in parked_at.get(pending, []))
-        for pending in wanted
-    )
-
-
-RE_ID_RUN = deferred_pattern.deferred(r"[a-z0-9" + re.escape(parking_lot_fields.ID_JOIN) + r"]+")
-RE_QUESTION_START = deferred_pattern.deferred(re.escape(parking_lot_fields.QUESTION_LETTER) + r"\d", re.IGNORECASE)
-MARK_TOOLS = (claude_code_protocol.EDIT, claude_code_protocol.WRITE)
-
-
-def question_prefixes(pending_ids: Iterable[str]) -> set[str]:
-    return {
-        spelled + parking_lot_fields.ID_JOIN
-        for pending in pending_ids
-        for short in [short_question_id(pending)]
-        for spelled in (short.lower(), short.upper())
+    cadence = reads.cadence_module()
+    parked = {
+        doc[parking_lot_fields.ROW_ID].lower(): doc[record_rules.ASKEDAT] for doc in reads.recorded(transcript) or []
     }
+    if cadence is None or not parked:
+        return False
+    try:
+        marks = reads.pending_marks(cadence.work_product_path(transcript))
+    except OSError, ValueError:
+        return False
+    return all(marked_after(parked.get(asked), marks.get(asked)) for asked in map(str.lower, pending_ids))
 
 
-def question_writes(
-    transcript: handle.Session, pending_ids: Collection[str], *, adapters: Adapters
-) -> list[session.DocCall]:
-    prefixes = question_prefixes(pending_ids)
-    found = session.prefixed_writes(transcript, parking_lot_fields.QUESTIONS, prefixes, transcripts=adapters)
-    return session.known(found)
-
-
-def declaration_edits(transcript: handle.Session, declaration: str, *, adapters: Adapters) -> list[session.ToolCall]:
-    return session.known(session.file_edit_calls(transcript, declaration, MARK_TOOLS, transcripts=adapters))
-
-
-def park_positions(
-    parks: list[session.DocCall], wanted: set[str], page_url: str | None
-) -> dict[str, list[tuple[session.TranscriptOrder, Any]]]:
-    page = artifact_db_calls.page_key(page_url)
-    parked_at: dict[str, list[tuple[session.TranscriptOrder, Any]]] = {}
-    for park in parks:
-        doc_id = park.row.doc.lower() if park.row.doc is not None else None
-        if doc_id in wanted and not (page and park.row.page != page):
-            parked_at.setdefault(doc_id, []).append((park.position, park.row.tool_use_id))
-    return parked_at
-
-
-def mark_positions(marks: list[session.ToolCall], wanted: set[str]) -> dict[str, session.TranscriptOrder]:
-    marked_at: dict[str, session.TranscriptOrder] = {}
-    for mark in marks:
-        runs = marked_in_call(mark)
-        for pending in wanted:
-            if any(pending in run for run in runs):
-                marked_at.setdefault(pending, mark.position)
-    return marked_at
-
-
-def marked_in_call(call: session.ToolCall) -> list[str]:
-    written = [
-        held.lower()
-        for held in (
-            json_fields.text(call.input, claude_code_protocol.NEW_STRING),
-            json_fields.text(call.input, claude_code_protocol.CONTENT),
-        )
-        if held is not None
-    ]
-    return sorted({run for text in written for run in RE_ID_RUN.findall(text) if RE_QUESTION_START.search(run)})
-
-
-def landed_park_ids(parks: list[session.DocCall]) -> set[Any]:
-    return {park.row.tool_use_id for park in parks if park.result is not None and not park.result.is_error}
+def marked_after(parked_at: str | None, marks: Sequence[datetime | None] | None) -> bool:
+    if parked_at is None or not marks:
+        return False
+    parked = datetime.fromisoformat(parked_at)
+    return all(mark is not None and mark >= parked for mark in marks)
 
 
 def audit_work_left(transcript: handle.Session, *, declared: Declared | Adapters) -> bool:
@@ -1728,14 +1600,14 @@ def audit_work_left(transcript: handle.Session, *, declared: Declared | Adapters
         return False
     reads = built(declared, process_declared)
     session_id = own_session(transcript)
-    return bool(session_id) and (bool(reads.unrecorded_messages(session_id)) or bool(reads.stale_page(session_id)))
+    return bool(session_id) and (bool(reads.unrecorded_messages(session_id)) or bool(reads.stale_report(session_id)))
 
 
 class PendingWait(NamedTuple):
     audit_work_left: Callable[[handle.Session], bool]
     pending_items: Callable[[handle.Session], tuple[int, list[str]] | None]
     blocking_pending_ids: Callable[[handle.Session], list[str] | None]
-    parked_before_marked: Callable[[handle.Session, Iterable[str], str | None], bool]
+    parked_before_marked: Callable[[handle.Session, Iterable[str]], bool]
 
 
 PENDING_WAIT_CHECKS = ("audit_work_left", "pending_items", "blocking_pending_ids", "parked_before_marked")
@@ -1753,7 +1625,6 @@ def declared_wait(
     text: str | None,
     signal: str | None,
     transcript: handle.Session,
-    page_url: str | None,
     *,
     pending: PendingWait | Adapters,
 ) -> tuple[list[str], set[str]]:
@@ -1768,7 +1639,7 @@ def declared_wait(
         return [], set()
     holding = checks.blocking_pending_ids(transcript)
     holding = pending_ids if holding is None else holding
-    if not holding or not checks.parked_before_marked(transcript, pending_ids, page_url):
+    if not holding or not checks.parked_before_marked(transcript, pending_ids):
         return [], set()
     shorts = {short_question_id(question).lower() for question in holding}
     lines = needed_payloads(text)
@@ -1781,11 +1652,10 @@ def declared_wait_lines(
     text: str | None,
     signal: str | None,
     transcript: handle.Session,
-    page_url: str | None,
     *,
     pending: PendingWait | Adapters,
 ) -> list[str]:
-    lines, _ = declared_wait(text, signal, transcript, page_url, pending=pending)
+    lines, _ = declared_wait(text, signal, transcript, pending=pending)
     return lines
 
 
@@ -1793,12 +1663,11 @@ def waits_on_parked_answers(
     text: str | None,
     signal: str | None,
     transcript: handle.Session,
-    page_url: str | None,
     goal: str | None = None,
     *,
     pending: PendingWait | Adapters,
 ) -> bool:
-    lines = declared_wait_lines(text, signal, transcript, page_url, pending=pending)
+    lines = declared_wait_lines(text, signal, transcript, pending=pending)
     return bool(lines) and all(stop_tokens.QUESTION_MARK not in without_quoted_goal(line, goal) for line in lines)
 
 
@@ -1816,12 +1685,11 @@ def reasks_a_declared_wait(
     text: str | None,
     signal: str | None,
     transcript: handle.Session,
-    page_url: str | None,
     goal: str | None = None,
     *,
     pending: PendingWait | Adapters,
 ) -> bool:
-    lines, held = declared_wait(text, signal, transcript, page_url, pending=pending)
+    lines, held = declared_wait(text, signal, transcript, pending=pending)
     return any(
         asks_the_held_question(sentence, held)
         for line in lines
@@ -1833,7 +1701,7 @@ PENDING_REASK_REASON = messages.Message(
     "stop_check.PENDING_REASK_REASON",
     "your NEEDED: line is the wait your declaration records, but it asks its question again (a ? in a sentence "
     "that names the held question or no question). A declared wait names the parked question by its id and asks "
-    "nothing: write it as NEEDED: <qN> on <page>, waiting on the operator's answer, with no question mark. A newly "
+    "nothing: write it as NEEDED: <qN>, waiting on the operator's answer, with no question mark. A newly "
     "parked question asked on the same line goes in its own sentence naming its id.\n{rules_pointer}",
 )
 
@@ -1918,7 +1786,7 @@ DIRECTIVE_VERBS = frozenset(
         "send",
         "start",
         "stop",
-        claude_code_protocol.ARTIFACT_UPDATE,
+        "update",
         "use",
         "write",
     }
@@ -2093,10 +1961,7 @@ def queued_claims(text: str | None) -> list[str]:
 class Items(NamedTuple):
     cadence_module: Callable[[], Any]
     declaration_data: Callable[[str], Any]
-    answered_rows: Callable[[handle.Session], Iterable[tuple[Any, Any]]]
-    own_withdrawn_ids: Callable[[handle.Session], set[str]]
-    page_reads_this_turn: Callable[[handle.Session], tuple[Any, Mapping[str, Any]]]
-    parked_questions: Callable[[handle.Session], Iterable[tuple[Any, Any]]]
+    question_statuses: Callable[[handle.Session], Mapping[str, str]]
     held_by_a_peer_green: Callable[[Any, str, str, str, str | None], bool]
     reachable_peers: Callable[[handle.Session], list[dict[str, Any]]]
     last_operator_text: Callable[[handle.Session], str | None]
@@ -2117,8 +1982,6 @@ ITEM_CHECKS = (
     "read_only_skills",
     "cadence_module",
     "declaration_data",
-    "answered_rows",
-    "own_withdrawn_ids",
     "held_by_a_peer_green",
     "reachable_peers",
     "last_operator_text",
@@ -2133,20 +1996,13 @@ ITEM_CHECKS = (
 def process_items(adapters: Adapters) -> Items:
     return Items(
         **live_checks(ITEM_CHECKS, adapters),
-        page_reads_this_turn=functools.partial(page_reads_this_turn, parked=adapters),
-        parked_questions=functools.partial(parked_questions, parked=adapters),
+        question_statuses=functools.partial(question_statuses, parked=adapters),
         gate_coverage=functools.partial(gate_coverage, adapters=adapters),
         closure=adapters,
         declaration_path=functools.partial(session_home.declaration_path, adapters=adapters),
         workspace_root=functools.partial(session_home.workspace_root, adapters.environ),
         record=adapters.record,
     )
-
-
-def answered_rows(transcript: handle.Session, *, adapters: Adapters) -> Iterable[tuple[Any, Any]]:
-    from harness.hooks import artifact_check
-
-    return artifact_check.answered_rows(transcript, adapters)
 
 
 def said_since(transcript: handle.Session, since: float | None, key: str, *, adapters: Adapters) -> list[str]:
@@ -2320,66 +2176,18 @@ def queued_on_a_named_peer(
     return reads.closure_problem(cadence, transcript, workspace, text, waits_on_gate=False, blocked=blocked) is None
 
 
-HANDOFFS_COLLECTION = "handoffs"
-BOARD_READ_ACTIONS = (
-    claude_code_protocol.ARTIFACT_GET,
-    claude_code_protocol.ARTIFACT_LIST,
-    claude_code_protocol.ARTIFACT_QUERY,
-)
-URL_END = "/"
-HANDOFF_TOOLS = (claude_code_protocol.ARTIFACT_DATA,)
-
-type TurnResults = Callable[[handle.Session, Collection[str], session.InputTest], list[session.CallResult]]
-
-
-def store_documents(content: object, doc_id: object = None) -> dict[str, Any]:
-    return {found.lower(): data for found, data in artifact_db_calls.documents(content, doc_id).items()}
-
-
-def board_of(url: object) -> str | None:
-    return url.rstrip(URL_END) if isinstance(url, str) else None
-
-
-def process_turn_results(adapters: Adapters) -> TurnResults:
-    def results(
-        transcript: handle.Session, names: Collection[str], wanted: session.InputTest
-    ) -> list[session.CallResult]:
-        return session.known(session.turn_call_results(transcript, names, wanted, transcripts=adapters))
-
-    return results
-
-
-def handoff_rows_read(
-    transcript: handle.Session, board_url: str | None, *, results: TurnResults | Adapters
-) -> dict[str, Any]:
-    board = board_of(board_url)
-    if not board or not transcript:
-        return {}
+def handoff_rows_read(transcript: handle.Session, *, adapters: Adapters) -> dict[str, dict[str, Any]]:
     try:
-        found = built(results, process_turn_results)(
-            transcript, HANDOFF_TOOLS, functools.partial(handoffs_read, board=board)
-        )
-    except OSError:
+        rows = recorded_questions.handoffs(transcript, adapters=adapters)
+    except OSError, ValueError:
         return {}
-    rows: dict[str, Any] = {}
-    for result in found:
-        if not result.is_error:
-            rows.update(store_documents(result.text, result.input.get(claude_code_protocol.DOC_ID)))
-    return rows
-
-
-def handoffs_read(_name: str, call: Mapping[str, Any], *, board: str) -> bool:
-    return (
-        board_of(call.get(claude_code_protocol.ARTIFACT_URL)) == board
-        and call.get(claude_code_protocol.COLLECTION) == HANDOFFS_COLLECTION
-        and call.get(claude_code_protocol.ACTION) in BOARD_READ_ACTIONS
-    )
+    return {row[parking_lot_fields.ROW_ID].lower(): row for row in rows}
 
 
 class PeerWaits(NamedTuple):
     cadence_module: Callable[[], Any]
     reachable_peers: Callable[[handle.Session], list[dict[str, Any]]]
-    handoff_rows_read: Callable[[handle.Session, str | None], dict[str, Any]]
+    handoff_rows_read: Callable[[handle.Session], dict[str, dict[str, Any]]]
     closure_problem: Callable[..., str | None]
     read_declaration: Callable[[str], Any]
     read_waited: Callable[[list[tuple[str, dict[str, Any]]], Callable[[str], str], str], None]
@@ -2387,7 +2195,6 @@ class PeerWaits(NamedTuple):
     verify_handoff_wait: Callable[..., tuple[str, str]]
     peer_declaration: Callable[[str], str]
     peer_wait_max: Callable[[], float | None]
-    board_url: Callable[[], str | None]
     files: SlotFiles
     slot_root: Callable[[], str]
     workspace_root: Callable[[], str]
@@ -2411,7 +2218,6 @@ def process_peer_waits(adapters: Adapters) -> PeerWaits:
         verify_handoff_wait=work_product_closure.verify_handoff_wait,
         peer_declaration=functools.partial(session_home.declaration_path, adapters=adapters),
         peer_wait_max=functools.partial(work_product_closure.peer_wait_max_in, adapters.environ),
-        board_url=functools.partial(coordination.board_url_in, adapters.environ),
         files=adapters.files,
         slot_root=functools.partial(claude_temp.gate_slot_root_of, adapters),
         workspace_root=functools.partial(session_home.workspace_root, adapters.environ),
@@ -2467,8 +2273,8 @@ class PeerWaitJudge:
         return registered_ids(self.waits.reachable_peers(self.transcript))
 
     @functools.cached_property
-    def rows(self) -> dict[str, Any]:
-        return self.waits.handoff_rows_read(self.transcript, self.waits.board_url())
+    def rows(self) -> dict[str, dict[str, Any]]:
+        return self.waits.handoff_rows_read(self.transcript)
 
     @functools.cached_property
     def gating_session(self) -> str | None:
@@ -2491,7 +2297,6 @@ class PeerWaitJudge:
                 named,
                 self.live,
                 self.rows.get(handoff) if handoff is not None else None,
-                own_session(self.transcript),
                 self.max_age,
                 self.moment,
             )
@@ -3032,7 +2837,7 @@ def question_wait(
     transcript: handle.Session, settled: SettledIds | None, items: Items
 ) -> Callable[[dict[str, Any]], bool]:
     settled_ids = settled_lookup(transcript, settled, items=items)
-    known_ids = known_lookup(transcript, items=items)
+    known_ids = functools.cache(lambda: set(items.question_statuses(transcript)))
     return lambda entry: waits_on_open_question(entry, settled_ids, known_ids)
 
 
@@ -3072,24 +2877,8 @@ def repos_waiting_on_answers(
 
 
 def settled_question_ids(transcript: handle.Session, *, items: Items | Adapters) -> set[str]:
-    reads = built(items, process_items)
-    settled: set[str] = set()
-    try:
-        settled.update(str(doc_id).lower() for doc_id, _ in reads.answered_rows(transcript))
-    except Exception as hook_error:
-        reads.record(hook_error)
-    settled.update(reads.own_withdrawn_ids(transcript))
-    _, statuses = reads.page_reads_this_turn(transcript)
-    settled.update(
-        str(doc_id).lower()
-        for doc_id, status in statuses.items()
-        if status in (parking_lot_fields.ANSWERED, parking_lot_fields.WITHDRAWN)
-    )
-    return settled
-
-
-def own_withdrawn_ids(transcript: handle.Session, *, adapters: Adapters) -> set[str]:
-    return {doc_id.lower() for doc_id in session_withdrawn_ids(transcript, obligations=adapters)}
+    statuses = built(items, process_items).question_statuses(transcript)
+    return {doc_id for doc_id, status in statuses.items() if status in SETTLED_STATUSES}
 
 
 def settled_lookup(
@@ -3100,18 +2889,6 @@ def settled_lookup(
     if settled is not None:
         return lambda: settled
     return functools.cache(lambda: settled_question_ids(transcript, items=items))
-
-
-def known_lookup(transcript: handle.Session, *, items: Items | Adapters) -> Callable[[], set[str]]:
-    @functools.cache
-    def lookup() -> set[str]:
-        reads = built(items, process_items)
-        _, statuses = reads.page_reads_this_turn(transcript)
-        return {str(doc_id).lower() for _, doc_id in reads.parked_questions(transcript)} | {
-            doc_id for doc_id, status in statuses.items() if status == parking_lot_fields.OPEN
-        }
-
-    return lookup
 
 
 def waits_on_open_question(
@@ -3782,20 +3559,18 @@ def master_idle(
 
 
 def deferral_holder_check(
-    handoff_rows: Mapping[str, Any], question_statuses: Mapping[str, Any], unsettled_parked: Iterable[str] = ()
+    handoff_rows: Mapping[str, dict[str, Any]], question_statuses: Mapping[str, str]
 ) -> Callable[[str], bool]:
     open_questions = {
-        plain_words.before(str(doc_id), parking_lot_fields.ID_JOIN).lower()
-        for doc_id, status in question_statuses.items()
-        if status == parking_lot_fields.OPEN
-    } | {str(short).lower() for short in unsettled_parked}
+        short_question_id(doc_id) for doc_id, status in question_statuses.items() if status == parking_lot_fields.OPEN
+    }
 
     from harness.hooks import audit_findings
 
     def live(holder: str) -> bool:
         if holder.startswith(audit_findings.HANDOFF_PREFIX):
             row = handoff_rows.get(holder.removeprefix(audit_findings.HANDOFF_PREFIX))
-            return isinstance(row, dict) and row.get(parking_lot_fields.STATUS) == parking_lot_fields.OPEN
+            return row is not None and row[recorded_questions.TAKEN_AT] is None
         return holder in open_questions
 
     return live
@@ -3803,11 +3578,8 @@ def deferral_holder_check(
 
 class IdleAudits(NamedTuple):
     cadence_module: Callable[[], Any]
-    handoff_rows_read: Callable[[handle.Session, str | None], dict[str, Any]]
-    board_url: Callable[[], str | None]
-    page_reads_this_turn: Callable[[handle.Session, str | None], tuple[bool, Mapping[str, Any]]]
-    parked_questions: Callable[[handle.Session, str | None], list[tuple[str, str]]]
-    session_withdrawn_ids: Callable[[handle.Session, str | None], set[str]]
+    handoff_rows_read: Callable[[handle.Session], dict[str, dict[str, Any]]]
+    question_statuses: Callable[[handle.Session], Mapping[str, str]]
     read_view: Callable[[str], Any]
     uncovered_rows: Callable[..., list[str]]
     audits_root: str
@@ -3831,10 +3603,7 @@ def process_idle_audits(adapters: Adapters) -> IdleAudits:
 
     return IdleAudits(
         **live_checks(IDLE_AUDIT_CHECKS, adapters),
-        board_url=functools.partial(coordination.board_url_in, adapters.environ),
-        page_reads_this_turn=functools.partial(page_reads_this_turn, parked=adapters),
-        parked_questions=functools.partial(parked_questions, parked=adapters),
-        session_withdrawn_ids=functools.partial(session_withdrawn_ids, obligations=adapters),
+        question_statuses=functools.partial(question_statuses, parked=adapters),
         read_view=functools.partial(declaration.read_view, store=adapters),
         uncovered_rows=functools.partial(audit_findings.uncovered_rows, files=adapters.files),
         audits_root=claude_temp.audits_root_of(adapters),
@@ -3846,7 +3615,6 @@ def idle_audit_problems(
     transcript: handle.Session,
     audits_root: str | None = None,
     now: datetime | None = None,
-    page_url: str | None = None,
     *,
     audits: IdleAudits | Adapters,
 ) -> list[str]:
@@ -3857,14 +3625,7 @@ def idle_audit_problems(
             return [said(AUDITS_UNLOADED)]
         data = reads.read_view(cadence.work_product_path(transcript)) or {}
         session_id = session.known_session_id(transcript)
-        _, statuses = reads.page_reads_this_turn(transcript, page_url)
-        parked = reads.parked_questions(transcript, page_url)
-        withdrawn = reads.session_withdrawn_ids(transcript, page_url)
-        live = deferral_holder_check(
-            reads.handoff_rows_read(transcript, reads.board_url()),
-            statuses,
-            unsettled_of(parked, withdrawn, statuses),
-        )
+        live = deferral_holder_check(reads.handoff_rows_read(transcript), reads.question_statuses(transcript))
         found = reads.uncovered_rows(data, audits_root or reads.audits_root, now, session_id, live)
         return [rendered(problem) for problem in found]
     except Exception as hook_error:
@@ -3872,127 +3633,7 @@ def idle_audit_problems(
         return [said(AUDITS_UNREAD, error=hook_error)]
 
 
-def unsettled_of(parked: Iterable[tuple[str, str]], withdrawn: Iterable[str], statuses: Mapping[str, Any]) -> set[str]:
-    gone = {doc_id.lower() for doc_id in withdrawn}
-    return {
-        plain_words.before(doc_id, parking_lot_fields.ID_JOIN).lower()
-        for _, doc_id in parked
-        if doc_id.lower() not in gone and (statuses.get(doc_id) or statuses.get(doc_id.lower())) not in SETTLED_STATUSES
-    }
-
-
 MASTER_WAIT_SIGNALS = (OWN_GATE_SIGNAL, QUEUED_GATE_SIGNAL, QUEUED_PEER_SIGNAL)
-
-
-WRITE_TARGETS = ("page", "artifact", "board", "parking lot", "parking-lot")
-WRITE_NOUN = "write"
-WRITE_STATES = ("are", "is", "were", "stay", "remain")
-BLOCKED_STATES = ("blocked", "refused", "denied", "impossible")
-BLOCKING_VERBS = ("block", "blocks", "blocking", "prevent", "prevents")
-BLOCKING_OWNERS = ("my", "your", "the", "all", "every")
-UNABLE_LEADS = ("can't", "cannot", "can not", "unable to")
-WRITING_VERBS = ("write", "park", "publish")
-ANYTHING_WORD = "anything"
-WRITE_PLACES = ("to", "on")
-PLACE_OWNERS = ("the", "my", "your")
-WRITE_NOUNS = WRITE_NOUN + r"s?"
-RE_WRITES_BLOCKED = deferred_pattern.deferred(
-    r"(?:\b"
-    + plain_words.either(WRITE_TARGETS)
-    + r"\s+"
-    + WRITE_NOUNS
-    + r"\s+"
-    + plain_words.either(WRITE_STATES)
-    + r"\s+"
-    + plain_words.either(BLOCKED_STATES)
-    + r"|\b"
-    + plain_words.either(BLOCKING_VERBS)
-    + r"\s+"
-    + plain_words.either(BLOCKING_OWNERS)
-    + r"?\s*"
-    + plain_words.either(WRITE_TARGETS)
-    + r"\s+"
-    + WRITE_NOUNS
-    + r"|\b"
-    + plain_words.either(UNABLE_LEADS)
-    + r"\s+"
-    + plain_words.either(WRITING_VERBS)
-    + r"\s+(?:"
-    + ANYTHING_WORD
-    + r"\s+)?"
-    + plain_words.either(WRITE_PLACES)
-    + r"\s+"
-    + plain_words.either(PLACE_OWNERS)
-    + r"\s+"
-    + plain_words.either(WRITE_TARGETS)
-    + ")",
-    re.IGNORECASE,
-)
-FALSE_WRITE_BLOCK_REASON = messages.Message(
-    "stop_check.FALSE_WRITE_BLOCK_REASON",
-    "your reply says the page or artifact writes are blocked ({line}), but this session made a write that went "
-    "through in this turn, so the claim is false. A refused write is one call Claude Code withheld, never a "
-    "standing block: say which call was refused and what you did next, or make the write.\n{rules_pointer}",
-)
-
-
-WRITES_BLOCKED_WIDTH = 200
-
-
-def writes_blocked_line(text: str | None) -> str | None:
-    for line in unfenced_lines(text):
-        if RE_WRITES_BLOCKED.search(line):
-            return line.strip()[:WRITES_BLOCKED_WIDTH]
-    return None
-
-
-ARTIFACT_WRITE_ACTIONS = (
-    claude_code_protocol.ARTIFACT_SET,
-    claude_code_protocol.ARTIFACT_UPDATE,
-    claude_code_protocol.STR_REPLACE,
-    claude_code_protocol.ARTIFACT_DELETE,
-    claude_code_protocol.ARTIFACT_BATCH,
-)
-
-
-def committed_write(call: session.CallResult) -> bool:
-    return (
-        call.name == claude_code_protocol.ARTIFACT_DATA
-        and call.input.get(claude_code_protocol.ACTION) in ARTIFACT_WRITE_ACTIONS
-        and not call.is_error
-        and artifact_db_calls.committed(call.text)
-    )
-
-
-class TurnWrites(NamedTuple):
-    calls: Callable[[handle.Session], list[session.CallResult]]
-    record: ErrorRecorder
-
-
-def process_turn_writes(adapters: Adapters) -> TurnWrites:
-    def calls(transcript: handle.Session) -> list[session.CallResult]:
-        found = session.turn_tool_calls(transcript, (claude_code_protocol.ARTIFACT_DATA,), transcripts=adapters)
-        return session.known_unless_missing(found, [])
-
-    return TurnWrites(calls=calls, record=adapters.record)
-
-
-def landed_artifact_write_this_turn(transcript: handle.Session, *, turn: TurnWrites) -> bool:
-    if not transcript:
-        return False
-    return any(committed_write(call) for call in turn.calls(transcript))
-
-
-def false_write_block(text: str | None, transcript: handle.Session, *, turn: TurnWrites | Adapters) -> str | None:
-    line = writes_blocked_line(text)
-    if not line:
-        return None
-    try:
-        landed = landed_artifact_write_this_turn(transcript, turn=built(turn, process_turn_writes))
-        return line if landed else None
-    except Exception as hook_error:
-        hook_errors.record_through(turn, hook_error)
-        return None
 
 
 def master_write_held(
@@ -4030,9 +3671,9 @@ def poke_sent(messaged: bool, *, environ: Mapping[str, str]) -> bool:
 MASTER_PUSH_REASON = messages.Message(
     "stop_check.MASTER_PUSH_REASON",
     "you are the master, and nobody watches this conversation, so the operator learns of a question only from a "
-    "push: {ids} is open on your page and no PushNotification has named it. Send one PushNotification (status "
-    "proactive), under 200 characters, naming {ids} and your parking-lot page link, then end the turn. Each "
-    "question needs naming once.\n{rules_pointer}",
+    "push: {ids} is open in your session record and no PushNotification has named it. Send one PushNotification "
+    "(status proactive), under 200 characters, naming {ids}, then end the turn. Each question needs naming "
+    "once.\n{rules_pointer}",
 )
 MASTER_DONE_TAG = "master-done:"
 MASTER_DONE_REASON = messages.Message(
@@ -4045,9 +3686,8 @@ IDLE_AUDITS_REASON = messages.Message(
     "the master's IDLE:, WAITING: or QUEUED: ends a turn only once every daily audit ran today and each of its "
     "open rows is worked: an audit needs no gate slot, so a wait is no reason to leave one undone. Still owed:\n"
     '{rows}\nFix and verify each row and name its key in a declared item, or add a deferred entry {{"key": ..., '
-    '"reason": ...}} naming the board hand-off (handoff:<row id>) or the parked question (qN) that holds it, and '
-    "read that row or question in this turn so the read shows it open (one read holds for every stop in the turn); "
-    "a withdrawn hand-off or an answered question holds nothing. Run any audit that has not run today.\n"
+    '"reason": ...}} naming the hand-off (handoff:<id>) or the parked question (qN) that holds it; a hand-off '
+    "already taken or a question already answered holds nothing. Run any audit that has not run today.\n"
     "{rules_pointer}",
 )
 UNDECLARED_REASON = messages.Message(
@@ -4056,37 +3696,6 @@ UNDECLARED_REASON = messages.Message(
     "it is done. Run harness/entries/declaration_cli.py declare now, then add an item for each repo you will edit "
     "(a goal that edits no file declares with no item).\n{rules_pointer}",
 )
-UNREGISTERED_REASON = messages.Message(
-    "stop_check.UNREGISTERED_REASON",
-    "{problem} The operator's /goal is held back until it lands. Then ask them for the goal, or carry on with it.\n"
-    "{rules_pointer}",
-)
-UNCONSENTED_REASON = messages.Message(
-    "stop_check.UNCONSENTED_REASON",
-    "{problem} Then ask the operator for the goal, or carry on with it.\n{rules_pointer}",
-)
-
-
-def registration_hold(
-    signal: str | None,
-    transcript: handle.Session,
-    session_id: str,
-    state_root: str,
-    board: coordination.Board | Adapters,
-) -> tuple[str | None, str | None]:
-    clear = (None, None)
-    if signal in (*OPERATOR_ENDINGS, NO_TEXT_SIGNAL) or signal in MESSENGER_SIGNALS or refused_signal(signal):
-        return clear
-    board = built(board, coordination.process_board)
-    if not coordination.in_force(board):
-        return clear
-    if not coordination.registered_latched(transcript, session_id, state_root, board):
-        return coordination.unregistered_reason(session_id, board), None
-    if not coordination.consented_latched(transcript, session_id, state_root, board):
-        return None, coordination.unconsented_reason(session_id, board)
-    return clear
-
-
 WAIT_CLAIM_NOTE = messages.Message("stop_check.WAIT_CLAIM_NOTE", "Your {token} line was not accepted: {why}.")
 NOTE_LEAD = ": "
 
@@ -4198,7 +3807,7 @@ EXPIRED_WAIT_ACTION = messages.Message(
 
 PENDING_WAIT_ACTION = messages.Message(
     "stop_check.PENDING_WAIT_ACTION",
-    "Every open item waits on a question you parked that no read of your page shows answered ({ids}), so no item "
+    "Every open item waits on a question you parked that the operator has not answered ({ids}), so no item "
     "carries the operator's approval yet. Do any other work you can with a tool call; only when none is left, end "
     "with a NEEDED: line naming the operator and {ids} by id that quotes the goal and asks nothing new.",
 )
@@ -4395,7 +4004,7 @@ COMMIT_ASK_REASON = messages.Message(
 PEER_LANDING_REASON = messages.Message(
     "stop_check.PEER_LANDING_REASON",
     "your stop asks the operator to commit, push or check in another session's change ({peer}). That session's "
-    "commit message is already parked on its own page, so the ask hands the operator nothing they lack, and a "
+    "commit message is already in its own record, so the ask hands the operator nothing they lack, and a "
     "peer's landing is never this session's hand-off. When your gate waits on that change, write QUEUED: naming "
     "the session by its id, which passes only while its worktree holds a change origin lacks; otherwise keep "
     "working.\n{rules_pointer}",
@@ -4424,8 +4033,8 @@ STALE_LANDING_REASON = messages.Message(
 RE_SENTENCE_SPLIT = deferred_pattern.deferred(r"(?<=[.!?])\s+|(?<![.!?])\n+")
 ANSWERED_CLAIM_REASON = messages.Message(
     "stop_check.ANSWERED_CLAIM_REASON",
-    "this turn calls parked question {ids} open, and a read of your page shows it answered or withdrawn. The words "
-    "that say so: {quoted}. Rewrite them from the page, or drop them; words sent earlier in the turn cannot be "
+    "this turn calls parked question {ids} open, and the session record shows it answered or withdrawn. The "
+    "words that say so: {quoted}. Rewrite them from the record, or drop them; words sent earlier in the turn cannot be "
     'rewritten, so settle those with a clause of this message that says each of {ids} is answered ("{ids} is '
     'answered"). Then act on the answer: it is a decision that frees you to work.\n{rules_pointer}',
 )
@@ -4645,11 +4254,9 @@ def settled_ids_reader(settled: set[str]) -> Callable[[], set[str]]:
 
 
 def answered_times(transcript: handle.Session, *, adapters: Adapters) -> dict[str, Any]:
-    from harness.hooks import artifact_check
-
     return {
         question[parking_lot_fields.ROW_ID]: question[parking_lot_fields.ANSWERED_AT]
-        for question in artifact_check.page_questions(transcript, adapters)
+        for question in recorded_questions.answered(transcript, adapters=adapters)
     }
 
 
@@ -4670,27 +4277,24 @@ HANDOFF_CLOSURE_REASON = messages.Message(
 
 UNPARKED_QUESTION_REASON = messages.Message(
     "stop_check.UNPARKED_QUESTION_REASON",
-    "your closing question is not parked (stop-hook-rules.txt).\n1. Park it: session_record_cli.py park in a session "
-    "with a record, else db_write, op set, path questions/qN-slug on your parking-lot page, with question, context, "
-    "recommendation, options (the recommended one first), authority (the authority only the operator "
-    "holds: credential, production-tradeoff, scope, outward-action, operator-fact or design-choice), askedBy, "
-    "askedAt (from Get-Date -AsUTC -Format o) and status open; the write's result counts as reading "
-    "it. A defect in the work is never a question: fix it at its "
-    "cause.\n2. End on the question as you parked it, naming its qN (it must share at least half the parked "
-    "question's words).{rules_pointer}",
+    "your closing question is not parked (stop-hook-rules.txt).\n1. Park it: session_record_cli.py park, whose "
+    "question file holds question, context, recommendation, options (the recommended one first) and authority (the "
+    "authority only the operator holds: credential, production-tradeoff, scope, outward-action, operator-fact or "
+    "design-choice). A defect in the work is never a question: fix it at its cause.\n2. End on the question as you "
+    "parked it, naming its qN (it must share at least half the parked question's words).{rules_pointer}",
 )
 UNPARKED_NEEDED_REASON = messages.Message(
     "stop_check.UNPARKED_NEEDED_REASON",
     'your NEEDED: line names no parked question:\n  "{ask}"\nA NEEDED: is an ask of the '
-    "operator, so it is parked first, as a closing question is: park it with the parking-lot skill (in the session "
-    "record or on the page, with its context and a recommendation), then name its id (such as q6) on the NEEDED: "
+    "operator, so it is parked first, as a closing question is: park it with session_record_cli.py park "
+    "(with its context and a recommendation), then name its id (such as q6) on the NEEDED: "
     "line.\n{rules_pointer}",
 )
 PEER_QUESTION_REASON = messages.Message(
     "stop_check.PEER_QUESTION_REASON",
-    "your stop puts {ids} to the operator, and {pronoun} parked on another session's page ({urls}), not yours. "
-    "That session asks its own questions on its own page; relaying one asks the operator twice. Drop the relay: "
-    "say what you are doing, or name the session whose work you wait on, without its questions.\n{rules_pointer}",
+    "your stop puts {ids} to the operator, and {pronoun} parked in another session's record ({sessions}), not yours. "
+    "That session asks its own questions; relaying one asks the operator twice. Drop the relay: say what you are "
+    "doing, or name the session whose work you wait on, without its questions.\n{rules_pointer}",
 )
 REFUSAL_BASIS_REASON = messages.Message(
     "stop_check.REFUSAL_BASIS_REASON",
@@ -4813,13 +4417,13 @@ DONE_UNACCEPTED_REASON = messages.Message(
 )
 UNPARKED_COMMIT_REASON = messages.Message(
     "stop_check.UNPARKED_COMMIT_REASON",
-    "a repo this session worked in or gated green is still uncommitted and its current commit message is not in "
-    'the parking lot, gated or not (parking-lot SKILL.md, "Commit messages"):\n{problems}\nFor a missing or stale '
+    "a repo this session worked in or gated green is still uncommitted and its current commit message is on no "
+    'commit card, gated or not (parking-lot SKILL.md, "Commit messages"):\n{problems}\nFor a missing or stale '
     'message: run git -C "<checkout>" -c core.quotePath=false status --porcelain --no-renames '
     "--untracked-files=all to see what the change holds, Write the message to a scratchpad file as a subject line "
     "and a description, never a list of file names (parking_lot.py records the files itself), run the parking-lot "
-    "skill's scripts/parking_lot.py commit <Repo> <message file>, and take the page step it prints. For a message "
-    "still held after its commit: run the same script with committed <Repo>, then take the page step it prints.\n"
+    "skill's scripts/parking_lot.py commit <Repo> <message file>. For a message still held after its "
+    "commit: run the same script with committed <Repo>.\n"
     "{rules_pointer}",
 )
 VERDICT_ACTIONS_REASON = messages.Message(
@@ -4967,7 +4571,7 @@ def unparked_commit_messages(
     return [rendered(problem) for problem in found]
 
 
-PARKING_CHECK_UNRUN = messages.Message("stop_check.PARKING_CHECK_UNRUN", "the parking-lot check could not run: {error}")
+PARKING_CHECK_UNRUN = messages.Message("stop_check.PARKING_CHECK_UNRUN", "the commit card check could not run: {error}")
 
 
 def merged_branch_problems(
@@ -5862,7 +5466,7 @@ PROSE_ASK_TAG = "prose-ask:"
 PROSE_ASK_REASON = messages.Message(
     "stop_check.PROSE_ASK_REASON",
     'your reply asks the operator to act in prose: "{line}". An ask of the operator is parked first: park it with '
-    "the parking-lot skill (with its context and a recommendation), then end with a "
+    "session_record_cli.py park (with its context and a recommendation), then end with a "
     "NEEDED: line naming its id (such as q6).\n{rules_pointer}",
 )
 
@@ -6030,10 +5634,9 @@ CANNOT_CONTINUE_SIGNALS = (
 
 class SessionVetoes(NamedTuple):
     told_to_end_on_needed: Callable[[handle.Session], bool]
-    start_obligations: Callable[[str | None, handle.Session, str | None], tuple[bool, str | None]]
+    start_obligations: Callable[[str | None, handle.Session], tuple[bool, str | None]]
     unpushed_parked_ids: Callable[..., list[str]]
     idle_audit_problems: Callable[..., list[str]]
-    registration_hold: Callable[..., tuple[str | None, str | None]]
     undeclared_under_goal: Callable[[handle.Session, str, str, ports.FileChecks], bool]
     master: bool
 
@@ -6044,7 +5647,6 @@ def process_session_vetoes(adapters: Adapters) -> SessionVetoes:
         start_obligations=live_check(start_obligations, adapters),
         unpushed_parked_ids=live_check(unpushed_parked_ids, adapters),
         idle_audit_problems=live_check(idle_audit_problems, adapters),
-        registration_hold=registration_hold,
         undeclared_under_goal=live_check(undeclared_under_goal, adapters),
         master=runs_as(MASTER_SESSION_VARIABLE, adapters.environ),
     )
@@ -6054,24 +5656,20 @@ def session_obligation_vetoes(
     text: str | None,
     signal: str | None,
     transcript: handle.Session,
-    page_url: str | None,
     require_parked: bool,
     goal_ask: bool,
     goal_question: bool,
     session_id: str,
     state_root: str,
-    board: coordination.Board | Adapters,
     files: ports.FileChecks,
     *,
     vetoes: SessionVetoes | Adapters,
 ) -> types.SimpleNamespace:
     checks = built(vetoes, process_session_vetoes)
     found = types.SimpleNamespace(
-        no_page=False,
+        no_record=False,
         start_decision=None,
         unpushed=[],
-        unregistered=False,
-        unconsented=False,
         undeclared=False,
         idle_audits=[],
     )
@@ -6085,16 +5683,11 @@ def session_obligation_vetoes(
         and not goal_question
         and not checks.told_to_end_on_needed(transcript)
     ):
-        found.no_page, found.start_decision = checks.start_obligations(text, transcript, page_url)
+        found.no_record, found.start_decision = checks.start_obligations(text, transcript)
     if owed_stop and checks.master:
-        found.unpushed = checks.unpushed_parked_ids(transcript, page_url)
+        found.unpushed = checks.unpushed_parked_ids(transcript)
     if signal == MASTER_IDLE_SIGNAL or (checks.master and master_waits(signal)):
-        found.idle_audits = checks.idle_audit_problems(transcript, page_url=page_url)
-    found.unregistered_problem, found.unconsented_problem = checks.registration_hold(
-        signal, transcript, session_id, state_root, board
-    )
-    found.unregistered = bool(found.unregistered_problem)
-    found.unconsented = bool(found.unconsented_problem)
+        found.idle_audits = checks.idle_audit_problems(transcript)
     if owed_stop and signal is not None and not signal.startswith(REFUSAL_PREFIX) and not goal_ask:
         found.undeclared = checks.undeclared_under_goal(transcript, state_root, session_id, files)
     return found
@@ -6133,20 +5726,15 @@ def undeclared_under_goal(
         return False
 
 
-def start_obligations(
-    text: str | None, transcript: handle.Session, page_url: str | None, *, adapters: Adapters
-) -> tuple[bool, str | None]:
+def start_obligations(text: str | None, transcript: handle.Session, *, adapters: Adapters) -> tuple[bool, str | None]:
     start, start_text = session_start_context(transcript, adapters)
     if start is None:
         return False, None
-    if (
-        page_url is None
-        and recorded_questions.recorded_place(session.session_id(transcript), adapters=adapters) is None
-    ):
+    if recorded_questions.recorded_place(session.session_id(transcript), adapters=adapters) is None:
         return True, None
     if text is None or not RE_DONE_LINE.search(text):
         return False, None
-    return False, unparked_start_decision(start_text, transcript, page_url, obligations=adapters)
+    return False, unparked_start_decision(start_text, transcript, obligations=adapters)
 
 
 class LandingChecks(NamedTuple):
@@ -6324,15 +5912,15 @@ def completion_problems(
     return done_open, None if done_open else vetoes.acceptance_problem(transcript, acceptance_runner)
 
 
-class PageChecks(NamedTuple):
+class QuestionChecks(NamedTuple):
     asks_for_the_goal: Callable[[str, str, str | None, handle.Session], bool]
-    is_parked: Callable[[str | None, handle.Session, str | None], bool]
-    unparked_needed: Callable[[str, str, handle.Session, str | None], str | None]
+    is_parked: Callable[[str | None, handle.Session], bool]
+    unparked_needed: Callable[[str, str, handle.Session], str | None]
     told_to_end_on_needed: Callable[[handle.Session], bool]
 
 
-def process_page_checks(adapters: Adapters) -> PageChecks:
-    return PageChecks(
+def process_question_checks(adapters: Adapters) -> QuestionChecks:
+    return QuestionChecks(
         asks_for_the_goal=live_check(asks_for_the_goal, adapters),
         is_parked=live_check(is_parked, adapters),
         unparked_needed=live_check(unparked_needed, adapters),
@@ -6344,15 +5932,14 @@ def parked_question_vetoes(
     text: str | None,
     signal: str | None,
     transcript: handle.Session,
-    page_url: str | None,
     goal: str | None,
     goal_ask: bool,
     waiting: bool,
     require_parked: bool,
     *,
-    pages: PageChecks | Adapters,
+    questions: QuestionChecks | Adapters,
 ) -> types.SimpleNamespace:
-    checks = built(pages, process_page_checks)
+    checks = built(questions, process_question_checks)
     goal_question = text is not None and signal is not None and checks.asks_for_the_goal(text, signal, goal, transcript)
     found = types.SimpleNamespace(
         goal_question=goal_question,
@@ -6363,9 +5950,7 @@ def parked_question_vetoes(
     if not require_parked:
         return found
     found.unparked = (
-        not goal_question
-        and signal == QUESTION_SIGNAL
-        and not checks.is_parked(closing_question(text), transcript, page_url)
+        not goal_question and signal == QUESTION_SIGNAL and not checks.is_parked(closing_question(text), transcript)
     )
     if (
         text is not None
@@ -6374,7 +5959,7 @@ def parked_question_vetoes(
         and not waiting
         and not checks.told_to_end_on_needed(transcript)
     ):
-        found.unparked_ask = checks.unparked_needed(text, signal, transcript, page_url)
+        found.unparked_ask = checks.unparked_needed(text, signal, transcript)
     if not goal_question and not found.unparked_ask:
         found.prose_ask = prose_operator_ask(text)
     return found
@@ -6416,13 +6001,11 @@ class Decision(NamedTuple):
     items: Items | None = None
     closure: ClosureVetoes | None = None
     readings: Readings | None = None
-    board: coordination.Board | None = None
     refused: Refused | None = None
     turns: gate_turn.Turns | None = None
     handovers: Handovers | None = None
     quarantine: Any = None
     achieved: Callable[[handle.Session], bool] | None = None
-    auto_react: Callable[[handle.Session], bool] | None = None
     landing: LandingObligations | None = None
     peer_waits: PeerWaits | None = None
 
@@ -6528,33 +6111,17 @@ def gate_turn_refusal(v: types.SimpleNamespace) -> tuple[str, str]:
     return refused(GATE_TURN_BLOCK, repo=v.gate_turn_open), GATE_TURN_TAG
 
 
-def relayed_page_urls(
-    relayed: list[str], transcript: handle.Session, page_url: str | None, *, adapters: Adapters
-) -> list[str]:
-    shorts = {short_question_id(doc_id) for doc_id in relayed}
-    peers = peer_page_questions(transcript, page_url, shorts, adapters=adapters)
-    return sorted({peers[doc_id] for doc_id in relayed})
-
-
 def relayed_refusal(v: types.SimpleNamespace) -> tuple[str, str]:
     return refused(
         PEER_QUESTION_REASON,
         ids=LIST_JOIN.join(v.relayed),
         pronoun=ONE_RELAYED if len(v.relayed) == ONE_COUNTED else MANY_RELAYED,
-        urls=LIST_JOIN.join(v.relayed_pages),
+        sessions=LIST_JOIN.join(sorted(set(v.relayed.values()))),
     ), PEER_QUESTION_TAG
 
 
 def landing_work_refusal(v: types.SimpleNamespace) -> tuple[str, str]:
     return refused(LANDING_WORK_REASON, count=v.landing_left, first=v.landing_first), LANDING_WORK_TAG
-
-
-def unregistered_refusal(v: types.SimpleNamespace) -> tuple[str, str]:
-    return refused(UNREGISTERED_REASON, problem=v.unregistered_problem), UNREGISTERED_TAG
-
-
-def unconsented_refusal(v: types.SimpleNamespace) -> tuple[str, str]:
-    return refused(UNCONSENTED_REASON, problem=v.unconsented_problem), UNCONSENTED_TAG
 
 
 def peer_owed_refusal(v: types.SimpleNamespace) -> tuple[str, str]:
@@ -6602,10 +6169,6 @@ def idle_audits_refusal(v: types.SimpleNamespace) -> tuple[str, str]:
 REFUSALS = (
     (WORKSPACE_MISSING, lambda v: (refused(WORKSPACE_MISSING_REASON, path=v.workspace), WORKSPACE_MISSING_TAG)),
     (MASTER_DONE, lambda v: (refused(MASTER_DONE_REASON), MASTER_DONE_TAG)),
-    (
-        FALSE_WRITE_BLOCK,
-        lambda v: (refused(FALSE_WRITE_BLOCK_REASON, line=v.false_write_block), FALSE_WRITE_BLOCK_TAG),
-    ),
     (PEER_OWED, peer_owed_refusal),
     (OWED_EJECT, lambda v: (refused(EJECT_OWED_REASON, tag=v.owed_eject), REPEAT_REFUSED_TAG)),
     (SWITCHED, switched_refusal),
@@ -6647,11 +6210,9 @@ REFUSALS = (
     (UNPARKED_ASK, lambda v: (refused(UNPARKED_NEEDED_REASON, ask=v.unparked_ask.strip()), UNPARKED_NEEDED_TAG)),
     (PROSE_ASK, lambda v: (refused(PROSE_ASK_REASON, line=v.prose_ask), PROSE_ASK_TAG)),
     (GATE_WAIT, lambda v: (refused(GATE_WAIT_CLAIM_REASON, problem=v.gate_wait), GATE_WAIT_CLAIM_TAG)),
-    (NO_PAGE, lambda v: (refused(NO_PAGE_STOP_REASON), NO_PAGE_TAG)),
+    (NO_RECORD, lambda v: (refused(NO_RECORD_STOP_REASON), NO_RECORD_TAG)),
     (START_DECISION, start_decision_refusal),
-    (UNREGISTERED, unregistered_refusal),
     (UNDECLARED, lambda v: (refused(UNDECLARED_REASON), UNDECLARED_TAG)),
-    (UNCONSENTED, unconsented_refusal),
     (IDLE_AUDITS_2, idle_audits_refusal),
     (UNPUSHED, unpushed_refusal),
 )
@@ -6872,45 +6433,6 @@ def decision_inputs(
     return inputs
 
 
-AUTO_REACT_SIGNAL = "allow:auto-react-notice"
-AUTO_REACT_MARKER = "<task-type>artifact-auto-react</task-type>"
-
-
-def bare_auto_react(opening: session.Opening | None) -> bool:
-    return (
-        opening is not None
-        and opening.origin == claude_code_protocol.TASK_NOTIFICATION
-        and AUTO_REACT_MARKER in opening.text
-        and not opening.called
-    )
-
-
-def opening_of(adapters: Adapters) -> Callable[[handle.Session], session.Opening | None]:
-    def opening(transcript: handle.Session) -> session.Opening | None:
-        return session.otherwise(session.turn_opening(transcript, transcripts=adapters), None)
-
-    return opening
-
-
-def bare_auto_react_turn(
-    transcript: handle.Session, *, opening: Callable[[handle.Session], session.Opening | None] | Adapters
-) -> bool:
-    if not transcript:
-        return False
-    return bare_auto_react(built(opening, opening_of)(transcript))
-
-
-def streak_clear(state_root: str, safe_id: str, *, refused: Refused) -> bool:
-    path = os.path.join(state_root, safe_id + session_home.JSON_SUFFIX)
-    if not refused.files.is_file(path):
-        return True
-    try:
-        return int(stored_mapping(refused.files.read_text(path)).get(STREAK, NO_COUNT) or NO_COUNT) == NO_COUNT
-    except (OSError, ValueError, TypeError) as hook_error:
-        refused.record(hook_error)
-        return False
-
-
 def early_verdict(v: types.SimpleNamespace) -> Verdict | None:
     refused = refused_store(v)
     logged = functools.partial(
@@ -6923,10 +6445,6 @@ def early_verdict(v: types.SimpleNamespace) -> Verdict | None:
         halt_signal, *_ = halted
         logged(halt_signal)
         return halted
-    bare = v.decision.auto_react or functools.partial(bare_auto_react_turn, opening=v.adapters)
-    if bare(v.transcript) and streak_clear(v.state_root, v.safe_id, refused=refused):
-        logged(AUTO_REACT_SIGNAL)
-        return AUTO_REACT_SIGNAL, None
     if not (v.decision.achieved or goal_reader(v.adapters))(v.transcript):
         return None
     reset_refusal_streak(v.state_root, v.safe_id, refused=refused)
@@ -6949,28 +6467,24 @@ def stop_shape(v: types.SimpleNamespace) -> dict[str, Any]:
 
 def wait_state(v: types.SimpleNamespace) -> dict[str, Any]:
     text, signal = v.facts[ASSISTANT_TEXT], v.claimed
-    page_url = recorded_parking_url(v.session_id, v.adapters)
     goal = goal_in_force(v.transcript, v.state_root, v.safe_id, pins=goal_pin.process_pins(v.adapters))
-    waiting = waits_on_parked_answers(text, signal, v.transcript, page_url, goal, pending=v.adapters)
-    reasked_wait = not waiting and reasks_a_declared_wait(
-        text, signal, v.transcript, page_url, goal, pending=v.adapters
-    )
+    waiting = waits_on_parked_answers(text, signal, v.transcript, goal, pending=v.adapters)
+    reasked_wait = not waiting and reasks_a_declared_wait(text, signal, v.transcript, goal, pending=v.adapters)
     operator_marker = last_operator_marker(v.transcript, adapters=v.adapters)
     refused = refused_store(v)
     pending = load_pending_asks(v.state_root, v.safe_id, operator_marker, refused=refused)
-    page_answered, _ = parked_ask_states(pending, v.transcript, page_url, parked=v.adapters)
-    pending = [ask for ask in pending if ask not in page_answered]
+    record_answered = answered_asks(pending, v.transcript, parked=v.adapters)
+    pending = [ask for ask in pending if ask not in record_answered]
     refused_pending = bool(pending) and pending_asks_from_refused_stop(
         v.state_root, v.safe_id, operator_marker, refused=refused
     )
     return {
-        PAGE_URL: page_url,
         GOAL: goal,
         WAITING: waiting,
         REASKED_WAIT: reasked_wait,
         OPERATOR_MARKER: operator_marker,
         PENDING: pending,
-        PAGE_ANSWERED: page_answered,
+        RECORD_ANSWERED: record_answered,
         REFUSED_PENDING: refused_pending,
         REFUSED_TURN: refused_pending and not v.facts[MACHINE_WOKE],
         GOAL_ASK: asks_for_a_goal(text, signal, goal),
@@ -7044,7 +6558,7 @@ def ask_outcome(v: types.SimpleNamespace, asks: list[str]) -> tuple[list[str] | 
     parked_ids = (
         {
             plain_words.before(doc_id, parking_lot_fields.ID_JOIN).lower()
-            for _, doc_id in parked_questions(v.transcript, v.page_url, parked=v.adapters)
+            for _, doc_id in parked_questions(v.transcript, parked=v.adapters)
         }
         if v.pending
         else set()
@@ -7236,30 +6750,22 @@ def question_state(v: types.SimpleNamespace) -> dict[str, Any]:
         text,
         signal,
         v.transcript,
-        v.page_url,
         v.goal,
         v.goal_ask,
         v.waiting,
         v.require_parked,
-        pages=v.adapters,
+        questions=v.adapters,
     )
-    relayed = (
-        relayed_peer_questions(text, v.transcript, v.page_url, adapters=v.adapters)
-        if signal and not runs_as(MASTER_SESSION_VARIABLE, v.adapters.environ)
-        else []
-    )
-    relayed_pages = relayed_page_urls(relayed, v.transcript, v.page_url, adapters=v.adapters) if relayed else []
+    relays = signal and not runs_as(MASTER_SESSION_VARIABLE, v.adapters.environ)
     owed = session_obligation_vetoes(
         text,
         signal,
         v.transcript,
-        v.page_url,
         v.require_parked,
         v.goal_ask,
         parked.goal_question,
         v.session_id,
         v.state_root,
-        v.decision.board or v.adapters,
         v.decision.files or v.adapters.files,
         vetoes=v.adapters,
     )
@@ -7267,8 +6773,7 @@ def question_state(v: types.SimpleNamespace) -> dict[str, Any]:
     return dict(
         vars(parked),
         **vars(owed),
-        relayed=relayed,
-        relayed_pages=relayed_pages,
+        relayed=relayed_peer_questions(text, v.transcript, adapters=v.adapters) if relays else {},
         unreported=unreported,
         gate_turn_open=open_gate_turn(v) if hands_off(signal) and not v.goal_ask else None,
         gate_wait=unmeasured_gate_wait(
@@ -7317,7 +6822,6 @@ def message_state(v: types.SimpleNamespace) -> dict[str, Any]:
         OPEN_CLAIMS: open_claims,
         PEER_OWED: peer_owed,
         MISSTATED: misstated,
-        FALSE_WRITE_BLOCK: None if carved_out else false_write_block(text, v.transcript, turn=v.adapters),
         DEFERRAL: None if carved_out else deferral_refusal(text, v.transcript, v.session_id, adapters=v.adapters),
     }
 
@@ -7480,13 +6984,8 @@ def work_since_saved_mark(
 
 
 def save_refused_asks(v: types.SimpleNamespace) -> None:
-    if (
-        v.signal in (BLOCKER_SIGNAL, QUESTION_SIGNAL)
-        and v.shown
-        and not v.unparked
-        and not v.unparked_ask
-        and not v.relayed
-    ):
+    misshapen = v.unparked or v.unparked_ask or v.relayed
+    if v.signal in (BLOCKER_SIGNAL, QUESTION_SIGNAL) and v.shown and not misshapen:
         delivered = v.pending + [
             ask for ask in v.shown if not any(same_question(ask, earlier) for earlier in v.pending)
         ]
@@ -8594,9 +8093,9 @@ RE_PROSE_SENTENCE = deferred_pattern.deferred(r"(?<=[" + re.escape(SENTENCE_MARK
 AUDIT_REPORT_SIGNAL = "block:audit-report"
 AUDIT_REPORT_REASON = messages.Message(
     "stop_check.AUDIT_REPORT_REASON",
-    "the goal ({goal!r}) is a review or audit goal, which is met only by a published report with a verdict and "
-    "evidence for every finding, and this session has published none since the goal was pinned. Write and publish "
-    "that report (publish_files or publish_version, not the parking-lot page) before handing the work off.\n"
+    "the goal ({goal!r}) is a review or audit goal, which is met only by a report with a verdict and "
+    "evidence for every finding, and this session's record holds none since the goal was pinned. Write "
+    "that report as a page and record it with session_record_cli.py report before handing the work off.\n"
     "{rules_pointer}",
 )
 REPORT_OWED_SIGNALS = (QUEUED_GATE_SIGNAL, QUEUED_PEER_SIGNAL, OWN_GATE_SIGNAL, WORK_COMPLETE_SIGNAL)
@@ -8678,13 +8177,7 @@ def report_owed(
         goal = active_goal_command(transcript, state_root, session.safe_id(transcript, session_id), pins=pins)
         if not transcript or not goal or not audit_report.audit_goal(goal):
             return None
-        published = audit_report.published_report(
-            transcript,
-            goal,
-            recorded_parking_url(session_id, adapters),
-            reports=adapters,
-        )
-        return None if published else goal
+        return None if audit_report.reported_since_goal(transcript, reports=adapters) else goal
     except Exception as hook_error:
         adapters.record(hook_error)
         return None

@@ -60,10 +60,6 @@ class Registry:
         }
         return self.judged(claude_code_protocol.SEND_MESSAGE, tool_input)
 
-    def write(self, action: str, fields: dict[str, object]) -> tuple[str, messages.Text | None]:
-        tool_input = {claude_code_protocol.ACTION: action, claude_code_protocol.ARTIFACT_URL: word()} | fields
-        return self.judged(claude_code_protocol.ARTIFACT_DATA, tool_input)
-
 
 def test_must_block_a_send_message_whose_text_names_a_session() -> None:
     registry = Registry()
@@ -83,65 +79,6 @@ def test_must_block_a_name_only_in_the_summary() -> None:
 def test_must_block_a_name_in_capitals() -> None:
     registry = Registry()
     assert picks.first(registry.send(word(), registry.name.upper())) == check.DENY
-
-
-def test_must_block_a_board_write_whose_data_names_a_session() -> None:
-    registry = Registry()
-    assert (
-        picks.first(
-            registry.write(
-                claude_code_protocol.ARTIFACT_SET, {claude_code_protocol.DOCUMENT_DATA: {word(): registry.name}}
-            )
-        )
-        == check.DENY
-    )
-
-
-def test_must_block_a_board_doc_id_opening_with_a_session_name() -> None:
-    registry = Registry()
-    doc_id = registry.name + session_home.NAME_JOIN + word()
-    assert (
-        picks.first(registry.write(claude_code_protocol.ARTIFACT_SET, {claude_code_protocol.DOC_ID: doc_id}))
-        == check.DENY
-    )
-
-
-def test_must_block_an_update_naming_a_session() -> None:
-    registry = Registry()
-    assert (
-        picks.first(
-            registry.write(
-                claude_code_protocol.ARTIFACT_UPDATE, {claude_code_protocol.DOCUMENT_DATA: {word(): registry.name}}
-            )
-        )
-        == check.DENY
-    )
-
-
-def test_must_block_a_batch_write_naming_a_session() -> None:
-    registry = Registry()
-    writes = [{claude_code_protocol.DOCUMENT_DATA: {word(): line(word(), registry.name)}}]
-    assert (
-        picks.first(registry.write(claude_code_protocol.ARTIFACT_BATCH, {claude_code_protocol.WRITES: writes}))
-        == check.DENY
-    )
-
-
-def test_must_block_a_str_replace_writing_a_session_name() -> None:
-    registry = Registry()
-    assert (
-        picks.first(
-            registry.write(
-                claude_code_protocol.STR_REPLACE, {claude_code_protocol.NEW_STR: line(word(), registry.name)}
-            )
-        )
-        == check.DENY
-    )
-
-
-def test_must_block_a_str_replace_matching_a_session_name() -> None:
-    registry = Registry()
-    assert picks.first(registry.write(claude_code_protocol.STR_REPLACE, {check.OLD_STR: registry.name})) == check.DENY
 
 
 def test_must_block_a_push_naming_a_session() -> None:
@@ -167,16 +104,6 @@ def test_control_the_prefix_run_on_to_a_suffix_is_no_session_name() -> None:
     registry = Registry()
     assert (
         picks.first(registry.send(word(), registry.prefix + generated.hex_token(session_home.NAME_SUFFIX_LENGTH)))
-        == check.DEFER
-    )
-
-
-def test_control_a_board_read_naming_a_session_defers() -> None:
-    registry = Registry()
-    assert (
-        picks.first(
-            registry.write(claude_code_protocol.ARTIFACT_QUERY, {claude_code_protocol.DOCUMENT_DATA: registry.name})
-        )
         == check.DEFER
     )
 

@@ -183,8 +183,8 @@ FILES_NAME_NOTHING = "files names a file to add (--file, --new-file) or one to d
 NO_FILE_TO_DROP = "{} names no file {} to drop"
 NOT_A_PARKED_ID = "'{}' is not a parked question id (qN-slug)"
 NOT_A_LINK_FIELD_ERROR = "{} is not a link field"
-WAIT_INCOMPLETE = "a wait names its peer and either its files or its handoff row"
-WAIT_BOTH = "a wait names its files or its handoff row, never both"
+WAIT_INCOMPLETE = "a wait names its peer and either its files or its hand-off's id"
+WAIT_BOTH = "a wait names its files or its hand-off's id, never both"
 ACCEPTANCE_FEW_WORDS = "an acceptance check quotes at least {} of the operator's words"
 ACCEPTANCE_INCOMPLETE = "an acceptance check needs its name, its command and its expected output"
 ACCEPTANCE_BAD_PATTERN = "expect is not a valid pattern ({})"
@@ -214,18 +214,13 @@ UNNAMEABLE_ID = (
     "the new item's id '{}' holds a name the shell rule refuses in any command, so no later done, drop, pending or "
     "reword could name it: reword the item so its first words avoid that name"
 )
-ANSWER_DECLINES = (
-    "the answer to {} was read back from this session's page and declines its proposal: '{}'; it approves no change"
-)
-NO_ANSWER = "no answer to {} was read back from this session's page"
+ANSWER_DECLINES = "the session record's answer to {} declines its proposal: '{}'; it approves no change"
+NO_ANSWER = "the session record holds no answer to {}"
 GOAL_APPROVES_NO_OTHER = (
     "the operator's words are only in a pinned /goal, which approves an added item its sentence directs or a drop, "
     "never a {}"
 )
-NOT_PARKED_HERE = (
-    "'{}' is not a question this session parked on its page (no questions write of it came back without an error):"
-    " park it and read it back first"
-)
+NOT_PARKED_HERE = "'{}' is not a question in this session's record: park it with session_record_cli.py park first"
 DOCS_ONLY = "a {key} item names only {index} or a {suffix} file under {key}, not {names}"
 NOT_A_WORKSPACE_REPO_ERROR = "{} is no git repo directly under the workspace"
 NOT_IN_CHECKOUT = "{} is in no checkout of {}; mark a file the edit creates with --new-file"
@@ -273,8 +268,6 @@ class DeclarationFiles(Protocol):
     def write_temp_bytes(self, folder: str, suffix: str, data: bytes) -> str: ...
 
     def replace(self, source: str, target: str) -> None: ...
-
-    def replace_existing(self, source: str, target: str) -> None: ...
 
     def remove(self, path: str) -> None: ...
 
@@ -748,6 +741,28 @@ def parse_events(log: str, files: DeclarationFiles) -> list[dict[str, Any]]:
     return [json.loads(line) for line in files.read_lines(log) if line.strip()]
 
 
+def pending_marks(path: str, store: Store | Adapters) -> dict[str, list[datetime | None]]:
+    store = built(store, process_store)
+    doc, logged = load(path, store), events(path, store)
+    marks: dict[str, list[datetime | None]] = {}
+    for item_id, found in ({} if doc is None else doc[declaration_fields.ITEMS]).items():
+        question = found.get(declaration_fields.PENDING)
+        if question:
+            marks.setdefault(question.lower(), []).append(marked_at(item_id, logged))
+    return marks
+
+
+def marked_at(item_id: str, logged: Iterable[dict[str, Any]]) -> datetime | None:
+    marks = [
+        parse_at(event.get(declaration_fields.EVENT_AT))
+        for event in logged
+        if event.get(declaration_fields.EVENT_COMMAND) == DECLARE
+        or (event.get(declaration_fields.EVENT_COMMAND), event.get(declaration_fields.ID))
+        == (declaration_fields.PENDING, item_id)
+    ]
+    return next(reversed(marks), None)
+
+
 def declared_at(path: str, store: Store | Adapters) -> str | None:
     return next(
         (
@@ -943,12 +958,16 @@ def approval_said(
 
 def operator_records(transcript: handle.Session, approval: str, *, adapters: Adapters) -> list[OperatorRecord]:
     said = approval_said(transcript, approval, adapters)
-    return records_of(session.otherwise(said, []), page_answers(transcript, adapters=adapters))
+    return records_of(session.otherwise(said, []), recorded_answers(transcript, adapters=adapters))
+
+
+def chat_records(transcript: handle.Session, quote: str, *, adapters: Adapters) -> list[OperatorRecord]:
+    return records_of(session.otherwise(approval_said(transcript, quote, adapters), []), ())
 
 
 def records_since(transcript: handle.Session, at: datetime, *, adapters: Adapters) -> list[OperatorRecord]:
     said = process_spoken(adapters).since(transcript, at)
-    return records_of(session.otherwise(said, []), page_answers(transcript, adapters=adapters))
+    return records_of(session.otherwise(said, []), recorded_answers(transcript, adapters=adapters))
 
 
 def goals_of(messages: list[session.OperatorMessage]) -> list[OperatorRecord]:
@@ -1009,10 +1028,10 @@ def withdrawal_problem(found: dict[str, Any], approval: Approval, directed: date
     return None
 
 
-def page_answers(transcript: handle.Session, *, adapters: Adapters) -> list[Answer]:
-    from harness.hooks import artifact_check
+def recorded_answers(transcript: handle.Session, *, adapters: Adapters) -> list[Answer]:
+    from harness.hooks import recorded_questions
 
-    return list(artifact_check.page_questions(transcript, adapters))
+    return recorded_questions.answered(transcript, adapters=adapters)
 
 
 def parked_question_ids(transcript: handle.Session, *, adapters: Adapters) -> set[str]:
@@ -1151,7 +1170,7 @@ def process_cli(adapters: Adapters) -> Cli:
         allowed=functools.partial(allowed_paths.roots_of, adapters),
         records_for=functools.partial(operator_records, adapters=adapters),
         records_since=functools.partial(records_since, adapters=adapters),
-        answers_for=functools.partial(page_answers, adapters=adapters),
+        answers_for=functools.partial(recorded_answers, adapters=adapters),
         goals_for=functools.partial(goal_records, adapters=adapters),
         parked_for=functools.partial(parked_question_ids, adapters=adapters),
         judge_for=lambda transcript: directive_judge(transcript, process_cadence_reads(adapters)),

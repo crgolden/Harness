@@ -11,7 +11,6 @@ from harness.hooks import (
     gate_turn,
     master_session,
     parking_lot_commits,
-    parking_lot_fields,
 )
 from harness.shared import (
     claude_code_protocol,
@@ -26,46 +25,32 @@ from harness.shared import (
 )
 from harness.testing import generated
 from harness.transcripts import handle
-from tests.fakes import FakeFiles, bound, fake_adapters, generated_environ
+from tests.fakes import FakeFiles, fake_adapters, generated_environ
 from tests.hooks.card_bench import Bench
 from tests.words import QUOTE, folder, line, word
 
 
 class Owner:
-    def __init__(self, bench: Bench, master: bool = False, page: str | None = None) -> None:
+    def __init__(self, bench: Bench, master: bool = False) -> None:
         self.bench = bench
         self.master = master
-        self.page = page
         self.scratch_root = folder(word())
-        self.pages_asked: list[str] = []
         self.errors: list[BaseException] = []
-        self.launch_reason: messages.Text | None = None
-        self.launches_asked: list[tuple[str, handle.Session]] = []
-
-    def own_page(self, session: str) -> str | None:
-        self.pages_asked.append(session)
-        return self.page
-
-    def launch_refused(self, checkout: str, transcript: handle.Session) -> messages.Text | None:
-        self.launches_asked.append((checkout, transcript))
-        return self.launch_reason
 
     def owing(self) -> card_owed_check.Owing:
         return card_owed_check.Owing(
             cards=self.bench.cards(),
             master=self.master,
-            own_page=self.own_page,
             scratch_root=self.scratch_root,
             record=self.errors.append,
-            launch_refused=self.launch_refused,
         )
 
     def scratch_file(self) -> str:
         return os.path.join(self.scratch_root, word(), word(), claude_code_protocol.SCRATCHPAD_FOLDER, word())
 
 
-class Raising(Owner):
-    def own_page(self, session: str) -> str | None:
+class Raising(Bench):
+    def held_messages(self, session: str) -> list[tuple[str, dict[str, Any]]]:
         raise OSError(word())
 
 
@@ -78,13 +63,13 @@ def absolute_bench() -> Bench:
 def owed_card(bench: Bench) -> messages.Text:
     bench.record(gate_status.VERDICT_PASSED, generated.lowercase_token())
     bench.card(gate_status.VERDICT_FAILED, generated.lowercase_token())
-    return messages.text(card_owed.STALE_LINE, key=bench.repo, refresh=bench.refresh())
+    return bench.stale_line()
 
 
-def ready_card(bench: Bench, **extra: Any) -> None:
+def ready_card(bench: Bench) -> None:
     completed = generated.lowercase_token()
     bench.record(gate_status.VERDICT_PASSED, completed)
-    bench.card(gate_status.VERDICT_PASSED, completed, extra={parking_lot_commits.READY: True, **extra})
+    bench.card(gate_status.VERDICT_PASSED, completed, extra={parking_lot_commits.READY: True})
 
 
 def shell(*words: str) -> dict[str, str]:
@@ -140,24 +125,6 @@ class OwedHandover:
         )
 
 
-def carded_write(target: Any) -> bool:
-    bench = absolute_bench()
-    ready_card(bench)
-    return card_owed_check.writes_into_a_card(target(bench), bench.session, owing=Owner(bench).owing())
-
-
-def test_must_find_a_write_into_a_checkout_the_session_holds_a_card_for() -> None:
-    assert carded_write(lambda bench: edit(os.path.join(bench.checkout, word())))
-
-
-def test_must_find_a_notebook_write_into_a_checkout_the_session_holds_a_card_for() -> None:
-    assert carded_write(lambda bench: {claude_code_protocol.NOTEBOOK_PATH: os.path.join(bench.checkout, word())})
-
-
-def test_control_a_write_outside_every_carded_checkout_holds_no_card() -> None:
-    assert not carded_write(lambda bench: edit(folder(word())))
-
-
 @pytest.mark.parametrize("discharging_tool", card_owed_check.DISCHARGING_TOOLS)
 def test_must_let_every_discharging_tool_through(discharging_tool: str) -> None:
     owner = Owner(Bench())
@@ -195,62 +162,6 @@ def test_must_let_a_checkout_of_paths_through() -> None:
 def test_must_let_a_checkout_of_paths_from_head_through() -> None:
     command = git(card_owed_check.CHECKOUT, card_owed_check.HEAD_REVISION, card_owed_check.PATHS_SEPARATOR, word())
     assert card_owed_check.discharges(claude_code_protocol.POWERSHELL, command, folder(word()))
-
-
-def card_write(checkout: str, state: str) -> dict[str, Any]:
-    return {
-        claude_code_protocol.ACTION: claude_code_protocol.ARTIFACT_SET,
-        claude_code_protocol.COLLECTION: parking_lot_fields.COMMITS,
-        claude_code_protocol.DOC_ID: word(),
-        claude_code_protocol.DOCUMENT_DATA: {
-            parking_lot_commits.CHECKOUT: checkout,
-            parking_lot_commits.GATESTATE: state,
-        },
-    }
-
-
-def starting(owner: Owner, tool_input: dict[str, Any], transcript: handle.Session) -> object:
-    return card_owed_check.starting_card_refusal(
-        claude_code_protocol.ARTIFACT_DATA, tool_input, transcript, owner.owing()
-    )
-
-
-def test_must_refuse_a_starting_card_while_the_launch_check_refuses_its_launch() -> None:
-    owner, checkout, reason = Owner(Bench()), folder(word()), messages.Text(word())
-    transcript = handle.named(folder(word()))
-    owner.launch_reason = reason
-    expected = (
-        card_owed_check.DENY,
-        messages.text(card_owed_check.STARTING_CARD_REFUSED, checkout=checkout, reason=reason),
-    )
-    actual = starting(owner, card_write(checkout, parking_lot_commits.RUNNING), transcript)
-    assert (actual, owner.launches_asked) == (expected, [(checkout, transcript)])
-
-
-def test_control_a_starting_card_whose_launch_is_allowed_passes() -> None:
-    owner = Owner(Bench())
-    write = card_write(folder(word()), parking_lot_commits.RUNNING)
-    assert starting(owner, write, handle.named(folder(word()))) is None
-
-
-def test_control_a_card_showing_no_gate_starting_asks_no_launch_check() -> None:
-    owner = Owner(Bench())
-    owner.launch_reason = messages.Text(word())
-    result = starting(owner, card_write(folder(word()), parking_lot_commits.STOPPED), handle.named(folder(word())))
-    assert (result, owner.launches_asked) == (None, [])
-
-
-def test_control_a_starting_card_with_no_transcript_asks_no_launch_check() -> None:
-    owner = Owner(Bench())
-    owner.launch_reason = messages.Text(word())
-    result = starting(owner, card_write(folder(word()), parking_lot_commits.RUNNING), handle.EMPTY)
-    assert (result, owner.launches_asked) == (None, [])
-
-
-def test_must_ask_the_launch_check_about_the_checkouts_own_gate_script() -> None:
-    checkout = folder(word())
-    command = card_owed_check.launch_command(checkout)
-    assert command == pwsh_args.FILE_COMMAND.format(os.path.join(checkout, workspace_names.GATE_PS1))
 
 
 def test_control_a_checkout_of_a_branch_discharges_nothing() -> None:
@@ -365,47 +276,6 @@ def test_control_a_scratchpad_folder_outside_the_scratch_root_discharges_nothing
     assert not card_owed_check.discharges(claude_code_protocol.WRITE, edit(path), folder(word()))
 
 
-def test_must_read_a_publish_of_the_recorded_page_as_its_own() -> None:
-    page = word()
-    publish = {claude_code_protocol.FILE_PATH: word(), claude_code_protocol.ARTIFACT_URL: page}
-    assert card_owed_check.own_page_publish(claude_code_protocol.ARTIFACT, publish, page)
-
-
-def test_must_read_a_named_publish_action_of_the_recorded_page_as_its_own() -> None:
-    page = word()
-    publish = {claude_code_protocol.ACTION: card_owed_check.PUBLISH_ACTION, claude_code_protocol.ARTIFACT_URL: page}
-    assert card_owed_check.own_page_publish(claude_code_protocol.ARTIFACT, publish, page)
-
-
-def test_control_a_publish_of_another_artifact_is_not_the_page() -> None:
-    publish = {claude_code_protocol.FILE_PATH: word(), claude_code_protocol.ARTIFACT_URL: word()}
-    assert not card_owed_check.own_page_publish(claude_code_protocol.ARTIFACT, publish, word())
-
-
-def test_control_another_action_on_the_recorded_page_is_not_a_publish() -> None:
-    page = word()
-    action = {claude_code_protocol.ACTION: word(), claude_code_protocol.ARTIFACT_URL: page}
-    assert not card_owed_check.own_page_publish(claude_code_protocol.ARTIFACT, action, page)
-
-
-def test_control_an_asset_upload_to_the_recorded_page_is_not_a_publish() -> None:
-    page = word()
-    upload = {claude_code_protocol.ARTIFACT_ASSET: True, claude_code_protocol.ARTIFACT_URL: page}
-    assert not card_owed_check.own_page_publish(claude_code_protocol.ARTIFACT, upload, page)
-
-
-def test_control_no_recorded_page_reads_no_publish_as_its_own() -> None:
-    publish = {claude_code_protocol.ARTIFACT_URL: word()}
-    assert not card_owed_check.own_page_publish(claude_code_protocol.ARTIFACT, publish, None)
-
-
-def test_control_another_tool_naming_the_recorded_page_is_not_a_publish() -> None:
-    page = word()
-    assert not card_owed_check.own_page_publish(
-        claude_code_protocol.ARTIFACT_DATA, {claude_code_protocol.ARTIFACT_URL: page}, page
-    )
-
-
 def test_must_read_an_edit_outside_every_checkout_as_elsewhere() -> None:
     checkout = folder(word())
     assert card_owed_check.elsewhere(claude_code_protocol.EDIT, edit(folder(word(), word())), [checkout])
@@ -460,26 +330,21 @@ def test_must_judge_nothing_for_the_master() -> None:
     assert judged(owner, claude_code_protocol.EDIT, edit(os.path.join(owner.bench.checkout, word()))) is None
 
 
-def test_must_refuse_a_gate_launch_the_page_does_not_show_starting() -> None:
+def test_control_a_gate_launch_on_a_checkout_whose_card_reads_ready_goes_through() -> None:
     owner = Owner(absolute_bench())
     ready_card(owner.bench)
-    bench = owner.bench
-    reason = card_owed.LAUNCH_REFUSAL.format(key=bench.repo, repo=bench.repo, checkout=bench.checkout)
-    assert judged(owner, claude_code_protocol.POWERSHELL, gate_launch(bench.checkout)) == (card_owed_check.DENY, reason)
+    assert judged(owner, claude_code_protocol.POWERSHELL, gate_launch(owner.bench.checkout)) is None
 
 
-def test_must_refuse_an_edit_into_a_checkout_whose_card_reads_ready() -> None:
+def test_control_an_edit_into_a_checkout_whose_card_reads_ready_goes_through() -> None:
     owner = Owner(absolute_bench())
     ready_card(owner.bench)
-    bench = owner.bench
-    reason = card_owed.EDIT_REFUSAL.format(key=bench.repo, repo=bench.repo, checkout=bench.checkout)
-    target = edit(os.path.join(bench.checkout, word()))
-    assert judged(owner, claude_code_protocol.EDIT, target) == (card_owed_check.DENY, reason)
+    assert judged(owner, claude_code_protocol.EDIT, edit(os.path.join(owner.bench.checkout, word()))) is None
 
 
-def test_control_a_scratchpad_write_is_never_an_edit_of_a_ready_checkout() -> None:
+def test_control_a_scratchpad_write_is_never_an_edit_of_an_owed_checkout() -> None:
     owner = Owner(absolute_bench())
-    ready_card(owner.bench)
+    owed_card(owner.bench)
     owner.scratch_root = owner.bench.checkout
     assert judged(owner, claude_code_protocol.WRITE, edit(owner.scratch_file())) is None
 
@@ -489,27 +354,6 @@ def test_must_let_a_discharging_call_through_while_a_card_is_owed(discharging_to
     owner = Owner(absolute_bench())
     owed_card(owner.bench)
     assert judged(owner, discharging_tool, {}) is None
-
-
-def test_must_let_a_publish_of_the_sessions_own_page_through_while_a_card_is_owed() -> None:
-    page = word()
-    owner = Owner(absolute_bench(), page=page)
-    owed_card(owner.bench)
-    assert judged(owner, claude_code_protocol.ARTIFACT, {claude_code_protocol.ARTIFACT_URL: page}) is None
-
-
-def test_must_ask_for_the_page_this_session_recorded() -> None:
-    owner = Owner(absolute_bench())
-    owed_card(owner.bench)
-    judged(owner, claude_code_protocol.ARTIFACT, {claude_code_protocol.ARTIFACT_URL: word()})
-    assert owner.pages_asked == [owner.bench.session]
-
-
-def test_control_no_page_is_asked_for_any_other_tool() -> None:
-    owner = Owner(absolute_bench())
-    owed_card(owner.bench)
-    judged(owner, claude_code_protocol.EDIT, edit(os.path.join(owner.bench.checkout, word())))
-    assert owner.pages_asked == []
 
 
 def test_must_judge_nothing_owed_as_no_refusal() -> None:
@@ -614,9 +458,8 @@ def test_control_a_send_message_discharges_the_owed_handover() -> None:
 
 
 def test_must_judge_nothing_and_record_the_error_when_a_read_raises() -> None:
-    owner = Raising(absolute_bench())
-    owed_card(owner.bench)
-    assert judged(owner, claude_code_protocol.ARTIFACT, {claude_code_protocol.ARTIFACT_URL: word()}) is None
+    owner = Owner(Raising())
+    assert judged(owner, claude_code_protocol.EDIT, edit(folder(word()))) is None
     assert [type(error) for error in owner.errors] == [OSError]
 
 
@@ -639,13 +482,6 @@ def live_owing(master_value: str) -> card_owed_check.Owing:
     files = FakeFiles()
     environ = {**generated_environ(files), master_session.MASTER_SESSION_VARIABLE: master_value}
     return card_owed_check.process_owing(fake_adapters(files, environ=environ))
-
-
-def test_must_bind_the_launch_check_to_the_live_adapters() -> None:
-    files = FakeFiles()
-    adapters = fake_adapters(files, environ=generated_environ(files))
-    owing = card_owed_check.process_owing(adapters)
-    assert bound(owing.launch_refused) == (card_owed_check.launch_refusal_for_card, dict(adapters=adapters))
 
 
 def test_must_read_the_master_role_from_the_master_variable_set() -> None:

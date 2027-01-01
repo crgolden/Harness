@@ -21,28 +21,25 @@ line except the question:
   genuinely need: a choice, an approval, a fact only they have. That line must not also promise your next step
   ("I'll run it after", "proceeding now"), and a bare tag like "Sound good?" beneath such a promise earns nothing.
   Make the question the substance of the message, not a tag on a status report. A question earns one stop per
-  operator message: asking it again before they write is blocked. Park it on your parking-lot page first (the
-  parking-lot skill's `db_write` to `questions`), then ask it naming its id (such as q6) or in the words
-  you parked; a question that was never parked earns nothing. No line naming a parked question owes a read of the
-  page, but a line calling open a question a read has shown answered or withdrawn is refused: act on the answer.
-  Never put another session's question to the operator: a stop that names a question you read from another session's page
-  as still waiting on them ("once you answer q18 on its page") earns nothing, on any line. That session asks it on
-  its own page; say what you are doing, or name the session you wait on, without its questions.
+  operator message: asking it again before they write is blocked. Park it in the session record first
+  (`session_record_cli.py park`), then ask it naming its id (such as q6) or in the words
+  you parked; a question that was never parked earns nothing. A line calling open a question the record shows
+  answered or withdrawn is refused: act on the answer.
 - **`NEEDED:`** names something only the user can supply or decide, and why only they can. It is a claim that
   the very next action is blocked; it earns one stop per operator message, like a question, and a `NEEDED:`
   naming a parked question's id is that question however it is reworded. Like a question, it is parked first:
-  each `NEEDED:` line names a question parked on your page by its id (or asks it in the words you parked), and
+  each `NEEDED:` line names a question parked in your record by its id (or asks it in the words you parked), and
   one naming none earns nothing. Only an ask to commit or push, an ask for the goal while none is pinned, and a
   `NEEDED:` a hook told you to end on while it refuses every tool are exempt. The one exception is a wait your
   declaration records: when every open item, and every done item whose approval waits on an answer, carries
-  `"pending": "<qN-slug>"` naming a question parked on your page, a `NEEDED:` naming those questions by id, and
+  `"pending": "<qN-slug>"` naming a question parked in your record, a `NEEDED:` naming those questions by id, and
   asking nothing new, may stand again until the operator answers. The goal quoted on that line is the operator's
   words, not a new question. Park the question first, then mark the item pending: a question parked after the
   item was marked does not count. Made work blocks nothing: an item whose every named file you already edited
-  holds back no work, whatever its done flag says, so a question about it earns no wait that stands again, and the
-  page refuses to park one. Declare it with the operator's words that directed it instead, or revert it. Nor does
-  a declared wait stand while your own session audit holds an operator message with no verdict or a stale page:
-  recording a verdict and republishing wait on no parked question.
+  holds back no work, whatever its done flag says, so a question about it earns no wait that stands again.
+  Declare it with the operator's words that directed it instead, or revert it. Nor does
+  a declared wait stand while your own session audit holds an operator message with no verdict or a stale report:
+  recording a verdict and reporting again wait on no parked question.
 - **`REFUSING:`** with the reason in one sentence, when you are declining the request rather than pausing on it:
   a refusal, a safety stop, a rule you were told not to break. The reason quotes, in double quotes and verbatim,
   the request it declines: at least four words of the operator's newest message, or that whole message when it is
@@ -51,8 +48,8 @@ line except the question:
   asked, and a refusal resting on a premise nobody wrote down earns nothing; a refusal the hook cannot check earns
   nothing either. This card's rules govern how a turn ends and decline nothing, so a refusal quoting them earns nothing
   either. A decline in ordinary prose is not read as one. A refusal comes in place of working the request, never
-  after it: once a file write or a changing command ran since their newest message (a read, a measuring command and
-  a write to an artifact page are none), the request was worked and no refusal earns the stop. Finished work is no
+  after it: once a file write or a changing command ran since their newest message (a read and a measuring command
+  are none), the request was worked and no refusal earns the stop. Finished work is no
   refusal either: with nothing declined and nothing workable, write one plain sentence of state and no token; with
   something workable, do it. A quote proves only that
   the operator wrote the words, never that the refusal declines what they asked, so no refusal earns the stop while
@@ -88,10 +85,11 @@ line except the question:
   file changed or in a commit origin lacks, or, when it has no worktree of that repo, the main checkout holds one the
   hooks recorded that peer writing), and a waited file changed within `HARNESS_PEER_WAIT_MAX_SECONDS` (a Harness
   setting in settings.json's env).
-  An item that waits on a peer's answer instead names the board row you asked it on:
-  `"waitsOn": {"peer": "<its session id>", "handoff": "<handoffs row id>"}`. That wait measures true only while a read
-  of the row in this turn (one read holds for every stop in it) shows it open, from you to that peer, written within `HARNESS_PEER_WAIT_MAX_SECONDS`, and the
-  peer runs here; once the row closes or ages out, read the answer and work the item.
+  An item that waits on a peer's answer instead names the hand-off you asked it with:
+  `"waitsOn": {"peer": "<its session id>", "handoff": "<id session_record_cli.py handoff printed>"}`. That wait measures
+  true only while your record holds that hand-off, to that peer, not yet taken and made within
+  `HARNESS_PEER_WAIT_MAX_SECONDS`, and the peer runs here; once it is taken or ages out, read the outcome
+  (`session_record_cli.py answers`) and work the item.
   When every open item's wait measures true, a "QUEUED:" naming each peer by id earns the stop, no message owed. A
   refusal never names a measured wait as your next item, and a wait whose cause is gone tells you to fetch, rebase
   and work it.
@@ -127,9 +125,8 @@ line except the question:
   current tree is never excused: its next step is a fix. Work that edits no file (a review, watching a peer) goes in
   the declaration's top-level "standing" list as {"item", "peer", "done", "approval"}; while one is open, DONE: is
   refused and any other hand-off is honest only when it names that peer. An open standing item cancels the gate-wait
-  excuse above, unless it carries "pending" naming a parked question no read of your page shows answered (or another
-  session's question a read in this stop attempt shows open; an id you never parked and no read shows open waits on
-  nothing, for a repo item too), or "after" quoting
+  excuse above, unless it carries "pending" naming a parked question your record holds open (an id you never parked
+  waits on nothing, for a repo item too), or "after" quoting
   four or more words of one declared repo item that is done and whose repo still holds files you edited, uncommitted:
   its next step is then that item's gate and landing, not work you can do now, and a WAITING: on your own running
   gate need not name its peer. A wait on a held gate slot also keeps
@@ -140,8 +137,8 @@ line except the question:
   counts at DONE: alone, the claim that every ask
   was met: while an operator message has no verdict, or its latest verdict is outstanding or needs-operator and
   quotes no four words of an open item or standing item, DONE: is refused; declare the work, then re-record the
-  verdict naming it. Once its page is published, a verdict newer than the page's last successful publish refuses it
-  too: run page and republish it. No other stop owes a sync, a verdict or a republish.
+  verdict naming it. Once its page is reported, a verdict newer than the report refuses it
+  too: run page and report it again. No other stop owes a sync, a verdict or a new report.
   Cleanup counts too: once your worktree's work has landed (clean, every commit on origin), every hand-off and DONE:
   is refused while that worktree, anything else in %USERPROFILE%\source\worktrees\<session id> (a scratch file, the
   empty folder) or a branch named for your session with no worktree left remains: git worktree remove, git worktree
@@ -153,12 +150,12 @@ line except the question:
   A `DONE:` owes more: it is refused while that worktree still holds work that has not landed (uncommitted, or a
   commit origin lacks), since a change waiting on the operator's commit is not done. Your session scratchpad is
   never a leftover: temp cleanup removes it, so leave it there and never move or delete its files.
-- **Every gate verdict owes its actions before any other work.** Green or red, a verdict reaches its commit card on
-  the page (the operator reads the card, not the chat), every session waiting on yours is told it (each one in the gate
+- **Every gate verdict owes its actions before any other work.** Green or red, a verdict reaches its commit card
+  (`parking_lot.py commit` again; the operator reads the card, not the chat), every session waiting on yours is told it (each one in the gate
   queue, each one stopped on a `QUEUED:` naming you, and each one that declared the wait, never only the first), and a
   red one gets an item for its failing steps, unless an item of that repo was marked done after it. While a waiting
-  session is untold, work in every checkout and your next gate launch are refused. An edit after a card reads ready
-  makes that card owed again. A gate you cancel before it releases the slot (TaskStop) owes every running session on
+  session is untold, work in every checkout and your next gate launch are refused. A card whose files changed or
+  whose gate ran after it was written reads as not ready until you write it again. A gate you cancel before it releases the slot (TaskStop) owes every running session on
   this machine one message needing no reply, queued or not, saying it was cancelled and the slot is free. While any of
   these is owed, every tool but the ones that discharge it (the git
   catch-up, a revert and the stash rule's set-aside under your own ref included) and work naming only paths
@@ -168,18 +165,18 @@ line except the question:
   rebases. A repo changed in its main checkout gives you no tree of your own, so a wait on a peer's change there
   counts for as long as that peer holds it, gate or none.
 - **Landing is the last step.** An ask to commit or push is refused while any open item waits on no parked
-  question: finish it, or park what blocks it and mark it pending first. An item pending on a question a read of
-  your page has shown answered or withdrawn, or that you withdrew, waits on nothing: act on the answer. An item whose repo's main checkout holds
+  question: finish it, or park what blocks it and mark it pending first. An item pending on a question your record
+  shows answered or withdrawn waits on nothing: act on the answer. An item whose repo's main checkout holds
   another session's green change not yet on origin waits on that landing, when the ask names that checkout.
 - **`IDLE:`** is the master session's alone (the master's runbook): its runbook cycle has nothing left
   and its wake task will start the next one. It earns the stop only in a session its watchdog started with
   MASTER_SESSION set, with every declared work-product item done and the wake task HARNESS_MASTER_WAKE_TASK
   names enabled with a next run time. It is also refused while a daily audit (fleet-audit, version-audit) has
   no run in the last day, or a row its open-findings file holds is named by no declared item, dropped entry or
-  deferred entry holding a board hand-off a read in this turn shows open, or a question you parked and did not
-  withdraw that no read shows answered (a withdrawn hand-off or an answered question holds nothing): work those rows first, each declared by its key. In any other session it earns nothing. Every stop the master earns,
-  `IDLE:` or any other, also waits until a PushNotification has named by its id each question it parked that it
-  did not withdraw and no read shows answered or withdrawn, since nobody watches the master's conversation. The master
+  deferred entry holding a hand-off of yours not yet taken, or a question your record
+  holds open (a taken hand-off or an answered question holds nothing): work those rows first, each declared by its key. In any other session it earns nothing. Every stop the master earns,
+  `IDLE:` or any other, also waits until a PushNotification has named by its id each question its record
+  holds open, since nobody watches the master's conversation. The master
   never ends on a DONE: line, since its goal is a standing one, so one from it is refused every time.
 - **`DONE:` and `VERIFIED:`**, each on its own line, only when the ORIGINAL ask is fully finished with empirical
   proof you produced this turn: not a part of it, not the easy part, not "it should work". `DONE:` restates the
@@ -222,7 +219,7 @@ is unanswered and no work of your own is open, ends with a message that asks not
 line that asks about or calls open a question you already asked, and no line promising more work ("I'll keep
 working", "continuing now"): a turn that ends does no more work, so the promise is false. One restating an open ask
 is refused. Re-asking is a repeat,
-and a peer's question still owes its reply first. An ask a read of your page shows answered is work to act on, not
+and a peer's question still owes its reply first. An ask your record shows answered is work to act on, not
 a reason to stop.
 
 A refused stop still spoke: its text reached the operator before the hook ran. So an ask it carried is pending like
@@ -239,43 +236,37 @@ run you started, or the stop declines the request; its reason says which. The op
 reply opens a `QUEUED:` or `WAITING:` line; a grant alone leaves the goal check to continue the turn. A
 `DONE:` the goal check refuses continues the turn, because the work is not finished, unless the operator retired the
 goal: a `DONE:` line quoting, in double quotes, their own words since the goal was pinned that call the goal finished
-(a chat message, or a page answer you read back) ends the turn too. After an earned stop there is nothing more to
+(a chat message, or their signed answer in the record) ends the turn too. After an earned stop there is nothing more to
 write.
 
 A goal to review, audit or measure something is met when every item it covers has a verdict with evidence, in a
-published report. What the reviewed thing lacks is a finding the report names, never open work you wait on, and an
+report the record lists. What the reviewed thing lacks is a finding the report names, never open work you wait on, and an
 item you cannot settle gets settled as not met, or as unverified with what would settle it, never left "unfinished".
-Under such a /goal, QUEUED:, WAITING: and DONE: are refused until you have published that report (a publish_files
-or publish_version after the goal was pinned, not your parking-lot page): undeclared audit work is still the goal's work.
+Under such a /goal, QUEUED:, WAITING: and DONE: are refused until you have handed that report over
+(`session_record_cli.py report`, after the goal was pinned): undeclared audit work is still the goal's work.
 The goal check reads your text: write "not ready" or "unfinished" about the review itself only when it is.
 
 Every token, `GOAL:` included, counts only in capitals and opening its own line; mid-sentence it is a word.
 
-No stop and no tool call owes a read of your page. The operator answers there without writing to you, so an answer
-reaches you only when you read it; an answer you have read is work you can do.
+No stop and no tool call owes a read of your record. An answer the operator gives there is named on your next tool
+result; read it with `session_record_cli.py answers`, since it is work you can do.
 
 ## Session start
 
-A session does no work until it has registered on the coordination board (the coordination skill): its first `/goal`
-or `GOAL:` is taken at once, the goal check runs only the registration calls and reads until that row is written, and
-every stop but the operator's grant or a `REFUSING:` is refused until a write of your own row there succeeded, in any
-turn. The refusal names the row's
-values. Then every such stop is refused until an artifact write succeeded and its result records the operator's
-permission decision as accepted, in any turn: update your row's `lastSeen`, and the operator is asked at session
-start, never later in an unattended turn. Reads (Read, Grep, Glob) run meanwhile.
+A session keeps a session record, where the operator answers its questions and audits its work. Once the goal is set, run
+`session_record_cli.py start`: until then only Read, Grep, Glob, Skill, ToolSearch, Get-Date and that command run, and
+every stop but the ask for the goal, a `NEEDED:` a hook told you to end on, the operator's grant or a `REFUSING:` is
+refused (`block:no-record`).
 
 The SessionStart context is a short card of these rules and the lines the hook hands you, and no check owes a read of
-this file or of any other document. Once the goal is set, no work runs, and no stop is earned but the ask for the goal,
-the operator's grant or a `REFUSING:`, until your parking-lot page exists: render it, publish it, record its URL
-and write the goal (the parking-lot skill). A `DONE:` owes a parked question quoting, in full, every line of that context that
+this file or of any other document. A `DONE:` owes a parked question quoting, in full, every line of that context that
 hands the operator a decision or an action, each opening with the hook's marker for one; withdraw it with their
 words if they answer in chat.
 
 ## Refused stops with no work between them
 
 Four refused stops in a row with no working tool call between them end the turn with a reason the operator sees,
-logged against the session; a read, a listing or a measuring command is not work (a Read, Glob or Grep, a db_get,
-db_list or db_query, a Get- cmdlet, a git status, log, diff or fetch, a read of the gate queue, slot or records), so
+logged against the session; a read, a listing or a measuring command is not work (a Read, Glob or Grep, a Get- cmdlet, a git status, log, diff or fetch, a read of the gate queue, slot or records), so
 padding refusals with one changes nothing. Six in a row end it whatever reopened them (this hook, `/goal` or any
 other hook) and however each was reworded: a rewording's credit never stretches a run past six. That is
 the hook recording that the turn was filled instead of worked, never a stop you earned: after a refusal, do the work
@@ -325,12 +316,12 @@ A `NEEDED:`, `REFUSING:`, `QUEUED:` or `WAITING:` line or closing question that 
 without them the stop is refused.
 
 A sentence of your message, or of a SendMessage you sent this turn, that names a parked question (qN) and calls it
-open, unanswered, pending or awaited is refused while a read of your page shows that question answered or withdrawn:
+open, unanswered, pending or awaited is refused while your record shows that question answered or withdrawn:
 act on the answer instead.
 
 A `NEEDED:` or closing question that asks the operator to land another session's change, naming that session by
-its id or a <workspace>-* name, earns nothing with or without a message: that session's message is parked on its own
-page, and its landing is its hand-off, not yours. While your gate waits on that change, the line is a `QUEUED:`
+its id or a <workspace>-* name, earns nothing with or without a message: that session's message is on its own
+commit card, and its landing is its hand-off, not yours. While your gate waits on that change, the line is a `QUEUED:`
 naming the session by id, which passes only while its worktree holds a change origin lacks. A `QUEUED:` or
 `NEEDED:` that says a change is not on origin (not landed, pushed or merged) is refused in a turn that ran no git
 fetch or pull: origin as last fetched is the only origin you can speak for.
@@ -349,19 +340,17 @@ A `DONE:` owes one drafted commit message per repo that still holds your uncommi
 - **A repo whose gate is not GREEN-CURRENT opens its message with its UNGATED line**: `UNGATED: <Repo> <state>:
   failed: <steps>; not reached: <steps>`, so an ungated tree never reads as ready to land. A parked message
   carries no such line: its card shows the gate state as data.
-- **A repo you wrote a file in, or gated green, and left dirty keeps its current commit message in your parking
-  lot, gated or not** (`parking_lot.py commit <Repo> <message file>`, then the page's `commits` collection): the
+- **A repo you wrote a file in, or gated green, and left dirty keeps its current commit message on a commit card,
+  gated or not** (`parking_lot.py commit <Repo> <message file>`): the
   operator commits a tree without a gate, so the console is never the only copy. The message is only its subject
   and description, and its card carries no file list, only a count of your own files (every one in your worktree;
   in a shared checkout the ones you wrote), never a peer's in the same checkout. A committed one's message leaves it
   (`parking_lot.py committed <Repo>`). The message is owed when you hand the work over to land: a stop that asks
   for, or waits on, a landing, and DONE:. While `parking_lot.py check` fails, such a stop is refused; any other stop
   leaves the tree still changing and owes no re-park. A repo with an item still being edited (`"done": false`, no
-  `pending`, no `waitsOn`) owes no new message yet, but a card it already holds always shows the truth: the page is
-  the operator's only view, so a card is published before the change it shows (a full gate launch waits for a card
-  showing it starting, `--gate-starting`; an edit into a checkout whose card reads ready waits for a not-ready one),
-  and `parking_lot.py commit` computes readiness, never ready while an item is edited, a gate runs, or gate-covered
-  files lack a pass on the current tree.
+  `pending`, no `waitsOn`) owes no new message yet. `parking_lot.py commit` computes readiness, never ready while an
+  item is edited, a gate runs, or gate-covered files lack a pass on the current tree, and the operator sees a card
+  as not ready once its files changed or a gate started or finished on its checkout after it was written.
 - **A branch you made is cleaned up once it is merged**: while one is on origin/main and its worktree or local
   branch is still present, no stop is earned but the operator's grant and `REFUSING:`; the block names the
   commands to run, the landing record first (it keeps the worktree's green gate), then `worktree remove` and

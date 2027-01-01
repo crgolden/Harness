@@ -79,6 +79,15 @@ def test_the_total_is_from_the_clock_start() -> None:
     assert hook_timings.Clock(now=ticking(started, started + elapsed)).total() == milliseconds(elapsed)
 
 
+def test_must_leave_time_spent_waiting_out_of_the_total() -> None:
+    started, before, waited, after = spent(), spent(), spent(), spent()
+    left = started + before + waited
+    clock = hook_timings.Clock(now=ticking(started, started + before, left, left + after))
+    with clock.left_out():
+        pass
+    assert clock.total() == milliseconds(before + after)
+
+
 def add_from_threads(clock: hook_timings.Clock, name: str, each: float, count: int) -> None:
     threads = [threading.Thread(target=clock.add, args=(name, each)) for _ in range(count)]
     for thread in threads:

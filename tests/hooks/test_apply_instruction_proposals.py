@@ -44,7 +44,7 @@ class Export:
         document = (
             {
                 claude_code_protocol.BLOCK_ID: doc_id,
-                claude_code_protocol.DOCUMENT_DATA: row,
+                applier.ROW_DATA: row,
                 generated.lowercase_token(): generated.number(),
             }
             if envelope

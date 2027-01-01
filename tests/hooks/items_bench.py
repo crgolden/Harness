@@ -76,10 +76,7 @@ class Bench:
         self.data: Any = declaration({})
         self.reads: list[str] = []
         self.reader: Any = self.declaration_data
-        self.answered: Any = Recorder([])
-        self.withdrawn: Any = Recorder(set())
-        self.page_reads: Any = Recorder((None, {}))
-        self.parked: Any = Recorder([])
+        self.statuses: Any = Recorder({})
         self.held = Recorder(False)
         self.peers = Recorder([])
         self.operator: Any = Recorder(None)
@@ -104,10 +101,7 @@ class Bench:
         return check.Items(
             cadence_module=lambda: self.cadence,
             declaration_data=self.reader,
-            answered_rows=self.answered,
-            own_withdrawn_ids=self.withdrawn,
-            page_reads_this_turn=self.page_reads,
-            parked_questions=self.parked,
+            question_statuses=self.statuses,
             held_by_a_peer_green=self.held,
             reachable_peers=self.peers,
             last_operator_text=self.operator,
@@ -125,7 +119,4 @@ class Bench:
         )
 
     def known(self, *doc_ids: str) -> None:
-        self.parked.answer = [(word(), doc_id) for doc_id in doc_ids]
-
-    def read(self, statuses: dict[str, str]) -> None:
-        self.page_reads.answer = (None, statuses)
+        self.statuses.answer = dict.fromkeys(doc_ids, parking_lot_fields.OPEN)

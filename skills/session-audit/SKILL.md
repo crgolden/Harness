@@ -1,6 +1,6 @@
 ---
 name: session-audit
-description: Audit the current Claude Code session from its transcript, without running any gate, build or test - find every operator ask still outstanding or incomplete, count the questions the agent put to the operator and aggregate the repeats (asked X n times, verbatim or reworded, how many with no operator reply between), and publish the results as a visual report page (an artifact). Catalogs every operator message (typed, queued, mid-turn, tool_result riders, rejected-tool feedback, AskUserQuestion answers, claude -p prompts, slash commands) into a per-session cache keyed by $CLAUDE_CODE_SESSION_ID that survives compaction, follows a compact_boundary back to the transcript it forked from, and rescans only new bytes. Use when the operator says audit this session, did I miss anything, what's left, was everything I asked addressed, is anything incomplete, check every instruction I gave you, you forgot something I asked earlier, how many times did you ask me that, stop asking me the same question, you keep repeating the question, repeated questions, question spam, show me the audit, visual report, before claiming a long session is finished, or after a compaction when earlier asks may have been lost. Also to judge a session against its pinned GOAL:, its work-product declaration (%TEMP%\claude\work-products) and the approvals on added items, and the Stop hook's refused asks. Also for "Noted, I'll do X" promises with no matching edit, mid-turn messages never acted on, rejected-tool feedback that was ignored, an AskUserQuestion decision not carried out, and multi-part asks where only one part was done.
+description: Audit the current Claude Code session from its transcript, without running any gate, build or test - find every operator ask still outstanding or incomplete, count the questions the agent put to the operator and aggregate the repeats (asked X n times, verbatim or reworded, how many with no operator reply between), and hand the operator the results as a visual report page. Catalogs every operator message (typed, queued, mid-turn, tool_result riders, rejected-tool feedback, AskUserQuestion answers, claude -p prompts, slash commands) into a per-session cache keyed by $CLAUDE_CODE_SESSION_ID that survives compaction, follows a compact_boundary back to the transcript it forked from, and rescans only new bytes. Use when the operator says audit this session, did I miss anything, what's left, was everything I asked addressed, is anything incomplete, check every instruction I gave you, you forgot something I asked earlier, how many times did you ask me that, stop asking me the same question, you keep repeating the question, repeated questions, question spam, show me the audit, visual report, before claiming a long session is finished, or after a compaction when earlier asks may have been lost. Also to judge a session against its pinned GOAL:, its work-product declaration (%TEMP%\claude\work-products) and the approvals on added items, and the Stop hook's refused asks. Also for "Noted, I'll do X" promises with no matching edit, mid-turn messages never acted on, rejected-tool feedback that was ignored, an AskUserQuestion decision not carried out, and multi-part asks where only one part was done.
 ---
 
 # Session audit
@@ -30,7 +30,7 @@ never counted as addressed. No status waits on a gate.
 | `record <id> --status S (--evidence "..." \| --evidence-file PATH)` | Appends a verdict; rejects one whose evidence does not meet the status's bar. Evidence containing `;`, `\|`, `&`, a backtick, `$( )` or a newline goes in a file written with `Write`: the PreToolUse hook denies any command line carrying them |
 | `report` | Rechecks cited evidence, lists every `no-action` row, counts by status, lists the open rows; exit 1 unless everything is closed AND `reconcile` matched at the current sync |
 | `questions [--all]` | Every question the agent put to the operator up to the synced offsets, grouped ([Repeated questions](#repeated-questions)): per group the count, verbatim and reworded, closing, inline and ask-tool, first and last time, how many repeats came with no operator message since the previous ask, each reworded variant, and the record uuids. Repeated groups only, every group with `--all`. Then every run of asking stops with no operator message between, whatever their wording |
-| `page [--out PATH \| --record-url URL]` | Writes the report page (`session-audit.html` in the session cache unless `--out`) from the catalog, the verdicts and the question groups, and says whether it was published before. Refuses, exit 1, while any message has no verdict or `reconcile` has not matched at the current sync: the page reports a finished audit. `--record-url` stores the published url in `state.json`, so a later run republishes to the same artifact |
+| `page [--out PATH]` | Writes the report page (`session-audit.html` in the session cache unless `--out`) from the catalog, the verdicts and the question groups, and prints the command that hands it over. Refuses, exit 1, while any message has no verdict or `reconcile` has not matched at the current sync: the page reports a finished audit. |
 | `sweep [--project-dir DIR]` | `sync` + `reconcile` over every transcript in the project directory, each into a throwaway cache; exit 1 if any mismatches |
 
 The checks: `tests/skills/session_audit/` is the unit suite, one file per slice of the module on an in-memory bench;
@@ -75,11 +75,10 @@ The audit judges a session against the hooks that governed it, so the ones that 
   output, each with an `approval` of eight or more operator words. A `DONE:` is refused while any check
   fails, times out or is unapproved, because the items are the session's edits and the checks are the goal.
   An audit judges the ask against those checks run now, never against the items alone.
-- **Questions on the parking-lot page.** A question the session parked, and an answer the operator gave on
-  that page, live in the page's store, not the transcript: the catalog never sees a page answer. The
-  cadence hook counts a page answer as the operator's words only once the session read it back from its own
-  page (`artifact_check.page_answers`). Read the page's `questions` store beside the `questions`
-  command, and treat an approval quoting a page answer the session never read back as not given.
+- **Questions in the session record.** A question the session parked, and an answer the operator gave to it in
+  their app, live in the session's record, not the transcript: the catalog never sees such an answer. The
+  hooks count one as the operator's words only when it carries the app's signature. Read
+  `session_record_cli.py show` beside the `questions` command.
 - **Stops.** A turn ends only on a closing question, a line opening `NEEDED:`, `REFUSING:`, `QUEUED:` or
   `WAITING:`, or `DONE:` with `VERIFIED:` (`harness/hooks/stop-hook-rules.txt`); anything else, and any
   failing veto, is refused, and the Stop hook's feedback is a Stop `hook_additional_context` attachment, or
@@ -157,13 +156,12 @@ message newer than the declaration's last change.
    verbatim, r reworded), u with no reply between", and "r repeat stops in k runs". A group whose repeats came with no operator message between is a
    question asked again in place of working; say so, and never ask it again in the report. If it is
    still unanswered and only the operator can decide it, ask it once, with your recommendation first.
-9. **Publish the page, last.** Only after every message has a verdict and `reconcile` matched; `page`
-   refuses before that. Run `page`, Read the file it wrote, then publish it with `publish_files`:
-   to the url `page` names when it was published before, otherwise as a new artifact followed by
-   `page --record-url <url>`. Give the operator the link. Regenerate and republish after any later
-   `record`, so the page never shows verdicts older than the report: once a url is recorded, `record` and a
-   `report` that demotes a row print `PAGE STALE`, and the Stop hook (`harness/hooks/work_product_closure.py`) refuses every
-   hand-off and `DONE:` while the newest verdict is newer than the last successful publish of the page.
+9. **Hand over the page, last.** Only after every message has a verdict and `reconcile` matched; `page`
+   refuses before that. Run `page`, Read the file it wrote, and hand it over with
+   `session_record_cli.py report session-audit "<title>" "<summary>" <file>`. Regenerate it and hand it over again
+   after any later `record`, so the page never shows verdicts older than the report: once the page is written,
+   `record` and a `report` that demotes a row print `PAGE STALE`, and the Stop hook (`harness/hooks/work_product_closure.py`) refuses every
+   `DONE:` while the newest verdict is newer than the page last handed over.
 10. **Before removing a worktree**, run the audit and re-record every verdict whose evidence cites a file under it,
    citing the same line where the work landed (the main checkout, or the commit). A removed file stops resolving and
    its verdict reopens as `stale-evidence`; `harness/hooks/shell_command_rules.py` denies the removal until no verdict
@@ -174,7 +172,7 @@ order**, columns `#`, `Ask` (the operator's words, shortened), `Verdict` (the st
 `file:line`, command output, commit or reply uuid the verdict cites, in a few words). Consecutive rows
 with the same verdict and one shared reason (a run of acknowledgements) may share a row, numbered
 `3–5`. Open rows stay in the table with their status; the open list from step 7, the question findings
-from step 8 and the page link follow it as prose. The page does not replace the table.
+from step 8 follow it as prose. The page does not replace the table.
 
 The message that invoked this skill is the current ask; record it `no-action` with evidence
 `invoked-this-audit` once the report is delivered.
@@ -232,9 +230,9 @@ marks one whose item is gone or done `UNDECLARED`.
 The Stop hook reads the same verdicts through `harness/hooks/declared_items.py`, judging each by the rule `record`
 and `report` share (`harness/hooks/declared_verdicts.py`). A `DONE:` is refused, naming the rows, while an operator
 message other than the newest has no verdict, while the latest verdict of any message is `outstanding` or
-`needs-operator` and names no open item, or while the published page is older than the newest verdict
+`needs-operator` and names no open item, or while the page handed over is older than the newest verdict
 (`work_product_closure.audited_problem`). A declared wait's `NEEDED:` stands again only while the audit holds no
-message without a verdict and no stale page (`stop_check.audit_work_left`). A row recorded before its item existed,
+message without a verdict and no stale report (`stop_check.audit_work_left`). A row recorded before its item existed,
 or one whose item was later marked done, therefore holds the session at its next `DONE:` instead of waiting for
 someone to read `report`.
 
@@ -361,7 +359,7 @@ command. All four must pass:
    unsynced bytes and a chain copy each skipped or counted once, and the `questions` and `report`
    output. For the page it pins that transcript text cannot close the data script tag, the title, the
    absence of a document skeleton, the refusal before every message has a verdict and before `reconcile`
-   matches, the default path and the recorded url.
+   matches, the default path and the command that hands the page over.
 2. `integration/skills/session_audit/test_session_audit.py` passes under pytest. It runs `scripts/session_audit.py` as
    a process over the clone's checked-in data folder only: a cache root inside the clone is refused, a run naming no
    session is refused, and a command line naming no command ends through the parser. Reconcile matching a catalog

@@ -3,7 +3,7 @@ import os
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from harness.hooks import declaration_fields, goal_clear, parking_lot_fields
+from harness.hooks import declaration_fields, goal_clear, parking_lot_fields, recorded_questions
 from harness.hooks import declared_items as items
 from harness.hooks import declared_verdicts as verdicts
 from harness.shared import claude_code_protocol as protocol
@@ -34,10 +34,6 @@ class Bench:
 
     def path(self, token: str) -> handle.Session:
         return transcript_fixtures.placed(self.project, token)
-
-    def published(self, token: str, since: datetime) -> list[str]:
-        own = self.path(self.session)
-        return [call.id for call in items.timed_publishes([token], own, since, self.audits())]
 
     def since(self, token: str, since: str | None) -> list[tuple[str, str]]:
         return items.messages_since(self.path(token), text_lines.FILE_START, since, self.audits())
@@ -72,17 +68,15 @@ class Bench:
             record[protocol.TIMESTAMP] = stamp
         return record
 
-    def state(self, token: str, offset: int, page_url: str | None = None) -> None:
+    def state(self, token: str, offset: int) -> None:
         state: Record = {items.FILES: {token: {goal_clear.MARKER_OFFSET: offset}}}
-        if page_url is not None:
-            state[items.PAGE_URL] = page_url
         self.files.write_text(os.path.join(self.folder(), parking_lot_fields.STATE_FILE), json.dumps(state))
 
     def unrecorded(self) -> list[str]:
         return items.unrecorded_messages(self.session, audits=self.audits())
 
     def stale(self) -> datetime | None:
-        return items.stale_page(self.session, audits=self.audits())
+        return items.stale_report(self.session, audits=self.audits())
 
 
 def verdict(message_id: str, status: str, evidence: str | None = None, at: str | None = None) -> Record:
@@ -114,34 +108,6 @@ def declaration(item: str, done: bool = False) -> Record:
 
 def parked_question() -> str:
     return parking_lot_fields.QUESTION_LETTER + str(generated.number())
-
-
-def publish(stamp: str | None, arguments: Record, call_id: str | None = None) -> Record:
-    part = {
-        protocol.TYPE: protocol.TOOL_USE,
-        protocol.BLOCK_ID: call_id or generated.lowercase_token(),
-        protocol.TOOL_NAME_FIELD: protocol.ARTIFACT,
-        protocol.TOOL_INPUT_FIELD: arguments,
-    }
-    record: Record = {protocol.TYPE: protocol.ASSISTANT, protocol.MESSAGE: {protocol.CONTENT: [part]}}
-    if stamp is not None:
-        record[protocol.TIMESTAMP] = stamp
-    return record
-
-
-def failed(call_id: str, stamp: str) -> Record:
-    part = {protocol.TYPE: protocol.TOOL_RESULT, protocol.TOOL_USE_ID: call_id, protocol.IS_ERROR: True}
-    return {protocol.TYPE: protocol.USER, protocol.TIMESTAMP: stamp, protocol.MESSAGE: {protocol.CONTENT: [part]}}
-
-
-def published_bench(records_of: Any) -> Bench:
-    bench, url = Bench(), generated.host()
-    before = bench.moment.isoformat()
-    bench.write_rows(
-        claude_temp.AUDIT_VERDICTS, [verdict(generated.lowercase_token(), verdicts.ADDRESSED, at=bench.later())]
-    )
-    bench.state(bench.transcript(records_of(bench, url, before)), text_lines.FILE_START, url)
-    return bench
 
 
 def test_must_spell_the_verdicts_path_under_the_session_folder() -> None:
@@ -331,104 +297,41 @@ def test_control_a_sweep_of_a_session_no_project_folder_holds_owes_nothing() -> 
     assert bench.unrecorded() == []
 
 
-def test_must_read_a_page_older_than_the_newest_verdict_as_stale() -> None:
-    bench = published_bench(lambda bench, url, before: [publish(before, {items.URL: url})])
+def reported_bench(report_first: bool) -> Bench:
+    bench = Bench()
+    stamps = sorted((bench.later(), bench.later()), reverse=not report_first)
+    reported, judged = stamps
+    adapters = fake_adapters(files=bench.files, environ={protocol.CONFIG_DIR_ENV: bench.config})
+    folder = recorded_questions.records_folder(claude_temp.account_root_of(adapters))
+    row = {parking_lot_fields.ROW_ID: claude_temp.SESSION_AUDIT, recorded_questions.PRODUCED_AT: reported}
+    bench.files.write_text(
+        recorded_questions.record_path(folder, bench.session), json.dumps({recorded_questions.REPORTS: [row]})
+    )
+    bench.write_rows(claude_temp.AUDIT_VERDICTS, [verdict(generated.lowercase_token(), verdicts.ADDRESSED, at=judged)])
+    bench.state(bench.transcript([]), text_lines.FILE_START)
+    return bench
+
+
+def test_must_read_a_report_older_than_the_newest_verdict_as_stale() -> None:
+    bench = reported_bench(report_first=True)
     assert bench.stale() == bench.moment
 
 
-def test_control_a_publish_after_the_newest_verdict_leaves_the_page_current() -> None:
-    bench = published_bench(lambda bench, url, at: [publish(bench.later(), {items.URL: url})])
+def test_control_a_report_after_the_newest_verdict_is_current() -> None:
+    assert reported_bench(report_first=False).stale() is None
+
+
+def test_control_a_session_with_no_report_is_never_stale() -> None:
+    bench = Bench()
+    judged = verdict(generated.lowercase_token(), verdicts.ADDRESSED, at=bench.later())
+    bench.write_rows(claude_temp.AUDIT_VERDICTS, [judged])
     assert bench.stale() is None
 
 
-def test_must_count_a_publish_of_the_page_file_as_one_to_its_url() -> None:
-    def records(bench: Bench, url: str, at: str) -> list[Record]:
-        page = os.path.join(bench.folder(), items.AUDIT_PAGE_NAME)
-        return [publish(bench.later(), {protocol.FILE_PATH: page})]
-
-    assert published_bench(records).stale() is None
-
-
-def test_must_count_a_publish_that_errored_as_none() -> None:
-    def records(bench: Bench, url: str, at: str) -> list[Record]:
-        call = generated.lowercase_token()
-        return [publish(bench.later(), {items.URL: url}, call), failed(call, bench.later())]
-
-    assert published_bench(records).stale() is not None
-
-
-def test_must_count_a_publish_of_another_file_as_none() -> None:
-    def records(bench: Bench, url: str, at: str) -> list[Record]:
-        other = os.path.join(bench.folder(), generated.file_name(items.AUDIT_PAGE_NAME))
-        return [publish(bench.later(), {protocol.FILE_PATH: other})]
-
-    assert published_bench(records).stale() is not None
-
-
-def test_must_count_an_asset_upload_as_no_publish() -> None:
-    assert (
-        published_bench(
-            lambda bench, url, at: [publish(bench.later(), {items.URL: url, protocol.ARTIFACT_ASSET: True})]
-        ).stale()
-        is not None
-    )
-
-
-def test_must_count_another_action_as_no_publish() -> None:
-    action = generated.lowercase_token()
-    bench = published_bench(lambda bench, url, at: [publish(bench.later(), {items.URL: url, items.ACTION: action})])
-    assert bench.stale() is not None
-
-
-def test_must_skip_a_request_copy_with_no_timestamp() -> None:
-    assert published_bench(lambda bench, url, at: [publish(None, {items.URL: url})]).stale() is not None
-
-
-def test_must_skip_a_chain_token_naming_a_transcript_outside_the_sessions_project_folder() -> None:
-    bench, url, beside = Bench(), generated.host(), generated.lowercase_token()
-    at = bench.later()
-    bench.write_rows(claude_temp.AUDIT_VERDICTS, [verdict(generated.lowercase_token(), verdicts.ADDRESSED, at=at)])
-    outside = os.path.join(os.path.dirname(bench.project), beside)
-    token = bench.transcript([publish(bench.later(), {items.URL: url})], folder=outside)
-    bench.state(os.path.join(os.pardir, beside, token), text_lines.FILE_START, url)
-    assert bench.stale() is not None
-
-
-def test_control_a_page_never_published_is_never_stale() -> None:
-    bench = Bench()
-    bench.write_rows(
-        claude_temp.AUDIT_VERDICTS, [verdict(generated.lowercase_token(), verdicts.ADDRESSED, at=bench.later())]
-    )
-    bench.state(bench.transcript([]), text_lines.FILE_START)
-    assert bench.stale() is None
-
-
-def test_control_a_page_with_no_timed_verdict_is_never_stale() -> None:
-    bench = Bench()
+def test_control_a_report_with_no_timed_verdict_is_never_stale() -> None:
+    bench = reported_bench(report_first=True)
     bench.write_rows(claude_temp.AUDIT_VERDICTS, [verdict(generated.lowercase_token(), verdicts.ADDRESSED)])
-    bench.state(bench.transcript([]), text_lines.FILE_START, generated.host())
     assert bench.stale() is None
-
-
-def test_must_read_the_publishes_at_or_after_a_time_in_order() -> None:
-    bench = Bench()
-    old = publish(bench.later(), {items.URL: generated.host()})
-    since = bench.moment + timedelta.resolution
-    kept = [generated.lowercase_token(), generated.lowercase_token()]
-    later = [publish(bench.later(), {items.URL: generated.host()}, call_id) for call_id in kept]
-    assert bench.published(bench.transcript([old, *later]), since) == kept
-
-
-def test_control_a_record_making_no_artifact_call_is_no_publish() -> None:
-    bench = Bench()
-    since = bench.moment
-    message = bench.message(generated.lowercase_token(), bench.later())
-    assert bench.published(bench.transcript([message]), since) == []
-
-
-def test_control_a_missing_transcript_holds_no_publishes() -> None:
-    bench = Bench()
-    assert bench.published(generated.session_id(), bench.moment) == []
 
 
 def test_must_parse_a_transcripts_zulu_spelling() -> None:

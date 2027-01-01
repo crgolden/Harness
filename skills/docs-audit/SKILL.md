@@ -253,15 +253,15 @@ reads vendor mechanisms from vendor source or docs, never from agent docs; and i
 `UNRESOLVED` with a settling probe rather than a guess. Give it the `claims.tsv`, the ledger dir, the
 repo names the doc concerns, and the evidence shapes `claim_ledger.py` accepts.
 
-### 10. Publish the run artifact
+### 10. Hand over the run page
 
 ```
 python scripts/audit_artifact.py <run dir> --out <scratchpad>/docs-audit-ledger.html
 ```
 
-Then publish that file with `publish_files`, `icon: chart`. Re-running the generator and
-republishing the same path updates the same URL, so the page is regenerated after each file rather
-than once at the end, and the operator watches the run progress on it.
+Then hand that file over with `session_record_cli.py report docs-audit "<title>" "<summary>" <file>`. A later report
+of the same kind replaces the page, so it is regenerated after each file rather than once at the end, and the operator
+watches the run progress on it.
 
 The generator reads the run directory only, never a doc, so it costs the audit nothing and survives
 a compaction. It charts five things, each answering a question about the run:
@@ -295,8 +295,8 @@ Outside the doc: <finding> (not acted on)
 ```
 
 At the end of the run, `docs_manifest.py status` is the completion evidence, and the drafted commit
-messages for any git-tracked repo docs touched in step 6. The published artifact URL goes in that
-final turn too, regenerated from the finished run directory.
+messages for any git-tracked repo docs touched in step 6. The page, regenerated from the
+finished run directory, is handed over in that final turn too.
 
 ## Pitfalls seen live
 

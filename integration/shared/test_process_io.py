@@ -23,6 +23,15 @@ print(os.getcwd())
 WRITE_MARKER = """\
 open({name!r}, {mode!r}).close()
 """
+KEEP_INPUT = """\
+import sys
+with open({name!r}, {mode!r}) as kept:
+    kept.write(sys.stdin.read())
+"""
+WAIT_FOR_INPUT = """\
+import sys
+sys.stdin.read()
+"""
 DO_NOTHING = """\
 pass
 """
@@ -68,6 +77,31 @@ def test_must_start_a_detached_process_in_the_folder_named(directory: str) -> No
     assert started is not None
     assert started.wait() == exit_codes.SUCCEEDED
     assert file_io.is_file(os.path.join(directory, marker))
+
+
+def test_must_hand_input_text_to_a_detached_process(directory: str) -> None:
+    marker, text = generated.file_name(generated.extension()), generated.lowercase_token()
+    script = KEEP_INPUT.format(name=marker, mode=file_io.WRITE_TEXT)
+    command = [sys.executable, python_args.INLINE_OPTION, script]
+    started = process_io.start_detached(command, cwd=directory, input_text=text)
+    assert started is not None
+    assert started.wait() == exit_codes.SUCCEEDED
+    assert file_io.read_text(os.path.join(directory, marker)) == text
+
+
+def test_must_end_a_running_process(directory: str) -> None:
+    command = [sys.executable, python_args.INLINE_OPTION, WAIT_FOR_INPUT]
+    with subprocess.Popen(command, cwd=directory, stdin=subprocess.PIPE) as started:
+        failure = process_io.end_tree(started.pid)
+        started.wait()
+    assert (failure, process_io.process_status(started.pid).active) == (None, False)
+
+
+def test_control_ending_a_process_that_is_gone_says_so(directory: str) -> None:
+    started = process_io.start_detached([sys.executable, python_args.INLINE_OPTION, DO_NOTHING], cwd=directory)
+    assert started is not None
+    started.wait()
+    assert process_io.end_tree(started.pid)
 
 
 def test_must_return_a_detached_program_that_cannot_start_with_no_process(directory: str) -> None:

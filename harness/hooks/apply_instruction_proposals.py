@@ -7,7 +7,6 @@ from typing import Any, Protocol
 from harness.ports import RealPaths
 from harness.shared import (
     allowed_paths,
-    claude_code_protocol,
     exit_codes,
     path_parts,
     session_home,
@@ -28,6 +27,7 @@ MISSING = "MISSING"
 NOT_FOUND = "NOT-FOUND"
 OUTSIDE = "OUTSIDE"
 
+ROW_DATA = "data"
 KIND = "audit-edit"
 KIND_FIELD = "kind"
 SHA256 = "sha256"
@@ -75,11 +75,7 @@ def expand_variables(text: str, environ: Mapping[str, str]) -> str:
 
 def row_of(path: str, files: ProposalFiles) -> tuple[str, dict[str, Any]]:
     document = json.loads(files.read_text(path))
-    row = (
-        document.get(claude_code_protocol.DOCUMENT_DATA)
-        if isinstance(document.get(claude_code_protocol.DOCUMENT_DATA), dict)
-        else document
-    )
+    row = document.get(ROW_DATA) if isinstance(document.get(ROW_DATA), dict) else document
     return path_parts.stem(path), row
 
 

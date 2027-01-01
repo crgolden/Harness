@@ -26,10 +26,6 @@ class UnopenableFiles(FakeFiles):
         raise IsADirectoryError(path)
 
 
-def page_url() -> str:
-    return status.HTTPS + generated.host() + os.sep + generated.lowercase_token()
-
-
 def lock_of(bench: Bench) -> str:
     return os.path.join(bench.places.slot, claude_temp.GATE_SLOT_LOCK)
 
@@ -146,22 +142,6 @@ def test_must_cut_a_declared_item_to_its_width() -> None:
     product = status.work_product(session_id, bench.status())
     assert product is not None
     assert picks.first(product[status.ITEMS])[status.ITEM] == item[: status.ITEM_LIMIT] + status.ELLIPSIS
-
-
-def test_must_find_a_recorded_https_page() -> None:
-    bench, session_id, url = Bench(), generated.session_id(), page_url()
-    bench.urls[session_id] = url
-    assert status.parking_lot_url(session_id, bench.status()) == url
-
-
-def test_control_a_recorded_page_that_is_no_https_page_is_none() -> None:
-    bench, session_id = Bench(), generated.session_id()
-    bench.urls[session_id] = generated.host()
-    assert status.parking_lot_url(session_id, bench.status()) is None
-
-
-def test_control_no_recorded_page_is_none() -> None:
-    assert status.parking_lot_url(generated.session_id(), Bench().status()) is None
 
 
 def test_must_read_a_lock_nobody_holds_as_free() -> None:

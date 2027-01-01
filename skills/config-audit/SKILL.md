@@ -192,7 +192,9 @@ from the skill's folder.
 ### 6. Deliver the report before proposing execution
 
 Table-formatted, grouped: Cull (per source, each row carrying its exact drafted command), Missing,
-Duplicates, Security and stability, Doc drift. Publish as an artifact and write a durable copy into the
+Duplicates, Security and stability, Doc drift. Start the page with `harness/shared/report-head.html` and take its
+class lists from `STYLES` in `harness/shared/report_page.py`, as every report page does. Hand it over with
+`session_record_cli.py report config-audit "<title>" "<summary>" <file>` and write a durable copy into the
 workspace's docs folder (the folder `HARNESS_DOCS_FOLDER` names), indexed from its
 index, so the cull list survives the session. Every row needs its evidence: `file:line` or the live read that proved it.
 
@@ -233,8 +235,8 @@ were deleted is a doc that will mislead the next audit.
 - **A count from the audit is a hypothesis.** "All 10 apps have `KeyVaultUri`" was wrong by one. Verify
   per-target existence rather than asserting a fleet-wide number.
 - **The scratchpad can be cleared mid-session.** Scripts and outputs written earlier may vanish; re-create
-  them rather than assuming persistence. A published artifact can be read back with the artifact tool if
-  the local copy is gone.
+  them rather than assuming persistence. A page handed over can be read back from
+  `agent-sessions\reports\<session id>` under `%TEMP%\claude` if the local copy is gone.
 - **`git status --porcelain` is the honest check after repo edits** - and it will also surface unrelated
   in-flight work by the operator. Never touch files you did not change.
 - **A gitignored file is invisible to `git status`**, which is exactly why rule 2 exists: there is no diff

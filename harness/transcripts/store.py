@@ -14,7 +14,6 @@ from typing import Any, BinaryIO, NamedTuple, Protocol
 from harness import ports
 from harness.ports import ErrorRecorder, Statement, StoreError, Stores
 from harness.shared import (
-    artifact_db_calls,
     claude_code_protocol,
     claude_temp,
     hook_marks,
@@ -112,17 +111,6 @@ CONTENT = "content"
 OPERATOR_ENTRY = "operator_entry"
 TAKEN_BY = "taken_by"
 CLOSED_BY = "closed_by"
-DOCS = "docs"
-ENTRY_FIELDS = "entry_fields"
-FIELD = "field"
-ROWID = "rowid"
-PAGE = "page"
-COLLECTION = "collection"
-DOC = "doc"
-VERSION = "version"
-DATA = "data"
-ACTION = "action"
-OP = "op"
 TASKS = "tasks"
 USES = "uses"
 ENDS = "ends"
@@ -140,10 +128,6 @@ ENDED = "ended"
 STOPPED = "stopped"
 RECORD_COLUMNS = (START, LENGTH, *columns.RECORD_COLUMNS, BODY)
 BLOCK_COLUMNS = (RECORD, *columns.NativeBlock._fields)
-DOC_FIELD_NAMES = "fields"
-DOC_FIELDS = tuple(name for name in columns.NativeDoc._fields if name != DOC_FIELD_NAMES)
-DOC_COLUMNS = (RECORD, *DOC_FIELDS)
-ENTRY_FIELD_COLUMNS = (FIELD, OP, RECORD, ORDINAL, ENTRY)
 TASK, _, _, AGENT = columns.NativeTask._fields
 TASK_COLUMNS = (*columns.NativeTask._fields, RECORD, CALLED, ENDED, STOPPED)
 USE_COLUMNS = (TOOL_USE_ID, RECORD, NAME, ANSWERED, SETTLED)
@@ -240,12 +224,6 @@ DERIVED_TABLES = tables(
         ADDRESSES,
         f"{ADDRESS} PRIMARY KEY, {DELIVERED} INTEGER NOT NULL DEFAULT {NO_ROW}, "
         f"{ANSWERED} INTEGER NOT NULL DEFAULT {NO_ROW}",
-        WITHOUT_ROWID,
-    ),
-    created_table(DOCS, COLUMN_JOIN.join(DOC_COLUMNS)),
-    created_table(
-        ENTRY_FIELDS,
-        f"{COLUMN_JOIN.join(ENTRY_FIELD_COLUMNS)}, PRIMARY KEY({COLUMN_JOIN.join(ENTRY_FIELD_COLUMNS)})",
         WITHOUT_ROWID,
     ),
     created_table(TASKS, f"{COLUMN_JOIN.join(TASK_COLUMNS)}, PRIMARY KEY({TASK})", WITHOUT_ROWID),
@@ -434,13 +412,6 @@ LINE_FLAG_BRANCHES: dict[str, tuple[Branch, ...]] = {
         typed_branch("assistant_thinking", ASSISTANTS, holds_kind(claude_code_protocol.THINKING)),
     ),
     "opens_with_origin": (typed_branch("opening_with_origin", USERS, *OPENING, ORIGIN_KIND + IS_NOT_NULL),),
-    "opens_any_turn": (
-        HUMAN_BRANCH,
-        typed_branch("machine_wake", USERS, f"{ORIGIN_KIND} IN ({listed(sorted(columns.MACHINE_WAKE_ORIGINS))})"),
-        Branch("idle_notice_text", blocks=string_text_opening(claude_code_protocol.IDLE_NOTICE)),
-        Branch("peer_message_text", blocks=string_text_opening(claude_code_protocol.PEER_MESSAGE_OPEN)),
-        NOTIFICATION_TEXT_BRANCH,
-    ),
     "ends_operator_turn": (OPERATOR_TURN_END_BRANCH,),
     "gives_prose": (OPERATOR_TURN_END_BRANCH, RIDER_BRANCH),
     "operator_wrote": (HUMAN_BRANCH, typed_branch("goal_pin", ATTACHMENTS, GOAL_STATUS, f"{GOAL_SENTINEL} = 1")),
@@ -573,54 +544,6 @@ UNANSWERED_INDEX = (INDEX_JOIN.join((ADDRESSES, "unanswered")), f"{ADDRESSES}({A
 SENT_INDEX = (INDEX_JOIN.join((ADDRESSES, ANSWERED)), f"{ADDRESSES}({ANSWERED})")
 
 
-def doc_kind_is(*kinds: columns.DocKind) -> str:
-    return VALUES_IN.format(column=KIND, values=listed(kinds))
-
-
-DOC_KEYED = f"{DOC}{IS_NOT_NULL}"
-DOC_LANDED = f"{IS_ERROR} = 0"
-DOC_READ_DONE = all_of(doc_kind_is(columns.DocKind.RESULT), DOC_LANDED)
-DOC_FOUND = all_of(doc_kind_is(columns.DocKind.FOUND), DOC_LANDED)
-DOC_PUBLISHED = all_of(doc_kind_is(columns.DocKind.PUBLISHED), DOC_LANDED, f"{TARGET}{IS_NOT_NULL}")
-DOC_BARE = all_of(
-    doc_kind_is(columns.DocKind.WRITE), f"{DATA} IS NULL", f"{OP} IS NOT {literal(claude_code_protocol.STR_REPLACE)}"
-)
-DOC_KEY_INDEX = (INDEX_JOIN.join((DOCS, "key")), f"{DOCS}({COLLECTION}, {DOC}, {KIND}, {PAGE}) WHERE {DOC_KEYED}")
-DOC_READ_DONE_INDEX = (
-    INDEX_JOIN.join((DOCS, columns.DocKind.RESULT)),
-    f"{DOCS}({PAGE}, {COLLECTION}, {RECORD}) WHERE {DOC_READ_DONE}",
-)
-DOC_FOUND_INDEX = (
-    INDEX_JOIN.join((DOCS, columns.DocKind.FOUND)),
-    f"{DOCS}({COLLECTION}, {PAGE}, {DOC}, {VERSION}) WHERE {DOC_FOUND}",
-)
-DOC_USE_INDEX = (
-    INDEX_JOIN.join((DOCS, TOOL_USE_ID)),
-    f"{DOCS}({TOOL_USE_ID}, {KIND}) WHERE {TOOL_USE_ID}{IS_NOT_NULL}",
-)
-DOC_PAGE_INDEX = (INDEX_JOIN.join((DOCS, PAGE)), f"{DOCS}({TARGET}, {PAGE}) WHERE {DOC_PUBLISHED}")
-DOC_BARE_INDEX = (INDEX_JOIN.join((DOCS, "bare")), f"{DOCS}({COLLECTION}) WHERE {DOC_BARE}")
-DOC_PLACE_INDEX = (INDEX_JOIN.join((DOCS, RECORD)), f"{DOCS}({RECORD}, {ORDINAL}, {ENTRY})")
-DOC_WRITTEN = all_of(doc_kind_is(columns.DocKind.WRITE), DOC_KEYED)
-DOC_WRITTEN_INDEX = (
-    INDEX_JOIN.join((DOCS, columns.DocKind.WRITE)),
-    f"{DOCS}({COLLECTION}, {DOC}) WHERE {DOC_WRITTEN}",
-)
-DOC_FOUND_KEY_INDEX = (
-    INDEX_JOIN.join((DOCS, columns.DocKind.FOUND, DOC)),
-    f"{DOCS}({COLLECTION}, {DOC}, {PAGE}) WHERE {DOC_FOUND}",
-)
-DOC_INDEXES = (
-    DOC_KEY_INDEX,
-    DOC_WRITTEN_INDEX,
-    DOC_FOUND_KEY_INDEX,
-    DOC_READ_DONE_INDEX,
-    DOC_FOUND_INDEX,
-    DOC_USE_INDEX,
-    DOC_PAGE_INDEX,
-    DOC_BARE_INDEX,
-    DOC_PLACE_INDEX,
-)
 OPEN_INDEX = "open"
 AGENT_INDEX = "agent"
 TASK_UNNOTIFIED = f"{ENDED} IS NULL"
@@ -661,11 +584,6 @@ CHECKOUT_GATE_INDEX = (
     INDEX_JOIN.join((HISTORY_GATES, CHECKOUT)),
     f"{HISTORY_GATES}({JUDGE}, {HISTORY}, {CHECKOUT}, {RECORD}) WHERE {CHECKOUT_GATE}",
 )
-PINNED_CONDITION = GOAL_CONDITION + IS_NOT_NULL
-GOAL_CONDITION_INDEX = (
-    INDEX_JOIN.join((RECORDS, GOAL_CONDITION)),
-    f"{RECORDS}({GOAL_CONDITION}, {START}) WHERE {PINNED_CONDITION}",
-)
 GOAL_REACHED = f"{GOAL_MET} = 1"
 GOAL_REACHED_INDEX = (INDEX_JOIN.join((RECORDS, GOAL_MET)), f"{RECORDS}({START}) WHERE {GOAL_REACHED}")
 
@@ -702,7 +620,6 @@ NATIVE_INDEXES = (
     DELIVERY_INDEX,
     UNANSWERED_INDEX,
     SENT_INDEX,
-    *DOC_INDEXES,
     TASK_OPEN_INDEX,
     TASK_AGENT_INDEX,
     USE_OPEN_INDEX,
@@ -715,7 +632,6 @@ NATIVE_INDEXES = (
     SHELL_EDIT_TARGET_INDEX,
     SETTLING_GATE_INDEX,
     CHECKOUT_GATE_INDEX,
-    GOAL_CONDITION_INDEX,
     GOAL_REACHED_INDEX,
 )
 
@@ -775,22 +691,6 @@ INSERT_BLOCK = (
     f"{USED_NAME}), {marks(len(BLOCK_COLUMNS) - NAME_AT - 1)})"
 )
 NAME_RESULTS = f"UPDATE {BLOCKS} SET {NAME} = ? WHERE {TOOL_USE_ID} = ? AND {NAME} IS NULL"
-INSERT_DOC = insert(DOCS, DOC_COLUMNS)
-USED = "used"
-FROM_USE = (ACTION, PAGE, COLLECTION, DOC, TARGET)
-OWN_DOC_COLUMNS = tuple(column for column in DOC_COLUMNS if column not in FROM_USE)
-INSERT_RESULT_DOC = (
-    f"INSERT INTO {DOCS}({COLUMN_JOIN.join((*OWN_DOC_COLUMNS, *FROM_USE))}) "
-    f"SELECT {marks(len(OWN_DOC_COLUMNS))}, {USED}.{ACTION}, COALESCE({MARK}, {USED}.{PAGE}), {USED}.{COLLECTION}, "
-    f"COALESCE({MARK}, {USED}.{DOC}), {USED}.{TARGET} FROM {DOCS} AS {USED} INDEXED BY {DOC_USE_INDEX[0]} "
-    f"WHERE {USED}.{TOOL_USE_ID} = {MARK} AND {USED}.{KIND} = {MARK} LIMIT 1"
-)
-INSERT_ENTRY_FIELD = insert(ENTRY_FIELDS, ENTRY_FIELD_COLUMNS, KEEP_FIRST)
-RESULT_USES = {
-    columns.DocKind.FOUND: columns.DocKind.READ,
-    columns.DocKind.RESULT: columns.DocKind.READ,
-    columns.DocKind.PUBLISHED: columns.DocKind.PUBLISH,
-}
 INSERT_DELIVERY = insert(DELIVERIES, (RECORD, ORDINAL, ADDRESS))
 INSERT_ADDRESS = insert(ADDRESSES, (ADDRESS,), KEEP_FIRST)
 DELIVER = f"UPDATE {ADDRESSES} SET {DELIVERED} = ? WHERE {ADDRESS} = ?"
@@ -955,7 +855,6 @@ class Query(NamedTuple):
     makes_a_call: bool | None = None
     shows_words: bool | None = None
     opens_with_origin: bool | None = None
-    opens_any_turn: bool | None = None
     ends_operator_turn: bool | None = None
     gives_prose: bool | None = None
     operator_wrote: bool | None = None
@@ -1123,7 +1022,7 @@ def id_plans(plan: Plan, query: Query) -> list[Plan]:
 def name_plans(plan: Plan, query: Query) -> list[Plan]:
     if query.tool_names is None:
         return [plan]
-    names = sorted(artifact_db_calls.raw_names(query.tool_names))
+    names = sorted(query.tool_names)
     return [with_block_condition(plan, f"{NAME} = ?", (name,), NAME_INDEX[0]) for name in names]
 
 
@@ -1295,7 +1194,7 @@ class Rows:
             return call.name
         if call.tool_use_id not in self.called:
             found = self.read(CALLED_NAME, (call.tool_use_id,))
-            self.called[call.tool_use_id] = artifact_db_calls.called_name(str(found[0][0])) if found else None
+            self.called[call.tool_use_id] = str(found[0][0]) if found else None
         return self.called[call.tool_use_id]
 
 
@@ -1417,12 +1316,13 @@ def laid_out(path: str, store: str, stores: Stores) -> None:
     existing = {str(name): str(sql) for kind, name, _, sql in found if kind == TABLE_KIND}
     present = frozenset(name for name, sql in existing.items() if TABLES.get(name) == sql)
     replaced = table_group(present)
+    relaid = replaced | (existing.keys() - TABLES.keys())
     rereads = bool(replaced & KEPT_TABLES)
     refilling = [] if rereads or not replaced & REFILLED_TABLES else [(SAVE_CURSOR, (REFILL_ID, NO_ROW, None, None))]
     naming = [(NAME_TRANSCRIPT, (path,))] if TRANSCRIPT_TABLE in replaced else []
     statements = [
-        *table_statements(frozenset(existing), replaced),
-        *index_statements(found, replaced),
+        *table_statements(frozenset(existing), relaid),
+        *index_statements(found, relaid),
         *refilling,
         *naming,
     ]
@@ -1537,22 +1437,6 @@ def delivery_statements(start: int, native: columns.Native) -> list[Statement]:
     return statements
 
 
-def doc_statements(start: int, native: columns.Native) -> list[Statement]:
-    statements: list[Statement] = []
-    for found in native.docs:
-        values = {RECORD: start, **{name: getattr(found, name) for name in DOC_FIELDS}}
-        used = RESULT_USES.get(columns.DocKind(found.kind))
-        if used is None:
-            statements.append((INSERT_DOC, tuple(values[column] for column in DOC_COLUMNS)))
-        else:
-            own = tuple(values[column] for column in OWN_DOC_COLUMNS)
-            statements.append((INSERT_RESULT_DOC, (*own, found.page, found.doc, found.tool_use_id, used)))
-        statements.extend(
-            (INSERT_ENTRY_FIELD, (field, found.op, start, found.ordinal, found.entry)) for field in found.fields
-        )
-    return statements
-
-
 def opening_statements(start: int, kind: str | None, block: columns.NativeBlock) -> list[Statement]:
     called = block.tool_use_id
     if kind == claude_code_protocol.ASSISTANT:
@@ -1619,7 +1503,6 @@ def native_statements(start: int, native: columns.Native, ended: tuple[str, ...]
         *use_statements(start, native),
         *task_statements(start, native, ended),
         *delivery_statements(start, native),
-        *doc_statements(start, native),
         *queue_statements(start, native),
         *goal_run_statements(start, native),
         *said_statements(start, native),
@@ -2684,138 +2567,6 @@ def sent_since(path: str | None, since: datetime | None, *, transcripts: Source)
     return in_snapshot(path, transcripts, read, [])
 
 
-class DocRow(NamedTuple):
-    rowid: int
-    record: int
-    ordinal: int
-    entry: int
-    tool_use_id: str | None
-    kind: str
-    action: str | None
-    op: str | None
-    page: str | None
-    collection: str | None
-    doc: str | None
-    version: str | None
-    data: str | None
-    target: str | None
-    is_error: bool | None
-
-
-CANDIDATE = "candidate"
-WRITTEN = "written"
-
-
-def doc_select(table: str) -> str:
-    return COLUMN_JOIN.join(f"{table}.{column}" for column in (ROWID, *DOC_COLUMNS))
-
-
-DOC_PAGE = f"SELECT {{columns}} FROM {DOCS} INDEXED BY {{index}} WHERE {{terms}} ORDER BY {ROWID} {{order}} LIMIT ?"
-DOC_STEP = f"SELECT {{columns}} FROM {DOCS} INDEXED BY {{index}} WHERE {{terms}} ORDER BY {{keys}} LIMIT 1"
-FIELD_DOCS_JOINED = (
-    f"SELECT {{columns}} FROM {ENTRY_FIELDS} AS {WRITTEN} JOIN {DOCS} AS {CANDIDATE} INDEXED BY {{index}} "
-    f"ON {{placed}} WHERE {{terms}} AND {CANDIDATE}.{COLLECTION} = ?"
-)
-
-
-def doc_page(index: tuple[str, str], terms: tuple[str, ...], order: str) -> str:
-    return DOC_PAGE.format(columns=doc_select(DOCS), index=index[0], terms=AND.join(terms), order=order)
-
-
-KEY_TERMS = (f"{COLLECTION} = ?", f"{DOC} = ?", f"{KIND} = ?")
-KEY_DOCS = doc_page(DOC_KEY_INDEX, (*KEY_TERMS, f"{PAGE} IS ?", f"{ROWID} < ?"), DESCENDING)
-READ_DONE_DOCS = (
-    f"SELECT {doc_select(DOCS)} FROM {DOCS} INDEXED BY {DOC_READ_DONE_INDEX[0]} WHERE "
-    f"{AND.join((DOC_READ_DONE, f'{PAGE} IS ?', f'{COLLECTION} = ?', f'{RECORD} > ?'))} ORDER BY {RECORD} LIMIT ?"
-)
-BARE_DOCS = doc_page(DOC_BARE_INDEX, (DOC_BARE, f"{COLLECTION} = ?", f"{ROWID} > ?"), ASCENDING)
-WRITES_OF_USE = (
-    f"SELECT {doc_select(DOCS)} FROM {DOCS} INDEXED BY {DOC_USE_INDEX[0]} WHERE "
-    f"{AND.join((f'{TOOL_USE_ID} = ?', DOC_WRITTEN))} ORDER BY {ROWID}"
-)
-ROW_DOCS = f"SELECT {doc_select(DOCS)} FROM {DOCS} WHERE {ROWID} = ?"
-PREFIX_DOCS = (
-    f"SELECT {doc_select(DOCS)} FROM {DOCS} INDEXED BY {DOC_WRITTEN_INDEX[0]} WHERE "
-    f"{AND.join((DOC_WRITTEN, f'{COLLECTION} = ?', f'{DOC} >= ?', f'{DOC} < ?'))}"
-)
-
-
-def field_docs(*terms: str) -> str:
-    placed = AND.join(f"{CANDIDATE}.{column} = {WRITTEN}.{column}" for column in (RECORD, ORDINAL, ENTRY))
-    return FIELD_DOCS_JOINED.format(
-        columns=doc_select(CANDIDATE), index=DOC_PLACE_INDEX[0], placed=placed, terms=AND.join(terms)
-    )
-
-
-FIELD_DOCS = field_docs(f"{WRITTEN}.{FIELD} = ?")
-FIELD_OP_DOCS = field_docs(f"{WRITTEN}.{FIELD} = ?", f"{WRITTEN}.{OP} = ?")
-
-
-class DistinctDocs(NamedTuple):
-    keys: tuple[str, ...]
-    first: str
-    afters: tuple[str, ...]
-
-
-def distinct_step(index: tuple[str, str], terms: tuple[str, ...], keys: tuple[str, ...]) -> str:
-    return DOC_STEP.format(
-        columns=doc_select(DOCS), index=index[0], terms=AND.join(terms), keys=COLUMN_JOIN.join((*keys, ROWID))
-    )
-
-
-def later_at(terms: tuple[str, ...], keys: tuple[str, ...], place: int) -> tuple[str, ...]:
-    return (*terms, *(f"{key} = ?" for key in keys[:place]), f"{keys[place]} > ?")
-
-
-def distinct_docs(
-    index: tuple[str, str], fixed: tuple[str, ...], keys: tuple[str, ...], floor: tuple[str, ...] = ()
-) -> DistinctDocs:
-    terms = (*fixed, *(f"{key}{IS_NOT_NULL}" for key in keys))
-    afters = tuple(distinct_step(index, later_at(terms, keys, place), keys) for place in reversed(range(len(keys))))
-    return DistinctDocs(keys, distinct_step(index, (*terms, *floor), keys), afters)
-
-
-FOUND_VERSIONS = distinct_docs(DOC_FOUND_INDEX, (DOC_FOUND, f"{COLLECTION} = ?", f"{PAGE} IS ?"), (DOC, VERSION))
-PUBLISHED_PAIRS = distinct_docs(DOC_PAGE_INDEX, (DOC_PUBLISHED,), (TARGET, PAGE))
-WRITTEN_DOCS = distinct_docs(DOC_WRITTEN_INDEX, (DOC_WRITTEN, f"{COLLECTION} = ?"), (DOC,))
-FOUND_RANGE = distinct_docs(
-    DOC_FOUND_KEY_INDEX, (DOC_FOUND, f"{COLLECTION} = ?", f"{DOC} < ?"), (DOC, PAGE), (f"{DOC} >= ?",)
-)
-DOC_WALKS = (FOUND_VERSIONS, PUBLISHED_PAIRS, WRITTEN_DOCS, FOUND_RANGE)
-DOC_STATEMENTS = frozenset(
-    {
-        KEY_DOCS,
-        READ_DONE_DOCS,
-        BARE_DOCS,
-        ROW_DOCS,
-        PREFIX_DOCS,
-        FIELD_DOCS,
-        FIELD_OP_DOCS,
-        *(step for walk in DOC_WALKS for step in (walk.first, *walk.afters)),
-    }
-)
-
-
-def doc_rows(
-    path: str | None, statement: str, values: Sequence[Any], *, transcripts: Source
-) -> list[DocRow] | Missing | None:
-    if statement not in DOC_STATEMENTS:
-        raise ValueError(UNBOUNDED_QUERY)
-
-    def read(held: Held) -> list[DocRow]:
-        return [DocRow(*row) for row in held.read(statement, values)]
-
-    return in_snapshot(path, transcripts, read, [])
-
-
-def newest_ask(path: str | None, judge: str, address: str, *, transcripts: Source) -> int | Missing | None:
-    def read(held: Held) -> int:
-        bounds = ask_bounds(held.read(ASK_BOUNDS, (judge, address, NO_ROW, FURTHEST) * len(ASK_ENDS)))
-        return NO_ROW if bounds is None else bounds[1]
-
-    return in_snapshot(path, transcripts, read, NO_ROW)
-
-
 class TaskRow(NamedTuple):
     task: str
     tool_use_id: str
@@ -2910,10 +2661,6 @@ SETTLED_USES = (
 NAMED_USES_AFTER = (
     f"SELECT {TOOL_USE_ID}, {RECORD} FROM {USES} INDEXED BY {USE_NAMED_INDEX[0]} WHERE {NAME} = ? AND {RECORD} > ? "
     f"ORDER BY {RECORD}"
-)
-FIRST_PIN = (
-    f"SELECT {START} FROM {RECORDS} INDEXED BY {GOAL_CONDITION_INDEX[0]} WHERE {PINNED_CONDITION} AND "
-    f"{GOAL_CONDITION} = ? ORDER BY {START} LIMIT 1"
 )
 NEWEST_REACHED = (
     f"SELECT {START} FROM {RECORDS} INDEXED BY {GOAL_REACHED_INDEX[0]} WHERE {GOAL_REACHED} "
@@ -3061,37 +2808,19 @@ class JudgeAsk(NamedTuple):
     names: Collection[str]
 
 
-def first_pin(path: str | None, condition: str, *, transcripts: Source) -> int | Missing | None:
-    def read(held: Held) -> int:
-        found = held.read(FIRST_PIN, (condition,))
-        return int(found[0][0]) if found else NO_ROW
-
-    return in_snapshot(path, transcripts, read, NO_ROW)
-
-
 def found_start(held: Held, statement: str, values: Sequence[Any]) -> int:
     found = held.read(statement, values)
     return NO_ROW if not found or found[0][0] is None else int(found[0][0])
 
 
 def uses_read(held: Held, statement: str, names: Collection[str], values: Sequence[Any]) -> list[tuple[str, int]]:
-    stored = sorted(artifact_db_calls.raw_names(frozenset(names)))
-    return [(str(used), int(at)) for name in stored for used, at in held.read(statement, (name, *values))]
+    return [(str(used), int(at)) for name in sorted(set(names)) for used, at in held.read(statement, (name, *values))]
 
 
 def unjudged_read(held: Held, judge: str, scope: str, statement: str, names: Collection[str]) -> Unjudged:
     found = held.read(JUDGED_THROUGH, (judge, scope))
     through = int(found[0][0]) if found else NO_ROW
     return Unjudged(through, uses_read(held, statement, names, (through,)))
-
-
-def unjudged_uses(
-    path: str | None, judge: str, scope: str, statement: str, names: Collection[str], *, transcripts: Source
-) -> Unjudged | Missing | None:
-    def read(held: Held) -> Unjudged:
-        return unjudged_read(held, judge, scope, statement, names)
-
-    return in_snapshot(path, transcripts, read, Unjudged(NO_ROW, []))
 
 
 def unjudged_by(path: str | None, asks: Sequence[JudgeAsk], *, transcripts: Source) -> list[Unjudged] | Missing | None:
@@ -3101,26 +2830,6 @@ def unjudged_by(path: str | None, asks: Sequence[JudgeAsk], *, transcripts: Sour
     return in_snapshot(path, transcripts, read, [])
 
 
-class UnjudgedWrites(NamedTuple):
-    uses: list[tuple[str, int]]
-    rows: list[DocRow]
-
-
-def first_writes(held: Held, used: str) -> list[DocRow]:
-    rows = [DocRow(*row) for row in held.read(WRITES_OF_USE, (used,))]
-    return [row for row in rows if row.record == rows[0].record]
-
-
-def unjudged_writes(
-    path: str | None, judge: str, scope: str, names: Collection[str], *, transcripts: Source
-) -> UnjudgedWrites | Missing | None:
-    def read(held: Held) -> UnjudgedWrites:
-        uses = unjudged_read(held, judge, scope, SETTLED_USES, names).uses
-        return UnjudgedWrites(uses, [row for used, _ in uses for row in first_writes(held, used)])
-
-    return in_snapshot(path, transcripts, read, UnjudgedWrites([], []))
-
-
 def named_uses(
     path: str | None, statement: str, names: Collection[str], values: Sequence[Any], *, transcripts: Source
 ) -> list[tuple[str, int]] | Missing | None:
@@ -3128,17 +2837,6 @@ def named_uses(
         return uses_read(held, statement, names, values)
 
     return in_snapshot(path, transcripts, read, [])
-
-
-def save_judged(
-    path: str | None, judge: str, scope: str, through: int, saved: Sequence[Statement], *, transcripts: Source
-) -> bool | Missing | None:
-    written = [*saved, (SAVE_JUDGED, (judge, scope, through))]
-
-    def write(held: Held) -> bool:
-        return bool(held.written_then_read(written, JUDGED_THROUGH, (judge, scope)))
-
-    return in_snapshot(path, transcripts, write, False)
 
 
 type Verdicts = tuple[str, Mapping[str, bool]]

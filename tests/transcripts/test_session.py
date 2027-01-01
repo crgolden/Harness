@@ -9,7 +9,16 @@ import pytest
 
 from harness.ports import StoreError
 from harness.shared import claude_code_protocol as protocol
-from harness.shared import claude_temp, hook_marks, plain_words, safe_names, session_home, text_lines
+from harness.shared import (
+    claude_temp,
+    hook_marks,
+    plain_words,
+    safe_names,
+    session_home,
+    text_lines,
+    tool_work,
+    workspace_names,
+)
 from harness.shared import recover_claude_files as recovery
 from harness.shared.adapter_set import Adapters
 from harness.testing import generated
@@ -272,27 +281,6 @@ def test_must_read_no_line_when_answering_background_work_warm() -> None:
     assert not any(recorded.chunks)
 
 
-def edit_of(path: str, tool_id: str) -> list[Record]:
-    return [tool_use(protocol.EDIT, {protocol.FILE_PATH: path}, tool_id), tool_result(word(), tool_id)]
-
-
-def file_edit_ids(file: str, *records: Record) -> list[str] | session.Unavailable:
-    path, transcripts, _ = held(*records)
-    found = session.file_edit_calls(handle.named(path), file, (protocol.EDIT,), transcripts=transcripts)
-    return found if isinstance(found, session.Unavailable) else [call.id for call in found]
-
-
-def test_must_find_every_edit_of_the_named_file_in_order() -> None:
-    file, first, second = folder(word(), word()), generated.lowercase_token(), generated.lowercase_token()
-    assert file_edit_ids(file, *edit_of(file, first), *edit_of(file, second)) == [first, second]
-
-
-def test_control_an_edit_of_a_file_of_the_same_name_in_another_folder_is_no_edit_of_it() -> None:
-    name = word()
-    file, other = folder(word(), name), folder(word(), name)
-    assert file_edit_ids(file, *edit_of(other, generated.lowercase_token())) == []
-
-
 def matrix_file(stamp: str) -> str:
     return folder(word(), hook_marks.MATRIX_FILE_PREFIX + stamp + session_home.JSON_SUFFIX)
 
@@ -337,6 +325,19 @@ def test_control_a_work_call_before_the_operators_newest_line_is_not_worked() ->
 
 def test_control_a_read_after_the_operators_newest_line_is_not_worked() -> None:
     assert worked(user(word()), tool_use(protocol.READ, tool_id=generated.lowercase_token())) is False
+
+
+def shell_run(script: str) -> Record:
+    command = plain_words.SPACE.join((tool_work.PYTHON, script, word()))
+    return tool_use(protocol.POWERSHELL, {protocol.COMMAND: command}, generated.lowercase_token())
+
+
+def test_must_answer_another_script_after_the_operators_newest_line_as_worked() -> None:
+    assert worked(user(word()), shell_run(word() + workspace_names.PYTHON_SUFFIX)) is True
+
+
+def test_control_a_session_record_command_after_the_operators_newest_line_is_not_worked() -> None:
+    assert worked(user(word()), shell_run(tool_work.SESSION_RECORD_SCRIPT)) is False
 
 
 def test_must_raise_unreadable_for_a_known_answer_the_store_could_not_give() -> None:

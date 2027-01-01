@@ -8,10 +8,9 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
-from harness.hooks import artifact_check, coordination, parking_lot_fields, stop_check
+from harness.hooks import stop_check
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import (
-    env_names,
     gate_status,
     gates_checkout,
     hook_marks,
@@ -25,9 +24,7 @@ from harness.shared.adapter_set import Adapters
 from harness.testing import generated
 from harness.transcripts import columns, handle, session, store, transcript_file
 from tests import picks
-from tests.artifact_results import as_text, written
 from tests.fakes import NOTHING_COUNTED, FakeStores, RecordedFiles, fake_adapters, generated_environ
-from tests.hooks import artifact_bench
 from tests.transcript_records import (
     Record,
     assistant,
@@ -49,17 +46,8 @@ RETURNED_ROWS = generated.lowercase_token()
 REREAD_BYTES = generated.uppercase_token()
 NOTHING_MEASURED = 0
 TRAFFIC_PER_TURN = 1
-PAGE_URL = artifact_bench.page_url()
-PAGE_COLLECTION = generated.lowercase_token()
-QUESTION_ID = artifact_bench.question_id()
-WITHDRAWN_ID = artifact_bench.question_id()
-BARE_ID = artifact_bench.question_id()
-ANSWERED = artifact_bench.answered()
-SESSION_ID = generated.session_id()
-BOARD_URL = artifact_bench.page_url()
 PLANTED_ID = generated.lowercase_token()
 EDITED_FILE = folder(generated.lowercase_token(), generated.lowercase_token())
-TURN_QUESTION_ID = artifact_bench.question_id()
 TURN_EDITED = folder(generated.lowercase_token(), generated.lowercase_token())
 FEEDBACK_MARK = generated.lowercase_token()
 PLANTED_SAID = generated.text()
@@ -149,9 +137,8 @@ def surfaced_beside_a_result(text: str) -> tuple[Record, Record, Record, Record]
 
 
 def called_tools() -> list[Record]:
-    page = {protocol.ARTIFACT_URL: PAGE_URL, protocol.COLLECTION: PAGE_COLLECTION}
     return [
-        *answered_call(protocol.ARTIFACT_DATA, page),
+        *answered_call(protocol.ARTIFACT_DATA, {protocol.ACTION: word()}),
         *answered_call(protocol.POWERSHELL, {protocol.COMMAND: word()}),
         *answered_call(protocol.EDIT, {protocol.FILE_PATH: TURN_EDITED}),
         *answered_call(protocol.PUSH_NOTIFICATION, {protocol.MESSAGE: word()}),
@@ -183,46 +170,6 @@ def stopped_task(task_id: str) -> tuple[Record, Record]:
 def gate_command() -> str:
     script = os.path.join(folder(word()), workspace_names.GATE_PS1)
     return plain_words.SPACE.join((tool_work.PWSH, tool_work.FILE_OPTION, script))
-
-
-def parked(doc_id: str, data: Record | None, action: str = protocol.ARTIFACT_SET) -> list[Record]:
-    question = artifact_bench.write(PAGE_URL, parking_lot_fields.QUESTIONS, doc_id, data, action)
-    return artifact_bench.data_call(question, as_text(written(PAGE_URL)))
-
-
-def page_planted() -> list[Record]:
-    withdrawn = {parking_lot_fields.STATUS: parking_lot_fields.WITHDRAWN, parking_lot_fields.WITHDRAWN_REASON: word()}
-    page_file = os.path.join(folder(word()), parking_lot_fields.PAGE_FILE)
-    return [
-        *parked(QUESTION_ID, artifact_bench.question_data()),
-        *parked(WITHDRAWN_ID, artifact_bench.question_data()),
-        *parked(WITHDRAWN_ID, artifact_bench.question_data(**withdrawn)),
-        *parked(BARE_ID, None, protocol.ARTIFACT_DELETE),
-        *artifact_bench.exchange(
-            protocol.ARTIFACT, {protocol.FILE_PATH: page_file}, word() + plain_words.SPACE + PAGE_URL
-        ),
-    ]
-
-
-def page_turn() -> list[Record]:
-    entries = [
-        artifact_bench.entry(
-            protocol.ARTIFACT_SET,
-            parking_lot_fields.QUESTIONS,
-            TURN_QUESTION_ID,
-            artifact_bench.question_data(),
-        ),
-        artifact_bench.entry(
-            protocol.ARTIFACT_SET, artifact_check.LOG, artifact_bench.log_id(), artifact_bench.log_data()
-        ),
-    ]
-    batch = {protocol.ACTION: protocol.ARTIFACT_BATCH, protocol.ARTIFACT_URL: PAGE_URL, protocol.WRITES: entries}
-    return [
-        *parked(TURN_QUESTION_ID, artifact_bench.question_data()),
-        *artifact_bench.data_call(batch, as_text(written(PAGE_URL))),
-        *artifact_bench.data_call(artifact_bench.read(PAGE_URL), artifact_bench.store_rows((QUESTION_ID, ANSWERED))),
-        *answered_call(protocol.PUBLISH_FILES, {protocol.DB_SLUG: generated.hex_token()}),
-    ]
 
 
 def background_turn() -> list[Record]:
@@ -308,14 +255,6 @@ def turn_end() -> list[Record]:
     ]
 
 
-def registered() -> list[Record]:
-    row = artifact_bench.write(BOARD_URL, protocol.SESSIONS_FOLDER, SESSION_ID, {coordination.SESSIONID: SESSION_ID})
-    identifier = last_sorting()
-    landed = artifact_bench.result(identifier, as_text(written(BOARD_URL)))
-    accepted = {**landed, protocol.PERMISSION_DECISION: {protocol.DECISION: protocol.DECISION_ACCEPT}}
-    return [artifact_bench.call(identifier, protocol.ARTIFACT_DATA, row), accepted]
-
-
 def last_sorting() -> str:
     return AFTER_GENERATED + generated.lowercase_token()
 
@@ -353,8 +292,6 @@ def planted() -> list[Record]:
         *running_work(),
         goal_status(PLANTED_GOAL),
         session_started(),
-        *registered(),
-        *page_planted(),
         compaction(),
         queue_operation(protocol.POP_ALL),
         halt(),
@@ -395,7 +332,6 @@ def turns(times: int, silent: str) -> list[Record]:
             last_prompt(REPEATED_PROMPT),
             main_request(),
             *traffic_unanswered_by(TRAFFIC_PER_TURN, silent),
-            *page_turn(),
             *background_turn(),
             *silent_rejection(),
             stop_feedback(),
@@ -502,8 +438,8 @@ def warm(times: int, errors: list[BaseException] | None = None, settings: Mappin
     files.write_text(
         os.path.join(gates, gate_status.GATE_SETTINGS_JSON), json.dumps({gate_status.TREE_EXCLUDED_PATHSPECS: []})
     )
-    library = {gates_checkout.GATE_LIBRARY: os.path.join(gates, word()), env_names.HARNESS_BOARD_URL: BOARD_URL}
-    environ = {**generated_environ(files), **library, **(settings or {})}
+    library = os.path.join(gates, word())
+    environ = {**generated_environ(files), gates_checkout.GATE_LIBRARY: library, **(settings or {})}
     return Warm(files, stores, path, silent, first_turn, fake_adapters(files, errors, environ, stores))
 
 

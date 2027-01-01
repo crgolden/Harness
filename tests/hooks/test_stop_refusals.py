@@ -3,14 +3,13 @@ import types
 
 import pytest
 
-from harness.hooks import coordination, parking_lot_fields, work_product_closure
+from harness.hooks import parking_lot_fields, work_product_closure
 from harness.hooks import stop_check as check
 from harness.shared import hook_marks, messages, plain_words, stop_tokens, text_lines
-from harness.shared.adapter_set import Adapters
 from harness.testing import generated
 from harness.transcripts import handle
 from tests import picks
-from tests.fakes import FakeFiles, fake_adapters
+from tests.fakes import FakeFiles, bound, fake_adapters
 from tests.hooks.stop_bench import REFUSAL_NAMES, Recorder, quiet
 from tests.words import line, word
 
@@ -257,14 +256,14 @@ def test_control_a_master_idle_with_nothing_open_is_no_audit_refusal() -> None:
 
 
 @dataclasses.dataclass
-class PageRecorders:
+class QuestionRecorders:
     goal: Recorder = dataclasses.field(default_factory=lambda: Recorder(False))
     parked: Recorder = dataclasses.field(default_factory=lambda: Recorder(False))
     needed: Recorder = dataclasses.field(default_factory=Recorder)
     told: Recorder = dataclasses.field(default_factory=lambda: Recorder(False))
 
-    def checks(self) -> check.PageChecks:
-        return check.PageChecks(
+    def checks(self) -> check.QuestionChecks:
+        return check.QuestionChecks(
             asks_for_the_goal=self.goal,
             is_parked=self.parked,
             unparked_needed=self.needed,
@@ -273,43 +272,43 @@ class PageRecorders:
 
 
 def parked_vetoes(
-    signal: str, page: PageRecorders, require_parked: bool = True, waiting: bool = False
+    signal: str, questions: QuestionRecorders, require_parked: bool = True, waiting: bool = False
 ) -> types.SimpleNamespace:
     return check.parked_question_vetoes(
-        word(), signal, handle.named(word()), word(), word(), False, waiting, require_parked, pages=page.checks()
+        word(), signal, handle.named(word()), word(), False, waiting, require_parked, questions=questions.checks()
     )
 
 
-def test_no_parking_runs_no_page_check() -> None:
-    page = PageRecorders()
-    found = parked_vetoes(check.QUESTION_SIGNAL, page, require_parked=False)
-    assert (found.unparked, found.unparked_ask, found.prose_ask, page.parked.asked) == (False, None, None, False)
+def test_no_parking_runs_no_question_check() -> None:
+    questions = QuestionRecorders()
+    found = parked_vetoes(check.QUESTION_SIGNAL, questions, require_parked=False)
+    assert (found.unparked, found.unparked_ask, found.prose_ask, questions.parked.asked) == (False, None, None, False)
 
 
 def test_a_question_for_the_goal_is_exempt_from_parking() -> None:
-    page = PageRecorders(goal=Recorder(True))
-    found = parked_vetoes(check.QUESTION_SIGNAL, page)
-    assert (found.unparked, page.parked.asked) == (False, False)
+    questions = QuestionRecorders(goal=Recorder(True))
+    found = parked_vetoes(check.QUESTION_SIGNAL, questions)
+    assert (found.unparked, questions.parked.asked) == (False, False)
 
 
 def test_a_recorded_wait_skips_the_needed_check() -> None:
-    page = PageRecorders()
-    parked_vetoes(check.BLOCKER_SIGNAL, page, waiting=True)
-    assert page.needed.asked is False
+    questions = QuestionRecorders()
+    parked_vetoes(check.BLOCKER_SIGNAL, questions, waiting=True)
+    assert questions.needed.asked is False
 
 
 def test_control_with_no_recorded_wait_the_needed_check_runs() -> None:
-    page = PageRecorders()
-    parked_vetoes(check.BLOCKER_SIGNAL, page)
-    assert page.needed.asked is True
+    questions = QuestionRecorders()
+    parked_vetoes(check.BLOCKER_SIGNAL, questions)
+    assert questions.needed.asked is True
 
 
 def test_an_unparked_closing_question_is_refused() -> None:
-    assert parked_vetoes(check.QUESTION_SIGNAL, PageRecorders()).unparked is True
+    assert parked_vetoes(check.QUESTION_SIGNAL, QuestionRecorders()).unparked is True
 
 
 def test_control_a_parked_closing_question_is_not_refused() -> None:
-    assert parked_vetoes(check.QUESTION_SIGNAL, PageRecorders(parked=Recorder(True))).unparked is False
+    assert parked_vetoes(check.QUESTION_SIGNAL, QuestionRecorders(parked=Recorder(True))).unparked is False
 
 
 def landing(signal: str, commit_ask: bool = False, stale: object = None) -> tuple[str | None, types.SimpleNamespace]:
@@ -346,7 +345,6 @@ class SessionRecorders:
     start: Recorder = dataclasses.field(default_factory=lambda: Recorder((False, None)))
     pushes: Recorder = dataclasses.field(default_factory=lambda: Recorder([]))
     audits: Recorder = dataclasses.field(default_factory=lambda: Recorder([]))
-    registration: Recorder = dataclasses.field(default_factory=lambda: Recorder((None, None)))
 
     def checks(self) -> check.SessionVetoes:
         return check.SessionVetoes(
@@ -354,26 +352,21 @@ class SessionRecorders:
             start_obligations=self.start,
             unpushed_parked_ids=self.pushes,
             idle_audit_problems=self.audits,
-            registration_hold=self.registration,
             undeclared_under_goal=Recorder(False),
             master=self.master,
         )
 
 
-def obligations(
-    signal: str, session: SessionRecorders, board: coordination.Board | Adapters | None = None
-) -> types.SimpleNamespace:
+def obligations(signal: str, session: SessionRecorders) -> types.SimpleNamespace:
     return check.session_obligation_vetoes(
         word(),
         signal,
         handle.named(word()),
-        word(),
         True,
         False,
         False,
         word(),
         word(),
-        board or fake_adapters(),
         FakeFiles(),
         vetoes=session.checks(),
     )
@@ -433,12 +426,11 @@ def test_control_a_waiting_line_from_any_other_session_reads_no_audit_rows() -> 
     assert (found.idle_audits, session.audits.asked) == ([], False)
 
 
-def test_must_hand_the_registration_check_the_board_it_is_given() -> None:
-    session, board = SessionRecorders(), fake_adapters()
-    obligations(check.BLOCKER_SIGNAL, session, board)
-    assert picks.last(session.registration.args) is board
-
-
 def test_must_build_the_session_vetoes_from_the_live_checks() -> None:
-    built = check.process_session_vetoes(fake_adapters())
-    assert (built.registration_hold, built.master) == (check.registration_hold, False)
+    adapters = fake_adapters()
+    built = check.process_session_vetoes(adapters)
+    assert (*bound(built.start_obligations), built.master) == (
+        check.start_obligations,
+        dict(adapters=adapters),
+        False,
+    )

@@ -1,0 +1,6 @@
+{
+  "repo": "Fixture",
+  "checkout": "fixture-checkout",
+  "message": "Fixture subject\n\nFixture body",
+  "ready": true
+}

@@ -7,7 +7,7 @@ from typing import Any
 from harness.adapters import console_io, file_io, process_io
 from harness.entries import live_adapters
 from harness.hooks import declaration
-from harness.shared import claude_temp, python_args, session_home
+from harness.shared import claude_temp, harness_root, python_args, session_home
 from harness.shared.adapter_set import Adapters
 from harness.skills.session_audit import session_audit
 
@@ -52,6 +52,7 @@ def main(arguments: list[str]) -> int:
         read_view=functools.partial(declared_view, adapters=adapters),
         clock=utc_now,
         scratch=functools.partial(sweep_folder, adapters),
+        report_head=functools.partial(file_io.read_text, harness_root.REPORT_HEAD),
     )
     outcome = session_audit.run(options, audit)
     console_io.write_out("".join(line + "\n" for line in outcome.lines))

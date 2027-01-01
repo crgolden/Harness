@@ -1,9 +1,10 @@
+import contextlib
 import functools
 import json
 import os
 import threading
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import AbstractContextManager
 from datetime import UTC, datetime
 from typing import Literal
@@ -90,6 +91,14 @@ class Clock:
 
     def total(self) -> float:
         return (self.now() - self.started) * utc_marks.MILLISECONDS_PER_SECOND
+
+    @contextlib.contextmanager
+    def left_out(self) -> Iterator[None]:
+        began = self.now()
+        try:
+            yield
+        finally:
+            self.started += self.now() - began
 
     def loaded_from(self, started: float) -> None:
         self.add(SETUP_SPAN, (self.started - started) * utc_marks.MILLISECONDS_PER_SECOND)

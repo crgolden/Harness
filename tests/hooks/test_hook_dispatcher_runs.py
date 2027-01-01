@@ -38,10 +38,6 @@ def test_control_a_listed_check_never_judges_another_tool() -> None:
     assert dispatcher.applicable(((check, (generated.uppercase_token(),), judged),), name()) == []
 
 
-def test_must_run_the_page_read_reminder_after_every_tool() -> None:
-    assert dispatcher.INVOKE_PAGE_READ_REMINDER in routed(dispatcher.POST_REMINDERS, generated.uppercase_token())
-
-
 def test_must_run_the_deferred_refusal_reminder_after_every_tool() -> None:
     reminders = routed(dispatcher.POST_REMINDERS, generated.uppercase_token())
     assert dispatcher.INVOKE_DEFERRED_REFUSAL_REMINDER in reminders

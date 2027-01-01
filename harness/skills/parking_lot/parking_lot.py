@@ -7,7 +7,6 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Protocol
 
-from harness.hooks import parking_lot_fields
 from harness.ports import RealPaths
 from harness.shared import (
     allowed_paths,
@@ -19,24 +18,13 @@ from harness.shared import (
     workspace_names,
 )
 
-SKILL = "parking-lot"
-TEMPLATE_PARTS = ("assets", "parking-lot.html")
-SESSION_SLOT = "{{SESSION}}"
-SESSION_ID_SLOT = "{{SESSION_ID}}"
 SESSION_ID = re.compile(r"[0-9a-f-]{36}")
-SESSION_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$")
 TRAILER_KEYS = ("Co-Authored-By", "Claude-Session")
 TRAILER = re.compile(r"^\s*(?:" + "|".join(TRAILER_KEYS) + "):", re.IGNORECASE | re.MULTILINE)
-ARTIFACT_HOST = "https://claude.ai/"
-ARTIFACT_PATH = "artifact/"
-ARTIFACT_URL = re.compile(re.escape(ARTIFACT_HOST) + "(code/)?" + ARTIFACT_PATH + "[A-Za-z0-9-]+")
-PAGE_FILE = "parking-lot.html"
 UTC_SUFFIX = "+00:00"
 ITEM_WIDTH = 120
 SHOWN_FILES = 5
 
-RENDER = "render"
-RECORD_URL = "record-url"
 SHOW = "show"
 COMMIT = "commit"
 COMMITTED = "committed"
@@ -65,16 +53,9 @@ NOTHING_COVERED = 0
 VERDICT = "verdict"
 COMPLETED_AT = "completedAt"
 TREE = "tree"
-STATE_NAME = "name"
-
 REFUSED_EXIT = 1
 NO_SESSION = "CLAUDE_CODE_SESSION_ID is not set to a session id; run this from a Claude Code tool call"
 NOT_A_REPO = "not a repo under the workspace: {repo}"
-STALE_PAGE = (
-    "the page {page} was rendered from an older template than {template}, so it shows this session's commit cards"
-    " differently from what this command reports. Run render {name}, publish {path} to that URL with"
-    " publish_files, then write the card"
-)
 BEHIND = (
     "{path} is {behind} commit(s) behind {branch} as fetched just now, so a message written for it describes a tree"
     " origin has moved past, and committing it makes a merge. Bring the checkout up to {branch} first (merge or"
@@ -96,41 +77,34 @@ UNOWNED = "COUNTED TOO: {count} uncommitted file(s) that no running session wrot
 LEFT_OUT = "LEFT OUT (a running peer's): {files}"
 OUTSIDE_MANIFEST = (
     "NOTE: every uncommitted file in {repo} is outside the gate manifest (markdown, .github/), so no gate covers"
-    " this change and the page marks it ready to commit"
+    " this change and the card reads ready to commit"
 )
 UNGATED_LINE = (
-    "UNGATED: {repo} is {state} and the gate covers {covered} of its {count} file(s); the page shows that gate state"
-    " beside the card's readiness"
+    "UNGATED: {repo} is {state} and the gate covers {covered} of its {count} file(s); the card shows that gate state"
+    " beside its readiness"
 )
 NOT_READY_LINE = "NOT READY: {reasons}"
 READY_LINE = (
-    'READY: the page shows this card as ready to commit; pass --not-ready "<reason>" when the operator should not'
+    'READY: the operator reads this card as ready to commit; pass --not-ready "<reason>" when the operator should not'
     " commit it"
 )
-UNCHANGED = "UNCHANGED: the card {key} already holds this message and gate state; no publish is owed"
+UNCHANGED = "UNCHANGED: the card {key} already holds this message and gate state"
 COMMIT_LINE = "COMMIT: {path}"
-PUBLISH = "Publish it: db_write, op set, path commits/{key}, with this object as data, unchanged:"
 ELSEWHERE = (
     "{key}'s message covers {checkout} on {machine}, so only that machine can judge it; run committed {repo} there"
 )
 ANOTHER_MACHINE = "another machine"
 STILL_DIRTY = "{key} still has {count} uncommitted file(s) in {path}, so its message stays: {files}"
-NO_MESSAGE = "No message of {repo} is held under {key}, so there is no card to fold"
-FOLD = "Fold it on the page: db_write, op update, path commits/{key}, with this object as data, unchanged:"
-IN_RECORD = "RECORDED: {key} is in this session's record, so no page write is owed"
+NO_MESSAGE = "No message of {repo} is held under {key}, so there is no card to close"
+CLOSED_LINE = "CLOSED: {key}"
+HELD_LINE = "{state}: {key} ({checkout}): {subject}"
+READY_WORD = "READY"
+NOT_READY_WORD = "NOT READY"
+NONE_HELD = "no commit card is open in this session"
 MISSING_LINE = "MISSING: {problem}"
 CHECK_OK = (
-    "OK: every repo this session worked in or gated green and still dirty has its current commit message in the"
-    " parking lot"
+    "OK: every repo this session worked in or gated green and still dirty has its current commit message in a card"
 )
-BAD_NAME = "session name must be 1-64 letters, digits, spaces, dots, underscores or hyphens"
-PAGE_LINE = "PAGE: {page}"
-URL_LINE = "URL: {url}"
-UNPUBLISHED = "not published yet: publish PAGE, then run record-url <url>"
-NOT_PUBLISHED = "not published yet"
-NOT_RENDERED = "not rendered: run render <session id>"
-NOT_AN_ARTIFACT = "not a claude.ai artifact url: {url}"
-URL_KEPT = "this session's page is already {url}; a session keeps one page, so the URL is never replaced"
 SUCCEEDED_EXIT = 0
 JSON_INDENT = 2
 UNPROVEN_PART = 2
@@ -148,10 +122,6 @@ class LotFiles(RealPaths, Protocol):
     def read_text(self, path: str, *, errors: str) -> str: ...
 
     def write_text(self, path: str, text: str) -> None: ...
-
-    def read_bytes(self, path: str) -> bytes: ...
-
-    def write_bytes(self, path: str, data: bytes) -> None: ...
 
     def remove(self, path: str) -> None: ...
 
@@ -208,13 +178,11 @@ class Lot:
     session: str
     workspace: str
     folder: str
-    template: str
     files: LotFiles
     rule: CommitRule
     fingerprinted: Callable[[str], bool]
     allowed: Sequence[str]
     now: Callable[[], datetime]
-    recorded: bool = False
 
 
 @dataclass(frozen=True)
@@ -223,7 +191,6 @@ class CommitRequest:
     message_file: str
     checkout: str | None = None
     not_ready: str | None = None
-    gate_starting: bool = False
 
 
 @dataclass
@@ -275,51 +242,6 @@ def same_card(path: str, entry: Record, files: LotFiles) -> bool:
     }
 
 
-def template_text(path: str, files: LotFiles) -> str:
-    return files.read_bytes(path).decode()
-
-
-def state_path(lot: Lot) -> str:
-    return os.path.join(lot.folder, parking_lot_fields.STATE_FILE)
-
-
-def page_file(lot: Lot) -> str:
-    return os.path.join(lot.folder, PAGE_FILE)
-
-
-def read_state(lot: Lot) -> Record:
-    try:
-        state = read_record(state_path(lot), lot.files)
-    except FileNotFoundError:
-        return {}
-    return state if isinstance(state, dict) else {}
-
-
-def write_state(lot: Lot, state: Record) -> None:
-    lot.files.write_text(state_path(lot), json.dumps(state, indent=JSON_INDENT))
-
-
-def rendered(lot: Lot, name: str) -> str:
-    return template_text(lot.template, lot.files).replace(SESSION_ID_SLOT, lot.session).replace(SESSION_SLOT, name)
-
-
-def stale_page_problem(lot: Lot) -> str | None:
-    state = read_state(lot)
-    name = state.get(STATE_NAME)
-    if not state.get(parking_lot_fields.STATE_PAGE) or not name:
-        return None
-    page = page_file(lot)
-    try:
-        current: str | None = lot.files.read_bytes(page).decode()
-    except OSError:
-        current = None
-    if current == rendered(lot, name):
-        return None
-    return STALE_PAGE.format(
-        page=state.get(parking_lot_fields.STATE_URL) or page, template=lot.template, name=name, path=page
-    )
-
-
 NOT_BEHIND = 0
 
 
@@ -341,8 +263,6 @@ def card(lot: Lot, request: CommitRequest, path: str, message: str, files: list[
     editing = rule.items_in_flight(lot.session).get(request.repo) or []
     state, found = rule.gate_state(request.repo, lot.workspace, lot.session, path)
     record = found or {}
-    if request.gate_starting:
-        state = GATE_RUNNING
     covered = gate_covered(files, lot.fingerprinted)
     lines = []
     if not covered:
@@ -372,9 +292,6 @@ def card(lot: Lot, request: CommitRequest, path: str, message: str, files: list[
 
 def commit(lot: Lot, request: CommitRequest) -> Outcome:
     check_repo(request.repo, lot)
-    stale = stale_page_problem(lot)
-    if stale:
-        return refused(stale)
     rule = lot.rule
     path = rule.resolve_checkout(request.repo, lot.workspace, lot.session, request.checkout)
     lines = [CHECKOUT_LINE.format(path=path)]
@@ -408,11 +325,7 @@ def commit(lot: Lot, request: CommitRequest) -> Outcome:
     lot.files.make_dirs(os.path.dirname(out))
     lot.files.write_text(out, json.dumps(entry, indent=JSON_INDENT))
     rule.mark_pending(out, entry[WRITTEN_AT])
-    return Outcome(SUCCEEDED_EXIT, [*lines, COMMIT_LINE.format(path=out), *page_step(lot, PUBLISH, key, entry)])
-
-
-def page_step(lot: Lot, step: str, key: str, entry: Record) -> list[str]:
-    return [IN_RECORD.format(key=key)] if lot.recorded else [step.format(key=key), json.dumps(entry)]
+    return Outcome(SUCCEEDED_EXIT, [*lines, COMMIT_LINE.format(path=out)])
 
 
 def landed_card(lot: Lot, repo: str, path: str, entry: Record) -> Record:
@@ -458,7 +371,7 @@ def committed(lot: Lot, repo: str) -> Outcome:
             lines.append(NO_MESSAGE.format(repo=repo, key=key))
             continue
         lot.files.write_text(rule.landed_path(lot.session, repo, key), json.dumps(landed, indent=JSON_INDENT))
-        lines += page_step(lot, FOLD, key, landed)
+        lines.append(CLOSED_LINE.format(key=key))
     return refused(text_lines.LINE_END.join(kept), lines) if kept else Outcome(SUCCEEDED_EXIT, lines)
 
 
@@ -469,56 +382,29 @@ def check(lot: Lot) -> Outcome:
     return Outcome(REFUSED_EXIT, [MISSING_LINE.format(problem=line) for line in found])
 
 
-def render(lot: Lot, name: str) -> Outcome:
-    if not SESSION_NAME.fullmatch(name):
-        return refused(BAD_NAME)
-    out = page_file(lot)
-    lot.files.write_bytes(out, rendered(lot, name).encode())
-    state = read_state(lot)
-    state[STATE_NAME] = name
-    state[parking_lot_fields.STATE_PAGE] = out
-    write_state(lot, state)
-    return Outcome(
-        SUCCEEDED_EXIT,
-        [PAGE_LINE.format(page=out), URL_LINE.format(url=state.get(parking_lot_fields.STATE_URL) or UNPUBLISHED)],
+def held_line(key: str, entry: Record) -> str:
+    return HELD_LINE.format(
+        state=READY_WORD if entry.get(READY) else NOT_READY_WORD,
+        key=key,
+        checkout=entry.get(CHECKOUT),
+        subject=next(iter(str(entry.get(MESSAGE)).splitlines()), None),
     )
-
-
-def record_url(lot: Lot, url: str) -> Outcome:
-    if not ARTIFACT_URL.fullmatch(url):
-        return refused(NOT_AN_ARTIFACT.format(url=url))
-    state = read_state(lot)
-    if state.get(parking_lot_fields.STATE_URL) and state[parking_lot_fields.STATE_URL] != url:
-        return refused(URL_KEPT.format(url=state[parking_lot_fields.STATE_URL]))
-    state[parking_lot_fields.STATE_URL] = url
-    write_state(lot, state)
-    return Outcome(SUCCEEDED_EXIT, [URL_LINE.format(url=url)])
 
 
 def show(lot: Lot) -> Outcome:
-    state = read_state(lot)
-    page = PAGE_LINE.format(page=state.get(parking_lot_fields.STATE_PAGE) or NOT_RENDERED)
-    return Outcome(
-        SUCCEEDED_EXIT, [page, URL_LINE.format(url=state.get(parking_lot_fields.STATE_URL) or NOT_PUBLISHED)]
-    )
+    held = lot.rule.held_messages(lot.session)
+    return Outcome(SUCCEEDED_EXIT, [held_line(key, entry) for key, entry in held] or [NONE_HELD])
 
 
 def run(options: argparse.Namespace, lot: Lot) -> Outcome:
     lot.files.make_dirs(lot.folder)
-    if options.command == RENDER:
-        return render(lot, options.name)
-    if options.command == RECORD_URL:
-        return record_url(lot, options.url)
     if options.command == CHECK:
         return check(lot)
     if options.command == SHOW:
         return show(lot)
     try:
         if options.command == COMMIT:
-            request = CommitRequest(
-                options.repo, options.message_file, options.checkout, options.not_ready, options.gate_starting
-            )
-            return commit(lot, request)
+            return commit(lot, CommitRequest(options.repo, options.message_file, options.checkout, options.not_ready))
         return committed(lot, options.repo)
     except (ValueError, RuntimeError) as error:
         return refused(str(error))
@@ -531,16 +417,10 @@ def run_in(options: argparse.Namespace, environ: Mapping[str, str], lot_for: Cal
 
 CHECKOUT_OPTION = "--checkout"
 NOT_READY_OPTION = "--not-ready"
-GATE_STARTING_OPTION = "--gate-starting"
 PROGRAM_NAME = "parking_lot.py"
 COMMAND_DEST = "command"
-NAME_ARGUMENT = "name"
-URL_ARGUMENT = "url"
 MESSAGE_FILE_ARGUMENT = "message_file"
-STORE_TRUE = "store_true"
-RENDER_HELP = "render the session's page"
-RECORD_URL_HELP = "record the page's published URL"
-SHOW_HELP = "print the page and its URL"
+SHOW_HELP = "list the open commit cards"
 COMMIT_HELP = "write the repo's commit card"
 CHECKOUT_HELP = (
     "the main checkout or a registered worktree of the repo the message covers; by default the checkout this"
@@ -551,7 +431,6 @@ NOT_READY_HELP = (
     "a further reason the operator should not commit this card yet; readiness is otherwise computed: never"
     " while an item is being edited, a gate runs, or gate-covered files lack a pass on the current tree"
 )
-GATE_STARTING_HELP = "write the card as showing a gate running on the checkout, published before that gate is launched"
 COMMITTED_HELP = "retire the repo's committed cards"
 CHECK_HELP = "fail while a card is owed"
 
@@ -559,15 +438,12 @@ CHECK_HELP = "fail while a card is owed"
 def parser() -> argparse.ArgumentParser:
     command = argparse.ArgumentParser(prog=PROGRAM_NAME)
     commands = command.add_subparsers(dest=COMMAND_DEST, required=True)
-    commands.add_parser(RENDER, help=RENDER_HELP).add_argument(NAME_ARGUMENT)
-    commands.add_parser(RECORD_URL, help=RECORD_URL_HELP).add_argument(URL_ARGUMENT)
     commands.add_parser(SHOW, help=SHOW_HELP)
     add = commands.add_parser(COMMIT, help=COMMIT_HELP)
     add.add_argument(REPO)
     add.add_argument(MESSAGE_FILE_ARGUMENT)
     add.add_argument(CHECKOUT_OPTION, default=None, help=CHECKOUT_HELP)
     add.add_argument(NOT_READY_OPTION, default=None, help=NOT_READY_HELP)
-    add.add_argument(GATE_STARTING_OPTION, action=STORE_TRUE, help=GATE_STARTING_HELP)
     commands.add_parser(COMMITTED, help=COMMITTED_HELP).add_argument(REPO)
     commands.add_parser(CHECK, help=CHECK_HELP)
     return command

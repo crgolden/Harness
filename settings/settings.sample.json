@@ -2,8 +2,9 @@
   "env": {
     "HARNESS_ROOT": "Harness",
     "HARNESS_WORKSPACE": ".",
-    "HARNESS_BOARD_URL": "https://claude.ai/artifact/<board id>",
     "HARNESS_OPERATOR_PUBLIC_KEY": "<base64 RSA modulus>",
+    "HARNESS_RUN_QUEUE_PIPE": "<pipe name>",
+    "HARNESS_CARETAKER_INSTRUCTIONS": "config/CARETAKER.md",
     "HARNESS_MESSAGES": "config/messages.json",
     "HARNESS_REPO_GUIDE": "docs/repos/{repo}.md",
     "HARNESS_DOCS_FOLDER": "docs",
@@ -116,6 +117,36 @@
               "-c",
               "import os,runpy,sys\nr=os.path.join(os.environ.get('CLAUDE_PROJECT_DIR',''),os.environ.get('HARNESS_ROOT') or '?')\nsys.path.insert(0,r)\np=os.path.join(r,'harness','entries','message_display_hook.py')\ntry:runpy.run_path(p,run_name='__main__')\nexcept OSError:pass\n"
             ]
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-c",
+              "import os,runpy,sys\nr=os.path.join(os.environ.get('CLAUDE_PROJECT_DIR',''),os.environ.get('HARNESS_ROOT') or '?')\nsys.path.insert(0,r)\np=os.path.join(r,'harness','entries','permission_request_hook.py')\ntry:runpy.run_path(p,run_name='__main__')\nexcept OSError:pass\n"
+            ]
+          }
+        ]
+      }
+    ],
+    "FileChanged": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-c",
+              "import os,runpy,sys\nr=os.path.join(os.environ.get('CLAUDE_PROJECT_DIR',''),os.environ.get('HARNESS_ROOT') or '?')\nsys.path.insert(0,r)\np=os.path.join(r,'harness','entries','file_changed_hook.py')\ntry:runpy.run_path(p,run_name='__main__')\nexcept OSError:pass\n"
+            ],
+            "asyncRewake": true
           }
         ]
       }

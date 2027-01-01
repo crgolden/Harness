@@ -12,17 +12,16 @@ are one check each:
 | Tools | Check | Rows |
 |---|---|---|
 | every tool | `peer_message_check.py`: a peer's question waits for its `SendMessage` reply | `test_peer_message_check.py` |
-| every tool | `goal_check.py`: no goal, no registration, no consent, neither a session record nor a parking-lot page | `tests/hooks/test_goal_check.py` |
+| every tool | `goal_check.py`: no goal, or no session record | `tests/hooks/test_goal_check.py` |
 | `Edit`, `Write`, `NotebookEdit` | `main_checkout_check.py`: no file-tool write in the hooks' own checkout on its default branch; a hook change ejects | `test_main_checkout_check.py` |
 | `PowerShell`, `Monitor` | `shell_command_rules.py`: shell-command deny branches plus the allow tail | `test_shell_command_rules.py`, `test_shell_command_scripts.py`, `test_shell_command_worktrees.py`, `test_stash_rule.py` |
 | `PowerShell`, `Monitor` | `gate_cadence_check.py`: hold every quality-check command to the gate protocol | `test_cadence_*.py`, `test_command_history_*.py` |
 | `Edit`, `Write` | `doc_state_check.py`: refuse to write operational state into a permanent markdown doc, or any edit of a work-product declaration | `test_doc_state_check.py` |
 | `Read`, `Grep`, `Glob` | `read_scope_check.py`: no read a permission prompt would freeze the session on | `test_read_scope_check.py` |
-| the claude-artifacts db and publish tools, `Edit`, `Write` | `artifact_check.py`: the parking-lot page's shape; an agent never answers a question | `test_artifact_*.py` |
 | file tools | `short_path_check.py`: no 8.3 short spelling | `test_short_path_check.py` |
-| `Edit`, `Write`, `NotebookEdit` | `protected_path_check.py`: the master's writes to paths Claude Code protects; any session's write to the operator's part of a session record | `test_protected_path_check.py` |
-| every tool | `card_owed_check.py`: while a gate verdict's actions are owed (`card_owed.py`, which reads and writes only through the `Cards` its caller hands in, `process_cards()` the live one: a commit card the verdict or the page left behind, a card not showing this session's running gate, a card showing a gate running when none is (its process gone, or its launch refused; a launch whose background task is still live is a gate starting, not a refused one), a card reading ready while an item of its repo is edited, an edit after a card read ready, each waiting session not told the verdict (one that declared its wait, one in the gate queue since before the run finished, one whose last stop was a `QUEUED:` naming this session), a running session on this machine not told this session's gate was cancelled before it released the slot (`gate_turn.handover_owed`, one line per session, queued or not), a red gate with no item to fix it, a drifted gate not run again, a card whose checkout holds no uncommitted file, which owes its landed copy unless this session's own `refs/sessions/<id>/stash` exists in that checkout (`parking_lot_commits.set_aside`), when it owes the restore instead, since the work is set aside, not landed), every tool is refused but reads, the page, messages, a write in a session scratchpad, a probe, a full gate run once its starting card is published, the card, declaration, queue and status CLIs, the git catch-up, the revert of a file (`git restore`, `git checkout --`) and the steps that set uncommitted work aside under the session's own ref and restore it, as the stash rule names them (`git add -A`, `git stash create`, `git update-ref refs/sessions/...`, `git apply --3way <patch>`, `git stash apply refs/sessions/...` with or without `--index`): every remedy an owed line names. While every owed line is a card's, an Edit, Write or shell command naming only absolute paths outside each owed card's checkout runs too, so a card owes only its own checkout's work; a waiting session's line names no checkout, so work in every checkout waits for that message, and so does the next full gate launch. A card is judged only when `parking_lot.py commit` wrote it (its `.pending` marker holds the card's `writtenAt`), so a card an earlier version left behind owes nothing. The page is the operator's only view, so two changes wait for it first, owed or not: a full `gate.ps1` launch (not a `-Only` probe) of a checkout with a card is refused until that card is published showing the gate starting (`parking_lot.py commit --gate-starting`), and a Write or Edit into a checkout whose card reads ready to commit is refused until a not-ready card is published | `tests/hooks/test_card_owed.py` (the judgment, on a `card_bench.Bench`), `tests/hooks/test_card_owed_check.py` (the check) |
-| claude-artifacts `db_write`, `SendMessage`, `PowerShell`, `Bash` (`PostToolUse`) | `invoke_card_publish_record.py`: a commits write whose result says it committed stamps the card published; a delivered message to a waiting session stamps it told, and one to the gate queue's head marks the slot's handover delivered; a backgrounded `gate.ps1` launch is recorded in the session's launch marker under its checkout (`card_owed.record_launch`) | `tests/hooks/test_card_publish_record.py` |
+| `Edit`, `Write`, `NotebookEdit` | `protected_path_check.py`: an unattended session's writes to paths Claude Code protects; any session's write to the operator's part of a session record | `test_protected_path_check.py` |
+| every tool | `card_owed_check.py`: while a finished gate still owes work, every tool is refused but the ones that do that work ("The card check" below) | `tests/hooks/test_card_owed.py` (the judgment, on a `card_bench.Bench`), `tests/hooks/test_card_owed_check.py` (the check) |
+| `SendMessage`, `PowerShell`, `Bash` (`PostToolUse`) | `invoke_gate_record.py`: a delivered message to a waiting session stamps it told, and one to the gate queue's head marks the slot's handover delivered; a backgrounded `gate.ps1` launch is recorded in the session's launch marker under its checkout (`card_owed.record_launch`) | `tests/hooks/test_gate_record.py` |
 | `Edit`, `Write`, `NotebookEdit` (`PostToolUse`) | `invoke_write_record.py`: adds the written file and its digest to the session's write record (`<session>.repos.json`, `<session>.written.json`) as it lands, so `parking_lot.py commit` never reads the transcript and an interrupted turn loses no edit | `test_write_record.py` |
 | `Edit`, `Write` (`PostToolUse`) | `invoke_comment_reminder.py`: the comment-policy reminder when an edit adds a comment line; context only | `test_comment_reminder.py` |
 | `Edit`, `Write` (`PostToolUse`) | `invoke_doc_prose_reminder.py`: the no-anecdote reminder when an edit adds prose to a permanent doc; context only | `test_doc_prose_reminder.py` |
@@ -323,8 +322,8 @@ a reference no check makes a session read; what belongs here is the wiring, the 
   bounded by Claude Code's hook timeout, which the dispatcher entry's `onFailure: "block"` turns into a block
   (Failure behavior above). It never answers `ask`: a session nobody watches, such as the master, cannot
   answer a prompt and would wait on it for good.
-- **The operator and page readers ask the transcript handler.** `operator_texts`, `goal_pin`'s goal readers and
-  `artifact_check.page_answers` ask `harness.transcripts.session` (STOP-HOOK.md, "No stop re-reads the whole
+- **The operator readers ask the transcript handler.** `operator_texts` and `goal_pin`'s goal readers ask
+  `harness.transcripts.session` (STOP-HOOK.md, "No stop re-reads the whole
   transcript"), whose store indexes only the bytes appended since its last call and answers from columns: a record's
   type, origin and meta flag, and the tool calls a line carries with each one's tool name, so a reader finds a call by
   its tool and the call's result by id, never by what the result text happens to say. The store holds each record's
@@ -468,6 +467,10 @@ a reference no check makes a session read; what belongs here is the wiring, the 
   pause (`is_settle_pause`): a single literal of at most `SETTLE_PAUSE_SECONDS` (5 s) on its own line, outside
   any loop and away from gate or session state, in a script that does something besides import and sleep. A
   script whose only work is a sleep, or whose pause is read at run time, exists to pass time.
+  A browser script (`playwright-cli ... --filename=<path>`) is read by `browser_wait.py`, which knows JavaScript's
+  waits (`BROWSER_WAIT_REASON`): a loop on the clock, an endless loop that waits, a fixed pause in a loop or past
+  `SETTLE_PAUSE_SECONDS`, and a page wait past `LONGEST_PAGE_WAIT_SECONDS` (60 s) or with no limit. Waiting for an
+  element or a page state within that limit is how a browser test works, so it is no wait.
 - **A repeated status poll** (`repeated_poll`, `REPEATED_POLL_REASON`) passes time the same way: a status command
   (`RE_STATUS_POLL`: `gate_status.py`, `hook_status.py`, `GateSlot.ps1 -Status`, `Get-ScheduledTaskInfo`) is refused
   when the same command, spaces aside, already ran since the last thing that could change its answer. That is an
@@ -506,7 +509,10 @@ a reference no check makes a session read; what belongs here is the wiring, the 
 - **A re-run with nothing changed asks** (`UNCHANGED_REASON`): no Edit or Write of a non-markdown file since this
   session's last gate, and nothing git changed in the gated script's checkout since then
   (`checkout_changed_since`: a HEAD committed later, or a changed or untracked file written later). A pull,
-  merge or rebase is a change, so the gate after it runs without asking. For a repo's checked-in `gate.ps1`
+  merge or rebase is a change, so the gate after it runs without asking. So is a package install
+  (`packages_installed_since`: `npm ci`, `install` or `i` run on its own with `--prefix`), which writes only ignored
+  files: this session ran it in that checkout after the last gate launched, and it finished without an error. One
+  still running, moved to the background, failed, or in another checkout still asks. For a repo's checked-in `gate.ps1`
   the comparison is per checkout (`same_checkout_history`): only earlier gates of that same checkout, and only
   edits inside it plus shell edits with no path, so the first gate of a worktree after a gate of the main
   checkout is not a re-run. Any other gate script compares against every earlier gate and edit.
@@ -609,7 +615,7 @@ a reference no check makes a session read; what belongs here is the wiring, the 
   item or a standing one, is denied unless its approval directs it (`directive_problem`): the quoted words lie
   within one sentence of an operator message that does not end in `?` (a sentence ends at `.`, `!` or `?` before
   whitespace or the end, or at a line break, so a path stays whole), or a bare `qN approved` names a question this
-  session parked (its own `db_write` to `questions`) that shares four consecutive words with the item.
+  session parked in its session record that shares four consecutive words with the item.
   An operator question that asks for a change approves adding that change, since the operator directed it, and
   never a drop or a reword; an approval of other work authorizes nothing, and no refusal of a directed change offers
   parking as its remedy.
@@ -854,10 +860,8 @@ own `main()` calls, so every check keeps its harness.
   `cadence-<UTC date>.log` beside it: one span per check it ran
   (`script_abuse`, `in_turn_poll`, `classify`, `command_refusal`, `evaluate_probe`,
   `script_and_checkout_refusal`, `session_history`), so a slow `check:harness.hooks.gate_cadence_check`
-  span on the dispatcher's line is read down to the check that took it. The artifact check does the same in
-  `artifact-<UTC date>.log` (`state_file`, `publish`, `master_turn`, `refused_resend`, `foreign_page`,
-  `landed_writes`, `answered`, `made_work`, `entries`), and the page-read reminder in `page-read-<UTC date>.log`
-  (`marker`, `page_url`, `pending`); each line is written even when a check raises.
+  span on the dispatcher's line is read down to the check that took it. The line
+  is written even when a check raises.
 - **`PostToolUse` cannot undo an edit**, so a failing reminder is surfaced as a `systemMessage` to the
   operator and as context to the agent rather than vanishing.
 - **The launcher is the only part a stale checkout cannot lose.** A hook that cannot start is a non-blocking
@@ -881,7 +885,7 @@ own `main()` calls, so every check keeps its harness.
   changes no answer. A bootstrap that finds no launcher file writes no line.
 - **A hook finishes on the version it started.** Most modules load when a check first needs them, so a pull that lands
   while a hook runs would hand it one module of the old version and the next of the new. Before it loads its hook, each
-  launcher (and `message_display_hook.py`, which has none) calls `hold` in `adapters/started_version_io.py`, which
+  launcher (and `message_display_hook.py`, `permission_request_hook.py` and `file_changed_hook.py`, which have none) calls `hold` in `adapters/started_version_io.py`, which
   notes the time and the size of git's `HEAD` log. From then on a `harness` module whose source was written later, or
   that the pull removed, is loaded from the commit the checkout was on when the hook started; one
   `git cat-file --batch`, started at the first such module, answers for all of them. `hold` returns the function that
@@ -912,8 +916,8 @@ own `main()` calls, so every check keeps its harness.
   (`session_start_io.process_start`), each step timed under its own span, and `respond` reads the payload text, a
   payload that is no JSON or no mapping read as empty. The decisions' rows are in `tests/hooks/test_session_start.py`,
   the composition's and the framing's in `tests/hooks/test_session_start_gather.py`. A short card of the Stop-hook
-  rules (`RULES_CARD_LINE`) names every stop token and points to `stop-hook-rules.txt` and the artifact-usage skill's
-  `SKILL.md`, which a session opens only when it needs the detail. **The whole output stays under
+  rules (`RULES_CARD_LINE`) names every stop token and points to `stop-hook-rules.txt`,
+  which a session opens only when it needs the detail. **The whole output stays under
   `claude_code_protocol.ADDITIONAL_CONTEXT_LIMIT`**, past which Claude Code saves a hook's context to a file and shows
   only a preview: `context_text` cuts the lines at `LINES_ROOM` and the restored answers at the room left, each cut
   ending in a note that says so, and the steps that can run long come last. `AGENT_MACHINE_TYPE` is read from the
@@ -923,8 +927,7 @@ own `main()` calls, so every check keeps its harness.
   only shown. Before a skill is linked from it, the checkout the hook
   runs from is fast-forwarded to origin's default branch (`session_start.sync`), only on that branch with no local
   commits, no uncommitted file that differs from origin and no gate holding the account's slot; a checkout left
-  behind is reported to both readers, and so is a missing board URL (`HARNESS_BOARD_URL`), whose value goes in
-  context. Every skill under the checkout's `skills` gets a junction in `<workspace>\.claude\skills`, a junction into the
+  behind is reported to both readers. Every skill under the checkout's `skills` gets a junction in `<workspace>\.claude\skills`, a junction into the
   source whose skill is gone is removed, a junction pointing elsewhere is repointed into the checkout and reported,
   and a copy is reported and left. A
   `CLAUDE_CODE_TMPDIR` whose DACL is already protected with exactly the wanted entries is left alone; any other is
@@ -932,12 +935,12 @@ own `main()` calls, so every check keeps its harness.
   platform difference read from the Windows version. A session whose working directory is the checkout gets a
   `systemMessage` to start Claude Code in the workspace, since a session there keeps a project folder no other
   session or hook reads. A session outside the workspace gets one short line and none of the context, since the
-  board and the rules are the workspace's. After a compaction, the operator's answers read back from the session's
-  parking-lot page (`answered_questions.py`) go back in context, each cut to one line, since the summary
+  rules are the workspace's. After a compaction, the operator's answers read back from the session
+  record (`answered_questions.py`) go back in context, each cut to one line, since the summary
   paraphrases or drops them; a failure to read them is reported, never fatal. After a compaction or a resume, the
   session's open items, open questions, unread answers and goal go back too (`open_work.py`), read from its
   declaration and its session record, with the goal last since it can be long. At every start, a session record sync
-  that is failing, has stopped or never ran is told to both readers (`record_sync.py`), since the sync cannot report
+  that is failing, wholly or in part, has stopped or never ran is told to both readers (`record_sync.py`), since the sync cannot report
   its own silence.
 - **`main_checkout_check.py` keeps the hooks' own checkout out of a session's reach.** It denies an
   `Edit`, `Write` or `NotebookEdit` of any path in the checkout on `main` (resolved, so a skill edited through a
@@ -961,18 +964,17 @@ own `main()` calls, so every check keeps its harness.
   `AskUserQuestion` until a goal is in force: the operator's `/goal`, else their newest `GOAL:` line, read
   by `goal_pin.goal_in_force` (STOP-HOOK.md, "The goal is the operator's"). The session must open with one,
   before its third operator message; `GOAL: none` retires a text goal and the session is refused again. The Stop
-  hook holds every earned stop to restating the goal (`stop-hook-rules.txt`, "The goal").
-- **With a goal in force, the session's page comes before any work, and no document does.** No check makes a session
-  read a file first: a guide or a rules file is a reference it opens when it needs one. Until
-  `%TEMP%\claude\parking-lot\<session>\state.json` records a URL or the session has a record
-  (`session_obligations.question_place`), only the setup calls run: `session_record_cli.py start`, `Read`, `Skill`,
-  `ToolSearch`, the claude-artifacts publish and db tools, `declare_capabilities`, and a PowerShell command opening `python ...parking_lot.py render|record-url|show` or
-  `Get-Date`. The rule holds a session whose newest `hook_additional_context` attachment for `SessionStart`
-  (`goal_check.session_start`) is no older than the goal check file's modification time; a transcript with none
-  (a fixture, the triage runner, which has its own hooks) is unaffected. The dispatcher
-  passes `tool_input` to the goal check for this. Every read goes through a `Goals` (the files, the places the
-  registration reads, the board, the prompt rule, the goal pin, the goal records, the session start, the first
-  stamped record and the recorded page); `process_goals()` builds the live one, and `tests/hooks/test_goal_check.py` holds the rows on fakes.
+  hook holds every earned stop to restating the goal (`stop-hook-rules.txt`, "The goal"). A caretaker run
+  (`HARNESS_CARETAKER_RUN`) owes no goal: it works one event, declared as an item (ARCHITECTURE.md, "Caretaker runs").
+- **With a goal in force, the session record comes before any work, and no document does.** No check makes a session
+  read a file first: a guide or a rules file is a reference it opens when it needs one. Until the session has a
+  record (`recorded_questions.recorded_place`), only the setup calls run: `session_record_cli.py start`, `Read`,
+  `Grep`, `Glob`, `Skill`, `ToolSearch` and `Get-Date`. `start` works with no sync service too, on this machine
+  alone, and says so (ARCHITECTURE.md, "Session records"). The rule holds a session whose newest
+  `hook_additional_context` attachment for `SessionStart` (`goal_check.session_start`) is no older than the goal check
+  file's modification time; a transcript with none (a fixture, the triage runner, which has its own hooks) is
+  unaffected. The dispatcher passes `tool_input` to the goal check for this. Every read goes through a `Goals`, which
+  `process_goals()` builds live, and `tests/hooks/test_goal_check.py` holds the rows on fakes.
 - **The eject fires only on an attempt to change the hook that judges the session.** Before any check runs,
   the dispatcher halts a quarantined session (`session_quarantine.py`: a record, or an eject halt in its transcript,
   newer than the operator's release) with `continue: false` and a deny, so it cannot release itself. It writes that record when a `PreToolUse` call is a hook change
@@ -998,18 +1000,18 @@ run after a change to the merge or the failure policy, mutate it (reverse `PRECE
 
 ## The protected-path check: `Edit|Write|NotebookEdit` -> `protected_path_check.py`
 
-**The master session never makes a file-tool write that no allow rule can pre-approve.** Claude Code never
+**An unattended session never makes a file-tool write that no allow rule can pre-approve.** Claude Code never
 auto-approves a Write, Edit or NotebookEdit to a protected path, whatever `settings.json` allows (an
 `Edit(~/.claude/**)` rule and an `additionalDirectories` entry included; permission-modes docs, "Protected paths"),
 while reads there pass the allow rules and `.github` is an ordinary folder. The protected paths are the folders
 `.claude`, `.git`, `.config\git`, `.vscode`, `.idea`, `.husky`, `.cargo`, `.devcontainer`, `.yarn` and `.mvn`, and the
 files in `PROTECTED_FILES`: git, shell and package-manager startup files, hook-runner configs, `.mcp.json` and
-`.claude.json`, plus a worktree's `.git` file. A prompt in the master waits for good, since nobody answers it, so for
-a session `master_session.runs_as` names the master the check denies such a write in any spelling of its path (as
+`.claude.json`, plus a worktree's `.git` file. Nobody answers a prompt in the master session or a caretaker run, so for
+a session `master_session.unattended` names the check denies such a write in any spelling of its path (as
 given, long, resolved through a junction). It lets through the `.claude` exceptions a call can be checked against:
 Claude's own worktrees under `.claude\worktrees`, and a markdown file in the calling session's own project memory
 folder, the one its transcript sits in; memory markdown of another project still prompts. The other documented exceptions belong to the current session's own plan file or background-job scratch,
-which a call does not show, so they stay denied: a deny never hangs the master. For `.claude` the reason names a
+which a call does not show, so they stay denied: a deny never hangs a session. For `.claude` the reason names a
 script run through PowerShell; for the rest, whose files can run as code or change how a tool runs later, it says to
 leave the write out and report it for a session the operator attends, since no route may stand in for that approval.
 Every other session is left to the normal permission flow, where the operator answers.
@@ -1067,58 +1069,42 @@ a running gate or an idle cycle is noise they must read and dismiss. The check d
 push's text (case and spacing ignored), and one naming no question id (`qN`) absent from every earlier push of the
 session and no landing or decision for the operator (a landing verb from `landing_words.py`, or approve, answer,
 decide, choose, sign in, run). A push naming only question ids an earlier push named is denied unless it asks a
-landing, since a pushed question is answered on the page, not re-asked. The Stop hook's master rule asks for exactly
+landing, since a pushed question is answered in the session record, not re-asked. The Stop hook's master rule asks for exactly
 the pushes this one lets through: each parked question, once. Its rows are `tests/hooks/test_push_check.py`, on a
 `Pushes` bundle of the transcript's push records, the parked-question reader and the error recorder.
 
-## The artifact check: `claude-artifacts tools|Edit|Write` -> `artifact_check.py`
+## The card check: every tool -> `card_owed_check.py`
 
-**An agent never answers a parking-lot question, and uses the page only as it is built to be used.** An agent
-writes a page's store as the owner, exactly as the operator does, so the store cannot tell their writes apart. The
-operator answers with the page's own controls in the browser, which no hook sees; an agent writes through tool calls,
-which this check sees first. So every agent write to a recorded page (any session's `parking-lot/<session>/state.json`
-URL) is held to the page's shape, and none may set, change or remove an answer:
-- **Questions:** no `answer` or `answeredAt` from an agent, in `data`, `file_path`, a `batch` entry or a
-  `str_replace`; a new question is `qN-slug`, `status: "open"`, with its context, recommendation, options,
-  `askedBy` and a measured `askedAt`; an update sets status only to `withdrawn`, with a `withdrawnReason`; no
-  question is deleted.
-- **The rest of the page:** a ledger entry is `NN-slug` with a measured `at`, `summary` and `evidence`, and is never
-  deleted; a commit message is exactly the object `parking_lot.py commit` wrote, or the landed copy
-  `parking_lot.py committed` wrote (`<key>.landed`), which folds the card; `session/goal` carries its fields; no
-  other collection is written.
-- **The write consent is Claude Code's, not this check's.** In a turn the operator's own message did not start (a
-  task notification, a peer message, a Stop-hook continuation), Claude Code asks once for consent to edit artifact
-  data ("Approving covers data edits to any artifact for the rest of this session"), with
-  `requires_user_interaction` and `suppress_always_allow_rule` set, so no allow rule or hook grants it.
-- **Data goes inline, never as `file_path`.** Claude Code asks the operator to approve every store write that reads
-  a local file, one at a time, whatever the allow rules say; inline data asks nothing. So every write to a page
-  is refused with `file_path`, and a commit message is sent as the object `parking_lot.py commit` prints.
-- **The page itself:** a publish is the rendered template unchanged (`rendered_template`), with no assets, and the
-  page is never deleted; no file tool edits a page's `state.json`, and `parking_lot.py record-url` refuses to
-  replace a recorded URL.
+**A finished gate's work comes before any other.** `card_owed.py` says what is owed, reading and writing only through
+the `Cards` its caller hands in (`process_cards()` is the live one):
+- a commit card a later verdict left behind;
+- a card whose checkout holds nothing uncommitted while the session's own `refs/sessions/<id>/stash` exists there
+  (`parking_lot_commits.set_aside`), which owes the restore, since that work is set aside, not landed. With no such
+  ref the card owes nothing;
+- each waiting session not told the verdict: one that declared its wait, one in the gate queue since before the run
+  finished, one whose last stop was a `QUEUED:` naming this session;
+- a running session on this machine not told that this session's gate was cancelled before it released the slot
+  (`gate_turn.handover_owed`, one line per session, queued or not);
+- a red gate with no item to fix it, and a drifted gate not run again.
 
-**Page answers count as the operator's words.** `page_answers` returns every answered question this session read
-back from a page it published itself (the URL comes from Claude Code's own publish result, never a file a session
-writes), leaving out any question this session ever wrote an answer to. `operator_words.operator_texts`
-adds them to the operator's chat messages, so a work-product approval, an acceptance check or a dropped item can
-quote a page answer exactly as it quotes a chat message. The rules for agents are the artifact-usage skill, which
-the SessionStart hook's card points to.
+Meanwhile every tool is refused but `DISCHARGING_TOOLS`, a write in a session scratchpad, a command naming one of
+`DISCHARGING_COMMANDS`, a read-only or `ruff` command, the git catch-up, the revert of a file (`git restore`,
+`git checkout --`) and the steps that set work aside under the session's own ref and restore it, as the stash rule
+names them: every remedy an owed line names. While every owed line names a checkout, an Edit, Write or shell command
+naming only absolute paths outside those checkouts runs too. A waiting session's line names none, so all work waits
+for that message. A full gate launch waits for that message alone.
 
-**Wiring and rows.** Every read reaches the machine through a frozen `Page` (the files, every session's parking-lot
-folder and this session's, the page template, the commit messages written for a checkout, the cadence hook's
-declaration readers and the made-work judge, the environment, whether the turn holds page writes, the keyed page
-questions (`PageReads`), the error recorder and the timings); `process_page()` is the live hooks' `Page`,
-so the dispatcher's `evaluate(tool, input, session_id=, transcript=)` keeps its call. The rows run on
-`FakeFiles` and transcripts written there (`tests/hooks/artifact_bench.py`): `test_artifact_question_rules.py`, `test_artifact_entry_rules.py`,
-`test_artifact_page_recognition.py`, `test_artifact_transcript_reads.py` and `test_artifact_evaluate.py`.
+A card is judged only when `parking_lot.py commit` wrote it (its `.pending` marker holds the card's `writtenAt`), so a
+card an earlier version left behind owes nothing. An edit after a card read ready is never refused: the session record
+shows that card as not ready instead (`card_owed.outdated`).
 
-## The session-name check: `SendMessage|db_write|PushNotification` -> `session_name_check.py`
+## The session-name check: `SendMessage|PushNotification` -> `session_name_check.py`
 
 **A session refers to and messages another session by its session id, never by its name.** A session name
 (the workspace folder's name, a hyphen and two hex characters, `session_home.session_name_pattern`) is not unique, since two live sessions on one machine can carry the same one,
-and a restart or reset gives a session a new one, so a name written into a message or a row reaches the wrong session
-or none. The session id is unique and permanent, so audits, worktrees, gate records and declarations key on it. The check denies a SendMessage whose `to`, `message` or `summary` holds a session name, a `db_write`
-(`set`, `update`, `str_replace`, `batch`) whose doc id or data holds one, and a PushNotification holding one. Its
+and a restart or reset gives a session a new one, so a name written into a message reaches the wrong session
+or none. The session id is unique and permanent, so audits, worktrees, gate records and declarations key on it. The check denies a SendMessage whose `to`, `message` or `summary` holds a session name, and a
+PushNotification holding one. Its
 refusal resolves each name to the session ids that carry it now, from the session registry (`~/.claude/sessions`). A
 name sharing the prefix that is no session's (an app such as `<workspace>-curator`, a folder such as
 `<workspace>-gates`, the workspace itself) passes, and so does every read. Rows: `tests/hooks/test_session_name_check.py`.
@@ -1128,7 +1114,7 @@ name sharing the prefix that is no session's (an app such as `<workspace>-curato
 **Text that puts work off, or ends on a question, while a declared item waits on nothing that can be shown is
 refused at the next call.** `deferral.py` holds the rule for this check and the Stop hook alike, and
 `deferral_check.py` judges the text written since the previous call: an item counts as blocked only when its block is
-verified (a pending question the page has not shown answered, a measured peer wait the session messaged the peer
+verified (a pending question the operator has not answered, a measured peer wait the session messaged the peer
 about, an after or until link to a done item). Only the main session's own calls are judged: a call whose payload
 carries an `agent_id` is a subagent's, made under the parent's transcript path but never after the parent's text,
 so it defers without a transcript read. Each phrase is a named tuple the pattern is built from, and a live

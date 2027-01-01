@@ -77,7 +77,7 @@ def event_runs(logs: Iterable[tuple[str, Iterable[str]]], since: datetime) -> di
 
 
 def registered_events() -> list[str]:
-    return [event for event, *_ in plugin_hooks.LAUNCHERS]
+    return [event for event, *_ in plugin_hooks.LAUNCHERS if event not in plugin_hooks.WAITS_FOR_THE_OPERATOR]
 
 
 def event_line(event: str, totals: Sequence[float], budget: float) -> str:

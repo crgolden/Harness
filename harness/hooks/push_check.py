@@ -39,14 +39,13 @@ NOTHING_REASON = messages.Message(
 )
 UNPARKED_REASON = messages.Message(
     "push_check.UNPARKED_REASON",
-    "Blocked: this push names {ids}, which this session never parked on its page (no questions write of it came "
-    "back without an error), so the operator would look for a question that is not there. Park it, read it back by "
-    "id, then push.",
+    "Blocked: this push names {ids}, which this session's record does not hold, so the operator would look for "
+    "a question that is not there. Park it with session_record_cli.py park, then push.",
 )
 REPEATED_IDS_REASON = messages.Message(
     "push_check.REPEATED_IDS_REASON",
     "Blocked: every question this push names ({ids}) was already named by an earlier push, so it re-asks. Push a "
-    "question once; the operator answers it on the page. End the turn without it.",
+    "question once; the operator answers it in the session record. End the turn without it.",
 )
 
 

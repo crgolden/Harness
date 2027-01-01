@@ -32,7 +32,7 @@ NO_TEMPLATE = 0
 NO_ACCESS = 0
 NO_BYTES_RETURNED = 0
 NO_INPUT_BYTES = 0
-NO_REPLACE_FLAGS = 0
+NO_ROOT_FOLDER = 0
 TEMPORARY_NAME_BYTES = 6
 INVALID_HANDLE = -1
 WRITE_TEXT = "w"
@@ -139,16 +139,19 @@ BACKUP_SEMANTICS = 0x02000000
 OPEN_REPARSE_POINT = 0x00200000
 FILE_DISPOSITION_INFO_EX = 21
 DISPOSITION_DELETE_POSIX_IGNORE_READONLY = 0x1 | 0x2 | 0x10
+DISPOSITION_LAYOUT = "I"
+FILE_RENAME_INFO_EX = 22
+RENAME_REPLACE_POSIX = 0x1 | 0x2
+RENAME_LAYOUT = "IPI"
+WIDE_CHARACTERS = "utf-16-le"
+LONE_SURROGATES = "surrogatepass"
+WIDE_END = b"\0\0"
 KERNEL32 = "kernel32"
 
 
-def unlink_posix(path: str) -> None:
+def set_with_delete_access(path: str, kind: int, information: bytes) -> None:
     if not os_names.ON_WINDOWS:
-        if os.path.isdir(path) and not os.path.islink(path):
-            os.rmdir(path)
-        else:
-            os.unlink(path)
-        return
+        raise OSError(errno.ENOSYS, os.strerror(errno.ENOSYS), path)
     import ctypes
 
     kernel32 = ctypes.WinDLL(KERNEL32, use_last_error=True)
@@ -165,13 +168,21 @@ def unlink_posix(path: str) -> None:
     if handle in (None, ctypes.c_void_p(INVALID_HANDLE).value):
         raise ctypes.WinError(ctypes.get_last_error())
     try:
-        flags = ctypes.c_uint32(DISPOSITION_DELETE_POSIX_IGNORE_READONLY)
-        if not kernel32.SetFileInformationByHandle(
-            ctypes.c_void_p(handle), FILE_DISPOSITION_INFO_EX, ctypes.byref(flags), ctypes.sizeof(flags)
-        ):
+        if not kernel32.SetFileInformationByHandle(ctypes.c_void_p(handle), kind, information, len(information)):
             raise ctypes.WinError(ctypes.get_last_error())
     finally:
         kernel32.CloseHandle(ctypes.c_void_p(handle))
+
+
+def unlink_posix(path: str) -> None:
+    if not os_names.ON_WINDOWS:
+        if os.path.isdir(path) and not os.path.islink(path):
+            os.rmdir(path)
+        else:
+            os.unlink(path)
+        return
+    flags = struct.pack(DISPOSITION_LAYOUT, DISPOSITION_DELETE_POSIX_IGNORE_READONLY)
+    set_with_delete_access(path, FILE_DISPOSITION_INFO_EX, flags)
 
 
 FSCTL_GET_REPARSE_POINT = 0x000900A8
@@ -473,21 +484,13 @@ def append_text(path: str, text: str, newline: str | None = None) -> None:
 
 
 def replace(source: str, target: str) -> None:
-    os.replace(source, target)
-
-
-def replace_file(source: str, target: str) -> None:
     if not os_names.ON_WINDOWS:
         os.replace(source, target)
         return
-    import ctypes
+    name = os.path.abspath(target).encode(WIDE_CHARACTERS, LONE_SURROGATES)
+    lead = struct.pack(RENAME_LAYOUT, RENAME_REPLACE_POSIX, NO_ROOT_FOLDER, len(name))
+    set_with_delete_access(source, FILE_RENAME_INFO_EX, lead + name + WIDE_END)
 
-    kernel = ctypes.WinDLL(KERNEL32, use_last_error=True)
-    if not kernel.ReplaceFileW(target, source, None, NO_REPLACE_FLAGS, None, None):
-        raise ctypes.WinError(ctypes.get_last_error())
-
-
-replace_existing = replace_file if os_names.ON_WINDOWS else replace
 
 LOCK_SUFFIX: Final = ".lock"
 APPEND_BYTES: Final = "ab"

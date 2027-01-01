@@ -2,7 +2,7 @@ import functools
 from datetime import UTC, datetime
 from typing import Any
 
-from harness.hooks import audit_findings, parked_questions, parking_lot_fields, session_obligations
+from harness.hooks import audit_findings, parked_questions, parking_lot_fields, recorded_questions
 from harness.hooks import stop_check as check
 from harness.shared import claude_temp
 from harness.testing import generated
@@ -27,11 +27,8 @@ class Bench:
         self.transcript = transcript_fixtures.placed(folder(word()), self.session)
         self.cadence: Any = FakeCadence()
         self.rows = Recorder({})
-        self.board = word()
         self.statuses: dict[str, Any] = {}
-        self.pages = Recorder((False, self.statuses))
-        self.parked = Recorder([])
-        self.withdrawn = Recorder(set())
+        self.questions = Recorder(self.statuses)
         self.view: Any = Recorder(None)
         self.uncovered: Any = Recorder([])
         self.audits_root = folder(word())
@@ -42,18 +39,15 @@ class Bench:
         return check.IdleAudits(
             cadence_module=lambda: self.cadence,
             handoff_rows_read=self.rows,
-            board_url=lambda: self.board,
-            page_reads_this_turn=self.pages,
-            parked_questions=self.parked,
-            session_withdrawn_ids=self.withdrawn,
+            question_statuses=self.questions,
             read_view=self.view,
             uncovered_rows=self.uncovered,
             audits_root=self.audits_root,
             record=self.errors.append,
         )
 
-    def owed(self, root: str | None = None, now: datetime | None = None, page: str | None = None) -> list[str]:
-        return check.idle_audit_problems(self.transcript, root, now, page, audits=self.audits)
+    def owed(self, root: str | None = None, now: datetime | None = None) -> list[str]:
+        return check.idle_audit_problems(self.transcript, root, now, audits=self.audits)
 
     def live(self, holder: str) -> bool:
         self.owed()
@@ -64,20 +58,11 @@ def test_must_build_the_live_bundle_from_the_module_readers() -> None:
     adapters = fake_adapters()
     reads = check.process_idle_audits(adapters)
     loader = reads.cadence_module
-    withdrawn = reads.session_withdrawn_ids
     rows = reads.handoff_rows_read
-    built = (
-        bound(rows),
-        original(reads.parked_questions),
-        original(reads.page_reads_this_turn),
-        original(withdrawn),
-        bound(loader),
-    )
+    built = (bound(rows), original(reads.question_statuses), bound(loader))
     assert built == (
-        (check.handoff_rows_read, dict(results=adapters)),
-        (parked_questions.parked_questions, dict(parked=adapters)),
-        (parked_questions.page_reads_this_turn, dict(parked=adapters)),
-        (session_obligations.session_withdrawn_ids, dict(obligations=adapters)),
+        (check.handoff_rows_read, dict(adapters=adapters)),
+        (parked_questions.question_statuses, dict(parked=adapters)),
         (check.cadence_module, dict(adapters=adapters)),
     )
 
@@ -143,23 +128,13 @@ def test_must_judge_an_absent_declaration_as_empty() -> None:
     assert picks.first(bench.uncovered.args) == {}
 
 
-def test_must_ask_the_page_reads_for_the_named_page() -> None:
-    bench, page = Bench(), word()
-    bench.owed(page=page)
-    assert (bench.pages.args, bench.parked.args, bench.withdrawn.args) == (
-        (bench.transcript, page),
-        (bench.transcript, page),
-        (bench.transcript, page),
-    )
-
-
-def test_must_read_the_hand_offs_from_the_board() -> None:
+def test_must_read_the_questions_and_the_hand_offs_of_this_transcript() -> None:
     bench = Bench()
     bench.owed()
-    assert bench.rows.args == (bench.transcript, bench.board)
+    assert (bench.questions.args, bench.rows.args) == ((bench.transcript,), (bench.transcript,))
 
 
-def test_must_hold_a_deferral_on_a_question_a_read_shows_open() -> None:
+def test_must_hold_a_deferral_on_an_open_question() -> None:
     bench, short = Bench(), short_id()
     bench.statuses[doc_id(short)] = parking_lot_fields.OPEN
     assert bench.live(short) is True
@@ -167,43 +142,17 @@ def test_must_hold_a_deferral_on_a_question_a_read_shows_open() -> None:
 
 def test_must_hold_a_deferral_on_an_open_hand_off() -> None:
     bench, row = Bench(), word()
-    bench.rows.answer = {row: {parking_lot_fields.STATUS: parking_lot_fields.OPEN}}
+    bench.rows.answer = {row: {recorded_questions.TAKEN_AT: None}}
     assert bench.live(audit_findings.HANDOFF_PREFIX + row) is True
 
 
-def test_must_hold_a_deferral_on_a_parked_question_no_read_shows() -> None:
+def test_control_an_answered_question_holds_nothing() -> None:
     bench, short = Bench(), short_id()
-    bench.parked.answer = [(word(), doc_id(short))]
-    assert bench.live(short) is True
-
-
-def test_control_a_parked_question_a_read_shows_answered_holds_nothing() -> None:
-    bench, short = Bench(), short_id()
-    parked = doc_id(short)
-    bench.parked.answer = [(word(), parked)]
-    bench.statuses[parked] = parking_lot_fields.ANSWERED
+    bench.statuses[doc_id(short)] = parking_lot_fields.ANSWERED
     assert bench.live(short) is False
 
 
-def test_control_a_parked_question_a_read_shows_withdrawn_holds_nothing() -> None:
+def test_control_a_withdrawn_question_holds_nothing() -> None:
     bench, short = Bench(), short_id()
-    parked = doc_id(short)
-    bench.parked.answer = [(word(), parked)]
-    bench.statuses[parked] = parking_lot_fields.WITHDRAWN
-    assert bench.live(short) is False
-
-
-def test_control_a_parked_question_this_session_withdrew_holds_nothing() -> None:
-    bench, short = Bench(), short_id()
-    parked = doc_id(short)
-    bench.parked.answer = [(word(), parked)]
-    bench.withdrawn.answer = {parked.upper()}
-    assert bench.live(short) is False
-
-
-def test_must_read_a_settled_status_recorded_under_the_lowercased_id() -> None:
-    bench, short = Bench(), short_id()
-    parked = doc_id(short).upper()
-    bench.parked.answer = [(word(), parked)]
-    bench.statuses[parked.lower()] = parking_lot_fields.ANSWERED
+    bench.statuses[doc_id(short)] = parking_lot_fields.WITHDRAWN
     assert bench.live(short) is False

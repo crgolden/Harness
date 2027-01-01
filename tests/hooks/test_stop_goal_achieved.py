@@ -132,7 +132,6 @@ def stopping(achieved_goal: bool) -> tuple[types.SimpleNamespace, FakeFiles]:
         refused=refused,
         quarantine=bench.place(),
         achieved=lambda transcript: achieved_goal,
-        auto_react=lambda transcript: False,
     )
     root = folder(word())
     stop = types.SimpleNamespace(

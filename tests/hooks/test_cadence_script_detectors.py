@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from harness.hooks import command_history
+from harness.hooks import browser_wait, command_history
 from harness.hooks import gate_cadence_check as check
 from harness.shared import claude_code_protocol, claude_temp, messages, pytest_args, utc_marks, workspace_names
 from harness.testing import generated
@@ -38,7 +38,7 @@ OPTION = "-"
 
 def waited(path: str, call: str) -> messages.Text:
     return messages.text(
-        check.WAIT_REASON, script=os.path.basename(path), call=call, settle_seconds=check.SETTLE_PAUSE_SECONDS
+        check.WAIT_REASON, script=os.path.basename(path), call=call, settle_seconds=browser_wait.SETTLE_PAUSE_SECONDS
     )
 
 
@@ -65,11 +65,11 @@ def pause(seconds: object) -> str:
 
 
 def settling() -> int:
-    return generated.at_most(check.SETTLE_PAUSE_SECONDS)
+    return generated.at_most(browser_wait.SETTLE_PAUSE_SECONDS)
 
 
 def past_settling() -> int:
-    return generated.above(check.SETTLE_PAUSE_SECONDS)
+    return generated.above(browser_wait.SETTLE_PAUSE_SECONDS)
 
 
 def assigned(name: str, value: str) -> str:
@@ -202,7 +202,7 @@ def test_must_find_a_short_pause_beside_a_gate_queue_under_any_state_root_a_wait
 
 
 def test_control_one_pause_as_long_as_the_settle_bound_beside_work_is_no_wait() -> None:
-    assert not waits(work(), pause(check.SETTLE_PAUSE_SECONDS), work())
+    assert not waits(work(), pause(browser_wait.SETTLE_PAUSE_SECONDS), work())
 
 
 def test_must_find_a_pause_past_the_settle_bound_a_wait() -> None:

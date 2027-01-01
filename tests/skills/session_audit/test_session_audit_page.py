@@ -3,7 +3,7 @@ import os
 from typing import Any
 
 from harness.hooks import declared_verdicts, parking_lot_fields
-from harness.shared import claude_code_protocol, exit_codes, page_markup, stop_tokens, text_lines
+from harness.shared import claude_code_protocol, exit_codes, page_markup, report_page, stop_tokens, text_lines
 from harness.skills.session_audit import session_audit as audit
 from harness.testing import generated
 from tests import picks
@@ -41,7 +41,7 @@ class Paged:
         )
 
     def page(self) -> str:
-        return audit.render_page(audit.page_data(self.cache))
+        return audit.render_page(audit.page_data(self.cache), self.bench.report_head)
 
     def run(self, *arguments: str) -> audit.Outcome:
         return self.bench.session_options(audit.PAGE_COMMAND, *arguments)
@@ -53,7 +53,7 @@ class Paged:
             )
 
     def page_file(self) -> str:
-        return os.path.join(self.cache.dir, audit.PAGE_FILE)
+        return self.cache.page_path
 
 
 def embedded_ids(data: dict[str, Any]) -> list[str]:
@@ -102,7 +102,7 @@ def test_must_carry_the_repeated_question_and_its_run_of_stops() -> None:
 def test_must_name_the_page_for_its_session() -> None:
     seen = Paged()
     title = audit.PAGE_TITLE.format(session=seen.bench.session[: audit.TITLE_ID_WIDTH])
-    assert audit.TITLE_OPEN + title + audit.TITLE_CLOSE in seen.page()
+    assert seen.page().startswith(report_page.opening(title, seen.bench.report_head))
 
 
 def test_must_carry_no_document_skeleton() -> None:
@@ -112,12 +112,12 @@ def test_must_carry_no_document_skeleton() -> None:
 
 def test_must_keep_non_ascii_text_literal() -> None:
     text = chr(generated.number(LOWEST_WIDE, HIGHEST_WIDE)) + generated.lowercase_token()
-    assert text in audit.render_page({audit.SESSION_FIELD: uid(), words(): text})
+    assert text in audit.render_page({audit.SESSION_FIELD: uid(), words(): text}, generated.text())
 
 
 def test_must_put_a_nested_key_on_its_own_line_one_space_deeper() -> None:
     key, value = generated.lowercase_token(), generated.lowercase_token()
-    page = audit.render_page({audit.SESSION_FIELD: uid(), words(): {key: value}})
+    page = audit.render_page({audit.SESSION_FIELD: uid(), words(): {key: value}}, generated.text())
     assert f'{text_lines.LINE_END}  "{key}": "{value}"' in page
 
 
@@ -139,7 +139,7 @@ def test_must_refuse_an_examined_audit_until_reconcile_has_matched() -> None:
     assert seen.run().lines == [audit.PAGE_NOT_WRITTEN.format(missing=audit.NOT_RECONCILED)]
 
 
-def test_must_write_the_page_into_the_session_cache_and_say_it_is_unpublished() -> None:
+def test_must_write_the_page_into_the_session_cache_and_name_the_report_command() -> None:
     seen = Paged()
     seen.close_all()
     audit.reconcile(seen.cache)
@@ -147,7 +147,7 @@ def test_must_write_the_page_into_the_session_cache_and_say_it_is_unpublished() 
     written = seen.bench.files.read_text(seen.page_file())
     assert (outcome.code, outcome.lines, written) == (
         exit_codes.SUCCEEDED,
-        [audit.PAGE_LINE.format(path=seen.page_file()), audit.NOT_PUBLISHED],
+        [audit.PAGE_LINE.format(path=seen.page_file()), audit.HAND_OVER],
         seen.page(),
     )
 
@@ -159,18 +159,6 @@ def test_must_write_the_page_where_out_names() -> None:
     out = os.path.join(seen.bench.scratch_folder, generated.file_name(generated.extension()))
     outcome = seen.run(audit.OUT_FLAG, out)
     assert (picks.first(outcome.lines), seen.bench.files.is_file(out)) == (audit.PAGE_LINE.format(path=out), True)
-
-
-def test_must_record_a_page_url_and_offer_it_on_the_next_run() -> None:
-    seen = Paged()
-    seen.close_all()
-    audit.reconcile(seen.cache)
-    url = generated.url(generated.host(), generated.lowercase_token())
-    recorded = seen.run(audit.RECORD_URL_FLAG, url)
-    assert (recorded.lines, picks.last(seen.run().lines)) == (
-        [audit.RECORDED_URL.format(url=url)],
-        audit.PUBLISHED_BEFORE.format(url=url),
-    )
 
 
 class Synced:

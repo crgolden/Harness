@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 
 from harness.adapters import console_io, file_io, module_io, process_io
 from harness.entries import live_adapters, live_paths
-from harness.hooks import declaration, peer_message_check, session_obligations, session_quarantine
+from harness.hooks import declaration, peer_message_check, session_quarantine
 from harness.shared import (
     claude_code_protocol,
     claude_temp,
@@ -28,7 +28,6 @@ DIAGRAM_FOLDER = os.path.join(harness_root.skill_folder(hook_status.SKILL), hook
 
 def status() -> hook_status.Status:
     adapters = live_adapters.live()
-    obligations = session_obligations.process_obligations(adapters)
     quarantine = session_quarantine.process_quarantine(adapters)
     peers = peer_message_check.process_peers(adapters)
     return hook_status.Status(
@@ -49,7 +48,6 @@ def status() -> hook_status.Status:
         progress=gate_status.progress,
         declaration_path=functools.partial(session_home.declaration_path, adapters=adapters),
         read_view=functools.partial(declaration.read_view, store=adapters),
-        parking_url=lambda session_id: session_obligations.recorded_parking_url(session_id, obligations),
         ejected=lambda session_id, transcript: session_quarantine.quarantined(session_id, transcript, quarantine),
         peer_decision=lambda transcript: peer_message_check.decide(transcript, claude_code_protocol.READ, peers=peers),
         transcript_by_id=functools.partial(session.by_id, environ=adapters.environ, files=file_io),
@@ -62,6 +60,7 @@ def status() -> hook_status.Status:
 def page() -> hook_status.PageData:
     return hook_status.PageData(
         template=file_io.read_text(PAGE_TEMPLATE),
+        head=file_io.read_text(harness_root.REPORT_HEAD),
         rows=hook_status.hook_table(file_io.read_text(HOOK_TABLE)),
         charts=hook_status.diagrams(DIAGRAM_FOLDER, file_io),
     )

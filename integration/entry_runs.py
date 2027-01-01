@@ -16,7 +16,6 @@ from harness.shared import (
     text_lines,
     workspace_names,
 )
-from harness.testing import generated
 from integration import checked_in
 
 MODULE_WORD_JOIN = "_"
@@ -32,7 +31,6 @@ REDIRECTED = (
     session_home.WORKSPACE_VARIABLE,
 )
 DROPPED = (env_names.PYTHONIOENCODING, claude_code_protocol.SESSION_ENV, *env_names.HARNESS_SETTINGS)
-BOARD = generated.host()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -51,8 +49,7 @@ def skill_script(module: ModuleType) -> str:
 
 def entry_environment(state: str, root: str = harness_root.ROOT) -> dict[str, str]:
     kept = {key: value for key, value in os.environ.items() if key not in DROPPED}
-    handed = {env_names.HARNESS_ROOT: root, env_names.HARNESS_BOARD_URL: BOARD}
-    return {**kept, **dict.fromkeys(REDIRECTED, state), **handed}
+    return {**kept, **dict.fromkeys(REDIRECTED, state), env_names.HARNESS_ROOT: root}
 
 
 def legacy_encoding(environment: dict[str, str]) -> dict[str, str]:

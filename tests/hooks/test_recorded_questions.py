@@ -5,7 +5,6 @@ from harness.hooks import (
     parked_questions,
     parking_lot_fields,
     recorded_questions,
-    session_obligations,
     signed_words,
     stop_check,
 )
@@ -19,12 +18,10 @@ from tests.hooks.parked_bench import (
     Bench,
     Record,
     doc_id,
-    landed_park,
     moment,
     recorded_answer,
     recorded_question,
     stamp,
-    typed,
 )
 
 
@@ -112,34 +109,88 @@ def test_control_no_session_has_no_place() -> None:
     assert recorded_questions.recorded_place(None, adapters=Bench().adapters) is None
 
 
-def test_must_count_a_recorded_question_as_parked_with_no_page_write() -> None:
+def test_must_count_a_recorded_question_as_parked() -> None:
     bench, question = Bench(), recorded_question(doc_id())
-    bench.write([typed()])
     bench.keep_record(question)
     asked = question[parking_lot_fields.QUESTION]
-    assert parked_questions.is_parked(asked, bench.transcript, None, parked=bench.parked()) is True
+    assert parked_questions.is_parked(asked, bench.transcript, parked=bench.parked()) is True
 
 
-def test_control_a_question_only_on_the_page_is_not_parked_once_a_record_exists() -> None:
-    bench, document, asked = Bench(), doc_id(), generated.text()
-    bench.write(landed_park(bench.page, document, asked))
-    before = [doc for _, doc in bench.questions()]
-    bench.keep_record()
-    assert (before, bench.questions()) == ([document], [])
-
-
-def test_must_know_every_status_with_no_read_of_a_page() -> None:
+def test_must_know_the_status_of_every_recorded_question() -> None:
     bench, document = Bench(), doc_id()
-    bench.write([typed()])
     bench.keep_record(recorded_question(document), answers=(recorded_answer(document),))
-    assert bench.reads() == (True, {document: parking_lot_fields.ANSWERED})
+    statuses = parked_questions.question_statuses(bench.transcript, parked=bench.parked())
+    assert statuses == {document: parking_lot_fields.ANSWERED}
 
 
-def test_must_read_a_recorded_withdrawal_as_withdrawn() -> None:
-    bench, dropped = Bench(), doc_id()
-    bench.write([typed()])
-    bench.keep_record(recorded_question(dropped, withdrawn_at=stamp(moment())), recorded_question(doc_id()))
-    assert session_obligations.session_withdrawn_ids(bench.transcript, obligations=bench.adapters) == {dropped}
+def test_control_a_session_with_no_record_has_no_status() -> None:
+    bench = Bench()
+    assert parked_questions.question_statuses(bench.transcript, parked=bench.parked()) == {}
+
+
+def test_must_list_only_the_answered_questions_as_answered() -> None:
+    bench, settled = Bench(), doc_id()
+    bench.keep_record(recorded_question(settled), recorded_question(doc_id()), answers=(recorded_answer(settled),))
+    docs = recorded_questions.answered(bench.transcript, adapters=bench.adapters)
+    assert recorded_questions.statuses(docs) == {settled: parking_lot_fields.ANSWERED}
+
+
+def keep_docs(bench: Bench, record: Record, operator: Record) -> None:
+    folder = recorded_questions.records_folder(claude_temp.account_root_of(bench.adapters))
+    session_id = session.session_id(bench.transcript)
+    bench.files.write_text(recorded_questions.record_path(folder, session_id), json.dumps(record))
+    bench.files.write_text(recorded_questions.operator_path(folder, session_id), json.dumps(operator))
+
+
+def handed_row() -> Record:
+    return {
+        parking_lot_fields.ROW_ID: generated.lowercase_token(),
+        recorded_questions.TO_SESSION_ID: generated.session_id(),
+        recorded_questions.HANDED_AT: stamp(moment()),
+    }
+
+
+def taken_row(row: Record, session_id: str) -> Record:
+    return {
+        parking_lot_fields.ROW_ID: row[parking_lot_fields.ROW_ID],
+        recorded_questions.SESSION_ID: session_id,
+        recorded_questions.TAKEN_AT: stamp(moment()),
+    }
+
+
+def test_must_say_when_a_hand_off_was_taken() -> None:
+    bench, row = Bench(), handed_row()
+    taken = taken_row(row, session.session_id(bench.transcript))
+    keep_docs(bench, {recorded_questions.HANDOFFS: [row]}, {recorded_questions.HANDOFFS: [taken]})
+    expected = {**row, recorded_questions.TAKEN_AT: taken[recorded_questions.TAKEN_AT]}
+    assert recorded_questions.handoffs(bench.transcript, adapters=bench.adapters) == [expected]
+
+
+def test_control_another_sessions_taken_hand_off_leaves_this_one_untaken() -> None:
+    bench, row = Bench(), handed_row()
+    taken = taken_row(row, generated.session_id())
+    keep_docs(bench, {recorded_questions.HANDOFFS: [row]}, {recorded_questions.HANDOFFS: [taken]})
+    expected = {**row, recorded_questions.TAKEN_AT: None}
+    assert recorded_questions.handoffs(bench.transcript, adapters=bench.adapters) == [expected]
+
+
+def test_control_a_session_with_no_record_handed_nothing_off() -> None:
+    bench = Bench()
+    assert recorded_questions.handoffs(bench.transcript, adapters=bench.adapters) == []
+
+
+def test_must_say_when_each_report_was_produced() -> None:
+    bench, name, produced = Bench(), generated.lowercase_token(), stamp(moment())
+    row = {parking_lot_fields.ROW_ID: name, recorded_questions.PRODUCED_AT: produced}
+    keep_docs(bench, {recorded_questions.REPORTS: [row]}, {})
+    session_id = session.session_id(bench.transcript)
+    assert recorded_questions.report_times(session_id, adapters=bench.adapters) == {name: produced}
+
+
+def test_control_a_session_with_no_record_has_no_report() -> None:
+    bench = Bench()
+    session_id = session.session_id(bench.transcript)
+    assert recorded_questions.report_times(session_id, adapters=bench.adapters) == {}
 
 
 def session_started() -> Record:
@@ -151,28 +202,12 @@ def session_started() -> Record:
     return {protocol.TYPE: protocol.ATTACHMENT, protocol.ATTACHMENT: attachment}
 
 
-def test_must_let_a_session_with_a_record_stop_with_no_page() -> None:
+def test_must_let_a_session_with_a_record_stop() -> None:
     bench = Bench()
     workspace = {session_home.WORKSPACE_VARIABLE: os.path.join(bench.files.temp, generated.lowercase_token())}
     bench.adapters = fake_adapters(bench.files, environ={**generated_environ(bench.files), **workspace})
     bench.write([session_started()])
-    before = stop_check.start_obligations(None, bench.transcript, None, adapters=bench.adapters)
+    before = stop_check.start_obligations(None, bench.transcript, adapters=bench.adapters)
     bench.keep_record()
-    after = stop_check.start_obligations(None, bench.transcript, None, adapters=bench.adapters)
+    after = stop_check.start_obligations(None, bench.transcript, adapters=bench.adapters)
     assert (before, after) == ((True, None), (False, None))
-
-
-def test_must_take_the_record_before_the_page_as_the_question_place() -> None:
-    bench = Bench()
-    session_id = session.session_id(bench.transcript)
-    page_folder = picks.first(session_home.parking_dirs(session_id, adapters=bench.adapters))
-    bench.files.write_text(
-        os.path.join(page_folder, parking_lot_fields.STATE_FILE),
-        json.dumps({parking_lot_fields.STATE_URL: bench.page}),
-    )
-    on_page = session_obligations.question_place(session_id, adapters=bench.adapters)
-    bench.keep_record()
-    assert (on_page, session_obligations.question_place(session_id, adapters=bench.adapters)) == (
-        bench.page,
-        place(bench),
-    )

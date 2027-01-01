@@ -254,9 +254,9 @@ def test_must_name_an_open_verdict_no_item_names() -> None:
     assert found == closure.AUDITED_REASON.format(count=len(rows), rows=row, path=path)
 
 
-def test_must_name_a_page_older_than_the_newest_verdict() -> None:
+def test_must_name_a_report_older_than_the_newest_verdict() -> None:
     stale = datetime.fromtimestamp(generated.number(), UTC)
-    assert picks.first(audited(FakeAudits(stale_at=stale))) == closure.STALE_PAGE_REASON.format(at=stale.isoformat())
+    assert picks.first(audited(FakeAudits(stale_at=stale))) == closure.STALE_REPORT_REASON.format(at=stale.isoformat())
 
 
 def test_control_an_audit_with_nothing_open_holds_nothing() -> None:

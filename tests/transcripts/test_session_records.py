@@ -80,11 +80,3 @@ def test_must_fire_an_attachment_refusal_latches_the_counts_since_the_block() ->
 def test_control_a_session_start_attachment_latches_nothing() -> None:
     record = context_attachment(refusal(), event=protocol.SESSION_START)
     assert latched(record, generated.number(), generated.number()) == (None, None)
-
-
-def test_must_fire_an_attachment_refusal_starts_an_unprompted_turn() -> None:
-    assert session._opener_of(context_attachment(refusal())) == session._Opener.UNPROMPTED
-
-
-def test_control_a_session_start_attachment_starts_no_unprompted_turn() -> None:
-    assert session._opener_of(context_attachment(refusal(), event=protocol.SESSION_START)) is None

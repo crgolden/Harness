@@ -11,7 +11,6 @@ from typing import Any, NamedTuple, Protocol
 from harness import ports
 from harness.shared import (
     allowed_paths,
-    artifact_db_calls,
     audit_catalog,
     claude_temp,
     deferred_pattern,
@@ -139,31 +138,13 @@ def _assembled(rows: list[store.Stored], names: Collection[str]) -> list[ToolCal
     ]
 
 
-def _calls_named(names: Collection[str]) -> store.Query:
-    return store.Query(tool_names=frozenset(names))
-
-
 def _lines_of_calls(ids: Collection[str]) -> store.Query:
     return store.Query(tool_use_ids=frozenset(ids))
-
-
-type InputTest = Callable[[str, Mapping[str, Any]], bool]
-
-
-def _every_call(_name: str, _given: Mapping[str, Any]) -> bool:
-    return True
 
 
 class _CallLines(NamedTuple):
     inputs: Mapping[str, Mapping[str, Any]]
     texts: Mapping[str, str | None]
-
-
-def _call_lines(path: str | None, ids: Collection[str], transcripts: Adapters) -> _CallLines | Unavailable:
-    if not ids:
-        return _CallLines({}, {})
-    found = _asked(store.records(path, _lines_of_calls(ids), transcripts=transcripts))
-    return found if isinstance(found, Unavailable) else _lines_among(found, ids)
 
 
 def _lines_among(found: Iterable[tuple[store.Stored, bytes]], ids: Collection[str]) -> _CallLines:
@@ -176,409 +157,8 @@ def _lines_among(found: Iterable[tuple[store.Stored, bytes]], ids: Collection[st
             if called is not None and called in ids:
                 inputs[called] = columns.tool_use(block)[1]
             elif answered is not None and answered in ids:
-                texts[answered] = artifact_db_calls.result_text(block)
+                texts[answered] = columns.result_text(block)
     return _CallLines(inputs, texts)
-
-
-def result_texts(
-    transcript: handle.Session, ids: Collection[str], *, transcripts: Adapters
-) -> Mapping[str, str | None] | Unavailable:
-    path = _path_of(transcript)
-    found = _call_lines(path, ids, transcripts)
-    return found if isinstance(found, Unavailable) else found.texts
-
-
-class DocCall(NamedTuple):
-    row: store.DocRow
-    result: ToolResult | None
-    text: str | None
-
-    @property
-    def data(self) -> Mapping[str, Any] | None:
-        found = None if self.row.data is None else json.loads(self.row.data)
-        return found if isinstance(found, dict) else None
-
-    @property
-    def position(self) -> TranscriptOrder:
-        return TranscriptOrder(self.row.record)
-
-
-class DocKey(NamedTuple):
-    collection: str
-    doc: str
-    page: str | None
-
-
-type DocTest = Callable[[DocCall], bool]
-
-
-def _first_results(found: list[tuple[store.Stored, bytes]], ids: Set[str]) -> dict[str, ToolResult]:
-    results: dict[str, ToolResult] = {}
-    for stored, _ in found:
-        for call in stored.row.calls:
-            if call.role == columns.CallRole.RESULT and call.tool_use_id in ids:
-                results.setdefault(call.tool_use_id, _result_of(call, stored))
-    return results
-
-
-def _first_texts(found: list[tuple[store.Stored, bytes]], ids: Set[str]) -> dict[str, str | None]:
-    texts: dict[str, str | None] = {}
-    for record in _records_of(found):
-        for block in columns.blocks_of(record) if record is not None else []:
-            answered = columns.result_id(block)
-            if answered is not None and answered in ids:
-                texts.setdefault(answered, artifact_db_calls.result_text(block))
-    return texts
-
-
-def _doc_results(path: str | None, rows: list[store.DocRow], transcripts: Adapters) -> list[DocCall] | Unavailable:
-    ids = {row.tool_use_id for row in rows if row.tool_use_id is not None}
-    found = _asked(store.records(path, _lines_of_calls(ids), transcripts=transcripts)) if ids else []
-    if isinstance(found, Unavailable):
-        return found
-    results, texts = _first_results(found, ids), _first_texts(found, ids)
-    return [
-        DocCall(row, None, None)
-        if row.tool_use_id is None
-        else DocCall(row, results.get(row.tool_use_id), texts.get(row.tool_use_id))
-        for row in rows
-    ]
-
-
-def _doc_rows(
-    path: str | None, statement: str, values: tuple[Any, ...], transcripts: Adapters
-) -> list[DocCall] | Unavailable:
-    rows = _asked(store.doc_rows(path, statement, values, transcripts=transcripts))
-    return rows if isinstance(rows, Unavailable) else _doc_results(path, rows, transcripts)
-
-
-class _WriteScope(NamedTuple):
-    collection: str
-    page: str | None
-    any_page: bool
-
-    @property
-    def key(self) -> str:
-        return json.dumps([self.collection, self.any_page, self.page])
-
-    def holds(self, row: store.DocRow) -> bool:
-        return row.collection == self.collection and (self.any_page or row.page == self.page)
-
-    def address(self, doc: str) -> str:
-        return json.dumps([self.collection, self.any_page, self.page, doc])
-
-
-_PAGE_CALL_TOOLS = (protocol.ARTIFACT_DATA,)
-
-
-def _judge_writes(
-    path: str | None, judge: str, scope: _WriteScope, decides: DocTest, transcripts: Adapters
-) -> Unavailable | None:
-    unjudged = _asked(store.unjudged_writes(path, judge, scope.key, _PAGE_CALL_TOOLS, transcripts=transcripts))
-    if isinstance(unjudged, Unavailable):
-        return unjudged
-    if not unjudged.uses:
-        return None
-    calls = _doc_results(path, [row for row in unjudged.rows if scope.holds(row)], transcripts)
-    if isinstance(calls, Unavailable):
-        return calls
-    saved: list[ports.Statement] = [
-        (store.SAVE_ASK, (judge, scope.address(call.row.doc), call.row.rowid))
-        for call in calls
-        if call.row.doc is not None and decides(call)
-    ]
-    through = max(at for _, at in unjudged.uses)
-    written = _asked(store.save_judged(path, judge, scope.key, through, saved, transcripts=transcripts))
-    return written if isinstance(written, Unavailable) else None
-
-
-def _newest_judged(
-    path: str | None, judge: str, scope: _WriteScope, doc: str, transcripts: Adapters
-) -> DocCall | Unavailable | None:
-    newest = _asked(store.newest_ask(path, judge, scope.address(doc), transcripts=transcripts))
-    if isinstance(newest, Unavailable):
-        return newest
-    if newest == store.NO_ROW:
-        return None
-    found = _doc_rows(path, store.ROW_DOCS, (newest,), transcripts)
-    return found if isinstance(found, Unavailable) else next(iter(found), None)
-
-
-def _newest_write(
-    transcript: handle.Session, scope: _WriteScope, doc: str, decides: DocTest, transcripts: Adapters
-) -> DocCall | Unavailable | None:
-    path = _path_of(transcript)
-    judge = judge_names.judge_name(decides)
-    judged = _judge_writes(path, judge, scope, decides, transcripts)
-    return judged if isinstance(judged, Unavailable) else _newest_judged(path, judge, scope, doc, transcripts)
-
-
-def newest_write(
-    transcript: handle.Session, key: DocKey, decides: DocTest, *, transcripts: Adapters
-) -> DocCall | Unavailable | None:
-    return _newest_write(transcript, _WriteScope(key.collection, key.page, False), key.doc, decides, transcripts)
-
-
-def newest_write_on_any_page(
-    transcript: handle.Session, collection: str, doc: str, decides: DocTest, *, transcripts: Adapters
-) -> DocCall | Unavailable | None:
-    return _newest_write(transcript, _WriteScope(collection, None, True), doc, decides, transcripts)
-
-
-def doc_write_calls(
-    transcript: handle.Session, key: DocKey, names: Collection[str], *, transcripts: Adapters
-) -> list[ToolCall] | Unavailable:
-    path = _path_of(transcript)
-    values = (key.collection, key.doc, columns.DocKind.WRITE, key.page)
-    used: set[str] = set()
-    cursor = store.FURTHEST
-    while True:
-        found = _asked(
-            store.doc_rows(path, store.KEY_DOCS, (*values, cursor, store.PAGE_ROWS), transcripts=transcripts)
-        )
-        if isinstance(found, Unavailable):
-            return found
-        used.update(row.tool_use_id for row in found if row.tool_use_id is not None)
-        if len(found) < store.PAGE_ROWS:
-            break
-        cursor = found[-1].rowid
-    calls = _calls_by_id(path, used, names, transcripts)
-    if isinstance(calls, Unavailable):
-        return calls
-    lines = _call_lines(path, used, transcripts)
-    if isinstance(lines, Unavailable):
-        return lines
-    return sorted((_whole_input(call, used, lines) for call in calls.values()), key=_call_place)
-
-
-_FIRST_READ = 1
-
-
-def read_done_after(
-    transcript: handle.Session, page: str | None, collection: str, after: TranscriptOrder, *, transcripts: Adapters
-) -> bool | Unavailable:
-    values = (page, collection, after, _FIRST_READ)
-    found = _asked(store.doc_rows(_path_of(transcript), store.READ_DONE_DOCS, values, transcripts=transcripts))
-    return found if isinstance(found, Unavailable) else bool(found)
-
-
-def bare_doc_calls(
-    transcript: handle.Session, collection: str, *, transcripts: Adapters
-) -> list[DocCall] | Unavailable:
-    return _every_doc_call(_path_of(transcript), store.BARE_DOCS, (collection,), transcripts)
-
-
-def prefixed_writes(
-    transcript: handle.Session, collection: str, prefixes: Collection[str], *, transcripts: Adapters
-) -> list[DocCall] | Unavailable:
-    path = _path_of(transcript)
-    rows: list[store.DocRow] = []
-    for prefix in sorted(prefix for prefix in prefixes if prefix):
-        values = (collection, prefix, store.past(prefix))
-        found = _asked(store.doc_rows(path, store.PREFIX_DOCS, values, transcripts=transcripts))
-        if isinstance(found, Unavailable):
-            return found
-        rows.extend(found)
-    return _doc_results(path, sorted(rows, key=lambda row: row.rowid), transcripts)
-
-
-def _every_doc_call(
-    path: str | None, statement: str, values: tuple[Any, ...], transcripts: Adapters
-) -> list[DocCall] | Unavailable:
-    every: list[DocCall] = []
-    cursor = store.NO_ROW
-    while True:
-        found = _doc_rows(path, statement, (*values, cursor, store.PAGE_ROWS), transcripts)
-        if isinstance(found, Unavailable):
-            return found
-        every.extend(found)
-        if len(found) < store.PAGE_ROWS:
-            return every
-        cursor = found[-1].row.rowid
-
-
-def field_doc_calls(
-    transcript: handle.Session, field: str, collection: str, *, op: str | None = None, transcripts: Adapters
-) -> list[DocCall] | Unavailable:
-    path = _path_of(transcript)
-    if op is None:
-        found = _doc_rows(path, store.FIELD_DOCS, (field, collection), transcripts)
-    else:
-        found = _doc_rows(path, store.FIELD_OP_DOCS, (field, op, collection), transcripts)
-    return found if isinstance(found, Unavailable) else sorted(found, key=lambda call: call.row.rowid)
-
-
-def _distinct_rows(
-    path: str | None,
-    walk: store.DistinctDocs,
-    values: tuple[Any, ...],
-    transcripts: Adapters,
-    floor: tuple[Any, ...] = (),
-) -> list[store.DocRow] | Unavailable:
-    every: list[store.DocRow] = []
-    asks = [(walk.first, (*values, *floor))]
-    while asks:
-        statement, given = asks.pop(0)
-        found = _asked(store.doc_rows(path, statement, given, transcripts=transcripts))
-        if isinstance(found, Unavailable):
-            return found
-        if not found:
-            continue
-        every.extend(found)
-        last = tuple(getattr(found[-1], key) for key in walk.keys)
-        places = reversed(range(len(walk.keys)))
-        asks = [(after, (*values, *last[: place + 1])) for after, place in zip(walk.afters, places, strict=True)]
-    return every
-
-
-def found_versions(
-    transcript: handle.Session, collection: str, page: str | None, *, transcripts: Adapters
-) -> list[DocCall] | Unavailable:
-    rows = _distinct_rows(_path_of(transcript), store.FOUND_VERSIONS, (collection, page), transcripts)
-    return rows if isinstance(rows, Unavailable) else [DocCall(row, None, None) for row in rows]
-
-
-class FoundDoc(NamedTuple):
-    doc: str
-    page: str
-    position: TranscriptOrder
-
-
-def found_docs(
-    transcript: handle.Session, collection: str, prefixes: Collection[str], *, transcripts: Adapters
-) -> list[FoundDoc] | Unavailable:
-    path = _path_of(transcript)
-    found: list[FoundDoc] = []
-    for prefix in sorted(prefix for prefix in prefixes if prefix):
-        docs = _distinct_rows(path, store.FOUND_RANGE, (collection, store.past(prefix)), transcripts, (prefix,))
-        if isinstance(docs, Unavailable):
-            return docs
-        found.extend(
-            FoundDoc(row.doc, row.page, TranscriptOrder(row.record))
-            for row in docs
-            if row.doc is not None and row.page is not None
-        )
-    return sorted(found, key=lambda read: read.position)
-
-
-def newest_doc_writes(
-    transcript: handle.Session, collection: str, page: str | None, decides: DocTest, *, transcripts: Adapters
-) -> list[DocCall] | Unavailable:
-    path = _path_of(transcript)
-    judge = judge_names.judge_name(decides)
-    scope = _WriteScope(collection, page, page is None)
-    judged = _judge_writes(path, judge, scope, decides, transcripts)
-    if isinstance(judged, Unavailable):
-        return judged
-    docs = _distinct_rows(path, store.WRITTEN_DOCS, (collection,), transcripts)
-    if isinstance(docs, Unavailable):
-        return docs
-    found: list[DocCall] = []
-    for doc in (row.doc for row in docs if row.doc is not None):
-        newest = _newest_judged(path, judge, scope, doc, transcripts)
-        if isinstance(newest, Unavailable):
-            return newest
-        if newest is not None:
-            found.append(newest)
-    return sorted(found, key=lambda call: call.row.rowid)
-
-
-def published_pages(
-    transcript: handle.Session, publishes: Callable[[str], bool], *, transcripts: Adapters
-) -> set[str] | Unavailable:
-    pairs = _distinct_rows(_path_of(transcript), store.PUBLISHED_PAIRS, (), transcripts)
-    if isinstance(pairs, Unavailable):
-        return pairs
-    return {pair.page for pair in pairs if pair.target is not None and pair.page is not None and publishes(pair.target)}
-
-
-class PageCall(NamedTuple):
-    id: str
-    input: Mapping[str, Any]
-    at: datetime | None
-    text: str | None
-    is_error: bool
-    this_turn: bool
-
-
-type WindowTest = Callable[[Mapping[str, Any], str | None], bool]
-
-
-def _own_page_calls(calls: list[ToolCall], page_url: str | None, collection: str) -> list[ToolCall]:
-    return [
-        call
-        for call in calls
-        if call.input.get(protocol.COLLECTION) == collection
-        and (not page_url or call.input.get(protocol.ARTIFACT_URL) == page_url)
-    ]
-
-
-def _newest_window_start(
-    transcript: handle.Session, page_url: str | None, collection: str, starts: WindowTest, transcripts: Adapters
-) -> int | Unavailable:
-    path = _path_of(transcript)
-    judge = judge_names.judge_name(starts)
-    scope = json.dumps([collection, page_url])
-    unjudged = _asked(
-        store.unjudged_uses(path, judge, scope, store.SETTLED_USES, _PAGE_CALL_TOOLS, transcripts=transcripts)
-    )
-    if isinstance(unjudged, Unavailable):
-        return unjudged
-    if unjudged.uses:
-        calls = _calls_by_id(path, [used for used, _ in unjudged.uses], _PAGE_CALL_TOOLS, transcripts)
-        if isinstance(calls, Unavailable):
-            return calls
-        candidates = [
-            call
-            for call in _own_page_calls(list(calls.values()), page_url, collection)
-            if call.result is not None and not call.result.is_error and starts(call.input, None)
-        ]
-        texts = result_texts(transcript, [call.id for call in candidates], transcripts=transcripts)
-        if isinstance(texts, Unavailable):
-            return texts
-        saved: list[ports.Statement] = [
-            (store.SAVE_ASK, (judge, scope, call.position))
-            for call in candidates
-            if starts(call.input, texts.get(call.id))
-        ]
-        through = max(at for _, at in unjudged.uses)
-        written = _asked(store.save_judged(path, judge, scope, through, saved, transcripts=transcripts))
-        if isinstance(written, Unavailable):
-            return written
-    return _asked(store.newest_ask(path, judge, scope, transcripts=transcripts))
-
-
-def page_calls(
-    transcript: handle.Session, page_url: str | None, collection: str, starts: WindowTest, *, transcripts: Adapters
-) -> list[PageCall] | Unavailable:
-    path = _path_of(transcript)
-    typed = _asked(store.indexed_rows(path, _NEWEST_TYPED, transcripts=transcripts))
-    if isinstance(typed, Unavailable):
-        return typed
-    turn = typed[0].rowid if typed else store.NO_ROW
-    start = _newest_window_start(transcript, page_url, collection, starts, transcripts)
-    if isinstance(start, Unavailable):
-        return start
-    span = CallsAfter(TranscriptOrder(turn)) if start == store.NO_ROW else CallsFrom(TranscriptOrder(start))
-    calls = tool_calls(transcript, _PAGE_CALL_TOOLS, span, transcripts=transcripts)
-    if isinstance(calls, Unavailable):
-        return calls
-    window = _own_page_calls(calls, page_url, collection)
-    ids = [call.id for call in window]
-    found = _call_lines(path, ids, transcripts)
-    if isinstance(found, Unavailable):
-        return found
-    return [
-        PageCall(
-            call.id,
-            found.inputs.get(call.id, call.input),
-            call.at,
-            found.texts.get(call.id),
-            call.result is None or call.result.is_error,
-            call.position > turn,
-        )
-        for call in window
-    ]
 
 
 def operator_lines_at_most(transcript: handle.Session, limit: int, *, transcripts: Adapters) -> bool | Unavailable:
@@ -608,12 +188,11 @@ def newest_result(transcript: handle.Session, *, transcripts: Adapters) -> Newes
         results = columns.tool_results(record) if record else []
         if results:
             *_, last = results
-            return NewestResult(columns.failed(last), artifact_db_calls.result_text(last))
+            return NewestResult(columns.failed(last), columns.result_text(last))
     return None
 
 
 _HUMAN_LINES = store.Query(origin_kinds=frozenset({protocol.HUMAN}))
-_NEWEST_TYPED = copy.replace(_HUMAN_LINES, types=_USER_LINES.types, newest=1)
 _TYPED_USER_LINES = copy.replace(_USER_LINES, carries_result=False)
 _RIDER_LINES = store.Query(user_text=True)
 _QUEUE_OPERATION_LINES = store.Query(types=frozenset({protocol.QUEUE_OPERATION}))
@@ -992,20 +571,11 @@ class CallsAfter(NamedTuple):
     order: TranscriptOrder
 
 
-class CallsFrom(NamedTuple):
-    order: TranscriptOrder
-
-
 class NewestCalls(NamedTuple):
     calls: int
 
 
-class CallsSince(NamedTuple):
-    at: datetime
-
-
-type CallWindow = CallsAfter | CallsFrom | NewestCalls | CallsSince
-_NEXT_ROW = 1
+type CallWindow = CallsAfter | NewestCalls
 
 
 def _use_place(use: tuple[str, int]) -> int:
@@ -1019,13 +589,6 @@ def _call_place(call: ToolCall) -> int:
 def _window_uses(
     path: str | None, names: Collection[str], window: CallWindow, transcripts: Adapters
 ) -> list[tuple[str, int]] | Unavailable:
-    if isinstance(window, CallsSince):
-        floor = _asked(store.floor_since(path, window.at, transcripts=transcripts))
-        if isinstance(floor, Unavailable):
-            return floor
-        window = CallsFrom(TranscriptOrder(floor))
-    if isinstance(window, CallsFrom):
-        window = CallsAfter(TranscriptOrder(window.order - _NEXT_ROW))
     if isinstance(window, CallsAfter):
         return _asked(store.named_uses(path, store.NAMED_USES_AFTER, names, (window.order,), transcripts=transcripts))
     values = (store.FURTHEST, window.calls)
@@ -1041,7 +604,6 @@ def tool_calls(
     window: CallWindow,
     *,
     transcripts: Adapters,
-    whole: InputTest | None = None,
 ) -> list[ToolCall] | Unavailable:
     path = _path_of(transcript)
     if not names:
@@ -1052,14 +614,7 @@ def tool_calls(
     found = _calls_by_id(path, [used for used, _ in uses], names, transcripts)
     if isinstance(found, Unavailable):
         return found
-    calls = sorted(found.values(), key=_call_place)
-    if whole is None:
-        return calls
-    wanted = {call.id for call in calls if whole(call.name, call.input)}
-    lines = _call_lines(path, wanted, transcripts)
-    if isinstance(lines, Unavailable):
-        return lines
-    return [_whole_input(call, wanted, lines) for call in calls]
+    return sorted(found.values(), key=_call_place)
 
 
 def _whole_input(call: ToolCall, wanted: Collection[str], found: _CallLines) -> ToolCall:
@@ -1569,15 +1124,6 @@ def opening_goal(transcript: handle.Session, *, transcripts: Adapters) -> Openin
     return _UNSETTLED
 
 
-def first_goal_pin(
-    transcript: handle.Session, condition: str, *, transcripts: Adapters
-) -> TranscriptOrder | Unavailable | None:
-    found = _asked(store.first_pin(_path_of(transcript), condition.strip(), transcripts=transcripts))
-    if isinstance(found, Unavailable):
-        return found
-    return None if found == store.NO_ROW else TranscriptOrder(found)
-
-
 def _assistant_record(record: dict[str, Any] | None) -> bool:
     return record is not None and record.get(protocol.TYPE) == protocol.ASSISTANT
 
@@ -1609,7 +1155,6 @@ class Turn(NamedTuple):
 
 NO_TURN = Turn(None, None, False, False, ())
 _OPERATOR_KINDS = frozenset({Said.TYPED, Said.REJECTED, Said.RIDER})
-_TURN_KINDS = _OPERATOR_KINDS | {_ABSORBED}
 _MID_TURN_TYPES = frozenset({protocol.ATTACHMENT, protocol.QUEUE_OPERATION})
 _TURN_INPUT = store.Query(
     either=(
@@ -1722,7 +1267,6 @@ def _operator_queued(record: dict[str, Any]) -> bool:
     return prompt is None or protocol.PEER_MESSAGE_OPEN not in prompt
 
 
-_OPENING_LINES = store.Query(opens_turn=True)
 _ORIGIN_BOUNDARY = store.Boundary(store.Query(opens_with_origin=True))
 
 
@@ -1749,38 +1293,6 @@ def turn_origin(transcript: handle.Session, *, transcripts: Adapters) -> TurnOri
     return state
 
 
-_TURN_OPEN = store.Boundary(_OPENING_LINES)
-
-
-class Opening(NamedTuple):
-    origin: str | None
-    text: str
-    called: bool
-
-
-def turn_opening(transcript: handle.Session, *, transcripts: Adapters) -> Opening | Unavailable | None:
-    path = _path_of(transcript)
-    placed = _asked(store.since_stored(path, _TURN_OPEN, _ASSISTANT_LINES, transcripts=transcripts))
-    if isinstance(placed, Unavailable):
-        return placed
-    opening: Opening | None = None
-    for record in _records_of(placed):
-        if record is None:
-            continue
-        if columns.opens_turn(record):
-            opening = Opening(columns.origin_kind(record), columns.message_text(record), False)
-        elif opening is not None and columns.calls_tools(record):
-            opening = copy.replace(opening, called=True)
-    return opening
-
-
-def turn_tool_calls(
-    transcript: handle.Session, names: Collection[str], *, transcripts: Adapters
-) -> list[CallResult] | Unavailable:
-    path = _path_of(transcript)
-    return _call_results_since(path, _TURN_OPEN, names, _every_call, transcripts)
-
-
 _QUOTABLE_LINES = store.Query(
     either=(
         _USER_LINES,
@@ -1793,9 +1305,7 @@ def _quotable_of(record: dict[str, Any]) -> list[str]:
     prompt = columns.attachment_prompt(record)
     content = columns.content_of(record)
     texts = [text for text in (prompt, content) if isinstance(text, str) and columns.holds_peer_message(text)]
-    return texts + [
-        text for block in columns.tool_results(record) if (text := artifact_db_calls.result_text(block)) is not None
-    ]
+    return texts + [text for block in columns.tool_results(record) if (text := columns.result_text(block)) is not None]
 
 
 def quotable_since_operator(transcript: handle.Session, *, transcripts: Adapters) -> list[str] | Unavailable:
@@ -1963,71 +1473,6 @@ def session_start(transcript: handle.Session, *, transcripts: Adapters) -> Sessi
 
 
 UNKNOWN_LABEL = "?"
-
-
-_OPERATOR_ACTION_PREFIXES = (protocol.SHELL_INPUT_OPEN, protocol.INTERRUPT_MARK)
-_OPENER_PAGE = 64
-_OPENER_LINES = store.Query(
-    either=(
-        store.Query(opens_turn=True),
-        copy.replace(_USER_LINES, origin_kinds=frozenset(columns.MACHINE_WAKE_ORIGINS)),
-        copy.replace(_USER_LINES, is_meta=True),
-        _HOOK_CONTEXT_LINES,
-    )
-)
-
-
-class _Opener(enum.StrEnum):
-    TYPED = "typed"
-    UNPROMPTED = "unprompted"
-
-
-def _operator_action(record: dict[str, Any]) -> bool:
-    content = columns.content_of(record)
-    texts = (
-        [content]
-        if isinstance(content, str)
-        else [json_fields.text(block, protocol.TEXT) for block in columns.blocks_of(record)]
-    )
-    return any(text is not None and text.lstrip().startswith(_OPERATOR_ACTION_PREFIXES) for text in texts)
-
-
-def _opener_of(record: dict[str, Any]) -> _Opener | None:
-    kind = record.get(protocol.TYPE)
-    if kind == protocol.ATTACHMENT:
-        return _Opener.UNPROMPTED if columns.feedback_text(record) is not None else None
-    if kind != protocol.USER:
-        return None
-    rides = columns.carries_result(columns.blocks_of(record))
-    origin = columns.origin_kind(record)
-    if not record.get(protocol.IS_META) and not rides and (origin == protocol.HUMAN or _operator_action(record)):
-        return _Opener.TYPED
-    if origin in columns.MACHINE_WAKE_ORIGINS:
-        return _Opener.UNPROMPTED
-    if record.get(protocol.IS_META) and columns.feedback_text(record) is not None:
-        return _Opener.UNPROMPTED
-    return None
-
-
-def opened_unprompted(
-    transcript: handle.Session, position: TranscriptOrder, *, transcripts: Adapters
-) -> bool | Unavailable:
-    path = _path_of(transcript)
-    before: int = position
-    pages = _growing_pages(_OPENER_PAGE)
-    while True:
-        query = copy.replace(_OPENER_LINES, before=before, newest=next(pages))
-        found = _asked(store.records(path, query, transcripts=transcripts))
-        if isinstance(found, Unavailable):
-            return found
-        if not found:
-            return False
-        for stored, _ in sorted(found, key=lambda placed: placed[0].rowid, reverse=True):
-            record = stored.row.record
-            opener = _opener_of(record) if record is not None else None
-            if opener is not None:
-                return opener == _Opener.UNPROMPTED
-        before = min(stored.rowid for stored, _ in found)
 
 
 class PeerMessage(NamedTuple):
@@ -2405,56 +1850,6 @@ def held_calls(transcript: handle.Session, *, transcripts: Adapters) -> list[Hel
     return placed if isinstance(placed, Unavailable) else _held_of(placed)
 
 
-class CallResult(NamedTuple):
-    id: str
-    name: str
-    input: Mapping[str, Any]
-    text: str | None
-    is_error: bool
-
-
-_ANY_TURN_OPEN = store.Boundary(store.Query(opens_any_turn=True))
-
-
-def _call_results_of(placed: list[store.Placed], names: Collection[str], wanted: InputTest) -> list[CallResult]:
-    uses: dict[str, tuple[str, Mapping[str, Any]]] = {}
-    found: list[CallResult] = []
-    for record in _records_of(placed):
-        for block in columns.blocks_of(record) if record is not None else []:
-            name, given = columns.tool_use(block)
-            called, answered_id = columns.use_id(block), columns.result_id(block)
-            if name is not None and name in names and called is not None and wanted(name, given):
-                uses[called] = (name, given)
-            if answered_id is not None and answered_id in uses:
-                used_name, used_input = uses[answered_id]
-                text = artifact_db_calls.result_text(block)
-                found.append(CallResult(answered_id, used_name, used_input, text, columns.failed(block)))
-    return found
-
-
-def _call_results_since(
-    path: str | None, boundary: store.Boundary, names: Collection[str], wanted: InputTest, transcripts: Adapters
-) -> list[CallResult] | Unavailable:
-    if not names:
-        return []
-    placed = _asked(store.since_stored(path, boundary, _calls_named(names), transcripts=transcripts))
-    return placed if isinstance(placed, Unavailable) else _call_results_of(placed, names, wanted)
-
-
-def turn_call_results(
-    transcript: handle.Session, names: Collection[str], wanted: InputTest, *, transcripts: Adapters
-) -> list[CallResult] | Unavailable:
-    path = _path_of(transcript)
-    return _call_results_since(path, _ANY_TURN_OPEN, names, wanted, transcripts)
-
-
-def call_results_since_operator(
-    transcript: handle.Session, names: Collection[str], wanted: InputTest, *, transcripts: Adapters
-) -> list[CallResult] | Unavailable:
-    path = _path_of(transcript)
-    return _call_results_since(path, _HUMAN_BOUNDARY, names, wanted, transcripts)
-
-
 _HUMAN_BOUNDARY = store.Boundary(_HUMAN_LINES)
 _NEWEST_REQUEST_WORK = copy.replace(_ASSISTANT_LINES, works_request=True, newest=1)
 
@@ -2531,7 +1926,7 @@ def _silent_rejection_ids(record: dict[str, Any]) -> list[str]:
         return []
     found: list[str] = []
     for block in columns.tool_results(record):
-        text = artifact_db_calls.result_text(block)
+        text = columns.result_text(block)
         called = columns.result_id(block)
         if (
             called is not None
@@ -2594,6 +1989,12 @@ class EditedFile(NamedTuple):
     path: str
     at: datetime | None
     position: TranscriptOrder
+    finished: bool = True
+
+
+def _judged_file(target: str, call: ToolCall) -> EditedFile:
+    finished = call.result is not None and call.result.launched is None
+    return EditedFile(target, call.at, call.position, finished)
 
 
 def _newest_landed_targets(
@@ -2834,7 +2235,7 @@ def _keep_newest(found: dict[str, EditedFile], target: str, edited: EditedFile) 
 def _keep_judged(found: dict[str, EditedFile], edits: Iterable[_JudgedEdit]) -> None:
     for judged in edits:
         if judged.target is not None and _landed(judged.call):
-            _keep_newest(found, judged.target, EditedFile(judged.target, judged.call.at, judged.call.position))
+            _keep_newest(found, judged.target, _judged_file(judged.target, judged.call))
 
 
 def judged_targets(
@@ -2856,7 +2257,7 @@ def _judged_in(
     )
     if isinstance(newest, Unavailable):
         return newest
-    found = {target: EditedFile(target, call.at, call.position) for target, call in newest.items()}
+    found = {target: _judged_file(target, call) for target, call in newest.items()}
     _keep_judged(found, fresh)
     return found
 
@@ -2954,8 +2355,8 @@ class StopFeedback(NamedTuple):
     text: str
 
 
-class MidTurnInput:
-    pass
+class MidTurnInput(NamedTuple):
+    text: str | None
 
 
 class QueuedPeer(NamedTuple):
@@ -2984,6 +2385,7 @@ class TailResult(NamedTuple):
     tool_use_id: str | None
     denial: HookDenial | None
     rejected: bool
+    failure: str | None
 
 
 class PeerText(NamedTuple):
@@ -2997,6 +2399,7 @@ class Notification:
 class TailCall(NamedTuple):
     tool: str | None
     call_id: str | None
+    given: Mapping[str, Any]
 
 
 class SaidText(NamedTuple):
@@ -3052,7 +2455,7 @@ def _attachment_events(record: dict[str, Any]) -> list[TailEvent]:
         return []
     origin = columns.kind_of(queued.get(protocol.ORIGIN))
     if origin == protocol.HUMAN:
-        return [MidTurnInput()]
+        return [MidTurnInput(columns.attachment_prompt(record))]
     return [QueuedPeer(columns.attachment_prompt(record))] if origin == protocol.PEER else []
 
 
@@ -3089,7 +2492,8 @@ def _user_events(record: dict[str, Any]) -> list[TailEvent]:
     for block in _tail_blocks(record):
         if columns.is_tool_result(block):
             rejected = record.get(protocol.TOOL_DENIAL_KIND) == protocol.USER_REJECTED
-            events.append(TailResult(columns.result_id(block), _hook_denial(block), rejected))
+            failure = columns.content_text(block.get(protocol.CONTENT)) if rejected or columns.failed(block) else None
+            events.append(TailResult(columns.result_id(block), _hook_denial(block), rejected, failure))
         elif block.get(protocol.TYPE) == protocol.TEXT and isinstance(text := block.get(protocol.TEXT), str):
             event = _user_text_event(text)
             events += [event] if event is not None else []
@@ -3100,7 +2504,8 @@ def _assistant_events(record: dict[str, Any]) -> list[TailEvent]:
     events: list[TailEvent] = []
     for block in _tail_blocks(record):
         if columns.is_tool_use(block):
-            events.append(TailCall(columns.tool_name(block), columns.use_id(block)))
+            given = json_fields.mapping(block, protocol.TOOL_INPUT_FIELD)
+            events.append(TailCall(columns.tool_name(block), columns.use_id(block), given))
         elif block.get(protocol.TYPE) == protocol.TEXT:
             events.append(SaidText(json_fields.text(block, protocol.TEXT)))
     return events
@@ -3589,12 +2994,12 @@ def tail_digest(transcript: handle.Session, offset: int, *, files: transcript_fi
     return sha256_digest.hex_of(tail)
 
 
-def transcript_tail(transcript: handle.Session, *, files: _TailFiles) -> list[TailRecord]:
+def transcript_tail(transcript: handle.Session, *, files: _TailFiles, limit: int = _TAIL_BYTES) -> list[TailRecord]:
     try:
         end = end_mark(transcript, files=files)
         if isinstance(end, Unavailable):
             return []
-        start, raw = transcript_file.window_before(_file_of(transcript), end, _TAIL_BYTES, files)
+        start, raw = transcript_file.window_before(_file_of(transcript), end, limit, files)
     except OSError:
         return []
     _, *after = lines = raw.split(transcript_file.LF)
@@ -3721,7 +3126,7 @@ def _used_files(block: dict[str, Any], keys: FileKeys, named: dict[str, str]) ->
 def _answered_files(block: dict[str, Any], named: dict[str, str]) -> list[FileSeen]:
     answered = columns.result_id(block)
     target = named.get(answered) if answered is not None else None
-    said = artifact_db_calls.result_text(block)
+    said = columns.result_text(block)
     return [FileSeen(target, said, True)] if target and said else []
 
 
@@ -4233,25 +3638,6 @@ def edits_named(
 
 def sent_since(transcript: handle.Session, since: datetime | None, *, transcripts: Adapters) -> list[str] | Unavailable:
     return _asked(store.sent_since(_path_of(transcript), since, transcripts=transcripts))
-
-
-def file_edit_calls(
-    transcript: handle.Session, file: str, names: Collection[str], *, transcripts: Adapters
-) -> list[ToolCall] | Unavailable:
-    path = _path_of(transcript)
-    spelled = columns.spelled_path(file)
-    asks = [(store.TOOL_EDITS_NAMED, (tool, os.path.basename(spelled))) for tool in sorted(names)]
-    rows = _asked(store.edit_rows(path, asks, transcripts=transcripts))
-    if isinstance(rows, Unavailable):
-        return rows
-    ids = {used for _, target, used in rows if target == spelled}
-    calls = _calls_by_id(path, ids, names, transcripts)
-    if isinstance(calls, Unavailable):
-        return calls
-    lines = _call_lines(path, ids, transcripts)
-    if isinstance(lines, Unavailable):
-        return lines
-    return sorted((_whole_input(call, ids, lines) for call in calls.values()), key=_call_place)
 
 
 def edits_since(

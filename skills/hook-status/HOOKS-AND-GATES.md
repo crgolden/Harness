@@ -21,6 +21,8 @@ cannot load fails closed.
 | `UserPromptSubmit` | every prompt | `harness\launch_prompt.py` -> `entries\prompt_hook.py` -> `prompt_check.py` | holds back `/goal` and `GOAL:` prompts only |
 | `Stop` | every turn end | `harness\launch_stop.py` -> `entries\stop_hook.py` -> `stop_check.py` | blocks every stop |
 | `MessageDisplay` | every message shown | `entries\message_display_hook.py` -> `message_display_check.py` | the message shows unchecked |
+| `PermissionRequest` | `*` | `entries\permission_request_hook.py` -> `permission_requests.py` | only the terminal's prompt can answer |
+| `FileChanged` | the files SessionStart names (`watchPaths`), with `asyncRewake` | `entries\file_changed_hook.py` -> `invoke_session_activity.py` | nothing wakes an idle session |
 
 Claude Code's own `/goal` registers a second `Stop` hook while a goal is active. It is the platform's, not this
 repository's, and the charts show where it sits.
@@ -73,7 +75,8 @@ The chart: [diagrams/gate.mmd](diagrams/gate.mmd).
 | Gate record and per-step carry | `<Gates state root>\records\<checkout key>\<Repo>.<MACHINE>.last.json`, `<Repo>.<MACHINE>.json`, one folder per checkout on this account's local disk (`claude_temp.gate_records_dir_of`); a file-tool write there denies and ejects | `GateCommon.ps1` | `gate_status.py`, the cadence hook, the Stop hook, `hook_status.py` |
 | Gate slot | `<Gates state root>\gate-slot.lock` (`Get-GateStateRoot`) (per account, the same for every logon session; byte 0 locked for the gate's life, so a read of it fails while a gate holds the slot) and `gate-slot.json` (the holder) | `GateSlot.ps1` | the cadence hook, `hook_status.py` |
 | Quarantine record | `<account root>\claude-hooks.quarantine\<session>.json` | `session_quarantine.py` through the dispatcher | the dispatcher, the Stop hook, `hook_status.py` |
-| Parking-lot page state | `<account root>\parking-lot\<session>\state.json` | `parking_lot.py` | the artifact check, the Stop hook, `hook_status.py` |
+| Session record | `<account root>\agent-sessions\<session>.json`, and the operator's signed part in `operator\<session>.json` beside it | `session_record_cli.py`; the sync service alone writes the operator's part | the goal check, the Stop hook, the message display, the session activity notices |
+| Commit cards | `<account root>\parking-lot\<session>\commits\<key>.json` | `parking_lot.py` | the card check, the Stop hook, the session record |
 
 `<account root>` is what `claude_temp.account_root_of` and `Get-ClaudeAccountRoot` return: the account's `claude` temp
 folder, in its long spelling, the same for every logon even where Remote Desktop gives each session a numbered temp

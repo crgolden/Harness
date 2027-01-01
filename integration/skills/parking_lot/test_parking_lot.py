@@ -1,13 +1,11 @@
 import dataclasses
-import json
 import os
 import shutil
 import sys
 from pathlib import Path
 
 from harness.adapters import process_io
-from harness.hooks import parking_lot_fields
-from harness.shared import claude_code_protocol, env_names, exit_codes, harness_root, text_lines
+from harness.shared import claude_code_protocol, env_names, exit_codes, harness_root
 from harness.skills.parking_lot import parking_lot
 from integration import checked_in
 from integration.entry_runs import skill_script
@@ -17,18 +15,14 @@ from integration.entry_runs import skill_script
 class Layout:
     temp: str
     session: str
-    state: str
+    key: str
+    checkout: str
+    subject: str
 
 
 LAYOUT = Layout(**checked_in.module_data(__file__))
 TEMP = os.path.join(harness_root.INTEGRATION_DATA, LAYOUT.temp)
 SCRIPT = skill_script(parking_lot)
-
-
-def read_json(path: Path) -> dict[str, str]:
-    with open(path, encoding=text_lines.UTF8) as handle:
-        read: dict[str, str] = json.load(handle)
-    return read
 
 
 def copied_temp(tmp_path: Path) -> Path:
@@ -48,12 +42,9 @@ def lines_of(text: str | None) -> list[str] | None:
     return None if text is None else text.splitlines()
 
 
-def test_must_show_the_page_and_url_the_sessions_state_records(tmp_path: Path) -> None:
-    temp = copied_temp(tmp_path)
-    state = read_json(temp / LAYOUT.state)
-    lines = [
-        parking_lot.PAGE_LINE.format(page=state[parking_lot_fields.STATE_PAGE]),
-        parking_lot.URL_LINE.format(url=state[parking_lot_fields.STATE_URL]),
-    ]
-    done = lot(temp, parking_lot.SHOW)
-    assert (done.returncode, lines_of(done.stdout)) == (exit_codes.SUCCEEDED, lines)
+def test_must_show_the_commit_card_the_session_holds(tmp_path: Path) -> None:
+    shown = parking_lot.HELD_LINE.format(
+        state=parking_lot.READY_WORD, key=LAYOUT.key, checkout=LAYOUT.checkout, subject=LAYOUT.subject
+    )
+    done = lot(copied_temp(tmp_path), parking_lot.SHOW)
+    assert (done.returncode, lines_of(done.stdout)) == (exit_codes.SUCCEEDED, [shown])

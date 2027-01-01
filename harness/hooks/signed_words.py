@@ -16,6 +16,11 @@ AT = "at"
 ABOUT = "about"
 ANSWER_KIND = "answer"
 ASK_KIND = "ask"
+PERMISSION_KIND = "permission"
+PERMISSION = "permission"
+DECIDED = "decided"
+TOOL = "tool"
+DETAIL = "detail"
 ABOUT_FIELDS = (
     parking_lot_fields.QUESTION,
     parking_lot_fields.CONTEXT,
@@ -51,6 +56,17 @@ def words_of(row: Doc, kind: str, session_id: str, key: int | None) -> Doc | Non
     words: Doc = json.loads(signed)
     named = (words[KIND], words[SESSION_ID], words[parking_lot_fields.ROW_ID])
     return words if named == (kind, session_id, row.get(parking_lot_fields.ROW_ID)) else None
+
+
+def decision(operator: Doc | None, session_id: str, request: Doc, key: int) -> str | None:
+    asked = {TOOL: request[TOOL], DETAIL: request[DETAIL]}
+    for row in json_fields.sequence(operator, DECIDED):
+        if row.get(parking_lot_fields.ROW_ID) != request[parking_lot_fields.ROW_ID]:
+            continue
+        words = words_of(row, PERMISSION_KIND, session_id, key)
+        if words is not None and words.get(PERMISSION) == asked:
+            return str(words[TEXT])
+    return None
 
 
 def answers(operator: Doc | None, session_id: str, key: int | None) -> list[Doc]:

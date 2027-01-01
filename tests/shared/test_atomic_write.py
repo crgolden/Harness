@@ -38,47 +38,9 @@ class RefusingReplace(FakeFiles):
         raise PermissionError(self.reason)
 
 
-class RecordingMoves(FakeFiles):
-    def __init__(self) -> None:
-        super().__init__()
-        self.moves: list[str] = []
-
-    def replace(self, source: str, target: str) -> None:
-        self.moves.append(self.replace.__name__)
-        super().replace(source, target)
-
-    def replace_existing(self, source: str, target: str) -> None:
-        self.moves.append(self.replace_existing.__name__)
-        if not self.is_file(target):
-            raise FileNotFoundError(target)
-        FakeFiles.replace(self, source, target)
-
-
-class RefusingExisting(FakeFiles):
-    def __init__(self, reason: str) -> None:
-        super().__init__()
-        self.reason = reason
-
-    def replace_existing(self, source: str, target: str) -> None:
-        raise PermissionError(self.reason)
-
-
-def test_must_replace_an_existing_file_in_place_and_never_move_over_it() -> None:
-    files, path = RecordingMoves(), target()
-    files.write_text(path, generated.text())
-    atomic_write.write(path, generated.text().encode(), files)
-    assert files.moves == [files.replace_existing.__name__]
-
-
-def test_must_move_a_file_into_place_when_no_file_is_there_yet() -> None:
-    files, path = RecordingMoves(), target()
-    atomic_write.write(path, generated.text().encode(), files)
-    assert files.moves == [files.replace_existing.__name__, files.replace.__name__]
-
-
 def test_must_keep_the_old_file_and_no_temporary_one_when_replacing_it_is_refused() -> None:
     reason, path, old = generated.text(), target(), generated.text()
-    files = RefusingExisting(reason)
+    files = RefusingReplace(reason)
     files.write_text(path, old)
     given = generated.text().encode()
     with pytest.raises(PermissionError, match=reason):

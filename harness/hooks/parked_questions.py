@@ -11,26 +11,19 @@ from harness.hooks.question_mentions import (
     RE_FENCE,
     RE_PARKED_SHORT_ID,
     RE_SHORT_ID_MENTION,
-    PageReads,
-    ReadHistory,
-    full_read,
 )
-from harness.shared import artifact_db_calls, deferred_pattern, json_fields, judge_names, plain_words
 from harness.shared import claude_code_protocol as protocol
+from harness.shared import deferred_pattern, json_fields, judge_names, plain_words
 from harness.shared.adapter_set import Adapters, built
 from harness.shared.stop_tokens import closing_question, token_line
 from harness.transcripts import handle, session
 
-ARTIFACT_TOOLS = (protocol.ARTIFACT_DATA,)
 PUSH_TOOLS = (protocol.PUSH_NOTIFICATION,)
 NOT_WORD_BEFORE = r"(?<![a-z0-9])"
 NON_WORD_RUN = r"[^a-z0-9]+"
 NOT_WORD_AFTER = r"(?![a-z0-9])"
 
-QUEUED = "QUEUED:"
 ID_SEPARATOR = "-"
-
-ALLOW_QUEUED_FOR_GATE = "allow:queued-for-gate"
 
 QUESTION_SIGNAL = "allow:question-mark"
 BLOCKER_SIGNAL = "allow:blocker-token"
@@ -55,8 +48,6 @@ type Record = dict[str, Any]
 
 
 class Parked(NamedTuple):
-    question_docs: Callable[[handle.Session, str | None, session.DocTest], list[session.DocCall]]
-    page_calls: Callable[[handle.Session, str | None], list[session.PageCall]]
     operator_lines_at_most: Callable[[handle.Session, int], bool]
     newest_result: Callable[[handle.Session], session.NewestResult | None]
     pushed: Callable[[handle.Session, str, str | None], bool]
@@ -98,49 +89,24 @@ def asks_for_a_goal(text: str, signal: str, goal: str | None) -> bool:
     return bool(asks) and all(RE_GOAL_WORD.search(ask) for ask in asks)
 
 
-def parked_questions(
-    transcript: handle.Session, page_url: str | None = None, *, parked: Parked | Adapters
-) -> list[tuple[str, str]]:
-    return [
-        (data[parking_lot_fields.QUESTION], doc_id)
-        for data, doc_id in parked_writes(transcript, page_url, parked=parked)
-    ]
+def parked_questions(transcript: handle.Session, *, parked: Parked | Adapters) -> list[tuple[str, str]]:
+    return [(data[parking_lot_fields.QUESTION], doc_id) for data, doc_id in parked_writes(transcript, parked=parked)]
 
 
-def parked_writes(
-    transcript: handle.Session, page_url: str | None = None, *, parked: Parked | Adapters
-) -> list[tuple[Record, str]]:
+def parked_writes(transcript: handle.Session, *, parked: Parked | Adapters) -> list[tuple[Record, str]]:
     parked = built(parked, process_parked)
     if not transcript:
         return []
-    recorded = parked.recorded(transcript)
-    if recorded is not None:
-        return [(doc, doc[parking_lot_fields.ROW_ID]) for doc in recorded]
-    return [
-        (dict(data), call.row.doc)
-        for call in parked.question_docs(transcript, page_url, parks_question)
-        if (data := call.data) is not None and call.row.doc is not None
-    ]
-
-
-def landed(call: session.DocCall) -> bool:
-    return call.result is not None and not call.result.is_error
-
-
-def parks_question(call: session.DocCall) -> bool:
-    data = call.data
-    return landed(call) and data is not None and isinstance(data.get(parking_lot_fields.QUESTION), str)
+    return [(doc, doc[parking_lot_fields.ROW_ID]) for doc in parked.recorded(transcript) or []]
 
 
 def short_id(doc_id: str) -> str:
     return plain_words.before(doc_id, ID_SEPARATOR).lower()
 
 
-def is_parked(
-    question: str | None, transcript: handle.Session, page_url: str | None = None, *, parked: Parked | Adapters
-) -> bool:
+def is_parked(question: str | None, transcript: handle.Session, *, parked: Parked | Adapters) -> bool:
     mentioned = RE_SHORT_ID_MENTION.findall(question.lower()) if question else []
-    for text, doc_id in parked_questions(transcript, page_url, parked=parked):
+    for text, doc_id in parked_questions(transcript, parked=parked):
         lead = short_id(doc_id)
         if RE_PARKED_SHORT_ID.match(lead) and lead in mentioned and same_question(question, text, PARKED_ID_SIMILARITY):
             return True
@@ -149,12 +115,10 @@ def is_parked(
     return False
 
 
-def unparked_needed(
-    text: str, signal: str, transcript: handle.Session, page_url: str | None = None, *, parked: Parked | Adapters
-) -> str | None:
+def unparked_needed(text: str, signal: str, transcript: handle.Session, *, parked: Parked | Adapters) -> str | None:
     if signal != BLOCKER_SIGNAL:
         return None
-    named = [(question, short_id(doc_id)) for question, doc_id in parked_questions(transcript, page_url, parked=parked)]
+    named = [(question, short_id(doc_id)) for question, doc_id in parked_questions(transcript, parked=parked)]
     for ask in earning_asks(text, signal):
         if asks_to_land(ask):
             continue
@@ -187,25 +151,8 @@ def told_to_end_on_needed(transcript: handle.Session, *, parked: Parked | Adapte
     )
 
 
-def page_reads_this_turn(
-    transcript: handle.Session, page_url: str | None = None, *, parked: Parked | Adapters
-) -> tuple[bool, Record]:
-    parked = built(parked, process_parked)
-    recorded = parked.recorded(transcript)
-    if recorded is not None:
-        return True, dict(recorded_questions.statuses(recorded))
-    history = ReadHistory()
-    reads = PageReads(page_url, history)
-    turn_begun = False
-    for call in parked.page_calls(transcript, page_url):
-        if call.this_turn and not turn_begun:
-            turn_begun = True
-            reads = PageReads(page_url, history)
-        if not call.is_error:
-            reads.take(call.input, call.text, call.at)
-    if not turn_begun:
-        reads = PageReads(page_url, history)
-    return reads.covers_all, dict(reads.statuses)
+def question_statuses(transcript: handle.Session, *, parked: Parked | Adapters) -> dict[str, str]:
+    return recorded_questions.statuses(built(parked, process_parked).recorded(transcript) or [])
 
 
 def parked_ids_named(ask: str, parked: Iterable[tuple[str, str]]) -> set[str]:
@@ -218,23 +165,17 @@ def parked_ids_named(ask: str, parked: Iterable[tuple[str, str]]) -> set[str]:
     return named
 
 
-def parked_ask_states(
-    asks: list[str], transcript: handle.Session, page_url: str | None = None, *, parked: Parked | Adapters
-) -> tuple[list[str], list[str]]:
+def answered_asks(asks: list[str], transcript: handle.Session, *, parked: Parked | Adapters) -> list[str]:
     if not asks:
-        return [], []
+        return []
     parked = built(parked, process_parked)
-    questions = parked_questions(transcript, page_url, parked=parked)
-    covers_all, statuses = page_reads_this_turn(transcript, page_url, parked=parked)
-    answered: list[str] = []
-    unread_asks: list[str] = []
-    for ask in asks:
-        named = parked_ids_named(ask, questions)
-        if any(statuses.get(doc_id) == parking_lot_fields.ANSWERED for doc_id in named):
-            answered.append(ask)
-        elif not covers_all and any(doc_id not in statuses for doc_id in named):
-            unread_asks.append(ask)
-    return answered, unread_asks
+    questions = parked_questions(transcript, parked=parked)
+    statuses = question_statuses(transcript, parked=parked)
+    return [
+        ask
+        for ask in asks
+        if any(statuses.get(doc_id) == parking_lot_fields.ANSWERED for doc_id in parked_ids_named(ask, questions))
+    ]
 
 
 def without_goal_text(line: str, goal: str | None) -> str:
@@ -243,9 +184,6 @@ def without_goal_text(line: str, goal: str | None) -> str:
         return line
     pattern = NOT_WORD_BEFORE + NON_WORD_RUN.join(re.escape(word) for word in words) + NOT_WORD_AFTER
     return re.sub(pattern, " ", line, flags=re.IGNORECASE)
-
-
-WAIT_SIGNALS = (ALLOW_QUEUED_FOR_GATE, "allow:waiting-on-own-gate", "allow:queued-on-peer-wait")
 
 
 def earning_asks(text: str, signal: str) -> list[str]:
@@ -288,17 +226,6 @@ PUSHED_QUESTIONS = session.EditJudging((), PUSH_TOOLS, pushed_questions, judge_n
 
 
 def process_parked(adapters: Adapters) -> Parked:
-    def question_docs(
-        transcript: handle.Session, page_url: str | None, decides: session.DocTest
-    ) -> list[session.DocCall]:
-        page = artifact_db_calls.page_key(page_url) if page_url else None
-        found = session.newest_doc_writes(transcript, parking_lot_fields.QUESTIONS, page, decides, transcripts=adapters)
-        return session.known_unless_missing(found, [])
-
-    def page_calls(transcript: handle.Session, page_url: str | None) -> list[session.PageCall]:
-        found = session.page_calls(transcript, page_url, parking_lot_fields.QUESTIONS, full_read, transcripts=adapters)
-        return session.known(found)
-
     def at_most(transcript: handle.Session, limit: int) -> bool:
         return session.known_unless_missing(
             session.operator_lines_at_most(transcript, limit, transcripts=adapters), False
@@ -312,8 +239,6 @@ def process_parked(adapters: Adapters) -> Parked:
         return session.known(found)
 
     return Parked(
-        question_docs=question_docs,
-        page_calls=page_calls,
         operator_lines_at_most=at_most,
         newest_result=newest,
         pushed=pushed,

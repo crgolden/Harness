@@ -37,16 +37,6 @@ MACHINE_TYPE_UNSET = messages.Message(
     "WARNING: {variable} is not set for this account, so the machine type is unknown here; the machine's "
     "configuration step sets it.",
 )
-BOARD_LINE = messages.Message(
-    "session_start.BOARD_LINE",
-    "Coordination board: {url} ({variable}). Register this session on it before any goal (the coordination skill); "
-    "every cross-session and cross-machine row goes there.",
-)
-BOARD_UNSET = messages.Message(
-    "session_start.BOARD_UNSET",
-    "WARNING: {variable} is not set in this session's settings, so the coordination board's URL is unknown here; it "
-    "is not evidence that no board exists. Ask the operator for the URL.",
-)
 RULES_CARD_LINE = messages.Message(
     "session_start.RULES_CARD_LINE",
     "Stop-hook rules, in force for every turn of this session. This card is enough to work from: no check owes a "
@@ -55,8 +45,9 @@ RULES_CARD_LINE = messages.Message(
     "next step earns nothing.\n"
     "- A stop token counts only in capitals and opening its own line, and the goal's words go with it verbatim "
     "(`REFUSING:` owes none).\n"
-    "- A closing question or `NEEDED:` asks for what only the operator can give. Park it on the parking-lot page "
-    "first, name its id (such as q6) and the declared item it blocks, and ask it once per operator message.\n"
+    "- A closing question or `NEEDED:` asks for what only the operator can give. Park it in the session record "
+    "first (session_record_cli.py park), name its id (such as q6) and the declared item it blocks, and ask it once "
+    "per operator message.\n"
     "- `WAITING:` names a run you started that is still going. `QUEUED:` names the peer session, the gate slot or "
     "the landing you wait on once your own items are done.\n"
     "- `REFUSING:` declines the request, quoting at least four words of the operator's newest message in double "
@@ -68,11 +59,9 @@ RULES_CARD_LINE = messages.Message(
     "- When the operator asks something, answer it before any other call, in a reply with no tool call and no stop "
     "token.\n"
     "- An ask to commit or push carries the drafted message in the reply, with no attribution trailer, and the same "
-    "message is parked on the page.\n"
+    "message is on its commit card (parking_lot.py commit).\n"
     "- A refusal names the step it owes: take that step before the next stop.\n"
-    "- Name every session by its session id, never by its name.\n"
-    "- On a parking-lot page, write only your own page, never an answer to a question, pin each write with "
-    "ifVersion and measure each time. {skill} holds the rest: open it when a write is refused or unclear.",
+    "- Name every session by its session id, never by its name.",
 )
 SKILL_LINKED = messages.Message("session_start.SKILL_LINKED", "Linked the new skill {name}: {link} -> {target}")
 SKILL_REPOINTED = messages.Message(
@@ -99,7 +88,7 @@ TEMP_UNSET = messages.Message(
     "session_start.TEMP_UNSET",
     "CLAUDE_CODE_TMPDIR is not set: Claude Code keeps this session's scratchpad and task output in {scratch_root}, "
     "the account's own temp folder on this machine, and every scratch file goes there. The hooks and gates keep "
-    "their working state (declarations, session records, parking-lot state, audits, handoffs, gate records) in "
+    "their working state (declarations, session records, commit cards, audits, handoffs, gate records) in "
     "{account_root}, the same folder for every logon of this account. Nothing machine-specific is written outside it.",
 )
 TEMP_NOT_SECURED = messages.Message(
@@ -209,8 +198,8 @@ SYNC_UNCHECKED_MESSAGE = messages.Message(
 )
 ANSWERS_UNRESTORED = messages.Message(
     "session_start.ANSWERS_UNRESTORED",
-    "WARNING: the operator's parking-lot answers were not restored after the compaction ({error}). Read the page's "
-    "answered questions before asking anything.",
+    "WARNING: the operator's answers were not restored after the compaction ({error}). Run "
+    "session_record_cli.py answers before asking anything.",
 )
 OPEN_WORK_UNRESTORED = messages.Message(
     "session_start.OPEN_WORK_UNRESTORED",
@@ -224,8 +213,8 @@ RECORD_SYNC_UNREAD = messages.Message(
 ANSWERS_CUT = messages.Message(
     "session_start.ANSWERS_CUT",
     "This was cut here to fit, so the last line shown may be incomplete. declaration_cli.py open lists every open "
-    "item, and the operator's part of the session record, or the page's questions with status answered, holds every "
-    "answer: read them before asking anything or relying on a cut line.",
+    "item, and the operator's part of the session record holds every answer: read them before asking anything or "
+    "relying on a cut line.",
 )
 CONTEXT_CUT = messages.Message(
     "session_start.CONTEXT_CUT",
@@ -233,8 +222,8 @@ CONTEXT_CUT = messages.Message(
 )
 OUTSIDE_WORKSPACE = messages.Message(
     "session_start.OUTSIDE_WORKSPACE",
-    "This session started outside the workspace ({cwd}), so the session context (the Stop-hook rules card, the "
-    "coordination board) was not loaded.",
+    "This session started outside the workspace ({cwd}), so the session context (the Stop-hook rules card) was "
+    "not loaded.",
 )
 IN_CHECKOUT_MESSAGE = messages.Message(
     "session_start.IN_CHECKOUT_MESSAGE",
@@ -308,14 +297,8 @@ def machine_report(machine_type: str | None) -> Report:
     return Report((messages.text(MACHINE_TYPE_UNSET, variable=env_names.AGENT_MACHINE_TYPE),))
 
 
-def board_report(url: str | None) -> Report:
-    if url:
-        return Report((messages.text(BOARD_LINE, url=url, variable=env_names.HARNESS_BOARD_URL),))
-    return Report((messages.text(BOARD_UNSET, variable=env_names.HARNESS_BOARD_URL),))
-
-
-def rules_card_report(rules: str, skill: str) -> Report:
-    return Report((messages.text(RULES_CARD_LINE, rules=rules, skill=skill),))
+def rules_card_report(rules: str) -> Report:
+    return Report((messages.text(RULES_CARD_LINE, rules=rules),))
 
 
 class SkillSource(NamedTuple):
@@ -776,6 +759,7 @@ class StartFacts(NamedTuple):
     cwd: str | None
     verdict: str
     answered: Report = NO_REPORT
+    watched: Sequence[str] = ()
 
 
 def rendered_lines(texts: Sequence[messages.Text], catalog: Mapping[str, object]) -> str:
@@ -822,19 +806,19 @@ def output(facts: StartFacts, catalog: Mapping[str, object]) -> dict[str, Any]:
             claude_code_protocol.ADDITIONAL_CONTEXT: context_text(context, answered, catalog),
         }
     }
+    if facts.watched:
+        result[claude_code_protocol.HOOK_SPECIFIC_OUTPUT][claude_code_protocol.WATCH_PATHS] = [*facts.watched]
     if told:
         result[claude_code_protocol.SYSTEM_MESSAGE] = rendered_lines(told, catalog)
     return result
 
 
 RULES_CARD_LABEL = "harness/hooks/" + stop_tokens.STOP_HOOK_RULES_TXT
-ARTIFACT_SKILL_LABEL = "skills/artifact-usage/SKILL.md"
 SKILL_DESTINATION = (".claude", "skills")
 ERROR_JOIN = ": "
 SPAN_MACHINE_TYPE = "machine_type"
 SPAN_ORIGIN_ASKED = "origin_asked"
 SPAN_CHECKOUT_SYNC = "checkout_sync"
-SPAN_BOARD = "board"
 SPAN_RULES_CARD = "rules_card"
 SPAN_SKILL_LINKS = "skill_links"
 SPAN_LEGACY_SKILLS = "legacy_skills"
@@ -843,6 +827,7 @@ SPAN_RENDERER = "renderer"
 SPAN_ANSWERED_DIGEST = "answered_digest"
 SPAN_OPEN_WORK = "open_work"
 SPAN_RECORD_SYNC = "record_sync"
+SPAN_WATCHED = "watched"
 SPAN_MESSAGES = "messages"
 SPAN_GATE_LIBRARY = "gate_library"
 GATE_LIBRARY_UNSET = messages.Message(
@@ -854,6 +839,11 @@ GATE_LIBRARY_MISSING = messages.Message(
     "session_start.GATE_LIBRARY_MISSING",
     "{variable} names {value}, which resolves from the workspace to {path}, and no file is there, so every gate.ps1 "
     "stops at its first line. Point {variable} at the gate library script and start Claude Code from a new window.",
+)
+NOT_WATCHED = messages.Message(
+    "session_start.NOT_WATCHED",
+    "WARNING: the operator's file could not be watched ({error}), so nothing the operator writes in their app wakes "
+    "this session once it is idle. Tell them to write in the terminal.",
 )
 MESSAGE_PROBLEM_JOIN = "; "
 MESSAGES_BROKEN = messages.Message(
@@ -894,6 +884,7 @@ class Start(NamedTuple):
     answered_digest: Callable[[handle.Session], str | None]
     open_work_digest: Callable[[str], str | None]
     record_sync_warning: Callable[[], messages.Text | None]
+    watched_files: Callable[[str], list[str]]
     message_problems: Callable[[str], list[str]]
     library_file: Callable[[str], bool]
     catalog: Callable[[], Mapping[str, object]]
@@ -937,15 +928,8 @@ def origin_asked(start: Start) -> Step:
     return functools.partial(checkout_step, git)
 
 
-def board_step(start: Start) -> Report:
-    return board_report(setting(start.environ, env_names.HARNESS_BOARD_URL))
-
-
 def rules_card_step(start: Start) -> Report:
-    rules, skill = (
-        os.path.normpath(os.path.join(start.checkout, label)) for label in (RULES_CARD_LABEL, ARTIFACT_SKILL_LABEL)
-    )
-    return rules_card_report(rules, skill)
+    return rules_card_report(os.path.normpath(os.path.join(start.checkout, RULES_CARD_LABEL)))
 
 
 def skill_links_step(start: Start) -> Report:
@@ -1041,9 +1025,19 @@ def record_sync_step(start: Start) -> Report:
     return Report() if line is None else Report((line,), (line,))
 
 
+def watched_files(payload: Mapping[str, Any], start: Start, clock: Spans) -> tuple[Report, list[str]]:
+    session_id = payload.get(claude_code_protocol.SESSION_ID)
+    if not session_id:
+        return Report(), []
+    with clock.span(SPAN_WATCHED):
+        try:
+            return Report(), start.watched_files(str(session_id))
+        except Exception as error:
+            return Report((messages.text(NOT_WATCHED, error=error_text(error)),)), []
+
+
 WHILE_ORIGIN_ANSWERS: NamedSteps = (
     (SPAN_MACHINE_TYPE, machine_step),
-    (SPAN_BOARD, board_step),
     (SPAN_RULES_CARD, rules_card_step),
     (SPAN_TEMP_ROOT, temp_root_step),
     (SPAN_RENDERER, renderer_step),
@@ -1098,10 +1092,12 @@ def gather(payload: Mapping[str, Any], clock: Spans, start: Start) -> dict[str, 
     reports = reports_of(WHILE_ORIGIN_ANSWERS, start, clock)
     answered = joined((open_work_step(payload, start, clock), answered_step(payload, start, clock)))
     reports += reports_of(((SPAN_CHECKOUT_SYNC, synced), *ONCE_SYNCED), start, clock)
+    unwatched, watched = watched_files(payload, start, clock)
+    reports.append(unwatched)
     named = payload.get(claude_code_protocol.CWD)
     cwd = str(named) if named else None
     verdict = directory_verdict(cwd, start.checkout, start.workspace)
-    return output(StartFacts(reports, cwd, verdict, answered), start.catalog())
+    return output(StartFacts(reports, cwd, verdict, answered, watched), start.catalog())
 
 
 def payload_of(text: str) -> dict[str, Any]:

@@ -4,7 +4,6 @@ import os
 from collections.abc import Iterable, Mapping
 from typing import Final
 
-from harness.hooks import coordination
 from harness.ports import TextFiles
 from harness.shared import stop_tokens
 
@@ -23,22 +22,9 @@ OPENING_HELP = "here to help you reach your goal"
 HINDERING_WORDS = ("hold back", HOLDS_BACK, "works against", "work against", "costs the session")
 
 
-def folded(text: str) -> str:
-    return " ".join(text.lower().split())
-
-
 def hindering(text: str) -> list[str]:
     lower = text.lower()
     return [words for words in HINDERING_WORDS if words in lower]
-
-
-TURN_ASSERTING = ("end the turn", "cannot count")
-TURN_ASSERTING_PROBLEM = "the consent reason, read in a typed turn and an unattended one alike, says: {}"
-
-
-def turn_asserting(reason: str) -> list[str]:
-    lower = folded(reason)
-    return [TURN_ASSERTING_PROBLEM.format(phrase) for phrase in TURN_ASSERTING if phrase in lower]
 
 
 CRASH_REASON = "FAILED_REASON"
@@ -120,7 +106,6 @@ class Shipped:
 
 
 def problems(files: TextFiles, shipped: Shipped) -> list[str]:
-    found = turn_asserting(coordination.UNCONSENTED)
     shipped_refusals = refusals(files.read_text(STOP_CHECK), shipped.refuser)
-    found += refusal_problems(shipped_refusals, shipped.helps, shipped.bugged) + long_refusals(shipped_refusals)
+    found = refusal_problems(shipped_refusals, shipped.helps, shipped.bugged) + long_refusals(shipped_refusals)
     return found + help_line_problems(shipped.help_lines)

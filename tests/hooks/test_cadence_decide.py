@@ -132,7 +132,9 @@ def test_must_have_the_commands_before_an_ordinary_one_judged_as_it_runs() -> No
     assert [(held, tuple(edits)) for held, _, _, edits in bench.kept_judged] == [(transcript, check.KEPT_EDITS)]
 
 
-@pytest.mark.parametrize("judging", [command_history.EDIT_JUDGING, check.CHECKOUT_CHANGES, *check.RUFF_RUNS])
+@pytest.mark.parametrize(
+    "judging", [command_history.EDIT_JUDGING, check.CHECKOUT_CHANGES, check.PACKAGE_INSTALLS, *check.RUFF_RUNS]
+)
 def test_must_judge_them_for_every_edit_question_a_stop_or_launch_asks(judging: session.EditJudging) -> None:
     bench = Bench()
     ran(bench, protocol.POWERSHELL, line(word(), word()), bench.transcript())

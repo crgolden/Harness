@@ -19,7 +19,7 @@ HARNESS_FIELD = "harness"
 LIST_SEPARATOR = ","
 EVENT_FIELD = "event"
 REQUIRED_EVENTS = (claude_code_protocol.STOP_EVENT, claude_code_protocol.SESSION_START)
-PAGE_NEEDLES = ("<title>Hook and Gate Watch</title>", "html[data-theme=dark]", "html[data-theme=light]")
+PAGE_NEEDLES = tuple(f"{{{slot}}}" for slot in hook_status.PAGE_SLOTS)
 FLOWCHART = "flowchart TD\n"
 MISSING = "{what}: {needle}"
 NO_DISPATCHER_CHECK = "the hook table names no dispatcher check"

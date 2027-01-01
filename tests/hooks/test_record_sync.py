@@ -18,8 +18,12 @@ class Desk:
     def checked_at(self) -> str:
         return utc_marks.record_stamp(self.checked)
 
-    def synced(self, failure: str | None = None) -> None:
-        status = {record_sync.CHECKED_AT: self.checked_at, record_sync.FAILURE: failure}
+    def synced(self, failure: str | None = None, problems: str | None = None) -> None:
+        status = {
+            record_sync.CHECKED_AT: self.checked_at,
+            record_sync.FAILURE: failure,
+            record_sync.PROBLEMS: problems,
+        }
         self.files.write_text(record_sync.status_path(self.folder), json.dumps(status))
 
     def warned(self, after: timedelta) -> messages.Text | None:
@@ -43,6 +47,18 @@ def test_must_warn_a_failing_sync_with_its_failure() -> None:
     desk, failure = Desk(), generated.lowercase_token()
     desk.synced(failure)
     assert desk.warned(timedelta.resolution) == record_sync.FAILING.format(failure=failure)
+
+
+def test_must_warn_what_a_running_sync_could_not_carry() -> None:
+    desk, problems = Desk(), generated.lowercase_token()
+    desk.synced(problems=problems)
+    assert desk.warned(timedelta.resolution) == record_sync.PARTLY_FAILING.format(problems=problems)
+
+
+def test_control_a_sync_that_carries_all_but_some_items_still_takes_a_new_record() -> None:
+    desk = Desk()
+    desk.synced(problems=generated.lowercase_token())
+    assert record_sync.problem(desk.folder, desk.files, desk.checked + timedelta.resolution) is None
 
 
 def test_must_warn_records_no_sync_ever_read() -> None:

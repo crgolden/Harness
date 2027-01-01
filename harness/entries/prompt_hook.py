@@ -15,15 +15,8 @@ def main() -> None:
     hook_timings.write_started(prompt_check.TIMINGS_HOOK, fields, root=root, files=file_io, record=adapters.record)
     prompts = prompt_check.process_prompts(adapters)
     with clock.span(hook_timings.RESPOND_SPAN):
-        output = prompt_check.respond(text, prompts, prompt_check.confiner(adapters))
-    hook_timings.finish(
-        prompt_check.TIMINGS_HOOK,
-        clock,
-        prompt_check.timing_fields(text, output),
-        output,
-        adapters=adapters,
-        show=console_io.write_out,
-    )
+        prompt_check.respond(text, prompts, prompt_check.confiner(adapters))
+    hook_timings.finish(prompt_check.TIMINGS_HOOK, clock, fields, None, adapters=adapters, show=console_io.write_out)
 
 
 if __name__ == python_args.SCRIPT_RUN_NAME:

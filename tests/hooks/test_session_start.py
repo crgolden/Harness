@@ -147,10 +147,9 @@ def test_must_name_every_stop_token_on_the_rules_card(token: str) -> None:
     assert token + stop_tokens.TOKEN_COLON in session_start.RULES_CARD_LINE
 
 
-def test_must_name_where_the_whole_rules_and_the_artifact_skill_are() -> None:
-    rules, skill = folder(word()), folder(word())
-    card = picks.first(session_start.rules_card_report(rules, skill).context)
-    assert (rules in card, skill in card) == (True, True)
+def test_must_name_where_the_whole_rules_are() -> None:
+    rules = folder(word())
+    assert rules in picks.first(session_start.rules_card_report(rules).context)
 
 
 def test_must_carry_the_machine_type() -> None:
@@ -162,17 +161,6 @@ def test_must_carry_the_machine_type() -> None:
 def test_control_an_unset_machine_type_is_reported_unknown_never_set_here() -> None:
     expected = session_start.MACHINE_TYPE_UNSET.format(variable=env_names.AGENT_MACHINE_TYPE)
     assert session_start.machine_report(None).context == (expected,)
-
-
-def test_must_carry_the_board_url_from_the_settings() -> None:
-    url = generated.host()
-    expected = session_start.BOARD_LINE.format(url=url, variable=env_names.HARNESS_BOARD_URL)
-    assert session_start.board_report(url).context == (expected,)
-
-
-def test_must_warn_an_unset_board_url_is_unknown_not_absent() -> None:
-    expected = session_start.BOARD_UNSET.format(variable=env_names.HARNESS_BOARD_URL)
-    assert session_start.board_report(None).context == (expected,)
 
 
 def test_must_open_an_action_line_with_the_operator_action_marker() -> None:
@@ -790,11 +778,13 @@ def test_must_show_a_session_outside_the_workspace_no_answers() -> None:
 
 
 def test_must_render_every_line_under_the_catalog() -> None:
-    url, override = generated.host(), line(word(), session_start.BOARD_LINE, word())
-    facts = session_start.StartFacts([session_start.board_report(url)], folder(word()), session_start.IN_WORKSPACE)
-    catalog = {session_start.BOARD_LINE.key: override}
+    machine, override = word(), line(word(), session_start.SETTING_LINE, word())
+    facts = session_start.StartFacts(
+        [session_start.machine_report(machine)], folder(word()), session_start.IN_WORKSPACE
+    )
+    catalog = {session_start.SETTING_LINE.key: override}
     context = session_start.output(facts, catalog)[protocol.HOOK_SPECIFIC_OUTPUT][protocol.ADDITIONAL_CONTEXT]
-    assert context == override.format(url=url, variable=env_names.HARNESS_BOARD_URL)
+    assert context == override.format(variable=env_names.AGENT_MACHINE_TYPE, value=machine)
 
 
 def test_must_restore_the_answers_after_a_compaction() -> None:

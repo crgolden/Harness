@@ -3,7 +3,7 @@ import functools
 import json
 from typing import Any, NamedTuple
 
-from harness.hooks import artifact_check, parking_lot_fields, signed_words
+from harness.hooks import parking_lot_fields, record_rules, signed_words
 from harness.shared import rsa_pss
 from harness.testing import generated
 
@@ -87,9 +87,25 @@ def ask_words(session_id: str, row: Row) -> Row:
         signed_words.SESSION_ID: session_id,
         parking_lot_fields.ROW_ID: row[parking_lot_fields.ROW_ID],
         signed_words.TEXT: row[parking_lot_fields.QUESTION],
-        signed_words.AT: row[artifact_check.ASKEDAT],
+        signed_words.AT: row[record_rules.ASKEDAT],
         signed_words.ABOUT: None,
     }
+
+
+def decision_words(session_id: str, row: Row, decision: str) -> Row:
+    return {
+        signed_words.KIND: signed_words.PERMISSION_KIND,
+        signed_words.SESSION_ID: session_id,
+        parking_lot_fields.ROW_ID: row[parking_lot_fields.ROW_ID],
+        signed_words.TEXT: decision,
+        signed_words.AT: generated.text(),
+        signed_words.ABOUT: None,
+        signed_words.PERMISSION: {name: row[name] for name in (signed_words.TOOL, signed_words.DETAIL)},
+    }
+
+
+def decided(session_id: str, row: Row, decision: str) -> Row:
+    return {**row, signed_words.SIGNATURE: operator().signed(decision_words(session_id, row, decision))}
 
 
 def answered(session_id: str, row: Row) -> Row:

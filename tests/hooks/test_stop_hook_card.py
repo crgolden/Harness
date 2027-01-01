@@ -1,15 +1,9 @@
-import pytest
-
 from harness.hooks import landing_claims
 from harness.hooks import stop_check as check
 from harness.hooks import stop_hook_card_lint as lint
-from harness.shared import plain_words, stop_tokens, text_lines
+from harness.shared import stop_tokens, text_lines
 from harness.testing import generated
-from tests.words import phrase, word
-
-
-def words() -> str:
-    return phrase(generated.count())
+from tests.words import word
 
 
 def lines_of(count: int) -> str:
@@ -18,16 +12,6 @@ def lines_of(count: int) -> str:
 
 def missing(text: str, needed: tuple[str, ...]) -> list[str]:
     return [item for item in needed if item not in text]
-
-
-@pytest.mark.parametrize("asserting", lint.TURN_ASSERTING)
-def test_must_fail_a_reason_read_in_any_turn_that_assumes_its_turn(asserting: str) -> None:
-    reason = plain_words.SPACE.join([words(), asserting.upper(), words()])
-    assert lint.turn_asserting(reason) == [lint.TURN_ASSERTING_PROBLEM.format(asserting)]
-
-
-def test_control_a_reason_that_assumes_no_turn_has_no_problem() -> None:
-    assert lint.turn_asserting(words()) == []
 
 
 def test_must_fail_a_refusal_running_past_its_line_limit() -> None:

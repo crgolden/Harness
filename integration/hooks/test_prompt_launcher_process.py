@@ -49,7 +49,7 @@ def launched_alone(folder: Path, prompt: str) -> subprocess.CompletedProcess[byt
     )
 
 
-def test_must_let_the_first_goal_of_an_unregistered_session_through_the_real_entry(tmp_path: Path) -> None:
+def test_must_let_the_first_goal_of_a_session_with_no_record_through_the_real_entry(tmp_path: Path) -> None:
     done = entry_run(check.PROMPT_LAUNCHER, prompt_payload(goal()), entry_environment(str(tmp_path)))
     assert (done.returncode, not done.stdout) == (exit_codes.SUCCEEDED, True)
 

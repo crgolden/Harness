@@ -109,10 +109,9 @@ A question keeps no state between calls. A store keeps four kinds of judgment, e
   and `reviewer_session`'s tool-use count ask this way;
 - the records a test accepts, asked for the newest one: the test's positives go in `asks` and the offset judged
   through in `judged`, so a later ask judges only what was appended since and the newest is one seek, never a walk
-  back past records the test refuses. `newest_write`, `newest_write_on_any_page` and `newest_doc_writes` judge
-  document writes this way, `page_calls` judges which page read starts its window (the newest full read; with none,
-  only this turn's calls), and the peer-message check judges deliveries. The page reads and
-  writes are judged in the order their results landed (`store.SETTLED_USES`), each once, so a call with no result yet
+  back past records the test refuses. `judged_before` judges the questions a push named this way, and the
+  peer-message check judges deliveries. A judge over calls that reads results takes them in the order their results
+  landed (`store.SETTLED_USES`), each once, so a call with no result yet
   is not judged, holds back no later call, and is judged whenever its result lands.
 
 A rewritten transcript drops every one with its rows.

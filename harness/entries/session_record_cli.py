@@ -18,8 +18,9 @@ def main() -> None:
     console_io.use_utf8_output()
     records = session_record.process_records(live_adapters.live())
     pause = functools.partial(time.sleep, SECONDS_BETWEEN_READS)
-    code, text = session_record.run(sys.argv[python_args.ARGUMENTS_START :], records, pause)
-    console_io.write_out(text + "\n")
+    code = session_record.run(
+        sys.argv[python_args.ARGUMENTS_START :], records, pause, lambda text: console_io.write_out_now(text + "\n")
+    )
     sys.exit(code)
 
 

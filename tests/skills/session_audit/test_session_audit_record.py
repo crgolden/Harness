@@ -388,11 +388,8 @@ def test_must_print_a_refused_verdicts_problem() -> None:
     assert outcome == audit.Outcome(exit_codes.FAILED, [audit.REJECTED.format(problem=audit.STALE_BY_HAND)])
 
 
-def test_must_name_the_published_page_a_recorded_verdict_leaves_stale() -> None:
-    seen = Verdicts()
-    url = generated.url(generated.host(), generated.lowercase_token())
-    seen.bench.session_options(audit.PAGE_COMMAND, audit.RECORD_URL_FLAG, url)
-    outcome = seen.bench.session_options(
+def close_first(seen: Verdicts) -> audit.Outcome:
+    return seen.bench.session_options(
         audit.RECORD_COMMAND,
         seen.first,
         audit.STATUS_FLAG,
@@ -400,7 +397,19 @@ def test_must_name_the_published_page_a_recorded_verdict_leaves_stale() -> None:
         audit.EVIDENCE_FLAG,
         picks.first(audit.NO_ACTION_REASONS),
     )
-    assert picks.last(outcome.lines) == audit.PAGE_STALE_RECORDED.format(url=url)
+
+
+def test_must_name_the_written_page_a_recorded_verdict_leaves_stale() -> None:
+    seen = Verdicts()
+    seen.bench.files.write_text(seen.cache.page_path, words())
+    stale = audit.PAGE_STALE_RECORDED.format(path=seen.cache.page_path)
+    assert picks.last(close_first(seen).lines) == stale
+
+
+def test_control_a_verdict_recorded_before_any_page_was_written_names_no_stale_page() -> None:
+    seen = Verdicts()
+    recorded = audit.RECORDED.format(status=declared_verdicts.NO_ACTION, id=seen.first)
+    assert close_first(seen).lines == [recorded]
 
 
 def published(seen: Verdicts) -> dict[str, Any]:

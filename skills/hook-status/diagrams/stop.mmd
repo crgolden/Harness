@@ -16,7 +16,7 @@ flowchart TD
   SIG -- WAITING: on this session's own running work --> VETO
   SIG -- IDLE: from the master, its wake task scheduled --> VETO
   SIG -- none of these --> B3[block: nothing earns a stop<br/>names the next open item]
-  ASK{Parked on the page, not a repeat,<br/>names the open item?}
+  ASK{Parked in the session record, not a repeat,<br/>names the open item?}
   ASK -- repeated before the operator wrote --> B4[block:repeat-question]
   ASK -- an open item it does not name --> B5[block:open-item]
   ASK -- not parked --> B6[block:unparked-question / unparked-needed]
@@ -31,7 +31,7 @@ flowchart TD
   VETO -- DONE: does not restate the goal --> V5[block:goal]
   VETO -- a green or ready claim the record denies --> V6[block:gate-claim]
   VETO -- DONE: with dirty files and no or a stale commit block --> V7[block:commitblock / stale]
-  VETO -- a SessionStart context and no parking-lot page --> V8[block:no-page]
+  VETO -- a SessionStart context and no session record --> V8[block:no-record]
   VETO -- DONE: past an unparked SessionStart decision --> V9[block:unparked-start-decision]
   VETO -- none --> ALLOW[allow: the stop is earned]
   ALLOW --> G{/goal active?}

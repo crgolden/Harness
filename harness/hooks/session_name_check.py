@@ -14,7 +14,6 @@ from harness.shared import (
     text_lines,
 )
 
-OLD_STR = "old_str"
 SUMMARY = "summary"
 
 DENY = "deny"
@@ -32,27 +31,13 @@ NAMES_JOIN = ", "
 RESOLVED_JOIN = "; "
 RECIPIENT = "to"
 SEND_FIELDS = (RECIPIENT, claude_code_protocol.MESSAGE, SUMMARY)
-WRITE_FIELDS = (
-    claude_code_protocol.DOC_ID,
-    claude_code_protocol.DOCUMENT_DATA,
-    claude_code_protocol.WRITES,
-    OLD_STR,
-    claude_code_protocol.NEW_STR,
-)
-
-WRITE_ACTIONS = (
-    claude_code_protocol.ARTIFACT_SET,
-    claude_code_protocol.ARTIFACT_UPDATE,
-    claude_code_protocol.STR_REPLACE,
-    claude_code_protocol.ARTIFACT_BATCH,
-)
 
 REASON = messages.Message(
     "session_name_check.REASON",
     "Blocked: refer to and message another session by its session id, never by its name ({names}). A session name "
     "is not unique (two live sessions can carry the same one) and a restart or reset changes it, so it can reach "
     "the wrong session or none; the session id is unique and permanent, so audits, worktrees and gate records key "
-    "on it. Use the id instead, in the message text, the summary and any board row: {resolved}. Sign your own "
+    "on it. Use the id instead, in the message text and the summary: {resolved}. Sign your own "
     "messages with your session id, and address SendMessage by the peer's uds: address named above or in its "
     "message; a bare session id does not resolve as an address.",
 )
@@ -119,10 +104,6 @@ def strings(value: object) -> Iterator[str]:
 def inspected_text(tool_name: object, tool_input: dict[str, Any]) -> str | None:
     if tool_name == claude_code_protocol.SEND_MESSAGE:
         return text_lines.LINE_END.join(s for s in (tool_input.get(k) for k in SEND_FIELDS) if isinstance(s, str))
-    if tool_name == claude_code_protocol.ARTIFACT_DATA:
-        if tool_input.get(claude_code_protocol.ACTION) not in WRITE_ACTIONS:
-            return None
-        return text_lines.LINE_END.join(strings({k: tool_input.get(k) for k in WRITE_FIELDS}))
     if tool_name == claude_code_protocol.PUSH_NOTIFICATION:
         return text_lines.LINE_END.join(strings(tool_input))
     return None

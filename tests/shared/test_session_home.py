@@ -228,27 +228,6 @@ def test_control_a_checkout_with_no_git_file_is_its_own_main_checkout() -> None:
     assert session_home.main_checkout_with(checkout, FakeFiles()) == checkout
 
 
-def parked_sessions(files: FakeFiles, root: str) -> list[str]:
-    sessions = sorted(generated.session_id() for _ in range(generated.count()))
-    for session in sessions:
-        files.make_dirs(session_home.parking_dir(root, session))
-    return sessions
-
-
-def test_must_list_every_sessions_parking_lot_folder() -> None:
-    files, root = FakeFiles(), drive_folder()
-    sessions = parked_sessions(files, root)
-    files.write_text(
-        os.path.join(session_home.parking_root(root), generated.file_name(workspace_names.MARKDOWN_SUFFIX)),
-        generated.text(),
-    )
-    assert session_home.parking_dirs_under(root, files) == [session_home.parking_dir(root, s) for s in sessions]
-
-
-def test_control_no_parking_root_lists_nothing() -> None:
-    assert session_home.parking_dirs_under(drive_folder(), FakeFiles()) == []
-
-
 def test_must_know_a_sessions_own_worktree() -> None:
     session = generated.session_id()
     checkout = os.path.join(drive_folder(), session_home.WORKTREES, session, generated.lowercase_token())

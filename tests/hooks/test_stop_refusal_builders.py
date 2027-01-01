@@ -32,24 +32,22 @@ def test_control_a_repeat_off_a_wake_is_the_plain_repeat() -> None:
     assert check.repeated_refusal(v) == (expected, check.REPEAT_QUESTION_TAG)
 
 
-def test_must_name_one_relayed_question_and_its_page() -> None:
-    asked, page = word(), word()
-    expected = check.refused(check.PEER_QUESTION_REASON, ids=asked, pronoun=check.ONE_RELAYED, urls=page)
-    assert check.relayed_refusal(decision(relayed=[asked], relayed_pages=[page])) == (
-        expected,
-        check.PEER_QUESTION_TAG,
-    )
+def test_must_name_one_relayed_question_and_its_session() -> None:
+    asked, session_id = word(), generated.session_id()
+    expected = check.refused(check.PEER_QUESTION_REASON, ids=asked, pronoun=check.ONE_RELAYED, sessions=session_id)
+    assert check.relayed_refusal(decision(relayed={asked: session_id})) == (expected, check.PEER_QUESTION_TAG)
 
 
-def test_must_name_every_relayed_question_and_page_joined() -> None:
-    asks, pages = [word(), word()], [word(), word()]
+def test_must_name_every_relayed_question_and_each_session_once() -> None:
+    first, second, session_id = word(), word(), generated.session_id()
     expected = check.refused(
         check.PEER_QUESTION_REASON,
-        ids=check.LIST_JOIN.join(asks),
+        ids=check.LIST_JOIN.join([first, second]),
         pronoun=check.MANY_RELAYED,
-        urls=check.LIST_JOIN.join(pages),
+        sessions=session_id,
     )
-    assert picks.first(check.relayed_refusal(decision(relayed=asks, relayed_pages=pages))) == expected
+    found = check.relayed_refusal(decision(relayed={first: session_id, second: session_id}))
+    assert picks.first(found) == expected
 
 
 def test_must_name_the_first_open_item_the_phase_read() -> None:
@@ -57,18 +55,6 @@ def test_must_name_the_first_open_item_the_phase_read() -> None:
     v = decision(landing_left=count, landing_first=first)
     expected = check.refused(check.LANDING_WORK_REASON, count=count, first=first)
     assert check.landing_work_refusal(v) == (expected, check.LANDING_WORK_TAG)
-
-
-def test_must_carry_the_registration_problem_the_phase_read() -> None:
-    problem = word()
-    expected = check.refused(check.UNREGISTERED_REASON, problem=problem)
-    assert check.unregistered_refusal(decision(unregistered_problem=problem)) == (expected, check.UNREGISTERED_TAG)
-
-
-def test_must_carry_the_consent_problem_the_phase_read() -> None:
-    problem = word()
-    expected = check.refused(check.UNCONSENTED_REASON, problem=problem)
-    assert check.unconsented_refusal(decision(unconsented_problem=problem)) == (expected, check.UNCONSENTED_TAG)
 
 
 def test_must_carry_the_owed_peer_reply_and_the_hook_help() -> None:

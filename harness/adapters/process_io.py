@@ -1,11 +1,21 @@
 import functools
 import os
+import signal
 import subprocess
 import time
 from collections.abc import Mapping, Sequence
 from typing import NamedTuple
 
-from harness.shared import env_names, git_args, git_program, machine_name, os_names, process_facts, text_lines
+from harness.shared import (
+    env_names,
+    exit_codes,
+    git_args,
+    git_program,
+    machine_name,
+    os_names,
+    process_facts,
+    text_lines,
+)
 
 KERNEL32 = "kernel32"
 PROCESS_TIME_FIELDS = 4
@@ -84,20 +94,40 @@ def run_attached(arguments: Sequence[str], *, cwd: str) -> int:
 DETACHED_FLAGS = CREATE_NO_WINDOW | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
 
 
-def start_detached(arguments: Sequence[str], *, cwd: str) -> subprocess.Popen[bytes] | None:
+def start_detached(
+    arguments: Sequence[str], *, cwd: str, input_text: str | None = None
+) -> subprocess.Popen[bytes] | None:
     try:
-        return subprocess.Popen(
+        started = subprocess.Popen(
             list(arguments),
             cwd=cwd,
-            stdin=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL if input_text is None else subprocess.PIPE,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             creationflags=DETACHED_FLAGS,
             close_fds=True,
             start_new_session=not os_names.ON_WINDOWS,
         )
+        if started.stdin is not None and input_text is not None:
+            with started.stdin as given:
+                given.write(input_text.encode(text_lines.UTF8))
     except OSError, ValueError:
         return None
+    return started
+
+
+END_TREE = ("taskkill", "/T", "/F", "/PID")
+
+
+def end_tree(pid: int) -> str | None:
+    if os_names.ON_WINDOWS:
+        done = run([*END_TREE, str(pid)])
+        return None if done.returncode == exit_codes.SUCCEEDED else done.stderr
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except OSError as error:
+        return str(error)
+    return None
 
 
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000

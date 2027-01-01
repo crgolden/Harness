@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from harness.shared import allowed_paths, exit_codes, page_markup, text_lines, workspace_names
+from harness.shared import allowed_paths, exit_codes, page_markup, report_page, text_lines, workspace_names
 from harness.skills.docs_audit import audit_artifact as aa
 from harness.testing import generated
 from tests import picks
@@ -314,7 +314,7 @@ def test_must_say_so_when_no_claim_holds_a_word() -> None:
 
 def test_must_draw_an_open_bar_for_a_row_with_no_total() -> None:
     bar = aa.stacked_row(word(), {}, aa.NO_TALLY, [aa.CODE], word())
-    found = (aa.SEGMENT_CLASS.format(kind=aa.OPEN_SEGMENT) in bar, aa.SEGMENT_CLASS.format(kind=aa.CODE) in bar)
+    found = (aa.SEGMENT_COLORS[aa.OPEN_SEGMENT] in bar, aa.SEGMENT_COLORS[aa.CODE] in bar)
     assert found == (True, False)
 
 
@@ -322,11 +322,16 @@ def test_control_a_row_with_a_total_draws_its_segments() -> None:
     count = generated.number()
     bar = aa.stacked_row(word(), {aa.CODE: count}, count, [aa.CODE, aa.DOC], word())
     found = (
-        aa.SEGMENT_CLASS.format(kind=aa.OPEN_SEGMENT) in bar,
-        aa.SEGMENT_CLASS.format(kind=aa.CODE) in bar,
-        aa.SEGMENT_CLASS.format(kind=aa.DOC) in bar,
+        aa.SEGMENT_COLORS[aa.OPEN_SEGMENT] in bar,
+        aa.SEGMENT_COLORS[aa.CODE] in bar,
+        aa.SEGMENT_COLORS[aa.DOC] in bar,
     )
     assert found == (False, True, False)
+
+
+@pytest.mark.parametrize("kind", [*(verdict.lower() for verdict in aa.VERDICTS), *aa.EVIDENCE_KINDS])
+def test_must_color_every_verdict_and_every_kind_of_evidence(kind: str) -> None:
+    assert kind in aa.SEGMENT_COLORS
 
 
 def test_must_render_the_title_each_probe_and_each_disproof() -> None:
@@ -338,26 +343,27 @@ def test_must_render_the_title_each_probe_and_each_disproof() -> None:
         [claim_line(cid, word(), generated.text()) for cid in (unresolved, disproved)],
         [verdict_line(unresolved, aa.UNRESOLVED, probe), verdict_line(disproved, aa.FALSE, disproof)],
     )
-    page = aa.build(*run.gather(), run.run)
+    page = aa.build(*run.gather(), run.run, generated.text())
     assert (aa.TITLE in page, probe in page, disproof in page) == (True, True, True)
 
 
-def test_must_define_on_the_bare_root_every_token_the_dark_theme_redefines() -> None:
-    light, dark = picks.first(aa.CSS.split(aa.MEDIA_RULE)), picks.second(aa.CSS.split(aa.MEDIA_RULE))
-    assert set(aa.CUSTOM_PROPERTY.findall(dark)) - set(aa.CUSTOM_PROPERTY.findall(light)) == set()
+def test_must_open_the_page_with_the_shared_head() -> None:
+    run, head = Run(), generated.text()
+    run.manifest(row(doc_name()))
+    assert aa.build(*run.gather(), run.run, head).startswith(report_page.opening(aa.TITLE, head))
 
 
 def test_must_leave_the_document_skeleton_to_the_publisher() -> None:
     run = Run()
     run.manifest(row(doc_name()))
-    page = aa.build(*run.gather(), run.run).lower()
+    page = aa.build(*run.gather(), run.run, generated.text()).lower()
     assert [mark for mark in page_markup.SKELETON_MARKS if mark in page] == []
 
 
 def test_must_render_a_run_with_no_ledgers() -> None:
     run = Run()
     run.manifest(row(doc_name(), generated.lowercase_token()))
-    assert aa.NOTHING_INVENTORIED in aa.build(*run.gather(), run.run)
+    assert aa.NOTHING_INVENTORIED in aa.build(*run.gather(), run.run, generated.text())
 
 
 def test_must_write_the_page_and_report_it() -> None:
@@ -366,7 +372,7 @@ def test_must_write_the_page_and_report_it() -> None:
     rows, claims = [row(rel)], [claim_line(claim_id(), word(), generated.text())]
     run.manifest(*rows)
     run.ledger(rel, claims, [])
-    code, lines = aa.run(Namespace(run=run.run, out=out, docs_root=None), run.allowed, run.files)
+    code, lines = aa.run(Namespace(run=run.run, out=out, docs_root=None), run.allowed, run.files, generated.text())
     page = run.files.read_text(out)
     summary = aa.SUMMARY.format(out=out, size=len(page), done=len(rows), files=len(rows), claims=len(claims))
     assert (code, lines, aa.TITLE in page) == (exit_codes.SUCCEEDED, [summary], True)

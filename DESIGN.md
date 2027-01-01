@@ -1,30 +1,33 @@
 # Design
 
-Harness ships two HTML pages: the parking-lot page (`skills/parking-lot/assets/parking-lot.html`), published once per
-session as an artifact, and the hook-status page (`harness/skills/hook_status/page.html`), written by the hook-status
-skill.
+Harness writes report pages: hook status, session audit, docs audit and repos audit by their builders, and memory audit
+and config audit by the agent that ran them. Each is one HTML file handed over as a session's report, and all of them
+look alike.
 
 ## Styling
 
-- **Tailwind CSS v4, browser build.** Each page loads `@tailwindcss/browser` from `cdn.jsdelivr.net/npm/`, pinned to
-  an exact version, since an artifact page may load scripts only from a short list of hosts and jsDelivr is one of
-  them. The tag names the build's file (`dist/index.global.js`) and carries its `sha384` integrity hash and
-  `crossorigin="anonymous"`, so a changed file is refused; a version bump recomputes the hash. Every style is a
-  utility class in the markup; a page holds no stylesheet of its own.
-- **Tokens live in `@theme`.** Colors are `--color-*` tokens and fonts `--font-*` tokens in a
-  `<style type="text/tailwindcss">` block, so utilities such as `bg-surface`, `text-muted` and `font-mono` read them.
-- **Light and dark from one token.** Each color token is a `light-dark(<light>, <dark>)` pair. The page sets
-  `color-scheme: light dark` on `html`, and `html[data-theme=dark]` or `html[data-theme=light]` pins one, which is how
-  the artifact viewer's own theme setting reaches the page.
-- **Element defaults in `@layer base`.** Rules on bare elements (`body`, headings, `table`, `button`, `textarea`,
-  `summary`) set what every instance shares; nothing in that layer names a class.
-- **Script-built markup takes its classes from one map.** The parking-lot page builds its cards in script, and every
-  element it creates takes its utilities from the map `C` at the top of that script, so one component's look is
-  spelled once.
+- **One head for every report.** `harness/shared/report-head.html` holds the fonts, the Tailwind build, the tokens and
+  the element defaults. A builder opens its page with `report_page.opening(title, head)`; a page written by hand starts
+  with the same file. No report has a stylesheet, token or font of its own.
+- **One class list per part.** `STYLES` in `harness/shared/report_page.py` names each part a report is made of (`page`,
+  `card`, `tile`, `table`, `badge`) and its utility classes. Markup names a part as `{{card}}` and `report_page.styled`
+  fills it in; a name `STYLES` does not hold is an error.
+- **Tailwind CSS v4, browser build.** The head loads `@tailwindcss/browser` from `cdn.jsdelivr.net/npm/`, pinned to
+  an exact version. The tag names the build's file (`dist/index.global.js`) and carries its `sha384` integrity hash and
+  `crossorigin="anonymous"`, so a changed file is refused; a version bump recomputes the hash.
+- **Every style is a utility class.** A measured width is an arbitrary value (`w-[41.5%]`), never a `style` attribute.
+  Tailwind emits a token only when a class uses it, so an SVG takes its color from a class (`fill-heat-3`) too.
+- **Light and dark from one token.** Each color token is a `light-dark(<light>, <dark>)` pair, and `html` sets
+  `color-scheme: light dark`.
+- **Element defaults in `@layer base`.** Rules on bare elements (`body`, headings, `table`, `summary`, `code`) set what
+  every instance shares; nothing in that layer names a class.
 
 ## Tokens
 
-| Page | Colors | Fonts |
-|---|---|---|
-| parking lot | `bg`, `surface`, `ink`, `ink-2`, `muted`, `rule`, `accent`, `accent-ink`, `wait`, `done` | `sans` (Public Sans), `mono` (JetBrains Mono) |
-| hook status | `bg`, `surface`, `fg`, `muted`, `line`, `accent`, and one per severity: `good`, `warning`, `serious`, `critical`, `info` | `body` (Source Sans 3), `mono` (JetBrains Mono) |
+| Use | Colors |
+|---|---|
+| Page and text | `bg`, `surface`, `ink`, `ink-2`, `muted`, `rule`, `accent`, `accent-ink` |
+| State | `done`, `wait`, `serious`, `critical`, `info`; a card's left edge is `wait` while someone must act and `done` once settled |
+| Amount, in a heat map or word cloud | `heat-0` to `heat-6` |
+
+Fonts are `sans` (Public Sans) and `mono` (JetBrains Mono).

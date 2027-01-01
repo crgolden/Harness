@@ -1,11 +1,10 @@
-import functools
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from typing import Any, NamedTuple
 
 from harness.hooks import hook_timings
 from harness.ports import ErrorRecorder
-from harness.shared import allowed_paths, hook_errors, messages
+from harness.shared import allowed_paths, hook_errors
 from harness.shared import claude_code_protocol as protocol
 from harness.shared.adapter_set import Adapters, built
 from harness.transcripts import handle, session
@@ -27,10 +26,8 @@ except OSError:
 
 class Prompts(NamedTuple):
     sweep: Callable[[object, handle.Session], object]
-    reminder: Callable[[dict[str, Any], handle.Session], messages.Text | None]
     prompted: Callable[[dict[str, Any], handle.Session], None]
     record: ErrorRecorder
-    catalog: Callable[[], Mapping[str, object]]
 
 
 def process_prompts(adapters: Adapters) -> Prompts:
@@ -39,23 +36,12 @@ def process_prompts(adapters: Adapters) -> Prompts:
 
         return goal_clear.sweep(session_id if isinstance(session_id, str) else None, transcript, adapters)
 
-    def reminder(payload: dict[str, Any], transcript: handle.Session) -> messages.Text | None:
-        from harness.hooks import invoke_page_read_reminder
-
-        return invoke_page_read_reminder.reminder(payload, transcript, notices=adapters)
-
     def prompted(payload: dict[str, Any], transcript: handle.Session) -> None:
         from harness.hooks import answer_owed
 
         answer_owed.mark_prompted(transcript, payload.get(protocol.SESSION_ID), payload.get(protocol.PROMPT), adapters)
 
-    return Prompts(
-        sweep=sweep,
-        reminder=reminder,
-        prompted=prompted,
-        record=adapters.record,
-        catalog=functools.cache(functools.partial(messages.process_catalog, adapters)),
-    )
+    return Prompts(sweep=sweep, prompted=prompted, record=adapters.record)
 
 
 def sweep_cleared_goal(payload: dict[str, Any], transcript: handle.Session, *, prompts: Prompts | Adapters) -> None:
@@ -74,17 +60,6 @@ def mark_prompted(payload: dict[str, Any], transcript: handle.Session, *, prompt
         hook_errors.record_through(prompts, hook_error)
 
 
-def page_read_notice(
-    payload: dict[str, Any], transcript: handle.Session, *, prompts: Prompts | Adapters
-) -> messages.Text | None:
-    try:
-        place = built(prompts, process_prompts)
-        return place.reminder(payload, transcript)
-    except Exception as hook_error:
-        hook_errors.record_through(prompts, hook_error)
-        return None
-
-
 def read_payload(text: str | None) -> dict[str, Any]:
     try:
         payload = json.loads(text or json.dumps({}))
@@ -93,20 +68,12 @@ def read_payload(text: str | None) -> dict[str, Any]:
     return payload if isinstance(payload, dict) else {}
 
 
-def respond(text: str | None, prompts: Prompts, confine: Callable[[handle.Session], handle.Session]) -> str | None:
+def respond(text: str | None, prompts: Prompts, confine: Callable[[handle.Session], handle.Session]) -> None:
     carried, payload = handle.split(read_payload(text))
     transcript = confine(carried)
     with session.one_read():
         sweep_cleared_goal(payload, transcript, prompts=prompts)
         mark_prompted(payload, transcript, prompts=prompts)
-        notice = page_read_notice(payload, transcript, prompts=prompts)
-    if not notice:
-        return None
-    output = {
-        protocol.HOOK_EVENT_NAME_OUTPUT: protocol.USER_PROMPT_SUBMIT,
-        protocol.ADDITIONAL_CONTEXT: messages.render(notice, prompts.catalog()),
-    }
-    return json.dumps({protocol.HOOK_SPECIFIC_OUTPUT: output})
 
 
 TIMINGS_HOOK = "prompt"
@@ -114,19 +81,6 @@ TIMINGS_HOOK = "prompt"
 
 def session_fields(text: str | None) -> list[tuple[str, object]]:
     return hook_timings.run_fields(protocol.USER_PROMPT_SUBMIT, read_payload(text).get(protocol.SESSION_ID))
-
-
-def timing_fields(text: str | None, output: str | None) -> list[tuple[str, object]]:
-    return [*session_fields(text), (protocol.DECISION, prompt_decision(output))]
-
-
-def prompt_decision(output: str | None) -> str:
-    from harness.hooks import invoke_hook_dispatcher as dispatcher
-
-    if output is None:
-        return dispatcher.DEFER
-    decided = read_payload(output).get(protocol.DECISION)
-    return decided if isinstance(decided, str) and decided else protocol.HOOK_SPECIFIC_OUTPUT
 
 
 def confiner(adapters: Adapters) -> Callable[[handle.Session], handle.Session]:

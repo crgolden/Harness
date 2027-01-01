@@ -62,6 +62,7 @@ class Bench:
         self.moment = moment()
         self.scratch_folder = folder()
         self.made: list[str] = []
+        self.report_head = generated.text()
         self.audit = audit.Audit(
             files=self.files,
             git=self.git,
@@ -73,6 +74,7 @@ class Bench:
             read_view=self.read_view,
             clock=lambda: self.moment,
             scratch=self.scratch,
+            report_head=lambda: self.report_head,
         )
 
     def read_view(self, path: str) -> dict[str, Any] | None:

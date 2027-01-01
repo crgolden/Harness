@@ -2,7 +2,7 @@ import os
 import re
 from collections.abc import Mapping
 
-from harness.ports import FirstLines, FolderListing, PathChecks
+from harness.ports import FirstLines, PathChecks
 from harness.shared import claude_temp, deferred_pattern, env_names, workspace_names
 from harness.shared.adapter_set import Adapters
 
@@ -54,19 +54,6 @@ def parking_dir(root: str, session_id: str) -> str:
 
 def parking_dirs(session_id: str, *, adapters: Adapters) -> list[str]:
     return [parking_dir(claude_temp.account_root_of(adapters), session_id)]
-
-
-def parking_dirs_under(root: str, files: FolderListing) -> list[str]:
-    folder = parking_root(root)
-    try:
-        names = files.list_dir(folder)
-    except FileNotFoundError:
-        return []
-    return [path for path in (os.path.join(folder, name) for name in sorted(names)) if files.is_dir(path)]
-
-
-def all_parking_dirs(*, adapters: Adapters) -> list[str]:
-    return parking_dirs_under(claude_temp.account_root_of(adapters), adapters.files)
 
 
 def work_products_dir(root: str) -> str:

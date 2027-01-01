@@ -42,7 +42,6 @@ class HandoffCall:
     named: dict[str, Any]
     live: list[str]
     row: Any
-    session: str | None
     max_age: Any
     moment: Any
 
@@ -67,7 +66,6 @@ class Bench:
         self.peer_declaration = Recorder(folder(word(), word()))
         self.max_age: float | None = float(generated.number())
         self.now = float(generated.number())
-        self.board = word()
         self.errors: list[BaseException] = []
 
     def declaration(self, path: str) -> Any:
@@ -87,7 +85,6 @@ class Bench:
             verify_handoff_wait=self.handoff_verdict,
             peer_declaration=self.peer_declaration,
             peer_wait_max=lambda: self.max_age,
-            board_url=lambda: self.board,
             files=self.files,
             slot_root=lambda: self.slot,
             workspace_root=lambda: self.workspace,
@@ -372,11 +369,11 @@ def test_must_judge_a_handoff_wait_by_the_handoff_verdict() -> None:
     assert (bench.found(), bench.peer_verdict.asked) == (([(repo, text, state, detail, peer)], []), False)
 
 
-def test_must_read_the_board_rows_the_board_names() -> None:
+def test_must_read_the_hand_offs_of_this_transcript() -> None:
     bench = Bench()
     bench.item(generated.repo_name(), **handoff_wait(generated.session_id(), word()))
     bench.found()
-    assert bench.rows.args == (bench.transcript, bench.board)
+    assert bench.rows.args == (bench.transcript,)
 
 
 def test_must_hand_the_handoff_wait_the_row_it_names_trimmed_and_in_lowercase() -> None:
@@ -391,14 +388,13 @@ def test_must_hand_the_handoff_wait_the_row_it_names_trimmed_and_in_lowercase() 
     assert handoff_call(bench).row == data
 
 
-def test_must_hand_the_handoff_wait_this_session_and_the_live_peers() -> None:
+def test_must_hand_the_handoff_wait_the_live_peers() -> None:
     bench = Bench()
     live = generated.session_id()
     bench.peers.answer = [{claude_code_protocol.REGISTRY_SESSION_ID: live}]
     bench.item(generated.repo_name(), **handoff_wait(generated.session_id(), word()))
     bench.found()
-    call = handoff_call(bench)
-    assert (call.live, call.session) == ([live], bench.session)
+    assert handoff_call(bench).live == [live]
 
 
 def test_must_hand_the_handoff_wait_the_budget_and_the_moment() -> None:
@@ -530,6 +526,6 @@ def test_must_build_the_live_bundle_from_the_module_checks() -> None:
         check.closure_problem,
         dict(items=adapters),
         check.handoff_rows_read,
-        dict(results=adapters),
+        dict(adapters=adapters),
         adapters.files,
     )

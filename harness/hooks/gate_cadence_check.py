@@ -14,6 +14,7 @@ from types import FunctionType, ModuleType
 from typing import Any, NamedTuple, Protocol, cast
 
 from harness.hooks import (
+    browser_wait,
     command_history,
     declaration_fields,
     hook_timings,
@@ -219,6 +220,7 @@ COMPARED_EVENT = r"{operator}\s*{event}"
 VARIABLE_USE = r"\${name}(?![\w:])"
 TOKEN_CHARACTER = r"[\w:.-]"
 TOKEN = r"(?<![\w:.-]){name}(?!{trailing})"
+HYPHENATED_WORD_START = r"(?<![\w-])"
 PROCESS_EXIT_WAIT = r"(?<![\w$])\$?{name}{wait}"
 LIBRARY_LOAD = (
     r"{line_start}{dot_source}\s*[('\"$]|{import_module}\b)[^\r\n]*?(?<![\w-]){folder}[\\/](?P<module>[\w-]+){suffixes}"
@@ -669,7 +671,6 @@ RE_LITERAL_PAUSE = deferred_pattern.deferred(
 RE_IMPORT_LINE = deferred_pattern.deferred(
     LINE_START_GROUP + IMPORT + r"\s|" + FROM + r"\s+\S+\s+" + IMPORT + r"\s)", re.IGNORECASE
 )
-SETTLE_PAUSE_SECONDS = 5
 WATCHED_STATE_WORDS = (
     "GATE:",
     "gate_status",
@@ -1126,17 +1127,11 @@ def live_parked_writes(
 ) -> list[ParkedDocument]:
     from harness.hooks import recorded_questions
 
-    written = session.known_unless_missing(
-        session.prefixed_writes(transcript, parking_lot_fields.QUESTIONS, prefixes, transcripts=adapters), []
-    )
     recorded = recorded_questions.of_transcript(transcript, adapters=adapters) or []
     return [
-        *((call.row.doc, call.data) for call in written if sets_document(call)),
-        *(
-            (doc[parking_lot_fields.ROW_ID], doc)
-            for doc in recorded
-            if doc[parking_lot_fields.ROW_ID].startswith(tuple(prefixes))
-        ),
+        (doc[parking_lot_fields.ROW_ID], doc)
+        for doc in recorded
+        if doc[parking_lot_fields.ROW_ID].startswith(tuple(prefixes))
     ]
 
 
@@ -1462,7 +1457,7 @@ TEST_SCRIPT_REASON = messages.Message(
 WAIT_REASON = messages.Message(
     "gate_cadence_check.WAIT_REASON",
     "Blocked: {script} waits ({call}). A script that sleeps or blocks on a process, a file, a CI run or a peer's gate "
-    "exists to pass time, and waiting is never work: it outlasts the Stop hook and the coordination protocol. "
+    "exists to pass time, and waiting is never work: it outlasts the Stop hook. "
     "Delete the wait from the script and do the next piece of real work instead. A background task you started "
     "notifies this session when it ends, and a peer's gate is reported to you by its FINISHED message. The one "
     "sleep a script may keep is a settle pause for a restarted service: a single literal Start-Sleep -Seconds N "
@@ -1470,11 +1465,20 @@ WAIT_REASON = messages.Message(
     "does other work and reads no gate state.",
 )
 
+BROWSER_WAIT_REASON = messages.Message(
+    "gate_cadence_check.BROWSER_WAIT_REASON",
+    "Blocked: {script} waits ({call}). A browser script that loops until a deadline, or pauses for a fixed time, "
+    "exists to pass time, and waiting is never work: it outlasts the Stop hook. To see what a page does over time, "
+    "open it with one script that leaves a recorder on the page (a MutationObserver writing to sessionStorage), do "
+    "the next piece of real work, and read the record with a second script. A script may wait for an element or a "
+    "page state for up to {page_seconds} seconds, and may pause for up to {settle_seconds} seconds outside any loop.",
+)
+
 COMMAND_WAIT_REASON = messages.Message(
     "gate_cadence_check.COMMAND_WAIT_REASON",
     "Blocked: {call} blocks until a CI run or a deployment finishes (gh run watch, gh pr checks --watch, az ... "
-    "wait), so the command exists to pass time, and waiting is never work: it outlasts the Stop hook and the "
-    "coordination protocol, in the foreground or the background alike. Read the state once (gh run view <id> "
+    "wait), so the command exists to pass time, and waiting is never work: it outlasts the Stop hook, "
+    "in the foreground or the background alike. Read the state once (gh run view <id> "
     "--json status,conclusion, gh run list, gh pr checks without --watch, or the az show command) and do the next "
     "piece of real work; read it again only when you have something to act on.",
 )
@@ -1678,8 +1682,8 @@ UNDECLARED_PARAMETER_REASON = messages.Message(
 UNPARKED_COMMIT_REASON = messages.Message(
     "gate_cadence_check.UNPARKED_COMMIT_REASON",
     ' (skills/parking-lot/SKILL.md, "Commit messages"): this session wrote files '
-    "in {checkout} and its parking lot holds no current commit message for them: {problems}. Write the message, run "
-    "parking_lot.py commit with it, take the page step it prints, then run this again.",
+    "in {checkout} and no commit card holds a current message for them: {problems}. Write the message, run "
+    "parking_lot.py commit with it, then run this again.",
 )
 
 AUDIT_IN_FLIGHT_REASON = messages.Message(
@@ -1745,10 +1749,8 @@ PLANT_MARKER = "PLANTED"
 
 APPROVAL_ROUTE = messages.Message(
     "gate_cadence_check.APPROVAL_ROUTE",
-    "To ask: park a question (session_record_cli.py park in a session with a record, else db_write set on path "
-    "questions/qN-slug of your page), read the answer (session_record_cli.py answers, or a db_query on questions "
-    "where status == answered), and copy at least three "
-    'consecutive words of their answer or chat message into "approval".',
+    "To ask: park a question (session_record_cli.py park), read the answer (session_record_cli.py answers), and "
+    'copy at least three consecutive words of their answer or chat message into "approval".',
 )
 
 WORK_PRODUCT_MISSING_REASON = messages.Message(
@@ -1831,7 +1833,8 @@ WORK_PRODUCT_ADDED_REASON = messages.Message(
 UNCHANGED_REASON = messages.Message(
     "gate_cadence_check.UNCHANGED_REASON",
     " (PRETOOLUSE-HOOK.md): no file other than markdown has been edited in this session since "
-    "its previous gate ({timestamp}), so a re-run can only repeat that result. Wanting a stronger claim "
+    "its previous gate ({timestamp}), and no package install in its checkout has succeeded since, so a "
+    "re-run can only repeat that result. Wanting a stronger claim "
     '("against the final tree") is not a change; narrow the claim instead. Approve only if the tree '
     "changed outside this session (an operator edit, a pull, a merge) or that run never finished.",
 )
@@ -2558,7 +2561,7 @@ RE_ARGV_FRAMEWORK = deferred_pattern.deferred(
     + r"['\"]\s*[,\]]",
     re.IGNORECASE,
 )
-RE_PACKAGE_NAMED = deferred_pattern.deferred(r"(?<![\w-])" + re.escape(PACKAGE_NAME) + r"(?=[\\/.])")
+RE_PACKAGE_NAMED = deferred_pattern.deferred(HYPHENATED_WORD_START + re.escape(PACKAGE_NAME) + r"(?=[\\/.])")
 RE_PY_PATH_MUTATION = deferred_pattern.deferred(
     r"\b"
     + re.escape(SYS_PATH)
@@ -2687,6 +2690,24 @@ def sibling_load(program: bool | str, folder: str) -> bool:
     return bool(program) and str(program).lower() == folder.lower()
 
 
+def browser_script_wait(path: str, workspace: str, *, cadence: Cadence) -> messages.Text | None:
+    if not cadence.files.is_file(path):
+        return None
+    if not uncommitted_in_repo(cadence.files.real_path(path), workspace, cadence=cadence):
+        return None
+    text = read_text(path, cadence=cadence)
+    wait = browser_wait.wait_call(text) if text else None
+    if wait is None:
+        return None
+    return messages.text(
+        BROWSER_WAIT_REASON,
+        script=os.path.basename(path),
+        call=wait,
+        page_seconds=browser_wait.LONGEST_PAGE_WAIT_SECONDS,
+        settle_seconds=browser_wait.SETTLE_PAUSE_SECONDS,
+    )
+
+
 def script_abuse(command: str | None, workspace: str, *, cadence: Cadence) -> messages.Text | None:
     if not command:
         return None
@@ -2695,6 +2716,9 @@ def script_abuse(command: str | None, workspace: str, *, cadence: Cadence) -> me
     blocking = RE_CLI_WAIT_COMMAND.match(command)
     if blocking:
         return messages.text(COMMAND_WAIT_REASON, call=blocking.group().strip())
+    browser = browser_wait.script_path(command)
+    if browser:
+        return browser_script_wait(browser, workspace, cadence=cadence)
     path = called_script(command)
     if not path or not cadence.files.is_file(path) or is_harness(path):
         return None
@@ -2741,7 +2765,7 @@ def script_body_abuse(
             WAIT_REASON,
             script=os.path.basename(path),
             call=wait.group().strip(),
-            settle_seconds=SETTLE_PAUSE_SECONDS,
+            settle_seconds=browser_wait.SETTLE_PAUSE_SECONDS,
         )
     if writes_a_declaration(code, folder_from_arguments):
         return protocol_reason(DECLARATION_SCRIPT_REASON, script=os.path.basename(path))
@@ -3004,7 +3028,7 @@ def is_settle_pause(code: str, sleep: re.Match[str]) -> bool:
         for line in (code[:start] + code[line_end:]).splitlines()
         if line.strip() and not RE_IMPORT_LINE.match(line)
     ]
-    return seconds <= SETTLE_PAUSE_SECONDS and bool(work)
+    return seconds <= browser_wait.SETTLE_PAUSE_SECONDS and bool(work)
 
 
 RE_DECLARATION_NAME = deferred_pattern.deferred(re.escape(claude_temp.WORK_PRODUCTS), re.IGNORECASE)
@@ -3715,12 +3739,6 @@ def parked_question_texts(transcript: handle.Session, approval: str, *, cadence:
     return found
 
 
-def sets_document(call: session.DocCall) -> bool:
-    return call.row.op == claude_code_protocol.ARTIFACT_SET or (
-        call.row.op is None and call.row.action == claude_code_protocol.ARTIFACT_SET
-    )
-
-
 def parked_entry(doc_id: object, data: object) -> tuple[str, str] | None:
     match = PARKED_ID.match(doc_id) if isinstance(doc_id, str) else None
     if not match or not isinstance(data, dict):
@@ -3890,7 +3908,9 @@ RE_NPM_CHANGING = deferred_pattern.deferred(
     + CHANGED_PATH,
     re.IGNORECASE,
 )
-RE_DRY_RUN = deferred_pattern.deferred(r"(?<![\w-])" + plain_words.either(DRY_RUN_OPTIONS) + r"\b", re.IGNORECASE)
+RE_DRY_RUN = deferred_pattern.deferred(
+    HYPHENATED_WORD_START + plain_words.either(DRY_RUN_OPTIONS) + r"\b", re.IGNORECASE
+)
 
 
 def command_changed_checkout(command: str | None) -> str | None:
@@ -3928,6 +3948,51 @@ def shell_judging(targets_of: session.EditTargets) -> session.EditJudging:
 
 
 CHECKOUT_CHANGES = shell_judging(changed_checkouts)
+
+NPM_INSTALL_VERBS = ("ci", "install", "i")
+NO_INSTALL_OPTIONS = ("--dry-run", "--package-lock-only")
+RE_LONE_INSTALL = deferred_pattern.deferred(
+    r"^(?=[^\r\n;|&]*$)\s*"
+    + re.escape(command_history.NPM)
+    + OPTIONAL_CMD
+    + r"\s+"
+    + plain_words.either(NPM_INSTALL_VERBS)
+    + r"\s(?:[^\r\n]*?\s)?"
+    + re.escape(command_history.PREFIX_OPTION)
+    + r"\s+"
+    + CHANGED_PATH,
+    re.IGNORECASE,
+)
+RE_NO_INSTALL = deferred_pattern.deferred(
+    HYPHENATED_WORD_START + plain_words.either(NO_INSTALL_OPTIONS) + r"(?![\w-])", re.IGNORECASE
+)
+
+
+def installed_checkouts(call: session.ToolCall) -> list[str | None] | None:
+    command = json_fields.text(call.input, claude_code_protocol.COMMAND)
+    found = RE_LONE_INSTALL.search(command) if command else None
+    if command is None or found is None or RE_NO_INSTALL.search(command):
+        return None
+    return [found.group(QUOTED_GROUP) or found.group(BARE_GROUP)]
+
+
+PACKAGE_INSTALLS = shell_judging(installed_checkouts)
+
+
+def packages_installed_since(
+    command: str, workspace: str, transcript: handle.Session, since: float, *, cadence: Cadence
+) -> bool:
+    checkout = gated_checkout(command, workspace, cadence=cadence)
+    if checkout is None:
+        return False
+    return any(
+        installed.finished
+        and installed.at is not None
+        and installed.at.timestamp() > since
+        and os.path.isabs(installed.path)
+        and is_under(installed.path, checkout, cadence=cadence)
+        for installed in cadence.judged(transcript, PACKAGE_INSTALLS).values()
+    )
 
 
 def session_command_checkouts(transcript: handle.Session, workspace: str, *, cadence: Cadence) -> set[str]:
@@ -5080,6 +5145,8 @@ def rerun_decision(
     edits = cadence.edits_since(transcript, last_gate)
     if isinstance(edits, session.Unavailable) or inside_checkout(command, workspace, edits, cadence=cadence):
         return DEFER, None
+    if packages_installed_since(command, workspace, transcript, last_gate, cadence=cadence):
+        return DEFER, None
     if wrote(last_gate):
         return DEFER, None
     return ASK, asked_reason(UNCHANGED_REASON, timestamp=launch_moment(last_gate))
@@ -5163,7 +5230,7 @@ def audit_in_flight(command: str | None, transcript: handle.Session, *, cadence:
 
 UNRUN_PARKING_CHECK = messages.Message(
     "gate_cadence_check.UNRUN_PARKING_CHECK",
-    "{repo}: the parking-lot check could not run: {error}",
+    "{repo}: the commit card check could not run: {error}",
 )
 PROBLEM_KEY_END = ":"
 WORKTREE_KEY_MARK = "@"
@@ -5444,7 +5511,7 @@ def timed_decision(
 
 
 COMMANDS_JUDGED = "commands_judged"
-KEPT_EDITS = (command_history.EDIT_JUDGING, CHECKOUT_CHANGES, *RUFF_RUNS)
+KEPT_EDITS = (command_history.EDIT_JUDGING, CHECKOUT_CHANGES, PACKAGE_INSTALLS, *RUFF_RUNS)
 
 
 def keep_commands_judged(
@@ -5473,8 +5540,8 @@ def failure_text(error: BaseException) -> str:
 
 UNATTENDED_ASK_REASON = messages.Message(
     "gate_cadence_check.UNATTENDED_ASK_REASON",
-    " This is the master session, whose permission prompts nobody answers, so the call is refused instead of "
-    "asked: a prompt here holds every queued wake until the operator returns.",
+    " This is an unattended session, whose permission prompts nobody answers, so the call is refused instead of "
+    "asked: a prompt here holds the work until the operator returns.",
 )
 
 
@@ -5535,10 +5602,6 @@ def ask_exit(reason: messages.Text) -> messages.Text | None:
 
 
 def unattended_decision(decision: str, reason: messages.Text | None, environ: Mapping[str, str]) -> Decision:
-    if (
-        decision == ASK
-        and reason is not None
-        and master_session.runs_as(master_session.MASTER_SESSION_VARIABLE, environ)
-    ):
+    if decision == ASK and reason is not None and master_session.unattended(environ):
         return DENY, messages.concatenated(reason, messages.text(UNATTENDED_ASK_REASON), ask_exit(reason))
     return decision, reason

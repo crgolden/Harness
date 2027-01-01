@@ -7,7 +7,6 @@ from typing import Any, NamedTuple, Protocol
 from harness.hooks import hook_timings
 from harness.ports import ErrorRecorder
 from harness.shared import (
-    artifact_db_calls,
     claude_code_protocol,
     claude_temp,
     json_fields,
@@ -55,7 +54,6 @@ HALT = "halt"
 
 GOAL_CLEAR = "harness.hooks.goal_clear"
 CACHE_SWEEP = "harness.hooks.cache_sweep"
-INVOKE_PAGE_READ_REMINDER = "harness.hooks.invoke_page_read_reminder"
 INVOKE_DEFERRED_REFUSAL_REMINDER = "harness.hooks.invoke_deferred_refusal_reminder"
 INVOKE_SESSION_ACTIVITY = "harness.hooks.invoke_session_activity"
 INVOKE_COMMENT_REMINDER = "harness.hooks.invoke_comment_reminder"
@@ -66,12 +64,11 @@ INVOKE_COMMAND_WRITES = "harness.hooks.invoke_command_writes"
 INVOKE_CARD_OWED_CHECK = "harness.hooks.card_owed_check"
 INVOKE_GATE_TURN_REMINDER = "harness.hooks.gate_turn"
 INVOKE_WRITE_RECORD = "harness.hooks.invoke_write_record"
-INVOKE_CARD_PUBLISH_RECORD = "harness.hooks.invoke_card_publish_record"
+INVOKE_GATE_RECORD = "harness.hooks.invoke_gate_record"
 INVOKE_SESSION_NAME_CHECK = "harness.hooks.session_name_check"
 INVOKE_PUSH_CHECK = "harness.hooks.push_check"
 INVOKE_PROTECTED_PATH_CHECK = "harness.hooks.protected_path_check"
 INVOKE_SHORT_PATH_CHECK = "harness.hooks.short_path_check"
-INVOKE_ARTIFACT_CHECK = "harness.hooks.artifact_check"
 INVOKE_READ_SCOPE_CHECK = "harness.hooks.read_scope_check"
 INVOKE_MAIN_CHECKOUT_CHECK = "harness.hooks.main_checkout_check"
 INVOKE_GOAL_CHECK = "harness.hooks.goal_check"
@@ -256,15 +253,11 @@ def doc_prose_reminder(module: Any, call: Call) -> Any:
     return module.reminder(call.payload, module.load_lint(call.adapters.record), prose)
 
 
-def page_read_reminder(module: Any, call: Call) -> Any:
-    return module.after_tool(call.payload, call.transcript, notices=call.adapters)
-
-
 def write_record(module: Any, call: Call) -> Any:
     module.record(call.payload, write=call.adapters)
 
 
-def card_publish_record(module: Any, call: Call) -> Any:
+def gate_record(module: Any, call: Call) -> Any:
     module.record(call.payload, call.transcript, cards=call.adapters)
 
 
@@ -325,16 +318,6 @@ def read_scope_check(module: Any, call: Call) -> Any:
         tool_input(call.payload),
         call.payload.get(CWD),
         scope=call.adapters,
-    )
-
-
-def artifact_check(module: Any, call: Call) -> Any:
-    return module.evaluate(
-        call.payload.get(claude_code_protocol.TOOL_NAME),
-        tool_input(call.payload),
-        session_id=call.payload.get(claude_code_protocol.SESSION_ID),
-        transcript=call.transcript,
-        page=call.adapters,
     )
 
 
@@ -429,16 +412,6 @@ PRE_CHECKS: Checks = (
         read_scope_check,
     ),
     (
-        INVOKE_ARTIFACT_CHECK,
-        (
-            claude_code_protocol.ARTIFACT_DATA,
-            claude_code_protocol.ARTIFACT,
-            claude_code_protocol.EDIT,
-            claude_code_protocol.WRITE,
-        ),
-        artifact_check,
-    ),
-    (
         INVOKE_SHORT_PATH_CHECK,
         (
             claude_code_protocol.READ,
@@ -458,11 +431,7 @@ PRE_CHECKS: Checks = (
     (INVOKE_PUSH_CHECK, (claude_code_protocol.PUSH_NOTIFICATION,), push_check),
     (
         INVOKE_SESSION_NAME_CHECK,
-        (
-            claude_code_protocol.SEND_MESSAGE,
-            claude_code_protocol.ARTIFACT_DATA,
-            claude_code_protocol.PUSH_NOTIFICATION,
-        ),
+        (claude_code_protocol.SEND_MESSAGE, claude_code_protocol.PUSH_NOTIFICATION),
         session_name_check,
     ),
     (INVOKE_DEFERRAL_CHECK, ALL_TOOLS, deferral_check),
@@ -479,18 +448,12 @@ POST_REMINDERS: Checks = (
         write_record,
     ),
     (
-        INVOKE_CARD_PUBLISH_RECORD,
-        (
-            claude_code_protocol.ARTIFACT_DATA,
-            claude_code_protocol.SEND_MESSAGE,
-            claude_code_protocol.POWERSHELL,
-            claude_code_protocol.BASH,
-        ),
-        card_publish_record,
+        INVOKE_GATE_RECORD,
+        (claude_code_protocol.SEND_MESSAGE, claude_code_protocol.POWERSHELL, claude_code_protocol.BASH),
+        gate_record,
     ),
     (INVOKE_COMMENT_REMINDER, EDIT_TOOLS, comment_reminder),
     (INVOKE_DOC_PROSE_REMINDER, EDIT_TOOLS, doc_prose_reminder),
-    (INVOKE_PAGE_READ_REMINDER, ALL_TOOLS, page_read_reminder),
     (INVOKE_DEFERRED_REFUSAL_REMINDER, ALL_TOOLS, deferred_refusal_reminder),
     (INVOKE_SESSION_ACTIVITY, ALL_TOOLS, session_activity),
     (INVOKE_COMMAND_WRITES, SHELL_TOOLS, command_writes_after),
@@ -582,15 +545,16 @@ class CheckRun:
             return ended(name, ENDED_WITHOUT_BEING_IMPORTED, self.dispatch.record)
         return ended(name, ENDED_WITHOUT_A_VERDICT, self.dispatch.record)
 
+    def outcome_of(self, name: str) -> Outcome:
+        outcome, failure = self.results[name] if name in self.results else (None, self.unfinished(name))
+        return name, outcome, failure
+
     def outcomes(self) -> list[Outcome]:
         side_by_side.finished([self.load])
         loaded = [(name, adapter) for name, adapter in self.selected if name in self.modules]
         self.judged = [name for name, _ in loaded]
         side_by_side.finished([functools.partial(self.judge, name, adapter) for name, adapter in loaded])
-        return [
-            (name, *(self.results[name] if name in self.results else (None, self.unfinished(name))))
-            for name, _ in self.selected
-        ]
+        return [self.outcome_of(name) for name, _ in self.selected]
 
 
 def ended(name: str, what: messages.Message, record: ErrorRecorder) -> messages.Text:
@@ -788,8 +752,7 @@ def respond(payload: Payload, dispatch: Dispatch) -> dict[str, Any] | None:
 
 def responded(payload: Payload, dispatch: Dispatch) -> dict[str, Any] | None:
     clock = dispatch.clock
-    transcript, stripped = handle.split(payload)
-    payload = artifact_db_calls.translated_payload(stripped)
+    transcript, payload = handle.split(payload)
     if payload.get(claude_code_protocol.HOOK_EVENT_NAME) == claude_code_protocol.POST_TOOL_BATCH:
         with clock.span(CACHE_SWEEP_SPAN):
             sweep_stale_caches(dispatch)

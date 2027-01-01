@@ -26,6 +26,7 @@ from harness.shared import (
     messages,
     plain_words,
     process_liveness,
+    report_page,
     safe_names,
     session_home,
     stop_tokens,
@@ -51,6 +52,7 @@ type Session = dict[str, Any]
 SKILL = "hook-status"
 HOOK_TABLE_FILE = "hooks.json"
 PAGE_FILE = "page.html"
+PAGE_TITLE = "Hook and Gate Watch"
 DIAGRAM_FOLDER = "diagrams"
 
 GOAL_LINE = "GOAL: line"
@@ -80,8 +82,6 @@ ELLIPSIS = "..."
 PID_DOMAIN_SEPARATOR = ":"
 UNKNOWN_MACHINE = "unknown"
 UNKNOWN_DOMAIN = "?"
-HTTPS = "https://"
-
 RE_DECISION_LINE = re.compile(r"^(?P<at>\S+)\t(?P<session>\S+)\t(?P<signal>\S+)")
 MERMAID_VERSION = "10.9.1"
 MERMAID_SCRIPT = f"https://cdnjs.cloudflare.com/ajax/libs/mermaid/{MERMAID_VERSION}/mermaid.min.js"
@@ -195,7 +195,6 @@ SIGNAL = "signal"
 BLOCKS_THIS_TURN = "blocksThisTurn"
 PENDING_ASKS = "pendingAsks"
 WORK_PRODUCT = "workProduct"
-PARKING_LOT = "parkingLot"
 QUARANTINED = "quarantined"
 GATE_RUNNING = "gateRunning"
 STUCK = "stuck"
@@ -278,7 +277,6 @@ CHECK_MODULES = {
     "harness.hooks.gate_cadence_check": "the gate-cadence check",
     "harness.hooks.doc_state_check": "the doc-state check",
     "harness.hooks.read_scope_check": "the read-scope check",
-    "harness.hooks.artifact_check": "the artifact check",
     "harness.hooks.short_path_check": "the short-path check",
     "harness.hooks.session_name_check": "the session-name check",
     "harness.hooks.deferral": "the deferral check",
@@ -344,38 +342,34 @@ CARD_OPEN = "open "
 CARD_PENDING_ASK = "Pending ask"
 CARD_GATE = "Gate running"
 CARD_GATE_VALUE = "{repo}: {step}"
-CARD_PARKING_LOT = "Parking lot"
-CARD_PAGE_LINK = '<a href="{0}">{0}</a>'
 CARD_ACTIVITY = "Last transcript record"
 CARD_ACTIVITY_AGO = "{age} ago"
 CARD_NO_ACTIVITY = "none read"
 UNKNOWN_FIELD = "?"
-MONO = "font-mono text-[.86em]"
-CARD_HEAD = (
-    '<article class="bg-surface border border-line border-l-[5px] {border} px-4 py-3.5 min-w-0" id="s-{short}">\n'
-    '  <header class="flex flex-wrap gap-x-3.5 gap-y-2 items-center justify-between">\n'
+MONO = report_page.STYLES["mono"]
+CARD_HEAD = report_page.styled(
+    '<article class="{{card}} {border}" id="s-{short}">\n'
+    '  <header class="{{card-head}}">\n'
     '    <h3>{name} <span class="{mono} text-muted">{short}</span></h3>\n'
     "    {chip}\n"
     "  </header>"
 )
-CARD_DETAIL = '  <p class="mt-2.5 mb-2 wrap-anywhere">{detail}</p>'
+CARD_DETAIL = report_page.styled('  <p class="{{text}}">{detail}</p>')
 CARD_BODY = """  <dl class="m-0 grid gap-1">{body}</dl>
 </article>"""
-CARD_ROW = (
-    '<div class="grid grid-cols-[minmax(120px,160px)_1fr] gap-2 min-w-0">'
-    '<dt class="text-muted text-[.84rem]">{key}</dt><dd class="m-0 wrap-anywhere min-w-0">{value}</dd></div>'
+CARD_ROW = report_page.styled(
+    '<div class="grid grid-cols-[minmax(110px,150px)_minmax(0,1fr)] gap-2 min-w-0">'
+    '<dt class="{{muted}}">{key}</dt><dd class="m-0 text-[0.88rem] wrap-anywhere min-w-0">{value}</dd></div>'
 )
 CHIP = (
-    '<span class="inline-flex items-center gap-1.5 border border-current rounded-full px-2.5 py-0.5 '
-    'text-[.84rem] font-semibold {color}"><span class="text-[.75em]" aria-hidden="true">{icon}</span>{label}</span>'
+    '<span class="inline-flex items-center gap-1.5 px-2 py-px rounded-full text-xs font-bold border border-current '
+    '{color}"><span aria-hidden="true">{icon}</span>{label}</span>'
 )
-TILE = (
-    '<div class="bg-surface border border-line px-3.5 py-3 min-w-0"><div class="text-[1.9rem] font-semibold">'
-    '{value}</div><div class="text-muted text-[.85rem]">{label}</div></div>'
+TILE = report_page.styled(
+    '<div class="{{tile}}"><span class="{{label}}">{label}</span><span class="{{tile-value}}">{value}</span></div>'
 )
-SCROLLING_TABLE = (
-    '<div class="overflow-x-auto max-w-full"><table><thead><tr>{headings}</tr></thead>'
-    "<tbody>{rows}</tbody></table></div>"
+SCROLLING_TABLE = report_page.styled(
+    '<div class="{{table}}"><table><thead><tr>{headings}</tr></thead><tbody>{rows}</tbody></table></div>'
 )
 HOOK_ROW = (
     f'<tr><td>{{}}</td><td>{{}}</td><td class="{MONO}">{{}}</td>'
@@ -383,7 +377,7 @@ HOOK_ROW = (
 )
 GATE_ROW = f'<tr><td>{{}}</td><td>{{}}</td><td>{{}}</td><td class="{MONO}">{{}}</td><td>{{}}</td></tr>'
 QUARANTINE_ROW = '<li><span class="{mono}">{session}</span>: {why}</li>'
-NO_SESSION = '<p class="text-muted">No session is registered.</p>'
+NO_SESSION = report_page.styled('<p class="{{empty}}">No session is registered.</p>')
 NO_QUARANTINE = "<li>none</li>"
 TILE_LABELS = (
     "sessions on this machine",
@@ -404,18 +398,18 @@ UNKNOWN_ICON = "?"
 SEVERITY_COLORS = {
     CRITICAL: "text-critical",
     SERIOUS: "text-serious",
-    WARNING: "text-warning",
+    WARNING: "text-wait",
     INFO: "text-info",
-    GOOD: "text-good",
+    GOOD: "text-done",
     UNKNOWN: "text-muted",
 }
 SEVERITY_BORDERS = {
     CRITICAL: "border-l-critical",
     SERIOUS: "border-l-serious",
-    WARNING: "border-l-warning",
+    WARNING: "border-l-wait",
     INFO: "border-l-info",
-    GOOD: "border-l-good",
-    UNKNOWN: "border-l-line",
+    GOOD: "border-l-done",
+    UNKNOWN: "border-l-rule",
 }
 CODE_MARK = "`"
 CODE_OPEN = "<code>"
@@ -424,6 +418,8 @@ RE_CODE_SPAN = re.compile(CODE_MARK + "([^" + CODE_MARK + "]+)" + CODE_MARK)
 CODE_ELEMENT = CODE_OPEN + r"\1" + CODE_CLOSE
 
 DOCTYPE_SLOT = "doctype"
+OPENING_SLOT = "opening"
+TITLE_SLOT = "title"
 BODY_OPEN_SLOT = "body_open"
 BODY_CLOSE_SLOT = "body_close"
 MACHINE_SLOT = "machine"
@@ -443,6 +439,8 @@ SLOT_DIR_SLOT = "slot_dir"
 QUARANTINE_DIR_SLOT = "quarantine_dir"
 PAGE_SLOTS = (
     DOCTYPE_SLOT,
+    OPENING_SLOT,
+    TITLE_SLOT,
     BODY_OPEN_SLOT,
     BODY_CLOSE_SLOT,
     MACHINE_SLOT,
@@ -468,10 +466,11 @@ DOCTYPE = (
 )
 BODY_OPEN = "</head><body>"
 BODY_CLOSE = "</body></html>"
-MERMAID_BLOCK = '<pre class="mermaid bg-surface border border-line p-3 mt-2 min-w-0">'
-DIAGRAM_SECTION = """<section><h3>{title}</h3><div class="overflow-x-auto max-w-full">{block}
+MERMAID_BLOCK = '<pre class="mermaid">'
+DIAGRAM_MARKUP = """<section><h3>{title}</h3><div class="{{figure}}">{block}
 {source}
 </pre></div></section>"""
+DIAGRAM_SECTION = report_page.styled(DIAGRAM_MARKUP)
 MERMAID_TAGS = (
     f'<script src="{MERMAID_SCRIPT}"></script>\n'
     '<script>mermaid.initialize({startOnLoad: true, securityLevel: "strict", '
@@ -484,7 +483,6 @@ WRAPPER_FIELDS = {
     BODY_CLOSE_SLOT: BODY_CLOSE,
     MERMAID_SLOT: MERMAID_TAGS,
 }
-RE_WRAPPER_SLOT = re.compile(r"\{(?:" + plain_words.alternation(WRAPPER_FIELDS) + r")\}")
 
 WROTE = "wrote {path}"
 DIAGRAM_HEADING = "### {title}"
@@ -494,10 +492,8 @@ JSON_INDENT = 2
 DESCRIPTION = "Which hook or gate every session on this machine is stuck on."
 JSON_OPTION = "--json"
 OUT_OPTION = "--out"
-ARTIFACT_OPTION = "--for-artifact"
 DIAGRAMS_OPTION = "--diagrams"
 OUT_HELP = "write the HTML page here"
-ARTIFACT_HELP = "omit the Mermaid script tag and skeleton"
 DIAGRAMS_HELP = "print the Mermaid sources"
 
 
@@ -548,7 +544,6 @@ class Status:
     progress: Callable[[Record], Record]
     declaration_path: Callable[[str], str]
     read_view: Callable[[str], Record | None]
-    parking_url: Callable[[str], str | None]
     ejected: Callable[[str, handle.Session], str | None]
     peer_decision: Callable[[handle.Session], tuple[str, str | None]]
     transcript_by_id: Callable[[str], handle.Session]
@@ -560,6 +555,7 @@ class Status:
 @dataclass(frozen=True)
 class PageData:
     template: str
+    head: str
     rows: tuple[Record, ...]
     charts: tuple[tuple[str, str], ...]
 
@@ -918,11 +914,6 @@ def work_item(repo: str, entry: Record) -> Record:
     }
 
 
-def parking_lot_url(session_id: str, status: Status) -> str | None:
-    url = status.parking_url(session_id)
-    return url if isinstance(url, str) and url.startswith(HTTPS) else None
-
-
 def lock_state(lock: str, status: Status) -> tuple[bool, str]:
     try:
         status.files.read_first_byte(lock)
@@ -1198,7 +1189,6 @@ class SessionContext:
             BLOCKS_THIS_TURN: blocks,
             PENDING_ASKS: asks,
             WORK_PRODUCT: work_product(session_id, status),
-            PARKING_LOT: parking_lot_url(session_id, status),
             QUARANTINED: status.ejected(session_id, transcript),
             GATE_RUNNING: self.running_gates.get(session_id),
             GOAL: tail.get(GOAL) if tail else None,
@@ -1322,9 +1312,7 @@ def session_card(session: Session, now: datetime) -> str:
         + card_work_rows(session)
         + [(CARD_ACTIVITY, CARD_ACTIVITY_AGO.format(age=age_text(activity, now)) if activity else CARD_NO_ACTIVITY)]
     )
-    body = "".join(
-        CARD_ROW.format(key=esc(key), value=value if key == CARD_PARKING_LOT else esc(value)) for key, value in rows
-    )
+    body = "".join(CARD_ROW.format(key=esc(key), value=esc(value)) for key, value in rows)
     head = CARD_HEAD.format(
         border=SEVERITY_BORDERS.get(stuck[SEVERITY], SEVERITY_BORDERS[UNKNOWN]),
         mono=MONO,
@@ -1396,8 +1384,6 @@ def card_work_rows(session: Session) -> list[tuple[str, str]]:
         gate = session[GATE_RUNNING]
         step = (gate.get(PROGRESS) or {}).get(CURRENT) or BETWEEN_STEPS_WORDS
         rows.append((CARD_GATE, CARD_GATE_VALUE.format(repo=gate[REPO], step=step)))
-    if session.get(PARKING_LOT):
-        rows.append((CARD_PARKING_LOT, CARD_PAGE_LINK.format(esc(session[PARKING_LOT]))))
     return rows
 
 
@@ -1453,7 +1439,7 @@ def gate_row(gate: Record) -> str:
     )
 
 
-def render_html(report: Record, data: PageData, for_artifact: bool = False) -> str:
+def render_html(report: Record, data: PageData) -> str:
     now = report[GENERATED_AT]
     sessions = report[SESSIONS]
     where: Places = report[PATHS]
@@ -1474,6 +1460,8 @@ def render_html(report: Record, data: PageData, for_artifact: bool = False) -> s
         for title, source in data.charts
     )
     fields = {
+        OPENING_SLOT: report_page.opening(PAGE_TITLE, data.head),
+        TITLE_SLOT: PAGE_TITLE,
         MACHINE_SLOT: esc(report[MACHINE]),
         GENERATED_SLOT: esc(now.isoformat(timespec=utc_marks.SECONDS)),
         TILES_SLOT: tiles,
@@ -1490,8 +1478,7 @@ def render_html(report: Record, data: PageData, for_artifact: bool = False) -> s
         QUARANTINE_DIR_SLOT: esc(where.quarantine),
     }
     values = {**fields, **WRAPPER_FIELDS}
-    template = RE_WRAPPER_SLOT.sub("", data.template) if for_artifact else data.template
-    return RE_PAGE_SLOT.sub(lambda found: values[found.group(SLOT_GROUP)], template)
+    return RE_PAGE_SLOT.sub(lambda found: values[found.group(SLOT_GROUP)], report_page.styled(data.template))
 
 
 def diagram_lines(charts: Iterable[tuple[str, str]]) -> list[str]:
@@ -1506,7 +1493,6 @@ def parser() -> argparse.ArgumentParser:
     command = argparse.ArgumentParser(description=DESCRIPTION)
     command.add_argument(JSON_OPTION, action=argparse_words.STORE_TRUE)
     command.add_argument(OUT_OPTION, help=OUT_HELP)
-    command.add_argument(ARTIFACT_OPTION, action=argparse_words.STORE_TRUE, help=ARTIFACT_HELP)
     command.add_argument(DIAGRAMS_OPTION, action=argparse_words.STORE_TRUE, help=DIAGRAMS_HELP)
     return command
 
@@ -1522,5 +1508,5 @@ def run(
         return diagram_lines(page().charts), None
     report = collect(status())
     if options.out:
-        return [WROTE.format(path=options.out)], render_html(report, page(), for_artifact=options.for_artifact)
+        return [WROTE.format(path=options.out)], render_html(report, page())
     return report_lines(report, options.json), None

@@ -8,7 +8,7 @@ from collections.abc import Iterable, Iterator
 from typing import Any, Protocol
 
 from harness.ports import PathChecks, RealPaths
-from harness.shared import allowed_paths, exit_codes, plain_words, text_lines, workspace_names
+from harness.shared import allowed_paths, exit_codes, plain_words, report_page, text_lines, workspace_names
 
 MANIFEST_FILE = "manifest.json"
 CLAIMS_FILE = "claims.tsv"
@@ -24,7 +24,7 @@ CLAIM_COLUMNS = 5
 VERDICT_COLUMNS = 4
 SHORTEST_WORD = 4
 DONE = "done"
-TITLE = "<title>Docs Audit Ledger</title>"
+TITLE = "Docs Audit Ledger"
 NOTHING_INVENTORIED = "Nothing inventoried yet."
 NO_CLAIM_INVENTORY = "No claim inventory yet."
 NO_CLAIM_WORDS = "No claim lines to count words in yet."
@@ -82,8 +82,6 @@ DOC_POINTER = re.compile(r"\b" + re.escape(DOC_PREFIX) + r"\S+\." + workspace_na
 WEB_LINK = re.compile(r"https?://")
 VENDOR_POINTER = re.compile(r"\b" + re.escape(VENDOR_PREFIX))
 CODE_CITE = re.compile(r"[\w./\\-]+\.(?!" + workspace_names.MARKDOWN_EXTENSION + r"[:\b])[a-z0-9]{1,8}:\d+")
-CUSTOM_PROPERTY = re.compile(r"(--[\w-]+):")
-MEDIA_RULE = "@media"
 CLOUD_WIDTH = 1020
 CLOUD_HEIGHT = 500
 CLOUD_WORDS = 110
@@ -448,98 +446,31 @@ def esc(text: object) -> str:
     return html.escape(str(text), quote=True)
 
 
-CSS = """
-:root{
-  --page:#f5f4ef; --surface:#fbfbf8; --ink:#14140f; --ink2:#4f4e46; --muted:#84837a;
-  --grid:#e2e0d6; --ring:rgba(20,20,15,.11); --cell0:#edebe3;
-  --accent:#0f6b5f; --verified:#0f6b5f; --false:#c8641a; --migrate:#6a55c4;
-  --delete:#84837a; --unresolved:#b3243b; --open:#c9c7bc;
-  --h0:#f0eee6;--h1:#d5e3de;--h2:#aecdc4;--h3:#82b4a8;--h4:#57998b;--h5:#2f7e6f;--h6:#0f6b5f;
-}
-@media (prefers-color-scheme: dark){
-  :root:not([data-theme="light"]){
-    --page:#100f0d; --surface:#1b1a17; --ink:#f7f6f1; --ink2:#c2c0b5; --muted:#8a8880;
-    --grid:#2d2c28; --ring:rgba(255,255,255,.12); --cell0:#232220;
-    --accent:#4cc0a9; --verified:#4cc0a9; --false:#e08b3f; --migrate:#9c86ef;
-    --delete:#8a8880; --unresolved:#ef5f73; --open:#3a3935;
-    --h0:#232220;--h1:#20403a;--h2:#215a4e;--h3:#237364;--h4:#2c8e7b;--h5:#3aa892;--h6:#4cc0a9;
-  }
-}
-:root[data-theme="dark"]{
-  --page:#100f0d; --surface:#1b1a17; --ink:#f7f6f1; --ink2:#c2c0b5; --muted:#8a8880;
-  --grid:#2d2c28; --ring:rgba(255,255,255,.12); --cell0:#232220;
-  --accent:#4cc0a9; --verified:#4cc0a9; --false:#e08b3f; --migrate:#9c86ef;
-  --delete:#8a8880; --unresolved:#ef5f73; --open:#3a3935;
-  --h0:#232220;--h1:#20403a;--h2:#215a4e;--h3:#237364;--h4:#2c8e7b;--h5:#3aa892;--h6:#4cc0a9;
-}
-body{background:var(--page);color:var(--ink);margin:0;line-height:1.5;
-  font-family:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif}
-.wrap{max-width:1060px;margin:0 auto;padding-block:40px 72px;padding-left:16px;padding-right:16px}
-.mono{font-family:"IBM Plex Mono",ui-monospace,Consolas,monospace;font-size:.92em}
-.eyebrow{font-size:12px;letter-spacing:.13em;text-transform:uppercase;color:var(--muted);font-weight:500}
-h1{font-family:"IBM Plex Serif",Georgia,serif;font-weight:500;font-size:42px;line-height:1.08;
-  margin:6px 0 12px;text-wrap:balance}
-h2{font-family:"IBM Plex Serif",Georgia,serif;font-weight:500;font-size:23px;margin:2px 0 6px;text-wrap:balance}
-.dek{color:var(--ink2);max-width:66ch;font-size:17px;margin:0 0 30px}
-.sub{color:var(--ink2);max-width:72ch;margin:0 0 16px;font-size:14.5px}
-.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin:0 0 48px}
-.tile{background:var(--surface);border:1px solid var(--ring);border-radius:5px;padding:15px 17px}
-.tile .v{font-family:"IBM Plex Serif",Georgia,serif;font-size:32px;line-height:1;margin:7px 0 5px;
-  font-variant-numeric:tabular-nums}
-.tile .v small{font-size:15px;color:var(--ink2);font-family:"IBM Plex Sans",sans-serif}
-.tile .l{font-size:12.5px;color:var(--ink2)}
-section{margin:0 0 54px}
-figure{margin:0;background:var(--surface);border:1px solid var(--ring);border-radius:5px;
-  padding:14px;overflow-x:auto}
-figcaption{font-size:12.5px;color:var(--muted);margin-top:9px;max-width:72ch}
-svg .axis{font-family:"IBM Plex Sans",system-ui,sans-serif;font-size:11.5px;fill:var(--ink2)}
-svg .cellv{font-family:"IBM Plex Mono",monospace;font-size:11px;fill:#fbfbf8;font-variant-numeric:tabular-nums}
-svg .cellv.dim{fill:var(--ink2)}
-svg .cw{font-family:"IBM Plex Sans",system-ui,sans-serif;font-weight:500}
-.cellr{transition:stroke .12s}
-.cellr:hover{stroke:var(--ink);stroke-width:1.5}
-.brow{display:grid;grid-template-columns:minmax(150px,260px) 1fr 132px;gap:12px;align-items:center;
-  padding:4px 0;font-size:13px}
-.blab{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink2)}
-.btrack{height:15px;background:var(--cell0);border-radius:3px;display:flex;overflow:hidden}
-.seg{display:block;height:100%}
-.seg.verified{background:var(--verified)}.seg.false{background:var(--false)}
-.seg.migrate{background:var(--migrate)}.seg.delete{background:var(--delete)}
-.seg.unresolved{background:var(--unresolved)}.seg.open{background:var(--open)}
-.seg.code{background:var(--verified)}.seg.command{background:var(--migrate)}
-.seg.url{background:var(--accent);opacity:.62}.seg.vendor{background:var(--false)}
-.seg.doc{background:var(--unresolved)}
-.bval{font-variant-numeric:tabular-nums;text-align:right;color:var(--ink2);font-size:12.5px}
-.legend{display:flex;gap:16px;font-size:12.5px;color:var(--ink2);margin:12px 0 0;flex-wrap:wrap}
-.legend i{display:inline-block;width:11px;height:11px;border-radius:2px;margin-right:6px;vertical-align:-1px}
-ul.plain{list-style:none;padding:0;margin:0}
-ul.plain li{padding:10px 0;border-top:1px solid var(--grid);font-size:13.5px}
-ul.plain li:last-child{border-bottom:1px solid var(--grid)}
-.cid{color:var(--muted);font-family:"IBM Plex Mono",monospace;font-size:12px;margin-right:8px}
-.flag{background:var(--surface);border-left:3px solid var(--false);padding:12px 15px;margin:10px 0;
-  font-size:13.5px;border-radius:0 4px 4px 0}
-.flag.stop{border-left-color:var(--unresolved)}
-code{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:.9em;background:var(--cell0);
-  padding:1px 4px;border-radius:3px}
-a{color:var(--accent)}
-a:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-@media (max-width:760px){.brow{grid-template-columns:1fr}.bval{text-align:left}}
-@media (prefers-reduced-motion: reduce){.cellr{transition:none}}
-"""
-
-
-SEGMENT_CLASS = 'class="seg {kind}"'
 OPEN_SEGMENT = "open"
-FULL_SEGMENT = "<span " + SEGMENT_CLASS + ' style="width:100%"></span>'
-PART_SEGMENT = "<span " + SEGMENT_CLASS + ' style="width:{width:.3f}%" title="{title}: {count}"></span>'
+SEGMENT_COLORS = {
+    VERIFIED_KEY: "bg-done",
+    FALSE_KEY: "bg-serious",
+    "migrate": "bg-info",
+    DELETE_KEY: "bg-muted",
+    UNRESOLVED_KEY: "bg-critical",
+    OPEN_SEGMENT: "bg-rule",
+    CODE: "bg-done",
+    COMMAND: "bg-info",
+    URL: "bg-wait",
+    VENDOR: "bg-serious",
+    DOC: "bg-critical",
+}
+FULL_SEGMENT = '<span class="block h-full w-full {color}"></span>'
+PART_SEGMENT = '<span class="block h-full w-[{width:.3f}%] {color}" title="{title}: {count}"></span>'
 
 
 PERCENT = 100
-BAR_ROW = (
-    '<div class="brow"><div class="blab mono" title="{label}">{label}</div>'
-    '<div class="btrack">{bar}</div><div class="bval">{suffix}</div></div>'
+BAR_ROW = report_page.styled(
+    '<div class="grid gap-x-3 gap-y-1 items-center py-1 text-[0.82rem] text-ink-2 '
+    'md:grid-cols-[minmax(150px,260px)_minmax(0,1fr)_170px]"><div class="{{mono}}">{label}</div>'
+    '<div class="{{track}}">{bar}</div><div class="tabular-nums md:text-right">{suffix}</div></div>'
 )
-EMPTY_FIGURE = "<figure><p class='sub'>{text}</p></figure>"
+EMPTY_FIGURE = report_page.styled('<p class="{{empty}}">{text}</p>')
 HEATMAP_LEFT = 190
 HEATMAP_TOP = 104
 HEATMAP_CELL = 40
@@ -548,14 +479,17 @@ HEATMAP_PAD = 16
 AXIS_OFFSET = 10
 CELL_BASELINE = 0.64
 HEATMAP_SVG = (
-    '<svg viewBox="0 0 {width} {height}" width="100%" style="max-width:{width}px" role="img" '
+    '<svg viewBox="0 0 {width} {height}" class="w-full max-w-[{width}px]" role="img" '
     'aria-label="Findings per doc by detector class">'
 )
-COLUMN_LABEL = '<text x="{x:.1f}" y="{y}" transform="rotate(-90 {x:.1f},{y})" class="axis">{name}</text>'
-ROW_LABEL = '<text x="{x}" y="{y:.1f}" text-anchor="end" class="axis">{name}</text>'
+COLUMN_LABEL = (
+    '<text x="{x:.1f}" y="{y}" transform="rotate(-90 {x:.1f},{y})" class="fill-ink-2 text-[11.5px]">{name}</text>'
+)
+ROW_LABEL = '<text x="{x}" y="{y:.1f}" text-anchor="end" class="fill-ink-2 text-[11.5px]">{name}</text>'
 SVG_CLOSE = "</svg>"
-HEATMAP_FIGURE = (
-    "<figure>{svg}<figcaption>Darker is more lines carrying that class. "
+HEATMAP_FIGURE = report_page.styled(
+    '<figure class="{{figure}}">{svg}<figcaption class="{{muted}} mt-2">'
+    "A stronger color is more lines carrying that class. "
     "Counts are lines flagged by the inventory before the rewrite, not lines deleted."
     "</figcaption></figure>"
 )
@@ -567,35 +501,37 @@ HEAT_CURVE = 0.55
 LIGHT_TEXT_BAND = 4
 HEAT_CELL = (
     '<rect x="{x}" y="{y}" width="{cell}" height="{cell}" rx="3" '
-    'fill="var(--h{band})" class="cellr"><title>{path} · {name}: {value}</title></rect>'
+    'class="fill-heat-{band}"><title>{path} · {name}: {value}</title></rect>'
 )
 CELL_VALUE = '<text x="{x:.1f}" y="{y:.1f}" text-anchor="middle" class="{klass}">{value}</text>'
-LIGHT_VALUE = "cellv"
-DIM_VALUE = "cellv dim"
-CLOUD_SVG = '<svg viewBox="0 0 {width} {height}" width="100%" role="img" aria-label="Vocabulary of the audited claims">'
+LIGHT_VALUE = "fill-accent-ink font-mono text-[11px] tabular-nums"
+DIM_VALUE = "fill-ink font-mono text-[11px] tabular-nums"
+CLOUD_SVG = (
+    '<svg viewBox="0 0 {width} {height}" class="w-full" role="img" aria-label="Vocabulary of the audited claims">'
+)
 CLOUD_BANDS = 6
 CLOUD_CURVE = 0.6
-FAINTEST_CLOUD_BAND = 2
+FAINTEST_CLOUD_BAND = 4
 CLOUD_WORD = (
     '<text x="{x:.1f}" y="{y:.1f}" font-size="{size:.1f}" text-anchor="middle" '
-    'class="cw" fill="var(--h{band})"><title>{word}: {count}</title>{word}</text>'
+    'class="font-medium fill-heat-{band}"><title>{word}: {count}</title>{word}</text>'
 )
 LEAD_WORDS = 10
 LEAD_SEPARATOR = ", "
 LEAD_WORD = "{word} ({count})"
-CLOUD_FIGURE = (
-    "<figure>{svg}<figcaption>Content words across every claim line in the "
+CLOUD_FIGURE = report_page.styled(
+    '<figure class="{{figure}}">{svg}<figcaption class="{{muted}} mt-2">Content words across every claim line in the '
     "run, stopwords removed. Most frequent: {lead}.</figcaption></figure>"
 )
 
 
 def stacked_row(label: str, parts: dict[str, int], total: int, keys: Iterable[str], suffix: str) -> str:
     if total == NO_TALLY:
-        bar = FULL_SEGMENT.format(kind=OPEN_SEGMENT)
+        bar = FULL_SEGMENT.format(color=SEGMENT_COLORS[OPEN_SEGMENT])
     else:
         bar = "".join(
             PART_SEGMENT.format(
-                kind=k,
+                color=SEGMENT_COLORS[k],
                 width=parts.get(k, NO_TALLY) / total * PERCENT,
                 title=esc(k),
                 count=parts.get(k, NO_TALLY),
@@ -663,7 +599,7 @@ def wordcloud(files: list[dict[str, Any]]) -> str:
     return CLOUD_FIGURE.format(svg="".join(out), lead=lead)
 
 
-def build(manifest: dict[str, Any], files: list[dict[str, Any]], run: str) -> str:
+def build(manifest: dict[str, Any], files: list[dict[str, Any]], run: str, head: str) -> str:
     done = [f for f in files if f[STATE_KEY] == DONE]
     inventoried = [f for f in files if f[CLAIMS_KEY]]
     rewritten = [f for f in done if f[BEFORE_KEY] and f[AFTER_KEY] and f[BEFORE_KEY] != f[AFTER_KEY]]
@@ -704,7 +640,7 @@ def build(manifest: dict[str, Any], files: list[dict[str, Any]], run: str) -> st
         )
         for f in inventoried
     )
-    verdict_legend = "".join(VERDICT_SWATCH.format(key=v.lower(), title=v.title()) for v in VERDICTS)
+    verdict_legend = "".join(SWATCH.format(color=SEGMENT_COLORS[v.lower()], label=v.title()) for v in VERDICTS)
 
     evidence_rows = "".join(
         stacked_row(
@@ -717,7 +653,7 @@ def build(manifest: dict[str, Any], files: list[dict[str, Any]], run: str) -> st
         for f in inventoried
         if sum(f[KINDS_KEY].values())
     )
-    evidence_legend = "".join(EVIDENCE_SWATCH.format(kind=esc(k)) for k in EVIDENCE_KINDS)
+    evidence_legend = "".join(SWATCH.format(color=SEGMENT_COLORS[k], label=esc(k)) for k in EVIDENCE_KINDS)
 
     size_rows = [
         stacked_row(
@@ -763,9 +699,7 @@ def build(manifest: dict[str, Any], files: list[dict[str, Any]], run: str) -> st
     pending = [f[PATH_KEY] for f in files if f[STATE_KEY] != DONE]
     next_up = next(iter(pending), NOTHING_PENDING)
 
-    return PAGE.format(
-        title=TITLE,
-        css=CSS,
+    return report_page.opening(TITLE, head) + PAGE.format(
         run=esc(os.path.basename(run)),
         tiles=tile_html,
         evidence_rows=evidence_rows or NO_VERIFIED,
@@ -785,133 +719,124 @@ def build(manifest: dict[str, Any], files: list[dict[str, Any]], run: str) -> st
 
 
 FILES_TILE = "Files audited"
-OF_TOTAL = "{count} <small>of {total}</small>"
+OF_TOTAL = '{count} <span class="text-[0.95rem] font-normal text-ink-2">of {total}</span>'
 FILES_NOTE = "{count} inventoried; smallest first, fleet before REPOS/"
 CLAIMS_TILE = "Claims settled"
 CLAIMS_NOTE = "every line with a verdict and evidence behind it"
 BYTES_TILE = "Bytes on audited files"
-BYTES_VALUE = "{before:,} <small>&rarr; {after:,}</small>"
+BYTES_VALUE = '{before:,} <span class="text-[0.95rem] font-normal text-ink-2">&rarr; {after:,}</span>'
 REWRITTEN_NOTE = "{count} rewritten"
 NO_REWRITE_NOTE = "no rewrite yet"
 FALSE_TILE = "False claims found"
 UNRESOLVED_NOTE = "{count} unresolved, each with a settling probe"
-TILE = '<div class="tile"><div class="l">{label}</div><div class="v">{value}</div><div class="l">{note}</div></div>'
-CLAIMS_SUFFIX = "{count} claims"
-VERDICT_SWATCH = '<span><i style="background:var(--{key})"></i>{title}</span>'
-VERIFIED_SUFFIX = "{count} verified"
-EVIDENCE_SWATCH = '<span><i class="seg {kind}" style="display:inline-block"></i>{kind}</span>'
-SIZE_SUFFIX = "{before:,} &rarr; {after:,} ({change:+.1f}%)"
-SIZE_SECTION = (
-    "<section><div class='eyebrow'>Size delta</div><h2>What the rewrite removed</h2>"
-    "<p class='sub'>Bytes before and after, per rewritten file. A small delta on an already-terse doc "
-    "is a real outcome, not a failed audit.</p><figure>{rows}</figure></section>"
+TILE = report_page.styled(
+    '<div class="{{tile}}"><span class="{{label}}">{label}</span><span class="{{tile-value}}">{value}</span>'
+    '<span class="{{muted}}">{note}</span></div>'
 )
-DOC_FLAG = (
-    '<div class="flag"><strong>{count} verified claims lean on a '
+CLAIMS_SUFFIX = "{count} claims"
+SWATCH = report_page.styled('<span><span class="{{swatch}} {color}"></span>{label}</span>')
+VERIFIED_SUFFIX = "{count} verified"
+SIZE_SUFFIX = "{before:,} to {after:,} ({change:+.1f}%)"
+SIZE_SECTION = report_page.styled(
+    '<section><h2>What the rewrite removed</h2><p class="{{lede}}">Bytes before and after, per rewritten file. A small '
+    "delta on an already-terse doc is a real outcome, not a failed audit.</p>"
+    '<figure class="{{figure}}">{rows}</figure></section>'
+)
+DOC_FLAG = report_page.styled(
+    '<p class="{{notice}}"><strong>{count} verified claims lean on a '
     "markdown citation.</strong> That is legitimate only for a pointer line, where the "
     "claim is about the doc. {files} file(s) have a VERIFIED column with no code, "
     "command, URL or vendor evidence at all; on those, the audit could not tell proof "
-    "from a second copy of the claim.</div>"
+    "from a second copy of the claim.</p>"
 )
 SHOWN_CLAIM = 190
 SHOWN_EVIDENCE = 260
-FALSE_ITEM = (
-    '<li><span class="cid">{path} {cid}</span>{text}'
-    '<div class="sub mono" style="margin:6px 0 0">{evidence}</div>'
-    '<div class="sub" style="margin:4px 0 0;color:var(--verified)">{state}</div></li>'
+FALSE_ITEM = report_page.styled(
+    '<li class="{{row}}"><span class="{{muted}} font-mono">{path} {cid}</span><p class="{{text}}">{text}</p>'
+    '<p class="{{evidence}}">{evidence}</p><p class="{{muted}}">{state}</p></li>'
 )
 REWRITTEN_STATE = "rewritten, and the new line re-verified"
 NOT_REWRITTEN_STATE = "not yet rewritten"
-NONE_YET = "<li>None yet.</li>"
-UNRESOLVED_ITEM = (
-    '<li><span class="cid">{path} {cid}</span>{text}<div class="sub mono" style="margin:6px 0 0">{evidence}</div></li>'
+NONE_YET = report_page.styled('<li class="{{row}}">None yet.</li>')
+UNRESOLVED_ITEM = report_page.styled(
+    '<li class="{{row}}"><span class="{{muted}} font-mono">{path} {cid}</span><p class="{{text}}">{text}</p>'
+    '<p class="{{evidence}}">{evidence}</p></li>'
 )
-NONE_ITEM = "<li>None.</li>"
+NONE_ITEM = report_page.styled('<li class="{{row}}">None.</li>')
 NOTHING_PENDING = "nothing, every file is done"
-NO_VERIFIED = "<p class='sub'>No verified claims yet.</p>"
-EMPTY_SUB = "<p class='sub'>{text}</p>"
+NO_VERIFIED = report_page.styled('<p class="{{muted}}">No verified claims yet.</p>')
+EMPTY_SUB = report_page.styled('<p class="{{muted}}">{text}</p>')
 NONE_EXCLUDED = "none"
-PAGE = """{title}
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Serif:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
-<style>{css}</style>
-<div class="wrap">
-  <div class="eyebrow">docs-audit &middot; {run}</div>
-  <h1>Docs Audit Ledger</h1>
-  <p class="dek">Every asserting line in the audited files was inventoried, given a verdict with the
-  evidence that produced it, and only then rewritten. The charts below are built from the run's own
-  ledgers, so each one is checkable against <span class="mono">verdicts.tsv</span> rather than from a
-  summary of the work.</p>
+PAGE = report_page.styled("""<div class="{{page}}">
+  <header class="{{header}}">
+    <span class="{{label}}">docs-audit &middot; {run}</span>
+    <h1>Docs Audit Ledger</h1>
+    <p class="{{lede}}">Every asserting line in the audited files was inventoried, given a verdict with the
+    evidence that produced it, and only then rewritten. The charts below are built from the run's own
+    ledgers, so each one is checkable against <code>verdicts.tsv</code> rather than from a
+    summary of the work.</p>
+  </header>
 
-  <div class="tiles">{tiles}</div>
+  <div class="{{tiles}}">{tiles}</div>
 
   <section>
-    <div class="eyebrow">Evidence mix</div>
     <h2>What actually proved each verified claim</h2>
-    <p class="sub">Every VERIFIED verdict split by the kind of evidence cited. Code means a
-    <span class="mono">file:line</span> in a repo, command a <span class="mono">$</span> probe, vendor
-    a read of the vendor's own source, doc an explicit <span class="mono">doc:</span> pointer. A doc is
+    <p class="{{lede}}">Every VERIFIED verdict split by the kind of evidence cited. Code means a
+    <code>file:line</code> in a repo, command a <code>$</code> probe, vendor
+    a read of the vendor's own source, doc an explicit <code>doc:</code> pointer. A doc is
     a second copy of a claim, never its proof, so a bar dominated by doc is the one to look at.</p>
-    <figure>{evidence_rows}
-      <div class="legend">{evidence_legend}</div>
+    <figure class="{{figure}}">{evidence_rows}
+      <div class="{{legend}} mt-3">{evidence_legend}</div>
     </figure>
     {doc_flags}
   </section>
 
   <section>
-    <div class="eyebrow">Rot heat map</div>
     <h2>Which doc carried which kind of finding</h2>
-    <p class="sub">Lines flagged by the inventory, per detector class, before the rewrite. Dates, SHAs
+    <p class="{{lede}}">Lines flagged by the inventory, per detector class, before the rewrite. Dates, SHAs
     and tells are criterion 3; a repo name in a cross-cutting file is a criterion 4 candidate; figures
     and unresolved paths are advisory and read one by one.</p>
     {heatmap}
   </section>
 
   <section>
-    <div class="eyebrow">Dispositions</div>
     <h2>Where every claim landed</h2>
-    <p class="sub">One bar per inventoried file. A file cannot be marked done while any claim is still
+    <p class="{{lede}}">One bar per inventoried file. A file cannot be marked done while any claim is still
     open, so a grey segment means the file is mid-audit rather than finished.</p>
-    <figure>{verdict_rows}
-      <div class="legend">{verdict_legend}</div>
+    <figure class="{{figure}}">{verdict_rows}
+      <div class="{{legend}} mt-3">{verdict_legend}</div>
     </figure>
   </section>
 
   {size_sections}
 
   <section>
-    <div class="eyebrow">Claim vocabulary</div>
     <h2>What the corpus keeps talking about</h2>
     {wordcloud}
   </section>
 
   <section>
-    <div class="eyebrow">False claims</div>
     <h2>Disproved, with what disproved them</h2>
-    <p class="sub">Read from the whole verdict history, not the latest verdict per claim. Step 8
+    <p class="{{lede}}">Read from the whole verdict history, not the latest verdict per claim. Step 8
     re-verifies the rewritten line, so a claim caught here ends the run marked VERIFIED; counting only
     the latest verdict would report the run's actual yield as zero.</p>
-    <ul class="plain">{false_items}</ul>
+    <ul class="{{rows}}">{false_items}</ul>
   </section>
 
   <section>
-    <div class="eyebrow">Unresolved</div>
     <h2>Open questions and the probe that settles each</h2>
-    <p class="sub">Unresolved is a reportable state. It never blocks a file from being marked done and
+    <p class="{{lede}}">Unresolved is a reportable state. It never blocks a file from being marked done and
     it never becomes a rewrite by inference.</p>
-    <ul class="plain">{unresolved_items}</ul>
+    <ul class="{{rows}}">{unresolved_items}</ul>
   </section>
 
   <section>
-    <div class="eyebrow">Run state</div>
     <h2>Where this run stands</h2>
-    <p class="sub">Docs root <span class="mono">{root}</span>. Excluded by name:
-    <span class="mono">{excluded}</span>. Next file:
-    <span class="mono">{next_up}</span>.</p>
+    <p class="{{lede}}">Docs root <code>{root}</code>. Excluded by name:
+    <code>{excluded}</code>. Next file: <code>{next_up}</code>.</p>
   </section>
 </div>
-"""
+""")
 
 
 def parser() -> argparse.ArgumentParser:
@@ -922,9 +847,9 @@ def parser() -> argparse.ArgumentParser:
     return found
 
 
-def run(options: argparse.Namespace, allowed: Iterable[str], files: ArtifactFiles) -> tuple[int, list[str]]:
+def run(options: argparse.Namespace, allowed: Iterable[str], files: ArtifactFiles, head: str) -> tuple[int, list[str]]:
     manifest, tallies = gather(options.run, options.docs_root, allowed, files)
-    page = build(manifest, tallies, options.run)
+    page = build(manifest, tallies, options.run, head)
     files.write_bytes(options.out, page.encode())
     done = len([tally for tally in tallies if tally[STATE_KEY] == DONE])
     claims = sum(tally[CLAIMS_KEY] for tally in tallies)

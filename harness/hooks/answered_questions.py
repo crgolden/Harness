@@ -6,7 +6,7 @@ from harness.shared import messages, plain_words, text_lines
 
 HEADING = messages.Message(
     "answered_questions.HEADING",
-    "The operator's answers on this session's parking-lot page, read back before the compaction. They bind the "
+    "The operator's answers to this session's parked questions, read back before the compaction. They bind the "
     "work after them; never ask any of these again:",
 )
 ROW = "- {}: {}"

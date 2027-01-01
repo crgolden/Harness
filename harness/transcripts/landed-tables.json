@@ -5,8 +5,6 @@
   "goal_runs": "CREATE TABLE goal_runs(record INTEGER PRIMARY KEY, goal_condition, run INTEGER NOT NULL)",
   "deliveries": "CREATE TABLE deliveries(record, ordinal, address, PRIMARY KEY(record, ordinal)) WITHOUT ROWID",
   "addresses": "CREATE TABLE addresses(address PRIMARY KEY, delivered INTEGER NOT NULL DEFAULT -1, answered INTEGER NOT NULL DEFAULT -1) WITHOUT ROWID",
-  "docs": "CREATE TABLE docs(record, ordinal, entry, tool_use_id, kind, action, op, page, collection, doc, version, data, target, is_error)",
-  "entry_fields": "CREATE TABLE entry_fields(field, op, record, ordinal, entry, PRIMARY KEY(field, op, record, ordinal, entry)) WITHOUT ROWID",
   "tasks": "CREATE TABLE tasks(task, tool_use_id, output_file, agent, record, called, ended, stopped, PRIMARY KEY(task)) WITHOUT ROWID",
   "uses": "CREATE TABLE uses(tool_use_id, record, name, answered, settled, PRIMARY KEY(tool_use_id)) WITHOUT ROWID",
   "ends": "CREATE TABLE ends(task, record INTEGER NOT NULL, PRIMARY KEY(task)) WITHOUT ROWID",

@@ -19,7 +19,6 @@ REPEAT_REASON = messages.Message(
     "{items}. The turn ends here rather than repeat the same text again; the session takes them up when the "
     "operator writes.",
 )
-PAGE_WRITE = "page step"
 ITEM_LEAD = messages.Message("workable_now.ITEM_LEAD", "the declared item {item}")
 EXPIRED_LEAD = messages.Message("workable_now.EXPIRED_LEAD", "a wait whose cause is gone: {wait}")
 OWED_LEAD = messages.Message("workable_now.OWED_LEAD", "owed by a gate verdict: {line}")
@@ -43,8 +42,6 @@ class StateFiles(ports.TextFiles, Protocol):
 class Workable(NamedTuple):
     item_or_holds: Callable[[handle.Session], tuple[str | None, str | None, Any]]
     owed: Callable[[str], Sequence[str]]
-    is_master: Callable[[], bool]
-    holds_writes: Callable[[handle.Session], bool]
     work_mark: Callable[[handle.Session], Work | None]
     rejected: Callable[[handle.Session], Sequence[str]]
     unlined: Callable[[handle.Session], Sequence[str]]
@@ -73,16 +70,11 @@ def unlined(transcript: handle.Session, *, adapters: Adapters) -> list[str]:
 
 
 def process_workable(adapters: Adapters) -> Workable:
-    from harness.hooks import card_owed, held_records, master_session, rejection_hold, stop_check, turn_origin
-
-    def is_master() -> bool:
-        return master_session.runs_as(master_session.MASTER_SESSION_VARIABLE, adapters.environ)
+    from harness.hooks import card_owed, held_records, rejection_hold, stop_check
 
     return Workable(
         item_or_holds=functools.partial(stop_check.workable_item_or_holds, items=adapters),
         owed=functools.partial(card_owed.owed, cards=adapters),
-        is_master=is_master,
-        holds_writes=functools.partial(turn_origin.holds_writes, turns=adapters),
         work_mark=functools.partial(held_records.work_mark, counted=adapters),
         rejected=functools.partial(rejection_hold.refused_scripts, adapters=adapters),
         unlined=functools.partial(unlined, adapters=adapters),
@@ -99,18 +91,13 @@ def workable(transcript: handle.Session, session_id: str, *, place: Workable | A
     if expired:
         found.append(messages.text(EXPIRED_LEAD, wait=expired))
     found += [messages.text(UNLINED_LEAD, repo=repo) for repo in place.unlined(transcript)]
-    held = page_writes_held(transcript, place)
     rejected = place.rejected(transcript)
     found += [
         messages.text(OWED_LEAD, line=line)
         for line in place.owed(session_id)
-        if not (held and PAGE_WRITE in line) and not any(script in line for script in rejected)
+        if not any(script in line for script in rejected)
     ]
     return found
-
-
-def page_writes_held(transcript: handle.Session, place: Workable) -> bool:
-    return place.is_master() and place.holds_writes(transcript)
 
 
 def fingerprint(items: Sequence[str]) -> str:

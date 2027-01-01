@@ -5,6 +5,7 @@ from typing import Any
 from harness.shared import claude_code_protocol, env_names, plain_words, plugin_hooks, python_args
 
 ENV = "env"
+BACKGROUND_FLAGS = (claude_code_protocol.HANDLER_ASYNC, claude_code_protocol.HANDLER_ASYNC_REWAKE)
 UNREADABLE = "{path} is no JSON object"
 LACKS_LAUNCHER = "{path} lacks a committed launcher: {entry}"
 NO_ROOT = "{path} sets no {name} in env, so its launchers find no clone"
@@ -30,7 +31,7 @@ def handler_key(handler: object) -> str | None:
             handler.get(claude_code_protocol.COMMAND),
             handler.get(claude_code_protocol.HANDLER_ARGS),
             handler.get(claude_code_protocol.HANDLER_URL),
-            handler.get(claude_code_protocol.HANDLER_ASYNC) is True,
+            [flag for flag in BACKGROUND_FLAGS if handler.get(flag) is True],
         ],
         sort_keys=True,
     )
@@ -52,11 +53,11 @@ def lacked_entries(settings: dict[str, Any], held: Collection[str]) -> list[str]
     return sorted(key for key in handlers(settings.get(claude_code_protocol.HOOKS)) if key not in held)
 
 
-type Launchers = Mapping[str, tuple[str, bool]]
+type Launchers = Mapping[str, tuple[str, str | None]]
 
 
-def launcher_handler(launcher: str, background: bool) -> dict[str, Any]:
-    ran: dict[str, Any] = {claude_code_protocol.HANDLER_ASYNC: True} if background else {}
+def launcher_handler(launcher: str, background: str | None) -> dict[str, Any]:
+    ran: dict[str, Any] = {} if background is None else {background: True}
     return {
         claude_code_protocol.TYPE: claude_code_protocol.COMMAND,
         claude_code_protocol.COMMAND: plugin_hooks.PYTHON,

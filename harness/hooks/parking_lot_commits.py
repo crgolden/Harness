@@ -110,7 +110,7 @@ STATUS_COMMAND = (
 )
 MISSING_MESSAGE_PROBLEM = messages.Message(
     "parking_lot_commits.MISSING_MESSAGE_PROBLEM",
-    "{repo}: {why}, but the parking lot holds no commit message for it; run commit {repo} <message file>",
+    "{repo}: {why}, but no commit card holds its message; run parking_lot.py commit {repo} <message file>",
 )
 UNREADABLE_PROBLEM = messages.Message(
     "parking_lot_commits.UNREADABLE_PROBLEM",
@@ -120,14 +120,12 @@ UNREADABLE_PROBLEM = messages.Message(
 )
 COMMITTED_PROBLEM = messages.Message(
     "parking_lot_commits.COMMITTED_PROBLEM",
-    "{key}: committed, but its message is still in the parking lot; run committed {repo}",
+    "{key}: committed, but its commit card is still open; run parking_lot.py committed {repo}",
 )
 STALE_PROBLEM = messages.Message(
     "parking_lot_commits.STALE_PROBLEM",
-    "{key}: the card's readiness data is out of date ({stale}); run commit {repo} again with the same message file",
-)
-STALE_PUBLISH = messages.Message(
-    "parking_lot_commits.STALE_PUBLISH", ", and take the page step it prints for commits/{key}"
+    "{key}: the card's readiness data is out of date ({stale}); run parking_lot.py "
+    "commit {repo} again with the same message file",
 )
 CHECKOUT_FLAG = ' --checkout "{checkout}"'
 STATE_CHANGED = messages.Message(
@@ -1254,8 +1252,8 @@ def held_message_problems(
             else None
         )
         if stale:
-            command = scope.with_checkout(messages.text(STALE_PROBLEM, key=key, stale=stale, repo=scope.repo), judged)
-            found.append(messages.concatenated(command, messages.text(STALE_PUBLISH, key=key)))
+            problem = messages.text(STALE_PROBLEM, key=key, stale=stale, repo=scope.repo)
+            found.append(scope.with_checkout(problem, judged))
     return found, covered
 
 

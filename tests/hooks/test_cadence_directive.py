@@ -1,6 +1,8 @@
+from typing import Any
+
 from harness.hooks import gate_cadence_check as check
 from harness.hooks import operator_approval, parking_lot_fields
-from harness.shared import claude_code_protocol, messages, plain_words, stop_tokens, text_lines
+from harness.shared import messages, plain_words, stop_tokens, text_lines
 from harness.testing import generated
 from harness.transcripts import handle
 from tests.hooks import parked_bench
@@ -30,35 +32,16 @@ def approved(question: str) -> str:
     return line(question, operator_approval.APPROVED)
 
 
-def question_data(text: str, **fields: object) -> dict[str, object]:
-    return {parking_lot_fields.QUESTION: text, **fields}
-
-
-def parked_set(doc: str, data: dict[str, object], collection: str = parking_lot_fields.QUESTIONS) -> dict[str, object]:
-    return {
-        claude_code_protocol.ACTION: claude_code_protocol.ARTIFACT_SET,
-        claude_code_protocol.COLLECTION: collection,
-        claude_code_protocol.DOC_ID: doc,
-        claude_code_protocol.DOCUMENT_DATA: data,
-    }
-
-
-def batch(doc: str, data: dict[str, object]) -> dict[str, object]:
-    write = {
-        claude_code_protocol.WRITE_OP: claude_code_protocol.ARTIFACT_SET,
-        claude_code_protocol.COLLECTION: parking_lot_fields.QUESTIONS,
-        claude_code_protocol.DOC_ID: doc,
-        claude_code_protocol.DOCUMENT_DATA: data,
-    }
-    return {claude_code_protocol.ACTION: claude_code_protocol.ARTIFACT_BATCH, claude_code_protocol.WRITES: [write]}
-
-
-def parked(approval: str, *tool_inputs: dict[str, object]) -> dict[str, str]:
+def parked(approval: str, *questions: dict[str, object]) -> dict[str, str]:
     bench = Bench()
     transcript = bench.transcript()
-    for tool_input in tool_inputs:
-        bench.called(transcript, claude_code_protocol.ARTIFACT_DATA, tool_input)
+    parked_bench.keep_record(bench.files, bench.adapters, transcript, *questions)
     return check.parked_question_texts(transcript, approval, cadence=bench.cadence)
+
+
+def text_of(question: dict[str, Any]) -> str:
+    asked, advice = question[parking_lot_fields.QUESTION], question[parking_lot_fields.RECOMMENDATION]
+    return line(asked, advice, *question[parking_lot_fields.OPTIONS])
 
 
 def test_must_refuse_a_quote_from_a_sentence_that_asks() -> None:
@@ -148,66 +131,33 @@ def test_must_share_a_run_of_words_with_the_question_not_fewer() -> None:
     ) == (True, False)
 
 
-def test_must_read_a_question_parked_with_a_plain_set() -> None:
-    question, text = question_id(), phrase()
-    assert parked(approved(question), parked_set(doc_id(question), question_data(text))) == {question: text}
-
-
-def test_must_read_a_question_parked_in_a_batch() -> None:
-    question, text = question_id(), phrase()
-    assert parked(approved(question), batch(doc_id(question), question_data(text))) == {question: text}
-
-
 def test_must_read_a_parked_question_with_its_recommendation_and_options() -> None:
-    question, text, advice, options = question_id(), phrase(), phrase(), [phrase(), phrase()]
-    data = question_data(text, **{parking_lot_fields.RECOMMENDATION: advice, parking_lot_fields.OPTIONS: options})
-    assert parked(approved(question), parked_set(doc_id(question), data)) == {question: line(text, advice, *options)}
-
-
-def test_must_read_the_newest_wording_of_the_approved_question() -> None:
-    question, first, newest = question_id(), phrase(), phrase()
-    found = parked(
-        approved(question),
-        parked_set(doc_id(question), question_data(first)),
-        parked_set(doc_id(question), question_data(newest)),
-    )
-    assert found == {question: newest}
+    question = question_id()
+    held = parked_bench.recorded_question(doc_id(question))
+    assert parked(approved(question), held) == {question: text_of(held)}
 
 
 def test_must_read_a_question_whose_id_was_written_in_capitals() -> None:
-    question, text = question_id(), phrase()
-    assert parked(approved(question), parked_set(doc_id(question).upper(), question_data(text))) == {question: text}
+    question = question_id()
+    held = parked_bench.recorded_question(doc_id(question).upper())
+    assert parked(approved(question), held) == {question: text_of(held)}
 
 
 def test_must_read_only_the_approved_question_of_a_session_record() -> None:
-    bench, question = Bench(), question_id()
-    transcript = bench.transcript()
+    question = question_id()
     held = parked_bench.recorded_question(doc_id(question))
     other = parked_bench.recorded_question(doc_id(question + str(generated.number())))
-    parked_bench.keep_record(bench.files, bench.adapters, transcript, held, other)
-    found = check.parked_question_texts(transcript, approved(question), cadence=bench.cadence)
-    asked, advice = held[parking_lot_fields.QUESTION], held[parking_lot_fields.RECOMMENDATION]
-    assert found == {question: line(asked, advice, *held[parking_lot_fields.OPTIONS])}
+    assert parked(approved(question), held, other) == {question: text_of(held)}
 
 
 def test_control_another_parked_question_is_not_the_approved_one() -> None:
     question = question_id()
     longer = question + str(generated.number())
-    assert parked(approved(question), parked_set(doc_id(longer), question_data(phrase()))) == {}
+    assert parked(approved(question), parked_bench.recorded_question(doc_id(longer))) == {}
 
 
 def test_control_an_approval_naming_no_question_reads_no_parked_question() -> None:
-    question = question_id()
-    assert parked(phrase(), parked_set(doc_id(question), question_data(phrase()))) == {}
-
-
-def test_control_a_set_in_another_collection_is_no_parked_question() -> None:
-    question = question_id()
-    assert parked(approved(question), parked_set(doc_id(question), question_data(phrase()), word())) == {}
-
-
-def test_control_a_document_whose_id_names_no_question_is_no_parked_question() -> None:
-    assert parked(approved(question_id()), parked_set(word(), question_data(phrase()))) == {}
+    assert parked(phrase(), parked_bench.recorded_question(doc_id(question_id()))) == {}
 
 
 def test_control_a_missing_transcript_holds_no_parked_question() -> None:

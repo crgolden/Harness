@@ -2,8 +2,10 @@ import os
 import statistics
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from harness.hooks import hook_timings, span_report
-from harness.shared import exit_codes, text_lines, workspace_names
+from harness.shared import exit_codes, plugin_hooks, text_lines, workspace_names
 from harness.testing import generated
 from tests import picks
 from tests.fakes import FakeFiles, FakeGit
@@ -166,6 +168,11 @@ def test_must_count_only_the_runs_over_the_budget() -> None:
         over=len(over),
         budget=budget,
     )
+
+
+@pytest.mark.parametrize("event", plugin_hooks.WAITS_FOR_THE_OPERATOR)
+def test_control_a_hook_that_waits_for_the_operator_owes_no_time(event: str) -> None:
+    assert event not in span_report.registered_events()
 
 
 def test_must_fail_naming_a_registered_event_with_no_timed_run() -> None:

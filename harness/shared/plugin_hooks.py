@@ -20,23 +20,38 @@ CURRENT = "{path} matches the launchers table"
 ENTRIES_FOLDER = "entries"
 INDENT = 2
 DISPATCHER = (PACKAGE_FOLDER, "launch_dispatcher.py")
-LAUNCHERS: tuple[tuple[str, tuple[str, ...], bool, bool], ...] = (
-    (claude_code_protocol.PRE_TOOL_USE, DISPATCHER, True, False),
-    (claude_code_protocol.POST_TOOL_USE, DISPATCHER, True, False),
-    (claude_code_protocol.POST_TOOL_BATCH, DISPATCHER, False, True),
-    (claude_code_protocol.SESSION_START, (PACKAGE_FOLDER, "launch_session_start.py"), False, False),
-    (claude_code_protocol.STOP_EVENT, (PACKAGE_FOLDER, "launch_stop.py"), False, False),
-    (claude_code_protocol.USER_PROMPT_SUBMIT, (PACKAGE_FOLDER, "launch_prompt.py"), False, False),
-    (claude_code_protocol.MESSAGE_DISPLAY, (PACKAGE_FOLDER, ENTRIES_FOLDER, "message_display_hook.py"), False, False),
+type Launcher = tuple[str, tuple[str, ...], bool, str | None]
+
+LAUNCHERS: tuple[Launcher, ...] = (
+    (claude_code_protocol.PRE_TOOL_USE, DISPATCHER, True, None),
+    (claude_code_protocol.POST_TOOL_USE, DISPATCHER, True, None),
+    (claude_code_protocol.POST_TOOL_BATCH, DISPATCHER, False, claude_code_protocol.HANDLER_ASYNC),
+    (claude_code_protocol.SESSION_START, (PACKAGE_FOLDER, "launch_session_start.py"), False, None),
+    (claude_code_protocol.STOP_EVENT, (PACKAGE_FOLDER, "launch_stop.py"), False, None),
+    (claude_code_protocol.USER_PROMPT_SUBMIT, (PACKAGE_FOLDER, "launch_prompt.py"), False, None),
+    (claude_code_protocol.MESSAGE_DISPLAY, (PACKAGE_FOLDER, ENTRIES_FOLDER, "message_display_hook.py"), False, None),
+    (
+        claude_code_protocol.PERMISSION_REQUEST,
+        (PACKAGE_FOLDER, ENTRIES_FOLDER, "permission_request_hook.py"),
+        True,
+        None,
+    ),
+    (
+        claude_code_protocol.FILE_CHANGED,
+        (PACKAGE_FOLDER, ENTRIES_FOLDER, "file_changed_hook.py"),
+        False,
+        claude_code_protocol.HANDLER_ASYNC_REWAKE,
+    ),
 )
+WAITS_FOR_THE_OPERATOR = (claude_code_protocol.PERMISSION_REQUEST,)
 
 
 def launcher_path(parts: tuple[str, ...]) -> str:
     return PATH_JOIN.join((PLUGIN_ROOT, *parts))
 
 
-def handler(parts: tuple[str, ...], background: bool) -> dict[str, object]:
-    ran: dict[str, object] = {claude_code_protocol.HANDLER_ASYNC: True} if background else {}
+def handler(parts: tuple[str, ...], background: str | None) -> dict[str, object]:
+    ran: dict[str, object] = {} if background is None else {background: True}
     return {
         claude_code_protocol.TYPE: COMMAND_TYPE,
         claude_code_protocol.COMMAND: PYTHON,
@@ -45,7 +60,7 @@ def handler(parts: tuple[str, ...], background: bool) -> dict[str, object]:
     }
 
 
-def entry(parts: tuple[str, ...], every_tool: bool, background: bool) -> dict[str, object]:
+def entry(parts: tuple[str, ...], every_tool: bool, background: str | None) -> dict[str, object]:
     matched: dict[str, object] = {claude_code_protocol.MATCHER: EVERY_TOOL} if every_tool else {}
     return {**matched, claude_code_protocol.HOOKS: [handler(parts, background)]}
 

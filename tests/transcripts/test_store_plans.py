@@ -49,14 +49,6 @@ FIXED_READS = (
     (store.PHRASE_HELD, marked(store.PHRASE_HELD)),
     (store.SOURCED, (generated.text(), store.FURTHEST)),
     (store.TALLY_HELD, (generated.text(), generated.text())),
-    (store.KEY_DOCS, marked(store.KEY_DOCS, store.FURTHEST, store.PAGE_ROWS)),
-    (store.READ_DONE_DOCS, marked(store.READ_DONE_DOCS, store.NO_ROW, store.NEWEST)),
-    (store.BARE_DOCS, marked(store.BARE_DOCS, store.NO_ROW, store.PAGE_ROWS)),
-    (store.WRITES_OF_USE, marked(store.WRITES_OF_USE)),
-    (store.ROW_DOCS, (store.NO_ROW,)),
-    (store.FIELD_DOCS, marked(store.FIELD_DOCS)),
-    (store.FIELD_OP_DOCS, marked(store.FIELD_OP_DOCS)),
-    *((step, marked(step)) for walk in store.DOC_WALKS for step in (walk.first, *walk.afters)),
     *(
         step
         for walk in (store.TOOL_TARGETS, store.SHELL_TARGETS, store.NAMED_TOOL_TARGETS)
@@ -66,9 +58,7 @@ FIXED_READS = (
             (walk.newest, marked(walk.newest, store.FURTHEST, store.NEWEST)),
         )
     ),
-    (store.PREFIX_DOCS, marked(store.PREFIX_DOCS)),
     (store.SENT_FROM, marked(store.SENT_FROM, store.NO_ROW)),
-    (store.FIRST_PIN, marked(store.FIRST_PIN)),
     (store.NEWEST_REACHED, marked(store.NEWEST_REACHED)),
     (store.RUN_OF, (text_lines.FILE_START,)),
     (store.NEWEST_USES, marked(store.NEWEST_USES, store.FURTHEST, store.NEWEST)),
@@ -112,7 +102,6 @@ FIXED_WRITES = (
         store.SAVE_TALLY,
         (generated.text(), generated.text(), text_lines.FILE_START, store.NO_TALLY, store.NO_ROW),
     ),
-    (store.INSERT_RESULT_DOC, marked(store.INSERT_RESULT_DOC)),
     (store.OPEN_USE, marked(store.OPEN_USE)),
     (store.OPEN_COPIED_USE, marked(store.OPEN_COPIED_USE, text_lines.FILE_START)),
     (store.ANSWER_USE, (text_lines.FILE_START, text_lines.FILE_START, generated.text())),

@@ -420,12 +420,12 @@ def gate_holder(*, adapters: Adapters) -> str | None:
 
 
 def answered_digest(transcript: handle.Session, *, adapters: Adapters) -> str | None:
-    from harness.hooks import answered_questions, artifact_check
+    from harness.hooks import answered_questions, recorded_questions
     from harness.shared import allowed_paths
     from harness.transcripts import session
 
     held = session.confined(transcript, allowed_paths.roots_of(adapters), files=adapters.files)
-    questions = artifact_check.page_questions(held, adapters) if held else []
+    questions = recorded_questions.answered(held, adapters=adapters) if held else []
     return answered_questions.render(questions) if questions else None
 
 
@@ -446,6 +446,12 @@ def record_sync_warning(*, adapters: Adapters) -> messages.Text | None:
 
     folder = recorded_questions.records_folder(claude_temp.account_root_of(adapters))
     return record_sync.warning(folder, adapters.files, datetime.now(UTC))
+
+
+def watched_files(session_id: str, *, adapters: Adapters) -> list[str]:
+    from harness.hooks import invoke_session_activity
+
+    return invoke_session_activity.watched(session_id, adapters)
 
 
 def message_problems(path: str) -> list[str]:
@@ -476,6 +482,7 @@ def process_start(adapters: Adapters) -> session_start.Start:
         answered_digest=functools.partial(answered_digest, adapters=adapters),
         open_work_digest=functools.partial(open_work_digest, adapters=adapters),
         record_sync_warning=functools.partial(record_sync_warning, adapters=adapters),
+        watched_files=functools.partial(watched_files, adapters=adapters),
         message_problems=message_problems,
         library_file=os.path.isfile,
         catalog=functools.partial(messages.process_catalog, adapters),

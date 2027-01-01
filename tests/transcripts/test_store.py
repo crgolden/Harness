@@ -997,6 +997,27 @@ def test_must_drop_an_index_the_layout_no_longer_names() -> None:
     assert (stale in held.index_names(), any(held.files.chunks)) == (False, False)
 
 
+def test_must_drop_a_table_the_layout_no_longer_names_without_reading_the_transcript() -> None:
+    held = bench(compact_lines(user(word())))
+    held.lines(USERS)
+    retired, created = store.created_table(generated.lowercase_token(), generated.lowercase_token())
+    held.stores.write(held.store_file(), [(created, store.NO_VALUES)])
+    held.restarted()
+    held.lines(USERS)
+    assert (retired in held.table_sql(), any(held.files.chunks)) == (False, False)
+
+
+def test_control_every_table_the_layout_names_stays_when_another_is_dropped() -> None:
+    held = bench(compact_lines(user(word())))
+    held.lines(USERS)
+    kept = held.every_row()
+    _, created = store.created_table(generated.lowercase_token(), generated.lowercase_token())
+    held.stores.write(held.store_file(), [(created, store.NO_VALUES)])
+    held.restarted()
+    held.lines(USERS)
+    assert (held.table_sql(), held.every_row()) == (store.TABLES, kept)
+
+
 def called_bench() -> tuple[Bench, store.Query]:
     tool_id, name = generated.lowercase_token(), generated.lowercase_token()
     held = bench(compact_lines(user(word()), tool_use(name, tool_id=tool_id), tool_result(tool_id=tool_id)))

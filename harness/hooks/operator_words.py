@@ -30,9 +30,12 @@ def process_words(adapters: Adapters) -> Words:
         return session.operator_messages_since(transcript, at, transcripts=adapters)
 
     def answers(transcript: handle.Session) -> list[tuple[str, Any]]:
-        from harness.hooks import artifact_check
+        from harness.hooks import parking_lot_fields, recorded_questions
 
-        return artifact_check.page_answers(transcript, adapters)
+        return [
+            (doc[parking_lot_fields.ANSWERED_AT], doc[parking_lot_fields.ANSWER])
+            for doc in recorded_questions.answered(transcript, adapters=adapters)
+        ]
 
     return Words(saying=saying, since=since, answers=answers)
 

@@ -18,7 +18,6 @@ from tests.hooks.dispatch_bench import (
     call_payload,
     modules_for,
     quiet_stages,
-    routed,
     said,
     transcript,
     verdict,
@@ -150,8 +149,8 @@ def test_must_join_every_reminder_into_one_context() -> None:
     first, second = said(), said()
     modules = {
         **modules_for(dispatcher.POST_REMINDERS, name, None),
-        dispatcher.INVOKE_PAGE_READ_REMINDER: answering(first),
-        dispatcher.INVOKE_DEFERRED_REFUSAL_REMINDER: answering(second),
+        dispatcher.INVOKE_GATE_TURN_REMINDER: answering(second),
+        dispatcher.INVOKE_DEFERRED_REFUSAL_REMINDER: answering(first),
     }
     payload = call_payload(name, event=protocol.POST_TOOL_USE)
     assert dispatcher.post_tool_use(payload, transcript(), Bench(modules).dispatch()) == {
@@ -172,18 +171,18 @@ def test_control_reminders_with_nothing_to_say_print_nothing() -> None:
 def test_must_warn_the_operator_and_the_agent_of_a_reminder_that_could_not_run() -> None:
     name = tool()
     modules = modules_for(dispatcher.POST_REMINDERS, name, None)
-    del modules[dispatcher.INVOKE_PAGE_READ_REMINDER]
+    del modules[dispatcher.INVOKE_GATE_TURN_REMINDER]
     payload = call_payload(name, event=protocol.POST_TOOL_USE)
     output = dispatcher.post_tool_use(payload, transcript(), Bench(modules).dispatch())
     warning = output[protocol.SYSTEM_MESSAGE]
-    assert dispatcher.INVOKE_PAGE_READ_REMINDER in warning
+    assert dispatcher.INVOKE_GATE_TURN_REMINDER in warning
     assert output[protocol.HOOK_SPECIFIC_OUTPUT][dispatcher.ADDITIONAL_CONTEXT] == warning
 
 
 def test_must_render_a_reminder_under_the_catalogs_override() -> None:
     name, template = tool(), generated.text()
     modules = modules_for(dispatcher.POST_REMINDERS, name, None)
-    del modules[dispatcher.INVOKE_PAGE_READ_REMINDER]
+    del modules[dispatcher.INVOKE_GATE_TURN_REMINDER]
     bench = Bench(modules)
     bench.catalog[dispatcher.POST_FAILURE_MESSAGE.key] = template + dispatcher.POST_FAILURE_MESSAGE
     output = dispatcher.post_tool_use(call_payload(name, event=protocol.POST_TOOL_USE), transcript(), bench.dispatch())
@@ -456,7 +455,7 @@ def test_must_hand_a_reminder_the_payload_without_its_transcript_path() -> None:
     modules = {**modules_for(dispatcher.POST_REMINDERS, name, None), **quiet_stages()}
     payload = call_payload(name, event=protocol.POST_TOOL_USE)
     dispatcher.respond(payload, Bench(modules).dispatch())
-    handed = picks.first(modules[dispatcher.INVOKE_PAGE_READ_REMINDER].after_tool.call_args.args)
+    handed = picks.first(modules[dispatcher.INVOKE_GATE_TURN_REMINDER].after_tool.call_args.args)
     assert handed == transcript_fixtures.without(payload)
 
 
@@ -468,24 +467,6 @@ def test_control_an_allow_carries_no_help_line() -> None:
     assert dispatcher.respond(call_payload(name), Bench(modules).dispatch()) == {
         protocol.HOOK_SPECIFIC_OUTPUT: dispatcher.decision_output(*allowed)
     }
-
-
-def test_must_hand_the_reminders_a_db_write_in_the_form_the_checks_judge() -> None:
-    modules = {**modules_for(dispatcher.POST_REMINDERS, protocol.ARTIFACT_DATA, None), **quiet_stages()}
-    slug = generated.lowercase_token()
-    path = protocol.DB_PATH_SEPARATOR.join((generated.lowercase_token(), generated.lowercase_token()))
-    tool_input = {
-        protocol.DB_SLUG: slug,
-        protocol.DB_OPS: [{protocol.WRITE_OP: protocol.ARTIFACT_SET, protocol.DB_PATH: path}],
-    }
-    payload = call_payload(protocol.DB_WRITE, event=protocol.POST_TOOL_USE, tool_input=tool_input)
-    assert dispatcher.respond(payload, Bench(modules).dispatch()) is None
-    reminder = modules[picks.first(routed(dispatcher.POST_REMINDERS, protocol.ARTIFACT_DATA))]
-    handed = picks.first(picks.first(reminder.method_calls).args)
-    assert (handed[protocol.TOOL_NAME], handed[protocol.TOOL_INPUT][protocol.ARTIFACT_URL]) == (
-        protocol.ARTIFACT_DATA,
-        protocol.ARTIFACT_PAGE_URL + slug,
-    )
 
 
 def test_must_name_an_event_the_dispatcher_does_not_handle() -> None:

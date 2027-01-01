@@ -18,13 +18,12 @@ flowchart TD
   FAN --> G5[gate-cadence check<br/>PowerShell]
   FAN --> G6[doc-state check<br/>Edit, Write]
   FAN --> G7[read-scope check<br/>Read, Grep, Glob]
-  FAN --> G8[artifact check<br/>claude-artifacts db and publish tools, Edit, Write]
-  G1 & G2 & G3 & G4 & G5 & G6 & G7 & G8 --> MERGE{Merge the verdicts}
+  G1 & G2 & G3 & G4 & G5 & G6 & G7 --> MERGE{Merge the verdicts}
   MERGE -- a check failed to load<br/>or raised --> FAILDENY[deny naming the check<br/>reply tools exempt]
   MERGE -- any deny --> DENY[Tool result: PreToolUse:Tool hook error: Blocked ...]
   FAILDENY --> DENY
   DENY --> AGENT
-  MERGE -- any ask --> PROMPT[Operator permission prompt]
+  MERGE -- any ask --> PROMPT[Operator permission prompt<br/>answered at the terminal, or by the PermissionRequest hook<br/>with the operator's signed decision, whichever is first]
   MERGE -- any allow --> RUN[Tool runs]
   MERGE -- every check deferred --> PERM{permissions.allow<br/>and permission mode}
   PERM -- rule matches --> RUN

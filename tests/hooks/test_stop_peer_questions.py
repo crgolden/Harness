@@ -1,153 +1,166 @@
-from typing import Any
+import os
 
-from harness.hooks import parking_lot_fields
+from harness.hooks import parking_lot_fields, recorded_questions
 from harness.hooks import stop_check as check
-from harness.shared import claude_code_protocol as protocol
+from harness.shared import claude_temp, plain_words, stop_tokens, text_lines
 from harness.testing import generated
 from harness.transcripts import handle
-from tests.artifact_results import as_text, fetched, listed
 from tests.fakes import FakeFiles, fake_adapters
-from tests.transcript_records import compact_lines
+from tests.hooks import parked_bench
 from tests.transcripts import transcript_fixtures
-from tests.words import word
+from tests.words import line, phrase, word
 
 
-def page() -> str:
-    return protocol.ARTIFACT_PAGE_URL + word()
+def question() -> tuple[str, str]:
+    doc_id = parked_bench.doc_id()
+    return check.short_question_id(doc_id), doc_id
 
 
-def question_id() -> str:
-    return parking_lot_fields.QUESTION_LETTER + str(generated.number()) + parking_lot_fields.ID_JOIN + word()
+def two_questions() -> tuple[tuple[str, str], tuple[str, str]]:
+    short, _ = question()
+    longer = short + str(generated.number())
+    return (short, short + parking_lot_fields.ID_JOIN + word()), (longer, longer + parking_lot_fields.ID_JOIN + word())
 
 
-def status() -> dict[str, Any]:
-    return {parking_lot_fields.STATUS: word()}
+def needed(*words: str) -> str:
+    return line(stop_tokens.NEEDED + stop_tokens.TOKEN_COLON, *words)
 
 
-def call_record(call_id: str, tool: str, tool_input: dict[str, Any]) -> dict[str, Any]:
-    part = {
-        protocol.TYPE: protocol.TOOL_USE,
-        protocol.BLOCK_ID: call_id,
-        protocol.TOOL_NAME_FIELD: tool,
-        protocol.TOOL_INPUT_FIELD: tool_input,
-    }
-    return {protocol.TYPE: protocol.ASSISTANT, protocol.MESSAGE: {protocol.CONTENT: [part]}}
+def asked(*words: str) -> str:
+    return line(*words) + stop_tokens.QUESTION_MARK
 
 
-def read(
-    call_id: str, url: str, action: str = protocol.ARTIFACT_LIST, tool: str = protocol.ARTIFACT_DATA, **extra: Any
-) -> dict[str, Any]:
-    tool_input = {
-        protocol.ACTION: action,
-        protocol.ARTIFACT_URL: url,
-        protocol.COLLECTION: parking_lot_fields.QUESTIONS,
-        **extra,
-    }
-    return call_record(call_id, tool, tool_input)
+def fenced(text: str) -> str:
+    return text_lines.LINE_END.join((plain_words.FENCE, text, plain_words.FENCE))
 
 
-def result_of(call_id: str, content: str, error: bool = False) -> dict[str, Any]:
-    part = {
-        protocol.TYPE: protocol.TOOL_RESULT,
-        protocol.TOOL_USE_ID: call_id,
-        protocol.IS_ERROR: error,
-        protocol.CONTENT: content,
-    }
-    return {protocol.TYPE: protocol.USER, protocol.MESSAGE: {protocol.CONTENT: [part]}}
+def relayed(text: str, peer: str, *own: str) -> list[str]:
+    return check.relayed_of(text, [peer], set(own))
 
 
-def result(call_id: str, doc_id: str, error: bool = False) -> dict[str, Any]:
-    return result_of(call_id, as_text(listed([(doc_id, status())])), error)
+class Desk:
+    def __init__(self) -> None:
+        self.files = FakeFiles()
+        self.adapters = fake_adapters(self.files)
+        self.transcript = transcript_fixtures.placed(self.files.temp, generated.session_id())
+        self.peer = generated.session_id()
+
+    def parks(self, *doc_ids: str) -> None:
+        self.keep(self.transcript, *doc_ids)
+
+    def peer_parks(self, *doc_ids: str) -> None:
+        self.keep(transcript_fixtures.placed(self.files.temp, self.peer), *doc_ids)
+
+    def keep(self, transcript: handle.Session, *doc_ids: str) -> None:
+        rows = [parked_bench.recorded_question(doc_id) for doc_id in doc_ids]
+        parked_bench.keep_record(self.files, self.adapters, transcript, *rows)
+
+    def relayed(self, text: str) -> dict[str, str]:
+        return check.relayed_peer_questions(text, self.transcript, adapters=self.adapters)
+
+    @property
+    def folder(self) -> str:
+        return recorded_questions.records_folder(claude_temp.account_root_of(self.adapters))
 
 
-def found(records: list[dict[str, Any]], own: str, doc_id: str) -> dict[str, str]:
-    files = FakeFiles()
-    path = transcript_fixtures.placed(files.temp, word())
-    transcript_fixtures.write_bytes(files, path, compact_lines(*records))
-    shorts = {check.short_question_id(doc_id)}
-    return check.peer_page_questions(path, own, shorts, adapters=fake_adapters(files))
+def test_must_name_a_peers_question_with_the_session_that_parked_it() -> None:
+    desk, (short, doc_id) = Desk(), question()
+    desk.peer_parks(doc_id)
+    assert desk.relayed(needed(word(), short)) == {doc_id: desk.peer}
 
 
-def test_must_name_a_question_read_from_another_page_with_that_page() -> None:
-    call, peer, doc_id = word(), page(), question_id()
-    assert found([read(call, peer), result(call, doc_id)], page(), doc_id) == {doc_id.lower(): peer}
+def test_control_this_sessions_own_question_is_no_relay() -> None:
+    desk, (short, doc_id) = Desk(), question()
+    desk.parks(doc_id)
+    assert desk.relayed(needed(word(), short)) == {}
 
 
-def test_must_name_a_question_a_get_of_another_page_returned() -> None:
-    call, peer, doc_id = word(), page(), question_id()
-    records = [
-        read(call, peer, protocol.ARTIFACT_GET, **{protocol.DOC_ID: doc_id}),
-        result_of(call, as_text(fetched(status()))),
-    ]
-    assert found(records, page(), doc_id) == {doc_id.lower(): peer}
+def test_control_a_question_both_sessions_parked_under_one_id_is_no_relay() -> None:
+    desk, (_, doc_id) = Desk(), question()
+    desk.parks(doc_id)
+    desk.peer_parks(doc_id)
+    assert desk.relayed(needed(word(), doc_id)) == {}
 
 
-def test_must_name_a_question_a_query_of_another_page_returned() -> None:
-    call, peer, doc_id = word(), page(), question_id()
-    records = [read(call, peer, protocol.ARTIFACT_QUERY), result(call, doc_id)]
-    assert found(records, page(), doc_id) == {doc_id.lower(): peer}
+def test_control_a_peers_question_the_stop_does_not_name_is_no_relay() -> None:
+    desk, ((short, _), (_, other)) = Desk(), two_questions()
+    desk.peer_parks(other)
+    assert desk.relayed(needed(word(), short)) == {}
 
 
-def test_must_name_a_question_a_db_list_of_another_page_returned() -> None:
-    call, peer, doc_id = word(), page(), question_id()
-    tool_input = {protocol.DB_SLUG: peer, protocol.COLLECTION: parking_lot_fields.QUESTIONS}
-    records = [call_record(call, protocol.DB_LIST, tool_input), result(call, doc_id)]
-    assert found(records, page(), doc_id) == {doc_id.lower(): peer}
+def test_control_with_no_records_nothing_is_relayed() -> None:
+    desk, (short, _) = Desk(), question()
+    assert desk.relayed(needed(word(), short)) == {}
 
 
-def test_must_keep_the_first_page_a_question_was_read_from() -> None:
-    first_call, second_call, first, second, doc_id = word(), word(), page(), page(), question_id()
-    records = [
-        read(first_call, first),
-        result(first_call, doc_id),
-        read(second_call, second),
-        result(second_call, doc_id),
-    ]
-    assert found(records, page(), doc_id) == {doc_id.lower(): first}
+def test_control_no_transcript_relays_nothing() -> None:
+    desk, (short, doc_id) = Desk(), question()
+    desk.peer_parks(doc_id)
+    assert check.relayed_peer_questions(needed(word(), short), handle.EMPTY, adapters=desk.adapters) == {}
 
 
-def test_control_a_read_of_this_sessions_own_page_names_no_peer_question() -> None:
-    call, own, doc_id = word(), page(), question_id()
-    assert found([read(call, own), result(call, doc_id)], own, doc_id) == {}
+def test_control_a_file_that_is_no_record_is_passed_over() -> None:
+    desk, (short, doc_id) = Desk(), question()
+    desk.peer_parks(doc_id)
+    desk.files.write_text(os.path.join(desk.folder, word()), word())
+    assert desk.relayed(needed(word(), short)) == {doc_id: desk.peer}
 
 
-def test_must_name_the_peer_page_of_a_question_first_read_from_this_sessions_own_page() -> None:
-    own_call, peer_call, own, peer, doc_id = word(), word(), page(), page(), question_id()
-    records = [read(own_call, own), result(own_call, doc_id), read(peer_call, peer), result(peer_call, doc_id)]
-    assert found(records, own, doc_id) == {doc_id.lower(): peer}
+def test_must_relay_a_queued_line_naming_a_peers_question() -> None:
+    short, doc_id = question()
+    assert relayed(line(check.QUEUED_TOKEN, word(), short), doc_id) == [doc_id]
 
 
-def test_control_a_question_the_stop_names_no_short_id_of_is_not_sought() -> None:
-    call, peer, doc_id = word(), page(), question_id()
-    assert found([read(call, peer), result(call, doc_id)], page(), question_id()) == {}
+def test_must_relay_a_closing_question_naming_a_peers_question() -> None:
+    short, doc_id = question()
+    assert relayed(text_lines.LINE_END.join((phrase(), asked(word(), short))), doc_id) == [doc_id]
 
 
-def test_control_a_longer_question_number_is_not_the_question_named() -> None:
-    call, peer, doc_id = word(), page(), question_id()
-    longer = check.short_question_id(doc_id) + str(generated.number()) + parking_lot_fields.ID_JOIN + word()
-    assert found([read(call, peer), result(call, longer)], page(), doc_id) == {}
+def test_must_relay_an_earlier_asking_line_naming_a_peers_question() -> None:
+    short, doc_id = question()
+    text = text_lines.LINE_END.join((asked(word(), short), asked(phrase())))
+    assert relayed(text, doc_id) == [doc_id]
 
 
-def test_control_no_transcript_names_no_peer_question() -> None:
-    shorts = {check.short_question_id(question_id())}
-    assert check.peer_page_questions(handle.EMPTY, page(), shorts, adapters=fake_adapters()) == {}
+def test_must_relay_a_whole_peer_id_even_when_its_short_id_is_this_sessions() -> None:
+    short, doc_id = question()
+    own = short + parking_lot_fields.ID_JOIN + word()
+    assert relayed(needed(word(), doc_id), doc_id, own) == [doc_id]
 
 
-def test_control_a_write_to_another_page_names_no_peer_question() -> None:
-    call, doc_id = word(), question_id()
-    assert found([read(call, page(), protocol.ARTIFACT_SET), result(call, doc_id)], page(), doc_id) == {}
+def test_control_a_short_id_this_session_parked_itself_is_its_own_question() -> None:
+    short, doc_id = question()
+    own = short + parking_lot_fields.ID_JOIN + word()
+    assert relayed(needed(word(), short), doc_id, own) == []
 
 
-def test_control_another_tool_names_no_peer_question() -> None:
-    call, doc_id = word(), question_id()
-    assert found([read(call, page(), tool=protocol.ARTIFACT), result(call, doc_id)], page(), doc_id) == {}
+def test_control_a_line_that_asks_nothing_relays_nothing() -> None:
+    short, doc_id = question()
+    assert relayed(line(word(), short, word()), doc_id) == []
 
 
-def test_control_an_errored_result_names_no_peer_question() -> None:
-    call, doc_id = word(), question_id()
-    assert found([read(call, page()), result(call, doc_id, error=True)], page(), doc_id) == {}
+def test_control_a_fenced_ask_relays_nothing() -> None:
+    short, doc_id = question()
+    assert relayed(fenced(needed(word(), short)), doc_id) == []
 
 
-def test_control_a_result_of_another_call_names_no_peer_question() -> None:
-    doc_id = question_id()
-    assert found([read(word(), page()), result(word(), doc_id)], page(), doc_id) == {}
+def test_control_an_id_run_into_a_word_relays_nothing() -> None:
+    short, doc_id = question()
+    assert relayed(needed(word() + short), doc_id) == []
+
+
+def test_must_seek_the_short_ids_the_asking_lines_name() -> None:
+    (first, _), (second, _) = two_questions()
+    text = text_lines.LINE_END.join((needed(word(), first), line(word(), second, word())))
+    assert check.asked_shorts(text) == {first}
+
+
+def test_must_seek_a_short_id_a_whole_id_names() -> None:
+    short, doc_id = question()
+    assert check.asked_shorts(needed(word(), doc_id)) == {short}
+
+
+def test_must_relay_each_peer_question_named_once_in_order() -> None:
+    (first, first_doc), (second, second_doc) = two_questions()
+    text = text_lines.LINE_END.join((needed(second), needed(first), needed(second)))
+    assert check.relayed_of(text, [first_doc, second_doc], set()) == sorted({first_doc, second_doc})

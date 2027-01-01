@@ -40,8 +40,8 @@ def test_fake_stores_raises_a_stale_store_error_from_a_snapshot_another_one_repl
     store_contract.a_snapshot_another_one_replaced_raises_a_stale_store_error(FakeStores(), generated.lowercase_token())
 
 
-def test_fake_files_raises_file_not_found_replacing_a_missing_target_and_keeps_the_source() -> None:
-    file_reads.replacing_a_missing_target_raises_file_not_found_and_keeps_the_source(*tree())
+def test_fake_files_raises_file_not_found_replacing_with_a_missing_source_and_keeps_the_target() -> None:
+    file_reads.replacing_with_a_missing_source_raises_file_not_found_and_keeps_the_target(*tree())
 
 
 def written_folder(files: FakeFiles) -> tuple[str, str]:

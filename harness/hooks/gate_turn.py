@@ -28,8 +28,7 @@ EXPIRED_LINE = messages.Message(
 )
 TURN_NOTICE = messages.Message(
     "gate_turn.TURN_NOTICE",
-    "GATE TURN: the gate slot is free and this session is first in the gate queue for {repo}: launch its gate now, "
-    "publishing its card with --gate-starting first",
+    "GATE TURN: the gate slot is free and this session is first in the gate queue for {repo}: launch its gate now",
 )
 
 type Record = dict[str, Any]

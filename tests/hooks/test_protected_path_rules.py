@@ -57,6 +57,11 @@ def test_must_deny_a_write_inside_a_claude_folder_naming_the_script_route() -> N
     assert decide(path) == (check.DENY, check.REASON.format(path=path, folder=claude_temp.CLAUDE_FOLDER))
 
 
+def test_must_deny_a_protected_write_in_a_caretaker_run() -> None:
+    environ = {master_session.CARETAKER_RUN_VARIABLE: master_session.SET}
+    assert picks.first(decide(folder(word(), code_folder(), word()), environ=environ)) == check.DENY
+
+
 @pytest.mark.parametrize("write_tool", check.WRITE_TOOLS)
 def test_must_deny_every_write_tool(write_tool: str) -> None:
     assert picks.first(decide(folder(word(), code_folder(), word()), write_tool)) == check.DENY

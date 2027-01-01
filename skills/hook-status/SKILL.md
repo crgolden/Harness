@@ -15,10 +15,9 @@ what order a message meets them. The rationale for each hook stays with its owne
 1. Run `python "<this skill's base directory>\scripts\hook_status.py"` and answer from its output: one line per
    session with the hook or gate it is stuck on and the hook's own reason, then the gate slot, any RUNNING gate
    record and any quarantine record. `--json` gives the same as data.
-2. For the page, write it and publish it: `python "<base>\scripts\hook_status.py" --out "<scratchpad>\hook-status.html" --for-artifact`,
-   then `publish_files` on that file (title `Hook and Gate Watch`, icon `pulse`). The artifact renders the Mermaid
-   blocks itself, which is what `--for-artifact` leaves the script tag out for. Without the flag the file is a
-   complete page that loads Mermaid from cdnjs and opens from disk.
+2. For the page, `python "<base>\scripts\hook_status.py" --out "<scratchpad>\hook-status.html"` writes a complete page
+   that loads Mermaid from cdnjs and opens from disk. Hand it over with
+   `session_record_cli.py report hook-status "Hook and Gate Watch" "<summary>" <file>`.
 3. For the map alone, `--diagrams` prints the three Mermaid sources, kept one per file in `diagrams/`, which
    `HOOKS-AND-GATES.md` links to.
 

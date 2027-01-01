@@ -212,14 +212,11 @@ class FakeFiles:
     def replace(self, source: str, target: str) -> None:
         self.noted(source)
         self.noted(target)
+        if source not in self.texts:
+            raise FileNotFoundError(source)
         moved = self.texts[source]
         del self.texts[source]
         self.texts[target] = moved
-
-    def replace_existing(self, source: str, target: str) -> None:
-        if not self.is_file(target):
-            raise FileNotFoundError(target)
-        self.replace(source, target)
 
     def copy_file(self, source: str, target: str) -> None:
         self.noted(target)
@@ -475,6 +472,17 @@ class RefusedReads(FakeFiles):
         if path in self.refused:
             raise PermissionError(path)
         return super().read_bytes(path)
+
+
+class RefusedReplacements(FakeFiles):
+    def __init__(self) -> None:
+        super().__init__()
+        self.refused: set[str] = set()
+
+    def replace(self, source: str, target: str) -> None:
+        if target in self.refused:
+            raise PermissionError(target)
+        super().replace(source, target)
 
 
 class RefusingAppends(FakeFiles):

@@ -5,7 +5,7 @@ import os
 
 import pytest
 
-from harness.shared import exit_codes, plain_words, run_manifest, verdict_ledger
+from harness.shared import exit_codes, plain_words, report_page, run_manifest, verdict_ledger
 from harness.skills.repos_audit import common, findings_ledger, inventory, remedies, report, repos_manifest, sync_repos
 from harness.testing import generated
 from tests import picks
@@ -14,11 +14,12 @@ from tests.words import drive
 
 OPEN_TAG = "<"
 CLOSE_TAG = ">"
+HEAD = generated.text()
 
 
 def page(folder: run_folder.RunFolder, config: dict[str, object] | None = None) -> str:
     folder.save()
-    return report.render(folder.run, config or run_folder.work_list_config(), folder.files, folder.ledger)
+    return report.render(folder.run, config or run_folder.work_list_config(), folder.files, folder.ledger, HEAD)
 
 
 def work_list(text: str) -> str:
@@ -42,6 +43,10 @@ def options(folder: run_folder.RunFolder) -> tuple[argparse.Namespace, str]:
 def test_must_lead_with_the_work_list_and_follow_with_the_evidence() -> None:
     text = page(run_folder.RunFolder())
     assert text.index(report.WORK_LIST) < text.index(report.EVIDENCE)
+
+
+def test_must_open_the_page_with_the_shared_head() -> None:
+    assert page(run_folder.RunFolder()).startswith(report_page.opening(report.TITLE, HEAD))
 
 
 def test_must_put_a_secret_item_before_a_missing_doc() -> None:
@@ -173,10 +178,10 @@ def test_must_write_the_page_to_the_out_file_and_name_it() -> None:
     config = run_folder.work_list_config()
     folder.save()
     parsed, out = options(folder)
-    found = report.run(parsed, json.dumps(config), run_folder.doc_name(), folder.files, folder.ledger)
+    found = report.run(parsed, json.dumps(config), run_folder.doc_name(), folder.files, folder.ledger, HEAD)
     assert (found, folder.files.read_text(out)) == (
         (exit_codes.SUCCEEDED, [report.REPORTED.format(path=out)]),
-        report.render(folder.run, config, folder.files, folder.ledger),
+        report.render(folder.run, config, folder.files, folder.ledger, HEAD),
     )
 
 
@@ -184,7 +189,7 @@ def test_must_refuse_work_list_data_it_cannot_load_and_write_no_page() -> None:
     folder = run_folder.RunFolder()
     source = run_folder.doc_name()
     parsed, out = options(folder)
-    found = report.run(parsed, json.dumps([generated.text()]), source, folder.files, folder.ledger)
+    found = report.run(parsed, json.dumps([generated.text()]), source, folder.files, folder.ledger, HEAD)
     assert (found, folder.files.exists(out)) == (
         (report.FAILURE, [remedies.NOT_AN_OBJECT.format(source=source)]),
         False,

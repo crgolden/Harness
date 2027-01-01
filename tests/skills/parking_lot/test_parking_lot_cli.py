@@ -3,7 +3,7 @@ import os
 from datetime import UTC, datetime
 from typing import Any
 
-from harness.hooks import parking_lot_commits, parking_lot_fields
+from harness.hooks import parking_lot_commits
 from harness.shared import (
     allowed_paths,
     claude_code_protocol,
@@ -15,13 +15,11 @@ from harness.shared import (
     workspace_names,
 )
 from harness.skills.parking_lot import parking_lot as lot_cli
-from harness.skills.parking_lot import parking_lot_page_lint as page_lint
 from harness.testing import generated
 from tests import picks
 from tests.fakes import FakeFiles, narrowed
 
 COLON = ":"
-CRLF = "\r\n"
 
 
 class FakeRule:
@@ -122,25 +120,14 @@ class Store:
         self.workspace = os.path.join(self.root, generated.lowercase_token())
         self.repo = generated.lowercase_token()
         self.folder = os.path.join(self.root, generated.lowercase_token())
-        self.template = os.path.join(self.root, generated.file_name(generated.extension()))
         self.session = generated.session_id()
         self.files = FakeFiles()
         self.files.make_dirs(os.path.join(self.workspace, self.repo, session_home.DOT_GIT))
-        self.text = (
-            lot_cli.SESSION_SLOT
-            + CRLF
-            + generated.text()
-            + text_lines.LINE_END
-            + lot_cli.SESSION_ID_SLOT
-            + text_lines.LINE_END
-        )
-        self.files.write_bytes(self.template, self.text.encode())
         self.rule = FakeRule(os.path.join(self.folder, generated.lowercase_token()), self.workspace)
         self.rule.answered = [generated.file_name(workspace_names.PYTHON_SUFFIX)]
         self.rule.dirty = list(self.rule.answered)
         self.covered = covered
         self.moment = datetime.fromtimestamp(generated.number(), UTC)
-        self.recorded = False
 
     def fingerprinted(self, name: str) -> bool:
         return self.covered and not name.endswith(workspace_names.MARKDOWN_SUFFIX)
@@ -150,13 +137,11 @@ class Store:
             session=self.session,
             workspace=self.workspace,
             folder=self.folder,
-            template=self.template,
             files=self.files,
             rule=self.rule,
             fingerprinted=self.fingerprinted,
             allowed=[self.root],
             now=lambda: self.moment,
-            recorded=self.recorded,
         )
 
     def message(self, text: str | None = None) -> str:
@@ -229,22 +214,6 @@ def test_must_block_a_message_for_a_checkout_behind_origin_and_store_nothing() -
     assert (store.commit().refusal, store.card()) == (refusal, None)
 
 
-def test_must_block_a_card_while_the_page_was_rendered_from_an_older_template() -> None:
-    store = Store()
-    name = generated.lowercase_token()
-    store.run(lot_cli.RENDER, name)
-    page = os.path.join(store.folder, lot_cli.PAGE_FILE)
-    store.files.write_bytes(page, generated.text().encode())
-    refusal = lot_cli.STALE_PAGE.format(page=page, template=store.template, name=name, path=page)
-    assert (store.commit().refusal, store.card()) == (refusal, None)
-
-
-def test_control_a_page_rendered_from_the_current_template_parks_the_card() -> None:
-    store = Store()
-    store.run(lot_cli.RENDER, generated.lowercase_token())
-    assert (store.commit().code, store.card() is None) == (exit_codes.SUCCEEDED, False)
-
-
 def test_must_park_the_message_stripped_with_a_count_of_the_files_it_answers_for() -> None:
     store = Store()
     store.rule.answered = [
@@ -293,46 +262,17 @@ def test_must_cut_each_item_being_edited_to_the_item_width() -> None:
     assert reasons == [lot_cli.EDITING_REASON.format(items=long_item[: lot_cli.ITEM_WIDTH])]
 
 
-def test_must_write_a_card_starting_a_gate_as_running_and_not_ready() -> None:
-    store = Store()
-    store.commit(None, lot_cli.GATE_STARTING_OPTION)
-    card = store.card()
-    assert (card[lot_cli.GATE_STATE], card[lot_cli.NOT_READY_REASON]) == (lot_cli.GATE_RUNNING, lot_cli.RUNNING_REASON)
-
-
-def test_control_a_card_not_starting_a_gate_keeps_the_records_state() -> None:
-    store = Store()
-    store.commit()
-    assert store.card()[lot_cli.GATE_STATE] == lot_cli.GREEN_CURRENT
-
-
-def test_must_store_a_green_current_card_with_its_machine_and_gate_and_ask_to_publish_it() -> None:
+def test_must_store_a_green_current_card_with_its_machine_and_gate_and_name_its_file() -> None:
     store, verdict = Store(), generated.text()
     store.rule.state = (lot_cli.GREEN_CURRENT, {lot_cli.VERDICT: verdict})
     outcome = store.commit()
     card = store.card()
     assert (card[lot_cli.MACHINE], card[lot_cli.GATE_VERDICT]) == (store.rule.machine, verdict)
-    publish = lot_cli.PUBLISH.format(key=store.repo)
-    assert outcome.lines[outcome.lines.index(publish) :] == [publish, json.dumps(card)]
+    path = store.rule.commit_path(store.session, store.repo)
+    assert picks.last(outcome.lines) == lot_cli.COMMIT_LINE.format(path=path)
 
 
-def test_must_owe_no_page_write_for_a_card_a_session_record_holds() -> None:
-    store = Store()
-    store.recorded = True
-    outcome = store.commit()
-    assert picks.last(outcome.lines) == lot_cli.IN_RECORD.format(key=store.repo)
-    assert lot_cli.PUBLISH.format(key=store.repo) not in outcome.lines
-
-
-def test_must_owe_no_page_write_for_a_landed_card_a_session_record_holds() -> None:
-    store = Store()
-    store.recorded = True
-    hold(store, store.repo, held_entry(store))
-    store.rule.answered = []
-    assert store.run(lot_cli.COMMITTED, store.repo).lines == [lot_cli.IN_RECORD.format(key=store.repo)]
-
-
-def test_must_not_ask_to_publish_a_card_the_page_already_holds_unchanged() -> None:
+def test_must_leave_a_card_already_held_unchanged() -> None:
     store = Store()
     message = store.message()
     store.commit(message)
@@ -341,13 +281,14 @@ def test_must_not_ask_to_publish_a_card_the_page_already_holds_unchanged() -> No
     assert picks.last(outcome.lines) == lot_cli.UNCHANGED.format(key=store.repo)
 
 
-def test_control_a_card_whose_gate_state_changed_is_published_again() -> None:
+def test_control_a_card_whose_gate_state_changed_is_written_again() -> None:
     store = Store()
     message = store.message()
     store.rule.state = (generated.uppercase_token(), {lot_cli.VERDICT: generated.text()})
     store.commit(message)
     store.rule.state = (lot_cli.GREEN_CURRENT, {lot_cli.VERDICT: generated.text()})
-    assert lot_cli.PUBLISH.format(key=store.repo) in store.commit(message).lines
+    path = store.rule.commit_path(store.session, store.repo)
+    assert picks.last(store.commit(message).lines) == lot_cli.COMMIT_LINE.format(path=path)
 
 
 def test_must_report_a_peers_file_in_a_shared_checkout_as_left_out() -> None:
@@ -485,7 +426,7 @@ def held_entry(store: Store) -> dict[str, Any]:
     return {lot_cli.REPO: store.repo, lot_cli.MESSAGE: generated.text()}
 
 
-def test_must_fold_a_clean_repos_message_as_a_landed_copy() -> None:
+def test_must_close_a_clean_repos_message_as_a_landed_copy() -> None:
     store = Store()
     entry = held_entry(store)
     path = hold(store, store.repo, entry)
@@ -501,7 +442,7 @@ def test_must_fold_a_clean_repos_message_as_a_landed_copy() -> None:
     }
     stored = json.loads(store.files.read_text(store.rule.landed_path(store.session, store.repo, store.repo)))
     assert (store.files.is_file(path), stored, store.rule.cleared) == (False, landed, [path])
-    assert outcome.lines == [lot_cli.FOLD.format(key=store.repo), json.dumps(landed)]
+    assert outcome.lines == [lot_cli.CLOSED_LINE.format(key=store.repo)]
 
 
 def failed_run(store: Store) -> dict[str, Any]:
@@ -594,13 +535,13 @@ def test_must_name_another_machine_for_a_machine_less_message_judged_elsewhere()
     assert lot_cli.ANOTHER_MACHINE in str(store.run(lot_cli.COMMITTED, store.repo).refusal)
 
 
-def test_must_fold_a_worktrees_message_under_its_key() -> None:
+def test_must_close_a_worktrees_message_under_its_key() -> None:
     store = Store()
     key = store.repo + "@" + generated.lowercase_token()
     path = hold(store, key, held_entry(store))
     store.rule.answered = []
     outcome = store.run(lot_cli.COMMITTED, store.repo)
-    assert (store.files.is_file(path), picks.first(outcome.lines)) == (False, lot_cli.FOLD.format(key=key))
+    assert (store.files.is_file(path), picks.first(outcome.lines)) == (False, lot_cli.CLOSED_LINE.format(key=key))
 
 
 def test_control_committed_with_no_held_message_says_so() -> None:
@@ -626,69 +567,26 @@ def test_must_fail_check_naming_each_owed_message() -> None:
     assert (outcome.code, outcome.lines) == (lot_cli.REFUSED_EXIT, [lot_cli.MISSING_LINE.format(problem=problem)])
 
 
-def test_must_render_the_page_with_the_session_name_and_id_and_its_line_endings() -> None:
+def shown_as(store: Store, word: str) -> str:
+    key, entry = picks.first(store.rule.held)
+    subject = picks.first(entry[lot_cli.MESSAGE].splitlines())
+    return lot_cli.HELD_LINE.format(state=word, key=key, checkout=entry[lot_cli.CHECKOUT], subject=subject)
+
+
+def test_must_show_a_ready_card_with_its_checkout_and_subject() -> None:
     store = Store()
-    name = generated.lowercase_token()
-    store.run(lot_cli.RENDER, name)
-    page = store.files.read_bytes(os.path.join(store.folder, lot_cli.PAGE_FILE)).decode()
-    assert page == store.text.replace(lot_cli.SESSION_SLOT, name).replace(lot_cli.SESSION_ID_SLOT, store.session)
+    hold(store, store.repo, {**held_entry(store), lot_cli.CHECKOUT: generated.text(), lot_cli.READY: True})
+    assert store.run(lot_cli.SHOW).lines == [shown_as(store, lot_cli.READY_WORD)]
 
 
-def test_must_record_the_rendered_page_and_name_in_the_state() -> None:
+def test_control_a_card_not_ready_is_shown_as_not_ready() -> None:
     store = Store()
-    name = generated.lowercase_token()
-    outcome = store.run(lot_cli.RENDER, name)
-    page = os.path.join(store.folder, lot_cli.PAGE_FILE)
-    lines = [lot_cli.PAGE_LINE.format(page=page), lot_cli.URL_LINE.format(url=lot_cli.UNPUBLISHED)]
-    assert (outcome.lines, lot_cli.read_state(store.lot())[lot_cli.STATE_NAME]) == (lines, name)
+    hold(store, store.repo, {**held_entry(store), lot_cli.CHECKOUT: generated.text(), lot_cli.READY: False})
+    assert store.run(lot_cli.SHOW).lines == [shown_as(store, lot_cli.NOT_READY_WORD)]
 
 
-def test_must_block_render_of_a_name_outside_the_allowed_set() -> None:
-    assert Store().run(lot_cli.RENDER, generated.blank() + generated.lowercase_token()).refusal == lot_cli.BAD_NAME
-
-
-def artifact_url() -> str:
-    return lot_cli.ARTIFACT_HOST + lot_cli.ARTIFACT_PATH + generated.lowercase_token()
-
-
-def test_must_show_the_recorded_url() -> None:
-    store = Store()
-    url = artifact_url()
-    store.run(lot_cli.RECORD_URL, url)
-    assert picks.last(store.run(lot_cli.SHOW).lines) == lot_cli.URL_LINE.format(url=url)
-
-
-def test_must_block_record_url_of_a_url_that_is_not_an_artifact() -> None:
-    url = (
-        lot_cli.ARTIFACT_HOST + generated.lowercase_token() + "/" + lot_cli.ARTIFACT_PATH + generated.lowercase_token()
-    )
-    assert Store().run(lot_cli.RECORD_URL, url).refusal == lot_cli.NOT_AN_ARTIFACT.format(url=url)
-
-
-def test_control_recording_the_same_url_again_succeeds() -> None:
-    store = Store()
-    url = artifact_url()
-    store.run(lot_cli.RECORD_URL, url)
-    assert (store.run(lot_cli.RECORD_URL, url).code, lot_cli.read_state(store.lot())[parking_lot_fields.STATE_URL]) == (
-        exit_codes.SUCCEEDED,
-        url,
-    )
-
-
-def test_must_block_record_url_from_replacing_a_recorded_url() -> None:
-    store = Store()
-    first = artifact_url()
-    store.run(lot_cli.RECORD_URL, first)
-    outcome = store.run(lot_cli.RECORD_URL, artifact_url())
-    assert (outcome.refusal, lot_cli.read_state(store.lot())[parking_lot_fields.STATE_URL]) == (
-        lot_cli.URL_KEPT.format(url=first),
-        first,
-    )
-
-
-def test_must_show_nothing_rendered_with_no_state() -> None:
-    lines = [lot_cli.PAGE_LINE.format(page=lot_cli.NOT_RENDERED), lot_cli.URL_LINE.format(url=lot_cli.NOT_PUBLISHED)]
-    assert Store().run(lot_cli.SHOW).lines == lines
+def test_must_say_so_when_no_card_is_open() -> None:
+    assert Store().run(lot_cli.SHOW).lines == [lot_cli.NONE_HELD]
 
 
 def test_must_read_the_session_id_the_environment_holds() -> None:
@@ -737,17 +635,3 @@ def test_must_take_the_first_session_folder_that_exists() -> None:
 def test_control_take_the_first_session_folder_when_none_exists() -> None:
     first, second = generated.lowercase_token(), generated.lowercase_token()
     assert lot_cli.session_folder([first, second], FakeFiles()) == first
-
-
-def test_must_fail_a_page_lacking_a_marker() -> None:
-    marker = generated.lowercase_token()
-    assert page_lint.page_problems(generated.text(), [marker]) == [page_lint.MISSING_MARKER_PROBLEM.format(marker)]
-
-
-def test_must_fail_a_page_whose_folded_section_starts_open() -> None:
-    assert page_lint.page_problems(page_lint.OPEN_FOLD + ">", []) == [page_lint.OPEN_FOLD_PROBLEM]
-
-
-def test_control_a_page_carrying_every_marker_and_no_open_fold_passes() -> None:
-    markers = [generated.lowercase_token(), generated.lowercase_token(), generated.lowercase_token()]
-    assert page_lint.page_problems(text_lines.LINE_END.join(markers), markers) == []

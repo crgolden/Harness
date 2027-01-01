@@ -6,7 +6,14 @@ from pathlib import Path
 
 from harness.adapters import file_io
 from harness.entries import declaration_cli, session_record_cli
-from harness.hooks import artifact_check, declaration, declaration_fields, recorded_questions, session_record
+from harness.hooks import (
+    declaration,
+    declaration_fields,
+    record_rules,
+    recorded_questions,
+    session_board,
+    session_record,
+)
 from harness.shared import claude_code_protocol, claude_temp, exit_codes, session_home, text_lines
 from harness.testing import generated
 from integration.entry_runs import entry_environment
@@ -34,4 +41,4 @@ def test_must_carry_an_item_the_declaration_command_added_after_the_record_start
     ran(str(declaration_cli.__file__), environ, declaration_fields.ADD, repo, text)
     record = json.loads(ran(str(session_record_cli.__file__), environ, declaration.SHOW))
     row = picks.first(record[declaration_fields.ITEMS])
-    assert (row[session_record.REPOSITORY], row[artifact_check.SUMMARY]) == (repo, text)
+    assert (row[session_board.REPOSITORY], row[record_rules.SUMMARY]) == (repo, text)

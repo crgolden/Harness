@@ -10,11 +10,11 @@ from typing import Any
 import pytest
 
 from harness.hooks import (
-    artifact_check,
     gate_cadence_check,
-    parking_lot_fields,
     peer_message_check,
     prompt_check,
+    record_rules,
+    recorded_questions,
     stop_check,
 )
 from harness.hooks import invoke_hook_dispatcher as dispatcher
@@ -24,14 +24,11 @@ from harness.shared.adapter_set import Adapters
 from harness.testing import generated
 from harness.transcripts import handle, session
 from tests.fakes import top_part
-from tests.hooks import artifact_bench
+from tests.hooks import parked_bench
 from tests.hooks.dispatch_bench import SteppingClock
 from tests.transcripts import transcript_fixtures
 from tests.transcripts.growth_traffic import (
     EDIT_MARKS,
-    PAGE_URL,
-    QUESTION_ID,
-    SESSION_ID,
     TIMES,
     Mark,
     Question,
@@ -46,9 +43,6 @@ CALLS = {
     protocol.EDIT: {protocol.FILE_PATH: folder(word()), protocol.OLD_STRING: word(), protocol.NEW_STRING: word()},
     protocol.WRITE: {protocol.FILE_PATH: folder(word()), protocol.CONTENT: word()},
     protocol.READ: {protocol.FILE_PATH: folder(word())},
-    protocol.ARTIFACT_DATA: artifact_bench.write(
-        PAGE_URL, parking_lot_fields.QUESTIONS, QUESTION_ID, artifact_bench.question_data()
-    ),
     protocol.SEND_MESSAGE: {protocol.SEND_TO: peer_address(), protocol.MESSAGE: word()},
     protocol.TASK_STOP: {protocol.TASK_ID: generated.lowercase_token()},
 }
@@ -56,6 +50,7 @@ CHECKS = {protocol.PRE_TOOL_USE: dispatcher.PRE_CHECKS, protocol.POST_TOOL_USE: 
 HOOK_CALLS = [(event, tool) for event in CHECKS for tool in CALLS]
 SETTINGS = {session_home.WORKSPACE_VARIABLE: folder(word())}
 STATE_ROOT = folder(word())
+SESSION_ID = generated.session_id()
 
 
 def said(token: str, *lines: str) -> str:
@@ -63,7 +58,9 @@ def said(token: str, *lines: str) -> str:
 
 
 STOPS = {
-    stop_tokens.NEEDED: said(stop_tokens.NEEDED, artifact_check.short_id(QUESTION_ID) + plain_words.SPACE + word()),
+    stop_tokens.NEEDED: said(
+        stop_tokens.NEEDED, record_rules.short_id(parked_bench.doc_id()) + plain_words.SPACE + word()
+    ),
     stop_tokens.QUEUED: said(stop_tokens.QUEUED, generated.session_id() + plain_words.SPACE + word()),
     stop_tokens.DONE: said(stop_tokens.DONE, word(), said(stop_tokens.VERIFIED, word())),
 }
@@ -159,7 +156,7 @@ def stop_call(text: str, state_root: str = STATE_ROOT) -> Any:
     return asked
 
 
-def prompt_call(transcript: handle.Session, held: Adapters, _mark: Mark) -> object:
+def prompt_call(transcript: handle.Session, held: Adapters, _mark: Mark) -> None:
     payload = transcript_fixtures.carrying(
         transcript,
         {
@@ -168,7 +165,7 @@ def prompt_call(transcript: handle.Session, held: Adapters, _mark: Mark) -> obje
             protocol.PROMPT: word(),
         },
     )
-    return prompt_check.respond(json.dumps(payload), prompt_check.process_prompts(loading(held)), unconfined)
+    prompt_check.respond(json.dumps(payload), prompt_check.process_prompts(loading(held)), unconfined)
 
 
 def unconfined(transcript: handle.Session) -> handle.Session:
@@ -177,10 +174,10 @@ def unconfined(transcript: handle.Session) -> handle.Session:
 
 def start_call(transcript: handle.Session, held: Adapters, _mark: Mark) -> object:
     with session.one_read():
-        return artifact_check.page_questions(transcript, loading(held))
+        return recorded_questions.answered(transcript, adapters=loading(held))
 
 
-EVENTS = {protocol.USER_PROMPT_SUBMIT: prompt_call, protocol.SESSION_START: start_call}
+EVENTS: dict[str, Question] = {protocol.USER_PROMPT_SUBMIT: prompt_call, protocol.SESSION_START: start_call}
 
 
 def history_call(transcript: handle.Session, held: Adapters, _mark: Mark) -> object:

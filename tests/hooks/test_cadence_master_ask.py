@@ -24,6 +24,11 @@ def test_must_refuse_the_masters_ask() -> None:
     assert picks.first(cadence.unattended_decision(cadence.ASK, said(), master())) == cadence.DENY
 
 
+def test_must_refuse_a_caretaker_runs_ask() -> None:
+    environ = {master_session.CARETAKER_RUN_VARIABLE: master_session.SET}
+    assert picks.first(cadence.unattended_decision(cadence.ASK, said(), environ)) == cadence.DENY
+
+
 def test_control_another_session_is_still_asked() -> None:
     assert picks.first(cadence.unattended_decision(cadence.ASK, said(), {})) == cadence.ASK
 
