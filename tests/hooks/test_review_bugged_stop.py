@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 import pytest
 
 from harness.hooks import review_bugged_stop as bugged
-from harness.hooks import stop_bugged
+from harness.hooks import stop_bugged, user_settings
 from harness.shared import claude_code_protocol as protocol
 from harness.shared import env_names, exit_codes, plain_words, session_home, stop_tokens, text_lines
 from harness.testing import generated
@@ -17,6 +17,7 @@ from tests.fakes import FakeFiles, FakeRun, narrowed
 
 DRIVE = generated.upper_letter() + ":" + os.sep
 PROFILE = os.path.join(DRIVE, generated.lowercase_token())
+HOME = {env_names.USERPROFILE: PROFILE}
 LOCAL_FOLDER = os.path.join(PROFILE, *protocol.LOCAL_PROGRAM_FOLDER)
 WINDOWS_NAME, POSIX_NAME = protocol.LOCAL_PROGRAM_NAMES
 LOCAL_CLAUDE = os.path.join(LOCAL_FOLDER, WINDOWS_NAME)
@@ -82,15 +83,13 @@ def place(
     launch: bugged.ReviewerLaunch | None,
     *,
     environ: dict[str, str] | None = None,
-    stored: Asked | None = None,
     on_path: Asked | None = None,
     declarations: AskedPath | None = None,
 ) -> bugged.Review:
     return bugged.Review(
         files=files,
         launch=launch or Raising(),
-        environ={env_names.USERPROFILE: PROFILE} if environ is None else environ,
-        user_variable=stored or Asked(None),
+        environ=HOME if environ is None else environ,
         program_on_path=on_path or Asked(None),
         declaration_path=declarations
         or AskedPath(os.path.join(DECLARATIONS, generated.file_name(session_home.JSON_SUFFIX))),
@@ -382,37 +381,34 @@ def test_control_no_claude_anywhere_refuses_naming_both_places() -> None:
     assert str(caught.value) == bugged.NO_CLAUDE
 
 
-def test_must_add_the_accounts_stored_token_to_an_environment_with_none() -> None:
+def holding_token(token: str) -> dict[str, str]:
+    settings = {protocol.ENV: {env_names.CLAUDE_CODE_OAUTH_TOKEN: token}}
+    return {user_settings.user_settings_path(HOME): json.dumps(settings)}
+
+
+def test_must_add_the_token_of_the_user_settings_file_to_an_environment_with_none() -> None:
     stored = generated.hex_token()
-    environment = bugged.reviewer_environment(place(FakeFiles(), None, environ={}, stored=Asked(stored)))
-    assert environment == {env_names.CLAUDE_CODE_OAUTH_TOKEN: stored}
-
-
-def test_must_ask_the_store_for_the_token_variable() -> None:
-    stored = Asked(generated.hex_token())
-    bugged.reviewer_environment(place(FakeFiles(), None, environ={}, stored=stored))
-    assert stored.names == [env_names.CLAUDE_CODE_OAUTH_TOKEN]
+    environment = bugged.reviewer_environment(place(FakeFiles(holding_token(stored)), None))
+    assert environment == {**HOME, env_names.CLAUDE_CODE_OAUTH_TOKEN: stored}
 
 
 def test_control_an_inherited_token_is_kept() -> None:
-    inherited = {env_names.CLAUDE_CODE_OAUTH_TOKEN: generated.hex_token()}
-    environment = bugged.reviewer_environment(
-        place(FakeFiles(), None, environ=inherited, stored=Asked(generated.hex_token()))
-    )
+    inherited = {**HOME, env_names.CLAUDE_CODE_OAUTH_TOKEN: generated.hex_token()}
+    files = FakeFiles(holding_token(generated.hex_token()))
+    environment = bugged.reviewer_environment(place(files, None, environ=inherited))
     assert environment == inherited
 
 
-def test_control_no_stored_token_adds_none() -> None:
-    assert bugged.reviewer_environment(place(FakeFiles(), None, environ={})) == {}
+def test_control_no_user_settings_file_adds_none() -> None:
+    assert bugged.reviewer_environment(place(FakeFiles(), None)) == HOME
 
 
 def test_must_hand_the_reviewer_its_environment() -> None:
     stored = generated.hex_token()
-    files = installed()
+    files = installed(holding_token(stored))
     launch = Launch(files, FakeRun(exit_codes.SUCCEEDED, answer(stop_bugged.BUGGED_AGREE, generated.session_id())))
-    review = place(files, launch, environ={env_names.USERPROFILE: PROFILE}, stored=Asked(stored))
-    bugged.review(generated.text(), generated.session_id(), WORKSPACE, review)
-    assert launch.env == {env_names.USERPROFILE: PROFILE, env_names.CLAUDE_CODE_OAUTH_TOKEN: stored}
+    bugged.review(generated.text(), generated.session_id(), WORKSPACE, place(files, launch))
+    assert launch.env == {**HOME, env_names.CLAUDE_CODE_OAUTH_TOKEN: stored}
 
 
 def test_must_refuse_a_reviewer_that_exited_nonzero_printing_nothing() -> None:

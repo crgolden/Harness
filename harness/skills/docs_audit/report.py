@@ -226,7 +226,7 @@ WORD = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{2,}")
 type Verdict = tuple[str, str]
 
 
-class ArtifactFiles(PathChecks, RealPaths, Protocol):
+class ReportFiles(PathChecks, RealPaths, Protocol):
     def read_text(self, path: str) -> str: ...
 
     def list_dir(self, path: str) -> list[str]: ...
@@ -252,7 +252,7 @@ def live_path(row: dict[str, Any], root: str, allowed: Iterable[str], files: Rea
         return None
 
 
-def ledger_rows(path: str, files: ArtifactFiles) -> list[list[str]]:
+def ledger_rows(path: str, files: ReportFiles) -> list[list[str]]:
     if not files.exists(path):
         return []
     return [line.split(TAB) for line in files.read_text(path).split(text_lines.LINE_END)]
@@ -263,7 +263,7 @@ def claim_row(parts: list[str]) -> dict[str, str]:
     return {CLAIM_ID_KEY: claim_id, MECH_KEY: mech, TEXT_KEY: text}
 
 
-def read_claims(folder: str, files: ArtifactFiles) -> list[dict[str, str]]:
+def read_claims(folder: str, files: ReportFiles) -> list[dict[str, str]]:
     return [
         claim_row(parts)
         for parts in ledger_rows(os.path.join(folder, CLAIMS_FILE), files)[HEADER_ROWS:]
@@ -271,7 +271,7 @@ def read_claims(folder: str, files: ArtifactFiles) -> list[dict[str, str]]:
     ]
 
 
-def read_verdicts(folder: str, files: ArtifactFiles) -> tuple[dict[str, Verdict], dict[str, list[Verdict]]]:
+def read_verdicts(folder: str, files: ReportFiles) -> tuple[dict[str, Verdict], dict[str, list[Verdict]]]:
     latest: dict[str, Verdict] = {}
     history: dict[str, list[Verdict]] = {}
     for parts in ledger_rows(os.path.join(folder, VERDICTS_FILE), files):
@@ -306,7 +306,7 @@ def classes_of(mech: str) -> dict[str, int]:
     return found
 
 
-def archived_sizes(run: str, files: ArtifactFiles) -> dict[str, int]:
+def archived_sizes(run: str, files: ReportFiles) -> dict[str, int]:
     sizes: dict[str, int] = {}
     for name in sorted(files.list_dir(run)):
         if name.endswith(ARCHIVE):
@@ -316,7 +316,7 @@ def archived_sizes(run: str, files: ArtifactFiles) -> dict[str, int]:
 
 
 def gather(
-    run: str, docs_root: str | None, allowed: Iterable[str], files: ArtifactFiles
+    run: str, docs_root: str | None, allowed: Iterable[str], files: ReportFiles
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     manifest = json.loads(files.read_text(os.path.join(run, MANIFEST_FILE)))
     root = docs_root or manifest[ROOT_KEY]
@@ -325,7 +325,7 @@ def gather(
 
 
 def file_tally(
-    row: dict[str, Any], run: str, root: str, archived: dict[str, int], allowed: Iterable[str], files: ArtifactFiles
+    row: dict[str, Any], run: str, root: str, archived: dict[str, int], allowed: Iterable[str], files: ReportFiles
 ) -> dict[str, Any]:
     rel = row[PATH_KEY]
     folder = ledger_dir(run, rel, files)
@@ -847,7 +847,7 @@ def parser() -> argparse.ArgumentParser:
     return found
 
 
-def run(options: argparse.Namespace, allowed: Iterable[str], files: ArtifactFiles, head: str) -> tuple[int, list[str]]:
+def run(options: argparse.Namespace, allowed: Iterable[str], files: ReportFiles, head: str) -> tuple[int, list[str]]:
     manifest, tallies = gather(options.run, options.docs_root, allowed, files)
     page = build(manifest, tallies, options.run, head)
     files.write_bytes(options.out, page.encode())

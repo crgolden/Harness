@@ -9,9 +9,9 @@ def main() -> int:
     sys.path.insert(
         FIRST_SEARCH_PATH, os.path.join(os.path.dirname(os.path.realpath(__file__)), os.pardir, os.pardir, os.pardir)
     )
-    from harness.entries import docs_audit_audit_artifact
+    from harness.entries import docs_audit_report
 
-    return docs_audit_audit_artifact.main(sys.argv[ARGUMENTS_START:])
+    return docs_audit_report.main(sys.argv[ARGUMENTS_START:])
 
 
 sys.exit(main())

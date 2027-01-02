@@ -8,12 +8,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol
 
-from harness.hooks import stop_bugged
+from harness.hooks import stop_bugged, user_settings
 from harness.ports import Reported
 from harness.shared import (
     claude_code_protocol,
     claude_temp,
     env_names,
+    json_fields,
     plain_words,
     run_output,
     session_home,
@@ -161,7 +162,6 @@ class Review:
     files: ReviewFiles
     launch: ReviewerLaunch
     environ: Mapping[str, str]
-    user_variable: Callable[[str], str | None]
     program_on_path: Callable[[str], str | None]
     declaration_path: Callable[[str], str]
     scratch: str
@@ -212,10 +212,15 @@ def declaration_snapshot(session_id: str, review: Review) -> tuple[str, str | No
     )
 
 
+def stored_token(review: Review) -> str | None:
+    settings = user_settings.read_settings(user_settings.user_settings_path(review.environ), review.files)
+    return json_fields.text(json_fields.mapping(settings, claude_code_protocol.ENV), env_names.CLAUDE_CODE_OAUTH_TOKEN)
+
+
 def reviewer_environment(review: Review) -> dict[str, str]:
     environment = dict(review.environ)
     if not environment.get(env_names.CLAUDE_CODE_OAUTH_TOKEN):
-        token = review.user_variable(env_names.CLAUDE_CODE_OAUTH_TOKEN)
+        token = stored_token(review)
         if token:
             environment[env_names.CLAUDE_CODE_OAUTH_TOKEN] = token
     return environment

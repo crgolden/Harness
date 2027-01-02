@@ -14,10 +14,12 @@ from tests.hooks.record_post import Post, credential_name, last_seen, long_ago, 
 from tests.skills.hook_status.hook_status_bench import (
     after,
     assistant_text,
+    before,
     moment,
     operator,
     peer,
     queued,
+    rejected,
     tool_result,
     tool_use,
 )
@@ -153,6 +155,44 @@ def test_must_close_a_request_nobody_waits_on() -> None:
     post.processes.clear()
     reported(post)
     assert post.request()[permission_requests.CLOSED_AT] is not None
+
+
+def asked_at(post: Post, tool: str, given: dict[str, Any]) -> datetime:
+    desk = permission_requests.Desk(post.session, post.folder, post.adapters)
+    row = permission_requests.opened(desk, tool, redaction.input_text(given))
+    return datetime.fromisoformat(row[permission_requests.REQUESTED_AT])
+
+
+def test_must_close_a_request_the_terminal_denied() -> None:
+    post, call, tool, given = started(), word(), word(), {protocol.COMMAND: word()}
+    at = asked_at(post, tool, given)
+    post.said(tool_use(at, call, tool, given), rejected(after(at, generated.number()), call))
+    reported(post)
+    assert post.request()[permission_requests.CLOSED_AT] is not None
+
+
+def test_control_a_request_whose_call_has_not_ended_stays_open() -> None:
+    post, tool, given = started(), word(), {protocol.COMMAND: word()}
+    at = asked_at(post, tool, given)
+    post.said(tool_use(at, word(), tool, given))
+    reported(post)
+    assert post.request()[permission_requests.CLOSED_AT] is None
+
+
+def test_control_the_same_call_denied_before_the_request_leaves_it_open() -> None:
+    post, call, tool, given = started(), word(), word(), {protocol.COMMAND: word()}
+    earlier = before(asked_at(post, tool, given), generated.number())
+    post.said(tool_use(earlier, call, tool, given), rejected(earlier, call))
+    reported(post)
+    assert post.request()[permission_requests.CLOSED_AT] is None
+
+
+def test_control_another_call_denied_leaves_the_request_open() -> None:
+    post, call, tool = started(), word(), word()
+    at = asked_at(post, tool, {protocol.COMMAND: word()})
+    post.said(tool_use(at, call, tool, {protocol.COMMAND: word()}), rejected(at, call))
+    reported(post)
+    assert post.request()[permission_requests.CLOSED_AT] is None
 
 
 @pytest.mark.parametrize("name", user_settings.PROJECT_SETTINGS_FILES)

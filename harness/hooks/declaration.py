@@ -210,6 +210,10 @@ NO_ITEMS_OBJECT = (
 )
 NOT_DIRECTED = "'{}' does not ask for this change: {}"
 NOT_VERBATIM = "no operator message holds '{}' verbatim"
+SHORT_QUOTE = (
+    "'{}' is under {} words, so it counts only from a message that approves a question and refuses nothing: quote more"
+    " of the operator's sentence"
+)
 UNNAMEABLE_ID = (
     "the new item's id '{}' holds a name the shell rule refuses in any command, so no later done, drop, pending or "
     "reword could name it: reword the item so its first words avoid that name"
@@ -393,6 +397,8 @@ def bind_approval(
             return {declaration_fields.WORDS: approval, MESSAGEID: message_id, declaration_fields.EVENT_AT: at}
     if refusal is not None:
         raise DeclarationError(NOT_DIRECTED.format(approval, refusal))
+    if len(words(approval)) < operator_approval.MIN_QUOTED_WORDS:
+        raise DeclarationError(SHORT_QUOTE.format(approval, operator_approval.MIN_QUOTED_WORDS))
     raise DeclarationError(NOT_VERBATIM.format(approval))
 
 

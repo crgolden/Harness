@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 
 from harness.shared import allowed_paths, exit_codes, page_markup, report_page, text_lines, workspace_names
-from harness.skills.docs_audit import audit_artifact as aa
+from harness.skills.docs_audit import report as aa
 from harness.testing import generated
 from tests import picks
 from tests.fakes import FakeFiles, exactly

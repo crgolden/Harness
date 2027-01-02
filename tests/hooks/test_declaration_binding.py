@@ -195,6 +195,14 @@ def test_must_refuse_an_approval_no_message_holds() -> None:
     assert str(refused.value) == declaration.NOT_VERBATIM.format(approval)
 
 
+def test_must_say_a_short_approval_is_short_where_its_message_refuses_something() -> None:
+    approval = approve_word() + plain_words.SPACE + question_id()
+    given = [(generated.lowercase_token(), moment(), approval + plain_words.SPACE + negation())]
+    with pytest.raises(declaration.DeclarationError) as refused:
+        declaration.bind_approval(approval, given)
+    assert str(refused.value) == declaration.SHORT_QUOTE.format(approval, operator_approval.MIN_QUOTED_WORDS)
+
+
 def test_control_words_the_message_does_not_direct_this_change_with_still_refuse() -> None:
     said, why = sentence(), generated.text()
     given = quote_of(said)

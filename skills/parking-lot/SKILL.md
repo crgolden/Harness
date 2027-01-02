@@ -51,7 +51,8 @@ its record.
 |---|---|
 | `ANSWERED` | the operator's answer. It binds the work after it |
 | `ASKED` | the operator's own question. Send its answer with `reply` |
-| `LANDED` | the commit is on origin: run `parking_lot.py committed <Repo>` |
+| `LANDED` | everything in the card's checkout is on origin: run `parking_lot.py committed <Repo>` |
+| `MOVED` | origin moved and the checkout still holds uncommitted work, so the card is out of date: fetch, then run `parking_lot.py commit <Repo>` for what is left, or `committed <Repo>` when none of it is yours |
 | `MARKED`, `UNMARKED` | the operator marked a commit message as committed, or took the mark back. A mark is not a landing |
 | `TURN` | the operator's change to the run queue put this session first: start that run |
 | `HANDED OVER`, `TAKEN` | another session's words, never the operator's (the coordination skill) |

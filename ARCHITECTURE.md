@@ -111,7 +111,7 @@ sends the record to a store and brings back what the operator wrote.
 |---|---|---|
 | `<session id>.json` | the command; the permission hook and the session states command for its permission requests | the goal, items, questions, replies, log, commit messages, claims, hand-offs, reports and permission requests, in the shape the store takes |
 | `reports/<session id>/<kind>.html` | the command | the page of a report the record lists |
-| `operator/<session id>.json` | the sync service | `answered` questions, what the operator `asked`, each parked commit message seen on origin (`committed`) or `marked` as committed by the operator, the `handoffs` this session gave or was given, and the permission requests they `decided` |
+| `operator/<session id>.json` | the sync service | `answered` questions, what the operator `asked`, each parked commit message whose work is on origin (`committed`), under which origin `moved`, or `marked` as committed by the operator, the `handoffs` this session gave or was given, and the permission requests they `decided` |
 | `read/<session id>.json` | the command | which of those the session has printed |
 | `told/<session id>.json` | the activity hook | which of those the session has been told of, and the operator file's stamp then |
 | `waiting/<session id>.json` | the permission hook | the process waiting on each open permission request |
@@ -139,6 +139,8 @@ sends the record to a store and brings back what the operator wrote.
   check or a dropped item can quote it exactly as it quotes a chat message.
 - **A commit message keeps its time while its text stays the same**, however often its card is written again, so the
   operator's mark on it holds. The same text used again after it landed is a new message.
+- **Any commit puts an open card out of date**, whatever its message or the card's readiness said. Where the checkout
+  still holds uncommitted work, `answers` says origin moved, and the session writes the card again for what is left.
 - **A question asked in chat is recorded with its reply** (`chat`, the record's `chatAsks`). It must quote a chat message
   of the operator, whose time it takes, and the same question of one message is recorded once. `goalAskedAt` is when the
   goal in force was set. Both keys are absent until there is something to say, so a store that does not know them still
@@ -152,8 +154,8 @@ sends the record to a store and brings back what the operator wrote.
   exact JSON text of its kind, session id, row id, words and time, and for an answer what was asked, and `value`, the
   RSA-PSS signature of that text (SHA-256, 32-byte salt, `rsa_pss.py`). Every reader takes the words and the question
   from the signed text, never from the row beside it, so an answer written by a script, or moved to another question
-  or session, is no answer. `HARNESS_OPERATOR_PUBLIC_KEY` holds the public key. `committed` is unsigned: it only
-  tells a session its commit landed. `protected_path_check` also refuses a file tool's write under `operator/`.
+  or session, is no answer. `HARNESS_OPERATOR_PUBLIC_KEY` holds the public key. `committed` and `moved` are unsigned:
+  they only tell a session what reached origin. `protected_path_check` also refuses a file tool's write under `operator/`.
 - **A lost declaration is rebuilt from the record.** When the declaration and its archive are both gone, the next
   save, declaration command or session start writes them back from the record's items before projecting them.
 - **Claims, hand-offs and reports are `session_board.py`'s.** Each list appears in a record only once the session uses it,
@@ -183,8 +185,9 @@ prompt stays usable, and the first answer wins.
 - **The operator sees the whole call or is not asked.** The detail is every field of the tool's input, with known
   credentials removed. A call longer than `LARGEST_DETAIL` is left to the terminal, never cut. So are `AskUserQuestion`
   and `ExitPlanMode`, which need more than an allow.
-- **A request closes in one of three ways**: the hook ends with its decision, a result for the same call arrives (the
-  terminal answered), or its waiting process is gone, which the session states command checks.
+- **A request closes in one of four ways**: the hook ends with its decision, a result for the same call arrives (the
+  terminal allowed it), the transcript shows the call ended (the terminal denied it, which runs no hook), or its waiting
+  process is gone. The session states command checks the last two.
 - **The operator's time is not the hook's.** The wait for a decision is left out of the time the hook logs and is held
   to its budget by.
 

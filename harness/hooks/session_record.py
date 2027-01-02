@@ -61,6 +61,8 @@ ASKED = "asked"
 COMMITTED = "committed"
 MARKED = "marked"
 MARKED_AT = "markedAt"
+MOVED = "moved"
+MOVED_AT = "movedAt"
 GOAL_ASKED_AT = "goalAskedAt"
 CHAT_ASKS = "chatAsks"
 
@@ -104,6 +106,10 @@ CHAT_LINE = "recorded {}"
 ANSWERED_LINE = "ANSWERED {id}: {question}\n{answer}"
 ASKED_LINE = "ASKED {id}: {question}"
 LANDED_LINE = "LANDED {id}: this commit is on origin; run parking_lot.py committed {repo}"
+MOVED_LINE = (
+    "MOVED {id}: origin moved after this message was written, so its card is out of date; fetch, then run "
+    "parking_lot.py commit {repo} for what is still uncommitted, or parking_lot.py committed {repo} when nothing is"
+)
 MARKED_LINE = (
     "MARKED {id}: the operator marked this message as committed; once its commit is on origin, "
     "run parking_lot.py committed {repo}"
@@ -308,7 +314,8 @@ def landings(records: Records) -> dict[tuple[str, datetime], str]:
 def with_kept_time(row: Doc, held: Doc | None) -> Doc:
     if held is None or held[parking_lot.MESSAGE] != row[parking_lot.MESSAGE]:
         return row
-    if held[parking_lot.LANDED_AT] and not row[parking_lot.LANDED_AT]:
+    landed = None if row[parking_lot.LANDED_AT] else held[parking_lot.LANDED_AT]
+    if landed and datetime.fromisoformat(row[parking_lot.WRITTEN_AT]) > datetime.fromisoformat(landed):
         return row
     return {**row, parking_lot.WRITTEN_AT: held[parking_lot.WRITTEN_AT]}
 
@@ -437,7 +444,7 @@ def asked_rows(records: Records) -> list[Doc]:
 
 
 def landed_rows(records: Records) -> list[Doc]:
-    known = {key for key, card in records.cards() if card.get(parking_lot.LANDED_AT)}
+    known = {key for key, card in dict(records.cards()).items() if card.get(parking_lot.LANDED_AT)}
     landed = landings(records)
     return [
         {**row, parking_lot.LANDED_AT: landed[written_message(row)]}
@@ -458,13 +465,28 @@ def mark_news(mark: Doc, repo: str, told: list[str]) -> dict[str, str]:
     return {newest.removesuffix(TAKEN_BACK) + TAKEN_BACK: UNMARKED_LINE.format(id=row_id)}
 
 
-def marked_lines(records: Records, record: Doc, told: list[str]) -> dict[str, str]:
+def waiting_messages(records: Records, record: Doc) -> dict[tuple[str, datetime], str]:
     landed = landings(records)
-    waiting = {
+    return {
         written_message(row): row[REPOSITORY]
         for row in record[COMMIT_MESSAGES]
         if row[parking_lot.LANDED_AT] is None and written_message(row) not in landed
     }
+
+
+def moved_lines(records: Records, record: Doc) -> dict[str, str]:
+    waiting = waiting_messages(records, record)
+    return {
+        read_key(row, MOVED_AT): MOVED_LINE.format(
+            id=row[parking_lot_fields.ROW_ID], repo=waiting[written_message(row)]
+        )
+        for row in json_fields.sequence(operator_doc(records), MOVED)
+        if written_message(row) in waiting
+    }
+
+
+def marked_lines(records: Records, record: Doc, told: list[str]) -> dict[str, str]:
+    waiting = waiting_messages(records, record)
     found: dict[str, str] = {}
     for mark in json_fields.sequence(operator_doc(records), MARKED):
         if written_message(mark) in waiting:
@@ -681,8 +703,8 @@ def unread(records: Records) -> dict[str, str]:
         )
         for row in landed_rows(records)
     }
-    marked = marked_lines(records, record, marks)
-    found = answered | asked | landed | marked | turn_line(records) | session_board.news(board(records), record)
+    commits = landed | moved_lines(records, record) | marked_lines(records, record, marks)
+    found = answered | asked | commits | turn_line(records) | session_board.news(board(records), record)
     return {key: line for key, line in found.items() if key not in marks}
 
 

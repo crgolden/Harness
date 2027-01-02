@@ -206,6 +206,14 @@ class Desk:
         }
         self.operator_wrote(session_record.MARKED, row)
 
+    def move(self, key: str, written_at: str) -> None:
+        row = {
+            parking_lot_fields.ROW_ID: key,
+            parking_lot.WRITTEN_AT: written_at,
+            session_record.MOVED_AT: session_record.stamp(self.records),
+        }
+        self.operator_wrote(session_record.MOVED, row)
+
     def commit_messages(self) -> list[dict[str, Any]]:
         return list(self.record()[session_record.COMMIT_MESSAGES])
 
@@ -539,6 +547,33 @@ def test_control_a_landing_the_session_already_recorded_is_not_new() -> None:
     assert desk.done(session_record.ANSWERS) == session_record.NOTHING_NEW
 
 
+def test_must_tell_of_a_later_landing_when_an_earlier_card_of_the_repo_landed() -> None:
+    desk, key, held = started(), generated.repo_name(), card()
+    earlier = {**card(), parking_lot.LANDED_AT: generated.text()}
+    desk.cards = [(key, earlier), (key, held)]
+    session_record.refresh(desk.records)
+    desk.land(key, held[parking_lot.WRITTEN_AT])
+    line = session_record.LANDED_LINE.format(id=key, repo=held[parking_lot.REPO])
+    assert desk.done(session_record.ANSWERS) == line
+
+
+def test_must_tell_that_origin_moved_under_an_open_card_and_only_once() -> None:
+    desk, key, held = carded()
+    desk.move(key, held[parking_lot.WRITTEN_AT])
+    line = session_record.MOVED_LINE.format(id=key, repo=held[parking_lot.REPO])
+    printed = (desk.done(session_record.ANSWERS), desk.done(session_record.ANSWERS))
+    assert (printed, picks.first(desk.commit_messages())[parking_lot.LANDED_AT]) == (
+        (line, session_record.NOTHING_NEW),
+        None,
+    )
+
+
+def test_control_origin_moving_before_the_card_was_written_is_not_news() -> None:
+    desk, key, _ = carded()
+    desk.move(key, desk.later())
+    assert desk.done(session_record.ANSWERS) == session_record.NOTHING_NEW
+
+
 def carded() -> tuple[Desk, str, dict[str, Any]]:
     desk, key, held = started(), generated.repo_name(), card()
     desk.cards = [(key, held)]
@@ -599,6 +634,17 @@ def test_control_a_changed_message_takes_its_own_time() -> None:
     desk, key, held = carded()
     changed = rewritten(desk, key, {**held, parking_lot.MESSAGE: generated.text()})
     assert picks.first(desk.commit_messages())[parking_lot.WRITTEN_AT] == changed[parking_lot.WRITTEN_AT]
+
+
+def test_must_keep_a_landing_when_its_card_was_written_again_before_it() -> None:
+    desk, key, held = carded()
+    desk.cards = [(key, {**held, parking_lot.WRITTEN_AT: desk.later()})]
+    desk.later()
+    at = desk.land(key, held[parking_lot.WRITTEN_AT])
+    session_record.refresh(desk.records)
+    session_record.refresh(desk.records)
+    row = picks.first(desk.commit_messages())
+    assert (row[parking_lot.WRITTEN_AT], row[parking_lot.LANDED_AT]) == (held[parking_lot.WRITTEN_AT], at)
 
 
 def test_control_a_message_used_again_after_it_landed_takes_its_own_time() -> None:

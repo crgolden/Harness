@@ -256,7 +256,7 @@ repo names the doc concerns, and the evidence shapes `claim_ledger.py` accepts.
 ### 10. Hand over the run page
 
 ```
-python scripts/audit_artifact.py <run dir> --out <scratchpad>/docs-audit-ledger.html
+python scripts/report.py <run dir> --out <scratchpad>/docs-audit-ledger.html
 ```
 
 Then hand that file over with `session_record_cli.py report docs-audit "<title>" "<summary>" <file>`. A later report

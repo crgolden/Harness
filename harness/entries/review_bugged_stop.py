@@ -11,7 +11,6 @@ ARGUMENTS_START = 1
 def main(arguments: list[str]) -> int:
     sys.path.insert(FIRST_SEARCH_PATH, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
     from harness.adapters import console_io, file_io, process_io
-    from harness.adapters.session_start_io import user_variable
     from harness.entries import live_adapters, live_paths
     from harness.hooks import review_bugged_stop as bugged
     from harness.shared import claude_temp, session_home, stop_tokens
@@ -27,7 +26,6 @@ def main(arguments: list[str]) -> int:
         files=file_io,
         launch=process_io.run,
         environ=os.environ,
-        user_variable=user_variable,
         program_on_path=process_io.program_on_path,
         declaration_path=functools.partial(session_home.declaration_path, adapters=adapters),
         scratch=claude_temp.scratch_dir_of(adapters),

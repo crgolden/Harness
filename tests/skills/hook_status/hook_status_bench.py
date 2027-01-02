@@ -70,7 +70,7 @@ def assistant_text(at: datetime, text: str) -> Record:
     }
 
 
-def tool_use(at: datetime, tool_id: str, tool: str) -> Record:
+def tool_use(at: datetime, tool_id: str, tool: str, given: Record | None = None) -> Record:
     return {
         protocol.TYPE: protocol.ASSISTANT,
         protocol.TIMESTAMP: stamp(at),
@@ -81,7 +81,7 @@ def tool_use(at: datetime, tool_id: str, tool: str) -> Record:
                     protocol.TYPE: protocol.TOOL_USE,
                     protocol.BLOCK_ID: tool_id,
                     protocol.TOOL_NAME_FIELD: tool,
-                    protocol.TOOL_INPUT_FIELD: {},
+                    protocol.TOOL_INPUT_FIELD: given or {},
                 }
             ],
         },

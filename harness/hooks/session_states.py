@@ -10,6 +10,7 @@ from harness.hooks import (
     redaction,
     session_board,
     session_name_check,
+    signed_words,
 )
 from harness.shared import (
     claude_code_protocol,
@@ -121,9 +122,45 @@ def recorded_ids(folder: str, adapters: Adapters) -> list[str]:
     return [session_id for session_id in named if session_home.RE_SESSION_ID.fullmatch(session_id)]
 
 
-def state(session_id: str, record: Doc, running: bool, credentials: Sequence[str], adapters: Adapters) -> Doc:
+def tail_of(session_id: str, adapters: Adapters) -> Sequence[session.TailRecord]:
     transcript = session.by_id(session_id, adapters.environ, files=adapters.files)
-    records = session.transcript_tail(transcript, files=adapters.files, limit=TAIL_BYTES) if transcript else []
+    return session.transcript_tail(transcript, files=adapters.files, limit=TAIL_BYTES) if transcript else []
+
+
+def settled_calls(
+    records: Sequence[session.TailRecord], credentials: Sequence[str]
+) -> list[tuple[tuple[str | None, str], datetime]]:
+    events = [(event, record.timestamp) for record in records for event in record.events]
+    calls = {
+        event.call_id: (event.tool, redaction.redacted(redaction.input_text(event.given), credentials))
+        for event, _ in events
+        if isinstance(event, session.TailCall)
+    }
+    return [
+        (calls[event.tool_use_id], at)
+        for event, at in events
+        if isinstance(event, session.TailResult) and event.tool_use_id in calls and at is not None
+    ]
+
+
+def close_settled(
+    desk: permission_requests.Desk, records: Sequence[session.TailRecord], credentials: Sequence[str]
+) -> None:
+    if not permission_requests.open_rows(permission_requests.record_of(desk)):
+        return
+    settled = settled_calls(records, credentials)
+
+    def ended(row: Doc, _: Doc) -> bool:
+        asked = row[signed_words.TOOL], row[signed_words.DETAIL]
+        since = datetime.fromisoformat(row[permission_requests.REQUESTED_AT])
+        return any(call == asked and at >= since for call, at in settled)
+
+    permission_requests.close(desk, ended)
+
+
+def state(
+    session_id: str, record: Doc, running: bool, records: Sequence[session.TailRecord], credentials: Sequence[str]
+) -> Doc:
     newest = [entry for entry, _ in zip(entries(records, credentials), range(ENTRIES_KEPT), strict=False)]
     return {
         SESSION_ID: session_id,
@@ -142,7 +179,10 @@ def report(adapters: Adapters) -> str:
         alive = session_id in running or caretaker_state.run_lives(session_id, adapters)
         if record is None or (not alive and not recent(record, now)):
             continue
+        records = tail_of(session_id, adapters)
         if json_fields.sequence(record, permission_requests.PERMISSIONS):
-            permission_requests.close_abandoned(permission_requests.Desk(session_id, folder, adapters))
-        states.append(state(session_id, record, alive, credentials, adapters))
+            desk = permission_requests.Desk(session_id, folder, adapters)
+            permission_requests.close_abandoned(desk)
+            close_settled(desk, records, credentials)
+        states.append(state(session_id, record, alive, records, credentials))
     return json.dumps(states)

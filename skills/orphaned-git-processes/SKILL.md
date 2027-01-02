@@ -214,7 +214,7 @@ $rows | Sort-Object Kind, Worktree, AgeMinutes | Format-Table Id, Name, Kind, Ag
 $scratch = Join-Path ($env:CLAUDE_CODE_TMPDIR ?? $env:TEMP) 'claude'
 New-Item -ItemType Directory -Force -Path $scratch | Out-Null
 $capture = Join-Path $scratch 'git-process-capture.csv'
-$rows | Export-Csv -NoTypeInformation -Path $capture
+$rows | Export-Csv -Path $capture
 Write-Output "Full capture with command lines and worktrees: $capture"
 
 $sumMB = { param($set) [math]::Round((($set | Measure-Object WorkingSetMB -Sum).Sum), 1) }
